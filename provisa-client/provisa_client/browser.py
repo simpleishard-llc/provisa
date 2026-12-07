@@ -25,8 +25,9 @@ the user's acting role and credential on the kernel's global scope as ``provisaA
 The bridge refreshes it as the token rotates or the role changes, so it is read on every request.
 
 A result arrives as an Arrow IPC stream when pyarrow is importable. Without pyarrow it is asked
-for as JSON: that is the only reason a JSON answer is requested. A Cypher statement is answered as
-JSON whatever is asked for (the server's Cypher endpoint has no Arrow form).
+for as JSON: that is the only reason a JSON answer is requested. A Cypher statement and a SPARQL
+SELECT are answered as JSON whatever is asked for (``columns``/``rows``: neither has an Arrow form
+on /data/query).
 """
 
 from __future__ import annotations
@@ -132,7 +133,8 @@ def fetch_sync(text: str, *, role: str | None, variables: dict[str, Any] | None)
 
 def decode(status: int, content_type: str, body: bytes):
     """A ``/data/query`` answer as a pandas DataFrame: an Arrow stream, a GraphQL ``data`` object
-    (its one root field), or the ``columns``/``rows`` of a Cypher answer."""
+    (its one root field), or the ``columns``/``rows`` of a Cypher or SPARQL answer (REQ-2070: a
+    SPARQL SELECT's row per solution, column per projected variable)."""
     import pandas as pd
 
     if status != 200:

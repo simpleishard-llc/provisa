@@ -8,9 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2371: a relationship's edit form sets its kind, identity or association, in a standard
-// Select. Until a steward picks one the Select shows the suggested kind and holds no value, so a
-// save states none; a pick confirms it.
+// REQ-2371: a relationship's edit form sets its kind, identity, lookup, hierarchical or related
+// (amended 2026-12-03), in a standard Select. Until a steward picks one the Select shows the
+// suggested kind and holds no value, so a save states none; a pick confirms it. A one-to-one
+// cannot be hierarchical, so that option is disabled for it.
 
 import { useState } from "react";
 import { describe, it, expect, vi } from "vitest";
@@ -111,6 +112,18 @@ function kindField(): HTMLElement {
   return screen.getByRole("textbox", { name: "Kind" });
 }
 
+/** Open the kind's list and return it. */
+async function openKinds(): Promise<HTMLElement> {
+  const field = kindField();
+  await userEvent.click(field);
+  return vi.waitFor(() => {
+    const id = field.getAttribute("aria-controls");
+    const open = id === null ? null : document.getElementById(id);
+    if (open === null) throw new Error("the kind's list is not open");
+    return open;
+  });
+}
+
 describe("a relationship's kind (REQ-2371)", () => {
   it("shows the suggested kind until a steward picks one, and a pick confirms it", async () => {
     const seen = vi.fn();
@@ -118,27 +131,57 @@ describe("a relationship's kind (REQ-2371)", () => {
     const field = kindField();
     expect(field).toHaveValue("");
     expect(field).toHaveAttribute("placeholder", "Suggested: Identity");
-    await userEvent.click(field);
-    const list = await vi.waitFor(() => {
-      const id = field.getAttribute("aria-controls");
-      const open = id === null ? null : document.getElementById(id);
-      if (open === null) throw new Error("the kind's list is not open");
-      return open;
-    });
-    await userEvent.click(within(list).getByRole("option", { name: "Association", hidden: true }));
-    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ relationKind: "association" }));
-    expect(kindField()).toHaveValue("Association");
+    const list = await openKinds();
+    await userEvent.click(within(list).getByRole("option", { name: "Related", hidden: true }));
+    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ relationKind: "related" }));
+    expect(kindField()).toHaveValue("Related");
+  });
+
+  it("lists the four kinds", async () => {
+    render(<Editing shown={rel} start={form} seen={vi.fn()} />);
+    const list = await openKinds();
+    expect(
+      within(list)
+        .getAllByRole("option", { hidden: true })
+        .map((o) => o.textContent),
+    ).toEqual(["Identity", "Lookup", "Hierarchical", "Related"]);
+  });
+
+  it("shows a suggested lookup and lets a steward pick hierarchical", async () => {
+    const seen = vi.fn();
+    render(<Editing shown={{ ...rel, relationKind: "lookup" }} start={form} seen={seen} />);
+    expect(kindField()).toHaveAttribute("placeholder", "Suggested: Lookup");
+    const list = await openKinds();
+    await userEvent.click(within(list).getByRole("option", { name: "Hierarchical", hidden: true }));
+    expect(seen).toHaveBeenLastCalledWith(expect.objectContaining({ relationKind: "hierarchical" }));
+  });
+
+  it("disables hierarchical for a one-to-one, which has no one side to be the parent", async () => {
+    render(
+      <Editing
+        shown={{ ...rel, cardinality: "one-to-one" }}
+        start={{ ...form, cardinality: "one-to-one" }}
+        seen={vi.fn()}
+      />,
+    );
+    const list = await openKinds();
+    expect(within(list).getByRole("option", { name: "Hierarchical", hidden: true })).toHaveAttribute(
+      "data-combobox-disabled",
+    );
+    expect(within(list).getByRole("option", { name: "Related", hidden: true })).not.toHaveAttribute(
+      "data-combobox-disabled",
+    );
   });
 
   it("shows a confirmed kind as its value, with no suggestion", () => {
     render(
       <Editing
-        shown={{ ...rel, relationKind: "association", relationKindConfirmed: true }}
-        start={{ ...form, relationKind: "association" }}
+        shown={{ ...rel, relationKind: "related", relationKindConfirmed: true }}
+        start={{ ...form, relationKind: "related" }}
         seen={vi.fn()}
       />,
     );
-    expect(kindField()).toHaveValue("Association");
+    expect(kindField()).toHaveValue("Related");
     expect(kindField()).not.toHaveAttribute("placeholder");
   });
 });

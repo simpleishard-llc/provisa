@@ -30,8 +30,11 @@ import re
 import struct
 from typing import TYPE_CHECKING, Any, Protocol
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.core.session_time_zone import bind_zone, reset_zone
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import refuse_other_zone
 from provisa.pgwire.copy_binary import (
     _arrow_binary_tag,
@@ -115,6 +118,7 @@ state = None  # module-level reference; replaced by tests via patch()
 
 
 def is_copy_sql(sql: str) -> bool:  # REQ-585
+    # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
     return bool(_COPY_RE.match(sql))
 
 
@@ -317,16 +321,27 @@ async def _insert_rows(
 
     await ensure_write_pool(_state, source_id)
 
-    col_list = ", ".join(f'"{c}"' for c in col_names)
     # Positional placeholders in the form every direct driver takes ($1 … $n).
-    placeholders = ", ".join(f"${i}" for i in range(1, len(col_names) + 1))
-    sql = f'INSERT INTO "{schema}"."{table}" ({col_list}) VALUES ({placeholders})'  # noqa: S608  # schema/table/col_names are governed identifiers from TableMeta; values use placeholders
+    placeholders = exp.Tuple(
+        expressions=[
+            exp.Parameter(this=exp.Literal.number(i)) for i in range(1, len(col_names) + 1)
+        ]
+    )
+    insert = exp.insert(
+        exp.Values(expressions=[placeholders]),
+        exp.table_(table, db=schema, quoted=True),
+        columns=[exp.to_identifier(c, quoted=True) for c in col_names],
+    )
+    # REQ-913: lowered once for the source; each row's values bound at its own render.
+    pools = _state.source_pools  # type: ignore[union-attr]
+    lowered = pools.lowered(source_id, insert)
+    style = pools.bind_style(source_id)
 
     inserted = 0
     for row in rows:
         values = list(row[: len(col_names)])
         values.extend([None] * (len(col_names) - len(values)))  # a short CSV row: NULL columns
-        await execute_direct(_state.source_pools, source_id, sql, values)  # type: ignore[union-attr]
+        await execute_direct(pools, source_id, lowered.bound(style, values))
         inserted += 1
     return inserted
 
@@ -341,21 +356,25 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         """Dispatch COPY statement. Returns row count."""
         role_id = ctx.session.role_id  # type: ignore[attr-defined]
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_query = _PARSE_QUERY_TO_RE.match(sql)
         if m_query:
             fmt = (m_query.group("fmt") or "text").lower()
             query = m_query.group("query").strip()
-            refuse_other_zone(query, ctx.session.zone.current)  # type: ignore[attr-defined]  # REQ-2171
+            zone = ctx.session.zone.current  # type: ignore[attr-defined]
+            refuse_other_zone(ClientStatement(query), zone)  # REQ-2171
             return self._handle_copy_to_query(ctx, query, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_to = _PARSE_TO_RE.match(sql)
         if m_to:
             schema = m_to.group("schema")
             table = m_to.group("table")
             fmt = (m_to.group("fmt") or "text").lower()
-            query = f"SELECT * FROM {schema + '.' if schema else ''}{table}"  # noqa: S608  # schema/table matched against [A-Za-z_][A-Za-z0-9_]* regex identifier grammar
+            query = exp.select("*").from_(exp.table_(table, db=schema)).sql(dialect="postgres")
             return self._handle_copy_to_query(ctx, query, fmt, role_id)
 
+        # REQ-913: client-utility -- COPY is read only as a command; the client's statement, read once
         m_from = _PARSE_FROM_RE.match(sql)
         if m_from:
             schema = m_from.group("schema")
@@ -448,7 +467,7 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
     def _exec_engine_flight(self, plan: _Plan, fmt: str) -> tuple[list[bytes], int]:
         from provisa.api.app import state
         from provisa.federation.query_residency import ensure_resident, put_on_plan
-        from provisa.pgwire._pipeline import require_governed_plan
+        from provisa.pgwire._pipeline import engine_statement, require_governed_plan
 
         if plan.physical_sql is None:
             raise RuntimeError("the engine plan missing transpiled SQL")
@@ -471,7 +490,8 @@ class CopyHandler:  # REQ-038, REQ-040, REQ-129, REQ-266, REQ-272
         )
         # Arrow Flight is an advertised, engine-specific transport (REQ-825): route through the
         # bound engine, which fails closed if the engine lacks ARROW or the proxy is unconfigured.
-        table = state.federation_engine.execute_engine_arrow(plan.physical_sql, plan.exec_params)
+        engine = state.federation_engine
+        table = engine.execute_engine_arrow(engine_statement(plan, engine))
         names = table.column_names
         rows = [[row.get(n) for n in names] for row in table.to_pylist()]
         tags = [_arrow_binary_tag(f.type) for f in table.schema]

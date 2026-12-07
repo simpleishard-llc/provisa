@@ -34,8 +34,10 @@ from __future__ import annotations
 import decimal
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
+from provisa.pgcatalog_core.array_text import NotAnArrayLiteral, array_elements
+from provisa.transpiler.form_templates import decimal as decimal_type
+from provisa.transpiler.form_templates import fill
 
 #: DuckDB's widest decimal.
 _MAX_PRECISION = 38
@@ -47,83 +49,6 @@ ROOM = _ROOM
 #: at a smaller scale (DECIMAL(38, 21) + DECIMAL(20, 1) at scale 19), where its own decimal
 #: arithmetic widens a literal's type of its digits alone to the type its answer needs.
 TIGHT = 0
-
-
-class _NotAnArrayLiteral(ValueError):
-    """The string is not array_in's text form of an array."""
-
-
-def array_elements(text: str) -> list:
-    """The elements of an array's text form (array_in), nested lists for its dimensions: each
-    element its own text, or None for an unquoted NULL."""
-    elements, end = _array(text, _skip_space(text, 0))
-    if _skip_space(text, end) != len(text):
-        raise _NotAnArrayLiteral(f"junk after the array in {text!r}")
-    return elements
-
-
-def _skip_space(text: str, i: int) -> int:
-    while i < len(text) and text[i].isspace():
-        i += 1
-    return i
-
-
-def _array(text: str, i: int) -> tuple[list, int]:
-    if i >= len(text) or text[i] != "{":
-        raise _NotAnArrayLiteral(f"no '{{' at {i} in {text!r}")
-    out: list = []
-    i = _skip_space(text, i + 1)
-    if i < len(text) and text[i] == "}":
-        return out, i + 1
-    while True:
-        i = _skip_space(text, i)
-        if i < len(text) and text[i] == "{":
-            element, i = _array(text, i)
-        else:
-            element, i = _element(text, i)
-        out.append(element)
-        i = _skip_space(text, i)
-        if i >= len(text):
-            raise _NotAnArrayLiteral(f"unterminated array in {text!r}")
-        if text[i] == "}":
-            return out, i + 1
-        if text[i] != ",":
-            raise _NotAnArrayLiteral(f"no ',' at {i} in {text!r}")
-        i += 1
-
-
-def _element(text: str, i: int) -> tuple[str | None, int]:
-    if i < len(text) and text[i] == '"':
-        chars: list[str] = []
-        i += 1
-        while i < len(text) and text[i] != '"':
-            if text[i] == "\\":
-                i += 1
-            if i >= len(text):
-                break
-            chars.append(text[i])
-            i += 1
-        if i >= len(text):
-            raise _NotAnArrayLiteral(f"unterminated quoted element in {text!r}")
-        return "".join(chars), i + 1
-    chars = []
-    escaped = False
-    while i < len(text) and text[i] not in ",}{":
-        if text[i] == "\\":
-            escaped = True
-            i += 1
-            if i >= len(text):
-                break
-        if text[i] == '"':
-            raise _NotAnArrayLiteral(f"a quote inside an unquoted element in {text!r}")
-        chars.append(text[i])
-        i += 1
-    element = "".join(chars).rstrip()
-    if not element:
-        raise _NotAnArrayLiteral(f"an empty element in {text!r}")
-    if not escaped and element.upper() == "NULL":
-        return None, i
-    return element, i
 
 
 def _as_array(elements: list) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -152,7 +77,7 @@ def _exact_numeric(literal: exp.Literal, room: int = _ROOM) -> exp.DataType | No
     # Room to compute in, and not the widest: an engine cannot widen a list of DECIMAL(38,1) and
     # DECIMAL(38,3), and DuckDB refuses a product of a width that is too narrow.
     width = min(_MAX_PRECISION, precision + room)
-    return exp.DataType.build(f"DECIMAL({width}, {scale})", dialect="postgres")
+    return decimal_type(width, scale)
 
 
 def _number_of(node: exp.Expr) -> exp.Literal | None:
@@ -192,15 +117,13 @@ def _exact_input(node: exp.Expr, room: int = _ROOM) -> exp.Expr:
 _SIZED_CAST = re.compile(r"(::|\bas)\s*\"?(numeric|decimal|char|character)\b", re.IGNORECASE)
 
 
-def exact_inputs(pg_sql: str, room: int = _ROOM) -> str:
-    """``pg_sql`` with each literal cast as PostgreSQL's input function reads it (REQ-2171, AN
-    ANSWER THAT DIFFERS IS REFUSED). The text of a statement with none is returned as it is.
+def exact_inputs(said: str, tree: exp.Expr, room: int = _ROOM) -> exp.Expr:
+    """``tree`` (``said`` its text) with each literal cast as PostgreSQL's input function reads it
+    (REQ-2171, AN ANSWER THAT DIFFERS IS REFUSED). A statement with none is returned as given.
     ``room``: the digits a literal's decimal has beside its own (``TIGHT`` on Trino)."""
-    if _SIZED_CAST.search(pg_sql) is None:
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
-    written = tree.transform(lambda node: _exact_input(node, room))
-    return pg_sql if written == tree else written.sql(dialect="postgres")
+    if _SIZED_CAST.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(lambda node: _exact_input(node, room), copy=False)
 
 
 def text_literal(node: exp.Expr) -> exp.Literal | None:
@@ -260,7 +183,7 @@ def array_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[repo
         return node
     try:
         elements = array_elements(literal.this)
-    except _NotAnArrayLiteral:
+    except NotAnArrayLiteral:
         return node  # not an array's text form: the engine's cast reports it
     return exp.Cast(this=_as_array(elements), to=_of_depth(to, _depth(elements)))
 
@@ -319,7 +242,9 @@ def duckdb_year_of_era(value: str) -> str:
     SQL generated again is not corrected a second time. A timestamptz's YEAR is ICU's year of its
     era, 4713 of 4713 BC, whose text marks the era ``(BC)``: that year is negated. The era is read
     from the text, which every type DuckDB writes YEAR of has (date_part('era') binds no interval)."""
+    # REQ-913: writer the DuckDB generator's EXTRACT transform writes this once at emission
     year = f"YEAR({value})"
+    # REQ-913: writer the DuckDB generator's EXTRACT transform writes this once at emission
     return (
         f"CASE WHEN {year} <= 0 AND TYPEOF({value}) <> 'INTERVAL' THEN {year} - 1 "
         f"WHEN CAST({value} AS VARCHAR) LIKE '% (BC)%' THEN -{year} ELSE {year} END"
@@ -334,8 +259,13 @@ def _year_of_era(node: exp.Anonymous) -> exp.Expr:
         return node
     # Its value's literal in DuckDB's spelling first: the CASE that replaces the call is not
     # visited again.
-    value = node.expressions[1].transform(duckdb_eras).sql(dialect="duckdb")
-    return sqlglot.parse_one(duckdb_year_of_era(value), read="duckdb")
+    value = node.expressions[1].transform(duckdb_eras)
+    return fill(
+        "CASE WHEN YEAR(__v) <= 0 AND TYPEOF(__v) <> 'INTERVAL' THEN YEAR(__v) - 1 "
+        "WHEN CAST(__v AS VARCHAR) LIKE '% (BC)%' THEN -YEAR(__v) ELSE YEAR(__v) END",
+        v=value,
+        dialect="duckdb",
+    )
 
 
 def literal_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]
@@ -361,20 +291,16 @@ def literal_input(node: exp.Expression) -> exp.Expression:  # pyright: ignore[re
     return node
 
 
-def postgres_literals(pg_sql: str) -> str:
-    """``pg_sql`` (PostgreSQL's dialect) with its literal input and untyped NULL result columns
-    written so DuckDB reads them as PostgreSQL does."""
-    lowered = pg_sql.lower()
-    if "::" not in pg_sql and "cast" not in lowered and "null" not in lowered:
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+def postgres_literals_tree(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with its literal input and untyped NULL result columns written so DuckDB reads
+    them as PostgreSQL does, in place."""
     tree = tree.transform(literal_input, copy=False)
     if isinstance(tree, exp.Select):
         for select in tree.selects:
             target = select.this if isinstance(select, exp.Alias) else select
             if isinstance(target, exp.Null):
                 target.replace(exp.cast(exp.null(), exp.DataType.Type.TEXT))
-    return tree.sql(dialect="postgres", copy=False)
+    return tree
 
 
 #: An edit of a statement's text: the characters ``start`` to ``end`` (exclusive) and their

@@ -40,7 +40,9 @@ import sqlglot.expressions as exp
 from provisa.core import pg_range
 from provisa.core.pg_error import MARK, PostgresError
 from provisa.core.pg_range import MULTIRANGE_TYPES, RANGE_TYPES, Multirange, Range, RangeType
+from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_literals import array_input, values_cast
+from provisa.transpiler.semantic_dialect import DialectForm
 from provisa.transpiler.polyfill import floats as number_rows
 from provisa.transpiler.polyfill import ranges as range_rows
 from provisa.transpiler.polyfill import texts as text_rows
@@ -692,8 +694,16 @@ class _Writer:
         return node.sql(dialect=self.dialect, identify=self.dialect in ("snowflake", "oracle"))
 
     def raw(self, template: str, **args: exp.Expr) -> exp.Expr:
-        """A dialect's own form, written as given, its arguments rendered for the dialect."""
-        return exp.Var(this=template.format(**{k: self.sql(v) for k, v in args.items()}))
+        """A dialect's own form, written as given. DuckDB's is its nodes, its arguments in its
+        holes: the DuckDB steps after this one read them (a literal BC in DuckDB's spelling,
+        pg_literals.duckdb_eras). Any other dialect's is a writer node holding its argument nodes:
+        each is written for the dialect where the statement is (REQ-913)."""
+        if self.dialect == "duckdb":
+            holed = template.format(**{k: f"__{k}" for k in args})
+            return fill(holed, dialect="duckdb", **args)
+        held = [exp.alias_(value, name) for name, value in args.items()]
+        identify = self.dialect in ("snowflake", "oracle")
+        return DialectForm(this=template, expressions=held, dialect=self.dialect, identify=identify)
 
     def bound_type(self, element: str) -> exp.DataType:
         written = _BOUND_TYPES.get(self.dialect, {}).get(element)
@@ -726,15 +736,15 @@ class _Writer:
         """An element beside a range: a literal is read as a bound's text is."""
         inner = _unwrapped(node)
         # A literal, or a literal cast to its type ('2020-01-10'::date): read as a bound's text is.
-        written = _string_literal(inner.this if isinstance(inner, exp.Cast) else inner)
-        if written is not None and self.dialect == "duckdb" and rtype.element == "date":
-            if _FAR_DATE.fullmatch(written) is not None:
+        said = _string_literal(inner.this if isinstance(inner, exp.Cast) else inner)
+        if said is not None and self.dialect == "duckdb" and rtype.element == "date":
+            if _FAR_DATE.fullmatch(said) is not None:
                 # REQ-2236: a date past 9999, which DuckDB's DATE holds to PostgreSQL's last day
                 # (one past it raised PostgreSQL's 22008 when the statement was read).
-                return self.bound_from_text(_string(written.strip()), rtype.element)
-        if written is not None:
+                return self.bound_from_text(_string(said.strip()), rtype.element)
+        if said is not None:
             self.refuse_far(rtype, node)
-            return self._literal_bound(pg_range.read_element(rtype, written, self.reads_bc), rtype)
+            return self._literal_bound(pg_range.read_element(rtype, said, self.reads_bc), rtype)
         return self.typed(node, rtype.element)
 
     def refuse_far(self, rtype: RangeType, *args: exp.Expr) -> None:

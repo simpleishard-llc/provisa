@@ -16,7 +16,7 @@ statement never reaches the page: the chat answers the navigate with the real er
 corrects the statement from it.
 """
 
-# Requirements: REQ-1795, REQ-1848
+# Requirements: REQ-1795, REQ-1848, REQ-2376
 
 from __future__ import annotations
 
@@ -64,6 +64,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.compiler.sql_validator import validate_sql
     from provisa.gql.graph_rewriter import apply_graph_rewrites
+    from provisa.cypher.named_references import wildcard_problem
     from provisa.cypher.parser import CypherParseError, parse_cypher
     from provisa.gql.translator import cypher_to_sql
     from provisa.gql.translator_types import (
@@ -85,6 +86,10 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     except (CypherParseError, CypherTranslateError) as exc:
         # A parse refusal, or the user's mistake the parse finds (REQ-778, a CypherMistake).
         return GraphRead(str(exc), {})
+    # REQ-2376: a query Polly writes names every label and relationship type it reaches.
+    named = wildcard_problem(ast)
+    if named is not None:
+        return GraphRead(named, {})
     try:
         sql_ast, _params, graph_vars = cypher_to_sql(ast, label_map, {})
         sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
@@ -93,7 +98,7 @@ async def check_graph_read(state: Any, role_id: str, query: str) -> GraphRead:
     columns = graph_columns(graph_vars)
     role = effective_domain_access_role(role_id, state.roles)
     violations = validate_sql(
-        make_semantic_sql(sql_ast.sql(dialect="postgres"), surface.context),
+        make_semantic_sql(sql_ast, surface.context),
         surface.context,
         role_governance(state, surface, role_id),
         role,

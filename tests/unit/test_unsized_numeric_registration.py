@@ -18,6 +18,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api.admin import introspect
+from provisa.transpiler.bind_style import PYFORMAT
 
 
 class _Pool:
@@ -28,9 +29,16 @@ class _Pool:
     def has(self, source_id):
         return True
 
-    async def execute(self, source_id, sql, params=None):
+    def bind_style(self, source_id):
+        return PYFORMAT  # psycopg's (PostgreSQLDriver.bind_style)
+
+    def dialect_for(self, source_id):
+        return "postgres"
+
+    async def execute(self, source_id, statement):
+        sql = statement.text
         self.sql.append(sql)
-        if sql.startswith("SELECT max(scale("):
+        if sql.startswith("SELECT MAX(SCALE("):
             return SimpleNamespace(rows=[(self.scale,)])
         return SimpleNamespace(
             rows=[
@@ -51,7 +59,7 @@ async def _typings(scale):
 async def test_an_unsized_numeric_takes_the_largest_scale_of_its_values():
     typings, pool = await _typings(6)
     assert typings == {"amount": "numeric(38,6)", "price": "numeric(10,2)", "n": "integer"}
-    assert any('scale("amount")' in sql and 'FROM "s"."t" LIMIT' in sql for sql in pool.sql)
+    assert any('SCALE("amount")' in sql and 'FROM "s"."t" LIMIT' in sql for sql in pool.sql)
 
 
 @pytest.mark.asyncio

@@ -37,15 +37,26 @@ from provisa.federation.connector_base import (
 )
 from provisa.federation.duckdb_extensions import connect as _duckdb_connect
 from provisa.federation.duckdb_extensions import load_statement
+import sqlglot.expressions as exp
+
 from provisa.federation.duckdb_quoting import (
     ado_dsn,
+    attach,
+    attach_option,
     bigquery_dsn,
     firebird_url,
-    ident,
     libpq_dsn,
-    lit,
+    literal_node,
+    name_node,
+    secret_ddl,
 )
-from provisa.federation.pg_quoting import pg_ident, pg_lit
+from provisa.federation.pg_quoting import (
+    fdw_server_ddl,
+    fdw_user_mapping_ddl,
+    import_foreign_schema_ddl,
+    pg_create_schema,
+    pg_lit,
+)
 
 if TYPE_CHECKING:
     from provisa.core.models import Source
@@ -66,14 +77,8 @@ def read_flat_file_sync(path: str, fmt: str, sql: str) -> list[dict]:  # REQ-229
     view_name = Path(path).stem.replace("-", "_").replace(".", "_")
     con = _duckdb_connect()
     try:
-        if fmt == "csv":
-            con.execute(
-                f"CREATE VIEW {ident(view_name)} AS SELECT * FROM read_csv_auto({lit(path)})"
-            )
-        else:
-            con.execute(
-                f"CREATE VIEW {ident(view_name)} AS SELECT * FROM read_parquet({lit(path)})"
-            )
+        scanner = "read_csv_auto" if fmt == "csv" else "read_parquet"
+        con.execute(_scan_view(view_name, scanner, path))
         rel = con.execute(sql)
         cols = [desc[0] for desc in rel.description]
         rows = rel.fetchall()
@@ -145,8 +150,8 @@ class DuckDBPostgresConnector(Connector):
         # attached Postgres exposes its own schemas verbatim, so the remote schema IS the registered
         # schema — the runtime defaults there (no remote_schema override).
         alias = f"_src_{source.id}"
-        details = {
-            "attach": f"ATTACH {lit(dsn)} AS {ident(alias)} (TYPE postgres)",
+        details: dict[str, Any] = {
+            "attach": attach(dsn, alias, attach_option("TYPE", "postgres")),
             "raw_alias": alias,
         }
         # REQ-1909: the extension's pool otherwise keeps up to 18 connections and connects past its
@@ -154,10 +159,8 @@ class DuckDBPostgresConnector(Connector):
         # connection instead.
         pool = pg_pool_max_connections(source.id, source.max_live_concurrency)
         if pool is not None:
-            details["configure_pool"] = (
-                f"FROM postgres_configure_pool(catalog_name={lit(alias)}, "
-                f"max_connections={int(pool)}, acquire_mode='wait')"
-            )
+            # The runtime configures the pool of the catalog it attaches (``configure_pool``).
+            details["pool_max_connections"] = int(pool)
         return details
 
 
@@ -188,18 +191,31 @@ def _s3_secret_ddl(source: "Source") -> str | None:
     secret = hints.get("secret_access_key")
     if not (key_id and secret):
         return None
-    clauses = [f"KEY_ID {lit(key_id)}", f"SECRET {lit(secret)}"]
+    options: list[tuple[str, Any]] = [("KEY_ID", key_id), ("SECRET", secret)]
     endpoint = hints.get("endpoint")
     if endpoint:
-        clauses.append(f"ENDPOINT {lit(endpoint.split('://', 1)[-1])}")  # bare host, no scheme
-        clauses.append("URL_STYLE 'path'")  # R2/MinIO-style endpoints reject virtual-hosted URLs
-    return f"CREATE OR REPLACE SECRET {ident('_s3_' + source.id)} (TYPE s3, {', '.join(clauses)})"
+        options.append(("ENDPOINT", endpoint.split("://", 1)[-1]))  # bare host, no scheme
+        options.append(("URL_STYLE", "path"))  # R2/MinIO-style endpoints reject virtual-hosted URLs
+    return secret_ddl("_s3_" + source.id, "s3", options)
 
 
 def _scan_view_ddl(source: "Source", scanner: str, location: str) -> str:
     """The view a scanner connector declares over ``location``: ``scanner`` is the connector's
     own table function, the location a literal."""
-    return f"CREATE VIEW {ident(source.id)} AS SELECT * FROM {scanner}({lit(location)})"
+    return _scan_view(source.id, scanner, location)
+
+
+def _scan_view(view: str, scanner: str, location: str) -> str:
+    """``CREATE VIEW "view" AS SELECT * FROM scanner('location')``: SQLGlot's Create node,
+    written for DuckDB (REQ-913)."""
+    import sqlglot.expressions as exp
+
+    scan = exp.Anonymous(this=scanner, expressions=[literal_node(location)])
+    query = exp.select(exp.Star()).from_(scan)
+    named = exp.Table(this=name_node(view))
+    return exp.Create(this=named, kind="VIEW", expression=query).sql(
+        "duckdb", normalize_functions=False
+    )
 
 
 def _located(source: "Source") -> str:
@@ -249,26 +265,31 @@ def object_store_secret_ddl(source: "Source") -> str | None:
     path = getattr(source, "path", None) or ""
     kind = location_kind(path)
     hints = getattr(source, "federation_hints", None) or {}
-    name = ident("_os_" + source.id)
+    name = "_os_" + source.id
     if kind == "s3":
         if not (hints.get("access_key_id") and hints.get("secret_access_key")):
             return None
-        clauses = [
-            f"KEY_ID {lit(hints['access_key_id'])}",
-            f"SECRET {lit(hints['secret_access_key'])}",
+        options: list[tuple[str, Any]] = [
+            ("KEY_ID", hints["access_key_id"]),
+            ("SECRET", hints["secret_access_key"]),
         ]
         if hints.get("region"):
-            clauses.append(f"REGION {lit(hints['region'])}")
+            options.append(("REGION", hints["region"]))
         if hints.get("endpoint"):
-            clauses.append(f"ENDPOINT {lit(hints['endpoint'].split('://', 1)[-1])}")
-            clauses.append("URL_STYLE 'path'")
-        return f"CREATE OR REPLACE SECRET {name} (TYPE s3, {', '.join(clauses)}, SCOPE {lit(_scope(path))})"
+            options.append(("ENDPOINT", hints["endpoint"].split("://", 1)[-1]))
+            options.append(("URL_STYLE", "path"))
+        return secret_ddl(name, "s3", [*options, ("SCOPE", _scope(path))])
     if kind == "gcs":
         if not (hints.get("gcs_access_id") and hints.get("gcs_secret_key")):
             return None
-        return (
-            f"CREATE OR REPLACE SECRET {name} (TYPE gcs, KEY_ID {lit(hints['gcs_access_id'])}, "
-            f"SECRET {lit(hints['gcs_secret_key'])}, SCOPE {lit(_scope(path))})"
+        return secret_ddl(
+            name,
+            "gcs",
+            [
+                ("KEY_ID", hints["gcs_access_id"]),
+                ("SECRET", hints["gcs_secret_key"]),
+                ("SCOPE", _scope(path)),
+            ],
         )
     if kind == "azure":
         account, key = hints.get("azure_account_name"), hints.get("azure_account_key")
@@ -278,9 +299,8 @@ def object_store_secret_ddl(source: "Source") -> str | None:
             f"DefaultEndpointsProtocol=https;AccountName={account};AccountKey={key};"
             "EndpointSuffix=core.windows.net"
         )
-        return (
-            f"CREATE OR REPLACE SECRET {name} (TYPE azure, CONNECTION_STRING "
-            f"{lit(connection)}, SCOPE {lit(_scope(path))})"
+        return secret_ddl(
+            name, "azure", [("CONNECTION_STRING", connection), ("SCOPE", _scope(path))]
         )
     return None
 
@@ -299,13 +319,14 @@ def file_location_details(source: "Source") -> dict[str, Any]:
     return details
 
 
-def _attach_options(source: "Source", kind: str) -> str:
+def _attach_options(source: "Source", kind: str) -> list[Any]:
     """A file database's ATTACH options (REQ-1997): read-only for a file in a remote location,
     and for every DuckDB file -- DuckDB shares a file among read-only opens only, so a file the
     engine held read-write would lock every other process and node out of it. A write opens the
     file read-write for its statement alone (``executor.drivers.duckdb_driver``)."""
     remote = location_kind(getattr(source, "path", None)) is not None
-    return f"TYPE {kind}, READ_ONLY" if remote or kind == "duckdb" else f"TYPE {kind}"
+    options = [attach_option("TYPE", kind)]
+    return options + [attach_option("READ_ONLY")] if remote or kind == "duckdb" else options
 
 
 class DuckDBParquetConnector(Connector):
@@ -341,7 +362,7 @@ class DuckDBSqliteConnector(Connector):
         # regardless of the registered schema name — the runtime references the remote there.
         alias = f"_src_{source.id}"
         return {
-            "attach": f"ATTACH {lit(_located(source))} AS {ident(alias)} ({_attach_options(source, 'sqlite')})",
+            "attach": attach(_located(source), alias, *_attach_options(source, "sqlite")),
             "raw_alias": alias,
             "remote_schema": "main",
             **file_location_details(source),  # REQ-1997: any location, with its credentials
@@ -363,7 +384,7 @@ class DuckDBDuckdbConnector(Connector):
         # remote under its default ``main`` schema, aliased away from the physical catalog.
         alias = f"_src_{source.id}"
         return {
-            "attach": f"ATTACH {lit(_located(source))} AS {ident(alias)} ({_attach_options(source, 'duckdb')})",
+            "attach": attach(_located(source), alias, *_attach_options(source, "duckdb")),
             "raw_alias": alias,
             "remote_schema": "main",
             **file_location_details(source),  # REQ-1997: any location, with its credentials
@@ -422,9 +443,11 @@ class _DuckDBExtensionConnector(Connector):  # REQ-899
 
     def _registered_query(self) -> str:
         """``SELECT count(*) AS n ...`` of what the loaded extension must have registered."""
+        functions = exp.Table(this=exp.Anonymous(this="duckdb_functions", expressions=[]))
+        named = exp.column("function_name").eq(literal_node(str(self.probe_symbol)))
+        count = exp.alias_(exp.Count(this=exp.Star()), "n")
         return (
-            "SELECT count(*) AS n FROM duckdb_functions() "
-            f"WHERE function_name = {lit(str(self.probe_symbol))}"
+            exp.select(count).from_(functions).where(named).sql("duckdb", normalize_functions=False)
         )
 
     def _registered_what(self) -> str:
@@ -501,7 +524,9 @@ class _DuckDBPgwireConnector(_DuckDBExtensionConnector):  # REQ-1690
         dsn = libpq_dsn(**fields)
         alias = f"_src_{source.id}"
         attached = {
-            "attach": f"ATTACH {lit(dsn)} AS {ident(alias)} (TYPE postgres, READ_ONLY)",
+            "attach": attach(
+                dsn, alias, attach_option("TYPE", "postgres"), attach_option("READ_ONLY")
+            ),
             "raw_alias": alias,
         }
         if serves_table_schemas(source):
@@ -597,7 +622,7 @@ class DuckDBMssqlConnector(_DuckDBExtensionConnector):  # REQ-899
             if source.federation_hints.get("trust_server_certificate"):
                 dsn += ";TrustServerCertificate=yes"
             return {
-                "attach": f"ATTACH {lit(dsn)} AS {ident(alias)} (TYPE mssql)",
+                "attach": attach(dsn, alias, attach_option("TYPE", "mssql")),
                 "raw_alias": alias,
             }
         from provisa.core.secrets import resolve_secrets
@@ -605,26 +630,29 @@ class DuckDBMssqlConnector(_DuckDBExtensionConnector):  # REQ-899
         hints = {k: resolve_secrets(v) for k, v in source.federation_hints.items()}
         secret = f"az_{source.id}"
         if hints.get("tenant_id") and hints.get("client_id") and hints.get("client_secret"):
-            provider = (
-                "PROVIDER service_principal, "
-                f"TENANT_ID {lit(hints['tenant_id'])}, "
-                f"CLIENT_ID {lit(hints['client_id'])}, "
-                f"CLIENT_SECRET {lit(hints['client_secret'])}"
-            )
+            provider: list[tuple[str, Any]] = [
+                ("PROVIDER", exp.var("service_principal")),
+                ("TENANT_ID", hints["tenant_id"]),
+                ("CLIENT_ID", hints["client_id"]),
+                ("CLIENT_SECRET", hints["client_secret"]),
+            ]
         else:
             # The source names no identity of its own: the ambient one, as the DIRECT driver uses
             # (DefaultAzureCredential there). The extension's chain does not fall through: given
             # 'env;cli' with no AZURE_* variables set it fails on 'env' (verified live), so the
             # ambient identity is the Azure CLI's signed-in one.
-            provider = "PROVIDER credential_chain, CHAIN 'cli'"
+            provider = [("PROVIDER", exp.var("credential_chain")), ("CHAIN", "cli")]
         dsn = ado_dsn(
             ("Server", f"{source.host},{source.port or 1433}"), ("Database", source.database)
         )
         return {
-            "attach": (
-                f"CREATE OR REPLACE SECRET {ident(secret)} (TYPE azure, {provider}); "
-                f"ATTACH {lit(dsn)} AS {ident(alias)} "
-                f"(TYPE mssql, AZURE_SECRET {lit(secret)})"
+            "attach": secret_ddl(secret, "azure", provider)
+            + "; "
+            + attach(
+                dsn,
+                alias,
+                attach_option("TYPE", "mssql"),
+                attach_option("AZURE_SECRET", literal_node(secret)),
             ),
             "raw_alias": alias,
         }
@@ -645,7 +673,7 @@ class DuckDBMongoConnector(_DuckDBExtensionConnector):  # REQ-899
         # source's credentials are encoded into it.
         dsn = MongoConnection.from_source(source).url()
         return {
-            "attach": f"ATTACH {lit(dsn)} AS {ident('_src_' + source.id)} (TYPE mongo)",
+            "attach": attach(dsn, "_src_" + source.id, attach_option("TYPE", "mongo")),
             "raw_alias": f"_src_{source.id}",
         }
 
@@ -667,22 +695,26 @@ class DuckDBSnowflakeConnector(_DuckDBExtensionConnector):  # REQ-899
         host = resolve_secrets(source.host or "")
         suffix = ".snowflakecomputing.com"
         account = host[: -len(suffix)] if host.endswith(suffix) else host
-        options = [
-            "TYPE snowflake",
-            f"ACCOUNT {lit(account)}",
-            f"USER {lit(resolve_secrets(source.username or ''))}",
-            f"PASSWORD {lit(resolve_secrets(source.password or '', credential=True))}",
-            f"DATABASE {lit(resolve_secrets(source.database or ''))}",
+        options: list[tuple[str, Any]] = [
+            ("ACCOUNT", account),
+            ("USER", resolve_secrets(source.username or "")),
+            ("PASSWORD", resolve_secrets(source.password or "", credential=True)),
+            ("DATABASE", resolve_secrets(source.database or "")),
         ]
         for hint, option in (("warehouse", "WAREHOUSE"), ("role", "ROLE")):
             if source.federation_hints.get(hint):
-                options.append(f"{option} {lit(source.federation_hints[hint])}")
+                options.append((option, source.federation_hints[hint]))
         secret = f"sf_{source.id}"
         alias = f"_src_{source.id}"
         return {
-            "attach": (
-                f"CREATE OR REPLACE SECRET {ident(secret)} ({', '.join(options)}); "
-                f"ATTACH '' AS {ident(alias)} (TYPE snowflake, SECRET {ident(secret)}, READ_ONLY)"
+            "attach": secret_ddl(secret, "snowflake", options)
+            + "; "
+            + attach(
+                "",
+                alias,
+                attach_option("TYPE", "snowflake"),
+                attach_option("SECRET", name_node(secret)),
+                attach_option("READ_ONLY"),
             ),
             "raw_alias": alias,
         }
@@ -730,7 +762,7 @@ class DuckDBMotherDuckConnector(_DuckDBExtensionConnector):  # REQ-1998
             raise ValueError(f"Source {source.id!r}: name the MotherDuck database to attach")
         alias = f"_src_{source.id}"
         return {
-            "attach": f"ATTACH {lit('md:' + database)} AS {ident(alias)}",
+            "attach": attach("md:" + database, alias),
             "raw_alias": alias,
             "signs_in": "motherduck",
         }
@@ -748,9 +780,11 @@ class DuckDBBigQueryConnector(_DuckDBExtensionConnector):  # REQ-899
     def details(self, source: Source) -> dict:
         project = source.federation_hints["project"]
         return {
-            "attach": (
-                f"ATTACH {lit(bigquery_dsn(project))} AS {ident('_src_' + source.id)} "
-                "(TYPE bigquery, READ_ONLY)"
+            "attach": attach(
+                bigquery_dsn(project),
+                "_src_" + source.id,
+                attach_option("TYPE", "bigquery"),
+                attach_option("READ_ONLY"),
             ),
             "raw_alias": f"_src_{source.id}",
         }
@@ -769,7 +803,7 @@ class DuckDBFirebirdConnector(_DuckDBExtensionConnector):  # REQ-899
             raise ValueError(f"firebird source {source.id!r} has no path (the database file)")
         dsn = firebird_url(source.username, source.password, source.host, source.port, source.path)
         return {
-            "attach": f"ATTACH {lit(dsn)} AS {ident('_src_' + source.id)} (TYPE firebird)",
+            "attach": attach(dsn, "_src_" + source.id, attach_option("TYPE", "firebird")),
             "raw_alias": f"_src_{source.id}",
         }
 
@@ -804,9 +838,10 @@ class DuckDBGsheetsConnector(_DuckDBExtensionConnector):  # REQ-899
         details: dict[str, str] = {"view_ddl": _scan_view_ddl(source, "read_gsheet", sheet)}
         credentials = source.mapping.get("credentials_json")
         if credentials:
-            details["secret_ddl"] = (
-                f"CREATE OR REPLACE SECRET {ident('_gsheet_' + source.id)} "
-                f"(TYPE gsheet, PROVIDER key_file, FILEPATH {lit(credentials)})"
+            details["secret_ddl"] = secret_ddl(
+                "_gsheet_" + source.id,
+                "gsheet",
+                [("PROVIDER", exp.var("key_file")), ("FILEPATH", credentials)],
             )
         return details
 
@@ -827,7 +862,7 @@ class DuckDBAirportConnector(_DuckDBExtensionConnector):  # REQ-899
     def details(self, source: Source) -> dict:
         location = source.base_url or f"grpc://{source.host}:{source.port}"
         return {
-            "attach": f"ATTACH {lit(location)} AS {ident('_src_' + source.id)} (TYPE AIRPORT)",
+            "attach": attach(location, "_src_" + source.id, attach_option("TYPE", "AIRPORT")),
             "raw_alias": f"_src_{source.id}",
         }
 
@@ -991,7 +1026,7 @@ class PostgresFdwConnector(Connector):  # REQ-893
 
     def details(self, source: Source) -> dict:
         # local_schema/server are this connector's OWN internal staging names, private to this
-        # attach step -- they do NOT need to match fold_catalog_into_schema's convention. That
+        # attach step -- they do NOT need to match catalog_folded_into_schema's convention. That
         # reconciliation already happens one layer up, in PgFederationRuntime.attach_source
         # (provisa/federation/pg_runtime.py), which wraps whatever `remote =
         # "{local_schema}"."{table_name}"` this returns in a canonical
@@ -1013,14 +1048,16 @@ class PostgresFdwConnector(Connector):  # REQ-893
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER postgres_fdw "
-                f"OPTIONS (host {pg_lit(source.host)}, port {pg_lit(source.port)}, "
-                f"dbname {pg_lit(source.database)})",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (user {pg_lit(source.username)}, password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(remote_schema)} FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(
+                    server,
+                    "postgres_fdw",
+                    [("host", source.host), ("port", source.port), ("dbname", source.database)],
+                ),
+                fdw_user_mapping_ddl(
+                    server, [("user", source.username), ("password", source.password)]
+                ),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
             # What an engine-side copy of ONE table needs (replica_target.pg_statement_copy):
@@ -1028,12 +1065,15 @@ class PostgresFdwConnector(Connector):  # REQ-893
             # foreign table by.
             "server_ddl_for_copy": [
                 "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER postgres_fdw "
-                f"OPTIONS (host {pg_lit(source.host)}, port {pg_lit(source.port)}, "
-                f"dbname {pg_lit(source.database)})",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (user {pg_lit(source.username)}, password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
+                fdw_server_ddl(
+                    server,
+                    "postgres_fdw",
+                    [("host", source.host), ("port", source.port), ("dbname", source.database)],
+                ),
+                fdw_user_mapping_ddl(
+                    server, [("user", source.username), ("password", source.password)]
+                ),
+                pg_create_schema(local_schema),
             ],
             "server": server,
             "remote_schema": remote_schema,
@@ -1082,15 +1122,23 @@ class PgClickHouseFdwConnector(Connector):  # REQ-1870
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS pg_clickhouse",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER clickhouse_fdw "
-                f"OPTIONS (driver 'http', host {pg_lit(source.host)}, port {pg_lit(port)}, "
-                f"secure {pg_lit('on' if secure else 'off')}, dbname {pg_lit(remote_database)})",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (user {pg_lit(source.username or 'default')}, "
-                f"password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(remote_database)} FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(
+                    server,
+                    "clickhouse_fdw",
+                    [
+                        ("driver", "http"),
+                        ("host", source.host),
+                        ("port", port),
+                        ("secure", "on" if secure else "off"),
+                        ("dbname", remote_database),
+                    ],
+                ),
+                fdw_user_mapping_ddl(
+                    server,
+                    [("user", source.username or "default"), ("password", source.password)],
+                ),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(remote_database, server, local_schema),
             ],
             "local_schema": local_schema,
         }
@@ -1225,16 +1273,23 @@ class _PgPgwireConnector(Connector):  # REQ-1730
 
         ports = ensure_endpoint(source)  # starts (once) the source's bundled Calcite pgwire server
         password = sign_in_password(source)
-        pw = f", password {pg_lit(password)}" if password else ""
+        mapping: list[tuple[str, str | int]] = [("user", "provisa")]
+        if password:
+            mapping.append(("password", password))
         server = engine_attach_name("fdw_pgwire", attach_catalog(source))
         local_schema = engine_attach_name("fdw_pgwire", attach_catalog(source))
         server_ddl = [
             "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
-            f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER postgres_fdw "
-            f"OPTIONS (host {pg_lit(ports.pgwire_host)}, port {pg_lit(ports.pgwire_port)}, "
-            f"dbname 'provisa')",
-            f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-            f"OPTIONS (user 'provisa'{pw})",
+            fdw_server_ddl(
+                server,
+                "postgres_fdw",
+                [
+                    ("host", ports.pgwire_host),
+                    ("port", ports.pgwire_port),
+                    ("dbname", "provisa"),
+                ],
+            ),
+            fdw_user_mapping_ddl(server, mapping),
         ]
         if serves_table_schemas(source):
             # A server of several schemas (AskAmerica): one foreign schema per server schema,
@@ -1244,12 +1299,11 @@ class _PgPgwireConnector(Connector):  # REQ-1730
 
             schema = remote_schema(source, getattr(source, "schema_name", None))
             local_schema = f"{local_schema}_{schema}"
-            server_ddl.append(f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}")
+            server_ddl.append(pg_create_schema(local_schema))
             return {
                 "attach_ddl": [
                     *server_ddl,
-                    f"IMPORT FOREIGN SCHEMA {pg_ident(schema)} FROM SERVER {pg_ident(server)} "
-                    f"INTO {pg_ident(local_schema)}",
+                    import_foreign_schema_ddl(schema, server, local_schema),
                 ],
                 "local_schema": local_schema,
                 "server_ddl_for_copy": server_ddl,
@@ -1259,9 +1313,8 @@ class _PgPgwireConnector(Connector):  # REQ-1730
         return {
             "attach_ddl": [
                 *server_ddl,
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(schema_name(source))} "
-                f"FROM SERVER {pg_ident(server)} INTO {pg_ident(local_schema)}",
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(schema_name(source), server, local_schema),
             ],
             "local_schema": local_schema,
         }
@@ -1323,7 +1376,7 @@ class FileFdwConnector(Connector):  # REQ-893
         return {
             "server_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS file_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER file_fdw",
+                fdw_server_ddl(server, "file_fdw"),
             ],
             "server": server,
             "table_options": (
@@ -1359,11 +1412,9 @@ class SqliteFdwConnector(Connector):  # REQ-907
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS sqlite_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER sqlite_fdw "
-                f"OPTIONS (database {pg_lit(_located(source))})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA public FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(server, "sqlite_fdw", [("database", _located(source))]),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl("public", server, local_schema),
             ],
             "local_schema": local_schema,
         }
@@ -1399,13 +1450,12 @@ class MysqlFdwConnector(Connector):  # REQ-907
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS mysql_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER mysql_fdw "
-                f"OPTIONS (host {pg_lit(source.host)}, port {pg_lit(source.port)})",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (username {pg_lit(source.username)}, password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(remote_schema)} FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(server, "mysql_fdw", [("host", source.host), ("port", source.port)]),
+                fdw_user_mapping_ddl(
+                    server, [("username", source.username), ("password", source.password)]
+                ),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
         }
@@ -1440,14 +1490,21 @@ class TdsFdwConnector(Connector):  # REQ-900
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS tds_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER tds_fdw "
-                f"OPTIONS (servername {pg_lit(source.host)}, port {pg_lit(source.port)}, "
-                f"database {pg_lit(source.database)}, msg_handler 'notice')",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (username {pg_lit(source.username)}, password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(remote_schema)} FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(
+                    server,
+                    "tds_fdw",
+                    [
+                        ("servername", source.host),
+                        ("port", source.port),
+                        ("database", source.database),
+                        ("msg_handler", "notice"),
+                    ],
+                ),
+                fdw_user_mapping_ddl(
+                    server, [("username", source.username), ("password", source.password)]
+                ),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
         }
@@ -1483,13 +1540,16 @@ class OracleFdwConnector(Connector):  # REQ-900
         return {
             "attach_ddl": [
                 "CREATE EXTENSION IF NOT EXISTS oracle_fdw",
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER oracle_fdw "
-                f"OPTIONS (dbserver {pg_lit(f'//{source.host}:{source.port}/{source.database}')})",
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)} "
-                f"OPTIONS (user {pg_lit(source.username)}, password {pg_lit(source.password)})",
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(remote_schema)} FROM SERVER {pg_ident(server)} "
-                f"INTO {pg_ident(local_schema)}",
+                fdw_server_ddl(
+                    server,
+                    "oracle_fdw",
+                    [("dbserver", f"//{source.host}:{source.port}/{source.database}")],
+                ),
+                fdw_user_mapping_ddl(
+                    server, [("user", source.username), ("password", source.password)]
+                ),
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(remote_schema, server, local_schema),
             ],
             "local_schema": local_schema,
         }

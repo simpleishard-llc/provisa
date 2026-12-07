@@ -26,6 +26,7 @@ import pytest
 
 from provisa.core import request_deadline
 from provisa.core.sync_pool import BlockingPool, PoolTimeout
+from tests.bound_statements import authored, bound
 
 
 class _FakeCursor:
@@ -174,13 +175,18 @@ def _run_within_deadline(coro: Any) -> Any:
         return asyncio.run(coro)
 
 
+def _for(driver: Any, dialect: str, sql: str):  # noqa: ANN401 -- any direct driver
+    """``sql`` with the one value 1, written for ``driver``'s binding in ``dialect``."""
+    return bound(sql, [1], style=driver.bind_style, dialect=dialect)
+
+
 def test_mysql_execute_registers_deadline_cancel() -> None:
     from provisa.executor.drivers.mysql import MySQLDriver
 
     drv = MySQLDriver()
     conn = _FakeConn()
     _inject(drv, conn)
-    res = _run_within_deadline(drv.execute("SELECT id FROM t WHERE id = $1", [1]))
+    res = _run_within_deadline(drv.execute(_for(drv, "mysql", "SELECT id FROM t WHERE id = $1")))
     assert res.rows == [(1,)]
     assert conn.executed == ["SELECT id FROM t WHERE id = %s"]
     assert conn.cancel_registered == [True]
@@ -203,7 +209,7 @@ def test_sqlserver_execute_registers_deadline_cancel() -> None:
     drv = SQLServerDriver()
     conn = _FakeConn()
     _inject(drv, conn)
-    res = _run_within_deadline(drv.execute("SELECT id FROM t WHERE id = $1", [1]))
+    res = _run_within_deadline(drv.execute(_for(drv, "tsql", "SELECT id FROM t WHERE id = $1")))
     assert res.rows == [(1,)]
     assert conn.executed == ["SELECT id FROM t WHERE id = ?"]
     assert conn.cancel_registered == [True]
@@ -239,9 +245,9 @@ def test_oracle_execute_registers_deadline_cancel() -> None:
     drv = OracleDriver()
     conn = _OraConn()
     _inject(drv, conn)
-    res = _run_within_deadline(drv.execute("SELECT id FROM t WHERE id = $1", [1]))
+    res = _run_within_deadline(drv.execute(_for(drv, "oracle", "SELECT id FROM t WHERE id = $1")))
     assert res.column_names == ["id"]
-    assert conn.executed == ["SELECT id FROM t WHERE id = :1"]
+    assert conn.executed == ['SELECT "id" FROM "t" WHERE "id" = :1']
     assert conn.cancel_registered == [True]
 
 
@@ -287,7 +293,8 @@ def test_postgresql_execute_registers_deadline_cancel() -> None:
     conn = _PgConn()
     pool = _PgPool(conn)
     drv._pool = pool  # type: ignore[assignment]  # the surface execute() uses
-    res = _run_within_deadline(drv.execute("SELECT id FROM t WHERE n LIKE 'a%' AND id = $1", [1]))
+    statement = _for(drv, "postgres", "SELECT id FROM t WHERE n LIKE 'a%' AND id = $1")
+    res = _run_within_deadline(drv.execute(statement))
     # The pool wait is bounded by the request's remaining budget (here <= 30s, under 10s default).
     assert pool.timeouts and pool.timeouts[0] is not None and pool.timeouts[0] <= 10.0
     assert pool.returned == [conn]  # and it went back to the pool
@@ -313,7 +320,7 @@ def test_request_threads_share_one_driver_pool() -> None:
 
     def _req() -> None:
         barrier.wait(5)
-        asyncio.run(drv.execute("SELECT 1"))
+        asyncio.run(drv.execute(authored("SELECT 1")))
 
     threads = [threading.Thread(target=_req) for _ in range(4)]
     for t in threads:
@@ -371,7 +378,7 @@ def test_postgresql_ends_a_large_fetch_between_chunks_when_the_deadline_passes(m
 
     async def _request():
         with request_deadline.within(0.2):
-            return await drv.execute("SELECT id FROM t")
+            return await drv.execute(authored("SELECT id FROM t"))
 
     started = _time.monotonic()
     with pytest.raises(TimeoutError):

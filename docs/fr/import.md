@@ -4,7 +4,7 @@ Provisa peut convertir des métadonnées Hasura existantes en un `config.yaml` P
 
 ## Import interactif (Admin → Import Hasura Config) {: #interactive-import-admin-import-hasura-config }
 
-La surface d'administration exécute les mêmes convertisseurs : un import ne nécessite ni accès shell ni allers-retours de fichier de configuration. Requiert la capacité `org_settings` ; l'import atterrit dans l'organisation dans laquelle agit la session.
+La surface d'administration exécute les mêmes convertisseurs : un import ne nécessite ni accès shell ni allers-retours de fichier de configuration. Elle requiert la capacité `org_settings`, et l'import atterrit dans l'organisation dans laquelle agit la session.
 
 1. **Téléverser.** Choisissez un répertoire de métadonnées Hasura v2 zippé, un projet DDN zippé, un export de métadonnées consolidé (`.yaml`/`.json`, y compris l'enveloppe `{resource_version, metadata}` que retourne l'API de métadonnées), ou un unique fichier `.hml`. Laissez le format sur *Detect automatically* sauf si le téléversement est ambigu.
 2. **Associer les domaines** (optionnel). Chaque paire associe un schéma v2 ou un sous-graphe DDN à un domaine Provisa ; tout ce qui n'est pas associé conserve son nom d'origine.
@@ -92,11 +92,11 @@ L'aperçu renvoie les trois parties sous forme de listes. Le convertisseur en li
 | Noms de colonnes personnalisés (`column_config`, ou l'ancien `custom_column_names`) | repris | `alias` de la colonne. |
 | Noms de champs racines au-delà de `select` (`select_by_pk`, `select_aggregate`, `insert`, ...) | transposé | Signalés par leur nom. Provisa sert une table comme un seul champ : une lecture par clé est un filtre sur lui, un agrégat son champ `_aggregate`, une écriture sa mutation. Vérifiez que les requêtes de l'app ont cette forme. |
 | Relationship objet et tableau | repris | Une relation approuvée (`many-to-one` pour l'objet, `one-to-many` pour le tableau) dont le champ GraphQL est le nom de la relationship Hasura. Les cas qui diffèrent sont détaillés ci-dessous. |
-| Autorisation de select | repris | Autorisations de colonne (`visible_to`) et une règle de lignes. Un terme à variable de session (`X-Hasura-User-Id`) devient `current_setting('provisa.hasura_user_id')`, que la requête lie au moment de l'interrogation aux claims de l'identité ou aux attributs du membre. Une variable de session Hasura garde son propre nom ; `provisa.user_id` reste l'identité connectée. |
+| Autorisation de select | repris | Restrictions de colonne (`visible_to`) et une règle de lignes. Un terme à variable de session (`X-Hasura-User-Id`) devient `current_setting('provisa.hasura_user_id')`, que la requête lie au moment de l'interrogation aux claims de l'identité ou aux attributs du membre. Une variable de session Hasura garde son propre nom ; `provisa.user_id` reste l'identité connectée. |
 | Règle de lignes à travers une relationship | repris | Une sous-requête `EXISTS` sur la table liée. |
-| Autorisation d'insert, update et delete | repris | Autorisations d'écriture sur la table : une par rôle et par opération. `columns` deviennent les colonnes de l'autorisation, `filter` son `rows`, `check` son `check` et `set` ses presets. |
-| Rôle hérité d'un rôle | repris | Ce rôle comme `parent_role_id`. |
-| Rôle hérité de plusieurs rôles | transposé | Un rôle détenant l'union de leurs autorisations, écrite explicitement : un rôle Provisa a un seul parent. |
+| Autorisation d'insert, update et delete | repris | Restrictions d'écriture sur la table, une par rôle et par opération. `columns` deviennent les colonnes de l'autorisation, `filter` son `rows`, `check` son `check` et `set` ses presets. |
+| Rôle hérité d'un rôle | repris | Ce rôle dans `parents`. |
+| Rôle hérité de plusieurs rôles | transposé | Un rôle détenant l'union de leurs autorisations, écrite explicitement, car un rôle Provisa a un seul parent. |
 | Computed field | à refaire | Une colonne d'une vue sur la table. |
 | Fonction suivie | repris | Une commande ; voir ci-dessous. Sinon, à refaire. |
 | Action | transposé | Une commande qui appelle le handler de l'action. |
@@ -111,7 +111,7 @@ Cas des relationships :
 - **Plusieurs paires de colonnes.** Une relation Provisa joint sur une paire de colonnes. Une relationship qui joint sur plusieurs est signalée par un avertissement et n'est pas créée, mais les règles de lignes qui la traversent sont reprises.
 - **Colonne de clé étrangère seule.** Une relationship objet déclarée par `foreign_key_constraint_on: artist_id` ne nomme aucune cible dans l'export. Le convertisseur la résout par la relationship tableau inverse et avertit lorsqu'il n'y en a pas.
 
-Détails des autorisations d'écriture :
+Détails des restrictions d'écriture :
 
 - Un `filter` ou `check` vide signifie toutes les lignes, écrit `TRUE`.
 - Une valeur de `set` qui est une variable de session (`X-Hasura-User-Id`) devient un preset `session` de la variable de session correspondante (`X-Hasura-User-Id` devient `hasura_user_id`). Toute autre valeur devient un preset `literal`. Une colonne à preset ne figure pas aussi dans les colonnes de l'autorisation.

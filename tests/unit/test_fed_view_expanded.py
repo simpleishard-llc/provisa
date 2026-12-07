@@ -25,9 +25,10 @@ from unittest.mock import patch
 
 import duckdb
 import pytest
+import sqlglot
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 from provisa.executor.result import QueryResult
 from provisa.mongodb.pipeline_table import PipelineRead
 from provisa.mv.registry import MVRegistry
@@ -121,11 +122,12 @@ async def _route_expanded(views_read: tuple[int, ...]) -> list[dict]:
         patch("provisa.api_source.engine_cache.cache_location"),
     ):
         await _optimize_and_route(
-            _EXPANDED,
+            sqlglot.parse_one(_EXPANDED, read="postgres"),
             _EXPANDED,
             gov_ctx,
             ctx,
             _state(),
+            governed_tree=sqlglot.parse_one(_EXPANDED, read="postgres"),
             table_ids=(CUSTOMERS, RISK),
             views_read=views_read,
             nf_args={},

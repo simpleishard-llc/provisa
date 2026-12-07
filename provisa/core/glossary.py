@@ -53,6 +53,25 @@ TERM_EDGE_TYPES = (
     "ANTONYM_OF",
 )
 
+#: REQ-2281 rule 3 (amended 2026-12-03): the term edge types that produce entity edges, and so the
+#: only ones that take an optional alias, the name their entity edges are served under.
+ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
+#: REQ-2281 rule 3: a term edge's alias is a Cypher-convention relationship type, an upper snake
+#: case verb phrase read from its from term to its to term (WORKS_FOR).
+EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
+
+
+def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
+    """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
+    if alias is None:
+        return None
+    if rel_type not in ALIASED_EDGE_TYPES:
+        return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
+    if not EDGE_ALIAS.match(alias):
+        return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
+    return None
+
+
 # Fixed, curated expansion table for pervasive enterprise abbreviations. Deliberately
 # conservative: an ambiguous short form (st, min, no) stays as written rather than
 # guessing. 'key' and 'id' both expand to 'identifier' so key/id spellings of the same
@@ -174,6 +193,11 @@ _GENERIC_TERMS = frozenset(
 # (REQ-1582).
 _CONNECTIVE_TOKENS = frozenset({"by"})
 
+# Star-schema role prefixes (REQ-2141): a dimension or fact table's concept is the thing it
+# models, not the role itself — dim_pet and pet share the "pet" Class.  Defined once here;
+# table_concept strips a leading token in this set when more tokens remain.
+_STAR_SCHEMA_PREFIXES = frozenset({"dim", "dimension", "fact", "fct"})
+
 # Proxy tokens (post-expansion): a trailing one means the column carries a stand-in value
 # (key, code, index number) for the concept the preceding tokens name — drop it so the
 # term IS the concept. Compared after abbreviation expansion, so id/key/pk/sk arrive
@@ -222,6 +246,26 @@ def _name_suffix(tokens: "list[str]") -> int:
 # description" term is derived. Post-expansion (desc arrives as description).
 _DESCRIPTION_SUFFIXES = frozenset({"description", "notes", "comment", "comments", "summary"})
 
+# REQ-2281 (amended 2026-12-05): value-kind name suffixes -- a column whose last token (after
+# abbreviation expansion) is one of these is a value, never a name: *_at (created_at, ts →
+# timestamp), *_on (created_on), *_date (start_date), *_time (start_time), bare amount/count/
+# quantity/total/price, etc. Post-expansion: qty → quantity, tot → total, dt → date, ts →
+# timestamp, cnt → count, amt → amount.
+_VALUE_SUFFIXES = frozenset(
+    {
+        "at",
+        "on",
+        "date",
+        "time",
+        "timestamp",
+        "amount",
+        "count",
+        "quantity",
+        "total",
+        "price",
+    }
+)
+
 
 def _shed(tokens: "list[str]") -> "list[str]":
     """``tokens`` without their trailing proxy tokens, name-kind and description-kind suffixes,
@@ -240,13 +284,17 @@ def _shed(tokens: "list[str]") -> "list[str]":
 def name_role(physical_name: str) -> str | None:
     """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
     for a code, ``name`` for a name-kind suffix, ``attribute`` for a nickname (a person's first
-    name, not the thing's) or a description-kind suffix (REQ-1387 amended 2026-12-02); None when
-    the name says nothing. An id, key, index or reference names no role: there is no surrogate
-    role (REQ-2281 amended 2026-12-02), a row being located by its table's key."""
+    name, not the thing's), a description-kind suffix (REQ-1387 amended 2026-12-02), or a
+    value-kind suffix (REQ-2281 amended 2026-12-05: *_at, *_on, *_date, *_time, amount, count,
+    quantity, total, price, timestamp); None when the name says nothing. An id, key, index or
+    reference names no role: there is no surrogate role (REQ-2281 amended 2026-12-02), a row
+    being located by its table's key."""
     tokens = _phrase(physical_name, shed=False).split(" ")
     if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
         return "attribute"
     if tokens[-1] in _DESCRIPTION_SUFFIXES:
+        return "attribute"
+    if tokens[-1] in _VALUE_SUFFIXES:
         return "attribute"
     if _name_suffix(tokens):
         return "name"
@@ -286,7 +334,14 @@ def table_concept(table_name: str) -> str:
     concepts are "user" and "order". Keeping the tail would make the surrogate key on
     ``user_by_name`` normalize to "user name" and collide with the genuine ``users.name``
     attribute -- one term holding both a thing and one of its fields.
+
+    A leading star-schema role prefix (REQ-2141) is dropped when more tokens remain:
+    ``dim_pet`` and ``fact_pet_inquiries`` derive "pet" and "pet inquiry" so a dimension
+    or fact table shares the Class term of the table it models.
     """
+    words = _raw_words(table_name)
+    if len(words) > 1 and words[0] in _STAR_SCHEMA_PREFIXES:
+        table_name = "_".join(words[1:])
     tokens = _phrase(table_name, cut_at_connective=True).split(" ")
     tokens[-1] = singular(tokens[-1])  # REQ-194: dictionary singular
     return " ".join(tokens)

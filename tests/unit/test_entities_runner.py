@@ -19,6 +19,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import Exclusion, Grounding
 from provisa.entities.model import Entity
@@ -26,6 +27,7 @@ from provisa.entities.plans import EntityPlan, GroundedColumn
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
+from tests.helpers import store_ref
 
 PARTY = Entity(name="party")
 CRM = GroundedColumn(
@@ -35,7 +37,7 @@ CRM = GroundedColumn(
     Grounding(
         "crm",
         "customers",
-        '"src"."customers"',
+        exp.table_("customers", db="src", quoted=True),
         "email",
         "identifier",
         "email_address",
@@ -49,7 +51,7 @@ BILLING = GroundedColumn(
     Grounding(
         "billing",
         "accounts",
-        '"src"."accounts"',
+        exp.table_("accounts", db="src", quoted=True),
         "email",
         "identifier",
         "email_address",
@@ -75,10 +77,15 @@ class FakeRuntime:
         self.con = con
         self.executed: list[str] = []
 
-    def engine_physical(self, pg_sql: str) -> str:
+    def statement(self, pg_sql: str):
+        import sqlglot
+
+        return sqlglot.parse_one(pg_sql, read="postgres")
+
+    def engine_physical(self, tree) -> str:
         from provisa.transpiler.transpile import transpile
 
-        return transpile(pg_sql, "duckdb", generated=False)
+        return transpile(tree, "duckdb", generated=False)
 
     async def execute_engine(self, sql, params=None, *, authorization=None):
         assert authorization is not None
@@ -150,11 +157,11 @@ def test_a_refresh_builds_the_hub_and_each_domains_links_as_engine_sql(con):
     book = ScanBook()
     result = _run(_plan(), store, book, Signals())
     assert result.newly_built is True
-    hub = _hub_rows(con, store.ref(hub_table("party", 3)))
+    hub = _hub_rows(con, store_ref(store, hub_table("party", 3)))
     assert len(hub) == 1 and hub[0][2] is False
     for domain in ("crm", "billing"):
         links = con.execute(
-            f"SELECT entity, hub_key, score FROM {store.ref(link_table(domain))}"
+            f"SELECT entity, hub_key, score FROM {store_ref(store, link_table(domain))}"
         ).fetchall()
         assert links == [("party", hub[0][0], 1.0)]
     status = book.status("party")
@@ -171,11 +178,13 @@ def test_a_plans_found_values_are_resolved_into_the_hub(con):
     plan = EntityPlan(3, PARTY, [CRM, BILLING], [], found=(("widget pro", "Widget Pro"),))
     _run(plan, store, ScanBook(), Signals())
     hub = con.execute(
-        f"SELECT display_name FROM {store.ref(hub_table('party', 3))} ORDER BY display_name"
+        f"SELECT display_name FROM {store_ref(store, hub_table('party', 3))} ORDER BY display_name"
     ).fetchall()
     assert hub == [("Widget Pro",), (None,)]
     for domain in ("crm", "billing"):
-        raw = con.execute(f"SELECT raw_value FROM {store.ref(link_table(domain))}").fetchall()
+        raw = con.execute(
+            f"SELECT raw_value FROM {store_ref(store, link_table(domain))}"
+        ).fetchall()
         assert ("Widget Pro",) not in raw
 
 
@@ -200,11 +209,15 @@ def test_a_domain_whose_change_signal_did_not_move_is_not_rebuilt(con):
     _run(_plan(), store, book, signals, at="2026-11-30 11:00:00")
     billing = {
         r[0]
-        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('billing'))}").fetchall()
+        for r in con.execute(
+            f"SELECT raw_value FROM {store_ref(store, link_table('billing'))}"
+        ).fetchall()
     }
     crm = {
         r[0]
-        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('crm'))}").fetchall()
+        for r in con.execute(
+            f"SELECT raw_value FROM {store_ref(store, link_table('crm'))}"
+        ).fetchall()
     }
     assert billing == {"bob@x.com", "carol@x.com"}
     assert crm == {"Bob@X.com"}  # crm's signal did not move: its links were left as they were
@@ -220,7 +233,9 @@ def test_a_domain_with_no_signal_is_rebuilt_every_refresh(con):
     _run(_plan(), store, book, Signals(), at="2026-11-30 11:00:00")
     crm = {
         r[0]
-        for r in con.execute(f"SELECT raw_value FROM {store.ref(link_table('crm'))}").fetchall()
+        for r in con.execute(
+            f"SELECT raw_value FROM {store_ref(store, link_table('crm'))}"
+        ).fetchall()
     }
     assert crm == {"Bob@X.com", "dave@x.com"}
 
@@ -232,10 +247,10 @@ def test_an_exclusion_applies_at_the_next_refresh_though_no_signal_moved(con):
     signals = Signals()
     signals.by_domain = {"crm": "wm:1", "billing": "wm:1"}
     _run(_plan(), store, book, signals)
-    key = _hub_rows(con, store.ref(hub_table("party", 3)))[0][0]
+    key = _hub_rows(con, store_ref(store, hub_table("party", 3)))[0][0]
     excluded = Exclusion(key, "crm", "customers", "email", "Bob@X.com")
     _run(_plan([excluded]), store, book, signals, at="2026-11-30 11:00:00")
-    assert con.execute(f"SELECT * FROM {store.ref(link_table('crm'))}").fetchall() == []
+    assert con.execute(f"SELECT * FROM {store_ref(store, link_table('crm'))}").fetchall() == []
 
 
 def test_a_domain_that_stopped_feeding_the_entity_loses_its_links(con):
@@ -245,7 +260,7 @@ def test_a_domain_that_stopped_feeding_the_entity_loses_its_links(con):
     _run(_plan(), store, book, Signals())
     only_crm = EntityPlan(3, PARTY, [CRM], [])
     _run(only_crm, store, book, Signals(), at="2026-11-30 11:00:00")
-    assert con.execute(f"SELECT * FROM {store.ref(link_table('billing'))}").fetchall() == []
+    assert con.execute(f"SELECT * FROM {store_ref(store, link_table('billing'))}").fetchall() == []
 
 
 def test_a_failed_refresh_is_recorded_with_its_error(con):
@@ -288,14 +303,14 @@ def test_an_embedded_duckdb_store_is_written_through_its_broker(con, tmp_path: P
     store = BrokerStore(runtime, broker, reason="test")
     book = ScanBook()
     assert _run(_plan(), store, book, Signals()).newly_built is True
-    hub = broker.execute(f"SELECT hub_key, retired FROM {store.ref(hub_table('party', 3))}")
+    hub = broker.execute(f"SELECT hub_key, retired FROM {store_ref(store, hub_table('party', 3))}")
     assert [r[1] for r in hub] == [False]
-    links = broker.execute(f"SELECT raw_value, hub_key FROM {store.ref(link_table('crm'))}")
+    links = broker.execute(f"SELECT raw_value, hub_key FROM {store_ref(store, link_table('crm'))}")
     assert links == [("Bob@X.com", hub[0][0])]
     # The engine computed the observations from the sources; only the SELECT reached it.
     assert all(s.lstrip().upper().startswith("SELECT") for s in runtime.executed)
-    assert store.ref(link_table("crm")).startswith('mat_store."store"."')
-    assert LINK_TABLE in store.ref(link_table("crm"))
+    assert store_ref(store, link_table("crm")).startswith('mat_store."store"."')
+    assert LINK_TABLE in store_ref(store, link_table("crm"))
 
 
 def test_the_built_links_are_read_back_from_the_store(con, tmp_path: Path):
@@ -358,3 +373,66 @@ def test_an_exact_entity_needs_no_edit_distance(con):
     book = ScanBook()
     _run(_plan(), _engine_store(runtime), book, Signals())
     assert book.status("party").state == "built"
+
+
+# -- REQ-2281 (amended 2026-12-03): aliases from a sibling column of the name -------------------
+
+
+def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp_path: Path):
+    from provisa.entities.runner import read_column_aliases
+    from provisa.federation.materialize_broker import get_broker
+
+    con.execute("CREATE TABLE src.companies (id INTEGER, cname VARCHAR, aka VARCHAR[])")
+    con.execute(
+        "INSERT INTO src.companies VALUES (1, 'Acme Industries', ['ACME', 'AI']), "
+        "(2, 'Acme Labs', ['ACME'])"
+    )
+    plan = EntityPlan(
+        3,
+        PARTY,
+        [
+            GroundedColumn(
+                11,
+                "pg",
+                "public",
+                Grounding(
+                    "crm",
+                    "companies",
+                    exp.table_("companies", db="src", quoted=True),
+                    "cname",
+                    "name",
+                    key_columns=("id",),
+                ),
+            ),
+            GroundedColumn(
+                11,
+                "pg",
+                "public",
+                Grounding(
+                    "crm",
+                    "companies",
+                    exp.table_("companies", db="src", quoted=True),
+                    "aka",
+                    "alias",
+                    array=True,
+                    key_columns=("id",),
+                ),
+            ),
+        ],
+        [],
+    )
+    runtime = FakeRuntime(con)
+    for store in (
+        _engine_store(runtime),
+        BrokerStore(runtime, get_broker(str(tmp_path / "s.duckdb")), reason="test"),
+    ):
+        _run(plan, store, ScanBook(), Signals())
+        listed = asyncio.run(read_column_aliases(store, "party", ["crm"]))
+        assert [(a["alias"], a["canonical"], a["conflict"]) for a in listed] == [
+            ("acme", "acme industries", True),
+            ("acme", "acme labs", True),
+            ("ai", "acme industries", False),
+        ]
+        assert {(a["domain_id"], a["table_name"], a["column_name"]) for a in listed} == {
+            ("crm", "companies", "aka")
+        }

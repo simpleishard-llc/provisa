@@ -250,13 +250,60 @@ class Cardinality(str, Enum):
 
 
 class RelationKind(str, Enum):  # REQ-2371
-    """What a relationship means. ``identity``: its referencing column names the same thing the
-    column it references names (a crosswalk, or billing.customer_id naming the customer
-    crm.customers.id names). ``association``: it relates two different things (customers.sub to
-    customers.id, two customers; an order that is itself an entity to its customer)."""
+    """What a relationship means, each kind standardizing what may be inferred from it (REQ-2371,
+    amended 2026-12-03, four kinds for inference).
+
+    ``identity``: its referencing column names the same thing the column it references names (a
+    crosswalk, or billing.customer_id naming the customer crm.customers.id names): equivalence,
+    symmetric and transitive. ``lookup``: many-to-one onto the referenced table's key, the
+    referenced row a value of the referencing row (a status code to its label): functional, never
+    an edge. ``hierarchical``: the row on the one side is the parent or container of the row on
+    the many side (:func:`hierarchy_parent_end`): transitive and acyclic. ``related``: two
+    different things, with nothing inferred beyond the edge."""
 
     identity = "identity"
-    association = "association"
+    lookup = "lookup"
+    hierarchical = "hierarchical"
+    related = "related"
+
+
+#: REQ-2371 (amended 2026-12-03): the kinds whose relationships relate two different things, the
+#: two association used to be: entity resolution offers them as entity edges.
+EDGE_KINDS: frozenset[RelationKind] = frozenset({RelationKind.hierarchical, RelationKind.related})
+
+
+class HierarchyRefused(ValueError):
+    """REQ-2371 (amended 2026-12-03): a one-to-one relationship cannot be hierarchical, since
+    neither end is the one side; refused by name."""
+
+    def __init__(self, relationship_id: str) -> None:
+        self.relationship_id = relationship_id
+        super().__init__(
+            f"relationship {relationship_id!r}: a one-to-one relationship cannot be "
+            "hierarchical, since neither end is the one side that is the parent"
+        )
+
+
+def hierarchy_refused(kind: "RelationKind | None", cardinality: "Cardinality | str") -> bool:
+    """Whether ``kind`` is refused for a relationship of ``cardinality``: hierarchical on a
+    one-to-one."""
+    return kind is RelationKind.hierarchical and Cardinality(cardinality) is Cardinality.one_to_one
+
+
+def hierarchy_parent_end(cardinality: "Cardinality | str", *, junction: bool) -> str:
+    """REQ-2371 (amended 2026-12-03, cardinality gives the hierarchy's direction): which end of a
+    hierarchical relationship holds the parent, ``"source"`` or ``"target"``. The one side is the
+    parent whichever way the relationship is declared: the target of a many-to-one, the source of
+    a one-to-many. A junction-backed one's via target column is the parent, so its target end.
+    A one-to-one has no one side and is refused (:class:`HierarchyRefused`)."""
+    if junction:
+        return "target"
+    card = Cardinality(cardinality)
+    if card is Cardinality.many_to_one:
+        return "target"
+    if card is Cardinality.one_to_many:
+        return "source"
+    raise ValueError("a one-to-one relationship has no parent end")
 
 
 _SAFE_ID_PATTERN = re.compile(r"^[a-zA-Z][a-zA-Z0-9_-]*$")
@@ -924,6 +971,9 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
 
     to: str
     rel_type: str = "KIND_OF"
+    #: REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+    #: name, upper snake case.
+    alias: str | None = None
 
     @field_validator("rel_type")
     @classmethod
@@ -933,6 +983,15 @@ class GlossaryTermEdgeConfig(BaseModel):  # REQ-1641
         if v not in TERM_EDGE_TYPES:
             raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
         return v
+
+    @model_validator(mode="after")
+    def _alias_fits(self) -> "GlossaryTermEdgeConfig":
+        from provisa.core.glossary import edge_alias_refusal
+
+        refused = edge_alias_refusal(self.rel_type, self.alias)
+        if refused is not None:
+            raise ValueError(refused)
+        return self
 
 
 class GlossaryTermDeprecation(BaseModel):  # REQ-2144
@@ -952,6 +1011,73 @@ class GlossaryTermRetirement(BaseModel):  # REQ-2144
 
     reason: str = Field(min_length=1)
     successor: str | None = None
+
+
+class EntityGroundingConfig(BaseModel):  # REQ-2281
+    """A column grounded to an entity's term, with its confirmed role: a table by its virtual name
+    (alias, else table name, as a relationship names it), the column, the role, the key space (an
+    identifier's kind, an attribute's name), an attribute's survivorship rule and a delimited alias
+    column's separator. ``term`` names a narrower term (a kind of the entity's) the column grounds
+    instead; unset, the entity's own."""
+
+    table: str
+    column: str
+    role: str
+    key_space: str | None = None
+    survivorship: str | None = None
+    term: str | None = None
+    # REQ-2281 (amended 2026-12-03, column aliases): a delimited alias column's separator, the
+    # literal its text is split on. Only an alias grounding on a text column states one; confirming
+    # the role refuses it by name otherwise (provisa.entities.groundings.confirm_role).
+    separator: str | None = None
+
+
+class EntityColumnConfig(BaseModel):  # REQ-2281
+    """A canonical source of an entity: one of its name or identifier groundings."""
+
+    table: str
+    column: str
+
+
+class EntityAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    canonical: str
+
+
+class EntityNegativeAliasConfig(BaseModel):  # REQ-2281
+    alias: str
+    reason: str
+
+
+class EntityBlockConfig(
+    BaseModel
+):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
+    """The entity block of a class term: the entity is not a separate model object but a property
+    of its term, whose name it shares. The block holds its kind, groundings and their roles,
+    authoritative (canonical) sources, normalization rules, aliases and negative aliases,
+    thresholds, blocking and closed setting. A load writes it through the entities store, the path
+    the admin API takes (provisa.entities.declared)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # REQ-2281 (amended 2026-12-03): resolved (matched from its groundings) or keyed (amendment
+    # cddda6318b: recognized by its authoritative source's key, a grounding with role "key").
+    kind: Literal["resolved", "keyed"] = "resolved"
+    groundings: list[EntityGroundingConfig] = Field(default_factory=list)
+    canonical: list[EntityColumnConfig] = Field(default_factory=list)
+    # {"name": [rules], "identifier": {kind: [rules]}}; a role left out keeps the requirement's.
+    normalization: dict[str, Any] | None = None
+    aliases: list[EntityAliasConfig] = Field(default_factory=list)
+    negative_aliases: list[EntityNegativeAliasConfig] = Field(default_factory=list)
+    disclosure: str = "count"
+    survivorship: str = "most_complete"
+    fuzzy_threshold: float | None = None
+    name_frequency_threshold: float | None = None
+    # REQ-2374: unset blocks by the roles' default keys.
+    blocking_keys: list[str] | None = None
+    # REQ-2374: unset takes the entity's design default (entities.model.DEFAULT_BLOCK_SIZE_LIMIT).
+    block_size_limit: int | None = None
+    closed: bool = False
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641
@@ -978,6 +1104,8 @@ class GlossaryTermConfig(BaseModel):  # REQ-1641
     deprecate: GlossaryTermDeprecation | None = None
     retire: GlossaryTermRetirement | None = None
     restore: bool = False
+    # REQ-2281 (amended 2026-12-03): the term's entity, when it is one.
+    entity: EntityBlockConfig | None = None
 
     @model_validator(mode="after")
     def _one_status_action(self) -> "GlossaryTermConfig":
@@ -1798,6 +1926,16 @@ class UniqueConstraint(BaseModel):  # REQ-1093
     columns: list[str]
 
 
+class ComputedColumn(BaseModel):  # REQ-2378
+    """A computed column of a registered table: a name and a scalar SQL (PostgreSQL) expression
+    over that row's own columns, which may name another computed column of the same table. It is
+    read-only. Checked against the table's columns when the table is saved
+    (provisa.core.computed_columns.check)."""
+
+    name: str
+    expression: str
+
+
 class LiveOutputConfig(BaseModel):  # REQ-565, REQ-286
     """Single output destination for a live query (SSE fanout or Kafka output).
 
@@ -2015,6 +2153,8 @@ class Table(
     # source introspection and editable in the admin "Uniques" panel. Distinct from
     # is_alternate_key (FK-derived, per-column); this is the declared-constraint source of truth.
     unique_constraints: list[UniqueConstraint] = Field(default_factory=list)
+    # REQ-2378: computed columns -- each a scalar SQL expression over the row's own columns.
+    computed_columns: list[ComputedColumn] = Field(default_factory=list)
     # REQ-119: JSONB field promotions → PG generated columns. Each entry:
     # {jsonb_column, field (dot-path), target_column, target_type}.
     promotions: list[dict] = Field(default_factory=list)
@@ -2402,6 +2542,18 @@ class Table(
         return self
 
     @model_validator(mode="after")
+    def _validate_computed_columns(self) -> "Table":  # REQ-2378
+        if self.computed_columns:
+            from provisa.core.computed_columns import check
+
+            check(
+                self.table_name,
+                [(c.name, c.expression) for c in self.computed_columns],
+                [c.name for c in self.columns if not c.native_filter_type],
+            )
+        return self
+
+    @model_validator(mode="after")
     def _validate_root_fields(self) -> "Table":  # REQ-194, REQ-627
         from provisa.compiler.naming import CUSTOM_ROOT_FIELDS
 
@@ -2628,6 +2780,9 @@ class Relationship(BaseModel):  # REQ-019, REQ-020, REQ-158, REQ-159, REQ-399, R
             raise ValueError(
                 f"relationship {self.id!r}: relation_kind_confirmed needs a relation_kind"
             )
+        # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent.
+        if hierarchy_refused(self.relation_kind, self.cardinality):
+            raise HierarchyRefused(self.id)
         return self
 
     @property

@@ -17,15 +17,16 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.bitemporal import request_as_of
 from provisa.mv.bitemporal_tables import (
     VersionedTable,
-    read_versions,
-    version_read_sql,
+    version_read,
     versioned_tables,
 )
+from tests.sql_text import read_versions
 
 # A payment of 100 for 3 Oct, corrected to 120 on 5 Oct (a new row, same payment_id), and one of
 # 50 for 4 Oct recorded on 4 Oct.
@@ -53,9 +54,12 @@ def ledger():
     con.close()
 
 
+_PAYMENTS = exp.table_("payments", db="fin", quoted=True)
+
+
 def _read(con, as_of=None, as_recorded=None) -> dict[str, int]:
     travel = request_as_of(as_of, as_recorded)
-    sql = version_read_sql('"fin"."payments"', _TABLE, _COLUMNS, travel)
+    sql = version_read(_PAYMENTS, _TABLE, _COLUMNS, travel).sql(dialect="duckdb")
     return {p: a for p, a in con.execute(f"SELECT payment_id, amount FROM ({sql}) t").fetchall()}
 
 
@@ -76,7 +80,7 @@ def test_as_recorded_answers_what_was_known_then(ledger):
 
 def test_a_range_answers_every_version_whose_valid_time_falls_in_it(ledger):
     travel = request_as_of("2026-10-03/2026-10-04", None)
-    sql = version_read_sql('"fin"."payments"', _TABLE, _COLUMNS, travel)
+    sql = version_read(_PAYMENTS, _TABLE, _COLUMNS, travel).sql(dialect="duckdb")
     rows = ledger.execute(f"SELECT payment_id, amount FROM ({sql}) t ORDER BY amount").fetchall()
     assert rows == [("p1", 100), ("p1", 120)]
 

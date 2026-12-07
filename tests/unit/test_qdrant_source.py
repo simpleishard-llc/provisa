@@ -356,7 +356,7 @@ async def test_a_point_whose_payload_is_not_its_columns_type_is_refused_naming_i
 async def test_a_search_with_a_ttl_of_its_own_is_landed_under_its_arguments():
     """A search is parameterized: its rows are kept only when the table sets a TTL of its own,
     and then under the arguments that read them (REQ-1986)."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.api_source.engine_cache import CacheLocation
     from provisa.mongodb.pipeline_table import PipelineRead
 
@@ -396,7 +396,7 @@ async def test_a_search_with_a_ttl_of_its_own_is_landed_under_its_arguments():
 async def test_a_search_with_no_ttl_of_its_own_is_read_live_for_the_statement_alone():
     """REQ-1986: whatever its source or the organisation keeps, a search with no TTL of its own
     is read for each statement and handed to it inline: nothing is landed, kept or reused."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
     from provisa.mongodb.pipeline_table import PipelineRead
 
     table = _state_table(_SEARCH, *_ARGS)
@@ -425,7 +425,7 @@ async def test_a_search_with_no_ttl_of_its_own_is_read_live_for_the_statement_al
 
 
 async def test_a_search_left_without_its_query_is_refused_before_any_read():
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     state = SimpleNamespace(
         hot_manager=None,

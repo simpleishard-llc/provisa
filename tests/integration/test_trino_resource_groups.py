@@ -23,6 +23,7 @@ import uuid
 
 import pytest
 import trino
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -92,7 +93,10 @@ def test_the_arrow_flight_path_runs_in_its_one_shared_group():
         host="localhost", port=int(os.environ["ZAYCHIK_PORT"]), user="provisa"
     )
     try:
-        assert execute_trino_flight_arrow(conn, f"SELECT '{tag}' AS t", None).num_rows == 1
+        assert (
+            execute_trino_flight_arrow(conn, authored(f"SELECT '{tag}' AS t", "trino")).num_rows
+            == 1
+        )
     finally:
         conn.close()
     probe = _connect("itest", None).cursor()

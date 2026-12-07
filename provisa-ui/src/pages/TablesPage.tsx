@@ -1028,8 +1028,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         </div>
         <ViewDefinitionForm
           editing={editingViewDef}
-          tables={tables}
-          relationships={relationships}
           domainHints={domainHints}
           updateTable={updateTable}
           onContinue={startCreating}
@@ -1067,8 +1065,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     ) : showViewForm && viewsOnly ? (
       <ViewDefinitionForm
         editing={null}
-        tables={tables}
-        relationships={relationships}
         domainHints={domainHints}
         updateTable={updateTable}
         onContinue={startCreating}

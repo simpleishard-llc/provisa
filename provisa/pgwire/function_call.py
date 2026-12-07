@@ -44,7 +44,9 @@ def _literal_value(node):
     return node.sql()  # fall back to the rendered SQL for anything exotic
 
 
-def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] | None:
+def detect_sql_function_call(
+    sql: str, state, role_id: str, params: list | None = None
+) -> tuple[str, list] | None:
     """Return (registered function name, positional arg values) for a STANDALONE function-call SELECT.
 
     Handles only the direct forms where the command IS the whole query: ``SELECT fn(args)`` (scalar)
@@ -71,6 +73,18 @@ def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] 
 
     try:
         tree = sqlglot.parse_one(sql, dialect="postgres")
+        # REQ-1008 (amended 2026-12-02): a change is called CALL provisa.<name>(...) in SQL as in
+        # Cypher. sqlglot keeps a CALL's call as the client wrote it, unread: it is read here,
+        # and answered as the scalar form SELECT provisa.<name>(...).
+        if isinstance(tree, exp.Command) and tree.name.upper() == "CALL":
+            from sqlglot.dialects.dialect import Dialect
+
+            postgres = Dialect.get_or_raise("postgres")
+            written = tree.expression.name
+            called = postgres.parser().parse(postgres.tokenize(written), written)
+            if len(called) != 1 or called[0] is None:
+                return None
+            tree = exp.select(called[0])
     except (SqlglotError, RecursionError):
         return None
     from provisa.executor.command_localize import called_name
@@ -102,7 +116,23 @@ def detect_sql_function_call(sql: str, state, role_id: str) -> tuple[str, list] 
     # REQ-2168: written as its SQL command binding; answered as the command it names.
     called = called_name(node, callables)
     assert called is not None  # selected above
-    return callables[called]["name"], [_literal_value(a) for a in node.expressions]
+    return callables[called]["name"], [_argument(a, params) for a in node.expressions]
+
+
+def _argument(node, params: list | None):
+    """A call's argument as a value: a ``$N`` parameter is the value bound to it, read as its
+    literal would be (REQ-913: bound on the tree, never substituted into the text)."""
+    import sqlglot.expressions as exp
+
+    if isinstance(node, exp.Parameter):
+        from provisa.compiler.params import ParametersDoNotFit
+        from provisa.compiler.sql_literals import literal_expr
+
+        number = int(node.name)
+        if params is None or not 1 <= number <= len(params):
+            raise ParametersDoNotFit(f"placeholder ${number} has no value")
+        return _literal_value(literal_expr(params[number - 1]))
+    return _literal_value(node)
 
 
 def rows_to_query_result(rows: list[dict]) -> QueryResult:
@@ -113,13 +143,15 @@ def rows_to_query_result(rows: list[dict]) -> QueryResult:
     return QueryResult(rows=[tuple(r.get(c) for c in cols) for r in rows], column_names=cols)
 
 
-async def maybe_invoke_registered_function(sql: str, role_id: str, state):
+async def maybe_invoke_registered_function(
+    sql: str, role_id: str, state, params: list | None = None
+):
     """If *sql* is a registered-function-call SELECT, run it via the shared executor.
 
     Returns a QueryResult, or None to signal the caller should fall through to normal
     governance/routing. The command admission is the executor's (REQ-869).
     """
-    hit = detect_sql_function_call(sql, state, role_id)
+    hit = detect_sql_function_call(sql, state, role_id, params)
     if hit is None:
         return None
     from provisa.api.data.action_exec import bind_command_args, invoke_tracked_function

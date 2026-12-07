@@ -28,7 +28,22 @@ heuristics:
   ``dml`` (or ends ``_query``/``_stmt``/``_template``). A call to ``.sql(...)`` is rendered SQL.
 - **Messages are not SQL.** An f-string, format or concatenation inside a ``raise``, an
   ``assert`` message, a logging call (``log``/``logger``/``logging``... ``.debug/.info/...``),
-  ``warnings.warn``, or a ``__repr__``/``__str__`` is a message, never flagged.
+  ``warnings.warn``, a pgwire CommandComplete tag (``send_command_complete``,
+  :data:`_PROTOCOL_MESSAGES`), or a ``__repr__``/``__str__`` is a message, never flagged. So is a docstring
+  set by assignment (``f.__doc__ = ...``) and the prose field of a polyfill grid record
+  (:data:`MESSAGE_FIELDS`: a ``Refusal``'s message, a ``Feature``'s summary, a ``Limitation``'s
+  text), each a sentence a person reads and no engine runs.
+- **A data-type spelling is not SQL.** An f-string that is only a data-type name with its
+  parameters (``f"decimal({precision},{scale})"``, ``f"timestamp({params[0]})"``,
+  ``f"array({data_type})"``) spells a model column's type, not a statement: its name is one of
+  :data:`TYPE_NAMES`, it has no other text, and each parameter is an integer literal or an
+  expression over names that read as type parameters (``_TYPE_PARAM``). A spelling inside a
+  statement's keywords (``CAST(x AS decimal(...))``), over SQL text or a value
+  (``array({inner_sql})``, ``array({col})``), or a call to any other function stays flagged.
+- **Text in another language is not SQL.** Each scope of :data:`NON_SQL` writes or reads text in
+  another query, diagram or message language (SPARQL, Cypher, Mermaid, XPath, a pgwire tag, a JSON
+  request body) whose words or names overlap SQL's keywords or SQL-named values;
+  its sites are not flagged. Each entry names the language and why the text is not SQL.
 
 Kinds of site:
 
@@ -89,6 +104,18 @@ PIPELINE_PACKAGES = (
     "provisa/cypher",
     "provisa/gql",
     "provisa/sparql",
+    # The connector packages (docs/arch/connector-read-tree.md: text only at a process boundary).
+    "provisa/qdrant",
+    "provisa/codesource",
+    "provisa/codehost",
+    "provisa/jdbc_source",
+    "provisa/kafka",
+    "provisa/api/data/materialization.py",
+    # REQ-913 (amended 2026-12-05, 7423922394): the entity builders, the vector search and the
+    # reference library build their engine statements as trees too.
+    "provisa/entities",
+    "provisa/vector",
+    "provisa/reference_library",
 )
 
 # Source-native query text (Cypher for a graph source, SPARQL for an endpoint, a source's own SQL
@@ -108,6 +135,120 @@ EXCLUDED_PREFIXES = (
     "provisa/gql/mistakes.py",
 )
 
+
+@dataclass(frozen=True)
+class NonSql:
+    """A scope whose flagged text is in another language than SQL. ``kinds``: only these kinds of
+    site (None: every kind), so a SQL site in the same scope is still flagged. ``target``: only a
+    site in a statement assigning this name. ``scope`` matches the site's scope and any scope
+    nested in it."""
+
+    path: str
+    scope: str
+    language: str
+    why: str
+    kinds: frozenset[str] | None = None
+    target: str | None = None
+
+    def covers(self, path: str, scope: str, kind: str, assigned: frozenset[str]) -> bool:
+        return (
+            path == self.path
+            and (scope == self.scope or scope.startswith(self.scope + "."))
+            and (self.kinds is None or kind in self.kinds)
+            and (self.target is None or self.target in assigned)
+        )
+
+
+NON_SQL: tuple[NonSql, ...] = (
+    NonSql(
+        "provisa/reference_library/extract.py",
+        "_read_html",
+        "XPath",
+        "writes the XPath predicate (self::script or self::style ...) selecting the HTML elements a "
+        "document drops before its text is read; no engine reads it",
+    ),
+    NonSql(
+        "provisa/sparql/pushdown.py",
+        "_filter",
+        "SPARQL",
+        "writes one SPARQL FILTER expression (STR(?var), ?var IN (...)) sent to a SPARQL endpoint",
+    ),
+    NonSql(
+        "provisa/sparql/pushdown.py",
+        "narrowed_query",
+        "SPARQL",
+        "reads the endpoint's SPARQL query template's prologue and writes the narrowed SPARQL query "
+        "(SELECT * WHERE { ... } FILTER(...) LIMIT n); a parse of SQL text in its scope "
+        "(parse-text) stays flagged",
+        kinds=frozenset({"fstring", "regex-read"}),
+    ),
+    NonSql(
+        "provisa/executor/explain.py",
+        "build_explain_mermaid",
+        "Mermaid",
+        "writes a Mermaid flowchart of the plan for the UI to draw; no engine reads it",
+    ),
+    NonSql(
+        "provisa/executor/plan_stats.py",
+        "build_plan_mermaid",
+        "Mermaid",
+        "writes a Mermaid flowchart of the plan for the UI to draw; no engine reads it",
+    ),
+    NonSql(
+        "provisa/cypher/merge_writer.py",
+        "written_merge",
+        "Cypher",
+        "writes the Cypher read (MATCH ... RETURN v.p AS key) of a MERGE's leading MATCHes, run by "
+        "the Cypher reader",
+    ),
+    NonSql(
+        "provisa/cypher/merge_writer.py",
+        "_merge_part",
+        "Cypher",
+        "the RETURN items (v.p AS key) of the Cypher read of a MERGE pattern; any SQL text in the "
+        "same function stays flagged",
+        kinds=frozenset({"fstring"}),
+        target="returned",
+    ),
+    NonSql(
+        "provisa/cypher/write_translator.py",
+        "_reads_apart",
+        "Cypher",
+        "writes each unrelated MATCH pattern's own Cypher read (MATCH ... WHERE ...) of a MERGE",
+    ),
+    NonSql(
+        "provisa/codehost/pgfront.py",
+        "ArrowResult.status",
+        "pgwire",
+        "the CommandComplete tag (SELECT n) the sidecar reports for a read's rows; no engine reads it",
+    ),
+    NonSql(
+        "provisa/codesource/service_ops.py",
+        "metric",
+        "JSON",
+        "matches a metric's name from a developer service's JSON request body, which is not SQL",
+        kinds=frozenset({"regex-read"}),
+    ),
+    NonSql(
+        "provisa/codesource/service_ops.py",
+        "audit",
+        "JSON",
+        "matches an audit event's name from a developer service's JSON request body, not SQL",
+        kinds=frozenset({"regex-read"}),
+    ),
+)
+
+#: The prose field of each polyfill grid record (``provisa.transpiler.polyfill``): the record's
+#: name, and the field's position and keyword. The field is a sentence a person reads (a refused
+#: client's message, a feature's documented summary, a limitation's documented text); no engine
+#: runs it, so text there is a message, as in a ``raise``.
+MESSAGE_FIELDS: dict[str, tuple[int, str]] = {
+    "Refusal": (1, "message"),
+    "Feature": (2, "summary"),
+    "Limitation": (0, "text"),
+}
+_MESSAGE_MODULE = "provisa.transpiler.polyfill"
+
 _KEYWORDS = (
     "SELECT|FROM|WHERE|JOIN|INSERT|UPDATE|DELETE|MERGE|GROUP BY|ORDER BY|HAVING|LIMIT|OFFSET|UNION|"
     "INTERSECT|EXCEPT|CASE|WHEN|THEN|ELSE|END|CAST|TRY_CAST|COALESCE|NULLIF|AND|OR|NOT|NULL|IS|IN|"
@@ -126,6 +267,9 @@ _SQL_NAME = re.compile(
 _CONSTANT_NAME = re.compile(r"^_?[A-Z][A-Z0-9_]*$")
 _LOG_METHODS = {"debug", "info", "warning", "warn", "error", "exception", "critical", "log"}
 _LOG_OWNERS = re.compile(r"^_?(log|logger|logging|LOG|LOGGER|_logger|log_|warnings)$")
+#: Calls whose argument is a wire protocol message, not a statement: a pgwire CommandComplete tag
+#: (``SELECT n``) names the command a result answers; no engine reads it.
+_PROTOCOL_MESSAGES = {"send_command_complete"}
 _REGEX_EDIT = {"sub", "subn"}
 _REGEX_READ = {"search", "match", "fullmatch", "findall", "finditer", "split"}
 _PARSE_FUNCS = {"parse_one", "maybe_parse", "transpile"}
@@ -133,6 +277,21 @@ _STR_METHODS = {
     "upper", "lower", "split", "rsplit", "startswith", "endswith", "strip", "lstrip", "rstrip",
     "find", "index", "count", "partition", "rpartition", "casefold", "replace",
 }  # fmt: skip
+#: Data-type names a model spells with parameters (``decimal(p,s)``, ``array(t)``); see
+#: :func:`_type_spelling`.
+TYPE_NAMES = frozenset(
+    {"decimal", "numeric", "array", "map", "timestamp", "time", "varchar", "char", "varbinary"}
+)
+_HOLE = "\x00"  # a placeholder's place in a type spelling's text
+_TYPE_ARG = rf"(?:{_HOLE}|\d+)"
+_TYPE_SPELLING = re.compile(
+    rf"\s*(?:{'|'.join(sorted(TYPE_NAMES))})\s*\(\s*{_TYPE_ARG}(?:\s*,\s*{_TYPE_ARG})*\s*\)\s*",
+    re.IGNORECASE,
+)
+#: A name reading as a type parameter: a data type, a precision, scale or length, or the parameter
+#: tuple of a parsed type.
+_TYPE_PARAM = re.compile(r"(^|_)(type|precision|scale|length|width|params?)$", re.IGNORECASE)
+_TYPE_PARAM_FUNCS = {"min", "max", "int", "str"}
 _MARKER = re.compile(r"REQ-913:\s*([A-Za-z][A-Za-z-]*)\W+(.*)$")
 
 
@@ -148,12 +307,50 @@ def _prose(text: str) -> bool:
     return bool(_PROSE.search(text))
 
 
-def _fstring_shaped(node: ast.JoinedStr) -> bool:
+def _type_param(node: ast.AST) -> bool:
+    """Whether a placeholder of a type spelling is a type parameter: an integer, a constant, a
+    name reading as a type parameter, an item of one, or ``min``/``max``/``int``/``str`` of those."""
+    if isinstance(node, ast.Constant):
+        return isinstance(node.value, int) and not isinstance(node.value, bool)
+    if isinstance(node, ast.Subscript):
+        return _type_param(node.value)
+    if isinstance(node, ast.Call):
+        return (
+            isinstance(node.func, ast.Name)
+            and node.func.id in _TYPE_PARAM_FUNCS
+            and not node.keywords
+            and bool(node.args)
+            and all(_type_param(a) for a in node.args)
+        )
+    name = _name_of(node)
+    return bool(name and (_TYPE_PARAM.search(name) or _CONSTANT_NAME.match(name)))
+
+
+def _type_spelling(node: ast.JoinedStr, tainted: frozenset[str] | set[str]) -> bool:
+    """Whether an f-string is only a data-type name with its parameters (see the module
+    docstring): no keyword, no other text, and every placeholder a type parameter that is not
+    SQL text."""
+    text = ""
+    for part in node.values:
+        if isinstance(part, ast.Constant) and isinstance(part.value, str):
+            text += part.value
+        elif isinstance(part, ast.FormattedValue):
+            if part.format_spec is not None or not _type_param(part.value):
+                return False
+            if any(isinstance(n, ast.Name) and n.id in tainted for n in ast.walk(part.value)):
+                return False
+            text += _HOLE
+        else:
+            return False
+    return bool(_TYPE_SPELLING.fullmatch(text))
+
+
+def _fstring_shaped(node: ast.JoinedStr, tainted: frozenset[str] | set[str] = frozenset()) -> bool:
     parts = node.values
     literal = "".join(
         p.value for p in parts if isinstance(p, ast.Constant) and isinstance(p.value, str)
     )
-    if _prose(literal):
+    if _prose(literal) or _type_spelling(node, tainted):
         return False
     for i, part in enumerate(parts):
         if isinstance(part, ast.Constant) and isinstance(part.value, str):
@@ -192,7 +389,7 @@ def _is_sql_text(node: ast.AST, tainted: frozenset[str] | set[str] = frozenset()
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return sql_shaped(node.value)
     if isinstance(node, ast.JoinedStr):
-        return _fstring_shaped(node)
+        return _fstring_shaped(node, tainted)
     name = _name_of(node)
     return bool(name and _SQL_NAME.search(name))
 
@@ -255,6 +452,8 @@ class _Scanner(ast.NodeVisitor):
         self._compiled: set[str] = set()
         self._re_modules = {"re", "regex"}
         self._tainted: list[set[str]] = [set()]
+        self._records: dict[str, tuple[int, str]] = {}  # message records by local name
+        self.excluded: Counter[int] = Counter()  # sites each NON_SQL entry left unflagged
         for node in ast.walk(tree):
             if isinstance(node, ast.Import):
                 for a in node.names:
@@ -262,6 +461,14 @@ class _Scanner(ast.NodeVisitor):
                         self._sg_modules.add(a.asname or a.name)
                     elif a.name in {"re", "regex"}:
                         self._re_modules.add(a.asname or a.name)
+            elif (
+                isinstance(node, ast.ImportFrom)
+                and node.module
+                and (node.module + ".").startswith(_MESSAGE_MODULE + ".")
+            ):
+                for a in node.names:
+                    if a.name in MESSAGE_FIELDS:
+                        self._records[a.asname or a.name] = MESSAGE_FIELDS[a.name]
             elif (
                 isinstance(node, ast.ImportFrom)
                 and node.module
@@ -277,6 +484,11 @@ class _Scanner(ast.NodeVisitor):
                         name = _name_of(t)
                         if name:
                             self._compiled.add(name)
+
+        if path.startswith(_MESSAGE_MODULE.replace(".", "/") + "/"):
+            for node in tree.body:
+                if isinstance(node, ast.ClassDef) and node.name in MESSAGE_FIELDS:
+                    self._records[node.name] = MESSAGE_FIELDS[node.name]
 
     # -- scope and statement tracking --------------------------------------------------------
     def _scoped(self, node: ast.AST, name: str) -> None:
@@ -313,6 +525,12 @@ class _Scanner(ast.NodeVisitor):
                     self._tainted[-1].add(n.id)
 
     def visit_Assign(self, node: ast.Assign) -> None:
+        if any(isinstance(t, ast.Attribute) and t.attr == "__doc__" for t in node.targets):
+            # A docstring set by assignment: prose for a person, never SQL.
+            self._quiet += 1
+            self.generic_visit(node)
+            self._quiet -= 1
+            return
         self.generic_visit(node)
         self._taint(node.targets, node.value)
 
@@ -385,10 +603,26 @@ class _Scanner(ast.NodeVisitor):
             ln -= 1
         return False
 
+    def _assigned(self) -> frozenset[str]:
+        """The names the innermost statement assigns."""
+        stmt = self._stmt[-1] if self._stmt else None
+        if isinstance(stmt, ast.Assign):
+            targets = stmt.targets
+        elif isinstance(stmt, (ast.AnnAssign, ast.AugAssign)):
+            targets = [stmt.target]
+        else:
+            return frozenset()
+        return frozenset(n.id for t in targets for n in ast.walk(t) if isinstance(n, ast.Name))
+
     def _flag(self, node: ast.AST, kind: str) -> None:
         if self._quiet or self._allowed(node):
             return
         scope = ".".join(self._scope) or "<module>"
+        assigned = self._assigned()
+        for i, entry in enumerate(NON_SQL):
+            if entry.covers(self.path, scope, kind, assigned):
+                self.excluded[i] += 1
+                return
         self.sites.append(Site(self.path, scope, kind, getattr(node, "lineno", 0)))
 
     # -- detection ----------------------------------------------------------------------------
@@ -396,7 +630,9 @@ class _Scanner(ast.NodeVisitor):
         f = node.func
         if isinstance(f, ast.Attribute):
             owner = _name_of(f.value)
-            if f.attr in _LOG_METHODS and owner and _LOG_OWNERS.match(owner):
+            if (
+                f.attr in _LOG_METHODS and owner and _LOG_OWNERS.match(owner)
+            ) or f.attr in _PROTOCOL_MESSAGES:
                 self._quiet += 1
                 super().generic_visit(node)
                 self._quiet -= 1
@@ -404,7 +640,26 @@ class _Scanner(ast.NodeVisitor):
             self._attr_call(node, f, owner)
         elif isinstance(f, ast.Name) and f.id in self._sg_funcs:
             self._parse_call(node)
+        elif isinstance(f, ast.Name) and f.id in self._records:
+            self._record_call(node, *self._records[f.id])
+            return
         super().generic_visit(node)
+
+    def _record_call(self, node: ast.Call, position: int, keyword: str) -> None:
+        """A polyfill grid record: its prose field is a message (:data:`MESSAGE_FIELDS`), every
+        other argument is scanned."""
+        message = node.args[position] if len(node.args) > position else None
+        for k in node.keywords:
+            if k.arg == keyword:
+                message = k.value
+        self.visit(node.func)
+        for arg in [*node.args, *(k.value for k in node.keywords)]:
+            if arg is message:
+                self._quiet += 1
+                self.visit(arg)
+                self._quiet -= 1
+            else:
+                self.visit(arg)
 
     def _attr_call(self, node: ast.Call, f: ast.Attribute, owner: str | None) -> None:
         attr = f.attr
@@ -495,7 +750,7 @@ class _Scanner(ast.NodeVisitor):
             self._flag(node, "parse-text")
 
     def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
-        if _fstring_shaped(node):
+        if _fstring_shaped(node, self._tainted[-1]):
             self._flag(node, "fstring")
         super().generic_visit(node)
 
@@ -522,19 +777,34 @@ class _Scanner(ast.NodeVisitor):
         super().generic_visit(node)
 
 
-def scan_source(path: str, source: str) -> list[Site]:
-    """The text-manipulation sites in one module's source, minus those carrying an allowed
-    ``# REQ-913:`` step comment."""
+def _scan(path: str, source: str) -> _Scanner:
     tree = ast.parse(source, filename=path)
     scanner = _Scanner(path, source, tree)
     scanner.visit(tree)
-    return scanner.sites
+    return scanner
+
+
+def scan_source(path: str, source: str) -> list[Site]:
+    """The text-manipulation sites in one module's source, minus those carrying an allowed
+    ``# REQ-913:`` step comment and those in a :data:`NON_SQL` scope."""
+    return _scan(path, source).sites
+
+
+def non_sql_counts(root: Path) -> Counter[int]:
+    """How many sites each :data:`NON_SQL` entry (by index) leaves unflagged under ``root``."""
+    counts: Counter[int] = Counter()
+    for entry in {e.path for e in NON_SQL}:
+        counts.update(_scan(entry, (root / entry).read_text(encoding="utf-8")).excluded)
+    return counts
 
 
 def pipeline_files(root: Path) -> list[Path]:
     out = []
     for pkg in PIPELINE_PACKAGES:
-        for p in sorted((root / pkg).rglob("*.py")):
+        entry = root / pkg
+        # An entry is a package directory or one module (``.py``).
+        files = [entry] if pkg.endswith(".py") else sorted(entry.rglob("*.py"))
+        for p in files:
             rel = p.relative_to(root).as_posix()
             if not rel.startswith(EXCLUDED_PREFIXES):
                 out.append(p)

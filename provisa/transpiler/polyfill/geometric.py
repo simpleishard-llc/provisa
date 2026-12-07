@@ -27,7 +27,7 @@ Every other dialect keeps what it had."""
 
 from __future__ import annotations
 
-import re
+import functools
 from collections.abc import Callable
 
 import sqlglot.expressions as exp
@@ -35,8 +35,8 @@ import sqlglot.expressions as exp
 from provisa.transpiler import pg_forms_geometric
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
-from provisa.transpiler.polyfill.matching import graft
-from provisa.transpiler.polyfill.notation import Rewrite, replacement
+from provisa.transpiler.polyfill.notation import Rewrite, rule_dialect
+from provisa.transpiler.polyfill.templates import template
 
 FAMILY = "geometric measures"
 
@@ -87,23 +87,6 @@ _CALLS: dict[tuple[str, int], tuple[tuple[tuple[str, ...] | None, str], ...]] = 
 #: measure's only where the statement says a shape's type of its argument, before any rule's
 #: pattern, so every other call keeps its own row.
 _SHARED = frozenset({("length", 1)})
-#: A literal's text in a form: a parameter's name is not read inside one.
-_QUOTED = re.compile(r"'(?:[^']|'')*'")
-
-
-def _with_holes(form: str, params: tuple[str, ...]) -> str:
-    """``form`` with each parameter named as the hole of its place in the call: $a, then $b."""
-    holes = dict(zip(params, "ab"))
-    named = re.compile(r"(?<![\w$])(" + "|".join(params) + r")(?!\w)")
-    pieces, at = [], 0
-    for quoted in _QUOTED.finditer(form):
-        pieces.append(named.sub(lambda m: "$" + holes[m.group(1)], form[at : quoted.start()]))
-        pieces.append(quoted.group(0))
-        at = quoted.end()
-    pieces.append(named.sub(lambda m: "$" + holes[m.group(1)], form[at:]))
-    return "".join(pieces)
-
-
 _STATED = (
     "geo_ops.c's {} in the same floating-point steps and order (pg_forms_geometric.MEASURES): "
     "exact, NaN and infinities as float8 and geo_ops.c's FP macros treat them. An answer that is "
@@ -129,10 +112,24 @@ _ENGINES = {
 }
 
 
-def _written(row_name: str, column: str) -> str:
+@functools.cache
+def _written(row_name: str, column: str, dialect: str) -> tuple[exp.Expr, tuple[str, ...]]:
+    """A measure's form on ``column``'s engine, parsed once, and its parameters' names in the
+    order a call gives them: each parameter is a column of the form, the hole of its place."""
     row = _ROWS[row_name]
     form, params = pg_forms_geometric.measure_form(_ENGINES[column], row)
-    return _with_holes(form, params)
+    return template(form, rule_dialect(dialect)), params
+
+
+def _grafted(form: exp.Expr, held: dict[str, exp.Expr]) -> exp.Expr:
+    """A copy of ``form`` with each parameter's column the node ``held`` gives it."""
+
+    def put(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Column) and not node.table and node.name in held:
+            return held[node.name].copy()
+        return node
+
+    return form.copy().transform(put)
 
 
 def _held(argument: exp.Expr) -> exp.Expr:
@@ -144,7 +141,6 @@ def _held(argument: exp.Expr) -> exp.Expr:
 
 def _measured(name: str, arity: int, column: str) -> Callable[[exp.Expr, str], exp.Expr | None]:
     overloads = _CALLS[(name, arity)]
-    pattern = f"{name}({', '.join('$' + h for h in 'ab'[:arity])})"
 
     def measured(node: exp.Expr, dialect: str) -> exp.Expr | None:
         call = trino.called(node)
@@ -157,8 +153,8 @@ def _measured(name: str, arity: int, column: str) -> Callable[[exp.Expr, str], e
         )
         if row is None:
             return None
-        tree = replacement(_written(row, column), dialect, pattern)
-        return graft(tree, {h: _held(a) for h, a in zip("ab", call[1])})
+        form, params = _written(row, column, dialect)
+        return _grafted(form, {p: _held(a) for p, a in zip(params, call[1])})
 
     measured.__doc__ = f"{name} of a shape: geo_ops.c's row of its type, in {column}'s form."
     measured.__qualname__ = measured.__name__ = f"measured_{name}_{arity}_{column}"

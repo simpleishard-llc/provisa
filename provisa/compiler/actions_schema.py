@@ -8,10 +8,12 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""GraphQL action-field builders (REQ-205–210, REQ-304, REQ-360–362).
+"""GraphQL command-field builders (REQ-205–210, REQ-304, REQ-360–362).
 
 Mutation-name derivation, JSON-Schema->GraphQL type conversion, and tracked
-function/webhook action fields. Extracted from schema_gen.py; leaf module.
+function/webhook command fields: a query command's field is a read field on Query,
+a mutation command's an action field on Mutation (REQ-205). Extracted from
+schema_gen.py; leaf module.
 """
 
 from typing import cast
@@ -56,6 +58,14 @@ _ACTION_SCALAR_MAP: dict[str, GraphQLScalarType] = {
     "Date": GraphQLString,
     "BigInt": GraphQLString,
     "JSON": GraphQLString,
+    # A command's arguments are stored with IR type names (core.models.FunctionArgument): each
+    # one GraphQL has a scalar for is that scalar, so a default is a value of its declared type.
+    "text": GraphQLString,
+    "smallint": GraphQLInt,
+    "integer": GraphQLInt,
+    "float": GraphQLFloat,
+    "double": GraphQLFloat,
+    "boolean": GraphQLBoolean,
 }
 # REQ-1924: an argument typed with the IR type ``json`` takes any JSON value -- an object, a
 # list, a scalar -- as the caller wrote it; a source operation's arguments are all of this type.

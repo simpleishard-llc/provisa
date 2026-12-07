@@ -22,6 +22,7 @@ import re
 
 from provisa.executor.pool import SourcePool
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import stage as _stage
 
@@ -49,19 +50,18 @@ def _retry_budget() -> float:
 async def execute_direct(  # REQ-027, REQ-031
     pool: SourcePool,
     source_id: str,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
     span_attrs: dict[str, str] | None = None,
     *,
     reports_generated: bool = False,
 ) -> QueryResult:
-    """Execute SQL directly against a source via its driver.
+    """Execute a statement directly against a source via its driver.
 
     Args:
         pool: SourcePool managing all source drivers.
         source_id: Target source identifier.
-        sql: SQL in the source's native dialect (after SQLGlot transpilation).
-        params: Positional parameter values.
+        statement: the statement written for the source's driver (REQ-913: its dialect and bind
+            style, at the one render).
         span_attrs: governed-plan OTel attributes, present when an acting principal issued the
             statement. The ops ``queries`` report reads spans named ``provisa.query.*``, so the
             DIRECT terminal names its span that way for exactly the statements the ENGINE terminal
@@ -78,10 +78,7 @@ async def execute_direct(  # REQ-027, REQ-031
         if span_attrs:
             for _k, _v in span_attrs.items():
                 span.set_attribute(_k, _v)
-        from provisa.compiler.params import extract_params_comment
-
-        sql, embedded = extract_params_comment(sql)
-        effective_params = params if params is not None else embedded
+        sql = statement.text
         span.set_attribute("db.source_id", source_id)
         span.set_attribute("db.statement", sql[:1000])
 
@@ -109,7 +106,7 @@ async def execute_direct(  # REQ-027, REQ-031
             try:
                 log.info("[EXEC DIRECT] source=%s | sql=%s", source_id, sql[:200])
                 run = pool.execute_reporting_generated if reports_generated else pool.execute
-                result = await run(source_id, sql, effective_params)
+                result = await run(source_id, statement)
                 span.set_attribute("db.row_count", result.stats.row_count)
                 log.info("[EXEC DIRECT] source=%s | rows=%d", source_id, result.stats.row_count)
                 return result
@@ -130,8 +127,7 @@ async def execute_direct(  # REQ-027, REQ-031
 async def open_direct_stream(  # REQ-1190
     pool: SourcePool,
     source_id: str,
-    sql: str,
-    params: list | None = None,
+    statement: BoundStatement,
 ):
     """Open a bounded server-side cursor on a single reachable source — the DIRECT streaming terminal.
 
@@ -142,11 +138,8 @@ async def open_direct_stream(  # REQ-1190
     which can safely replay a whole buffered read.
     """
     with _stage(_tracer, "direct.stream", name="execute") as span:
-        from provisa.compiler.params import extract_params_comment
-
-        sql, embedded = extract_params_comment(sql)
-        effective_params = params if params is not None else embedded
+        sql = statement.text
         span.set_attribute("db.source_id", source_id)
         span.set_attribute("db.statement", sql[:1000])
         log.info("[EXEC DIRECT STREAM] source=%s | sql=%s", source_id, sql[:200])
-        return await pool.open_stream(source_id, sql, effective_params)
+        return await pool.open_stream(source_id, statement)

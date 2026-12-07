@@ -28,6 +28,7 @@ from provisa.core import org_files, secrets_providers
 from provisa.core.models import Source, SourceType
 from provisa.jdbc_source import settings as gs
 from provisa.jdbc_source import url as gurl
+from tests.bound_statements import authored
 
 pytestmark = pytest.mark.unit
 
@@ -244,7 +245,9 @@ async def test_a_sqlite_file_url_reads_through_the_pool_in_its_chosen_dialect(or
     try:
         assert pool.dialect_for("shop") == "sqlite"
         assert pool.vector_capability("shop") is None  # nothing is checked on connect
-        result = await pool.execute("shop", "SELECT id, amount FROM orders WHERE id = $1", [2])
+        result = await pool.execute(
+            "shop", pool.bound("shop", "SELECT id, amount FROM orders WHERE id = $1", [2])
+        )
         assert result.rows == [(2, 3.25)]
         driver = pool.get("shop")
         assert await driver.schema_names() == ["main"]
@@ -274,9 +277,9 @@ async def test_a_duckdb_file_on_a_server_of_many_organizations_reaches_no_other_
     driver.configure(_hints("duckdb:///{files}/shop.duckdb", "duckdb"))
     await driver.connect("", 0, "", "", "")
     try:
-        assert (await driver.execute("SELECT a FROM t")).rows == [(1,)]
+        assert (await driver.execute(authored("SELECT a FROM t"))).rows == [(1,)]
         with pytest.raises(Exception, match="disabled"):
-            await driver.execute(f"SELECT * FROM read_csv('{outside}')")
+            await driver.execute(authored(f"SELECT * FROM read_csv('{outside}')"))
     finally:
         await driver.close()
 
@@ -404,10 +407,24 @@ def test_a_jdbc_driver_jar_upload_is_refused_by_name_on_a_server_of_many_organiz
 
 
 def test_jdbc_binds_by_position_in_the_order_the_placeholders_appear():
-    from provisa.jdbc_source.jdbc import qmark
+    """JDBC's ``?`` binds by occurrence: the QMARK bind style writes each ``$N`` node as ``?`` at
+    the one render (REQ-913), a repeated or out-of-order ``$N`` repeating or moving its value."""
+    from sqlglot import expressions as exp
 
-    assert qmark("a = $2 AND b = $1 OR c = $2", [10, 20]) == (
-        "a = ? AND b = ? OR c = ?",
-        [20, 10, 20],
+    from provisa.transpiler.bind_style import QMARK, bound_text
+
+    def _p(n: int) -> exp.Parameter:
+        return exp.Parameter(this=exp.Literal.number(n))
+
+    where = exp.Or(
+        this=exp.And(this=exp.column("a").eq(_p(2)), expression=exp.column("b").eq(_p(1))),
+        expression=exp.column("c").eq(_p(2)),
     )
-    assert qmark("SELECT 1", None) == ("SELECT 1", [])
+    tree = exp.select("*").from_("t").where(where)
+    bound = bound_text(tree, "postgres", False, QMARK, [10, 20])
+    assert (bound.text, bound.values) == (
+        "SELECT * FROM t WHERE a = ? AND b = ? OR c = ?",
+        (20, 10, 20),
+    )
+    unbound = bound_text(exp.select(exp.Literal.number(1)), "postgres", False, QMARK, [])
+    assert (unbound.text, unbound.values) == ("SELECT 1", ())

@@ -22,8 +22,9 @@ from pathlib import Path
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
+from tests.unit.join_side_trees import side as join_side
 
 _REPO = Path(__file__).resolve().parents[2]
 _ROLE = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
@@ -279,6 +280,36 @@ def test_tables_combined_along_a_relationship_pass(shape):
     assert _v002(_ALONG[shape]) == [], shape
 
 
+def test_a_cast_equality_on_a_relationships_own_columns_is_that_relationship():
+    """A join whose pair of columns differ in type casts each side as a foreign-key join does
+    (sql_rewrite.join_equality, REQ-1586): CAST of the relationship's own column, compared by
+    equality, is that relationship. Only that: a cast on other columns is still unregistered, a
+    cast of a computed value or a cast compared by anything but equality still no equality."""
+    for sql in (
+        "SELECT c.name FROM customers c JOIN visits v "
+        "ON CAST(c.id AS TEXT) = CAST(v.customer_id AS TEXT)",
+        "SELECT c.name FROM customers c JOIN visits v ON CAST(c.id AS TEXT) = v.customer_id",
+        "SELECT c.name FROM customers c JOIN visits v ON v.customer_id = CAST(c.id AS BIGINT)",
+    ):
+        assert _v002(sql) == [], sql
+    assert _v002(
+        "SELECT o.id FROM orders o JOIN customers c ON CAST(o.region AS TEXT) = c.region"
+    ) == [
+        "Invalid JOIN: orders.region = customers.region — no approved relationship exists between "
+        "these tables on these columns"
+    ]
+    other = (
+        "Invalid JOIN: customers and visits are matched by something other than an equality of "
+        "their columns — tables are related only along an approved relationship, on its columns"
+    )
+    for sql in (
+        "SELECT c.name FROM customers c JOIN visits v "
+        "ON CAST(c.id AS TEXT) < CAST(v.customer_id AS TEXT)",
+        "SELECT c.name FROM customers c JOIN visits v ON CAST(c.id + 1 AS TEXT) = v.customer_id",
+    ):
+        assert _v002(sql) == [other], sql
+
+
 # A filter on a window function's result over rows already joined by a registered relationship
 # is not a match between those tables (REQ-603, amended 2026-11-07): the latest row per group.
 _WINDOW_RESULTS = {
@@ -527,7 +558,7 @@ def _computed_model():
             target_column_type="varchar",
             target=customers,
             cardinality="many-to-one",
-            source_expr='LOWER({alias}."customer_code")',
+            source_expr=join_side('LOWER({alias}."customer_code")'),
         ),
         ("Customers", "home"): JoinMeta(
             source_column="id",
@@ -573,7 +604,7 @@ def _computed_model():
         join_source_column="customer_code",
         join_target_column="code",
         field_name="customer",
-        source_expr='LOWER({alias}."customer_code")',
+        source_expr=join_side('LOWER({alias}."customer_code")'),
     )
     home = RelationshipMapping(
         rel_type="HOME",

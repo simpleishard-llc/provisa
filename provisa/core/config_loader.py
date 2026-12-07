@@ -1408,7 +1408,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).
@@ -1425,6 +1425,10 @@ async def _load_after_tables(  # REQ-1919
     # 10.8 Term statuses (REQ-2144): what the config asserts of each declared term's status,
     # once its edges, refs and class groundings make its admission what it will be.
     await _declare_term_statuses(conn, config)
+    # 10.9 Entities (REQ-2281, amended 2026-12-03): each term's entity block, once every table,
+    # term and term edge is in place, and before the settle, so a ref a grounding moves leaves its
+    # derived term to it.
+    await _declare_entities(conn, config)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
     # before the upserts above could relink them; runs LAST so a rename that re-registers the
@@ -1435,6 +1439,21 @@ async def _load_after_tables(  # REQ-1919
     for ta in config.tag_assignments:
         if ta.object_type == "term":
             await tag_repo.assign(conn, await _resolve_tag_assignment_term(conn, ta))
+
+
+async def _declare_entities(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-2281
+    """Write the entity block of each term the configuration declares with one through the
+    entities store, the path the admin API takes (:func:`provisa.entities.declared.declare`); a
+    refusal names the entity. REQ-2281 (amended 2026-12-03): an entity is a property of its term."""
+    from provisa.entities.declared import declare
+
+    # Entity names are org-wide, though a term's name is unique only within its domains.
+    named = [t.name.strip().lower() for t in config.glossary_terms if t.entity is not None]
+    for twice in sorted({n for n in named if named.count(n) > 1}):
+        raise ValueError(f"entity {twice!r} is declared more than once")
+    for term in config.glossary_terms:
+        if term.entity is not None:
+            await declare(conn, term.name, term.entity)
 
 
 async def _resolve_tag_assignment_rule(
@@ -2354,6 +2373,22 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
 
     # REQ-1591: taken before the tables go — a term's domains are derived from its refs.
     refs_before = await glossary_repo.before_ref_removal(conn)
+    # REQ-2281 (amended 2026-12-03): entities are declared in a configuration, and a steward's
+    # exclusions are an admin's; they go first, ahead of the terms they name.
+    from provisa.core.schema_org import (
+        entities,
+        entity_column_rules,
+        entity_exclusions,
+        entity_groundings,
+    )
+
+    for entity_table in (
+        entity_exclusions,
+        entity_column_rules,
+        entity_groundings,
+        entities,  # its aliases go with it (ON DELETE CASCADE)
+    ):
+        await conn.execute_core(delete(entity_table))
 
     seeded_sources = SEEDED_SOURCE_IDS - {DERIVED_SOURCE_ID}
     internal = select(registered_tables.c.id).where(

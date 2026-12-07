@@ -121,7 +121,9 @@ def _compiled(meta, query: str):
 def _answer(meta, query: str) -> list[dict]:
     _schema, ctx, con = meta
     root = _compiled(meta, query)
-    tree = sqlglot.parse_one(make_semantic_sql(root.sql, ctx), read="postgres")
+    tree = sqlglot.parse_one(
+        make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"), read="postgres"
+    )
     for agg in list(tree.find_all(exp.JSONArrayAgg)):
         agg.replace(_duckdb(agg))
     sql = tree.sql(dialect="duckdb")
@@ -181,7 +183,7 @@ def test_a_nested_where_is_applied_by_the_grouped_read_at_depth(meta, depth):
     # groups: no field is joined row by row, so sibling lists never multiply one another's rows.
     sql = _compiled(meta, _depth(_KEPT, depth)).sql
     assert "LATERAL" not in sql, sql
-    deepest = sql.rsplit("json_agg(", 1)[1]
+    deepest = sql.rsplit("JSON_AGG(", 1)[1]
     assert '"rel_type" IN (' in deepest.split("GROUP BY", 1)[0], sql
 
 

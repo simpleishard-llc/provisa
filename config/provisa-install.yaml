@@ -234,7 +234,7 @@ relationships:
 - alias: ABOUT_PET
   cardinality: many-to-one
   id: fact_pet_inquiries__pet_id
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: fact_pet_inquiries
   target_column: id
@@ -242,7 +242,7 @@ relationships:
 - alias: DETAIL
   cardinality: many-to-one
   id: find-pets-by-status-to-get-pet-by-id
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pet_by_status
   target_column: _nf_petId
@@ -250,7 +250,7 @@ relationships:
 - alias: HAS_PETS
   cardinality: many-to-one
   id: inquiries-to-pets
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: inquiries
   target_column: id
@@ -258,7 +258,7 @@ relationships:
 - alias: SUBMITTED_BY
   cardinality: many-to-one
   id: inquiries-to-users
-  relation_kind: association
+  relation_kind: related
   source_column: user_id
   source_table_id: inquiries
   target_column: id
@@ -266,7 +266,7 @@ relationships:
 - alias: FOR_PET
   cardinality: many-to-one
   id: order-to-find-pets-by-status
-  relation_kind: association
+  relation_kind: related
   source_column: petId
   source_table_id: order_by_id
   target_column: id
@@ -274,7 +274,7 @@ relationships:
 - alias: LISTED_AS
   cardinality: many-to-one
   id: pets-to-find-pets-by-status
-  relation_kind: association
+  relation_kind: related
   source_column: name
   source_table_id: pets
   target_column: name
@@ -282,7 +282,7 @@ relationships:
 - alias: HAS_INQUIRY
   cardinality: one-to-many
   id: pets-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: pet_id
@@ -290,7 +290,7 @@ relationships:
 - alias: BREED_INFO
   cardinality: many-to-one
   id: pets-to-shelter-breed
-  relation_kind: association
+  relation_kind: related
   source_column: breed_name
   source_table_id: pets
   target_column: name
@@ -304,7 +304,7 @@ relationships:
   cardinality: many-to-one
   graphql_alias: breed
   id: shelter-assignments-to-breeds
-  relation_kind: association
+  relation_kind: related
   source_column: breed_name
   source_table_id: assignments
   target_column: name
@@ -312,7 +312,7 @@ relationships:
 - alias: ASSIGNMENT_EMPLOYEE
   cardinality: many-to-one
   id: shelter-assignments-to-employees
-  relation_kind: association
+  relation_kind: related
   source_column: employee_id
   source_table_id: assignments
   target_column: id
@@ -320,7 +320,7 @@ relationships:
 - alias: PETS_OF_BREED
   cardinality: one-to-many
   id: shelter-breed-to-pets
-  relation_kind: association
+  relation_kind: related
   source_column: name
   source_table_id: animal_breeds
   target_column: breed_name
@@ -328,14 +328,14 @@ relationships:
 - alias: SUBMITTED
   cardinality: one-to-many
   id: users-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: users
   target_column: user_id
   target_table_id: inquiries
 - cardinality: one-to-many
   id: pets-bonded-pair
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -348,7 +348,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-littermate
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -361,7 +361,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-shares-enclosure
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -375,7 +375,7 @@ relationships:
 - alias: TREATED_BY
   cardinality: one-to-many
   id: pets-treated-by-vets
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -386,7 +386,7 @@ relationships:
   via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -615,6 +615,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - data_steward
     - pet_analyst
@@ -665,6 +669,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - data_steward
     - pet_analyst
@@ -715,6 +723,10 @@ tables:
   - description: Identifier of the assignment
     name: id
     data_type: integer
+    # REQ-2141: the assignment record id is the table's key; nothing else declares it (no
+    # relationship targets it, and a GraphQL source declares no key), so without it the table has
+    # no Class.
+    is_primary_key: true
     visible_to:
     - data_steward
     - pet_analyst

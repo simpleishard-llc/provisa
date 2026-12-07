@@ -3,6 +3,8 @@
     "autoImputeOn": "Automatisches Ableiten von Beziehungen ist aktiv. Zum Deaktivieren klicken.",
     "autoImputeOff": "Beziehungen zwischen sichtbaren Knoten automatisch ableiten",
     "run": "Abfrage ausführen (⌘↵)",
-    "clear": "Abfrage löschen"
+    "clear": "Abfrage löschen",
+    "placeholderCypher": "Wählen Sie ein Label in der Seitenleiste oder geben Sie eine Cypher-Abfrage ein",
+    "placeholderSparql": "Wählen Sie eine Klasse in der Seitenleiste oder geben Sie eine SPARQL-Abfrage ein"
   }
 }

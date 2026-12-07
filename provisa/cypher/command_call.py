@@ -235,7 +235,9 @@ def _check_yield_items(name: str, yields: list[tuple[str, str]] | None) -> None:
 def parse_command_call(query: str, params: dict) -> CommandCall | None:
     """The command call ``query`` is, or None when it is no ``CALL <bare name>(…)``."""
     text = query.strip().rstrip(";").rstrip()
+    # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
     head = _CALL_HEAD_RE.match(text)
+    # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
     implicit = _IMPLICIT_HEAD_RE.match(text) if head is None else None
     if head is None and implicit is None:
         return None
@@ -244,6 +246,7 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
         return None
     if implicit is not None:
         rest = text[implicit.end() :]
+        # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
         if _COMPOSED_RE.match(rest):
             return None  # composed in a statement: the translator refuses it there
         values: list[Any] | ImplicitArguments = ImplicitArguments(params)
@@ -251,6 +254,7 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
         assert head is not None
         close = _scan_parens(text, head.end())
         rest = text[close + 1 :]
+        # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
         if _COMPOSED_RE.match(rest):
             return None  # REQ-2168: composed in a statement; the translator reads its arguments
         values = [
@@ -259,12 +263,14 @@ def parse_command_call(query: str, params: dict) -> CommandCall | None:
         ]
     yields: list[tuple[str, str]] | None = None
     returns: list[tuple[str, str]] | None = None
+    # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
     m = _YIELD_RE.match(rest)
     yields_written = m is not None
     if m is not None:
         yields = _items(m.group(1), "YIELD", name)
         rest = rest[m.end() :]
         _check_yield_items(name, yields)
+    # REQ-913: client-statement the client's Cypher CALL, read where it enters (Cypher, not SQL)
     m = _RETURN_RE.match(rest)
     if m is not None:
         # openCypher: a RETURN reads what the call's YIELD binds, each by name.

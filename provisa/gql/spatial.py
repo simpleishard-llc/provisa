@@ -66,7 +66,8 @@ def constructed(
         raise CypherTranslateError(f"point() needs {names[0]} and {names[1]}")
     srid = _srid(entries, geographic, len(given) == 3)
     return exp.Array(
-        expressions=[_number(exp.Literal.number(srid)), *(_number(lower(v)) for v in given)]
+        value_constructor=False,
+        expressions=[_number(exp.Literal.number(srid)), *(_number(lower(v)) for v in given)],
     )
 
 

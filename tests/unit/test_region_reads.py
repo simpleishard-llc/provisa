@@ -220,7 +220,7 @@ async def test_a_table_kept_in_another_region_is_read_where_that_region_reads_it
     from provisa.core import process_region
     from provisa.core.models import Source, SourceType
     from provisa.federation.engine import build_engine
-    from provisa.federation.replica_address import address_replicas
+    from tests.helpers import addressed_sql as address_replicas
     from provisa.federation.replica_routing import replica_routes
     from tests.helpers import no_engine_store, no_promoted_tables
 

@@ -16,10 +16,11 @@ the statement's cast (provisa.pgwire.cast_types); the engine has only the value.
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
+from provisa.transpiler.form_templates import template
 
 #: Each engine type, and PostgreSQL's types whose values it holds.
 HELD_AS: dict[str, tuple[str, ...]] = {
@@ -59,7 +60,7 @@ def mentioned(sql: str) -> bool:
 
 
 def _written(data_type: exp.DataType) -> str:
-    return data_type.sql(dialect="postgres").lower().removeprefix("pg_catalog.").strip('"')
+    return pg_type_name(data_type, sized=True).removeprefix("pg_catalog.").strip('"')
 
 
 def _is_array(data_type: exp.DataType) -> bool:
@@ -117,7 +118,7 @@ def _tids_ordered(tree: exp.Expr) -> exp.Expr:
     for node in aggregates:
         if not _is_tid(node.this, scopes):
             continue
-        key = sqlglot.parse_one(_TID_ORDER, read="postgres").transform(
+        key = template(_TID_ORDER).transform(  # parsed once; transform writes a copy
             lambda n, v=node.this: v.copy() if isinstance(n, exp.Column) and n.name == "_v" else n
         )
         kind = exp.ArgMax if isinstance(node, exp.Max) else exp.ArgMin

@@ -21,7 +21,8 @@ from collections.abc import Callable
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_rewrite import join_equality
+from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.expr_ast import CypherExpr
 from provisa.gql.ir import MatchClause, PathPattern
 from provisa.gql.label_map import JunctionMapping, NodeMapping, RelationshipMapping
@@ -223,18 +224,15 @@ def _node_table_expr(nm: "NodeMapping", alias: str) -> "exp.Expression":  # pyri
         if (phys := nm.physical_properties.get(cql)) and phys != sql_al
     ]
     if not alias_exprs:
-        return exp.alias_(phys_table, alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(phys_table, alias=alias, table=True)  # pyright: ignore[reportReturnType]
     subq = exp.Select(expressions=[exp.Star(), *alias_exprs]).from_(phys_table)
-    return exp.alias_(exp.Subquery(this=subq), alias=alias)  # pyright: ignore[reportReturnType]
+    return exp.alias_(exp.Subquery(this=subq), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
 
-def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+def _tgt_col_expr_for_rm(rm: "RelationshipMapping", alias: str) -> exp.Expr:
     """Build the target column expression for a RelationshipMapping."""
     if rm.target_expr is not None:
-        return exp.maybe_parse(
-            rm.target_expr.replace("{alias}", alias),
-            dialect="postgres",
-        )
+        return fill_alias(rm.target_expr, alias, quoted=False)
     return exp.Column(
         this=exp.Identifier(this=rm.join_target_column, quoted=True),
         table=exp.Identifier(this=alias),
@@ -245,15 +243,12 @@ def _src_col_expr_for_rm(
     rm: "RelationshipMapping",
     src_table_ref: str,
     src_nm: "NodeMapping | None",
-) -> "exp.Expression":  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+) -> exp.Expr:
     """Build the source column expression for a RelationshipMapping (forward direction)."""
     if rm.source_constant is not None:
         return _const_literal(rm.source_constant)
     if rm.source_expr is not None:
-        return exp.maybe_parse(
-            rm.source_expr.replace("{alias}", src_table_ref),
-            dialect="postgres",
-        )
+        return fill_alias(rm.source_expr, src_table_ref, quoted=False)
     if rm.join_source_column == "_name_" and src_nm is not None:
         # The table's _name_: its name as queried (compiler.context), as SQL and GraphQL read it.
         if not src_nm.query_name:
@@ -360,10 +355,12 @@ def _make_junction_joins(  # REQ-1586
     )
     if is_bwd:
         src_keys, tgt_keys = via.target_columns, via.source_columns
+        src_types, tgt_types = via.target_types, via.source_types
         src_node_cols = key_list(rm.join_target_column)
         tgt_node_cols = key_list(rm.join_source_column)
     else:
         src_keys, tgt_keys = via.source_columns, via.target_columns
+        src_types, tgt_types = via.source_types, via.target_types
         src_node_cols = key_list(rm.join_source_column)
         tgt_node_cols = key_list(rm.join_target_column)
     # A composite end pairs its columns positionally, so the two lists must be the same length —
@@ -375,16 +372,22 @@ def _make_junction_joins(  # REQ-1586
             f"{len(tgt_node_cols)} node columns"
         )
 
+    # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
+    # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
     src_cond: exp.Expression = _and_all(
         [
-            exp.EQ(
-                this=exp.Column(
+            join_equality(
+                exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),
                     table=exp.Identifier(this=src_table_ref),
                 ),
-                expression=via_column(via_alias, via_col),
+                node_type,
+                via_column(via_alias, via_col),
+                via_type,
             )
-            for node_col, via_col in zip(src_node_cols, src_keys, strict=True)
+            for node_col, via_col, (via_type, node_type) in zip(
+                src_node_cols, src_keys, src_types, strict=True
+            )
         ]
     )
     # An untyped hop's junction (type_value and type_values both unset) reads every row of it.
@@ -415,14 +418,18 @@ def _make_junction_joins(  # REQ-1586
         )
     tgt_cond = _and_all(
         [
-            exp.EQ(
-                this=via_column(via_alias, via_col),
-                expression=exp.Column(
+            join_equality(
+                via_column(via_alias, via_col),
+                via_type,
+                exp.Column(
                     this=exp.Identifier(this=node_col, quoted=True),
                     table=exp.Identifier(this=tgt_alias),
                 ),
+                node_type,
             )
-            for via_col, node_col in zip(tgt_keys, tgt_node_cols, strict=True)
+            for via_col, node_col, (via_type, node_type) in zip(
+                tgt_keys, tgt_node_cols, tgt_types, strict=True
+            )
         ]
     )
     return [
@@ -619,7 +626,8 @@ def _fold_where_into_optional_joins(
             continue
         # The join of the last of the match's variables it names, where they are all in scope;
         # one naming none of them conditions the match's last join.
-        named = [a for a in order if re.search(rf"\b{re.escape(a)}\b", text)]
+        idents = {i.name for i in cond.find_all(exp.Identifier)}
+        named = [a for a in order if a in idents]
         target = max(named, key=lambda a: order[a]) if named else last
         by_target.setdefault(target, []).append(cond)
     if not by_target:
@@ -906,7 +914,9 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
                     this=exp.Not(this=exp.Is(this=value.copy(), expression=exp.Null()))
                 ),
             )
-            return exp.Coalesce(this=kept, expressions=[exp.Array(expressions=[])])
+            return exp.Coalesce(
+                this=kept, expressions=[exp.Array(value_constructor=False, expressions=[])]
+            )
         return renamed
 
     if name in _SPARQL_SCALARS or name in _CYPHER_CAST_FNS:
@@ -917,16 +927,19 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
     if name in ("TOINTEGER", "TOINTEGERORNULL") and args:
         # Toward zero, as Cypher truncates (an engine's cast to an integer rounds): read as a
         # decimal (a number, or a string of one), cut, then the integer.
-        number = exp.TryCast(this=args[0], to=exp.DataType.build("DECIMAL(38, 10)"))
+        number = exp.TryCast(safe=True, this=args[0], to=exp.DataType.build("DECIMAL(38, 10)"))
         return exp.TryCast(
+            safe=True,
             this=exp.Anonymous(this="TRUNC", expressions=[number]),
             to=exp.DataType.build("BIGINT"),
         )
 
     if name in _CYPHER_CAST_FNS and args:
         sql_type, use_try = _CYPHER_CAST_FNS[name]
-        cls = exp.TryCast if use_try else exp.Cast
-        return cls(this=args[0], to=exp.DataType.build(sql_type))
+        to = exp.DataType.build(sql_type)
+        if use_try:
+            return exp.TryCast(safe=True, this=args[0], to=to)
+        return exp.Cast(this=args[0], to=to)
 
     if name in _CYPHER_TEMPORAL_FNS and len(args) <= 1:
         sql_type, current = _CYPHER_TEMPORAL_FNS[name]
@@ -946,7 +959,7 @@ def _rewrite_cypher_fn_node(node: exp.Expression) -> exp.Expression:  # pyright:
         # SPARQL's CONCAT: unbound where any part is, as || is (an engine's concat() skips nulls).
         out = args[0]
         for arg in args[1:]:
-            out = exp.DPipe(this=out, expression=arg)
+            out = exp.DPipe(safe=True, this=out, expression=arg)
         return out
 
     if name in ("STRBEFORE", "STRAFTER") and len(args) == 2:

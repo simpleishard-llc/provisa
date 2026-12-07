@@ -25,6 +25,8 @@ values are best effort. These cases pin, for every value:
 
 from __future__ import annotations
 
+import sqlglot
+
 from types import SimpleNamespace
 
 import pytest
@@ -73,7 +75,7 @@ def _attachable(**settings) -> Source:
 
 def _replicated_only(**settings) -> Source:
     """A source Trino reaches only by replicating it."""
-    return Source(id="api", type=SourceType.openapi, path="https://x.test/spec.json", **settings)
+    return Source(id="api", type=SourceType.grpc_remote, base_url="grpc://x.test:443", **settings)
 
 
 def _table(source_id: str = "pg", **settings) -> SimpleNamespace:
@@ -258,6 +260,7 @@ def _route(state: SimpleNamespace, table_ids, sources, hint=None):
         steward_hint=hint,
         operator_floor=operator_floor(state, table_ids),
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
 
 

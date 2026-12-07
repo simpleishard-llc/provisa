@@ -1,0 +1,10 @@
+# The corporate families with the most subsidiaries: each ultimate parent and how many entities
+# report it as the top of their group.
+query LargestFamilies {
+  g__viewFamilies(order_by: [{ subsidiaries: desc }], limit: 20) {
+    parentLei
+    parentLegalName
+    parentJurisdiction
+    subsidiaries
+  }
+}

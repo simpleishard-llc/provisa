@@ -8,7 +8,7 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""%%sql, %%graphql and %%cypher answer the cell as a DataFrame, bind it when named, and act as
+"""%%sql, %%graphql, %%cypher and %%sparql answer the cell as a DataFrame, bind it when named, and act as
 the role --role names."""
 
 import pandas as pd
@@ -36,7 +36,7 @@ def shell(monkeypatch):
     return ip, read
 
 
-@pytest.mark.parametrize("magic", ["sql", "graphql", "cypher"])
+@pytest.mark.parametrize("magic", ["sql", "graphql", "cypher", "sparql"])
 def test_a_cell_is_read_as_a_dataframe_and_bound_when_named(shell, magic):
     ip, read = shell
     df = ip.run_cell_magic(magic, "orders --role analyst_eu", "  SELECT 1\n")
@@ -56,3 +56,4 @@ def test_the_package_loads_the_magics_too(shell):
     ip, _ = shell
     ip.run_line_magic("load_ext", "provisa_client")
     assert "graphql" in ip.magics_manager.magics["cell"]
+    assert "sparql" in ip.magics_manager.magics["cell"]

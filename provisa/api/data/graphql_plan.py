@@ -23,8 +23,10 @@ its variables, the as-of time and the session variables; and beyond the role's g
 a plan is anchored to the GraphQL schema object it was compiled against.
 
 What is never kept here: anything that is not a plain query — mutations, subscriptions,
-introspection, action fields and normalized reads take the ordinary path and are not offered
-here."""
+introspection, command fields and normalized reads take the ordinary path and are not offered
+here. A query holding read-command fields (REQ-205) is not kept either, even beside table fields:
+a plan holds compiled table fields only, so a kept plan of it would answer without its command
+fields."""
 
 # Requirements: REQ-1877
 

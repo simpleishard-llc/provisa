@@ -40,7 +40,7 @@ from provisa.compiler.sql_gen import (
     CompiledQuery,
     TableMeta,
 )
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.sampling import (
     apply_sampling_if_needed,
 )

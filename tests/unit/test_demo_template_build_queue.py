@@ -20,6 +20,7 @@ waiting is built next, and the visitor is told it is still being prepared."""
 from __future__ import annotations
 
 import asyncio
+import threading
 from types import SimpleNamespace
 
 import pytest
@@ -33,6 +34,12 @@ def _demo(name: str, order: int | None = None) -> SimpleNamespace:
     return SimpleNamespace(name=name, order=order)
 
 
+async def _until_set(event: threading.Event) -> None:
+    """Wait for ``event`` from any loop: each template is prepared on a loop of its own."""
+    while not event.is_set():
+        await asyncio.sleep(0.01)
+
+
 async def test_no_more_than_the_setting_are_built_at_once_and_an_opened_demo_goes_next():
     queue = TemplateBuilds()
     for name in ("a", "b", "c", "d", "e", "f"):
@@ -40,22 +47,27 @@ async def test_no_more_than_the_setting_are_built_at_once_and_an_opened_demo_goe
     started: list[str] = []
     running: set[str] = set()
     most = 0
-    first_two = asyncio.Event()
-    go_on = asyncio.Event()
+    # Each worker prepares on a thread and loop of its own (TemplateBuilds.run): thread-safe.
+    counted = threading.Lock()
+    first_two = threading.Event()
+    go_on = threading.Event()
 
     async def _prepare(demo, build):
         nonlocal most
         assert build is True
-        started.append(demo.name)
-        running.add(demo.name)
-        most = max(most, len(running))
-        if len(started) == 2:
+        with counted:
+            started.append(demo.name)
+            running.add(demo.name)
+            most = max(most, len(running))
+            place = len(started)
+        if place == 2:
             first_two.set()
-        await (go_on.wait() if len(started) <= 2 else asyncio.sleep(0.01))
-        running.discard(demo.name)
+        await (_until_set(go_on) if place <= 2 else asyncio.sleep(0.01))
+        with counted:
+            running.discard(demo.name)
 
     builds = asyncio.ensure_future(queue.run(2, _prepare))
-    await asyncio.wait_for(first_two.wait(), 5)
+    await asyncio.wait_for(_until_set(first_two), 5)
     # A visitor opens f while it is still waiting: it is built next.
     assert queue.prefer("f") is True
     assert queue.prefer("a") is False  # already being built: nothing to move
@@ -88,12 +100,12 @@ async def test_each_template_says_whether_it_waits_is_built_is_ready_or_failed()
     for name in ("a", "b", "c"):
         queue.add(_demo(name), build=True)
     seen: dict[str, dict[str, str]] = {}
-    release = asyncio.Event()
+    release = threading.Event()
 
     async def _prepare(demo, _build):
         seen[demo.name] = {n: queue.state_of(n) for n in ("a", "b", "c")}
         if demo.name == "a":
-            await release.wait()
+            await _until_set(release)
         if demo.name == "b":
             return False  # its replicas failed to land
         if demo.name == "c":

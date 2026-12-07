@@ -1,0 +1,265 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The WHOLE config of the named demo "gleif" (start-ui-install.sh --demo gleif; REQ-1858, REQ-2379).
+# The question: who owns whom among the world's legal entities?
+#
+#   govdata   GLEIF, the global Legal Entity Identifier system, from AskAmerica's ref schema: every
+#             LEI, its direct and ultimate parents, the multi-hop ownership chain, the roll-up of
+#             each organisation that carries an LEI to its ultimate parent, the LEI-to-SEC-CIK bridge
+#             and each source's spellings of an entity (its aliases). Landed once, when the demo's
+#             bundle is built, and read from those replicas for good (REQ-2379 amended 2026-12-06;
+#             cache_ttl -1, replicate 0): a visitor's query reads the saved copy, never AskAmerica,
+#             so the key is needed at bundle build, not at run time. The organisation crosswalk
+#             (ref.canonical_org_entity, about 10.8M rows) is not carried, since no tour step reads
+#             it, and the roll-up lands only its rows with an LEI, so the bundle holds about 6M rows
+#             rather than 27M.
+auth:
+  assignments_source: provisa
+  default_assignments:
+  - domain_id: '*'
+    role_id: org_admin
+  provider: none
+cache:
+  default_ttl: 300
+  enabled: true
+domains:
+- id: gleif
+  description: GLEIF's legal entities and their ownership -- each LEI, its direct and ultimate
+    parents, the ownership chain between them and the SEC filers among them
+federation_engine: duckdb
+naming:
+  domain_prefix: true
+  rules: []
+roles:
+- id: gleif_analyst
+  parents: [analyst]
+  description: "Queries the gleif domain's legal entities and their ownership."
+  capabilities: [data_product_read, glossary_read, query_development, usage]
+  domain_access:
+  - gleif
+vector_models:
+# A local sentence-transformers model: no key, no network once it is cached (provisa[vector],
+# which demo.yaml declares), so Polly can search the demo's catalog.
+- id: sentence-transformers/all-MiniLM-L6-v2
+  provider: huggingface
+  dimensions: 384
+  enabled: true
+server:
+  limits:
+    default_row_limit: 1000
+    request_timeout: 120
+    trino_query_timeout: 180
+sources:
+- id: govdata
+  type: govdata
+  # The AskAmerica key, needed only to land the tables: the bundle build has it. A sandbox reads
+  # the landed replicas and never this source, so it runs with none (REQ-2031, REQ-2379).
+  username: ${env:ASKAMERICA_API_KEY:-}
+  database: ref
+  cache_ttl: -1
+  replicate: 0
+  description: GLEIF's legal entities and their ownership relationships, from AskAmerica, landed
+    once when the demo is built
+tables:
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: current_gleif_entities
+  alias: legal_entities
+  enable_aggregates: true
+  enable_group_by: true
+  description: Every legal entity GLEIF registers, one row a Legal Entity Identifier (LEI), as it
+    stands now
+  columns:
+  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s 20-character Legal Entity Identifier', visible_to: [data_steward, gleif_analyst]}
+  - {name: legal_name, data_type: varchar, description: 'The entity''s registered legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: jurisdiction, data_type: varchar, description: 'The jurisdiction it is formed under, an ISO country or subdivision code', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for an entity that has ceased', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_legal_form, data_type: varchar, description: 'Its legal form, an ISO 20275 code', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_id, data_type: varchar, description: 'The business register it is listed in', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_authority_entity_id, data_type: varchar, description: 'Its number in that register', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_country, data_type: varchar, description: 'The country of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: headquarters_city, data_type: varchar, description: 'The city of its headquarters', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_country, data_type: varchar, description: 'The country of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registered_city, data_type: varchar, description: 'The city of its registered address', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_date, data_type: varchar, description: 'When its LEI was first issued', visible_to: [data_steward, gleif_analyst]}
+  - {name: last_update, data_type: varchar, description: 'When its record last changed', visible_to: [data_steward, gleif_analyst]}
+  - {name: next_renewal, data_type: varchar, description: 'When its LEI is next due for renewal', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: current_gleif_relationships
+  alias: relationship_records
+  enable_aggregates: true
+  enable_group_by: true
+  description: GLEIF's relationship records as they stand now, one row an entity and a kind of
+    relationship it reports -- its direct or ultimate accounting parent, a fund's manager or a branch
+  columns:
+  - {name: start_node_id, data_type: varchar, description: 'The LEI of the entity reporting the relationship (the child)', visible_to: [data_steward, gleif_analyst]}
+  - {name: end_node_id, data_type: varchar, description: 'The LEI it reports the relationship to (the parent)', visible_to: [data_steward, gleif_analyst]}
+  - {name: relationship_type, data_type: varchar, description: 'IS_DIRECTLY_CONSOLIDATED_BY, IS_ULTIMATELY_CONSOLIDATED_BY, IS_FUND-MANAGED_BY and others', visible_to: [data_steward, gleif_analyst]}
+  - {name: relationship_status, data_type: varchar, description: 'ACTIVE, or INACTIVE for a relationship that has ended', visible_to: [data_steward, gleif_analyst]}
+  - {name: period_1_start_date, data_type: varchar, description: 'When the relationship began', visible_to: [data_steward, gleif_analyst]}
+  - {name: qualifier_1_category, data_type: varchar, description: 'The accounting standard the consolidation is under', visible_to: [data_steward, gleif_analyst]}
+  - {name: quantifier_1_amount, data_type: varchar, description: 'The share owned, where reported', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_status, data_type: varchar, description: 'PUBLISHED for a record GLEIF currently publishes', visible_to: [data_steward, gleif_analyst]}
+  - {name: registration_last_update, data_type: varchar, description: 'When the record last changed', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: current_gleif_parents
+  alias: parents
+  enable_aggregates: true
+  enable_group_by: true
+  description: The ownership edges between LEIs -- one row a child and its direct parent or its
+    ultimate parent, active and published, with both ends' names and jurisdictions
+  columns:
+  - {name: child_lei, data_type: varchar, description: 'The LEI of the owned entity', visible_to: [data_steward, gleif_analyst]}
+  - {name: child_legal_name, data_type: varchar, description: 'Its legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: child_jurisdiction, data_type: varchar, description: 'Its jurisdiction', visible_to: [data_steward, gleif_analyst]}
+  - {name: relationship_type, data_type: varchar, description: 'IS_DIRECTLY_CONSOLIDATED_BY for its immediate parent, IS_ULTIMATELY_CONSOLIDATED_BY for the top of its group', visible_to: [data_steward, gleif_analyst]}
+  - {name: parent_lei, data_type: varchar, description: 'The LEI of the parent', visible_to: [data_steward, gleif_analyst]}
+  - {name: parent_legal_name, data_type: varchar, description: 'The parent''s legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: parent_jurisdiction, data_type: varchar, description: 'The parent''s jurisdiction', visible_to: [data_steward, gleif_analyst]}
+  - {name: relationship_start_date, data_type: varchar, description: 'When the parent began consolidating it', visible_to: [data_steward, gleif_analyst]}
+  - {name: accounting_period_end_date, data_type: varchar, description: 'The end of the accounting period the consolidation is reported for', visible_to: [data_steward, gleif_analyst]}
+  - {name: accounting_standard, data_type: varchar, description: 'The accounting standard: IFRS, US GAAP or another', visible_to: [data_steward, gleif_analyst]}
+  - {name: ownership_percentage, data_type: double, description: 'The share the parent owns, where reported', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: gleif_ownership_ancestry
+  alias: ownership_ancestry
+  enable_aggregates: true
+  enable_group_by: true
+  description: Every entity's full ownership chain, one row an entity and one of its ancestors --
+    each holding company between it and the top of its group, with the depth and the path
+  columns:
+  - {name: lei, data_type: varchar, description: 'The LEI of the entity looked up', visible_to: [data_steward, gleif_analyst]}
+  - {name: immediate_parent_lei, data_type: varchar, description: 'Its direct parent''s LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: ancestor_lei, data_type: varchar, description: 'The LEI of the ancestor at this depth', visible_to: [data_steward, gleif_analyst]}
+  - {name: depth, data_type: integer, description: 'How many ownership steps up the ancestor is: 1 for the direct parent', visible_to: [data_steward, gleif_analyst]}
+  - {name: path, data_type: varchar, description: 'The chain of LEIs from the entity to the ancestor', visible_to: [data_steward, gleif_analyst]}
+  - {name: ancestor_is_ultimate, data_type: boolean, description: 'True when the ancestor has no parent of its own: the top of the group', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: org_entity_ultimate_parent
+  alias: organisation_parents
+  # Only the organisations GLEIF identifies (REQ-2379): of the roll-up's about 10.8M rows, those
+  # without an LEI reach no legal entity, so they are not landed.
+  landing_filter: lei IS NOT NULL
+  enable_aggregates: true
+  enable_group_by: true
+  description: Each organisation known across the government's data that carries an LEI, rolled up
+    to its ultimate GLEIF parent -- itself where it has none -- with its SEC Central Index Key
+  columns:
+  - {name: canonical_entity_id, data_type: varchar, description: 'The organisation''s id across the government''s data', visible_to: [data_steward, gleif_analyst]}
+  - {name: canonical_name, data_type: varchar, description: 'Its name', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'Its LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_cik, data_type: varchar, description: 'Its SEC Central Index Key, where it files with the SEC', visible_to: [data_steward, gleif_analyst]}
+  - {name: ultimate_parent_lei, data_type: varchar, description: 'The LEI of its ultimate parent', visible_to: [data_steward, gleif_analyst]}
+  - {name: ultimate_parent_name, data_type: varchar, description: 'Its ultimate parent''s name', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: gleif_cik_mapping
+  alias: sec_filers
+  enable_aggregates: true
+  enable_group_by: true
+  description: The LEIs registered through the SEC, each with its SEC Central Index Key -- the bridge
+    from GLEIF to SEC filings
+  columns:
+  - {name: lei, data_type: varchar, is_primary_key: true, description: 'The entity''s LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: cik, data_type: varchar, description: 'Its SEC Central Index Key', visible_to: [data_steward, gleif_analyst]}
+  - {name: legal_name, data_type: varchar, description: 'Its legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: entity_status, data_type: varchar, description: 'ACTIVE or INACTIVE', visible_to: [data_steward, gleif_analyst]}
+- source_id: govdata
+  domain_id: gleif
+  schema: ref
+  table: entity_org_bridge
+  alias: name_aliases
+  enable_aggregates: true
+  enable_group_by: true
+  description: The aliases of GLEIF's entities -- one row an organisation name as a government source
+    spells it, with its best LEI match and score; a score below 0.85 is no confident match
+  columns:
+  - {name: source_schema, data_type: varchar, description: 'The source the name comes from: sec, fec, patents, health, environment, energy, transport or fiscal', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_table, data_type: varchar, description: 'The table in that source', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_column, data_type: varchar, description: 'The column the name is read from', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_key, data_type: varchar, description: 'The row''s key in that source, or the normalised name where the source has no key', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_name_raw, data_type: varchar, description: 'The name as the source spells it: the alias', visible_to: [data_steward, gleif_analyst]}
+  - {name: source_name_normalized, data_type: varchar, description: 'The name lower-cased with punctuation and legal suffixes removed', visible_to: [data_steward, gleif_analyst]}
+  - {name: lei, data_type: varchar, description: 'The LEI it matches, for a match against GLEIF', visible_to: [data_steward, gleif_analyst]}
+  - {name: sec_cik, data_type: varchar, description: 'The SEC CIK it matches, for a match on its EIN', visible_to: [data_steward, gleif_analyst]}
+  - {name: gleif_legal_name, data_type: varchar, description: 'The legal name GLEIF registers for the matched LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_method, data_type: varchar, description: 'exact_ein, exact_normalized or fuzzy', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_confidence, data_type: varchar, description: 'high, low, or ambiguous where the name fits more than one LEI', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_score, data_type: double, description: '1.0 for an exact match, else the name similarity; below 0.85 is no confident match', visible_to: [data_steward, gleif_analyst]}
+  - {name: match_run_id, data_type: varchar, description: 'When the match was built', visible_to: [data_steward, gleif_analyst]}
+views:
+# The answer: each corporate family -- an ultimate parent and how many entities report it as the top
+# of their group.
+- id: families
+  domain_id: gleif
+  enable_aggregates: true
+  enable_group_by: true
+  description: Each corporate family -- its ultimate parent and how many entities report it as the
+    top of their group
+  sql: >-
+    SELECT p.parent_lei, p.parent_legal_name, p.parent_jurisdiction, COUNT(*) AS subsidiaries
+    FROM "gleif"."parents" AS p
+    WHERE p.relationship_type = 'IS_ULTIMATELY_CONSOLIDATED_BY'
+    GROUP BY p.parent_lei, p.parent_legal_name, p.parent_jurisdiction
+  columns:
+  - {name: parent_lei, data_type: varchar, description: 'The LEI of the family''s ultimate parent', visible_to: [data_steward, gleif_analyst]}
+  - {name: parent_legal_name, data_type: varchar, description: 'The ultimate parent''s legal name', visible_to: [data_steward, gleif_analyst]}
+  - {name: parent_jurisdiction, data_type: varchar, description: 'The ultimate parent''s jurisdiction', visible_to: [data_steward, gleif_analyst]}
+  - {name: subsidiaries, data_type: bigint, description: 'How many entities report it as their ultimate parent', visible_to: [data_steward, gleif_analyst]}
+relationships:
+# The ownership graph: an entity is the direct parent of each entity GLEIF records it consolidates,
+# through the parents edges, so Cypher walks (parent)-[:PARENT_OF*]->(subsidiary).
+- id: entity-parent-of
+  relation_kind: related
+  alias: PARENT_OF
+  cardinality: one-to-many
+  source_table_id: legal_entities
+  source_column: lei
+  target_table_id: legal_entities
+  target_column: lei
+  via_table: parents
+  via_source_column: parent_lei
+  via_target_column: child_lei
+  via_type_column: relationship_type
+  via_type_value: IS_DIRECTLY_CONSOLIDATED_BY
+  via_label_source: fixed
+- id: entity-ultimate-parent-of
+  relation_kind: related
+  alias: ULTIMATE_PARENT_OF
+  cardinality: one-to-many
+  source_table_id: legal_entities
+  source_column: lei
+  target_table_id: legal_entities
+  target_column: lei
+  via_table: parents
+  via_source_column: parent_lei
+  via_target_column: child_lei
+  via_type_column: relationship_type
+  via_type_value: IS_ULTIMATELY_CONSOLIDATED_BY
+  via_label_source: fixed
+- {id: entity-relationship-records, relation_kind: related, alias: REPORTS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: relationship_records, target_column: start_node_id}
+- {id: entity-ancestry, relation_kind: related, alias: HAS_ANCESTRY, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: ownership_ancestry, target_column: lei}
+- {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
+- {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
+- {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
+# The aliases: GLEIF is the canonical source, and each source's spelling of an organisation is an
+# alias of its LEI, rolled up to the ultimate parent through organisation_parents.
+- {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: name_aliases, target_column: lei}
+- {id: organisation-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: organisation_parents, source_column: lei, target_table_id: name_aliases, target_column: lei}

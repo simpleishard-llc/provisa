@@ -19,9 +19,9 @@ locals {
   coordinator_ip        = google_compute_address.coordinator_internal.address
 
   # With the sandbox VM, the coordinator runs the control plane alone and its UI server sends
-  # the tier's requests there, starting the VM when it finds it down. Without it, nothing: the
-  # coordinator runs both profiles, as it always has.
-  coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : ""
+  # the tier's requests there, starting the VM when it finds it down. Without it the coordinator
+  # runs both profiles, as it always has, and is given what the tier is (sandbox_tier_exports).
+  coordinator_sandbox_exports    = var.sandbox_vm ? local.coordinator_sandbox_vm_exports : local.sandbox_tier_exports
   coordinator_sandbox_vm_exports = <<-SHELL
     export COMPOSE_PROFILES=control
     export PROVISA_SANDBOX_SUPERVISOR_URL="https://${var.sandbox_internal_ip}:8000"
@@ -29,49 +29,28 @@ locals {
     export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"
   SHELL
 
-  # The demo-stores sync (scripts/demo_stores_sync.sh) and its units, installed from the repo at
-  # every boot; deploy-cloud.sh refreshes them between boots.
-  # The demos each sandbox tier offers, from one list (packaging/linux/demo-stores/*-bundles):
-  # the stores this VM runs are both tiers' demos.
-  sandbox_tier_bundles = trimspace(file("${path.module}/../../packaging/linux/demo-stores/sandbox-tier-bundles"))
-  regions_tier_bundles = trimspace(file("${path.module}/../../packaging/linux/demo-stores/regions-tier-bundles"))
-  # The demos the VM's sync pulls: both tiers', those with a bundle -- a demo is bundled only once
-  # it is published (demo.yaml `published: true`, .github/workflows/demo-bundles.yml), so a tier
-  # may name one not yet published (retail), and the sync leaves it out until it is.
-  demo_stores_bundles = join(",", [
-    for d in split(",", "${local.sandbox_tier_bundles},${local.regions_tier_bundles}") : d
-    if can(regex("(?m)^published: true$", file("${path.module}/../../demo/named/${d}/demo.yaml")))
-  ])
-  # The sync's settings, rendered from the one template deploy-cloud.sh renders too, so a patch
-  # rewrites the file exactly as a boot writes it.
-  demo_stores_env = trimspace(templatefile(
-    "${path.module}/../../packaging/linux/demo-stores/sandbox-vm.env.tpl",
-    { bundles = local.demo_stores_bundles }
-  ))
+  # What the sandbox tier itself is given, wherever it runs: on the sandbox VM, or on the
+  # coordinator when it runs both profiles. REQ-2379: the live govdata demos' AskAmerica key,
+  # persisted into provisa.env by first-launch and forwarded to the tier's containers.
+  sandbox_tier_exports = <<-SHELL
+    export ASKAMERICA_API_KEY='${var.askamerica_api_key}'
+  SHELL
 
+  # The demo stores (REQ-2006, amended 2026-12-05): scripts/demo_stores.py, the shared stores'
+  # compose file, their settings and their one oneshot unit, installed from the repo by the startup
+  # script; deploy-cloud.sh refreshes them between its runs. The unit starts every demo's stores once
+  # at each start of the node, after the tier's containers (provisa.service), from the bundles baked
+  # into the demo image the tier runs: there is no sync, timer, path unit, on-demand start or pull.
+  # Started by the script too, once the stack is up: a unit enabled while the VM boots does not
+  # start until the next boot.
   sandbox_demo_stores = <<-SHELL
     install -d /root/.provisa/bin
-    echo '${base64encode(file("${path.module}/../../scripts/demo_stores_sync.sh"))}' | base64 -d > /root/.provisa/bin/demo_stores_sync.sh
-    chmod 755 /root/.provisa/bin/demo_stores_sync.sh
     echo '${base64encode(file("${path.module}/../../scripts/demo_stores.py"))}' | base64 -d > /root/.provisa/bin/demo_stores.py
     echo '${base64encode(file("${path.module}/../../packaging/linux/demo-stores/docker-compose.shared.yml"))}' | base64 -d > /root/.provisa/bin/demo-stores-shared.yml
-    echo '${base64encode(file("${path.module}/../../packaging/linux/demo-stores/provisa-demo-stores-boot.service"))}' | base64 -d > /etc/systemd/system/provisa-demo-stores-boot.service
-    for unit in service timer path; do
-      case "$unit" in
-        service) b64='${base64encode(file("${path.module}/../../packaging/linux/demo-stores/provisa-demo-stores.service"))}' ;;
-        timer) b64='${base64encode(file("${path.module}/../../packaging/linux/demo-stores/provisa-demo-stores.timer"))}' ;;
-        path) b64='${base64encode(file("${path.module}/../../packaging/linux/demo-stores/provisa-demo-stores.path"))}' ;;
-      esac
-      echo "$b64" | base64 -d > /etc/systemd/system/provisa-demo-stores.$unit
-    done
-    cat > /root/.provisa/demo-stores.env <<'ENV'
-    ${local.demo_stores_env}
-    ENV
+    echo '${base64encode(file("${path.module}/../../packaging/linux/demo-stores/demo-stores.env"))}' | base64 -d > /root/.provisa/demo-stores.env
+    echo '${base64encode(file("${path.module}/../../packaging/linux/demo-stores/provisa-demo-stores.service"))}' | base64 -d > /etc/systemd/system/provisa-demo-stores.service
     systemctl daemon-reload
-    # --now: a unit enabled while the VM boots does not start until the next boot.
-    # The boot unit runs at every later start, before docker; this start's markers are new.
-    systemctl enable provisa-demo-stores-boot.service
-    systemctl enable --now provisa-demo-stores.timer provisa-demo-stores.path
+    systemctl enable provisa-demo-stores.service
   SHELL
 }
 
@@ -105,7 +84,7 @@ resource "google_compute_instance" "sandbox" {
   network_interface {
     subnetwork = google_compute_subnetwork.nodes.id
     network_ip = google_compute_address.sandbox_internal[0].address
-    # Outbound only: the demo bundles and their images are pulled from the registry. Nothing
+    # Outbound only: the demo stores' images are pulled from their registries. Nothing
     # outside the VPC reaches it; every request comes through the coordinator's UI server.
     access_config {}
   }
@@ -132,6 +111,7 @@ resource "google_compute_instance" "sandbox" {
       ${local.external_db_exports}
       ${local.store_credential_exports}
       ${local.engine_cluster_exports}
+      ${local.sandbox_tier_exports}
       # The sandbox tier alone, against the coordinator's control plane.
       export COMPOSE_PROFILES=sandbox
       export CONFIG_DB_HOST="${local.coordinator_ip}"
@@ -153,6 +133,7 @@ resource "google_compute_instance" "sandbox" {
         --non-interactive \
         --role control-plane \
         --ram-gb 0
+      systemctl start --no-block provisa-demo-stores.service
       echo "$startup_sha" > "$startup_done"
     SHELL
   })

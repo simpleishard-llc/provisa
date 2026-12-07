@@ -13,7 +13,9 @@
 // registration right in the Entities domain sees Make an entity: a dialog listing the term's
 // groundings (and those of every term that is a kind of it), each at its confirmed role or the one
 // suggested from its column, to confirm as the entity's sources. The server refuses a term with no
-// name or identifier grounding, and the dialog shows its reason.
+// name or identifier grounding, and the dialog shows its reason. Amended 2026-12-03 (keyed
+// entities): a table's key is offered the role "authoritative key"; choosing it saves a keyed
+// entity, which needs no name or identifier grounding.
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -34,7 +36,7 @@ import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
-import { cleanChoice, groundingKey, initialChoice } from "../entities/groundingChoice";
+import { cleanChoice, groundingKey, initialChoice, kindOf } from "../entities/groundingChoice";
 
 export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
   const { t } = useTranslation();
@@ -131,7 +133,10 @@ function MakeEntityForm({
           ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
           : [];
       });
-      const { name } = await createEntity({ term_id: termId, sources });
+      // REQ-2281 (amended 2026-12-03): an authoritative key makes the entity keyed, saved with no
+      // name or identifier grounding.
+      const kind = kindOf(listing.groundings.map((g) => choices[groundingKey(g)] ?? null));
+      const { name } = await createEntity({ term_id: termId, kind, sources });
       onMade(name);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));

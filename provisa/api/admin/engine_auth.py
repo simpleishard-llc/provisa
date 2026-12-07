@@ -53,5 +53,10 @@ def admin_engine_auth(reason: str, sql: str, state: Any) -> SystemAuth:
 
 
 async def run_admin_catalog_sql(state: Any, engine: Any, sql: str, reason: str) -> Any:
-    """Run an admin handler's catalog ``sql`` on ``engine`` under :func:`admin_engine_auth`."""
-    return await engine.execute_engine(sql, authorization=admin_engine_auth(reason, sql, state))
+    """Run an admin handler's catalog ``sql`` (the engine's own SQL) on ``engine`` under
+    :func:`admin_engine_auth`, pinned to the statement as written for the engine's driver
+    (REQ-913: read once, written from its tree)."""
+    statement = engine.bound(engine.authored(sql), ())
+    return await engine.execute_engine(
+        statement, authorization=admin_engine_auth(reason, statement.text, state)
+    )

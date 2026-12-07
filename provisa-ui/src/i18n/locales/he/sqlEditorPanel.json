@@ -37,6 +37,7 @@
     "asOfHint": "כותב as_of על כל יחס ששומר גרסאות: לקרוא אותו כפי שהיה בזמן הזה",
     "asRecordedLabel": "כפי שנרשם ב",
     "asRecordedHint": "כותב as_recorded על כל יחס ששומר גרסאות: לקרוא אותו כפי ש-Provisa רשמה אותו אז, לפני תיקונים מאוחרים יותר",
-    "boundParams": "מאוגד להרצה הבאה: {{values}}"
+    "boundParams": "מאוגד להרצה הבאה: {{values}}",
+    "convertToApi": "המרה ל-API"
   }
 }

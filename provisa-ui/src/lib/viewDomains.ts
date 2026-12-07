@@ -13,6 +13,7 @@
 // no narrowing.
 
 import { useDomainFilter } from "../context/DomainFilterContext";
+import { WHOLE_ORG } from "../components/admin/referenceScope";
 
 /** The domains a view is narrowed to: ``checked`` when domains are on and some but not all of
  * ``all`` are checked, else null (no narrowing). ``checked`` itself is returned, so its identity
@@ -29,4 +30,20 @@ export function viewDomainsOf(
 export function useViewDomains(): ReadonlySet<string> | null {
   const { domains, checkedDomains, domainsEnabled } = useDomainFilter();
   return viewDomainsOf(domains, checkedDomains, domainsEnabled);
+}
+
+/** REQ-2259 (amended 2026-12-04): whether an item of ``domains`` is shown under the navbar's
+ * narrowing ``within`` (null: no narrowing): an item of no domain, or the whole org's (``*``), under
+ * every narrowing; otherwise when any of its domains is in view, so a pair spanning two domains
+ * shows when either is. The server's rule for the same reads (provisa/api/admin/view_domains.py). */
+export function inViewDomains(
+  within: ReadonlySet<string> | null,
+  domains: readonly string[],
+): boolean {
+  return (
+    within === null ||
+    domains.length === 0 ||
+    domains.includes(WHOLE_ORG) ||
+    domains.some((d) => within.has(d))
+  );
 }

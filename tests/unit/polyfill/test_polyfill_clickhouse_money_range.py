@@ -34,7 +34,7 @@ from psycopg import pq
 
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler import pg_money
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered, transpile, written
 from tests.pgwire_describe_parity import RuntimeEngine
 from tests.role_state import with_surfaces
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
@@ -128,16 +128,21 @@ RAISED = [
 ]
 
 
-def _plan(sql: str) -> Any:
+def _plan(text: str) -> Any:
+    """``text`` governed as an ENGINE plan on ClickHouse, carrying its physical tree as every ENGINE
+    plan does (REQ-913) and the text written from it."""
     from provisa.pgwire._pipeline import _mint_stamp, _Plan
     from provisa.transpiler.router import Route
 
+    tree = lowered(text, "clickhouse", generated=False)
+    sql = written(tree.copy(), "clickhouse")
     return _Plan(
         route=Route.ENGINE,
         sql=sql,
         source_id="s",
         dialect="clickhouse",
         physical_sql=sql,
+        physical_tree=tree,
         exec_params=[],
         stamp=_mint_stamp(),
     )
@@ -168,7 +173,7 @@ def conn(pgwire: int, runtime: ClickHouseFederationRuntime) -> Iterator[psycopg.
 
     async def _govern(text, _role_id, _params=None, _wire_formats=None, *, deliver, as_of=None):
         del deliver, as_of
-        return _plan(transpile(text, "clickhouse", generated=False))
+        return _plan(text)
 
     async def _no_cache(_plan_, _state):
         return None
@@ -230,5 +235,6 @@ def test_a_money_literal_reaches_clickhouse_as_its_text():
 
 
 def test_another_dialect_keeps_its_money_literal():
-    written = pg_money.lowered("SELECT '$1.50'::money AS v", "duckdb")
-    assert sqlglot.parse_one(written).find(sqlglot.exp.Literal).is_string is False  # type: ignore[union-attr]
+    sql = "SELECT '$1.50'::money AS v"
+    written = pg_money.lowered_tree(sql, sqlglot.parse_one(sql, read="postgres"), "duckdb")
+    assert written.find(sqlglot.exp.Literal).is_string is False  # type: ignore[union-attr]

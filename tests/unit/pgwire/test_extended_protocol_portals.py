@@ -23,8 +23,10 @@ from unittest.mock import MagicMock, patch
 import asyncpg
 import pytest
 import pytest_asyncio
+import sqlglot
 
 from provisa.executor.result import QueryResult as EngineResult
+from tests.bound_statements import engine_args, physical_bound
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
 
@@ -96,6 +98,8 @@ def _engine_plan(sql: str):
         source_id="s",
         dialect="duckdb",
         physical_sql=sql,
+        # REQ-913: the statement's tree, written with the Bind's values at execute time.
+        physical_tree=sqlglot.parse_one(sql, read="duckdb"),
         exec_params=[],
         stamp=_mint_stamp(),
     )
@@ -110,8 +114,11 @@ class _Engine:
         self.executed: list[str] = []
         self.described: list[str] = []
 
-    def execute_engine_sync(self, sql, params, *, session_hints=None, authorization=None):
-        self.executed.append(sql)
+    def bound(self, tree, values):
+        return physical_bound(tree, values, self.dialect)
+
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.executed.append(engine_args(statement)[0])
         return EngineResult(rows=list(self.rows), column_names=self.names, column_types=self.types)
 
     def describe_engine_sync(self, sql, params=None):
@@ -379,9 +386,9 @@ async def test_an_asyncpg_bound_int_reaches_the_engine_as_an_int(pgwire_port, tr
     bound: list = []
     real = engine.execute_engine_sync
 
-    def _capture(sql, params, *, session_hints=None, authorization=None):
-        bound.append(params)
-        return real(sql, params, session_hints=session_hints)
+    def _capture(statement, *, session_hints=None, authorization=None):
+        bound.append(engine_args(statement)[1])
+        return real(statement, session_hints=session_hints)
 
     engine.execute_engine_sync = _capture  # type: ignore[method-assign]
 

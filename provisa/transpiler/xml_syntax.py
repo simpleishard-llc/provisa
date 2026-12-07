@@ -23,41 +23,13 @@ from typing import Any
 from sqlglot import exp
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.tokens import TokenType
-
-
-class XmlParse(exp.Expression, exp.Func):
-    """XMLPARSE({DOCUMENT | CONTENT} value [{PRESERVE | STRIP} WHITESPACE])."""
-
-    _sql_names = ["XMLPARSE"]
-    arg_types = {"this": True, "document": True, "whitespace": False}
-
-
-class XmlPi(exp.Expression, exp.Func):
-    """XMLPI(NAME target [, value])."""
-
-    _sql_names = ["XMLPI"]
-    arg_types = {"this": True, "expression": False}
-
-
-class XmlRoot(exp.Expression, exp.Func):
-    """XMLROOT(value, VERSION {expression | NO VALUE} [, STANDALONE {YES | NO | NO VALUE}])."""
-
-    _sql_names = ["XMLROOT"]
-    arg_types = {"this": True, "version": False, "standalone": False}
-
-
-class XmlSerialize(exp.Expression, exp.Func):
-    """XMLSERIALIZE({DOCUMENT | CONTENT} value AS type [[NO] INDENT])."""
-
-    _sql_names = ["XMLSERIALIZE"]
-    arg_types = {"this": True, "document": True, "to": True, "indent": False}
-
-
-class XmlExists(exp.Expression, exp.Func):
-    """XMLEXISTS(path PASSING [BY {REF | VALUE}] value [BY {REF | VALUE}])."""
-
-    _sql_names = ["XMLEXISTS"]
-    arg_types = {"this": True, "expression": True}
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    XmlExists,
+    XmlParse,
+    XmlPi,
+    XmlRoot,
+    XmlSerialize,
+)
 
 
 #: The nodes that are an xml value.
@@ -192,11 +164,13 @@ def _kind(document: exp.Expr) -> str:
 
 def _xmlparse_sql(self: Any, e: XmlParse) -> str:
     whitespace = f" {e.args['whitespace']} WHITESPACE" if e.args.get("whitespace") else ""
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLPARSE({_kind(e.args['document'])} {self.sql(e, 'this')}{whitespace})"
 
 
 def _xmlpi_sql(self: Any, e: XmlPi) -> str:
     value = self.sql(e, "expression")
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLPI(NAME {self.sql(e, 'this')}{', ' + value if value else ''})"
 
 
@@ -204,12 +178,14 @@ def _xmlroot_sql(self: Any, e: XmlRoot) -> str:
     version = self.sql(e, "version") or "NO VALUE"
     standalone = e.args.get("standalone")
     said = f", STANDALONE {standalone.upper()}" if standalone else ""
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLROOT({self.sql(e, 'this')}, VERSION {version}{said})"
 
 
 def _xmlserialize_sql(self: Any, e: XmlSerialize) -> str:
     indent = " INDENT" if e.args["indent"].this else ""
     value = self.sql(e, "this")
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLSERIALIZE({_kind(e.args['document'])} {value} AS {self.sql(e, 'to')}{indent})"
 
 
@@ -220,6 +196,7 @@ def _c_expr(self: Any, node: exp.Expr) -> str:
 
 
 def _xmlexists_sql(self: Any, e: XmlExists) -> str:
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLEXISTS({self.sql(e, 'this')} PASSING {_c_expr(self, e.expression)})"
 
 
@@ -232,9 +209,11 @@ def _xmltable_column_sql(self: Any, column: exp.ColumnDef) -> str:
 
 def _xmltable_sql(self: Any, e: exp.XMLTable) -> str:
     spaces = self.expressions(e, "namespaces", flat=True)
+    # REQ-913: writer a dialect generator writes this node once at final emission
     prefix = f"XMLNAMESPACES({spaces}), " if spaces else ""
     passing = ", ".join(_c_expr(self, p) for p in e.args["passing"])
     columns = ", ".join(_xmltable_column_sql(self, c) for c in e.args["columns"])
+    # REQ-913: writer a dialect generator writes this node once at final emission
     return f"XMLTABLE({prefix}{self.sql(e, 'this')} PASSING {passing} COLUMNS {columns})"
 
 

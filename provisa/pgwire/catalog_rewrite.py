@@ -18,6 +18,7 @@ in-memory DuckDB catalog tables. Extracted from catalog.py; leaf module.
 
 from __future__ import annotations
 
+import functools
 import itertools
 import re
 
@@ -25,24 +26,26 @@ from typing import cast
 
 import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.pgwire.catalog_data import (
-    _CATALOG_TABLE_NAMES,
-    _INTERCEPT_SCHEMAS,
     _KNOWN_SETTINGS,
     _TABLE_MAP,
 )
-from provisa.pgwire.catalog_pg17 import FUNCTION_RETURNS, RELATIONS
+from provisa.pgcatalog_core.statements import CATALOG_NAMES as _CATALOG_TABLE_NAMES
+from provisa.pgcatalog_core.statements import CATALOG_SCHEMAS as _INTERCEPT_SCHEMAS
+from provisa.pgcatalog_core.pg17 import FUNCTION_RETURNS, RELATIONS
 from provisa.pgwire.catalog_server_answers import ANSWERED as SERVER_ANSWERED
 from provisa.pgwire.catalog_types import one_column_function
 from provisa.core.pg_error import from_engine
 from provisa.transpiler import function_macros
 from provisa.transpiler.metadata_oids import SYSTEM_SCHEMA_OIDS
-from provisa.transpiler.pg_functions import typed_calls
-from provisa.transpiler.pg_literals import postgres_literals
-from provisa.transpiler.pg_money import lowered
-from provisa.transpiler.to_char import to_char_for_duckdb
+from provisa.transpiler.pg_functions import readable_tree, typed_calls_tree
+from provisa.transpiler.pg_literals import postgres_literals_tree
+from provisa.transpiler.pg_money import lowered_tree
+from provisa.transpiler.to_char import to_char_tree
+from provisa.transpiler.transpile import DuckDBInput, said_again
 
 # Monotonic process-lifetime transaction-id counter. Provisa has no real MVCC
 # transaction ids; txid_current() clients only require a stable increasing bigint.
@@ -388,26 +391,39 @@ _TIME_TYPMOD_TEXT: dict[str, str] = {
 }
 
 
+@functools.cache
+def _typmod_form() -> exp.Expr:
+    """format_type's name of a type with its typmod ``:m``, its name without one ``:shown``,
+    authored once from the tables above and parsed once."""
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    cases = [
+        f"WHEN '{internal}' THEN '{name}' || {suffix.replace('{m}', '(:m)')}"
+        for internal, (name, suffix) in _TYPMOD_TEXT.items()
+    ] + [
+        f"WHEN '{internal}' THEN {text.replace('{m}', '(:m)')}"
+        for internal, text in _TIME_TYPMOD_TEXT.items()
+    ]
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    form = (
+        f"CASE WHEN (:m) >= 0 THEN CASE typname {' '.join(cases)} ELSE :shown END "
+        "WHEN typname = 'bpchar' THEN 'bpchar' ELSE :shown END"
+    )
+    # REQ-913: template -- format_type's form, authored once, its holes take argument nodes
+    return sqlglot.parse_one(form, read="duckdb")
+
+
 def _with_typmod(display_name, typmod):
     """format_type(type, typmod): the type's name with the modifier its typmod gives (REQ-2167);
     a negative typmod gives none, except that bpchar is then named bpchar, as PostgreSQL names
     a character string of no declared length."""
-    import sqlglot
+    holes = {"m": typmod, "shown": display_name}
 
-    m = f"({typmod.sql(dialect='duckdb')})"
-    cases = [
-        f"WHEN '{internal}' THEN '{name}' || {suffix.replace('{m}', m)}"
-        for internal, (name, suffix) in _TYPMOD_TEXT.items()
-    ] + [
-        f"WHEN '{internal}' THEN {text.replace('{m}', m)}"
-        for internal, text in _TIME_TYPMOD_TEXT.items()
-    ]
-    shown = display_name.sql(dialect="duckdb")
-    sql = (
-        f"CASE WHEN {m} >= 0 THEN CASE typname {' '.join(cases)} ELSE {shown} END "
-        f"WHEN typname = 'bpchar' THEN 'bpchar' ELSE {shown} END"
-    )
-    return sqlglot.parse_one(sql, read="duckdb")
+    def put(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Placeholder) and node.name in holes:
+            return holes[node.name].copy()
+        return node
+
+    return _typmod_form().transform(put)
 
 
 # REQ-2167: the sizes a client asks for, each its PostgreSQL type.
@@ -441,7 +457,7 @@ def _element_type(to: exp.DataType) -> str | None:
         element = to.expressions[0]
         while element.is_type(exp.DataType.Type.ARRAY) and element.expressions:
             element = element.expressions[0]
-        return element.sql(dialect="postgres").lower()
+        return pg_type_name(element, sized=True)
     kind = to.args.get("kind") if to.this == exp.DataType.Type.USERDEFINED else None
     name = kind.name.lower() if isinstance(kind, exp.Identifier) else ""
     return name[1:] if name.startswith("_") else None
@@ -476,10 +492,10 @@ def _literal_held(node: exp.Expr, tid_read: bool) -> exp.Expr:
             and "}" not in text[1:-1]
         ):
             return _array_literal(text, element)
-        if to.sql(dialect="postgres").lower() == "oidvector" and re.fullmatch(r"[\d ]*", text):
+        if pg_type_name(to, sized=True) == "oidvector" and re.fullmatch(r"[\d ]*", text):
             numbers = [exp.Literal.number(n) for n in text.split()]
             return exp.cast(exp.Array(expressions=numbers), to.copy())
-        if to.sql(dialect="postgres").lower() == "tid" and not tid_read:
+        if pg_type_name(to, sized=True) == "tid" and not tid_read:
             if re.fullmatch(r"\(\d+,\d+\)", text):
                 return exp.cast(exp.Literal.number(0), to.copy())
     if isinstance(value, exp.Array) and element is not None:
@@ -538,15 +554,28 @@ def _input_answer(fn: str, args: list) -> exp.Expr:
     check = input_check(value, type_name)
     if fn == "pg_input_is_valid":
         return check
-    verdict = check.sql(dialect="duckdb")
     message, code = input_failure(value, type_name) if isinstance(value, exp.Literal) else ("", "")
-    said = exp.Literal.string(message).sql(dialect="duckdb")
-    return sqlglot.parse_one(
-        f"struct_pack(message := CASE WHEN {verdict} THEN NULL ELSE {said} END, "
-        "detail := CAST(NULL AS VARCHAR), hint := CAST(NULL AS VARCHAR), "
-        f"sql_error_code := CASE WHEN {verdict} THEN NULL ELSE '{code}' END)",
-        read="duckdb",
-    )
+    holes = {
+        "verdict": check,
+        "said": exp.Literal.string(message),
+        "code": exp.Literal.string(code),
+    }
+
+    def put(node: exp.Expr) -> exp.Expr:
+        if isinstance(node, exp.Placeholder) and node.name in holes:
+            return holes[node.name].copy()
+        return node
+
+    return _INPUT_ERROR_INFO.transform(put)
+
+
+# REQ-913: template -- pg_input_error_info's row, parsed once, its holes take argument nodes
+_INPUT_ERROR_INFO = sqlglot.parse_one(
+    "struct_pack(message := CASE WHEN :verdict THEN NULL ELSE :said END, "
+    "detail := CAST(NULL AS VARCHAR), hint := CAST(NULL AS VARCHAR), "
+    "sql_error_code := CASE WHEN :verdict THEN NULL ELSE :code END)",
+    read="duckdb",
+)
 
 
 def _oid_then_star(selected: list[exp.Expr]) -> None:
@@ -559,25 +588,41 @@ def _oid_then_star(selected: list[exp.Expr]) -> None:
                 star.this.set("except_", [exp.column("oid")])
 
 
+def _catalog_tree(sql: str) -> exp.Expr:
+    """The catalog statement ``sql`` as the tree the catalog DB's rewrite reads: its literals,
+    to_char, money and the calls DuckDB's functions do not take written as the catalog DB holds
+    them (REQ-2167, REQ-2171)."""
+    # REQ-913: client-statement -- the catalog statement, read once (to_char and to_hex the calls
+    # they are); every step after this reads and writes the tree.
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    said = sql
+    # REQ-2167: PostgreSQL's array, oidvector and tid literals as the catalog DB holds each, on the
+    # tree: an array literal is its list, and an ARRAY[...] its cast is redundant to.
+    if _LITERAL_CAST.search(said) is not None:  # REQ-913: walk-test, decides only the walk
+        tid_read = _TID_FUNCTION.search(said) is not None  # REQ-913: walk-test, decides the form
+        tree = tree.transform(lambda node: _literal_held(node, tid_read))
+    steps = (
+        lambda said, tree: to_char_tree(tree) if "to_char" in said.lower() else tree,  # REQ-2167
+        # REQ-2171: the catalog DB holds money as the engine does
+        lambda said, tree: lowered_tree(said, tree, "duckdb"),
+        readable_tree,  # REQ-2167
+        typed_calls_tree,  # REQ-2167
+        # REQ-2167: a bytea literal is PostgreSQL's input of it
+        lambda said, tree: postgres_literals_tree(tree) if "::bytea" in said else tree,
+    )
+    for step in steps:  # each reads the text of what the one before wrote (REQ-913: walk-test)
+        before = hash(tree)
+        tree = step(said, tree)
+        said = said_again(tree, said, before)
+    return tree
+
+
 def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
     """Rewrite catalog table refs for DuckDB and transpile from postgres dialect."""
     import sqlglot.expressions as exp
 
-    # REQ-2167: PostgreSQL's array, oidvector and tid literals as the catalog DB holds each, on the
-    # tree: an array literal is its list, and an ARRAY[...] its cast is redundant to.
-    if _LITERAL_CAST.search(sql) is not None:
-        tid_read = _TID_FUNCTION.search(sql) is not None
-        tree = sqlglot.parse_one(sql, read="postgres")
-        held = tree.transform(lambda node: _literal_held(node, tid_read))
-        sql = sql if held == tree else held.sql(dialect="postgres")
-
-    sql = to_char_for_duckdb(sql)  # REQ-2167
-    sql = lowered(sql, "duckdb")  # REQ-2171: the catalog DB holds money as the engine does
     try:
-        sql = typed_calls(sql)  # REQ-2167
-        if "::bytea" in sql:
-            sql = postgres_literals(sql)  # REQ-2167: a bytea literal is PostgreSQL's input of it
-        tree = sqlglot.parse_one(sql, read="postgres")
+        tree = _catalog_tree(sql)
     except Exception as exc:
         if from_engine(exc) is not None:
             raise  # REQ-2167: PostgreSQL's own refusal of the statement, not a failure to rewrite
@@ -761,7 +806,7 @@ def _rewrite_for_duckdb(sql: str, role_id: str, database: str) -> str:
                 expr = args[0]
                 if (
                     isinstance(expr, exp.Cast)
-                    and expr.to.sql(dialect="postgres").lower() == "pg_node_tree"
+                    and pg_type_name(expr.to, sized=True) == "pg_node_tree"
                 ):
                     expr = expr.this  # the cast names the argument's type; adbin is held as text
                 return exp.cast(expr.transform(_transform), "VARCHAR")

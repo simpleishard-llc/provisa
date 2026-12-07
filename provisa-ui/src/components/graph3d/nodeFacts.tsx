@@ -20,7 +20,7 @@ import { Anchor } from "@mantine/core";
 import { Link } from "react-router-dom";
 import { entityHref } from "../../lib/entityHref";
 import type { GraphData, GraphNode } from "./graphModel";
-import { nodeHref } from "./nodeHref";
+import { entityMapHref, nodeHref } from "./nodeHref";
 import { BreakableName } from "../list/BreakableName";
 
 /** A link to ``to``, named ``name``. */
@@ -81,6 +81,17 @@ export function NodeFacts({
       rows.push([
         t("graph3d.factStewards"),
         info.stewards.length === 0 ? t("graph3d.factNone") : info.stewards.join(", "),
+      ]);
+    // REQ-2281 (amended 2026-12-03): a term with an entity block names its kind, a link to the
+    // entity map opened on it.
+    if (node.entity)
+      rows.push([
+        t("termEntity.tabEntity"),
+        <Named
+          to={entityMapHref(node.label)}
+          name={t(`termEntity.kind_${node.entity}`)}
+          testId={`${testId}-entity`}
+        />,
       ]);
   } else if (node.type === "column") {
     if (info.dataType) rows.push([t("graph3d.factType"), info.dataType]);

@@ -18,17 +18,22 @@ Each check is the one the repo already has, run for this demo alone:
               demo has, has its words in every language, and the tour ends on a landing page
               and tests/unit/test_named_demo_columns.py's
   examples    each queries/*.graphql valid against the demo's tables and views, as
-              tests/unit/test_named_demo_example_queries.py builds their schema
+              tests/unit/test_named_demo_example_queries.py builds their schema, with the GraphQL
+              types of its entities (REQ-2281: each term's entity block, its hub, values and link
+              tables, once built)
   cypher      each Cypher statement the demo ships (a tour step's cypher, a queries/*.cypher file)
-              in the labels Cypher serves (Domain:Table, never the GraphQL type's S__Table) and
-              compiled to SQL against the demo's model, as tests/unit/test_named_demo_tour.py
-              builds its label map
+              in the labels Cypher serves (Domain:Table, never the GraphQL type's S__Table; an
+              entity's hub Entities:<Entity>) and compiled to SQL against the demo's model, as
+              tests/unit/test_named_demo_tour.py builds its label map
   card        demo.yaml as scripts/gen-site-demos.mjs reads it (published, title, description, a
               screenshot beside it), and the site page in step with it; and its video's tagline
   images      each image step's picture a PNG beside tour.yaml, as the tour serves it
               (provisa.core.demo.tour_image)
   bundle      requires_provisa a Provisa version (scripts/demo_bundle.py's rule), and the
               directory one this Provisa reads (provisa.core.demo_bundles.check_directory)
+  config      config.yaml parsed as a demo open parses a template's seed, under this checkout's
+              ProvisaConfig (provisa.core.demo_config_check); scripts/demo_bundle.py push and the
+              demo image build (provisa.core.demo_image verify) refuse a bundle failing it
   run-compose docker-compose.run.yml, for a demo with stores: each service labelled with the
               demo and its role, each store with where config.yaml reads it, every port on the
               loopback, and each store of a type the sandbox tier's node shares
@@ -58,10 +63,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from provisa.core.demo_config_check import check_config  # noqa: E402
+
 NAMED = ROOT / "demo" / "named"
 LOCALES = ROOT / "provisa-ui" / "src" / "i18n" / "locales"
 _TESTS = ("tests/unit/test_named_demo_tour.py", "tests/unit/test_named_demo_columns.py")
-#: The store roles the sandbox tier's node finds by label (scripts/demo_stores_sync.sh).
+#: The store roles the sandbox tier's node finds by label (scripts/demo_stores.py).
 STORE_ROLES = ("rdb", "vector", "document", "search", "graph")
 _STORE_LABELS = ("com.provisa.demo.host_env", "com.provisa.demo.port_env", "com.provisa.demo.port")
 #: The shared store types whose data the node loads with the demo's roles and grants: their access
@@ -208,6 +215,7 @@ _FEATURES = (
     ("a code export taking inputs (REQ-2100)", "0.1.0a496"),
     ("roles listing what they hold of their parents' rights (REQ-2155)", "0.1.0a497"),
     ("a setup scanning a document for terms, carried in its bundle (REQ-2201)", "0.1.0a499"),
+    ("a term declaring an entity, its entity block (REQ-2281)", "0.1.0a517"),
 )
 _INPUTS = re.compile(r"\binputs\b")
 
@@ -229,7 +237,9 @@ def _uses_export_inputs(home: Path) -> bool:
         with tarfile.open(archive) as tar:
             for member in tar.getmembers():
                 if member.isfile() and member.name.endswith((".py", ".ts", ".js", ".mjs")):
-                    text = tar.extractfile(member).read().decode("utf-8", "replace")
+                    extracted = tar.extractfile(member)
+                    assert extracted is not None  # a regular file member always extracts
+                    text = extracted.read().decode("utf-8", "replace")
                     if _INPUTS.search(text):
                         return True
     return False
@@ -241,13 +251,20 @@ def _scans_for_terms(home: Path) -> bool:
     return bool(demo_scans(home))
 
 
-def _uses(home: Path) -> tuple[bool, bool, bool, bool]:
+def _declares_entities(home: Path) -> bool:
+    from tests.unit.test_named_demo_tour import declared_entities
+
+    return bool(declared_entities(yaml.safe_load((home / "config.yaml").read_text()) or {}))
+
+
+def _uses(home: Path) -> tuple[bool, bool, bool, bool, bool]:
     """Whether this demo uses each _FEATURES entry, in its order."""
     return (
         _uses_role_parents(home),
         _uses_export_inputs(home),
         _narrows_parents(home),
         _scans_for_terms(home),
+        _declares_entities(home),
     )
 
 
@@ -395,6 +412,7 @@ def checks(name: str, home: Path) -> dict[str, Callable[[], list[str]]]:
         "card": lambda: check_card(home),
         "images": lambda: check_images(home),
         "bundle": lambda: check_bundle(home),
+        "config": lambda: check_config(home),
         "run-compose": lambda: check_run_compose(home, name),
         "locales": lambda: check_locales(name, home),
         "regions": lambda: check_regions(name, home),

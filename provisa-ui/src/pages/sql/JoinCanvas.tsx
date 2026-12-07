@@ -12,22 +12,22 @@ import React, { useState, useCallback, useEffect, useMemo, useRef } from "react"
 import { Network, Sigma, X } from "lucide-react";
 import { ActionIcon, Checkbox, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import { autoAliasConflicts, buildSemanticMetricSql, metricDimensionTables } from "./sqlHelpers";
+import { autoAliasConflicts, buildSemanticMetricSql } from "./sqlHelpers";
 import { CanvasTableCard } from "../../components/canvas/CanvasTableCard";
 import { CARD_W, CARD_HEADER_H, COL_ROW_H, columnsTop } from "../../components/canvas/geometry";
 import { approvedEdges, buildJoinSql, type ApprovedJoin } from "../../components/canvas/joinGraph";
 import { fetchApprovedJoins } from "../../api/admin";
 import type { CanvasTable, CanvasJoin, CanvasMetric, JoinCanvasProps } from "./types";
-import type { Metric, ListedTable, Relationship } from "../../types/admin";
+import type { Metric, ListedTable } from "../../types/admin";
+import { dimensionLabel } from "../metrics/metricQueries";
 
 // REQ-1322: metric card on the canvas. Distinct accent styling; checkboxes pick
 // the dimensions the semantic query groups by. The UI never generates joins or
-// aggregation for metrics — the server compiler is the single generator (REQ-1321).
+// aggregation for metrics — the server compiler is the single generator (REQ-1321) —
+// and never works out a metric's dimensions: it lists the server's (REQ-1319).
 function MetricCanvasCard({
   cm,
   metric,
-  tables,
-  existingRels,
   onMove,
   onRemove,
   selectedDims,
@@ -35,8 +35,6 @@ function MetricCanvasCard({
 }: {
   cm: CanvasMetric;
   metric: Metric;
-  tables: ListedTable[];
-  existingRels: Relationship[];
   onMove: (x: number, y: number) => void;
   onRemove: () => void;
   selectedDims: Set<string>;
@@ -44,10 +42,6 @@ function MetricCanvasCard({
 }) {
   const { t } = useTranslation();
   const dragRef = useRef<{ mx: number; my: number; cx: number; cy: number } | null>(null);
-  const dimTables = useMemo(
-    () => metricDimensionTables(metric, tables, existingRels),
-    [metric, tables, existingRels],
-  );
   const handleHeaderMouseDown = (e: React.MouseEvent) => {
     e.preventDefault();
     dragRef.current = { mx: e.clientX, my: e.clientY, cx: cm.x, cy: cm.y };
@@ -124,34 +118,29 @@ function MetricCanvasCard({
         <Text component="div" fz="0.62rem" c="var(--text-muted)" mb={4}>
           {t("sqlJoinCanvas.dimensionsHeading")}
         </Text>
-        {dimTables.length === 0 && (
+        {metric.dimensions.length === 0 && (
           <Text component="div" fz="0.68rem" c="var(--text-muted)" style={{ opacity: 0.6 }}>
             {t("sqlJoinCanvas.noDimensions")}
           </Text>
         )}
-        {dimTables.map((tbl) =>
-          tbl.columns.map((col) => {
-            const dim = `${tbl.tableName}.${col.computedSqlAlias}`;
-            return (
-              <Checkbox
-                key={dim}
-                size="xs"
-                label={dim}
-                checked={selectedDims.has(dim)}
-                onChange={() => onToggleDim(dim)}
-                data-testid={`canvas-metric-dim-${metric.name}-${dim}`}
-                styles={{ label: { fontSize: "0.68rem", fontFamily: "monospace" } }}
-                mb={2}
-              />
-            );
-          }),
-        )}
+        {metric.dimensions.map((dim) => (
+          <Checkbox
+            key={dim}
+            size="xs"
+            label={dimensionLabel(dim)}
+            checked={selectedDims.has(dim)}
+            onChange={() => onToggleDim(dim)}
+            data-testid={`canvas-metric-dim-${metric.name}-${dim}`}
+            styles={{ label: { fontSize: "0.68rem", fontFamily: "monospace" } }}
+            mb={2}
+          />
+        ))}
       </div>
     </div>
   );
 }
 
-export function JoinCanvas({ tables, existingRels, metrics, onGenerateSql }: JoinCanvasProps) {
+export function JoinCanvas({ tables, metrics, onGenerateSql }: JoinCanvasProps) {
   const [canvasTables, setCanvasTables] = useState<CanvasTable[]>([]);
   const [canvasJoins, setCanvasJoins] = useState<CanvasJoin[]>([]);
   const [canvasMetrics, setCanvasMetrics] = useState<CanvasMetric[]>([]);
@@ -640,8 +629,6 @@ export function JoinCanvas({ tables, existingRels, metrics, onGenerateSql }: Joi
               key={cm.name}
               cm={cm}
               metric={metric}
-              tables={tables}
-              existingRels={existingRels}
               onMove={(x, y) =>
                 setCanvasMetrics((prev) =>
                   prev.map((c) => (c.name === cm.name ? { ...c, x, y } : c)),

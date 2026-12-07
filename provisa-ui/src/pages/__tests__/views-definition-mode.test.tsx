@@ -28,7 +28,7 @@ async function selectOption(combobox: HTMLElement, name: string) {
   const option = await within(listbox).findByRole("option", { name, hidden: true });
   await userEvent.click(option);
 }
-import type { Metric, RegisteredTable, Relationship, TableColumn } from "../../types/admin";
+import type { Metric, RegisteredTable } from "../../types/admin";
 
 const METRICS: Metric[] = [
   {
@@ -40,6 +40,8 @@ const METRICS: Metric[] = [
     visibleTo: ["admin"],
     fromFact: null,
     term: null,
+    dimensions: ["customers.region"],
+    domains: ["sales"],
   },
 ];
 
@@ -51,28 +53,6 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
 }));
 
 import { ViewDefinitionForm } from "../tables/ViewDefinitionForm";
-
-function makeCol(overrides: Partial<TableColumn> = {}): TableColumn {
-  return {
-    id: 1,
-    columnName: "col",
-    computedSqlAlias: "col",
-    computedGqlAlias: "col",
-    visibleTo: [],
-    masks: [],
-    alias: null,
-    description: null,
-    dataType: null,
-    nativeFilterType: null,
-    isPrimaryKey: false,
-    isForeignKey: false,
-    isAlternateKey: false,
-    scope: "public",
-    isImplicitMeasure: false,
-    isImplicitDimension: false,
-    ...overrides,
-  };
-}
 
 function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   return {
@@ -153,58 +133,6 @@ function makeTable(overrides: Partial<RegisteredTable> = {}): RegisteredTable {
   };
 }
 
-function makeRel(overrides: Partial<Relationship> = {}): Relationship {
-  return {
-    id: 1,
-    sourceTableId: 1,
-    targetTableId: 2,
-    sourceTableName: "orders",
-    sourceDomainId: "sales",
-    targetTableName: "customers",
-    sourceColumn: "customer_id",
-    targetColumn: "id",
-    cardinality: "many-to-one",
-    materialize: false,
-    refreshInterval: 0,
-    targetFunctionName: null,
-    functionArg: null,
-    alias: null,
-    graphqlAlias: null,
-    physicalName: null,
-    computedCypherAlias: null,
-    autoSuggested: false,
-    disableCypher: false,
-    sameEntity: false,
-    relationKind: "identity",
-    relationKindConfirmed: false,
-    withdrawn: false,
-    // REQ-1586: an FK/PK relationship declares no junction.
-    viaTableId: null,
-    viaTableName: null,
-    viaSourceColumn: null,
-    viaTargetColumn: null,
-    viaTypeColumn: null,
-    viaTypeValue: null,
-    viaLabelSource: null,
-    shape: "direct",
-    properties: [],
-    cypherType: null,
-    parameters: [],
-    ...overrides,
-  };
-}
-
-const ordersTable = makeTable({
-  id: 1,
-  tableName: "orders",
-  columns: [makeCol({ id: 1, columnName: "amount", computedSqlAlias: "amount" })],
-});
-const customersTable = makeTable({
-  id: 2,
-  tableName: "customers",
-  columns: [makeCol({ id: 2, columnName: "region", computedSqlAlias: "region" })],
-});
-
 const onContinue = vi.fn();
 const updateTable = vi.fn();
 
@@ -213,8 +141,6 @@ function renderForm(editing: RegisteredTable | null) {
   render(
     <ViewDefinitionForm
       editing={editing}
-      tables={[ordersTable, customersTable]}
-      relationships={[makeRel()]}
       domainHints={["sales", "ops"]}
       updateTable={updateTable}
       onContinue={onContinue}
@@ -283,12 +209,9 @@ describe("Views definition-mode toggle (REQ-1318)", () => {
       "revenue",
     );
 
-    // Dimensions: columns of the metric's expression tables plus one relationship
-    // hop (orders.amount, customers.region) — pick region.
+    // Dimensions: the metric's dimensions as the server states them (REQ-1319) — pick region.
     await selectOption(
-      screen.getByPlaceholderText(
-        "Columns of the metrics' tables (one relationship hop away included)",
-      ),
+      screen.getByPlaceholderText("The dimensions the chosen metrics may be grouped by"),
       "customers.region",
     );
 

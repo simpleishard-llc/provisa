@@ -68,6 +68,7 @@ body {
 }
 .navbar-links {
   display: flex;
+  align-items: center;
   gap: 0.75rem;
   /* REQ-2277: the single row is used only where it fits whole (measured live in NavBar.tsx), so
      the links keep their size and what is free goes to the org's name. */
@@ -145,6 +146,15 @@ body {
 .navbar-links a,
 .navbar-links .nav-group-label {
   white-space: nowrap;
+}
+/* REQ-2259: Security is set apart at the far right of the links, after a divider. Where the links
+   have a row of their own (navbar-rows) it is pushed to that row's end. */
+.navbar-links .navbar-links-apart {
+  align-self: stretch;
+  margin-inline: 0.75rem 0.25rem;
+}
+.navbar-rows .navbar-links .navbar-links-apart {
+  margin-inline-start: auto;
 }
 .navbar-brand {
   flex: 0 0 auto;

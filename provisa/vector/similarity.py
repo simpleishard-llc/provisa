@@ -21,7 +21,7 @@ another embedding column of the same model. The call goes through the pipeline's
    the column's model and dimensions, as ``cosine_similarity(col, query, '<model>', <dims>)``;
 2. its text literals embedded, once per governed statement (:func:`embed_text_queries`);
 3. its bound query values made vectors of the model's dimensions, per execution
-   (:func:`bind_query_vectors`) — a vector always travels as a bound value, as JSON text;
+   (:func:`bind_tree_query_vectors`) — a vector always travels as a bound value, as JSON text;
 4. lowered to the terminal that runs it, after the dialect transpile (:func:`lower`).
 
 Row filters and domain rules apply to the statement as to any other: a row the role cannot read
@@ -36,7 +36,6 @@ import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 FUNCTION = "cosine_similarity"
@@ -203,14 +202,14 @@ async def _embed(text: str, model_id: str, registry: Any, provider: Any) -> list
     return await vectorize_text(text, registry.get(model_id), provider)
 
 
-async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = None) -> str:
-    """``governed_sql`` with each text literal query embedded by its column's model (REQ-430).
-    The text is part of the statement, so the vector is too: it is kept with the governed
-    statement."""
-    if not mentions(governed_sql):
-        return governed_sql
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
-    changed = False
+async def embed_text_queries(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    registry: Any,
+    provider: Any = None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
+    """The governed statement ``tree`` with each text literal query embedded by its column's model
+    (REQ-430), in place: ``tree`` itself is returned. The text is part of the statement, so the
+    vector is too: it is kept with the governed statement."""
     for call in _governed_calls(tree):
         col, query, model, dims = call.expressions
         if not (isinstance(query, exp.Literal) and query.is_string):
@@ -220,19 +219,18 @@ async def embed_text_queries(governed_sql: str, registry: Any, provider: Any = N
         vector = await _embed(query.this, model.this, registry, provider)
         _check_dimensions(vector, model.this, int(dims.this))
         call.set("expressions", [col, exp.Literal.string(_vector_text(vector)), model, dims])
-        changed = True
-    return tree.sql(dialect="postgres") if changed else governed_sql
+    return tree
 
 
-async def bind_query_vectors(
-    governed_sql: str, params: list[Any] | None, registry: Any, provider: Any = None
-) -> list[Any] | None:
-    """``params`` with each value a call takes as its query made a vector of the column's model,
-    as JSON text: a list of numbers, a text spelling one, or a text to embed (REQ-429, REQ-430).
-    Run per execution: the values are the request's."""
-    if not params or not mentions(governed_sql):
-        return params
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
+async def bind_tree_query_vectors(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    params: list[Any],
+    registry: Any,
+    provider: Any = None,
+) -> list[Any]:  # REQ-429, REQ-430
+    """``params`` with each value a governed call of ``tree`` (read, never changed) takes as its
+    query made a vector of the column's model, as JSON text: a list of numbers, a text spelling
+    one, or a text to embed (REQ-429, REQ-430). Run per execution: the values are the request's."""
     bound = list(params)
     for call in _governed_calls(tree):
         _, query, model, dims = call.expressions
@@ -262,14 +260,79 @@ async def bind_query_vectors(
 # 4. Lowering                                                                                   #
 # --------------------------------------------------------------------------------------------- #
 
-# Plain PostgreSQL, no extension: the cosine of two float8 arrays. The query is JSON text
-# ('[…]'), which PostgreSQL's array syntax spells with braces.
-_PG_PLAIN = (
-    "(SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b))) "
-    "FROM UNNEST(CAST({col} AS DOUBLE PRECISION[]), "
-    "CAST(TRANSLATE(CAST({query} AS TEXT), '[]', '{{}}') AS DOUBLE PRECISION[])) "
-    "AS _provisa_v(_a, _b))"
-)
+# REQ-913: each lowered form is built as nodes, never read from text.
+
+
+def _scalar(kind: exp.DType) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    return exp.DataType(this=kind, nested=False)
+
+
+def _array_of(kind: exp.DType, size: int | None = None) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    """``kind[]`` (``kind[size]`` when sized): DuckDB's ``FLOAT[d]``, Trino's ``ARRAY(DOUBLE)``."""
+    out = exp.DataType(this=exp.DType.ARRAY, expressions=[_scalar(kind)], nested=True)
+    if size is not None:
+        out.set("values", [exp.Literal.number(size)])
+    return out
+
+
+def _vector_of(size: int | None, element: exp.DType | None = None) -> exp.DataType:  # pyright: ignore[reportPrivateImportUsage]
+    """``VECTOR``, ``VECTOR(size)`` (pgvector) or ``VECTOR(element, size)`` (Snowflake)."""
+    params: list[exp.Expr] = [] if element is None else [_scalar(element)]  # pyright: ignore[reportPrivateImportUsage]
+    if size is not None:
+        params.append(exp.DataTypeParam(this=exp.Literal.number(size)))
+    out = exp.DataType(this=exp.DType.VECTOR, nested=False)
+    if params:
+        out.set("expressions", params)
+    return out
+
+
+def _cast(node: exp.Expr, to: exp.DataType) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
+    return exp.Cast(this=node.copy(), to=to.copy())
+
+
+def _col(name: str) -> exp.Column:
+    return exp.Column(this=exp.to_identifier(name))
+
+
+def _sum_of(left: str, right: str) -> exp.Sum:
+    return exp.Sum(this=exp.Mul(this=_col(left), expression=_col(right)))
+
+
+def _pg_plain(col: exp.Expr, query: exp.Expr) -> exp.Subquery:  # pyright: ignore[reportPrivateImportUsage]
+    """Plain PostgreSQL, no extension: the cosine of two float8 arrays. The query is JSON text
+    (``'[…]'``), which PostgreSQL's array syntax spells with braces::
+
+        (SELECT SUM(_a * _b) / (SQRT(SUM(_a * _a)) * SQRT(SUM(_b * _b)))
+         FROM UNNEST(CAST(col AS DOUBLE PRECISION[]),
+                     CAST(TRANSLATE(CAST(query AS TEXT), '[]', '{}') AS DOUBLE PRECISION[]))
+         AS _provisa_v(_a, _b))
+    """
+    floats = _array_of(exp.DType.DOUBLE)
+    braces = exp.Translate(
+        this=_cast(query, _scalar(exp.DType.TEXT)),
+        from_=exp.Literal.string("[]"),
+        to=exp.Literal.string("{}"),
+    )
+    cosine = exp.Div(
+        this=_sum_of("_a", "_b"),
+        expression=exp.Paren(
+            this=exp.Mul(
+                this=exp.Sqrt(this=_sum_of("_a", "_a")),
+                expression=exp.Sqrt(this=_sum_of("_b", "_b")),
+            )
+        ),
+        typed=True,
+        safe=False,
+    )
+    pairs = exp.Unnest(
+        expressions=[_cast(col, floats), _cast(braces, floats)],
+        alias=exp.TableAlias(
+            this=exp.to_identifier("_provisa_v"),
+            columns=[exp.to_identifier("_a"), exp.to_identifier("_b")],
+        ),
+        offset=False,
+    )
+    return exp.Subquery(this=exp.Select(expressions=[cosine], from_=exp.From(this=pairs)))
 
 
 def _lowered_distance(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -277,19 +340,19 @@ def _lowered_distance(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.
     ``array_cosine_distance`` and pgvector's ``<=>``; elsewhere one minus the similarity."""
     col, query, _, dims = call.expressions
     if dialect == "duckdb":
-        vector_type = exp.DataType.build(f"FLOAT[{int(dims.this)}]", dialect=dialect)
+        vector_type = _array_of(exp.DType.FLOAT, int(dims.this))
         return exp.Anonymous(
             this="array_cosine_distance",
-            expressions=[exp.Cast(this=n.copy(), to=vector_type.copy()) for n in (col, query)],
+            expressions=[_cast(n, vector_type) for n in (col, query)],
         )
     if dialect == "postgres" and pgvector:
         # The cast a replica's index is built on (replica_target._pg_index_vectors).
-        vector = exp.DataType.build(f"vector({int(dims.this)})", udt=True)
+        vector = _vector_of(int(dims.this))
         return exp.Paren(
             this=exp.Operator(
-                this=exp.Cast(this=col.copy(), to=vector.copy()),
+                this=_cast(col, vector),
                 operator="<=>",
-                expression=exp.Cast(this=query.copy(), to=vector.copy()),
+                expression=_cast(query, vector),
             )
         )
     similarity = exp.Anonymous(this=FUNCTION, expressions=[e.copy() for e in call.expressions])
@@ -303,58 +366,48 @@ def _lowered(call: exp.Anonymous, dialect: str, pgvector: bool) -> exp.Expr:  # 
         return _lowered_distance(call, dialect, pgvector)
     col, query, _, dims = call.expressions
     d = int(dims.this)
-
-    def cast(node: exp.Expr, type_sql: str) -> exp.Cast:  # pyright: ignore[reportPrivateImportUsage]
-        return exp.Cast(this=node.copy(), to=exp.DataType.build(type_sql, dialect=dialect))
-
     if dialect == "duckdb":
+        floats = _array_of(exp.DType.FLOAT, d)
         return exp.Anonymous(
             this="array_cosine_similarity",
-            expressions=[cast(col, f"FLOAT[{d}]"), cast(query, f"FLOAT[{d}]")],
+            expressions=[_cast(col, floats), _cast(query, floats)],
         )
     if dialect == "trino":
+        doubles = _array_of(exp.DType.DOUBLE)
         return exp.Anonymous(
             this="cosine_similarity",
             expressions=[
-                cast(col, "ARRAY(DOUBLE)"),
-                cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), "ARRAY(DOUBLE)"),
+                _cast(col, doubles),
+                _cast(exp.Anonymous(this="json_parse", expressions=[query.copy()]), doubles),
             ],
         )
     if dialect == "snowflake":
-        vector_type = f"VECTOR(FLOAT, {d})"
+        vector_type = _vector_of(d, exp.DType.DOUBLE)
         return exp.Anonymous(
             this="VECTOR_COSINE_SIMILARITY",
-            expressions=[cast(col, vector_type), cast(query, vector_type)],
+            expressions=[_cast(col, vector_type), _cast(query, vector_type)],
         )
     if dialect == "postgres":
         if pgvector:
-            vector = exp.DataType.build("vector", udt=True)
+            vector = _vector_of(None)
             distance = exp.Anonymous(
                 this="cosine_distance",
-                expressions=[exp.Cast(this=node.copy(), to=vector.copy()) for node in (col, query)],
+                expressions=[_cast(node, vector) for node in (col, query)],
             )
             return exp.Paren(this=exp.Sub(this=exp.Literal.number(1), expression=distance))
-        return sqlglot.parse_one(
-            _PG_PLAIN.format(col=col.sql(dialect="postgres"), query=query.sql(dialect="postgres")),
-            read="postgres",
-        )
+        return _pg_plain(col, query)
     raise SimilarityRefused(f"cosine_similarity cannot be computed in {dialect} SQL")
 
 
-def lower(sql: str, dialect: str, *, pgvector: bool = False) -> str:  # REQ-423
-    """``sql`` (already in ``dialect``) with each governed call written in that dialect's own
-    form: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
+def lower(tree: exp.Expr, dialect: str, *, pgvector: bool = False) -> exp.Expr:  # REQ-423
+    """``tree`` (to be written in ``dialect``) with each governed call written in that dialect's
+    own form, in place: DuckDB ``array_cosine_similarity``, Trino ``cosine_similarity`` over arrays, Snowflake
     ``VECTOR_COSINE_SIMILARITY``, PostgreSQL pgvector's ``cosine_distance`` where the source has
     the extension (``pgvector``) and a plain array computation where it has not."""
-    if not mentions(sql):
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
     calls = _governed_calls(tree) + [n for n in tree.find_all(exp.Anonymous) if _is_distance(n)]
-    if not calls:
-        return sql
     for call in calls:
         call.replace(_lowered(call, dialect, pgvector))
-    return tree.sql(dialect=dialect)
+    return tree
 
 
 # --------------------------------------------------------------------------------------------- #
@@ -382,18 +435,17 @@ def _column_table(column: exp.Expr, select: exp.Select) -> exp.Table | None:  # 
     return None
 
 
-def index_top_k(pg_sql: str, replicas: frozenset[tuple[str | None, str, str]]) -> tuple[str, bool]:
-    """``pg_sql`` with each top-k search over a replica written nearest-first by distance, the
-    order a replica's HNSW index serves (REQ-424), and whether there was one.
+def index_top_k(tree: exp.Expr, replicas: frozenset[tuple[str | None, str, str]]) -> bool:
+    """``tree`` with each top-k search over a replica written nearest-first by distance, the
+    order a replica's HNSW index serves (REQ-424), changed in place; whether there was one.
 
     A top-k search is a SELECT with a LIMIT ordered first by a governed call, most similar first,
     whose embedding column is a column of a table read at its replica's address (``replicas``,
     as ``(catalog, schema, table)``). The index answers it approximately: the caller says so in
     the statement's warnings (:func:`approximate_index_warning`). Every other ordering is left as
     it is, and computed exactly."""
-    if not replicas or not mentions(pg_sql):
-        return pg_sql, False
-    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    if not replicas:
+        return False
     searched = False
     for select in tree.find_all(exp.Select):
         order = select.args.get("order")
@@ -411,7 +463,7 @@ def index_top_k(pg_sql: str, replicas: frozenset[tuple[str | None, str, str]]) -
         distance = exp.Anonymous(this=DISTANCE, expressions=[e.copy() for e in call.expressions])
         first.replace(exp.Ordered(this=distance, desc=False))
         searched = True
-    return (tree.sql(dialect="postgres"), True) if searched else (pg_sql, False)
+    return searched
 
 
 def approximate_index_warning() -> Any:

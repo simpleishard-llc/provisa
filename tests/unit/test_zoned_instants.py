@@ -24,6 +24,7 @@ from unittest.mock import MagicMock
 import pyarrow as pa
 import pytest
 
+from tests.bound_statements import authored
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone, bind_zone, reset_zone, trino_spelling
 from provisa.executor.errors import FederationError
@@ -167,6 +168,15 @@ def test_trino_writes_the_zone_into_each_read(name):
     sql = _in_session(_NEW_YORK, lambda: transpile_to_trino(statement(name), generated=False))
     assert "'America/New_York'" in sql
     assert _TIMESTAMP_ZONE in sql
+
+
+@pytest.mark.parametrize("set_zone", [s for s in _SESSIONS if s != "SET TimeZone = 'UTC'"])
+def test_trino_start_of_a_day_off_utc_names_its_unit(set_zone):
+    """The session's start of a day on Trino names the unit the statement asked for: no template
+    hole is left in the SQL Trino reads (REQ-913, REQ-2171)."""
+    sql = _in_session(set_zone, lambda: transpile_to_trino(statement("trunc"), generated=False))
+    assert "__" not in sql
+    assert "date_trunc('day'" in sql.lower()
 
 
 def test_trino_text_is_postgresqls_on_utc_too():
@@ -322,7 +332,9 @@ def test_to_json_of_an_instant_on_trino_is_refused_by_name():
         )
 
     with pytest.raises(PostgresError, match="to_json of a timestamptz") as refused:
-        execute_trino_flight(ProxyConnection(on_execute=refuse), "SELECT CAST(c AS JSON) FROM t")
+        execute_trino_flight(
+            ProxyConnection(on_execute=refuse), authored("SELECT CAST(c AS JSON) FROM t", "trino")
+        )
     assert refused.value.sqlstate == "0A000"
 
 

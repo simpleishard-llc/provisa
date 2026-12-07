@@ -24,6 +24,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 
 @pytest.mark.asyncio
@@ -65,6 +66,9 @@ async def test_the_meta_terminal_binds_the_plans_parameters(control_plane):
             source_id="provisa-admin",
             dialect="postgres",
             exec_params=["customer_360", 10],
+            governed_tree=sqlglot.parse_one(
+                'SELECT "id" FROM "data_products_meta" WHERE "id" = $1 LIMIT $2', read="postgres"
+            ),
         )
         state = SimpleNamespace(model_db=db, federation_engine=None)
         result = await _run_plan_terminal(plan, state)

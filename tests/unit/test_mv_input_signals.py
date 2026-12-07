@@ -30,7 +30,8 @@ class _FakeEngine(RegisteredNames):
         self.watermark_values = watermark_values or {}
         self.queries: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.queries.append(sql)
         if _WATERMARK_SQL_MARK in sql:
             # Each registered table by its identity, with its watermark column.
@@ -100,10 +101,11 @@ async def test_mixed_sources_gather_independently():
 
 async def test_registry_lookup_failure_is_non_fatal():
     class _BrokenRegistryEngine(_FakeEngine):
-        async def execute_engine(self, sql, *a, **k):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self.ran(statement)
             if _WATERMARK_SQL_MARK in sql:
                 raise RuntimeError("provisa_admin catalog unavailable")
-            return await super().execute_engine(sql, *a, **k)
+            return await super().execute_engine(statement, *a, **k)
 
     engine = _BrokenRegistryEngine(iceberg={"orders": 3})
     # Iceberg still gathered even though the watermark registry lookup blew up.
@@ -117,3 +119,106 @@ async def test_null_snapshot_value_is_skipped():
     signals = await gather_input_signals(engine, [src_table("orders")])
     assert signals == []
     assert resolve_input_version(signals, "epoch-9").kind == "refresh_epoch"
+
+
+async def test_failing_watermark_read_raises_with_table_and_column():
+    """A declared watermark that cannot be read raises, naming the table and column: a silent
+    None would leave the input without a signal and rebuild it on every refresh."""
+    import pytest
+
+    from provisa.mv.input_signals import WatermarkReadError
+
+    class _BrokenWatermarkEngine(_FakeEngine):
+        async def execute_engine(self, statement, *a, **k):
+            sql = self.ran(statement)
+            if sql.startswith("SELECT MAX("):
+                raise RuntimeError('column "updated_at" does not exist')
+            return await super().execute_engine(statement, *a, **k)
+
+    engine = _BrokenWatermarkEngine(watermark_registry={"events": "updated_at"})
+    with pytest.raises(WatermarkReadError, match=r"src/public\.events\.updated_at") as info:
+        await gather_input_signals(engine, [src_table("events")])
+    assert 'column "updated_at" does not exist' in str(info.value)
+
+
+def _view_runtime(monkeypatch, con):
+    """A real DuckDB EngineRuntime holding the pet store as catalog ``petstore`` and one view
+    ``pet_store.neighborhood`` over it, registered on the derived source with watermark column
+    ``updated_at``. No ``__derived__`` catalog is attached: no engine holds one (REQ-135)."""
+    from types import SimpleNamespace
+
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.federation import registry_view
+    from provisa.federation.engine import build_engine
+    from provisa.federation.runtime import EngineRuntime
+
+    async def _registered(_state):
+        return [
+            SimpleNamespace(
+                source_id=DERIVED_SOURCE_ID, schema_name="pet_store", table_name="neighborhood"
+            ),
+            SimpleNamespace(source_id="petstore", schema_name="main", table_name="neighborhoods"),
+        ]
+
+    monkeypatch.setattr(registry_view, "registered_tables", _registered)
+    catalogs = {DERIVED_SOURCE_ID: DERIVED_SOURCE_ID, "petstore": "petstore"}
+    state = SimpleNamespace(
+        view_sql_map={
+            "pet_store.neighborhood": (
+                'SELECT "id", "updated_at" FROM "petstore"."main"."neighborhoods"'
+            )
+        },
+        source_catalogs=catalogs,
+        catalog_for=catalogs.__getitem__,
+        mv_registry=SimpleNamespace(get=lambda _key: None),
+        schema_build_cache={"tables": []},
+    )
+
+    class _DuckRuntime(EngineRuntime):
+        def __init__(self) -> None:
+            super().__init__(build_engine("duckdb"), state)
+            self.executed: list[str] = []
+
+        async def execute_engine(self, statement, *a, **k):
+            sql = self._statement(statement).text
+            self.executed.append(sql)
+            if _WATERMARK_SQL_MARK in sql:
+                return QueryResult(
+                    rows=[(DERIVED_SOURCE_ID, "pet_store", "neighborhood", "updated_at")],
+                    column_names=[],
+                )
+            return QueryResult(rows=con.execute(sql).fetchall(), column_names=[])
+
+    return _DuckRuntime()
+
+
+async def test_view_input_yields_a_watermark_read_through_its_definition(monkeypatch):
+    """A view input's watermark is read through the view's definition (``answer_views``): the
+    statement names the view's input table, never the derived catalog no engine holds."""
+    import duckdb
+
+    from provisa.core.models import DERIVED_SOURCE_ID
+    from provisa.mv.input_signals import input_token
+    from provisa.mv.models import TableIdentity
+
+    con = duckdb.connect()
+    try:
+        con.execute("ATTACH ':memory:' AS petstore")
+        con.execute("CREATE TABLE petstore.main.neighborhoods (id INTEGER, updated_at VARCHAR)")
+        con.execute(
+            "INSERT INTO petstore.main.neighborhoods VALUES "
+            "(1, '2026-12-01T00:00:00'), (2, '2026-12-03T09:00:00')"
+        )
+        runtime = _view_runtime(monkeypatch, con)
+        view = TableIdentity(DERIVED_SOURCE_ID, "pet_store", "neighborhood")
+
+        signals = await gather_input_signals(runtime, [view])
+
+        assert [(s.value, s.kind) for s in signals] == [("2026-12-03T09:00:00", "watermark")]
+        assert input_token(signals, [view]) == "watermark:2026-12-03T09:00:00"
+        probes = [sql for sql in runtime.executed if _WATERMARK_SQL_MARK not in sql]
+        assert len(probes) == 1  # a derived relation offers no Iceberg snapshot (REQ-135)
+        assert f'"{DERIVED_SOURCE_ID}".' not in probes[0]
+        assert '"petstore"."main"."neighborhoods"' in probes[0]
+    finally:
+        con.close()

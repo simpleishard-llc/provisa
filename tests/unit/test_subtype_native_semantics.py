@@ -24,7 +24,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.transpiler.native_subtype import SubtypeOperationRefused
 from provisa.transpiler.transpile import transpile
 
@@ -219,7 +219,7 @@ def test_the_physical_rewrite_marks_a_registered_subtype_column():
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput
-    from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
+    from tests.sql_text import rewrite_semantic_to_catalog_physical
 
     si = SchemaInput(
         tables=[
@@ -312,16 +312,14 @@ def test_a_column_a_reader_has_no_form_of_its_own_for_lands_as_its_text():
 )
 def test_a_range_column_lands_on_the_duckdb_engine_as_its_text(subtype):
     from provisa.federation.residency import resolve_landing_args
-    from provisa.transpiler.native_json import source_projection
 
     table = _landing_table(("id", "integer", None), ("span", "text", subtype))
     args = resolve_landing_args(_landing_source("postgres"), table, platform="duckdb")
     assert args.columns == [("id", "integer"), ("span", "text")]
-    assert source_projection(table.columns, "duckdb") == '"id", CAST("span" AS VARCHAR) AS "span"'
+    assert _select_list(table.columns, "duckdb") == '"id", CAST("span" AS TEXT) AS "span"'
 
 
 def test_the_landing_reads_each_subtyped_column_in_its_own_form():
-    from provisa.transpiler.native_json import source_projection
 
     table = _landing_table(
         ("id", "integer", None),
@@ -329,13 +327,13 @@ def test_the_landing_reads_each_subtyped_column_in_its_own_form():
         ("area", "text", "geometry"),
         ("span", "text", "int4range"),
     )
-    assert source_projection(table.columns, "postgres") == (
-        '"id", CAST("ip" AS TEXT) AS "ip", ST_AsText("area") AS "area", '
+    assert _select_list(table.columns, "postgres") == (
+        '"id", CAST("ip" AS TEXT) AS "ip", ST_ASTEXT("area") AS "area", '
         'CAST("span" AS TEXT) AS "span"'
     )
-    assert source_projection(table.columns, "duckdb") == (
-        '"id", CAST("ip" AS VARCHAR) AS "ip", ST_AsText("area") AS "area", '
-        'CAST("span" AS VARCHAR) AS "span"'
+    assert _select_list(table.columns, "duckdb") == (
+        '"id", CAST("ip" AS TEXT) AS "ip", ST_ASTEXT("area") AS "area", '
+        'CAST("span" AS TEXT) AS "span"'
     )
 
 
@@ -349,3 +347,10 @@ def test_an_adapter_source_lands_what_it_delivers():
         platform="duckdb",
     )
     assert args.columns == [("ip", "text"), ("where", "text")]
+
+
+def _select_list(columns, dialect: str) -> str:
+    """native_json.source_projection's nodes, written in ``dialect``."""
+    from provisa.transpiler.native_json import source_projection
+
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(columns, dialect))

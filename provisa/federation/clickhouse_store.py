@@ -19,7 +19,7 @@ stores (Snowflake/BigQuery/Databricks) that hand a cursor a separate params tupl
 """
 
 from __future__ import annotations
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import UnencodableLiteral
 
 import datetime
 import decimal
@@ -27,7 +27,13 @@ import json
 import re
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.core.ir_types import to_ir
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.federation.sql_nodes import drop_table
+from provisa.federation.sql_nodes import schema as schema_node
+from provisa.federation.sql_nodes import table as table_node
 
 if TYPE_CHECKING:
     from provisa.federation.clickhouse_runtime import _CHBackend
@@ -100,8 +106,13 @@ def qualified(parts: Parts) -> str:
     return ".".join(f'"{part}"' for part in parts)
 
 
+def _ch(node: exp.Expr) -> str:
+    """``node`` written for ClickHouse, where it is executed (REQ-913)."""
+    return node.sql("clickhouse", normalize_functions=False)
+
+
 def ensure_namespace(backend: "_CHBackend", database: str) -> None:
-    backend.command(f'CREATE DATABASE IF NOT EXISTS "{database}"')
+    backend.command(_ch(exp.Create(this=table_node(database), kind="DATABASE", exists=True)))
 
 
 def existing_columns(backend: "_CHBackend", parts: Parts) -> list[str]:
@@ -109,10 +120,18 @@ def existing_columns(backend: "_CHBackend", parts: Parts) -> list[str]:
     own ``system.columns`` reports nothing for an absent table rather than erroring, unlike
     ``information_schema`` on some other engines)."""
     database, table = parts
-    rows, _ = backend.query(
-        "SELECT name FROM system.columns WHERE database = "
-        f"{_lit(database)} AND table = {_lit(table)} ORDER BY position"
+    listing = (
+        exp.select("name")
+        .from_(exp.table_("columns", db="system"))
+        .where(
+            exp.and_(
+                exp.column("database").eq(exp.Literal.string(database)),
+                exp.column("table").eq(exp.Literal.string(table)),
+            )
+        )
+        .order_by("position")
     )
+    rows, _ = backend.query(_ch(listing))
     return [str(r[0]) for r in rows]
 
 
@@ -132,10 +151,27 @@ def create_ddl(
             return declared[len("Nullable(") : -1]
         return declared
 
-    cols = ", ".join(f'"{name}" {_type(name, ir_type)}' for name, ir_type in columns)
-    order_by = ", ".join(f'"{c}"' for c in pk_columns) if pk_columns else ""
-    order_clause = f"ORDER BY ({order_by})" if order_by else "ORDER BY tuple()"
-    return f"CREATE TABLE IF NOT EXISTS {qualified(parts)} ({cols}) ENGINE = MergeTree() {order_clause}"
+    cols = [
+        exp.ColumnDef(
+            this=exp.to_identifier(name, quoted=True),
+            kind=exp.DataType.build(_type(name, ir_type), dialect="clickhouse"),
+        )
+        for name, ir_type in columns
+    ]
+    # The engine and its sort key are SQLGlot's ClickHouse table properties.
+    order: exp.Expr = (
+        exp.Tuple(expressions=column_nodes(pk_columns))
+        if pk_columns
+        else exp.Anonymous(this="tuple")
+    )
+    properties = exp.Properties(
+        expressions=[
+            exp.EngineProperty(this=exp.Anonymous(this="MergeTree")),
+            exp.Order(expressions=[exp.Ordered(this=order)]),
+        ]
+    )
+    target = exp.Schema(this=table_node(*parts), expressions=cols)
+    return _ch(exp.Create(this=target, kind="TABLE", exists=True, properties=properties))
 
 
 def reconcile_clickhouse_native(
@@ -159,25 +195,47 @@ def reconcile_clickhouse_native(
         return "created"
     if have == want:
         return "kept"
-    backend.command(f"DROP TABLE IF EXISTS {qualified(parts)}")
+    backend.command(_ch(drop_table(table_node(*parts))))
     backend.command(create_ddl(parts, columns, tuple(pk_columns or ())))
     return "recreated"
 
 
-def _lit(value: Any) -> str:
-    """A Python value as a ClickHouse SQL literal — ``_CHBackend.command`` takes a bare string, no
-    bind parameters, so every value is inlined directly (unlike the DBAPI-parameterized stores)."""
+def _value_node(value: Any) -> exp.Expr:
+    """A Python value as a ClickHouse literal node: ``_CHBackend.command`` takes no bind
+    parameters, so every value is inlined as a literal. A NUL character has no literal and is
+    refused (``sql_literals.UnencodableLiteral``)."""
     if value is None:
-        return "NULL"
+        return exp.null()
     if isinstance(value, bool):
-        return "true" if value else "false"
+        return exp.Boolean(this=value)
     if isinstance(value, (int, float, decimal.Decimal)):
-        return str(value)
+        return exp.Literal.number(str(value))
     if isinstance(value, (datetime.datetime, datetime.date, datetime.time)):
-        return sql_literal(value.isoformat(), "clickhouse")
-    if isinstance(value, (dict, list)):
-        return sql_literal(json.dumps(value, default=str), "clickhouse")
-    return sql_literal(str(value), "clickhouse")
+        text = value.isoformat()
+    elif isinstance(value, (dict, list)):
+        text = json.dumps(value, default=str)
+    else:
+        text = str(value)
+    if "\x00" in text:
+        raise UnencodableLiteral(text, "clickhouse", "it holds a NUL character")
+    return exp.Literal.string(text)
+
+
+def system_rows(backend: "_CHBackend", listing: str, column: str, **match: str) -> list[Any]:
+    """``SELECT column FROM system.listing WHERE key = 'value' AND ...``: rows of ClickHouse's
+    own catalog, built as a tree and written for ClickHouse."""
+    query = exp.select(column).from_(exp.table_(listing, db="system"))
+    if match:
+        query = query.where(
+            exp.and_(*(exp.column(k).eq(exp.Literal.string(v)) for k, v in match.items()))
+        )
+    rows, _ = backend.query(_ch(query))
+    return rows
+
+
+def drop_table_ddl(parts: Parts) -> str:
+    """``DROP TABLE IF EXISTS "database"."table"``, written for ClickHouse."""
+    return _ch(drop_table(table_node(*parts)))
 
 
 def land_clickhouse_native(
@@ -199,11 +257,15 @@ def land_clickhouse_native(
     if shape not in ("replace", "append"):
         raise ValueError(f"unknown landing shape {shape!r}")
     fq = qualified(parts)
+    target = table_node(*parts)
     if shape == "replace":
-        backend.command(f"TRUNCATE TABLE {fq}")
+        backend.command(_ch(exp.TruncateTable(expressions=[target.copy()])))
     if rows:
         names = [name for name, _ in columns]
-        collist = ", ".join(f'"{n}"' for n in names)
-        values = ", ".join("(" + ", ".join(_lit(r.get(n)) for n in names) + ")" for r in rows)
-        backend.command(f"INSERT INTO {fq} ({collist}) VALUES {values}")
+        values = exp.Values(
+            expressions=[
+                exp.Tuple(expressions=[_value_node(r.get(n)) for n in names]) for r in rows
+            ]
+        )
+        backend.command(_ch(exp.Insert(this=schema_node(target, names), expression=values)))
     return fq

@@ -22,7 +22,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from provisa.api.data.materialization import _materialize_api_to_engine_cache
+from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 from provisa.api_source.models import ApiColumn, ApiColumnType, ApiEndpoint, ParamType
 from provisa.core.parameter_binding import ParameterRequired
 from provisa.federation.replica_address import ReplicaRoutes

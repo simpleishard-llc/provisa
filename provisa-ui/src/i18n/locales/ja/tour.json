@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "ここまでの内容",
-        "description": "3つのソースを取り込みライブで読み取り、種類付きのリレーションシップを作り、ロード時刻を除いてテーブルの意味を用語で示しました。次はレコードを顧客に解決します：エンティティ customer と document です。"
+        "description": "三つのソースと GLEIF の参照データを取り込み、ライブで読み取りました。種類付きのリレーションシップ、テーブルの意味を表す用語(ロード時刻は除外)、そしてまず同一性で、次に LEI で、次に名前で解決され、より信頼度の高い一致が確定した顧客と、それぞれの GLEIF 上の親会社です。"
       },
       "realcustomersIngest": {
         "title": "3つのソースをライブで読む",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "レコードに問う",
-        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れます。レコードはまだ顧客ではありません。"
+        "description": "CRM レコードごとに1行、口座、未払い請求書、未解決チケットを示します。Northwind、Contoso、Adventure Works、Wide World、Fourth Coffee はそれぞれ複数回現れ、各レコードが自身の請求口座を持ちます。"
       },
       "realcustomersGraphql": {
         "title": "各口座への請求内容",
@@ -2125,6 +2125,90 @@
       "realcustomersGraph": {
         "title": "口座・レコード・チケット・ドキュメント",
         "description": "各請求口座、それにあたる CRM レコード、そのレコードに対するチケット、添付されたドキュメントをグラフで表示します。"
+      },
+      "realcustomersEntity": {
+        "title": "エンティティ：customer",
+        "description": "<strong>customer</strong> はエンティティでもあります。用語のエンティティ設定が、それを根拠づける列をそれぞれのロールとともに示します。CRM の顧客名がその名前で、請求の customer_id は属性として、属するレコードとともに保持されます。"
+      },
+      "realcustomersByEntity": {
+        "title": "エンティティで問う",
+        "description": "同じ問いを顧客ごとに 1 行で。各 CRM レコードは、解決された顧客にリンクされます。IS_CUSTOMER が各レコードをまず自身の請求口座とともに解決し、より信頼度の高い一致は確定します。Northwind Traders と Northwind Traders Inc. は 2 社の顧客のままで、名前の一致で統合されることはありません。"
+      },
+      "realcustomersEntityGraph": {
+        "title": "レコードから顧客へ",
+        "description": "各 CRM レコードと、それが解決される顧客をグラフで表示します。各レコードは、請求口座と共有する自身の顧客ノードにつながります。"
+      },
+      "realcustomersReference": {
+        "title": "参照データ: GLEIF",
+        "description": "<strong>gleif</strong> には社外の参照データが入っています。GLEIF の法人とその直接の親会社の小さな抜粋で、ファイルとしてデモに同梱され、<strong>reference</strong> ドメインに登録されています。各法人は LEI(Legal Entity Identifier)で識別されます。"
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "GLEIF の親会社",
+        "description": "<strong>CONSOLIDATED_BY</strong> は各 GLEIF 法人を、それを直接連結する法人に、子の LEI から親の LEI へと結びます。種類は階層です。HSBC Bank USA は HSBC USA Inc. と二つの持株会社を経て HSBC Holdings plc に至ります。"
+      },
+      "realcustomersGlobalId": {
+        "title": "LEI、グローバル識別子",
+        "description": "CRM の <strong>lei</strong> と GLEIF の LEI は同じ識別子です。LEI を持つレコードは、名前を比べる前に、その会社の GLEIF レコードと完全一致で結びつきます。GLEIF の法的名称が正式な名前となり、GLEIF の親会社が顧客に階層 <strong>CHILD_OF</strong> を与えます。"
+      },
+      "realcustomersLeiAnswer": {
+        "title": "LEI か名前で結びつく",
+        "description": "各 CRM レコードと、それが解決された顧客です。HSBC Bank USA, N.A. と Nike は LEI を持つので、HSBC の名前が違っても、それぞれ GLEIF レコードと完全一致(スコア 1)で結びつきます。State Street Corporation は LEI を持たず、名前で GLEIF レコードと結びつきます。Tailspin Toys はどの GLEIF 抜粋にもなく、CRM だけのレコードのままです。"
+      },
+      "gleifScenario": {
+        "title": "誰が誰を所有しているか",
+        "description": "GLEIF(グローバルな取引主体識別子の仕組み)は、すべての法人に LEI を付与し、どの法人がどの法人を連結しているかを記録します。このデモは AskAmerica の政府データからすべてをライブで読み取ります。Provisa には何もコピーしません。"
+      },
+      "gleifEntities": {
+        "title": "LEI ごとに 1 ノード",
+        "description": "GLEIF に登録された約 350 万の法人が、ここでは 1 行に、グラフでは 1 ノードになります。"
+      },
+      "gleifParents": {
+        "title": "所有関係のエッジ",
+        "description": "各行は子会社とその親会社です。直接の親会社か、グループの頂点にある最終親会社です。"
+      },
+      "gleifParentOf": {
+        "title": "所有関係をたどる",
+        "description": "この関係は直接の親会社のエッジを親から子へたどるので、Cypher は持株会社の連鎖を任意の深さまで追えます。"
+      },
+      "gleifPollyCount": {
+        "title": "GLEIF の規模は?",
+        "description": "Polly が法人の数と企業グループ(配下に法人を持つ最終親会社)の数を数え、実行した SQL を示します。回答はデモのビルド時に生成され、デモと一緒に保存されています。"
+      },
+      "gleifPollyLargest": {
+        "title": "最大のグループ",
+        "description": "次に、子会社が最も多い最終親会社はどこか。大手銀行が上位を占めます。"
+      },
+      "gleifPollyTree": {
+        "title": "1 つのグループの系統図",
+        "description": "Polly が HSBC Holdings plc の所有系統図を描きます。持株会社から各中間持株会社を経て子会社まで。"
+      },
+      "gleifPollyShared": {
+        "title": "同じ親を持つ兄弟会社",
+        "description": "HSBC Bank USA と最終親会社を共有する法人。連鎖のどれほど下にあっても、HSBC グループのすべての法人です。"
+      },
+      "gleifFamilyGraph": {
+        "title": "グラフで見るグループ",
+        "description": "グラフ全体は描けないため、この Cypher クエリは HSBC Holdings plc から PARENT_OF をたどります。数百の法人、最大 7 段階を、ライブで読み取ります。"
+      },
+      "gleifFamiliesSql": {
+        "title": "SQL で見る全グループ",
+        "description": "同じグループを SQL で。各最終親会社と、それをグループの頂点として報告する法人の数です。"
+      },
+      "gleifAliases": {
+        "title": "ソースごとの表記",
+        "description": "各行は、SEC、FEC、特許、保健、環境、エネルギー、運輸、財政の各データが表記する組織名の一つで、一致する GLEIF の LEI とスコアを伴います。GLEIF が正規のソースで、これらの表記はその別名です。スコアが 0.85 未満なら確かな一致はありません。"
+      },
+      "gleifRollup": {
+        "title": "政府データ全体での一つの親会社",
+        "description": "SEC、特許、FEC の記録が名指しする Alphabet Inc. のファミリー。各別名をその LEI に結び付け、最終親会社まで集約するので、Google LLC と Verily は Alphabet の下に数えられます。ライブで読み取ります。"
+      },
+      "gleifExample": {
+        "title": "GraphQL での回答",
+        "description": "最大のグループをもう一度、グループのビューに対する GraphQL クエリで。"
+      },
+      "gleifRecap": {
+        "title": "ご覧いただいた内容",
+        "description": "数百万の法人を持つ公的な登録簿を、コピーせずにグラフとして提供しました。ライブで読む 1 つのソース、所有関係をたどる 1 つの関係、そして Polly、Cypher、SQL、GraphQL での回答です。"
       }
     },
     "status": {
@@ -2270,6 +2354,10 @@
       "realcustomers": {
         "title": "本当の顧客",
         "summary": "CRM、請求、サポートはそれぞれ顧客の記録を別々に持っています。リレーションシップ、用語、エンティティでそれらを実際の顧客に解決します。"
+      },
+      "gleif": {
+        "title": "GLEIF で見る所有関係",
+        "summary": "世界の法人の間で、誰が誰を所有しているのか。GLEIF 全体を政府データからライブで読み取り、Cypher グラフとして表示します。最大の企業グループと 1 つのグループの所有系統図を Polly に尋ねます。"
       }
     }
   }

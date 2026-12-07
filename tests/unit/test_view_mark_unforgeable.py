@@ -26,9 +26,10 @@ from sqlglot import exp
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs, marked_view, reads_view
+from provisa.compiler.view_expand import VIEW_MARK, marked_view, reads_view
+from tests.sql_text import expand_view_refs
 
 _ROLE = {"id": "teller", "capabilities": [], "domain_access": ["*"]}
 
@@ -113,7 +114,8 @@ def test_a_real_reference_beside_one_in_text_is_expanded_and_marked():
 
 def test_an_unmarked_reference_after_a_comment_is_expanded():
     sql = expand_view_refs("SELECT 1 -- FROM bank.v\nFROM bank.v", {"bank.v": "SELECT 1 AS one"})
-    assert sql == 'SELECT 1 -- FROM bank.v\nFROM (SELECT 1 AS one) "v"'
+    # The comment is kept as a comment; its text is no reference.
+    assert sql == 'SELECT 1 /* FROM bank.v */ FROM (SELECT 1 AS one) AS "v"'
 
 
 def test_a_marked_body_keeps_its_alias_and_qualified_columns_resolve():
@@ -165,10 +167,15 @@ def _no_part_of_the_mark(text: str) -> None:
 
 
 def test_a_parse_error_of_a_marked_statement_names_no_mark():
+    # REQ-913: validate_sql judges a tree; a marked statement's text is read by parse_marked,
+    # whose error is the one a caller reports.
+    from provisa.compiler.sql_validator import READ
+    from provisa.compiler.view_expand import parse_marked
+
     sql = f'SELECT * FROM (SELECT 1 AS one) AS "{VIEW_MARK}v" WHERE ((('
-    said = _violations(sql)
-    assert said and said[0].startswith("V000"), said
-    _no_part_of_the_mark(said[0])
+    with pytest.raises(sqlglot.errors.ParseError) as raised:
+        parse_marked(sql, read=READ)
+    _no_part_of_the_mark(str(raised.value))
 
 
 def test_a_governance_refusal_names_no_mark():

@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import functools
 import hashlib
 import importlib
 import importlib.util
@@ -93,8 +94,48 @@ class _Unpickler(pickle.Unpickler):
             if short == "parser" and name in _IR:
                 return super().find_class(_ir_module(), name)
             if short in _MOVED and (REPO / "provisa" / "gql" / f"{short}.py").exists():
-                return super().find_class(f"provisa.gql.{short}", name)
-        return super().find_class(module, name)
+                module = f"provisa.gql.{short}"
+        found = super().find_class(module, name)
+        if name == "RelationshipMapping":
+            return _sides_as_trees(found)
+        return found
+
+
+#: The table a relationship's side pickled as text names by ``{alias}`` while it is read.
+_HOLE_MARK = "__golden_alias_hole__"
+
+
+def _side_tree(side: Any) -> Any:
+    """A relationship's side pickled as text with ``{alias}`` for its table, as the tree the
+    checkout's label map carries (REQ-913: each column of the alias names it by the hole)."""
+    if not isinstance(side, str):
+        return side
+    import sqlglot
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.sql_types import ALIAS_HOLE
+
+    tree = sqlglot.parse_one(side.replace("{alias}", _HOLE_MARK), read="postgres")
+    for column in tree.find_all(exp.Column):
+        if column.table == _HOLE_MARK:
+            column.set("table", exp.Placeholder(this=ALIAS_HOLE))
+    return tree
+
+
+@functools.cache
+def _sides_as_trees(cls: type) -> type:
+    """``cls`` (RelationshipMapping) read from a blob pickled while a computed side was text: each
+    such side becomes its tree, and the object is a plain ``cls`` once read."""
+
+    class _Read(cls):  # type: ignore[misc, valid-type]
+        def __setstate__(self, state: dict[str, Any]) -> None:
+            for key in ("source_expr", "target_expr"):
+                if key in state:
+                    state[key] = _side_tree(state[key])
+            self.__dict__.update(state)
+            self.__class__ = cls
+
+    return _Read
 
 
 def _ir_module() -> str:
@@ -105,7 +146,38 @@ def _ir_module() -> str:
 
 def load_blob(digest: str) -> Any:
     with (GOLDEN / "blobs" / f"{digest}.pkl").open("rb") as f:
-        return _Unpickler(f).load()
+        return _captured_pair_types(_Unpickler(f).load(), set())
+
+
+#: A junction pair's types, for a blob captured before a junction carried them (REQ-1586): every
+#: junction then joined its pairs uncast, as a pair of coercible types is joined now.
+_UNCAST_PAIR = ("captured", "captured")
+
+
+def _captured_pair_types(value: Any, seen: set[int]) -> Any:
+    """``value`` with each JunctionMapping pickled before ``source_types``/``target_types`` existed
+    given them, one uncast pair per junction column, so it compiles as it compiled when captured."""
+    import dataclasses
+
+    if id(value) in seen:
+        return value
+    seen.add(id(value))
+    if type(value).__name__ == "JunctionMapping" and "source_types" not in vars(value):
+        value.source_types = (_UNCAST_PAIR,) * len(value.source_columns)
+        value.target_types = (_UNCAST_PAIR,) * len(value.target_columns)
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        for f in dataclasses.fields(value):
+            _captured_pair_types(getattr(value, f.name, None), seen)
+    elif isinstance(value, dict):
+        for v in value.values():
+            _captured_pair_types(v, seen)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for v in value:
+            _captured_pair_types(v, seen)
+    elif hasattr(value, "__dict__") and type(value).__module__.startswith("provisa"):
+        for v in vars(value).values():
+            _captured_pair_types(v, seen)
+    return value
 
 
 #: Every dialect a statement may be rendered in: one node shape can render alike in one and not in

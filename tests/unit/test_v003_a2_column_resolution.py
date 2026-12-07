@@ -27,7 +27,8 @@ import pytest
 import sqlglot
 
 from provisa.compiler.sql_types import CompilationContext
-from provisa.compiler.sql_validator import _check_column_visibility, validate_sql
+from provisa.compiler.sql_validator import _check_column_visibility
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS
 

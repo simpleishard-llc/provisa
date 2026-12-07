@@ -28,6 +28,7 @@ from provisa.core.models import Source, SourceType
 from provisa.federation import replica_state
 from provisa.federation.engine import build_engine
 from provisa.federation.replica_hot import HotCounts, count_scope, evaluate
+from tests.helpers import RendersTrees
 from tests.pg_control_plane import fresh_control_plane
 
 INTERVAL = 60
@@ -58,18 +59,21 @@ def _registry_row(table_id: int, name: str) -> SimpleNamespace:
     )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine runtime's calls the size check makes; every table holds 5,000 rows."""
+
+    dialect = "postgres"
 
     def __init__(self) -> None:
         self.engine = build_engine("trino")
         self.sent: list[str] = []
 
-    async def read_ref(self, table: Any) -> str:
+    async def read_key(self, table: Any) -> tuple[str, str, str]:
         """The registered table (its identity) at its address on this engine."""
-        return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+        return (table.source_id, table.schema_name, table.table_name)
 
-    async def execute_engine(self, sql: str, *_a: Any, **_k: Any) -> Any:
+    async def execute_engine(self, statement, *_a: Any, **_k: Any) -> Any:
+        sql = self.ran(statement)
         self.sent.append(sql)
         return SimpleNamespace(rows=[(5000,)])
 

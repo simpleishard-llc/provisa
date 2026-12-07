@@ -32,7 +32,21 @@ label names (``WEBLOGS_PG_NS``), written into the bundle's stores.env with where
 Loading is idempotent: a namespace is dropped and loaded whole, and marked loaded only at the end;
 a version's data is dropped by its suffix, so another demo's, or another version's, is untouched.
 
-Usage (scripts/demo_stores_sync.sh runs it):
+The node starts every demo's stores once, at its start and at each deploy, from the bundles baked
+into the demo image the tiers run (REQ-2006, amended 2026-12-05): one oneshot unit,
+packaging/linux/demo-stores/provisa-demo-stores.service, runs ``from-image`` then ``up-all``. There
+is no sync, timer, path unit, on-demand start or pull.
+
+Usage:
+    demo_stores.py from-image <container>              copy the demo image's bundles
+                                                       (/opt/provisa/demo-image, with its
+                                                       demo-image.json) out of the image
+                                                       <container> runs into $DEMO_BUNDLES_DIR
+    demo_stores.py up-all                              start the stores of every demo
+                                                       demo-image.json names, check them and
+                                                       write each bundle's stores.env; then drop
+                                                       every version the image no longer holds;
+                                                       exits 1 naming each demo that failed
     demo_stores.py up <name> <version> <bundle dir>    start, load, write <bundle dir>/stores.env
     demo_stores.py check <name> <version> <bundle dir> fail unless every index its search
                                                        stores restore is in the shared instance,
@@ -44,16 +58,11 @@ Usage (scripts/demo_stores_sync.sh runs it):
     demo_stores.py discard <name> <version>            a version that never came up: its own
                                                        services, their volumes and unused images
                                                        removed, the shared stores untouched
-    demo_stores.py stop <name> <version>               take down its own services alone, its
-                                                       data and images kept: a demo whose stores
-                                                       lingered out comes back quickly
-    demo_stores.py heal                                after the node's VM resumed from a
-                                                       suspend (REQ-2006): each store's own
-                                                       healthcheck run now, and for Kafka every
-                                                       partition's leader and a produce; what fails
-                                                       restarted, shared stores first and a demo's
-                                                       producers last; exits 1 naming any store
-                                                       still unhealthy
+    demo_stores.py heal                                each store's own healthcheck run now, and
+                                                       for Kafka every partition's leader and a
+                                                       produce; what fails restarted, shared
+                                                       stores first and a demo's producers last;
+                                                       exits 1 naming any store still unhealthy
 
 Environment:
     DEMO_STORES_PROJECT   the shared instances' compose project (provisa-demo-stores on a node)
@@ -74,6 +83,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import sys
 import time
@@ -816,7 +826,7 @@ class Demo:
         Created first so that, before any of them starts, each has no restart policy (REQ-2006): a
         run file's ``unless-stopped`` left on a container whose start failed brought it back at
         every boot of the node, a superseded version's producers among them, outside any run of
-        the sync. Each is started for this boot alone; the sync starts what the tier asks for.
+        this tool. Each is started for this boot alone; ``up-all`` starts them at the next.
         And, with a Kafka, its producers reach the shared Kafka as "kafka", on the shared stores'
         network, joined before they first start: started on their own network alone they cannot
         resolve it, exit and are restarted, and a container between restarts has no network
@@ -913,12 +923,6 @@ class Demo:
             f"demo {self.name} {self.version}: the shared Kafka does not serve after "
             f"{HEAL_WAIT_S}s: {why}"
         )
-
-    def stop(self) -> None:
-        """A version lingered out (REQ-2049, amended 2026-11-02): only its own services are taken
-        down. Its data stays loaded -- in every shared instance and in its own services' volumes
-        -- and its images stay, so its next open is a container start and a loaded check."""
-        self.runner.run(["docker", "compose", "-p", self.project, "down", "--remove-orphans"])
 
     def drop(self, shared_kinds: set[str]) -> None:
         """Remove a superseded version: its data from each shared instance running, its own
@@ -1139,9 +1143,9 @@ def _restart(runner: Runner, container: Container, kafka: bool) -> str | None:
 
 
 def heal(runner: Runner, shared: Shared) -> list[str]:
-    """After the node's VM resumed from a suspend: check every demo store, restart each that fails,
-    in order, and return the ones still unhealthy, by container name and why. A container docker
-    has only created is a sync's, starting it: left alone."""
+    """Check every demo store, restart each that fails, in order, and return the ones still
+    unhealthy, by container name and why. A container docker has only created is an ``up``'s,
+    starting it: left alone."""
     order = {kind: i for i, kind in enumerate(SHARED_ORDER)}
     shared_containers = sorted(
         (
@@ -1184,6 +1188,148 @@ def _write_atomically(path: Path, text: str) -> None:
     staged.replace(path)
 
 
+# -- from the demo image (REQ-2006, amended 2026-12-05) ---------------------------------------------
+
+#: Where the demo image holds its bundles (provisa.core.demo_image.BAKED) and the record of them
+#: (provisa.core.demo_image.RECORD): ``{"commit": <sha>, "demos": {<name>: <version>}}``.
+IMAGE_BUNDLES = "/opt/provisa/demo-image"
+RECORD = "demo-image.json"
+#: This tool's own files beside the bundles (the shared Qdrant's key), kept across every copy.
+OWN = ".demo-stores"
+#: Where up-all says why a demo's stores did not start, for the tier to answer its visitor with.
+FAILED = "failed"
+#: How much of the failure the tier is told.
+FAILED_TAIL = 4000
+
+
+def image_demos(bundles: Path) -> dict[str, str]:
+    """The demos the image's record names, each with its version."""
+    path = bundles / RECORD
+    if not path.is_file():
+        raise StoreError(
+            f"{bundles} holds no {RECORD}: the demo image's bundles were not copied in"
+        )
+    demos = json.loads(path.read_text()).get("demos")
+    if not isinstance(demos, dict) or not demos:
+        raise StoreError(f"{path} names no demos")
+    for name, version in demos.items():
+        namespace(name, str(version))  # a name that cannot name its data is refused here
+    return {str(name): str(version) for name, version in demos.items()}
+
+
+def place(staged: Path, bundles: Path) -> None:
+    """Put the bundles staged from the image (``staged``, holding the record) in ``bundles``.
+
+    A version already there is the same bundle (a version names one bundle forever) and is kept
+    in place: the shared Elasticsearch reads its snapshot repository there. Each stores.env and
+    failure up-all wrote at the last start is removed: up-all writes them again for this one. A
+    version the image no longer holds is left for up-all to take down and delete. Every other
+    file goes; the record is moved in last."""
+    demos = image_demos(staged)
+    for entry in sorted(bundles.iterdir()):
+        if entry.name in (OWN, RECORD) or entry.name.startswith(f".{RECORD}"):
+            continue
+        if not entry.is_dir():
+            entry.unlink()
+            continue
+        for version in sorted(entry.iterdir()):
+            if not version.is_dir():
+                version.unlink()
+            elif version.name == demos.get(entry.name):
+                (version / "stores.env").unlink(missing_ok=True)
+    for name, version in demos.items():
+        target = bundles / name / version
+        if not target.is_dir():
+            target.parent.mkdir(parents=True, exist_ok=True)
+            (staged / name / version).replace(target)
+    staged_record = bundles / f".{RECORD}.writing"
+    shutil.copyfile(staged / RECORD, staged_record)
+    staged_record.replace(bundles / RECORD)
+
+
+def from_image(runner: Runner, container: str, bundles: Path) -> None:
+    """Copy the demo image's bundles out of the image ``container`` runs (the sandbox tier's) into
+    ``bundles``: a container created from that image, never started, its bundle directory copied
+    out, then removed. The tier and its stores read one image's bundles, so code and demos cannot
+    drift."""
+    image = runner.run(["docker", "inspect", "-f", "{{.Config.Image}}", container]).strip()
+    if not image:
+        raise StoreError(f"{container} names no image")
+    staged = bundles / OWN / "image"
+    if staged.exists():
+        shutil.rmtree(staged)
+    staged.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    cid = runner.run(["docker", "create", image]).strip()
+    try:
+        runner.run(["docker", "cp", f"{cid}:{IMAGE_BUNDLES}/.", str(staged)])
+    finally:
+        runner.run(["docker", "rm", cid])
+    place(staged, bundles)
+    shutil.rmtree(staged)
+    print(f"demo stores: {len(image_demos(bundles))} demos copied from {image}", flush=True)
+
+
+def up_all(runner: Runner, bundles: Path) -> list[str]:
+    """Start the stores of every demo the image's record names, from its bundle, and check them;
+    each one's stores.env is written only once its check passes. One that cannot start does not
+    keep the others: why goes to ``<name>/failed``, which the tier answers its visitor with. Then
+    each version the image no longer holds is dropped from the shared stores and deleted. The
+    demos that failed, by name."""
+    demos = image_demos(bundles)
+    failed: list[str] = []
+    for name, version in demos.items():
+        home = bundles / name / version
+        why_file = bundles / name / FAILED
+        if not (home / "docker-compose.run.yml").is_file():
+            why_file.unlink(missing_ok=True)
+            print(f"demo {name}: {version} runs no stores", flush=True)
+            continue
+        started = time.monotonic()
+        demo = Demo(runner, name, version, home)
+        try:
+            found = demo.up()
+            demo.check()
+        except StoreError as refused:
+            print(f"demo {name}: {version} could not be started: {refused}", file=sys.stderr)
+            _write_atomically(why_file, str(refused)[-FAILED_TAIL:])
+            failed.append(name)
+            continue
+        _write_atomically(
+            home / "stores.env", "".join(f"{k}={v}\n" for k, v in sorted(found.items()))
+        )
+        why_file.unlink(missing_ok=True)
+        print(f"demo {name}: {version} up in {time.monotonic() - started:.0f}s", flush=True)
+    _drop_superseded(runner, bundles, demos)
+    return failed
+
+
+def _drop_superseded(runner: Runner, bundles: Path, demos: dict[str, str]) -> None:
+    """Each version beside the bundles that the image no longer holds: where its data was loaded
+    (its stores.env) it is dropped from the shared stores running; its own services, their volumes
+    and their unused images are removed whether or not it ever came up; its directory is
+    deleted."""
+    superseded = [
+        (entry.name, version.name)
+        for entry in sorted(p for p in bundles.iterdir() if p.is_dir() and p.name != OWN)
+        for version in sorted(p for p in entry.iterdir() if p.is_dir())
+        if version.name != demos.get(entry.name)
+    ]
+    if not superseded:
+        return
+    running = running_shared(runner)
+    for name, version in superseded:
+        old = Demo(runner, name, version, None)
+        if (bundles / name / version / "stores.env").is_file():
+            old.drop(running)
+        else:
+            old.discard()
+        shutil.rmtree(bundles / name / version)
+        print(f"demo {name}: {version} dropped; the image no longer holds it", flush=True)
+    for entry in bundles.iterdir():
+        if entry.is_dir() and entry.name != OWN and entry.name not in demos:
+            shutil.rmtree(entry)
+
+
 def main(argv: list[str]) -> int:
     runner = Runner()
     if len(argv) == 4 and argv[0] == "up":
@@ -1202,8 +1348,14 @@ def main(argv: list[str]) -> int:
     if len(argv) == 3 and argv[0] == "discard":
         Demo(runner, argv[1], argv[2], None).discard()
         return 0
-    if len(argv) == 3 and argv[0] == "stop":
-        Demo(runner, argv[1], argv[2], None).stop()
+    if len(argv) == 2 and argv[0] == "from-image":
+        from_image(runner, argv[1], Path(os.environ["DEMO_BUNDLES_DIR"]))
+        return 0
+    if argv == ["up-all"]:
+        failed = up_all(runner, Path(os.environ["DEMO_BUNDLES_DIR"]))
+        if failed:
+            print(f"demo stores not started: {', '.join(failed)}", file=sys.stderr)
+            return 1
         return 0
     if argv == ["heal"]:
         still = heal(runner, shared_instances(runner))

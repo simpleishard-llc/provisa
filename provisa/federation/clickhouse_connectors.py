@@ -27,14 +27,36 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from provisa.core.models import Source
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.naming import attach_catalog, engine_attach_name
-from provisa.federation.clickhouse_quoting import ch_ident, ch_lit
+from provisa.federation.clickhouse_quoting import TABLE_PLACEHOLDER
 from provisa.federation.codehost_connectors import DATABASE, USER, CodeHost, is_dev
 from provisa.federation.connector_base import Capability, Connector, Mechanism, ProbeResult
+from provisa.federation.sql_nodes import table as table_node
 
 #: The schema a sidecar serves its functions' tables in to a connection that names none
 #: (provisa/codehost/pgfront.py, ``SCHEMA``).
 SIDECAR_SCHEMA = "public"
+
+
+def engine_call(engine: str, *args: str) -> exp.Anonymous:
+    """A ClickHouse database or table engine and its arguments, each a string literal:
+    ``PostgreSQL('host:port', 'db', ...)``."""
+    return exp.Anonymous(this=engine, expressions=[exp.Literal.string(a) for a in args])
+
+
+def database_ddl(name: str, engine: exp.Expr) -> str:
+    """``CREATE DATABASE IF NOT EXISTS "name" ENGINE = engine``, written for ClickHouse: the
+    engine is SQLGlot's ClickHouse engine property."""
+    properties = exp.Properties(expressions=[exp.EngineProperty(this=engine.copy())])
+    create = exp.Create(this=table_node(name), kind="DATABASE", exists=True, properties=properties)
+    return create.sql("clickhouse", normalize_functions=False)
+
+
+def engine_clause(engine: exp.Expr) -> str:
+    """A table engine written for ClickHouse, the clause a ``CREATE TABLE ... ENGINE =`` takes."""
+    return engine.sql("clickhouse", normalize_functions=False)
 
 
 class ClickHousePostgresConnector(Connector):
@@ -59,14 +81,15 @@ class ClickHousePostgresConnector(Connector):
         # Remote schema override rides on federation_hints (Source has no `schema` field — and
         # ``source.schema`` would resolve to pydantic's BaseModel.schema method, never the default).
         remote_schema = source.federation_hints.get("schema") or "public"
-        return {
-            "attach_ddl": [
-                f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} ENGINE = PostgreSQL("
-                f"{ch_lit(f'{source.host}:{source.port}')}, {ch_lit(source.database)}, "
-                f"{ch_lit(source.username)}, {ch_lit(source.password)}, {ch_lit(remote_schema)})"
-            ],
-            "local_schema": local_schema,
-        }
+        engine = engine_call(
+            "PostgreSQL",
+            f"{source.host}:{source.port}",
+            source.database,
+            source.username,
+            source.password,
+            remote_schema,
+        )
+        return {"attach_ddl": [database_ddl(local_schema, engine)], "local_schema": local_schema}
 
 
 class _ClickHousePgwireConnector(Connector):  # REQ-1730
@@ -127,14 +150,15 @@ class _ClickHousePgwireConnector(Connector):  # REQ-1730
             # A server of several schemas (AskAmerica): one ClickHouse database per server
             # schema, since the PostgreSQL database engine mounts exactly one.
             local_schema = f"{local_schema}_{schema}"
-        return {
-            "attach_ddl": [
-                f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} ENGINE = PostgreSQL("
-                f"{ch_lit(f'{ports.pgwire_host}:{ports.pgwire_port}')}, 'provisa', 'provisa', "
-                f"{ch_lit(sign_in_password(source))}, {ch_lit(schema)})"
-            ],
-            "local_schema": local_schema,
-        }
+        engine = engine_call(
+            "PostgreSQL",
+            f"{ports.pgwire_host}:{ports.pgwire_port}",
+            "provisa",
+            "provisa",
+            sign_in_password(source),
+            schema,
+        )
+        return {"attach_ddl": [database_ddl(local_schema, engine)], "local_schema": local_schema}
 
 
 class ClickHouseFilesConnector(_ClickHousePgwireConnector):  # REQ-1730
@@ -216,13 +240,14 @@ class ClickHouseCodeHostConnector(CodeHost, Connector):  # REQ-2267
         # push WHERE conditions through a VIEW to its underlying PostgreSQL DATABASE engine in
         # a JOIN; without the VIEW the engine queries the sidecar directly and pushes the
         # _nf_ parameter conditions, so the function is called with the right inputs.
+        engine = engine_call(
+            "PostgreSQL", f"{at.host}:{at.port}", DATABASE, USER, "", SIDECAR_SCHEMA
+        )
         return {
-            "attach_ddl": [
-                f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} ENGINE = PostgreSQL("
-                f"{ch_lit(f'{at.host}:{at.port}')}, {ch_lit(DATABASE)}, {ch_lit(USER)}, '', "
-                f"{ch_lit(SIDECAR_SCHEMA)})"
-            ],
+            "attach_ddl": [database_ddl(local_schema, engine)],
             "local_schema": local_schema,
+            # The runtime creates the database at the live-view schema with this engine.
+            "database_engine": engine,
             "is_code_source": True,
         }
 
@@ -244,14 +269,14 @@ class ClickHouseMysqlConnector(Connector):
 
     def details(self, source: Source) -> dict:
         local_schema = engine_attach_name("ch", attach_catalog(source))
-        return {
-            "attach_ddl": [
-                f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} ENGINE = MySQL("
-                f"{ch_lit(f'{source.host}:{source.port}')}, {ch_lit(source.database)}, "
-                f"{ch_lit(source.username)}, {ch_lit(source.password)})"
-            ],
-            "local_schema": local_schema,
-        }
+        engine = engine_call(
+            "MySQL",
+            f"{source.host}:{source.port}",
+            source.database,
+            source.username,
+            source.password,
+        )
+        return {"attach_ddl": [database_ddl(local_schema, engine)], "local_schema": local_schema}
 
 
 class ClickHouseSqliteConnector(Connector):  # REQ-1178
@@ -274,13 +299,8 @@ class ClickHouseSqliteConnector(Connector):  # REQ-1178
         if source.path is None:
             raise ValueError(f"sqlite source {source.id!r} has no path")
         local_schema = engine_attach_name("ch", attach_catalog(source))
-        return {
-            "attach_ddl": [
-                f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} "
-                f"ENGINE = SQLite({ch_lit(source.path)})"
-            ],
-            "local_schema": local_schema,
-        }
+        engine = engine_call("SQLite", source.path)
+        return {"attach_ddl": [database_ddl(local_schema, engine)], "local_schema": local_schema}
 
 
 class ClickHouseMongoConnector(Connector):
@@ -311,9 +331,15 @@ class ClickHouseMongoConnector(Connector):
                 "port, and this source is given by a connection string"
             )
         return {
-            "engine_clause": (
-                f"MongoDB({ch_lit(f'{source.host}:{source.port}')}, {ch_lit(source.database)}, "
-                f"'{{table}}', {ch_lit(source.username)}, {ch_lit(source.password)})"
+            "engine_clause": engine_clause(
+                engine_call(
+                    "MongoDB",
+                    f"{source.host}:{source.port}",
+                    source.database,
+                    TABLE_PLACEHOLDER,
+                    source.username,
+                    source.password,
+                )
             ),
             "requires_columns": True,
         }
@@ -345,12 +371,11 @@ def _clickhouse_file_engine(source: Source, fmt: str) -> str:
         raise ValueError(f"file source {source.id!r} has no path")
     s3_creds = _clickhouse_s3_creds(source)
     if path.startswith("s3://") or (path.startswith("https://") and s3_creds):
-        creds = "".join(f", {ch_lit(part)}" for part in s3_creds or ())
-        return f"S3({ch_lit(path)}{creds}, {ch_lit(fmt)})"
+        return engine_clause(engine_call("S3", path, *(s3_creds or ()), fmt))
     if path.startswith(("http://", "https://")):
-        return f"URL({ch_lit(path)}, {ch_lit(fmt)})"
+        return engine_clause(engine_call("URL", path, fmt))
     # The File table engine is format-FIRST (unlike S3/URL, which are url-first).
-    return f"File({ch_lit(fmt)}, {ch_lit(path)})"
+    return engine_clause(engine_call("File", fmt, path))
 
 
 def _clickhouse_lake_engine(source: Source, engine: str) -> str:
@@ -359,8 +384,7 @@ def _clickhouse_lake_engine(source: Source, engine: str) -> str:
     path = source.path
     if path is None:
         raise ValueError(f"lake source {source.id!r} has no path (object-store URL)")
-    creds = "".join(f", {ch_lit(part)}" for part in _clickhouse_s3_creds(source) or ())
-    return f"{engine}({ch_lit(path)}{creds})"
+    return engine_clause(engine_call(engine, path, *(_clickhouse_s3_creds(source) or ())))
 
 
 class _ClickHouseFileConnector(Connector):

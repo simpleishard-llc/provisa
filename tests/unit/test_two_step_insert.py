@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -59,6 +60,7 @@ def _governed(sql: str = _UPSERT, table_ids=(1, 2), embed=None):
         table_ids=table_ids,
         views_read=(),
         governed_semantic=sql,
+        tree=sqlglot.parse_one(sql, read="postgres"),
         schema_generation=(None, None),
         stamp="governed",
         travel=Travel(),
@@ -78,7 +80,7 @@ def test_one_reading_only_its_targets_source_is_sent_whole():
 
 def test_one_that_embeds_the_text_of_its_rows_is_written_in_two_steps():
     sql = 'INSERT INTO "kb"."docs" ("id", "title") SELECT "n"."id", "n"."title" FROM "kb"."notes" AS "n"'
-    embed = Folded(sql, rows=(RowEmbed(1, "title", "mini"),))
+    embed = Folded(sqlglot.parse_one(sql, read="postgres"), rows=(RowEmbed(1, "title", "mini"),))
     assert _pipeline._two_step_write(_governed(sql, table_ids=(1, 3), embed=embed), 1, None)
 
 
@@ -151,7 +153,11 @@ async def test_no_rows_read_is_no_write(monkeypatch):
 async def test_the_plan_reads_its_select_and_carries_the_statements_one_record(monkeypatch):
     from provisa.transpiler.router import Route
 
-    embed = Folded(_UPSERT, rows=(RowEmbed(1, "title", "mini"),), audit=({"id": "mini"},))
+    embed = Folded(
+        sqlglot.parse_one(_UPSERT, read="postgres"),
+        rows=(RowEmbed(1, "title", "mini"),),
+        audit=({"id": "mini"},),
+    )
     governed = _governed(embed=embed)
     two = _pipeline._two_step_write(governed, 1, None)
     assert two is not None

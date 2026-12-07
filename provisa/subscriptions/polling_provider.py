@@ -21,6 +21,8 @@ from datetime import datetime, timezone
 
 from typing import Protocol, runtime_checkable
 
+import sqlglot.expressions as exp
+
 from provisa.core.database import Database
 from provisa.executor.pool import SourcePool
 from provisa.subscriptions.base import ChangeEvent, NotificationProvider
@@ -33,7 +35,7 @@ class PollingRowSource(Protocol):
     """Fetches rows for a watermark-polling query. Two implementations exist, one per
     kind of connection a polled table's data can actually live behind (REQ-052)."""
 
-    async def fetch_rows(self, sql: str, params: list) -> list[dict]: ...
+    async def fetch_rows(self, statement: exp.Expr, params: list) -> list[dict]: ...
 
 
 class DatabaseRowSource:
@@ -43,9 +45,10 @@ class DatabaseRowSource:
     def __init__(self, database: Database) -> None:
         self._database = database
 
-    async def fetch_rows(self, sql: str, params: list) -> list[dict]:
+    async def fetch_rows(self, statement: exp.Expr, params: list) -> list[dict]:
+        # REQ-913: the one render, for asyncpg, which binds PostgreSQL's own $N.
         async with self._database.acquire() as conn:
-            rows = await conn.fetch(sql, *params)
+            rows = await conn.fetch(statement.sql(dialect="postgres"), *params)
         return [dict(row) for row in rows]
 
 
@@ -58,9 +61,25 @@ class SourcePoolRowSource:
         self._source_pool = source_pool
         self._source_id = source_id
 
-    async def fetch_rows(self, sql: str, params: list) -> list[dict]:
-        result = await self._source_pool.execute(self._source_id, sql, params)
+    async def fetch_rows(self, statement: exp.Expr, params: list) -> list[dict]:
+        # REQ-913: the statement's tree, lowered for the source and written for its driver with
+        # the values.
+        pool, source_id = self._source_pool, self._source_id
+        result = await pool.execute(source_id, pool.bound(source_id, statement, params))
         return [dict(zip(result.column_names, row)) for row in result.rows]
+
+
+def _changed_since(table: str, watermark_column: str) -> exp.Expr:
+    """``SELECT * FROM <table> WHERE <watermark> > $1 ORDER BY <watermark> LIMIT 100`` as a tree,
+    the watermark a parameter node (REQ-913)."""
+    watermark = exp.column(watermark_column)
+    return (
+        exp.select("*")
+        .from_(exp.table_(table))
+        .where(exp.GT(this=watermark, expression=exp.Parameter(this=exp.Literal.number(1))))
+        .order_by(watermark.copy())
+        .limit(100)
+    )
 
 
 class PollingNotificationProvider(NotificationProvider):  # REQ-260, REQ-283, REQ-336
@@ -90,11 +109,7 @@ class PollingNotificationProvider(NotificationProvider):  # REQ-260, REQ-283, RE
 
         while self._running:
             wc = self._watermark_column
-            rows = await self._row_source.fetch_rows(
-                f"SELECT * FROM {table} "  # noqa: S608  # table/wc are validated identifiers, not user values; watermark is parameterized
-                f"WHERE {wc} > $1 ORDER BY {wc} LIMIT 100",
-                [watermark],
-            )
+            rows = await self._row_source.fetch_rows(_changed_since(table, wc), [watermark])
 
             for row_dict in rows:
                 ts = row_dict.get(wc, datetime.now(timezone.utc))

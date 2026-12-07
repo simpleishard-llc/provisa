@@ -28,11 +28,23 @@ from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import (
-    lower_to_catalog_physical,
-    propagate_literal_join_predicates,
-)
+import sqlglot
+
+from provisa.compiler import sql_rewrite
+from tests.sql_text import lower_to_catalog_physical
 from provisa.compiler.stage2 import apply_governance, build_governance_context
+
+
+def propagate_literal_join_predicates(
+    sql, dialect, eligible, column_types=None, *, allow_params=False
+):
+    """The statement read, carried on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    changed = sql_rewrite.propagate_literal_join_predicates(
+        tree, eligible, column_types, allow_params=allow_params
+    )
+    return tree.sql(dialect=dialect) if changed else sql
+
 
 _ROLE = {"id": "analyst", "capabilities": ["query_development"], "domain_access": ["*"]}
 _INTEGER = {"order_id", "customer_id", "amount", "event_id"}

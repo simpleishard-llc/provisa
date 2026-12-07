@@ -518,6 +518,7 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
             needs.update(p for p in (rel.get("target"), rel.get("via")) if p is not None)
         needs.update(ref["term"] for ref in body.get("glossary") or [])
         needs.update(ref["term"] for ref in body.get("class_term") or [])  # REQ-2130
+        needs.update(g["term"] for g in body.get("groundings") or [])  # REQ-2281
         needs.update(link["target"] for link in body.get("meta_links") or [])
     elif kind == "data_products":
         if body.get("domain_id") is not None:
@@ -529,6 +530,9 @@ def requirements(path: str, body: dict[str, Any], source: Tree) -> set[str]:
         )
     elif kind == "glossary_terms":
         needs.update(edge["to"] for edge in body.get("edges") or [])
+        # REQ-2281 (amended 2026-12-03): its entity block's canonical sources' tables.
+        for block in body.get("entity") or []:
+            needs.update(c["table"] for c in block.get("canonical") or [])
     elif kind == "metrics":
         needs.update(_metric_tables(body.get("expression"), source))
         if body.get("term") is not None:  # REQ-2243: the term the metric names

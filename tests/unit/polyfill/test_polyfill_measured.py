@@ -64,9 +64,8 @@ def families_grid(monkeypatch: pytest.MonkeyPatch) -> Iterator[polyfill.Grid]:
 
 
 def _read(statement: str, dialect: str, grid: polyfill.Grid) -> polyfill.Applied | None:
-    node = sqlglot.parse_one(
-        transpile._catalog_functions_unqualified(statement), read="postgres"
-    ).expressions[0]
+    tree = sqlglot.parse_one(statement, read="postgres")
+    node = transpile._catalog_functions_unqualified(statement, tree).expressions[0]
     return grid.read(node.unalias(), dialect)
 
 

@@ -34,8 +34,11 @@ literal raises 0A000."""
 
 from __future__ import annotations
 
+import functools
+
 import sqlglot.expressions as exp
 
+from provisa.transpiler import clickhouse_case_fold as case_fold
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.matching import graft
@@ -63,7 +66,9 @@ _NOTHING = "'a^'"
 def _trimmed(pattern: str) -> str:
     """The text with what ``pattern`` (of ``{s}``, the escaped set) matches removed. An empty set
     trims nothing; a NULL set answers NULL, as the function is strict."""
+    # REQ-913: template text forms of constant pieces, authored once
     matched = f"if(ifNull($c, '') = '', {_NOTHING}, {pattern.format(s=_SET)})"
+    # REQ-913: template text forms of constant pieces, authored once
     return f"if($c IS NULL, NULL, replaceRegexpAll($t, {matched}, ''))"
 
 
@@ -92,6 +97,7 @@ _TRIMS = {
     "rtrim": ("Text without the characters of a set at its end.", "concat('[', {s}, ']+$')"),
 }
 
+# REQ-913: template text forms of constant pieces, authored once
 TRIMS: tuple[Feature, ...] = tuple(
     Feature(
         name,
@@ -105,6 +111,7 @@ TRIMS: tuple[Feature, ...] = tuple(
 #: A text's characters (ClickHouse's regular expressions read UTF-8; (?s) takes a newline too).
 _CHARACTERS = "extractAll(assumeNotNull({}), '(?s).')"
 _AT = "indexOf(" + _CHARACTERS.format("$f") + ", _c)"
+# REQ-913: template text forms of constant pieces, authored once
 _TRANSLATED = (
     "if($t IS NULL OR $f IS NULL OR $r IS NULL, NULL, arrayStringConcat(arrayMap(_c -> "
     f"if({_AT} = 0, _c, if({_AT} <= lengthUTF8(assumeNotNull($r)), "
@@ -125,7 +132,9 @@ _PAST_INTEGER = ch_fail("22003", "integer out of range")
 
 
 def _overlaid(count: str) -> str:
+    # REQ-913: template text forms of constant pieces, authored once
     end = f"{_START} + toInt64({count})"
+    # REQ-913: template text forms of constant pieces, authored once
     return _checked(
         [
             _NEGATIVE.format(condition=f"{_START} < 1"),
@@ -172,6 +181,7 @@ _NULL_TEXT = ch_fail(
     "0A000", "string_to_array() of a NULL text that is no literal has no form on clickhouse"
 )
 _TEXT = "ifNull($s, '')"
+# REQ-913: template text forms of constant pieces, authored once
 _PIECES = (
     f"if({_TEXT} = '', CAST([] AS Array(String)), if($d IS NULL, "
     f"{_CHARACTERS.format('$s')}, if($d = '', [{_TEXT}], "
@@ -179,8 +189,11 @@ _PIECES = (
 )
 
 
+@functools.cache
 def _pieces(nulled: bool) -> str:
+    # REQ-913: template text forms of constant pieces, authored once
     pieces = f"arrayMap(_x -> if(_x = $n, NULL, toNullable(_x)), {_PIECES})" if nulled else _PIECES
+    # REQ-913: template text forms of constant pieces, authored once
     return f"if({_NULL_TEXT.format(condition='$s IS NULL')} = 0, {pieces}, {pieces})"
 
 
@@ -195,6 +208,7 @@ def _to_array(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if _is_null(args[0]):
         return exp.null()
     holes = ("s", "d", "n")[: len(args)]
+    # REQ-913: template text forms of constant pieces, authored once
     pattern = f"string_to_array({', '.join('$' + h for h in holes)})"
     form = replacement(_pieces(len(args) == 3), dialect, pattern)
     return graft(form, dict(zip(holes, args, strict=True)))
@@ -209,6 +223,16 @@ _DUCKDB_PIECES = (
     "ELSE string_split($s, $d) END"
 )
 
+#: Trino's split splits an empty text into one empty piece and refuses an empty delimiter:
+#: PostgreSQL splits an empty text into none, keeps the whole text for an empty delimiter and splits
+#: at a NULL one into characters (REQ-2281, a column's aliases split on its separator).
+_TRINO_PIECES = (
+    "CASE WHEN $s IS NULL THEN NULL WHEN $s = '' THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) "
+    "WHEN $d IS NULL THEN regexp_extract_all($s, '(?s).') WHEN $d = '' THEN ARRAY[$s] "
+    "ELSE split($s, $d) END"
+)
+
+# REQ-913: template text forms of constant pieces, authored once
 STRING_TO_ARRAY = Feature(
     "string_to_array",
     FAMILY,
@@ -217,7 +241,11 @@ STRING_TO_ARRAY = Feature(
         rules=(
             Rule(
                 "string_to_array($s::text, $d::text)",
-                {**_ch(Rewrite(_to_array)), _DUCKDB: _DUCKDB_PIECES},
+                {
+                    **_ch(Rewrite(_to_array)),
+                    _DUCKDB: _DUCKDB_PIECES,
+                    **trino.on_trino(_TRINO_PIECES),
+                },
             ),
             Rule(
                 "string_to_array($s::text, $d::text, $n::text)",
@@ -226,6 +254,12 @@ STRING_TO_ARRAY = Feature(
                     _DUCKDB: "list_transform("
                     + _DUCKDB_PIECES
                     + ", lambda _x: CASE WHEN _x = $n THEN NULL ELSE _x END)",
+                    **trino.on_trino(
+                        # REQ-913: template of holes the rule binds to the call's arguments
+                        "transform("
+                        + _TRINO_PIECES
+                        + ", _x -> CASE WHEN _x = $n THEN NULL ELSE _x END)"
+                    ),
                 },
             ),
         ),
@@ -242,17 +276,22 @@ STRING_TO_ARRAY = Feature(
 
 _ANY_NULL = "$s IS NULL OR $m IS NULL OR $e IS NULL"
 _MOST = "(toInt64($m) - 4)"
+# REQ-913: template text forms of constant pieces, authored once
 _LONG = f"$m >= 4 AND lengthUTF8($s) > {_MOST}"
+# REQ-913: template text forms of constant pieces, authored once
 _CLIPPED = f"substringUTF8($s, 1, greatest({_MOST}, 0))"
+# REQ-913: template text forms of constant pieces, authored once
 _ONLY_SPACES = f"match(substringUTF8($s, greatest({_MOST}, 0) + 1), '^ *$')"
 
 
 def _too_long(type_name: str) -> str:
+    # REQ-913: template text forms of constant pieces, authored once
     return ch_fail("22001", f"value too long for type {type_name}").format(
         condition=f"{_LONG} AND NOT $e AND NOT {_ONLY_SPACES}"
     )
 
 
+# REQ-913: template text forms of constant pieces, authored once
 _VARCHAR = _checked(
     [_too_long("character varying")], f"if({_ANY_NULL}, NULL, if({_LONG}, {_CLIPPED}, $s))"
 )
@@ -261,9 +300,13 @@ _VARCHAR = _checked(
 _MOST_PADDED = 10485760
 #: PostgreSQL's most bytes of one allocation (MaxAllocSize), past which it raises XX000.
 _MAX_ALLOC = 1073741823
+# REQ-913: template text forms of constant pieces, authored once
 _SHORT = f"$m >= 4 AND lengthUTF8($s) < {_MOST}"
+# REQ-913: template text forms of constant pieces, authored once
 _PAST_ALLOC = f"{_SHORT} AND {_MOST} + (length($s) - lengthUTF8($s)) + 4 > {_MAX_ALLOC}"
+# REQ-913: template text forms of constant pieces, authored once
 _PADDING = f"toUInt64(if({_MOST} > {_MOST_PADDED}, 0, greatest({_MOST} - lengthUTF8($s), 0)))"
+# REQ-913: template text forms of constant pieces, authored once
 _BPCHAR = _checked(
     [
         _too_long("character"),
@@ -337,6 +380,7 @@ LENGTH_CASTS: tuple[Feature, ...] = (
 _NAME_BYTES = 63
 _SUFFIX = "concat('_', toString($o))"
 _NAME_CHARS = _CHARACTERS.format("$n")
+# REQ-913: template text forms of constant pieces, authored once
 NAMECONCATOID = Feature(
     "nameconcatoid",
     FAMILY,
@@ -362,6 +406,7 @@ _NULL_OF = "$t IS NULL OR $n IS NULL"
 #: left and right of a count of characters (varlena.c's text_left and text_right): a negative count
 #: is all but that many from the other end. right of the least integer is the whole text: its
 #: negation overflows, as PostgreSQL's does, to itself.
+# REQ-913: template text forms of constant pieces, authored once
 LEFT_RIGHT: tuple[Feature, ...] = (
     Feature(
         "left",
@@ -399,6 +444,7 @@ LEFT_RIGHT: tuple[Feature, ...] = (
     ),
 )
 
+# REQ-913: template text forms of constant pieces, authored once
 REVERSE = Feature(
     "reverse",
     FAMILY,
@@ -434,11 +480,15 @@ _LENGTH = (
     + ch_fail("22011", "negative substring length not allowed").format(condition="$l < 0")
     + ")"
 )
+# REQ-913: template text forms of constant pieces, authored once
 _SUBSTR = f"substringUTF8($t, {_FROM})"
+# REQ-913: template text forms of constant pieces, authored once
 _LENGTH_CHECKED = f"substringUTF8($t, $s, {_LENGTH})"
+# REQ-913: template text forms of constant pieces, authored once
 _SUBSTR_FOR = f"substringUTF8($t, {_FROM}, toInt64(max2($s + {_LENGTH} - {_FROM}, 0)))"
 #: The same of a length that is a constant 0 or more: nothing to raise (a range's form writes many,
 #: and each raise costs ClickHouse's analysis of the statement).
+# REQ-913: template text forms of constant pieces, authored once
 _SUBSTR_FOR_COUNTED = f"substringUTF8($t, {_FROM}, toInt64(max2($s + $l - {_FROM}, 0)))"
 #: The mark of a substring of a range's own text (its bounds' text and its brackets, ASCII), which
 #: provisa.transpiler.pg_ranges writes: its bytes are its characters, so no row reads it by
@@ -526,10 +576,15 @@ def _padded(left: bool, fill: str) -> str:
     """The text, filled to $n characters by repeats of ``fill`` (ClickHouse's leftPadUTF8 reads
     only a constant fill), or its first $n characters."""
     count = "greatest(toInt64($n), 0)"
+    # REQ-913: template text forms of constant pieces, authored once
     need = f"greatest({count} - toInt64(lengthUTF8($t)), 0)"
+    # REQ-913: template text forms of constant pieces, authored once
     repeats = f"repeat({fill}, toUInt64(intDiv({need}, greatest(lengthUTF8({fill}), 1)) + 1))"
+    # REQ-913: template text forms of constant pieces, authored once
     filling = f"leftUTF8({repeats}, {need})"
+    # REQ-913: template text forms of constant pieces, authored once
     filled = f"concat({filling}, $t)" if left else f"concat($t, {filling})"
+    # REQ-913: template text forms of constant pieces, authored once
     return ch_once(
         _checked(
             _PAD_RAISES,
@@ -553,6 +608,7 @@ def _duckdb_padded(left: bool) -> str:
     )
 
 
+# REQ-913: template text forms of constant pieces, authored once
 PADS: tuple[Feature, ...] = tuple(
     Feature(
         name,
@@ -577,6 +633,7 @@ PADS: tuple[Feature, ...] = tuple(
 #: ascii: the code point of a text's first character (a UTF-8 database), 0 of the empty text.
 _BYTE = "toUInt32(reinterpretAsUInt8(substring($t, {}, 1)))"
 _B1, _B2, _B3, _B4 = (_BYTE.format(i) for i in range(1, 5))
+# REQ-913: template text forms of constant pieces, authored once
 _ASCII = ch_once(
     f"if($t IS NULL, NULL, multiIf($t = '', 0, {_B1} < 0x80, {_B1}, "
     f"{_B1} < 0xE0, bitOr(bitShiftLeft(bitAnd({_B1}, 0x1F), 6), bitAnd({_B2}, 0x3F)), "
@@ -678,6 +735,27 @@ OF_CHARACTER = Feature(
     ),
 )
 
+#: lower(text) and upper(text) on ClickHouse (REQ-2236, amended 2026-12-05, CASE FOLDING ON
+#: CLICKHOUSE): no rule, for transpile writes each per ClickHouse product (clickhouse_case_fold).
+_CASE_FOLD = (
+    "A ClickHouse server folds every letter ({server}). The embedded ClickHouse (chDB) has no "
+    "Unicode fold, so there it folds through translateUTF8 over a stated mapping: each letter of "
+    f"{case_fold.BOUND_TEXT} whose other case is one character. A letter outside that bound is "
+    "left as written."
+)
+CASE_FOLDS = tuple(
+    Feature(
+        f"{name}(text)",
+        FAMILY,
+        summary,
+        read=Side(limitations={_CH: (Limitation(_CASE_FOLD.format(server=f"{name}UTF8")),)}),
+    )
+    for name, summary in (
+        ("lower", "A text with every letter lower case."),
+        ("upper", "A text with every letter upper case."),
+    )
+)
+
 #: The family's place in the grid (polyfill.GRID), which tries the rules of one function in
 #: the order of their families.
 #: Order: a text's rows are read before bytea's, whose rows of one name keep what is no bytea.
@@ -697,4 +775,5 @@ FEATURES: tuple[Feature, ...] = (
     ASCII,
     INITCAP,
     OF_CHARACTER,
+    *CASE_FOLDS,
 )

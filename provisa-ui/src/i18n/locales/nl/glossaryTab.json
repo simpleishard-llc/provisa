@@ -107,7 +107,10 @@
     "claimHint": "Elke kolom hoort bij één term; opeisen verplaatst hem hierheen.",
     "commandColumns": "Uitvoerkolommen van opdrachten",
     "commandColumnsHint": "De uitvoerkolommen van opdrachten waarvan deze term de betekenis is. Elke kolom heeft één term.",
-    "groundDisabled": "Deze term benoemt kolommen (een eigenschap); hij kan niet ook tabellen benoemen",
+    "groundBlocked": "Deze kolommen zijn niet de sleutel van de tabel en geen verwijzing ernaar: {{columns}}",
+    "groundBlockedUnread": "Kolommen buiten uw rechten zijn niet de sleutel van de tabel en geen verwijzing ernaar",
+    "groundNoKey": "Deze tabel heeft geen sleutel, gedeclareerd of afgeleid, dus zijn rijen kunnen geen instanties van een klasse zijn",
+    "groundNoKeyedTable": "Geen enkele tabel heeft een sleutel, gedeclareerd of afgeleid, dus geen enkele kan worden verankerd",
     "claimFrom": "van: {{term}}",
     "claimFromDraft": "van: {{term}} (concept)",
     "danglingHelp": "Met geen enkele term verbonden die een tabel of kolom benoemt: het benoemt nog geen gegevens.",
@@ -269,6 +272,16 @@
     "stewardshipFilter": "Termen filteren",
     "stewardshipColTerm": "Term",
     "stewardshipColStatus": "Status",
-    "stewardshipColApprove": "Goedkeuren om data te bereiken"
+    "stewardshipColApprove": "Goedkeuren om data te bereiken",
+    "edgeAliasLabel": "Naam van de entiteitsrand",
+    "edgeAliasFormat": "Gebruik hoofdletters met underscores, zoals WORKS_FOR.",
+    "edgeProposed": "Voorgesteld",
+    "confirmEdge": "Bevestigen",
+    "uncoveredLabel": "Tabelrelaties tussen deze termen die geen termrand dekt",
+    "uncoveredShort": "Niet gedekt",
+    "noTermEdge": "geen termrand",
+    "rejectEdge": "Afwijzen",
+    "rejectedEdges": "Afgewezen",
+    "restoreEdge": "Herstellen"
   }
 }

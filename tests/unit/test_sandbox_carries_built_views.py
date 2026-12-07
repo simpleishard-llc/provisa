@@ -264,7 +264,9 @@ async def test_a_sandbox_opens_with_its_templates_built_view_fresh_and_read_from
     mv = registry.get("view-view_mart")
     assert (mv.status, mv.row_count) == (MVStatus.FRESH, len(_MART))
     # Its read is its stored rows, never its SQL over the source.
-    read = _stored_rows("shop.view_mart", SimpleNamespace(mv_registry=registry))
+    stored = _stored_rows("shop.view_mart", SimpleNamespace(mv_registry=registry))
+    assert stored is not None
+    read = stored.sql(dialect="duckdb")
     assert read == f'SELECT * FROM "mat_store"."{_views(_SANDBOX)}"."mv_view_mart"'
     con = duckdb.connect()
     try:

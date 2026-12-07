@@ -31,7 +31,11 @@ _TARGET_INSTRUCTIONS: dict[NlTarget, str] = {
     "cypher": (
         "Generate a read-only Cypher query (no CREATE, MERGE, SET, DELETE, DETACH, REMOVE).\n"
         "Use MATCH/OPTIONAL MATCH/WHERE/WITH/RETURN/ORDER BY/SKIP/LIMIT only.\n"
-        "Variable-length paths must have an explicit upper bound (e.g. [*..5]).\n"
+        "Name every reference: give every node its label, e.g. (o:Shop:Orders), and "  # REQ-2376
+        "every relationship its type, e.g. -[r:PLACED_BY]->; a node may be written bare only as a "
+        "variable a labelled node binds earlier. Never write (n), (), --, -->, -[r]- or -[*]-.\n"
+        "Variable-length paths name their relationship types and have an explicit upper bound "
+        "(e.g. -[:KNOWS*1..5]-), between labelled nodes.\n"
         "Use ONLY the node labels and relationship types listed in the GRAPH SCHEMA block below — "
         "do not invent or guess labels.\n"
         "For aggregations like COUNT, use WITH + RETURN.\n"

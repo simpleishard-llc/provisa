@@ -1,6 +1,6 @@
 # Umgebungen {: #environments }
 
-Eine Umgebung ist eine benannte Kopie des gesteuerten Modells einer Organisation. Physisch ist die Kopie ein eigenes PostgreSQL-Schema: ein echtes Schema, ohne Diskriminatorspalte und ohne Präfix. Darum ist jede vorhandene Repository-Abfrage in einer Umgebung korrekt, ohne umgeschrieben zu werden, und ein vergessenes Prädikat kann die Zeilen einer Umgebung nicht aus einer anderen lesbar machen.
+Eine Umgebung ist eine benannte Kopie des gesteuerten Modells einer Organisation. Physisch ist die Kopie ein eigenes PostgreSQL-Schema, ein echtes Schema ohne Diskriminatorspalte und ohne Präfix. Darum ist jede vorhandene Repository-Abfrage in einer Umgebung korrekt, ohne umgeschrieben zu werden, und ein vergessenes Prädikat kann die Zeilen einer Umgebung nicht aus einer anderen lesbar machen.
 
 Jede Organisation startet mit einer Umgebung namens `prod`. Sie kann weder gelöscht noch umbenannt werden.
 Eine Anfrage, die keine Umgebung benennt, wird von `prod` bedient; eine Anfrage, die eine nicht existierende
@@ -13,6 +13,24 @@ Wie Sie eine Nicht-Produktionsumgebung mit gefahrlos nutzbaren Daten füllen, be
 ## Umgebungsnamen {: #environment-names }
 
 Ein Name muss `[a-z][a-z0-9_]{1,31}` entsprechen: zwei bis zweiunddreißig Kleinbuchstaben, Ziffern und Unterstriche, beginnend mit einem Buchstaben. `prod` und Namen, die mit `pg_` beginnen, werden abgelehnt. Die Höchstlänge für eine Organisation hängt von deren eigener ID ab. PostgreSQL kürzt einen Bezeichner über 63 Byte stillschweigend, und die Grenze schützt vor dem längsten Schemanamen, den eine Umgebung ableitet.
+
+## Stufen {: #stages }
+
+Jede Umgebung deklariert eine von vier Stufen. Das sind Produktion, Preprod, Test und Entwicklung. `prod` beginnt als Produktion, und eine neue Umgebung beginnt als Entwicklung. Beliebig viele Umgebungen können eine Stufe teilen, sodass Sie mehrere Produktionsumgebungen betreiben können, zum Beispiel eine pro Region.
+
+Verwenden Sie Preprod für eine Umgebung, die die Produktion spiegelt. Sie enthält dasselbe Modell, und ihre Quellen sind meist an Spiegel der Produktion gebunden. Untersuchen Sie Produktionsvorfälle dort.
+
+Die Stufe ist eine Bezeichnung für Berichte und Anzeige. Sie ändert nie, was jemand tun darf. Das ergibt sich nur aus den in der Umgebung zugewiesenen Rollen. Sie sehen die Stufe neben dem Namen jeder Umgebung im Umgebungswechsler. Berichte zu Nutzung, Abfragezustand, Richtlinienablehnungen und Kosten lassen sich danach filtern und gruppieren. Auch das Audit-Protokoll und die Katalog- und Lineage-Exporte tragen sie, sodass ein nachgelagerter Katalog Produktions-Assets vom Rest unterscheiden kann.
+
+Ändern Sie eine Stufe in der Spalte Stage der Seite Environments oder über die API:
+
+```bash
+curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
+  -H 'Content-Type: application/json' \
+  -d '{"stage": "production"}'
+```
+
+Die Person, die eine Umgebung angelegt hat, darf ihre Stufe ändern, ebenso ein Org-Admin. Jede Änderung wird im Audit-Protokoll mit der ersetzten Stufe festgehalten.
 
 ## Was eine Kopie mitnimmt {: #what-a-copy-carries }
 
@@ -27,18 +45,14 @@ Jede Tabelle im Org-Schema gehört genau einer Klasse an. Die Einteilung ist ein
 | NEVER_SENSITIVE | org_secrets, user_directory | Nie kopiert |
 | NEVER_RUNTIME | mv_refresh_log, relationship_candidates, admin_audit_log und weitere | Nie kopiert |
 
-`SEEDED_AT_CREATION` existiert, um ein einziges bestimmtes Problem zu lösen. Eine neue Umgebung braucht
-Rollen und Zuweisungen, sonst öffnet sie, ohne dass irgendjemand handeln kann. Aber ein späterer Merge, der
-die `developer`-Zeile aus `prod` mitbrächte, würde die eingeschränkte Fassung überschreiben, die ein
-eingeschränkter Branch womöglich braucht — und damit den Review-Pfad zur Eskalationsroute machen. Rollen und
-Zuweisungen reisen deshalb einmal mit, beim Anlegen, und sind danach die eigene Antwort jeder Umgebung.
+`SEEDED_AT_CREATION` existiert, weil eine neue Umgebung Rollen und Zuweisungen braucht, sonst öffnet sie, ohne dass irgendjemand handeln kann. Rollen und Zuweisungen reisen deshalb einmal mit, beim Anlegen, und danach behält jede Umgebung ihre eigenen. Ein späterer Merge trägt nie die Zuweisungen von `prod` in einen Branch oder die eines Branches in `prod`. Wer in einer Umgebung welche Rolle hält, bleibt die Entscheidung dieser Umgebung.
 
 ## Bindungen {: #bindings }
 
 Bindungen sind die Spalten, die sagen, wohin eine Quelle tatsächlich zeigt: `host`, `port`, `database`, `username` und die übrigen. Sie reisen nie in einer Kopie mit. Eine Umgebung, die noch nicht gebunden ist, wird als `unbound` markiert statt leer gelassen, denn ein leerer Host ist nicht dasselbe wie kein Host, und der Verbindungsaufbau würde ihn als `localhost:5432` lesen.
 
 Eine Umgebung, die nicht als Unbound angelegt wird, kopiert die Verbindung jeder Quelle von ihrer Elternumgebung,
-genau so, wie die Elternumgebung sie geschrieben hat: Ein `${secret:...}`- oder `${env:...}`-Verweis wird als dieser
+genau so, wie die Elternumgebung sie geschrieben hat. Ein `${secret:...}`- oder `${env:...}`-Verweis wird als dieser
 Verweis kopiert, nie aufgelöst. Nach dem Anlegen ist die Kopie die eigene Zeile der Umgebung, auf der Seite Quellen
 bearbeitbar, und beim Aufbau der Laufzeit der Umgebung wird nichts über die Elternumgebung aufgelöst.
 Das Feld `binding` jeder Quelle sagt, woher ihre Verbindung stammt: `copied`, `own` (in dieser Umgebung angegeben)
@@ -48,7 +62,7 @@ Ein Merge oder Deploy trägt keine Verbindungen, daher kommt eine Quelle, die er
 
 ## Die Git-Projektion {: #the-git-projection }
 
-Jeder Schreibvorgang im Modell committet das Ergebnis auf den Git-Branch der Umgebung. Einen Baum zu deployen, verlangt einen ausdrücklichen Aufruf: Ein gemergter Pull Request auf dem Git-Host deployt sich nicht selbst.
+Jeder Schreibvorgang im Modell committet das Ergebnis auf den Git-Branch der Umgebung. Einen Baum zu deployen, verlangt einen ausdrücklichen Aufruf. Ein gemergter Pull Request auf dem Git-Host deployt sich nicht selbst.
 
 Jede Entität bekommt eine Datei. Der Pfad ist die `provisa://`-Adresse der Entität ohne Schema und Organisation: `provisa://acme/sales/tables/Order` wird zu `sales/tables/Order.yaml`. Quellen landen in `sources/`, Commands in `commands/` und Metriken in `metrics/`. Kindzeilen, die von einem Elternteil abhängen (Spalten, Beziehungen, RLS-Regeln), stehen in der Datei des Elternteils und haben keine eigenen Dateien.
 
@@ -94,33 +108,35 @@ Ein Pull wird abgelehnt, wenn die beiden Linien **auseinandergelaufen** sind, al
 
 ## Historie {: #history }
 
-Jedes Deployment schiebt den Zeiger der Umgebung auf ihrer eigenen Commit-Linie vorwärts. Ein Rückgängig geht einen Commit zurück, ein Wiederholen geht wieder vorwärts in Richtung der Stelle, an der das Rückgängig begann. Keines von beiden entfernt einen Commit: Ein Schritt zurück fügt eine Position hinzu und lässt den Verlauf, wie er ist.
+Jedes Deployment schiebt den Zeiger der Umgebung auf ihrer eigenen Commit-Linie vorwärts. Ein Rückgängig geht einen Commit zurück, ein Wiederholen geht wieder vorwärts in Richtung der Stelle, an der das Rückgängig begann. Keines von beiden entfernt einen Commit. Ein Schritt zurück fügt eine Position hinzu und lässt den Verlauf, wie er ist.
 
 Ein Branch wird an der Spitze der Umgebung angesät, aus der er angelegt wurde, sodass ein Undo an diesem
 Ansaatpunkt stoppt und nicht auf die Commits der Elternumgebung wandert.
 
-Die Flags `can_undo` und `can_redo` kommen mit der Antwort der Umgebungsliste. Beide melden `false`, wenn die Projektion den Commit nicht hält, den die Steuerungsebene nennt, ein Zustand, den das Design zulässt und **abgedriftet** nennt. Ein Knoten, dessen Repository-Speicher einen bestimmten Commit nie erhalten hat, listet seine Umgebungen trotzdem; nur die Antworten zum Verlauf ändern sich.
+Die Flags `can_undo` und `can_redo` kommen mit der Antwort der Umgebungsliste. Beide melden `false`, wenn die Projektion den Commit nicht hält, den der Model Store nennt, ein Zustand, den das Design zulässt und **abgedriftet** nennt. Ein Knoten, dessen Repository-Speicher einen bestimmten Commit nie erhalten hat, listet seine Umgebungen trotzdem; nur die Antworten zum Verlauf ändern sich.
 
 ## Autorisierung {: #authorization }
 
-Umgebungen werden durch zwei Rechte geregelt. Keines gehört standardmäßig einer Analystin.
+Was Sie in einer Umgebung tun dürfen, ergibt sich nur aus den Rollen, die Ihnen dort zugewiesen sind. Rollen und ihre Zuweisungen liegen im eigenen Schema jeder Umgebung, sodass jemand, dem Sie in `dev` die Rolle Developer zuweisen, in `prod` nichts erhält. Keine Umgebung fügt ein Recht hinzu, entfernt oder überschreibt es. Die Standardrollen bedeuten überall dasselbe.
 
-| Recht | Wer es hält (angesät) | Was es regelt |
+Gestalten Sie `prod` über Zuweisungen. Ein Mitglied, das in der Produktion keine Daten schreiben und das Modell nicht ändern darf, hält dort Analyst und in seinen eigenen Umgebungen Developer. Eine Pipeline, die in die Produktion schreibt, hält Data writer nur in `prod`. In `prod` werden Mitglieder, Rollen- und Berechtigungszuweisungen, Verbindungen, Anmeldedaten und Geschäftsmetadaten direkt von demjenigen geändert, der das Recht hält. Modellstruktur und Zugriffsrichtlinien kommen meist per Merge oder Deploy an, aber wer das Recht hält, darf sie auch in `prod` ändern.
+
+Vier Rechte regeln die Umgebungen selbst.
+
+| Recht | Wer es hält (Standardrollen) | Was es regelt |
 | --- | --- | --- |
-| `environment_management` | org_admin, developer | Umgebungen anlegen und löschen |
-| `environment_switch` | org_admin, developer | Von einer anderen Umgebung als prod bedient werden |
+| `environment_switch` | Viewer und damit jede darauf aufbauende Standardrolle | Von einer anderen Umgebung als `prod` bedient werden |
+| `environment_owned_management` | Developer | Eine Umgebung anlegen und eine selbst angelegte löschen oder ihre Stufe ändern |
+| `environment_management` | Org admin | Jede Umgebung anlegen, löschen und schützen |
+| `environment_data` | Org admin | Die Datenentscheidungen einer Umgebung, etwa ihren Datenmodus und ihre Quellbindungen |
 
 `prod` braucht kein Recht. Es bedient jede Anfrage, die keine Umgebung nennt, und es zu verweigern hieße, jede Anfrage zu verweigern.
 
-Die Prüfung findet dort statt, wo die Umgebung gewählt wird, bevor irgendeine Route erreicht ist. Ein Mitglied ohne `environment_switch` wird auf allen Oberflächen zugleich abgewiesen (HTTP, GraphQL, SQL und die Wire-Protokolle), weil die Umgebung in der Middleware gebunden wird und nicht in einzelnen Handlern.
-
-Eine Analystin ohne Umgebungsrecht kann `prod` abfragen und sieht den Umgebungswechsler nicht. Eine externe
-Kraft mit der Analystenrolle sieht keine Umgebungsoberfläche und kann keine andere Umgebung als die Produktion
-anlegen oder in sie wechseln.
+Die Prüfung findet dort statt, wo die Umgebung gewählt wird, bevor irgendeine Route erreicht ist. Weil die Umgebung in der Middleware gebunden wird, deckt eine Prüfung HTTP, GraphQL, SQL und die Wire-Protokolle zugleich ab. Eine Anmeldung, die in der genannten Umgebung keine Rolle hält, wird dort abgewiesen, sodass Sie in die Umgebungen wechseln können, in denen Sie zugewiesen sind.
 
 ### Die Autorität der Umgebungseigentümerin {: #environment-owner-authority }
 
-Eine Umgebung anzulegen, ist der einzige Weg, auf dem ein Mitglied mit Leserechten Rechte zum Bearbeiten des Modells bekommt. In einer selbst angelegten Umgebung hat der Ersteller die Fähigkeiten der Rolle `developer`, abzüglich der Datenrechte (`write`, `full_results`, `usage`): Rechte zum Bauen des Modells, ohne Rechte an den Daten.
+In einer Umgebung, die Sie selbst angelegt haben, halten Sie die Fähigkeiten der Rolle Developer, unabhängig davon, welche Rollen Ihnen dort zugewiesen sind, abzüglich `usage`. So können Sie das Modell in Ihrem eigenen Branch bauen. Abfragen, Schreiben und vollständige Ergebnisse ergeben sich nur aus den Rollen, die Ihnen in dieser Umgebung zugewiesen sind.
 
 Die Vergabe wird zur Autorisierungszeit aus `environments.created_by` abgeleitet und nie in eine
 Vergabetabelle geschrieben. Das Löschen der Umgebung entzieht sie im selben Akt.
@@ -138,7 +154,7 @@ angewendet; er wird vorgeschlagen, und jemand anderes als die anfragende Person 
 Ein Merge-Antrag ist eine gespeicherte Zeile, und kein Bestätigungsdialog ersetzt ihn. Wer genehmigt, ist per Definition jemand anderes als der Antragsteller und ist im Moment des Antrags nicht anwesend. Eine flüchtige Bestätigung würde die Genehmigung in die Sitzung des Antragstellers zwingen, und genau diese Anordnung verbietet die Regel.
 
 Die Anfragezeile trägt den Merge-Bericht zusammen mit der Nachricht der anfragenden Person. Veraltung wird zur
-Lesezeit abgeleitet, nie gespeichert: Zur Lesezeit neu zu planen und mit dem gespeicherten Bericht zu
+Lesezeit abgeleitet, nie gespeichert, denn zur Lesezeit neu zu planen und mit dem gespeicherten Bericht zu
 vergleichen ist die einzige Variante, die nicht falsch sein kann. Eine veraltete Anfrage muss neu gestellt
 werden. Die anfragende Person kann ihre eigene Anfrage nicht genehmigen.
 
@@ -183,7 +199,7 @@ provisa env deploy --org acme --env prod --ref "origin/main" \
 
 ## Siehe auch {: #see-also }
 
-- [Deployment](deployment.md) — wie Sie die Control Plane aufsetzen, mit der sich Umgebungen verbinden
-- [Commands](commands.md) — verfolgte Funktionen und Webhooks, die im Baum jeder Umgebung erscheinen
-- [Testumgebungen aufbauen](test-data.md) — Produktion profilieren, Fakes deklarieren, synthetische Daten für eine Nicht-Produktionsumgebung erzeugen
-- [Fake-Methoden](fake-methods.md) — jede Art von Fake und jede Methode, die eine Spalte deklarieren kann
+- [Deployment](deployment.md): wie Sie die Control Plane aufsetzen, mit der sich Umgebungen verbinden
+- [Commands](commands.md): verfolgte Funktionen und Webhooks, die im Baum jeder Umgebung erscheinen
+- [Testumgebungen aufbauen](test-data.md): Produktion profilieren, Fakes deklarieren, synthetische Daten für eine Nicht-Produktionsumgebung erzeugen
+- [Fake-Methoden](fake-methods.md): jede Art von Fake und jede Methode, die eine Spalte deklarieren kann

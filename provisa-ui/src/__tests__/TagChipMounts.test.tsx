@@ -160,6 +160,7 @@ describe("a glossary term's tags", () => {
         navigateToTerm={vi.fn()}
         canEdit={canEdit}
         onTagsChanged={onTagsChanged}
+        onEdgesChanged={vi.fn()}
       />,
     );
     return screen.getByTestId("chip-term");

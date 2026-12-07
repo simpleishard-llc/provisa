@@ -97,14 +97,19 @@ _LOC = CacheLocation("petstore_api", "api_cache", "postgresql")
 
 def test_a_statement_sqlglot_cannot_parse_is_never_rewritten_by_pattern():
     """The rewrite parses the statement; one it cannot parse raises rather than being rewritten
-    by a pattern that could leave the read on the source's table or rewrite another one."""
+    by a pattern that could leave the read on the source's table or rewrite another one. The
+    rewrite of every table takes the statement's tree (REQ-913): it has no text form, so a
+    statement reaches it only once read, and one that cannot be read never does."""
+    import sqlglot
     import sqlglot.errors
 
     broken = 'SELECT * FROM "pg"."public"."pets" WHERE ((('
     with pytest.raises(sqlglot.errors.ParseError):
         rewrite_from_cache(broken, _LOC, "r_abc123")
     with pytest.raises(sqlglot.errors.ParseError):
-        rewrite_all_from_cache(broken, {"pets": (_LOC, "r_abc123")})
+        rewrite_all_from_cache(
+            sqlglot.parse_one(broken, read="postgres"), {"pets": (_LOC, "r_abc123")}
+        )
 
 
 def test_rewrite_from_cache_simple():

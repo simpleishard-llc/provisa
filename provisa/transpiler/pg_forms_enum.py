@@ -33,13 +33,13 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import OptimizeError, ParseError
+from sqlglot.errors import OptimizeError
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from provisa.core.pg_enum import SourceEnum, SourceEnums, named, of_oid
 from provisa.core.pg_error import PostgresError
+from provisa.transpiler.form_templates import template
 
 TYPED_VALUE = "pg_typed_value"
 TYPED_ARRAY = "pg_typed_array"
@@ -84,12 +84,15 @@ def _ordered(dialect: str, keep: str) -> str:
     neither order when a place is NULL."""
     a, b = _PLACE[dialect].format("a"), _PLACE[dialect].format("b")
     other = {">=": "<", "<=": ">"}[keep]
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     return f"CASE WHEN {a} {keep} {b} THEN a WHEN {a} {other} {b} THEN b END"
 
 
 def _range(dialect: str) -> str:
     """enum_range: from ``a``, or the first label, to ``b``, or the last; empty past each other."""
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     first = f"coalesce({_PLACE[dialect].format('a')}, 1)"
+    # REQ-913: template an enum row's form authored at import from constants, parsed once by its row
     last = f"coalesce({_PLACE[dialect].format('b')}, {_COUNT[dialect]})"
     return _SLICE[dialect].format(first=first, last=last)
 
@@ -248,55 +251,67 @@ def _enum_call(call: exp.Anonymous, said: _Statement) -> exp.Expr | None:
     return None
 
 
-def with_source_enums(sql: str, enums: SourceEnums, table_type: TableType = _no_table) -> str:
-    """``sql`` with each enum function of a source's enum written over its labels and its type."""
-    if not isinstance(enums, Mapping) or not enums or _CALLS_AN_ENUM.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
-    said = _Statement(tree, enums, table_type)
+def names_source_enums(said: str, enums: SourceEnums) -> bool:
+    """Whether the statement ``said`` may hold anything :func:`with_source_enums` or
+    :func:`marked_source_casts` writes: an enum function, or a source enum's name."""
+    if not isinstance(enums, Mapping) or not enums:
+        return False
+    # REQ-913: walk-test a read of the statement's text that decides only whether it is walked
+    return _CALLS_AN_ENUM.search(said) is not None or any(name in said for _, name in enums)
+
+
+def with_source_enums(
+    said: str, tree: exp.Expr, enums: SourceEnums, table_type: TableType = _no_table
+) -> exp.Expr:
+    """``tree`` (``said`` its text) with each enum function of a source's enum written over its
+    labels and its type: a new tree where it writes one, else ``tree`` itself, never changed."""
+    # REQ-913: walk-test a read of the statement's text that decides only whether it is walked
+    if not isinstance(enums, Mapping) or not enums or _CALLS_AN_ENUM.search(said) is None:
+        return tree
+    written = tree.copy()
+    statement = _Statement(written, enums, table_type)
     changed = False
-    for node in reversed(list(tree.walk(bfs=True))):
-        written: exp.Expr | None = None
+    for node in reversed(list(written.walk(bfs=True))):
+        rewritten: exp.Expr | None = None
         if isinstance(node, exp.Anonymous) and not isinstance(node.parent, exp.Window):
-            written = _enum_call(node, said)
+            rewritten = _enum_call(node, statement)
         elif isinstance(node, (exp.Max, exp.Min)) and not isinstance(node.parent, exp.Window):
-            enum = said.of(node.this)
+            enum = statement.of(node.this)
             if enum is not None:
                 name = "max" if isinstance(node, exp.Max) else "min"
-                written = _typed(TYPED_VALUE, enum.oid, _form(f"pg_enum_{name}", enum, node.this))
-        if written is None:
+                rewritten = _typed(TYPED_VALUE, enum.oid, _form(f"pg_enum_{name}", enum, node.this))
+        if rewritten is None:
             continue
         changed = True
         qualified = node.parent if isinstance(node.parent, exp.Dot) else node
-        if qualified is tree:
-            return sql  # a call is no statement
-        qualified.replace(written)
-    return tree.sql(dialect="postgres") if changed else sql
+        if qualified is written:
+            return tree  # a call is no statement
+        qualified.replace(rewritten)
+    return written if changed else tree
 
 
-def marked_source_casts(sql: str, enums: SourceEnums) -> str:
-    """``sql`` with each cast to a source's enum, or to an array of one, written as a call of
-    SOURCE_CAST that names the type. A read alone: a write's casts are for its source."""
-    if not isinstance(enums, Mapping) or not any(name in sql for _, name in enums):
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
-    if not isinstance(tree, exp.Query):
-        return sql
+def marked_source_casts(tree: exp.Expr, enums: SourceEnums) -> exp.Expr:
+    """``tree`` with each cast to a source's enum, or to an array of one, written as a call of
+    SOURCE_CAST that names the type: a new tree where it writes one, else ``tree`` itself, never
+    changed. A read alone: a write's casts are for its source."""
+    if not isinstance(enums, Mapping) or not enums or not isinstance(tree, exp.Query):
+        return tree
+    if not any(
+        _of_type(enums, held)
+        for cast in tree.find_all(exp.Cast)
+        for held in cast.to.find_all(exp.DataType)
+    ):
+        return tree
+    written = tree.copy()
     casts = [
         cast
-        for cast in reversed(list(tree.find_all(exp.Cast)))
+        for cast in reversed(list(written.find_all(exp.Cast)))
         if any(_of_type(enums, held) for held in cast.to.find_all(exp.DataType))
     ]
     for cast in casts:
         shown = exp.Literal.string(cast.to.sql(dialect="postgres"))
         cast.replace(exp.Anonymous(this=SOURCE_CAST, expressions=[cast.this.copy(), shown]))
-    return tree.sql(dialect="postgres") if casts else sql
+    return written
 
 
 _POSTGRES_FORMS = {name: (params, forms[_OF[_P]]) for name, params, forms in ROWS}
@@ -306,9 +321,7 @@ def _written_for_postgres(call: exp.Anonymous) -> exp.Expr:
     """A marker or a form, as the source that holds the type reads it."""
     if call.name.lower() == SOURCE_CAST:
         value, shown = call.expressions
-        cast = sqlglot.parse_one(f"CAST(NULL AS {shown.this})", read="postgres")
-        cast.this.replace(value.copy())
-        return cast
+        return exp.cast(value.copy(), exp.DataType.build(shown.this, dialect="postgres", udt=True))
     params, form = _POSTGRES_FORMS[call.name.lower()]
     values = dict(zip(params, call.expressions))
 
@@ -317,7 +330,7 @@ def _written_for_postgres(call: exp.Anonymous) -> exp.Expr:
             return values[node.name].copy()
         return node
 
-    return sqlglot.parse_one(form, read="postgres").transform(bound)
+    return template(form).transform(bound)  # parsed once; transform writes a copy
 
 
 def _settled_for_the_source(tree: exp.Expr, dialect: str) -> bool:
@@ -343,6 +356,7 @@ def _settled_for_the_source(tree: exp.Expr, dialect: str) -> bool:
 
 
 _TABLES = "pg_get_publication_tables"
+# REQ-913: walk-test a pattern of call names, read only to decide whether lowered walks the tree
 _ANSWERED_BY_ITS_SHAPE = re.compile(
     rf"\b(lastval|nextval|currval|setval|pg_notify|{_TABLES}|regexp_replace|pg_typed_(value|array)"
     rf"|pg_enum_\w+|{SOURCE_CAST})\b",
@@ -432,18 +446,14 @@ def _refuse_six_argument_regexp_replace(tree: exp.Expr, dialect: str) -> None:
             raise FunctionRefused("regexp_replace", dialect)
 
 
-def lowered(sql: str, dialect: str) -> str:
-    """``sql`` with what its shape decides of these functions settled. A statement that calls
+def lowered(said: str, tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (``said`` its text) with what its shape decides of these functions settled. A statement that calls
     nextval beside lastval is refused by name, for nextval is: an engine drops a column nothing
     reads, so its own refusal might never run, and lastval's error would be the wrong one."""
     from provisa.transpiler.function_macros import FunctionRefused
 
-    if _ANSWERED_BY_ITS_SHAPE.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return sql  # not PostgreSQL's grammar: nothing here reads it
+    if _ANSWERED_BY_ITS_SHAPE.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
     called = {_call_of(n) for n in tree.find_all(exp.Anonymous)}
     if "lastval" in called and called & _ADVANCES_A_SEQUENCE:
         raise FunctionRefused("lastval", dialect)
@@ -452,8 +462,7 @@ def lowered(sql: str, dialect: str) -> str:
     _refuse_six_argument_regexp_replace(tree, dialect)
     if dialect == _C:
         _refuse_a_pattern_that_varies(tree, dialect)
-    settled = _settled_for_the_source(tree, dialect)
-    if _TABLES not in called:
-        return tree.sql(dialect="postgres") if settled else sql
-    _publications(tree, dialect)
-    return tree.sql(dialect="postgres")
+    _settled_for_the_source(tree, dialect)
+    if _TABLES in called:
+        _publications(tree, dialect)
+    return tree

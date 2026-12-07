@@ -86,8 +86,7 @@
     "tabs": "מקטעי דף הישויות",
     "tab": {
       "entities": "ישויות",
-      "types": "סוגי קשרים",
-      "review": "בדיקה",
+      "map": "מפה",
       "settings": "הגדרות"
     },
     "panelTabs": "מקטעי הישות",
@@ -123,6 +122,15 @@
     "linkCount_one": "קישור {{count}}",
     "linkCount_other": "{{count}} קישורים",
     "hiddenReferences": "הפניות בתחומים שאין לך הרשאת קריאה בהם: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "מאתר שורה {{space}}",
+      "identifier": "מזהה {{space}}",
+      "key": "מפתח מוסמך {{space}}",
+      "name": "התאמת שם",
+      "probabilistic": "התאמה הסתברותית",
+      "unresolved": "לא נפתר"
+    },
     "edgesTitle": "קשתות",
     "edgesIntro": "הקשרים הרשומים שמציינים את הקשתות של ישות זו. הקשתות נגזרות מסוגי הקשרים; שנו אותן בדף הקשרים.",
     "noEdges": "אף קשר אינו מציין קשת של ישות זו.",

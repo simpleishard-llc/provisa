@@ -108,8 +108,9 @@ Deux réponses amènent l'exécuteur à réessayer :
 
 - **Page trop lourde.** Lorsque le distant répond 502 ou 504, la même page est redemandée à la moitié de sa taille, jusqu'à une ligne.
 - **Limite de débit avec délai d'attente.** Lorsque le distant répond 403 ou 429 avec un `Retry-After` de 120 secondes ou moins, l'exécuteur attend ce délai puis renvoie la requête, jusqu'à trois tentatives. Un refus sans `Retry-After`, ou demandant une attente plus longue, est levé comme une erreur. Cela s'applique à toute lecture, de connexion ou non.
+- **Limitation selon le coût de la requête.** Un type de source peut déclarer les codes d'erreur que son distant renvoie quand sa limite de débit a trop peu de réserve pour une requête (`THROTTLED` de Shopify, voir ci-dessous). L'exécuteur attend alors que la limite ait restauré ce que coûte la requête, tel que `extensions.cost` de la réponse l'indique : le coût demandé moins ce qui est disponible, divisé par le rythme de restauration. Les mêmes bornes de 120 secondes et de trois tentatives s'appliquent ; une réponse qui n'indique aucun coût, ou qui est encore limitée après la dernière tentative, fait échouer la lecture par son nom.
 
-Toute autre erreur dans la réponse fait échouer la lecture, sauf si le type de source en décide autrement (voir GitHub ci-dessous). Une connexion dont le parent est revenu nul n'a aucune ligne.
+Le code d'une erreur est lu dans son `type` (GitHub) ou dans `extensions.code`, là où la spécification GraphQL le place (Shopify). Toute autre erreur dans la réponse fait échouer la lecture, sauf si le type de source en décide autrement (voir GitHub ci-dessous). Une connexion dont le parent est revenu nul n'a aucune ligne.
 
 ---
 
@@ -155,6 +156,30 @@ GitLab est un type de source ordinaire, ajouté et enregistré comme GitHub : aj
 - La taille de page fait partie du coût. Il s'agit de `graphql_remote.max_list_items`.
 
 **Vérification du jeton.** GitLab répond à un jeton non reconnu par un résultat vide au lieu d'une erreur. Provisa le traite comme un jeton refusé et n'ajoute pas la source.
+
+---
+
+### Shopify
+
+Shopify est un type de source ordinaire au-dessus de l'API GraphQL Admin d'une boutique, ajouté et enregistré de la même façon que GitHub : ajoutez une source de type **Shopify**, puis enregistrez les tables voulues depuis le schéma `graphql`. Le préfixe de nom de table par défaut est `shopify`.
+
+**Ajouter la source.**
+
+1. Ouvrez Sources et ajoutez une source de type **Shopify**.
+2. Saisissez le nom de la boutique : la partie de l'adresse d'administration de la boutique qui précède `.myshopify.com`, comme `my-store`. Seuls les lettres minuscules, les chiffres et les traits d'union sont retenus ; tout le reste est refusé avant que Provisa envoie quoi que ce soit.
+3. Gardez la version de l'API, ou saisissez-en une autre sous la forme `YYYY-MM`. Elle est préremplie avec `2026-10`, la version stable la plus récente lorsque la copie du schéma de Provisa a été prise. Les tables proposées sont celles de cette copie, quelle que soit la version que vous saisissez.
+4. Saisissez un jeton d'accès à l'API Admin de la boutique (le jeton d'une application personnalisée, `shpat_…`). Il est envoyé tel quel dans l'en-tête `X-Shopify-Access-Token`, et non comme jeton bearer.
+5. Enregistrez. Provisa envoie une requête pour le nom de la boutique à `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Un jeton que la boutique rejette fait échouer l'ajout avec le message de Shopify.
+
+L'ajout de la source n'enregistre aucune table. Ses tables sont des connexions Relay comme `shopify__products` et `shopify__orders`, lues par curseur, une page à la fois.
+
+**Coût des requêtes.** Shopify chiffre chaque requête et en refuse une dont le coût dépasse 1 000 points. Quand vous enregistrez une table, Provisa envoie une fois à la boutique sa requête avec les colonnes que vous avez choisies, à la taille de page qu'utilisent les lectures (`graphql_remote.max_list_items`, 100 par défaut). Si Shopify la chiffre au-dessus de la limite, la table n'est pas enregistrée et le résultat porte les chiffres de Shopify : `Table 'shopify__orders' was not registered with the columns selected: Query cost is 1850, which exceeds the single query max cost limit (1000). Choose fewer columns.` Les colonnes d'objets imbriqués coûtent le plus. Une page que Shopify chiffre encore au-dessus de la limite pendant une lecture est redemandée à la moitié de sa taille.
+
+**Portées d'accès.** Un champ hors des portées d'accès de l'application (`ACCESS_DENIED`, comme le client d'une commande sans `read_customers`) est laissé de côté dans la table lors de son enregistrement, et le résultat le nomme.
+
+**Limitation de débit.** Chaque boutique a un seau de points de requête qui se remplit à un rythme fixe. Quand le seau en contient trop peu, Shopify répond `THROTTLED` avec le coût de la requête et la vitesse de remplissage du seau ; Provisa attend ce délai et redemande, comme décrit plus haut sous les réessais de l'exécuteur. Un enregistrement que la boutique continue de limiter est refusé avec `schema.remote_throttled` ; réessayez plus tard.
+
+**Fonctionnement (opérateurs).** Le schéma est livré avec Provisa. Il est pris, sans boutique ni jeton, dans la copie publique de l'API Admin sur shopify.dev pour la version épinglée, par `scripts/bake_graphql_brand_schema.py shopify` ; passer à une version plus récente est un nouveau bake et une modification de `SHOPIFY_API_VERSION` dans `provisa/graphql_remote/brands.py`.
 
 ---
 

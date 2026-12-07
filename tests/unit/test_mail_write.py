@@ -27,6 +27,7 @@ from typing import Any
 
 import httpx
 import pytest
+import sqlglot
 
 from provisa.core import canonical_mail as cm
 from provisa.core.source_type_descriptor import types_with
@@ -41,10 +42,17 @@ from provisa.google_workspace.calendar_write import GoogleWriter
 from provisa.google_workspace.workspace_api import WorkspaceApi
 from provisa.microsoft365.calendar_write import GraphWriter
 from provisa.microsoft365.graph import Answer, Graph
+from provisa.transpiler.bind_style import TREE
+from tests.bound_statements import authored, bound
 
 pytestmark = pytest.mark.asyncio
 
 ADA, BO = "ada@example.test", "bo@example.test"
+
+
+def _tree(sql: str):
+    """``sql`` with no values, written for the mail driver as the DIRECT terminal writes it."""
+    return bound(sql, [], style=TREE)
 
 
 # -- what the route offers -------------------------------------------------------------------
@@ -125,9 +133,12 @@ def _driver(writer: _Writer, accounts=(ADA,), provider=cm.GOOGLE) -> MailWriteDr
 async def test_an_insert_creates_each_row_as_its_account():
     writer = _Writer([])
     result = await _driver(writer).execute(
-        'INSERT INTO "default"."events" (account, calendar_id, title, start_at, end_at) '
-        "VALUES ('ada@example.test', 'primary', 'Lunch', '2026-10-13 12:00:00+00', $1)",
-        ["2026-10-13 13:00:00+00"],
+        bound(
+            'INSERT INTO "default"."events" (account, calendar_id, title, start_at, end_at) '
+            "VALUES ('ada@example.test', 'primary', 'Lunch', '2026-10-13 12:00:00+00', $1)",
+            ["2026-10-13 13:00:00+00"],
+            style=TREE,
+        )
     )
     assert result.rowcount == 1
     assert writer.done == [
@@ -143,6 +154,41 @@ async def test_an_insert_creates_each_row_as_its_account():
     ]
 
 
+async def test_the_driver_reads_the_statement_tree_and_parses_no_rendered_text(monkeypatch):
+    """REQ-913: the mail driver takes the TREE bind style and reads the writes from the
+    statement's tree; it never parses the statement's rendered text."""
+    statement = bound(
+        "UPDATE events SET title = $1 WHERE id = $2 AND account = 'ada@example.test'",
+        ["renamed", "e1"],
+        style=TREE,
+    )
+    writer = _Writer([_event(id="e1", title="standup")])
+    driver = _driver(writer)
+    assert driver.bind_style is TREE
+
+    def refused(*_args, **_kwargs):
+        raise AssertionError("the mail driver parsed rendered SQL text")
+
+    monkeypatch.setattr(sqlglot, "parse_one", refused)
+    monkeypatch.setattr(sqlglot, "parse", refused)
+    monkeypatch.setattr(sqlglot, "transpile", refused)
+    assert (await driver.execute(statement)).rowcount == 1
+    assert writer.done == [("update", "e1", {"title": "renamed"})]
+
+
+async def test_a_statement_written_as_text_is_refused():
+    """A statement written for a text bind style carries no tree; the mail driver refuses it
+    rather than parse its text."""
+    from provisa.transpiler.bind_style import DOLLAR
+
+    with pytest.raises(TypeError, match="sent to a tree driver"):
+        await _driver(_Writer([])).execute(
+            bound("DELETE FROM events WHERE id = $1", ["e1"], style=DOLLAR)
+        )
+    with pytest.raises(TypeError, match="sent to a tree driver"):
+        await _driver(_Writer([])).execute(authored("DELETE FROM events WHERE id = 'e1'"))
+
+
 async def test_an_update_changes_only_the_rows_its_whole_where_holds_for():
     """The row rule ``title <> 'private'`` came with the statement: the named row is found,
     and is changed only if the rule holds for it as the table gives it."""
@@ -151,17 +197,17 @@ async def test_an_update_changes_only_the_rows_its_whole_where_holds_for():
         'UPDATE "default"."events" SET title = \'renamed\' '
         "WHERE events.id = 'e1' AND events.title <> 'private'"
     )
-    assert (await _driver(writer).execute(sql)).rowcount == 0
+    assert (await _driver(writer).execute(_tree(sql))).rowcount == 0
     assert writer.done == []
     writer.rows[0]["title"] = "standup"
-    assert (await _driver(writer).execute(sql)).rowcount == 1
+    assert (await _driver(writer).execute(_tree(sql))).rowcount == 1
     assert writer.done == [("update", "e1", {"title": "renamed"})]
 
 
 async def test_a_delete_names_its_row_by_its_key():
     writer = _Writer([_event(id="e1")])
     result = await _driver(writer).execute(
-        "DELETE FROM events WHERE id = 'e1' AND account = 'ada@example.test'"
+        _tree("DELETE FROM events WHERE id = 'e1' AND account = 'ada@example.test'")
     )
     assert result.rowcount == 1 and writer.done == [("delete", "e1")]
     assert writer.pins == [{"id": "e1", "account": "ada@example.test"}]
@@ -171,11 +217,13 @@ async def test_a_column_the_provider_does_not_keep_is_refused_by_name():
     """Google's Tasks API has no reminder (REQ-1994): a task write that sets one is refused."""
     with pytest.raises(WriteRefused, match="tasks.reminder_at is not written"):
         await _driver(_Writer([])).execute(
-            "INSERT INTO tasks (task_list_id, title, reminder_at) VALUES ('l', 't', '2026-10-13')"
+            _tree(
+                "INSERT INTO tasks (task_list_id, title, reminder_at) VALUES ('l', 't', '2026-10-13')"
+            )
         )
     with pytest.raises(WriteRefused, match="events.updated_at is not written"):
         await _driver(_Writer([])).execute(
-            "UPDATE events SET updated_at = '2026-10-13' WHERE id = 'e'"
+            _tree("UPDATE events SET updated_at = '2026-10-13' WHERE id = 'e'")
         )
 
 
@@ -191,21 +239,23 @@ async def test_a_column_the_provider_does_not_keep_is_refused_by_name():
 )
 async def test_what_the_route_does_not_carry_is_refused_by_name(sql, said):
     with pytest.raises(WriteRefused, match=said):
-        await _driver(_Writer([])).execute(sql)
+        await _driver(_Writer([])).execute(_tree(sql))
 
 
 async def test_a_source_of_several_accounts_is_told_which():
     driver = _driver(_Writer([]), accounts=(ADA, BO))
     with pytest.raises(WriteRefused, match="name the account"):
-        await driver.execute("DELETE FROM events WHERE id = 'e1'")
+        await driver.execute(_tree("DELETE FROM events WHERE id = 'e1'"))
     with pytest.raises(WriteRefused, match="not an account of this source"):
-        await driver.execute("DELETE FROM events WHERE id = 'e1' AND account = 'cy@example.test'")
+        await driver.execute(
+            _tree("DELETE FROM events WHERE id = 'e1' AND account = 'cy@example.test'")
+        )
 
 
 async def test_a_row_of_the_other_provider_is_never_written():
     with pytest.raises(WriteRefused, match="this source is google"):
         await _driver(_Writer([])).execute(
-            "DELETE FROM events WHERE id = 'e' AND provider = 'microsoft'"
+            _tree("DELETE FROM events WHERE id = 'e' AND provider = 'microsoft'")
         )
 
 
@@ -456,6 +506,7 @@ async def test_a_read_goes_to_the_engine_and_a_write_direct_to_the_api_driver(so
         source_dialects={"s": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decide_route(**common).route is Route.ENGINE  # type: ignore[arg-type]
     write = decide_route(**common, is_mutation=True)  # type: ignore[arg-type]

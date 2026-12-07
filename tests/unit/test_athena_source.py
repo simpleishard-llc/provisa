@@ -22,6 +22,7 @@ from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers import athena as driver_mod
 from provisa.executor.drivers.registry import create_driver, has_driver
 from provisa.federation import athena
+from tests.bound_statements import authored, bound
 
 # -- type, dialect and driver -----------------------------------------------------------------
 
@@ -33,13 +34,20 @@ def test_athena_is_a_source_type_with_its_own_dialect_and_driver():
     assert isinstance(create_driver("athena"), driver_mod.AthenaDriver)
 
 
-def test_positional_parameters_become_pyathenas_named_ones():
-    sql, bind = driver_mod._to_pyformat(
-        "SELECT a FROM t WHERE b = $1 AND c LIKE 'x%' AND d = $10", list(range(1, 11))
+def test_parameters_are_written_as_pyathenas_named_ones():
+    """REQ-913: the statement is written for PyAthena's ``%(pN)s`` at the one render, a literal
+    ``%`` doubled since PyAthena formats the statement; one with no values runs unformatted."""
+    style = driver_mod.AthenaDriver.bind_style
+    statement = bound(
+        "SELECT a FROM t WHERE b = $1 AND c LIKE 'x%' AND d = $10",
+        list(range(1, 11)),
+        style=style,
+        dialect="athena",
     )
+    sql, bind = statement.args(style)
     assert sql == "SELECT a FROM t WHERE b = %(p1)s AND c LIKE 'x%%' AND d = %(p10)s"
-    assert bind is not None and bind["p1"] == 1 and bind["p10"] == 10
-    assert driver_mod._to_pyformat("SELECT 1", None) == ("SELECT 1", None)
+    assert isinstance(bind, dict) and bind["p1"] == 1 and bind["p10"] == 10
+    assert authored("SELECT 'x%'", "athena").args(style) == ("SELECT 'x%'",)
 
 
 @pytest.fixture

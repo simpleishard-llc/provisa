@@ -366,11 +366,11 @@ rls_rules:
 - {description: The payments team reads its own incidents only., table_id: incident, role_id: app_payments, filter: "assignment_group__display = 'Payments'"}
 - {description: The payments team reads its own review history only., table_id: review_history, role_id: app_payments, filter: "application = 'payments'"}
 relationships:
-- {id: disk-to-machine, relation_kind: association, alias: ATTACHED_TO, cardinality: many-to-one, source_table_id: storage_resources, source_column: attached_instance_id, target_table_id: compute_resources, target_column: resource_id}
-- {id: incident-to-disk, relation_kind: association, alias: ABOUT, cardinality: many-to-one, source_table_id: incident, source_column: cmdb_ci__display, target_table_id: storage_resources, target_column: resource_name}
-- {id: incident-to-control, relation_kind: association, alias: CITES, cardinality: many-to-one, source_table_id: incident, source_column: u_policy_control, target_table_id: policy_sections, target_column: section}
-- {id: check-to-control, relation_kind: association, alias: ENFORCES, cardinality: many-to-one, source_table_id: control_checks, source_column: section, target_table_id: policy_sections, target_column: section}
-- {id: review-to-disk, relation_kind: association, alias: REVIEWS, cardinality: many-to-one, source_table_id: review_history, source_column: resource_id, target_table_id: storage_resources, target_column: resource_id}
+- {id: disk-to-machine, relation_kind: related, alias: ATTACHED_TO, cardinality: many-to-one, source_table_id: storage_resources, source_column: attached_instance_id, target_table_id: compute_resources, target_column: resource_id}
+- {id: incident-to-disk, relation_kind: related, alias: ABOUT, cardinality: many-to-one, source_table_id: incident, source_column: cmdb_ci__display, target_table_id: storage_resources, target_column: resource_name}
+- {id: incident-to-control, relation_kind: related, alias: CITES, cardinality: many-to-one, source_table_id: incident, source_column: u_policy_control, target_table_id: policy_sections, target_column: section}
+- {id: check-to-control, relation_kind: related, alias: ENFORCES, cardinality: many-to-one, source_table_id: control_checks, source_column: section, target_table_id: policy_sections, target_column: section}
+- {id: review-to-disk, relation_kind: related, alias: REVIEWS, cardinality: many-to-one, source_table_id: review_history, source_column: resource_id, target_table_id: storage_resources, target_column: resource_id}
 functions:
 # Each clause's embedding, written to the review store: embed() embeds the clause's words with the
 # model, and the rows are written through the store's write route.

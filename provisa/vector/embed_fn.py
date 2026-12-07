@@ -11,7 +11,7 @@
 """``embed(model, text)``: the embedding of a text by a registered model (REQ-2002).
 
 Provisa evaluates it; no source or engine ever sees the call. After governance
-(:func:`fold`), each call is resolved:
+(:func:`fold_tree`), each call is resolved:
 
 * a literal text is embedded once, with the statement, and the call becomes the vector;
 * a text read from rows -- a column or an expression -- is an item of the statement's select
@@ -32,7 +32,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 FUNCTION = "embed"
@@ -55,9 +54,9 @@ class RowEmbed:
 
 @dataclass(frozen=True)
 class Folded:
-    """A governed statement with its ``embed()`` calls resolved."""
+    """A governed statement with its ``embed()`` calls resolved: ``tree``, the statement (REQ-913)."""
 
-    sql: str
+    tree: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
     rows: tuple[RowEmbed, ...] = ()
     # Each model the statement embeds with, in first use order, as its audit record names it:
     # id, provider, dimensions and version (providers.model_version). None: no embed() call.
@@ -71,6 +70,11 @@ def mentions(sql: str) -> bool:
 
 def _calls(tree: exp.Expr) -> list[exp.Anonymous]:  # pyright: ignore[reportPrivateImportUsage]
     return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() == FUNCTION]
+
+
+def called(tree: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
+    """Whether the statement ``tree`` (read, never changed) calls ``embed()``."""
+    return bool(_calls(tree))
 
 
 def _output_select(tree: exp.Expr) -> exp.Select | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -112,17 +116,15 @@ def _vector_value(vector: Sequence[float]) -> exp.Expr:  # pyright: ignore[repor
     )
 
 
-async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  # REQ-2002
-    """``governed_sql`` with each ``embed()`` call resolved (see the module docstring).
-    ``provider_for(model)`` is the embedding provider of a registered model."""
+async def fold_tree(tree: exp.Expr, registry: Any, provider_for: Any) -> Folded:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2002, REQ-913
+    """The governed statement ``tree`` with each ``embed()`` call resolved (see the module
+    docstring), in place: the ``Folded`` holds ``tree`` itself. ``provider_for(model)`` is the
+    embedding provider of a registered model."""
     from provisa.vector.providers import model_version
 
-    if not mentions(governed_sql):
-        return Folded(governed_sql)
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
     calls = _calls(tree)
     if not calls:
-        return Folded(governed_sql)
+        return Folded(tree)
     output = _output_select(tree)
     rows: list[RowEmbed] = []
     models: list[str] = []
@@ -161,7 +163,7 @@ async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  
                 "version": await model_version(model, provider_for(model)),
             }
         )
-    return Folded(tree.sql(dialect="postgres"), tuple(rows), tuple(audit))
+    return Folded(tree, tuple(rows), tuple(audit))
 
 
 def _check_dimensions(vector: Sequence[float], model: Any) -> None:

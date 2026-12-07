@@ -111,6 +111,7 @@ def _expand_reads(t: dict, relations: _Relations, seen: set[int]) -> set[str]:
     if not view_sql:
         return {".".join(canonical(t))}
     out: set[str] = set()
+    # REQ-913: admin-rule -- a registered view's SQL as its administrator wrote it, read here.
     for ref in _named_tables(sqlglot.parse_one(view_sql, read="postgres")):
         inner = relations.resolve(ref)
         if inner is not None:
@@ -153,6 +154,8 @@ def derive(name: str, binding: dict, arguments: list[dict], tables: list[dict]) 
     except StatementCommandRefused as exc:
         return Contract(digest, broken=exc.reason)
     relations = _Relations(tables)
+    # REQ-913: admin-rule -- the statement command an administrator declared, read once to derive
+    # its contract.
     tree = sqlglot.parse_one(found.sql, read="postgres")
     reads: set[str] = set()
     written: dict | None = None

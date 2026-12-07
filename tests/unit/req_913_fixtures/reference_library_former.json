@@ -1,0 +1,45 @@
+{
+ "_about": "REQ-913: the statement text the reference library wrote before its statements were built as trees, each value bound as the fixture's test binds it.",
+ "view_sql": {
+  "library_documents|a": "SELECT d.id, d.title, d.source, d.source_kind, d.added_by, d.added_at, d.refreshed_at FROM meta.library_documents d WHERE d.status = 'kept' AND (POSITION('|a|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
+  "library_documents|it's": "SELECT d.id, d.title, d.source, d.source_kind, d.added_by, d.added_at, d.refreshed_at FROM meta.library_documents d WHERE d.status = 'kept' AND (POSITION('|it''s|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
+  "library_sections|a": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256 FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|a|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)",
+  "library_sections|it's": "SELECT s.id, s.document_id, s.ordinal, s.heading, s.page, s.body, s.content_sha256 FROM meta.library_sections s JOIN meta.library_documents d ON d.id = s.document_id WHERE d.status = 'kept' AND (POSITION('|it''s|' IN d.read_document_domains) > 0 OR POSITION('|*|' IN d.read_document_domains) > 0)"
+ },
+ "rows": {
+  "document_id": 7,
+  "document": "SELECT id, title, source, source_kind, added_by, added_at, refreshed_at, status FROM library_documents WHERE id = 7",
+  "sections": "SELECT id, document_id, ordinal, heading, page, body, content_sha256 FROM library_sections WHERE document_id = 7 ORDER BY ordinal"
+ },
+ "store": {
+  "indexed|": "SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'glossary_term_vectors' AND indexname LIKE 'glossary_term_vectors_vector_%'",
+  "indexed|s": "SELECT indexname FROM pg_indexes WHERE schemaname = 's' AND tablename = 'glossary_term_vectors' AND indexname LIKE 'glossary_term_vectors_vector_%'",
+  "held|": "SELECT DISTINCT public.vector_dims(vector) FROM glossary_term_vectors",
+  "held|s": "SELECT DISTINCT public.vector_dims(vector) FROM \"s\".glossary_term_vectors",
+  "index|3|": "CREATE INDEX IF NOT EXISTS glossary_term_vectors_vector_3 ON glossary_term_vectors USING hnsw ((vector::public.vector(3)) public.vector_cosine_ops) WHERE public.vector_dims(vector) = 3",
+  "index|3072|s": "CREATE INDEX IF NOT EXISTS glossary_term_vectors_vector_3072 ON \"s\".glossary_term_vectors USING hnsw ((vector::public.halfvec(3072)) public.halfvec_cosine_ops) WHERE public.vector_dims(vector) = 3072",
+  "drop|3|": "DROP INDEX IF EXISTS glossary_term_vectors_vector_3",
+  "drop|3072|s": "DROP INDEX IF EXISTS \"s\".glossary_term_vectors_vector_3072"
+ },
+ "nearest_terms": {
+  "query": [
+   1.0,
+   0.5,
+   0.25
+  ],
+  "ids": [
+   3,
+   1
+  ],
+  "k": 2,
+  "text": "SELECT term_id, 1 - distance AS score FROM (SELECT term_id, (vector::public.vector(3)) OPERATOR(public.<=>) CAST('[1.0,0.5,0.25]' AS public.vector(3)) AS distance FROM glossary_term_vectors WHERE public.vector_dims(vector) = 3 AND term_id = ANY(ARRAY[1, 3]) ORDER BY distance LIMIT 2) nearest ORDER BY distance, term_id"
+ },
+ "sections": {
+  "keys": [
+   "1:0",
+   "2:1"
+  ],
+  "read": "SELECT \"id\", \"heading\", \"page\", \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')",
+  "read_unread": "SELECT \"id\", NULL, NULL, \"body\" FROM \"d\".\"library_sections\" WHERE CAST(\"id\" AS TEXT) IN ('1:0', '2:1')"
+ }
+}

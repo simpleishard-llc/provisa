@@ -14,6 +14,8 @@ right current and as-of state — and snapshot and delta modes agree.
 
 from __future__ import annotations
 
+from datetime import datetime
+
 import duckdb
 import pytest
 
@@ -21,14 +23,22 @@ from provisa.mv.bitemporal import (
     MODE_DELTA,
     MODE_SNAPSHOT,
     BitemporalSpec,
-    append_sql,
+    append_trees,
     AsOf,
     as_of_view_map,
-    create_sql,
+    create_tree,
     parse_as_of,
-    reconstruct_as_of_sql,
-    view_read_sql,
+    reconstruct_as_of,
+    timestamp_node,
+    view_read,
 )
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 COLS = ["id", "region", "amount"]
 TARGET = "mv_t"
@@ -44,7 +54,7 @@ class Driver:
         self.cols = COLS + (["eff"] if valid else [])
         eff = ", eff TIMESTAMP" if valid else ""
         self.con.execute(f"CREATE TABLE base (id INTEGER, region VARCHAR, amount INTEGER{eff})")
-        self.select = f"SELECT {', '.join(self.cols)} FROM base"
+        self.select = exp.select(*self.cols).from_("base")
         self.exists = False
 
     def refresh(self, rows: list[tuple], ts: str) -> None:
@@ -52,17 +62,18 @@ class Driver:
         marks = ", ".join("?" for _ in self.cols)
         for r in rows:
             self.con.execute(f"INSERT INTO base VALUES ({marks})", r)
-        now = f"TIMESTAMP '{ts}'"
+        now = timestamp_node(datetime.fromisoformat(ts))
+        log = exp.to_table(TARGET)
         if not self.exists:
-            self.con.execute(create_sql(TARGET, self.select, self.spec, now))
+            self.con.execute(create_tree(log, self.select, self.spec, now).sql(dialect="duckdb"))
             self.exists = True
         else:
-            for stmt in append_sql(TARGET, self.select, self.spec, self.cols, now, "duckdb"):
-                self.con.execute(stmt)
+            for stmt in append_trees(log, self.select, self.spec, self.cols, now):
+                self.con.execute(stmt.sql(dialect="duckdb"))
 
     def state(self, ts: str | None = None) -> set[tuple]:
-        ts_sql = f"TIMESTAMP '{ts}'" if ts else None
-        sql = reconstruct_as_of_sql(TARGET, self.spec, COLS, ts_sql)
+        at = timestamp_node(datetime.fromisoformat(ts)) if ts else None
+        sql = reconstruct_as_of(exp.to_table(TARGET), self.spec, COLS, at).sql(dialect="duckdb")
         return set(self.con.execute(sql).fetchall())
 
     def version_count(self) -> int:
@@ -204,7 +215,7 @@ def _project(con, inner: str) -> set:
 @pytest.mark.parametrize("mode", [MODE_SNAPSHOT, MODE_DELTA])
 def test_view_read_sql_current_matches_full_story(mode):
     d = _run_valid_story(mode)
-    assert _project(d.con, view_read_sql(TARGET, d.spec)) == {
+    assert _project(d.con, _read_sql(TARGET, d.spec)) == {
         (1, "west", 15),
         (2, "east", 99),
         (3, "north", 30),
@@ -214,7 +225,7 @@ def test_view_read_sql_current_matches_full_story(mode):
 @pytest.mark.parametrize("mode", [MODE_SNAPSHOT, MODE_DELTA])
 def test_view_read_sql_as_of(mode):
     d = _run_valid_story(mode)
-    inner = view_read_sql(TARGET, d.spec, AsOf(f"TIMESTAMP '{T2}'"))
+    inner = _read_sql(TARGET, d.spec, AsOf(datetime.fromisoformat(T2)))
     assert _project(d.con, inner) == {(1, "west", 15), (2, "east", 20), (3, "north", 30)}
 
 
@@ -222,7 +233,7 @@ def test_view_read_sql_as_of(mode):
 
 
 def test_parse_as_of_valid_iso_becomes_safe_literal():
-    assert parse_as_of("2026-01-01T00:00:00") == AsOf("TIMESTAMP '2026-01-01 00:00:00.000000'")
+    assert parse_as_of("2026-01-01T00:00:00") == AsOf(datetime(2026, 1, 1))
     assert parse_as_of("2026-03-02 04:05:06").key() == "TIMESTAMP '2026-03-02 04:05:06.000000'"
 
 
@@ -235,12 +246,13 @@ def test_parse_as_of_rejects_malformed_no_injection():
 def test_as_of_view_map_overlays_only_bitemporal_views():
     spec = BitemporalSpec(key=("id",), mode=MODE_DELTA, valid_column="eff")
     base = {"orders": "SELECT * FROM current_recon", "plain_view": "SELECT * FROM live"}
-    reads = {"orders": ('"c"."s"."mv_orders"', spec)}
+    log = exp.table_("mv_orders", db="s", catalog="c", quoted=True)
+    reads = {"orders": (log, spec)}
     ts = "TIMESTAMP '2026-01-01 00:00:00.000000'"
     out = as_of_view_map(base, reads, ts)
     assert out["plain_view"] == "SELECT * FROM live"  # non-bitemporal untouched
     # overlaid as-of, from the canonical form the pipeline carries
-    assert out["orders"] == view_read_sql('"c"."s"."mv_orders"', spec, AsOf.from_key(ts))
+    assert out["orders"] == view_read(log, spec, AsOf.from_key(ts))
     assert base["orders"] == "SELECT * FROM current_recon"  # input not mutated
 
 

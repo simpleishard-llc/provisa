@@ -14,7 +14,7 @@ Subscriptions zielen auf eine **registrierte Tabelle**:
 
 ### Automatische Trigger-Installation für PostgreSQL {: #postgresql-trigger-auto-installation }
 
-Provisa installiert beim Start automatisch `AFTER INSERT OR UPDATE OR DELETE`-Trigger auf allen **vorab genehmigten** PostgreSQL-Tabellen. Diese Trigger rufen `pg_notify('provisa_{table}', ...)` auf, sodass rohes DML (nicht nur Provisa-Mutationen) von Subscriptions erfasst wird.
+Provisa installiert beim Start automatisch `AFTER INSERT OR UPDATE OR DELETE`-Trigger auf allen **vorab genehmigten** PostgreSQL-Tabellen. Diese Trigger rufen `pg_notify('provisa_{table}', ...)` auf, sodass Subscriptions rohes DML ebenso wie Provisa-Mutationen erfassen.
 
 Schlägt die Trigger-Installation fehl (z. B. wegen unzureichender Berechtigung, denn die Datenbankrolle muss Eigentümer der Tabelle sein), fällt Provisa für diese Tabelle auf Watermark-Polling zurück, sofern eine `watermark_column` konfiguriert ist. Es wird eine Warnung protokolliert.
 
@@ -67,11 +67,11 @@ Die Übertragung wird über `live.strategy` in der Tabellenkonfiguration festgel
 
 ### LISTEN/NOTIFY
 
-Provisa führt `LISTEN <channel>` auf einer dauerhaften PG-Verbindung aus. Provisa-Mutationen lösen automatisch `NOTIFY` aus. Externe Schreibprozesse müssen nach Schreibvorgängen `NOTIFY <channel>, '<payload>'` aufrufen. Keine zusätzliche Infrastruktur erforderlich.
+Provisa führt `LISTEN <channel>` auf einer dauerhaften PG-Verbindung aus. Provisa-Mutationen lösen automatisch `NOTIFY` aus. Externe Schreibprozesse müssen nach Schreibvorgängen `NOTIFY <channel>, '<payload>'` aufrufen. Dafür ist keine zusätzliche Infrastruktur nötig.
 
 ### Polling
 
-Provisa führt die Quellabfrage periodisch erneut aus und wählt nur Zeilen aus, bei denen `watermark_column > last_watermark` gilt. Unterschiede werden als SSE-Ereignisse gesendet. Polling kann harte Löschungen (hard deletes) nicht erkennen: Eine entfernte Zeile hinterlässt keine fortschreitende Watermark. Damit eine Löschung sichtbar wird, verwenden Sie eine logische Löschung (soft delete) (z. B. das Setzen eines `deleted_at`-Flags), das die Watermark-Spalte erhöht; die Löschung kommt dann als Update-Ereignis mit dem Soft-Delete-Marker an.
+Provisa führt die Quellabfrage periodisch erneut aus und wählt nur Zeilen aus, bei denen `watermark_column > last_watermark` gilt. Unterschiede werden als SSE-Ereignisse gesendet. Polling kann harte Löschungen (hard deletes) nicht erkennen, denn eine entfernte Zeile hinterlässt keine fortschreitende Watermark. Damit eine Löschung sichtbar wird, verwenden Sie eine logische Löschung (soft delete) (z. B. das Setzen eines `deleted_at`-Flags), das die Watermark-Spalte erhöht; die Löschung kommt dann als Update-Ereignis mit dem Soft-Delete-Marker an.
 
 Tabellen-Polling-Konfiguration (in `provisa.yaml`):
 
@@ -89,7 +89,7 @@ tables:
 
 ### Debezium-CDC
 
-Erfordert einen laufenden Debezium-Connector, der nach Kafka schreibt. Provisa konsumiert das Kafka-Topic und leitet Änderungsereignisse an verbundene SSE-Clients weiter.
+Dafür ist ein laufender Debezium-Connector nötig, der nach Kafka schreibt. Provisa konsumiert das Kafka-Topic und leitet Änderungsereignisse an verbundene SSE-Clients weiter.
 
 Der CDC-Transport wird einmal pro Quelle in einem `cdc`-Block konfiguriert; Topics werden als `{topic_prefix}.{schema}.{table}` abgeleitet und nie pro Tabelle wiederholt. Jede Tabelle wählt dann `strategy: debezium`:
 
@@ -140,7 +140,7 @@ Eine Registry, die nicht verfügbar ist oder die Anmeldedaten zurückweist, wird
 | `bearer` | `schema_registry_token` | `Authorization: Bearer <token>` (ein statisches Token) |
 | `mtls` | `schema_registry_client_cert`, `schema_registry_client_key` | Das Client-Zertifikat, im TLS-Handshake |
 
-`schema_registry_ca` ist bei jeder Methode optional: ein CA-Bundle, dem vertraut wird, wenn das Zertifikat der Registry nicht von einer öffentlichen Stelle signiert ist.
+`schema_registry_ca` ist bei jeder Methode optional. Es ist ein CA-Bundle, dem vertraut wird, wenn das Zertifikat der Registry nicht von einer öffentlichen Stelle signiert ist.
 
 Passwort und Token folgen dem Secrets-Vertrag. Ein im Quellformular eingegebener Wert wird im Org-Vault gespeichert, und die Quelle behält eine `${secret:NAME}`-Referenz; eine in einer Konfigurationsdatei geschriebene Referenz (`${env:...}`, `${secret:...}`) bleibt, wie sie geschrieben ist. Zertifikat, Schlüssel und CA-Bundle sind Dateien, die der Provisa-Serverprozess öffnet, benannt mit absolutem Pfad.
 

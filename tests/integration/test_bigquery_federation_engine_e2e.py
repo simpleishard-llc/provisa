@@ -41,7 +41,7 @@ from provisa.compiler.parser import parse_query  # noqa: E402
 from provisa.compiler.rls import RLSContext  # noqa: E402
 from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E402
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical  # noqa: E402
+from tests.sql_text import rewrite_semantic_to_catalog_physical  # noqa: E402
 from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
 from provisa.federation.bigquery_runtime import BigQueryFederationRuntime  # noqa: E402
 from provisa.transpiler.transpile import transpile  # noqa: E402

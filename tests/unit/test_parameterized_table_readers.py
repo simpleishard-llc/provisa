@@ -488,7 +488,7 @@ async def _graph_counts(state: Any, table_id: int) -> Any:
     from provisa.profiler import run
 
     label = _REGISTERED[table_id]["table_name"]
-    labels, _rels = cypher_router._countable_labels(_label_map(), set(), lambda domain: True)
+    labels, _rels = cypher_router._countable_labels(_label_map(), lambda domain: True)
     if label in labels:
         await run._governed(f"MATCH (n:{label}) RETURN count(n)")
     return labels
@@ -615,7 +615,7 @@ def test_graph_counts_leave_out_only_a_label_whose_parameter_is_required():
             "native_filter_columns": {"_nf_status": "text"},
         }
     )
-    labels, _rels = cypher_router._countable_labels(label_map, set(), lambda domain: True)
+    labels, _rels = cypher_router._countable_labels(label_map, lambda domain: True)
     assert labels == ["orders", "find_pets_by_status"]
 
 

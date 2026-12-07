@@ -26,9 +26,7 @@ from __future__ import annotations
 import calendar
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.pg_error import PostgresError, raising
 from provisa.pgwire import function_types
@@ -37,6 +35,7 @@ from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill import clickhouse
+from provisa.transpiler.polyfill.templates import fill
 from provisa.transpiler.polyfill.trino_literals import (
     NUMERIC_PAST,
     _decimal_type,
@@ -144,16 +143,12 @@ def past_stamp(node: exp.Expr, dialect: str) -> exp.Expr | None:
     return None
 
 
-def refuse_past_stamps(pg_sql: str) -> None:
+def refuse_past_stamps(said: str, tree: exp.Expr) -> None:
     """Raise, for the first text cast to a timestamp or a timestamptz in ``pg_sql`` past what
     DuckDB holds, its row's error (``past_stamp``): before any form reads the literal, as
     PostgreSQL reads a literal when it parses the statement (a range's bound reader among them)."""
-    if _MENTIONED.search(pg_sql) is None:
+    if _MENTIONED.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return  # a text sqlglot cannot read: the transpile that follows reports it
     for node in tree.find_all(exp.Cast):
         try:
             past_stamp(node, _DUCKDB)
@@ -253,7 +248,9 @@ def _infinite_difference(name: str, sql_type: str) -> Feature:
     interval where either is infinite, which DuckDB holds none of (its subtraction raises its own
     error), so it is refused by name there, as its limitation states."""
     refused = INFINITE_DIFFERENCE.format(name=name)
+    # REQ-913: template rule form of constant pieces, authored once per feature
     a, b = (f"CAST(${hole} AS {sql_type})" for hole in "ab")
+    # REQ-913: template rule form of constant pieces, authored once per feature
     form = (
         f"CASE WHEN NOT isfinite({a}) OR NOT isfinite({b}) "
         f"THEN {raising('0A000', exp.Literal.string(refused).sql(dialect=_DUCKDB))} "
@@ -303,6 +300,25 @@ INFINITE_AGE = "age() of an infinite value has no form on duckdb"
 _INFINITE_TEXT = "CAST({value} AS VARCHAR) IN ('infinity', '-infinity')"
 
 
+def _age(holes: str) -> tuple[str, str]:
+    """age's pattern of ``holes``, and its form: an infinite instant refused by name."""
+    # REQ-913: template age's forms of constant pieces, authored once at import
+    infinite = " OR ".join(_INFINITE_TEXT.format(value=f"${hole}") for hole in holes)
+    # REQ-913: template age's forms of constant pieces, authored once at import
+    pattern = f"age({', '.join(f'${hole}' for hole in holes)})"
+    # REQ-913: template age's forms of constant pieces, authored once at import
+    form = (
+        f"CASE WHEN {infinite} "
+        f"THEN {raising('0A000', exp.Literal.string(INFINITE_AGE).sql(dialect=_DUCKDB))} "
+        f"ELSE {pattern} END"
+    )
+    return pattern, form
+
+
+#: age of one instant and of two: its pattern and its form.
+_AGES = {1: _age("a"), 2: _age("ab")}
+
+
 def infinite_age(node: exp.Expr, dialect: str) -> exp.Expr | None:
     """age of one or two instants on DuckDB: PostgreSQL 17 answers an infinite interval where
     either is infinite, which DuckDB holds none of (its own age answers NULL or a wrong interval),
@@ -315,13 +331,7 @@ def infinite_age(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if trino.said(args[0]) == "xid":
         return None
     holes = "ab"[: len(args)]
-    infinite = " OR ".join(_INFINITE_TEXT.format(value=f"${hole}") for hole in holes)
-    pattern = f"age({', '.join(f'${hole}' for hole in holes)})"
-    form = (
-        f"CASE WHEN {infinite} "
-        f"THEN {raising('0A000', exp.Literal.string(INFINITE_AGE).sql(dialect=_DUCKDB))} "
-        f"ELSE {pattern} END"
-    )
+    pattern, form = _AGES[len(args)]
     return graft(replacement(form, _DUCKDB, pattern), dict(zip(holes, args, strict=True)))
 
 
@@ -365,6 +375,12 @@ _INFINITE_TYPES = (
 _INFINITIES = {"infinity": "Infinity", "+infinity": "Infinity", "-infinity": "-Infinity"}
 #: The refusal of extract of an infinite value that is no literal.
 INFINITE_EXTRACT = "extract() of an infinite value that is no literal has no form on duckdb"
+# REQ-913: template extract's form of constant pieces, authored once at import
+_EXTRACT_FORM = (
+    "CASE WHEN NOT $v IS NULL AND $e IS NULL "
+    f"THEN {raising('0A000', exp.Literal.string(INFINITE_EXTRACT).sql(dialect=_DUCKDB))} "
+    "ELSE $e END"
+)
 
 
 def infinite_extract(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -387,13 +403,8 @@ def infinite_extract(node: exp.Expr, dialect: str) -> exp.Expr | None:
         sign = _INFINITIES.get(value.this.this.strip().lower())
         if sign is None:
             return None  # a finite literal: DuckDB's answer is PostgreSQL's
-        return sqlglot.parse_one(f"CAST('{sign}' AS DOUBLE)", read=_DUCKDB)
-    form = (
-        "CASE WHEN NOT $v IS NULL AND $e IS NULL "
-        f"THEN {raising('0A000', exp.Literal.string(INFINITE_EXTRACT).sql(dialect=_DUCKDB))} "
-        "ELSE $e END"
-    )
-    return graft(replacement(form, _DUCKDB, "f($v, $e)"), {"v": value, "e": node})
+        return fill("CAST(__sign AS DOUBLE)", _DUCKDB, sign=exp.Literal.string(sign))
+    return graft(replacement(_EXTRACT_FORM, _DUCKDB, "f($v, $e)"), {"v": value, "e": node})
 
 
 FEATURES += (
@@ -447,12 +458,12 @@ def _refuse_past_digits(args: list[exp.Expr]) -> None:
             raise Refused(Refusal("0A000", NUMERIC_PAST_DUCKDB), ruling=True)
 
 
-def _remainder(scale: int) -> str:
-    """The remainder of $a by $b, each a DECIMAL(38, ``scale``): DuckDB's remainder of two
+def _remainder(dialect: str, a: exp.Expr, b: exp.Expr, scale: int) -> exp.Expr:
+    """The remainder of ``a`` by ``b``, each a DECIMAL(38, ``scale``): DuckDB's remainder of two
     decimals of one type is exact. A zero divisor raises PostgreSQL's 22012 by the guard DuckDB's
     every remainder takes (transpile._postgres_semantics_for_duckdb)."""
-    held = f"DECIMAL({_MOST_DIGITS}, {scale})"
-    return f"CAST($a AS {held}) % CAST($b AS {held})"
+    form = "CAST(__a AS DECIMAL(__digits, __scale)) % CAST(__b AS DECIMAL(__digits, __scale))"
+    return fill(form, dialect, a=a, b=b, digits=_MOST_DIGITS, scale=scale)
 
 
 def scaled_remainder(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -479,7 +490,7 @@ def scaled_remainder(node: exp.Expr, dialect: str) -> exp.Expr | None:
             return None
     elif whole + scale <= _MOST_DIGITS:
         return None
-    return graft(replacement(_remainder(scale), dialect, "f($a, $b)"), {"a": args[0], "b": args[1]})
+    return _remainder(dialect, args[0], args[1], scale)
 
 
 def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -494,12 +505,13 @@ def scaled_int8_sum(node: exp.Expr, dialect: str) -> exp.Expr | None:
     said = _decimal_type(state)
     if said is None or said[1] <= _FORM_SCALE:
         return None
-    held = f"DECIMAL({_MOST_DIGITS}, {said[1]})"
     form = (
-        f"CASE WHEN $a IS NULL AND $b IS NULL THEN NULL WHEN $a IS NULL THEN CAST($b AS {held}) "
-        f"WHEN $b IS NULL THEN CAST($a AS {held}) ELSE CAST($a AS {held}) + CAST($b AS {held}) END"
+        "CASE WHEN __a IS NULL AND __b IS NULL THEN NULL "
+        "WHEN __a IS NULL THEN CAST(__b AS DECIMAL(__digits, __scale)) "
+        "WHEN __b IS NULL THEN CAST(__a AS DECIMAL(__digits, __scale)) "
+        "ELSE CAST(__a AS DECIMAL(__digits, __scale)) + CAST(__b AS DECIMAL(__digits, __scale)) END"
     )
-    return graft(replacement(form, dialect, "f($a, $b)"), {"a": state, "b": value})
+    return fill(form, dialect, a=state, b=value, digits=_MOST_DIGITS, scale=said[1])
 
 
 _PAST_DIGITS = (
@@ -573,6 +585,7 @@ def integer_lcm(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return None
     if not all(function_types.argument_type(a) in _INTEGER_LCM for a in call[1]):
         return None
+    # REQ-913: template rule form of constant pieces, authored once per feature
     form = (
         f"CASE WHEN LCM($a, $b) > {_INTEGER_LARGEST} THEN {_LCM_PAST} "
         "ELSE CAST(LCM($a, $b) AS INTEGER) END"

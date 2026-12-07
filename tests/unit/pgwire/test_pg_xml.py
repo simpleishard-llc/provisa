@@ -28,7 +28,7 @@ from psycopg import pq
 from provisa.pgwire.cast_types import result_casts
 from provisa.federation import duckdb_pg_xml as xml
 from provisa.compiler import xml_mapping
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from provisa.compiler.xml_mapping import Column
 from provisa.transpiler.pg_xml import XmlFunctionRefused
 from provisa.transpiler.transpile import transpile

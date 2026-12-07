@@ -141,7 +141,9 @@ class TestHotTableCTERewrite:
     async def test_rewrite_hot_joins_injects_values_cte(self, hot_mgr):
         """rewrite_hot_joins() rewrites SQL to use a VALUES CTE when table is hot."""
         from provisa.cache.hot_tables import HotTableEntry
-        from provisa.compiler.sql_gen import rewrite_hot_joins, CompiledQuery
+        import sqlglot
+
+        from provisa.compiler.sql_gen import compiled_statement, rewrite_hot_joins
 
         table = "ht_test_products"
         table_id = _table_id()
@@ -166,8 +168,10 @@ class TestHotTableCTERewrite:
                 'SELECT o.id, p.name FROM "public"."orders" o '
                 'LEFT JOIN "public"."ht_test_products" "p" ON o.product_id = p.id'
             )
-            compiled = CompiledQuery(
-                sql=sql,
+            # The compiled query as the compiler hands it over, its statement tree with it
+            # (REQ-913: rewrite_hot_joins rewrites the tree).
+            compiled = compiled_statement(
+                sqlglot.parse_one(sql, read="postgres"),
                 params=[],
                 root_field="orders",
                 columns=[],
@@ -187,11 +191,13 @@ class TestHotTableCTERewrite:
 
     async def test_rewrite_skips_non_hot_tables(self, hot_mgr):
         """rewrite_hot_joins() leaves SQL unchanged when no hot tables match."""
-        from provisa.compiler.sql_gen import rewrite_hot_joins, CompiledQuery
+        import sqlglot
+
+        from provisa.compiler.sql_gen import compiled_statement, rewrite_hot_joins
 
         sql = 'SELECT o.id FROM "public"."orders" o'
-        compiled = CompiledQuery(
-            sql=sql,
+        compiled = compiled_statement(
+            sqlglot.parse_one(sql, read="postgres"),
             params=[],
             root_field="orders",
             columns=[],
@@ -199,4 +205,4 @@ class TestHotTableCTERewrite:
         )
 
         result = rewrite_hot_joins(compiled, hot_mgr)
-        assert result.sql == sql
+        assert result.sql == compiled.sql

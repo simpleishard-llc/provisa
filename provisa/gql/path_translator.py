@@ -20,7 +20,8 @@ An unbounded [*] walks to ``max_depth``, the maximum depth (REQ-348).
 """
 
 from __future__ import annotations
-from provisa.compiler.sql_literals import sql_literal
+
+from sqlglot import exp
 
 from provisa.gql.ir import PathFunction
 from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
@@ -30,6 +31,34 @@ from provisa.gql.label_map import CypherLabelMap, RelationshipMapping
 
 class PathTranslateError(Exception):
     pass
+
+
+def _table(catalog: str, schema: str, name: str, alias: str) -> exp.Table:
+    return exp.Table(
+        this=exp.to_identifier(name, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(catalog, quoted=True),
+        alias=exp.TableAlias(this=exp.to_identifier(alias)),
+    )
+
+
+def _col(table: str, name: str, *, quoted: bool = True) -> exp.Column:
+    return exp.Column(this=exp.to_identifier(name, quoted=quoted), table=exp.to_identifier(table))
+
+
+def _varchar(node: exp.Expression) -> exp.Cast:
+    return exp.Cast(this=node, to=exp.DataType.build("VARCHAR"))
+
+
+def _concat(*parts: exp.Expression) -> exp.Expression:
+    out = parts[0]
+    for part in parts[1:]:
+        out = exp.DPipe(safe=True, this=out, expression=part)
+    return out
+
+
+def _cte(name: str, body: exp.Expression) -> exp.CTE:
+    return exp.CTE(this=body, alias=exp.TableAlias(this=exp.to_identifier(name)))
 
 
 def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
@@ -42,8 +71,8 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
 ) -> tuple[str, str, str]:
     """Generate a WITH RECURSIVE SQL fragment for a path function.
 
-    Returns a SQL string (not a SQLGlot AST) that can be prepended to the
-    main query as a CTE. The caller wraps this into the full query.
+    The CTEs are built as SQLGlot expressions (REQ-913) and written once, here, as the
+    ``WITH RECURSIVE`` clause the caller prepends to the main query.
 
     Columns injected:
       _path_id  — unique path identifier
@@ -91,26 +120,25 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
     if not src_meta or not tgt_meta:
         raise PathTranslateError(f"Unknown node labels: {src_label!r}, {tgt_label!r}")
 
-    src_full = f'"{src_meta.catalog_name}"."{src_meta.schema_name}"."{src_meta.sql_table_name}"'
-    tgt_full = f'"{tgt_meta.catalog_name}"."{tgt_meta.schema_name}"."{tgt_meta.sql_table_name}"'
+    src_full = _table(src_meta.catalog_name, src_meta.schema_name, src_meta.sql_table_name, "src")
+    tgt_full = _table(tgt_meta.catalog_name, tgt_meta.schema_name, tgt_meta.sql_table_name, "tgt")
     tgt_id_col = rel_mapping.join_target_column
     src_pk = src_meta.id_column
     tgt_pk = tgt_meta.id_column
 
-    if rel_mapping.source_constant is not None:
-        src_join_expr = sql_literal(str(rel_mapping.source_constant), "postgres")
-    else:
-        src_join_expr = f'src."{rel_mapping.join_source_column}"'
+    src_join_expr: exp.Expression = (
+        exp.Literal.string(str(rel_mapping.source_constant))
+        if rel_mapping.source_constant is not None
+        else _col("src", rel_mapping.join_source_column)
+    )
+    end_id = _col("p", "_end_id", quoted=False)
 
     # REQ-1586: a junction-backed edge reaches its target through the associative table, so
     # each depth step here is src -> junction -> tgt. The discriminator rides the junction hop,
     # so a discriminated junction contributes only its own edges to the path search.
     via = rel_mapping.via
     if via is not None:
-        via_full = f'"{via.catalog_name}"."{via.schema_name}"."{via.table_name}"'
-        via_disc = (
-            f" AND _via.\"{via.type_column}\" = '{via.type_value}'" if via.type_column else ""
-        )
+        via_full = _table(via.catalog_name, via.schema_name, via.table_name, "_via")
         # A variable-length path carries one scalar end id per step, so a composite junction end
         # has nothing to pair against on the recursive hop. That is a limit of the path search,
         # not something to approximate by matching only the first column.
@@ -119,87 +147,173 @@ def path_to_recursive_sql(  # REQ-345, REQ-346, REQ-348, REQ-351
                 f"variable-length path over {rel_mapping.rel_type!r} is not supported: its "
                 "junction maps a composite key, which a path step has no end id to pair with"
             )
-        base_join = (
-            f'  JOIN {via_full} _via ON {src_join_expr} = _via."{via.source_columns[0]}"{via_disc}\n'
-            f'  JOIN {tgt_full} tgt ON _via."{via.target_columns[0]}" = tgt."{tgt_id_col}"'
+        via_src = _col("_via", via.source_columns[0])
+        via_tgt_on = exp.EQ(
+            this=_col("_via", via.target_columns[0]), expression=_col("tgt", tgt_id_col)
         )
-        step_join = (
-            f'  JOIN {via_full} _via ON p._end_id = CAST(_via."{via.source_columns[0]}" AS VARCHAR)'
-            f"{via_disc}\n"
-            f'  JOIN {tgt_full} tgt ON _via."{via.target_columns[0]}" = tgt."{tgt_id_col}"'
-        )
+
+        def _via_on(cond: exp.Expression) -> exp.Expression:
+            if not via.type_column:
+                return cond
+            disc = exp.EQ(
+                this=_col("_via", via.type_column),
+                expression=exp.Literal.string(str(via.type_value)),
+            )
+            return exp.And(this=cond, expression=disc)
+
+        base_joins = [
+            (via_full, _via_on(exp.EQ(this=src_join_expr, expression=via_src))),
+            (tgt_full, via_tgt_on),
+        ]
+        step_joins = [
+            (via_full.copy(), _via_on(exp.EQ(this=end_id, expression=_varchar(via_src.copy())))),
+            (tgt_full.copy(), via_tgt_on.copy()),
+        ]
     else:
-        base_join = f'  JOIN {tgt_full} tgt ON {src_join_expr} = tgt."{tgt_id_col}"'
-        step_join = f'  JOIN {tgt_full} tgt ON p._end_id = CAST(tgt."{tgt_id_col}" AS VARCHAR)'
+        base_joins = [
+            (tgt_full, exp.EQ(this=src_join_expr, expression=_col("tgt", tgt_id_col))),
+        ]
+        step_joins = [
+            (tgt_full.copy(), exp.EQ(this=end_id, expression=_varchar(_col("tgt", tgt_id_col)))),
+        ]
 
     is_shortest = path_func.func_name == "shortestpath"
+    max_lit = exp.Literal.number(effective_max)
+    min_lit = exp.Literal.number(min_hops)
+    src_id = _varchar(_col("src", src_pk))
+    tgt_id = _varchar(_col("tgt", tgt_pk))
 
-    sql = f"""
-WITH RECURSIVE _cypher_path AS (
-  -- Base case: direct edges (depth 1)
-  SELECT
-    CAST(src."{src_pk}" AS VARCHAR) AS _start_id,
-    CAST(tgt."{tgt_pk}" AS VARCHAR) AS _end_id,
-    CAST(src."{src_pk}" AS VARCHAR) AS _path_id,
-    1 AS _depth,
-    'forward' AS _direction,
-    CAST(src."{src_pk}" AS VARCHAR) AS _visited
-  FROM {src_full} src
-{base_join}
-  WHERE _depth <= {effective_max}
+    def _bare(name: str) -> exp.Column:
+        return exp.column(name)
 
-  UNION ALL
+    base = (
+        exp.select(
+            exp.alias_(src_id.copy(), "_start_id"),
+            exp.alias_(tgt_id.copy(), "_end_id"),
+            exp.alias_(src_id.copy(), "_path_id"),
+            exp.alias_(exp.Literal.number(1), "_depth"),
+            exp.alias_(exp.Literal.string("forward"), "_direction"),
+            exp.alias_(src_id.copy(), "_visited"),
+        )
+        .from_(src_full)
+        .where(exp.LTE(this=_bare("_depth"), expression=max_lit.copy()))
+    )
+    for table, on in base_joins:
+        base = base.join(table, on=on)
 
-  -- Recursive case: extend paths
-  SELECT
-    p._start_id,
-    CAST(tgt."{tgt_pk}" AS VARCHAR) AS _end_id,
-    p._path_id,
-    p._depth + 1 AS _depth,
-    'forward' AS _direction,
-    p._visited || ',' || CAST(tgt."{tgt_pk}" AS VARCHAR) AS _visited
-  FROM _cypher_path p
-{step_join}
-  WHERE p._depth < {effective_max}
-    AND p._visited NOT LIKE '%,' || CAST(tgt."{tgt_pk}" AS VARCHAR) || ',%'
-    AND p._visited NOT LIKE CAST(tgt."{tgt_pk}" AS VARCHAR) || ',%'
-    AND p._visited NOT LIKE '%,' || CAST(tgt."{tgt_pk}" AS VARCHAR)
-    AND p._visited != CAST(tgt."{tgt_pk}" AS VARCHAR)
-)
-"""
+    visited = _col("p", "_visited", quoted=False)
+    comma = exp.Literal.string(",")
+    step = exp.select(
+        _col("p", "_start_id", quoted=False),
+        exp.alias_(tgt_id.copy(), "_end_id"),
+        _col("p", "_path_id", quoted=False),
+        exp.alias_(
+            exp.Add(this=_col("p", "_depth", quoted=False), expression=exp.Literal.number(1)),
+            "_depth",
+        ),
+        exp.alias_(exp.Literal.string("forward"), "_direction"),
+        exp.alias_(_concat(visited.copy(), comma.copy(), tgt_id.copy()), "_visited"),
+    ).from_(
+        exp.Table(
+            this=exp.to_identifier("_cypher_path"),
+            alias=exp.TableAlias(this=exp.to_identifier("p")),
+        )
+    )
+    for table, on in step_joins:
+        step = step.join(table, on=on)
+    step = step.where(
+        exp.and_(
+            exp.LT(this=_col("p", "_depth", quoted=False), expression=max_lit.copy()),
+            exp.Not(
+                this=exp.Like(
+                    this=visited.copy(),
+                    expression=_concat(
+                        exp.Literal.string("%,"), tgt_id.copy(), exp.Literal.string(",%")
+                    ),
+                )
+            ),
+            exp.Not(
+                this=exp.Like(
+                    this=visited.copy(), expression=_concat(tgt_id.copy(), exp.Literal.string(",%"))
+                )
+            ),
+            exp.Not(
+                this=exp.Like(
+                    this=visited.copy(), expression=_concat(exp.Literal.string("%,"), tgt_id.copy())
+                )
+            ),
+            exp.NEQ(this=visited.copy(), expression=tgt_id.copy()),
+        )
+    )
+    ctes = [_cte("_cypher_path", exp.union(base, step, distinct=False))]
+
+    keys = ("_start_id", "_end_id", "_path_id", "_depth", "_direction")
     if is_shortest:
-        sql += f"""
-, _shortest AS (
-  SELECT
-    _start_id,
-    _end_id,
-    _path_id,
-    _depth,
-    _direction,
-    ROW_NUMBER() OVER (PARTITION BY _start_id, _end_id ORDER BY _depth ASC) AS _rank
-  FROM _cypher_path
-  WHERE _depth >= {min_hops}
-)
-"""
+        rank = exp.Window(
+            this=exp.RowNumber(),
+            partition_by=[_bare("_start_id"), _bare("_end_id")],
+            order=exp.Order(
+                expressions=[exp.Ordered(this=_bare("_depth"), desc=False, nulls_first=False)]
+            ),
+        )
+        ctes.append(
+            _cte(
+                "_shortest",
+                exp.select(*(_bare(k) for k in keys), exp.alias_(rank, "_rank"))
+                .from_("_cypher_path")
+                .where(exp.GTE(this=_bare("_depth"), expression=min_lit)),
+            )
+        )
         final_alias = "_shortest"
-        filter_clause = "WHERE _rank = 1"
+        filter_clause = exp.Where(
+            this=exp.EQ(this=_bare("_rank"), expression=exp.Literal.number(1))
+        ).sql(dialect="postgres")
     else:
         # allShortestPaths — all paths with minimum depth
-        sql += f"""
-, _min_depths AS (
-  SELECT _start_id, _end_id, MIN(_depth) AS _min_depth
-  FROM _cypher_path
-  WHERE _depth >= {min_hops}
-  GROUP BY _start_id, _end_id
-)
-, _shortest AS (
-  SELECT p._start_id, p._end_id, p._path_id, p._depth, p._direction
-  FROM _cypher_path p
-  JOIN _min_depths m ON p._start_id = m._start_id AND p._end_id = m._end_id
-    AND p._depth = m._min_depth
-)
-"""
+        ctes.append(
+            _cte(
+                "_min_depths",
+                exp.select(
+                    _bare("_start_id"),
+                    _bare("_end_id"),
+                    exp.alias_(exp.Min(this=_bare("_depth")), "_min_depth"),
+                )
+                .from_("_cypher_path")
+                .where(exp.GTE(this=_bare("_depth"), expression=min_lit))
+                .group_by(_bare("_start_id"), _bare("_end_id")),
+            )
+        )
+        on = exp.and_(
+            *(
+                exp.EQ(this=_col("p", k, quoted=False), expression=_col("m", k, quoted=False))
+                for k in ("_start_id", "_end_id")
+            ),
+            exp.EQ(
+                this=_col("p", "_depth", quoted=False),
+                expression=_col("m", "_min_depth", quoted=False),
+            ),
+        )
+        ctes.append(
+            _cte(
+                "_shortest",
+                exp.select(*(_col("p", k, quoted=False) for k in keys))
+                .from_(
+                    exp.Table(
+                        this=exp.to_identifier("_cypher_path"),
+                        alias=exp.TableAlias(this=exp.to_identifier("p")),
+                    )
+                )
+                .join(
+                    exp.Table(
+                        this=exp.to_identifier("_min_depths"),
+                        alias=exp.TableAlias(this=exp.to_identifier("m")),
+                    ),
+                    on=on,
+                ),
+            )
+        )
         final_alias = "_shortest"
         filter_clause = ""
 
-    return sql.strip(), final_alias, filter_clause
+    with_clause = exp.With(expressions=ctes, recursive=True)
+    return with_clause.sql(dialect="postgres", pretty=True), final_alias, filter_clause

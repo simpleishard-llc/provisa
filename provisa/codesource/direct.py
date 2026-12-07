@@ -32,6 +32,7 @@ import asyncio
 from collections import Counter
 from typing import Any
 
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
@@ -39,11 +40,11 @@ from provisa.executor.result import QueryResult
 DIALECT = "duckdb"
 
 
-def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
-    """The tables (``state.tables`` rows) of the statement ``sql`` reads DIRECT from their code:
+def direct_tables(state: Any, table_ids: Any, tree: Any) -> list[dict]:
+    """The tables (``state.tables`` rows) the statement ``tree`` (a sqlglot statement, read and
+    never changed: REQ-913) reads DIRECT from their code:
     every table it reads is one code source's, each read once and answered live (not floored,
     kept for good or given a landing TTL, ``attach.answered_live``). Empty for any other statement."""
-    import sqlglot
     from sqlglot import exp
 
     from provisa.codesource.attach import answered_live
@@ -59,7 +60,7 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
         return []
     if not all(answered_live(state, t) for t in tables):
         return []
-    reads = Counter(t.name for t in sqlglot.parse_one(sql, read="postgres").find_all(exp.Table))
+    reads = Counter(t.name for t in tree.find_all(exp.Table))
     # Every relation it reads is one of these tables, and each is read once: a table read twice
     # may be read under two argument sets, which one row set cannot hold.
     if set(reads) != {t["table_name"] for t in tables} or any(v != 1 for v in reads.values()):
@@ -67,36 +68,27 @@ def direct_tables(state: Any, table_ids: Any, sql: str) -> list[dict]:
     return tables
 
 
-def parameters(state: Any, table_ids: Any, sql: str) -> set[str]:
-    """The parameter columns (``_nf_{name}``) of the tables ``sql`` reads DIRECT: their conditions
+def parameters(state: Any, table_ids: Any, tree: Any) -> set[str]:
+    """The parameter columns (``_nf_{name}``) of the tables the statement ``tree`` reads DIRECT:
+    their conditions
     stay in the statement, whose arguments they are."""
     from provisa.core.parameters import NF_PREFIX, is_parameter
 
     return {
         c["column_name"]
-        for t in direct_tables(state, table_ids, sql)
+        for t in direct_tables(state, table_ids, tree)
         for c in t["columns"]
         if is_parameter(c) and c["column_name"].startswith(NF_PREFIX)
     }
 
 
-def _bound(sql: str, params: list | None) -> str:
-    """``sql`` with its positional parameters as the literals they are bound to."""
-    if not params:
-        return sql
-    import sqlglot
-    from sqlglot import exp
-
-    tree = sqlglot.parse_one(sql, read=DIALECT)
-    for node in list(tree.find_all(exp.Parameter, exp.Placeholder)):
-        index = int(str(node.this.this if isinstance(node.this, exp.Expr) else node.this))
-        node.replace(exp.convert(params[index - 1]))
-    return tree.sql(dialect=DIALECT)
-
-
 class CodeDriver(DirectDriver):  # REQ-2100
     """A code source's DIRECT driver: its tables' functions called, the statement applied to
     their rows."""
+
+    #: REQ-913: the statement read as its tree, each value written into it as a literal node:
+    #: the statement is applied by DuckDB to the rows the functions answer, never parsed again.
+    bind_style = TREE
 
     def __init__(self) -> None:
         self._source_id: str | None = None
@@ -123,20 +115,43 @@ class CodeDriver(DirectDriver):  # REQ-2100
     def is_connected(self) -> bool:
         return True
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
+    async def execute(self, statement: BoundStatement) -> QueryResult:
         from provisa.api.app import state
 
         assert self._source_id is not None  # bound when the pool was built (SourcePool.add)
-        answer = await read(state, self._source_id, _bound(sql, params))
+        tree, values = statement.read_tree(self.bind_style)
+        answer = await read(state, self._source_id, with_values(tree, values or []))
         columns = [c.to_pylist() for c in answer.columns]
         return QueryResult(rows=list(zip(*columns)), column_names=answer.column_names)
 
 
-async def read(state: Any, source_id: str, sql: str) -> Any:
-    """``sql`` -- a statement in DuckDB's dialect over tables of the code source ``source_id`` --
-    answered from their functions' rows, each called with the arguments the statement gives it,
-    the rest applied by DuckDB. An Arrow table."""
-    import sqlglot
+def with_values(tree: Any, values: list[object]) -> Any:  # object-ok: the bound values
+    """A copy of ``tree`` (a statement lowered for DuckDB, read and never changed) with each
+    parameter ``$N`` written as the literal node of ``values[N-1]``: the tree form of the inline
+    render, so the arguments the statement gives each function are its literals."""
+    from sqlglot import exp
+
+    from provisa.compiler.params import ParametersDoNotFit
+
+    written = tree.copy()
+    for node in list(written.find_all(exp.Parameter)):
+        number = node.this
+        if not (isinstance(number, exp.Literal) and number.is_int):
+            raise ParametersDoNotFit(f"parameter {node.sql(dialect=DIALECT)} has no number")
+        n = int(number.this)
+        if not 1 <= n <= len(values):
+            raise ParametersDoNotFit(
+                f"placeholder ${n} has no value ({len(values)} value(s) were sent)"
+            )
+        node.replace(exp.convert(values[n - 1]))
+    return written
+
+
+async def read(state: Any, source_id: str, tree: Any) -> Any:
+    """The statement ``tree`` -- a SQLGlot statement over tables of the code source
+    ``source_id``, read and never changed (REQ-913) -- answered from their functions' rows, each
+    called with the arguments the statement gives it, the rest applied by DuckDB. An Arrow
+    table."""
     from sqlglot import exp
 
     from provisa.codehost import residual
@@ -149,7 +164,7 @@ async def read(state: Any, source_id: str, sql: str) -> Any:
     if not found:
         raise ValueError(f"source {source_id!r} is not registered")
     source = found[0]
-    named = {t.name for t in sqlglot.parse_one(sql, read=DIALECT).find_all(exp.Table)}
+    named = {t.name for t in tree.find_all(exp.Table)}
     tables = [
         t
         for t in getattr(state, "tables", None) or []
@@ -158,18 +173,18 @@ async def read(state: Any, source_id: str, sql: str) -> Any:
     if not tables:
         raise ValueError(f"source {source_id!r}: the statement reads none of its tables")
     prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
-    reads = [_Read.of(prepared, table, sql) for table in tables]
+    reads = [_Read.of(prepared, table, tree) for table in tables]
 
     def _run() -> Any:
         if len(reads) == 1 and reads[0].answered_by_image(prepared):
-            return reads[0].answer_in_image(prepared, sql)
+            return reads[0].answer_in_image(prepared, tree)
         # A dev-mode source's statement runs on this process's DuckDB, under the operator's
         # bounds, spilling into the node's data directory (REQ-2100).
         residual.configure(**duckdb_bounds(), spill_dir=str(data_dir() / "code-spill"))
         rows = {r.name: r.rows(prepared) for r in reads}
         # The answer's batches as DuckDB makes them, held together without a copy: the driver's
         # result is the statement's rows.
-        return residual.answer_reads(sql, DIALECT, rows).read_all()
+        return residual.answer_reads(tree, rows).read_all()
 
     return await asyncio.to_thread(_run)
 
@@ -190,7 +205,7 @@ class _Read:
         self.context = context  # REQ-2100: what the statement asks of the table's rows
 
     @classmethod
-    def of(cls, prepared: Any, table: dict, sql: str) -> _Read:
+    def of(cls, prepared: Any, table: dict, tree: Any) -> _Read:
         import pyarrow as pa
 
         from provisa.codehost import residual
@@ -213,10 +228,10 @@ class _Read:
             raise CodeTableRefused(name, f"its source's code has no @table function {function!r}")
         # Its inputs are the statement's own conditions on its parameters' columns; what it asks
         # of the rows is the function's read context (REQ-2100).
-        given = residual.nf_given(sql, DIALECT, name)
+        given = residual.nf_given(tree, name)
         args, names = call_arguments(table, export, given)
         context = residual.read_context(
-            sql, DIALECT, name, landed_context(prepared.manifest, export)["columns"]
+            tree, name, landed_context(prepared.manifest, export)["columns"]
         )
         values = {n: (None if a is ABSENT else a) for n, a in zip(names, args, strict=True)}
         fields = [field_of(p.name, p.shape, prepared.manifest) for p in export.parameters]
@@ -233,9 +248,11 @@ class _Read:
     def answered_by_image(self, prepared: Any) -> bool:
         return prepared.worker().where_kind == "remote"
 
-    def answer_in_image(self, prepared: Any, sql: str) -> Any:
-        """The statement answered by the host's front end over its function's rows."""
+    def answer_in_image(self, prepared: Any, tree: Any) -> Any:
+        """The statement ``tree`` answered by the host's front end over its function's rows."""
         import pyarrow as pa
+
+        from provisa.transpiler.transpile import written
 
         from provisa.codesource.arrow_rows import schema_text
 
@@ -252,7 +269,10 @@ class _Read:
                 takes=self.export.takes,
                 context=self.context,
                 residual={
-                    "sql": sql,
+                    # REQ-913: the statement crosses into the image as DuckDB text, written once
+                    # here; the front end parses it once where it enters (front.py). The frame is
+                    # unchanged, so an image built before keeps answering.
+                    "sql": written(tree.copy(), DIALECT),
                     "dialect": DIALECT,
                     "table": self.name,
                     "schema": schema,

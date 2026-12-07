@@ -36,8 +36,10 @@ from typing import Any
 
 import psycopg
 import pytest
+import sqlglot
 
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered_statement, transpile
+from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
 
@@ -115,12 +117,13 @@ class Engine:
         return [tuple(r) for r in cur.fetchall()]
 
 
-class Runtime:
+class Runtime(RendersTrees):
     """The federation runtime the entity store and the text readers address: the engine's
     addressing, its dialect, its statements and, for DuckDB, its store broker."""
 
     def __init__(self, engine: Engine) -> None:
         self.e = engine
+        self.dialect = engine.dialect
         backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
         self.engine = SimpleNamespace(backend=backend)
 
@@ -130,14 +133,22 @@ class Runtime:
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
-    def engine_physical(self, pg_sql: str) -> str:
-        return transpile(pg_sql, self.e.dialect, generated=False)
+    def engine_physical(self, tree: Any) -> Any:
+        return lowered_statement(tree, self.e.dialect, generated=False).tree
 
-    async def read_ref(self, identity: Any) -> str:
-        return self.e.engine_ref(identity.schema_name, identity.table_name)
+    async def read_table(self, identity: Any) -> Any:
+        if self.e.kind == "duckdb":
+            catalog: str | None = "mat_store"
+        elif self.e.kind == "trino":
+            catalog = CATALOG
+        else:
+            catalog = None
+        return sqlglot.exp.table_(
+            identity.table_name, db=identity.schema_name, catalog=catalog, quoted=True
+        )
 
-    async def execute_engine(self, sql: str, *, authorization: Any = None) -> Any:
-        return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, sql))
+    async def execute_engine(self, statement: Any, *, authorization: Any = None) -> Any:
+        return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, self.ran(statement)))
 
 
 class _Pool:
@@ -215,6 +226,7 @@ def _teardown(engine: Engine) -> None:
 )
 def built(request, tmp_path_factory):
     """The store of one kind, the tables the test tags, and one ``refresh_all`` over them."""
+    from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api.mcp import tools
     from provisa.entities.text import scope
@@ -275,7 +287,9 @@ def built(request, tmp_path_factory):
         assert buffered
         schema = {"analyst": SOURCE_SCHEMA, "restricted": ROLE_SCHEMA}[role]
         read = sql.replace(f'"{DOMAIN}"."notes"', engine.engine_ref(schema, "notes"))
-        result = await runtime.execute_engine(runtime.engine_physical(read))
+        result = await runtime.execute_engine(
+            runtime.engine_physical(sqlglot.parse_one(read, read="postgres"))
+        )
         return SimpleNamespace(rows=result.rows)
 
     def state_of(gov, _table_id, column):
@@ -284,7 +298,7 @@ def built(request, tmp_path_factory):
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
     mp.setattr(column_state_mod, "column_state", state_of)
-    mp.setattr(tools, "_role_governance", lambda _state, role: role)
+    mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "resolve_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
@@ -335,9 +349,15 @@ async def test_each_tagged_column_builds_its_companion_table(built):
     ]
     for column in ("body", "memo"):
         rows = built.engine.run(
-            built.runtime.engine_physical(
-                "SELECT row_key, text_hash, model FROM "
-                f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} ORDER BY row_key"
+            built.runtime.ran(
+                built.runtime.engine_physical(
+                    sqlglot.parse_one(
+                        "SELECT row_key, text_hash, model FROM "
+                        f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
+                        "ORDER BY row_key",
+                        read="postgres",
+                    )
+                )
             )
         )
         assert [r[0] for r in rows] == ["1", "2", "3"]

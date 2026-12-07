@@ -282,8 +282,11 @@ _github_api_curl() {
 
 download_release_asset() {
   # $1 repo (<owner>/<name>), $2 tag, $3 asset name, $4 destination file.
+  # Every request gives up on a connection not made in 30 s or a transfer under 1 KiB/s for 60 s;
+  # curl retries that, a dropped connection and a 5xx, and still fails when they persist.
   local release assets_url listing api_url="" page=1
-  release="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+  release="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/vnd.github+json' \
     "https://api.github.com/repos/$1/releases/tags/$2")" || return 1
   assets_url="$(printf '%s\n' "$release" | tr ',' '\n' |
     sed -n -E 's/^[[:space:]]*"assets_url"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')"
@@ -292,7 +295,8 @@ download_release_asset() {
     return 1
   fi
   while [ -z "$api_url" ]; do
-    listing="$(_github_api_curl -fsSL --retry 3 -H 'Accept: application/vnd.github+json' \
+    listing="$(_github_api_curl -fsSL --retry 3 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+      -H 'Accept: application/vnd.github+json' \
       "${assets_url}?per_page=100&page=${page}")" || return 1
     case "$listing" in
       *'/releases/assets/'*) ;;
@@ -311,7 +315,8 @@ download_release_asset() {
     echo "release $2 of $1 has no asset $3" >&2
     return 1
   fi
-  _github_api_curl -fL --retry 3 --retry-delay 5 -H 'Accept: application/octet-stream' \
+  _github_api_curl -fL --retry 3 --retry-delay 5 --connect-timeout 30 --speed-limit 1024 --speed-time 60 \
+    -H 'Accept: application/octet-stream' \
     -o "$4" "$api_url"
 }
 
@@ -1059,11 +1064,12 @@ services:
     # a compose port cannot be left out by a variable, so there both are published on loopback only.
     ports:
       - "\${PROVISA_SANDBOX_PUBLISH:-127.0.0.1:18000}:8000"
-      - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18239:18200-18239"
+      - "\${PROVISA_SANDBOX_BIND_IP:-127.0.0.1}:18200-18247:18200-18247"
     volumes:
       - ${CERT_DIR}:/app/certs:ro
-      # A host directory, not a named volume: the node's demo stores sync
-      # (scripts/demo_stores_sync.sh) reads and writes demo-bundles/ under it.
+      # A host directory, not a named volume: the node's demo stores unit
+      # (packaging/linux/demo-stores/provisa-demo-stores.service) copies the demo image's bundles
+      # into demo-bundles/ under it and writes each one's stores.env there.
       - ${PROVISA_HOME}/sandbox-data:/var/lib/provisa
     environment:
       <<: *provisa_env
@@ -1071,10 +1077,10 @@ services:
       # The supervisor's children: a port each of this range (published above), listening on the
       # container's every address, with the deployment's certificate. As many as every demo the
       # tier offers (PROVISA_DEMO_BUNDLES), whose template's process is kept, and
-      # sandbox.max_concurrent sandboxes, each in one of its own, need
-      # (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
-      PROVISA_SANDBOX_PORTS: "18200-18239"
-      PROVISA_SANDBOX_MAX_PROCESSES: "40"
+      # sandbox.max_concurrent sandboxes, each in one of its own, need, with room for a few more
+      # demos (tests/unit/test_sandbox_supervisor_deploy.py); past it a start is refused (503).
+      PROVISA_SANDBOX_PORTS: "18200-18247"
+      PROVISA_SANDBOX_MAX_PROCESSES: "48"
       # How many of them may be starting at once (their interpreter and imports, CPU-bound): the
       # CPUs the supervisor may run on. Past it a start waits its turn, a visitor's ahead of the
       # templates' background starts; ~31 started at once on 8 vCPUs took over 3 minutes each to
@@ -1085,14 +1091,14 @@ services:
       # given its own as PROVISA_PGWIRE_PORTS, so two children starting at once never pick the
       # same port (provisa/sandbox_supervisor.py, CHILD_PGWIRE_PORTS). Inside the container on
       # its loopback: never published.
-      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19767"
       # REQ-2006: the control-plane connections the children hold together, divided over the
       # processes above (provisa/core/sandbox_pg_budget.py): 36 each, a pool of 10 per handle,
       # the least a child runs its open, its background loops and its requests at once in
       # (CHILD_POOL_FLOOR). Under the control-db's max_connections
       # (terraform/gcp-saas/control-db.compose.yml.tftpl) with room for the coordinator's API and
       # UI server and the regions tier's nodes (tests/unit/test_sandbox_supervisor_deploy.py).
-      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1728"
       PROVISA_SANDBOX_CHILD_HOST: "0.0.0.0"
       PROVISA_SANDBOX_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_SANDBOX_TLS_KEY: "/app/certs/provisa.key"
@@ -1105,12 +1111,11 @@ services:
       PROVISA_TELEMETRY_DIR: /var/lib/provisa/telemetry
       # Its own engine is DuckDB (each sandbox's is anyway): it never wakes a Trino shard.
       PROVISA_ENGINE: "duckdb"
-      # REQ-2049: the demos it offers. The node's sync (provisa-demo-stores units) pulls each
-      # one's bundle into demo-bundles/ and runs its stores; the tier serves the ready version
-      # and, at each sandbox opened, asks for a newer published one -- no redeploy. A demo's
-      # logs are read live from its bundle there.
+      # REQ-2049, REQ-2006: the demos it offers. The node's demo stores unit starts every demo's
+      # stores once, at the node's start and at each deploy, from the bundles baked into this
+      # image (demo-bundles/demo-image.json names each one's version); the tier serves that
+      # version. A demo's logs are read live from its bundle there.
       PROVISA_DEMO_BUNDLES: "starthere,weblogs,files,sonnets,reviews,quality,insider,testdata,datavault,profiling,vulnerabilities,agriculture,streaming,storefront,churn,provisioning,hasuramigration,insurance,worldcup,cloudpolicy,churnprod,dataroom,reproduce,opioids,pharma,groupexposure,agentdata,banksecrecy,audit,affirmation"
-      PROVISA_DEMO_REGISTRY: "https://ghcr.io/simpleishard-llc"
       PROVISA_LOGS_ALLOWED_ROOTS: /var/lib/provisa/demo-bundles
       # This tier builds the deployment's org at startup too, from the control plane, and the
       # demo config's SQLite sources resolve \${env:PROVISA_DEMO_DIR} there: without it they
@@ -1121,6 +1126,11 @@ services:
       # otherwise, and nothing is stopped.
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
+      # REQ-2379: the live govdata demos read AskAmerica at run time with this key, which their
+      # configs reference as \${env:ASKAMERICA_API_KEY} (terraform/gcp-saas: askamerica_api_key,
+      # persisted into provisa.env by write_env_file). Passed through with no value: unset on the
+      # node, it stays unset in the container, and such a demo fails naming the variable.
+      ASKAMERICA_API_KEY:
     # Healthy once the API serves (/live answers only after the app's startup has run). The
     # regions tier's nodes wait on it (service_healthy below), so on a boot this tier, which
     # serves most demos, has the VM to itself instead of sharing it with their startups. The
@@ -1161,8 +1171,8 @@ services:
     volumes:
       - ${CERT_DIR}:/app/certs:ro
       - ${PROVISA_HOME}/sandbox-regions-data:/var/lib/provisa
-      # The demo stores sync pulls every bundle into provisa-sandbox's demo-bundles/; this tier
-      # serves its demos from there.
+      # The node's demo stores unit copies every bundle of the demo image into provisa-sandbox's
+      # demo-bundles/; this tier serves its demos from there.
       - ${PROVISA_HOME}/sandbox-data/demo-bundles:/var/lib/provisa/demo-bundles
     environment: &regions_env
       <<: *provisa_env
@@ -1178,7 +1188,6 @@ services:
       PROVISA_DATA_DIR: /var/lib/provisa
       PROVISA_ENGINE: "duckdb"
       PROVISA_DEMO_BUNDLES: "retail"
-      PROVISA_DEMO_REGISTRY: "https://ghcr.io/simpleishard-llc"
       PROVISA_LOGS_ALLOWED_ROOTS: /var/lib/provisa/demo-bundles
       PROVISA_SANDBOX_INSTANCE: "\${PROVISA_SANDBOX_INSTANCE:-}"
       PROVISA_SANDBOX_IDLE_STOP_SECONDS: "\${PROVISA_SANDBOX_IDLE_STOP_SECONDS:-}"
@@ -1449,6 +1458,7 @@ write_env_file() {
              PROVISA_SANDBOX_REGIONS_API_URL PROVISA_SANDBOX_REGIONS_NODES \
              PROVISA_SANDBOX_REGIONS_PUBLISH PROVISA_SANDBOX_REGIONS_WAREHOUSE_PUBLISH \
              PROVISA_SANDBOX_INSTANCE PROVISA_SANDBOX_IDLE_STOP_SECONDS \
+             ASKAMERICA_API_KEY \
              TRINO_HOST TRINO_PORT \
              PROVISA_ISOLATED_ENGINE_HOST_TEMPLATE PROVISA_ISOLATED_ENGINE_PORT; do
     if [ -n "${!var:-}" ]; then

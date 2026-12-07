@@ -79,6 +79,21 @@ describe("the navbar's domain selector", () => {
     },
   );
 
+  // REQ-2259, REQ-2281 (amended 2026-12-04): the Context pages that take the navbar filter offer it.
+  it.each(["/context/health", "/context/glossary", "/context/entities", "/context/documents"])(
+    "is offered on the Context page %s",
+    (path) => {
+      renderWithProviders(<NavBar />, { initialEntries: [path] });
+      expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
+    },
+  );
+
+  // REQ-1319 (amended 2026-12-04): both Metrics pages narrow by the metrics' derived domains.
+  it.each(["/metrics", "/context/metrics"])("is offered on the Metrics page %s", (path) => {
+    renderWithProviders(<NavBar />, { initialEntries: [path] });
+    expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
+  });
+
   it("is not offered where the selection narrows nothing", () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/docs"] });
     expect(screen.queryByTestId("navbar-domain-trigger")).toBeNull();

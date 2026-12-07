@@ -23,9 +23,9 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.pgwire.catalog_pg17_acl import REVOKED_FUNCTIONS
+from provisa.pgcatalog_core.pg17_acl import REVOKED_FUNCTIONS
 from provisa.transpiler import metadata_functions, server_functions
 from provisa.transpiler.server_functions import (
     ACTING_PREFIXES,
@@ -297,7 +297,7 @@ def test_no_name_is_listed_twice():
 
 
 def test_every_function_postgresql_revokes_from_public_is_refused():
-    # PostgreSQL's own list of what an ordinary login may not run (catalog_pg17_acl).
+    # PostgreSQL's own list of what an ordinary login may not run (pg17_acl).
     for _, signature, _ in REVOKED_FUNCTIONS:
         name = signature.partition("(")[0]
         assert refused_in_a_governed_statement(name, True) == "server", name
@@ -350,7 +350,7 @@ _MASKED_VIEW_BODY = (
 
 
 def test_a_mask_governance_writes_into_a_view_body_is_not_refused():
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     sql = expand_view_refs(
         'SELECT f.name FROM "bank"."masked_view" AS f',
@@ -361,7 +361,7 @@ def test_a_mask_governance_writes_into_a_view_body_is_not_refused():
 
 
 def test_the_same_call_written_by_a_client_is_refused():
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     # Unmarked, the body is the client's own derived table.
     sql = expand_view_refs(
@@ -372,7 +372,7 @@ def test_the_same_call_written_by_a_client_is_refused():
 
 @pytest.mark.parametrize("name", _SERVER[:3])
 def test_a_function_that_reads_the_server_is_refused_in_a_view_body(name):
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     sql = expand_view_refs(
         'SELECT f.v FROM "bank"."v" AS f',

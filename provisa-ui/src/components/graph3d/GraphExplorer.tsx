@@ -66,12 +66,13 @@ import {
 import type { GraphHover } from "./graphScene";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import { laneDiagram } from "./laneDiagram";
+import { entitiesOnly, laneDiagram } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
 import { kindKey, shownKinds } from "./nodeLook";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
+import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
 import { erdHref, nodeHref } from "./nodeHref";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
@@ -125,6 +126,7 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
+  entityMap = false,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -180,11 +182,18 @@ export function GraphExplorer({
     overview?: boolean;
     /** Told the tables expanded: the page reads a table's columns beyond those it read. */
     onExpanded?: (tables: ReadonlySet<string>) => void;
+    /** Every term and product the role may read within the navbar's domains (useFocusCatalog):
+     * the Focus filter offers them, not only those read for the neighbourhood drawn; null while
+     * it is being read. */
+    catalog?: FocusOption[] | null;
   };
   /** REQ-1723: the navbar's checked domains (useViewDomains), null for no narrowing. The graph
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
+  /** REQ-2281 (amended 2026-12-03): the Entities map, the lane diagram flipped (laneDiagram's
+   * ``entities``), 2D only: the entities alone, or what a focus's hops reach. */
+  entityMap?: boolean;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -248,7 +257,8 @@ export function GraphExplorer({
   // as it was: a change made during a tour holds for the tour alone.
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
-  const flat = touring ? tourFlat : (saved.flat as boolean);
+  // The entity map is a lane diagram, drawn in 2D only.
+  const flat = entityMap || (touring ? tourFlat : (saved.flat as boolean));
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -544,10 +554,12 @@ export function GraphExplorer({
   // and no layout is run, and the canvas says so (the stage below).
   const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
   const foldedOver = folded.nodes.length > cap;
-  const lanes = useMemo(
-    () => (flat && !foldedOver ? laneDiagram(shown, data, expanded) : null),
-    [flat, foldedOver, shown, data, expanded],
-  );
+  const noFocus = filters.focus.length === 0;
+  const lanes = useMemo(() => {
+    if (!flat || foldedOver) return null;
+    if (!entityMap) return laneDiagram(shown, data, expanded);
+    return laneDiagram(noFocus ? entitiesOnly(shown) : shown, data, expanded, true);
+  }, [flat, foldedOver, shown, data, expanded, entityMap, noFocus]);
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -557,19 +569,18 @@ export function GraphExplorer({
         : layoutGraph(folded, layout, attraction),
     [folded, layout, attraction, flat, over],
   );
-  // What can be focused: the terms and products read, and -- the focus being the query's own, so
-  // what is read narrows to its neighbourhood -- those the controls choose from (query.all).
+  // What can be focused: every term and product the role may read (query.catalog), with the terms
+  // and products read -- the focus being the query's own, so what is read narrows to its
+  // neighbourhood -- and those the controls choose from (query.all).
   const queryAll = query?.all;
+  const catalog = query?.catalog;
   const focusable = useMemo(
     () =>
-      [
-        ...new Map(
-          (queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes])
-            .filter((n) => n.type === "product" || n.type === "term")
-            .map((n) => [n.id, { value: n.id, label: n.label }]),
-        ).values(),
-      ].sort((a, b) => a.label.localeCompare(b.label)),
-    [data, queryAll],
+      focusOptions(
+        catalog,
+        queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes],
+      ),
+    [data, queryAll, catalog],
   );
 
   // A preset chooses its layers and its edge types afresh.
@@ -768,7 +779,7 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+        {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
         {restControl}
         {relatedControl}

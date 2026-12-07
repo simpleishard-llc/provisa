@@ -552,6 +552,8 @@ export class GraphScene extends BaseScene<GraphHover> {
           labelClass(node.status),
           groundClass(node.grounding),
           node.unlinkedTables ? "g3d-label-unlinked" : "",
+          // REQ-2281 (amended 2026-12-03): a term's entity badge, by its block's kind.
+          node.entity ? `g3d-label-entity g3d-label-entity-${node.entity}` : "",
         ]
           .filter(Boolean)
           .join(" "),

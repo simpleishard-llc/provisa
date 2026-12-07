@@ -378,7 +378,9 @@ def _order_collects(
             if isinstance(value, (exp.Distinct, exp.Order)):
                 continue  # a distinct list orders by its values alone
             keys = [
-                exp.Ordered(this=exp.column(name, table=carried, quoted=True), desc=desc)
+                exp.Ordered(
+                    this=exp.column(name, table=carried, quoted=True), desc=desc, nulls_first=desc
+                )
                 for name, desc in order
             ]
             agg.set("expressions", [exp.Order(this=value, expressions=keys)])
@@ -709,7 +711,7 @@ def _cut_across_union(union: "exp.Select | exp.Union") -> exp.Select:
     return (
         exp.select(*columns, exp.alias_(cut, alias=CUT_COLUMN))
         .distinct()
-        .from_(exp.alias_(exp.Subquery(this=union), alias="_cutu"))
+        .from_(exp.alias_(exp.Subquery(this=union), alias="_cutu", table=True))
     )
 
 
@@ -1178,7 +1180,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     else exp.Star()
                 )
                 wrapper = exp.select(star)
-                wrapper = wrapper.from_(exp.alias_(exp.Subquery(this=stage_query), alias="_inner"))
+                wrapper = wrapper.from_(
+                    exp.alias_(exp.Subquery(this=stage_query), alias="_inner", table=True)
+                )
                 for join in exposed:
                     wrapper = wrapper.join(join["table"], join_type=join["join_type"])
                 stage_query = wrapper.where(with_where_expr)
@@ -1198,7 +1202,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                     for c in cols
                 )
             )
-            table = exp.alias_(exp.Lateral(this=exp.Subquery(this=row)), alias=key)
+            table = exp.alias_(
+                exp.Lateral(outer=False, view=False, this=exp.Subquery(this=row)), alias=key
+            )
             joins.append({"table": table, "on": None, "join_type": "CROSS"})
         return joins
 
@@ -1273,7 +1279,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         for item in parts.return_clause.items:
             assert item.alias is not None
             self._term_vars[item.alias] = exp.column(item.alias, table="_parts")
-        return cast(exp.Expression, exp.alias_(exp.Subquery(this=sql), alias="_parts"))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        return cast(exp.Expression, exp.alias_(exp.Subquery(this=sql), alias="_parts", table=True))  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
 
     def _build_final_from(
         self,
@@ -1501,7 +1507,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 or sub_sql.args.get("with_") is not None
             ):
                 sub_sql = exp.select(exp.Star()).from_(
-                    exp.alias_(exp.Subquery(this=sub_sql), alias=f"_ub{i}")
+                    exp.alias_(exp.Subquery(this=sub_sql), alias=f"_ub{i}", table=True)
                 )
             result = exp.Union(this=result, expression=sub_sql, distinct=not is_all)
         if CUT_COLUMN in self._graph_vars and not all(a for _, a in self._ast.union_parts):
@@ -1518,7 +1524,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         needs_outer = bool(self._ast.union_parts) or bool(self._extra_path_branches)
         if needs_outer and has_ordering:
             outer = exp.select(exp.Star()).from_(
-                exp.alias_(exp.Subquery(this=result), alias="_union")
+                exp.alias_(exp.Subquery(this=result), alias="_union", table=True)
             )
             if order_exprs:
                 outer = outer.order_by(*order_exprs)
@@ -1621,7 +1627,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if self._ast.skip is not None:
                 result = result.offset(self._row_count(self._ast.skip, "SKIP"))
             result = exp.select(exp.Star()).from_(
-                exp.alias_(exp.Subquery(this=result), alias="_ub_first")
+                exp.alias_(exp.Subquery(this=result), alias="_ub_first", table=True)
             )
             self._ast.limit = None
             self._ast.skip = None
@@ -1629,7 +1635,10 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         result = self._fold_union_parts(result)
 
         if self._shortestpath_hops_col is not None:
-            order_exprs = [self._shortestpath_hops_col] + list(order_exprs)
+            order_exprs = [
+                exp.Ordered(this=self._shortestpath_hops_col, nulls_first=False),
+                *order_exprs,
+            ]
             if not self._shortestpath_is_all and self._ast.limit is None:
                 self._ast.limit = 1
 
@@ -1855,17 +1864,9 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         pruning and renumbering must happen together, not just one or the other.
         """
 
-        # $N surfaces as two distinct AST shapes depending which path built it: the text path
-        # (e.g. UNWIND's bare-$param source, kept off the dialect parser deliberately — see
-        # _build_unwind_expr) parses with no dialect, so `$1` becomes a plain identifier column;
-        # the AST/predicate path parses with dialect="postgres" via sqlglot's own grammar, so `$1`
-        # becomes a native Parameter(this=Literal(1)) node. Both must be found and rewritten.
+        # REQ-913: every $N the translator builds is a Parameter(this=Literal(N)) node.
         def _ordinal_of(node: "exp.Expression") -> int | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-            if isinstance(node, exp.Column):
-                ident = node.this
-                if isinstance(ident, exp.Identifier) and re.fullmatch(r"\$\d+", ident.this or ""):
-                    return int(ident.this[1:])
-            elif isinstance(node, exp.Parameter) and isinstance(node.this, exp.Literal):
+            if isinstance(node, exp.Parameter) and isinstance(node.this, exp.Literal):
                 try:
                     return int(node.this.this)
                 except (TypeError, ValueError):
@@ -1873,7 +1874,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             return None
 
         placeholders: list[tuple["exp.Expression", int]] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        for node in result.find_all(exp.Column, exp.Parameter):
+        for node in result.find_all(exp.Parameter):
             ordinal = _ordinal_of(node)
             if ordinal is not None:
                 placeholders.append((node, ordinal))
@@ -1885,11 +1886,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         renumber = {old: new for new, old in enumerate(kept_old_ordinals, start=1)}
         for node, old in placeholders:
             if old in renumber:
-                new = renumber[old]
-                if isinstance(node, exp.Column):
-                    node.this.set("this", f"${new}")
-                else:
-                    node.set("this", exp.Literal(this=new, is_string=False))
+                node.set("this", exp.Literal(this=renumber[old], is_string=False))
         self._param_order = [self._param_order[old - 1] for old in kept_old_ordinals]
         return result
 
@@ -1912,21 +1909,15 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
         return segments
 
     def _build_unwind_expr(self, expr: CypherExpr) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """An UNWIND source as a SQLGlot expression. In an UNNEST a parameter is the executor's
-        ``$N`` placeholder as a name, which every dialect writes as it is (a parameter node is
-        ``@N`` in some), and a variable is its bare name, resolved by the engine."""
+        """An UNWIND source as a SQLGlot expression: a parameter is its Parameter node, as a parse
+        of the statement's text reads ``$N`` (REQ-913), and a variable is its bare name, resolved
+        by the engine."""
         if isinstance(expr, Variable):
             return exp.Column(this=exp.Identifier(this=expr.name, quoted=False))
         if isinstance(expr, ExprLiteral) and expr.kind == "null":
             # UNWIND null is no rows, as UNWIND [] is (openCypher).
-            return exp.Array(expressions=[])
-
-        def _placeholder(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-            if isinstance(node, exp.Parameter):
-                return exp.Column(this=exp.Identifier(this=f"${node.this.this}", quoted=False))
-            return node
-
-        return self._lower_expr(expr).transform(_placeholder)
+            return exp.Array(value_constructor=False, expressions=[])
+        return self._lower_expr(expr)
 
     def _build_unwind_joins(
         self,
@@ -1973,6 +1964,7 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
                 self._map_unwind_vars.add(uw.variable)
                 self._map_unwind_types[uw.variable] = _map_key_types(source)
             unnest = exp.Unnest(
+                offset=False,
                 expressions=[array_expr],
                 alias=exp.TableAlias(
                     this=exp.Identifier(this=alias),
@@ -2303,8 +2295,11 @@ class _Translator(  # REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-
             if is_reversed:
                 src_alias, src_nm, tgt_alias, tgt_nm = tgt_alias, tgt_nm, src_alias, src_nm
             edge_id: exp.Expression = exp.DPipe(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                safe=True,
                 this=exp.DPipe(
-                    this=node_key_text(src_alias, src_nm), expression=exp.Literal.string("-")
+                    safe=True,
+                    this=node_key_text(src_alias, src_nm),
+                    expression=exp.Literal.string("-"),
                 ),
                 expression=node_key_text(tgt_alias, tgt_nm),
             )

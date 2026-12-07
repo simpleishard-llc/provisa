@@ -27,13 +27,18 @@ vocabulary under ``/vocab/``:
   columns it grounds, in place of their own (REQ-2163, A TERM-BOUND COLUMN'S PROPERTY IS THE
   TERM'S): one IRI shared by every class that has it, as a Cypher property key is, its domains
   (rdfs:domain) those classes;
-- an edge type, ``{base}/vocab/rel/{relationship type}``.
+- an edge type, ``{base}/vocab/rel/{relationship type}``;
+- a lookup's label on the referencing class (REQ-2371, amended 2026-12-03: the ontology and SPARQL
+  serve the referenced label as a datatype property of the referencing class),
+  ``{base}/vocab/{domain}/{table}#{lookup table}.{column}``, named by the lookup table and column
+  as entity resolution names a lookup's attributes: a text column of the lookup table besides the
+  key it is referenced on (:class:`LookupLabel`).
 
 Each segment is percent-encoded as an instance key is. The vocabulary is built for one role, from
 the label map built for it, so a class or predicate the role cannot read is not in it.
 """
 
-# Requirements: REQ-1385, REQ-2135, REQ-2141, REQ-2163
+# Requirements: REQ-1385, REQ-2135, REQ-2141, REQ-2163, REQ-2371
 
 from __future__ import annotations
 
@@ -116,6 +121,23 @@ class EdgePredicate:
     target: str
     #: What it joins: the same for a join declared from both ends (RelationshipMapping.join).
     join: str = field(compare=False)
+    #: REQ-2371: the declaring relationship's kind (RelationshipMapping.relation_kind), None when
+    #: no relationship with a kind declares it.
+    relation_kind: str | None = field(default=None, compare=False)
+
+
+@dataclass(frozen=True)
+class LookupLabel:
+    """REQ-2371: a lookup table's label served as a datatype property of the class referencing
+    it. ``iri`` is the referencing class's predicate, ``edge`` the lookup relationship's edge
+    predicate and ``referencing_is_source`` which end of it the referencing class is, and
+    ``referenced`` the lookup table's column predicate the label is read by."""
+
+    iri: str
+    edge: str
+    referencing_is_source: bool
+    referenced: str
+    datatype: str
 
 
 @dataclass(frozen=True)
@@ -167,6 +189,8 @@ class Vocabulary:
     parameterized: frozenset[str]
     #: The graph session's part, when the principal's session holds objects (REQ-2135).
     session: SessionPart | None = None
+    #: REQ-2371: label → each lookup label served as a datatype property of its class.
+    lookup_labels_of: dict[str, list[LookupLabel]] = field(default_factory=dict)
 
     def labels_of_class(self, iri: str) -> list[str]:
         return self.classes.get(iri, [])
@@ -247,13 +271,16 @@ def build_vocabulary(
     for rel in all_rels:
         if rel.source_label not in classes_of or rel.target_label not in classes_of:
             continue
-        ep = EdgePredicate(rel.rel_type, rel.source_label, rel.target_label, rel.join)
+        ep = EdgePredicate(
+            rel.rel_type, rel.source_label, rel.target_label, rel.join, rel.relation_kind
+        )
         iri = edge_iri(base, rel.rel_type)
         if ep not in edges[iri]:
             edges[iri].append(ep)
             edges_of[rel.source_label].append((iri, ep))
     prefixes.setdefault("rel", f"{base}/vocab/rel/")
     prefixes.setdefault("term", f"{base}/vocab/term/")
+    lookup_labels_of = _lookup_labels(lm, base, all_rels, classes_of, columns_of)
     return Vocabulary(
         base=base,
         classes=dict(classes),
@@ -266,7 +293,55 @@ def build_vocabulary(
         parameterized=frozenset(
             label for label, nm in lm.nodes.items() if label in classes_of and nm.parameterized
         ),
+        lookup_labels_of=lookup_labels_of,
     )
+
+
+def _lookup_labels(
+    lm: CypherLabelMap,
+    base: str,
+    rels: list[Any],
+    classes_of: Mapping[str, list[str]],
+    columns_of: Mapping[str, list[tuple[str, ColumnPredicate]]],
+) -> dict[str, list[LookupLabel]]:
+    """REQ-2371: each lookup relationship's labels, by the label of the class referencing it. A
+    lookup is many-to-one onto the lookup table's key: declared from the referencing table, the
+    lookup table is its target; declared one-to-many, its source. Its labels are the lookup
+    table's text columns besides that key. A junction-backed or expression-joined relationship
+    names no one key column, and serves none."""
+    out: dict[str, dict[str, LookupLabel]] = defaultdict(dict)
+    for rel in rels:
+        if rel.relation_kind != "lookup" or rel.via is not None:
+            continue
+        if rel.source_expr or rel.target_expr or rel.source_constant is not None:
+            continue
+        if rel.source_label not in classes_of or rel.target_label not in classes_of:
+            continue
+        if rel.many:
+            referencing, lookup, key = rel.target_label, rel.source_label, rel.join_source_column
+        else:
+            referencing, lookup, key = rel.source_label, rel.target_label, rel.join_target_column
+        ref_nm, lookup_nm = lm.nodes[referencing], lm.nodes[lookup]
+        assert ref_nm.domain_id is not None  # a class: a node with no domain has none
+        seen: set[str] = set()
+        for referenced, cp in columns_of.get(lookup, []):
+            if cp.prop in seen or cp.datatype != f"{XSD}string":
+                continue
+            if key in (
+                lookup_nm.properties.get(cp.prop),
+                lookup_nm.physical_properties.get(cp.prop),
+            ):
+                continue
+            seen.add(cp.prop)
+            name = f"{lookup_nm.model_name}.{lookup_nm.property_model_name(cp.prop)}"
+            iri = column_iri(base, ref_nm.domain_id, ref_nm.model_name, name)
+            out[referencing].setdefault(
+                iri,
+                LookupLabel(
+                    iri, edge_iri(base, rel.rel_type), not rel.many, referenced, cp.datatype
+                ),
+            )
+    return {label: list(held.values()) for label, held in out.items()}
 
 
 def _props_by_column(nm) -> dict[str, str]:

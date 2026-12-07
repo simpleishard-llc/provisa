@@ -38,3 +38,56 @@ def test_every_other_registered_type_is_refused_naming_source_and_type(source_ty
 
 def test_the_supported_types_are_all_registered_source_types():
     assert VIEW_DEPLOY_SOURCE_TYPES <= set(dialects())
+
+
+# -- the view's DDL is a tree lowered for the source (REQ-913) ---------------------------------
+
+_VIEW_SQL = (
+    'SELECT o."id", o."amount" * 2 AS "doubled", c."name" FROM "sales"."orders" AS o '
+    'JOIN "sales"."customers" AS c ON c."id" = o."customer_id" '
+    "WHERE o.\"note\" LIKE '50%' AND o.\"placed\" >= NOW() - INTERVAL '7 days' "
+    'ORDER BY o."id" LIMIT 10'
+)
+
+
+@pytest.mark.parametrize("source_type", sorted(VIEW_DEPLOY_SOURCE_TYPES))
+def test_the_view_ddl_renders_as_the_hand_written_create_did(source_type):
+    from provisa.api.admin.schema_mutation_ops import view_ddl
+    from provisa.transpiler.transpile import lowered_statement, transpile
+
+    dialect = dialects()[source_type]
+    hand_written = (
+        f'CREATE OR REPLACE VIEW "sales"."big_orders" AS '
+        f"{transpile(_VIEW_SQL, dialect, generated=False)}"
+    )
+    lowered = lowered_statement(
+        view_ddl("sales", "big_orders", _VIEW_SQL), dialect, generated=False
+    )
+    assert lowered.text() == hand_written
+
+
+@pytest.mark.asyncio
+async def test_the_view_ddl_reaches_the_driver_as_a_statement_written_for_it():
+    from provisa.api.admin.schema_mutation_ops import view_ddl
+    from provisa.executor.pool import SourcePool
+    from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
+
+    ran: list[BoundStatement] = []
+
+    class _Driver:
+        bind_style = PYFORMAT
+
+        async def execute_ddl(self, statement: BoundStatement) -> None:
+            ran.append(statement)
+
+        async def close(self) -> None:
+            return None
+
+    pool = SourcePool()
+    await pool.add_driver("pg1", _Driver(), "postgres")  # type: ignore[arg-type]
+    await pool.execute_ddl("pg1", pool.bound("pg1", view_ddl("sales", "big_orders", _VIEW_SQL), ()))
+    (statement,) = ran
+    assert statement.values == ()
+    # no value is bound, so a % in the view's text is sent as written, never doubled
+    assert "LIKE '50%'" in statement.text
+    assert statement.text.startswith('CREATE OR REPLACE VIEW "sales"."big_orders" AS SELECT')

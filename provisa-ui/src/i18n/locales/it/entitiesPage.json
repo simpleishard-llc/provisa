@@ -86,8 +86,7 @@
     "tabs": "Sezioni della pagina delle entità",
     "tab": {
       "entities": "Entità",
-      "types": "Tipi di relazione",
-      "review": "Revisione",
+      "map": "Mappa",
       "settings": "Impostazioni"
     },
     "panelTabs": "Sezioni dell'entità",
@@ -123,6 +122,15 @@
     "linkCount_one": "{{count}} collegamento",
     "linkCount_other": "{{count}} collegamenti",
     "hiddenReferences": "Riferimenti in domini che non puoi leggere: {{count}}",
+    "rungCount": "{{rung}}: {{count}}",
+    "rung": {
+      "locator": "Localizzatore di riga {{space}}",
+      "identifier": "Identificatore {{space}}",
+      "key": "Chiave autorevole {{space}}",
+      "name": "Corrispondenza per nome",
+      "probabilistic": "Corrispondenza probabilistica",
+      "unresolved": "Non risolto"
+    },
     "edgesTitle": "Archi",
     "edgesIntro": "Le relazioni registrate che dichiarano gli archi di questa entità. Gli archi derivano dai tipi di relazione; modificali nella pagina Relazioni.",
     "noEdges": "Nessuna relazione dichiara un arco di questa entità.",

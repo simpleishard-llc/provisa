@@ -26,19 +26,25 @@ import asyncio
 import re
 from typing import Any
 
+import sqlglot.expressions as exp
+
 from provisa.compiler import temp_tables
 from provisa.compiler.temp_tables import Action, TempSession, TempTable
 from provisa.executor.result import QueryResult
 
 
-from provisa.federation.temp_address import quoted as _quoted
 from provisa.federation.temp_address import schema_of as _schema
 
 
-async def _store_address(state: Any, session: TempSession, name: str) -> str:
+async def _store_address(state: Any, session: TempSession, name: str) -> exp.Table:
     backend = state.federation_engine.engine.backend
     catalog = await asyncio.to_thread(backend.replica_read_catalog, state)
-    return _quoted(catalog, _schema(session), name)
+    return exp.table_(name, db=_schema(session), catalog=catalog or None, quoted=True)
+
+
+def _all_of(at: exp.Table) -> str:
+    """The platform's own read of every row of the table at ``at``."""
+    return exp.select("*").from_(at).sql(dialect="postgres")
 
 
 def _system_rows(state: Any, pg_sql: str, label: str) -> tuple[list[str], list[tuple]]:
@@ -49,10 +55,13 @@ def _system_rows(state: Any, pg_sql: str, label: str) -> tuple[list[str], list[t
     from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
     engine_rt = state.federation_engine
-    sql = engine_rt.transpile_physical(pg_sql, generated=False)  # REQ-2236: a client's values
+    # REQ-2236: a client's values. REQ-913: written for the engine's driver from its tree.
+    statement = engine_rt.bound(engine_rt.physical_tree(pg_sql, generated=False), ())
     schema, stream = engine_rt.execute_engine_stream(
-        sql,
-        authorization=SystemAuth(mint_system_token(), reason=f"temp:{label}", expected_sql=sql),
+        statement,
+        authorization=SystemAuth(
+            mint_system_token(), reason=f"temp:{label}", expected_sql=statement.text
+        ),
     )
     try:
         rows = [tuple(r.values()) for b in stream for r in b.to_pylist()]
@@ -368,7 +377,8 @@ def in_place(state: Any) -> Any:
 
 async def _held_count(state: Any, session: TempSession, name: str) -> int:
     at = await _store_address(state, session, name)
-    _, rows = await asyncio.to_thread(_system_rows, state, f"SELECT count(*) FROM {at}", name)
+    counted = exp.select(exp.Count(this=exp.Star())).from_(at).sql(dialect="postgres")
+    _, rows = await asyncio.to_thread(_system_rows, state, counted, name)
     return int(rows[0][0])
 
 
@@ -382,12 +392,14 @@ async def keyed_rows(
 ) -> list[tuple]:
     """``columns`` of the rows of the session's table ``name`` whose ``column`` is one of
     ``values``: read by the key, not the table whole."""
-    from provisa.compiler.sql_literals import sql_literal
+    from provisa.compiler.sql_literals import literal_expr
 
     at = await _store_address(state, session, name)
-    listed = ", ".join(sql_literal(v, "postgres") for v in values)
-    selected = ", ".join(_quoted(c) for c in columns)
-    sql = f"SELECT {selected} FROM {at} WHERE {_quoted(column)} IN ({listed})"
+    keyed = exp.column(exp.to_identifier(column, quoted=True)).isin(
+        *(literal_expr(v) for v in values)
+    )
+    selected = [exp.column(exp.to_identifier(c, quoted=True)) for c in columns]
+    sql = exp.Select(expressions=selected).from_(at).where(keyed).sql(dialect="postgres")
     _, rows = await asyncio.to_thread(_system_rows, state, sql, name)
     return rows
 
@@ -513,7 +525,7 @@ async def apply(
                 f"INSERT INTO {name}: {len(named)} column(s) named, "
                 f"{len(result.column_names)} value(s) given"
             )
-        _, held = await asyncio.to_thread(_system_rows, state, f"SELECT * FROM {at}", name)
+        _, held = await asyncio.to_thread(_system_rows, state, _all_of(at), name)
         position = {c: i for i, c in enumerate(named)}
         added = [
             tuple(
@@ -577,7 +589,7 @@ async def held_rows(state: Any, session: TempSession, name: str) -> list[tuple]:
     if name not in session.tables:
         return []
     at = await _store_address(state, session, name)
-    _, rows = await asyncio.to_thread(_system_rows, state, f"SELECT * FROM {at}", name)
+    _, rows = await asyncio.to_thread(_system_rows, state, _all_of(at), name)
     return rows
 
 
@@ -694,7 +706,7 @@ async def copy_into(
             )
         typed.append({c: convert(c, landed_of[c], v) for c, v in zip(named, row, strict=True)})
     at = await _store_address(state, session, name)
-    _, held = await asyncio.to_thread(_system_rows, state, f"SELECT * FROM {at}", name)
+    _, held = await asyncio.to_thread(_system_rows, state, _all_of(at), name)
     added = [
         tuple(r[c] if c in r else _next_serial(table, c) for c, _ in table.columns) for r in typed
     ]

@@ -13,7 +13,7 @@
 Governance bounds a read at the role's row limit, or at a table's where that is the smaller
 (``stage2``). When that limit -- not the statement's own LIMIT -- is what bounds the read, the
 governed statement carries it (:class:`RowLimit`); an answer that fills it exactly is asked once
-more for the one row after it (:func:`next_row_sql`), and when that row exists the answer carries
+more for the one row after it (:func:`next_row_tree`), and when that row exists the answer carries
 :func:`cut_warning`. The statement itself is never changed: no terminal can return more than the
 limit, and an answer within it is read once, as before.
 """
@@ -24,7 +24,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.statement_warnings import ServerWarning
@@ -44,14 +43,9 @@ class RowLimit:
     kind: str
 
 
-def binds(sql: str, limit: int) -> bool:
-    """Whether a ceiling of ``limit`` is what bounds ``sql``: the statement gives no LIMIT of its
-    own, one above the ceiling, or one whose value is not written in it."""
-    return binds_tree(sqlglot.parse_one(sql, read="postgres"), limit)
-
-
 def binds_tree(tree: exp.Expr, limit: int) -> bool:  # pyright: ignore[reportPrivateImportUsage]
-    """:func:`binds`, for a statement already a tree."""
+    """Whether a ceiling of ``limit`` is what bounds the statement ``tree``: it gives no LIMIT of
+    its own, one above the ceiling, or one whose value is not written in it."""
     node = tree if isinstance(tree, (exp.Select, exp.SetOperation)) else tree.find(exp.Select)
     if node is None:
         return False
@@ -64,11 +58,11 @@ def binds_tree(tree: exp.Expr, limit: int) -> bool:  # pyright: ignore[reportPri
     return True
 
 
-def next_row_sql(sql: str, limit: int, dialect: str) -> str | None:
-    """``sql`` -- a statement bounded at ``limit`` rows, in ``dialect`` -- asking instead for the
-    one row after those. None when its outermost LIMIT is not that bound: the statement was not
-    left as governance bounded it, and nothing is known of the rows after."""
-    tree = sqlglot.parse_one(sql, read=dialect)
+def next_row_tree(tree: exp.Expr, limit: int) -> exp.Expr | None:
+    """The statement ``tree`` -- bounded at ``limit`` rows -- asking instead for the one row after
+    those, changed in place and answered. None (the tree unchanged) when its outermost LIMIT is
+    not that bound: the statement was not left as governance bounded it, and nothing is known of
+    the rows after."""
     if not isinstance(tree, (exp.Select, exp.SetOperation)):
         return None
     own = tree.args.get("limit")
@@ -81,7 +75,7 @@ def next_row_sql(sql: str, limit: int, dialect: str) -> str | None:
         skipped = exp.Add(this=exp.paren(offset.expression.copy()), expression=skipped)
     tree.set("offset", exp.Offset(expression=skipped))
     tree.set("limit", exp.Limit(expression=exp.Literal.number(1)))
-    return tree.sql(dialect=dialect)
+    return tree
 
 
 def cut_warning(row_limit: RowLimit) -> ServerWarning:

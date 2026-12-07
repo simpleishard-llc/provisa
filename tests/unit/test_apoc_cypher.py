@@ -133,7 +133,7 @@ async def _rows(query: str, state, role: str = "reader") -> list:
     run on DuckDB with its list parameter written in."""
     sql_ast, ordered, _ = cypher_to_sql(parse_cypher(query), state.graph, _PARAMS)
     sql_ast = expand_functions(sql_ast, role, state)
-    sql = await put_command_rows(sql_ast.sql(dialect="postgres"), role, state)
+    sql = (await put_command_rows(sql_ast, role, state)).sql(dialect="postgres")
     assert ordered == ["EXCLUDED_LABELS"]
     engine_sql = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
     excluded = ", ".join(f"'{label}'" for label in _EXCLUDED)
@@ -201,7 +201,7 @@ async def test_a_yield_naming_a_column_the_command_does_not_return_is_refused(st
     query = "CALL apoc.meta.data({}) YIELD nope WHERE nope = 1 RETURN nope"
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), state.graph, {})
     with pytest.raises(ApiError, match="'nope' is not a column it returns"):
-        await put_command_rows(sql_ast.sql(dialect="postgres"), "reader", state)
+        await put_command_rows(sql_ast, "reader", state)
 
 
 async def test_a_composed_call_names_what_it_yields(state):
@@ -209,7 +209,7 @@ async def test_a_composed_call_names_what_it_yields(state):
     # is known to answer columns.
     sql_ast, _, _ = cypher_to_sql(parse_cypher("CALL apoc.meta.data({}) RETURN 1"), state.graph, {})
     with pytest.raises(ApiError, match="name the columns it returns with YIELD"):
-        await put_command_rows(sql_ast.sql(dialect="postgres"), "reader", state)
+        await put_command_rows(sql_ast, "reader", state)
 
 
 async def test_with_star_carries_every_variable_in_scope():
@@ -318,7 +318,7 @@ async def test_apoc_meta_data_without_its_config_takes_the_default(state):
         "RETURN label, property"
     )
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), state.graph, {})
-    sql = await put_command_rows(sql_ast.sql(dialect="postgres"), "reader", state)
+    sql = (await put_command_rows(sql_ast, "reader", state)).sql(dialect="postgres")
     engine_sql = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
     assert duckdb.sql(engine_sql).fetchall() == [("Employees", "WORKS_IN")]
 
@@ -337,8 +337,15 @@ async def test_a_function_the_engine_cannot_write_is_refused_by_name_before_anyt
 async def test_a_source_that_cannot_write_a_function_leaves_the_statement_to_the_engine():
     from provisa.transpiler.router import _unwritable_function
 
+    import sqlglot
+
     sql = "SELECT (MAP(keys, vals)) /* provisa:fn apoc_map_from_lists */ FROM t"
-    assert _unwritable_function(sql, "clickhouse") is not None
-    assert _unwritable_function(sql, "duckdb") is None
+    # REQ-913: the router asks it of the statement's text and the tree it carries.
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert _unwritable_function(sql, "clickhouse", tree) is not None
+    assert _unwritable_function(sql, "duckdb", tree) is None
     # Asked only of a statement that calls such a function.
-    assert _unwritable_function("SELECT MAP(keys, vals) FROM t", "clickhouse") is None
+    plain = "SELECT MAP(keys, vals) FROM t"
+    assert (
+        _unwritable_function(plain, "clickhouse", sqlglot.parse_one(plain, read="postgres")) is None
+    )

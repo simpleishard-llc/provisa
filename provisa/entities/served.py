@@ -36,11 +36,11 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
-from provisa.compiler.naming import library_table_alias
+from provisa.compiler.naming import domain_to_sql_name, junction_field_name, library_table_alias
 from provisa.compiler.ontology_classes import CLASS_TABLE_ID_FLOOR
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import HUB_COLUMNS, LINK_COLUMNS, VALUE_COLUMNS
-from provisa.entities.model import ENTITIES_DOMAIN_ID
+from provisa.entities.model import ENTITIES_DOMAIN_ID, KEY_ROLE
 
 #: The schema every hub is registered under; a link table is registered under its domain's id.
 ENTITY_SCHEMA = ENTITIES_DOMAIN_ID
@@ -63,6 +63,10 @@ WEIGHTS_TABLE = "entity_name_weights"
 #: REQ-2374: the name of each domain's blocks table: the blocks of its rows past their entity's
 #: block size limit, never compared, in the store, never served; Context Health reads it.
 BLOCKS_TABLE = "entity_blocks"
+#: REQ-2281 (amended 2026-12-03): the name of each domain's column alias table: the aliases its
+#: alias columns hold, each with the names it maps to, in the store, never served; Context Health
+#: and the text scanner's vocabulary read it.
+ALIASES_TABLE = "entity_column_aliases"
 
 _HUB_ID_BASE = -CLASS_TABLE_ID_FLOOR
 # A values table's id is above every hub id a term id reaches, and below every link id.
@@ -273,7 +277,7 @@ def edge_table(domain_id: str) -> ServedTable:
         key=None,
         description=(
             f"Domain {domain_id}'s entity edges: each relationship its tables state between two "
-            "hub rows, typed from the closed list, with a score and its source row"
+            "hub rows, typed by its confirmed term edge, with a score and its source row"
         ),
     )
 
@@ -284,13 +288,27 @@ def served_edge_candidates(declarations: Iterable[dict]) -> list[ServedTable]:
     return [edge_table(d) for d in sorted({row["domain_id"] for row in declarations})]
 
 
-def edge_relationship_id(type_name: str, domain_id: str) -> str:
-    return f"entity-edge:{type_name}:{domain_id}"
+def edge_relationship_id(type_name: str, domain_id: str, from_entity: str, to_entity: str) -> str:
+    """One name may type edges between several pairs of entities (REQ-2281 rule 3), so a
+    generated edge relationship is named by its type, its two entities and its domain."""
+    return f"entity-edge:{type_name}:{from_entity}:{to_entity}:{domain_id}"
+
+
+def edge_field_name(type_name: str, domain_id: str) -> str:
+    """The GraphQL (and gRPC) field a domain's edges of one type are served under on their from
+    hub: the type's field qualified by the domain, as the domain's edge table is
+    (``<domain>_entity_edges``, REQ-2281 amended 2026-12-01), so two domains stating one type
+    between the same entities are two fields of the hub, never one name taken twice. Cypher walks
+    both under the type's one name (REQ-2281 rule 3)."""
+    return junction_field_name(
+        "column",
+        "one-to-many",
+        type_value=f"{domain_to_sql_name(domain_id).lower()}_{type_name}",
+    )
 
 
 def edge_build_rows(
     entities: Iterable[dict],
-    types: Iterable[Any],
     declarations: Iterable[dict],
     *,
     naming_rules: list[dict],
@@ -298,32 +316,29 @@ def edge_build_rows(
     built: Callable[[ServedTable], bool],
 ) -> tuple[list[dict], list[dict]]:
     """The edge tables and relationships a schema build adds (REQ-2281, amended 2026-11-30): each
-    built edge table, and per domain and type it states, a relationship from the type's from hub
-    to its to hub through the domain's edge table, discriminated by ``type`` and served under the
-    type's name, and one the other way round over the same edges served under its inverse name
-    (REQ-2371). A reader walks an edge only by reading that domain's edge table."""
+    built edge table, and per domain and type it states (``edge_derivation.stating_relationships``
+    rows: a name and its from and to entities), a relationship from the type's from hub to its to
+    hub through the domain's edge table, discriminated by ``type`` and served under the type's
+    name (REQ-2281 rule 3: a term edge's alias, else its type). Cypher walks it either way under
+    that one name. A reader walks an edge only by reading that domain's edge table."""
     from provisa.entities.relationships import GeneratedRelationship
 
-    listed = {t.name: t for t in types}
-    by_inverse = {t.inverse_name: t.name for t in listed.values()}
+    listed = list(declarations)
     hubs = {e["name"]: hub_table(e["name"], e["term_id"]) for e in entities}
-    served_edges = {t.domain_id: t for t in served_edge_candidates(declarations) if built(t)}
-    stated: dict[str, set[str]] = {}
-    for d in declarations:
-        named = [d["edge_type"]] if d["edge_type"] is not None else (d["kind_map"] or {}).values()
-        for n in named:
-            name = n if n in listed else by_inverse.get(n)
-            if name is not None:
-                stated.setdefault(d["domain_id"], set()).add(name)
+    served_edges = {t.domain_id: t for t in served_edge_candidates(listed) if built(t)}
+    stated: dict[str, set[tuple[str, str, str]]] = {}
+    for d in listed:
+        stated.setdefault(d["domain_id"], set()).add(
+            (d["edge_type"], d["from_entity"], d["to_entity"])
+        )
     rels: list[dict] = []
     for domain_id, table in sorted(served_edges.items()):
-        for name in sorted(stated.get(domain_id, ())):
-            t = listed[name]
-            source, target = hubs.get(t.from_entity), hubs.get(t.to_entity)
+        for name, from_entity, to_entity in sorted(stated.get(domain_id, ())):
+            source, target = hubs.get(from_entity), hubs.get(to_entity)
             if source is None or target is None or not (built(source) and built(target)):
                 continue
-            forward = GeneratedRelationship(
-                id=edge_relationship_id(name, domain_id),
+            rel = GeneratedRelationship(
+                id=edge_relationship_id(name, domain_id, from_entity, to_entity),
                 source_table_id=source.id,
                 source_column="hub_key",
                 target_table_id=target.id,
@@ -336,32 +351,15 @@ def edge_build_rows(
                 alias=name,
                 cardinality="one-to-many",
                 via_label_source="column",
+                graphql_alias=edge_field_name(name, domain_id),
             )
-            # REQ-2371 (amended 2026-12-02): the inverse name reads the same edges (those typed
-            # by the type's name) the other way round, so the two names cannot drift apart.
-            inverse = GeneratedRelationship(
-                id=edge_relationship_id(t.inverse_name, domain_id),
-                source_table_id=target.id,
-                source_column="hub_key",
-                target_table_id=source.id,
-                target_column="hub_key",
-                via_table_id=table.id,
-                via_source_column="to_key",
-                via_target_column="from_key",
-                via_type_column="type",
-                via_type_value=name,
-                alias=t.inverse_name,
-                cardinality="one-to-many",
-                via_label_source="fixed",
-            )
-            for rel, reached in ((forward, target), (inverse, source)):
-                rels.append(
-                    rel.as_row(
-                        target_table_name=reached.table_name,
-                        via_table_name=EDGE_TABLE,
-                        naming_rules=naming_rules,
-                    )
+            rels.append(
+                rel.as_row(
+                    target_table_name=target.table_name,
+                    via_table_name=EDGE_TABLE,
+                    naming_rules=naming_rules,
                 )
+            )
     return [t.row(role_ids) for t in served_edges.values()], rels
 
 
@@ -384,17 +382,12 @@ def served_candidates(
 
 #: REQ-2281 (amended 2026-12-01): the roles whose groundings relate their table to the hub. An
 #: attribute is carried, not matched, so its values relate nothing; there is no surrogate role
-#: (amended 2026-12-02).
-RELATED_ROLES = frozenset({"name", "identifier"})
-
-
-def _joinable(source: dict) -> bool:
-    """Whether a grounding's column joins its link table's text ``raw_value`` as it is: a text
-    column. A grounding of another type still feeds the link table, and its table is related to
-    the hub through its text groundings."""
-    from provisa.security.masking import is_text_type
-
-    return source.get("data_type") is not None and is_text_type(source["data_type"])
+#: (amended 2026-12-02). A keyed entity's authoritative key relates its table to the hub (amended
+#: 2026-12-03, cddda6318b): each authoritative row is one hub row, linked from its key. A grounding
+#: of any data type relates its table: its link rows hold its value as text (CAST AS TEXT,
+#: ``build._table_observations``), and the junction join casts the column to text where its type
+#: is not (sql_rewrite.join_equality, REQ-1586).
+RELATED_ROLES = frozenset({"name", "identifier", KEY_ROLE})
 
 
 @dataclass(frozen=True)
@@ -412,12 +405,18 @@ def values_relationship_id(entity_name: str) -> str:
     return f"entity-values:{entity_name}"
 
 
+# The Cypher type of a values table's relationship to its hub, pinned so it never takes the type an
+# entity's source tables reach the hub under (IS_<ENTITY>): ``(x)-[:IS_PARTY]->(:Party)`` walks
+# only source rows, never values rows (REQ-2281).
+VALUES_RELATIONSHIP_TYPE = "VALUE_OF"
+
+
 def values_relationship_row(
     entity_name: str, values: ServedTable, hub: ServedTable, naming_rules: list[dict]
 ) -> dict[str, Any]:
     """The relationship from an entity's values table to its hub on ``hub_key``: each values row
     belongs to one hub row. Generated as a link table's is, so a reader of both tables joins them
-    as an approved relationship (REQ-2281)."""
+    as an approved relationship, served under :data:`VALUES_RELATIONSHIP_TYPE` (REQ-2281)."""
     from provisa.entities.relationships import GeneratedRelationship
 
     return GeneratedRelationship(
@@ -426,7 +425,7 @@ def values_relationship_row(
         source_column="hub_key",
         target_table_id=hub.id,
         target_column="hub_key",
-        alias=None,
+        alias=VALUES_RELATIONSHIP_TYPE,
         via_label_source=None,
     ).as_row(target_table_name=hub.table_name, via_table_name=None, naming_rules=naming_rules)
 
@@ -442,8 +441,8 @@ def build_rows(
 ) -> tuple[list[dict], list[dict]]:
     """The table rows and relationship rows a schema build adds: each built hub and values table,
     each built link table, one relationship from each built values table to its hub on
-    ``hub_key``, and one relationship from each table with a name or identifier
-    grounding to its built hub through its domain's built link table. ``sources`` are the
+    ``hub_key``, and one relationship from each table with a name, identifier or authoritative
+    key grounding (:data:`RELATED_ROLES`) to its built hub through its domain's built link table. ``sources`` are the
     ``groundings.entity_sources`` rows; ``registered`` the build's registered relationships, which
     suppress a generated one on the same columns."""
     from provisa.entities.relationships import generated_relationships
@@ -469,7 +468,6 @@ def build_rows(
             for c in columns
             if c["entity"] == entity["name"]
             and c["role"] in RELATED_ROLES
-            and _joinable(c)
             and c["domain_id"] in served_links
         }
         for rel in generated_relationships(
@@ -478,6 +476,11 @@ def build_rows(
             hub_table_id=hub.id,
             link_table_id=lambda d: served_links[d].id,
             registered=held,
+            owned={
+                (c["table_id"], c["column_name"])
+                for c in columns
+                if c["entity"] == entity["name"] and c["owned"]
+            },
         ):
             rels.append(
                 rel.as_row(

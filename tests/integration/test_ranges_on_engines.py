@@ -24,11 +24,12 @@ from typing import Any
 
 import pytest
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.executor.pool import SourcePool
 from provisa.transpiler.transpile import transpile
 from tests.unit import range_corpus as corpus
 from tests.unit.pg17_range_answers import RECORDED
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration]
 
@@ -103,7 +104,9 @@ def test_ranges_on_clickhouse(type_name):
     _check(lambda sql: list(client.query(sql).result_rows), "clickhouse", type_name)
 
 
-async def _read(source_type: str, port: int, database: str, user: str, password: str, sql: str):
+async def _read(
+    source_type: str, port: int, database: str, user: str, password: str, dialect: str, sql: str
+):
     pool = SourcePool()
     await pool.add(
         source_id=f"ranges-{source_type}",
@@ -115,16 +118,17 @@ async def _read(source_type: str, port: int, database: str, user: str, password:
         password=password,
     )
     try:
-        return (await pool.execute(f"ranges-{source_type}", sql)).rows
+        # The statement is already written in the source's dialect: read it as that dialect.
+        return (await pool.execute(f"ranges-{source_type}", authored(sql, dialect))).rows
     finally:
         await pool.close_all()
 
 
-def _driven(source_type: str, port: int, database: str, user: str, password: str):
+def _driven(source_type: str, port: int, database: str, user: str, password: str, dialect: str):
     import asyncio
 
     def run(sql: str) -> list[Any]:
-        return asyncio.run(_read(source_type, port, database, user, password, sql))
+        return asyncio.run(_read(source_type, port, database, user, password, dialect, sql))
 
     return run
 
@@ -133,11 +137,13 @@ def _driven(source_type: str, port: int, database: str, user: str, password: str
 @pytest.mark.parametrize("type_name", _TYPES)
 def test_ranges_on_sql_server(type_name):
     port = int(os.environ["SQLSERVER_PORT"])
-    _check(_driven("sqlserver", port, "master", "sa", "Provisa_2026!"), "tsql", type_name)
+    dialect = "tsql"
+    _check(_driven("sqlserver", port, "master", "sa", "Provisa_2026!", dialect), dialect, type_name)
 
 
 @pytest.mark.requires_mariadb
 @pytest.mark.parametrize("type_name", _TYPES)
 def test_ranges_on_mysql_family(type_name):
     port = int(os.environ["MARIADB_PORT"])
-    _check(_driven("mariadb", port, "provisa", "root", "provisa"), "mysql", type_name)
+    dialect = "mysql"
+    _check(_driven("mariadb", port, "provisa", "root", "provisa", dialect), dialect, type_name)

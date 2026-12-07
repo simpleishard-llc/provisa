@@ -18,8 +18,8 @@ marked generated.
 
 One per table and entity: a source row resolves to one hub row whichever of its grounded columns
 resolved it, so its table relates to the entity once, however many of its columns are grounded.
-The relationship joins through the table's most decisive grounded column -- an identifier before
-a name, then by column name -- and its junction discriminator is that column's
+The relationship joins through the table's most decisive grounded column -- a keyed entity's
+authoritative key, then an identifier before a name, then by column name -- and its junction discriminator is that column's
 link ``source_ref`` (``<table>.<column>``), so the edge reads only the links drawn from that
 column. The link's other columns -- the score and how it matched among them -- are the edge's
 properties. None is generated for a table a registered relationship already joins to the hub on
@@ -30,11 +30,12 @@ one of its grounded columns.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from dataclasses import dataclass
 from typing import Any, Protocol
 
 from provisa.compiler.naming import entity_relationship_type
+from provisa.entities.model import KEY_ROLE
 
 
 class Tagged(Protocol):
@@ -71,6 +72,9 @@ class GeneratedRelationship:
     cardinality: str = "many-to-one"
     via_label_source: str | None = "fixed"
     generated: bool = True
+    # A field pinned for the relationship, as a steward pins a registered one's: served in place of
+    # the derived field (``compiler.naming.relationship_field_name``). None derives it.
+    graphql_alias: str | None = None
 
     def as_row(
         self, *, target_table_name: str, via_table_name: str | None, naming_rules: list[dict]
@@ -93,7 +97,7 @@ class GeneratedRelationship:
             via_type_value=self.via_type_value,
             via_table_name=via_table_name,
         )
-        field = derive_graphql_alias(
+        field = self.graphql_alias or derive_graphql_alias(
             target_field_name(
                 target_table_name, None, naming_rules, None, schema_name=ENTITY_SCHEMA
             ),
@@ -140,8 +144,9 @@ def relationship_id(entity_name: str, table_name: str) -> str:
 
 
 #: The order a table's grounded columns are chosen in to join it to the hub: the most decisive
-#: role first (REQ-2281 amended 2026-12-02: there is no surrogate role).
-JOIN_ROLE_ORDER: tuple[str, ...] = ("identifier", "name")
+#: role first (REQ-2281 amended 2026-12-02: there is no surrogate role). A keyed entity's
+#: authoritative key comes first (amended 2026-12-03, cddda6318b): it is the hub row's identity.
+JOIN_ROLE_ORDER: tuple[str, ...] = (KEY_ROLE, "identifier", "name")
 
 
 def _joins(registered: dict, a: int, a_col: str, b: int, b_col: str) -> bool:
@@ -161,10 +166,17 @@ def generated_relationships(
     hub_table_id: int,
     link_table_id: Callable[[str], int],
     registered: Iterable[dict],
+    owned: Collection[tuple[int, str]],
 ) -> list[GeneratedRelationship]:
     """The relationships ``entity_name``'s grounded columns generate: one per table, through its
     most decisive grounded column (:data:`JOIN_ROLE_ORDER`), except for a table a ``registered``
-    relationship already joins to the hub on one of its grounded columns."""
+    relationship already joins to the hub on one of its grounded columns.
+
+    ``owned``: the (table id, column) pairs grounding a Property the entity owns rather than a term
+    of its kind-of closure (``groundings.owned_groundings``, REQ-2281 amended 2026-12-04). A table
+    relates through a grounding of the closure before an owned one: the closure's grounding is
+    every row's (the table's Class), where an owned Property, such as an identifier recorded on
+    some rows only, would leave the rows without it unreached from the hub."""
     held = list(registered)
     by_table: dict[int, list[Tagged]] = {}
     for s in tagged:
@@ -178,7 +190,14 @@ def generated_relationships(
             for c in columns
         ):
             continue
-        s = min(columns, key=lambda c: (JOIN_ROLE_ORDER.index(c.role), c.column_name))
+        s = min(
+            columns,
+            key=lambda c: (
+                (c.table_id, c.column_name) in owned,
+                JOIN_ROLE_ORDER.index(c.role),
+                c.column_name,
+            ),
+        )
         out.append(
             GeneratedRelationship(
                 id=relationship_id(entity_name, s.table_name),

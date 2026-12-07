@@ -31,7 +31,7 @@ from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import build_table_path_map, generate_schema
 from provisa.compiler.schema_types import SchemaInput
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import build_governance_context
 from provisa.gql.label_map import CypherLabelMap
 from provisa.grpc.proto_gen import generate_proto

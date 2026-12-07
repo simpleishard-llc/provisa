@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from provisa.entities.references import Link, references
 
-CRM = Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0)
-BILLING = Link("billing", "accounts", "email", "bob@x.com", "k1", 1.0)
+CRM = Link("crm", "customers", "email", "Bob@X.com", "k1", 1.0, "identifier", "email_address")
+BILLING = Link(
+    "billing", "accounts", "email", "bob@x.com", "k1", 1.0, "identifier", "email_address"
+)
 
 
 def _sees_all(_d: str, _t: str, _c: str) -> bool:
@@ -66,7 +68,19 @@ def test_a_reader_of_every_domain_sees_every_reference_grouped():
 def test_a_column_is_judged_in_its_own_domain():
     # Two domains may each hold a table of one name: the column is the domain's.
     seen = references(
-        [CRM, Link("billing", "customers", "email", "bob@x.com", "k1", 1.0)],
+        [
+            CRM,
+            Link(
+                "billing",
+                "customers",
+                "email",
+                "bob@x.com",
+                "k1",
+                1.0,
+                "identifier",
+                "email_address",
+            ),
+        ],
         reads_domain=lambda _d: True,
         sees_column=lambda d, _t, _c: d == "crm",
         disclosure="count",
@@ -78,7 +92,8 @@ def test_a_domains_links_are_read_from_its_link_table_by_the_readers_query():
     from provisa.entities.references import link_read_sql
 
     assert link_read_sql("o'brien", "crm") == (
-        "SELECT source_table, source_column, raw_value, hub_key, score FROM crm.crm_entity_links "
+        "SELECT source_table, source_column, raw_value, hub_key, score, rung, rung_key_space "
+        "FROM crm.crm_entity_links "
         # REQ-2281 (amended 2026-12-01): an attribute is carried, and an unmatched row is listed
         # apart; neither is a reference.
         "WHERE entity = 'o''brien' AND (role <> 'attribute' AND match IN ('exact', 'name', "
@@ -102,13 +117,17 @@ async def test_each_readable_domains_links_are_read_through_the_governed_pipelin
 
     async def execute(plan):
         masked = "****" if "crm.crm_entity_links" in plan else "bob@x.com"
-        return SimpleNamespace(rows=[("customers", "email", masked, "k1", 1)])
+        return SimpleNamespace(
+            rows=[("customers", "email", masked, "k1", 1, "identifier", "email_address")]
+        )
 
     monkeypatch.setattr(_pipeline, "_govern_and_route", govern)
     monkeypatch.setattr(_pipeline, "_execute_plan", execute)
     links = await _entity_tables.governed_links("party", ["billing", "crm"], "masked")
     assert [role for _sql, role in governed] == ["masked", "masked"]
     assert links == [
-        Link("billing", "customers", "email", "bob@x.com", "k1", 1.0),
-        Link("crm", "customers", "email", "****", "k1", 1.0),
+        Link(
+            "billing", "customers", "email", "bob@x.com", "k1", 1.0, "identifier", "email_address"
+        ),
+        Link("crm", "customers", "email", "****", "k1", 1.0, "identifier", "email_address"),
     ]

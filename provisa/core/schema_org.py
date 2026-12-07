@@ -308,6 +308,8 @@ registered_tables = Table(
     Column("probe_type", Text),  # REQ-982: input-probe method; NULL = resolve per source class
     # REQ-1093: table-level UNIQUE constraints — [{name, columns:[...]}], seeded from source introspection.
     Column("unique_constraints", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2378: computed columns -- [{name, expression}], scalar SQL over the row's own columns.
+    Column("computed_columns", JSON, nullable=False, default=list, server_default="[]"),
     Column("view_sql", Text),
     # REQ-1443: the data-quality contract a checker table's rows are the scan results of.
     Column("dq_contract", Text),
@@ -491,7 +493,8 @@ relationships = Table(
     Column("hide_target_meta", Boolean, nullable=False, server_default=false()),  # REQ-1132
     # REQ-2141: the rows this edge joins are the same entity (repositories/identity.py).
     Column("same_entity", Boolean, nullable=False, server_default=false()),
-    # REQ-2371: identity or association, and whether a steward confirmed it (schema.sql).
+    # REQ-2371: identity, lookup, hierarchical or related, and whether a steward confirmed it
+    # (schema.sql).
     Column("relation_kind", Text, nullable=False),
     Column("relation_kind_confirmed", Boolean, nullable=False, server_default=false()),
     # REQ-1586: junction declaration — see schema.sql for the shape and the completeness checks.
@@ -525,7 +528,7 @@ relationships = Table(
     ),
     # REQ-2371: as schema.sql's column check.
     CheckConstraint(
-        "relation_kind IN ('identity', 'association')",
+        "relation_kind IN ('identity', 'lookup', 'hierarchical', 'related')",
         name="relationships_relation_kind_check",
     ),
 )
@@ -998,8 +1001,16 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
+    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
+    Column("alias", Text),
+    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
+    # rejected by a steward (kept, so the kind never proposes it again).
+    Column("status", Text, nullable=False, server_default="confirmed"),
     Column("tenant_id", Uuid),
     UniqueConstraint("from_term_id", "to_term_id", "rel_type"),
+    CheckConstraint(
+        "status IN ('proposed', 'confirmed', 'rejected')", name="glossary_term_edges_status_check"
+    ),
     CheckConstraint(
         "rel_type IN ('KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF', "
         "'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR', "
@@ -1100,6 +1111,9 @@ entities = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-03): the kind in the term's entity block, resolved or keyed.
+    Column("kind", Text, nullable=False, server_default="resolved"),
+    CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
@@ -1133,25 +1147,32 @@ entity_groundings = Table(
     Column("role", Text, nullable=False),
     Column("key_space", Text),
     Column("survivorship", Text),
+    # REQ-2281 (amended 2026-12-03): an alias column's separator.
+    Column("separator", Text),
     Column("confirmed_by", Text),
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "role IN ('name', 'identifier', 'surrogate', 'attribute')",
+        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key')",
         name="entity_groundings_role_check",
     ),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias or an
+    # authoritative key (amended 2026-12-03).
     CheckConstraint(
-        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",
+    ),
+    CheckConstraint(
+        "separator IS NULL OR (role = 'alias' AND separator <> '')",
+        name="entity_groundings_alias_separator",
     ),
 )
 
@@ -1167,6 +1188,9 @@ entity_aliases = Table(
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-04): the alias and canonical name as written, folded on read.
+    Column("alias_text", Text),
+    Column("canonical_text", Text),
     CheckConstraint(
         "(canonical IS NULL) = negative", name="entity_aliases_negative_has_no_canonical"
     ),
@@ -1187,7 +1211,15 @@ entity_exclusions = Table(
     "entity_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("entity", Text, ForeignKey("entities.name"), nullable=False),
+    # DEFERRABLE INITIALLY DEFERRED: a deploy clears and re-inserts entities within one transaction;
+    # checking this FK immediately would fail between the delete and the re-insert. Exclusions are
+    # environment-local (NEVER_RUNTIME), so they must survive the deploy intact (REQ-2281).
+    Column(
+        "entity",
+        Text,
+        ForeignKey("entities.name", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+    ),
     Column("hub_key", Text, nullable=False),
     Column("domain_id", Text),
     Column("table_name", Text),
@@ -1262,84 +1294,12 @@ entity_text_edges = Table(
     ),
 )
 
-# REQ-2281 (amended 2026-11-30): the closed list of entity relationship types (schema.sql).
-entity_edge_types = Table(
-    "entity_edge_types",
-    metadata,
-    Column("name", Text, primary_key=True),
-    Column("from_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("to_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("inverse_name", Text, nullable=False, unique=True),
-    Column("hierarchical", Boolean, nullable=False, server_default=false()),
-    Column("transitive", Boolean, nullable=False, server_default=false()),
-    Column("description", Text),
-    Column("created_by", Text),
-    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
-)
-
-# REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): the decision
-# on an association relationship's entity edges -- accepted, applied by its hybrid score (auto),
-# rejected, or the model's scored guess waiting for review (proposed) (schema.sql).
-entity_relationship_edges = Table(
-    "entity_relationship_edges",
-    metadata,
-    Column(
-        "relationship_id",
-        Text,
-        ForeignKey("relationships.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("state", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("guess", Text),
-    Column("guess_confidence", Float),
-    Column("guess_error", Text),
-    Column("options", JSON(none_as_null=True)),
-    Column("signals", JSON(none_as_null=True)),
-    Column("score", Float),
-    Column("auto_undone", Boolean, nullable=False, server_default=false()),
-    Column("reason", Text),
-    Column("decided_by", Text),
-    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "state IN ('proposed', 'auto', 'accepted', 'rejected')",
-        name="entity_relationship_edges_state_check",
-    ),
-    CheckConstraint(
-        "(state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)",
-        name="entity_relationship_edges_typed",
-    ),
-)
-
-# REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order
-# (schema.sql).
-entity_relationship_edge_log = Table(
-    "entity_relationship_edge_log",
-    metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("relationship_id", Text, nullable=False),
-    Column("action", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("score", Float),
-    Column("reason", Text),
-    Column("acted_by", Text),
-    Column("acted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "action IN ('auto', 'accept', 'reject', 'reopen', 'undo')",
-        name="entity_relationship_edge_log_action_check",
-    ),
-)
-
 # REQ-2281 EXCLUSION of an edge, reversible, never hard-deleted (schema.sql).
 entity_edge_exclusions = Table(
     "entity_edge_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("edge_type", Text, ForeignKey("entity_edge_types.name"), nullable=False),
+    Column("edge_type", Text, nullable=False),
     Column("from_key", Text, nullable=False),
     Column("to_key", Text, nullable=False),
     Column("domain_id", Text),
@@ -1656,6 +1616,23 @@ contract_type_checks = Table(
     Column("outcome", Text, nullable=False),
     Column("failing", JSON, nullable=False),
     CheckConstraint("outcome IN ('pass', 'fail')", name="contract_type_checks_outcome_check"),
+)
+
+# REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+# run of the relationship kind checks (provisa.scheduler.relationship_checks): when it ran, how many
+# findings each check listed, and how many checks it did not run for want of a read right. Counts
+# only, never a value: what a check finds is listed to a reader under their own role. REQ-2259
+# (amended 2026-12-04): ``findings`` holds each check's findings by the relationship ids each
+# concerns, so a reader's domain selection narrows the counts.
+relationship_check_runs = Table(
+    "relationship_check_runs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ran_at", DateTime(timezone=True), nullable=False),
+    Column("counts", JSON, nullable=False),
+    Column("unread", Integer, nullable=False),
+    Column("findings", JSON, nullable=False),
+    CheckConstraint("id = 1", name="relationship_check_runs_id_check"),
 )
 
 relationship_candidates = Table(

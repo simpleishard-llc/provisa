@@ -26,6 +26,8 @@ from typing import Any, cast
 import numpy as np
 import pandas as pd
 
+from provisa.api.errors import ApiError
+
 QUANTILES = (0.0, 0.05, 0.25, 0.5, 0.75, 0.95, 1.0)
 TOP_VALUES = 5
 
@@ -65,19 +67,66 @@ def is_numeric(series: pd.Series) -> bool:
     return pd.api.types.is_numeric_dtype(series) and not pd.api.types.is_bool_dtype(series)
 
 
+def _refused(code: str, message: str, **params: Any) -> ApiError:
+    """A call the caller got wrong (REQ-1008): a named 400 on every surface, never a 500."""
+    return ApiError(400, code, message, **params)
+
+
+def _names(names: list[str]) -> str:
+    return ", ".join(repr(n) for n in names)
+
+
+def _not_one_of(argument: str, value: str, choices: tuple[str, ...]) -> ApiError:
+    return _refused(
+        "commands.argument_not_one_of",
+        f"{argument} is one of {_names(list(choices))}, not {value!r}",
+        argument=argument,
+        choices=_names(list(choices)),
+        value=value,
+    )
+
+
 def require_columns(df: pd.DataFrame, names: list[str]) -> None:
     missing = [n for n in names if n not in df.columns]
     if missing:
-        raise ValueError(
-            f"column(s) {', '.join(repr(m) for m in missing)} are not in the result; "
-            f"the result has {', '.join(repr(c) for c in df.columns)}"
+        available = _names([str(c) for c in df.columns])
+        raise _refused(
+            "stats.columns_not_in_result",
+            f"column(s) {_names(missing)} are not in the result; the result has {available}",
+            columns=_names(missing),
+            available=available,
         )
 
 
 def require_numeric(df: pd.DataFrame, names: list[str]) -> None:
     bad = [n for n in names if not is_numeric(_series(df, n))]
     if bad:
-        raise ValueError(f"column(s) {', '.join(repr(b) for b in bad)} are not numeric")
+        raise _refused(
+            "stats.columns_not_numeric",
+            f"column(s) {_names(bad)} are not numeric",
+            columns=_names(bad),
+        )
+
+
+def _too_few_columns(command: str, argument: str, needed: int, given: int) -> ApiError:
+    return _refused(
+        "stats.too_few_columns",
+        f"{command} needs {needed} or more columns in {argument}; {given} given",
+        command=command,
+        argument=argument,
+        needed=needed,
+        given=given,
+    )
+
+
+def _too_few_rows(command: str, needed: int, rows: int) -> ApiError:
+    return _refused(
+        "stats.too_few_rows",
+        f"{command} needs {needed} or more complete rows; the result has {rows}",
+        command=command,
+        needed=needed,
+        rows=rows,
+    )
 
 
 # --- describe -------------------------------------------------------------------------------------
@@ -117,14 +166,14 @@ def describe_shape(df: pd.DataFrame, aggregates: dict[str, dict[str, Any]]) -> l
 
 def correlate(df: pd.DataFrame, columns: list[str], method: str) -> dict[str, Any]:
     if method not in ("pearson", "spearman"):
-        raise ValueError("method is 'pearson' or 'spearman'")
+        raise _not_one_of("method", method, ("pearson", "spearman"))
     if len(columns) < 2:
-        raise ValueError("correlate needs two or more columns")
+        raise _too_few_columns("correlate", "columns", 2, len(columns))
     require_columns(df, columns)
     require_numeric(df, columns)
     used = _frame(df, columns).dropna().astype(float)
     if len(used) < 3:
-        raise ValueError(f"correlate needs 3 or more complete rows; the result has {len(used)}")
+        raise _too_few_rows("correlate", 3, len(used))
     matrix = used.corr(method=method)
     return {
         "method": f"{method} correlation, rows with a missing value in any column left out",
@@ -166,17 +215,15 @@ def regress(df: pd.DataFrame, target: str, features: list[str], kind: str) -> di
     import statsmodels.api as sm
 
     if kind not in ("linear", "logistic"):
-        raise ValueError("kind is 'linear' or 'logistic'")
+        raise _not_one_of("kind", kind, ("linear", "logistic"))
     if not features:
-        raise ValueError("regress needs one or more features")
+        raise _too_few_columns("regress", "features", 1, 0)
     require_columns(df, [target, *features])
     used = _frame(df, [target, *features]).dropna()
     x = sm.add_constant(_design(used, features), has_constant="add")
     if len(used) <= x.shape[1]:
-        raise ValueError(
-            f"regress needs more complete rows than coefficients ({x.shape[1]}); "
-            f"the result has {len(used)}"
-        )
+        # one more complete row than there are coefficients
+        raise _too_few_rows("regress", x.shape[1] + 1, len(used))
     if kind == "linear":
         require_numeric(df, [target])
         y = _series(used, target).astype(float)
@@ -186,7 +233,12 @@ def regress(df: pd.DataFrame, target: str, features: list[str], kind: str) -> di
     else:
         values = sorted(_series(used, target).unique().tolist(), key=str)
         if len(values) != 2:
-            raise ValueError(f"a logistic target has two values; {target!r} has {len(values)}")
+            raise _refused(
+                "stats.logistic_target_not_binary",
+                f"a logistic target has two values; {target!r} has {len(values)}",
+                target=target,
+                values=len(values),
+            )
         y = (_series(used, target) == values[1]).astype(float)
         fit = sm.Logit(y, x).fit(disp=0)
         quality = {
@@ -224,10 +276,19 @@ def compare(groups: list[dict[str, Any]], value: str, group: str) -> dict[str, A
 
     groups = [g for g in groups if g["n"] and g["n"] > 0]
     if len(groups) < 2:
-        raise ValueError(f"compare needs two or more groups of {group!r} with a {value!r}")
+        raise _refused(
+            "stats.too_few_groups",
+            f"compare needs two or more groups of {group!r} with a value of {value!r}",
+            group=group,
+            value=value,
+        )
     if any(g["n"] < 2 for g in groups):
         small = [str(g["group"]) for g in groups if g["n"] < 2]
-        raise ValueError(f"every group needs 2 or more values; {', '.join(small)} has fewer")
+        raise _refused(
+            "stats.group_too_small",
+            f"every group needs 2 or more values; {', '.join(small)} has fewer",
+            groups=", ".join(small),
+        )
     shown = [
         {
             "group": g["group"],
@@ -286,7 +347,12 @@ def forecast(
     from statsmodels.tsa.exponential_smoothing.ets import ETSModel
 
     if horizon < 1:
-        raise ValueError("horizon is 1 or more")
+        raise ApiError(
+            400,
+            "commands.positive_integer_required",
+            "horizon must be a positive integer",
+            argument="horizon",
+        )
     require_columns(df, [time, value])
     require_numeric(df, [value])
     used = _frame(df, [time, value]).dropna().sort_values(by=time)
@@ -294,7 +360,7 @@ def forecast(
     seasonal = "add" if seasonal_periods else None
     needed = 2 * seasonal_periods if seasonal_periods else 4
     if len(used) < needed:
-        raise ValueError(f"forecast needs {needed} or more points; the result has {len(used)}")
+        raise _too_few_rows("forecast", needed, len(used))
     y = pd.Series(_series(used, value).astype(float).to_numpy())  # ETS predictions are indexed
     # statsmodels types fit() as every shape it can return; this call returns the results.
     fit: Any = ETSModel(

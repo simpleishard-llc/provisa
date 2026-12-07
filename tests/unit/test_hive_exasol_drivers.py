@@ -22,10 +22,11 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
+from provisa.core.source_type_descriptor import declared
 from provisa.executor.drivers.exasol import ExasolDriver
 from provisa.executor.drivers.hive import HiveDriver
-from provisa.core.source_type_descriptor import declared
 from provisa.executor.drivers.registry import create_driver
+from tests.bound_statements import authored
 
 
 @pytest.mark.asyncio
@@ -61,7 +62,7 @@ async def test_hive_driver_execute_maps_result() -> None:
     driver = HiveDriver()
     with patch("impala.dbapi.connect", MagicMock(return_value=mock_conn)):
         await driver.connect(host="h", port=10000, database="default", user="hive", password="")
-    result = await driver.execute("SELECT 1 AS one, 'x' AS two")
+    result = await driver.execute(authored("SELECT 1 AS one, 'x' AS two"))
 
     assert result.column_names == ["one", "two"]
     assert result.rows == [(1, "x")]
@@ -136,7 +137,7 @@ async def test_exasol_driver_execute_maps_result() -> None:
     driver = ExasolDriver()
     with patch("pyexasol.connect", MagicMock(return_value=mock_conn)):
         await driver.connect(host="exa.local", port=8563, database="T", user="sys", password="x")
-    result = await driver.execute("SELECT * FROM widgets")
+    result = await driver.execute(authored("SELECT * FROM widgets"))
 
     assert result.column_names == ["ID", "NAME"]
     assert result.rows == [(1, "Widget A")]
@@ -158,7 +159,7 @@ async def test_exasol_driver_executes_a_statement_without_a_result_set() -> None
     driver = ExasolDriver()
     with patch("pyexasol.connect", MagicMock(return_value=mock_conn)):
         await driver.connect(host="exa.local", port=8563, database="T", user="sys", password="x")
-    result = await driver.execute("INSERT INTO widgets VALUES (1), (2), (3)")
+    result = await driver.execute(authored("INSERT INTO widgets VALUES (1), (2), (3)"))
 
     assert result.rows == [] and result.column_names == []
     assert result.rowcount == 3

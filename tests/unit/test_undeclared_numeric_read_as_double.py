@@ -26,6 +26,8 @@ from decimal import Decimal
 
 import pytest
 
+import sqlglot
+
 from provisa.compiler.stage2 import GovernanceContext, apply_governance, govern_fragment
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
@@ -121,7 +123,8 @@ def test_each_branch_of_a_set_operation_that_is_the_answer_is_cast(pg):
 
 
 def test_a_fragment_of_a_larger_statement_is_not_cast():
-    assert "CAST(" not in govern_fragment("SELECT ratio FROM sales.orders", _gov())
+    fragment = govern_fragment(sqlglot.parse_one("SELECT ratio FROM sales.orders"), _gov())
+    assert "CAST(" not in fragment.sql(dialect="postgres")
 
 
 def test_a_write_is_not_cast():
@@ -195,7 +198,8 @@ def test_the_shape_of_the_governed_statement_says_double_precision():
     """So pgwire's Describe and its Execute agree, and no read path casts afterwards."""
     from types import SimpleNamespace
 
-    from provisa.compiler.result_shape import RegisteredType, derive_result_shape
+    from provisa.compiler.result_shape import RegisteredType
+    from tests.sql_text import derive_result_shape
 
     columns = {
         1: [

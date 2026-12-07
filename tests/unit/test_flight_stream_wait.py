@@ -33,11 +33,13 @@ from unittest.mock import patch
 import pyarrow as pa
 import pyarrow.flight as flight
 import pytest
+import sqlglot
 
 from provisa.api.flight import stream_slots
 from provisa.api.flight.server import ProvisaFlightServer
 from provisa.core import request_deadline, settings_registry
 from provisa.core.rpc_loop import run_rpc
+from tests.helpers import RendersTrees
 
 _SCHEMA = pa.schema([("n", pa.int64())])
 
@@ -59,8 +61,10 @@ def _batches(n: int, each: float = 0.0):
         yield pa.record_batch([pa.array([i])], schema=_SCHEMA)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine's lazy Arrow terminal: counts how many streams are open at once."""
+
+    dialect = "duckdb"
 
     def __init__(self, each: float = 0.0, batches: int = 3) -> None:
         self.open = 0
@@ -70,7 +74,7 @@ class _Engine:
         self._batches = batches
         self._guard = threading.Lock()
 
-    def execute_engine_stream(self, _sql, _params):
+    def execute_engine_stream(self, _statement):
         with self._guard:
             self.open += 1
             self.opened += 1
@@ -122,6 +126,8 @@ def _stream(server, cached=None):
     # governed statement, so it carries no result shape.
     plan = SimpleNamespace(
         physical_sql="SELECT 1",
+        physical_tree=sqlglot.parse_one("SELECT 1"),  # an ENGINE plan carries its tree (REQ-913)
+        engine_explain=None,
         live_caps=(),
         live_caps_org=None,
         tier_caps=None,
@@ -211,8 +217,10 @@ def test_a_stream_never_pulled_gives_its_slot_back():
 
 
 def test_a_failing_engine_call_gives_the_slot_back():
-    class _Broken:
-        def execute_engine_stream(self, _sql, _params):
+    class _Broken(RendersTrees):
+        dialect = "duckdb"
+
+        def execute_engine_stream(self, _statement):
             raise RuntimeError("engine down")
 
     server = _server(1, _Broken())
@@ -311,8 +319,10 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     inputs = pa.schema([("id", pa.int64()), ("__provisa_columns_0_0", pa.int64())])
     pulled: list[int] = []
 
-    class _InputEngine:
-        def execute_engine_stream(self, _sql, _params):
+    class _InputEngine(RendersTrees):
+        dialect = "duckdb"
+
+        def execute_engine_stream(self, _statement):
             def gen():
                 for i in range(0, 10000, 500):
                     pulled.append(i)
@@ -330,12 +340,14 @@ def test_a_column_transform_plan_streams_its_answer_from_the_engine(monkeypatch)
     )
     plan = SimpleNamespace(
         physical_sql="SELECT id, v FROM t",
+        physical_tree=sqlglot.parse_one("SELECT id, v FROM t"),
+        engine_explain=None,
         live_caps=(),
         live_caps_org=None,
         tier_caps=None,
         tier_plan=None,
         result_shape=None,
-        columns=Folded("SELECT id, v AS __provisa_columns_0_0 FROM t", (call,)),
+        columns=Folded(sqlglot.parse_one("SELECT id, v AS __provisa_columns_0_0 FROM t"), (call,)),
     )
     _hit, schema, batches = run_rpc(lambda: server._engine_arrow_through_cache(plan, []))
     assert schema.names == ["id", "label"]

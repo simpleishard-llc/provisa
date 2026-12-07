@@ -21,7 +21,9 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Iterator
+import threading
+from collections.abc import Callable, Iterator, Sequence
+from decimal import Decimal
 from typing import Any
 
 from provisa.core import request_deadline
@@ -99,6 +101,26 @@ def _dbapi_cancel(
     return None
 
 
+def exasol_decimals(description: Sequence[Sequence[Any]]) -> Callable[[Sequence[Any]], tuple]:
+    """A row of an Exasol result with each DECIMAL value a ``Decimal`` (REQ-2171, REQ-2236).
+
+    Exasol's websocket DBAPI hands a DECIMAL value in pyexasol's JSON form: an int where it is
+    whole and fits one, else the number's text ('37.02'), where every other DBAPI here hands a
+    ``decimal.Decimal``. pgwire reads a text value as text, and a money column held as text is
+    written as that text ('37.02' where PostgreSQL says '$37.02'). Read as the number it is, the
+    value is written as its type says."""
+    from exasol.driver.websocket.dbapi2 import TypeCode
+
+    decimals = frozenset(i for i, column in enumerate(description) if column[1] is TypeCode.Decimal)
+
+    def row(values: Sequence[Any]) -> tuple:
+        return tuple(
+            Decimal(v) if i in decimals and isinstance(v, str) else v for i, v in enumerate(values)
+        )
+
+    return row
+
+
 @contextlib.contextmanager
 def _deadline_bounded(cancel: Callable[[], None] | None) -> Iterator[None]:
     if cancel is None:
@@ -120,6 +142,11 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         local_infile = make_url(url).get_backend_name() == "singlestoredb"
         self._sa = create_engine(url, connect_args={"local_infile": True} if local_infile else {})
         self._con = self._sa.raw_connection()  # a DBAPI connection (cursor) — cache terminal + run
+        # run() executes on the default executor's threads, and a DBAPI connection is not shared
+        # between threads (PyMySQL, psycopg2 and pyodbc declare threadsafety 1 or 2): two statements
+        # in flight on one PyMySQL connection put its replies out of sequence and it closes its
+        # socket, failing every later read with (0, '') (functions conformance run 47393476674).
+        self._con_lock = threading.Lock()
         self._catalog_qualified = catalog_qualified
 
     # -- source exposure -------------------------------------------------------
@@ -151,6 +178,14 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         """The DBAPI connection — the backend's cache terminal issues CREATE TABLE/INSERT through its
         ``cursor()`` into the store, and run() executes against it."""
         return self._con
+
+    @property
+    def connection_lock(self) -> threading.Lock:
+        """The lock run() holds per statement on ``connection``, which the API-result cache
+        terminal (``NativeEngineBackend.isolated_sync``) holds for its block: run() shares this one
+        DBAPI connection across executor threads, and PyMySQL's connection is not shareable
+        between threads (REQ-1912, REQ-2236)."""
+        return self._con_lock
 
     # -- execution -------------------------------------------------------------
 
@@ -196,13 +231,16 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
             release_shielded(conn.close)
 
         cols = list(result.keys())
+        typed = (
+            exasol_decimals(result.cursor.description) if _driver(dbapi_conn) == "exasol" else tuple
+        )
 
         def _batches() -> Any:
             while True:
                 chunk = result.fetchmany(_STREAM_BATCH_ROWS)
                 if not chunk:
                     return
-                yield [tuple(r) for r in chunk]
+                yield [typed(r) for r in chunk]
 
         return StreamingQueryResult(_batches(), column_names=cols, on_close=_close)
 
@@ -249,6 +287,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         loop = asyncio.get_event_loop()
 
         def _run() -> QueryResult:
+            with self._con_lock:
+                return _on_held()
+
+        def _on_held() -> QueryResult:
             cur = open_cursor(self._con)
             try:
                 return _read(cur)
@@ -279,6 +321,9 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
                     cur.execute(sql)
                 cols = [d[0] for d in cur.description] if cur.description else []
                 rows = list(cur.fetchall()) if cur.description else []
+            if rows and _driver(self._con.dbapi_connection) == "exasol":
+                typed = exasol_decimals(cur.description)
+                rows = [typed(r) for r in rows]
             self._con.commit()
             return QueryResult(rows=rows, column_names=cols)
 
@@ -485,7 +530,10 @@ class SqlAlchemyFederationRuntime:  # REQ-825, REQ-840, REQ-905
         await loop.run_in_executor(None, _run)
 
     def close(self) -> None:
-        self._con.close()
+        # run() and the cache terminal's isolated_sync session use the one held connection under
+        # _con_lock; closing it outside the lock would close it under a statement in flight.
+        with self._con_lock:
+            self._con.close()
         self._sa.dispose()
 
 

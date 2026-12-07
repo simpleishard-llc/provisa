@@ -3,11 +3,11 @@
     "role": {
       "name": "Nome",
       "identifier": "Identificador",
-      "attribute": "Atributo"
+      "attribute": "Atributo",
+      "alias": "Alias",
+      "key": "Chave autoritativa"
     },
     "none": "Não é fonte",
-    "noSuggestion": "nenhum papel",
-    "keyLocates": "Uma chave inteira da sua tabela: localiza as linhas da tabela e nunca é uma ancoragem.",
     "columnOf": "Ancora {{term}} · {{type}} · sugerido: {{suggested}}",
     "typeUnknown": "tipo desconhecido",
     "kindLabel": "Tipo de identificador",
@@ -18,8 +18,16 @@
     "attributeLabel": "Nome do atributo",
     "attributeHelp": "O nome sob o qual a linha do hub carrega este valor.",
     "survivorshipLabel": "Escolhido por",
+    "separatorLabel": "Separador",
+    "separatorPlaceholder": "Nenhum: um alias por valor",
+    "separatorHelp": "Cada valor é uma lista de aliases do nome na mesma linha, dividida neste texto exato; cada parte é aparada e as partes vazias são descartadas. Deixe em branco quando cada valor for um único alias.",
+    "aliasReadAs": "Lido como",
+    "aliasList": "Uma lista: um alias por elemento",
+    "aliasListHelp": "A coluna contém arrays de texto: cada elemento é um alias do nome na mesma linha.",
     "references": "Referencia {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Uma chave estrangeira: referencia a linha do hub da entidade pelo seu relacionamento e não assume nenhum papel.",
-    "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler."
+    "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
+    "noSuggestion": "nenhum papel",
+    "keyLocates": "Uma chave da sua tabela: localiza as linhas da tabela. Como chave autoritativa torna a entidade com chave, um registro de entidade por linha."
   }
 }

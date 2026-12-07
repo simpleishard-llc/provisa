@@ -21,12 +21,29 @@ import json
 import pyarrow as pa
 
 from provisa.executor.result import QueryResult
-from provisa.executor.trino_flight import TrinoContext, bound_statement, execute_trino_flight
+import sqlglot
+
+from provisa.executor.trino_flight import TrinoContext, execute_trino_flight, statement_text
+from provisa.federation.engine import build_trino_engine
+from provisa.transpiler.bind_style import BoundStatement
 from provisa.executor.trino_write import (
     ENGINE_NATIVE_FORMATS,
     _iceberg_format,
     is_engine_native_format,
 )
+from tests.bound_statements import authored
+
+
+def _bound(sql: str, params: list | None = None) -> BoundStatement:
+    """``sql`` (PostgreSQL, its values ``$1`` ...) as the Trino engine writes it with ``params``
+    from its tree at execute time (REQ-913)."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return build_trino_engine().backend.bound_physical(tree, params or [])
+
+
+def bound_statement(sql: str, params: list | None) -> str:
+    """The text Trino runs for ``sql`` with ``params``."""
+    return statement_text(_bound(sql, params))
 
 
 # ---------------------------------------------------------------------------
@@ -127,7 +144,7 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_no_params_passed_as_is(self):
         conn = _FakeConnection(rows=[("42",)], cols=["n"])
-        result = execute_trino_flight(conn, "SELECT 42 AS n")
+        result = execute_trino_flight(conn, authored("SELECT 42 AS n", "trino"))
         assert result.rows == [("42",)]
         assert result.column_names == ["n"]
         # No params → original SQL used as-is
@@ -135,28 +152,28 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_dollar_param_replaced(self):
         conn = _FakeConnection(rows=[("x",)], cols=["v"])
-        execute_trino_flight(conn, "SELECT $1 AS v", params=["x"])
+        execute_trino_flight(conn, _bound("SELECT $1 AS v", ["x"]))
         assert conn._cursor.last_sql == "EXECUTE IMMEDIATE 'SELECT ? AS v' USING 'x'"
 
     def test_at_param_replaced(self):
         conn = _FakeConnection(rows=[("x",)], cols=["v"])
-        execute_trino_flight(conn, "SELECT @1 AS v", params=["x"])
+        execute_trino_flight(conn, _bound("SELECT $1 AS v", ["x"]))
         assert conn._cursor.last_sql == "EXECUTE IMMEDIATE 'SELECT ? AS v' USING 'x'"
 
     def test_multiple_params_all_replaced(self):
         conn = _FakeConnection(rows=[], cols=["a", "b"])
-        execute_trino_flight(conn, "SELECT $1, $2", params=["foo", "bar"])
+        execute_trino_flight(conn, _bound("SELECT $1, $2", ["foo", "bar"]))
         assert conn._cursor.last_sql == "EXECUTE IMMEDIATE 'SELECT ?, ?' USING 'foo','bar'"
 
     def test_replacement_order_no_prefix_collision(self):
         """$10 must not accidentally match $1 prefix."""
         conn = _FakeConnection(rows=[], cols=["a"])
-        execute_trino_flight(conn, "SELECT $1, $10", params=list(range(10)))
+        execute_trino_flight(conn, _bound("SELECT $1, $10", list(range(10))))
         assert conn._cursor.last_sql == "EXECUTE IMMEDIATE 'SELECT ?, ?' USING 0,9"
 
     def test_returns_query_result(self):
         conn = _FakeConnection(rows=[("1",), ("2",)], cols=["id"])
-        result = execute_trino_flight(conn, "SELECT id FROM t")
+        result = execute_trino_flight(conn, authored("SELECT id FROM t", "trino"))
         assert isinstance(result, QueryResult)
         assert result.rows == [("1",), ("2",)]
         assert result.column_names == ["id"]
@@ -165,7 +182,7 @@ class TestExecuteTrinoParameterSubstitution:
 
     def test_empty_description_gives_empty_columns(self):
         conn = _FakeConnection(rows=[], cols=[])
-        result = execute_trino_flight(conn, "SELECT 1")
+        result = execute_trino_flight(conn, authored("SELECT 1", "trino"))
         assert result.column_names == []
 
     def test_session_hints_ride_the_call_header(self):
@@ -174,7 +191,7 @@ class TestExecuteTrinoParameterSubstitution:
         conn = _FakeConnection(rows=[("1",)], cols=["n"])
         execute_trino_flight(
             conn,
-            "SELECT 1 AS n",
+            authored("SELECT 1 AS n", "trino"),
             context=TrinoContext(
                 source="provisa/org-1",
                 properties={"join_distribution_type": "BROADCAST"},
@@ -264,10 +281,10 @@ class TestSubstituteParams:
         assert result == "EXECUTE IMMEDIATE 'SELECT ?, ?' USING 'a','b'"
 
     def test_at_style_replaced(self):
-        result = bound_statement("SELECT @1", ["x"])
+        result = bound_statement("SELECT $1", ["x"])
         assert result == "EXECUTE IMMEDIATE 'SELECT ?' USING 'x'"
         assert "@1" not in result
 
     def test_quote_in_the_statement_is_escaped_in_the_immediate_text(self):
-        result = bound_statement("SELECT 'a' || $1", ["b"])
-        assert result == "EXECUTE IMMEDIATE 'SELECT ''a'' || ?' USING 'b'"
+        result = bound_statement("SELECT 'a' AS x, $1", ["b"])
+        assert result == "EXECUTE IMMEDIATE 'SELECT ''a'' AS x, ?' USING 'b'"

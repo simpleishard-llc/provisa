@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Suivi automatique des clés étrangères",
         "help": "Indique si l'enregistrement d'une table enregistre aussi ses clés étrangères comme relations."
+      },
+      "check_interval": {
+        "label": "Intervalle des vérifications de relations",
+        "help": "La fréquence à laquelle les vérifications de relations de chaque organisation s'exécutent selon un calendrier : noms dont les relations divergent sur le type, clés de recherche répétées ou manquantes, cycles dans une hiérarchie et enfant avec deux parents. Context Health affiche les décomptes de la dernière exécution planifiée ; lire Context Health exécute aussi les vérifications immédiatement, en tant que lecteur."
       }
     },
     "grpc": {
@@ -762,9 +766,9 @@
         "label": "Délai d'inactivité d'un bac à sable de démo",
         "help": "Un bac à sable de démo que personne n'a utilisé depuis ce délai est supprimé, avec tout son contenu."
       },
-      "demo_stores_linger": {
-        "label": "Stockages d'une démo conservés après usage",
-        "help": "Durée pendant laquelle les bases de données d'une démo restent actives après la fermeture de son dernier bac à sable. Rouverte avant, elle s'ouvre aussitôt ; ensuite, elles sont arrêtées et le visiteur suivant attend qu'elles démarrent."
+      "telemetry_retention_days": {
+        "label": "Traces des démos conservées",
+        "help": "Pendant combien de jours les traces de chaque sandbox et de chaque modèle de démo (ce que rapportent ses tables d'exploitation) sont conservées. Les jours plus anciens sont supprimés, un jour à la fois."
       },
       "ai_base_url": {
         "label": "Point de terminaison IA du bac à sable",

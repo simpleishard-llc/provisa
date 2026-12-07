@@ -11,7 +11,11 @@
 // REQ-2365 (editor): beneath the MultiSelect of explicitly chosen roles, a read-only line
 // "Also admits N roles through inheritance" that expands to list them; absent when there are none.
 
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
+// REQ-2277 rule 6: each role name links to its role for a viewer who opens Roles (EntityLink).
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config"] }),
+}));
 import { fireEvent, render, screen } from "../../test-utils/render";
 import "../../i18n";
 import { RestrictedToInherited } from "../RestrictedToInherited";
@@ -95,5 +99,17 @@ describe("RestrictedToInherited", () => {
     render(<RestrictedToInherited value={[]} roles={ROLES} testId="ri" />);
     expect(screen.queryByTestId("ri")).toBeNull();
     expect(screen.queryByTestId("ri-summary")).toBeNull();
+  });
+
+  it("links each inherited role to that role (REQ-2277 rule 6)", () => {
+    render(<RestrictedToInherited value={["analyst"]} roles={ROLES} testId="ri" />);
+    fireEvent.click(screen.getByTestId("ri-toggle"));
+    const links = [...screen.getByTestId("ri-list").querySelectorAll("a")];
+    expect(links.map((a) => a.textContent).sort()).toEqual([
+      "emea_analyst",
+      "eu_finance",
+      "finance_analyst",
+    ]);
+    expect(links.every((a) => a.getAttribute("href")?.startsWith("/security/roles"))).toBe(true);
   });
 });

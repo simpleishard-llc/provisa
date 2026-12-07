@@ -84,7 +84,7 @@ def _route(sql: str, fresh: list[MVDefinition]):
     """``sql`` -- governed, catalog-physical -- through the optimize stage's view rewrite: the
     view that answers it, or None."""
     from provisa.compiler.sql_types import CompilationContext
-    from provisa.mv.view_reinject import reinject
+    from tests.sql_text import reinject
 
     return reinject(sql, fresh, CompilationContext())
 
@@ -164,7 +164,8 @@ class _FakeConn(RegisteredNames):
         self.snapshot = snapshot
         self.queries: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         self.queries.append(sql)

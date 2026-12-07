@@ -14,8 +14,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
+
+import sqlglot.expressions as exp
 
 from provisa.mv.bitemporal import BitemporalSpec
+from provisa.mv.store_sql import store_table
+
+if TYPE_CHECKING:
+    from sqlglot import exp
 
 # Requirements: REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ-235
 
@@ -91,6 +98,15 @@ class TableIdentity:  # REQ-939
     @property
     def label(self) -> str:
         return f"{self.source_id}/{self.schema_name}.{self.table_name}"
+
+
+def stored_table(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> exp.Table:
+    """:func:`stored_table_ref` as a table node, each part a quoted identifier (REQ-913)."""
+    return exp.Table(
+        this=exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(catalog, quoted=True) if catalog_qualified else None,
+    )
 
 
 def stored_table_ref(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> str:
@@ -252,6 +268,17 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
             self.target_table = f"mv_{self.id.replace('-', '_')}"
         if self.tenant_id is not None:
             self.target_schema = f"{self.tenant_id}_mv"
+
+    def stored_table(self) -> exp.Table:
+        """The table the view is stored in, as the engine names it (:meth:`stored_ref`), as a
+        table node: each part a quoted identifier."""
+        assert self.target_table is not None  # set by __post_init__
+        return store_table(
+            self.target_catalog,
+            self.target_schema,
+            self.target_table,
+            catalog_qualified=self.target_catalog_qualified,
+        )
 
     def stored_ref(self) -> str:
         """The table the view is stored in, as the engine names it."""

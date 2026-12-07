@@ -23,17 +23,14 @@ After extraction, remaining $N references are renumbered contiguously.
 
 from __future__ import annotations
 
-import functools
 import re
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 _NF_PREFIX = "_nf_"
-_PARAM_RE = re.compile(r"\$(\d+)")
 
 
 def _flatten_and(expr: exp.Expr) -> list[exp.Expr]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -185,10 +182,11 @@ class JoinKey:
     """The read that gives a parameter its values, one call for each distinct value (REQ-1986):
     the column a join's equality names, read from its table as the statement reads it (under
     that table's own conditions), or the rows of an ``IN (SELECT ...)``. ``query`` is that read
-    as a governed statement of one column, ``key``; ``label`` names it; ``listed`` is whether it
-    lists the values outright (IN), so nothing of the condition is left to apply."""
+    as a governed statement of one column, ``key``, a tree (REQ-913) its reader copies before
+    changing; ``label`` names it; ``listed`` is whether it lists the values outright (IN), so
+    nothing of the condition is left to apply."""
 
-    query: str
+    query: exp.Select  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     label: str
     listed: bool = False
 
@@ -209,12 +207,12 @@ class _Read:
 class Bound:
     """A statement with its tables' parameters bound (:func:`bind_parameters`).
 
-    ``sql`` and ``params``: the statement and its bound values with the assignments taken out.
+    ``tree`` and ``params``: the statement and its bound values with the assignments taken out.
     ``nf_args``: the arguments of the statement's one parameterized read, by bare parameter name,
     when it has one read under one set of arguments. ``reads``: otherwise each call the statement
     makes, named for itself (``<table>__nf<k>``), as (the table it reads, its arguments)."""
 
-    sql: str
+    tree: exp.Expr
     params: list[Any]
     nf_args: dict[str, Any]
     reads: dict[str, tuple[str, dict[str, Any]]]
@@ -289,7 +287,6 @@ class _Binder:
         self.cap = cap
         self.relations = {id(r.table): r for r in relations(ast)}
         self.reads: list[_Read] = []
-        self.changed = False
         # The conditions that only assign values: taken out of the statement once bound.
         self.assigning: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for select in ast.find_all(exp.Select):
@@ -376,7 +373,6 @@ class _Binder:
             if target is not None:
                 _expose_landed(self.ast, column, target)
                 column.set("this", exp.to_identifier(target, quoted=True))
-                self.changed = True
         return [{}]
 
     def _branches(self, cond: exp.Expr, select: exp.Select) -> list[dict]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -472,7 +468,7 @@ class _Binder:
                 ),
             )
         )
-        return JoinKey(keys.sql(dialect="postgres"), "IN (SELECT ...)", listed=True)
+        return JoinKey(keys, "IN (SELECT ...)", listed=True)
 
     def _owner(self, column: exp.Column, select: exp.Select) -> exp.Select | None:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The SELECT whose FROM holds the table ``column`` is read from (``_source``)."""
@@ -514,7 +510,7 @@ class _Binder:
         )
         for cond in self._own_conditions(source, owner, table if owner is select else None):
             keys = keys.where(cond)
-        return JoinKey(keys.sql(dialect="postgres"), f"{source.name}.{other.name}")
+        return JoinKey(keys, f"{source.name}.{other.name}")
 
     def _own_conditions(
         self,
@@ -589,7 +585,7 @@ class _Binder:
 
     def _read_joins(self, select: exp.Select) -> list[tuple[tuple[int, str, str], JoinKey]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """A parameter ``select`` keys a relationship field's grouped read by
-        (``sql_selection.rel_read``, #362): the read is LEFT JOINed on ``r._keyN = t0.k`` and
+        (``sql_selection.grouped_read``, #362): the read is LEFT JOINed on ``r._keyN = t0.k`` and
         ``select`` projects the parameter as ``_keyN``. That equality is the join's: the
         parameter takes the distinct values of ``t0.k`` under ``t0``'s own conditions, as the
         correlated equality the read replaced gave it. Each as ((read, parameter key), join)."""
@@ -860,7 +856,7 @@ def _take_out(cond: exp.Expr) -> None:  # pyright: ignore[reportPrivateImportUsa
 
 
 def bind_parameters(
-    sql: str,
+    tree: exp.Expr,
     params: list[Any],
     parameters: Collection[str] | Mapping[str, str],
     frozen: Mapping[str, str | None] | None = None,
@@ -868,7 +864,8 @@ def bind_parameters(
     real: Collection[str] | Mapping[str, str | None] = (),
     cap: int | None = None,
 ) -> "_Binding":  # REQ-1986, REQ-301, REQ-2031
-    """Read what a statement (postgres dialect) assigns its tables' parameters.
+    """Read what the statement ``tree`` assigns its tables' parameters. The binding changes
+    ``tree`` in place (REQ-913): a caller that reads it on afterwards hands over a copy.
 
     ``parameters`` are the parameter columns of the statement's context
     (``CompilationContext.native_filter_columns``), each with its IR type where known: only a
@@ -898,29 +895,27 @@ def bind_parameters(
 
     Returns a binding: ``joins`` are the columns whose distinct values it needs, and
     ``bound(keys)`` the statement with every call in place (:class:`Bound`)."""
-    return _Binding(sql, params, parameters, frozen, real, cap)
+    return _Binding(tree, params, parameters, frozen, real, cap)
 
 
 class _Binding:
     def __init__(
         self,
-        sql: str,
+        tree: exp.Expr,
         params: list[Any],
         parameters: Collection[str] | Mapping[str, str],
         frozen: Mapping[str, str | None] | None,
         real: Collection[str] | Mapping[str, str | None],
         cap: int | None,
     ) -> None:
-        self._sql = sql
+        self._tree = tree
         self._params = params
         self._binder: _Binder | None = None
-        self._changed = False
         # A statement that names no ``_nf_`` column has nothing to bind: a parameter's column
-        # name starts with the prefix, and that name is in the text.
-        if _NF_PREFIX not in sql:
+        # name starts with the prefix.
+        if not any(c.name.startswith(_NF_PREFIX) for c in tree.find_all(exp.Column)):
             return
-        # Parse failure must fail loud: returning the input would skip the binding.
-        ast = sqlglot.parse_one(sql, dialect="postgres")
+        ast = tree
         landed = {k.lower(): v for k, v in (frozen or {}).items()}
         for column in [
             c
@@ -937,7 +932,6 @@ class _Binding:
                 )
             _expose_landed(ast, column, target)
             column.set("this", exp.to_identifier(target, quoted=True))
-            self._changed = True
         types = parameters if isinstance(parameters, Mapping) else {}
         known = {p.lower() for p in parameters if p.startswith(_NF_PREFIX)} - set(landed)
         self._landed = set(landed)
@@ -960,13 +954,12 @@ class _Binding:
     def bound(self, keys: Mapping[JoinKey, list[Any]] | None = None) -> Bound:
         binder = self._binder
         if binder is None:
-            return Bound(self._sql, self._params, {}, {})
+            return Bound(self._tree, self._params, {}, {})
         if not binder.reads:
-            dropped = _drop_unread_parameters(binder.ast, binder.known | self._landed)
-            stamped = binder.stamp_unasked()
-            changed = self._changed or binder.changed or dropped or stamped
-            sql = binder.ast.sql(dialect="postgres") if changed else self._sql
-            return Bound(sql, self._params, {}, {})
+            # The statement is changed in place, if at all (REQ-913).
+            _drop_unread_parameters(binder.ast, binder.known | self._landed)
+            binder.stamp_unasked()
+            return Bound(binder.ast, self._params, {}, {})
         nf_args, reads = binder.apply(keys or {})
         _drop_unread_parameters(binder.ast, self._landed)
         binder.stamp_unasked()
@@ -975,27 +968,27 @@ class _Binding:
             int(str(p.this)) for p in binder.ast.find_all(exp.Parameter) if str(p.this).isdigit()
         }
         gone = {i for i in range(1, len(self._params) + 1) if i not in left}
-        clean_sql = binder.ast.sql(dialect="postgres")
         if not gone:
-            return Bound(clean_sql, self._params, nf_args, reads)
+            return Bound(binder.ast, self._params, nf_args, reads)
         clean_params = [v for i, v in enumerate(self._params, 1) if i not in gone]
+        # The values left are numbered again in order, on the statement's parameter nodes.
         renumber = {old: new for new, old in enumerate(sorted(left), 1)}
-        clean_sql = _PARAM_RE.sub(
-            lambda m: f"${renumber.get(int(m.group(1)), int(m.group(1)))}", clean_sql
-        )
-        return Bound(clean_sql, clean_params, nf_args, reads)
+        for placeholder in binder.ast.find_all(exp.Parameter):
+            if str(placeholder.this).isdigit():
+                placeholder.set("this", exp.Literal.number(renumber[int(str(placeholder.this))]))
+        return Bound(binder.ast, clean_params, nf_args, reads)
 
 
 def extract_nf_args(
-    sql: str,
+    tree: exp.Expr,
     params: list[Any],
     parameters: Collection[str] | Mapping[str, str],
     frozen: Mapping[str, str | None] | None = None,
-) -> tuple[str, list[Any], dict[str, Any]]:  # REQ-301, REQ-1986, REQ-2031
-    """:func:`bind_parameters` for a statement that makes one call: (its SQL, its bound values,
+) -> tuple[exp.Expr, list[Any], dict[str, Any]]:  # REQ-301, REQ-1986, REQ-2031
+    """:func:`bind_parameters` for a statement that makes one call: (its tree, its bound values,
     its arguments by bare parameter name). A statement that makes several, or joins on a
     parameter, is not one call and is refused here: its caller binds it whole."""
-    binding = bind_parameters(sql, params, parameters, frozen)
+    binding = bind_parameters(tree, params, parameters, frozen)
     if binding.joins:
         raise ValueError("a join on a parameter is bound by the statement's pipeline")
     bound = binding.bound()
@@ -1003,27 +996,18 @@ def extract_nf_args(
         raise ValueError(
             "a statement that makes several calls is bound by the statement's pipeline"
         )
-    return bound.sql, bound.params, bound.nf_args
+    return bound.tree, bound.params, bound.nf_args
 
 
-@functools.lru_cache(maxsize=4096)
-def _table_names(sql: str) -> tuple[str, ...]:
-    ast = sqlglot.parse_one(sql, dialect="postgres")
-    return tuple(tbl.name for tbl in ast.find_all(exp.Table) if tbl.name)
+def find_api_table_names(tree: exp.Expr) -> list[str]:  # REQ-599, REQ-913
+    """Return the table names the statement ``tree`` references, in the order it names them."""
+    return [tbl.name for tbl in tree.find_all(exp.Table) if tbl.name]
 
 
-def find_api_table_names(sql: str) -> list[str]:  # REQ-599
-    """Return table names referenced in FROM/JOIN clauses of a SQL string. A function of the text
-    alone, asked on every execution of a statement (``would_materialize_optimize``), so the parse
-    is kept per text."""
-    return list(_table_names(sql))
-
-
-def left_join_table_names(sql: str) -> set[str]:  # REQ-599
-    """Return table names that appear in LEFT JOIN clauses."""
-    ast = sqlglot.parse_one(sql, dialect="postgres")
+def left_join_table_names(tree: exp.Expr) -> set[str]:  # REQ-599, REQ-913
+    """Return the table names the statement ``tree`` reads in LEFT JOIN clauses."""
     names: set[str] = set()
-    for join in ast.find_all(exp.Join):
+    for join in tree.find_all(exp.Join):
         if join.side and join.side.upper() == "LEFT":
             for tbl in join.find_all(exp.Table):
                 if tbl.name:
@@ -1031,11 +1015,9 @@ def left_join_table_names(sql: str) -> set[str]:  # REQ-599
     return names
 
 
-def drop_joined_table(sql: str, table_name: str) -> str:  # REQ-264
-    """Remove any JOIN for *table_name* (any join type) and NULL-out its SELECT-list columns."""
-    # Parse failure must fail loud: returning input skips the REQ-264 governance transform.
-    tree = sqlglot.parse_one(sql, dialect="postgres")
-
+def drop_joined_table(tree: exp.Expr, table_name: str) -> exp.Expr:  # REQ-264, REQ-913
+    """Remove any JOIN for *table_name* (any join type) from the statement ``tree`` and NULL-out
+    its SELECT-list columns, in place; the statement returned is ``tree``."""
     for select in tree.find_all(exp.Select):
         joins = select.args.get("joins") or []
         pruned_aliases: set[str] = set()
@@ -1072,11 +1054,7 @@ def drop_joined_table(sql: str, table_name: str) -> str:  # REQ-264
                     new_exprs.append(expr)
             select.set("expressions", new_exprs)
 
-    return tree.sql(dialect="postgres")
-
-
-# Keep old name as alias for callers that imported it before the rename.
-drop_left_join_table = drop_joined_table
+    return tree
 
 
 def _union_arms(union: exp.Union) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -1121,8 +1099,12 @@ def _keep_column_names(arm: exp.Expression, names_from: exp.Expression) -> exp.E
     return arm.select(*renamed, append=False)
 
 
-def drop_union_branches_for_table(sql: str, table_name: str) -> str:  # REQ-599, REQ-1661
-    """Remove every UNION branch whose FROM clause references *table_name*.
+def drop_union_branches_for_table(
+    tree: exp.Expr, table_name: str
+) -> exp.Expr:  # REQ-599, REQ-1661, REQ-913
+    """Remove every UNION branch whose FROM clause references *table_name* from the statement
+    ``tree``, in place; the statement returned is its root (a new node when the root union itself
+    lost branches), and ``tree`` when nothing was dropped.
 
     Works at any nesting depth (including inside CTEs).  Used when a GQL-remote
     table with unsatisfied required_args cannot be dropped as a JOIN. A union whose every arm
@@ -1131,8 +1113,6 @@ def drop_union_branches_for_table(sql: str, table_name: str) -> str:  # REQ-599,
     table stays in the statement and ``apply_dropped_tables`` refuses the read naming it (#312).
     A recursive arm is dropped like any branch; the walk keeps the rows that never read the table.
     """
-    # Parse failure must fail loud: returning input skips the union-branch governance transform.
-    tree = sqlglot.parse_one(sql, dialect="postgres")
 
     def _has_from_table(select: exp.Select) -> bool:  # pyright: ignore[reportPrivateImportUsage]
         return any(t.name == table_name for t in select.find_all(exp.Table))
@@ -1206,14 +1186,16 @@ def drop_union_branches_for_table(sql: str, table_name: str) -> str:  # REQ-599,
             union.replace(replacement)
 
     if not modified:
-        return sql
+        return tree
     for with_ in root.find_all(exp.With):
         if with_.args.get("recursive") and not any(_self_referencing(c) for c in with_.expressions):
             with_.set("recursive", False)
-    return root.sql(dialect="postgres")
+    return root
 
 
-def apply_dropped_tables(sql: str, dropped: dict[str, list[str]]) -> str:  # REQ-599
+def apply_dropped_tables(
+    tree: exp.Expr, dropped: dict[str, list[str]]
+) -> exp.Expr:  # REQ-599, REQ-913
     """Drop UNION branches for each table in *dropped*; raise the table's own reason for any
     that survive.
 
@@ -1229,17 +1211,17 @@ def apply_dropped_tables(sql: str, dropped: dict[str, list[str]]) -> str:  # REQ
     from provisa.core.parameter_binding import ParameterRequired
 
     for table_name, missing in dropped.items():
-        sql = drop_union_branches_for_table(sql, table_name)
-        if table_name in find_api_table_names(sql):
+        tree = drop_union_branches_for_table(tree, table_name)
+        if table_name in find_api_table_names(tree):
             raise ParameterRequired(table_name, missing)
-    return sql
+    return tree
 
 
-def where_referenced_tables(sql: str) -> set[str]:  # REQ-599
-    """Return table names (or aliases) that appear in WHERE predicates (not JOIN ON conditions)."""
-    ast = sqlglot.parse_one(sql, dialect="postgres")
+def where_referenced_tables(tree: exp.Expr) -> set[str]:  # REQ-599, REQ-913
+    """Return the table names (or aliases) the statement ``tree`` names in WHERE predicates (not
+    JOIN ON conditions)."""
     names: set[str] = set()
-    for where in ast.find_all(exp.Where):
+    for where in tree.find_all(exp.Where):
         for col in where.find_all(exp.Column):
             tbl = col.table
             if tbl:

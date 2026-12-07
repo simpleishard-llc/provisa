@@ -21,6 +21,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult
 from provisa.mv import refresh as refresh_mod
@@ -28,18 +29,26 @@ from provisa.mv.bitemporal import (
     MODE_DELTA,
     WATERMARK_COLUMN,
     AsOf,
-    append_sql,
-    create_sql,
+    append_trees,
+    create_tree,
     declared_spec,
     request_as_of,
-    view_read_sql,
+    timestamp_node,
+    view_read,
 )
 from provisa.mv.bitemporal_inherit import inherited_spec
-from provisa.mv.bitemporal_tables import VersionedTable, version_read_sql
+from provisa.mv.bitemporal_tables import VersionedTable, version_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.refresh import _target_ref, refresh_failure, refresh_mv
 from provisa.mv.registry import MVRegistry
-from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
+from sqlglot import exp
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 pytestmark = pytest.mark.unit
 
@@ -85,7 +94,7 @@ def test_a_view_grouping_one_versioned_table_inherits_its_versions():
     )
     assert spec.inherited is not None
     assert (spec.inherited.ref, spec.inherited.valid_time, spec.inherited.recorded_time) == (
-        '"fin"."payments"',
+        ("fin", "payments"),
         "business_date",
         "updated_at",
     )
@@ -146,7 +155,7 @@ def test_a_view_otherwise_inherits_nothing(sql, tables):
 # ── a stand-in engine over DuckDB ───────────────────────────────────────────────────────────
 
 
-class DuckEngine:
+class DuckEngine(RendersTrees):
     engine = SimpleNamespace(catalog_qualified=True)
     dialect = "duckdb"
     native_store = "duckdb"
@@ -155,13 +164,14 @@ class DuckEngine:
         self.con = con
         self.fail_upserts = False
 
-    def engine_physical(self, sql):
-        return sql
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql
 
-    async def execute_engine(self, sql: str, *_a, **_k) -> QueryResult:
+    async def execute_engine(self, statement, *_a, **_k) -> QueryResult:
+        sql = self.ran(statement)
         if self.fail_upserts and sql.startswith("INSERT") and WATERMARK_COLUMN in sql:
             raise RuntimeError("the store refused the append")
         cur = self.con.execute(sql)
@@ -195,7 +205,8 @@ class World:
             "business_date DATE, updated_at TIMESTAMP, amount INT)"
         )
         self.add(*_INITIAL)
-        latest = version_read_sql('"fin"."payments_log"', _VERSIONED, _PAYMENT_COLUMNS, None)
+        log = exp.table_("payments_log", db="fin", quoted=True)
+        latest = version_read(log, _VERSIONED, _PAYMENT_COLUMNS, None).sql(dialect="duckdb")
         self.con.execute(f"CREATE VIEW fin.payments AS {latest}")
         self.engine = DuckEngine(self.con)
         self.registry = MVRegistry()
@@ -213,8 +224,9 @@ class World:
         )
         self.registry.register(self.mv)
         self.target = _target_ref(self.mv)
-        self._stamps = iter(f"TIMESTAMP '{s}'" for s in (S1, S2, S3, S4))
-        monkeypatch.setattr(refresh_mod, "_now_ts_literal", lambda: next(self._stamps))
+        self._stamps = iter(dt.datetime.fromisoformat(s) for s in (S1, S2, S3, S4))
+        # The wall clock a live refresh stamps with; a sealed build stamps its calendar's close.
+        monkeypatch.setattr(refresh_mod, "_now", lambda: next(self._stamps))
 
         async def _execute_plan(plan):
             cur = self.con.execute(plan.physical_sql)
@@ -243,7 +255,7 @@ class World:
     def read(self, as_of: str | None = None, as_recorded: str | None = None) -> set[tuple]:
         key = request_as_of(as_of, as_recorded)
         travel = AsOf.from_key(key) if key else None
-        sql = view_read_sql(self.target, self.mv.bitemporal, travel)
+        sql = _read_sql(self.target, self.mv.bitemporal, travel)
         return set(
             self.con.execute(
                 f"SELECT store, CAST(business_date AS VARCHAR), total FROM ({sql}) t"
@@ -426,7 +438,7 @@ async def test_an_inherited_views_as_of_reads_on_its_valid_time(history):
 async def test_an_inherited_views_range_answers_every_version_valid_within_it(history):
     key = request_as_of("2026-10-02/2026-10-04", None)
     assert key is not None
-    sql = view_read_sql(history.target, history.mv.bitemporal, AsOf.from_key(key))
+    sql = _read_sql(history.target, history.mv.bitemporal, AsOf.from_key(key))
     rows = history.con.execute(
         f"SELECT store, CAST(business_date AS VARCHAR), total FROM ({sql}) t "
         "ORDER BY business_date, recorded_at"
@@ -488,16 +500,17 @@ def declared():
     for i, (rows, stamp) in enumerate(steps):
         con.execute("DELETE FROM base")
         con.executemany("INSERT INTO base VALUES (?, ?, ?, ?)", rows)
-        now = f"TIMESTAMP '{stamp}'"
+        now = timestamp_node(dt.datetime.fromisoformat(stamp))
+        trades, log = sqlglot.parse_one(_TRADES), exp.to_table("log")
         if i == 0:
-            con.execute(create_sql("log", _TRADES, spec, now))
+            con.execute(create_tree(log, trades, spec, now).sql(dialect="duckdb"))
         else:
-            for stmt in append_sql("log", _TRADES, spec, _TRADE_COLS, now, "duckdb"):
-                con.execute(stmt)
+            for stmt in append_trees(log, trades, spec, _TRADE_COLS, now):
+                con.execute(stmt.sql(dialect="duckdb"))
 
     def read(as_of=None, as_recorded=None) -> set[tuple]:
         key = request_as_of(as_of, as_recorded)
-        sql = view_read_sql("log", spec, AsOf.from_key(key) if key else None)
+        sql = _read_sql("log", spec, AsOf.from_key(key) if key else None)
         return set(con.execute(f"SELECT trade_id, qty FROM ({sql}) t").fetchall())
 
     return read

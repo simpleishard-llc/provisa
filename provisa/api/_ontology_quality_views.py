@@ -134,16 +134,18 @@ ONTOLOGY_QUALITY_VIEWS: dict[str, str] = {
         related AS (
             SELECT term_id, COUNT(*) AS n
             FROM (SELECT from_term_id AS term_id FROM glossary_term_edges
-                  WHERE rel_type = 'RELATED_TO'
+                  WHERE rel_type = 'RELATED_TO' AND status = 'confirmed'
                   UNION ALL
-                  SELECT to_term_id FROM glossary_term_edges WHERE rel_type = 'RELATED_TO') x
+                  SELECT to_term_id FROM glossary_term_edges
+                  WHERE rel_type = 'RELATED_TO' AND status = 'confirmed') x
             GROUP BY term_id
         ),
         linked AS (
             SELECT term_id, COUNT(*) AS n
             FROM (SELECT from_term_id AS term_id FROM glossary_term_edges
+                  WHERE status = 'confirmed'
                   UNION ALL
-                  SELECT to_term_id FROM glossary_term_edges) x
+                  SELECT to_term_id FROM glossary_term_edges WHERE status = 'confirmed') x
             GROUP BY term_id
         )
         SELECT CAST(t.id AS TEXT) || ':' || COALESCE(td.domain_id, '') AS id,
@@ -176,6 +178,7 @@ ONTOLOGY_QUALITY_VIEWS: dict[str, str] = {
     """,
     # The unresolved placeholders: each RELATED_TO edge, once per domain of either end, and each
     # in-service term whose only links are RELATED_TO.
+    # REQ-2281 rule 2: a proposed edge is not a placeholder.
     "ontology_placeholders": f"""
         CREATE OR REPLACE VIEW ontology_placeholders AS
         WITH RECURSIVE {_STEWARD_OF_CTE}
@@ -183,7 +186,8 @@ ONTOLOGY_QUALITY_VIEWS: dict[str, str] = {
             SELECT DISTINCT e.id AS edge_id, td.domain_id
             FROM glossary_term_edges e
             LEFT JOIN term_domain td ON td.term_id IN (e.from_term_id, e.to_term_id)
-            WHERE e.rel_type = 'RELATED_TO'
+            -- A proposed edge waits on the term edge list, not here.
+            WHERE e.rel_type = 'RELATED_TO' AND e.status = 'confirmed'
         )
         SELECT 'edge:' || CAST(e.id AS TEXT) || ':' || COALESCE(ed.domain_id, '') AS id,
                'related_to_edge' AS placeholder, e.id AS edge_id,

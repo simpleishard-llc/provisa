@@ -344,10 +344,11 @@ class _GeneratedRows:
         from provisa.federation.replica_source import _bounded
 
         # The system's own statement: it reads nothing, it generates (REQ-1760 pins it).
+        statement = self._engine.bound(self._engine.authored(self._sql), ())
         _schema, stream = self._engine.execute_engine_stream(
-            self._sql,
+            statement,
             authorization=SystemAuth(
-                mint_system_token(), reason=f"synthetic:{self._label}", expected_sql=self._sql
+                mint_system_token(), reason=f"synthetic:{self._label}", expected_sql=statement.text
             ),
         )
         try:
@@ -364,11 +365,13 @@ def _count_rows(state: Any, plan: Any) -> int:
     from provisa.synthetic.generate import children_count_sql
 
     engine_rt = state.federation_engine
-    sql = children_count_sql(plan, engine_rt.engine.name)
+    statement = engine_rt.bound(
+        engine_rt.authored(children_count_sql(plan, engine_rt.engine.name)), ()
+    )
     _schema, stream = engine_rt.execute_engine_stream(
-        sql,
+        statement,
         authorization=SystemAuth(
-            mint_system_token(), reason=f"synthetic:{plan.name}:count", expected_sql=sql
+            mint_system_token(), reason=f"synthetic:{plan.name}:count", expected_sql=statement.text
         ),
     )
     try:
@@ -693,10 +696,11 @@ def _engine_rows(state: Any, sql: str, label: str) -> list[tuple]:
     from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
     engine_rt = state.federation_engine
+    statement = engine_rt.bound(engine_rt.authored(sql), ())
     _schema, stream = engine_rt.execute_engine_stream(
-        sql,
+        statement,
         authorization=SystemAuth(
-            mint_system_token(), reason=f"synthetic:{label}", expected_sql=sql
+            mint_system_token(), reason=f"synthetic:{label}", expected_sql=statement.text
         ),
     )
     try:
@@ -1231,11 +1235,15 @@ def _condition_entries(state: Any, planned: list[PlannedTable]) -> list[dict]:
     for p in planned:
         if not p.plan.conditions:
             continue
-        sql = condition_counts_sql(p.plan, engine_rt.engine.name)
+        statement = engine_rt.bound(
+            engine_rt.authored(condition_counts_sql(p.plan, engine_rt.engine.name)), ()
+        )
         _schema, stream = engine_rt.execute_engine_stream(
-            sql,
+            statement,
             authorization=SystemAuth(
-                mint_system_token(), reason=f"synthetic:{p.plan.name}:conditions", expected_sql=sql
+                mint_system_token(),
+                reason=f"synthetic:{p.plan.name}:conditions",
+                expected_sql=statement.text,
             ),
         )
         try:

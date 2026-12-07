@@ -188,7 +188,8 @@ def test_inverse_declarations_are_one_join():
 
 
 def test_a_junctions_types_are_each_a_join():
-    via = JunctionMapping("c", "s", "edges", "Edges", ("a",), ("b",), "kind", "KIND_OF")
+    pair = ((("integer", "integer")),)
+    via = JunctionMapping("c", "s", "edges", "Edges", ("a",), ("b",), pair, pair, "kind", "KIND_OF")
     one = dataclasses.replace(_rel("T", "T", "id", "id"), rel_type="KIND_OF", via=via)
     two = dataclasses.replace(
         one, rel_type="PART_OF", via=dataclasses.replace(via, type_value="PART_OF")

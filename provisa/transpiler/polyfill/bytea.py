@@ -34,6 +34,7 @@ Every other dialect keeps what it had (function_macros' forms, and engine_refusa
 from __future__ import annotations
 
 import base64
+import functools
 import string
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -44,8 +45,15 @@ from provisa.transpiler.pg_literals import values_cast
 from provisa.transpiler.polyfill import trino
 from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.matching import graft
-from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
-from provisa.transpiler.polyfill.numbers import ch_fail
+from provisa.transpiler.polyfill.notation import (
+    Refusal,
+    Refused,
+    Rewrite,
+    replacement,
+    rule_dialect,
+)
+from provisa.transpiler.polyfill.numbers import ch_fail, ch_raised
+from provisa.transpiler.polyfill.templates import fill
 
 FAMILY = "bytea on ClickHouse"
 
@@ -164,7 +172,17 @@ def _at_least_one(argument: exp.Expr) -> bool:
 # --- the forms --------------------------------------------------------------------------------
 
 
+#: What a row's form is: a constant form's text, or a tree of rule holes ($a ...) that holds a
+#: value the statement writes; None where the row does not read the arguments.
+_Form = str | exp.Expr | None
+#: The rule dialect a form of rule holes is read in (ClickHouse's, ``$`` a hole's sign).
+_RULES = rule_dialect(_CLICKHOUSE)
+# REQ-913: template a NULL of a bytea, of constant pieces
+_BYTES_NULL = f"CAST(NULL AS {_BYTES})"
+
+
 def _raise(sqlstate: str, message: str, held: str) -> str:
+    # REQ-913: template bytea forms of constant pieces, authored once
     return f"CAST({ch_fail(sqlstate, message).format(condition='1')} AS {held})"
 
 
@@ -173,39 +191,51 @@ _LENGTH = "negative substring length not allowed"
 _RANGE = "integer out of range"
 _BIT = "new bit must be 0 or 1"
 
+# REQ-913: template bytea forms of constant pieces, authored once
 _LENGTH_OF = f"CAST(length($a) AS {_INT})"
 _BYTE_AT = "reinterpretAsUInt8(substring($a, {at}, 1))"
 
 
+@functools.cache
 def _trimmed(side: str) -> str:
     """btrim, ltrim and rtrim: the value less each byte of the set at its start, its end or both."""
     a, b = "ifNull($a, '')", "ifNull($b, '')"
+    # REQ-913: template bytea forms of constant pieces, authored once
     split = f"splitByString('', {a})"
+    # REQ-913: template bytea forms of constant pieces, authored once
     kept = f"{_BYTE} -> position({b}, {_BYTE}) = 0"
+    # REQ-913: template bytea forms of constant pieces, authored once
     first = f"arrayFirstIndex({kept}, {split})"
+    # REQ-913: template bytea forms of constant pieces, authored once
     last = f"arrayFirstIndex({kept}, arrayReverse({split}))"
+    # REQ-913: template bytea forms of constant pieces, authored once
     body = {
         "both": f"if({first} = 0, '', substring({a}, {first}, length({a}) - {last} - {first} + 2))",
         "leading": f"if({first} = 0, '', substring({a}, {first}))",
         "trailing": f"if({last} = 0, '', substring({a}, 1, length({a}) - {last} + 1))",
     }[side]
+    # REQ-913: template bytea forms of constant pieces, authored once
     return f"if($a IS NULL OR $b IS NULL, CAST(NULL AS {_BYTES}), {body})"
 
 
 def _outside(count: str) -> str:
+    # REQ-913: template bytea forms of constant pieces, authored once
     return f"$n < 0 OR $n >= {count}"
 
 
+# REQ-913: template bytea forms of constant pieces, authored once
 _GET_BIT = (
     f"CASE WHEN {_outside('length($a) * 8')} THEN {_raise('2202E', _INDEX, _INT)} "
     f"ELSE CAST(bitAnd(bitShiftRight({_BYTE_AT.format(at='intDiv($n, 8) + 1')}, bitAnd($n, 7)), 1) "
     f"AS {_INT}) END"
 )
+# REQ-913: template bytea forms of constant pieces, authored once
 _GET_BYTE = (
     f"CASE WHEN {_outside('length($a)')} THEN {_raise('2202E', _INDEX, _INT)} "
     f"ELSE CAST({_BYTE_AT.format(at='$n + 1')} AS {_INT}) END"
 )
 _BIT_OF = "bitShiftLeft(toUInt8(1), bitAnd($n, 7))"
+# REQ-913: template bytea forms of constant pieces, authored once
 _SET_BIT = (
     f"CASE WHEN {_outside('length($a) * 8')} THEN {_raise('2202E', _INDEX, _BYTES)} "
     f"WHEN $v <> 0 AND $v <> 1 THEN {_raise('22023', _BIT, _BYTES)} "
@@ -214,6 +244,7 @@ _SET_BIT = (
     f"bitAnd({_BYTE_AT.format(at='intDiv($n, 8) + 1')}, bitNot({_BIT_OF})))), "
     "substring($a, intDiv($n, 8) + 2)) END"
 )
+# REQ-913: template bytea forms of constant pieces, authored once
 _SET_BYTE = (
     f"CASE WHEN {_outside('length($a)')} THEN {_raise('2202E', _INDEX, _BYTES)} "
     "ELSE concat(substring($a, 1, $n), char(bitAnd($v, 255)), substring($a, $n + 2)) END"
@@ -223,6 +254,7 @@ _SET_BYTE = (
 def _overlay(length: str) -> str:
     """overlay: the value to $s - 1, the other, and the value from $s + its length (byteaoverlay)."""
     end = f"$s + {length}"
+    # REQ-913: template bytea forms of constant pieces, authored once
     return (
         f"CASE WHEN {end} > 2147483647 OR {end} < -2147483648 THEN {_raise('22003', _RANGE, _BYTES)} "
         f"WHEN $s < 1 THEN {_raise('22011', _LENGTH, _BYTES)} "
@@ -233,6 +265,7 @@ def _overlay(length: str) -> str:
 #: bytea_substring: from max($s, 1), to $s + $l (none past the end, nothing before 1).
 #: A NULL start or length answers NULL (ClickHouse's greatest passes over a NULL).
 _SUBSTRING = "if($s IS NULL, NULL, substring($a, greatest($s, 1)))"
+# REQ-913: template bytea forms of constant pieces, authored once
 _SUBSTRING_FOR = (
     f"CASE WHEN $s IS NULL OR $l IS NULL THEN NULL WHEN $l < 0 THEN {_raise('22011', _LENGTH, _BYTES)} "
     "ELSE substring($a, greatest($s, 1), greatest($s + $l - greatest($s, 1), 0)) END"
@@ -313,10 +346,6 @@ _ENCODINGS = {
 }
 
 
-def _sql_string(text: str) -> str:
-    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
-
-
 # --- the rows ---------------------------------------------------------------------------------
 
 
@@ -354,7 +383,7 @@ class _Call:
 
     arguments: _Arguments
     kinds: str
-    forms: Callable[[list[exp.Expr], list[object]], str | None]
+    forms: Callable[[list[exp.Expr], list[object]], _Form]
     returns_bytes: bool = False
     #: PostgreSQL's operator of a LIKE row (~~, !~~): sqlglot's LIKE node is read by
     #: :func:`_operator_reads`, as PostgreSQL resolves an operator of a bytea.
@@ -473,7 +502,12 @@ def _rewrite(
         holes = dict(zip("abcd", args))
         # ClickHouse's hex of a form is the bytes' digits: transpile.clickhouse_semantics writes
         # sqlglot's Hex as to_hex's, its leading zeros dropped.
-        tree = replacement(form, dialect, _holes_pattern(len(args))).copy().transform(_own_hex)
+        written_form = (
+            form
+            if isinstance(form, exp.Expr)
+            else replacement(form, dialect, _holes_pattern(len(args)))
+        )
+        tree = written_form.copy().transform(_own_hex)
         written = graft(tree, holes)
         if call.returns_bytes:
             written.meta[_HELD] = True
@@ -498,9 +532,11 @@ def _holes_pattern(count: int) -> str:
     return "f(" + ", ".join("$" + h for h in "abcd"[:count]) + ")"
 
 
+@functools.cache
 def _renamed(form: str, names: str) -> str:
     """A form written of $a, $n, $v, $s, $l, $b with each the hole of its argument's place."""
     for i, name in enumerate(names):
+        # REQ-913: template bytea forms of constant pieces, authored once
         form = form.replace(f"${name}", f"${'abcd'[i]}")
     return form
 
@@ -529,41 +565,51 @@ _OPERATOR_STATED = (
 _LITERAL_STATED = " Its {} is read as the statement writes it, a literal or a NULL; one a row computes is refused by name."
 
 
-def _like(negated: bool) -> Callable[[list[exp.Expr], list[object]], str | None]:
-    def form(args: list[exp.Expr], reads: list[object]) -> str | None:
+# REQ-913: template LIKE's forms of constant pieces, authored at import
+_LIKE_NULL = f"CAST(NULL AS {_BOOL})"
+#: LIKE (False) and NOT LIKE (True) of a bytea: its hex digits matched by the pattern's regex.
+_LIKES = {
+    # REQ-913: template LIKE's forms of constant pieces, authored at import
+    negated: f"CAST({'NOT ' if negated else ''}match(hex($a), __regex) AS {_BOOL})"
+    for negated in (False, True)
+}
+
+
+def _like(negated: bool) -> Callable[[list[exp.Expr], list[object]], _Form]:
+    def form(args: list[exp.Expr], reads: list[object]) -> _Form:
         pattern = reads[1]
         if pattern is _NULL:
-            return f"CAST(NULL AS {_BOOL})"
+            return _LIKE_NULL
         assert isinstance(pattern, _Value) and pattern.written is not None
         regex = like_regex(pattern.written)
         if regex is None:
             return None
-        matched = f"match(hex($a), {_sql_string(regex)})"
-        return f"CAST({'NOT ' if negated else ''}{matched} AS {_BOOL})"
+        return fill(_LIKES[negated], _RULES, regex=exp.Literal.string(regex))
 
     return form
 
 
-def _like_escape(args: list[exp.Expr], reads: list[object]) -> str | None:
+def _like_escape(args: list[exp.Expr], reads: list[object]) -> _Form:
     pattern, escape = reads
     if pattern is _NULL or escape is _NULL:
-        return f"CAST(NULL AS {_BYTES})"
+        return _BYTES_NULL
     assert isinstance(pattern, _Value) and isinstance(escape, _Value)
     assert pattern.written is not None and escape.written is not None
     written = like_escape(pattern.written, escape.written)
     if written is None:
         return _raise("22025", "invalid escape string", _BYTES)
-    return f"unhex('{written.hex().upper()}')"
+    return fill("unhex(__hex)", _RULES, hex=exp.Literal.string(written.hex().upper()))
 
 
-def _encode(args: list[exp.Expr], reads: list[object]) -> str | None:
+def _encode(args: list[exp.Expr], reads: list[object]) -> _Form:
     named = reads[1]
     if named is _NULL:
         return "CAST(NULL AS Nullable(String))"
     assert isinstance(named, str)
     form = _ENCODINGS.get(named.lower())
     if form is None:
-        return _raise("22023", f'unrecognized encoding: "{named}"', "Nullable(String)")
+        raised = ch_raised("22023", f'unrecognized encoding: "{named}"', exp.Literal.number(1))
+        return fill("CAST(__raised AS Nullable(String))", _RULES, raised=raised)
     return form
 
 
@@ -666,6 +712,7 @@ def _like_arguments(name: str) -> _Arguments:
 #: The family's place in the grid (polyfill.GRID), which tries the rules of one function in
 #: the order of their families.
 ORDER = 360
+# REQ-913: template bytea forms of constant pieces, authored once
 FEATURES: tuple[Feature, ...] = (
     _feature(
         "octet_length(bytea)", "A bytea's number of bytes.", ("octet_length($a)",),

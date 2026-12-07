@@ -12,7 +12,7 @@ Rules on this page: 510, of which 316 are only the name of a rewrite function. A
 
 No Conformance (functions) leg runs Presto. No run has verified them: function_legs.yaml has no leg whose engine runs this dialect. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
-186 of the grid's 650 features are native on Presto and left out.
+188 of the grid's 652 features are native on Presto and left out.
 
 <table><thead><tr><th>Feature</th><th>Read polyfill</th><th>Read limitations</th><th>Write polyfill</th><th>Write limitations</th></tr></thead><tbody>
 <tr><td><strong>an array of dimensions</strong><br>cardinality, unnest and array_to_string of an array of more than one dimension: of every element, in storage order. On DuckDB as well each function that reads an array element by element, the orderings by array_cmp (elements, then dimensions) and array_cat as array.c joins arrays; the calls PostgreSQL refuses of one raise its error.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>function provisa.transpiler.polyfill.array_dimensions.of_dimensions: cardinality, unnest or array_to_string of an array of more than one dimension: of every</code></pre></td><td></td><td></td><td></td></tr>
@@ -1038,9 +1038,9 @@ refused (its error is under the limitations)</code></pre><pre><code>overlay($t::
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: overlay($t::text, $r::text, $p::integer, $n::integer). <code>0A000</code> overlay() has no form on presto</li><li>Refused: overlay($t::text, $r::text, $p::integer). <code>0A000</code> overlay() has no form on presto</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>string_to_array</strong><br>Text split at each delimiter into an array; a piece equal to a third argument is NULL.<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>string_to_array($s::text, $d::text)
 =&gt;
-refused (its error is under the limitations)</code></pre><pre><code>string_to_array($s::text, $d::text, $n::text)
+CASE WHEN $s IS NULL THEN NULL WHEN $s = &#x27;&#x27; THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) WHEN $d IS NULL THEN regexp_extract_all($s, &#x27;(?s).&#x27;) WHEN $d = &#x27;&#x27; THEN ARRAY[$s] ELSE split($s, $d) END</code></pre><pre><code>string_to_array($s::text, $d::text, $n::text)
 =&gt;
-refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: string_to_array($s::text, $d::text). <code>0A000</code> string_to_array() has no form on presto</li><li>Refused: string_to_array($s::text, $d::text, $n::text). <code>0A000</code> string_to_array() has no form on presto</li></ul></td><td></td><td></td></tr>
+transform(CASE WHEN $s IS NULL THEN NULL WHEN $s = &#x27;&#x27; THEN CAST(ARRAY[] AS ARRAY(VARCHAR)) WHEN $d IS NULL THEN regexp_extract_all($s, &#x27;(?s).&#x27;) WHEN $d = &#x27;&#x27; THEN ARRAY[$s] ELSE split($s, $d) END, _x -&gt; CASE WHEN _x = $n THEN NULL ELSE _x END)</code></pre></td><td></td><td></td><td></td></tr>
 <tr><td><strong>varchar</strong><br>Text cast to character varying of a declared length (its typmod).<br><em>Made on: no leg. Verified on: none (function_legs.yaml has no leg whose engine runs this dialect).</em></td><td><pre><code>varchar($s, $m, $e)
 =&gt;
 refused (its error is under the limitations)</code></pre><pre><code>varchar($s::name)

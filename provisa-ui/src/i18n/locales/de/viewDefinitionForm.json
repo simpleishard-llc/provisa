@@ -12,7 +12,7 @@
     "fieldMetrics": "Metriken",
     "fieldMetricsPlaceholder": "Eine oder mehrere registrierte Metriken auswählen",
     "fieldDimensions": "Dimensionen",
-    "fieldDimensionsPlaceholder": "Spalten der Metrik-Tabellen (inkl. eines Beziehungssprungs)",
+    "fieldDimensionsPlaceholder": "Die Dimensionen, nach denen die gewählten Metriken gruppiert werden können",
     "fieldFilters": "Filter",
     "fieldFiltersHelp": "Eine SQL-Bedingung pro Zeile; Bedingungen werden mit AND verknüpft.",
     "saveFailed": "Speichern fehlgeschlagen"

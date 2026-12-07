@@ -29,15 +29,15 @@ from dataclasses import dataclass, replace
 
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import END, MARK
 from provisa.transpiler import pg_forms_hash as hashing
 from provisa.transpiler import pg_type_literals as literals
 from provisa.transpiler.pg_forms_json import jsonb_text
 from provisa.transpiler.metadata_server_forms import RAISE_DIALECTS, SERVER_FORM_RAISE
+from provisa.transpiler.form_templates import fill
 from provisa.transpiler.pg_forms_types import CASTS_UNCHECKED, REFUSED, refused
 
 Forms = dict[frozenset[str], str]
@@ -82,18 +82,29 @@ class Engine:
     utc_text: Callable[[str], str]  # an instant's text in UTC, with no zone
     backslash: str = "\\"  # one, in a string literal
     backslash_re: str = "\\\\"  # one, in a pattern
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     instant: Callable[[str], str] = lambda v: f"CAST({v} AS TIMESTAMPTZ)"  # text with its zone
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     clock: Callable[[str], str] = lambda v: f"CAST({v} AS TIME)"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     json_valid: Callable[[str], str] = lambda v: f"json_valid({v})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     finite: Callable[[str], str] = lambda v: f"isfinite({v})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     numeric: Callable[[str], str] = lambda v: f"CAST({v} AS DECIMAL(38, 18))"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     pad: Callable[[str, str], str] = lambda v, n: f"rpad({v}, {n}, ' ')"  # in characters
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     left: Callable[[str, str], str] = lambda v, n: f"substr({v}, 1, {n})"  # in characters
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     tail: Callable[[str, str], str] = lambda v, n: f"substr({v}, {n})"  # in characters
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     real_of: Callable[[str], str] = lambda v: f"CAST({v} AS REAL)"  # a text's float4
     #: A float4's text, of its shortest digits.
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     real_text: Callable[[str], str] = lambda v: f"CAST({v} AS VARCHAR)"
     #: A float8's text, of its shortest digits.
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     double_text: Callable[[str], str] = lambda v: f"CAST({v} AS VARCHAR)"
     #: PostgreSQL's text of a date or timestamp BC (``4713-01-01 00:00:00 BC``) as the engine's
     #: input reads it; None where the engine reads no year BC.
@@ -108,6 +119,7 @@ def _trino_raises(state: str, message: str, sql_type: str) -> str:
     """fail(), whose unknown type casts to any: Trino refuses a cast of an integer to a date, a time,
     a timestamp, bytes or a uuid while analyzing, so ``refused`` fails a statement whose value never
     reaches it."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"CAST(fail('{MARK} {state}: ' || {message} || '{END}') AS {sql_type})"
 
 
@@ -119,7 +131,9 @@ def _trino_pattern(pattern: str) -> str:
 def _trino_real_text(v: str) -> str:
     """A float4's text on Trino. Its cast keeps seven digits, which need not read back: 1.677722E7
     for 16777216, 3.402823E38 for the largest float4. The first of these that does is the shortest."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     written = ", ".join(f"format('%.{n}e', _r)" for n in range(9))
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"transform(ARRAY[{v}], _r -> CASE WHEN is_finite(_r) THEN "
         f"filter(ARRAY[{written}], _s -> CAST(_s AS REAL) = _r)[1] "
@@ -130,7 +144,9 @@ def _trino_real_text(v: str) -> str:
 def _trino_double_text(v: str) -> str:
     """A float8's text on Trino. Java writes two digits at least, 4.9E-324 where one, 5e-324, reads
     back the same value: such a digit is PostgreSQL's. Only a value this small has one."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     one = f"format('%.0e', {v})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN abs({v}) < 1e-300 AND CAST({one} AS DOUBLE) = {v} THEN {one} "
         f"ELSE CAST({v} AS VARCHAR) END"
@@ -140,12 +156,15 @@ def _trino_double_text(v: str) -> str:
 def _clickhouse_raises(state: str, message: str, sql_type: str) -> str:
     """A refusal ClickHouse reaches only in the branch taken: materialized, so nothing folds it, and
     accurate, so the text that is no number raises."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     said = f"concat('{MARK} {state}: ', {message}, '{END}')"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"CAST(toString(accurateCast(materialize({said}), 'Int32')) AS {sql_type})"
 
 
 _NUMBER_TEXT = "-?[0-9.]+(?:[eE][-+]?[0-9]+)?"
 #: DuckDB shows a float's bits as a BIT, which reads back as the integer of those bits.
+# REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
 DUCKDB = Engine(
     dialects=frozenset({"duckdb"}),
     text="VARCHAR",
@@ -198,6 +217,7 @@ DUCKDB = Engine(
     era_out=lambda v: f"regexp_replace({v}, '^([0-9]+-[0-9]+-[0-9]+) [(]BC[)](.*)$', '\\1\\2 BC')",
     era_mark=" [(]BC[)]",
 )
+# REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
 TRINO = Engine(
     dialects=frozenset({"trino", "athena", "presto"}),
     text="VARCHAR",
@@ -251,6 +271,7 @@ TRINO = Engine(
     real_text=_trino_real_text,
     double_text=_trino_double_text,
 )
+# REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
 CLICKHOUSE = Engine(
     dialects=frozenset({"clickhouse"}),
     text="Nullable(String)",
@@ -349,7 +370,9 @@ def _by_name(e: Engine, function: str, sql_type: str) -> str:
 
 
 def _strict(params: str, sql_type: str, answer: str) -> str:
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {answer} END"
 
 
@@ -360,6 +383,7 @@ def _unfolded(e: Engine, form: str) -> str:
     """``form`` as ``e`` evaluates it. ClickHouse folds each branch of a constant's CASE, the ones it
     does not take too, so what a branch refuses or overflows is raised for a value that never
     reaches it: a materialized argument is not folded, and only the branch taken runs."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return _PARAMETER.sub(r"materialize(\1)", form) if e is CLICKHOUSE else form
 
 
@@ -412,9 +436,11 @@ def _integer_in(
     """An integer's input: its value in range, its error out of it. An unsigned type's value below
     zero wraps (``wraps``), as strtoul reads it."""
     number = e.wide("trim(v)")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     value = (
         f"CASE WHEN {number} < 0 THEN {number} + 4294967296 ELSE {number} END" if wraps else number
     )
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {e.full_match('trim(v)', _DECIMAL)} THEN "
         f"CASE WHEN {e.chars('trim(v)')} > {_LONGEST} OR {number} < {low} OR {number} > {high} "
@@ -469,6 +495,7 @@ _FALSE = "'f', 'fa', 'fal', 'fals', 'false', 'n', 'no', 'of', 'off', '0'"
 
 def _bool_in(e: Engine) -> str:
     word = "lower(trim(v))"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {word} IN ({_TRUE}) THEN TRUE WHEN {word} IN ({_FALSE}) THEN FALSE "
         f"ELSE {_syntax(e, 'boolean', e.boolean)} END"
@@ -502,6 +529,7 @@ def _texts() -> list[Row]:
 
     def json_read(e: Engine) -> str:
         said = _quoted("invalid input syntax for type json")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CASE WHEN {e.json_valid('v')} THEN v ELSE {e.raises('22P02', said, e.text)} END"
 
     rows.append(_noted(_row("json_in", "v", _text, json_read), "text"))
@@ -516,6 +544,7 @@ def _bytea() -> list[Row]:
     def read(e: Engine) -> str:
         hex_form = f"[{e.backslash_re}]x([0-9a-fA-F][0-9a-fA-F])*"
         plain = f"[^{e.backslash_re}]*"
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {e.full_match('v', hex_form)} THEN {e.of_hex('substr(v, 3)')} "
             f"WHEN {e.full_match('v', plain)} THEN {e.of_hex(e.text_hex('v'))} "
@@ -523,6 +552,7 @@ def _bytea() -> list[Row]:
         )
 
     def written(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"'{e.backslash}x' || lower({e.bytes_hex('v')})"
 
     return [
@@ -629,19 +659,24 @@ def _box_ordered(e: Engine, text: str) -> str:
     """Whether a box's first corner is its upper right, as PostgreSQL writes one."""
 
     def at(pattern: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CAST({e.sub(text, pattern, chr(92) + '1')} AS {e.double})"
 
     x1, y1 = at("^[(]([^,]+),.*$"), at("^[(][^,]+,([^)]+)[)].*$")
     x2, y2 = at("^.*,[(]([^,]+),[^,]+$"), at("^.*,([^,)]+)[)]$")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"{x1} >= {x2} AND {y1} >= {y2}"
 
 
 def _line_is_one(e: Engine, text: str) -> str:
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"NOT {e.full_match(text, '[{]-?0,-?0,.*')}"
 
 
 def _snapshot_is_ordered(e: Engine, text: str) -> str:
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     low = f"CAST({e.sub(text, '^([0-9]+):.*$', chr(92) + '1')} AS {e.int8})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     high = f"CAST({e.sub(text, '^[0-9]+:([0-9]+):.*$', chr(92) + '1')} AS {e.int8})"
     return f"{low} <= {high}"
 
@@ -659,13 +694,17 @@ _ALSO: dict[str, Callable[[Engine, str], str]] = {
 def _canonical(function: str, pattern: str, params: str = "v") -> Row:
     def read(e: Engine) -> str:
         text = e.as_text("v")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         refused = [f"NOT ({e.full_match(text, pattern)})"]
         if "m" in params:  # a typmod that would round its fraction
+            # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
             refused.append(f"m >= 0 AND m < 6 AND {e.full_match(text, '.*[.][0-9]+.*')}")
         also = _ALSO.get(function)
         if also is not None:
+            # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
             refused.append(f"NOT ({also(e, text)})")
         by_name = _by_name(e, function, e.text)
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CASE {' '.join(f'WHEN {c} THEN {by_name}' for c in refused)} ELSE {text} END"
 
     return _noted(_row(function, params, _text, read), "text")
@@ -700,8 +739,10 @@ def _micros(e: Engine, clock: str) -> str:
     """A clock's ``HH:MM:SS[.ffffff]`` text as its microseconds."""
 
     def part(pattern: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CAST({e.sub(clock, pattern, chr(92) + '1')} AS {e.int8})"
 
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     fraction = (
         f"CASE WHEN {e.full_match(clock, '.*[.][0-9]+')} THEN "
         f"CAST(rpad({e.sub(clock, '^.*[.]([0-9]+)$', chr(92) + '1')}, 6, '0') AS {e.int8}) "
@@ -747,6 +788,7 @@ def _spell_in(
 
     def form(e: Engine) -> str:
         fraction = e.full_match("v", ".*[.][0-9]+.*")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         rounds = f"m >= 0 AND m < 6 AND {fraction}" if "m" in params else "FALSE"
         # A year BC, where the engine holds one, read in its own spelling (REQ-2236).
         dated = function != "time_in" and e.era_in is not None
@@ -754,9 +796,11 @@ def _spell_in(
         text = e.era_in("v") if dated and e.era_in is not None else "v"
         era = f"({e.era_mark})?" if dated else ""
         day = e.sub(text, f"^([0-9]+-[0-9]+-[0-9]+{era}).*$", chr(92) + "1")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         wrong = "FALSE" if function == "time_in" else f"{e.valid_date(day)} IS NULL"
         said = _quoted('date/time field value out of range: "') + " || v || '\"'"
         by_name = _by_name(e, function, result(e))
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN NOT ({e.full_match('v', taken)}) THEN {by_name} WHEN {rounds} THEN {by_name} "
             f"WHEN {wrong} THEN {e.raises('22008', said, result(e))} ELSE {read(e, text)} END"
@@ -767,12 +811,14 @@ def _spell_in(
 
 def _dates() -> list[Row]:
     def date_in(e: Engine, v: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CAST({v} AS {e.date})"
 
     def time_in(e: Engine, v: str) -> str:
         return e.clock(v)
 
     def timestamp_in(e: Engine, v: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CAST({v} AS {e.timestamp})"
 
     def instant_in(e: Engine, v: str) -> str:
@@ -844,6 +890,7 @@ _NEGATIVE_INFINITIES = "'-inf', '-infinity'"
 def _vanished(e: Engine, text: str) -> str:
     """Whether a text of a number reads as zero on an engine that loses a subnormal: an answer that
     would differ, so it is refused."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"(CAST({text} AS {e.double}) = 0 AND {e.full_match(text, '[^eE]*[1-9].*')})"
 
 
@@ -852,9 +899,12 @@ def _float_in(e: Engine, name: str, type_name: str, sql_type: str, top: str) -> 
     # The text the number branch casts, NULL where it is no number: DuckDB 2.0 evaluates that
     # branch's casts of a constant even when the branch is not taken (float4in('x') raised
     # DuckDB's conversion error instead of PostgreSQL's 22P02).
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     number = f"CASE WHEN {matches} THEN trim(v) END"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     value = e.real_of(number) if sql_type == e.real else f"CAST({number} AS {sql_type})"
     word = "lower(trim(v))"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {matches} THEN CASE WHEN "
         f"abs(CAST({number} AS {e.double})) > {top} THEN "
@@ -873,10 +923,13 @@ def _shortest(e: Engine, text: str, longest: int) -> str:
     """A float's text as PostgreSQL's shortest form writes it: its digits are the engine's, which
     round-trip, and where the point goes, and an exponent, are PostgreSQL's. ``longest`` is where
     positional notation stops."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     text = f"lower({text})"
     mantissa = e.sub("_t", "e.*$", "")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     power = f"CASE WHEN {e.full_match('_t', '.*e.*')} THEN CAST({e.sub('_t', '^.*e[+]?', '')} AS {e.int8}) ELSE 0 END"
     whole = e.sub("_m", "[.].*$", "")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     part = (
         f"CASE WHEN {e.full_match('_m', '.*[.].*')} THEN {e.sub('_m', '^[^.]*[.]', '')} ELSE '' END"
     )
@@ -886,6 +939,7 @@ def _shortest(e: Engine, text: str, longest: int) -> str:
     power10 = f"({e.chars(whole)} + _p - {leading} - 1)"
 
     def fixed() -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN _x < 0 THEN '0.' || rpad('', CAST(-_x - 1 AS {e.int4}), '0') || _d "
             f"WHEN {e.chars('_d')} <= _x + 1 THEN rpad(_d, CAST(_x + 1 AS {e.int4}), '0') "
@@ -893,12 +947,15 @@ def _shortest(e: Engine, text: str, longest: int) -> str:
         )
 
     def exponent() -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"substr(_d, 1, 1) || CASE WHEN {e.chars('_d')} > 1 THEN '.' || substr(_d, 2) ELSE '' END "
             f"|| 'e' || CASE WHEN _x < 0 THEN '-' ELSE '+' END || CASE WHEN abs(_x) < 10 THEN '0' ELSE '' END || {e.as_text('abs(_x)')}"
         )
 
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     written = f"CASE WHEN _x < -4 OR _x >= {longest} THEN {exponent()} ELSE {fixed()} END"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     body = e.let(
         "_a",
         all_digits,
@@ -907,6 +964,7 @@ def _shortest(e: Engine, text: str, longest: int) -> str:
         + " END",
     )
     body = e.let("_m", mantissa, e.let("_p", power, body))
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return e.let(
         "_t",
         text,
@@ -920,13 +978,18 @@ def _float4_out(e: Engine) -> str:
     """float4out. Ryu takes no digits that lie on the midpoint between two floats and the engines'
     shortest texts do, so a value whose shortest text is that midpoint is refused by name."""
     text = e.real_text("v")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     double = f"CAST(v AS {e.double})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     written = f"CAST({text} AS {e.double})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     half = f"power(2, floor(log2(abs({double}))) - 24)"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     tie = (
         f"(abs({double}) >= 16777216 AND {e.finite(double)} "
         f"AND abs({written} - {double}) >= {half})"
     )
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {tie} THEN {_by_name(e, 'float4out', e.text)} ELSE {_shortest(e, text, 6)} END"
     )
@@ -954,6 +1017,7 @@ _NAME_BYTES = 63
 
 def _character() -> list[Row]:
     def name_in(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {e.size('v')} <= {_NAME_BYTES} THEN v "
             f"WHEN {e.size('v')} = {e.chars('v')} THEN {e.left('v', str(_NAME_BYTES))} "
@@ -961,12 +1025,14 @@ def _character() -> list[Row]:
         )
 
     def char_in(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {e.size('v')} = {e.chars('v')} THEN {e.left('v', '1')} "
             f"ELSE {_by_name(e, 'charin', e.text)} END"
         )
 
     def char_bytes(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN v = '' THEN {e.of_hex(chr(39) + '00' + chr(39))} "
             f"WHEN {e.size('v')} = 1 THEN {e.of_hex(e.text_hex('v'))} "
@@ -976,15 +1042,18 @@ def _character() -> list[Row]:
     def sized(e: Engine, name: str, pads: bool) -> str:
         """character(n)'s and varchar(n)'s input: what fits, a tail of spaces cut, else refused."""
         length = "(m - 4)"
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         count = f"CAST({length} AS {e.int4})"
         kept = e.pad(e.left("v", count), count) if pads else e.left("v", count)
         fitted = e.pad("v", count) if pads else "v"
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         tail = e.tail("v", f"CAST({length} + 1 AS {e.int4})")
         too_long = e.raises(
             "22001",
             _quoted(f"value too long for type {name}(") + f" || {e.as_text(length)} || ')'",
             e.text,
         )
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN m < 5 THEN v WHEN {e.chars('v')} <= {length} THEN {fitted} "
             f"WHEN trim({tail}) = '' THEN {kept} ELSE {too_long} END"
@@ -1014,11 +1083,13 @@ def _uuid(e: Engine) -> str:
 
 def _uuids() -> list[Row]:
     def read(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {e.full_match('v', _UUID)} THEN CAST(lower(v) AS {_uuid(e)}) "
             f"ELSE {_by_name(e, 'uuid_in', _uuid(e))} END"
         )
 
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return [
         _noted(_row("uuid_in", "v", _uuid, read), "uuid"),
         _noted(_row("uuid_out", "v", _text, lambda e: e.as_text("v")), "text"),
@@ -1050,9 +1121,11 @@ def _no_head(_: Engine, __: str) -> str:
 
 def _sends() -> list[Row]:
     def path_head(e: Engine, text: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         closed = f"CASE WHEN substr({text}, 1, 1) = '(' THEN '01' ELSE '00' END"
         return f"{closed} || {_points_of_path(e, text)} || "
 
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return [
         _floats_send("point_send", _no_head),
         _floats_send("line_send", _no_head),
@@ -1068,6 +1141,7 @@ def _sends() -> list[Row]:
 
 def _points_of_path(e: Engine, text: str) -> str:
     """A path's or polygon's number of points, each of two float8s, in four bytes."""
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return e.word_hex(f"CAST({e.chars(e.numbers(text))} / 32 AS {e.int8})", 4)
 
 
@@ -1075,13 +1149,17 @@ def _zone_west(e: Engine, text: str) -> str:
     """A timetz's zone, as PostgreSQL holds it: its seconds west of UTC, of its text's offset
     (``[+-]HH[:MM[:SS]]``)."""
     offset = e.sub(text, "^.*([+-][0-9:]+)$", chr(92) + "1")
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     minutes = (
         f"CASE WHEN length({offset}) >= 6 THEN CAST(substr({offset}, 5, 2) AS {e.int8}) ELSE 0 END"
     )
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     seconds = (
         f"CASE WHEN length({offset}) >= 9 THEN CAST(substr({offset}, 8, 2) AS {e.int8}) ELSE 0 END"
     )
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     east = f"(CAST(substr({offset}, 2, 2) AS {e.int8}) * 3600 + {minutes} * 60 + {seconds})"
+    # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
     return f"CASE WHEN substr({offset}, 1, 1) = '+' THEN -{east} ELSE {east} END"
 
 
@@ -1098,6 +1176,7 @@ def _parts_sends() -> list[Row]:
         text = e.as_text("v")
         high = e.sub(text, "/.*$", "")
         low = e.sub(text, "^.*/", "")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return e.of_hex(f"lpad({high}, 8, '0') || lpad({low}, 8, '0')")
 
     def timetz(e: Engine) -> str:
@@ -1116,13 +1195,16 @@ def _parts_sends() -> list[Row]:
 
 def _typmods_out() -> list[Row]:
     def length(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CASE WHEN v > 4 THEN '(' || {e.as_text('v - 4')} || ')' ELSE '' END"
 
     def bits(e: Engine) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return f"CASE WHEN v >= 0 THEN '(' || {e.as_text('v')} || ')' ELSE '' END"
 
     def clock(words: str) -> Callable[[Engine], str]:
         def form(e: Engine) -> str:
+            # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
             return f"CASE WHEN v >= 0 THEN '(' || {e.as_text('v')} || '){words}' ELSE '{words}' END"
 
         return form
@@ -1155,6 +1237,7 @@ def _hashes() -> list[Row]:
         return int8_word(h, _micros(e, text))
 
     def instant(e: Engine, h: hashing.Engine, text: str) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return int8_word(
             h,
             f"CASE WHEN {text} = 'infinity' THEN {hashing._MAX_BIGINT} "
@@ -1163,8 +1246,11 @@ def _hashes() -> list[Row]:
 
     def lsn(e: Engine, h: hashing.Engine, text: str) -> str:
         """hashint8 of the LSN's 64 bits, whose high half says whether they are negative."""
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         high = h.hex_word.format(f"lpad({e.sub(text, '/.*$', '')}, 8, '0')")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         low = h.hex_word.format(f"lpad({e.sub(text, '^.*/', '')}, 8, '0')")
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         complement = (
             f"CASE WHEN {high} < {hashing._SIGN} THEN {high} ELSE {hashing._MASK} - {high} END"
         )
@@ -1187,6 +1273,7 @@ def _hashes() -> list[Row]:
         return hashed
 
     def uuid(e: Engine, h: hashing.Engine, seed: str | None) -> str:
+        # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
         return hashing._of_hex(h, f"replace({e.as_text(h.value)}, '-', '')", seed)
 
     def timetz(e: Engine, h: hashing.Engine, seed: str | None) -> str:
@@ -1212,6 +1299,7 @@ def _hashes() -> list[Row]:
                 h = replace(h, value=h.value.replace("value", "v"))
                 answer = hashed(e, h, None if seed is None else h.seed)
                 sql_type = h.int8_type if seed else h.int4_type
+                # REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
                 forms[e.dialects] = _strict(
                     params, sql_type, f"CAST({_unfolded(e, answer)} AS {sql_type})"
                 )
@@ -1220,6 +1308,7 @@ def _hashes() -> list[Row]:
 
 
 #: A row: name, parameters, each engine's form.
+# REQ-913: template a type I/O form authored of this module's constants, parsed once by its row
 ROWS: tuple[Row, ...] = (
     *_integers(),
     _noted(
@@ -1350,7 +1439,7 @@ _NO_ENGINE_TYPE = frozenset({"oid", "regtype", "regclass", "regproc"})
 
 
 def _type_said(node: exp.Cast) -> str:
-    return node.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.")
+    return pg_type_name(node.to, sized=True).removeprefix("pg_catalog.")
 
 
 def _bare(value: exp.Expr) -> exp.Expr:
@@ -1462,19 +1551,25 @@ def _said_refusal(refusal: literals.Refused, dialect: str | None) -> exp.Expr:
     whose cast of a text that is no number answers 0 or NULL, provisa_raise too, which that dialect
     refuses by name. Elsewhere, PostgreSQL's pass-through engines among them, provisa_raise may be
     no function: the cast of a text that is no number raises it, and pg_error.from_engine reads it."""
-    quoted = "'" + refusal.message.replace("'", "''") + "'"
+    message = exp.Literal.string(refusal.message)
     if dialect in RAISE_DIALECTS or dialect in CASTS_UNCHECKED:
-        raised = f"{SERVER_FORM_RAISE}('{refusal.sqlstate}', {quoted})"
-    else:
-        raised = refused(refusal.sqlstate, quoted, "TEXT")
-    return sqlglot.parse_one(raised, read="postgres")
+        return exp.Anonymous(
+            this=SERVER_FORM_RAISE, expressions=[exp.Literal.string(refusal.sqlstate), message]
+        )
+    # refused's form (pg_forms_types), of the message's literal.
+    return fill(
+        "CAST(CAST(__mark || __message || __end AS INTEGER) AS TEXT)",
+        mark=exp.Literal.string(f"{MARK} {refusal.sqlstate}: "),
+        message=message,
+        end=exp.Literal.string(END),
+    )
 
 
 def _array_kind(value: exp.Expr) -> str | None:
     node = value.unnest()
     if not isinstance(node, exp.Cast) or not node.to.is_type(exp.DataType.Type.ARRAY):
         return None
-    element = node.to.expressions[0].sql(dialect="postgres").lower()
+    element = pg_type_name(node.to.expressions[0], sized=True)
     return {"int": "int", "text": "text", "boolean": "boolean", "decimal": "decimal"}.get(element)
 
 
@@ -1958,28 +2053,30 @@ ZONED = frozenset({"timestamptz_in", "timestamptz_out", "timestamptz_send"})
 _ZONED_CALLED = re.compile(r"\b(" + "|".join(sorted(ZONED)) + r")\"?\s*\(", re.IGNORECASE)
 
 
-def zoned_call(sql: str) -> str | None:
-    """The function of ``ZONED`` that ``sql`` calls. A text sqlglot cannot read is taken to call
-    what it names: the cost of being wrong is a refusal, not a wrong answer."""
-    named = _ZONED_CALLED.search(sql)
+def calls_zoned(said: str) -> bool:
+    """Whether the statement ``said`` may call a function of ``ZONED``."""
+    # REQ-913: walk-test a read of the text that decides only whether the tree is walked
+    return _ZONED_CALLED.search(said) is not None
+
+
+def zoned_call(said: str, tree: exp.Expr | None) -> str | None:
+    """The function of ``ZONED`` that the statement ``tree`` (``said`` its text) calls. A text
+    sqlglot cannot read (``tree`` None) is taken to call what it names: the cost of being wrong is
+    a refusal, not a wrong answer."""
+    # REQ-913: walk-test a read of the text that decides only whether the tree is walked
+    named = _ZONED_CALLED.search(said)
     if named is None:
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
+    if tree is None:
         return named.group(1).lower()
     calls = (call.name.lower() for call in tree.find_all(exp.Anonymous))
     return next((name for name in calls if name in ZONED), None)
 
 
-def readable(sql: str, dialect: str | None = None) -> str:
-    """``sql`` with each call of these functions as its row reads it (``pg_syntax`` reads
-    ``::cstring[]`` and ``::bit varying``). A text it cannot parse is left, for the engine to say
-    so. ``dialect`` is the engine it is for, where that changes a NULL's type."""
-    if _CALLED.search(sql) is None:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-        return _lowered(tree, dialect).sql(dialect="postgres")
-    except SqlglotError:
-        return sql
+def readable(said: str, tree: exp.Expr, dialect: str | None = None) -> exp.Expr:
+    """``tree`` (``said`` its text) with each call of these functions as its row reads it
+    (``pg_syntax`` reads ``::cstring[]`` and ``::bit varying``). ``dialect`` is the engine it is
+    for, where that changes a NULL's type."""
+    if _CALLED.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return _lowered(tree, dialect)

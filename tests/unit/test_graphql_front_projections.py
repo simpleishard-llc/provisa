@@ -26,10 +26,11 @@ import duckdb
 import pytest
 from graphql import FieldNode, parse
 
-from provisa.compiler.params import embed_params_comment
+from provisa.compiler.params import render_with_params, with_params
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
-from provisa.compiler.view_expand import expand_view_refs
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
+from tests.sql_text import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.cypher.printer import print_cypher
 from tests.unit.json_encoder.rows import serialize_rows
@@ -130,7 +131,9 @@ def _graphql_answers(con, text: str) -> dict[str, list[dict]]:
     for root in compile_query(parse(text), ctx, None):
         physical = lower_to_catalog_physical(
             expand_view_refs(
-                make_semantic_sql(embed_params_comment(root.sql, root.params), ctx),
+                render_with_params(
+                    make_semantic_sql(with_params(root.statement_tree.copy(), root.params), ctx)
+                ),
                 golden._view_sql(_META),
             ),
             ctx,
@@ -160,7 +163,7 @@ def _cypher_answer(con, cypher: str) -> list[dict]:
     sql_ast = apply_graph_rewrites(sql_ast, graph_vars, lm)
     physical = lower_to_catalog_physical(
         expand_view_refs(
-            make_semantic_sql(sql_ast.sql(dialect="postgres"), ctx), golden._view_sql(_META)
+            make_semantic_sql(sql_ast, ctx).sql(dialect="postgres"), golden._view_sql(_META)
         ),
         ctx,
     )

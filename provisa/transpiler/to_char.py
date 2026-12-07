@@ -38,17 +38,21 @@ import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 
+from provisa.transpiler import dialects, sqlglot_ext
+from provisa.transpiler.form_templates import decimal
 from provisa.transpiler.pg_literals import text_literal, values_cast
 
 
-class _CallsKept(Postgres):
+class CallsKept(dialects.Postgres):
     """PostgreSQL, with to_char read as the call it is (not sqlglot's TimeToStr)."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            **Postgres.Parser.FUNCTIONS,
-            "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
-        }
+    Parser = sqlglot_ext.CallsKeptParser
+
+
+sqlglot_ext.CallsKeptParser.FUNCTIONS = {
+    **Postgres.Parser.FUNCTIONS,
+    "TO_CHAR": lambda args: exp.Anonymous(this="to_char", expressions=args),
+}
 
 
 class ElementRefused(NotImplementedError):
@@ -285,6 +289,7 @@ class _Engine:
         engine's pad cuts a text longer than the width)."""
         if not self.bc:  # no year past 9999 either
             return self.pad(x, width)
+        # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
         return f"CASE WHEN {x} >= {10**width} THEN {self.text(x)} ELSE {self.pad(x, width)} END"
 
     def idiv(self, a: str, b: int) -> str:
@@ -292,6 +297,7 @@ class _Engine:
 
     def adjusted(self, year: str) -> str:
         """formatting.c's ADJUST_YEAR: a year before Christ as its number (1 BC, ISO's 0, is 1)."""
+        # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
         return f"(CASE WHEN {year} <= 0 THEN 1 - {year} ELSE {year} END)" if self.bc else year
 
 
@@ -410,6 +416,7 @@ def _ordinal(number: str, lower: bool) -> str:
     """formatting.c's str_numth of a non-negative integer's text: TH after 11, 12 and 13 (any
     number whose tens digit is 1), else ST, ND or RD after 1, 2 or 3."""
     th, st, nd, rd = ("th", "st", "nd", "rd") if lower else ("TH", "ST", "ND", "RD")
+    # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
     return (
         f"CASE WHEN ({number}) % 100 BETWEEN 11 AND 13 THEN '{th}' "
         f"WHEN ({number}) % 10 = 1 THEN '{st}' WHEN ({number}) % 10 = 2 THEN '{nd}' "
@@ -422,6 +429,7 @@ def _number_of(token: Token, e: _Engine) -> tuple[str, str] | None:
     for a keyword that is no number."""
     element, fill = token.text.upper(), token.fill
     year, isoyear = e.adjusted(e.year), e.adjusted(e.isoyear)
+    # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
     hour12 = f"(CASE WHEN {e.hour} % 12 = 0 THEN 12 ELSE {e.hour} % 12 END)"
     # The integer, the width formatting.c pads it to (0: none), whether FM drops that padding
     # (a fraction's digits are kept), and whether it may have more digits than the width.
@@ -483,6 +491,7 @@ def _century(e: _Engine, fill: bool) -> tuple[str, str]:
         return written, after
     before = f"({e.idiv(f'-{e.year}', 100)} + 1)"  # the magnitude of year / 100 - 1, truncated
     minus = f"'-' || {e.text(before) if fill else e.wide(before, 2)}"
+    # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
     return (
         f"CASE WHEN {e.year} > 0 THEN {written} ELSE {minus} END",
         f"CASE WHEN {e.year} > 0 THEN {after} ELSE {before} END",
@@ -501,10 +510,12 @@ def _named(token: Token, e: _Engine, zoned: bool | None) -> str | None:
     if upper in ("AM", "PM"):
         am, pm = ("A.M.", "P.M.") if "." in element else ("AM", "PM")
         am, pm = (am.lower(), pm.lower()) if element.islower() else (am, pm)
+        # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
         return f"CASE WHEN {e.hour} >= 12 THEN {_quoted(pm)} ELSE {_quoted(am)} END"
     if upper in ("AD", "BC"):
         ad, bc = ("A.D.", "B.C.") if "." in element else ("AD", "BC")
         ad, bc = (ad.lower(), bc.lower()) if element.islower() else (ad, bc)
+        # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
         return f"CASE WHEN {e.year} <= 0 THEN {_quoted(bc)} ELSE {_quoted(ad)} END"
     if upper == "FX":  # to_date's fixed format: nothing to to_char
         return "''"
@@ -542,6 +553,7 @@ def _written(token: Token, e: _Engine, zoned: bool | None) -> str:
 
 @functools.lru_cache(maxsize=4096)
 def _piece(sql: str, dialect: str) -> exp.Expr:
+    # REQ-913: template a to_char token's form authored from constant engine forms, parsed once (cached)
     return sqlglot.parse_one(sql, read=dialect)
 
 
@@ -629,7 +641,7 @@ def _numeric(value: exp.Expr, fmt: str) -> exp.Expr:
             this=exp.Abs(this=exp.cast(value.copy(), "DECIMAL(38, 10)")),
             decimals=exp.Literal.number(d),
         ),
-        f"DECIMAL(38, {d})",
+        decimal(38, d),
     )
     written = _text(magnitude)
     whole = exp.Anonymous(
@@ -794,11 +806,9 @@ def _translated(call: exp.Anonymous) -> exp.Expr:
     return written(pattern, value, "duckdb", _zoned(value))
 
 
-def to_char_for_duckdb(pg_sql: str) -> str:  # REQ-2167
-    """``pg_sql`` with each to_char call written in DuckDB's functions (see the module)."""
-    if "to_char" not in pg_sql.lower():
-        return pg_sql
-    tree = sqlglot.parse_one(pg_sql, read=_CallsKept)
+def to_char_tree(tree: exp.Expr) -> exp.Expr:  # REQ-2167
+    """``tree`` (read with to_char a call, :class:`CallsKept`) with each to_char call written in
+    DuckDB's functions (see the module)."""
 
     def _call(node: exp.Expr) -> exp.Expr:
         target = node
@@ -814,4 +824,4 @@ def to_char_for_duckdb(pg_sql: str) -> str:  # REQ-2167
             return _translated(target)
         return node
 
-    return tree.transform(_call).sql(dialect="postgres")
+    return tree.transform(_call, copy=False)

@@ -27,11 +27,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from provisa.transpiler.bind_style import CYPHER, BoundStatement
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
 
 class Neo4jDriver(DirectDriver):
+    #: REQ-913: Cypher's own ``$N``, each value named by its number.
+    bind_style = CYPHER
+
     def __init__(self) -> None:
         self._base_url: str | None = None
         self._database: str = "neo4j"
@@ -53,17 +57,16 @@ class Neo4jDriver(DirectDriver):
         self._database = database or "neo4j"
         self._auth = (user, password) if user else None
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        """``sql`` is actually Cypher (see module docstring). Positional params are addressed in
-        the Cypher text as ``$1``, ``$2``, ... (the same spelling SQLGlot's postgres dialect
-        renders a positional bind parameter as, and also valid Cypher parameter syntax — see the
-        reverse-compiler's docstring for why no placeholder rewriting is needed between the two)."""
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        """The statement is Cypher (see module docstring), its values addressed as ``$1``,
+        ``$2``, ... (Cypher's own parameter syntax)."""
         import httpx
 
         assert self._base_url is not None
         url = f"{self._base_url}/db/{self._database}/tx/commit"
-        cypher_params = {str(i): v for i, v in enumerate(params or [], start=1)}
-        body: dict[str, Any] = {"statements": [{"statement": sql, "parameters": cypher_params}]}
+        text, *values = statement.args(self.bind_style)
+        cypher_params = values[0] if values else {}
+        body: dict[str, Any] = {"statements": [{"statement": text, "parameters": cypher_params}]}
         request_kwargs: dict[str, Any] = {"json": body, "timeout": 60.0}
         if self._auth is not None:
             request_kwargs["auth"] = self._auth

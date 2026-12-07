@@ -23,6 +23,14 @@ reaches a hub row only through relationships, and integer key columns are never 
 identifier whose column is text. Its hub (one row per resolved instance, a stable key) is a
 governed table of the Entities domain; each source domain's link table maps that
 domain's rows to hub keys with a score.
+
+KEYED (amended 2026-12-03, amendment cddda6318b). That is a resolved entity. A keyed entity is
+recognized only by the primary key of its authoritative source (an inquiry, an order, a ticket,
+which has no name): its key column is grounded with the role ``key`` (the authoritative key, the one
+integer key column that is a grounding), its table is the entity's one canonical source, and each of
+its rows is one hub row, with no matching step. It needs no name or identifier grounding. Another
+source's row joins a hub row only through an identity relationship to the authoritative table or a
+name or identifier equal to an authoritative row's; the key is never compared with another source's.
 """
 
 # Requirements: REQ-2281, REQ-2374
@@ -39,6 +47,8 @@ __all__ = [
     "DEFAULT_BLOCK_SIZE_LIMIT",
     "DISCLOSURES",
     "ENTITIES_DOMAIN_ID",
+    "KEY_ROLE",
+    "KINDS",
     "MATCHED_ROLES",
     "RETIRED_ROLE",
     "ROLES",
@@ -57,8 +67,18 @@ DISCLOSURES: frozenset[str] = frozenset({"count", "hidden"})
 #: value from a source that declares none ranks after every dated one.
 SURVIVORSHIP: frozenset[str] = frozenset({"most_complete", "most_recent"})
 
-#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term.
-ROLES: tuple[str, ...] = ("name", "identifier", "attribute")
+#: REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term. Amended
+#: 2026-12-03 (ALIASES FROM A COLUMN): an alias column holds aliases of the name in the same row.
+#: Amended 2026-12-03 (AN ENTITY MAY BE KEYED BY ITS AUTHORITATIVE SOURCE): the authoritative key
+#: is the key of a keyed entity's authoritative source, one entity record per row.
+ROLES: tuple[str, ...] = ("name", "identifier", "attribute", "alias", "key")
+#: REQ-2281 (amended 2026-12-03, amendment cddda6318b): the role of the authoritative key, shown as
+#: "authoritative key": its table is the keyed entity's authoritative source and its value the
+#: entity's identity. It is compared with nothing from another source.
+KEY_ROLE = "key"
+#: REQ-2281 (amended 2026-12-03): an entity is resolved (matched across sources on its name and
+#: identifier groundings) or keyed (recognized only by its authoritative source's key).
+KINDS: tuple[str, ...] = ("resolved", "keyed")
 #: REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the retired role. A
 #: grounding stored with it before the amendment is read as unconfirmed and feeds nothing
 #: (:func:`provisa.entities.groundings.term_groundings`); confirming it is refused by name.
@@ -115,6 +135,19 @@ class Entity:
     blocking_keys: tuple[str, ...] | None = None
     #: REQ-2374: the most rows a block may hold and still be compared.
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT
+    #: REQ-2281 (amended 2026-12-03): resolved or keyed (:data:`KINDS`). A keyed entity's hub rows
+    #: are its authoritative source's rows, one per key, with no matching step.
+    kind: str = "resolved"
+
+    @property
+    def keyed(self) -> bool:
+        return self.kind == "keyed"
+
+    @property
+    def mints_from_canonical(self) -> bool:
+        """Whether only the canonical sources' rows mint hub rows: a closed entity, and a keyed
+        one, whose authoritative source is its one canonical source."""
+        return self.closed or self.keyed
 
     def identifier_kind_rules(self, kind: str) -> tuple[str, ...] | None:
         """The rules identifiers of ``kind`` are normalized by: the entity's, else the ones the
@@ -127,8 +160,12 @@ class Entity:
         """The rules a value of ``role`` (an identifier of kind ``key_space``) is normalized by.
         An attribute is not compared, so it takes none. An identifier kind without rules is
         refused by name."""
-        if role == "name":
+        if role in ("name", "alias"):
+            # REQ-2281 (amended 2026-12-03): column aliases are normalized with the name rules.
             return self.name_rules
+        if role == KEY_ROLE:
+            # An authoritative key is compared as its text alone, never with another source's.
+            return ()
         if role == "identifier":
             assert key_space is not None
             rules = self.identifier_kind_rules(key_space)

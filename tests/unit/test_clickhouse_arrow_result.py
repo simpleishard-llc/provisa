@@ -37,6 +37,7 @@ from provisa.core.ir_arrow import column_values, text_of
 from provisa.core.sync_pool import BlockingPool
 from provisa.executor.drivers.clickhouse import ClickHouseDriver
 from provisa.executor.result import ArrowResult, is_arrow
+from tests.bound_statements import authored
 
 _UTC = "session_timezone = 'UTC'"
 
@@ -116,7 +117,7 @@ def _typed(rows: list[tuple]) -> list[tuple]:
 
 
 def _execute(sql: str, client: _ChdbClient | None = None) -> ArrowResult:
-    result = asyncio.run(_driver(client or _ChdbClient()).execute(sql))
+    result = asyncio.run(_driver(client or _ChdbClient()).execute(authored(sql, "clickhouse")))
     assert is_arrow(result)
     assert isinstance(result, ArrowResult)
     return result
@@ -158,9 +159,12 @@ def test_a_statement_with_no_result_set_is_run_as_a_command():
             raise AssertionError("a command read as Arrow")
 
     client = _Commands()
-    result = asyncio.run(_driver(client).execute("CREATE TABLE t (id Int64) ENGINE = Memory"))
+    result = asyncio.run(
+        _driver(client).execute(authored("CREATE TABLE t (id Int64) ENGINE = Memory", "clickhouse"))
+    )
     assert not is_arrow(result)
-    assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE = Memory")
+    # The statement as written from its tree.
+    assert client.calls[0][:2] == ("query", "CREATE TABLE t (id Int64) ENGINE=Memory")
 
 
 # -- Each value as the row read gives it ---------------------------------------------------------
@@ -329,7 +333,7 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
 
     async def read_stream() -> tuple[Any, list[pa.RecordBatch]]:
-        stream = await _driver(stream_client).open_stream(_AMBIGUOUS)
+        stream = await _driver(stream_client).open_stream(authored(_AMBIGUOUS, "clickhouse"))
         batches = []
         while (batch := await stream.fetch_arrow()) is not None:
             batches.append(batch)
@@ -343,11 +347,13 @@ def test_a_streamed_read_gives_what_a_whole_read_gives():
     assert streamed.equals(whole.table)
     # The schema was resolved once, before the first batch: one DESCRIBE.
     assert [kind for kind, *_ in stream_client.calls] == ["stream", "query"]
-    assert stream_client.calls[1][1] == f"DESCRIBE ({_AMBIGUOUS})"
+    assert stream_client.calls[1][1] == f"DESCRIBE ({authored(_AMBIGUOUS, 'clickhouse').text})"
 
     # The row face of the stream gives the whole read's rows, typed alike.
     async def stream_rows() -> list[tuple]:
-        stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(_AMBIGUOUS)
+        stream = await _driver(_ChdbStreamClient({"max_block_size": "2"})).open_stream(
+            authored(_AMBIGUOUS, "clickhouse")
+        )
         return await stream.fetch(100)
 
     assert _typed(asyncio.run(stream_rows())) == _typed(whole.rows)
@@ -388,10 +394,10 @@ def test_a_keyed_fetch_and_a_replica_stream_convert_as_execute_does():
     hold the same table execute does: one conversion for every read path (REQ-2194)."""
     whole = _execute(_TEMPORALS).table
 
-    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(_TEMPORALS))
+    fetched = asyncio.run(_driver(_ChdbClient()).execute_arrow(authored(_TEMPORALS, "clickhouse")))
     assert fetched.equals(whole)
 
     stream_client = _ChdbStreamClient({"max_block_size": "2"})
-    batches = list(_driver(stream_client).iter_arrow_batches(_TEMPORALS))
+    batches = list(_driver(stream_client).iter_arrow_batches(authored(_TEMPORALS, "clickhouse")))
     assert len(batches) == 3
     assert pa.Table.from_batches(batches).equals(whole)

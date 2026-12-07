@@ -247,7 +247,9 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
     return isinstance(from_clause.this, exp.Subquery)
 
 
-def _metric_tables_from_state(state: object) -> Mapping[str, Any]:
+def metric_tables_from_state(state: object) -> Mapping[str, Any]:
+    """The table registry a metric expands against (expand_metric_query): each registered
+    table's name -> its id and column names."""
     return {
         t["table_name"]: {
             "id": t["id"],
@@ -274,7 +276,7 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
 
     from provisa.compiler.metric_expand import expand_metric_query
 
-    metric_tables = _metric_tables_from_state(state)
+    metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
     )
@@ -290,11 +292,17 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
 
 def _parse(raw_sql: str) -> Any:
     """``raw_sql``'s tree, its clauses refused when out of the order PostgreSQL takes them in,
-    which sqlglot's parser would otherwise put back in order unseen (REQ-264)."""
+    which sqlglot's parser would otherwise put back in order unseen (REQ-264).
+
+    Read as written (``sql_validator.READ``: a function by the name it is written with), the one
+    reading validation judges; the pipeline reads it as PostgreSQL does after validation
+    (``sql_validator.as_postgres``), from this same parse (REQ-913)."""
     from provisa.compiler.clause_order import refuse_out_of_order
+    from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
-    return sqlglot.parse_one(raw_sql, read="postgres")
+    # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
+    return sqlglot.parse_one(raw_sql, read=READ)
 
 
 async def prepare_front_end(

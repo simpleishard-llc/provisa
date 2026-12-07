@@ -18,6 +18,7 @@ attached source's is. No in-process engine, no terminal of its own."""
 
 from __future__ import annotations
 
+import sqlglot
 import contextlib
 import json
 import threading
@@ -1263,7 +1264,7 @@ def test_clickhouse_mounts_one_database_per_adapter_schema(endpoint):
     details = build_clickhouse_engine().connectors["govdata"].details(_attachable("sec"))
     assert details["local_schema"] == "ch_pgwire_test_askamerica_sec"
     assert details["attach_ddl"] == [
-        'CREATE DATABASE IF NOT EXISTS "ch_pgwire_test_askamerica_sec" ENGINE = PostgreSQL('
+        'CREATE DATABASE IF NOT EXISTS "ch_pgwire_test_askamerica_sec" ENGINE=PostgreSQL('
         "'127.0.0.1:5440', 'provisa', 'provisa', 'aa-key', 'sec')"
     ]
 
@@ -1308,6 +1309,7 @@ def test_a_statement_reading_it_alone_is_the_engines():
         source_dialects={},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -1321,6 +1323,7 @@ def test_a_join_with_another_source_is_the_engines():
         source_dialects={"sales-pg": "postgres"},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE
 
@@ -1535,7 +1538,7 @@ def test_a_single_schema_sibling_attaches_on_postgres_exactly_as_before(endpoint
 def test_a_single_schema_sibling_attaches_on_clickhouse_exactly_as_before(endpoint, stype):
     assert build_clickhouse_engine().connectors[stype].details(_sibling(stype)) == {
         "attach_ddl": [
-            'CREATE DATABASE IF NOT EXISTS "ch_pgwire_my_src" ENGINE = PostgreSQL('
+            'CREATE DATABASE IF NOT EXISTS "ch_pgwire_my_src" ENGINE=PostgreSQL('
             "'127.0.0.1:5440', 'provisa', 'provisa', '', 'my_src')"
         ],
         "local_schema": "ch_pgwire_my_src",
@@ -1666,33 +1669,27 @@ def _replica_with_server(
 from provisa.core.org_scope import source_key  # noqa: E402  # REQ-1992: the registry's key
 
 
+def _serve(monkeypatch, source_id: str, replica) -> None:
+    """``replica`` registered as the server the bound org's ``source_id`` is read through."""
+    monkeypatch.setitem(pr._ENDPOINTS, source_key(source_id), replica)
+    monkeypatch.setitem(pr._SERVED_BY, source_key(source_id), source_key(source_id))
+
+
 def test_a_statement_reading_a_starting_source_is_refused_as_starting(monkeypatch):
-    monkeypatch.setitem(
-        pr._ENDPOINTS,
-        source_key("test-askamerica"),
-        _replica_with_server(healthy=False, exit_code=None),
-    )
+    _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=False, exit_code=None))
     with pytest.raises(pr.SourceStillStartingError, match="STARTING: 'test-askamerica'"):
         pr.await_serving("test-askamerica", "govdata", 0)
 
 
 def test_a_statement_reading_a_source_whose_server_exited_is_told_why(monkeypatch):
-    monkeypatch.setitem(
-        pr._ENDPOINTS,
-        source_key("test-askamerica"),
-        _replica_with_server(healthy=False, exit_code=3),
-    )
+    _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=False, exit_code=3))
     with pytest.raises(pr.ServerExited, match=r"(?s)exited with code 3.*the log's end") as raised:
         pr.await_serving("test-askamerica", "govdata", 0)
     assert "aa-key" not in str(raised.value)
 
 
 def test_a_serving_source_and_a_source_with_no_server_yet_are_not_refused(monkeypatch):
-    monkeypatch.setitem(
-        pr._ENDPOINTS,
-        source_key("test-askamerica"),
-        _replica_with_server(healthy=True, exit_code=None),
-    )
+    _serve(monkeypatch, "test-askamerica", _replica_with_server(healthy=True, exit_code=None))
     pr.await_serving("test-askamerica", "govdata", 0)
     pr.await_serving("never-started", "govdata", 0)
     pr.await_serving("some-pg", "postgresql", 0)
@@ -1799,9 +1796,7 @@ async def test_a_statement_on_a_source_still_starting_past_the_wait_is_refused_n
     from provisa.transpiler.router import Route
 
     source_id = "test-askamerica"  # the helper's replica's source
-    monkeypatch.setitem(
-        pr._ENDPOINTS, source_key(source_id), _replica_with_server(healthy=False, exit_code=None)
-    )
+    _serve(monkeypatch, source_id, _replica_with_server(healthy=False, exit_code=None))
     monkeypatch.setattr(pr, "STATEMENT_START_WAIT_SECONDS", 0.6)
     state = _pipeline_state([])
     state.source_types[source_id] = stype
@@ -1813,7 +1808,7 @@ async def test_a_statement_on_a_source_still_starting_past_the_wait_is_refused_n
 
 def test_a_server_that_comes_up_within_the_wait_is_read(monkeypatch):
     replica = _replica_with_server(healthy=False, exit_code=None)
-    monkeypatch.setitem(pr._ENDPOINTS, source_key("lake"), replica)
+    _serve(monkeypatch, "lake", replica)
     calls = {"n": 0}
 
     def _require_serving():
@@ -2000,7 +1995,7 @@ def test_a_statement_on_the_source_starts_the_preparation(monkeypatch):
     replica = _replica_with_server(
         healthy=True, exit_code=None, catalog_ready=False, prepare=prepare, in_use=False
     )
-    monkeypatch.setitem(pr._ENDPOINTS, source_key("test-askamerica"), replica)
+    _serve(monkeypatch, "test-askamerica", replica)
     with pytest.raises(pr.SourceStillStartingError):
         pr.await_serving("test-askamerica", "govdata", 0)
     assert replica._catalog_wanted

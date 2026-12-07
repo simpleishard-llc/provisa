@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import re
 from types import SimpleNamespace
+from typing import Any
 
 from sqlalchemy import text
 
@@ -77,10 +78,63 @@ def _normalize_sql(sql: str) -> str:
     return re.sub(r"\s+", " ", sql).strip()
 
 
-class RegisteredNames:
+class RendersTrees:
+    """The physical-tree face of an engine stand-in (``EngineRuntime.physical_tree`` and
+    ``render``, REQ-913): a statement is its tree as written -- the stand-in serves no table from
+    a replica and keeps no session tables -- and a tree is written once in the stand-in's
+    ``dialect``."""
+
+    dialect: str
+
+    def physical_tree(self, pg, *, generated: bool):
+        del generated
+        import sqlglot
+
+        return sqlglot.parse_one(pg, read="postgres") if isinstance(pg, str) else pg
+
+    def render(self, tree) -> str:
+        from provisa.transpiler.transpile import written
+
+        return written(tree, self.dialect)
+
+    def authored(self, sql: str):
+        """``EngineRuntime.authored``: the system author's statement in the engine's own SQL,
+        read once as its tree."""
+        import sqlglot
+
+        return sqlglot.parse_one(sql, read=self.dialect)
+
+    def bound(self, physical, values, *, wrap=None):
+        """``EngineRuntime.bound``: the physical tree written for a native engine's driver."""
+        from provisa.transpiler.bind_style import DIALECT
+        from provisa.transpiler.transpile import Lowered
+
+        return Lowered(physical, self.dialect).bound(DIALECT, values, wrap=wrap)
+
+    def ran(self, statement) -> str:
+        """The text an engine terminal runs for ``statement`` (:func:`ran`)."""
+        return ran(statement, self.dialect)
+
+
+def ran(statement, dialect: str) -> str:
+    """The text an engine of ``dialect`` runs for ``statement`` (``EngineRuntime._statement``): a
+    statement written from its tree as given, a physical tree written for a native engine's
+    driver with no values; a str is refused, as the terminal refuses it."""
+    from provisa.transpiler.bind_style import DIALECT, BoundStatement
+    from provisa.transpiler.transpile import Lowered
+
+    if isinstance(statement, str):
+        raise TypeError("an engine terminal was handed a str")
+    if isinstance(statement, BoundStatement):
+        return statement.text
+    return Lowered(statement, dialect).bound(DIALECT, ()).text
+
+
+class RegisteredNames(RendersTrees):
     """The address face of an engine stand-in whose registered tables are all read live: a
     registered table (its identity) resolves to ``"<source>"."<schema>"."<table>"`` and the
-    address seam leaves every statement as written. The tests bind their tables to source
+    address seam leaves every statement as written; a physical tree is written once in its
+    dialect. The tests bind their tables to source
     ``src``, schema ``public`` (:func:`src_table`)."""
 
     #: The dialect statements bound for this engine are written in (``EngineRuntime.dialect``).
@@ -89,11 +143,8 @@ class RegisteredNames:
     #: The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql: str) -> str:
-        return self.address_replicas(sql)
-
-    def address_replicas(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree):
+        return tree
 
     def read_address(self, catalog, schema: str, table: str):
         return (catalog, schema, table)
@@ -101,8 +152,12 @@ class RegisteredNames:
     async def registered_key(self, table):
         return (table.source_id, table.schema_name, table.table_name)
 
-    async def read_ref(self, table) -> str:
-        return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+    async def read_table(self, table):
+        from sqlglot import exp
+
+        return exp.table_(
+            table.table_name, db=table.schema_name, catalog=table.source_id, quoted=True
+        )
 
 
 def src_table(name: str):
@@ -193,6 +248,23 @@ def serve_surfaces(state) -> None:
         )
 
 
+def engine_plan(sql: str, **fields):
+    """A stand-in ENGINE plan of the physical statement ``sql``: its text and its tree
+    (``_Plan.physical_tree``, REQ-913), no bound values and no column transform (REQ-2131)."""
+    import sqlglot
+
+    from provisa.transpiler.router import Route
+
+    plan = {
+        "route": Route.ENGINE,
+        "physical_sql": sql,
+        "physical_tree": sqlglot.parse_one(sql, read="postgres"),
+        "exec_params": None,
+        "columns": None,
+    }
+    return SimpleNamespace(**{**plan, **fields})
+
+
 def build_through_a_stand_in_pipeline(monkeypatch, physical=None) -> list:
     """Stand in for the one pipeline a view's build is governed through (REQ-1922,
     ``provisa.mv.governed_build``), for a test of what a refresh does with the rows it reads --
@@ -200,7 +272,6 @@ def build_through_a_stand_in_pipeline(monkeypatch, physical=None) -> list:
     engine SQL is ``physical(mv)``, the view's own SQL when not given. Returns the views built."""
     from provisa.federation import query_residency
     from provisa.mv import governed_build
-    from provisa.transpiler.router import Route
 
     built: list = []
 
@@ -210,7 +281,7 @@ def build_through_a_stand_in_pipeline(monkeypatch, physical=None) -> list:
         built.append(mv)
         sql = physical(mv) if physical is not None else mv.sql
         assert sql is not None, f"{mv.id}: a stand-in plan needs the engine SQL it would run"
-        return SimpleNamespace(route=Route.ENGINE, physical_sql=sql, exec_params=None, columns=None)
+        return engine_plan(sql)
 
     async def _resident(_state, _plan):
         return None
@@ -602,3 +673,23 @@ async def unregister_org(admin_db, org_id: str) -> None:
 
     async with admin_db.acquire() as conn:
         await conn.execute_core(delete(orgs).where(orgs.c.id == org_id))
+
+
+def addressed_sql(pg_sql: str, routes) -> str:
+    """``pg_sql`` with each replica-served table at its replica's address: the tree step
+    (``replica_address.addressed_replicas``) on the statement read once and written once; the
+    text as given where it names no routed table."""
+    import sqlglot
+
+    from provisa.federation.replica_address import addressed_replicas, names_a_routed_table
+
+    if not routes or not names_a_routed_table(pg_sql, routes):
+        return pg_sql
+    tree = sqlglot.parse_one(pg_sql, read="postgres")
+    return tree.sql(dialect="postgres") if addressed_replicas(tree, routes) else pg_sql
+
+
+def store_ref(store: Any, table: Any) -> str:
+    """Entity store table ``table`` (a ``ServedTable``) as DuckDB SQL names it, for a test's own
+    read of the store: the store hands the engine trees (``EntityStore.table``), never text."""
+    return store.table(table.schema_name, table.table_name).sql(dialect="duckdb")

@@ -750,6 +750,8 @@ query MetricsQuery {
     visibleTo
     fromFact
     term
+    dimensions
+    domains
   }
 }
 

@@ -55,7 +55,7 @@ async def call_endpoint(endpoint: Any, source: Any, params: dict) -> Any:
     read = Read(
         table={"source_id": endpoint.source_id, "table_name": endpoint.table_name},
         name=endpoint.table_name,
-        statement="",
+        statement=None,  # a call made for its arguments alone (connector_contract.Read)
         source_id=endpoint.source_id,
         arguments=params,
         registration=EndpointCall(endpoint, source),

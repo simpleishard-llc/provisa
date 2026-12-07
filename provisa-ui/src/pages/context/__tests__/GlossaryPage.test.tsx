@@ -9,15 +9,20 @@
 // permission from the copyright holder.
 
 // REQ-2259: the read-only Glossary page -- approved terms as a book glossary, numbered senses per
-// domain, a letter bar, search, a domain filter, a sort by name or recent change, and the term's
-// name linked to the Ontology editor only for a viewer who holds its right.
+// domain, a letter bar, search, a sort by name or recent change, and the term's name linked to the
+// Ontology editor only for a viewer who holds its right. REQ-2259 (amended 2026-12-04): no domain
+// filter of its own; the navbar Domains filter narrows the book and clearing it widens it again.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
+import { act, fireEvent, render, screen, waitFor, within } from "../../../test-utils/render";
 import type { GlossaryEntries } from "../../../api/glossary";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"] as string[] }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
+vi.mock("../../../context/DomainFilterContext", async () => ({
+  useDomainFilter: (await import("../../../test-utils/navDomains")).useNavDomainFilter,
+}));
+import { navDomains } from "../../../test-utils/navDomains";
 
 import { GlossaryPage } from "../GlossaryPage";
 
@@ -78,6 +83,7 @@ let fetchMock: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   auth.capabilities = ["glossary_read"];
+  navDomains.reset();
   fetchMock = vi.fn(async () => new Response(JSON.stringify(DATA), { status: 200 }));
   vi.stubGlobal("fetch", fetchMock);
   Element.prototype.scrollIntoView = vi.fn();
@@ -160,15 +166,38 @@ describe("GlossaryPage", () => {
     expect(screen.getByTestId("glossary-empty")).toHaveTextContent("No terms match.");
   });
 
-  it("filters by domain, keeping only the senses in it and the whole-org terms", async () => {
+  it("has no domain filter of its own", async () => {
     await page();
-    fireEvent.click(screen.getByTestId("glossary-domain-filter"));
-    fireEvent.click(await screen.findByRole("option", { name: "finance", hidden: true }));
+    expect(screen.queryByTestId("glossary-domain-filter")).toBeNull();
+  });
+
+  it("narrows to the navbar's domains, keeping only their senses and the whole-org terms", async () => {
+    navDomains.set(["finance", "sales"], ["finance"]);
+    await page();
     await waitFor(() => expect(entryNames()).toEqual(["account", "savings account", "zone"]));
     const entry = screen.getByTestId("glossary-entry-account");
     expect(within(entry).queryByTestId("glossary-sense-2")).toBeNull();
     // One sense left: no number.
     expect(within(entry).queryByTestId("glossary-sense-number-1")).toBeNull();
+    // Clearing the navbar filter shows every term again.
+    act(() => navDomains.set(["finance", "sales"], []));
+    await waitFor(() =>
+      expect(entryNames()).toEqual(["account", "client", "patron", "savings account", "zone"]),
+    );
+  });
+
+  it("adds a related term's domain to the navbar filter to reach it", async () => {
+    const linked: GlossaryEntries = {
+      terms: DATA.terms,
+      edges: [...DATA.edges, { from_term_id: 3, to_term_id: 4, rel_type: "RELATED_TO" }],
+    };
+    fetchMock.mockImplementation(async () => new Response(JSON.stringify(linked), { status: 200 }));
+    navDomains.set(["finance", "sales"], ["finance"]);
+    await page();
+    expect(entryNames()).not.toContain("client");
+    fireEvent.click(within(screen.getByTestId("glossary-seealso-3")).getByRole("link"));
+    await waitFor(() => expect(entryNames()).toContain("client"));
+    expect([...navDomains.checked()].sort()).toEqual(["finance", "sales"]);
   });
 
   it("sorts by recent change, newest first, without the letter bar", async () => {

@@ -66,6 +66,12 @@ Subcommands, die diese Flags akzeptieren: `metadata export`, jeder `env`-Subcomm
 
 ---
 
+## start-ui-install.sh --faulthandler
+
+`./start-ui-install.sh --faulthandler` startet das Backend mit `PYTHONFAULTHANDLER=1` und registriert `SIGUSR1` im Backend-Prozess und in seinen Reload-Kindprozessen. Solange das Backend hängt, schreibt `kill -USR1 <pid>` den Stack jedes Threads in das Backend-Log (`backend.log` im Log-Verzeichnis), und der Prozess läuft weiter. Beim Start gibt das Skript die Backend-pid und den Befehl aus. Ein Reload-Kindprozess gibt beim Start seine eigene pid ins Log aus. Ohne die Option ändert sich nichts. Sie lässt sich mit den anderen Optionen kombinieren, zum Beispiel `--demo --faulthandler`.
+
+---
+
 ## provisa run
 
 Startet das eingebettete Provisa-System in einem einzigen Prozess: den API-Server und den Server für die statischen Dateien und den Proxy der UI. Docker, Node oder externe Dienste sind nicht beteiligt.

@@ -23,6 +23,9 @@ from provisa.discovery.catalog_cache import (
     read_cache,
     write_cache,
 )
+from provisa.transpiler.bind_style import BoundStatement
+from tests.bound_statements import Binds
+from tests.helpers import RendersTrees
 
 
 def _pool_with_conn(conn) -> MagicMock:
@@ -249,10 +252,12 @@ async def test_invalidating_a_source_empties_its_catalog_in_the_state_store(stor
 # ---------------------------------------------------------------------------
 
 
-class _AttachingEngine:
+class _AttachingEngine(RendersTrees):
     """An engine that lists an attached source through its attach seam (the Register Table
     form's path) and holds NO catalog named after the source: asked for one in SQL, it answers
     as DuckDB did -- `Binder Error: Catalog "test" does not exist!`."""
+
+    dialect = "duckdb"
 
     def __init__(self, tables_of, *, starting_for: int = 0) -> None:
         self._tables_of = tables_of
@@ -269,9 +274,21 @@ class _AttachingEngine:
             raise SourceStillStartingError(source.id)
         return self._tables_of(schema_name)
 
-    async def execute_engine(self, sql, **kwargs):
-        self.statements.append(sql)
+    async def execute_engine(self, statement, **kwargs):
+        self.statements.append(self.ran(statement))
         raise RuntimeError('Binder Error: Catalog "test" does not exist!')
+
+
+class _Executes(RendersTrees):
+    """An engine stand-in whose terminal hands ``execute`` the text it runs."""
+
+    dialect = "trino"
+
+    def __init__(self, execute) -> None:
+        self._execute = execute
+
+    async def execute_engine(self, statement, **kwargs):
+        return await self._execute(self.ran(statement), **kwargs)
 
 
 class _no_binding:
@@ -495,13 +512,15 @@ async def test_an_engine_with_no_attach_seam_is_still_asked_for_its_catalog(stor
     model_db, tenant_db = stores
     _attached_source_arranged(monkeypatch, ["sec"])
 
-    class _Federator:
+    class _Federator(RendersTrees):
+        dialect = "trino"
         statements: list[str] = []
 
         def introspect_tables(self, source, schema_name):
             return None  # no seam on this engine
 
-        async def execute_engine(self, sql, **kwargs):
+        async def execute_engine(self, statement, **kwargs):
+            sql = self.ran(statement)
             self.statements.append(sql)
             rows = [("financial_facts",)] if "information_schema.tables" in sql else [("cik",)]
             return SimpleNamespace(rows=rows)
@@ -1081,31 +1100,35 @@ def test_both_admin_column_fields_keep_what_a_selection_fetched():
 # ---------------------------------------------------------------------------
 
 
-class _DriverPool:
-    """A source's own driver: records each statement and answers (table, column) rows."""
+class _DriverPool(Binds):
+    """A source's own driver: records each statement (written for the driver of ``kind``) and
+    answers (table, column) rows."""
 
-    def __init__(self, rows=None, *, has: bool = True) -> None:
+    def __init__(self, rows=None, *, has: bool = True, kind: str = "postgresql") -> None:
+        super().__init__(kind)
         self._rows = (
             rows if rows is not None else [("orders", "id"), ("orders", "total"), ("items", "sku")]
         )
         self._has = has
-        self.asked: list[tuple[str, list | None]] = []
+        self.asked: list[BoundStatement] = []
 
     def has(self, source_id):
         return self._has
 
-    async def execute(self, source_id, sql, params=None):
+    async def execute(self, source_id, statement):
         from types import SimpleNamespace
 
-        self.asked.append((sql, params))
+        self.asked.append(statement)
         return SimpleNamespace(rows=self._rows)
 
 
 _BOUND_KINDS = [
     "trino", "postgresql", "cockroachdb", "yugabytedb", "greenplum", "redshift", "sqlserver",
     "fabric", "synapse", "oracle", "saphana", "duckdb", "mysql", "mariadb", "tidb", "singlestore",
+    "clickhouse", "snowflake",
 ]  # fmt: skip
-_WRITTEN_IN_KINDS = ["clickhouse", "snowflake", "exasol"]
+# pyexasol sends no values beside a statement: the render writes the schema in (REQ-913: INLINE).
+_WRITTEN_IN_KINDS = ["exasol"]
 
 
 @pytest.mark.asyncio
@@ -1113,13 +1136,16 @@ _WRITTEN_IN_KINDS = ["clickhouse", "snowflake", "exasol"]
 async def test_a_schemas_columns_are_one_statement_through_the_drivers_catalog(kind):
     from provisa.api.admin.introspect import native_schema_columns
 
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await native_schema_columns("src", kind, "sales", pool)  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
     assert len(pool.asked) == 1
-    statement, params = pool.asked[0]
-    assert params == ["sales"]  # the schema is bound, never a table
-    assert "table_name" in statement.lower() and "order by" in statement.lower()
+    (statement,) = pool.asked
+    assert statement.values == ("sales",)  # the schema is bound, never a table
+    assert statement.style == pool.bind_style("src")
+    text = statement.text.lower()
+    # ClickHouse's system.columns names the table "table".
+    assert ("table_name" in text or '"table"' in text) and "order by" in text
 
 
 @pytest.mark.asyncio
@@ -1127,11 +1153,11 @@ async def test_a_schemas_columns_are_one_statement_through_the_drivers_catalog(k
 async def test_a_driver_that_binds_nothing_has_the_schema_written_into_its_one_statement(kind):
     from provisa.api.admin.introspect import native_schema_columns
 
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await native_schema_columns("src", kind, "sales", pool)  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
-    assert len(pool.asked) == 1 and pool.asked[0][1] is None
-    assert "'sales'" in pool.asked[0][0]
+    assert len(pool.asked) == 1 and pool.asked[0].values == ()
+    assert "'sales'" in pool.asked[0].text
 
 
 @pytest.mark.asyncio
@@ -1151,10 +1177,10 @@ async def test_a_warehouse_qualifies_its_one_statement_by_the_sources_catalog(
         return "main"
 
     monkeypatch.setattr(introspect, "_source_database", _database)
-    pool = _DriverPool()
+    pool = _DriverPool(kind=kind)
     columns = await introspect.native_schema_columns("src", kind, "sales", pool, object())  # type: ignore[arg-type]
     assert columns == {"orders": ["id", "total"], "items": ["sku"]}
-    assert len(pool.asked) == 1 and qualified in pool.asked[0][0]
+    assert len(pool.asked) == 1 and qualified in pool.asked[0].text
 
 
 @pytest.mark.asyncio
@@ -1223,7 +1249,7 @@ async def test_a_source_only_the_engine_lists_is_filled_by_one_engine_statement(
         statements.append(sql)
         return SimpleNamespace(rows=[("events", "id"), ("events", "at")])
 
-    engine = SimpleNamespace(execute_engine=_execute)
+    engine = _Executes(_execute)
     state = _fetch_state(monkeypatch, pool=_DriverPool(has=False), engine=engine)
     columns = await fetch_schema_columns("src", "cassandra", "ks", state)
     assert columns == {"events": ["id", "at"]}
@@ -1257,14 +1283,14 @@ async def test_a_driver_with_no_schema_wide_view_is_filled_a_table_at_a_time_off
             for t in ("logs", "users")
         ],
     )
-    pool = _DriverPool(rows=[("id", "int"), ("name", "string")])
+    pool = _DriverPool(rows=[("id", "int"), ("name", "string")], kind="hiveserver2")
     state = _fetch_state(monkeypatch, pool=pool)
     state.tenant_db = tenant_db
     columns = await cc.fetch_schema_columns("hs", "hiveserver2", "default", state)
     assert columns == {"logs": ["id", "name"], "users": ["id", "name"]}
-    assert sorted(sql for sql, _ in pool.asked) == [
-        "DESCRIBE default.logs",
-        "DESCRIBE default.users",
+    assert sorted(statement.text for statement in pool.asked) == [
+        "DESCRIBE `default`.`logs`",
+        "DESCRIBE `default`.`users`",
     ]
 
 
@@ -1310,7 +1336,7 @@ async def test_a_sibling_on_a_federator_is_filled_from_the_engines_catalog_not_i
         return SimpleNamespace(rows=[("list_a", "title")])
 
     monkeypatch.setattr(pr, "schema_columns", _never)
-    engine = SimpleNamespace(execute_engine=_execute)
+    engine = _Executes(_execute)
     state = _fetch_state(monkeypatch, pool=_DriverPool(has=False), engine=engine)
     assert await fetch_schema_columns("src", "sharepoint", "src", state) == {"list_a": ["title"]}
 

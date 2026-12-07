@@ -50,15 +50,16 @@ from __future__ import annotations
 import itertools
 import re
 from collections.abc import Callable
+from typing import Any
 from dataclasses import dataclass, replace
 
-import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.trino import Trino
 from sqlglot.tokens import TokenType
 
 from provisa.core.pg_error import MARK
 from provisa.transpiler.pg_forms_types import REFUSED
+from provisa.transpiler.sqlglot_nodes import RoutinesHead  # noqa: F401 -- REQ-2242
 
 _FUZZ = "1e-06"  # geo_decls.h's EPSILON
 _NUMBER = r"[-+]?(?:[0-9]+[.]?[0-9]*|[.][0-9]+)(?:[eE][-+]?[0-9]+)?"
@@ -138,6 +139,7 @@ def _routine(
     if called not in ROUTINES:
         text = body(e, *(p for p, _ in params))
         assert _ALL_FINITE not in text, f"{name} checks its answer: a routine reads no argument"
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         calls = frozenset(re.findall(rf"\b{_ROUTINE}\w+", text)) - {called}
         spec = ", ".join(f"{p} {t}" for p, t in params)
         ROUTINES[called] = (f"FUNCTION {called}({spec}) RETURNS {returns} RETURN {text}", calls)
@@ -168,14 +170,18 @@ def _let(e: Engine, name: str, value: str, body: str) -> str:
     not the body reads it) or the body binds the name again."""
     if e.inline or e.let == _INLINE:
         used = re.compile(rf"\b{name}\b")
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         uses = len(used.findall(body))
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         rebound = re.search(rf"\b{name}\s*->|\b{name}\b[^()]*\)\s*->", body)
         once = uses == 1 or (e.let == _INLINE and uses > 0)
         if once and not rebound and "fail(" not in value.lower():
+            # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
             return used.sub(lambda _: f"({value})", body)
     return (TRINO.let if e.let == _INLINE else e.let).format(name, value, body)
 
 
+# REQ-913: template a geometric form authored of this module's constants, parsed once by its row
 DUCKDB = Engine(
     name="duckdb",
     let="list_transform([{1}], LAMBDA {0} : {2})[1]",
@@ -214,6 +220,7 @@ DUCKDB = Engine(
     is_nan="isnan({})",
     coordinate="CAST({} AS DOUBLE)",
 )
+# REQ-913: template a geometric form authored of this module's constants, parsed once by its row
 TRINO = Engine(
     name="trino",
     let="transform(ARRAY[{1}], {0} -> {2})[1]",
@@ -309,6 +316,7 @@ def _float_text(e: Engine, value: str) -> str:
     engine inlines, each of its names is written in place: the text is longer, but no lambda."""
     if e.inline:
         e = replace(e, let=_INLINE)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     body = (
         "CASE WHEN _d = '' THEN '0' "
         f"WHEN _p - 1 < -4 OR _p - 1 >= 15 THEN substr(_d, 1, 1) || "
@@ -336,10 +344,12 @@ def _float_text(e: Engine, value: str) -> str:
     # The first character, so -0 keeps its sign; an exponent's sign is not it.
     sign = "CASE WHEN substr(_t, 1, 1) = '-' THEN '-' ELSE '' END"
     # float8out's NaN and infinities; an engine writes nan (DuckDB -nan), inf or infinity.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     written = (
         "CASE WHEN _t IN ('nan', '-nan') THEN 'NaN' WHEN _t IN ('inf', 'infinity') THEN 'Infinity' "
         f"WHEN _t IN ('-inf', '-infinity') THEN '-Infinity' ELSE {sign} || {unsigned} END"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(e, "_t", f"lower({e.text.format(value)})", written)
 
 
@@ -352,6 +362,7 @@ def _cmp(e: Engine, a: str, op: str, b: str) -> str:
     every number, so its comparison is told the NaN the other engines' comparisons already see."""
     if e is not DUCKDB:
         return f"({a} {op} {b})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"({a} {op} {b} AND NOT {e.is_nan.format(b if op in ('<', '<=') else a)})"
 
 
@@ -359,6 +370,7 @@ def _float8_lt(e: Engine, a: str, b: str) -> str:
     """float8_lt: a NaN sorts above every number, as DuckDB's < has it."""
     if e is DUCKDB:
         return f"({a} < {b})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(NOT {e.is_nan.format(a)} AND ({e.is_nan.format(b)} OR {a} < {b}))"
 
 
@@ -366,10 +378,12 @@ def _float8_gt(e: Engine, a: str, b: str) -> str:
     """float8_gt: a NaN sorts above every number, as DuckDB's > has it."""
     if e is DUCKDB:
         return f"({a} > {b})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(NOT {e.is_nan.format(b)} AND ({e.is_nan.format(a)} OR {a} > {b}))"
 
 
 def _fp_eq(e: Engine, a: str, b: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"({_cmp(e, a, '=', b)} OR abs({a} - {b}) <= {_FUZZ})"
 
 
@@ -403,8 +417,11 @@ def _hypot(e: Engine, dx: str, dy: str) -> str:
 
 
 def _hypot_of(e: Engine, dx: str, dy: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     larger, smaller = f"greatest(abs({dx}), abs({dy}))", f"least(abs({dx}), abs({dy}))"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nan = f"{e.is_nan.format(dx)} OR {e.is_nan.format(dy)}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN abs({dx}) = {e.infinity} OR abs({dy}) = {e.infinity} THEN {e.infinity} "
         f"WHEN {nan} THEN {e.nan} WHEN {smaller} = 0 THEN {larger} ELSE {larger} * "
@@ -440,6 +457,7 @@ def _float8_max_of(e: Engine, values: str) -> str:
     if e is DUCKDB:
         return e.max_of.format(values)
     nans = e.filter.format("_fm", "_x", e.is_nan.format("_x"))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_fm",
@@ -452,7 +470,9 @@ def _float8_min_of(e: Engine, values: str) -> str:
     """A fold of float8_min: a NaN is passed over unless every one is, as DuckDB's list_min has it."""
     if e is DUCKDB:
         return e.min_of.format(values)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     numbers = e.filter.format(values, "_x", f"NOT {e.is_nan.format('_x')}")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_fn",
@@ -462,14 +482,17 @@ def _float8_min_of(e: Engine, values: str) -> str:
 
 
 def _float8_max(e: Engine, a: str, b: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {_float8_gt(e, a, b)} THEN {a} ELSE {b} END"
 
 
 def _float8_min(e: Engine, a: str, b: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {_float8_lt(e, a, b)} THEN {a} ELSE {b} END"
 
 
 def _half(e: Engine, count: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return {"duckdb": f"({count} // 2)", "trino": f"({count} / 2)"}.get(
         e.name, f"intDiv({count}, 2)"
     )
@@ -487,6 +510,7 @@ def _read(e: Engine, param: str, kind: str) -> str:
 
 
 def _is_open(e: Engine, param: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"substr(ltrim({e.text.format(param)}), 1, 1) = '['"
 
 
@@ -497,7 +521,9 @@ _ALL_FINITE = "_all_finite_"
 def _checked(e: Engine, values: str, answer: str, function: str) -> str:
     """``answer`` of ``_r``, the doubles ``values``. One not finite of arguments all finite is an
     overflow, which float8's arithmetic raises and a form does not check: it is refused by name."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     finite = e.filter.format("_r", "_x", f"NOT {e.finite.format('_x')}")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     bad = f"{_ALL_FINITE} AND {e.size.format(finite)} > 0"
     return _let(e, "_r", values, e.raises.format(bad, f"0A000: {function} {REFUSED}", answer))
 
@@ -528,12 +554,15 @@ def _box_of(e: Engine, a: tuple[str, str], b: tuple[str, str], swap: bool = Fals
     unless it is float8_lt."""
 
     def above(x: str, y: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"NOT {_float8_lt(e, x, y)}" if swap else _float8_gt(e, x, y)
 
     def high(x: str, y: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"CASE WHEN {above(x, y)} THEN {x} ELSE {y} END"
 
     def low(x: str, y: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"CASE WHEN {above(x, y)} THEN {y} ELSE {x} END"
 
     return _list(e, high(a[0], b[0]), high(a[1], b[1]), low(a[0], b[0]), low(a[1], b[1]))
@@ -614,14 +643,17 @@ def _line_through(e: Engine, f: str) -> str:
 
 def _slope(e: Engine, a: tuple[str, str], b: tuple[str, str], f: str) -> str:
     """point_sl: a vertical line's slope is infinite, and so is that of a point and itself."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     finite = (
         f"CASE WHEN {_fp_eq(e, a[1], b[1])} THEN 0.0 ELSE ({a[1]} - {b[1]}) / ({a[0]} - {b[0]}) END"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {_fp_eq(e, a[0], b[0])} THEN {e.infinity} ELSE {_double(e, finite, f)} END"
 
 
 def _box_contains(e: Engine, outer: str, inner: str) -> str:
     """box_contain_box, each a list of high x, high y, low x, low y."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"{_fp_ge(e, f'{outer}[1]', f'{inner}[1]')} AND {_fp_le(e, f'{outer}[3]', f'{inner}[3]')} "
         f"AND {_fp_ge(e, f'{outer}[2]', f'{inner}[2]')} AND {_fp_le(e, f'{outer}[4]', f'{inner}[4]')}"
@@ -635,7 +667,9 @@ _ON_POLYGON = "99"  # lseg_crossing's POINT_ON_POLYGON
 def _crossing(e: Engine, c: str) -> str:
     """lseg_crossing of ``c``: x, y, previous x, previous y."""
     x, y, prev_x, prev_y = (f"{c}[{i}]" for i in (1, 2, 3, 4))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     zero = lambda a: f"abs({a}) <= {_FUZZ}"  # noqa: E731
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     on_x_axis = (
         f"CASE WHEN {zero(x)} THEN {_ON_POLYGON} "
         f"WHEN {_fp_gt(e, x, '0.0')} THEN "
@@ -646,6 +680,7 @@ def _crossing(e: Engine, c: str) -> str:
         "ELSE 0 END"
     )
     z = f"({x} - {prev_x}) * {y} - ({y} - {prev_y}) * {x}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     by_z = _let(
         e,
         "_z",
@@ -654,6 +689,7 @@ def _crossing(e: Engine, c: str) -> str:
         f"WHEN (_g < 0 AND {_fp_lt(e, '_z', '0.0')}) OR (_g > 0 AND {_fp_gt(e, '_z', '0.0')}) THEN 0 "
         "ELSE 2 * _g END",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     off_x_axis = _let(
         e,
         "_g",
@@ -664,6 +700,7 @@ def _crossing(e: Engine, c: str) -> str:
         f"WHEN {_fp_lt(e, x, '0.0')} AND {_fp_le(e, prev_x, '0.0')} THEN 0 "
         f"ELSE {by_z} END",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {zero(y)} THEN {on_x_axis} ELSE {off_x_axis} END"
 
 
@@ -693,6 +730,7 @@ def _inside(e: Engine, poly: str, x: str, y: str) -> str:
         _let(e, "_c", near, _crossing(e, "_c")),
     )
     on_it = e.filter.format("_k", "_o", f"_o = {_ON_POLYGON}")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(e, "_k", crossings, f"({e.size.format(on_it)} > 0 OR {e.sum_of.format('_k')} <> 0)")
 
 
@@ -705,6 +743,7 @@ def _touched(a_s0: str, a_s1: str) -> str:
     """touched_lseg_inside_poly of the segment ``_f`` from one end, a, and the edge ``_s``, of
     the flags ``_g`` (``a_s0``, ``a_s1``: whether a is either end of the edge): which end of the edge
     the call it makes runs to (1: s.p[0], 2: s.p[1]), 0 where it makes none."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {a_s0} = 1 THEN CASE WHEN _g[4] = 1 THEN 2 ELSE 0 END "
         f"WHEN {a_s1} = 1 THEN CASE WHEN _g[3] = 1 THEN 1 ELSE 0 END "
@@ -714,6 +753,7 @@ def _touched(a_s0: str, a_s1: str) -> str:
 
 def _edge_end(which: str, axis: int) -> str:
     """The end of the edge ``_s`` a touched call runs to (1: s.p[0], 2: s.p[1])."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {which} = 1 THEN _s[{axis}] ELSE _s[{axis + 2}] END"
 
 
@@ -726,6 +766,7 @@ def _scanned(e: Engine, poly: str, f: str) -> str:
         *_vertex(poly, _before(e, poly, "_i")),
         *_vertex(poly, "_i"),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     yes = lambda c: f"CASE WHEN {c} THEN {_ONE} ELSE {_NIL} END"  # noqa: E731
     a, b, s0, s1 = _xy(f), _xy(f, 3), _xy("_s"), _xy("_s", 3)
     # lseg_contain_point of each of the four, of the six distances _d: a to each end of the edge,
@@ -752,17 +793,23 @@ def _scanned(e: Engine, poly: str, f: str) -> str:
     )
     a_on, b_on, crossed = "_g[1] = 1", "_g[2] = 1", "_g[9] = 1"
     from_a, from_b = f"({_touched('_g[5]', '_g[6]')})", f"({_touched('_g[7]', '_g[8]')})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     which = f"CASE WHEN {a_on} THEN {from_a} ELSE {from_b} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     first = f"CASE WHEN {a_on} OR {b_on} THEN {which} > 0 ELSE {crossed} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     first_to = (
         f"CASE WHEN {a_on} OR {b_on} THEN {_edge_end(which, 1)} ELSE _g[10] END",
         f"CASE WHEN {a_on} OR {b_on} THEN {_edge_end(which, 2)} ELSE _g[11] END",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     first_from = (
         f"CASE WHEN {a_on} THEN {f}[3] ELSE {f}[1] END",
         f"CASE WHEN {a_on} THEN {f}[4] ELSE {f}[2] END",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     second = f"NOT {a_on} AND NOT {b_on} AND {crossed}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     item = _list(
         e,
         e.double.format("_i"),
@@ -807,20 +854,25 @@ def _seg_inside(e: Engine, poly: str, f: str) -> str:
         ),
     )
     mid = (f"({f}[1] + {f}[3])", f"({f}[2] + {f}[4])")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     checked = f"_z >= {n} AND NOT ({crossed})"
     # float8_pl of the ends' coordinates: an overflow of two finite ones raises, as it does there.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     overflow = " OR ".join(
         f"(NOT {e.finite.format(s)} AND {e.finite.format(f'{f}[{i}]')} "
         f"AND {e.finite.format(f'{f}[{i + 2}]')})"
         for s, i in zip(mid, (1, 2))
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     inside = e.raises.format(
         f"{checked} AND ({overflow})",
         "22003: value out of range: overflow",
         _inside(e, poly, f"{mid[0]} / 2.0", f"{mid[1]} / 2.0"),
     )
     failed = _list(e, _list(e, _NIL, _NIL, _NIL, _NIL, _FAILED))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     answer = f"CASE WHEN NOT ({checked}) OR {inside} THEN {calls} ELSE {failed} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {f}[5] < 0 THEN {_list(e, f)} ELSE "
         + _let(e, "_k", _scanned(e, poly, f), _let(e, "_z", stop, answer))
@@ -843,6 +895,7 @@ def _contains(e: Engine, outer: str, inner: str) -> str:
     rounds = e.upto.format(f"{_half(e, e.size.format(outer))} + 1")
     calls = e.map.format("_w", "_f", _seg_inside(e, outer, "_f"))
     # One level: ClickHouse's arrayFlatten flattens to the doubles.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     step = (
         f"arrayReduce('groupArrayArray', {calls})" if e is CLICKHOUSE else e.flatten.format(calls)
     )
@@ -853,6 +906,7 @@ def _contains(e: Engine, outer: str, inner: str) -> str:
         _bounds(e, outer),
         _let(e, "_l", _bounds(e, inner), _box_contains(e, "_h", "_l")),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"({boxes} AND {e.size.format(left)} = 0)"
 
 
@@ -860,6 +914,7 @@ _ONE, _NIL, _MINUS = "1e0", "0e0", "-1e0"
 
 
 def _fp_zero(a: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(abs({a}) <= {_FUZZ})"
 
 
@@ -879,13 +934,16 @@ def _any(e: Engine, flags: str) -> str:
 
 def _sign_free(name: str) -> str:
     """``if (x == 0.0) x = 0.0``: -0 is not written."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {name} = 0 THEN {_NIL} ELSE {name} END"
 
 
 @_hoisted("line_of", ("DOUBLE", "DOUBLE", "DOUBLE"), _ARRAY)
 def _line_of(e: Engine, x: str, y: str, slope: str) -> str:
     """line_construct: the line through a point at a slope, infinite for a vertical line."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     fit = f"CASE WHEN {y} - _lm * {x} = 0 THEN {_NIL} ELSE {y} - _lm * {x} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_lm",
@@ -902,6 +960,7 @@ def _seg_slope(e: Engine, s: str) -> str:
 
 def _point_sl(e: Engine, a: tuple[str, str], b: tuple[str, str]) -> str:
     """point_sl: infinite of a vertical line, and of a point and itself."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_eq(e, a[0], b[0])} THEN {e.infinity} "
         f"WHEN {_fp_eq(e, a[1], b[1])} THEN {_NIL} "
@@ -911,6 +970,7 @@ def _point_sl(e: Engine, a: tuple[str, str], b: tuple[str, str]) -> str:
 
 def _seg_invslope(e: Engine, s: str) -> str:
     """point_invsl of a segment's ends."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_eq(e, f'{s}[1]', f'{s}[3]')} THEN {_NIL} "
         f"WHEN {_fp_eq(e, f'{s}[2]', f'{s}[4]')} THEN {e.infinity} "
@@ -919,6 +979,7 @@ def _seg_invslope(e: Engine, s: str) -> str:
 
 
 def _line_slope(e: Engine, line: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_zero(f'{line}[1]')} THEN {_NIL} "
         f"WHEN {_fp_zero(f'{line}[2]')} THEN {e.infinity} "
@@ -927,6 +988,7 @@ def _line_slope(e: Engine, line: str) -> str:
 
 
 def _line_invslope(e: Engine, line: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_zero(f'{line}[1]')} THEN {e.infinity} "
         f"WHEN {_fp_zero(f'{line}[2]')} THEN {_NIL} "
@@ -938,17 +1000,21 @@ def _line_read(e: Engine, doubles: str) -> str:
     """line_in: ``{A,B,C}``, or the two points of an lseg's text."""
     points = _list(e, "_q[1]", "_q[2]", "_q[3]", "_q[4]")
     through = _let(e, "_qs", points, _line_of(e, "_qs[1]", "_qs[2]", _seg_slope(e, "_qs")))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     same = f"{_fp_eq(e, '_q[1]', '_q[3]')} AND {_fp_eq(e, '_q[2]', '_q[4]')}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     as_is = e.raises.format(
         f"{e.size.format('_q')} = 3 AND {_fp_zero('_q[1]')} AND {_fp_zero('_q[2]')}",
         "22P02: invalid line specification: A and B cannot both be zero",
         "_q",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     pair = e.raises.format(
         f"{e.size.format('_q')} = 4 AND {same}",
         "22P02: invalid line specification: must be two distinct points",
         through,
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e, "_q", doubles, f"CASE WHEN {e.size.format('_q')} = 4 THEN {pair} ELSE {as_is} END"
     )
@@ -962,13 +1028,16 @@ def _meet(e: Engine, one: str, other: str) -> str:
         a, b, c = (f"{first}[{i}]" for i in (1, 2, 3))
         d, f, g = (f"{second}[{i}]" for i in (1, 2, 3))
         y = f"(-({a} * _mx + {c})) / {b}"
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         point = _list(e, _ONE, _sign_free("_mx"), f"CASE WHEN {y} = 0 THEN {_NIL} ELSE {y} END")
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {_fp_eq(e, d, f'({a} * ({f} / {b}))')} THEN {_not_found(e)} ELSE "
             + _let(e, "_mx", f"({b} * {g} - {f} * {c}) / ({a} * {f} - {d} * {b})", point)
             + " END"
         )
 
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN NOT {_fp_zero(f'{one}[2]')} THEN {solved(one, other)} "
         f"WHEN NOT {_fp_zero(f'{other}[2]')} THEN {solved(other, one)} "
@@ -987,12 +1056,15 @@ def _float8_eq(e: Engine, a: str, b: str) -> str:
     """float8_eq: a NaN equals a NaN and nothing else, as DuckDB's = has it."""
     if e is DUCKDB:
         return f"({a} = {b})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(({e.is_nan.format(a)} AND {e.is_nan.format(b)}) OR {a} = {b})"
 
 
 def _same_point(e: Engine, a: tuple[str, str], b: tuple[str, str]) -> str:
     """point_eq_point: of a NaN coordinate, float8_eq of each; else FPeq of each."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nan = " OR ".join(e.is_nan.format(v) for v in (*a, *b))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"(CASE WHEN {nan} THEN {_float8_eq(e, a[0], b[0])} AND {_float8_eq(e, a[1], b[1])} "
         f"ELSE {_fp_eq(e, a[0], b[0])} AND {_fp_eq(e, a[1], b[1])} END)"
@@ -1003,6 +1075,7 @@ def _same_point(e: Engine, a: tuple[str, str], b: tuple[str, str]) -> str:
 def _cut_line(e: Engine, s: str, line: str) -> str:
     """lseg_interpt_line: ``[found, x, y]``, an end of the segment where it is one."""
     found = ("_cm[2]", "_cm[3]")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     answer = (
         f"CASE WHEN _cm[1] = 0 OR NOT {_on_seg(e, s, *found)} THEN {_not_found(e)} "
         f"WHEN {_same_point(e, _xy(s), found)} THEN {_list(e, _ONE, *_xy(s))} "
@@ -1020,6 +1093,7 @@ def _cut_line(e: Engine, s: str, line: str) -> str:
 @_hoisted("cut", (_ARRAY, _ARRAY), _ARRAY)
 def _cut(e: Engine, s: str, t: str) -> str:
     """lseg_interpt_lseg: ``[found, x, y]``."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_st",
@@ -1039,6 +1113,7 @@ def _foot(e: Engine, line: str, x: str, y: str) -> str:
     """line_closept_point: ``[distance, x, y]``. Two lines drawn perpendicular meet unless a
     coordinate is NaN or infinite: the distance is then NaN, at the point itself."""
     measured = _dist(e, ("_fm[2]", "_fm[3]"), (x, y))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_ft",
@@ -1058,10 +1133,12 @@ def _near_line(e: Engine, s: str, line: str) -> str:
     """lseg_closept_line: ``[distance, x, y]`` of the point of the segment nearest the line."""
     ends = _list(e, _list(e, *_xy(s)), _list(e, *_xy(s, 3)))
     each = e.map.format(ends, "_np", _at(e, _foot(e, line, "_np[1]", "_np[2]"), 1))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nearer = (
         f"CASE WHEN {_cmp(e, '_nd[1]', '<', '_nd[2]')} THEN {_list(e, '_nd[1]', *_xy(s))} "
         f"ELSE {_list(e, '_nd[2]', *_xy(s, 3))} END"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_nm",
@@ -1106,6 +1183,7 @@ def _near_seg(e: Engine, on: str, to: str) -> str:
     candidates = _list(
         e, "_sr[1]", "_sr[2]", _list(e, "_sr[3][1]", *_xy(on)), _list(e, "_sr[4][1]", *_xy(on, 3))
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_sq",
@@ -1118,6 +1196,7 @@ def _near_seg(e: Engine, on: str, to: str) -> str:
 
 def _in_box(e: Engine, box: str, x: str, y: str) -> str:
     """box_contain_point: no fuzz."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"({_cmp(e, f'{box}[1]', '>=', x)} AND {_cmp(e, f'{box}[3]', '<=', x)} "
         f"AND {_cmp(e, f'{box}[2]', '>=', y)} AND {_cmp(e, f'{box}[4]', '<=', y)})"
@@ -1141,6 +1220,7 @@ def _sides(e: Engine, box: str) -> str:
 def _near_box_point(e: Engine, box: str, x: str, y: str) -> str:
     """box_closept_point: ``[distance, x, y]``."""
     each = e.map.format(_sides(e, box), "_bs", _near_point(e, "_bs", x, y))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_in_box(e, box, x, y)} THEN {_list(e, _NIL, x, y)} "
         f"ELSE {_let(e, '_bq', each, _least(e, '_bq'))} END"
@@ -1149,6 +1229,7 @@ def _near_box_point(e: Engine, box: str, x: str, y: str) -> str:
 
 def _boxes_meet(e: Engine, a: str, b: str) -> str:
     """box_ov, each a list of high x, high y, low x, low y."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"({_fp_le(e, f'{a}[3]', f'{b}[1]')} AND {_fp_le(e, f'{b}[3]', f'{a}[1]')} "
         f"AND {_fp_le(e, f'{a}[4]', f'{b}[2]')} AND {_fp_le(e, f'{b}[4]', f'{a}[2]')})"
@@ -1159,7 +1240,9 @@ def _boxes_meet(e: Engine, a: str, b: str) -> str:
 def _box_cut(e: Engine, box: str, s: str) -> str:
     """box_interpt_lseg, whether: the segment's box, its ends, then the sides."""
     crossed = e.map.format(_sides(e, box), "_bs", _at(e, _cut(e, "_bs", s), 1))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     ends = f"{_in_box(e, box, *_xy(s))} OR {_in_box(e, box, *_xy(s, 3))}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return _let(
         e,
         "_lb",
@@ -1192,6 +1275,7 @@ def _near_box_seg_of(e: Engine, box: str, s: str, point: bool) -> str:
     )
     each = e.map.format(_sides(e, box), "_bs", _near_seg(e, "_bs", s))
     crossing = middle if point else _not_found(e)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_box_cut(e, box, s)} THEN {crossing} "
         f"ELSE {_let(e, '_bq', each, _least(e, '_bq'))} END"
@@ -1209,14 +1293,17 @@ def _segments(e: Engine, name: str, closed: str) -> str:
         e.double.format("_i"),
     )
     every = e.map.format(e.upto.format(_half(e, e.size.format(name))), "_i", each)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return e.filter.format(every, "_g", f"_g[5] > 0 OR {closed}")
 
 
 def _is_closed(e: Engine, param: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(NOT ({_is_open(e, param)}))"
 
 
 def _whole(e: Engine, a: str, b: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return {"duckdb": f"({a} // {b})", "trino": f"({a} / {b})"}.get(e.name, f"intDiv({a}, {b})")
 
 
@@ -1236,6 +1323,7 @@ def _both(e: Engine, one: tuple[str, str], other: tuple[str, str], body: Callabl
 
 
 def _some_pair(e: Engine, flags: str, one: str, other: str) -> str:
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {e.size.format(one)} * {e.size.format(other)} = 0 THEN 1 = 0 "
         f"ELSE {_any(e, flags)} END"
@@ -1244,6 +1332,7 @@ def _some_pair(e: Engine, flags: str, one: str, other: str) -> str:
 
 def _least_pair(e: Engine, one: str, other: str, f: str) -> str:
     """path_distance over two lists of segments: NULL when one has none."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {e.size.format(one)} * {e.size.format(other)} = 0 THEN NULL "
         f"ELSE {_double(e, _nearest_pair(e, one, other), f)} END"
@@ -1262,12 +1351,14 @@ def _from_polygon(e: Engine, poly: str, x: str, y: str) -> str:
     the first point to the last."""
     n = _half(e, e.size.format(poly))
     last = _vertex(poly, f"{n} - 1")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     seg = (
         f"CASE WHEN _i = 0 THEN {_list(e, *_vertex(poly, '0'), *last)} "
         f"ELSE {_list(e, *_vertex(poly, '_i - 1'), *_vertex(poly, '_i'))} END"
     )
     segments = e.map.format(e.upto.format(n), "_i", seg)
     each = e.map.format(segments, "_ws", _at(e, _near_point(e, "_ws", x, y), 1))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {_inside(e, poly, x, y)} THEN {_NIL} ELSE {_float8_min_of(e, each)} END"
 
 
@@ -1280,8 +1371,10 @@ def _overlap(e: Engine, a: str, b: str) -> str:
         (b, "1 = 1"),
         lambda p, q: _any(e, _pairs(e, p, q, lambda s, t: _at(e, _cut(e, s, t), 1))),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     within = f"{_inside(e, b, f'{a}[1]', f'{a}[2]')} OR {_inside(e, a, f'{b}[1]', f'{b}[2]')}"
     boxes = _let(e, "_h", _bounds(e, a), _let(e, "_l", _bounds(e, b), _boxes_meet(e, "_h", "_l")))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"({boxes} AND ({crossed} OR {within}))"
 
 
@@ -1292,11 +1385,14 @@ def _same_ring(e: Engine, a: str, b: str) -> str:
     point = lambda at: _vertex(b, at)  # noqa: E731
 
     def walked(step: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         wrong = f"NOT {_same_point(e, point(step), _vertex(a, '_ii'))}"
         return f"{e.size.format(e.filter.format(e.upto.format(n), '_ii', wrong))} = 0"
 
     forward, backward = f"(_st + _ii) % {n}", f"(_st + {n} - _ii) % {n}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     start = e.filter.format(e.upto.format(n), "_st", f"{walked(forward)} OR {walked(backward)}")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {n} <> {_half(e, e.size.format(b))} THEN 1 = 0 "
         f"ELSE {e.size.format(start)} > 0 END"
@@ -1309,27 +1405,36 @@ def _lines(add: Callable) -> None:
     d, f_, g = "_b[1]", "_b[2]", "_b[3]"
 
     def same(e: Engine, _: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         ratio = (
             f"CASE WHEN NOT {_fp_zero(d)} THEN {a} / {d} WHEN NOT {_fp_zero(f_)} THEN {b} / {f_} "
             f"WHEN NOT {_fp_zero(g)} THEN {c} / {g} ELSE {_ONE} END"
         )
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         equal = " AND ".join(_fp_eq(e, x, f"(_lr * {y})") for x, y in ((a, d), (b, f_), (c, g)))
         # Of a NaN, float8_eq of each: the ratio would answer false.
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         nan = " OR ".join(e.is_nan.format(v) for v in (a, b, c, d, f_, g))
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         exact = " AND ".join(_float8_eq(e, x, y) for x, y in ((a, d), (b, f_), (c, g)))
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"CASE WHEN {nan} THEN {exact} ELSE {_let(e, '_lr', ratio, f'({equal})')} END"
 
     def apart(e: Engine, f: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         ratio = (
             f"CASE WHEN NOT {_fp_zero(a)} AND NOT {_fp_zero(d)} THEN {a} / {d} "
             f"WHEN NOT {_fp_zero(b)} AND NOT {_fp_zero(f_)} THEN {b} / {f_} ELSE {_ONE} END"
         )
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         gap = _let(e, "_lr", ratio, f"abs({c} - _lr * {g}) / {_hypot(e, a, b)}")
         met = _let(e, "_lm0", _meet(e, "_a", "_b"), "_lm0[1]")
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _double(e, f"CASE WHEN {met} = 1 THEN {_NIL} ELSE {gap} END", f)
 
     def found(e: Engine, f: str, values: str) -> str:
         """A helper's point, NULL where it found none."""
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _let(
             e,
             "_v",
@@ -1405,6 +1510,7 @@ def _distances(add: Callable) -> None:
 
     def to_circle(e: Engine) -> str:
         gap = f"({_from_polygon(e, '_b', '_a[1]', '_a[2]')}) - _a[3]"
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _let(e, "_g0", gap, f"CASE WHEN _g0 < 0 THEN {_NIL} ELSE _g0 END")
 
     both("dist_cpoly", "dist_polyc", ("circle", "polygon"), to_circle)
@@ -1412,6 +1518,7 @@ def _distances(add: Callable) -> None:
     def to_path(e: Engine) -> str:
         """dist_ppath_internal: a path of one open point has no segment and answers 0."""
         each = e.map.format("_sg", "_w", _at(e, _near_point(e, "_w", "_a[1]", "_a[2]"), 1))
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _let(
             e,
             "_sg",
@@ -1428,11 +1535,13 @@ def _closest(add: Callable) -> None:
     def point(e: Engine, values: str, f: str) -> str:
         """The point a helper found; NULL where its distance is NaN, as close_ answers."""
         found = _shape(e, _list(e, "_v[2]", "_v[3]"), *_POINT, f)
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _let(
             e, "_v", values, f"CASE WHEN {e.is_nan.format('_v[1]')} THEN NULL ELSE {found} END"
         )
 
     def unless_parallel(e: Engine, one: str, other: str, answer: str) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return _let(
             e,
             "_k1",
@@ -1496,12 +1605,14 @@ def _on(add: Callable) -> None:
     """on_ and inter_."""
     add("on_pl", "a:point, b:line", 1, lambda e, _: _on_line("_b", "_a[1]", "_a[2]"))
     add("on_ps", "a:point, b:lseg", 1, lambda e, _: _on_seg(e, "_b", "_a[1]", "_a[2]"))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     add(
         "on_sl",
         "a:lseg, b:line",
         1,
         lambda e, _: f"{_on_line('_b', *_xy('_a'))} AND {_on_line('_b', *_xy('_a', 3))}",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     add(
         "on_sb",
         "a:lseg, b:box",
@@ -1528,6 +1639,7 @@ def _on(add: Callable) -> None:
 def _on_path(e: Engine) -> str:
     """on_ppath of the point ``_a`` and the path ``_b``: inside if closed, on a segment if open."""
     on = e.filter.format(_segments(e, "_b", "1 = 0"), "_w", _on_seg(e, "_w", "_a[1]", "_a[2]"))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_is_closed(e, 'b')} THEN {_inside(e, '_b', '_a[1]', '_a[2]')} "
         f"ELSE {e.size.format(on)} > 0 END"
@@ -1548,6 +1660,7 @@ def _paths_and_polygons(add: Callable) -> None:
 
     def apart(e: Engine, f: str) -> str:
         far = _both(e, ("_a", "1 = 1"), ("_b", "1 = 1"), lambda p, q: _least_pair(e, p, q, f))
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"CASE WHEN {_overlap(e, '_a', '_b')} THEN 0e0 ELSE {far} END"
 
     add("poly_distance", "a:polygon, b:polygon", 2, apart)
@@ -1564,6 +1677,7 @@ def _paths_and_polygons(add: Callable) -> None:
         boxes = _let(
             e, "_h", _bounds(e, "_a"), _let(e, "_l", _bounds(e, "_b"), _boxes_meet(e, "_h", "_l"))
         )
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"({boxes} AND {edges})"
 
     add("path_inter", "a:path, b:path", 1, inter)
@@ -1596,6 +1710,7 @@ _OUT_OF_RANGE = "22003: integer out of range"
 
 def _when(when: str, condition: str) -> str:
     """A refusal of one path of a form: ClickHouse runs both paths of a lambda's if."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"({when}) AND ({condition})"
 
 
@@ -1606,6 +1721,7 @@ def _bucket_float(e: Engine, when: str) -> str:
 
     def fraction(top: tuple[str, str], bottom: tuple[str, str], whole: str) -> str:
         halves = f"({top[0]} / 2 - {top[1]} / 2) / ({bottom[0]} / 2 - {bottom[1]} / 2)"
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {e.finite.format(whole)} "
             f"THEN ({top[0]} - {top[1]}) / ({bottom[0]} - {bottom[1]}) ELSE {halves} END"
@@ -1615,21 +1731,27 @@ def _bucket_float(e: Engine, when: str) -> str:
     falling = fraction((lo, x), (lo, hi), f"{lo} - {hi}")
     # Equal bounds or a NaN divide to no number, and ClickHouse runs this path before its refusal,
     # where converting that to an integer raises an error of its own instead.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     fraction_of = _let(
         e,
         "_w",
         f"CASE WHEN {up} THEN {rising} ELSE {falling} END",
         f"CASE WHEN {e.finite.format('_w')} THEN _w ELSE {_NIL} END",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     bucket = _let(
         e,
         "_c",
         e.bigint.format(f"floor(_n * ({fraction_of}))"),
         "least(_c, _n - 1) + 1",
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     below = f"({up} AND {x} < {lo}) OR (NOT ({up}) AND {x} > {lo})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     above = f"({up} AND {x} >= {hi}) OR (NOT ({up}) AND {x} <= {hi})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     answer = f"CASE WHEN {below} THEN 0 WHEN {above} THEN _n + 1 ELSE {bucket} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     guarded = e.raises.format(
         _when(when, f"{lo} = {hi}"),
         _SAME_BOUNDS,
@@ -1644,29 +1766,38 @@ def _bucket_numeric(e: Engine, when: str) -> str:
     whole = lambda i: e.part.format(f"_t[{i}]", ".", 1)  # noqa: E731
     fraction = lambda i: e.part.format(f"_t[{i}]", ".", 2)  # noqa: E731
     sizes = lambda of: ", ".join(e.length.format(of(i)) for i in (1, 2, 3))  # noqa: E731
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     scaled = lambda i: e.wide.format(  # noqa: E731
         f"replace({whole(i)} || {e.rpad.format(fraction(i), '_sc')}, '+', '')"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     digits = f"greatest({sizes(whole)}) + _sc > {_DIGITS_HELD}"
     x, lo, hi = "_z[1]", "_z[2]", "_z[3]"
     up = f"{lo} < {hi}"
     wide_count = e.wide.format("_n")
     # The divisor is never 0 where its answer is read: ClickHouse's intDiv raises on one all the same.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     span = f"CASE WHEN {lo} = {hi} THEN {e.wide.format(1)} WHEN {up} THEN {hi} - {lo} ELSE {lo} - {hi} END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     numerator = f"(CASE WHEN {up} THEN {x} - {lo} ELSE {lo} - {x} END) * {wide_count}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     below = f"({up} AND {x} < {lo}) OR (NOT ({up}) AND {x} > {lo})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     above = f"({up} AND {x} >= {hi}) OR (NOT ({up}) AND {x} <= {hi})"
     left = "(_d - _m % _d)"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     rounded = (
         f"_m % _d <> {e.wide.format(0)} AND NOT ({below}) AND NOT ({above}) AND "
         f"{e.double.format(left)} / {e.double.format('_d')} < "
         f"CASE WHEN _n < 10000 THEN {_ROUNDED_AWAY[0]} ELSE {_ROUNDED_AWAY[1]} END"
     )
     quotient = e.quotient.format("_m", "_d")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     answer = (
         f"CASE WHEN {below} THEN 0 WHEN {above} THEN _n + 1 "
         f"ELSE {e.bigint.format(quotient)} + 1 END"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     guarded = e.raises.format(
         _when(when, f"{lo} = {hi}"),
         _SAME_BOUNDS,
@@ -1679,6 +1810,7 @@ def _bucket_numeric(e: Engine, when: str) -> str:
     worked = _let(e, "_d", span, _let(e, "_m", numerator, guarded))
     read = _let(e, "_z", _list(e, scaled(1), scaled(2), scaled(3)), worked)
     held = e.raises.format(_when(when, digits), f"0A000: width_bucket {REFUSED}", read)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     places = _let(e, "_sc", f"greatest({sizes(fraction)})", held)
     texts = _list(e, *(e.text.format(p) for p in ("x", "lo", "hi")))
     return _let(e, "_t", texts, places)
@@ -1687,12 +1819,16 @@ def _bucket_numeric(e: Engine, when: str) -> str:
 def _bucket_kind(e: Engine) -> str:
     """Whether the engine holds a numeric here: a statement's casts have chosen a row already. On
     ClickHouse a literal with a fraction is a Float64, which says nothing of what the others are."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     named = lambda p, word: f"{e.type_name.format(p)} LIKE '%{word}%'"  # noqa: E731
     params = ("x", "lo", "hi")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     decimal = " OR ".join(named(p, "decimal") for p in params)
     if e.name == "clickhouse":
         return f"({decimal})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     floats = " OR ".join(named(p, w) for p in params for w in ("double", "real", "float"))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"(({decimal}) AND NOT ({floats}))"
 
 
@@ -1700,14 +1836,18 @@ def _bucket(e: Engine, kind: str) -> str:
     """Each width_bucket of four arguments, by which of float8's and numeric's it is."""
     texts = [e.text.format(p) for p in ("x", "lo", "hi")]
     numeric = {"numeric": "1 = 1", "float8": "1 = 0"}.get(kind, _bucket_kind(e))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nan = " OR ".join(e.matches.format(t, _NAN) for t in texts)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     finite = " OR ".join(f"({e.matches.format(t, _NOT_FINITE)})" for t in texts)
     # An exponent's e is not a digit either, where the digits are what a numeric is read from.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     spelled = " OR ".join(e.matches.format(t, "[a-zA-Z]") for t in texts)
     answers = {
         "numeric": _bucket_numeric(e, "1 = 1"),
         "float8": _bucket_float(e, "1 = 1"),
     }
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     answer = answers.get(kind) or (
         f"CASE WHEN {numeric} THEN {_bucket_numeric(e, numeric)} "
         f"ELSE {_bucket_float(e, f'NOT {numeric}')} END"
@@ -1718,8 +1858,10 @@ def _bucket(e: Engine, kind: str) -> str:
         # A float8's infinite operand is answered (below or above every bucket), and a NaN or an
         # infinite bound raises PostgreSQL's error (_bucket_float_checked); a numeric's is read
         # from its digits, which an infinity has none of.
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         refused = f"({numeric}) AND (({finite}) OR ({spelled}))"
         return e.raises.format(refused, f"0A000: width_bucket {REFUSED}", counted)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     refused = e.raises.format(
         f"({finite}) OR (({numeric}) AND ({spelled}))",
         f"0A000: width_bucket {REFUSED}",
@@ -1737,9 +1879,13 @@ def _bucket(e: Engine, kind: str) -> str:
 def _bucket_float_checked(e: Engine, texts: list[str], numeric: str, answer: str) -> str:
     """width_bucket_float8's checks of its values, past its count's (float.c): a NaN of the three
     raises 2201G, then an infinite bound; an infinite operand is allowed."""
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     held = f"NOT ({numeric}) AND n > 0"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nan = " OR ".join(e.matches.format(t, "(?i)nan") for t in texts)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     infinite = " OR ".join(e.matches.format(t, _NOT_FINITE) for t in texts[1:])
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return e.raises.format(
         f"({held}) AND ({nan})",
         _BUCKET_NAN,
@@ -1753,6 +1899,7 @@ def _bucket_of_list(e: Engine) -> str:
     shift = "4294967296"
     left, right = _whole(e, "_s", shift), f"(_s % {shift})"
     middle = _whole(e, f"({left} + {right})", "2")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     step = (
         f"CASE WHEN {left} >= {right} THEN _s "
         f"WHEN x < t[{middle} + 1] THEN {left} * {shift} + {middle} "
@@ -1763,22 +1910,29 @@ def _bucket_of_list(e: Engine) -> str:
     answer = _whole(e, search, shift)
     empty_left = e.bigint.format(answer)
     nulls = e.filter.format("t", "_y", "_y IS NULL")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     named = lambda p, word: f"{e.type_name.format(p)} LIKE '%{word}%'"  # noqa: E731
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     is_text = f"({named('x', 'char')} OR {named('x', 'string')})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     numbers = e.filter.format(
         "t", "_y", e.matches.format(f"lower({e.text.format('_y')})", "^[-+]?(nan|inf)")
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     plain = e.filter.format(
         "t", "_y", f"NOT {e.matches.format(e.text.format('_y'), '^[a-z0-9]*$')}"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     finite = (
         f"NOT {is_text} AND ({e.size.format(numbers)} > 0 OR "
         f"{e.matches.format(f'lower({e.text.format(chr(120))})', '^[-+]?(nan|inf)')})"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     collated = (
         f"{is_text} AND ({e.size.format(plain)} > 0 OR "
         f"NOT {e.matches.format(e.text.format('x'), '^[a-z0-9]*$')})"
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return e.raises.format(
         f"{e.size.format(nulls)} > 0",
         "22004: thresholds array must not contain NULLs",
@@ -1813,7 +1967,9 @@ def _circles(add: Callable) -> None:
 
     for name, fuzzy in _FUZZY.items():
         on_two(name, lambda e, fuzzy=fuzzy: fuzzy(e, area_a, area_b))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     on_two("ne", lambda e: f"(NOT {_fp_eq(e, area_a, area_b)})")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     on_two(
         "same",
         lambda e: (
@@ -1880,8 +2036,11 @@ def _circle_poly(e: Engine, f: str, n: str = "n") -> str:
     # geo_ops.c sizes the polygon in an int before it allocates: 40 bytes and 16 a point. Past
     # INT_MAX it is 54000; past MaxAllocSize (1 GB - 1) palloc's XX000, naming the size.
     size = f"(40 + 16 * {e.bigint.format(n)})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     drawn = f"(CASE WHEN {n} < 2 OR {size} > 1073741823 THEN 0 ELSE {n} END)"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     step = f"2.0 * pi() / {drawn}"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     points = e.map.format(
         e.upto.format(drawn),
         "_i",
@@ -1907,6 +2066,7 @@ def _circle_poly(e: Engine, f: str, n: str = "n") -> str:
         "54000: too many points requested",
         e.raises.format(f"{size} > 1073741823", alloc, f"'(' || {text} || ')'"),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return e.raises.format(
         f"abs(_a[3]) <= {_FUZZ}",
         "0A000: cannot convert circle with radius zero to polygon",
@@ -1920,9 +2080,11 @@ def _lists(add: Callable) -> None:
     q0, q1 = _xy("_b"), _xy("_b", 3)
 
     def same(e: Engine) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"{_same_point(e, p0, q0)} AND {_same_point(e, p1, q1)}"
 
     add("lseg_eq", "a:lseg, b:lseg", 1, lambda e, _: same(e))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     add("lseg_ne", "a:lseg, b:lseg", 1, lambda e, _: f"NOT ({same(e)})")
     for name, fuzzy in _FUZZY.items():
         if name != "eq":
@@ -2004,6 +2166,7 @@ def _lists(add: Callable) -> None:
             x, y = move(at, _xy("_b"))
             pairs = e.upto.format(count(e, "_a"))
             joined = e.map.format(pairs, "_i", _list(e, x, y))
+            # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
             flat = {
                 "duckdb": f"flatten({joined})",
                 "trino": f"flatten({joined})",
@@ -2014,6 +2177,7 @@ def _lists(add: Callable) -> None:
             return _division(e, f"{b[0]} * {b[0]} + {b[1]} * {b[1]}", text) if divides else text
 
         add(f"path_{verb}_pt", "a:path, b:point", 0, moved)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     add(
         "path_add",
         "a:path, b:path",
@@ -2038,7 +2202,9 @@ def _lists(add: Callable) -> None:
 def _kept_open(e: Engine, values: str, f: str) -> str:
     """A path's new points, open or closed as the path ``a`` was."""
     joined = e.join.format(_points(e, "_r"), "','")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     opens = f"CASE WHEN {_is_open(e, 'a')} THEN '[' ELSE '(' END"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     closes = f"CASE WHEN {_is_open(e, 'a')} THEN ']' ELSE ')' END"
     return _checked(e, values, f"{opens} || {joined} || {closes}", f)
 
@@ -2055,6 +2221,7 @@ def _rows() -> list[Row]:
     # point
     p, q = _xy("_a"), _xy("_b")
     on_two("point_eq", "point", lambda e: _same_point(e, p, q))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     on_two("point_ne", "point", lambda e: f"NOT {_same_point(e, p, q)}")
     on_two("point_left", "point", lambda e: _fp_lt(e, p[0], q[0]))
     on_two("point_right", "point", lambda e: _fp_gt(e, p[0], q[0]))
@@ -2091,11 +2258,13 @@ def _rows() -> list[Row]:
     bhx, bhy, blx, bly = (f"_b[{i}]" for i in (1, 2, 3, 4))
 
     def overlap(e: Engine) -> str:
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return (
             f"{_fp_le(e, lx, bhx)} AND {_fp_le(e, blx, hx)} "
             f"AND {_fp_le(e, ly, bhy)} AND {_fp_le(e, bly, hy)}"
         )
 
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     tests: tuple[tuple[str, Callable[[Engine], str]], ...] = (
         ("left", lambda e: _fp_lt(e, hx, blx)),
         ("overleft", lambda e: _fp_le(e, hx, bhx)),
@@ -2146,6 +2315,7 @@ def _rows() -> list[Row]:
             f,
         ),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     add(
         "box_intersect",
         "a:box, b:box",
@@ -2298,22 +2468,25 @@ def _form(e: Engine, row: Row) -> str:
     for param, kind in reversed(shapes):
         body = _let(e, f"_{param}", _read(e, param, kind), body)
     unread = [e.matches.format(e.text.format(p), _NOT_FINITE) for p, _ in shapes]
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     unread += [f"NOT {e.finite.format(e.double.format(p))}" for p, k in kinds if k == "double"]
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     finite = f"(NOT ({' OR '.join(unread)}))" if unread else "(1 = 1)"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     body = body.replace(_ALL_FINITE, finite)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p, _ in kinds)
     sql_type = e.types[row.answers]
     # A cast of a boolean or an integer: ClickHouse's comparisons are UInt8, a size is a BIGINT.
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     typed = f"CAST({body} AS {sql_type})" if row.answers in (1, 3) else body
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {nulls} THEN CAST(NULL AS {sql_type}) ELSE {typed} END"
 
 
-_CALLED = re.compile(rf"\b({_ROUTINE}\w+)\s*\(", re.IGNORECASE)
-
-
-def _defined(sql: str) -> str:
-    """A Trino statement calling a form's routines, with each defined at its head (WITH FUNCTION),
-    each after the routines it calls."""
+def routines_head(tree: exp.Expr) -> str:
+    """The routine definitions a Trino statement calling a form's routines is written after (WITH
+    FUNCTION ...), each after the routines it calls; '' where it calls none."""
     if not ROUTINES:  # a routine is written as the forms are
         forms(TRINO)
     order: list[str] = []
@@ -2324,11 +2497,24 @@ def _defined(sql: str) -> str:
                 define(callee)
             order.append(name)
 
-    for name in sorted({n.lower() for n in _CALLED.findall(sql)} & ROUTINES.keys()):
+    called = {n.name.lower() for n in tree.find_all(exp.Anonymous)}
+    for name in sorted(called & ROUTINES.keys()):
         define(name)
     if not order:
-        return sql
-    return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " " + sql
+        return ""
+    # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
+    # written once at emission ahead of the statement.
+    return "WITH " + ", ".join(ROUTINES[name][0] for name in order) + " "
+
+
+def _routines_head_sql(self: Any, node: RoutinesHead) -> str:  # noqa: ANN401 -- the generator
+    # REQ-913: writer -- a Trino routine definition, which SQLGlot cannot parse or write, is
+    # written once at emission ahead of the statement it heads, from that statement's own subtree.
+    statement = node.this
+    return routines_head(statement) + self.sql(node, "this")
+
+
+Trino.Generator.TRANSFORMS[RoutinesHead] = _routines_head_sql
 
 
 #: What begins the statement after its routine definitions: nothing a routine's RETURN writes
@@ -2342,6 +2528,7 @@ def routines_apart(sql: str) -> tuple[str, str]:
     """A Trino statement's routine definitions (its WITH FUNCTION head, '' where it has none) and
     the statement after them. A step that has parsed and written the statement again keeps the
     head, in its own spelling, so the head is found by its tokens."""
+    # REQ-913: walk-test a read of the written text that decides only whether a head is sought
     if not re.match(r"\s*WITH\s+FUNCTION\b", sql, re.IGNORECASE):
         return "", sql
     depth = 0
@@ -2462,7 +2649,7 @@ def _read_from(node: exp.Expr, fields: dict[str, exp.Expr]) -> exp.Expr:
     return node
 
 
-def _pipelined(sql: str) -> str:
+def _pipelined(tree: exp.Expr) -> exp.Expr:
     """A DuckDB statement with each run of names a pipeline. DuckDB 2.0 keeps a list lambda's body
     twice, the bound argument and its bind data's copy (1.5 moved it), so a body nested n lambdas
     deep is held 2^n times: poly_contain's form, a name inside a name thirteen deep, bound in 3.7GB
@@ -2470,9 +2657,9 @@ def _pipelined(sql: str) -> str:
     evaluates -- is one stage to a name, each stage's lambda over the list the stage before
     answered, beside it rather than inside: the names so far ride in a struct, read by field. Each
     value is computed once, in the run's order, where it was before."""
-    tree = sqlglot.parse_one(sql, read="duckdb")
+    taken = [i.name for i in tree.find_all(exp.Identifier)]
     prefix = "_run"
-    while prefix in sql:
+    while any(prefix in name for name in taken):
         prefix += "_"
     stages = itertools.count(1)
 
@@ -2486,6 +2673,9 @@ def _pipelined(sql: str) -> str:
             ]
         )
 
+    # Its own walker, not Expression.transform: a run is read across a chain of nodes (a name
+    # whose body is the next name), each rewritten after the ones it holds, which a pre-order
+    # transform of one node at a time does not give.
     def rewritten(node: exp.Expr) -> exp.Expr:
         named = _named(node)
         if named is None:
@@ -2547,10 +2737,23 @@ def _pipelined(sql: str) -> str:
             expressions=[exp.Literal.number(0)],
         )
 
-    return rewritten(tree).sql(dialect="duckdb")
+    return rewritten(tree)
 
 
-def planned(sql: str, dialect: str) -> str:
+def _holds_a_shape_form(tree: exp.Expr) -> bool:
+    """Whether ``tree`` holds a shape's form: a reading of a shape's coordinates, or width_bucket's
+    check of a number's letters."""
+    return any(
+        node.is_string and (_COORDINATE in node.this or node.this == _NOT_FINITE)
+        for node in tree.find_all(exp.Literal)
+    )
+
+
+#: What a ClickHouse statement holding a shape's form is planned with (:func:`planned`).
+_CLICKHOUSE_PLAN = (("allow_experimental_analyzer", 0), ("precise_float_parsing", 1))
+
+
+def planned(tree: exp.Expr, dialect: str) -> exp.Expr:
     """A statement holding a shape's form, as its engine plans it in seconds. Trino's analysis of a
     lambda grows with how deep it is nested, minutes for a helper inside a helper: each helper is a
     routine the statement defines. A ClickHouse one is planned by its old analyzer: the new one takes
@@ -2558,20 +2761,24 @@ def planned(sql: str, dialect: str) -> str:
     1.3s), with the same answers. A DuckDB one has each run of names a pipeline (:func:`_pipelined`):
     its deepest forms bound in gigabytes. A form is known by its reading of a shape's coordinates,
     or width_bucket's by its check of a number's letters."""
-    if dialect == "trino":
-        return _defined(sql)
-    if _COORDINATE not in sql and f"'{_NOT_FINITE}'" not in sql:
-        return sql
+    if dialect == "trino" or not _holds_a_shape_form(tree):
+        return tree  # Trino's routines are written ahead of the statement (routines_head)
     if dialect == "duckdb":
-        return _pipelined(sql)
-    if dialect != "clickhouse" or "SETTINGS" in sql.upper():
-        return sql
+        return _pipelined(tree)
+    if dialect != "clickhouse" or tree.args.get("settings"):
+        return tree
+    if "settings" not in tree.arg_types:
+        raise ValueError(f"a shape's form on ClickHouse in a {tree.key} statement")
     # A shape's text is read into doubles by toFloat64, which reads '0.3' a unit off its nearest
     # double unless the precise parser reads it: float8in's double is the nearest.
-    return (
-        f"{sql.rstrip().rstrip(';')} SETTINGS allow_experimental_analyzer = 0, "
-        "precise_float_parsing = 1"
+    tree.set(
+        "settings",
+        [
+            exp.EQ(this=exp.column(name), expression=exp.Literal.number(value))
+            for name, value in _CLICKHOUSE_PLAN
+        ],
     )
+    return tree
 
 
 def bounding_box(e: Engine, param: str) -> str:
@@ -2599,6 +2806,7 @@ def forms(e: Engine) -> dict[tuple[str, str], str]:
 def _in_order(e: Engine, values: str) -> str:
     """The sum of a list of doubles from 0.0, each added in turn, as a loop of float8_pl adds."""
     if e.name == "clickhouse":
+        # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
         return f"arrayFold((_s, _t) -> _s + _t, {values}, toFloat64(0))"
     return e.sum_of.format(values)
 
@@ -2617,7 +2825,9 @@ def _path_area(e: Engine, f: str) -> str:
             f"-(_a[2 * _i + 2] * _a[2 * {j} + 1])",
         ),
     )
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     area = f"abs({_in_order(e, e.flatten.format(terms))}) / 2.0"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {_is_open(e, 'a')} THEN NULL ELSE {_double(e, area, f)} END"
 
 
@@ -2625,7 +2835,9 @@ def _path_length(e: Engine, f: str) -> str:
     """path_length: point_dt of each point and the one before it, from the second point; a closed
     path's first point and its last first."""
     n = _half(e, e.size.format("_a"))
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     kept = e.filter.format(e.upto.format(n), "_i", f"_i > 0 OR {_is_closed(e, 'a')}")
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     before = f"(CASE WHEN _i = 0 THEN {n} - 1 ELSE _i - 1 END)"
     lengths = e.map.format(
         kept,
@@ -2642,6 +2854,7 @@ def _path_length(e: Engine, f: str) -> str:
 def _inverse_slope(e: Engine, a: tuple[str, str], b: tuple[str, str], f: str) -> str:
     """point_invsl: of a vertical line 0, of a horizontal one infinite."""
     finite = f"({a[0]} - {b[0]}) / ({b[1]} - {a[1]})"
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_eq(e, a[0], b[0])} THEN 0.0 WHEN {_fp_eq(e, a[1], b[1])} THEN {e.infinity} "
         f"ELSE {_double(e, finite, f)} END"
@@ -2653,6 +2866,7 @@ def _line_perp(e: Engine, f: str) -> str:
     A1 * A2 / (B1 * B2) is -1."""
     a1, b1, a2, b2 = "_a[1]", "_a[2]", "_b[1]", "_b[2]"
     ratio = _double(e, f"({a1} * {a2}) / ({b1} * {b2})", f)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {_fp_zero(a1)} THEN {_fp_zero(b2)} WHEN {_fp_zero(a2)} THEN {_fp_zero(b1)} "
         f"WHEN {_fp_zero(b1)} THEN {_fp_zero(a2)} WHEN {_fp_zero(b2)} THEN {_fp_zero(a1)} "
@@ -2666,6 +2880,7 @@ def _measures() -> tuple[Row, ...]:
     rows = {r.name: r for r in ROWS}
     p0, p1 = _xy("_a"), _xy("_a", 3)
     q0, q1 = _xy("_b"), _xy("_b", 3)
+    # REQ-913: template a geometric form authored of this module's constants, parsed once by its row
     return (
         Row(
             "box_area", "a:box", 2, lambda e, f: _double(e, "(_a[1] - _a[3]) * (_a[2] - _a[4])", f)

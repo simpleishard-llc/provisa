@@ -12,8 +12,10 @@
 landed in its template before the template is ready, and carried into each sandbox, so no read in
 a demo waits on a replica build. The storefront tour's JSON:API step read shop orders including
 their shipments and was answered "the replica of shipping.default.list_shipments is still being
-built (running for 57s)": the shipping service is an OpenAPI source, which the sandbox's engine
-cannot read in place, and the template landed only tables the operator put on a replica."""
+built (running for 57s)": the template landed only tables the operator put on a replica. The
+storefront's shipping service is an OpenAPI source, which the sandbox's engine now reads live
+through its code host (REQ-2267), so these cases use the group exposure demo: its Wikidata source
+is a SPARQL endpoint, which the sandbox's engine cannot read in place."""
 
 # Requirements: REQ-2006
 
@@ -25,28 +27,31 @@ import pytest
 
 pytestmark = pytest.mark.unit
 
-_STOREFRONT = Path(__file__).resolve().parents[2] / "demo" / "named" / "storefront" / "config.yaml"
+_GROUPEXPOSURE = (
+    Path(__file__).resolve().parents[2] / "demo" / "named" / "groupexposure" / "config.yaml"
+)
 
 
-def _storefront_config(monkeypatch):
+def _groupexposure_config(monkeypatch):
     from provisa.core.config_loader import parse_config_dict, read_config_with_includes
     from provisa.core.demo_bundles import store_namespaces
 
-    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(_STOREFRONT.parent))
-    for name, value in store_namespaces(_STOREFRONT.parent).items():
+    monkeypatch.setenv("PROVISA_NAMED_DEMO_DIR", str(_GROUPEXPOSURE.parent))
+    for name, value in store_namespaces(_GROUPEXPOSURE.parent).items():
         monkeypatch.setenv(name, value)
-    return parse_config_dict(read_config_with_includes(_STOREFRONT))
+    return parse_config_dict(read_config_with_includes(_GROUPEXPOSURE))
 
 
 def _key(table) -> tuple[str, str, str]:
     return (table.source_id, table.schema_name, table.table_name)
 
 
-def test_the_storefront_template_lands_the_shipping_services_replica(monkeypatch):
+def test_the_groupexposure_template_lands_the_wikidata_sources_replicas(monkeypatch):
     from provisa.api.demo_templates import replicated_tables
 
-    landed = {_key(t) for t in replicated_tables(_storefront_config(monkeypatch))}
-    assert ("shipping", "default", "list_shipments") in landed, landed
+    landed = {_key(t) for t in replicated_tables(_groupexposure_config(monkeypatch))}
+    assert ("wikidata", "wikidata", "owner_company") in landed, landed
+    assert ("wikidata", "wikidata", "owner_group") in landed, landed
 
 
 def test_a_template_lands_every_table_a_sandbox_reads_from_a_replica(monkeypatch):
@@ -58,7 +63,7 @@ def test_a_template_lands_every_table_a_sandbox_reads_from_a_replica(monkeypatch
     from provisa.federation.replica_converge import whole_copy
     from provisa.federation.replica_routing import judging_engine, reads_replica
 
-    config = _storefront_config(monkeypatch)
+    config = _groupexposure_config(monkeypatch)
     engine = judging_engine(SANDBOX_ENGINE_KIND)
     sources = {s.id: s for s in config.sources}
     read_from_replica = {
@@ -68,7 +73,7 @@ def test_a_template_lands_every_table_a_sandbox_reads_from_a_replica(monkeypatch
         and reads_replica(sources[t.source_id], t, engine, promoted=False)
         and whole_copy(sources[t.source_id], t, engine)
     }
-    assert read_from_replica, "the storefront reads nothing from a replica"
+    assert read_from_replica, "the group exposure demo reads nothing from a replica"
     assert {_key(t) for t in replicated_tables(config)} == read_from_replica
 
 
@@ -85,6 +90,8 @@ def test_a_sandbox_is_given_its_templates_replicas_when_its_demo_reads_any(monke
         copied.append((template_org, org_id))
 
     monkeypatch.setattr(demo_replicas, "copy_to_sandbox", _copy)
-    config = _storefront_config(monkeypatch)
-    asyncio.run(demo_sandbox.carry_landed_data("sbxtplstorefront", "sbx0", config, "storefront"))
-    assert copied == [("sbxtplstorefront", "sbx0")]
+    config = _groupexposure_config(monkeypatch)
+    asyncio.run(
+        demo_sandbox.carry_landed_data("sbxtplgroupexposure", "sbx0", config, "groupexposure")
+    )
+    assert copied == [("sbxtplgroupexposure", "sbx0")]

@@ -34,13 +34,16 @@ from provisa.transpiler.rows.base import (
 )
 
 _BACKSLASH = "\\"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _LIKE = f"(a LIKE b ESCAPE '{_BACKSLASH}')"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _ILIKE = f"(a ILIKE b ESCAPE '{_BACKSLASH}')"
 #: REGEXP_LIKE matches the whole value on Snowflake (transpile._WHOLE_VALUE_REGEXP_LIKE).
 _SNOWFLAKE = frozenset({"snowflake"})
 
 
 def _text_matches() -> tuple[Macro, ...]:
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     operators = {
         "like": _LIKE,
         "nlike": f"NOT {_LIKE}",
@@ -56,6 +59,7 @@ def _text_matches() -> tuple[Macro, ...]:
 
     def of(prefix: str, form: str) -> str:
         """A bpchar is its text: an engine's char type takes no regular expression or LIKE."""
+        # REQ-913: template a macro row authored at import from constants, parsed once (cached)
         return form.replace("(a ", "(CAST(a AS TEXT) ") if prefix == "bpchar" else form
 
     return (
@@ -83,12 +87,14 @@ def _text_matches() -> tuple[Macro, ...]:
 
 
 #: quote_literal: an E'' string, its backslashes doubled, when it holds one.
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _QUOTED_LITERAL = (
     "CAST(CASE "
     f"WHEN contains(CAST(value AS VARCHAR), '{_BACKSLASH}') THEN 'E''' || "
     f"replace(replace(CAST(value AS VARCHAR), '{_BACKSLASH}', '{_BACKSLASH * 2}'), '''', '''''') "
     "|| '''' ELSE '''' || replace(CAST(value AS VARCHAR), '''', '''''') || '''' END AS VARCHAR)"
 )
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _PG_QUOTED_LITERAL = (
     "CAST(CASE "
     f"WHEN STRPOS(CAST(value AS TEXT), '{_BACKSLASH}') > 0 THEN 'E''' || "
@@ -105,13 +111,16 @@ _QUOTED_IDENTIFIER = (
 
 def _strict_text(params: str, answer: str) -> str:
     """``answer``, or a NULL text where one of ``params`` is NULL."""
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template a macro row authored at import from constants, parsed once (cached)
     return f"CASE WHEN {nulls} THEN CAST(NULL AS TEXT) ELSE {answer} END"
 
 
 #: PostgreSQL's substr counts positions before the first: a start at or below 0 takes fewer.
 _SUBSTR_START = "GREATEST(start, 1)"
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 ROWS: tuple[Macro, ...] = (
     *_text_matches(),
     Macro(

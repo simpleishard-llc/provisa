@@ -48,7 +48,7 @@ const CAP = GRAPH_NODE_CAPS.ontology2d;
 
 function elementsAtCap() {
   const data = terms(CAP);
-  const graph = laneGraph(laneDiagram(data, data, new Set()), (n) => `+${n} columns`);
+  const graph = laneGraph(laneDiagram(data, data, new Set()), (n) => `+${n} columns`, (k) => k);
   return graphElements(graph);
 }
 

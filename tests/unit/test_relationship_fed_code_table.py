@@ -145,7 +145,7 @@ async def _scored(
     """Run the materialize stage on ``sql`` as the analyst, the feed's read governed as the
     pipeline governs it and answered from the customers above. Returns the argument sets the code
     was called with, what the stage put in for the engine, and the governed feed statements."""
-    from provisa.api.data.materialization import _materialize_api_to_engine_cache
+    from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
     ctx = _ctx()
     governed: list[str] = []

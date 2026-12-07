@@ -114,7 +114,7 @@ class _Cursor:
     def fetchone(self):
         if self._last.startswith("SELECT array_length"):
             return None if self._dims is None else (self._dims,)
-        if self._last.startswith("SELECT count(*)"):
+        if self._last.upper().startswith("SELECT COUNT(*)"):
             return (2, 1, 1)
         raise AssertionError(f"unexpected fetch after {self._last!r}")
 
@@ -162,7 +162,7 @@ def test_the_swap_indexes_each_vector_through_its_cast_at_its_length_for_cosine_
     _pg_swap(cur, _REPLICAS, "src__public__docs", "build__x", ["vec"])
     replica = f'"{_REPLICAS}"."src__public__docs"'
     (index,) = [s for s in cur.statements if s.startswith("CREATE INDEX")]
-    assert index.endswith(f'ON {replica} USING hnsw ((CAST("vec" AS vector(3))) vector_cosine_ops)')
+    assert index.endswith(f'ON {replica} USING hnsw((CAST("vec" AS VECTOR(3))) vector_cosine_ops)')
 
 
 def test_a_replica_with_no_vector_has_nothing_to_index():
@@ -228,15 +228,36 @@ def _rows(n: int) -> list[list[float] | None]:
     return [[float(i % 7), float(i % 5) + 1.0, float(i % 3)] for i in range(n)]
 
 
+def _lower_sql(sql: str, dialect: str, *, pgvector: bool = False) -> str:
+    """``sql`` (in ``dialect``) lowered and written back in ``dialect``: ``lower`` takes and returns
+    the statement's tree (REQ-913)."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    return lower(tree, dialect, pgvector=pgvector).sql(dialect=dialect)
+
+
+def _searched(sql: str) -> tuple[str, bool]:
+    """``sql`` with :func:`index_top_k` applied to its tree, written again, and whether it was."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    used = index_top_k(tree, frozenset({_REPLICA}))
+    return tree.sql(dialect="postgres"), used
+
+
+def _left_exact(sql: str) -> bool:
+    """Whether :func:`index_top_k` leaves ``sql``'s tree as it was, and says so."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    given = tree.copy()
+    return index_top_k(tree, frozenset({_REPLICA})) is False and tree.sql() == given.sql()
+
+
 def _duckdb_search(runtime, sql: str):
-    duck = lower(sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb")
+    duck = _lower_sql(sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb")
     duck = runtime._refresh_store_relations(duck.replace("$1", "?"))
     return duck, ["[1, 2, 0]"] * duck.count("?")
 
 
 def test_the_engine_indexes_its_copy_of_a_replica_and_a_top_k_search_reads_the_index():
     runtime = _duckdb_runtime(_rows(200))
-    searched, used = index_top_k(_SEARCH, frozenset({_REPLICA}))
+    searched, used = _searched(_SEARCH)
     assert used
     duck, params = _duckdb_search(
         runtime, searched.replace('"org_acme_replicas"', '"mat_store"."org_acme_replicas"')
@@ -272,7 +293,7 @@ def test_vectors_of_two_lengths_in_one_column_fail_the_read():
 
 
 def test_a_top_k_search_over_a_replica_is_written_nearest_first_by_distance():
-    searched, used = index_top_k(_SEARCH, frozenset({_REPLICA}))
+    searched, used = _searched(_SEARCH)
     assert used
     assert 'ORDER BY PROVISA_COSINE_DISTANCE("d"."vec", $1, \'mini\', 3) ASC LIMIT 3' in searched
     assert 'COSINE_SIMILARITY("d"."vec", $1, \'mini\', 3) AS "_similarity"' in searched
@@ -287,7 +308,7 @@ def test_a_top_k_search_over_a_replica_is_written_nearest_first_by_distance():
     ],
 )
 def test_every_other_search_is_left_exact(sql):
-    assert index_top_k(sql, frozenset({_REPLICA})) == (sql, False)
+    assert _left_exact(sql)
 
 
 def test_a_search_in_a_join_reads_the_index_of_the_replica_its_column_belongs_to():
@@ -296,21 +317,21 @@ def test_a_search_in_a_join_reads_the_index_of_the_replica_its_column_belongs_to
         'JOIN "crm"."public"."tags" AS "t" ON "t"."id" = "d"."id" '
         'ORDER BY cosine_similarity("d"."vec", $1, \'mini\', 3) DESC LIMIT 5'
     )
-    assert index_top_k(sql, frozenset({_REPLICA}))[1]
+    assert _searched(sql)[1]
     other = sql.replace('cosine_similarity("d"', 'cosine_similarity("t"')
-    assert index_top_k(other, frozenset({_REPLICA})) == (other, False)
+    assert _left_exact(other)
 
 
 def test_the_distance_is_written_in_each_engine_s_indexed_form():
     sql = "SELECT 1 FROM t ORDER BY provisa_cosine_distance(\"vec\", $1, 'mini', 3) LIMIT 3"
-    assert 'ARRAY_COSINE_DISTANCE(CAST("vec" AS REAL[3]), CAST($1 AS REAL[3]))' in lower(
+    assert 'ARRAY_COSINE_DISTANCE(CAST("vec" AS REAL[3]), CAST($1 AS REAL[3]))' in _lower_sql(
         sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb"
     )
     # The cast a replica's index is built on.
-    assert 'CAST("vec" AS VECTOR(3)) OPERATOR(<=>) CAST($1 AS VECTOR(3))' in lower(
+    assert 'CAST("vec" AS VECTOR(3)) OPERATOR(<=>) CAST($1 AS VECTOR(3))' in _lower_sql(
         sql, "postgres", pgvector=True
     )
-    trino = lower(sqlglot.transpile(sql, read="postgres", write="trino")[0], "trino")
+    trino = _lower_sql(sqlglot.transpile(sql, read="postgres", write="trino")[0], "trino")
     assert "(1 - COSINE_SIMILARITY(" in trino
 
 
@@ -331,12 +352,15 @@ class _Backend(EngineBackend):
         del state
         return self._indexes
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-        return pg_sql
+    def lower_physical(self, pg: Any, *, generated: bool = False) -> Any:
+        return self.statement(pg) if isinstance(pg, str) else pg
 
-    def exact_reads(self, state, physical_sql: str) -> str:
+    def render_physical(self, tree: Any) -> str:
+        return tree.sql(dialect="postgres")
+
+    def exact_reads(self, state, physical: Any) -> Any:
         del state
-        return physical_sql  # an engine whose reads keep a source's values as they are
+        return physical  # an engine whose reads keep a source's values as they are
 
 
 def _runtime(indexes: bool):
@@ -398,5 +422,5 @@ def test_an_embedding_on_a_duckdb_replica_serves_cosine_similarity():
         'SELECT "d"."id" FROM "docs" AS "d" '
         "ORDER BY cosine_similarity(\"d\".\"vec\", '[0.1, 0.9, 0.0]', 'mini', 3) DESC LIMIT 2"
     )
-    lowered = lower(search, "duckdb", pgvector=False)
+    lowered = _lower_sql(search, "duckdb", pgvector=False)
     assert [r[0] for r in con.execute(lowered).fetchall()] == [2, 1]

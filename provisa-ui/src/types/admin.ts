@@ -831,6 +831,12 @@ export interface Metric {
   fromFact: string | null;
   // REQ-2243: the glossary term the metric names, by its name.
   term: string | null;
+  // REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+  // (compiler/metric_dimensions.py) and narrowed to the columns the caller is answered.
+  dimensions: string[];
+  // REQ-1319 (amended 2026-12-04): its domains, derived by the server from the tables it reads and
+  // through the metrics it references, theirs; never declared.
+  domains: string[];
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).
@@ -846,9 +852,14 @@ export interface DatasetMetric {
 /** REQ-1586: direct (a foreign key), through a junction table, or through a shared dimension. */
 export type RelationshipShape = "direct" | "junction" | "shared_dimension";
 
-/** REQ-2371: what a relationship means. identity: its source column names the same thing its
- * target column names; association: it relates two different things. */
-export type RelationKind = "identity" | "association";
+/** REQ-2371 (amended 2026-12-03): what a relationship means. identity: its source column names
+ * the same thing its target column names; lookup: many-to-one onto the target's key, the target
+ * row a value of the source row; hierarchical: the one side's row is the parent of the many
+ * side's; related: two different things. */
+export type RelationKind = "identity" | "lookup" | "hierarchical" | "related";
+
+/** The kinds in the order the kind picker lists them. */
+export const RELATION_KINDS: readonly RelationKind[] = ["identity", "lookup", "hierarchical", "related"];
 
 export interface Relationship {
   id: number;
@@ -876,7 +887,8 @@ export interface Relationship {
   disableCypher: boolean;
   /** REQ-2141: the rows it joins are the same entity (two tables one term grounds, keys 1:1). */
   sameEntity: boolean;
-  /** REQ-2371: identity or association: the suggested kind until a steward confirms it. */
+  /** REQ-2371: identity, lookup, hierarchical or related: the suggested kind until a steward
+   * confirms it. */
   relationKind: RelationKind;
   relationKindConfirmed: boolean;
   // REQ-1586: junction declaration. Present only on a junction-backed edge; viaLabelSource says

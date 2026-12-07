@@ -24,12 +24,6 @@ first use until TCP gives up. So each process, on seeing a resume, drops its con
 database on the same VM (the coordinator's) was suspended with it and would have survived; its
 pool is dropped all the same, as a drop costs one connect.
 
-Nor does every container on the VM serve again as it was: the sandbox VM's demo stores can come
-back unhealthy (cloud-dev, 2026-11-29: the demo Kafka broker lost its partition leadership and its
-producer retried for hours). So each process, on seeing a resume, also signals what watches for one
-(``Reconnect``'s ``signals``): the sandbox tier touches its bundles directory's ``.resumed``, and
-the node checks its demo stores and restarts what fails (scripts/demo_stores.py heal).
-
 Before the sandbox VM suspends itself, each of its sessions on the control plane must have ended:
 a frozen session keeps every lock it holds until the server sees its peer gone, and a lock another
 node's boot waits for then holds that boot. So the suspend first asks the server whether any session
@@ -94,22 +88,18 @@ def resumed_at() -> datetime | None:
 
 class Reconnect:
     """One process's response to a resume: each control-plane engine's pool dropped once per
-    resume seen, then each session the process keeps open outside a pool let go, then each signal
-    sent. ``engines`` names the engines at the time of the look (the process's engines are built by
-    its boot, after this is made); ``sessions`` names how to let go of each kept session (a push
-    listener's delta claim, a scheduler holder's claim, a LISTEN connection), each opening a new
-    one on its next use; ``signals`` names what to tell of the resume (the node's demo stores
-    check)."""
+    resume seen, then each session the process keeps open outside a pool let go. ``engines`` names
+    the engines at the time of the look (the process's engines are built by its boot, after this
+    is made); ``sessions`` names how to let go of each kept session (a push listener's delta claim,
+    a scheduler holder's claim, a LISTEN connection), each opening a new one on its next use."""
 
     def __init__(
         self,
         engines: Callable[[], Iterable[Any]],
         sessions: Callable[[], Iterable[Callable[[], None]]] = lambda: (),
-        signals: Callable[[], Iterable[Callable[[], None]]] = lambda: (),
     ) -> None:
         self._engines = engines
         self._sessions = sessions
-        self._signals = signals
         self._done_for: datetime | None = None
 
     def after_resume(self) -> bool:
@@ -129,20 +119,15 @@ class Reconnect:
         for drop in self._sessions():
             drop()
             dropped += 1
-        signalled = 0
-        for signal in self._signals():
-            signal()
-            signalled += 1
         # Only once every pool and session is dropped: a drop that raised is tried again at the
         # next look.
         self._done_for = resumed
         _log.warning(
             "this VM resumed from a suspend at %s; %d control-plane pool(s) and %d kept "
-            "session(s) reconnected, %d signal(s) sent",
+            "session(s) reconnected",
             resumed.isoformat(),
             len(seen),
             dropped,
-            signalled,
         )
         return True
 

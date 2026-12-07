@@ -20,10 +20,10 @@ from __future__ import annotations
 import dataclasses
 from typing import Any, Literal, cast
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler import walk_checks
+from provisa.compiler.sql_types import fill_alias
 from provisa.core import settings_registry
 from provisa.gql.label_map import (
     CypherLabelMap,
@@ -35,19 +35,15 @@ from provisa.gql.expr_ast import Binary, CypherExpr, ListLiteral, Paren, Propert
 from provisa.gql.expr_ast import Literal as CypherLiteral
 from provisa.gql.expr_ast import walk as expr_nodes
 from provisa.gql.ir import MatchClause, NodePattern, PathFunction, RelPattern, WhereClause
-from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list
+from provisa.gql.path_walk import UNLABELLED_ENDS, _json_list, concat
 from provisa.gql.translator_helpers import _make_junction_joins  # REQ-1586
 
-# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351
+# Requirements: REQ-345, REQ-347, REQ-348, REQ-349, REQ-350, REQ-351, REQ-2376
 
 
 #: How a walk's trail takes each hop: added after the hops before it, or, for a walk read back
 #: to the pattern's first node (_in_pattern_order), before them.
 Trail = Literal["append", "prepend"]
-
-
-def _parse_sql_expr(sql: str) -> Any:
-    return sqlglot.parse_one(sql, dialect="postgres")
 
 
 # ---------------------------------------------------------------------------
@@ -159,6 +155,7 @@ def _extract_rel_attrs(
 def _filter_allowed_rels(
     lm: CypherLabelMap,
     rel_types: list[str] | None,
+    named: frozenset[str] = frozenset(),
 ) -> list[RelationshipMapping]:
     """Return schema rels matching the given rel_types filter (None = all).
 
@@ -171,6 +168,9 @@ def _filter_allowed_rels(
 
     A parameterized table has no rows to walk, named or not (REQ-2135): no relationship touching
     one is taken.
+
+    A walk of no type is a wildcard (REQ-2376): it takes only the relationships whose ends are in
+    the domain filter's selection, or are the tables the pattern names (``named``).
     """
     return [
         r
@@ -178,6 +178,7 @@ def _filter_allowed_rels(
         if (rel_types is None or r.rel_type in rel_types)
         and (rel_types is not None or not r.constant_source)
         and not lm.touches_parameterized(r)
+        and (rel_types is not None or lm.wildcard_rel(r, named))
     ]
 
 
@@ -349,7 +350,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             exp.Literal.string(str(rel.source_constant))
             if rel.source_constant is not None
             else (
-                _parse_sql_expr(rel.source_expr.replace("{alias}", f'"{src_ref}"'))
+                fill_alias(rel.source_expr, src_ref)
                 if rel.source_expr is not None
                 else exp.Column(
                     this=exp.Identifier(this=rel.join_source_column, quoted=True),
@@ -358,7 +359,7 @@ def _hop_on(rel: RelationshipMapping, src_ref: str, tgt_alias: str) -> Any:
             )
         ),
         expression=(
-            _parse_sql_expr(rel.target_expr.replace("{alias}", f'"{tgt_alias}"'))
+            fill_alias(rel.target_expr, tgt_alias)
             if rel.target_expr is not None
             else exp.Column(
                 this=exp.Identifier(this=rel.join_target_column, quoted=True),
@@ -383,7 +384,11 @@ def _reversed(rel: RelationshipMapping) -> RelationshipMapping:
         via=None
         if via is None
         else dataclasses.replace(
-            via, source_columns=via.target_columns, target_columns=via.source_columns
+            via,
+            source_columns=via.target_columns,
+            target_columns=via.source_columns,
+            source_types=via.target_types,
+            target_types=via.source_types,
         ),
     )
 
@@ -397,21 +402,14 @@ def _edge_key(rel: RelationshipMapping, from_key: Any, to_key: Any, backward: bo
     in the relationship's own direction. A hop walked backward (``backward``) names its ends the
     other way round, so walking an edge back is walking the same edge."""
     first, last = (to_key, from_key) if backward else (from_key, to_key)
-    return exp.DPipe(
-        this=exp.DPipe(
-            this=exp.DPipe(this=exp.Literal.string(f"{rel.rel_type}:"), expression=_text(first)),
-            expression=exp.Literal.string(">"),
-        ),
-        expression=_text(last),
+    return concat(
+        exp.Literal.string(f"{rel.rel_type}:"), _text(first), exp.Literal.string(">"), _text(last)
     )
 
 
 def _bar(expr: Any) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """``|expr|``: one edge of a trail, delimited so one edge's name never matches inside another."""
-    return exp.DPipe(
-        this=exp.DPipe(this=exp.Literal.string("|"), expression=expr),
-        expression=exp.Literal.string("|"),
-    )
+    return concat(exp.Literal.string("|"), expr, exp.Literal.string("|"))
 
 
 def _untaken(trail: Any, edge: Any) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -435,10 +433,10 @@ def _trail_of(items: list[Any], trail: Trail) -> Any:  # pyright: ignore[reportP
 
 def _trail_with(before: Any, item: Any, trail: Trail) -> Any:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """The trail ``before`` with the hop's ``item`` taken: after it, or before it (``prepend``)."""
-    one = exp.Array(expressions=[item])
+    one = exp.Array(value_constructor=False, expressions=[item])
     if trail == "prepend":
-        return exp.ArrayConcat(this=one, expressions=[before])
-    return exp.ArrayConcat(this=before, expressions=[one])
+        return exp.ArrayConcat(null_propagation=False, this=one, expressions=[before])
+    return exp.ArrayConcat(null_propagation=False, this=before, expressions=[one])
 
 
 def _hop_objects(
@@ -565,7 +563,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             _extract_rel_attrs(rel)
         )
         every_hop = self._every_hop_values(rel, CypherTranslateError)
-        allowed_rels = _hops_of(_filter_allowed_rels(self._lm, rel_types), every_hop)
+        allowed_rels = _hops_of(
+            _filter_allowed_rels(self._lm, rel_types, frozenset((src_type, tgt_type))), every_hop
+        )
         allowed_rels = (
             _one_per_join(allowed_rels)
             if is_undirected
@@ -738,7 +738,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         _register_path_vars(self._var_table, anchor.variable, None, anchor_nm, anchor_nm)
 
         every_hop = self._every_hop_values(rel, CypherTranslateError)
-        rels = _hops_of(_filter_allowed_rels(self._lm, rel_types), every_hop)
+        named = {anchor_type}
+        if far.labels:
+            named_type, named_domain = self._resolve_node_type(far.labels)  # type: ignore[attr-defined]
+            named |= {named_type} if named_type else set(union_labels(self._lm, named_domain or ""))
+        rels = _hops_of(_filter_allowed_rels(self._lm, rel_types, frozenset(named)), every_hop)
         backward: list[RelationshipMapping] = []
         if is_undirected:
             rels = _one_per_join(rels)
@@ -823,7 +827,8 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             ],
         )
         return exp.DPipe(
-            this=exp.DPipe(this=label, expression=exp.Literal.string("|")),
+            safe=True,
+            this=exp.DPipe(safe=True, this=label, expression=exp.Literal.string("|")),
             expression=exp.Column(
                 this=exp.Identifier(this="cur_id"), table=exp.Identifier(this=walk)
             ),
@@ -1097,9 +1102,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     exp.Literal.string(str(rel_mapping.source_constant))
                     if rel_mapping.source_constant is not None
                     else (
-                        _parse_sql_expr(
-                            rel_mapping.source_expr.replace("{alias}", f'"{prev_alias}"')
-                        )
+                        fill_alias(rel_mapping.source_expr, prev_alias)
                         if rel_mapping.source_expr is not None
                         else exp.Column(
                             this=exp.Identifier(this=rel_mapping.join_source_column, quoted=True),
@@ -1108,7 +1111,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                     )
                 ),
                 expression=(
-                    _parse_sql_expr(rel_mapping.target_expr.replace("{alias}", f'"{nxt_alias}"'))
+                    fill_alias(rel_mapping.target_expr, nxt_alias)
                     if rel_mapping.target_expr is not None
                     else exp.Column(
                         this=exp.Identifier(this=rel_mapping.join_target_column, quoted=True),
@@ -1444,10 +1447,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             hops = hop if hops is None else exp.Union(this=hops, expression=hop, distinct=False)
         assert hops is not None  # called with more than one branch built from these rels
         taken = exp.alias_(
-            exp.DPipe(
-                this=exp.DPipe(this=col("trail", "t"), expression=col("edge", "_hop")),
-                expression=exp.Literal.string("|"),
-            ),
+            concat(col("trail", "t"), col("edge", "_hop"), exp.Literal.string("|")),
             alias="trail",
         )
         step = (
@@ -1460,9 +1460,9 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 ),
                 taken,
             )
-            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t"))
+            .from_(exp.alias_(exp.Table(this=exp.Identifier(this=cte_name)), alias="t", table=True))
             .join(
-                exp.alias_(exp.Subquery(this=hops), alias="_hop"),
+                exp.alias_(exp.Subquery(this=hops), alias="_hop", table=True),
                 on=exp.And(
                     this=exp.EQ(this=col("from_type", "_hop"), expression=col("cur_type", "t")),
                     expression=exp.EQ(this=col("from_id", "_hop"), expression=col("cur_id", "t")),
@@ -1661,15 +1661,12 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                         alias="hops",
                     ),
                     exp.alias_(
-                        exp.DPipe(
-                            this=exp.DPipe(
-                                this=exp.Column(
-                                    this=exp.Identifier(this="trail"),
-                                    table=exp.Identifier(this="t"),
-                                ),
-                                expression=edge,
+                        concat(
+                            exp.Column(
+                                this=exp.Identifier(this="trail"), table=exp.Identifier(this="t")
                             ),
-                            expression=exp.Literal.string("|"),
+                            edge,
+                            exp.Literal.string("|"),
                         ),
                         alias="trail",
                     ),

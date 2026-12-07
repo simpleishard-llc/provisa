@@ -23,10 +23,10 @@ When the hub and edges are built:
   score than the GLEIF record's identifier;
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no key column is a value of the hub;
-* the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
-  2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
-  to itself, waits in the entity relationship review for its direction; accepted as
-  ``SUBSIDIARY_OF``, it resolves its end through the customer row its key locates;
+* the registered relationship ``customers.sub`` -> ``customers.id``, hierarchical (REQ-2371),
+  states edges under the PART_OF term edge from party to itself (a hierarchy within one concept)
+  that a steward confirms with the alias ``SUBSIDIARY_OF`` (REQ-2281 rules 2 and 3, amended
+  2026-12-03), and resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
@@ -112,6 +112,9 @@ def _model() -> dict:
                 "source_column": "sub",
                 "target_column": "id",
                 "cardinality": "many-to-one",
+                "alias": "subsidiary_of",
+                "relation_kind": "hierarchical",
+                "relation_kind_confirmed": True,
             }
         ],
     }
@@ -192,8 +195,8 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
-    legal name canonical; type SUBSIDIARY_OF on the list; the customers' sub relationship
-    declared to state it; hubs and edges built."""
+    legal name canonical; the customers' sub relationship, hierarchical, under the confirmed
+    PART_OF term edge party -> party aliased SUBSIDIARY_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -238,6 +241,14 @@ def party(server):
         f"/admin/glossary/terms/{gleif_class['id']}/edges",
         {"to_term_id": term["id"], "rel_type": "KIND_OF"},
     )
+    # REQ-2281 rules 2 and 3: the steward confirms the PART_OF term edge within party, the child
+    # (the subsidiary) to the parent, with its alias.
+    _steward(
+        server,
+        "POST",
+        f"/admin/glossary/terms/{term['id']}/edges",
+        {"to_term_id": term["id"], "rel_type": "PART_OF", "alias": "SUBSIDIARY_OF"},
+    )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
     assert listed["entity"] is None and len(listed["groundings"]) == 3, listed
     created = _steward(
@@ -251,27 +262,7 @@ def party(server):
         {"canonical": [{"table_id": tables["gleif"], "column_name": "legal_name"}]},
     )
     assert _steward(server, "POST", "/admin/entities/party/refresh")["scan"]["state"] == "built"
-    assert _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/types",
-        {
-            "name": "SUBSIDIARY_OF",
-            "from_entity": "party",
-            "to_entity": "party",
-            "inverse_name": "PARENT_COMPANY_OF",
-        },
-    ) == {"name": "SUBSIDIARY_OF"}
-    review = _steward(server, "GET", "/admin/entity-graph/review")
-    [waiting] = [i for i in review["items"] if i["relationship_id"] == "customers-sub"]
-    assert waiting["options"] == ["SUBSIDIARY_OF", "PARENT_COMPANY_OF"], waiting
-    accepted = _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/review/accept",
-        {"choices": {"customers-sub": "SUBSIDIARY_OF"}},
-    )
-    assert accepted["scan"]["state"] == "built", accepted
+    assert _steward(server, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     return server
 
 

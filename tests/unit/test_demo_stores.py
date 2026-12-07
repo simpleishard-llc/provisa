@@ -679,37 +679,222 @@ def test_dropping_a_version_removes_the_images_its_services_ran_that_no_containe
     assert not any(" prune" in x for x in lines)
 
 
-def test_stopping_a_lingered_out_version_keeps_its_data_and_the_images_its_services_ran(
-    monkeypatch, tmp_path
+# -- from the demo image (REQ-2006, amended 2026-12-05) ---------------------------------------------
+
+
+def _image(root: Path, demos: dict[str, str], run: set[str] = frozenset()) -> Path:
+    """A demo image's bundle directory: each demo's bundle (a run file for those in ``run``) and
+    the record of their versions."""
+    root.mkdir(parents=True)
+    for name, version in demos.items():
+        home = root / name / version
+        home.mkdir(parents=True)
+        (home / "demo.yaml").write_text(f"name: {name}\n")
+        if name in run:
+            (home / "docker-compose.run.yml").write_text("services: {}\n")
+    (root / ds.RECORD).write_text(json.dumps({"commit": "c" * 40, "demos": demos}))
+    return root
+
+
+class CopyingRunner(FakeRunner):
+    """docker cp copies the image's bundle directory (``image``) to the destination it names."""
+
+    def __init__(self, image: Path, answers: dict[str, str], fail: set[str] | None = None) -> None:
+        super().__init__(answers, fail)
+        self.image = image
+
+    def run(self, cmd, *, stdin=None):
+        out = super().run(cmd, stdin=stdin)
+        if cmd[:2] == ["docker", "cp"]:
+            import shutil
+
+            shutil.copytree(self.image, cmd[3], dirs_exist_ok=True)
+        return out
+
+
+_INSPECT = {"{{.Config.Image}}": "provisa/provisa-demo:abc\n", "docker create": "cid9\n"}
+
+
+def test_the_bundles_are_copied_out_of_the_image_the_tier_runs(tmp_path):
+    image = _image(tmp_path / "image", {"weblogs": "w2", "files": "f1"}, run={"weblogs"})
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    runner = CopyingRunner(image, _INSPECT)
+    ds.from_image(runner, "compose-provisa-sandbox-1", bundles)
+    assert runner.lines() == [
+        "docker inspect -f {{.Config.Image}} compose-provisa-sandbox-1",
+        "docker create provisa/provisa-demo:abc",
+        f"docker cp cid9:/opt/provisa/demo-image/. {bundles / '.demo-stores' / 'image'}",
+        "docker rm cid9",
+    ]
+    assert ds.image_demos(bundles) == {"weblogs": "w2", "files": "f1"}
+    assert (bundles / "weblogs" / "w2" / "docker-compose.run.yml").is_file()
+    assert (bundles / "files" / "f1" / "demo.yaml").is_file()
+    assert sorted(p.name for p in (bundles / ".demo-stores").iterdir()) == []
+
+
+def test_the_created_container_is_removed_when_its_copy_fails(tmp_path):
+    image = _image(tmp_path / "image", {"weblogs": "w2"})
+    bundles = tmp_path / "bundles"
+    bundles.mkdir()
+    runner = CopyingRunner(image, _INSPECT, fail={"docker cp"})
+    with pytest.raises(ds.StoreError, match="docker cp"):
+        ds.from_image(runner, "compose-provisa-sandbox-1", bundles)
+    assert runner.lines()[-1] == "docker rm cid9"
+    assert not (bundles / ds.RECORD).exists()
+
+
+def test_a_copy_keeps_a_version_already_there_and_clears_what_the_last_start_wrote(tmp_path):
+    """A version names one bundle forever: one already in place stays (the shared Elasticsearch
+    reads its snapshots there), its stores.env removed for up-all to write again. The markers of
+    the retired sync go, and the shared Qdrant's key stays."""
+    bundles = tmp_path / "bundles"
+    kept = bundles / "weblogs" / "w2"
+    kept.mkdir(parents=True)
+    (kept / "stores.env").write_text("WEBLOGS_PG_HOST=old\n")
+    (kept / "marker").write_text("left in place")
+    for stale in ("ready", "requested", "pulled", "in-use", "failed"):
+        (bundles / "weblogs" / stale).write_text("w1\n")
+    (bundles / ".wanted").touch()
+    (bundles / ".demo-stores").mkdir()
+    (bundles / ".demo-stores" / "qdrant.key").write_text("k")
+    staged = _image(tmp_path / "staged", {"weblogs": "w2"}, run={"weblogs"})
+    ds.place(staged, bundles)
+    assert (kept / "marker").read_text() == "left in place"
+    assert not (kept / "stores.env").exists()
+    assert sorted(p.name for p in (bundles / "weblogs").iterdir()) == ["w2"]
+    assert sorted(p.name for p in bundles.iterdir()) == [".demo-stores", ds.RECORD, "weblogs"]
+    assert (bundles / ".demo-stores" / "qdrant.key").read_text() == "k"
+
+
+def test_a_copy_leaves_a_superseded_version_for_up_all_to_take_down(tmp_path):
+    bundles = tmp_path / "bundles"
+    old = bundles / "weblogs" / "w1"
+    old.mkdir(parents=True)
+    (old / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_1\n")
+    staged = _image(tmp_path / "staged", {"weblogs": "w2"})
+    ds.place(staged, bundles)
+    assert sorted(p.name for p in (bundles / "weblogs").iterdir()) == ["w1", "w2"]
+    assert (old / "stores.env").is_file()
+
+
+def test_bundles_with_no_record_are_refused_by_name(tmp_path):
+    with pytest.raises(ds.StoreError, match="holds no demo-image.json"):
+        ds.image_demos(tmp_path)
+
+
+class _FakeDemo:
+    """Records each demo version's up, check, drop and discard; a name in ``failing`` fails."""
+
+    done: list[tuple[str, str, str]] = []
+    failing: set[str] = set()
+
+    def __init__(self, runner, name, version, bundle) -> None:
+        self.name, self.version, self.bundle = name, version, bundle
+
+    def up(self) -> dict[str, str]:
+        _FakeDemo.done.append(("up", self.name, self.version))
+        if self.name in _FakeDemo.failing:
+            raise ds.StoreError(f"{self.name}'s postgres exited (1)")
+        return {f"{self.name.upper()}_PG_HOST": "provisa-demo-stores-postgres-1"}
+
+    def check(self) -> None:
+        _FakeDemo.done.append(("check", self.name, self.version))
+
+    def drop(self, running) -> None:
+        _FakeDemo.done.append(("drop", self.name, self.version))
+
+    def discard(self) -> None:
+        _FakeDemo.done.append(("discard", self.name, self.version))
+
+
+@pytest.fixture
+def fake_demos(monkeypatch):
+    _FakeDemo.done = []
+    _FakeDemo.failing = set()
+    monkeypatch.setattr(ds, "Demo", _FakeDemo)
+    monkeypatch.setattr(ds, "running_shared", lambda runner: {"postgres"})
+    return _FakeDemo
+
+
+def test_up_all_starts_every_demos_stores_from_the_image_and_says_where_they_are(
+    tmp_path, fake_demos
 ):
-    """REQ-2049 (amended 2026-11-02): a demo version lingered out has only its own services taken
-    down. Its data stays loaded in every shared store and in its own services' volumes, so the
-    next visitor's open is a container start and a loaded check, not a reload; its images stay,
-    so it comes back without a pull."""
-    monkeypatch.setenv("DEMO_STORES_KAFKA_PORT", "29092")
-    monkeypatch.setenv("DEMO_STORES_PROJECT", "provisa-demo-stores-t")
-    monkeypatch.setenv("DEMO_STORES_SHARED", "/shared.yml")
-    monkeypatch.setenv("DEMO_BUNDLES_DIR", str(tmp_path))
-    suffix = ds.namespace("reviews", "v1")
-    runner = FakeRunner({"NOT datistemplate": f"shop{suffix}\n", "{{.Image}}": "reviews-api:1\n"})
-    ds.Demo(runner, "reviews", "v1", None).stop()
-    lines = runner.lines()
-    assert lines == ["docker compose -p provisa-demo-reviews-v1 down --remove-orphans"]
+    bundles = _image(tmp_path / "bundles", {"weblogs": "w2", "files": "f1"}, run={"weblogs"})
+    assert ds.up_all(FakeRunner(), bundles) == []
+    # A demo running no stores is not started; one that does is started, then checked.
+    assert fake_demos.done == [("up", "weblogs", "w2"), ("check", "weblogs", "w2")]
+    assert (bundles / "weblogs" / "w2" / "stores.env").read_text() == (
+        "WEBLOGS_PG_HOST=provisa-demo-stores-postgres-1\n"
+    )
+    assert not (bundles / "files" / "f1" / "stores.env").exists()
 
 
-def test_the_stop_command_keeps_the_shared_data(monkeypatch, tmp_path):
-    """demo_stores.py stop, as scripts/demo_stores_sync.sh runs it at a linger's end, drops no
-    shared data, whichever shared stores run."""
-    monkeypatch.setenv("DEMO_STORES_KAFKA_PORT", "29092")
-    monkeypatch.setenv("DEMO_STORES_PROJECT", "provisa-demo-stores-t")
-    monkeypatch.setenv("DEMO_STORES_SHARED", "/shared.yml")
-    monkeypatch.setenv("DEMO_BUNDLES_DIR", str(tmp_path))
-    runner = FakeRunner({"--status running": "postgres\nmongo\nelasticsearch\nqdrant\nkafka\n"})
-    monkeypatch.setattr(ds, "Runner", lambda: runner)
-    assert ds.main(["stop", "reviews", "v1"]) == 0
-    lines = runner.lines()
-    assert not any("DROP" in line or "mongosh" in line or "DELETE" in line for line in lines)
-    assert lines[-1] == "docker compose -p provisa-demo-reviews-v1 down --remove-orphans"
+def test_a_demo_whose_stores_do_not_start_says_why_and_keeps_no_other_from_starting(
+    tmp_path, fake_demos
+):
+    bundles = _image(
+        tmp_path / "bundles", {"reviews": "r1", "weblogs": "w2"}, run={"reviews", "weblogs"}
+    )
+    fake_demos.failing = {"reviews"}
+    assert ds.up_all(FakeRunner(), bundles) == ["reviews"]
+    assert "reviews's postgres exited (1)" in (bundles / "reviews" / "failed").read_text()
+    assert not (bundles / "reviews" / "r1" / "stores.env").exists()
+    assert (bundles / "weblogs" / "w2" / "stores.env").is_file()
+    assert ("check", "weblogs", "w2") in fake_demos.done
+
+
+def test_a_demo_that_starts_clears_why_it_failed_before(tmp_path, fake_demos):
+    bundles = _image(tmp_path / "bundles", {"weblogs": "w2"}, run={"weblogs"})
+    (bundles / "weblogs" / "failed").write_text("it did not start")
+    assert ds.up_all(FakeRunner(), bundles) == []
+    assert not (bundles / "weblogs" / "failed").exists()
+
+
+def test_up_all_drops_each_version_the_image_no_longer_holds(tmp_path, fake_demos):
+    """Where a version's data was loaded (its stores.env) it is dropped from the shared stores;
+    one never up has its own services discarded. Both directories go, and a demo the image no
+    longer holds goes whole."""
+    bundles = _image(tmp_path / "bundles", {"weblogs": "w2"}, run={"weblogs"})
+    (bundles / "weblogs" / "w1").mkdir()
+    (bundles / "weblogs" / "w1" / "stores.env").write_text("WEBLOGS_PG_NS=_weblogs_1\n")
+    (bundles / "weblogs" / "w0").mkdir()
+    (bundles / "gone" / "g1").mkdir(parents=True)
+    (bundles / ".demo-stores").mkdir()
+    assert ds.up_all(FakeRunner(), bundles) == []
+    assert fake_demos.done == [
+        ("up", "weblogs", "w2"),
+        ("check", "weblogs", "w2"),
+        ("discard", "gone", "g1"),
+        ("discard", "weblogs", "w0"),
+        ("drop", "weblogs", "w1"),
+    ]
+    assert sorted(p.name for p in bundles.iterdir()) == [".demo-stores", ds.RECORD, "weblogs"]
+    assert sorted(p.name for p in (bundles / "weblogs").iterdir()) == ["w2"]
+
+
+def test_the_up_all_command_exits_1_naming_each_demo_not_started(
+    monkeypatch, tmp_path, fake_demos, capsys
+):
+    bundles = _image(tmp_path / "bundles", {"reviews": "r1"}, run={"reviews"})
+    monkeypatch.setenv("DEMO_BUNDLES_DIR", str(bundles))
+    monkeypatch.setattr(ds, "Runner", FakeRunner)
+    fake_demos.failing = {"reviews"}
+    assert ds.main(["up-all"]) == 1
+    assert "demo stores not started: reviews" in capsys.readouterr().err
+    fake_demos.failing = set()
+    assert ds.main(["up-all"]) == 0
+
+
+def test_the_stores_tool_has_no_pull_sync_or_linger_command():
+    """REQ-2006 (amended 2026-12-05): the stores start once from the image's bundles; nothing
+    pulls a bundle, syncs, or takes a demo's stores down after use."""
+    usage = ds.__doc__
+    for gone in ("demo_stores.py pull", "demo_stores.py stop", "demo_stores_sync"):
+        assert gone not in usage
+    assert "demo_stores.py from-image <container>" in usage
+    assert "demo_stores.py up-all" in usage
+    assert not hasattr(ds.Demo, "stop")
 
 
 _STREAMING = {

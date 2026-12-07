@@ -179,7 +179,6 @@ _ON: dict[str, dict[str, frozenset[str] | None]] = {
         "regexp_instr": _ANY,
         "regexp_split_to_array": _ANY,
         "overlay": _ANY,
-        "string_to_array": _ANY,
         "varchar": _ANY,
         "nameconcatoid": _OID,
         "int2": _JSON,

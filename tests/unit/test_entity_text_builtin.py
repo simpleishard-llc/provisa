@@ -22,11 +22,12 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
 from provisa.entities import served
 from provisa.entities.build import MAX_ROUNDS, BuildTargets, Resolution, transpiled
 from provisa.entities.model import ENTITIES_DOMAIN_ID
-from provisa.entities.normalize import normalize_sql
+from provisa.entities.normalize import normalize_expr
 from provisa.entities.text import patterns as pl
 from provisa.entities.text.analyzer import Analyzer
 from provisa.entities.text.builtin import BY_ENTITY, BY_KEY, TERM_BASE, TYPES, served_rows
@@ -52,14 +53,15 @@ _SPANS = [
 ]
 _TARGET = ScanTarget(5, "pg", "public", "notes", "sales", "body")
 TARGETS = BuildTargets(
-    hub_ref=lambda entity: f'"hub_{entity}"',
-    link_ref=lambda domain: f'"links_{domain}"',
-    stage_ref=lambda name: f'"stage_{name}"',
-    obs_ref=lambda domain: f'"obs_{domain}"',
-    values_ref=lambda entity: f'"values_{entity}"',
-    veto_ref=lambda domain: f'"vetoes_{domain}"',
-    weights_ref=lambda domain: f'"weights_{domain}"',
-    blocks_ref=lambda domain: f'"blocks_{domain}"',
+    obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
+    veto_ref=lambda domain: exp.table_(f"vetoes_{domain}", quoted=True),
+    aliases_ref=lambda domain: exp.table_(f"aliases_{domain}", quoted=True),
+    hub_table=lambda entity: exp.table_(f"hub_{entity}", quoted=True),
+    link_table=lambda domain: exp.table_(f"links_{domain}", quoted=True),
+    stage_table=lambda name: exp.table_(f"stage_{name}", quoted=True),
+    values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
+    weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
+    blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
 )
 
 
@@ -79,8 +81,7 @@ def con():
 
 def _normalize(con, entity: str, surface: str) -> str | None:
     rules = BY_ENTITY[entity].name_rules
-    literal = "'" + surface.replace("'", "''") + "'"
-    [sql] = transpiled([f"SELECT {normalize_sql(literal, rules)}"], "duckdb")
+    [sql] = transpiled([exp.select(normalize_expr(exp.Literal.string(surface), rules))], "duckdb")
     [(value,)] = con.execute(sql).fetchall()
     return value
 
@@ -98,12 +99,12 @@ def _build_hub(con, entity: str, found: list[tuple[str, str]]) -> list[tuple]:
         for _ in range(MAX_ROUNDS):
             for sql in transpiled(resolution.step(), "duckdb"):
                 con.execute(sql)
-            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
             for sql in transpiled(resolution.advance(), "duckdb"):
                 con.execute(sql)
             if int(moved) == 0:
                 break
-        statements = resolution.next_pass()
+        statements = resolution.next_stage()
     for sql in transpiled(resolution.finish(), "duckdb"):
         con.execute(sql)
     return con.execute(

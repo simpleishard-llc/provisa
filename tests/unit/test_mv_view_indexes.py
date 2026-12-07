@@ -47,7 +47,7 @@ from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import _replace_plan, refresh_mv
 from provisa.mv.registry import MVRegistry
 from provisa.mv.view_indexes import plan_view_indexes
-from tests.helpers import build_through_a_stand_in_pipeline, hold_registered_tables
+from tests.helpers import RendersTrees, build_through_a_stand_in_pipeline, hold_registered_tables
 
 pytestmark = pytest.mark.asyncio
 
@@ -70,7 +70,7 @@ class _Indexer:
         self.built.append(spec.name)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine terminal a view is stored through: the columns its store table holds, and how
     the store indexes (None: it keeps no secondary index)."""
 
@@ -92,10 +92,11 @@ class _Engine:
     def materialize_store_target(self, org_id: str) -> tuple[str, str]:
         return self.catalog, "mv_cache"
 
-    def engine_physical(self, sql: str) -> str:
-        return sql
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(5,)], column_names=[])

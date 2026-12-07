@@ -150,6 +150,8 @@ const salesMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: "orders",
   term: null,
+  dimensions: [],
+  domains: ["sales"],
 };
 const reportingMetric: Metric = {
   name: "shipment_count",
@@ -160,16 +162,34 @@ const reportingMetric: Metric = {
   visibleTo: ["admin"],
   fromFact: "shipments",
   term: null,
+  dimensions: [],
+  domains: ["reporting"],
 };
-const handAuthoredMetric: Metric = {
-  name: "constant_one",
-  expression: "SELECT 1",
+// REQ-1319 (amended 2026-12-04): a hand-authored metric's domains are derived from the tables it
+// reads, like any metric's: one reading a sales and a reporting table is in both.
+const acrossMetric: Metric = {
+  name: "revenue_per_shipment",
+  expression: "SUM(orders.amount) / COUNT(shipments.id)",
+  datatype: "numeric",
+  description: null,
+  aiContext: null,
+  visibleTo: ["admin"],
+  fromFact: null,
+  term: null,
+  dimensions: [],
+  domains: ["reporting", "sales"],
+};
+const reportingHandAuthored: Metric = {
+  name: "carrier_count",
+  expression: "COUNT(carriers.id)",
   datatype: "integer",
   description: null,
   aiContext: null,
   visibleTo: ["admin"],
   fromFact: null,
   term: null,
+  dimensions: [],
+  domains: ["reporting"],
 };
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
@@ -183,7 +203,7 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
   }),
   useRelationships: () => ({ relationships: [], loading: false, refetch: vi.fn() }),
   useMetrics: () => ({
-    metrics: [salesMetric, reportingMetric, handAuthoredMetric],
+    metrics: [salesMetric, reportingMetric, acrossMetric, reportingHandAuthored],
     loading: false,
     refetch: vi.fn(),
   }),
@@ -230,10 +250,11 @@ describe("Explore/SQL Metrics/Facts/Dimensions honor the checked-domains filter"
     expect(screen.queryByText("meta")).not.toBeInTheDocument();
   });
 
-  it("keeps a hand-authored metric (no fromFact) visible under any domain selection", async () => {
+  it("shows a metric when any of its derived domains is checked, fact or not", async () => {
     renderPage();
     await waitFor(() =>
-      expect(screen.getByTestId("schema-metric-constant_one")).toBeInTheDocument(),
+      expect(screen.getByTestId("schema-metric-revenue_per_shipment")).toBeInTheDocument(),
     );
+    expect(screen.queryByTestId("schema-metric-carrier_count")).not.toBeInTheDocument();
   });
 });

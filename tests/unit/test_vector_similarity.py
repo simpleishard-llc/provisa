@@ -54,6 +54,11 @@ def _governed(sql: str, gov: GovernanceContext | None = None) -> str:
     return apply_governance(sql, gov or _gov())
 
 
+def _tree(sql: str) -> sqlglot.exp.Expr:
+    """The governed statement as the pipeline hands it on: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
 # --- 1. governed with the statement -----------------------------------------------------------
 
 
@@ -137,9 +142,12 @@ class _Provider:
 async def test_a_text_literal_is_embedded_once_with_the_statement():  # REQ-430
     governed = _governed("SELECT id, cosine_similarity(vec, 'red shoes') AS s FROM docs")
     provider = _Provider([0.0, 1.0, 0.0])
-    out = await similarity.embed_text_queries(governed, _REGISTRY, provider)
+    tree = sqlglot.parse_one(governed, read="postgres")
+    out = await similarity.embed_text_queries(tree, _REGISTRY, provider)
     assert provider.texts == ["red shoes"]
-    assert "'[0.0, 1.0, 0.0]', 'mini', 3" in out
+    # REQ-913: the governed tree goes in and is the tree that comes out, changed in place.
+    assert out is tree
+    assert "'[0.0, 1.0, 0.0]', 'mini', 3" in out.sql(dialect="postgres")
 
 
 @pytest.mark.asyncio
@@ -148,15 +156,19 @@ async def test_bound_values_become_vectors_of_the_model():  # REQ-429, REQ-430
         "SELECT id FROM docs WHERE id = $1 ORDER BY cosine_similarity(vec, $2) DESC"
     )
     provider = _Provider([0.5, 0.5, 0.0])
-    assert await similarity.bind_query_vectors(governed, [7, [1, 0, 0]], _REGISTRY) == [
+    assert await similarity.bind_tree_query_vectors(_tree(governed), [7, [1, 0, 0]], _REGISTRY) == [
         7,
         "[1.0, 0.0, 0.0]",
     ]
-    assert await similarity.bind_query_vectors(governed, [7, "[0, 1, 0]"], _REGISTRY) == [
+    assert await similarity.bind_tree_query_vectors(
+        _tree(governed), [7, "[0, 1, 0]"], _REGISTRY
+    ) == [
         7,
         "[0.0, 1.0, 0.0]",
     ]
-    bound = await similarity.bind_query_vectors(governed, [7, "comfy"], _REGISTRY, provider)
+    bound = await similarity.bind_tree_query_vectors(
+        _tree(governed), [7, "comfy"], _REGISTRY, provider
+    )
     assert bound == [7, "[0.5, 0.5, 0.0]"] and provider.texts == ["comfy"]
 
 
@@ -164,9 +176,9 @@ async def test_bound_values_become_vectors_of_the_model():  # REQ-429, REQ-430
 async def test_a_bound_vector_of_other_dimensions_or_type_is_refused():
     governed = _governed("SELECT cosine_similarity(vec, $1) FROM docs")
     with pytest.raises(SimilarityRefused, match="2 dimensions"):
-        await similarity.bind_query_vectors(governed, [[1, 0]], _REGISTRY)
+        await similarity.bind_tree_query_vectors(_tree(governed), [[1, 0]], _REGISTRY)
     with pytest.raises(SimilarityRefused, match="must be a vector or a text"):
-        await similarity.bind_query_vectors(governed, [42], _REGISTRY)
+        await similarity.bind_tree_query_vectors(_tree(governed), [42], _REGISTRY)
 
 
 # --- 4. lowered to the terminal -----------------------------------------------------------------
@@ -254,11 +266,13 @@ def test_a_search_runs_on_a_source_only_where_its_sql_computes_it(dialect, to_en
     # REQ-863: cosine_similarity is a construct of the dialect capability list.
     from provisa.transpiler.dialect_capabilities import unsupported
 
-    assert (unsupported(_GOVERNED, dialect) == "cosine_similarity") is to_engine
-    assert unsupported("SELECT 1", dialect) is None
+    governed = sqlglot.parse_one(_GOVERNED, read="postgres")
+    assert (unsupported(_GOVERNED, governed, dialect) == "cosine_similarity") is to_engine
+    assert unsupported("SELECT 1", sqlglot.parse_one("SELECT 1", read="postgres"), dialect) is None
 
 
 def test_lowering_leaves_a_statement_without_a_search_alone():
     sql = "SELECT id FROM docs"
-    assert similarity.lower(sql, "duckdb") == sql
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert similarity.lower(tree.copy(), "duckdb") == tree
     assert sqlglot.parse_one(transpile(sql, "duckdb", generated=False))

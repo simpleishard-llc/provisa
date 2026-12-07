@@ -51,6 +51,8 @@ const term: GlossaryTermDetail = {
   retire_on: null,
   refs: [],
   edges_in: [],
+  uncovered: [],
+  edges_rejected: [],
   edges_out: [],
   experts: [],
   tags: [],
@@ -72,6 +74,7 @@ const view = (shown: GlossaryTermDetail = term) => (
     navigateToTerm={vi.fn()}
     canEdit={false}
     onTagsChanged={vi.fn()}
+    onEdgesChanged={vi.fn()}
   />
 );
 

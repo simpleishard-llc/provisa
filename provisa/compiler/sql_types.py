@@ -20,6 +20,8 @@ import functools
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
 
+import sqlglot.expressions as exp
+
 if TYPE_CHECKING:
     from provisa.compiler.native_nested import NestedColumns
     from provisa.compiler.native_subtype import SubtypeColumns
@@ -129,6 +131,13 @@ class JunctionMeta:
     table: TableMeta
     source_columns: tuple[str, ...]
     target_columns: tuple[str, ...]
+    #: Each source pair's two data types, positionally with ``source_columns``: (the junction
+    #: column's, the relationship's source key column's). A pair whose types are not implicitly
+    #: coercible is joined with a CAST, as a foreign-key join is (sql_rewrite.join_equality).
+    source_types: tuple[tuple[str, str], ...]
+    #: Each target pair's two data types, positionally with ``target_columns``: (the junction
+    #: column's, the relationship's target key column's).
+    target_types: tuple[tuple[str, str], ...]
     type_column: str | None = None
     type_value: str | None = None
     attributes: tuple[tuple[str, str], ...] = ()
@@ -138,6 +147,50 @@ class JunctionMeta:
     # REQ-1586: which nomination names the exposed type — "column", "table" or "fixed".
     label_source: str = ""
     label_fixed: str = ""  # the cypher_alias, carried here so "fixed" can be resolved standalone
+
+
+#: REQ-913: the name of the hole a computed join side (``JoinMeta.source_expr``/``target_expr``)
+#: has for its table's alias: the table of each of its columns is ``Placeholder(ALIAS_HOLE)``.
+ALIAS_HOLE = "alias"
+
+
+def hole_column(name: str) -> exp.Column:
+    """The column ``name``, double-quoted, of the table a computed join side is read under."""
+    return exp.Column(
+        this=exp.to_identifier(name, quoted=True), table=exp.Placeholder(this=ALIAS_HOLE)
+    )
+
+
+def json_key_side(column: str, key: str) -> exp.Expr:
+    """``JSON_EXTRACT_SCALAR(<hole>."column", '$.key')``: a join side reading ``key`` of the JSON
+    object in ``column``, built as the postgres reader builds the call."""
+    return exp.func(
+        "JSON_EXTRACT_SCALAR",
+        hole_column(column),
+        exp.Literal.string(f"$.{key}"),
+        dialect="postgres",
+    )
+
+
+def _is_hole(node: exp.Expr) -> bool:
+    return isinstance(node, exp.Placeholder) and node.name == ALIAS_HOLE
+
+
+def fill_alias(side: exp.Expr, alias: str, *, quoted: bool = True) -> exp.Expr:
+    """A copy of the computed join side ``side`` with its alias hole filled by ``alias``.
+
+    ``exp.replace_placeholders`` was considered: it puts the one node it is given in every hole,
+    so a side reading two columns would share one identifier between two parents; this transform
+    makes a new identifier per hole."""
+    return side.transform(
+        lambda node: exp.to_identifier(alias, quoted=quoted) if _is_hole(node) else node
+    )
+
+
+def reads_alias(side: exp.Expr) -> bool:
+    """Whether the computed join side ``side`` reads a column of its table (has an alias hole);
+    a side reading none is a constant (HAS_TABLE's (domain, name) pair)."""
+    return any(_is_hole(node) for node in side.find_all(exp.Placeholder))
 
 
 @dataclass(frozen=True)
@@ -156,17 +209,19 @@ class JoinMeta:
         None  # when set, use as literal join value instead of source column
     )
     source_json_key: str | None = None  # when set, extract key from JSON object column via ->>'key'
-    source_expr: str | None = (
-        None  # when set, use as raw SQL expression; {alias} is replaced with the current alias
-    )
-    target_expr: str | None = (
-        None  # when set, use as raw SQL expression on target side; {alias} replaced with join alias
-    )
+    #: REQ-913: when set, the source side as an expression tree whose columns name their table
+    #: by the alias hole (:func:`hole_column`), filled per use by :func:`fill_alias`.
+    source_expr: exp.Expr | None = None
+    #: REQ-913: the target side likewise, its hole filled with the join's alias.
+    target_expr: exp.Expr | None = None
     default_limit: int | None = None  # when set, wrap join target in a LIMIT subquery
     via: "JunctionMeta | None" = None  # REQ-1586: set on a junction-backed edge, None on FK/PK
     #: REQ-1586: True where a registered relationship row declares this join; False on a
     #: synthetic one (HAS_TABLE, an ops link), which no relationship of a table's own declares.
     registered: bool = False
+    #: REQ-2371: the declaring relationship's kind (identity, lookup, hierarchical, related);
+    #: None on a join no relationship row with a kind declares (a synthetic or generated one).
+    relation_kind: str | None = None
 
 
 @dataclass
@@ -268,7 +323,8 @@ class CompilationContext:
     # REQ-1319: (table_id, metric_name) → inlined physical SQL aggregate expression, so the
     # aggregate compiler selects a metric exactly like a sum/avg column (same expansion the
     # raw-SQL pipeline applies via metric_expand).
-    metric_exprs: dict[tuple[int, str], str] = field(default_factory=dict)
+    # REQ-1319, REQ-913: each metric's physical aggregate expression, copied at each use.
+    metric_exprs: dict[tuple[int, str], Any] = field(default_factory=dict)
     # The lookups sql_rewrite derives from this context to lower a statement (its table names,
     # replacements, published columns), each kept with the stamp of the inputs it was derived
     # from and the SQL naming convention in force (sql_rewrite._derived). A context is built once
@@ -315,6 +371,40 @@ def is_integer_type(data_type: str | None) -> bool:
     """REQ-1867: a column type whose values are integers, written as JSON numbers by the type --
     not by how a reader represented the value (a DuckDB HUGEINT read through Arrow is a Decimal)."""
     return data_type is not None and data_type.strip().lower() in _INTEGER_TYPES
+
+
+# REQ-2281 (amended 2026-12-05): value-kind types -- date, time, timestamp, interval, numeric,
+# decimal, float, double, real and money -- are never name or alias groundings.
+_VALUE_KIND_TYPES = frozenset(
+    {
+        "date",
+        "time",
+        "timetz",
+        "time with time zone",
+        "time without time zone",
+        "timestamp",
+        "timestamptz",
+        "timestamp with time zone",
+        "timestamp without time zone",
+        "interval",
+        "numeric",
+        "decimal",
+        "float",
+        "float4",
+        "float8",
+        "real",
+        "double",
+        "double precision",
+        "money",
+    }
+)
+
+
+@functools.lru_cache(maxsize=1024)
+def is_value_kind_type(data_type: str | None) -> bool:
+    """REQ-2281 (amended 2026-12-05): a column whose type is a date, time, timestamp, interval,
+    numeric, decimal, float, double, real or money type -- never a name or alias grounding."""
+    return data_type is not None and data_type.strip().lower() in _VALUE_KIND_TYPES
 
 
 @dataclass(frozen=True)
@@ -416,6 +506,70 @@ class CompiledQuery:
     gql_remote_extra_selections: dict[str, dict[str, str]] = field(default_factory=dict)
     # REQ-194: a Hasura ``_by_pk`` read, answered as its one row (or null), not a list.
     single_row: bool = False
+    # REQ-913: the statement as the compiler built it -- (its rendering, its SQLGlot tree) --
+    # handed to the pipeline so the statement is never parsed back from ``sql``. It is the tree
+    # of that rendering only: a step that changes ``sql`` makes it another statement, whose tree
+    # this is not (``tree_of``).
+    built: tuple[str, Any] | None = field(default=None, repr=False, compare=False)
+
+    def tree_of(self, sql: str) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The compiler's tree of the statement ``sql`` (REQ-913), None when ``sql`` is not the
+        statement the compiler built (none was built, or a later step rewrote its text)."""
+        if self.built is None or self.built[0] != sql:
+            return None
+        return self.built[1]
+
+    @property
+    def statement_tree(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """The compiler's tree of this query's ``sql`` (:meth:`tree_of`)."""
+        return self.tree_of(self.sql)
+
+    def statement_copy(self) -> Any:  # noqa: ANN401 -- a sqlglot statement
+        """A copy of the compiler's tree of ``sql`` (REQ-913), for a step that changes the
+        statement while the compiled query's own tree stays as it was."""
+        tree = self.statement_tree
+        if tree is None:
+            # REQ-913: every compiled statement carries its tree (sql_gen.compiled_statement); a
+            # step that rewrote ``sql`` without its tree is a defect there, never read from text.
+            raise RuntimeError(
+                f"compiled statement for {self.root_field!r} carries no tree of its SQL"  # REQ-913
+            )
+        return tree.copy()
+
+    def entry_statement(self, params: list) -> Any:  # noqa: ANN401 -- an EntryStatement
+        """This query's statement as the compiled pipeline entry takes it (REQ-913,
+        ``compiler.params.EntryStatement``): the compiler's own tree and the rendering written
+        when it was built (``built``), with ``params`` beside them. Neither copied nor rendered:
+        the pipeline never changes the tree, and copies it only to govern it, so the compiled
+        query keeps its tree as it was for the next request it is kept for (REQ-1877)."""
+        from provisa.compiler.params import EntryStatement
+
+        tree = self.statement_tree
+        if tree is None:
+            # REQ-913: every compiled statement carries its tree (sql_gen.compiled_statement); a
+            # step that rewrote ``sql`` without its tree is a defect there, never read from text.
+            raise RuntimeError(
+                f"compiled statement for {self.root_field!r} carries no tree of its SQL"  # REQ-913
+            )
+        return EntryStatement(tree, self.sql, tuple(params))
+
+    def pipeline_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
+        """The statement the query pipeline takes (REQ-913): :meth:`entry_statement` with this
+        query's bound values."""
+        return self.entry_statement(list(self.params))
+
+    def count_statement(self) -> Any:  # noqa: ANN401 -- an EntryStatement
+        """``SELECT COUNT(*) AS total FROM (<this statement>) AS _provisa_count`` as the pipeline
+        takes it (:meth:`pipeline_statement`): the rows the statement reads counted on its engine,
+        so only the count crosses the wire (REQ-028, REQ-1197)."""
+        import sqlglot.expressions as exp
+
+        from provisa.compiler.params import entry_statement
+
+        count = exp.select(exp.alias_(exp.Count(this=exp.Star()), "total")).from_(
+            self.statement_copy().subquery("_provisa_count")
+        )
+        return entry_statement(count, list(self.params))
 
     def with_sql(self, new_sql: str) -> "CompiledQuery":
         """Return a copy of this CompiledQuery with sql replaced."""

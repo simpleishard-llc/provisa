@@ -3,11 +3,11 @@
     "role": {
       "name": "Nombre",
       "identifier": "Identificador",
-      "attribute": "Atributo"
+      "attribute": "Atributo",
+      "alias": "Alias",
+      "key": "Clave autoritativa"
     },
     "none": "No es fuente",
-    "noSuggestion": "ningún rol",
-    "keyLocates": "Una clave entera de su tabla: localiza las filas de la tabla y nunca es un anclaje.",
     "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
     "typeUnknown": "tipo desconocido",
     "kindLabel": "Tipo de identificador",
@@ -18,8 +18,16 @@
     "attributeLabel": "Nombre del atributo",
     "attributeHelp": "El nombre con el que la fila del hub lleva este valor.",
     "survivorshipLabel": "Elegido por",
+    "separatorLabel": "Separador",
+    "separatorPlaceholder": "Ninguno: un alias por valor",
+    "separatorHelp": "Cada valor es una lista de alias del nombre de la misma fila, dividida por este texto exacto; cada parte se recorta y las partes vacías se descartan. Déjelo vacío cuando cada valor sea un alias.",
+    "aliasReadAs": "Se lee como",
+    "aliasList": "Una lista: un alias por elemento",
+    "aliasListHelp": "La columna contiene arrays de texto: cada elemento es un alias del nombre de la misma fila.",
     "references": "Hace referencia a {{entity}} mediante {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
-    "noGroundings": "El término no está anclado en ninguna columna que pueda leer."
+    "noGroundings": "El término no está anclado en ninguna columna que pueda leer.",
+    "noSuggestion": "ningún rol",
+    "keyLocates": "Una clave de su tabla: localiza las filas de la tabla. Como clave autoritativa hace que la entidad sea con clave, un registro de entidad por fila."
   }
 }

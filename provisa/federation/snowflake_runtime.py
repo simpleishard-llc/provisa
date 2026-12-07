@@ -24,10 +24,12 @@ selectable/declarable; a live connection requires the driver + a Snowflake accou
 from __future__ import annotations
 
 import math
+import contextlib
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
 import pyarrow as pa
+import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
 from provisa.federation.land_guard import LandGuard
@@ -171,7 +173,8 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
             return
         cur = open_cursor(self._conn)
         try:
-            cur.execute(f"DROP EXTERNAL TABLE IF EXISTS {qualified(self._phys_parts(source))}")
+            # REQ-913: writer, SQLGlot has no DROP EXTERNAL TABLE node; the name is quoted.
+            cur.execute("DROP EXTERNAL TABLE IF EXISTS " + qualified(self._phys_parts(source)))
         finally:
             close_cursor(cur)
 
@@ -422,6 +425,12 @@ class SnowflakeFederationRuntime:  # REQ-825, REQ-840, REQ-988
     def connection(self):
         return self._conn
 
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
+
     # -- execution -------------------------------------------------------------
 
     def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
@@ -539,7 +548,10 @@ def resolve_snowflake_iceberg_metadata_location(source: Any) -> str:  # REQ-1867
     try:
         cur = open_cursor(conn)
         try:
-            cur.execute(f"SELECT SYSTEM$GET_ICEBERG_TABLE_INFORMATION('{table}')")
+            info = exp.Anonymous(
+                this="SYSTEM$GET_ICEBERG_TABLE_INFORMATION", expressions=[exp.Literal.string(table)]
+            )
+            cur.execute(exp.select(info).sql("snowflake"))
             row = cur.fetchone()
         finally:
             close_cursor(cur)

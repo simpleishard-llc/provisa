@@ -33,7 +33,6 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.codehost.residual import conjuncts, predicate
@@ -178,13 +177,15 @@ def _limit_pushable(select: exp.Select) -> bool:
     return not any(e.find(exp.AggFunc, exp.Window) for e in select.expressions)
 
 
-def narrowed(entity: Entity, sql: str, table: str, columns: Mapping[str, Column]) -> dict[str, Any]:
-    """The arguments a read of ``entity``'s table sends to answer the statement ``sql``
-    (postgres): its query with the conditions pushed (:data:`QUERY_ARG`), and the most rows it
+def narrowed(
+    entity: Entity, statement: exp.Expr, table: str, columns: Mapping[str, Column]
+) -> dict[str, Any]:
+    """The arguments a read of ``entity``'s table sends to answer the statement tree
+    ``statement`` (read, never changed: REQ-913): its query with the conditions pushed (:data:`QUERY_ARG`), and the most rows it
     takes where the LIMIT was pushed (:data:`MAX_ROWS_ARG`). ``columns`` maps each column's SQL
     name to its column. Empty when nothing is pushed."""
     # A governed read: its governed relation read as the table, its row rules as conditions.
-    tree = inline(sqlglot.parse_one(sql, read="postgres"))
+    tree = inline(statement.copy())
     reads = [t for t in tree.find_all(exp.Table) if t.name == table]
     if len(reads) != 1:
         return {}  # read twice, the rows fetched serve both reads

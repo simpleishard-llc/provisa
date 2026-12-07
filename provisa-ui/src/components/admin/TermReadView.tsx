@@ -19,8 +19,12 @@ import type { ReactNode } from "react";
 import { Badge, Group, Stack, Table, Text } from "@mantine/core";
 import {
   addGlossaryEdge,
+  confirmGlossaryEdge,
+  rejectGlossaryEdge,
   removeGlossaryEdge,
+  restoreGlossaryEdge,
   retypeGlossaryEdge,
+  type GlossaryRelType,
   type GlossaryTermDetail,
 } from "../../api/glossary";
 import { FormRead, ReadRow } from "../form/FormLayout";
@@ -93,6 +97,7 @@ export function TermReadView({
   navigateToTerm,
   canEdit,
   onTagsChanged,
+  onEdgesChanged,
 }: {
   term: GlossaryTermDetail;
   relTypeOptions: Option[];
@@ -103,8 +108,17 @@ export function TermReadView({
   canEdit: boolean;
   /** A tag was put on the term or taken off; the term is read again. */
   onTagsChanged: () => void;
+  /** REQ-2281 rule 2: a proposed term edge was confirmed; the term is read again. */
+  onEdgesChanged: () => void;
 }) {
   const { t } = useTranslation();
+  // REQ-2281 rule 2: a steward act on an edge's status, then the term is read again.
+  const moved =
+    (move: (from: number, to: number, rel: GlossaryRelType) => Promise<void>) =>
+    async (from: number, to: number, rel: GlossaryRelType) => {
+      await move(from, to, rel);
+      onEdgesChanged();
+    };
   return (
     <Stack gap="md" pb="md">
       {/* REQ-1968: the form layout's read form, the fields in the edit form's order
@@ -317,6 +331,11 @@ export function TermReadView({
           retypeGlossaryEdge={retypeGlossaryEdge}
           removeGlossaryEdge={removeGlossaryEdge}
           addGlossaryEdge={addGlossaryEdge}
+          // REQ-2281 rule 2: a curator confirms or rejects a proposed edge, and restores a rejected
+          // one, from the read view.
+          confirmGlossaryEdge={canEdit ? moved(confirmGlossaryEdge) : undefined}
+          rejectGlossaryEdge={canEdit ? moved(rejectGlossaryEdge) : undefined}
+          restoreGlossaryEdge={canEdit ? moved(restoreGlossaryEdge) : undefined}
         />
       </TermSection>
 

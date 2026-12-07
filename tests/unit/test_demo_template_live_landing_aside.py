@@ -20,6 +20,7 @@ and keeps waiting beside the queue."""
 from __future__ import annotations
 
 import asyncio
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -44,12 +45,13 @@ async def test_a_template_that_steps_aside_frees_its_place_for_the_next():
     queue = TemplateBuilds()
     for name in ("live", "b", "c"):
         queue.add(SimpleNamespace(name=name, order=None), build=True)
-    landed = asyncio.Event()
+    # Each template is prepared on a thread and loop of its own (TemplateBuilds.run).
+    landed = threading.Event()
 
     async def _prepare(demo, _build):
         if demo.name == "live":
             step_aside()
-            await landed.wait()
+            await _until(landed.is_set)
         return True
 
     builds = asyncio.ensure_future(queue.run(1, _prepare))

@@ -78,7 +78,6 @@ def _tier(work: Path, registry):
         env={
             "PROVISA_SANDBOX_TIER": "true",
             "PROVISA_DEMO_BUNDLES": _NAME,
-            "PROVISA_DEMO_REGISTRY": registry.url,
             "PROVISA_DATA_DIR": str(work / "data"),
             # As packaging/linux/first-launch.sh's provisa-sandbox: the SDK on, its trace records
             # on the data volume.
@@ -151,7 +150,7 @@ def answers(tmp_path_factory, registry) -> dict[str, list[dict[str, Any]]]:
     named = work / "named"
     _published(named)
     registry.push(build(named, _NAME, work / "out", "d" * 40))
-    done = registry.sync(_NAME, work / "data" / "demo-bundles")
+    done = registry.start_stores(_NAME, work / "data" / "demo-bundles")
     assert done.returncode == 0, (done.stdout, done.stderr)
     tier = _tier(work, registry)
     tier.start(timeout=400)

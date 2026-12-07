@@ -43,9 +43,11 @@
     "sameEntityHint": "The rows it joins are one real-world thing: one term grounds both tables, joined 1:1 on keys",
     "relationKind": "Kind",
     "relationKindIdentity": "Identity",
-    "relationKindAssociation": "Association",
+    "relationKindLookup": "Lookup",
+    "relationKindHierarchical": "Hierarchical",
+    "relationKindRelated": "Related",
     "relationKindSuggested": "Suggested: {{kind}}",
-    "relationKindHint": "Identity: the source column names the same thing the target column names. Association: it relates two different things. Picking one confirms it.",
+    "relationKindHint": "Identity: the source column names the same thing the target column names. Lookup: the target row is a value of the source row, such as a code's label. Hierarchical: the row on the one side is the parent of the row on the many side. Related: two different things. Picking one confirms it.",
     "cardinalityOneToOne": "one-to-one",
     "resolverNote": "Part of code resolver {{resolver}}. Its matches view and its three relationships are changed and retired together.",
     "changeResolver": "Change code resolver",
@@ -64,6 +66,7 @@
       "grpc": "Read {{name}} in gRPC",
       "jsonapi": "Read {{name}} in JSON:API",
       "odata": "Read {{name}} in OData",
+      "mcp": "Read {{name}} in MCP",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -82,7 +85,8 @@
         "graphql": "Count {{name}} in GraphQL",
         "rest": "Count {{name}} in REST",
         "grpc": "Count {{name}} in gRPC",
-        "jsonapi": "Count {{name}} in JSON:API"
+        "jsonapi": "Count {{name}} in JSON:API",
+        "mcp": "Count {{name}} in MCP"
       }
     }
   }

@@ -25,8 +25,6 @@
     "noHistory": "История пока пуста",
     "favorites": "Избранное",
     "noFavorites": "Избранного пока нет. Нажмите ★ в рамке результата.",
-    "matchAllNodes": "MATCH (n) RETURN n LIMIT 25",
-    "matchAllRels": "MATCH p=()-->() RETURN p LIMIT 25",
     "firstPage": "Первая страница",
     "previousPage": "Предыдущая страница",
     "nextPage": "Следующая страница",

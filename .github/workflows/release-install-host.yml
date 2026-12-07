@@ -37,6 +37,13 @@ on:
         description: The id of a Build Provisa Packages dry run whose assets are installed.
         type: string
         required: true
+      overlay_python:
+        description: >-
+          Prove a Python-only fix without rebuilding: put the dispatched ref's changed provisa/*.py
+          files over the run's provisa wheel before installing. Refused when the ref changes
+          anything else under provisa/.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -96,10 +103,44 @@ jobs:
           cp artifacts/core-images-amd64-tarball/* assets/
           ls -l assets/
 
+      # A release fix proven on the assets an earlier dry run built (the maintainer, 2026-12-06):
+      # only the files the dispatched ref changes since that run's commit, and only Python ones,
+      # which a rebuild would copy into the wheel as they are. `wheel pack` rewrites its RECORD.
+      - name: Overlay the ref's Python changes on the run's provisa wheel
+        if: inputs.run_id != '' && inputs.overlay_python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.run_id }}
+        run: |
+          set -euo pipefail
+          base=$(gh api "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}" --jq .head_sha)
+          git fetch --quiet --depth=1 origin "$base"
+          mapfile -t other < <(git diff --name-only "$base" HEAD -- provisa/ | grep -v '\.py$' || true)
+          mapfile -t gone < <(git diff --name-only --diff-filter=DR "$base" HEAD -- provisa/)
+          if (( ${#other[@]} + ${#gone[@]} )); then
+            echo "::error::not a Python-only change since $base: ${other[*]} ${gone[*]}"; exit 1
+          fi
+          mapfile -t changed < <(git diff --name-only --diff-filter=AM "$base" HEAD -- 'provisa/*.py')
+          (( ${#changed[@]} )) || { echo "::error::no provisa/*.py change since $base"; exit 1; }
+          python3 -m venv /tmp/wheel-tool
+          /tmp/wheel-tool/bin/pip install --quiet "wheel==0.45.1"
+          whl=$(ls assets/provisa-*.whl)
+          /tmp/wheel-tool/bin/wheel unpack "$whl" -d wheel-x
+          tree=$(ls -d wheel-x/*/)
+          for f in "${changed[@]}"; do install -D -m 644 "$f" "$tree$f"; echo "overlaid $f"; done
+          rm "$whl"
+          /tmp/wheel-tool/bin/wheel pack "$tree" -d assets/
+          ls -l assets/provisa-*.whl
+
+      # GITHUB_TOKEN authenticates install-host.sh's GitHub API requests (the uv release among
+      # them): unauthenticated, they share the runner IP's 60 an hour and answered 403 (run
+      # 47142281433). sudo resets the environment, so the token is kept through it by name. The
+      # script sends it to api.github.com only; curl drops it on the redirect to the asset host.
       - name: Install with install-host.sh
         env:
           VERSION: ${{ inputs.version }}
-        run: sudo scripts/install-host.sh --version "$VERSION" --assets-dir assets
+          GITHUB_TOKEN: ${{ github.token }}
+        run: sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh --version "$VERSION" --assets-dir assets
 
       # After the install, so the install ran on a machine with nothing of Provisa's on it. The
       # smoke check's clients: gx and soda are the demo's data-quality sources, provisa_client

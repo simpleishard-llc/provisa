@@ -16,6 +16,7 @@ from abc import ABC, abstractmethod
 from typing import TYPE_CHECKING, NamedTuple
 
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import BindStyle, BoundStatement
 
 if TYPE_CHECKING:
     import pyarrow as pa
@@ -90,7 +91,15 @@ class GeneratedColumn(NamedTuple):  # REQ-2167
 
 
 class DirectDriver(ABC):  # REQ-027, REQ-052
-    """Abstract async driver for direct database execution."""
+    """Abstract async driver for direct database execution.
+
+    REQ-913: a driver runs a :class:`BoundStatement`, written for its :attr:`bind_style` at the
+    one render (``transpile.Lowered.bound``); it never rewrites or re-parses the statement's
+    text (``BoundStatement.args`` gives what it runs)."""
+
+    #: REQ-913: how the driver's client library takes a statement's values (a class attribute of
+    #: each driver; a JDBC source's is set where it connects, by its URL).
+    bind_style: BindStyle
 
     #: REQ-2167: how a write reports the value it made the source generate -- ``"returning"``,
     #: the statement returns it; ``"last_insert_id"``, the connection reports it
@@ -105,7 +114,7 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         raise NotImplementedError(f"{type(self).__name__} reports no generated key")
 
     async def execute_reporting_generated(
-        self, sql: str, params: list | None = None
+        self, statement: BoundStatement
     ) -> QueryResult:  # REQ-2167
         """Run a write, the result carrying the value it made the source generate
         (``QueryResult.generated_key``), None when it generated none. Only for a driver whose
@@ -119,10 +128,9 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         conformance gap for that source, streaming-uniformity-gap Defect 1)."""
         return False
 
-    async def open_stream(
-        self, sql: str, params: list | None = None
-    ) -> DirectResultStream:  # REQ-1190
-        """Open a bounded server-side cursor over ``sql``. Only valid when ``supports_streaming``."""
+    async def open_stream(self, statement: BoundStatement) -> DirectResultStream:  # REQ-1190
+        """Open a bounded server-side cursor over ``statement``. Only valid when
+        ``supports_streaming``."""
         raise NotImplementedError(f"{type(self).__name__} does not support streaming DIRECT reads")
 
     def bind_source(self, source_id: str) -> None:  # REQ-2000
@@ -162,17 +170,17 @@ class DirectDriver(ABC):  # REQ-027, REQ-052
         """Establish connection/pool."""
 
     @abstractmethod
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        """Execute SQL and return rows + column names."""
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        """Execute ``statement`` and return rows + column names."""
 
     @abstractmethod
     async def close(self) -> None:
         """Close connection/pool."""
 
-    async def execute_ddl(self, sql: str) -> None:
-        """Execute a DDL statement (CREATE/DROP/ALTER). No return value."""
-        # Default: fall back to execute() and discard result
-        await self.execute(sql)
+    async def execute_ddl(self, statement: BoundStatement) -> None:
+        """Execute a DDL statement (CREATE/DROP/ALTER) written for this driver. No return value."""
+        # Default: run it as execute() does and discard the result
+        await self.execute(statement)
 
     @property
     @abstractmethod

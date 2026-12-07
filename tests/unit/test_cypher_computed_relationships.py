@@ -29,6 +29,7 @@ from provisa.compiler.stage2 import GovernanceContext
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.translator import cypher_to_sql
+from tests.unit.join_side_trees import side
 
 _COLUMNS = {
     "orders": (1, ["id", "customer_code", "doc"]),
@@ -43,7 +44,7 @@ _RELATIONSHIPS = {
         "Customers",
         "customer_code",
         "code",
-        {"source_expr": 'LOWER({alias}."customer_code")'},
+        {"source_expr": side('LOWER({alias}."customer_code")')},
     ),
     "target_expr": (
         "PLACED_BY",
@@ -51,7 +52,7 @@ _RELATIONSHIPS = {
         "Customers",
         "customer_code",
         "code",
-        {"target_expr": 'UPPER({alias}."code")'},
+        {"target_expr": side('UPPER({alias}."code")')},
     ),
     "json_key": (
         "PLACED_BY",
@@ -59,7 +60,7 @@ _RELATIONSHIPS = {
         "Customers",
         "doc",
         "code",
-        {"source_expr": "JSON_EXTRACT_STRING({alias}.\"doc\", '$.code')"},
+        {"source_expr": side("JSON_EXTRACT_STRING({alias}.\"doc\", '$.code')")},
     ),
     "constant": ("HOME", "Customers", "Regions", "id", "id", {"source_constant": 1}),
 }

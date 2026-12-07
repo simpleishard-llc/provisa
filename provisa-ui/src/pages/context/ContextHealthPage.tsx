@@ -19,7 +19,9 @@ import {
   ClassificationCard,
   DocumentsCard,
   DriftCard,
+  EntitiesCard,
   OversizedBlocksCard,
+  SuspiciousRelationshipsCard,
   SyncCard,
   TagsLostCard,
   TermsCard,
@@ -30,8 +32,10 @@ import {
 /** REQ-2259: Context Health, the first page of the Context group -- the steward summary with its
  * bulk approval as the page's one action, and a card per health signal already specified. The
  * Context Sync card is drawn only for a holder of that page's right, which every read behind it
- * asks; the identifier conflicts card (REQ-2373) and the oversized blocks card (REQ-2374) only
- * for an entity steward. Metrics has no card until a health signal is defined. */
+ * asks; the entities card (REQ-2281, keyed entities counted as keyed), the identifier conflicts
+ * card (REQ-2373) and the oversized blocks card (REQ-2374) only for an entity steward, and the suspicious relationships card (REQ-2371) for the holder of
+ * table_registration, the right a relationship's kind is changed with. Metrics has no card until a
+ * health signal is defined. */
 export function ContextHealthPage() {
   const { t } = useTranslation();
   const canApprove = useCapability("glossary_rw");
@@ -54,9 +58,11 @@ export function ContextHealthPage() {
           <ClassificationCard />
           <DocumentsCard />
           {readsSync && <SyncCard />}
+          {stewardsEntities && <EntitiesCard />}
           {stewardsEntities && <VetoesCard />}
           {stewardsEntities && <UnresolvableCard />}
           {stewardsEntities && <OversizedBlocksCard />}
+          {stewardsEntities && <SuspiciousRelationshipsCard />}
         </SimpleGrid>
       </Stack>
     </div>

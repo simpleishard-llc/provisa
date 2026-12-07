@@ -28,6 +28,8 @@ from provisa.entities.model import Entity
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.core.database import Connection
 
 
@@ -79,7 +81,9 @@ class EntityPlan:
         return {g.domain_id for g in self.grounded}
 
 
-def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]]) -> Grounding:
+def _grounding(
+    row: dict, table_ref: "exp.Table", rules: dict[tuple[str, str], list[str]]
+) -> Grounding:
     return Grounding(
         domain_id=row["domain_id"],
         table_name=row["table_name"],
@@ -90,17 +94,19 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
         column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
         dating_column=row["watermark_column"],
         survivorship=row["survivorship"],
+        separator=row["separator"],
+        array=row["text_array"],
         key_columns=tuple(row["key_columns"]),
         locators=tuple(row["locators"]),
     )
 
 
 async def load_plans(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
     """Every entity in service, and each built-in text entity holding a name
-    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
-    reads the row's table on the serving engine (its source, schema and table)."""
+    (:func:`builtin_plans`), as a build reads it. ``table_node(row)`` is the table node the
+    serving engine reads the row's table by (its source, schema and table; REQ-913)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
     rules = await store.column_rules(conn)
@@ -115,7 +121,7 @@ async def load_plans(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                grounding=_grounding(c, await table_ref(c), rules),
+                grounding=_grounding(c, await table_node(c), rules),
             )
             for c in sources
             if c["entity"] == name
@@ -206,23 +212,24 @@ class EdgePlan:
 
 
 async def load_edge_plan(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it: every relationship whose edges follow from its
-    kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
-    type."""
+    """The entity graph as a refresh reads it: every relationship stating edges under a confirmed
+    PART_OF or RELATED_TO term edge between its ends' entities (REQ-2281 rule 3,
+    :mod:`provisa.entities.edge_derivation`), each of one type. ``table_node(row)`` is the table
+    node the serving engine reads a relationship's source table by (REQ-913)."""
     from provisa.entities import graph_store
     from provisa.entities.edge_derivation import (
-        in_force,
+        derived_relationships,
         referenced_end,
         row_key_columns,
-        stating_relationships,
+        types_in_force,
     )
-    from provisa.entities.graph import typings
+    from provisa.entities.graph import Typing
     from provisa.entities.groundings import entity_sources
 
-    # REQ-2371 (amended 2026-12-02): the closed list and every association's own type.
-    types = await in_force(conn)
+    derived = await derived_relationships(conn)
+    types = types_in_force(derived)
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
     named = {row["name"] for row in await store.list_entities(conn)}
@@ -231,35 +238,27 @@ async def load_edge_plan(
     for s in sources:
         feeding[s["entity"]].add(s["domain_id"])
     declared: list[DeclaredEdges] = []
-    for d in await stating_relationships(conn):
-        typed = tuple(
-            typings(
-                edge_type=d["edge_type"],
-                kind_column=d["kind_column"],
-                kind_map=d["kind_map"],
-                types=types,
-            )
+    for d in derived:
+        rel = d.relationship
+        typed = (Typing(d.edge_type, d.inverted),)
+        end = referenced_end(
+            sources, d.end_entity, rel["target_table_id"], rel["target_column"], rules
         )
-        row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
-        end = referenced_end(sources, end_entity, d["target_table_id"], d["target_column"], rules)
         assert end is not None  # a stating relationship's end resolves (edge_derivation._ends)
         declared.append(
             DeclaredEdges(
-                table_id=d["table_id"],
-                source_id=d["source_id"],
-                schema_name=d["schema_name"],
+                table_id=rel["table_id"],
+                source_id=rel["source_id"],
+                schema_name=rel["schema_name"],
                 source=EdgeSource(
-                    id=d["id"],
-                    domain_id=d["domain_id"],
-                    table_name=d["table_name"],
-                    table_ref=await table_ref(d),
-                    fk_column=d["source_column"],
+                    id=d.id,
+                    domain_id=rel["domain_id"],
+                    table_name=rel["table_name"],
+                    table_ref=await table_node(dict(rel)),
+                    fk_column=rel["source_column"],
                     end=end,
                     typings=typed,
-                    row_columns=row_key_columns(sources, row_entity, d["table_id"]),
-                    kind_column=d["kind_column"],
-                    valid_from_column=d["valid_from_column"],
-                    valid_to_column=d["valid_to_column"],
+                    row_columns=row_key_columns(sources, d.row_entity, rel["table_id"]),
                 ),
             )
         )

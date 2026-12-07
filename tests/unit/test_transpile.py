@@ -11,6 +11,7 @@
 """Unit tests for SQLGlot PG SQL → target dialect transpilation."""
 
 import pytest
+import sqlglot
 from sqlglot.errors import ParseError
 
 from provisa.transpiler.function_macros import FunctionRefused
@@ -19,8 +20,6 @@ from provisa.transpiler.transpile import (
     transpile_to_duckdb,
     transpile_to_trino,
     rewrite_correlated_subqueries_for_trino,
-    direct_physical,
-    rewrite_json_object_to_build_object,
     rewrite_prometheus_labels_for_trino,
 )
 
@@ -207,7 +206,7 @@ class TestPgDuckdbJsonEmission:
 
     def test_flat_json_object_collapses_to_build_object(self):
         pg = "SELECT json_object(KEY 'name' VALUE a.name) AS obj FROM authors a"
-        out = rewrite_json_object_to_build_object(transpile(pg, "postgres", generated=False))
+        out = transpile(pg, "postgres", generated=False, json_build_object=True)
         assert "JSON_BUILD_OBJECT" in out.upper()
         assert "JSON_OBJECT(" not in out.upper()
         assert "':'" not in out and "':" not in out.replace("'name'", "")
@@ -218,13 +217,14 @@ class TestPgDuckdbJsonEmission:
             "(SELECT json_agg(json_object(KEY 'title' VALUE p.title)) "
             "FROM posts p WHERE p.author_id = a.id)) AS obj FROM authors a"
         )
-        out = rewrite_json_object_to_build_object(transpile(pg, "postgres", generated=False))
+        out = transpile(pg, "postgres", generated=False, json_build_object=True)
         assert out.upper().count("JSON_BUILD_OBJECT") == 2
         assert "JSON_OBJECT(" not in out.upper()
 
     def test_no_json_object_unchanged(self):
-        pg = transpile('SELECT "id", "name" FROM "public"."orders"', "postgres", generated=False)
-        assert rewrite_json_object_to_build_object(pg) == pg
+        sql = 'SELECT "id", "name" FROM "public"."orders"'
+        built = transpile(sql, "postgres", generated=False, json_build_object=True)
+        assert built == transpile(sql, "postgres", generated=False)
 
     def test_overlaps_reaches_postgresql_as_its_own_call(self):
         """REQ-2167: the pg engine sends pg_catalog."overlaps", never the routine's name, which
@@ -234,9 +234,7 @@ class TestPgDuckdbJsonEmission:
             " AS v"
         )
         for wrapped in (pg, f"SELECT json_object(KEY 'v' VALUE ({pg}))"):
-            out = rewrite_json_object_to_build_object(
-                transpile(wrapped, "postgres", generated=False)
-            )
+            out = transpile(wrapped, "postgres", generated=False, json_build_object=True)
             assert 'pg_catalog."overlaps"(' in out
             assert "overlaps_timestamp" not in out.lower()
 
@@ -257,7 +255,17 @@ class TestPgDuckdbJsonEmission:
 
     def test_invalid_sql_raises(self):
         with pytest.raises(ParseError):
-            rewrite_json_object_to_build_object("SELECT FROM WHERE ((")
+            transpile("SELECT FROM WHERE ((", "postgres", generated=False, json_build_object=True)
+
+
+def _written(sql: str) -> str:
+    return sqlglot.parse_one(sql, read="postgres").sql(dialect="postgres")
+
+
+def _correlated(sql: str) -> str:
+    """``sql`` with its correlated subqueries lifted (rewrite_correlated_subqueries_for_trino)."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return rewrite_correlated_subqueries_for_trino(tree).sql(dialect="postgres")
 
 
 class TestRewriteCorrelatedSubqueries:
@@ -267,28 +275,28 @@ class TestRewriteCorrelatedSubqueries:
 
     def test_no_correlated_subquery_unchanged(self):
         sql = "SELECT p.name FROM pets p"
-        assert rewrite_correlated_subqueries_for_trino(sql) == sql
+        assert _correlated(sql) == _written(sql)
 
     def test_non_select_unchanged(self):
         sql = "INSERT INTO foo VALUES (1)"
-        assert rewrite_correlated_subqueries_for_trino(sql) == sql
+        assert _correlated(sql) == _written(sql)
 
     def test_invalid_sql_raises(self):
         sql = "NOT VALID SQL %%% ###"
         with pytest.raises(ParseError):
-            rewrite_correlated_subqueries_for_trino(sql)
+            _correlated(sql)
 
     def test_uncorrelated_subquery_unchanged(self):
         # Subquery has no WHERE correlation to outer table
         sql = "SELECT p.name, (SELECT MAX(e.salary) FROM employees e) AS max_sal FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
-        assert result == sql
+        result = _correlated(sql)
+        assert result == _written(sql)
 
     # ── scalar correlated subquery ────────────────────────────────────────────
 
     def test_scalar_correlated_produces_cte(self):
         sql = "SELECT p.name, (SELECT e.last_name FROM employees e WHERE e.id = p.employee_id) AS emp FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "WITH" in result
         assert "_grel_0" in result
         assert "LEFT JOIN" in result.upper()
@@ -297,7 +305,7 @@ class TestRewriteCorrelatedSubqueries:
 
     def test_scalar_correlated_cte_contains_join_key(self):
         sql = "SELECT p.name, (SELECT e.last_name FROM employees e WHERE e.id = p.employee_id) AS emp FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         # join key column aliased as _jk0
         assert "_jk0" in result
         # ARBITRARY wraps the selected column
@@ -305,14 +313,14 @@ class TestRewriteCorrelatedSubqueries:
 
     def test_scalar_correlated_replacement_references_cte(self):
         sql = "SELECT p.name, (SELECT e.last_name FROM employees e WHERE e.id = p.employee_id) AS emp FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "_grel_0._val" in result or ("_grel_0" in result and "_val" in result)
 
     # ── local filter preserved ────────────────────────────────────────────────
 
     def test_local_filter_stays_in_cte_where(self):
         sql = "SELECT p.name, (SELECT e.last_name FROM employees e WHERE e.id = p.employee_id AND e.active = TRUE) AS emp FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         # local condition ends up inside the CTE, not in the LEFT JOIN ON
         assert "TRUE" in result.upper()
         # only one join key (_jk0 for e.id)
@@ -323,13 +331,13 @@ class TestRewriteCorrelatedSubqueries:
 
     def test_json_agg_uses_group_by_no_arbitrary(self):
         sql = "SELECT p.name, (SELECT JSON_AGG(JSON_OBJECT('n': e.last_name)) FROM employees e WHERE e.dept_id = p.dept_id) AS emps FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "GROUP BY" in result.upper()
         assert "ARBITRARY" not in result.upper()
 
     def test_json_agg_cte_placed_before_join(self):
         sql = "SELECT p.name, (SELECT JSON_AGG(JSON_OBJECT('n': e.last_name)) FROM employees e WHERE e.dept_id = p.dept_id) AS emps FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         # CTE must appear before the SELECT
         with_pos = result.find("WITH")
         select_pos = result.rfind("SELECT")
@@ -339,7 +347,7 @@ class TestRewriteCorrelatedSubqueries:
 
     def test_json_object_correlated_rewrites(self):
         sql = "SELECT p.name, (SELECT JSON_OBJECT('breed': b.name) FROM breeds b WHERE b.id = p.breed_id) AS breed_obj FROM pets p"
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "WITH" in result
         assert "_grel_0" in result
         assert "ARBITRARY" in result.upper()
@@ -353,7 +361,7 @@ class TestRewriteCorrelatedSubqueries:
             " (SELECT b.name FROM breeds b WHERE b.id = p.breed_id) AS breed"
             " FROM pets p"
         )
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "_grel_0" in result
         assert "_grel_1" in result
 
@@ -365,7 +373,7 @@ class TestRewriteCorrelatedSubqueries:
             "SELECT p.name, (SELECT e.last_name FROM employees e WHERE e.id = p.employee_id) AS emp "
             "FROM pets p"
         )
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         hot_pos = result.find("_hot_shelter__employees")
         rel_pos = result.find("_grel_0")
         assert hot_pos != -1
@@ -381,7 +389,7 @@ class TestRewriteCorrelatedSubqueries:
             "FROM pets p"
             ") AS _sample LIMIT 100"
         )
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         # CTE must be at the top-level WITH, before the outer SELECT *
         assert result.startswith("WITH ")
         assert "_grel_0" in result
@@ -394,12 +402,12 @@ class TestRewriteCorrelatedSubqueries:
             "FROM pets p"
             ") AS _sample LIMIT 50"
         )
-        result = rewrite_correlated_subqueries_for_trino(sql)
+        result = _correlated(sql)
         assert "LEFT JOIN" in result.upper()
 
     def test_sampling_wrapper_no_correlated_unchanged(self):
         sql = "SELECT * FROM (SELECT p.name FROM pets p) AS _sample LIMIT 10"
-        assert rewrite_correlated_subqueries_for_trino(sql) == sql
+        assert _correlated(sql) == _written(sql)
 
     # ── transpile_to_trino integration (rewired) ──────────────────────────────
 
@@ -464,6 +472,11 @@ def test_duckdb_nested_json_agg_rewritten_at_every_depth():
     assert physical.upper().count("JSON_GROUP_ARRAY") == 2
 
 
+def _labels(sql: str, label_columns: dict[tuple[str, str], set[str]]) -> str:
+    tree = sqlglot.parse_one(sql, read="trino")
+    return rewrite_prometheus_labels_for_trino(tree, label_columns).sql(dialect="trino")
+
+
 class TestRewritePrometheusLabelsForTrino:
     """REQ-1730: Trino's prometheus connector has a FIXED schema per metric (labels
     MAP(VARCHAR,VARCHAR), timestamp, value) with no per-label flat columns under any
@@ -472,23 +485,23 @@ class TestRewritePrometheusLabelsForTrino:
 
     def test_no_label_columns_known_leaves_sql_untouched(self):
         sql = 'SELECT job FROM "cat1"."default"."up"'
-        assert rewrite_prometheus_labels_for_trino(sql, {}) == sql
+        assert _labels(sql, {}) == sqlglot.parse_one(sql, read="trino").sql(dialect="trino")
 
     def test_unrelated_table_is_untouched(self):
         sql = 'SELECT job FROM "other_cat"."default"."up"'
-        out = rewrite_prometheus_labels_for_trino(sql, {("cat1", "up"): {"job"}})
+        out = _labels(sql, {("cat1", "up"): {"job"}})
         assert "labels[" not in out
 
     def test_label_column_rewritten_in_select_group_and_order(self):
         sql = 'SELECT job, CAST(MAX(value) AS INTEGER) AS healthy FROM "cat1"."default"."up" GROUP BY job ORDER BY job'
-        out = rewrite_prometheus_labels_for_trino(sql, {("cat1", "up"): {"job"}})
+        out = _labels(sql, {("cat1", "up"): {"job"}})
         assert out.count("labels['job']") == 3
         # the value column is untouched — it is real, not a label
         assert "labels['value']" not in out
 
     def test_aliased_table_qualifies_the_rewrite(self):
         sql = 'SELECT "u"."job" FROM "cat1"."default"."up" AS "u"'
-        out = rewrite_prometheus_labels_for_trino(sql, {("cat1", "up"): {"job"}})
+        out = _labels(sql, {("cat1", "up"): {"job"}})
         assert "labels['job']" in out
 
 
@@ -689,13 +702,13 @@ class TestDirectPostgresJson:
     )
 
     def test_postgres_arms_are_built_as_json(self):
-        out = direct_physical(transpile(self.UNION, "postgres", generated=False), "postgres")
+        out = transpile(self.UNION, "postgres", generated=False, json_build_object=True)
         assert out.upper().count("JSON_BUILD_OBJECT") == 4
         assert "JSON_OBJECT(" not in out.upper()
 
-    def test_another_dialect_is_unchanged(self):
-        mysql = transpile('SELECT "id" FROM "orders"', "mysql", generated=False)
-        assert direct_physical(mysql, "mysql") == mysql
+    def test_another_dialect_refuses_postgresql_s_form(self):
+        with pytest.raises(ValueError, match="json_build_object is PostgreSQL's"):
+            transpile('SELECT "id" FROM "orders"', "mysql", generated=False, json_build_object=True)
 
 
 _JSON_ITEMS_UNWIND = "SELECT t FROM s CROSS JOIN UNNEST(json_items(s.tag)) AS _uw0(t)"

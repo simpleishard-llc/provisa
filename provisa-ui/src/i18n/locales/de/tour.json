@@ -2068,7 +2068,7 @@
       },
       "realcustomersRecap": {
         "title": "Was Sie gesehen haben",
-        "description": "Drei Quellen eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel. Als Nächstes werden die Datensätze zu Kunden aufgelöst: die Entitäten customer und document."
+        "description": "Drei Quellen und die Referenzdaten von GLEIF eingelesen und live gelesen; Beziehungen mit ihrer Art; Begriffe für die Bedeutung der Tabellen, ohne die Ladezeitstempel; die Kunden zuerst per Identität, dann per LEI, dann per Name aufgelöst, ein Treffer mit höherer Konfidenz endgültig, jeder mit seiner Muttergesellschaft laut GLEIF."
       },
       "realcustomersIngest": {
         "title": "Drei Quellen, live gelesen",
@@ -2116,7 +2116,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "Die Frage, an die Datensätze gestellt",
-        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach: Die Datensätze sind noch nicht die Kunden."
+        "description": "Eine Zeile pro CRM-Datensatz mit Konto, offenen Rechnungen und offenen Tickets. Northwind, Contoso, Adventure Works, Wide World und Fourth Coffee erscheinen jeweils mehrfach, jeder Datensatz mit seinem eigenen Abrechnungskonto."
       },
       "realcustomersGraphql": {
         "title": "Was jedem Konto berechnet wird",
@@ -2125,6 +2125,90 @@
       "realcustomersGraph": {
         "title": "Konto, Datensatz, Ticket, Dokument",
         "description": "Jedes Abrechnungskonto, der CRM-Datensatz, der es ist, die Tickets zu diesem Datensatz und die dazu abgelegten Dokumente, als Graph."
+      },
+      "realcustomersEntity": {
+        "title": "Die Entität: customer",
+        "description": "<strong>customer</strong> ist auch eine Entität: die Entitätseinstellungen seines Begriffs nennen die Spalten, die ihn verankern, jede mit ihrer Rolle. Der Kundenname im CRM ist sein Name; customer_id der Abrechnung ist ein Attribut, mitgeführt mit dem Datensatz, zu dem es gehört."
+      },
+      "realcustomersByEntity": {
+        "title": "Die Frage, nach Entität gestellt",
+        "description": "Dieselbe Frage, eine Zeile pro Kunde: jeder CRM-Datensatz verknüpft mit dem Kunden, zu dem er aufgelöst wurde. IS_CUSTOMER hat jeden Datensatz zuerst mit seinem eigenen Abrechnungskonto aufgelöst, und ein Treffer mit höherer Konfidenz ist endgültig: Northwind Traders und Northwind Traders Inc. bleiben zwei Kunden, und kein Namensabgleich führt sie zusammen."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Datensätze zu Kunden",
+        "description": "Jeder CRM-Datensatz und der Kunde, zu dem er aufgelöst wird, als Graph: Jeder Datensatz trifft seinen eigenen Kundenknoten, den er mit seinem Abrechnungskonto teilt."
+      },
+      "realcustomersReference": {
+        "title": "Referenzdaten: GLEIF",
+        "description": "<strong>gleif</strong> enthält Referenzdaten von außerhalb des Unternehmens: einen kleinen Auszug der juristischen Personen von GLEIF und ihrer direkten Muttergesellschaften, als Dateien mit der Demo geliefert und in der Domäne <strong>reference</strong> registriert. Jede juristische Person ist über ihren LEI, den Legal Entity Identifier, eindeutig bestimmt."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Die Muttergesellschaften laut GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> verbindet jede GLEIF-Einheit mit der Einheit, die sie direkt konsolidiert, vom LEI des Kindes zum LEI der Mutter. Die Art ist Hierarchie: HSBC Bank USA führt über HSBC USA Inc. und zwei Holdinggesellschaften zu HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Der LEI, ein globaler Identifikator",
+        "description": "Der <strong>lei</strong> im CRM und der von GLEIF sind ein Identifikator: Ein Datensatz mit LEI verbindet sich exakt mit dem GLEIF-Eintrag des Unternehmens, bevor ein Name verglichen wird. Der rechtliche Name bei GLEIF ist der maßgebliche Name, und die Muttergesellschaften laut GLEIF geben den Kunden eine Hierarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Verbunden per LEI oder per Name",
+        "description": "Jeder CRM-Datensatz mit dem Kunden, zu dem er aufgelöst wurde. HSBC Bank USA, N.A. und Nike tragen einen LEI und verbinden sich daher exakt mit dem GLEIF-Eintrag, Score 1, obwohl die Namen bei HSBC abweichen. State Street Corporation trägt keinen: Sie verbindet sich über ihren Namen mit dem GLEIF-Eintrag. Tailspin Toys steht in keinem GLEIF-Auszug und bleibt allein ein Datensatz des CRM."
+      },
+      "gleifScenario": {
+        "title": "Wem gehört wer",
+        "description": "GLEIF, das globale System der Legal Entity Identifier, vergibt jeder juristischen Person einen LEI und verzeichnet, welche Einheit welche konsolidiert. Diese Demo liest alles live aus den Regierungsdaten von AskAmerica: Nichts wird in Provisa kopiert."
+      },
+      "gleifEntities": {
+        "title": "Ein Knoten pro LEI",
+        "description": "Jede bei GLEIF registrierte juristische Person, rund dreieinhalb Millionen, ist hier eine Zeile und im Graphen ein Knoten."
+      },
+      "gleifParents": {
+        "title": "Die Eigentumskanten",
+        "description": "Jede Zeile ist eine Tochter und ihre Mutter: die direkte Mutter oder die oberste Mutter an der Spitze ihrer Gruppe."
+      },
+      "gleifParentOf": {
+        "title": "Der Eigentumskette folgen",
+        "description": "Diese Beziehung folgt den Kanten der direkten Mutter von der Mutter zur Tochter, sodass Cypher einer Kette von Holdinggesellschaften bis in jede Tiefe folgen kann."
+      },
+      "gleifPollyCount": {
+        "title": "Wie groß ist GLEIF?",
+        "description": "Polly zählt die juristischen Personen und die Konzernfamilien, also die obersten Mütter mit Einheiten unter sich, und zeigt das ausgeführte SQL. Die Antwort wurde beim Erstellen der Demo erzeugt und mit ihr gespeichert."
+      },
+      "gleifPollyLargest": {
+        "title": "Die größten Familien",
+        "description": "Als Nächstes: Welche obersten Mütter haben die meisten Tochtergesellschaften? Die großen Banken führen die Liste an."
+      },
+      "gleifPollyTree": {
+        "title": "Der Baum einer Familie",
+        "description": "Polly zeichnet den Eigentumsbaum der HSBC Holdings plc, von der Holding über jede Zwischenholding bis zu den Tochtergesellschaften."
+      },
+      "gleifPollyShared": {
+        "title": "Geschwister unter einer Mutter",
+        "description": "Welche Einheiten dieselbe oberste Mutter wie die HSBC Bank USA haben: jede Einheit der HSBC-Familie, egal wie weit unten in der Kette."
+      },
+      "gleifFamilyGraph": {
+        "title": "Die Familie als Graph",
+        "description": "Der ganze Graph lässt sich nicht zeichnen, daher folgt diese Cypher-Abfrage PARENT_OF ab der HSBC Holdings plc: einige hundert Einheiten, bis zu sieben Stufen tief, live gelesen."
+      },
+      "gleifFamiliesSql": {
+        "title": "Alle Familien in SQL",
+        "description": "Dieselben Familien in SQL: jede oberste Mutter und wie viele Einheiten sie als Spitze ihrer Gruppe melden."
+      },
+      "gleifAliases": {
+        "title": "Jede Schreibweise der Quellen",
+        "description": "Jede Zeile ist ein Organisationsname, wie ihn SEC-, FEC-, Patent-, Gesundheits-, Umwelt-, Energie-, Verkehrs- oder Finanzdaten schreiben, mit dem GLEIF-LEI, dem er zugeordnet ist, und einem Score. GLEIF ist die maßgebliche Quelle, und diese Schreibweisen sind ihre Aliasse; ein Score unter 0,85 ist keine sichere Zuordnung."
+      },
+      "gleifRollup": {
+        "title": "Eine Mutter über die Daten der Regierung",
+        "description": "Die Familie von Alphabet Inc., wie SEC-, Patent- und FEC-Datensätze sie nennen: jeder Alias mit seinem LEI verknüpft und dann zur obersten Mutter aufgerollt, sodass Google LLC und Verily unter Alphabet zählen. Live gelesen."
+      },
+      "gleifExample": {
+        "title": "Die Antwort in GraphQL",
+        "description": "Noch einmal die größten Familien, als GraphQL-Abfrage über die Sicht der Familien."
+      },
+      "gleifRecap": {
+        "title": "Was Sie gesehen haben",
+        "description": "Ein öffentliches Register mit Millionen Einheiten, als Graph bereitgestellt, ohne es zu kopieren: eine live gelesene Quelle, eine Beziehung für die Eigentumskette und Antworten in Polly, Cypher, SQL und GraphQL."
       }
     },
     "status": {
@@ -2270,6 +2354,10 @@
       "realcustomers": {
         "title": "Echte Kunden",
         "summary": "CRM, Abrechnung und Support führen jeweils eigene Datensätze eines Kunden; Beziehungen, Begriffe und Entitäten lösen sie zu den Kunden auf, die Sie wirklich haben."
+      },
+      "gleif": {
+        "title": "Wem gehört wer bei GLEIF",
+        "summary": "Wem gehört wer unter den juristischen Personen der Welt? Ganz GLEIF, live aus Regierungsdaten gelesen, als Cypher-Graph: die größten Konzernfamilien und der Eigentumsbaum einer Familie, gefragt über Polly."
       }
     }
   }

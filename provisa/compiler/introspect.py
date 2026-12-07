@@ -16,8 +16,9 @@ import re
 import time
 from dataclasses import dataclass
 
+from sqlglot import exp
+
 from provisa.federation.trino_types import TrinoConnection, TrinoQueryError, TrinoUserError
-from provisa.compiler.sql_literals import sql_literal
 from provisa.core.source_type_descriptor import types_with
 
 _SAFE_IDENT = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -44,8 +45,29 @@ def _validate_ident(value: str) -> str:
     return value
 
 
-def _escape_literal(value: str) -> str:
-    return sql_literal(value, "trino")[1:-1]
+def _information_schema(catalog: str, view: str, alias: str | None = None) -> exp.Table:
+    """``<catalog>.information_schema.<view>`` as a table node, under ``alias`` when given."""
+    table = exp.Table(
+        this=exp.to_identifier(view),
+        db=exp.to_identifier("information_schema"),
+        catalog=exp.to_identifier(catalog),
+    )
+    if alias is not None:
+        table.set("alias", exp.TableAlias(this=exp.to_identifier(alias)))
+    return table
+
+
+def _names_the_table(schema: str, table: str, alias: str | None = None) -> list[exp.Expr]:
+    """``table_schema = '<schema>'`` and ``table_name = '<table>'``, each under ``alias``."""
+    return [
+        exp.column("table_schema", table=alias).eq(exp.Literal.string(schema)),
+        exp.column("table_name", table=alias).eq(exp.Literal.string(table)),
+    ]
+
+
+def _same(column: str, left: str, right: str) -> exp.Expr:
+    """``<left>.<column> = <right>.<column>``."""
+    return exp.column(column, table=left).eq(exp.column(column, table=right))
 
 
 @dataclass(frozen=True)
@@ -70,14 +92,14 @@ def introspect_table_columns(  # REQ-008, REQ-393
     cat = _validate_ident(catalog)
     _validate_ident(schema)
     _validate_ident(table)
-    cur = conn.cursor()
-    cur.execute(
-        f"SELECT column_name, data_type, is_nullable "
-        f"FROM {cat}.information_schema.columns "
-        f"WHERE table_schema = '{_escape_literal(schema)}' "
-        f"AND table_name = '{_escape_literal(table)}' "
-        f"ORDER BY ordinal_position"
+    read = (
+        exp.select(exp.column("column_name"), exp.column("data_type"), exp.column("is_nullable"))
+        .from_(_information_schema(cat, "columns"))
+        .where(*_names_the_table(schema, table))
+        .order_by(exp.column("ordinal_position"))
     )
+    cur = conn.cursor()
+    cur.execute(read.sql(dialect="trino"))
     return [
         ColumnMetadata(
             column_name=row[0],
@@ -187,14 +209,12 @@ def introspect_column_types(  # REQ-636
     spec, not a Trino catalog).
     """
     cat = _validate_ident(catalog)
-    sch = _escape_literal(schema)
-    tbl = _escape_literal(table)
-    rows = _fetch_with_startup_retry(
-        conn,
-        f"SELECT column_name, data_type "
-        f"FROM {cat}.information_schema.columns "
-        f"WHERE table_schema = '{sch}' AND table_name = '{tbl}'",
+    read = (
+        exp.select(exp.column("column_name"), exp.column("data_type"))
+        .from_(_information_schema(cat, "columns"))
+        .where(*_names_the_table(schema, table))
     )
+    rows = _fetch_with_startup_retry(conn, read.sql(dialect="trino"))
     return {row[0]: row[1] for row in rows}
 
 
@@ -228,20 +248,27 @@ def introspect_pk_columns(  # REQ-393, REQ-394
     Returns empty set if the connector does not expose constraint metadata.
     """
     cat = _validate_ident(catalog)
-    sch = _escape_literal(schema)
-    tbl = _escape_literal(table)
+    read = (
+        exp.select(exp.column("column_name", table="kcu"))
+        .from_(_information_schema(cat, "table_constraints", "tc"))
+        .join(
+            _information_schema(cat, "key_column_usage", "kcu"),
+            on=exp.and_(
+                _same("constraint_name", "tc", "kcu"),
+                _same("table_schema", "tc", "kcu"),
+                _same("table_name", "tc", "kcu"),
+            ),
+        )
+        .where(
+            exp.and_(
+                *_names_the_table(schema, table, "tc"),
+                exp.column("constraint_type", table="tc").eq(exp.Literal.string("PRIMARY KEY")),
+            )
+        )
+    )
     cur = conn.cursor()
     try:
-        cur.execute(
-            f"SELECT kcu.column_name "
-            f"FROM {cat}.information_schema.table_constraints tc "
-            f"JOIN {cat}.information_schema.key_column_usage kcu "
-            f"  ON tc.constraint_name = kcu.constraint_name "
-            f"  AND tc.table_schema = kcu.table_schema "
-            f"  AND tc.table_name = kcu.table_name "
-            f"WHERE tc.table_schema = '{sch}' AND tc.table_name = '{tbl}' "
-            f"  AND tc.constraint_type = 'PRIMARY KEY'"
-        )
+        cur.execute(read.sql(dialect="trino"))
         return {row[0] for row in cur.fetchall()}
     except TrinoUserError:
         return set()
@@ -259,22 +286,32 @@ def introspect_fk_candidates(  # REQ-018, REQ-413, REQ-415
     Not all Trino connectors expose this; returns empty list if not supported.
     """
     cat = _validate_ident(catalog)
-    sch = _escape_literal(schema)
-    tbl = _escape_literal(table)
+    read = (
+        exp.select(
+            exp.column("constraint_name", table="tc"),
+            exp.column("column_name", table="kcu"),
+            exp.alias_(exp.column("table_name", table="ccu"), "referenced_table"),
+            exp.alias_(exp.column("column_name", table="ccu"), "referenced_column"),
+        )
+        .from_(_information_schema(cat, "table_constraints", "tc"))
+        .join(
+            _information_schema(cat, "key_column_usage", "kcu"),
+            on=_same("constraint_name", "tc", "kcu"),
+        )
+        .join(
+            _information_schema(cat, "constraint_column_usage", "ccu"),
+            on=_same("constraint_name", "tc", "ccu"),
+        )
+        .where(
+            exp.and_(
+                *_names_the_table(schema, table, "tc"),
+                exp.column("constraint_type", table="tc").eq(exp.Literal.string("FOREIGN KEY")),
+            )
+        )
+    )
     cur = conn.cursor()
     try:
-        cur.execute(
-            f"SELECT tc.constraint_name, kcu.column_name, "
-            f"ccu.table_name AS referenced_table, "
-            f"ccu.column_name AS referenced_column "
-            f"FROM {cat}.information_schema.table_constraints tc "
-            f"JOIN {cat}.information_schema.key_column_usage kcu "
-            f"  ON tc.constraint_name = kcu.constraint_name "
-            f"JOIN {cat}.information_schema.constraint_column_usage ccu "
-            f"  ON tc.constraint_name = ccu.constraint_name "
-            f"WHERE tc.table_schema = '{sch}' AND tc.table_name = '{tbl}' "
-            f"  AND tc.constraint_type = 'FOREIGN KEY'"
-        )
+        cur.execute(read.sql(dialect="trino"))
         return [
             {
                 "constraint_name": row[0],

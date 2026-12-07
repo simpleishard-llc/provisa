@@ -34,6 +34,7 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   // A term with no findings: the findings list names none.
   fetchGlossaryFindings: vi.fn(async () => []),
   listTermTables: vi.fn(async () => []),
+  listClassTables: vi.fn(async () => []),
 }));
 
 vi.mock("../components/admin/claimColumns", async (importOriginal) => ({
@@ -107,6 +108,8 @@ const REVENUE_DETAIL: GlossaryTermDetail = {
   ],
   edges_out: [{ term_id: 2, rel_type: "RELATED_TO", name: "Churn", domains: [] }],
   edges_in: [{ term_id: 2, rel_type: "PART_OF", name: "Churn", domains: [] }],
+  uncovered: [],
+  edges_rejected: [],
   experts: [{ user_id: "u1", kind: "expert" }],
   tags: [],
   pending_on: [],

@@ -186,6 +186,9 @@ def overlay(model: Any, session: TempSession) -> Any:
                 type_name=_rel_relation(rel_type),
                 source_columns=("from_id",),
                 target_columns=("to_id",),
+                # Each end's __graph_id (``Label|key``) and the rel row's from_id/to_id: text.
+                source_types=(("text", "text"),),
+                target_types=(("text", "text"),),
                 identity_column=store.REL_ID,
                 attributes={
                     **{name: name for name, _ in columns if name != store.REL_ID},
@@ -261,7 +264,7 @@ def _session_table(
     empty = exp.select(
         *(exp.alias_(_typed(exp.null(), kind), column, quoted=True) for column, kind in fixed)
     ).where(exp.false())
-    return exp.alias_(exp.Subquery(this=empty), alias)
+    return exp.alias_(exp.Subquery(this=empty), alias, table=True)
 
 
 def _labels_of(graph_id: exp.Expression, session: TempSession) -> exp.Expression:
@@ -506,11 +509,11 @@ def _once_per_node(sub: exp.Subquery, arms: list[exp.Select]) -> None:
         order=exp.Order(expressions=[exp.Ordered(this=_col(_ARM))]),
     )
     ranked = exp.select(*(_col(n) for n in names), exp.alias_(rank, _RANK, quoted=True)).from_(
-        exp.alias_(exp.Subquery(this=sub.this.copy()), "_u")
+        exp.alias_(exp.Subquery(this=sub.this.copy()), "_u", table=True)
     )
     once = (
         exp.select(*(_col(n) for n in names))
-        .from_(exp.alias_(exp.Subquery(this=ranked), "_d"))
+        .from_(exp.alias_(exp.Subquery(this=ranked), "_d", table=True))
         .where(exp.EQ(this=_col(_RANK), expression=exp.Literal.number(1)))
     )
     sub.set("this", once)
@@ -634,7 +637,7 @@ def expand(sql: exp.Expression, overlaid: Any, model: Any, session: TempSession)
                         column.set("table", exp.to_identifier(_CTE_ROW, quoted=True))
                 body = (
                     exp.select("*")
-                    .from_(exp.alias_(exp.Subquery(this=body), _CTE_ROW, quoted=True))
+                    .from_(exp.alias_(exp.Subquery(this=body), _CTE_ROW, quoted=True, table=True))
                     .where(exp.and_(*conditions))
                 )
                 _drop_conditions(select, mine)
@@ -644,7 +647,9 @@ def expand(sql: exp.Expression, overlaid: Any, model: Any, session: TempSession)
         else:
             rel_type = types[table.name]
             name = cte(f"__session_rel__{rel_type}", _rel_rows(rel_type, session))
-        table.replace(exp.alias_(exp.Table(this=exp.to_identifier(name, quoted=True)), named))
+        table.replace(
+            exp.alias_(exp.Table(this=exp.to_identifier(name, quoted=True)), named, table=True)
+        )
     if ctes:
         held = sql.args.get("with_")
         if held is not None:

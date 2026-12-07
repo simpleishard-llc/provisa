@@ -10,6 +10,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+from tests.bound_statements import authored
 from pytest_bdd import given, scenarios, then, when
 
 from provisa.federation.backend import TrinoBackend
@@ -35,7 +36,7 @@ def given_zaychik_unavailable(shared_data):
 def when_flight_query_submitted(shared_data):
     backend = shared_data["backend"]
     try:
-        backend.execute_arrow(shared_data["state"], "SELECT 1")
+        backend.execute_arrow(shared_data["state"], authored("SELECT 1", "trino"))
         shared_data["arrow_error"] = None
     except RuntimeError as exc:
         shared_data["arrow_error"] = exc

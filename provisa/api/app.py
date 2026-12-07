@@ -51,6 +51,7 @@ from provisa.api.data.signal import router as signal_router
 from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
 from provisa.api.data.endpoint_explain import router as explain_router
+from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
 from provisa.api.data.sdl import router as sdl_router
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS
@@ -5904,6 +5905,7 @@ def create_app() -> FastAPI:
     app.include_router(signal_router)  # REQ-1149: the signal change signal's webhook
     app.include_router(dev_router)
     app.include_router(explain_router)  # REQ-2222
+    app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)
     app.include_router(sdl_router)
 
@@ -6100,6 +6102,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(context_views_router)
+    from provisa.api.admin.relationship_checks_router import (  # REQ-2371
+        router as relationship_checks_router,
+    )
+
+    app.include_router(relationship_checks_router)
     from provisa.api.admin.term_finding_router import (  # REQ-2179
         router as term_finding_router,
     )

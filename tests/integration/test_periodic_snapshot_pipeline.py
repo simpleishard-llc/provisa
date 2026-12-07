@@ -14,7 +14,7 @@ Every collaborator is real but two stand-ins: the tiny DuckDB engine shim (which
 and the one pipeline routing the view's definition to it (governing a build is tested elsewhere): the
 event-loop ``MVTableProcessor`` claims/coalesces the fire, the calendar ``PeriodicCalendar`` peg it
 seals, ``make_mv_bitemporal_generate`` → ``apply_bitemporal_append`` → the REQ-1162 append SQL land a
-version stamped by ``window.end``, and ``reconstruct_as_of_sql`` reads each sealed period back. This
+version stamped by ``window.end``, and ``reconstruct_as_of`` reads each sealed period back. This
 proves the runtime binding the plumbing just wired: a calendar boundary cuts an addressable,
 time-travel-able snapshot.
 """
@@ -25,6 +25,7 @@ from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
+from tests.helpers import engine_plan, RendersTrees
 import duckdb
 import pytest
 
@@ -33,9 +34,11 @@ from provisa.events.calendars import Calendar
 from provisa.events.deadlines import PeriodicCalendar
 from provisa.events.handlers import make_mv_bitemporal_generate
 from provisa.events.processor import MVTableProcessor
-from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of_sql, system_ts_literal
+from provisa.mv.bitemporal import BitemporalSpec, reconstruct_as_of, timestamp_node
 from provisa.mv.models import MVDefinition
 from provisa.mv.refresh import apply_bitemporal_append
+from provisa.transpiler.transpile import written
+from sqlglot import exp
 
 pytestmark = [
     pytest.mark.integration,
@@ -49,7 +52,7 @@ COLS = ["id", "region", "amount"]
 TARGET = '"memory"."main"."mv_month_snap"'
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
     """A minimal engine shim over an in-memory DuckDB connection (execute_engine + dialect)."""
 
     dialect = "duckdb"
@@ -62,13 +65,11 @@ class _DuckEngine:
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql: str, params=None, *, authorization=None):
+    async def execute_engine(self, statement, params=None, *, authorization=None):
+        sql = self.ran(statement)
         del params, authorization
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
@@ -103,12 +104,9 @@ def _one_pipeline(monkeypatch):
     test_mv_governed_build's subject; this test's is the calendar's seal and the append it lands."""
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     async def _govern_and_route(sql, _role_id, **_kw):
-        return SimpleNamespace(
-            route=Route.ENGINE, physical_sql=sql, exec_params=None, columns=None
-        )  # columns: no column transform (REQ-2131)
+        return engine_plan(sql)  # columns: no column transform (REQ-2131)
 
     async def _resident(_state, _plan):
         return None
@@ -153,7 +151,7 @@ async def _fire(db, proc, engine, con, *, base_rows, now, monkeypatch):
 
 
 def _as_of(con, spec, ts: datetime) -> set:
-    sql = reconstruct_as_of_sql(TARGET, spec, COLS, system_ts_literal(ts))
+    sql = written(reconstruct_as_of(exp.to_table(TARGET), spec, COLS, timestamp_node(ts)), "duckdb")
     return set(con.execute(sql).fetchall())
 
 

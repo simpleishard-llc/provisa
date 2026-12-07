@@ -52,10 +52,10 @@ hasta cada salida.
 
 Anillos adicionales en un nodo:
 
-- **Anillo naranja** — una columna de salida final de la sentencia.
-- **Borde doble** — la relación de la columna es una vista materializada (instantánea de MV/CTAS).
-- **Anillo rojo** — miembro de un ciclo clasificado como error.
-- **Anillo amarillo** — miembro de un ciclo clasificado como bucle de retroalimentación.
+- **Anillo naranja.** Una columna de salida final de la sentencia.
+- **Borde doble.** La relación de la columna es una vista materializada (instantánea de MV/CTAS).
+- **Anillo rojo.** Miembro de un ciclo clasificado como error.
+- **Anillo amarillo.** Miembro de un ciclo clasificado como bucle de retroalimentación.
 
 ### Transformaciones nombradas en las aristas {: #named-transforms-on-edges }
 
@@ -101,8 +101,8 @@ El motor de linaje detecta cada ciclo dirigido y lo **clasifica**. Un ciclo se d
 
 | Clasificación | Color de borde | Significado |
 | --- | --- | --- |
-| `feedback` | Amarillo | El ciclo atraviesa un nodo materializado — un bucle de retroalimentación legítimo y desfasado en el tiempo. La instantánea de la MV es el límite de versión que lo hace bien definido. |
-| `error` | Rojo | No hay límite de materialización en el bucle — una definición circular sin un orden de evaluación estable. Probablemente un error de diseño. |
+| `feedback` | Amarillo | El ciclo atraviesa un nodo materializado, lo que lo convierte en un bucle de retroalimentación legítimo y desfasado en el tiempo. La instantánea de la MV es el límite de versión que lo hace bien definido. |
+| `error` | Rojo | No hay límite de materialización en el bucle, así que es una definición circular sin un orden de evaluación estable. Probablemente un error de diseño. |
 
 Un ciclo `feedback` es un patrón válido. Una MV de enriquecimiento que devuelve una columna derivada a su propia relación de origen funciona mientras un nodo del bucle esté materializado, porque la instantánea separa las dos mitades en el tiempo. Un ciclo `error` necesita el criterio de un operador. Suele significar que dos vistas se referencian entre sí sin una instantánea en medio.
 
@@ -182,8 +182,7 @@ Parámetros de consulta:
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | Dirección de recorrido a partir de `focus` |
 | `depth` | entero | sin límite | Distancia máxima de saltos desde `focus` |
 
-La respuesta tiene la misma forma que el grafo de sentencia, con un campo `cycles` añadido
-:
+La respuesta tiene la misma forma que el grafo de sentencia, con un campo `cycles` añadido:
 
 ```json
 {
@@ -225,12 +224,12 @@ La vista lee los registros de refresco de `"ops"."traces"` y responde en todo mo
 
 ## Una vista tal como estaba y tal como se registró {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-Una lectura simple responde el estado actual. Dos argumentos de la vista, escritos donde la sentencia la nombra, leen su pasado:
+Una vista que asigna las columnas de su origen como `business_key`, `valid_time` y `recorded_time` conserva todas las versiones que ha tenido. Cada refresco añade, y ninguna versión se reescribe, en cualquier almacén. Una lectura simple responde el estado actual. Dos argumentos de la vista, escritos donde la sentencia la nombra, leen su pasado:
 
 - `as_of` lee la vista en un momento, o sobre un rango: `"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`.
 - `as_recorded` la lee tal como Provisa la había registrado en un momento. Las versiones registradas después quedan fuera, así que una corrección registrada más tarde no cambia una reproducción del pasado.
 
-A 30 de septiembre y registrada el 1 de octubre da la cifra original; registrada el 5 de octubre da la corrección. El registro de auditoría de cada sentencia guarda ambos tiempos (`as_of`, `as_recorded`), de modo que un informe se puede reproducir tal como se produjo por primera vez. [Vistas con historial](configuration.md#views-with-history-time-travel) explica las tres declaraciones, con ejemplos, y cada superficie que acepta los dos valores.
+A 30 de septiembre y registrada el 1 de octubre da la cifra original; registrada el 5 de octubre da la corrección. El registro de auditoría de cada sentencia guarda los tiempos con los que leyó (`as_of`, `as_recorded`), de modo que un informe se puede reproducir tal como se produjo por primera vez. [Vistas con historial](configuration.md#views-with-history-time-travel) explica las tres declaraciones, con ejemplos, y cada superficie que acepta los dos valores.
 
 ## Qué rompería un renombrado o una eliminación de columna {: #what-a-column-rename-or-drop-would-break }
 

@@ -1,0 +1,449 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 4c8b94cf-8e93-452b-8162-9d8c097906e8
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2006 (amended 2026-12-05, THE DEMO TIER IS A CONTAINER IMAGE): the sandbox and regions tiers
+run a demo image, the app image with one build's demo bundles baked in.
+
+scripts/demo_image.py stages, for each published demo the tiers offer, the newest bundle built from
+the image's commit or an ancestor of it -- never a later build, never one off its history -- and
+docker/demo.Dockerfile verifies every staged bundle inside the image
+(provisa.core.demo_image verify): a bundle the image's code cannot serve fails the image build,
+never a running server. CI builds the image from the app image on every push to main."""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+import yaml
+
+from provisa.core import demo_bundles as bundles
+from provisa.core import demo_image
+
+pytestmark = pytest.mark.unit
+
+_REPO = Path(__file__).resolve().parents[2]
+_NAMED = _REPO / "demo" / "named"
+_COMMIT = "1" * 40
+
+
+def _script(name: str):
+    spec = importlib.util.spec_from_file_location(name, _REPO / "scripts" / f"{name}.py")
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+stager = _script("demo_image")
+
+
+def _bake(root: Path, name: str, version: str, *, fmt: int = bundles.DEMO_FORMAT) -> Path:
+    """Demo ``name``'s checkout directory staged as its bundle ``version`` under ``root``."""
+    home = root / name / version
+    shutil.copytree(_NAMED / name, home)
+    manifest = bundles.BundleManifest(name, version, _COMMIT, "0.1.0a497", fmt)
+    (home / bundles.MANIFEST_FILE).write_text(json.dumps(manifest.__dict__))
+    return home
+
+
+def _staged(tmp_path: Path, **demos: str) -> Path:
+    root = tmp_path / "demo-image"
+    root.mkdir()
+    for name, version in demos.items():
+        _bake(root, name, version)
+    demo_image.StagedDemos(_COMMIT, dict(demos)).write(root)
+    return root
+
+
+def test_staged_bundles_this_provisa_serves_verify(tmp_path):
+    root = _staged(tmp_path, storefront="202612060132-fc5ee8fc5", starthere="202612032123-87c400a")
+    assert demo_image.verify(root) == []
+    assert demo_image._main(["verify", str(root)]) == 0
+
+
+def test_a_bundle_whose_config_this_provisa_refuses_fails_the_image_build(tmp_path, capsys):
+    """cloud-dev, 2026-12-05: storefront's bundle still declared relation_kind association, a kind
+    REQ-2371 retired, and failed only at a visitor's open. Baked into an image it fails the build:
+    the Dockerfile's verify step exits non-zero, naming the demo."""
+    root = _staged(tmp_path, storefront="202612060132-fc5ee8fc5")
+    config = root / "storefront" / "202612060132-fc5ee8fc5" / "config.yaml"
+    text = config.read_text()
+    assert "relation_kind: related" in text
+    config.write_text(text.replace("relation_kind: related", "relation_kind: association"))
+
+    problems = demo_image.verify(root)
+    assert len(problems) == 1 and problems[0].startswith("storefront: ")
+    assert "association" in problems[0]
+    assert demo_image._main(["verify", str(root)]) == 1
+    assert "storefront" in capsys.readouterr().err
+
+
+def test_a_bundle_in_another_demo_format_fails_the_image_build(tmp_path):
+    root = tmp_path / "demo-image"
+    root.mkdir()
+    _bake(root, "starthere", "202612032123-87c400a", fmt=bundles.DEMO_FORMAT - 1)
+    demo_image.StagedDemos(_COMMIT, {"starthere": "202612032123-87c400a"}).write(root)
+    (problem,) = demo_image.verify(root)
+    assert problem.startswith("starthere: ") and "demo format" in problem
+
+
+def test_what_is_staged_must_be_what_the_record_names(tmp_path):
+    root = _staged(tmp_path, starthere="202612032123-87c400a")
+    _bake(root, "files", "202612032123-87c400a")  # staged, never recorded
+    _bake(root, "starthere", "202612010000-87c400a")  # a second version beside the recorded one
+    record = json.loads((root / demo_image.RECORD).read_text())
+    record["demos"]["quality"] = "202612032123-87c400a"  # recorded, never staged
+    (root / demo_image.RECORD).write_text(json.dumps(record))
+
+    problems = demo_image.verify(root)
+    assert any(p.startswith("files: staged but not in") for p in problems)
+    assert any(p.startswith("quality: ") and "not staged" in p for p in problems)
+    assert any(p.startswith("starthere: other versions staged") for p in problems)
+
+
+def test_a_directory_with_no_record_is_no_demo_image(tmp_path):
+    with pytest.raises(demo_image.DemoImageError, match="demo-image.json"):
+        demo_image.verify(tmp_path)
+    assert demo_image._main(["verify", str(tmp_path)]) == 2
+
+
+# -- staging: the bundles built for the image's commit -------------------------------------------
+
+
+def _git(repo: Path, *args: str) -> str:
+    done = subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=True
+    )
+    return done.stdout.strip()
+
+
+@pytest.fixture
+def history(tmp_path, monkeypatch):
+    """A repository of three commits on main and one on a branch never merged; the stager reads
+    its history."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "config", "user.email", "ci@example.invalid")
+    _git(repo, "config", "user.name", "ci")
+    commits = []
+    for n in range(3):
+        (repo / "f").write_text(str(n))
+        _git(repo, "add", "f")
+        _git(repo, "commit", "-q", "-m", f"c{n}")
+        commits.append(_git(repo, "rev-parse", "HEAD"))
+    _git(repo, "checkout", "-q", "-b", "side", commits[0])
+    (repo / "g").write_text("side")
+    _git(repo, "add", "g")
+    _git(repo, "commit", "-q", "-m", "side")
+    side = _git(repo, "rev-parse", "HEAD")
+    _git(repo, "checkout", "-q", "main")
+    monkeypatch.setattr(stager, "_REPO", repo)
+    return commits, side
+
+
+class _Registry:
+    """Stands in for the registry: the versions published of each demo, and what was pulled."""
+
+    def __init__(self, published: dict[str, list[str]]) -> None:
+        self.published = published
+        self.pulled: list[tuple[str, str]] = []
+
+    def versions(self, name: str) -> list[str]:
+        return sorted(self.published.get(name, []))
+
+    def pull(self, name: str, tag: str, target: Path, running: str) -> None:
+        self.pulled.append((name, tag))
+        target.mkdir()
+        (target / "config.yaml").write_text("sources: []\n")
+
+
+def _v(minute: str, commit: str) -> str:
+    return f"2026120{minute}-{commit[:9]}"
+
+
+def test_the_newest_bundle_built_at_or_before_the_commit_is_staged(history, tmp_path):
+    (c0, c1, c2), side = history
+    registry = _Registry(
+        {
+            # c2 is the image's commit's child: a later build is never staged with older code.
+            "weblogs": [_v("10000", c0), _v("20000", c1), _v("30000", c2)],
+            # built from a branch never merged, later than every main build: never staged.
+            "reviews": [_v("10000", c0), _v("40000", side)],
+        }
+    )
+    out = tmp_path / "out"
+    staged = stager.stage(["weblogs", "reviews"], c1, out, registry)
+
+    assert staged.demos == {"weblogs": _v("20000", c1), "reviews": _v("10000", c0)}
+    assert registry.pulled == [("weblogs", _v("20000", c1)), ("reviews", _v("10000", c0))]
+    assert demo_image.StagedDemos.read(out) == staged
+    assert staged.commit == c1
+
+
+def test_a_published_demo_with_no_bundle_for_the_commit_fails_the_staging(history, tmp_path):
+    (c0, c1, _c2), _side = history
+    registry = _Registry({"weblogs": [_v("10000", c0)], "reviews": [_v("30000", _c2)]})
+    with pytest.raises(stager.StageError, match="reviews"):
+        stager.stage(["weblogs", "reviews"], c1, tmp_path / "out", registry)
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_shallow_clone_cannot_stage(tmp_path, monkeypatch):
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _git(origin, "init", "-q", "-b", "main")
+    _git(origin, "config", "user.email", "ci@example.invalid")
+    _git(origin, "config", "user.name", "ci")
+    for n in range(2):
+        (origin / "f").write_text(str(n))
+        _git(origin, "add", "f")
+        _git(origin, "commit", "-q", "-m", f"c{n}")
+    shallow = tmp_path / "shallow"
+    subprocess.run(
+        ["git", "clone", "-q", "--depth", "1", f"file://{origin}", str(shallow)], check=True
+    )
+    monkeypatch.setattr(stager, "_REPO", shallow)
+    with pytest.raises(stager.StageError, match="shallow"):
+        stager.versions_for(["weblogs"], _git(shallow, "rev-parse", "HEAD"), _Registry({}))
+
+
+def test_the_tiers_published_demos_are_staged_and_an_unpublished_one_is_named(tmp_path, capsys):
+    named = tmp_path / "named"
+    for name, published in (("alpha", True), ("beta", False), ("gamma", True)):
+        (named / name).mkdir(parents=True)
+        (named / name / "demo.yaml").write_text(yaml.safe_dump({"published": published}))
+    sandbox = tmp_path / "sandbox-tier-bundles"
+    regions = tmp_path / "regions-tier-bundles"
+    sandbox.write_text("alpha,beta\n")
+    regions.write_text("gamma,alpha\n")
+    assert stager.offered_demos((sandbox, regions), named) == ["alpha", "gamma"]
+    assert "demo beta: not published" in capsys.readouterr().err
+
+
+def test_the_tier_lists_name_only_demos_the_checkout_has():
+    for path in stager.TIER_LISTS:
+        for name in path.read_text().strip().split(","):
+            assert (_NAMED / name / "demo.yaml").is_file(), f"{path.name}: {name}"
+
+
+# -- the image and CI ------------------------------------------------------------------------------
+
+
+def test_the_demo_image_is_the_app_image_with_the_staged_bundles_verified_inside_it():
+    lines = [
+        line.strip()
+        for line in (_REPO / "docker" / "demo.Dockerfile").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    assert lines[0] == "ARG APP_IMAGE"
+    assert lines[1] == "FROM ${APP_IMAGE} AS bundles"
+    assert f"COPY --from=demo-bundles . {demo_image.BAKED}/" in lines
+    second = lines.index("FROM bundles")
+    # The bundles are verified in the first stage, before the templates are copied in.
+    assert lines[second - 1] == f"RUN python -m provisa.core.demo_image verify {demo_image.BAKED}"
+
+
+def test_the_demo_image_carries_the_prepared_templates_in_a_second_stage_verified_last():
+    lines = [
+        line.strip()
+        for line in (_REPO / "docker" / "demo.Dockerfile").read_text().splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    second = lines.index("FROM bundles")
+    after = lines[second + 1 :]
+    assert f"COPY --from=demo-templates . {demo_image.TEMPLATES}/" in after
+    assert f"ENV {demo_image.TEMPLATES_ENV}={demo_image.TEMPLATES}" in after
+    # A template that is not the one the tier imports fails the build: the build's last step.
+    assert lines[-1] == (
+        f"RUN python -m provisa.core.demo_image verify-templates {demo_image.BAKED}"
+    )
+
+
+def test_ci_stages_and_builds_the_demo_image_from_the_app_image_it_built():
+    workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "docker-image.yml").read_text())
+    steps = workflow["jobs"]["image"]["steps"]
+    assert steps[0]["uses"] == "actions/checkout@v4"
+    assert steps[0]["with"]["fetch-depth"] == 0, "staging places each bundle's commit in history"
+    runs = [str(step.get("run", "")) for step in steps]
+    app = next(i for i, run in enumerate(runs) if "-t provisa/provisa:ci ." in run)
+    stage = next(i for i, run in enumerate(runs) if "scripts/demo_image.py stage" in run)
+    build = next(i for i, run in enumerate(runs) if "docker/demo.Dockerfile" in run)
+    assert app < stage < build
+    assert '--commit "$GITHUB_SHA"' in runs[stage]
+    assert "--build-arg APP_IMAGE=provisa/provisa:ci" in runs[build]
+    assert re.search(r"--build-context demo-bundles=\S+", runs[build])
+    assert "push" not in runs[build].split()
+
+
+def test_ci_prepares_every_template_in_the_app_image_then_opens_every_demo_in_the_demo_image():
+    workflow = yaml.safe_load((_REPO / ".github" / "workflows" / "docker-image.yml").read_text())
+    steps = workflow["jobs"]["image"]["steps"]
+    runs = [str(step.get("run", "")) for step in steps]
+    stage = next(i for i, run in enumerate(runs) if "scripts/demo_image.py stage" in run)
+    prepare = next(i for i, run in enumerate(runs) if "scripts/demo_image.py prepare" in run)
+    build = next(i for i, run in enumerate(runs) if "docker/demo.Dockerfile" in run)
+    opened = next(i for i, run in enumerate(runs) if "scripts/demo_image.py open" in run)
+    assert stage < prepare < build < opened
+    # Prepared by the app image just built, from the bundles just staged.
+    assert "--image provisa/provisa:ci" in runs[prepare]
+    staged_to = re.search(r'--out "?(\S+?)"?(\s|$)', runs[stage]).group(1)
+    assert f'--staged "{staged_to}"' in runs[prepare]
+    templates = re.search(r'--out "?(\S+?)"?(\s|$)', runs[prepare]).group(1)
+    assert f'--build-context demo-templates="{templates}"' in runs[build]
+    # Every demo is opened against the demo image built, reading the stores prepare left up.
+    assert "--image provisa/provisa-demo:ci" in runs[opened]
+    work = re.search(r'--work "?(\S+?)"?(\s|$)', runs[prepare]).group(1)
+    assert f'--prepared-work "{work}"' in runs[opened]
+
+
+# -- the prepared templates ------------------------------------------------------------------------
+
+
+def _export(templates: Path, name: str, version: str) -> Path:
+    from provisa.core.template_export import FOLDER, POST_DATA, PRE_DATA, TemplateExport
+
+    home = templates / name
+    home.mkdir(parents=True)
+    TemplateExport(f"sbxtpl{name}", version, [], {}, {}, {}).write(home)
+    for f in (PRE_DATA, POST_DATA, FOLDER):
+        (home / f).write_text("")
+    return home
+
+
+def _this_image(version: str) -> str:
+    from provisa.core.schema_org import ddl_fingerprint
+
+    return f"{version}@{bundles.running_provisa()}@{ddl_fingerprint()}"
+
+
+def test_templates_prepared_by_this_image_for_the_staged_versions_verify(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", _this_image("1-aaaa"))
+    assert demo_image.verify(root) == []
+    assert demo_image.verify_templates(root, templates) == []
+
+
+def test_a_template_prepared_by_other_code_fails_the_image_build(tmp_path, capsys):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", "1-aaaa@0.0.1@0123456789abcdef")
+    code = demo_image._main(["verify-templates", str(root), "--templates", str(templates)])
+    assert code == 1
+    err = capsys.readouterr().err
+    assert "weblogs: prepared for 1-aaaa@0.0.1@0123456789abcdef" in err
+
+
+def test_a_template_of_a_demo_not_staged_or_of_another_version_fails_the_image_build(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    templates = root / "templates"
+    _export(templates, "weblogs", _this_image("0-old"))
+    _export(templates, "stranger", _this_image("1-bbbb"))
+    problems = demo_image.verify_templates(root, templates)
+    assert any(p.startswith("weblogs: prepared for 0-old@") for p in problems)
+    assert "stranger: a template is prepared but its bundle is not staged" in problems
+
+
+def test_an_image_with_no_prepared_template_fails_its_build(tmp_path):
+    root = _staged(tmp_path, weblogs="1-aaaa")
+    assert demo_image.verify_templates(root, root / "templates") == [
+        f"{root / 'templates'} holds no prepared template"
+    ]
+
+
+def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, capsys):
+    """The preparing run in the app image exits non-zero naming the template; the job's prepare
+    step fails with it, and no templates are handed to the image build."""
+    staged = _staged(tmp_path, weblogs="1-aaaa")
+    monkeypatch.setattr(stager, "prepared_demos", lambda staged: ["weblogs"])
+    ran: list[list[str]] = []
+
+    class _Done:
+        def __init__(self, code: int, stdout: str = "") -> None:
+            self.returncode = code
+            self.stdout = stdout
+            self.stderr = ""
+
+    def _run(cmd, **kwargs):
+        ran.append(list(cmd))
+        if cmd[:2] == ["docker", "run"]:
+            return _Done(1)  # the preparing run in the image fails
+        if "logs" in cmd:
+            return _Done(0, "kafka-log-line\n")
+        return _Done(0)  # the stores start; what reports on them answers
+
+    monkeypatch.setattr(stager.subprocess, "run", _run)
+    monkeypatch.setattr(stager, "_config_vars", lambda bundles, staged, demos: [])
+    out = tmp_path / "templates"
+    code = stager.main(
+        [
+            "prepare",
+            "--staged",
+            str(staged),
+            "--image",
+            "provisa/provisa:ci",
+            "--work",
+            str(tmp_path / "work"),
+            "--out",
+            str(out),
+        ]
+    )
+    assert code == 2
+    err = capsys.readouterr().err
+    assert "the templates were not all prepared in provisa/provisa:ci" in err
+    assert not out.exists()
+    image_run = next(cmd for cmd in ran if cmd[:2] == ["docker", "run"])
+    assert "provisa.api.demo_template_prepare" in image_run and "prepare" in image_run
+    assert image_run[image_run.index("--demos") + 1] == "weblogs"
+    # The stores it read are reported as they were when it failed: the shared Kafka's own log
+    # and the end offsets it answers from inside its container among them.
+    assert "the demo stores when the preparation failed" in err
+    assert "kafka-log-line" in err
+    after = ran[ran.index(image_run) + 1 :]
+    assert any(cmd[:2] == ["docker", "logs"] and cmd[-1].endswith("-kafka-1") for cmd in after)
+    assert any("kafka-get-offsets" in cmd for cmd in after)
+    # The tier runs as this uid: a code source's bundle is installed into a directory of the
+    # run's own, mounted over the image's root-owned code-bundles cache.
+    mounted = image_run[
+        image_run.index(
+            f"{(tmp_path / 'work' / 'code-bundles').resolve()}:{stager.IMAGE_CODE_BUNDLES}"
+        )
+        - 1
+    ]
+    assert mounted == "-v"
+
+
+def test_the_code_bundles_mount_is_where_the_image_installs_code_bundles():
+    """The directory mounted writable is the image's runtime-deps cache's code-bundles: the cache
+    root the Dockerfile sets, joined as the code-source installer joins it."""
+    from provisa.codesource.install import install_root
+
+    dockerfile = (_REPO / "Dockerfile").read_text()
+    root = re.search(r"^ENV PROVISA_RUNTIME_DEPS_CACHE=(\S+)$", dockerfile, re.M).group(1)
+    assert str(install_root(Path(root))) == stager.IMAGE_CODE_BUNDLES
+
+
+def test_the_templates_prepared_are_those_the_sandbox_tier_serves():
+    listed = stager.offered_demos((stager.SANDBOX_TIER_LIST,))
+    staged = demo_image.StagedDemos(_COMMIT, {name: "1-aaaa" for name in listed})
+    assert stager.prepared_demos(staged) == listed
+    partial = demo_image.StagedDemos(_COMMIT, {listed[0]: "1-aaaa"})
+    if len(listed) > 1:
+        with pytest.raises(stager.StageError, match="offers demos not staged"):
+            stager.prepared_demos(partial)

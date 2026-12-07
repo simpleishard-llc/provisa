@@ -35,6 +35,10 @@ class GitHubDouble:
 
     releases: dict[tuple[str, str], dict[str, bytes]] = field(default_factory=dict)
     asset_status: dict[str, int] = field(default_factory=dict)
+    #: Statuses an asset's API address answers, one per request, before it mints the redirect.
+    api_asset_statuses: dict[str, list[int]] = field(default_factory=dict)
+    #: Statuses the release-by-tag listing answers, one per request, before it lists the release.
+    listing_statuses: list[int] = field(default_factory=list)
     page_size: int = 2
     #: Seconds the asset host waits before each 8 KiB of a body: a network that is not instant.
     chunk_delay: float = 0.0
@@ -83,6 +87,8 @@ class GitHubDouble:
         assert url.host == "api.github.com", url
         # /repos/<owner>/<repo>/releases/tags/<tag>
         if path[4:6] == ["releases", "tags"]:
+            if self.listing_statuses:
+                return httpx.Response(self.listing_statuses.pop(0), text="gateway")
             repo, tag = f"{path[2]}/{path[3]}", path[6]
             if (repo, tag) not in self.releases:
                 return httpx.Response(404, json={"message": "Not Found"})
@@ -116,6 +122,9 @@ class GitHubDouble:
         # /repos/<owner>/<repo>/releases/assets/<id>: a redirect minted for this request.
         assert path[-2] == "assets", url
         assert request.headers["Accept"] == "application/octet-stream"
+        queued = self.api_asset_statuses.get(self._ids[int(path[-1])][2])
+        if queued:
+            return httpx.Response(queued.pop(0), text="gateway")
         return httpx.Response(
             302, headers={"Location": f"https://{ASSET_HOST}/asset/{path[-1]}?jwt=fresh"}
         )

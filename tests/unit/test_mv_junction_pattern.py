@@ -26,7 +26,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import src_table
+from tests.helpers import engine_plan, src_table
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus
 from provisa.mv.refresh import _build_refresh_sql
 
@@ -37,7 +37,6 @@ async def _built_sql(monkeypatch, mv: MVDefinition, columns: dict[str, list[str]
     from provisa.api.app import state
     from provisa.federation import query_residency, registry_view
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     def _meta(table: str) -> SimpleNamespace:
         return SimpleNamespace(
@@ -69,7 +68,7 @@ async def _built_sql(monkeypatch, mv: MVDefinition, columns: dict[str, list[str]
 
     async def _govern_and_route(sql, _role, **_kw):
         routed.append(sql)
-        return SimpleNamespace(route=Route.ENGINE, physical_sql=sql, exec_params=None, columns=None)
+        return engine_plan(sql)
 
     async def _resident(_state, _plan):
         return None

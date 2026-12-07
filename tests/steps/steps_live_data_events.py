@@ -20,6 +20,7 @@ from provisa.events.source_loader import (
     make_openapi_loader,
 )
 from provisa.executor.result import QueryResult
+from tests.helpers import RendersTrees
 
 
 # ---------------------------------------------------------------------------
@@ -50,8 +51,10 @@ def shared_data():
 # ---------------------------------------------------------------------------
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Minimal engine stub that records the SQL issued and returns a preset QueryResult."""
+
+    dialect = "postgres"
 
     def __init__(self, result: QueryResult) -> None:
         self._result = result
@@ -60,13 +63,11 @@ class _FakeEngine:
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql: str, *args, **kwargs) -> QueryResult:
+    async def execute_engine(self, statement, *args, **kwargs) -> QueryResult:
+        sql = self.ran(statement)
         self.sql = sql
         return self._result
 

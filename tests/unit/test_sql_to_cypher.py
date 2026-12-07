@@ -13,9 +13,11 @@
 
 from dataclasses import dataclass, field
 
+import pytest
 
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping
 from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
+from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
 
 
 # ---------------------------------------------------------------------------
@@ -172,6 +174,41 @@ class TestSimpleTable:
         assert result is not None
         assert "LIMIT 1" in result
         assert "LIMIT 10000" not in result
+
+    def test_a_column_named_as_its_table_alias_is_read_as_the_column(self):
+        # REQ-913: a column is read from the tree, so an alias that is also a column's name
+        # renames only the table it qualifies.
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = 'SELECT "name"."id" FROM "public"."persons" AS "name" WHERE "name"."name" = \'x\''
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE a.name = 'x'" in result, result
+
+    def test_a_string_literal_naming_a_column_stays_the_string(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = (
+            'SELECT "persons"."name" FROM "public"."persons" '
+            'WHERE "persons"."name" = \'persons.id\''
+        )
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE a.name = 'persons.id'" in result, result
+
+    def test_a_not_like_condition_is_the_negated_match(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = (
+            'SELECT "persons"."name" FROM "public"."persons" WHERE "persons"."name" NOT LIKE \'A%\''
+        )
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "WHERE NOT a.name =~ '(?s)^A.*$'" in result, result
+
+    def test_a_computed_return_item_reads_its_columns_by_variable(self):
+        ctx, lm = _make_simple_ctx_and_label_map()
+        sql = 'SELECT UPPER("persons"."name") AS loud FROM "public"."persons"'
+        result = semantic_sql_to_cypher(sql, lm, ctx)
+        assert result is not None
+        assert "RETURN UPPER(a.name) AS loud" in result, result
 
 
 class TestDomainPrefixedFieldName:
@@ -1450,19 +1487,19 @@ class TestRelationshipDirectionAndAmbiguity:
         assert result is not None
         assert "-[:PLAYGROUP_MEMBERS]->" in result, result
 
-    def test_unresolved_pair_is_anonymous_and_undirected(self):
-        """No relationship declared between Playgroups and Enclosures — emit -[]-, not a wrong type."""
+    def test_unresolved_pair_has_no_cypher_form(self):
+        """No relationship declared between Playgroups and Enclosures: no -[]- and no wrong type.
+        The statement has no Cypher form, refused by name (REQ-464)."""
         ctx, lm = self._make_ctx_and_label_map()
         sql = (
             'SELECT "playgroups"."name", "enclosures"."name" '
             'FROM "public"."playgroups" '
             'JOIN "public"."enclosures" ON "enclosures"."id" = "playgroups"."id"'
         )
-        result = semantic_sql_to_cypher(sql, lm, ctx)
-        assert result is not None
-        assert "-[]-" in result, result
-        assert "PLAYGROUP_MEMBERS" not in result, result
-        assert "SHARES_ENCLOSURE" not in result, result
+        with pytest.raises(UnresolvedRelationship) as refused:
+            semantic_sql_to_cypher(sql, lm, ctx)
+        assert (refused.value.src_label, refused.value.tgt_label) == ("Playgroups", "Enclosures")
+        assert "Playgroups" in str(refused.value) and "Enclosures" in str(refused.value)
 
     def test_three_way_join_column_collision_stays_ambiguous(self):
         """Reproduces the reported bug: pets.id = playgroups.id resolving to SHARES_ENCLOSURE.

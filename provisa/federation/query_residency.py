@@ -56,6 +56,8 @@ from typing import TYPE_CHECKING, Any
 from provisa.federation.execution_auth import system_auth
 
 if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
     from provisa.federation.replica_state import ReplicaKey
 
 
@@ -221,14 +223,13 @@ class NoRows:
     columns: dict[str, list[tuple[str, str]]]
 
 
-def read_as_empty(sql: str, no_rows: NoRows) -> str:
-    """``sql`` with each replica of ``no_rows`` read as a relation of its columns and no rows: the
-    statement stays the statement, so its joins, aggregates and result columns are the engine's
-    answer over an empty table, on every surface."""
-    import sqlglot
+def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
+    """The physical statement ``tree`` with each replica of ``no_rows`` read as a relation of its
+    columns and no rows, changed in place and answered: the statement stays the statement, so its
+    joins, aggregates and result columns are the engine's answer over an empty table, on every
+    surface."""
     import sqlglot.expressions as exp
 
-    tree = sqlglot.parse_one(sql, read=no_rows.dialect)
     for node in list(tree.find_all(exp.Table)):
         columns = no_rows.columns.get(node.name)
         if columns is None:
@@ -244,7 +245,7 @@ def read_as_empty(sql: str, no_rows: NoRows) -> str:
             )
         ).where(exp.false())
         node.replace(empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
-    return tree.sql(dialect=no_rows.dialect)
+    return tree
 
 
 def put_on_plan(plan: Any, residency: Residency) -> None:
@@ -255,7 +256,17 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
     plan.replicas_read = residency.replicas_read
     plan.answered_in = residency.answered_in
     if residency.no_rows is not None:
-        plan.physical_sql = read_as_empty(plan.physical_sql, residency.no_rows)
+        # REQ-913: the plan's physical tree is the one its statement is written from at execute
+        # time; it is kept with the governed statement, so it is read as empty on a copy.
+        from provisa.transpiler.transpile import written
+
+        tree = read_as_empty(plan.physical_tree.copy(), residency.no_rows)
+        text = written(tree.copy(), residency.no_rows.dialect)
+        if plan.engine_explain is not None:
+            from provisa.executor.explain import wrap_explain
+
+            text = wrap_explain(text, residency.no_rows.dialect, analyze=plan.engine_explain)
+        plan.physical_tree, plan.physical_sql = tree, text
         plan.no_rows_yet = True
 
 
@@ -1088,8 +1099,7 @@ def resolve_landing_args_for(source: Any, table: Any, dialect: str | None) -> An
 
 async def pushdown_row_materialize(
     state: Any,
-    physical_sql: str,
-    dialect: str,
+    physical: exp.Expr,
     params: list[Any] | None = None,
     *,
     reader_role: str | None,
@@ -1125,15 +1135,17 @@ async def pushdown_row_materialize(
     conditions this function acts on, and refuses a statement that binds it no other way, so a
     table left off here is one a key predicate bound and ``ensure_rows_resident`` fetched.
 
-    ``params`` is the statement's own bind-parameter values, in bind order -- REQUIRED whenever
-    ``physical_sql`` still carries a literal ``$N`` placeholder (Bolt/Cypher-transport: the
-    predicate value is never inlined, unlike the SQL-transport's own literal-inlined text). The
-    probe re-executes ``physical_sql`` (with one join flipped) AS WRITTEN, placeholder included --
+    ``physical`` is the statement's physical tree (``EngineRuntime.physical_tree``), not changed;
+    each probe is written from a copy of it (REQ-913).
+
+    ``params`` is the statement's own bind-parameter values, ``$1`` first -- REQUIRED whenever
+    ``physical`` still carries a ``$N`` parameter (Bolt/Cypher-transport: the predicate value is
+    never inlined, unlike the SQL-transport's own literal-inlined text). The probe re-executes the
+    statement (with one join flipped) AS WRITTEN, parameter included, bound by the engine's driver --
     without binding it, an unbound ``$N`` compares as NULL and the WHERE clause never matches,
     silently returning zero rows for every statement using a bound parameter. Confirmed live: a
     Bolt query for a customer with real, confirmed data (12 rows via the SQL transport's literal-
     inlined equivalent) returned zero rows over Bolt until this was threaded through."""
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.events.app_wiring import (
@@ -1152,7 +1164,7 @@ async def pushdown_row_materialize(
     row_level = await active_row_materialize_tables(state)
     if not row_level:
         return set()
-    # REQ-1912: ``physical_sql`` addresses a row-level table at its replica, so a join is matched
+    # REQ-1912: ``physical`` addresses a row-level table at its replica, so a join is matched
     # to its table by the replica's name.
     tables_by_name = {
         backend.replica_address(
@@ -1162,10 +1174,13 @@ async def pushdown_row_materialize(
     }
     sources_by_id = {s.id: s for s in await registered_sources(state)}
 
-    try:
-        tree = sqlglot.parse_one(physical_sql, read=dialect)
-    except Exception:
-        return set()
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    # REQ-913: Trino's physical tree is its statement under the writer node that writes the
+    # routines it calls (``Backend.lower_physical``); the joins are the statement's, and each probe
+    # keeps the head so the routines it calls are written with it.
+    headed = isinstance(physical, RoutinesHead)
+    tree = physical.this if headed else physical
     if not isinstance(tree, exp.Select):
         return set()
 
@@ -1218,6 +1233,7 @@ async def pushdown_row_materialize(
             break
 
         pass_tree = tree.copy()
+        probe_tree = RoutinesHead(this=pass_tree) if headed else pass_tree
         joins_by_name = {joined(j): j for j in pass_tree.find_all(exp.Join)}
         key_cols: dict[str, tuple[str, Any]] = {}
         skip: set[str] = set()
@@ -1247,9 +1263,8 @@ async def pushdown_row_materialize(
 
         # A failed probe propagates, same as a failed keyed fetch below: breaking out left every
         # pending table unlanded with no error surfaced.
-        result = await engine.execute_engine(
-            pass_tree.sql(dialect=dialect), params, authorization=system_auth("row replication")
-        )
+        probe = engine.bound(probe_tree, params or [])
+        result = await engine.execute_engine(probe, authorization=system_auth("row replication"))
 
         made_progress = False
         for name in list(still_pending):
@@ -1822,8 +1837,7 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
     await pushdown_row_materialize(
         state,
-        plan.physical_sql,
-        state.federation_engine.dialect,
+        plan.physical_tree,
         plan.exec_params,
         reader_role=plan.role_id,
     )

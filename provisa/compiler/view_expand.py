@@ -13,25 +13,25 @@ Replaces table references to view tables with their defining SQL as subqueries.
 
 from __future__ import annotations
 
-import bisect
-import re
+import functools
 import secrets
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from contextlib import contextmanager
+from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
 from sqlglot.dialects.dialect import DialectType
 from sqlglot.errors import ParseError, SqlglotError
+from sqlglot.optimizer.scope import traverse_scope
 
 from provisa.compiler.definitions import NotAvailableHere
 from provisa.compiler.naming import physical_relation_name, source_to_catalog
-from provisa.compiler.sql_gen import CompiledQuery
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.security.rights import ONTOLOGY_DOMAIN_ID
 
 #: The alias prefix a view's SQL is marked with where the statement governance validates is
-#: expanded (:func:`expand_view_refs` with ``mark``): ``(SELECT * FROM (<view SQL>) AS
+#: expanded (:func:`expanded_statement` with ``mark``): ``(SELECT * FROM (<view SQL>) AS
 #: "<prefix><view>") <alias>``. The relationship guard reads a marked derived table as the view
 #: it expands -- a registered table whose own relationships relate it -- and only one carrying
 #: this process's prefix, which no statement a caller writes can name (REQ-603).
@@ -79,188 +79,6 @@ def marks_withheld() -> Iterator[None]:
             err.args = tuple(without_marks(a) if isinstance(a, str) else a for a in err.args)
             err = err.__cause__ or err.__context__
         raise
-
-
-# Keywords that can follow a table reference; never consume one as an alias.
-_KW_AFTER_TABLE = (
-    "ON|WHERE|GROUP|ORDER|LIMIT|OFFSET|HAVING|JOIN|LEFT|RIGHT|INNER|"
-    "OUTER|FULL|CROSS|UNION|EXCEPT|INTERSECT|USING|NATURAL|LATERAL"
-)
-# Optional table alias: quoted ("t0", "ab") or a bare identifier that is not a
-# trailing SQL keyword. `AS` is optional.
-_ALIAS = rf'(?P<alias>\s+(?:AS\s+)?(?:"[^"]+"|(?!(?i:{_KW_AFTER_TABLE})\b)[A-Za-z_]\w*))?'
-
-
-#: The clauses whose comma-separated items are tables: a FROM list, continued past a join and
-#: its condition. A comma in any other clause separates expressions, a column among them.
-_TABLE_LIST_CLAUSES = frozenset({"FROM", "JOIN", "ON", "USING"})
-_CLAUSE_WORDS = _TABLE_LIST_CLAUSES | frozenset(
-    {
-        "SELECT",
-        "WHERE",
-        "GROUP",
-        "HAVING",
-        "ORDER",
-        "LIMIT",
-        "OFFSET",
-        "UNION",
-        "EXCEPT",
-        "INTERSECT",
-        "WINDOW",
-        "QUALIFY",
-        "VALUES",
-        "SET",
-        "RETURNING",
-    }
-)
-_TOKEN = re.compile(r"'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|[(),]|[A-Za-z_]\w*")
-
-
-def _table_position(text: str, start: int) -> bool:
-    """Whether the reference at ``start`` of ``text`` is read as a table: right after FROM or
-    JOIN, or after a comma of a FROM list. A column shares a view's name as often as not (a
-    shared dimension is named for its column, REQ-413), and ``t.name`` is that column."""
-    clause: list[str | None] = [None]
-    last = ""
-    for m in _TOKEN.finditer(text, 0, start):
-        tok = m.group()
-        if tok == "(":
-            clause.append(None)
-        elif tok == ")":
-            if len(clause) > 1:
-                clause.pop()
-        elif tok[0] not in "'\"," and tok.upper() in _CLAUSE_WORDS:
-            clause[-1] = tok.upper()
-        last = tok.upper() if tok[0] not in "'\"" else tok
-    if last in ("FROM", "JOIN"):
-        return True
-    return last == "," and clause[-1] in _TABLE_LIST_CLAUSES
-
-
-def _sub(pattern: str, repl: Callable[[re.Match[str]], str | None], sql: str) -> str:
-    """``re.sub`` of ``pattern`` over the code of ``sql`` only: a match is looked for in
-    :func:`_code_view` of ``sql`` (comments and string-literal contents blanked) and never starts
-    inside a quoted identifier, so text a comment, a literal or an identifier holds is never read
-    as a reference. ``repl`` returns ``None`` to keep the matched text."""
-    view, inert = _code_view(sql)
-    out: list[str] = []
-    pos = 0
-    for m in re.finditer(pattern, view):
-        if _inside(inert, m.start()):
-            continue
-        replacement = repl(m)
-        if replacement is None:
-            continue
-        out.append(sql[pos : m.start()])
-        out.append(replacement)
-        pos = m.end()
-    out.append(sql[pos:])
-    return "".join(out)
-
-
-#: What blanks a character a comment or a string literal holds in :func:`_code_view`: no pattern
-#: here matches it, not even ``\s``.
-_BLANK = "\x00"
-_DOLLAR_TAG = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*)?\$")
-
-
-def _code_view(sql: str) -> tuple[str, list[tuple[int, int]]]:  # noqa: C901  # allow-complexity: one SQL lexer
-    """``sql`` with every comment blanked whole and every string literal's contents blanked (its
-    quotes kept), the same length; and the spans inside quoted identifiers. Read as PostgreSQL
-    lexes it: ``--`` to the line's end, nested ``/* */``, ``'...'`` with ``''``, ``E'...'`` with
-    backslash escapes too, ``$tag$...$tag$``, ``"..."`` with ``""``. An unterminated one runs to
-    the end."""
-    chars = list(sql)
-    inert: list[tuple[int, int]] = []
-    n = len(sql)
-    i = 0
-
-    def blank(a: int, b: int) -> None:
-        for k in range(a, b):
-            chars[k] = _BLANK
-
-    while i < n:
-        c = sql[i]
-        if c == "-" and sql.startswith("--", i):
-            end = sql.find("\n", i)
-            end = n if end < 0 else end
-            blank(i, end)
-            i = end
-        elif c == "/" and sql.startswith("/*", i):
-            depth, j = 1, i + 2
-            while j < n and depth:
-                if sql.startswith("/*", j):
-                    depth, j = depth + 1, j + 2
-                elif sql.startswith("*/", j):
-                    depth, j = depth - 1, j + 2
-                else:
-                    j += 1
-            blank(i, j)
-            i = j
-        elif c == "'":
-            escapes = i > 0 and sql[i - 1] in "Ee" and (i < 2 or not _word(sql[i - 2]))
-            j = i + 1
-            while j < n:
-                if escapes and sql[j] == "\\":
-                    j += 2
-                elif sql[j] == "'":
-                    if sql.startswith("''", j):
-                        j += 2
-                    else:
-                        break
-                else:
-                    j += 1
-            end = min(j, n)
-            blank(i + 1, end)
-            i = end + 1
-        elif c == '"':
-            j = i + 1
-            while j < n:
-                if sql[j] == '"':
-                    if sql.startswith('""', j):
-                        j += 2
-                        continue
-                    break
-                j += 1
-            inert.append((i + 1, min(j + 1, n)))
-            i = j + 1
-        elif c == "$" and (i == 0 or not _word(sql[i - 1])) and (tag := _DOLLAR_TAG.match(sql, i)):
-            close = sql.find(tag.group(), tag.end())
-            end = n if close < 0 else close
-            blank(tag.end(), end)
-            i = end + len(tag.group())
-        else:
-            i += 1
-    return "".join(chars), inert
-
-
-def _word(c: str) -> bool:
-    return c.isalnum() or c in "_$"
-
-
-def _inside(spans: list[tuple[int, int]], pos: int) -> bool:
-    """Whether ``pos`` is in one of ``spans`` (sorted, disjoint, end exclusive)."""
-    k = bisect.bisect_right(spans, pos, key=lambda span: span[0]) - 1
-    return k >= 0 and spans[k][0] <= pos < spans[k][1]
-
-
-#: A CTE a WITH defines: its name, an optional column list, then ``AS [NOT] [MATERIALIZED] (``.
-_CTE = re.compile(
-    r'(?i)(?:\bWITH\s+(?:RECURSIVE\s+)?|,\s*)("(?:[^"]|"")+"|[A-Za-z_]\w*)\s*'
-    r"(?:\([^()]*\)\s*)?AS\s+(?:NOT\s+)?(?:MATERIALIZED\s+)?\("
-)
-
-
-def _folded_name(name: str) -> str:
-    """``name`` as PostgreSQL folds it: quoted exactly, unquoted in lower case."""
-    return name[1:-1].replace('""', '"') if name.startswith('"') else name.lower()
-
-
-def _cte_names(sql: str) -> set[str]:
-    """The names of the CTEs ``sql`` defines, folded, in its code only (:func:`_code_view`). The
-    whole statement's: a bare reference to any of them is not expanded as a view here, where
-    :func:`_mark_tree` reads each CTE's own scope."""
-    return {_folded_name(m.group(1)) for m in _CTE.finditer(_code_view(sql)[0])}
 
 
 #: The catalog every view in the view map is read under: a view is a table of the derived source
@@ -355,110 +173,11 @@ def view_of(
     view_catalog: str = VIEW_CATALOG,
 ) -> str | None:
     """The key, among ``keys``, of the view the table reference ``tbl`` names, as
-    :func:`expand_view_refs` reads it; ``names``, the reader's (:data:`ViewNames`);
+    :func:`expanded_statement` reads it; ``names``, the reader's (:data:`ViewNames`);
     ``view_catalog``, the catalog its org lowers views under (:func:`_catalog_reads`)."""
     return _view_named(
         tbl, keys, _unqualified_views(keys), names, _unquoted_names(keys, names), view_catalog
     )
-
-
-def _other_names(keys: Iterable[str], names: ViewNames | None) -> dict[str, list[str]]:
-    """Each view's ``schema.name`` names other than its key, from ``names``."""
-    found: dict[str, list[str]] = {}
-    wanted = set(keys)
-    for name, key in (names or {}).items():
-        if key in wanted and name != key and name.count(".") == 1:
-            found.setdefault(key, []).append(name)
-    return found
-
-
-def _expand_one(
-    sql: str,
-    key: str,
-    view_sql: str,
-    *,
-    unqualified: bool = False,
-    also: Iterable[str] = (),
-    names: ViewNames | None = None,
-    view_catalog: str = VIEW_CATALOG,
-) -> str:
-    """Replace the references to the view keyed ``key`` (``schema.name``): ``"catalog"."schema".
-    "name"``, ``"schema"."name"`` or ``schema.name`` -- the name under another schema is not it --
-    and, ``unqualified``, ``name`` alone directly after FROM or JOIN where no CTE of the statement
-    is named like it (PostgreSQL reads a CTE first). A catalog-qualified reference is the view
-    only under a catalog that names it (:func:`_catalog_reads`, ``names`` the reader's).
-
-    Preserves an explicit alias when present; otherwise the view's name is the subquery's alias,
-    so column references qualified by it still resolve. Only a reference in the statement's code
-    is replaced: never text a comment, a string literal or a quoted identifier holds
-    (:func:`_sub`).
-
-    ``also``: the view's other qualified names (``schema.name``), each read as its key is -- the
-    names governance gives the view's registered table (its domain's, its semantic name's)."""
-    for other in also:
-        sql = _expand_one_named(
-            sql,
-            key,
-            other,
-            view_sql,
-            names=names,
-            view_catalog=view_catalog,
-            alias=view_table(key),
-        )
-    return _expand_one_named(
-        sql, key, key, view_sql, names=names, view_catalog=view_catalog, unqualified=unqualified
-    )
-
-
-def _expand_one_named(
-    sql: str,
-    view: str,
-    key: str,
-    view_sql: str,
-    *,
-    names: ViewNames | None,
-    view_catalog: str,
-    unqualified: bool = False,
-    alias: str | None = None,
-) -> str:
-    """:func:`_expand_one` of the view keyed ``view`` for the one qualified name ``key``; the
-    subquery is aliased ``alias`` (else the name) where the reference has none."""
-    schema, _, name = key.rpartition(".")
-    default_alias = name if alias is None else alias
-
-    def repl(m: re.Match[str]) -> str | None:
-        kw = m.groupdict().get("kw") or ""
-        if not kw and not _table_position(m.string, m.start()):
-            return None  # a column named like the view, not the view
-        catalog = m.groupdict().get("cat")
-        if catalog is not None and not _catalog_reads(
-            _folded_name(catalog), schema, name, view, names, view_catalog
-        ):
-            return None  # another catalog's table of the name
-        alias = m.group("alias")
-        return f"{kw}({view_sql}){alias}" if alias else f'{kw}({view_sql}) "{default_alias}"'
-
-    def bare(m: re.Match[str]) -> str | None:
-        return None if _folded_name(m.group("name")) in _cte_names(m.string) else repl(m)
-
-    s, n = re.escape(schema), re.escape(name)
-    sql = _sub(rf'(?P<cat>"(?:[^"]|"")+"|(?<![\w."])[A-Za-z_]\w*)\."{s}"\."{n}"{_ALIAS}', repl, sql)
-    sql = _sub(rf'(?<![\w."]\.)"{s}"\."{n}"{_ALIAS}', repl, sql)
-    # Catalog-qualified with the schema and name unquoted (``"pg".views.v``, ``pg.views.v``).
-    sql = _sub(
-        rf'(?<![\w."\'])(?P<kw>(?i:FROM|JOIN)\s+)?(?P<cat>"(?:[^"]|"")+"|[A-Za-z_]\w*)\.'
-        rf"(?i:{s})\.(?i:{n})\b{_ALIAS}",
-        repl,
-        sql,
-    )
-    # Unquoted, read without regard to case, as a statement's own qualification reads a registered
-    # table's name (``sql_rewrite.normalize_table_refs``). A view's own definition is raw, user-typed SQL -- never quoted like the outer
-    # statement is -- and a nested view chain inlines it as it is. Never inside a string literal:
-    # a compiled read names its table there (``'city.view_x' AS "_name_"``), a value.
-    sql = _sub(rf'(?<![\w."\'])(?P<kw>(?i:FROM|JOIN)\s+)?(?i:{s})\.(?i:{n})\b{_ALIAS}', repl, sql)
-    if unqualified:
-        sql = _sub(rf"\b(?P<kw>(?i:FROM|JOIN)\s+)(?P<name>(?i:{n}))\b{_ALIAS}", bare, sql)
-    return sql
 
 
 class ViewClauseNotSupported(NotAvailableHere):
@@ -504,42 +223,54 @@ def _folded(ident: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage
     return ident.name.lower()
 
 
-def _shadowed_by_cte(tbl: exp.Table) -> bool:
-    """Whether unqualified ``tbl`` names a CTE in its scope, which PostgreSQL reads before any
-    relation of that name: a WITH it sits within -- among a WITH's own CTEs, only those before
-    the one it is in, unless the WITH is RECURSIVE."""
-    if tbl.args.get("db") is not None:
-        return False
-    name = _folded(tbl.this)
-    within: set[int] = {id(tbl)}
-    node = tbl.parent
-    while node is not None:
-        within.add(id(node))
-        with_clause = node.args.get("with_")
-        if isinstance(with_clause, exp.With):
-            for cte in with_clause.expressions:
-                if id(cte) in within and not with_clause.args.get("recursive"):
-                    break  # a non-recursive CTE, and those after it, are not in its own scope
-                if _folded(cte.args["alias"].this) == name:
-                    return True
-        node = node.parent
-    return False
+def _cte_of(node: exp.Expr) -> exp.CTE:  # pyright: ignore[reportPrivateImportUsage]
+    """The CTE a CTE scope's expression is the body of (a recursive CTE's branch among them)."""
+    cte = node.find_ancestor(exp.CTE)
+    if cte is None:
+        raise RuntimeError(f"a CTE scope outside a CTE: {node.sql(dialect='postgres')}")
+    return cte
+
+
+def _cte_reads(tree: exp.Expr) -> frozenset[int]:  # pyright: ignore[reportPrivateImportUsage]
+    """The ids of the table references in ``tree`` that read a CTE, which PostgreSQL reads before
+    any relation of that name: an unqualified name among the CTEs its scope sees -- a WITH it sits
+    within, among a WITH's own CTEs only those before the one it is in unless the WITH is
+    RECURSIVE. Read with ``sqlglot.optimizer.scope``, whose ``cte_sources`` are exactly the CTEs
+    each scope sees; the names are compared as PostgreSQL folds them (quoted exactly, unquoted in
+    lower case), since scope compares them as written."""
+    found: set[int] = set()
+    for scope in traverse_scope(tree):
+        ctes = {
+            _folded(_cte_of(source.expression).args["alias"].this)
+            for source in scope.cte_sources.values()
+        }
+        for tbl in scope.tables:
+            if (
+                ctes
+                and tbl.args.get("db") is None
+                and isinstance(tbl.this, exp.Identifier)
+                and _folded(tbl.this) in ctes
+            ):
+                found.add(id(tbl))
+    return frozenset(found)
 
 
 def _view_named(
     tbl: exp.Table,
     keys: Collection[str],
-    unqualified: dict[str, str],
+    unqualified: Mapping[str, str],
     names: ViewNames | None,
     unquoted: Mapping[str, str],
     view_catalog: str,
+    cte_reads: Collection[int] | None = None,
 ) -> str | None:
     """The key of the view the table reference ``tbl`` names: ``schema.name`` only under the
     view's own schema or another qualified name ``names`` gives it, and catalog-qualified only
     under a catalog that names it (:func:`_catalog_reads`); unqualified, the view
-    ``unqualified`` gives the name (:func:`_unqualified_views`), unless a CTE of that name is in
-    scope, which is the CTE. A quoted identifier is read exactly; a reference wholly unquoted
-    without regard to case (``unquoted``, :func:`_unquoted_names`)."""
+    ``unqualified`` gives the name (:func:`_unqualified_views`), unless it reads a CTE in scope
+    (``cte_reads``, else read from ``tbl``'s statement, :func:`_cte_reads`). A quoted identifier
+    is read exactly; a reference wholly unquoted without regard to case (``unquoted``,
+    :func:`_unquoted_names`)."""
     if not isinstance(tbl.this, exp.Identifier):
         return None
     name = _folded(tbl.this)
@@ -554,7 +285,9 @@ def _view_named(
             return view
         return None
     view = unqualified.get(name.lower())
-    if view is None or (quoted and view_table(view) != name) or _shadowed_by_cte(tbl):
+    if view is None or (quoted and view_table(view) != name):
+        return None
+    if id(tbl) in (_cte_reads(tbl.root()) if cte_reads is None else cte_reads):
         return None
     return view
 
@@ -578,126 +311,266 @@ def _view_under(
     return other if other in keys else None
 
 
-def _mark_tree(  # pyright: ignore[reportPrivateImportUsage]
-    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    view_sql_map: dict[str, str],
-    unqualified: dict[str, str],
-    names: ViewNames | None,
-    unquoted: Mapping[str, str],
-    depth: int,
-    view_catalog: str,
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """``tree`` with every table reference to a view replaced by the view's parsed SQL, marked:
-    ``(SELECT * FROM (<view SQL>) AS "<VIEW_MARK><view>") <alias>``. A view's SQL is expanded the
-    same way first, ``depth`` levels deep (a cycle could never have validated). The reference's
-    alias (with its column list) and its joins are carried onto the derived table; any other
-    clause it carries is refused (:class:`ViewClauseNotSupported`)."""
-    for tbl in list(tree.find_all(exp.Table)):
-        view = _view_named(tbl, view_sql_map, unqualified, names, unquoted, view_catalog)
-        if view is None:
-            continue
-        for arg, value in tbl.args.items():
-            if arg not in _CARRIED_TABLE_ARGS and value not in (None, False, []):
-                raise ViewClauseNotSupported(view, arg)
-        body = sqlglot.parse_one(view_sql_map[view], read="postgres")
-        if depth > 0:
-            body = _mark_tree(
-                body, view_sql_map, unqualified, names, unquoted, depth - 1, view_catalog
+@functools.lru_cache(maxsize=4096)
+def _parsed_definition(sql: str) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    # REQ-913: admin-rule a view's definition is the administrator's SQL, read once and cached by its text.
+    return sqlglot.parse_one(sql, read="postgres")
+
+
+def parsed_view(body: str | exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """A view's body as an expression of the caller's own: a definition is parsed once and kept by
+    its text (REQ-913), and each caller gets a copy, since the nodes are mutable."""
+    if isinstance(body, exp.Expr):
+        return body.copy()
+    return _parsed_definition(body).copy()
+
+
+#: The prefix of the name a view's reference is renamed to for ``exp.expand``: this process's
+#: secret, so no table a statement names can be taken for one.
+_READ_PREFIX = f"__read_{secrets.token_hex(8)}_"
+
+
+@dataclass(frozen=True)
+class _Resolver:
+    """Which view a table reference names (:func:`_view_named`), read against one view map."""
+
+    keys: Collection[str]
+    unqualified: Mapping[str, str]
+    names: ViewNames | None
+    unquoted: Mapping[str, str]
+    view_catalog: str
+
+    @classmethod
+    def of(
+        cls,
+        keys: Collection[str],
+        every: Collection[str],
+        names: ViewNames | None,
+        view_catalog: str,
+    ) -> "_Resolver":
+        unqualified = {name: key for name, key in _unqualified_views(every).items() if key in keys}
+        return cls(keys, unqualified, names, _unquoted_names(every, names), view_catalog)
+
+    def reads(self, tree: exp.Expr) -> Iterator[tuple[exp.Table, str]]:  # pyright: ignore[reportPrivateImportUsage]
+        """Each table reference in ``tree`` that names a view, with the view's key."""
+        cte_reads = _cte_reads(tree)
+        for tbl in list(tree.find_all(exp.Table)):
+            view = _view_named(
+                tbl,
+                self.keys,
+                self.unqualified,
+                self.names,
+                self.unquoted,
+                self.view_catalog,
+                cte_reads,
             )
-        marked = exp.select("*").from_(
-            exp.Subquery(
-                this=body,
-                alias=exp.TableAlias(this=exp.to_identifier(f"{VIEW_MARK}{view}", quoted=True)),
+            if view is not None:
+                yield tbl, view
+
+
+@dataclass(frozen=True)
+class _Read:
+    """One reference to a view, renamed for ``exp.expand``: what its derived table carries."""
+
+    view: str
+    alias: exp.TableAlias | None
+    joins: list | None
+    depth: int
+
+
+class _Expansion:
+    """Expands every view a statement reads with ``sqlglot.exp.expand``.
+
+    ``exp.expand`` matches a table by its normalized name alone, in every scope, and keeps only an
+    alias's name. So each reference :class:`_Resolver` reads as a view (in its scope: a CTE of the
+    view's name is the CTE) is first renamed to a name of its own (:data:`_READ_PREFIX`), the one
+    ``exp.expand`` source that answers it; after it is expanded, the derived table takes the
+    reference's alias whole (its column list too) and its joins, and loses the comment
+    ``exp.expand`` writes on it. A view's body is expanded the same way, ``depth`` levels deep (a
+    cycle could never have validated)."""
+
+    def __init__(
+        self,
+        bodies: Mapping[str, str | exp.Expr],
+        resolver: _Resolver,
+        *,
+        mark: bool,  # pyright: ignore[reportPrivateImportUsage]
+    ) -> None:
+        self.bodies = bodies
+        self.resolver = resolver
+        self.mark = mark
+        self.reads: dict[str, _Read] = {}
+        self.pending: list[str] = []
+
+    def _rename(self, tree: exp.Expr, depth: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+        for tbl, view in list(self.resolver.reads(tree)):
+            for arg, value in tbl.args.items():
+                if arg not in _CARRIED_TABLE_ARGS and value not in (None, False, []):
+                    raise ViewClauseNotSupported(view, arg)
+            name = f"{_READ_PREFIX}{len(self.reads)}"
+            self.reads[name] = _Read(view, tbl.args.get("alias"), tbl.args.get("joins"), depth)
+            self.pending.append(name)
+            placeholder = exp.table_(name)
+            if tbl is tree:
+                tree = placeholder
+            else:
+                tbl.replace(placeholder)
+        return tree
+
+    def _body(self, name: str) -> exp.Query:
+        read = self.reads[name]
+        body = parsed_view(self.bodies[read.view])
+        if read.depth > 0:
+            body = self._rename(body, read.depth - 1)
+        if not isinstance(body, exp.Query):
+            raise ValueError(f"view {read.view!r} is defined by no query")
+        return body
+
+    def _finish(self, sub: exp.Subquery, read: _Read) -> None:
+        sub.comments = None
+        if self.mark:
+            sub.set(
+                "this",
+                exp.select("*").from_(
+                    exp.Subquery(
+                        this=sub.this,
+                        alias=exp.TableAlias(
+                            this=exp.to_identifier(f"{VIEW_MARK}{read.view}", quoted=True)
+                        ),
+                    )
+                ),
             )
+        alias = read.alias or exp.TableAlias(
+            this=exp.to_identifier(view_table(read.view), quoted=True)
         )
-        alias = tbl.args.get("alias") or exp.TableAlias(
-            this=exp.to_identifier(view_table(view), quoted=True)
-        )
-        replacement = exp.Subquery(this=marked, alias=alias, joins=tbl.args.get("joins"))
-        if tbl is tree:
-            return replacement
-        tbl.replace(replacement)
-    return tree
+        sub.set("alias", alias)
+        if read.joins:
+            sub.set("joins", read.joins)
+
+    def expand(self, tree: exp.Expr, depth: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+        tree = self._rename(tree, depth)
+        while self.pending:
+            wanted, self.pending = self.pending, []
+            sources: dict[str, exp.Query | Callable[[], exp.Query]] = {
+                name: functools.partial(self._body, name) for name in wanted
+            }
+            tree = exp.expand(tree, sources, copy=False)
+            done: set[str] = set()
+            for sub in list(tree.find_all(exp.Subquery)):
+                comments = sub.comments or []
+                name = comments[0].removeprefix("source: ") if len(comments) == 1 else None
+                if name in sources:
+                    self._finish(sub, self.reads[name])
+                    done.add(name)
+            # A reference in a join group's joins is in the tree again only now.
+            left = [name for name in wanted if name not in done]
+            if left and not done:
+                raise RuntimeError(f"view references not found to expand: {left}")
+            self.pending.extend(left)
+        return tree
 
 
-def _expand_marked(
-    sql: str,
-    view_sql_map: dict[str, str],
-    views: Collection[str],
-    names: ViewNames | None,
-    view_catalog: str,
-) -> str:
-    """:func:`expand_view_refs` with ``mark``: on the parsed statement, so a mark can only come
-    from a view this process expands -- never from text a comment, a string literal or a quoted
-    identifier of the statement holds (REQ-039, REQ-603).
-
-    Read as the validator reads it (sql_validator.READ): each function by the name it is written
-    with. Read as plain PostgreSQL, ``explode(a)`` is sqlglot's Explode and is written back
-    ``UNNEST(a)``, which the validator then admits as pg_catalog's unnest (REQ-2204)."""
-    # Imported where used, as sql_validator imports this module's helpers where it uses them.
-    from provisa.compiler.sql_validator import READ  # noqa: PLC0415
-
-    tree = parse_marked(sql, read=READ)
-    unqualified = {
-        name: key for name, key in _unqualified_views(views).items() if key in view_sql_map
-    }
-    unquoted = _unquoted_names(views, names)
-    depth = len(view_sql_map)
-    marked = _mark_tree(tree, view_sql_map, unqualified, names, unquoted, depth, view_catalog)
-    return marked.sql(dialect="postgres")
+def statement_tree(
+    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    read: DialectType = "postgres",
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
+    """The statement a caller hands over as text, read once here (:func:`parse_marked`); an
+    expression is taken as it is. The one place a view stage reads a statement given as text: a
+    stage handed a tree reads none."""
+    return sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=read)
 
 
-#: What a view's reference is replaced by when only asked whether it is there.
-_PROBE = f"SELECT 1 AS {VIEW_MARK}"
+def read_views(
+    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    view_sql_map: Collection[str],
+    *,
+    views: Collection[str] | None = None,
+    names: ViewNames | None = None,
+    view_catalog: str = VIEW_CATALOG,
+) -> frozenset[str]:
+    """The keys of the views among ``view_sql_map`` that ``sql`` reads as a table directly -- what
+    :func:`expanded_statement` replaces. ``views``, ``names`` and ``view_catalog`` as there."""
+    every = view_sql_map if views is None else views
+    resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
+    return frozenset(view for _tbl, view in resolver.reads(statement_tree(sql)))
 
 
 def reads_view(  # REQ-135
-    sql: str,
+    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     key: str,
     *,
     unqualified: bool,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
 ) -> bool:
-    """Whether ``sql`` reads the view keyed ``key`` as a table: what :func:`expand_view_refs`
+    """Whether ``sql`` reads the view keyed ``key`` as a table: what :func:`expanded_statement`
     replaces; ``unqualified``, its name alone too (:func:`unqualified_keys`); ``names``, the
     reader's (:data:`ViewNames`): under its other qualified names too. A column sharing the view's
     name is not a read of it."""
-    also = _other_names([key], names).get(key, ())
-    probed = _expand_one(
-        sql,
-        key,
-        _PROBE,
-        unqualified=unqualified,
-        also=also,
-        names=names,
-        view_catalog=view_catalog,
+    resolver = _Resolver(
+        (key,),
+        {view_table(key).lower(): key} if unqualified else {},
+        names,
+        _unquoted_names((key,), names),
+        view_catalog,
     )
-    return probed != sql
+    return any(True for _ in resolver.reads(statement_tree(sql)))
 
 
-def expand_view_refs(  # REQ-135
-    sql: str,
-    view_sql_map: dict[str, str],
+def expand_view_tree(  # REQ-135
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
     *,
     mark: bool = False,
     views: Collection[str] | None = None,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
-) -> str:
-    """Replace view-table references in a SQL string with inline subqueries.
+    unqualified: bool = False,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """:func:`expanded_statement` of ``tree``, changed in place, and
+    returned (a statement that is a view's reference alone is replaced). ``unqualified``: every
+    view in ``view_sql_map`` is read by its name alone too, whatever other view shares it."""
+    if not view_sql_map:
+        return tree
+    every = view_sql_map if views is None else views
+    resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
+    if unqualified:
+        resolver = _Resolver(
+            resolver.keys,
+            {view_table(key).lower(): key for key in view_sql_map},
+            names,
+            resolver.unquoted,
+            view_catalog,
+        )
+    return _Expansion(view_sql_map, resolver, mark=mark).expand(tree, len(view_sql_map))
 
-    For each view table in view_sql_map, replaces a catalog- or schema-qualified
-    reference  "catalog"."schema"."view_table" [alias]  with  (view_sql) [alias].
-    Shared by the GraphQL/SQL path (via expand_views) and the Cypher path.
 
-    A view may itself reference another (nested) view — e.g. a two-level virtual-view
-    chain (REQ-966/158/133) — so re-expanding runs to a fixed point: each pass may inline
-    text that exposes a further view reference, bounded by map size + 1 to guarantee
-    termination (a cycle could never have validated at view-creation time).
+def expanded_statement(  # REQ-135, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    view_sql_map: Mapping[str, str | exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    *,
+    mark: bool = False,
+    views: Collection[str] | None = None,
+    names: ViewNames | None = None,
+    view_catalog: str = VIEW_CATALOG,
+) -> exp.Expr | None:  # pyright: ignore[reportPrivateImportUsage]
+    """Replace view-table references in the statement ``tree`` with inline subqueries: ``tree``
+    changed in place and the statement returned (a statement that is a view's reference alone is
+    replaced), or None when it reads no view of ``view_sql_map``.
+
+    For each view in ``view_sql_map``, a table reference to it -- ``"catalog"."schema"."view"``,
+    ``schema.view``, or its name alone where no other view shares it and no CTE of that name is
+    in scope -- becomes ``(<view SQL>) [alias]``: the reference's alias when it has one, else the
+    view's name. A column spelled like a view is no reference.
+
+    A view may itself reference another (nested) view -- e.g. a two-level virtual-view chain
+    (REQ-966/158/133) -- so a view's body is expanded the same way, up to the map's size deep (a
+    cycle could never have validated at view-creation time).
 
     ``mark``: each view's SQL is wrapped in a derived table carrying :data:`VIEW_MARK`, for the
-    statement governance validates (REQ-603).
+    statement governance validates (REQ-603): ``(SELECT * FROM (<view SQL>) AS "<mark><view>")
+    <alias>``. A statement expanded ``mark`` is read as the validator reads it
+    (``sql_validator.READ``).
 
     ``views``: every view's key, when ``view_sql_map`` holds only some of them -- an unqualified
     name is a view's only when no other view has it (:func:`unqualified_keys`).
@@ -709,62 +582,11 @@ def expand_view_refs(  # REQ-135
 
     ``view_catalog``: the catalog the reader's org lowers its views under -- what a lowered
     statement names them by (``mv.view_read.lowered_view_catalog``); :data:`VIEW_CATALOG`, the
-    default org's, for a statement not lowered for an org.
-    """
+    default org's, for a statement not lowered for an org."""
     if not view_sql_map:
-        return sql
+        return None
     every = view_sql_map if views is None else views
-    if mark:
-        return _expand_marked(sql, view_sql_map, every, names, view_catalog)
-    unqualified = unqualified_keys(every)
-    others = _other_names(view_sql_map, names)
-    for _ in range(len(view_sql_map) + 1):
-        changed = False
-        for key, view_sql in view_sql_map.items():
-            new_sql = _expand_one(
-                sql,
-                key,
-                view_sql,
-                unqualified=key in unqualified,
-                also=others.get(key, ()),
-                names=names,
-                view_catalog=view_catalog,
-            )
-            if new_sql != sql:
-                changed = True
-                sql = new_sql
-        if not changed:
-            break
-    return sql
-
-
-def expand_views(  # REQ-133, REQ-134, REQ-135, REQ-136
-    compiled: CompiledQuery,
-    view_sql_map: dict[str, str],
-) -> CompiledQuery:
-    """Replace view table references in compiled SQL with inline subqueries.
-
-    For each view table in view_sql_map, replaces:
-        FROM "schema"."view_table" "alias"
-    with:
-        FROM (view_sql) "alias"
-
-    Also handles catalog-qualified references:
-        FROM "catalog"."schema"."view_table" "alias"
-    """
-    if not view_sql_map:
-        return compiled
-
-    sql = expand_view_refs(compiled.sql, view_sql_map)
-
-    if sql == compiled.sql:
-        return compiled
-
-    return CompiledQuery(
-        sql=sql,
-        params=compiled.params,
-        root_field=compiled.root_field,
-        columns=compiled.columns,
-        sources=compiled.sources,
-        table_ids=compiled.table_ids,
-    )
+    resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
+    expansion = _Expansion(view_sql_map, resolver, mark=mark)
+    expanded = expansion.expand(tree, len(view_sql_map))
+    return expanded if expansion.reads else None

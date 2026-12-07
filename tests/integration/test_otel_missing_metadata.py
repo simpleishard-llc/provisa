@@ -33,6 +33,7 @@ import pyarrow as pa
 import pytest
 import trino
 
+from tests.helpers import RendersTrees
 from tests.integration.isolated_server import IsolatedServer
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_trino]
@@ -42,12 +43,15 @@ _TRINO_PORT = int(os.environ.get("TRINO_PORT", "8080"))
 _ORG = f"otelmeta{uuid.uuid4().hex[:6]}"
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine terminal compaction writes through, as a client of the test's own."""
 
     dialect = "trino"
 
-    def execute_engine_sync(self, sql, params=None, *, authorization=None, session_hints=None):
+    def execute_engine_sync(
+        self, statement, params=None, *, authorization=None, session_hints=None
+    ):
+        sql = self.ran(statement)
         cur = trino.dbapi.connect(host=_TRINO_HOST, port=_TRINO_PORT, user="itest").cursor()
         cur.execute(sql, params) if params else cur.execute(sql)
         return SimpleNamespace(rows=cur.fetchall())
@@ -78,7 +82,10 @@ def _s3():
 
 def _location(signal: str) -> tuple[str, str]:
     """``signal``'s table location, as its registration names it: (bucket, prefix)."""
-    [[ddl]] = _Engine().execute_engine_sync(f"SHOW CREATE TABLE otel.signals.{signal}").rows
+    engine = _Engine()
+    [[ddl]] = engine.execute_engine_sync(
+        engine.authored(f"SHOW CREATE TABLE otel.signals.{signal}")
+    ).rows
     location = re.search(r"location = '(s3://[^']+)'", ddl)
     assert location, ddl
     bucket, prefix = location.group(1).removeprefix("s3://").split("/", 1)

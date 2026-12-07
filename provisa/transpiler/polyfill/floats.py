@@ -31,16 +31,13 @@ Integers: abs of the least value of its type has no value of the type (22003), a
 
 from __future__ import annotations
 
-from provisa.core.pg_error import raising
-
 import sqlglot.expressions as exp
 
+from provisa.core.pg_error import raising
 from provisa.pgwire import function_types
 from provisa.transpiler import pg_forms
 from provisa.transpiler.polyfill import notation, trino
 from provisa.transpiler.polyfill.clickhouse import _NUMERIC_MOD, numerics_read
-from provisa.transpiler.polyfill.matching import graft, match
-from provisa.transpiler.polyfill.notation import Form, Rewrite, replacement
 from provisa.transpiler.polyfill.grid import (
     Feature,
     Rule,
@@ -48,6 +45,8 @@ from provisa.transpiler.polyfill.grid import (
     last_digits,
     written_in,
 )
+from provisa.transpiler.polyfill.matching import graft, match
+from provisa.transpiler.polyfill.notation import Form, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import (
     FAMILY,
     ch_checked,
@@ -108,9 +107,11 @@ def _of_no_numeric(pattern: str, form: str, trino_form: str | None = None) -> di
 def _t_checked(raises: list[tuple[str, str, str]], answer: str) -> str:
     """Trino's ``answer`` where none of ``raises`` (condition, SQLSTATE, message) holds, else the
     first's error: Trino reads a CASE's branches in order, and only the branch it takes."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     branches = " ".join(
         f"WHEN {when} THEN {fail(state, message)}" for when, state, message in raises
     )
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"CASE {branches} ELSE {answer} END"
 
 
@@ -129,17 +130,20 @@ def _written(pattern: str) -> str:
 
 def _ordered(hole: str) -> str:
     """A float's place in PostgreSQL's order: NaN after every other value, all NaN equal."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"tuple(isNaN({hole}), if(isNaN({hole}), 0, toFloat64({hole})))"
 
 
 def _compared(operator: str) -> str:
     """Two floats compared in PostgreSQL's order; NULL where either is NULL (each is strict)."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"if($a IS NULL OR $b IS NULL, NULL, {_ordered('$a')} {operator} {_ordered('$b')})"
 
 
 def _t_nan_compared(operator: str) -> str:
     """Two floats compared in PostgreSQL's order on Trino, either NULL aside: NaN after every
     other value and equal to itself, where Trino's comparisons are IEEE's."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return (
         "CASE WHEN is_nan($a) OR is_nan($b) "
         f"THEN IF(is_nan($a), 1, 0) {operator} IF(is_nan($b), 1, 0) ELSE $a {operator} $b END"
@@ -148,6 +152,7 @@ def _t_nan_compared(operator: str) -> str:
 
 def _t_compared(operator: str) -> str:
     """Two floats compared in PostgreSQL's order on Trino; NULL where either is NULL."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"IF($a IS NULL OR $b IS NULL, NULL, {_t_nan_compared(operator)})"
 
 
@@ -189,6 +194,7 @@ COMPARISONS: tuple[Feature, ...] = tuple(
 #: second (float.c's float8larger).
 _CHOSEN = {"larger": (">", "greater"), "smaller": ("<", "less")}
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 CHOSEN: tuple[Feature, ...] = tuple(
     Feature(
         f"{prefix}{suffix}",
@@ -228,6 +234,7 @@ def _domain(
     """``name`` of a double, PostgreSQL's 22003 where ``outside`` (of ``$x``) holds; on Trino
     where ``trino_outside`` holds, else ``trino_answer``; on DuckDB where ``trino_outside`` holds of
     a number, else ``duckdb_answer`` (``answer``, DuckDB's own where neither is given)."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return Feature(
         name,
         FAMILY,
@@ -395,6 +402,7 @@ _UNDERFLOW = ch_fail("22003", "value out of range: underflow")
 
 #: dexp: exp of a finite value overflowing or underflowing to zero raises 22003; of NaN NaN, of an
 #: infinity infinity or zero.
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _EXP = ch_checked(
     [
         _OVERFLOW.format(condition=f"isInfinite(exp($x)) AND {_FINITE.format('$x')}"),
@@ -412,6 +420,7 @@ _LN = ch_checked(
 )
 
 _T_FINITE = "is_finite($x)"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _T_EXP = _t_checked(
     [
         (f"{_T_FINITE} AND is_infinite(exp($x))", "22003", "value out of range: overflow"),
@@ -467,6 +476,7 @@ EXPONENTIALS: tuple[Feature, ...] = (
 #: power of two doubles (float.c's dpow): a NaN operand answers before any check, NaN to the
 #: power of 0 and 1 to the power of NaN answering 1, as ClickHouse's pow does.
 _POWER = "pow($x, $y)"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _POWER_RAISES = [
     ch_fail("2201F", "zero raised to a negative power is undefined").format(
         condition="$x = 0 AND $y < 0"
@@ -483,6 +493,7 @@ _POWER_RAISES = [
 #: dpow on Trino, whose power is Java's: a NaN operand, 1 to any power and -1 or 1 to an infinite
 #: power answer as C's pow does before Java's is read; then dpow's errors.
 _T_BOTH_FINITE = "is_finite($x) AND is_finite($y)"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _T_POWER = (
     "CASE WHEN is_nan($x) THEN IF($y = 0, 1.0, nan()) "
     "WHEN is_nan($y) THEN IF($x = 1, 1.0, nan()) "
@@ -514,6 +525,7 @@ POWERS: tuple[Feature, ...] = tuple(
     for name in ("power", "pow")
 )
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 DEGREES = Feature(
     "degrees",
     FAMILY,
@@ -573,15 +585,22 @@ def _fmod_360(x: str) -> str:
     ClickHouse's % of a float is inexact past 2^53. ``x`` is m * 2^e, m the 53 bits of its
     mantissa: past 360, e is 43 or less below zero, where the remainder is m's remainder of 360 *
     2^-e scaled back by a power of two; at zero or above it is (m mod 360) * (2^e mod 360) mod 360."""
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     bits = f"reinterpretAsUInt64({x})"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     e = f"(toInt32(bitAnd(bitShiftRight({bits}, 52), 2047)) - 1075)"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     m = f"bitOr(bitAnd({bits}, 4503599627370495), 4503599627370496)"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     fraction = (
         f"toFloat64(({m}) % bitShiftLeft(toUInt64(360), -({e}))) / "
         f"reinterpretAsFloat64(bitShiftLeft(toUInt64(1023 - ({e})), 52))"
     )
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     power = f"arrayElement({_TWO_TO_THE_MOD_360}, if({e} < 3, {e}, 3 + ({e} - 3) % 12) + 1)"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     whole = f"toFloat64((({m}) % 360) * {power} % 360)"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"if(abs({x}) < 360.0, {x}, if({x} < 0, -1.0, 1.0) * if({e} < 0, {fraction}, {whole}))"
 
 
@@ -589,11 +608,14 @@ def _degrees_of(name: str) -> Feature:
     """``name`` (sind, cosd, tand or cotd) of a double: float.c's, its angle folded by an exact
     fmod; NaN of NaN, 22003 of an infinity."""
     answer = pg_forms.degree_answers("_r", minus_zero=True)[name]
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     folded = f"arrayElement(arrayMap(_r -> {answer}, [{_fmod_360('_v')}]), 1)"
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     form = ch_checked(
         [_OUT_OF_RANGE.format(condition="isInfinite(_v)")],
         f"if(isNaN(_v), _v, {folded})",
     )
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return Feature(
         name,
         FAMILY,
@@ -618,6 +640,7 @@ _INTEGER_TYPES = {"Int16": "smallint", "Int32": "integer", "Int64": "bigint"}
 
 
 def _of_type(hole: str, held: str) -> str:
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     return f"toTypeName(assumeNotNull({hole})) = '{held}'"
 
 
@@ -625,6 +648,7 @@ def _of_type(hole: str, held: str) -> str:
 _ABS = "if($a < 0, -$a, $a)"
 _LEAST = {"smallint": -32768, "integer": -2147483648, "bigint": -9223372036854775808}
 #: A column of a type no statement says: its ClickHouse type, read at run time, says which least.
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _ABS_OF_A_COLUMN = ch_checked(
     [
         ch_fail("22003", f"{name} out of range").format(
@@ -749,7 +773,9 @@ def _t_integer_of_float(node: exp.Expr, dialect: str) -> exp.Expr | None:
     sql_type, pg_name, bits = _T_INTEGERS[next(iter(names))]
     # past 2^63 a double's bigint bound is no exact double: compare with the bound as a double
     lowest, past = -(1 << (bits - 1)), 1 << (bits - 1)
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     rint = _T_RINT.replace("$x", "CAST($x AS DOUBLE)")
+    # REQ-913: template float forms of constant pieces, parsed once by replacement()
     form = (
         f"CASE WHEN is_nan(CAST($x AS DOUBLE)) OR {rint} < {lowest}e0 OR {rint} >= {past}e0 "
         f"THEN {fail('22003', f'{pg_name} out of range')} ELSE CAST({rint} AS {sql_type}) END"
@@ -796,10 +822,12 @@ MOD = Feature(
 #: divides by it: either is read as 1 there.
 _NONZERO_A = "toInt128(if(ifNull($a, 0) = 0, 1, assumeNotNull($a)))"
 _NONZERO_B = "toInt128(if(ifNull($b, 0) = 0, 1, assumeNotNull($b)))"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _LCM = f"abs(intDiv({_NONZERO_A}, gcd({_NONZERO_A}, {_NONZERO_B})) * {_NONZERO_B})"
 _LCM_LARGEST = {"Int16": 2147483647, "Int32": 2147483647, "Int64": 9223372036854775807}
 _LCM_NAMES = {"Int16": "integer", "Int32": "integer", "Int64": "bigint"}
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 LCM = Feature(
     "lcm",
     FAMILY,
@@ -831,10 +859,12 @@ LCM = Feature(
 #: the greatest common divisor, PostgreSQL's 22003 where that is past the type (the least value
 #: of a type beside 0 or itself). Computed in Int128, which holds |least|, where ClickHouse's own
 #: gcd divides by a zero and overflows on Int64's least; a zero is read as 1 in its call.
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _GCD = (
     f"if($a = 0, abs(toInt128($b)), if($b = 0, abs(toInt128($a)), gcd({_NONZERO_A}, {_NONZERO_B})))"
 )
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 GCD = Feature(
     "gcd",
     FAMILY,
@@ -870,6 +900,7 @@ def _continuation(shift: int) -> str:
     return _CONTINUED.format(cp=_CP, shift=shift)
 
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _UTF8 = (
     f"multiIf({_CP} < 0x80, char({_CP}), "
     f"{_CP} < 0x800, char(bitOr(0xC0, bitShiftRight({_CP}, 6)), {_continuation(0)}), "
@@ -878,8 +909,10 @@ _UTF8 = (
     f"char(bitOr(0xF0, bitShiftRight({_CP}, 18)), {_continuation(12)}, {_continuation(6)}, "
     f"{_continuation(0)}))"
 )
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _OUTSIDE = f"{_CP} < 1 OR {_CP} > 0x10FFFF OR ({_CP} >= 0xD800 AND {_CP} <= 0xDFFF)"
 
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _CHR = ch_checked(
     [
         ch_fail("22023", "character number must be positive").format(condition=f"{_CP} < 0"),
@@ -908,6 +941,7 @@ _T_CHR = _t_checked(
 
 #: chr on DuckDB: its own chr of a code point, PostgreSQL's errors of the ones it has no character
 #: of (DuckDB's chr answers NUL of 0).
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _D_CHR = (
     "CASE WHEN $x < 0 THEN "
     + raising("22023", "'character number must be positive'")
@@ -959,12 +993,14 @@ CHR = Feature(
 _IN_RANGE_NULL = "$v IS NULL OR $b IS NULL OR $o IS NULL OR $s IS NULL OR $l IS NULL"
 _NEGATIVE_OFFSET = ch_fail("22013", "invalid preceding or following size in window function")
 _INTEGER_SUM = "if($s, toInt128($b) - toInt128($o), toInt128($b) + toInt128($o))"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _IN_RANGE_INTEGERS = ch_checked(
     [_NEGATIVE_OFFSET.format(condition="$o < 0")],
     f"if({_IN_RANGE_NULL}, NULL, "
     f"if($l, toInt128($v) <= {_INTEGER_SUM}, toInt128($v) >= {_INTEGER_SUM}))",
 )
 _FLOAT_SUM = "if($s, toFloat64($b) - toFloat64($o), toFloat64($b) + toFloat64($o))"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _IN_RANGE_FLOATS = ch_checked(
     [_NEGATIVE_OFFSET.format(condition="isNaN(toFloat64($o)) OR $o < 0")],
     f"multiIf({_IN_RANGE_NULL}, NULL, "
@@ -975,8 +1011,11 @@ _IN_RANGE_FLOATS = ch_checked(
 )
 #: in_range of floats on Trino (float.c's in_range_float8_float8), as 1, 0 or NULL: the caller
 #: compares it with 1, a Trino boolean not being comparable with an integer.
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _T_V, _T_B, _T_O = (f"CAST(${h} AS DOUBLE)" for h in "vbo")
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _T_FLOAT_SUM = f"IF($s, {_T_B} - {_T_O}, {_T_B} + {_T_O})"
+# REQ-913: template float forms of constant pieces, parsed once by replacement()
 _T_IN_RANGE_FLOATS = (
     f"CASE WHEN {_IN_RANGE_NULL} THEN NULL "
     f"WHEN is_nan({_T_O}) OR {_T_O} < 0 THEN "

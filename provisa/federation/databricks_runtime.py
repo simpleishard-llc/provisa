@@ -21,8 +21,11 @@ surfaced through the Provisa Arrow Flight server. Conforms to the NativeEngineBa
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
+
+import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
 from provisa.federation.land_guard import LandGuard
@@ -117,12 +120,25 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         refuse_live_in_write_surface(schema, table)  # REQ-1912
         cur = open_cursor(self._conn)
         try:
-            cur.execute(f"CREATE CATALOG IF NOT EXISTS `{catalog}`")
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS `{catalog}`.`{schema}`")
-            cur.execute(
-                f"CREATE TABLE IF NOT EXISTS `{catalog}`.`{schema}`.`{table}` "
-                f"USING {d['format']} LOCATION '{d['location']}'"
+            from provisa.federation.sql_nodes import create_schema
+            from provisa.federation.sql_nodes import table as table_node
+
+            cur.execute(_dbx(exp.Create(this=table_node(catalog), kind="CATALOG", exists=True)))
+            cur.execute(_dbx(create_schema(table_node(catalog, schema))))
+            # The external table's format and location are SQLGlot's Databricks table properties.
+            properties = exp.Properties(
+                expressions=[
+                    exp.FileFormatProperty(this=exp.var(d["format"])),
+                    exp.LocationProperty(this=exp.Literal.string(d["location"])),
+                ]
             )
+            external = exp.Create(
+                this=table_node(catalog, schema, table),
+                kind="TABLE",
+                exists=True,
+                properties=properties,
+            )
+            cur.execute(_dbx(external))
         finally:
             close_cursor(cur)
         return None
@@ -138,7 +154,10 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
         catalog, schema, table = self._phys_parts(source)
         cur = open_cursor(self._conn)
         try:
-            cur.execute(f"DROP TABLE IF EXISTS `{catalog}`.`{schema}`.`{table}`")
+            from provisa.federation.sql_nodes import drop_table
+            from provisa.federation.sql_nodes import table as table_node
+
+            cur.execute(_dbx(drop_table(table_node(catalog, schema, table))))
         finally:
             close_cursor(cur)
 
@@ -331,6 +350,12 @@ class DatabricksFederationRuntime:  # REQ-825, REQ-840, REQ-987
     def connection(self):
         return self._conn
 
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
+
     # -- execution -------------------------------------------------------------
 
     def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
@@ -407,3 +432,8 @@ def driver_errors() -> tuple[tuple[type[BaseException], ...], tuple[type[BaseExc
 
     connection, query = dbapi_errors(dbx)
     return connection, (*query, dbx.ServerOperationError)
+
+
+def _dbx(node: exp.Expr) -> str:
+    """``node`` written for Databricks, where the engine executes it (REQ-913)."""
+    return node.sql("databricks", normalize_functions=False)

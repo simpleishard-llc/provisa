@@ -27,7 +27,6 @@ each other's classes, and a jar is loaded once per process.
 
 from __future__ import annotations
 
-import re
 import threading
 from typing import Any
 
@@ -143,20 +142,3 @@ def connect(url: str, jar: str, driver_class: str, user: str, password: str) -> 
         dbapi.SETTERS_BY_TYPE,
         dbapi.GETTERS_BY_TYPE,
     )
-
-
-_DOLLAR = re.compile(r"\$(\d+)")
-
-
-def qmark(sql: str, params: list | None) -> tuple[str, list]:
-    """sql with its PG-canonical $N placeholders as JDBC's ?, and the values in the
-    order they now appear (a placeholder used twice is bound twice)."""
-    if not params:
-        return sql, []
-    order: list[int] = []
-
-    def _q(match: re.Match[str]) -> str:
-        order.append(int(match.group(1)) - 1)
-        return "?"
-
-    return _DOLLAR.sub(_q, sql), [params[i] for i in order]

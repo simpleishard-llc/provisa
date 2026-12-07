@@ -68,8 +68,10 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     try:
         if state.federation_engine.is_connected():
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
+            import sqlglot.expressions as exp
+
             await state.federation_engine.execute_engine(
-                "SELECT 1", authorization=system_auth("startup warm-up")
+                exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
             )  # warm the engine terminal
     except Exception:
         _log.exception("readiness warmup probe failed; serving anyway")
@@ -144,14 +146,6 @@ def kept_sessions() -> list:  # REQ-2006
         *(holder.reconnect for holder in holders.values()),
         *reconnect_listeners(),
     ]
-
-
-def resume_signals() -> list:  # REQ-2006
-    """What this process tells of a resume: the node's demo stores, which it checks and restarts
-    what the suspend left unhealthy (provisa.core.demo_bundles.signal_resumed)."""
-    from provisa.core.demo_bundles import signal_resumed
-
-    return [signal_resumed]
 
 
 def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
@@ -258,12 +252,11 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
     # and drops its pools of server connections and the sessions it keeps open then, so no
-    # request or listener waits on a connection that died while the VM slept; and signals the
-    # node's demo stores check (resume_signals).
+    # request or listener waits on a connection that died while the VM slept.
     from provisa import vm_resume
 
     state._resume_watch_task = spawn_long_lived(
-        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions, resume_signals)),
+        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions)),
         name="resume-watch",
     )
 
@@ -1044,7 +1037,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "one-to-many",
         None,
-        "association",
+        "related",
     ),
     (
         "pets-to-shelter-breed",
@@ -1054,7 +1047,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "name",
         "many-to-one",
         "BREED_INFO",
-        "association",
+        "related",
     ),
     (
         "shelter-breed-to-pets",
@@ -1064,7 +1057,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "breed_name",
         "one-to-many",
         "PETS_OF_BREED",
-        "association",
+        "related",
     ),
     (
         "shelter-assignments-to-employees",
@@ -1074,7 +1067,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         None,
-        "association",
+        "related",
     ),
     (
         "gql_remote__graphql-demo__schedules__employee",
@@ -1084,7 +1077,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         "IS_EMPLOYEE",
-        "association",
+        "related",
     ),
 )
 

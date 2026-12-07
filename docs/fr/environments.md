@@ -1,6 +1,6 @@
 # Environnements {: #environments }
 
-Un environnement est une copie nommée du modèle gouverné d'une organisation. Physiquement, la copie est un schéma PostgreSQL à part : un vrai schéma, sans colonne discriminante ni préfixe. Toute requête de dépôt existante est donc correcte dans un environnement sans être réécrite, et un prédicat oublié ne peut pas rendre les lignes d'un environnement lisibles depuis un autre.
+Un environnement est une copie nommée du modèle gouverné d'une organisation. Physiquement, la copie est un schéma PostgreSQL à part, un vrai schéma sans colonne discriminante ni préfixe. Toute requête de dépôt existante est donc correcte dans un environnement sans être réécrite, et un prédicat oublié ne peut pas rendre les lignes d'un environnement lisibles depuis un autre.
 
 Chaque organisation démarre avec un environnement nommé `prod`. Il ne peut être ni supprimé ni
 renommé. Une requête qui ne nomme aucun environnement est servie par `prod` ; une requête nommant
@@ -13,6 +13,24 @@ Pour remplir un environnement hors production avec des données sûres à utilis
 ## Noms d'environnement {: #environment-names }
 
 Un nom doit correspondre à `[a-z][a-z0-9_]{1,31}` : de deux à trente-deux lettres minuscules, chiffres et tirets bas, en commençant par une lettre. `prod` et les noms commençant par `pg_` sont refusés. La longueur maximale pour une organisation dépend de son propre id. PostgreSQL tronque en silence un identifiant de plus de 63 octets, et la limite protège contre le plus long nom de schéma qu'un environnement dérive.
+
+## Étapes {: #stages }
+
+Chaque environnement déclare l'une de quatre étapes : production, préproduction, test et développement. `prod` démarre en production, et un nouvel environnement démarre en développement. Un nombre quelconque d'environnements peuvent partager une étape, de sorte que vous pouvez exploiter plusieurs environnements de production, un par région par exemple.
+
+Utilisez la préproduction pour un environnement qui reflète la production. Il contient le même modèle, et ses sources sont généralement liées à des miroirs de production. Déboguez-y les incidents de production.
+
+L'étape est une étiquette de reporting et d'affichage. Elle ne change jamais ce que quiconque peut faire. Cela ne vient que des rôles affectés dans l'environnement. Vous voyez l'étape à côté du nom de chaque environnement dans le sélecteur d'environnement. Les rapports d'usage, de santé des requêtes, de refus de politique et de coût peuvent être filtrés et regroupés par étape. Le journal d'audit et les exports de catalogue et de lignage la portent aussi, de sorte qu'un catalogue en aval peut distinguer les actifs de production des autres.
+
+Changez une étape dans la colonne Stage de la page Environments, ou par l'API :
+
+```bash
+curl -X PATCH https://provisa.example.com/admin/orgs/acme/environments/eu_prod \
+  -H 'Content-Type: application/json' \
+  -d '{"stage": "production"}'
+```
+
+Le créateur d'un environnement peut changer son étape, tout comme un administrateur d'organisation. Chaque changement est consigné dans le journal d'audit avec l'étape qu'il a remplacée.
 
 ## Ce qu'emporte une copie {: #what-a-copy-carries }
 
@@ -27,12 +45,7 @@ Chaque table du schéma de l'organisation appartient à exactement une classe. L
 | NEVER_SENSITIVE | org_secrets, user_directory | Jamais copiées |
 | NEVER_RUNTIME | mv_refresh_log, relationship_candidates, admin_audit_log, et d'autres | Jamais copiées |
 
-`SEEDED_AT_CREATION` existe pour résoudre un problème précis. Un nouvel environnement a besoin de
-rôles et d'affectations, faute de quoi il ouvre sans que personne ne puisse agir. Mais une fusion
-ultérieure qui emporterait la ligne `developer` de `prod` écraserait la version restreinte dont une
-branche restreinte pourrait avoir besoin, faisant du chemin de revue la voie d'escalade. Les rôles
-et les affectations voyagent donc une seule fois, à la création, et deviennent ensuite la réponse
-propre à chaque environnement.
+`SEEDED_AT_CREATION` existe parce qu'un nouvel environnement a besoin de rôles et d'affectations, faute de quoi il ouvre sans que personne ne puisse agir. Les rôles et les affectations voyagent donc une seule fois, à la création, et ensuite chaque environnement garde les siens. Une fusion ultérieure n'emporte jamais les affectations de `prod` dans une branche, ni celles d'une branche dans `prod`. Qui détient quel rôle dans un environnement reste la décision de cet environnement.
 
 ## Liaisons {: #bindings }
 
@@ -49,7 +62,7 @@ Une fusion ou un déploiement ne transporte aucune connexion, donc une source qu
 
 ## La projection git {: #the-git-projection }
 
-Chaque écriture dans le modèle commite le résultat sur la branche git de l'environnement. Déployer un arbre demande un appel explicite : une pull request fusionnée sur l'hébergeur git ne se déploie pas d'elle-même.
+Chaque écriture dans le modèle commite le résultat sur la branche git de l'environnement. Déployer un arbre demande un appel explicite. Une pull request fusionnée sur l'hébergeur git ne se déploie pas d'elle-même.
 
 Chaque entité a un fichier. Le chemin est l'adresse `provisa://` de l'entité sans le schéma ni l'organisation : `provisa://acme/sales/tables/Order` devient `sales/tables/Order.yaml`. Les sources vont dans `sources/`, les commands dans `commands/` et les métriques dans `metrics/`. Les lignes enfants qui dépendent d'un parent (colonnes, relations, règles RLS) sont écrites dans le fichier du parent, sans fichier propre.
 
@@ -98,34 +111,36 @@ Un pull est refusé quand les deux lignes ont **divergé**, c'est-à-dire que ch
 
 ## Historique {: #history }
 
-Chaque déploiement fait avancer le curseur de l'environnement sur sa propre ligne de commits. Annuler recule d'un commit, et rétablir avance de nouveau vers le point de départ de l'annulation. Aucun des deux ne supprime de commit : reculer ajoute une position et laisse l'historique intact.
+Chaque déploiement fait avancer le curseur de l'environnement sur sa propre ligne de commits. Annuler recule d'un commit, et rétablir avance de nouveau vers le point de départ de l'annulation. Aucun des deux ne supprime de commit. Reculer ajoute une position et laisse l'historique intact.
 
 Une branche est amorcée à la pointe de l'environnement dont elle est issue : une annulation
 s'arrête donc à ce point d'amorçage et ne s'aventure pas sur les commits de l'environnement parent.
 
-Les indicateurs `can_undo` et `can_redo` accompagnent la réponse de la liste des environnements. Tous deux valent `false` quand la projection ne contient pas le commit que nomme le plan de contrôle, un état que la conception admet et appelle **dérivé**. Un nœud dont le stockage de dépôt n'a jamais reçu un commit donné liste toujours ses environnements ; seules les réponses d'historique changent.
+Les indicateurs `can_undo` et `can_redo` accompagnent la réponse de la liste des environnements. Tous deux valent `false` quand la projection ne contient pas le commit que nomme le magasin du modèle, un état que la conception admet et appelle **dérivé**. Un nœud dont le stockage de dépôt n'a jamais reçu un commit donné liste toujours ses environnements ; seules les réponses d'historique changent.
 
 ## Autorisation {: #authorization }
 
-Les environnements sont régis par deux droits. Aucun des deux n'appartient à un analyste par défaut
-.
+Ce que vous pouvez faire dans un environnement ne vient que des rôles qui vous y sont affectés. Les rôles et leurs affectations résident dans le schéma propre à chaque environnement : affecter quelqu'un comme Developer dans `dev` ne lui donne rien dans `prod`. Aucun environnement n'ajoute, ne retire ni ne remplace un droit. Les rôles standard signifient la même chose partout.
 
-| Droit | Qui le détient (à l'amorçage) | Ce qu'il régit |
+Façonnez `prod` par affectation. Un membre qui ne doit ni écrire de données ni modifier le modèle en production y détient Analyst et détient Developer dans ses propres environnements. Un pipeline qui écrit en production détient Data writer dans `prod` uniquement. Dans `prod`, les membres, les affectations de rôles et de droits, les connexions, les identifiants et les métadonnées métier sont modifiés directement par quiconque détient le droit. La structure du modèle et la politique d'accès arrivent généralement par fusion ou par déploiement, mais un détenteur du droit peut aussi les modifier dans `prod`.
+
+Quatre droits régissent les environnements eux-mêmes.
+
+| Droit | Qui le détient (rôles standard) | Ce qu'il régit |
 | --- | --- | --- |
-| `environment_management` | org_admin, developer | Créer et supprimer des environnements |
-| `environment_switch` | org_admin, developer | Être servi par un environnement autre que prod |
+| `environment_switch` | Viewer, et donc chaque rôle standard bâti dessus | Être servi par un environnement autre que `prod` |
+| `environment_owned_management` | Developer | Créer un environnement, et supprimer ou changer l'étape d'un environnement que vous avez créé |
+| `environment_management` | Org admin | Créer, supprimer et protéger tout environnement |
+| `environment_data` | Org admin | Les choix de données d'un environnement, comme son mode de données et ses liaisons de sources |
 
-`prod` ne demande aucun droit. C'est lui qui sert une requête ne nommant aucun environnement, et le refuser reviendrait à refuser toutes les requêtes.
+`prod` ne demande aucun droit. Il sert chaque requête qui ne nomme aucun environnement, et le refuser reviendrait à refuser toutes les requêtes.
 
-La vérification a lieu là où l'environnement est choisi, avant d'atteindre la moindre route. Un membre sans `environment_switch` est refusé sur toutes les surfaces à la fois (HTTP, GraphQL, SQL et les protocoles filaires), car l'environnement est lié dans le middleware et non dans chaque gestionnaire.
+La vérification a lieu là où l'environnement est choisi, avant d'atteindre la moindre route. Comme l'environnement est lié dans le middleware, une seule vérification couvre HTTP, GraphQL, SQL et les protocoles filaires à la fois. Une connexion qui ne détient aucun rôle dans l'environnement qu'elle nomme y est refusée ; les environnements dans lesquels vous pouvez basculer sont donc ceux où vous avez une affectation.
 
-Un analyste ne portant aucun droit d'environnement peut interroger `prod` et ne voit pas le
-sélecteur d'environnement. Un prestataire à qui l'on accorde le rôle d'analyste ne voit aucune
-surface d'environnements et ne peut ni créer ni rejoindre un environnement autre que la production.
 
 ### Autorité du propriétaire d'un environnement {: #environment-owner-authority }
 
-Créer un environnement est le seul moyen pour un membre en lecture seule d'obtenir des droits de modification du modèle. Dans un environnement qu'il a créé, le créateur détient les capacités du rôle `developer`, moins les droits sur les données (`write`, `full_results`, `usage`) : des droits pour construire le modèle, sans droits sur les données.
+Dans un environnement que vous avez créé, vous détenez les capacités du rôle Developer quels que soient les rôles qui vous y sont affectés, moins `usage`. Cela vous permet de construire le modèle dans votre propre branche. L'interrogation, l'écriture et les résultats complets ne viennent que des rôles qui vous sont affectés dans cet environnement.
 
 L'octroi est dérivé d'`environments.created_by` au moment de l'autorisation, jamais écrit dans une
 table d'octrois. Supprimer l'environnement le retire du même geste.

@@ -70,7 +70,7 @@ def regions_tier(
     try:
         registry.push(bundle)
         bundles = work / "data" / "demo-bundles"
-        synced = registry.sync(demo, bundles)
+        synced = registry.start_stores(demo, bundles)
         assert synced.returncode == 0, f"{synced.stdout}\n{synced.stderr}"
         control_plane = stack.url(stack.engine_port, "provisa", "+psycopg")
         server = IsolatedServer(
@@ -99,7 +99,6 @@ def regions_tier(
                 "REDIS_URL": f"redis://127.0.0.1:{stack.redis_port}/0",
                 "PROVISA_SANDBOX_TIER": "true",
                 "PROVISA_DEMO_BUNDLES": demo,
-                "PROVISA_DEMO_REGISTRY": registry.url,
                 "PROVISA_DATA_DIR": str(work / "data"),
                 **(env or {}),
             },

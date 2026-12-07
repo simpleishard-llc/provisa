@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import contextlib
 import threading
 import time
 from typing import Any
@@ -37,7 +38,19 @@ from provisa.core.ir_types import interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
 from provisa.federation.land_guard import LandGuard
-from provisa.federation.pg_quoting import pg_ident, pg_lit
+import sqlglot.expressions as exp
+
+from provisa.federation.pg_quoting import (
+    drop_foreign_table_ddl,
+    fdw_server_ddl,
+    fdw_user_mapping_ddl,
+    import_foreign_schema_ddl,
+    pg_create_schema,
+    pg_ident,
+    pg_lit,
+    pg_table,
+)
+from provisa.federation.sql_nodes import column, placeholders, schema as schema_node, select_all
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
@@ -401,6 +414,22 @@ def _install_raise_function(con: Any) -> None:
         cur.close()
 
 
+def pg_sql(node: exp.Expr) -> str:
+    """``node`` written for PostgreSQL, where the engine's driver executes it (REQ-913)."""
+    return node.sql("postgres")
+
+
+def _insert_values(schema: str, table: str, names: list[str]) -> exp.Insert:
+    """``INSERT INTO "schema"."table" ("a", ...) VALUES (%s, ...)``: one bound row."""
+    values = exp.Values(expressions=[placeholders(len(names))])
+    return exp.Insert(this=schema_node(pg_table(schema, table), names), expression=values)
+
+
+def _bound_equal(names: list[str]) -> exp.Expr:
+    """``"a" = %s AND "b" = %s ...``: each of ``names`` equal to a bound value."""
+    return exp.and_(*(exp.EQ(this=column(n), expression=exp.Placeholder()) for n in names))
+
+
 class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # Class-level default so _get_adbc_pool's `self._adbc_pool is None` check is well-defined even
     # for an instance built via __new__ without __init__ running (the Arrow-transport unit tests
@@ -533,6 +562,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 self._raw_attached.add(source.id)
             cols = ", ".join(f"{pg_ident(n)} {t}" for n, t in source.columns)
             ft = pg_ident(f"{details['server']}__{source.table_name}")
+            # REQ-913: writer, SQLGlot reads CREATE FOREIGN TABLE only as a command; names pg_ident.
             cur.execute(
                 f"CREATE FOREIGN TABLE IF NOT EXISTS {ft} ({cols}) "
                 f"SERVER {pg_ident(details['server'])} {details['table_options']}"
@@ -548,7 +578,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         """Expose ``remote`` (a relation expression) as the source's live view, at the name the
         engine route's physical SQL reads."""
         # REQ-1730: the ENGINE route's own physical SQL, on this catalog-incapable engine, folds
-        # catalog.schema into one schema segment (fold_catalog_into_schema, provisa/compiler/
+        # catalog.schema into one schema segment (catalog_folded_into_schema, provisa/compiler/
         # sql_rewrite.py) — "{source_to_catalog(source_id)}_{schema_name}" — because two sources
         # whose registered tables share a bare schema_name (e.g. two elasticsearch-type sources
         # both reporting "default") would otherwise collide once the catalog segment vanished.
@@ -620,17 +650,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         for i, credential in enumerate(table.credentials):
             options = s3_secret_options(credential)
             server = f"_dbx_{source.id}_{i}"
-            cur.execute(
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} TYPE 's3' FOREIGN DATA WRAPPER duckdb"
-            )
+            cur.execute(fdw_server_ddl(server, "duckdb", server_type="s3"))
             self._set_server_options(
                 cur,
                 server,
                 {k.lower(): v for k, v in options.items() if k in ("SCOPE", "REGION")},
             )
-            cur.execute(
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
-            )
+            cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(
                 cur,
                 server,
@@ -840,7 +866,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             try:
                 self._ensure_table(cur, schema, table, columns, pk)
                 if landing_shape == REPLACE:
-                    cur.execute(f"DELETE FROM {pg_ident(schema, table)}")
+                    cur.execute(pg_sql(exp.delete(pg_table(schema, table))))
                     self._insert_rows(cur, schema, table, names, rows)
                 elif landing_shape == APPEND:
                     if pk:
@@ -866,12 +892,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> None:
         if not rows:
             return
-        cols_sql = ", ".join(pg_ident(n) for n in names)
-        placeholders = ", ".join(["%s"] * len(names))
         values = [tuple(r.get(n) for n in names) for r in rows]
-        cur.executemany(
-            f"INSERT INTO {pg_ident(schema, table)} ({cols_sql}) VALUES ({placeholders})", values
-        )
+        cur.executemany(pg_sql(_insert_values(schema, table, names)), values)
 
     def _upsert_rows(
         self,
@@ -884,18 +906,25 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> None:
         if not rows:
             return
-        cols_sql = ", ".join(pg_ident(n) for n in names)
-        placeholders = ", ".join(["%s"] * len(names))
-        conflict_cols = ", ".join(pg_ident(c) for c in pk)
         update_cols = [n for n in names if n not in pk]
-        set_sql = ", ".join(f"{pg_ident(n)} = EXCLUDED.{pg_ident(n)}" for n in update_cols)
-        do_update = f"DO UPDATE SET {set_sql}" if update_cols else "DO NOTHING"
-        values = [tuple(r.get(n) for n in names) for r in rows]
-        cur.executemany(
-            f"INSERT INTO {pg_ident(schema, table)} ({cols_sql}) VALUES ({placeholders}) "
-            f"ON CONFLICT ({conflict_cols}) {do_update}",
-            values,
+        conflict = exp.OnConflict(
+            conflict_keys=[exp.Ordered(this=column(c)) for c in pk],
+            action=exp.var("DO UPDATE" if update_cols else "DO NOTHING"),
+            expressions=[
+                exp.EQ(
+                    this=column(n),
+                    expression=exp.Column(
+                        this=exp.to_identifier(n, quoted=True), table=exp.to_identifier("EXCLUDED")
+                    ),
+                )
+                for n in update_cols
+            ]
+            or None,
         )
+        insert = _insert_values(schema, table, names)
+        insert.set("conflict", conflict)
+        values = [tuple(r.get(n) for n in names) for r in rows]
+        cur.executemany(pg_sql(insert), values)
 
     # -- engine-side replica build (the copy itself is replica_target.pg_statement_copy) ------
 
@@ -934,9 +963,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             assert row is not None  # a scalar function: always exactly one row
             if row[0] is None:
                 cur.execute(
-                    f"IMPORT FOREIGN SCHEMA {pg_ident(details['remote_schema'])} "
-                    f"LIMIT TO ({pg_ident(table_name)}) FROM SERVER {pg_ident(details['server'])} "
-                    f"INTO {pg_ident(local)}"
+                    import_foreign_schema_ddl(
+                        details["remote_schema"], details["server"], local, [table_name]
+                    )
                 )
         finally:
             if not in_transaction:
@@ -990,26 +1019,23 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         names = [name for name, _ in columns]
         self._ensure_table(cur, schema, table, columns, pk_columns)
         counts: dict[str, Any] = {"upsert": 0, "delete": 0, "unchanged": []}
-        key_where = " AND ".join(f"{pg_ident(c)} = %s" for c in pk_columns)
+        target = pg_table(schema, table)
+        key_where = _bound_equal(pk_columns)
+        held_sql = pg_sql(select_all(target.copy()).where(key_where.copy()))
+        delete_by_key = pg_sql(exp.delete(target.copy()).where(key_where.copy()))
 
         def _held(row: dict) -> Any:
-            cur.execute(
-                f"SELECT * FROM {pg_ident(schema, table)} WHERE {key_where}",
-                tuple(row.get(c) for c in pk_columns),
-            )
+            cur.execute(held_sql, tuple(row.get(c) for c in pk_columns))
             return cur.fetchone()
 
         for match in delete_where or ():
-            where = " AND ".join(f"{pg_ident(c)} = %s" for c in match)
             cur.execute(
-                f"DELETE FROM {pg_ident(schema, table)} WHERE {where}", tuple(match.values())
+                pg_sql(exp.delete(target.copy()).where(_bound_equal(list(match)))),
+                tuple(match.values()),
             )
         for position, ev in enumerate(events):
             if ev.operation.lower() == "delete":
-                cur.execute(
-                    f"DELETE FROM {pg_ident(schema, table)} WHERE {key_where}",
-                    tuple(ev.row.get(c) for c in pk_columns),
-                )
+                cur.execute(delete_by_key, tuple(ev.row.get(c) for c in pk_columns))
                 counts["delete"] += 1
             else:
                 held = _held(ev.row) if report_unchanged else None
@@ -1135,21 +1161,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         cur.execute("SELECT pg_advisory_lock(%s)", (self._REGION_ATTACH_LOCK_KEY,))
         try:
             cur.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw")
-            cur.execute(
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER postgres_fdw "
-                "OPTIONS (updatable 'false')"
-            )
+            cur.execute(fdw_server_ddl(server, "postgres_fdw", [("updatable", "false")]))
             self._set_server_options(cur, server, options)
-            cur.execute(
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
-            )
+            cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(cur, server, user)
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local)}")
-            cur.execute(f"DROP FOREIGN TABLE IF EXISTS {pg_ident(local, table)}")
-            cur.execute(
-                f"IMPORT FOREIGN SCHEMA {pg_ident(schema)} LIMIT TO ({pg_ident(table)}) "
-                f"FROM SERVER {pg_ident(server)} INTO {pg_ident(local)}"
-            )
+            cur.execute(pg_create_schema(local))
+            cur.execute(drop_foreign_table_ddl(local, table))
+            cur.execute(import_foreign_schema_ddl(schema, server, local, [table]))
         finally:
             cur.execute("SELECT pg_advisory_unlock(%s)", (self._REGION_ATTACH_LOCK_KEY,))
         return self.ensure_materialize_attached(), local, table
@@ -1204,6 +1222,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         """The psycopg2 connection — the backend's cache terminal issues CREATE TABLE/INSERT through
         its ``cursor()`` into the materialization store (this Postgres)."""
         return self._con
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     # -- execution -------------------------------------------------------------
 

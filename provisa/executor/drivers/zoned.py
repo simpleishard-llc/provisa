@@ -26,6 +26,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from provisa.core.ir_types import interval_value
+from provisa.transpiler.bind_style import NUMERIC, BoundStatement, zoned_select
 
 # The ODBC SQL type of SQL Server's datetimeoffset.
 SQL_SS_TIMESTAMPOFFSET = -155
@@ -78,44 +79,37 @@ def _oracle_output_type(cursor: Any, metadata: Any) -> Any:
     return None
 
 
-#: The relation a statement with a zoned column is read from, and its columns' names in it.
-_ZONED_FROM, _ZONED_COLUMN = "provisa_zoned", "c{}"
-
-
-def _zoned_select(sql: str, description: Any) -> str | None:
-    """``sql`` with each TIMESTAMP WITH TIME ZONE column of its result (``description``) cast to
-    TIMESTAMP WITH LOCAL TIME ZONE, in the database; None when it has none. Its columns are named
-    in a subquery factoring, so a column named by an expression is read as any other."""
+def instants_statement(
+    cursor: Any,  # noqa: ANN401 — an oracledb cursor
+    statement: BoundStatement,
+) -> tuple[BoundStatement, Any]:
+    """The statement to run for ``statement`` so a TIMESTAMP WITH TIME ZONE column is read as its
+    instant, and its described result (None for one that answers no rows): it is parsed on
+    ``cursor`` (its result's columns described, nothing run), and one with such a column is
+    written again from its tree inside the zoned select (``bind_style.zoned_select``, REQ-913),
+    any other as given."""
     import oracledb  # pyright: ignore[reportMissingImports]
 
-    zoned = [d.type_code is oracledb.DB_TYPE_TIMESTAMP_TZ for d in description]
-    if not any(zoned):
-        return None
-    names = [_ZONED_COLUMN.format(i) for i in range(len(description))]
-    items = ", ".join(
-        f"CAST({name} AS TIMESTAMP WITH LOCAL TIME ZONE) AS {name}" if is_zoned else name
-        for name, is_zoned in zip(names, zoned)
-    )
-    return f"WITH {_ZONED_FROM} ({', '.join(names)}) AS ({sql}) SELECT {items} FROM {_ZONED_FROM}"
-
-
-def instants_statement(cursor: Any, sql: str) -> tuple[str, Any]:
-    """The statement to run for ``sql`` so a TIMESTAMP WITH TIME ZONE column is read as its
-    instant, and ``sql``'s described result (None for one that answers no rows): ``sql`` is parsed
-    on ``cursor`` (its result's columns described, nothing run), and one with such a column is
-    given with the column cast in the database (:func:`_zoned_select`), any other as given."""
-    cursor.parse(sql)
+    cursor.parse(statement.text)
     described = cursor.description
-    cast = _zoned_select(sql, described) if described else None
-    return (sql if cast is None else cast), described
+    if not described:
+        return statement, described
+    zoned = [d.type_code is oracledb.DB_TYPE_TIMESTAMP_TZ for d in described]
+    if not any(zoned):
+        return statement, described
+    return statement.wrapped(lambda tree: zoned_select(tree, zoned)), described
 
 
-def execute_instants(cursor: Any, sql: str, bound: Any, **kw: Any) -> list[str] | None:
-    """Run ``sql`` on ``cursor`` once, as :func:`instants_statement` gives it. The result's
+def execute_instants(
+    cursor: Any,  # noqa: ANN401 — an oracledb cursor
+    statement: BoundStatement,
+    **kw: Any,  # noqa: ANN401 — the cursor's own execute options
+) -> list[str] | None:
+    """Run ``statement`` on ``cursor`` once, as :func:`instants_statement` gives it. The result's
     column names as the statement gives them (lower case), or None for a statement that answers
     no rows."""
-    statement, described = instants_statement(cursor, sql)
-    cursor.execute(statement, bound, **kw)
+    run, described = instants_statement(cursor, statement)
+    cursor.execute(*run.args(NUMERIC), **kw)
     return None if not described else [d.name.lower() for d in described]
 
 

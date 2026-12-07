@@ -30,6 +30,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import contextlib
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -38,7 +39,19 @@ from typing import Any, Protocol, TypeVar
 import duckdb
 
 from provisa.federation.duckdb_extensions import load_extension
-from provisa.federation.duckdb_quoting import ident, lit
+import sqlglot.expressions as exp
+
+from provisa.federation.duckdb_quoting import (
+    attach,
+    attach_option,
+    configure_pool,
+    create_schema,
+    ident,
+    lit,
+    literal_node,
+    secret_ddl,
+    table_node,
+)
 from provisa.federation.file_locks import ReadersWriterGate
 from provisa.executor.drivers.duckdb_arrow import LOSSLESS_ARROW, answered_batches, arrow_rows
 from provisa.executor.result import ArrowResult, ArrowStreamResult, QueryResult, ResultStream
@@ -67,8 +80,17 @@ def _tz_name(zone: StatementZone) -> str | None:
     return zone.name
 
 
+def _read_only_postgres() -> list[Any]:
+    """``(TYPE postgres, READ_ONLY)``: the options of a read-only Postgres attach."""
+    return [attach_option("TYPE", "postgres"), attach_option("READ_ONLY")]
+
+
 def _set_zone(zone: str) -> str:
-    return "SET SESSION TimeZone = '" + zone.replace("'", "''") + "'"
+    """``SET SESSION TimeZone = 'zone'``: SQLGlot's Set node, written for DuckDB (REQ-913)."""
+    import sqlglot.expressions as exp
+
+    item = exp.SetItem(this=exp.column("TimeZone").eq(literal_node(zone)), kind="SESSION")
+    return exp.Set(expressions=[item]).sql("duckdb", normalize_functions=False)
 
 
 _T = TypeVar("_T")
@@ -191,6 +213,11 @@ def _store_ref(match: re.Match[str]) -> tuple[str, str]:
 _LOCAL_STORE_SCHEMA = "_mat_store_local"
 
 
+def _duck_sql(node: exp.Expr) -> str:
+    """``node`` written for DuckDB, where this engine executes it (REQ-913)."""
+    return node.sql("duckdb", normalize_functions=False)
+
+
 def _local_store_name(schema: str, table: str) -> str:
     """The local table a `mat_store.<schema>.<table>` read is served from on this connection."""
     return ident(_LOCAL_STORE_SCHEMA, f"{schema}__{table}")
@@ -249,23 +276,31 @@ def named_write_conflict() -> Iterator[None]:
         raise WriteConflict(first) from exc
 
 
-def _typed_back(schema: Any) -> str:
+def _typed_back(schema: Any) -> exp.Star:
     """The select list copying a store table from its Arrow: ``*``, each column the broker sent
     as its text for want of an Arrow type (materialize_broker.zoned_times_as_text) cast back to
-    its own type."""
+    its own type (SQLGlot's star with replacements)."""
     from provisa.federation.materialize_broker import ZONED_TIME_TYPE
 
     back = [
-        (f.name, f.metadata[ZONED_TIME_TYPE].decode())
+        exp.alias_(
+            exp.cast(
+                exp.column(f.name, quoted=True),
+                exp.DataType.build(f.metadata[ZONED_TIME_TYPE].decode(), dialect="duckdb"),
+            ),
+            f.name,
+            quoted=True,
+        )
         for f in schema
         if f.metadata and ZONED_TIME_TYPE in f.metadata
     ]
-    if not back:
-        return "*"
+    return exp.Star(replace=back) if back else exp.Star()
 
-    return (
-        "* REPLACE (" + ", ".join(f"CAST({ident(n)} AS {k}) AS {ident(n)}" for n, k in back) + ")"
-    )
+
+def _local_store_table(schema: str, table: str) -> exp.Table:
+    """:func:`_local_store_name` as a table node."""
+    # naming-ok: the connection-local copy of a store table, as _local_store_name names it
+    return exp.table_(f"{schema}__{table}", db=_LOCAL_STORE_SCHEMA, quoted=True)
 
 
 #: The target of a cast naming a schema and no catalog.
@@ -506,10 +541,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if catalog not in self._phys_catalogs:
             # A writable in-memory catalog so the 3-part physical name resolves (an ATTACHed remote
             # DB is read-only and cannot host the schema/view the compiler references).
-            self._on_instance(f"ATTACH ':memory:' AS {ident(catalog)}")
+            self._on_instance(attach(":memory:", catalog))
             self._phys_catalogs.add(catalog)
             self._attach_source[catalog] = source.id
-        self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(catalog, source.schema_name)}")
+        self._on_instance(create_schema(catalog, source.schema_name))
         return ident(catalog, source.schema_name, source.table_name)
 
     def attach_source(self, source: Any) -> None:
@@ -628,9 +663,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         with self._catalog_gate.write():
             for alias in sorted(self._raw_attached):
                 try:
-                    self._on_instance(
-                        f"SELECT 1 FROM {ident(alias, '__provisa_probe__', 'x')} LIMIT 0"
+                    probe = exp.select(exp.Literal.number(1)).from_(
+                        table_node(alias, "__provisa_probe__", "x")
                     )
+                    self._on_instance(probe.limit(0).sql("duckdb", normalize_functions=False))
                 except duckdb.IOException as exc:
                     self._on_instance(f"DETACH {ident(alias)}")
                     self._raw_attached.discard(alias)
@@ -648,13 +684,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
     def _bring_back(self, duck_sql: str) -> None:
         """ATTACH again each set-aside source ``duck_sql`` reads (by any catalog it is read
         under); one whose server still does not answer refuses the statement by its name."""
-        for alias, attach in list(self._unreachable.items()):
+        for alias, statement in list(self._unreachable.items()):
             source_id = self._attach_source[alias]
             catalogs = [c for c, sid in self._attach_source.items() if sid == source_id]
             if not any(ident(c).lower() in duck_sql.lower() for c in catalogs):
                 continue
             try:
-                self._on_instance(attach)
+                self._on_instance(statement)
             except duckdb.IOException as exc:
                 log.warning("source %s is still unreachable: %s", source_id, exc)
                 raise SourceUnreachable(source_id) from exc
@@ -685,10 +721,8 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
         table = resolve_databricks_iceberg_table(source)
         for i, credential in enumerate(table.credentials):
-            options = ", ".join(f"{k} {lit(v)}" for k, v in s3_secret_options(credential).items())
-            self._on_instance(
-                f"CREATE OR REPLACE SECRET {ident(f'_dbx_{source.id}_{i}')} (TYPE s3, {options})"
-            )
+            options = list(s3_secret_options(credential).items())
+            self._on_instance(secret_ddl(f"_dbx_{source.id}_{i}", "s3", options))
         self._on_instance(
             f"CREATE OR REPLACE VIEW {phys} AS SELECT * FROM "
             f"iceberg_scan({lit(table.metadata_location)}{scan_args})"
@@ -771,7 +805,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         cur = self._open_cursor(live_http=True)
         try:
             with request_deadline.cancel_on_deadline(cur.interrupt):
-                rows = cur.execute(f"SELECT name, type FROM read_parquet({lit(url)})").fetchall()
+                scan = exp.Anonymous(this="read_parquet", expressions=[literal_node(url)])
+                listing = exp.select("name", "type").from_(exp.Table(this=scan))
+                rows = cur.execute(listing.sql("duckdb", normalize_functions=False)).fetchall()
         finally:
             close_cursor(cur)
         if not rows:
@@ -912,7 +948,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             # a synthetic lane bound to its store). It gets an attach of its own, named for the
             # catalog it is read under; an environment inheriting the connection shares the one
             # already attached, the ATTACH being the same.
-            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"
+            catalog_alias = f"{raw_alias}__{self._catalog_of(source)}"  # naming-ok: internal DuckDB catalog attach alias
             attach = attach.replace(ident(raw_alias), ident(catalog_alias))
             if (
                 catalog_alias in self._raw_attached
@@ -925,15 +961,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             raw_alias = catalog_alias
         if raw_alias not in self._raw_attached:
             self._on_instance(attach)
-            if "configure_pool" in details:  # REQ-1909: the source's share of its live-read cap
+            pool = details.get("pool_max_connections")
+            if pool is not None:  # REQ-1909: the source's share of its live-read cap
                 # The pool is the catalog's as attached: an environment's own attach is named for
                 # its catalog above, and so is the pool its statement configures.
-                self._on_instance(
-                    details["configure_pool"].replace(
-                        f"catalog_name={lit(details.get('raw_alias', source.id))}",
-                        f"catalog_name={lit(raw_alias)}",
-                    )
-                )
+                self._on_instance(configure_pool(raw_alias, pool))
             self._raw_attached.add(raw_alias)
             self._unreachable.pop(raw_alias, None)
             self._raw_attach_ddl[raw_alias] = attach
@@ -1109,12 +1141,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 "plane: the control plane cannot be attached under its name"
             )
         self._ensure_postgres_loaded()
-        self._on_instance(f"ATTACH {lit(dsn)} AS {ident(catalog)} (TYPE postgres, READ_ONLY)")
+        self._on_instance(attach(dsn, catalog, *_read_only_postgres()))
         if max_connections is not None:
-            self._on_instance(
-                f"FROM postgres_configure_pool(catalog_name={lit(catalog)}, "
-                f"max_connections={int(max_connections)}, acquire_mode='wait')"
-            )
+            self._on_instance(configure_pool(catalog, int(max_connections)))
 
     def attach_region_ops(
         self, catalog: str, schema: str, stores: dict[str, str], views: dict[str, str]
@@ -1127,12 +1156,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._ensure_postgres_loaded()
         for alias, dsn in stores.items():
             if alias not in self._region_stores_attached:
-                self._on_instance(f"ATTACH {lit(dsn)} AS {ident(alias)} (TYPE postgres, READ_ONLY)")
+                self._on_instance(attach(dsn, alias, *_read_only_postgres()))
                 self._region_stores_attached.add(alias)
         if catalog not in self._phys_catalogs:
-            self._on_instance(f"ATTACH ':memory:' AS {ident(catalog)}")
+            self._on_instance(attach(":memory:", catalog))
             self._phys_catalogs.add(catalog)
-        self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(catalog, schema)}")
+        self._on_instance(create_schema(catalog, schema))
         for name, select in views.items():
             self._on_instance(f"CREATE OR REPLACE VIEW {ident(catalog, schema, name)} AS {select}")
 
@@ -1254,7 +1283,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                     # A Postgres store loads the extension with its settings too (#241).
                     self._load_extension(store_type)
                 self._on_instance(
-                    f"ATTACH {lit(str(target))} AS {self._MAT_STORE} (TYPE {store_type})"
+                    attach(str(target), self._MAT_STORE, attach_option("TYPE", store_type))
                 )
             self._store_attached = True
             self._attached_store_dsn = dsn
@@ -1278,7 +1307,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._load_extension("motherduck")
             self._ext_loaded.add("motherduck")
         self._sign_in_motherduck_as(token, "The materialize store")
-        self._on_instance(f"ATTACH {lit('md:' + url.database)} AS {self._MAT_STORE}")
+        self._on_instance(attach("md:" + url.database, self._MAT_STORE))
         self._store_broker = EngineAttachedStore(self._con, self._listing)
 
     def region_table_address(self, name: str, schema: str, table: str) -> tuple[str, str, str]:
@@ -1318,7 +1347,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 # A Postgres store loads the extension with its settings too (#241).
                 self._load_extension(store_type)
             self._on_instance(
-                f"ATTACH {lit(_attach_url(url))} AS {ident(alias)} (TYPE {store_type}, READ_ONLY)"
+                attach(
+                    _attach_url(url),
+                    alias,
+                    attach_option("TYPE", store_type),
+                    attach_option("READ_ONLY"),
+                )
             )
             self._region_stores.add(alias)
         return alias
@@ -1328,6 +1362,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """The underlying DuckDB connection — the backend's cache terminal writes the API-result
         cache through it against ``mat_store.*``, landing in the store (not DuckDB's own storage)."""
         return self._con
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     async def reconcile_replica(
         self,
@@ -1571,19 +1611,21 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         if not refs:
             return duck_sql
         with self._store_relation_lock:
-            self._on_instance(f"CREATE SCHEMA IF NOT EXISTS {ident(_LOCAL_STORE_SCHEMA)}")
+            self._on_instance(create_schema(_LOCAL_STORE_SCHEMA))
             for schema, table in refs:
-                self._copy_store_table(schema, table, _local_store_name(schema, table))
+                self._copy_store_table(schema, table)
         return _MAT_STORE_REF.sub(lambda m: _local_store_name(*_store_ref(m)), duck_sql)
 
-    def _copy_store_table(self, schema: str, table: str, target: str) -> None:
+    def _copy_store_table(self, schema: str, table: str) -> None:
         """Make `target` on this connection current with the store's `schema.table` (lock held).
 
         Copies only when the store changed since this target was last copied: the broker returns
         the store-file canary its read was current as of, and any process's write changes it.
         Re-copying the whole table on every statement made a landed 1M-row table cost a full copy
         per query (live on the perf bench: large_federated_join spent its 120s budget copying)."""
-        if self._store_copy_canary.get(target) == self._store_broker.canary():
+        target = _local_store_table(schema, table)
+        key = _local_store_name(schema, table)
+        if self._store_copy_canary.get(key) == self._store_broker.canary():
             return
         arrow_tbl, canary = self._store_broker.fetch_arrow(schema, table)
         reg_name = f"_matbroker_{table}"
@@ -1597,19 +1639,20 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         try:
             cur.register(reg_name, arrow_tbl)
             try:
-                cur.execute(
-                    f"CREATE OR REPLACE TABLE {target} AS SELECT {_typed_back(arrow_tbl.schema)} "
-                    f"FROM {ident(reg_name)}"
+                copy = exp.select(_typed_back(arrow_tbl.schema)).from_(
+                    exp.table_(reg_name, quoted=True)
                 )
+                created = exp.Create(this=target, kind="TABLE", replace=True, expression=copy)
+                cur.execute(_duck_sql(created))
             finally:
                 cur.unregister(reg_name)
             if is_replicas_schema(schema):
                 self._index_replica_vectors(cur, target, f"{schema}__{table}")
         finally:
             close_cursor(cur)
-        self._store_copy_canary[target] = canary
+        self._store_copy_canary[key] = canary
 
-    def _index_replica_vectors(self, cur: Any, target: str, name: str) -> None:
+    def _index_replica_vectors(self, cur: Any, target: exp.Table, name: str) -> None:
         """REQ-424: index each embedding column of the copied replica ``target`` with HNSW for
         cosine distance, so a top-k search reads the index. A replica holds an embedding as
         ``FLOAT[]`` (``ir_types.Embedding``) and nothing else as a float list; the column is
@@ -1617,29 +1660,43 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         naming it. A column with no vector has nothing to index."""
         # DESCRIBE binds the one table: a catalog listing (information_schema) would read every
         # attached database, and fail on any whose server is down.
-        columns = [
-            row[0] for row in cur.execute(f"DESCRIBE {target}").fetchall() if row[1] == "FLOAT[]"
-        ]
+        described = cur.execute(_duck_sql(exp.Describe(this=target.copy()))).fetchall()
+        columns = [row[0] for row in described if row[1] == "FLOAT[]"]
         if not columns:
             return
         if "vss" not in self._ext_loaded:
             load_extension(cur, "vss")
             self._ext_loaded.add("vss")
         for column in columns:
-            quoted = ident(column)
-            found = engine_memory.first_row(
-                cur.execute(
-                    f"SELECT len({quoted}) FROM {target} WHERE {quoted} IS NOT NULL LIMIT 1"
-                )
+            vector = exp.column(column, quoted=True)
+            length = (
+                exp.select(exp.Length(this=vector.copy()))
+                .from_(target.copy())
+                .where(exp.Not(this=exp.Is(this=vector.copy(), expression=exp.null())))
+                .limit(1)
             )
+            found = engine_memory.first_row(cur.execute(_duck_sql(length)))
             if found is None:
                 continue
-            cur.execute(f"ALTER TABLE {target} ALTER {quoted} TYPE FLOAT[{int(found[0])}]")
+            fixed = exp.DataType.build(f"FLOAT[{int(found[0])}]", dialect="duckdb")
+            retyped = exp.AlterColumn(this=exp.to_identifier(column, quoted=True), dtype=fixed)
+            cur.execute(_duck_sql(exp.Alter(this=target.copy(), kind="TABLE", actions=[retyped])))
             index = "hnsw__" + hashlib.sha256(f"{name}.{column}".encode()).hexdigest()[:24]
-            cur.execute(
-                f"CREATE INDEX {ident(index)} ON {target} USING HNSW ({quoted}) "
-                "WITH (metric = 'cosine')"
+            # An HNSW index for cosine distance: SQLGlot's index parameters USING and WITH.
+            hnsw = exp.IndexParameters(
+                using=exp.var("HNSW"),
+                columns=[vector.copy()],
+                with_storage=[
+                    exp.Property(this=exp.var("metric"), value=exp.Literal.string("cosine"))
+                ],
             )
+            built = exp.Create(
+                this=exp.Index(
+                    this=exp.to_identifier(index, quoted=True), table=target.copy(), params=hnsw
+                ),
+                kind="INDEX",
+            )
+            cur.execute(_duck_sql(built))
 
     # -- metadata --------------------------------------------------------------
 

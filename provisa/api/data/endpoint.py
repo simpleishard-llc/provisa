@@ -45,6 +45,7 @@ from provisa.core import request_deadline
 from provisa.core.read_refusal import ReadRefused
 from provisa.core.parameter_binding import ParameterBindingRefused
 from provisa.core.statement_warnings import collecting, raised, warn
+from provisa.api.engine_error_names import client_text, client_value
 from provisa.api.errors import ApiError
 from provisa.cache import encoded
 from provisa.cache.middleware import build_cache_headers
@@ -183,7 +184,15 @@ async def compile_endpoint(  # REQ-161, REQ-163
         results = await _compile_only(role_id, request.query, request.variables)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
-    serializable_results = [{**r, "enforcement": asdict(r["enforcement"])} for r in results]
+    # The semantic tree is in-process only (dev_queries.compile_query); the client is given
+    # semantic_sql.
+    serializable_results = [
+        {
+            **{key: value for key, value in r.items() if key != "semantic_tree"},
+            "enforcement": asdict(r["enforcement"]),
+        }
+        for r in results
+    ]
     return JSONResponse({"compiled": serializable_results})
 
 
@@ -211,9 +220,8 @@ async def _handle_normalized(document, ctx, state, variables, role_id):
             force_redirect=True, redirect_format="parquet", threshold=None, role=role_id
         )
         plan = await _govern_and_route_compiled(
-            nt.compiled.sql,
+            nt.compiled.pipeline_statement(),
             role_id,
-            exec_params=nt.compiled.params or None,
             state=state,
             deliver=delivery,
             cache_hint=NO_CACHE_HINT,
@@ -511,7 +519,7 @@ async def graphql_endpoint(  # REQ-001, REQ-002, REQ-043, REQ-047, REQ-049, REQ-
 
     _audit_started = _time.monotonic()
     # What the request's terminal notes for that record: the route(s), the rows, and whether a
-    # statement of the request already wrote its own row (an action field).
+    # statement of the request already wrote its own row (a command field).
     _audit_outcome = bind_request_audit()
     # REQ-1350: one collector for the request: whatever its statements find to say about their
     # answers (an API answer cut at max_pages) goes into extensions.warnings below.
@@ -724,9 +732,8 @@ async def _execute_one_field(  # REQ-027, REQ-028, REQ-029, REQ-137, REQ-140, RE
         "session_props": query_session_props,
     }
     plan = await _govern_and_route_compiled(
-        compiled.sql,
+        compiled.pipeline_statement(),
         role_id,
-        exec_params=compiled.params or None,
         deliver=delivery,
         # REQ-1224: a buffered transport — the terminal inlines a result under the threshold and
         # lands one over it. An aggregate's answer is always small.
@@ -852,6 +859,88 @@ def _field_value(answer: Any) -> Any:  # noqa: ANN401 — a FieldAnswer, or None
     return None if answer is None else orjson.Fragment(answer.body)
 
 
+def _without_root_fields(document, sels: list):
+    """``document`` with the root selections ``sels`` removed: the table fields of a query that
+    also holds command fields, for the compiled path, which knows no command field (REQ-205)."""
+    from graphql.language.ast import DocumentNode, SelectionSetNode
+
+    dropped = {id(sel) for sel in sels}
+    definitions = []
+    for defn in document.definitions:
+        if isinstance(defn, OperationDefinitionNode):
+            defn = copy.copy(defn)
+            defn.selection_set = SelectionSetNode(
+                selections=tuple(s for s in defn.selection_set.selections if id(s) not in dropped)
+            )
+        definitions.append(defn)
+    return DocumentNode(definitions=tuple(definitions))
+
+
+def _field_error(field: str, exc: ApiError) -> dict:
+    """A root field's error in the GraphQL ``errors`` list: its message, the field's path, and the
+    error's code and params under ``extensions`` (GraphQL spec, "Errors"). Its text and params are
+    told as a client is told them (REQ-2087): the 200 passes the error-response middleware."""
+    return {
+        "message": client_text(str(exc.detail)),
+        "path": [field],
+        "extensions": {"code": exc.code, "params": client_value(exc.params)},
+    }
+
+
+async def _answer_mixed_fields(  # REQ-205
+    document, command_sels: list, prepared: list, ctx, state, variables, role_id, field_args: dict
+):
+    """A query holding read-command fields and table fields: each root field answered by its own
+    path — the command call for a command field, the ONE compiled pipeline for a table field —
+    and merged into one ``data`` object in document order. A field refused by name is null in
+    ``data`` with its error in ``errors`` naming its path, and the other fields are still
+    answered, as the GraphQL spec places field errors."""
+    from graphql import FieldNode
+
+    commands = {id(sel) for sel in command_sels}
+    compiled_fields = iter(prepared)
+    data: dict = {}
+    errors: list[dict] = []
+    redirects: dict = {}
+    for defn in document.definitions:
+        if not isinstance(defn, OperationDefinitionNode):
+            continue
+        for sel in defn.selection_set.selections:
+            if not isinstance(sel, FieldNode):
+                continue  # as compile_query and _split_action_fields: only a field is a root field
+            if id(sel) in commands:
+                name = sel.name.value
+                try:
+                    data[name] = await _execute_action_field(
+                        name, sel, state, variables, ctx=ctx, role_id=role_id
+                    )
+                except ApiError as exc:
+                    data[name] = None
+                    errors.append(_field_error(name, exc))
+                continue
+            compiled = next(compiled_fields)
+            try:
+                root_field, field_rows, redirect_info, _cached = await _execute_one_field(
+                    compiled, ctx, state, role_id, "json", **field_args
+                )
+            except ApiError as exc:
+                data[compiled.root_field] = None
+                errors.append(_field_error(compiled.root_field, exc))
+                continue
+            _note_field_outcome(field_rows)  # REQ-074: the request's audit row
+            if redirect_info is not None:
+                data[root_field] = None
+                redirects[root_field] = redirect_info
+            else:
+                data[root_field] = _field_value(field_rows)
+    response: dict = {"data": data}
+    if errors:
+        response["errors"] = errors
+    if redirects:
+        response["redirects"] = redirects
+    return DocumentResponse(response, headers=build_cache_headers(None))
+
+
 async def _handle_query(
     document,
     ctx,
@@ -900,6 +989,8 @@ async def _handle_query(
         else request_timeout_setting("graphql")
     )
 
+    # A kept plan is never one with command fields (see where plans are recorded below).
+    command_sels: list = []
     if plan is not None:
         prepared = plan.prepared_copies()
     else:
@@ -950,28 +1041,29 @@ async def _handle_query(
                 raise ApiError(400, "data.address_invalid", str(exc), reason=str(exc)) from exc
             return JSONResponse(content={"data": resolved}, headers=build_cache_headers(None))
 
-        action_sels, regular_names = _split_action_fields(document, state)
+        # REQ-205 (amended 2026-12-05): a command field of a query is a read field, answered by
+        # the command call; it shares the document with table fields, each answered by its own
+        # path and merged in document order (_answer_mixed_fields below).
+        command_sels, regular_names = _split_action_fields(document, state)
 
-        if action_sels and not regular_names:
+        if command_sels and not regular_names:
             data = {}
-            for sel in action_sels:
+            for sel in command_sels:
                 data[sel.name.value] = await _execute_action_field(
                     sel.name.value, sel, state, variables, ctx=ctx, role_id=role_id
                 )
             return JSONResponse(content={"data": data}, headers=build_cache_headers(None))
 
-        if action_sels and regular_names:
-            raise ApiError(
-                400,
-                "data.mixed_action_and_table_queries",
-                "Cannot mix action fields with table queries",
-            )
-
-        prepared = compile_query(document, ctx, variables)
-        if not prepared:
-            raise ApiError(400, "data.no_query_fields", "No query fields found")
-        if plan_request is not None:
-            plan_request.record(directives, copy.deepcopy(prepared))
+        if command_sels:
+            prepared = compile_query(_without_root_fields(document, command_sels), ctx, variables)
+            # Not recorded as a kept plan (REQ-1877): a plan holds compiled table fields only, so
+            # a kept plan of this document would answer it without its command fields.
+        else:
+            prepared = compile_query(document, ctx, variables)
+            if not prepared:
+                raise ApiError(400, "data.no_query_fields", "No query fields found")
+            if plan_request is not None:
+                plan_request.record(directives, copy.deepcopy(prepared))
 
     # REQ-1194/REQ-1224: the X-Provisa-Redirect* headers name a forced delivery, handled by the
     # pipeline's materialize stage like every transport's; without one the field is read as a
@@ -997,6 +1089,32 @@ async def _handle_query(
         "query_session_props": query_session_props,
         "cache_hint": _cache_hint,
     }
+
+    if command_sels:
+        try:
+            with request_deadline.within(_role_timeout) as deadline:
+                async with request_deadline.timing_out(deadline):
+                    return await _answer_mixed_fields(
+                        document,
+                        command_sels,
+                        prepared,
+                        ctx,
+                        state,
+                        variables,
+                        role_id,
+                        _field_args,
+                    )
+        except ReplicaBuilding as exc:
+            raise ApiError(504, "data.replica_building", str(exc), replica=exc.replica)
+        except asyncio.TimeoutError:
+            raise ApiError(
+                504,
+                "data.query_timeout",
+                f"graphql request timed out after {_role_timeout:g}s ({_timeout_setting})",
+                timeout_s=f"{_role_timeout:g}",
+                transport="graphql",
+                setting=_timeout_setting,
+            )
 
     # --- Single root field: preserve existing behavior for binary formats ---
     if len(prepared) == 1:

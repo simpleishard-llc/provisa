@@ -20,11 +20,13 @@ import datetime
 import decimal
 
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult as EngineResult
 from provisa.executor.result import StreamingQueryResult
 from provisa.pgwire.server import ProvisaQueryResult, _infer_bvtype, _tag_from_sql
 from provisa.core.ir_arrow import row_batch
+from tests.bound_statements import engine_args, physical_bound
 from tests.unit.pgwire.result_rows import rows_of
 from buenavista.core import BVType
 
@@ -281,7 +283,9 @@ class TestProvisaSessionEngineStreaming:
             source_id="s",
             dialect="postgres",
             exec_params=[7],
-            physical_sql="SELECT 1",
+            physical_sql="SELECT $1",
+            # REQ-913: the statement's tree, written with the plan's values at execute time.
+            physical_tree=sqlglot.parse_one("SELECT $1", read="postgres"),
             session_hints={"retry_policy": "NONE"},
             stamp=_mint_stamp(),
         )
@@ -292,9 +296,8 @@ class TestProvisaSessionEngineStreaming:
 
         monkeypatch.setattr(_pipeline, "govern_pgwire_plan", _govern)
 
-        def _execute_engine_sync(physical_sql, params, *, session_hints=None, authorization=None):
-            captured["physical_sql"] = physical_sql
-            captured["params"] = params
+        def _execute_engine_sync(statement, *, session_hints=None, authorization=None):
+            captured["physical_sql"], captured["params"] = engine_args(statement)
             captured["session_hints"] = session_hints
             return StreamingQueryResult(
                 iter([[(1,)], [(2,)]]), column_names=["n"], column_types=["BIGINT"]
@@ -306,6 +309,7 @@ class TestProvisaSessionEngineStreaming:
 
         state.multitenancy = False
         state.federation_engine.execute_engine_sync.side_effect = _execute_engine_sync
+        state.federation_engine.bound.side_effect = physical_bound
         # REQ-1897: AppState always holds a response-cache store (NoopCacheStore when caching is
         # off); a bare MagicMock would auto-vivify one that "hits" — set the no-op store so this
         # test's ENGINE-route streaming path is exercised, not the cache-HIT short circuit.
@@ -325,7 +329,7 @@ class TestProvisaSessionEngineStreaming:
             # session_hints (FTE retry_policy) reach the sync terminal — not silently dropped.
             assert captured["session_hints"] == {"retry_policy": "NONE"}
             assert captured["params"] == [7]
-            assert captured["physical_sql"] == "SELECT 1"
+            assert captured["physical_sql"] == "SELECT $1"
             assert [tuple(r) for r in rows_of(qr)] == [(1,), (2,)]
             sess.close()
 
@@ -414,6 +418,8 @@ class TestPgwireDispatchHopCount:
             dialect="postgres",
             exec_params=None,
             physical_sql="SELECT 1",
+            # REQ-913: an ENGINE plan always carries its tree; the engine writes it at execute time.
+            physical_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
             pk_bounds=[],
             sources=["s"],
             stamp=_mint_stamp(),

@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import duckdb
 import psycopg
 import pytest
+import sqlglot.expressions as exp
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which reading a source's secrets asks
 from provisa.core.models import SourceType
@@ -116,7 +117,8 @@ def test_a_replica_copy_indexes_its_vectors_with_a_dead_source_attached(gone_sou
     runtime = gone_source[0]
     cur = runtime._con.cursor()
     cur.execute("CREATE TABLE landed (id INTEGER, label VARCHAR)")
-    runtime._index_replica_vectors(cur, "landed", "replicas__landed")  # no listing of every catalog
+    landed = exp.table_("landed")
+    runtime._index_replica_vectors(cur, landed, "replicas__landed")  # no listing of every catalog
 
 
 def test_a_down_source_fails_no_listing_of_another(down_and_up):

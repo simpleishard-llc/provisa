@@ -3,11 +3,11 @@
     "role": {
       "name": "Nome",
       "identifier": "Identificatore",
-      "attribute": "Attributo"
+      "attribute": "Attributo",
+      "alias": "Alias",
+      "key": "Chiave autorevole"
     },
     "none": "Non è una fonte",
-    "noSuggestion": "nessun ruolo",
-    "keyLocates": "Una chiave intera della sua tabella: individua le righe della tabella e non è mai un ancoraggio.",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
     "typeUnknown": "tipo sconosciuto",
     "kindLabel": "Tipo di identificatore",
@@ -18,8 +18,16 @@
     "attributeLabel": "Nome dell'attributo",
     "attributeHelp": "Il nome con cui la riga dell'hub porta questo valore.",
     "survivorshipLabel": "Scelto da",
+    "separatorLabel": "Separatore",
+    "separatorPlaceholder": "Nessuno: un alias per valore",
+    "separatorHelp": "Ogni valore è un elenco di alias del nome nella stessa riga, diviso su questo testo esatto; ogni parte viene ripulita dagli spazi e le parti vuote vengono scartate. Lasciare vuoto quando ogni valore è un solo alias.",
+    "aliasReadAs": "Letto come",
+    "aliasList": "Un elenco: un alias per elemento",
+    "aliasListHelp": "La colonna contiene array di testo: ogni elemento è un alias del nome nella stessa riga.",
     "references": "Fa riferimento a {{entity}} tramite {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
-    "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere."
+    "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere.",
+    "noSuggestion": "nessun ruolo",
+    "keyLocates": "Una chiave della sua tabella: individua le righe della tabella. Come chiave autorevole rende l'entità con chiave, un record di entità per riga."
   }
 }

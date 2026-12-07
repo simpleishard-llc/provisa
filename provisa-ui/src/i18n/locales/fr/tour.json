@@ -2069,7 +2069,7 @@
       },
       "realcustomersRecap": {
         "title": "Ce que vous avez vu",
-        "description": "Trois sources ingérées et lues en direct ; des relations avec leur type ; des termes pour ce que signifient les tables, sans les horodatages de chargement. Ensuite, les fiches se résolvent en clients : les entités customer et document."
+        "description": "Trois sources et les données de référence de GLEIF ingérées et lues en direct ; des relations avec leur type ; des termes pour ce que signifient les tables, sans les horodatages de chargement ; les clients résolus d'abord par identité, puis par LEI, puis par nom, une correspondance de confiance supérieure étant définitive, chacun avec sa société mère selon GLEIF."
       },
       "realcustomersIngest": {
         "title": "Trois sources, lues en direct",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "La question, posée aux fiches",
-        "description": "Une ligne par fiche CRM avec son compte, ses factures impayées et ses tickets ouverts. Northwind, Contoso, Adventure Works, Wide World et Fourth Coffee apparaissent chacun plusieurs fois : les fiches ne sont pas encore les clients."
+        "description": "Une ligne par fiche CRM avec son compte, ses factures impayées et ses tickets ouverts. Northwind, Contoso, Adventure Works, Wide World et Fourth Coffee apparaissent chacun plusieurs fois, chaque fiche avec son propre compte de facturation."
       },
       "realcustomersGraphql": {
         "title": "Ce qui est facturé à chaque compte",
@@ -2126,6 +2126,90 @@
       "realcustomersGraph": {
         "title": "Compte, fiche, ticket, document",
         "description": "Chaque compte de facturation, la fiche CRM qu'il est, les tickets ouverts pour cette fiche et les documents classés avec eux, sous forme de graphe."
+      },
+      "realcustomersEntity": {
+        "title": "L'entité : customer",
+        "description": "<strong>customer</strong> est aussi une entité : les paramètres d'entité de son terme nomment les colonnes qui l'ancrent, chacune avec son rôle. Le nom du client dans le CRM est son nom ; le customer_id de la facturation est un attribut, porté avec la fiche à laquelle il appartient."
+      },
+      "realcustomersByEntity": {
+        "title": "La question, posée par entité",
+        "description": "La même question, une ligne par client : chaque fiche CRM reliée au client auquel elle a été résolue. IS_CUSTOMER a d'abord résolu chaque fiche avec son propre compte de facturation, et une correspondance de confiance supérieure est définitive : Northwind Traders et Northwind Traders Inc. restent deux clients, et aucune correspondance de nom ne les fusionne."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Des fiches aux clients",
+        "description": "Chaque fiche CRM et le client auquel elle se résout, sous forme de graphe : chaque fiche rejoint son propre nœud client, celui qu'elle partage avec son compte de facturation."
+      },
+      "realcustomersReference": {
+        "title": "Données de référence : GLEIF",
+        "description": "<strong>gleif</strong> contient des données de référence extérieures à l'entreprise : un petit extrait des entités juridiques de GLEIF et de leurs sociétés mères directes, fourni avec la démo sous forme de fichiers et enregistré dans le domaine <strong>reference</strong>. Chaque entité est identifiée par son LEI, le Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Les sociétés mères selon GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> relie chaque entité GLEIF à l'entité qui la consolide directement, du LEI de la filiale au LEI de la mère. Son type est la hiérarchie : HSBC Bank USA remonte par HSBC USA Inc. et deux sociétés holding jusqu'à HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Le LEI, un identifiant global",
+        "description": "Le <strong>lei</strong> du CRM et celui de GLEIF sont un seul identifiant : un enregistrement portant un LEI rejoint exactement la fiche GLEIF de l'entreprise, avant toute comparaison de noms. La dénomination légale de GLEIF fait autorité, et les sociétés mères de GLEIF donnent aux clients une hiérarchie, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Rapprochés par LEI ou par nom",
+        "description": "Chaque enregistrement du CRM avec le client auquel il a été résolu. HSBC Bank USA, N.A. et Nike portent un LEI : chacun rejoint exactement la fiche GLEIF, score 1, bien que les noms de HSBC diffèrent. State Street Corporation n'en porte pas : elle rejoint la fiche GLEIF par son nom. Tailspin Toys ne figure dans aucun extrait GLEIF et reste un enregistrement du seul CRM."
+      },
+      "gleifScenario": {
+        "title": "Qui détient qui",
+        "description": "GLEIF, le système mondial des identifiants d'entité juridique, attribue un LEI à chaque entité juridique et indique quelle entité en consolide une autre. Cette démo lit tout en direct dans les données publiques d'AskAmerica : rien n'est copié dans Provisa."
+      },
+      "gleifEntities": {
+        "title": "Un nœud par LEI",
+        "description": "Chaque entité juridique enregistrée par GLEIF, environ trois millions et demi, est ici une ligne et un nœud du graphe."
+      },
+      "gleifParents": {
+        "title": "Les liens de détention",
+        "description": "Chaque ligne est une filiale et sa société mère : sa mère directe, ou la mère ultime au sommet de son groupe."
+      },
+      "gleifParentOf": {
+        "title": "Suivre la détention",
+        "description": "Cette relation suit les liens de mère directe, de la mère vers la filiale, pour que Cypher puisse suivre une chaîne de holdings à n'importe quelle profondeur."
+      },
+      "gleifPollyCount": {
+        "title": "Quelle taille fait GLEIF ?",
+        "description": "Polly compte les entités juridiques et les familles de sociétés, les mères ultimes ayant des entités sous elles, et montre le SQL exécuté. Sa réponse a été générée à la construction de la démo et est stockée avec elle."
+      },
+      "gleifPollyLargest": {
+        "title": "Les plus grandes familles",
+        "description": "Ensuite, quelles mères ultimes ont le plus de filiales. Les grandes banques sont en tête."
+      },
+      "gleifPollyTree": {
+        "title": "L'arbre d'une famille",
+        "description": "Polly dessine l'arbre de détention de HSBC Holdings plc, de la holding jusqu'aux filiales en passant par chaque holding intermédiaire."
+      },
+      "gleifPollyShared": {
+        "title": "Des sœurs sous une même mère",
+        "description": "Quelles entités ont la même mère ultime que HSBC Bank USA : toutes les entités de la famille HSBC, aussi bas soient-elles dans la chaîne."
+      },
+      "gleifFamilyGraph": {
+        "title": "La famille en graphe",
+        "description": "Le graphe entier ne peut pas être dessiné : cette requête Cypher suit donc PARENT_OF à partir de HSBC Holdings plc, quelques centaines d'entités sur sept niveaux au plus, lues en direct."
+      },
+      "gleifFamiliesSql": {
+        "title": "Toutes les familles en SQL",
+        "description": "Les mêmes familles en SQL : chaque mère ultime et le nombre d'entités qui la déclarent au sommet de leur groupe."
+      },
+      "gleifAliases": {
+        "title": "Chaque graphie des sources",
+        "description": "Chaque ligne est un nom d'organisation tel que l'écrivent les données de la SEC, de la FEC, des brevets, de la santé, de l'environnement, de l'énergie, des transports ou des finances publiques, avec le LEI GLEIF auquel il correspond et un score. GLEIF est la source de référence et ces graphies sont ses alias ; un score inférieur à 0,85 n'est pas une correspondance fiable."
+      },
+      "gleifRollup": {
+        "title": "Une société mère dans les données publiques",
+        "description": "La famille d'Alphabet Inc. telle que la nomment les enregistrements de la SEC, des brevets et de la FEC : chaque alias relié à son LEI, puis remonté jusqu'à la société mère ultime, si bien que Google LLC et Verily comptent sous Alphabet. Lu en direct."
+      },
+      "gleifExample": {
+        "title": "La réponse en GraphQL",
+        "description": "Les plus grandes familles à nouveau, en requête GraphQL sur la vue des familles."
+      },
+      "gleifRecap": {
+        "title": "Ce que vous avez vu",
+        "description": "Un registre public de millions d'entités, servi comme un graphe sans être copié : une source lue en direct, une relation pour suivre la détention, et des réponses dans Polly, Cypher, SQL et GraphQL."
       }
     },
     "status": {
@@ -2271,6 +2355,10 @@
       "realcustomers": {
         "title": "Vrais clients",
         "summary": "Le CRM, la facturation et le support gardent chacun leurs propres fiches d'un client ; relations, termes et entités les résolvent en clients que vous avez réellement."
+      },
+      "gleif": {
+        "title": "Qui détient qui dans GLEIF",
+        "summary": "Qui détient qui parmi les entités juridiques du monde ? Tout GLEIF, lu en direct dans les données publiques, en graphe Cypher : les plus grandes familles de sociétés et l'arbre de détention d'une famille, demandés à Polly."
       }
     }
   }

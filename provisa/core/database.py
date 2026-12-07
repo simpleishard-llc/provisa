@@ -981,7 +981,7 @@ class Connection:
         self._handle = database.name if database is not None else ""
         # PgBouncer (REQ-828): session-level SET search_path is wiped by DISCARD ALL between
         # acquire() and the first transaction.  Stored here so _cancellable() and transaction()
-        # can inject SET LOCAL at the start of every server transaction instead.
+        # set it (SET LOCAL) in the BEGIN of every server transaction instead.
         self._search_path = database.search_path if database is not None else None
 
     @property
@@ -1035,27 +1035,25 @@ class Connection:
         Without the rollback PostgreSQL keeps the implicit transaction aborted and refuses every
         later statement on this connection with "current transaction is aborted".
 
-        SET LOCAL search_path is injected here for standalone statements (REQ-828): psycopg 3
-        opens an implicit transaction on the first statement, so SET LOCAL and the actual
-        statement share that transaction and DISCARD ALL between acquire() and here does not
-        wipe the scope.  Inside an explicit transaction() (_tx_depth > 0) this injection is
-        skipped because transaction() already set it at the transaction's start.
+        The org's search_path is set in the BEGIN that opens the transaction the statement runs
+        in (REQ-828, :func:`_scope_transactions`): no round trip of its own. Applied at every
+        depth: inside :meth:`transaction` the block's first statement opens it, and once it is
+        open nothing more is sent.
 
-        Exception: in autocommit mode (read_alone, REQ-2176) psycopg 3 does not open an
-        implicit transaction, so SET LOCAL would apply only to its own implicit transaction
-        and be gone before the actual statement.  Session-level SET is used instead; acquire()
-        resets it on checkin (RESET search_path) so it never leaks to another checkout."""
-        if self._tx_depth == 0 and self._search_path and self.capabilities.dialect == "postgresql":
-            driver = self._sc.connection.driver_connection
-            if driver is not None and getattr(driver, "autocommit", False):
+        Exception: in autocommit mode (read_alone, REQ-2176) psycopg 3 sends no BEGIN, so a
+        session-level SET is used instead; acquire() resets it on checkin (RESET search_path) so
+        it never leaks to another checkout."""
+        if self._search_path and self.capabilities.dialect == "postgresql":
+            driver = _driver_connection(self._sc)
+            if not driver.autocommit:
+                _scope_transactions(self._sc, self._search_path)
+            elif self._tx_depth == 0:
                 # Autocommit mode (read_alone, REQ-2176): psycopg3 runs each driver call as
-                # its own implicit transaction, so SET LOCAL would apply only to itself and
-                # be gone before the actual statement.  Use session-level SET here; acquire()
-                # resets it with RESET search_path before checkin (safe against PgBouncer
-                # DISCARD ALL: that cannot land between two calls on a held connection).
+                # its own implicit transaction, with no BEGIN to carry SET LOCAL.  Use
+                # session-level SET here; acquire() resets it with RESET search_path before
+                # checkin (safe against PgBouncer DISCARD ALL: that cannot land between two
+                # calls on a held connection).
                 self._sc.exec_driver_sql(f'SET search_path TO "{self._search_path}"')
-            else:
-                self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
         try:
             if request_deadline.current() is None:
                 yield
@@ -1209,11 +1207,16 @@ class Connection:
         from sqlalchemy import inspect as _sa_inspect
 
         eff_schema = schema if self.capabilities.schemas else None
-        insp = _sa_inspect(self._sc)
-        pk = set(insp.get_pk_constraint(table, schema=eff_schema).get("constrained_columns") or [])
-        return self._column_records(
-            insp.get_columns(table, schema=eff_schema), pk, table, eff_schema
-        )
+        with self._cancellable():  # the transaction the Inspector opens is scoped (REQ-828)
+            insp = _sa_inspect(self._sc)
+            pk = set(
+                insp.get_pk_constraint(table, schema=eff_schema).get("constrained_columns") or []
+            )
+            out = self._column_records(
+                insp.get_columns(table, schema=eff_schema), pk, table, eff_schema
+            )
+        self._commit_if_autocommit()
+        return out
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def reflect_columns_many(
@@ -1229,18 +1232,26 @@ class Connection:
 
         eff_schema = schema if self.capabilities.schemas else None
         names = list(dict.fromkeys(tables))
-        insp = _sa_inspect(self._sc)
-        # ObjectKind.ANY: views (the meta schema's relations are) as well as tables.
-        columns = insp.get_multi_columns(schema=eff_schema, filter_names=names, kind=ObjectKind.ANY)
-        pks = insp.get_multi_pk_constraint(
-            schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
-        )
         reflected: dict[str, list[dict]] = {}
-        for name in names:
-            key = (eff_schema, name)
-            if key in columns:
-                pk = set((pks.get(key) or {}).get("constrained_columns") or [])
-                reflected[name] = self._column_records(columns[key], pk, name, eff_schema)
+        # The Inspector's catalog reads open a transaction like any statement here: opened by
+        # _cancellable it is scoped to the org search_path and, outside transaction(), committed,
+        # so no later statement runs in a transaction psycopg opened on the role's default path
+        # (REQ-828; the Linux install's meta seed: relation "registered_tables" does not exist).
+        with self._cancellable():
+            insp = _sa_inspect(self._sc)
+            # ObjectKind.ANY: views (the meta schema's relations are) as well as tables.
+            columns = insp.get_multi_columns(
+                schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
+            )
+            pks = insp.get_multi_pk_constraint(
+                schema=eff_schema, filter_names=names, kind=ObjectKind.ANY
+            )
+            for name in names:
+                key = (eff_schema, name)
+                if key in columns:
+                    pk = set((pks.get(key) or {}).get("constrained_columns") or [])
+                    reflected[name] = self._column_records(columns[key], pk, name, eff_schema)
+        self._commit_if_autocommit()
         return reflected
 
     def _column_records(
@@ -1426,7 +1437,10 @@ class Connection:
         from sqlalchemy import inspect as _sa_inspect
 
         eff_schema = schema if self.capabilities.schemas else None
-        return bool(_sa_inspect(self._sc).has_table(table, schema=eff_schema))
+        with self._cancellable():  # the transaction the Inspector opens is scoped (REQ-828)
+            out = bool(_sa_inspect(self._sc).has_table(table, schema=eff_schema))
+        self._commit_if_autocommit()
+        return out
 
     # Async only to keep the awaitable call-site contract; runs synchronously on the request thread.
     async def read_alone(self, stmt: Any) -> Any:
@@ -1602,6 +1616,12 @@ class Connection:
         insert_stmt = apply_meta_tenant_guard(guard_statement(_insert(table).values(**values)))
         try:
             if self.capabilities.savepoints:
+                if self._search_path and self.capabilities.dialect == "postgresql":
+                    # The UPDATE / existence check above committed outside transaction(): the
+                    # savepoint opens a new transaction, which must carry the org's search_path
+                    # (REQ-828). Opened by psycopg's own BEGIN it ran in the role's default path,
+                    # and the first start's seed failed: relation "sources" does not exist.
+                    _scope_transactions(self._sc, self._search_path)
                 with self._sc.begin_nested():
                     self._exec(insert_stmt)
             else:
@@ -1672,16 +1692,16 @@ class Connection:
         Mirrors ``asyncpg.Connection.transaction``: the outermost block is a
         real transaction; nested blocks use savepoints.
 
-        SET LOCAL search_path is issued at the start of every outermost transaction
-        (REQ-828): with PgBouncer in transaction mode the server connection is bound
-        for the transaction's duration, so SET LOCAL is transaction-scoped and survives
-        DISCARD ALL issued between acquire() and here.
+        The org's search_path is set (SET LOCAL) in the outermost transaction's own BEGIN
+        (REQ-828, :func:`_scope_transactions`), sent with the block's first statement
+        (``_cancellable``) or its first savepoint: with PgBouncer in transaction mode the server
+        connection is bound for the transaction's duration, so the setting survives DISCARD ALL
+        issued between acquire() and here, and costs no round trip of its own. A block that runs
+        nothing opens no transaction.
         """
         if self._tx_depth == 0:
             self._tx_depth += 1
             try:
-                if self._search_path and self.capabilities.dialect == "postgresql":
-                    self._sc.exec_driver_sql(f'SET LOCAL search_path TO "{self._search_path}"')
                 yield
                 self._sc.commit()
             except BaseException:
@@ -1691,6 +1711,9 @@ class Connection:
                 self._tx_depth -= 1
         else:
             self._tx_depth += 1
+            if self._search_path and self.capabilities.dialect == "postgresql":
+                # A savepoint as the block's first statement opens the transaction it lives in.
+                _scope_transactions(self._sc, self._search_path)
             sp = self._sc.begin_nested()
             try:
                 yield
@@ -1814,6 +1837,48 @@ def _session_statement(sc: sa.Connection, sql: str) -> None:
     sc.commit()
 
 
+def _driver_connection(sc: sa.Connection) -> Any:
+    """The psycopg connection under ``sc``. A checked-out connection always holds one; SQLAlchemy
+    reports None only for a connection already closed or invalidated, which no caller here may
+    scope."""
+    driver = sc.connection.driver_connection
+    if driver is None:
+        raise RuntimeError(
+            "the checked-out connection holds no driver connection (closed or invalidated): "
+            "its transactions cannot be scoped to the org search_path"
+        )
+    return driver
+
+
+def _scope_transactions(sc: sa.Connection, search_path: str) -> None:
+    """Open the transaction the statement about to run on ``sc`` needs, with ``search_path`` set
+    locally in it (REQ-828): ``BEGIN; SET LOCAL search_path TO ...`` sent as one simple-protocol
+    query, one round trip, the same round trip psycopg 3 would spend on its own BEGIN; psycopg
+    then finds the transaction open and sends none. SET LOCAL binds the transaction, so it holds
+    behind PgBouncer in transaction mode, whose DISCARD ALL lands only between transactions.
+
+    Sent here rather than through psycopg's own transaction start: from psycopg 3.3.5 that start
+    refuses a command returning more than one result ("received 2 results from command"), and in
+    executemany's pipeline it goes out on the extended protocol, which refuses two commands
+    ("cannot insert multiple commands into a prepared statement"). The BEGIN is psycopg's own
+    (its isolation level, read-only and deferrable settings). Nothing is sent in autocommit (no
+    BEGIN at all) or with a transaction already open, so a statement inside a transaction costs
+    nothing. tests/unit/test_pgbouncer_search_path.py pins this behaviour."""
+    from psycopg import errors, generators, pq
+
+    driver = _driver_connection(sc)
+    if driver.autocommit or driver.pgconn.transaction_status != pq.TransactionStatus.IDLE:
+        return
+    begin = driver._get_tx_start_command() + f'; SET LOCAL search_path TO "{search_path}"'.encode()
+    with driver.lock:
+        driver.pgconn.send_query(begin)
+        results = driver.wait(generators.execute(driver.pgconn))
+    failed = [r for r in results if r.status != pq.ExecStatus.COMMAND_OK]
+    if failed:
+        driver.rollback()
+        raise errors.error_from_result(failed[0], encoding=driver.pgconn._encoding)
+
+
 def _prepared_for_scope(sc: sa.Connection, search_path: str | None) -> None:
     """Drop the pooled connection's prepared statements when it last ran for another scope.
 
@@ -1884,6 +1949,14 @@ class Database:
     def engine(self) -> Engine:
         """The shared synchronous engine."""
         return self._engine
+
+    def laying_out(self, schema: str) -> "Database":
+        """A handle on the same engine scoped to ``schema``, holding no side or model: what lays
+        ``schema`` out uses it. Every transaction of this handle sets its own ``search_path``
+        (SET LOCAL, REQ-828) and so overrides a session-level SET the layout script issues: a
+        layout run through a handle scoped to another schema (prod's, laying out an environment's)
+        would land in that other schema."""
+        return Database(self._engine, name="org-layout", search_path=schema)
 
     def _get_listener(self) -> _PgListener:
         with self._listener_lock:

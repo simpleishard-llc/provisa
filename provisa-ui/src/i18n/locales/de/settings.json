@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Fremdschlüssel automatisch verfolgen",
         "help": "Ob beim Registrieren einer Tabelle auch deren Fremdschlüssel als Beziehungen registriert werden."
+      },
+      "check_interval": {
+        "label": "Intervall der Beziehungsprüfungen",
+        "help": "Wie oft die Beziehungsprüfungen jeder Organisation planmäßig laufen: Namen, deren Beziehungen sich in der Art widersprechen, wiederholte oder fehlende Lookup-Schlüssel, Zyklen in einer Hierarchie und ein Kind mit zwei Eltern. Context Health zeigt die Zahlen des letzten planmäßigen Laufs; das Lesen von Context Health führt die Prüfungen außerdem sofort aus, als der Lesende."
       }
     },
     "grpc": {
@@ -762,9 +766,9 @@
         "label": "Inaktivitätsgrenze einer Demo-Sandbox",
         "help": "Eine Demo-Sandbox, die so lange niemand benutzt hat, wird mit allem darin gelöscht."
       },
-      "demo_stores_linger": {
-        "label": "Demo-Speicher nach Gebrauch behalten",
-        "help": "Wie lange die Datenbanken einer Demo laufen, nachdem ihre letzte Sandbox geschlossen wurde. Wird sie vorher wieder geöffnet, öffnet sie sofort; danach werden sie gestoppt, und der nächste Besucher wartet, während sie starten."
+      "telemetry_retention_days": {
+        "label": "Aufbewahrte Trace-Datensätze der Demos",
+        "help": "Wie viele Tage die Trace-Datensätze jeder Demo-Sandbox und jeder Demo-Vorlage (was ihre Ops-Tabellen melden) aufbewahrt werden. Ältere Tage werden entfernt, jeweils ein Tag auf einmal."
       },
       "ai_base_url": {
         "label": "KI-Endpunkt der Sandbox",

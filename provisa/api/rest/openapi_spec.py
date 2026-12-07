@@ -209,7 +209,9 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
             {
                 "name": name,
                 "in": "query",
-                "required": isinstance(arg.type, GraphQLNonNull),
+                # REQ-2168: an argument that declares no default is required (the binder,
+                # action_exec.bind_named_args, refuses a call that leaves it out).
+                "required": arg.default_value is Undefined,
                 "schema": _argument_schema(arg),
             }
         )
@@ -895,6 +897,10 @@ SWAGGER_UI_HTML = """\
         // location is about:srcdoc, and the history entry a deep link writes on opening an
         // operation is refused there (SecurityError on pushState).
         deepLinking: false,
+        // Tags start collapsed: an operation renders when its tag is opened. With every tag open,
+        // Swagger UI 5.34 rendered the first few operations of a 198-operation document and no
+        // more (it renders 144 at once, not 145), so most of the model was missing from the page.
+        docExpansion: "none",
         tryItOutEnabled: true,
         requestInterceptor: (req) => {
           withIdentity(req.headers);

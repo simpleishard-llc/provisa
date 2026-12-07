@@ -28,7 +28,7 @@ Provisa übersetzt eine Teilmenge von openCypher nach SQL über das Modul `provi
 
 | Muster | Status | Hinweise |
 | --------- | -------- | ------- |
-| `(n)` — unbeschrifteter Knoten | ✓ | UNION ALL über alle bekannten Typen |
+| `(n)` (unbeschrifteter Knoten) | ✓ | UNION ALL über alle bekannten Typen |
 | `(n:Label)` | ✓ | Bildet auf die registrierte Tabelle für diesen GraphQL-Typ ab |
 | `(n:Label {prop: val})` | ✓ | Inline-Eigenschaftsfilter wird zu WHERE |
 | `(a)-[:TYPE]->(b)` | ✓ | Gerichtet, ein Hop |
@@ -36,6 +36,7 @@ Provisa übersetzt eine Teilmenge von openCypher nach SQL über das Modul `provi
 | `(a)-[]->(b)` | ✓ | Beliebige gerichtete Beziehung a→b; UNION ALL bei mehreren passenden Typen |
 | `(a)-[]-(b)` | ✓ | Bidirektional; expandiert zu UNION ALL aller Vorwärts- und Rückwärtsbeziehungen |
 | `(a)-[:TYPE*..N]->(b)` | ✓ | Variable Länge mit Obergrenze; rekursive CTE bei Selbstreferenz, sonst flacher JOIN |
+| `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | Variable Länge ohne Obergrenze; läuft bis zur maximalen Tiefe (siehe unten) |
 | `(a)-[]->(b)-[]->(c)` | ✓ | Mehrstufige verkettete JOINs |
 | `(n:DomainLabel)` | ✓ | Domänen-Label → UNION-ALL-Subquery über alle Typen in der Domäne |
 | `(n:A\|B)` | ✓ | Label-Alternation → Ad-hoc-Domäne in die Label-Map injiziert; UNION ALL über passende Typen |
@@ -74,7 +75,7 @@ Provisa übersetzt eine Teilmenge von openCypher nach SQL über das Modul `provi
 | Syntax | SQL-Abbildung |
 | -------- | ------------ |
 | `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])` — aus dem Schema expandiert |
+| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`, aus dem Schema expandiert |
 | `n { .*, extra: expr }` | Alle Schema-Eigenschaften plus benannter Schlüssel; kombinierte MAP |
 | `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
 
@@ -180,16 +181,23 @@ Cypher unterstützt drei Schreibmuster über den `/data/cypher`-Endpunkt, ausgef
 
 Eigenschaftsnamen werden über Domänenpräfix-Entfernung und Alias-Auflösung auf Spalten abgebildet; Cypher-Skalarwerte werden auf den Zielspaltentyp konvertiert. Der Antwortkörper enthält eine `affected_rows`-Zählung.
 
-Die Eigenschaft eines Knotens ist der veröffentlichte Name seiner Spalte: der Alias der Spalte, wenn sie einen hat, sonst der Name nach der Namenskonvention – der Name, unter dem GraphQL und SQL sie lesen – in `MATCH`, `RETURN`, `CREATE`, `SET` und `MERGE` gleichermaßen.
+Die Eigenschaft eines Knotens ist der veröffentlichte Name seiner Spalte: der Alias der Spalte, wenn sie einen hat, sonst der Name nach der Namenskonvention, der Name, unter dem GraphQL und SQL sie lesen, in `MATCH`, `RETURN`, `CREATE`, `SET` und `MERGE` gleichermaßen.
+
+Ein Name, der keine Eigenschaft des Labels ist, ist überall dort null, wo er gelesen wird (`WHERE`, `RETURN`, `ORDER BY`, jeder Ausdruck), so wie eine fehlende Eigenschaft in Neo4j. Eine Spalte, die das Label nicht veröffentlicht (eine gesteuerte Objektspalte) oder die die Rolle nicht sehen darf, liest sich genauso, als null ohne Hinweis darauf, dass sie existiert. Ein Write ist nie stillschweigend. `CREATE` oder `SET` eines solchen Namens wird mit `<Label> has no property <name>` abgelehnt.
+
+Jeder Knoten hat eine eingebaute Eigenschaft, `_id`, die sein Schlüssel ist. Sie ist der Wert der Schlüsselspalte oder bei einem zusammengesetzten Schlüssel die Identität des Knotens, `Label|v1|v2` (jede Schlüsselspalte in Schlüsselreihenfolge, ein `|` oder `\` in einem Wert durch ein `\` maskiert). `_id` funktioniert in `WHERE`, `RETURN` und `ORDER BY`, und jeder zurückgegebene Modellknoten trägt sie unter seinen Eigenschaften. Ein Knoten, den eine Graph-Sitzung angelegt hat, hat keinen Schlüssel, den eine Anweisung geschrieben hat. Er wird mit den Eigenschaften beantwortet, die er erhalten hat (`CREATE (:X {prop: 42})` gibt `(:X {prop: 42})` zurück), und seine `_id` ist das eigene Handle der Sitzung darauf. Wo die eigene Spalte `_id` einer Quelle der Schlüssel ist, wie bei einer MongoDB-Collection, liest die eingebaute Eigenschaft denselben Wert.
 
 Regeln:
 
 - Das Label muss auf genau eine registrierte Tabelle aufgelöst werden. Mehrdeutige oder unbekannte Labels sind harte Fehler; kein Fuzzy-Matching. Neue Labels oder Typen können nicht über Cypher erstellt werden.
-- Jeder Write ist an die Schreibberechtigungen der Zieltabelle gebunden: Die Rolle braucht das Recht `write` und eine Berechtigung für die Operation, und die geschriebenen Spalten müssen in der Berechtigung stehen. Eine Rolle ohne diese wird zur Kompilierzeit abgelehnt.
+- Jeder Write ist an die Schreibbeschränkungen der Zieltabelle gebunden: Die Rolle braucht das Recht `write` und eine Berechtigung für die Operation, und die geschriebenen Spalten müssen in der Berechtigung stehen. Eine Rolle ohne diese wird zur Kompilierzeit abgelehnt.
 - Der zugrunde liegende Quellconnector muss DML unterstützen. Nur-Lese-Quellen (Trino-föderiert, Iceberg ohne Delta-Connector) lehnen Writes zur Übersetzungszeit ab.
-- Beziehungen können nicht geschrieben werden: Sie werden aus den deklarierten Joins des Modells abgeleitet, nicht als gespeicherte Kanten. Eine Beziehung als Ziel zu adressieren ist ein harter Fehler. Eine Junction-gestützte Kante ist keine Ausnahme: Die dahinterliegende Zuordnungstabelle ist selbst eine registrierte Tabelle, und Zeilen werden in diese Tabelle geschrieben, nicht in die Kante.
+- Eine Beziehung, die auf einem Fremdschlüssel oder auf Spalten einer ihrer Endtabellen beruht, ist schreibgeschützt. Ein Write darauf wird mit Namen abgelehnt.
+- Eine Beziehung, die auf einer registrierten Junction-Tabelle beruht, ist als Kante beschreibbar. `CREATE (a)-[:TYPE]->(b)` fügt die Junction-Zeile ein, wenn beide Enden in der Anweisung bereits gematcht sind; `DELETE` einer solchen Kante löscht diese Zeile; `SET` ihrer Eigenschaften aktualisiert sie. Der Write wird genau wie jeder andere Write auf der Junction-Tabelle gesteuert: Schreibbeschränkungen, Zeilenregeln, Maskierungen und die Zulassung der Rolle gelten alle. Ein Beziehungstyp, den das Modell nicht registriert, oder einer, der zwischen anderen Labels als den beiden verbundenen Knoten registriert ist, wird mit Namen abgelehnt. Beide Endknoten müssen in derselben Anweisung gematcht sein; ein Beziehungs-Write legt seine Endknoten nie an.
 - Writes durchlaufen die vollständige Write-Pipeline: RLS-Injektion und Post-Mutation-Hooks (Response-Cache-Invalidierung, Markierung materialisierter Sichten als veraltet, Kafka-Change-Events, Hot-Table-Reload).
-- `MERGE`, `DETACH DELETE` und `REMOVE` werden nicht unterstützt und zur Parse-Zeit abgelehnt.
+- `MERGE` wird zu MATCH und dann CREATE umgeschrieben, unter denselben Write-Regeln wie oben. Es ist ein gesteuerter Modell-Write, wenn das Ergebnis-Label genau eine Modelltabelle nennt, und sonst flüchtig.
+- `DETACH DELETE` eines Modellknotens wird gesteuert, wenn sein Label genau eine Modelltabelle nennt und jede abgelöste Beziehung eine registrierte Junction-Zeile ist. Eine Fremdschlüssel-Beziehung kann nicht abgelöst werden und wird mit Namen abgelehnt.
+- `REMOVE n:Label` nimmt einem Knoten ein Sitzungs-Label. `REMOVE` von Eigenschaften eines Modellknotens wird abgelehnt.
 
 ---
 
@@ -197,8 +205,8 @@ Regeln:
 
 Cypher erreicht dieselbe geregelte Pipeline über zwei Transporte:
 
-- **HTTP** — `POST /data/cypher` mit einem JSON-Body (`{"query": "...", "params": {...}}`). Gibt typisierte Zeilen zurück, oder `affected_rows` bei Writes. Graph-Variablen in der `RETURN`-Klausel serialisieren als JSON: Knoten tragen `id`, `label`, `tableLabel` und `properties`; Kanten tragen `identity`, `start`, `end`, `type`, `properties`, `startNode` und `endNode`; Pfade tragen `nodes`, `edges` und `length`/`hops`. Registrierte Commands sind hier ebenfalls aufrufbar über `CALL fn(args) YIELD col1, col2`, und positionale Argumente werden der Reihe nach auf die deklarierten Argumentnamen des Commands abgebildet.
-- **Bolt** — ein Neo4j-kompatibler Binärprotokoll-Server (PackStream-Codec, Chunked Framing), der es Neo4j Browser, Bloom und Bolt-Treibern ermöglicht, Cypher über den föderierten Graphen auszuführen. Er startet, wenn `PROVISA_BOLT_PORT` auf einen von null verschiedenen Wert gesetzt ist, und ist standardmäßig deaktiviert; setzen Sie `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` für TLS. Bolt-Auth bildet Principal auf Benutzer und Datenbank auf Rolle ab: `SHOW DATABASES` listet einen Eintrag pro (Sicht × Rolle)-Paar auf, benannt `provisa_<role>` (Geschäftsdomänen) oder `provisa_ops_<role>` (mit System-/Meta-/Ops-Domänen); `:use` wählt die aktive Rolle und Sicht aus. Beziehungen erhalten dauerhafte Integer-IDs über eine `rel_ids`-Tabelle, die das `node_ids`-Design widerspiegelt. Registrierte Commands sind mit `CALL command(args)` aufrufbar, und positionale Argumente werden der Reihe nach auf deklarierte Argumentnamen abgebildet; `CALL dbms.*` / `CALL db.*`-Prozeduren haben Vorrang.
+- **HTTP.** `POST /data/cypher` mit einem JSON-Body (`{"query": "...", "params": {...}}`). Gibt typisierte Zeilen zurück, oder `affected_rows` bei Writes. Graph-Variablen in der `RETURN`-Klausel serialisieren als JSON: Knoten tragen `id`, `label`, `tableLabel` und `properties`; Kanten tragen `identity`, `start`, `end`, `type`, `properties`, `startNode` und `endNode`; Pfade tragen `nodes`, `edges` und `length`/`hops`. Registrierte Commands sind hier ebenfalls aufrufbar über `CALL fn(args) YIELD col1, col2`, und positionale Argumente werden der Reihe nach auf die deklarierten Argumentnamen des Commands abgebildet.
+- **Bolt.** Ein Neo4j-kompatibler Binärprotokoll-Server (PackStream-Codec, Chunked Framing), der es Neo4j Browser, Bloom und Bolt-Treibern ermöglicht, Cypher über den föderierten Graphen auszuführen. Er startet, wenn `PROVISA_BOLT_PORT` auf einen von null verschiedenen Wert gesetzt ist, und ist standardmäßig deaktiviert; setzen Sie `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` für TLS. Bolt-Auth bildet Principal auf Benutzer und Datenbank auf Rolle ab: `SHOW DATABASES` listet einen Eintrag pro (Sicht × Rolle)-Paar auf, benannt `provisa_<role>` (Geschäftsdomänen) oder `provisa_ops_<role>` (mit System-/Meta-/Ops-Domänen); `:use` wählt die aktive Rolle und Sicht aus. Beziehungen erhalten dauerhafte Integer-IDs über eine `rel_ids`-Tabelle, die das `node_ids`-Design widerspiegelt. Registrierte Commands sind mit `CALL command(args)` aufrufbar, und positionale Argumente werden der Reihe nach auf deklarierte Argumentnamen abgebildet; `CALL dbms.*` / `CALL db.*`-Prozeduren haben Vorrang.
 
 ### Graph-Analytics
 
@@ -206,17 +214,89 @@ Cypher erreicht dieselbe geregelte Pipeline über zwei Transporte:
 
 ---
 
+## Graph-Sitzung {: #graph-session }
+
+Jeder Principal hat einen Sitzungsgraphen, den seine Bolt-Verbindungen, HTTP-Cypher-Anfragen und MCP-Aufrufe teilen. In dieser Sitzung können Sie Knoten und Beziehungen anlegen, die nur in der Sitzung existieren, nur für diesen Principal sichtbar sind, und sie in derselben Abfrage neben Ihren gesteuerten Modelldaten lesen.
+
+### Flüchtige Knoten anlegen {: #creating-ephemeral-nodes }
+
+Ein `CREATE`, das ein Label nennt, das das Modell nicht registriert, erzeugt einen flüchtigen Knoten. Labels folgen derselben Konvention `Domain:Table` wie Modellknoten, mit einer reservierten Domäne, `Session`:
+
+```cypher
+CREATE (:Session:Note {text: 'follow up tomorrow'})
+CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```
+
+Das erste freie Label in einem `CREATE` wird zur Speichertabelle des Knotens in der Sitzungsdomäne. Jedes weitere Label ist ein Tag: Es kommt in eine Sitzungstabelle `node_labels`, sodass `MATCH (n:Tag)` den Knoten findet und `labels(n)` alle seine Labels auflistet. Ein `CREATE`, das ein Domänen-Label nennt, wird mit Namen abgelehnt; Sitzungsknoten treten nie einer gesteuerten Domäne bei.
+
+Ein `CREATE`, das genau eine Modelltabelle und keine freien Labels nennt, ist wie bisher ein gesteuerter Modell-Write.
+
+### Flüchtige Beziehungen anlegen {: #creating-ephemeral-relationships }
+
+Eine flüchtige Beziehung kann jeden Typnamen tragen. Wenn ihr Typname einem registrierten Junction-Typ entspricht und beide Endknoten gematchte Modellknoten sind, ist sie ein gesteuerter Junction-Write (siehe §Writes). Jede andere Beziehung, mit einem flüchtigen Ende oder einem Typ, den das Modell nicht registriert, gilt nur für die Sitzung.
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (n:Note {text: 'call back'})
+CREATE (c)-[:HAS_NOTE]->(n)
+```
+
+Die Zeile `Customer` wird gesteuert; `Note` und `HAS_NOTE` gibt es nur in der Sitzung.
+
+### Sitzungsdaten neben gesteuerten Daten lesen {: #reading-session-data-beside-governed-data }
+
+Ein `MATCH` auf einem Label mit Sitzungstreffern wird so erweitert, dass es diese Treffer neben den Zeilen des Modells einschließt, unter der Governance der Rolle. Labels ohne Sitzungstreffer werden genau wie bisher kompiliert, und für eine Sitzung ohne flüchtige Objekte ändert sich nichts.
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+Enthält die Sitzung `Note`-Knoten, gibt dies Modellkunden zurück, verbunden mit ihren Sitzungsnotizen. Die gesteuerten `Customer`-Zeilen werden wie immer unter den Zeilenregeln und Maskierungen der Rolle gelesen.
+
+`labels(n)` gibt bei einem Modellknoten sein `Domain:Table` zurück und dazu alle Sitzungs-Tags, die Sie mit `SET n:Tag` hinzugefügt haben. Bei einem flüchtigen Knoten gibt es die Labels zurück, die das `CREATE` ihm gegeben hat.
+
+### Labels auf lebenden Knoten hinzufügen und entfernen {: #adding-and-removing-labels-on-live-nodes }
+
+`SET n:Label` fügt jedem Knoten in der Sitzung ein Label hinzu. Bei einem Modellknoten hält es ein Sitzungs-Tag fest; das Modell selbst ändert sich nicht. `REMOVE n:Label` entfernt ein Sitzungs-Tag von einem Modellknoten oder ein beliebiges Label von einem flüchtigen Knoten. Label-Writes auf Modellknoten enden mit der Sitzung.
+
+### Reichweite der Sitzung {: #session-scope }
+
+Die Sitzung gehört dem Principal auf jeder Oberfläche: Bolt, HTTP-Cypher und MCP. Sie wird pro Principal gespeichert und nach ihrer letzten Nutzung `temp_tables.graph_session_retention_days` lang aufbewahrt. Sie endet, wenn der Principal sie leert, wenn sich die Rechte des Principals ändern oder wenn die Aufbewahrung abläuft.
+
+Eine temporäre SQL-Tabelle gehört zu ihrer eigenen Verbindung und ist nicht Teil der Graph-Sitzung; nur die Graph-Sitzung wird über die Verbindungen eines Principals geteilt.
+
+### Die Sitzung leeren {: #clearing-the-session }
+
+Leeren Sie die Sitzung auf der Cypher-Seite (`DELETE /data/cypher/session`) oder über das MCP-Tool. Bolt hat dafür keine Prozedur.
+
+---
+
 ## Einschränkungen {: #limitations }
 
 ### Designbeschränkungen {: #design-constraints }
 
-1. **Writes sind auf `CREATE`, `SET` und `DELETE` beschränkt.** Diese werden als direkte Tabellen-Writes über dieselbe Pipeline wie GraphQL- und SQL-Mutationen ausgeführt. Siehe §Writes oben. `MERGE`, `DETACH DELETE` und `REMOVE` werden zur Parse-Zeit abgelehnt. APOC-Prozeduren werden ebenfalls abgelehnt.
+1. **Unterstützte Write-Klauseln:**
+   - `CREATE`
+   - `MATCH … SET`
+   - `MATCH … DELETE`
+   - `MERGE`
+   - `DETACH DELETE`
 
-2. **Beziehungseigenschaften gibt es nur auf Junction-gestützten Kanten.** Eine über ein Fremdschlüssel-Spaltenpaar deklarierte Kante existiert nur als Join-Metadaten im Modell und speichert keine Attribute, also bedeutet `WHERE r.since > 2020` oder `RETURN r.weight` auf ihr nichts. Eine über eine Verknüpfungstabelle deklarierte Kante trägt sie dagegen. Die übrigen Spalten der Assoziationstabelle sind die Eigenschaften der Beziehung, und `RETURN r` gibt sie zurück. Ein `WHERE` auf einer davon wird zu einem Prädikat auf dem Junction-Alias kompiliert und schränkt damit die Traversierung selbst ein, statt Zeilen nach dem Zusammenbau zu filtern. Die Verknüpfungstabelle fällt aus der Knotenseite des Graphschemas: Hier ist sie eine Kante, überall sonst eine Tabelle.
+   Jede wird als gesteuerter Tabellen-Write ausgeführt. `MERGE` führt MATCH und dann CREATE unter denselben Write-Regeln aus. `DETACH DELETE` wird gesteuert, wenn der Knoten ein exaktes Modellziel hat und jede abgelöste Beziehung eine registrierte Junction ist. `REMOVE n:Label` entfernt ein Sitzungs-Label; `REMOVE` von Eigenschaften eines Modellknotens wird abgelehnt. APOC-Prozeduren werden nicht unterstützt.
+
+2. **Beziehungseigenschaften gibt es nur auf Junction-gestützten Kanten.** Eine über ein Fremdschlüssel-Spaltenpaar deklarierte Kante existiert nur als Join-Metadaten im Modell und speichert keine Attribute, also bedeutet `WHERE r.since > 2020` oder `RETURN r.weight` auf ihr nichts. Eine über eine Verknüpfungstabelle deklarierte Kante trägt sie dagegen. Die übrigen Spalten der Assoziationstabelle sind die Eigenschaften der Beziehung, und `RETURN r` gibt sie zurück. Ein `WHERE` auf einer davon wird zu einem Prädikat auf dem Junction-Alias kompiliert und schränkt damit die Traversierung selbst ein, statt Zeilen nach dem Zusammenbau zu filtern. Die Verknüpfungstabelle fällt aus der Knotenseite des Graphschemas, denn hier ist sie eine Kante und überall sonst eine Tabelle.
 
 3. **Bidirektionale Traversierung** `(a)-[]-(b)` wird zum UNION ALL aus Vorwärts- und Rückwärtsrichtung jeder passenden gerichteten Beziehung im Modell umgeschrieben. Jede Beziehung im Modell hat eine Richtung, und die bidirektionale Syntax ist Zucker, der zu beiden aufgelöst wird. Die zusätzlichen Zweige entstehen auf der äußersten Abfrageebene. Ein späteres MATCH-Muster derselben Abfrage wird nicht über die Zweige dupliziert, was bidirektionale Muster in einer Abfrage mit mehreren MATCH-Klauseln einschränkt.
 
-4. **Rekursive Pfade erfordern eine Obergrenze.** Muster variabler Länge (`[*]`) müssen eine Obergrenze enthalten (z. B. `[*..10]`). Unbegrenzte Traversierung wird zur Parse-Zeit abgelehnt, um ausufernde rekursive CTEs zu verhindern.
+4. **Ein unbegrenzter Pfad stoppt bei der maximalen Tiefe.** Ein Muster variabler Länge ohne Obergrenze (`[*]`, `[*2..]` oder ein unbegrenzter `shortestPath`) läuft bis zur maximalen Tiefe, standardmäßig 1000 Hops. Ein Lauf nimmt dieselbe Beziehung in einem Pfad nie zweimal, sodass er auf einem endlichen Graphen von selbst endet. Die Grenze ist ein Sicherheitsnetz. Ein Lauf, der sie erreicht und noch weitergehen könnte, schlägt mit `variable-length path exceeded the maximum depth 1000` fehl; Sie erhalten nie eine stillschweigend abgeschnittene Antwort. Schreiben Sie eine Obergrenze (`[*..10]`), wenn Sie wissen, wie tief die Daten reichen.
+
+   Das Maximum ist die Betreibereinstellung `server.limits.graph_depth_limit` (Umgebungsvariable `PROVISA_GRAPH_DEPTH_LIMIT`). Sie wirkt ab der nächsten Abfrage, und SPARQL-Eigenschaftspfade teilen sie.
+
+   ```yaml
+   server:
+     limits:
+       graph_depth_limit: 200
+   ```
 
 ### Verhaltenshinweise {: #behaviour-notes }
 

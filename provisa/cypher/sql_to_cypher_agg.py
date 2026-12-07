@@ -27,6 +27,7 @@ from provisa.cypher.sql_to_cypher_helpers import (
     _rel_type_from_on,
     _resolve_label,
     _src_alias_from_on,
+    is_true,
     rel_pattern,
 )
 from provisa.cypher.sql_to_cypher_junction import _end_subquery
@@ -595,7 +596,7 @@ def _field_value(
             if inner in tables and len(tables) == 2:
                 correlation = eq
                 break
-        rest = [c for c in _conj(where.this) if c is not correlation and c.sql().upper() != "TRUE"]
+        rest = [c for c in _conj(where.this) if c is not correlation and not is_true(c)]
         if rest:
             raise UntranslatableSubquery(f"nested field condition: {where.sql()}")
     rel_type = _rel_type_from_on(correlation, fc.join_to_rel, label) if correlation else None
@@ -633,7 +634,7 @@ def _field_value(
     for kv in jbo.expressions:
         if not isinstance(kv, exp.JSONKeyValue):
             continue
-        key = kv.this.sql().strip("'\"")
+        key = _json_key(kv)
         val = kv.expression
         if isinstance(val, exp.Column):
             t = val.table or inner
@@ -685,7 +686,7 @@ def _junction_field_value(
     for kv in jbo.expressions:
         if not isinstance(kv, exp.JSONKeyValue):
             raise UntranslatableSubquery(f"junction field value {kv.sql()}")
-        key = kv.this.sql().strip("'\"")
+        key = _json_key(kv)
         val = kv.expression
         if isinstance(val, exp.Column) and val.table in ("", own):
             text = hop.column(val.name, parent_var, rel, far, optional=False)
@@ -700,6 +701,13 @@ def _junction_field_value(
         pairs.append(f"{key}: {text}")
     match = f"MATCH ({parent_var}){hop.arrow(rel)}({far}:{hop.far_label})"
     return "COLLECT { " + match + " RETURN {" + ", ".join(pairs) + "} }"
+
+
+def _json_key(kv: exp.JSONKeyValue) -> str:
+    """The name a JSON object's entry is keyed by: a string literal's value or a name."""
+    if not isinstance(kv.this, (exp.Literal, exp.Identifier, exp.Column)):
+        raise UntranslatableSubquery(f"a JSON object key {kv.this.sql()}")
+    return kv.this.name
 
 
 def _conj(node: exp.Expression) -> list[exp.Expression]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -721,8 +729,7 @@ def _flat_return_items_from_jbo(
     for kv in jbo_node.expressions:
         if not isinstance(kv, exp.JSONKeyValue):
             continue
-        key_raw = kv.this.sql()
-        key = key_raw.strip("'\"")
+        key = _json_key(kv)
         val = kv.expression
         if isinstance(val, exp.Column):
             tbl = val.table or ""
@@ -768,8 +775,7 @@ def _cypher_map_from_jbo(
     for kv in jbo_node.expressions:
         if not isinstance(kv, exp.JSONKeyValue):
             continue
-        key_raw = kv.this.sql()
-        key = key_raw.strip("'\"")
+        key = _json_key(kv)
         val = kv.expression
         if isinstance(val, exp.Column):
             tbl = val.table or ""

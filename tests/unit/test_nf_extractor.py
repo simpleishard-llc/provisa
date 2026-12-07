@@ -14,16 +14,15 @@ from __future__ import annotations
 
 import re
 
+import sqlglot
 import pytest
 
 from provisa.compiler.nf_extractor import (
     drop_joined_table,
-    drop_union_branches_for_table,
-    extract_nf_args,
-    find_api_table_names,
     left_join_table_names,
     where_referenced_tables,
 )
+from tests.sql_text import drop_union_branches_for_table, extract_nf_args, find_api_table_names
 
 
 def _extract(sql, params):
@@ -152,17 +151,17 @@ def test_find_api_table_names_with_join():
 
 def test_left_join_table_names_present():
     sql = "SELECT * FROM a LEFT JOIN b ON a.id = b.a_id"
-    assert left_join_table_names(sql) == {"b"}
+    assert left_join_table_names(sqlglot.parse_one(sql, dialect="postgres")) == {"b"}
 
 
 def test_left_join_table_names_no_left_join():
     sql = "SELECT * FROM a JOIN b ON a.id = b.a_id"
-    assert left_join_table_names(sql) == set()
+    assert left_join_table_names(sqlglot.parse_one(sql, dialect="postgres")) == set()
 
 
 def test_left_join_table_names_multiple():
     sql = "SELECT * FROM a LEFT JOIN b ON a.id=b.a_id LEFT JOIN c ON a.id=c.a_id"
-    assert left_join_table_names(sql) == {"b", "c"}
+    assert left_join_table_names(sqlglot.parse_one(sql, dialect="postgres")) == {"b", "c"}
 
 
 # --- drop_joined_table -----------------------------------------------------------
@@ -170,27 +169,35 @@ def test_left_join_table_names_multiple():
 
 def test_drop_joined_table_removes_join_and_nulls_columns():
     sql = "SELECT w.id, p.name AS pname FROM widgets w JOIN parts p ON w.id = p.widget_id"
-    out = drop_joined_table(sql, "parts")
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(
+        dialect="postgres"
+    )
     assert "JOIN" not in out.upper() or "PARTS" not in out.upper()
     assert "NULL" in out.upper()
 
 
 def test_drop_joined_table_no_match_returns_equivalent_sql():
     sql = "SELECT w.id FROM widgets w"
-    out = drop_joined_table(sql, "parts")
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(
+        dialect="postgres"
+    )
     assert "widgets" in out
 
 
 def test_drop_joined_table_unaliased_column_expression():
     sql = "SELECT p.name FROM widgets w JOIN parts p ON w.id = p.widget_id"
-    out = drop_joined_table(sql, "parts")
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(
+        dialect="postgres"
+    )
     assert "NULL" in out.upper()
     assert '"name"' in out or "name" in out
 
 
 def test_drop_joined_table_left_join_type():
     sql = "SELECT w.id, p.name FROM widgets w LEFT JOIN parts p ON w.id = p.widget_id"
-    out = drop_joined_table(sql, "parts")
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(
+        dialect="postgres"
+    )
     assert "PARTS" not in out.upper()
 
 
@@ -199,7 +206,9 @@ def test_drop_joined_table_multiple_selects_ctes():
         "WITH sub AS (SELECT p.name FROM widgets w JOIN parts p ON w.id = p.widget_id) "
         "SELECT * FROM sub"
     )
-    out = drop_joined_table(sql, "parts")
+    out = drop_joined_table(sqlglot.parse_one(sql, dialect="postgres"), "parts").sql(
+        dialect="postgres"
+    )
     assert "PARTS" not in out.upper()
 
 
@@ -263,19 +272,19 @@ def test_drop_union_branches_only_drops_inner_arm_not_outer_branch():
 
 def test_where_referenced_tables_single():
     sql = "SELECT * FROM widgets w WHERE w.status = 'active'"
-    assert where_referenced_tables(sql) == {"w"}
+    assert where_referenced_tables(sqlglot.parse_one(sql, dialect="postgres")) == {"w"}
 
 
 def test_where_referenced_tables_multiple():
     sql = "SELECT * FROM a, b WHERE a.id = 1 AND b.name = 'x'"
-    assert where_referenced_tables(sql) == {"a", "b"}
+    assert where_referenced_tables(sqlglot.parse_one(sql, dialect="postgres")) == {"a", "b"}
 
 
 def test_where_referenced_tables_none_when_no_where():
     sql = "SELECT * FROM widgets"
-    assert where_referenced_tables(sql) == set()
+    assert where_referenced_tables(sqlglot.parse_one(sql, dialect="postgres")) == set()
 
 
 def test_where_referenced_tables_unqualified_column_ignored():
     sql = "SELECT * FROM widgets WHERE status = 'active'"
-    assert where_referenced_tables(sql) == set()
+    assert where_referenced_tables(sqlglot.parse_one(sql, dialect="postgres")) == set()

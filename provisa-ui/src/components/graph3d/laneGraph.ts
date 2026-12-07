@@ -11,6 +11,7 @@
 // REQ-2174, REQ-2239: the lane diagram (laneDiagram.ts) as the one graph draws it: each node with
 // its type and lane, the lines between them, and the term links laid over the placed term lane.
 
+import type { EntityKind } from "../../api/entities";
 import type { GraphNode } from "./graphModel";
 import type { Lane, LaneDiagram } from "./laneDiagram";
 import type { GraphEdgeSpec, GraphNodeSpec, GraphSpec } from "../provisa-graph/model";
@@ -29,7 +30,11 @@ const statusOf = (n: GraphNode): GraphNodeSpec["status"] =>
  * product side, and has no direction to show; a link inside the term lane runs from the broader term
  * down, its arrow at the narrower end's other side (it points from the narrower term to the
  * broader); a fold node's line is indirect. */
-export function laneGraph(d: LaneDiagram, moreLabel: (count: number) => string): GraphSpec {
+export function laneGraph(
+  d: LaneDiagram,
+  moreLabel: (count: number) => string,
+  entityLabel: (kind: EntityKind) => string,
+): GraphSpec {
   const g = d.graph;
   const nodes: GraphNodeSpec[] = [
     ...g.nodes.map((n) => {
@@ -40,6 +45,9 @@ export function laneGraph(d: LaneDiagram, moreLabel: (count: number) => string):
         name: n.label,
         lane: d.lane.get(n.id) as Lane,
         ...(status ? { status } : {}),
+        // REQ-2281 (amended 2026-12-03): a term with an entity block carries its entity badge,
+        // a key line naming its kind.
+        ...(n.entity ? { lines: [{ text: entityLabel(n.entity), key: true }] } : {}),
       };
     }),
     ...d.more.map((m) => ({
@@ -54,7 +62,7 @@ export function laneGraph(d: LaneDiagram, moreLabel: (count: number) => string):
   const more = new Set(d.more.map((m) => m.id));
   const edges: GraphEdgeSpec[] = [
     ...d.links.map((k) => {
-      const inTerms = d.lane.get(k.from) === "term" && d.lane.get(k.to) === "term";
+      const inTerms = d.lane.get(k.from) === d.beside && d.lane.get(k.to) === d.beside;
       return inTerms
         ? { id: k.id, source: k.from, target: k.to, label: k.label ?? "", arrow: "source" as const }
         : {

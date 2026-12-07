@@ -30,7 +30,17 @@ from graphql import (
     GraphQLSchema,
     GraphQLString as _GraphQLString,
     GraphQLUnionType,
+    print_ast,
     print_schema,
+)
+from graphql.language import (
+    ArgumentNode,
+    DirectiveNode,
+    ListValueNode,
+    NameNode,
+    SchemaExtensionNode,
+    StringValueNode,
+    ValueNode,
 )
 
 
@@ -206,6 +216,16 @@ def build_federation_schema(  # REQ-259
     )
 
 
+def _directive(name: str, **arguments: ValueNode) -> DirectiveNode:
+    """``@name(arg: value, ...)`` as a GraphQL directive node, printed by graphql-core."""
+    return DirectiveNode(
+        name=NameNode(value=name),
+        arguments=tuple(
+            ArgumentNode(name=NameNode(value=arg), value=value) for arg, value in arguments.items()
+        ),
+    )
+
+
 def generate_federation_sdl(  # REQ-259
     schema: GraphQLSchema,
     key_directives: dict[str, str] | None = None,
@@ -224,8 +244,16 @@ def generate_federation_sdl(  # REQ-259
     lines: list[str] = []
 
     # Add Federation v2 schema extension header
-    imports = ", ".join(f'"{imp}"' for imp in FEDERATION_IMPORTS)
-    lines.append(f'extend schema @link(url: "{FEDERATION_LINK_URL}", import: [{imports}])')
+    link = _directive(
+        "link",
+        url=StringValueNode(value=FEDERATION_LINK_URL),
+        **{
+            "import": ListValueNode(
+                values=tuple(StringValueNode(value=i) for i in FEDERATION_IMPORTS)
+            )
+        },
+    )
+    lines.append(print_ast(SchemaExtensionNode(directives=(link,), operation_types=())))
     lines.append("")
 
     if key_directives:
@@ -239,10 +267,8 @@ def generate_federation_sdl(  # REQ-259
                     or line.strip() == type_prefix_brace.strip()
                 ):
                     # Replace "type Foo {" with "type Foo @key(fields: "pk") {"
-                    line = line.replace(
-                        f"type {type_name} {{",
-                        f'type {type_name} @key(fields: "{key_str}") {{',
-                    )
+                    key = print_ast(_directive("key", fields=StringValueNode(value=key_str)))
+                    line = line.replace(f"type {type_name} {{", f"type {type_name} {key} {{")
                     break
             lines.append(line)
     else:

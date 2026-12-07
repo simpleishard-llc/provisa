@@ -20,12 +20,14 @@ import { Fragment } from "react";
 
 vi.mock("react-router-dom", () => ({
   MemoryRouter: ({ children }: { children: React.ReactNode }) => <Fragment>{children}</Fragment>,
+  useSearchParams: () => [new URLSearchParams(), vi.fn()],
   useNavigate: () => vi.fn(),
   useLocation: () => ({ state: null, pathname: "/sql", search: "", hash: "", key: "x" }),
 }));
 import { MemoryRouter } from "react-router-dom";
 
-const idbStore = new Map<string, unknown>();
+// Hoisted with the idb-keyval mock: apolloClient reads it at module load.
+const idbStore = vi.hoisted(() => new Map<string, unknown>());
 vi.mock("idb-keyval", () => ({
   get: vi.fn(async (k: string) => idbStore.get(k)),
   set: vi.fn(async (k: string, v: unknown) => void idbStore.set(k, v)),

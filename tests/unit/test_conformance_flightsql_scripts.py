@@ -176,8 +176,8 @@ _JUNIT = (
     '<failure message="NOT_FOUND: GetSessionOptions">t</failure></testcase>'
     '<testcase classname="tests.test_statement.TestStatement" '
     'name="test_parameter_execute[provisa:flightsql]">'
-    '<failure message="OperationalError: Invalid Input Error: Values were not provided for the '
-    'following prepared statement parameters: 1">t</failure></testcase>'
+    '<failure message="adbc_driver_manager.ProgrammingError: INVALID_ARGUMENT: [FlightSQL] '
+    'placeholder $1 has no value (0 value(s) were sent)">t</failure></testcase>'
     '<testcase classname="tests.test_query.TestQuery" '
     'name="test_query[provisa:flightsql:type/select/timestamp9tz]">'
     '<failure message="AssertionError: Field types do not match: expected res (timestamp[ns, '
@@ -519,24 +519,18 @@ _PARAMETER_EXECUTE = (
 )
 
 
-@pytest.mark.parametrize(
-    "engine_says",
-    [
-        # DuckDB 2.0's wording of a statement run with its placeholder given no value.
-        "Values were not provided for the following parameters: 1",
-        # DuckDB 1.x's.
-        "Values were not provided for the following prepared statement parameters: 1",
-    ],
-)
-def test_a_bind_before_prepare_is_skipped_by_design_whichever_way_the_engine_words_it(
-    tmp_path, engine_says
+def test_a_bind_before_prepare_is_skipped_by_design_as_provisa_refuses_the_unbound_placeholder(
+    tmp_path,
 ):
     """REQ-2167: the Go driver drops values bound before Prepare and sends no DoPut, so the
-    statement reaches the engine with no values (by_design/flight-sql.yaml, Bind before Prepare).
-    The engine's answer is the failure's reason, and its wording changed with DuckDB 2.0."""
+    statement arrives with no values (by_design/flight-sql.yaml, Bind before Prepare). REQ-913:
+    the engine statement is bound from its tree for the engine's driver, and a placeholder given
+    no value is refused there by name, before the engine is reached; that refusal is the
+    failure's reason."""
     message = (
-        "adbc_driver_manager.OperationalError: UNKNOWN: [FlightSQL] Invalid Input Error: "
-        f"{engine_says}. Detail: Python exception: Traceback (most recent call last):"
+        "adbc_driver_manager.ProgrammingError: INVALID_ARGUMENT: [FlightSQL] placeholder $1 has "
+        "no value (0 value(s) were sent). Detail: Python exception: Traceback (most recent call "
+        "last):"
     )
     xml = tmp_path / "junit.xml"
     xml.write_text(

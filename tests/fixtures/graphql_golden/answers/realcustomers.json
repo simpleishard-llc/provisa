@@ -1,0 +1,630 @@
+[
+ {
+  "columns": [
+   "account_name",
+   "product_name",
+   "status",
+   "amount"
+  ],
+  "engine": "duckdb",
+  "ordered": true,
+  "origin": "demo:realcustomers/1-billed-by-product.graphql",
+  "root_field": "b__viewBilledByProduct",
+  "rows": [
+   [
+    "AW Cycles Online Store",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "4E+1"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Open",
+    "4.8E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "1.9E+2"
+   ],
+   [
+    "Adventure Works Cycles",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.6E+2"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Analytics seat (annual)",
+    "Open",
+    "1.2E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Open",
+    "1.8E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Open",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Premium support (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "95"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Analytics seat (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Onboarding workshop",
+    "Void",
+    "5E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Contoso Ltd.",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Contoso Ltd.",
+    "Analytics seat (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Contoso Ltd.",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Ltd.",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Fourth Coffee",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "4E+1"
+   ],
+   [
+    "Fourth Coffee",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ]
+  ]
+ },
+ {
+  "columns": [
+   "account_name",
+   "product_name",
+   "status",
+   "amount"
+  ],
+  "engine": "postgres",
+  "ordered": true,
+  "origin": "demo:realcustomers/1-billed-by-product.graphql",
+  "root_field": "b__viewBilledByProduct",
+  "rows": [
+   [
+    "AW Cycles Online Store",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "4E+1"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Onboarding workshop",
+    "Paid",
+    "2.5E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Open",
+    "4.8E+3"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Premium support (annual)",
+    "Paid",
+    "1.92E+4"
+   ],
+   [
+    "AW Cycles Online Store",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "1.9E+2"
+   ],
+   [
+    "Adventure Works Cycles",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.6E+2"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Analytics seat (annual)",
+    "Open",
+    "1.2E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Open",
+    "1.8E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Data connector (annual)",
+    "Paid",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Open",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Onboarding workshop",
+    "Paid",
+    "5E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Premium support (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "Adventure Works Cycles",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "95"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Analytics seat (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Data connector (annual)",
+    "Void",
+    "3.6E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Onboarding workshop",
+    "Void",
+    "5E+3"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Adventure Works Europe GmbH",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "CONTOSO LIMITED",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Contoso Ltd.",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "8E+1"
+   ],
+   [
+    "Contoso Ltd.",
+    "Analytics seat (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Open",
+    "3.6E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Data connector (annual)",
+    "Paid",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Open",
+    "5E+3"
+   ],
+   [
+    "Contoso Ltd.",
+    "Onboarding workshop",
+    "Paid",
+    "1E+4"
+   ],
+   [
+    "Contoso Ltd.",
+    "Premium support (annual)",
+    "Paid",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Ltd.",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "285"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "1.2E+2"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Analytics seat (annual)",
+    "Paid",
+    "4.8E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Data connector (annual)",
+    "Overdue",
+    "1.8E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Overdue",
+    "1E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Onboarding workshop",
+    "Paid",
+    "7.5E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Overdue",
+    "1.44E+4"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Premium support (annual)",
+    "Paid",
+    "9.6E+3"
+   ],
+   [
+    "Contoso Pharmaceuticals",
+    "Storage, 1 TB (monthly)",
+    "Paid",
+    "3.8E+2"
+   ],
+   [
+    "Fourth Coffee",
+    "API calls, 1M (monthly)",
+    "Paid",
+    "4E+1"
+   ],
+   [
+    "Fourth Coffee",
+    "Analytics seat (annual)",
+    "Paid",
+    "2.4E+3"
+   ]
+  ]
+ }
+]

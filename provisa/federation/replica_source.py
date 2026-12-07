@@ -32,10 +32,11 @@ from __future__ import annotations
 
 import asyncio
 from contextlib import aclosing
-from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator
+from collections.abc import AsyncGenerator, AsyncIterator, Awaitable, Callable, Iterator, Sequence
 from typing import Any, Protocol
 
 import pyarrow as pa
+import sqlglot.expressions as exp
 
 from provisa.core.ir_arrow import arrow_schema, arrow_value, rows_to_batch
 from provisa.federation.data_replicator import BuildNote, SourceCaps, SourceRead
@@ -62,7 +63,8 @@ def _bounded(batch: pa.RecordBatch, batch_rows: int) -> list[pa.RecordBatch]:
 
 
 class EngineTableSource:
-    """The engine reads the table at ``ref`` and streams it as Arrow record batches.
+    """The engine reads ``table`` (its catalog-physical address) and streams it as Arrow record
+    batches.
 
     ``in_place`` says the engine reads the source itself (a live attach), which is what lets the
     engine also run the copy as its own statement where the store allows it."""
@@ -70,33 +72,40 @@ class EngineTableSource:
     def __init__(
         self,
         engine_runtime: Any,
-        ref: str,
+        table: exp.Table,
         *,
         in_place: bool,
-        projection: str = "*",
-        where: str = "",
+        projection: Sequence[exp.Expr],
+        where: exp.Expr | None,
     ) -> None:
         self._engine = engine_runtime
-        self._ref = ref
-        # REQ-2062: the table's landing filter, " WHERE ..." in the engine's dialect, or "".
+        self._table = table
+        # REQ-2062: the table's landing filter as a predicate tree, or None.
         self._where = where
         # REQ-1965: the select list -- a natively nested column as the engine's own JSON.
-        self._projection = projection
+        self._projection = list(projection)
         reads = {SourceRead.ARROW_STREAM}
         if in_place:
             reads.add(SourceRead.ENGINE_REACHABLE)
         self.caps = SourceCaps(frozenset(reads))
 
+    def statement(self) -> exp.Select:
+        """The read, as a tree: the select list from the table, through its landing filter."""
+        tree = exp.select(*(node.copy() for node in self._projection)).from_(self._table.copy())
+        return tree if self._where is None else tree.where(self._where.copy())
+
     async def batches(self, batch_rows: int) -> AsyncIterator[pa.RecordBatch]:
         from provisa.federation.execution_auth import SystemAuth, mint_system_token
 
-        sql = f"SELECT {self._projection} FROM {self._ref}{self._where}"
+        # REQ-913: built as a tree and written for the engine's driver at the one render.
+        statement = self._engine.bound(self.statement(), [])
+        name = ".".join(part.name for part in self._table.parts)
         # The system's own read of a source table for its replica: authorized as such, and
         # pinned to this one statement (REQ-1760).
         _schema, stream = self._engine.execute_engine_stream(
-            sql,
+            statement,
             authorization=SystemAuth(
-                mint_system_token(), reason=f"replica_build:{self._ref}", expected_sql=sql
+                mint_system_token(), reason=f"replica_build:{name}", expected_sql=statement.text
             ),
         )
         try:

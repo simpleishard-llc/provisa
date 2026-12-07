@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Auto-track foreign keys",
         "help": "Whether registering a table also registers its foreign keys as relationships."
+      },
+      "check_interval": {
+        "label": "Relationship check interval",
+        "help": "How often each organization's relationship checks run on a schedule: names whose relationships disagree on kind, lookup keys repeated or missing, cycles in a hierarchy, and a child with two parents. Context Health shows the latest scheduled run's counts; reading Context Health also runs the checks at once, as the reader."
       }
     },
     "grpc": {
@@ -768,9 +772,9 @@
         "label": "Demo sandbox inactivity limit",
         "help": "A demo sandbox nobody has used for this long is deleted, with everything in it."
       },
-      "demo_stores_linger": {
-        "label": "Demo stores kept after use",
-        "help": "How long a demo's databases stay up after its last sandbox closes. Opened again before then, it opens at once; after it, they are stopped, and its next visitor waits while they start."
+      "telemetry_retention_days": {
+        "label": "Demo trace records kept",
+        "help": "How many days the trace records of each demo sandbox and demo template (what its ops tables report) are kept. Older days are removed, one day at a time."
       },
       "ai_base_url": {
         "label": "Sandbox AI endpoint",

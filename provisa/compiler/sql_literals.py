@@ -148,8 +148,9 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
             raise UnencodableLiteral(text, "postgres", "it holds a NUL character")
         return exp.Literal.string(text)
 
-    def typed(text: str, sql_type: str) -> exp.Expression:
-        return exp.cast(string(text), sql_type)
+    def typed(text: str, sql_type: exp.DType) -> exp.Expression:
+        # The type as its node, not a spelling: a spelling is read by the SQLGlot parser.
+        return exp.cast(string(text), exp.DataType.build(sql_type))
 
     if value is None:
         return exp.Null()
@@ -161,7 +162,7 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
         if math.isfinite(value):
             return exp.Literal.number(repr(value))
         name = "nan" if math.isnan(value) else ("inf" if value > 0 else "-inf")
-        return typed(_NON_FINITE_TEXT[name], "DOUBLE PRECISION")
+        return typed(_NON_FINITE_TEXT[name], exp.DType.DOUBLE)
     if isinstance(value, Decimal):
         if not value.is_finite():
             raise UnencodableLiteral(value, "postgres", "it is not a finite number")
@@ -170,11 +171,11 @@ def literal_expr(value: Any) -> Any:  # noqa: PLR0911 -- one return per value ki
         return string(value)
     if isinstance(value, _dt.datetime):  # before date: a datetime is a date
         zoned = value.tzinfo is not None and value.utcoffset() is not None
-        return typed(value.isoformat(), "TIMESTAMPTZ" if zoned else "TIMESTAMP")
+        return typed(value.isoformat(), exp.DType.TIMESTAMPTZ if zoned else exp.DType.TIMESTAMP)
     if isinstance(value, _dt.date):
-        return typed(value.isoformat(), "DATE")
+        return typed(value.isoformat(), exp.DType.DATE)
     if isinstance(value, _dt.time):
-        return typed(value.isoformat(), "TIME")
+        return typed(value.isoformat(), exp.DType.TIME)
     if isinstance(value, uuid.UUID):
         return string(str(value))
     if isinstance(value, (bytes, bytearray, memoryview)):

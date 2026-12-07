@@ -51,6 +51,10 @@
       "auto_track_fk": {
         "label": "Refererende sleutels automatisch volgen",
         "help": "Of bij het registreren van een tabel ook de refererende sleutels ervan als relaties worden geregistreerd."
+      },
+      "check_interval": {
+        "label": "Interval van relatiecontroles",
+        "help": "Hoe vaak de relatiecontroles van elke organisatie volgens schema worden uitgevoerd: namen waarvan de relaties het oneens zijn over het soort, herhaalde of ontbrekende opzoeksleutels, cycli in een hiërarchie en een kind met twee ouders. Context Health toont de aantallen van de laatste geplande uitvoering; het lezen van Context Health voert de controles ook direct uit, als de lezer."
       }
     },
     "grpc": {
@@ -762,9 +766,9 @@
         "label": "Inactiviteitslimiet van een demo-sandbox",
         "help": "Een demo-sandbox die zo lang door niemand is gebruikt, wordt met alles erin verwijderd."
       },
-      "demo_stores_linger": {
-        "label": "Demo-opslag bewaard na gebruik",
-        "help": "Hoelang de databases van een demo actief blijven nadat de laatste sandbox ervan is gesloten. Wordt de demo eerder opnieuw geopend, dan opent hij meteen; daarna worden ze gestopt en wacht de volgende bezoeker tot ze zijn gestart."
+      "telemetry_retention_days": {
+        "label": "Bewaarde traceringsgegevens van demo's",
+        "help": "Hoeveel dagen de traceringsgegevens van elke demo-sandbox en demosjabloon (wat de ops-tabellen ervan rapporteren) worden bewaard. Oudere dagen worden verwijderd, één dag tegelijk."
       },
       "ai_base_url": {
         "label": "AI-endpoint van de sandbox",

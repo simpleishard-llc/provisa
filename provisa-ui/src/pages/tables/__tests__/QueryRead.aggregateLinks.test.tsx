@@ -151,7 +151,12 @@ const SURFACES: [string, string][] = [
   ["rest", "REST"],
   ["grpc", "gRPC"],
   ["jsonapi", "JSON:API"],
+  ["mcp", "MCP"],
 ];
+
+// REQ-1319 (amended 2026-12-05): MCP on every Query it row, the MCP chat asked to run the same SQL.
+const runSql = (sql: string) =>
+  `Call the run_sql tool with these arguments: ${JSON.stringify({ sql })}`;
 
 const COUNTS: Record<string, { to: string; state: Record<string, unknown> }> = {
   cypher: {
@@ -187,6 +192,7 @@ const COUNTS: Record<string, { to: string; state: Record<string, unknown> }> = {
     to: "/jsonapi",
     state: { jsonapiUrl: "/data/jsonapi/sales/customers?aggregate=count", autoRun: true },
   },
+  mcp: { to: "/explore", state: { mcpQuestion: runSql('select count(*) from "sales"."clients"') } },
 };
 
 const GROUPED: Record<string, { to: string; state: Record<string, unknown> }> = {
@@ -237,6 +243,12 @@ const GROUPED: Record<string, { to: string; state: Record<string, unknown> }> = 
     state: {
       jsonapiUrl: "/data/jsonapi/sales/customers?aggregate=count&groupBy=full_name",
       autoRun: true,
+    },
+  },
+  mcp: {
+    to: "/explore",
+    state: {
+      mcpQuestion: runSql('select "name", count(*) from "sales"."clients" group by "name"'),
     },
   },
 };

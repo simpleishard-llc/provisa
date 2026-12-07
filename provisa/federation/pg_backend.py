@@ -14,14 +14,19 @@ this subclass supplies the PgFederationRuntime and the psycopg driver error type
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
-from provisa.federation.native_backend import NativeEngineBackend
+from provisa.federation.native_backend import NativeEngineBackend, runtime_args
 from provisa.federation.pg_runtime import PgFederationRuntime
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -85,12 +90,13 @@ class PgBackend(NativeEngineBackend):
         return dbapi_errors(psycopg2)
 
     def write_result_file(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None, path: str
+        self, state: Any, statement: BoundStatement, output_format: str, path: str
     ) -> int:
         """REQ-1195: Postgres runs the statement and its CSV result is streamed into ``path``."""
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
+        physical_sql, params = runtime_args(statement)
         return self._runtime_for(state).write_result_csv(physical_sql, params, path)
 
     def require_readable_store(self, store_dsn: str) -> None:
@@ -137,7 +143,10 @@ class PgBackend(NativeEngineBackend):
             columns=args.columns,
             # REQ-1965: a natively array/struct/map column is copied as PostgreSQL's own JSON;
             # REQ-2171: a subtyped one in its own form.
-            projection=source_projection(table.columns, "postgres"),
+            projection=", ".join(
+                node.sql(dialect="postgres")
+                for node in source_projection(table.columns, "postgres")
+            ),
             where=landing_where(table, lambda: "postgres"),  # REQ-2062
         )
 
@@ -191,15 +200,14 @@ class PgBackend(NativeEngineBackend):
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.matches_fuzzy
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:  # REQ-902
-        """Postgres physical SQL, then collapse JSON_OBJECT colon syntax into flat json_build_object so
-        nested-relationship queries survive pg_duckdb's transparent DuckDB execution path (REQ-902).
-        json_build_object is valid in plain Postgres too, so this is unconditional for the pg engine."""
-        from provisa.transpiler.transpile import rewrite_json_object_to_build_object, transpile
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-902
+        """Postgres physical tree, its JSON_OBJECT colon syntax collapsed into flat
+        json_build_object so nested-relationship queries survive pg_duckdb's transparent DuckDB
+        execution path (REQ-902). json_build_object is valid in plain Postgres too, so this is
+        unconditional for the pg engine."""
+        from provisa.transpiler.transpile import lowered
 
-        return rewrite_json_object_to_build_object(
-            transpile(pg_sql, self.dialect, generated=generated)
-        )
+        return lowered(pg, self.dialect, generated=generated, json_build_object=True)
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

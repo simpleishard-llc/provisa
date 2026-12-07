@@ -121,7 +121,7 @@ async def _run_query():
 
 def test_specs_from_config_binds_materialized_sources_and_mvs():
     engine = build_duckdb_engine()
-    sources = [_src("api", "openapi"), _src("pg", "postgresql")]
+    sources = [_src("api", "grpc_remote"), _src("pg", "postgresql")]
     tables = [
         _tbl(
             "api", "events", [_col("id", "bigint", pk=True), _col("status", "text")]
@@ -267,7 +267,7 @@ def test_a_source_node_says_whether_it_holds_a_replica():
     (REQ-1915) holds a replica; a watched live table's node and a push source's node land
     nothing through the node and hold none."""
     engine = build_duckdb_engine()
-    api = _src("api", "openapi")
+    api = _src("api", "grpc_remote")
     pg = _src("pg", "postgresql")
     pg.change_signal = "probe"  # read where it lies, watched for the views over it
     kafka = _src("bus", "kafka")
@@ -306,7 +306,7 @@ def test_a_table_that_inherits_its_sources_ttl_is_polled_at_that_ttl():
     """REQ-1907: a table's TTL is its own, else its source's. The poll timer is what runs a
     probing table's probe (REQ-855, REQ-982), so a table that inherits its source's TTL must
     have one: without it the table's probe never runs."""
-    source = _src("api", "openapi")
+    source = _src("api", "grpc_remote")
     source.cache_ttl = 120
     inherits = _tbl("api", "events", [_col("id", "bigint", pk=True)], cache_ttl=None)
     own = _tbl("api", "orders", [_col("id", "bigint", pk=True)], cache_ttl=30)

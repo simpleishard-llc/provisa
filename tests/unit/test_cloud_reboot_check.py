@@ -120,15 +120,18 @@ def test_only_a_200_saying_ready_is_ready():
 # -- the machines -----------------------------------------------------------------------------------
 
 
-def _report(units: dict[str, str], containers: list[str], stores=(), versions=()) -> str:
+_IMAGE = {"streaming": "v2", "sonnets": "s1"}
+
+
+def _report(units: dict[str, str], containers: list[str], stores=(), image=_IMAGE) -> str:
     lines = ["## units", *(f"{u}\t{s}" for u, s in units.items()), "## containers", *containers]
-    lines += ["## demo stores", *stores, "## versions", *versions]
+    record = json.dumps({"commit": "a" * 40, "demos": image}, indent=2) if image else ""
+    lines += ["## demo stores", *stores, "## image", *record.splitlines()]
     return "\n".join(lines) + "\n"
 
 
-_ALL_ACTIVE = {u: "active" for u in SANDBOX.active} | {
-    "provisa-demo-stores-boot.service": "inactive"
-}
+# The demo stores unit is a oneshot: inactive once it has started every demo's stores.
+_ALL_ACTIVE = {u: "active" for u in SANDBOX.active} | {"provisa-demo-stores.service": "inactive"}
 _ALL_RUNNING = [f"/{c}\trunning\thealthy\t0" for c in SANDBOX.containers]
 
 
@@ -141,7 +144,6 @@ def test_a_machine_that_came_back_has_no_problem():
                 "provisa-demo-stores-kafka-1\trunning\tUp 3 minutes (healthy)\tprovisa-demo-stores\ttrue",
                 "provisa-demo-streaming-v2-producer-1\trunning\tUp 2 minutes\tprovisa-demo-streaming-v2\t",
             ],
-            versions=["streaming\tv2 ", "streaming\tv1 "],
         )
     )
     assert crc.machine_problems(SANDBOX, report) == []
@@ -149,7 +151,7 @@ def test_a_machine_that_came_back_has_no_problem():
 
 def test_each_unit_and_container_not_back_is_named():
     units = dict(
-        _ALL_ACTIVE, **{"provisa.service": "failed", "provisa-demo-stores-boot.service": "failed"}
+        _ALL_ACTIVE, **{"provisa.service": "failed", "provisa-demo-stores.service": "failed"}
     )
     containers = [line for line in _ALL_RUNNING if "regions-warehouse" not in line]
     containers = [
@@ -162,7 +164,7 @@ def test_each_unit_and_container_not_back_is_named():
     problems = crc.machine_problems(SANDBOX, crc.parse(_report(units, containers)))
     assert problems == [
         "sbx: unit provisa.service is failed",
-        "sbx: unit provisa-demo-stores-boot.service failed",
+        "sbx: unit provisa-demo-stores.service failed",
         "sbx: container compose-provisa-sandbox-1 is unhealthy",
         "sbx: container compose-provisa-sandbox-regions-warehouse-1 does not exist",
         "sbx: container compose-region-pg-eu-1 is exited",
@@ -179,7 +181,6 @@ def test_a_shared_store_down_an_unhealthy_one_and_a_superseded_versions_are_name
                 "provisa-demo-sonnets-s1-api-1\trunning\tUp 1 minute (unhealthy)\tprovisa-demo-sonnets-s1\t",
                 "provisa-demo-streaming-v1-producer-1\texited\tExited (0)\tprovisa-demo-streaming-v1\t",
             ],
-            versions=["streaming\tv2 ", "sonnets\ts1 "],
         )
     )
     assert crc.machine_problems(SANDBOX, report) == [
@@ -197,22 +198,33 @@ def test_the_coordinator_has_no_demo_stores_to_read():
     assert "## demo stores" not in crc.remote_command(COORDINATOR)
 
 
-def test_the_versions_served_are_read_from_each_demos_ready_and_in_use_files(tmp_path):
-    """The command the sandbox VM runs, run here against a bundles directory of its shape."""
+def test_the_versions_served_are_read_from_the_demo_images_record(tmp_path):
+    """The command the sandbox VM runs, run here against a bundles directory of its shape: the
+    versions the demo stores unit started are the ones the image's record names (REQ-2006)."""
     (tmp_path / "weblogs" / "v2").mkdir(parents=True)
-    (tmp_path / "weblogs" / "ready").write_text("v2\n")
-    (tmp_path / "weblogs" / "in-use").write_text("v1\nv0\n")
-    (tmp_path / "reviews").mkdir()
-    (tmp_path / "reviews" / "ready").write_text("r1\n")
+    (tmp_path / crc.RECORD).write_text(
+        json.dumps({"commit": "b" * 40, "demos": {"weblogs": "v2", "reviews": "r1"}}, indent=2)
+    )
     command = crc.remote_command(SANDBOX).splitlines()[-1]
     command = command.replace("sudo ", "").replace(crc.BUNDLES_DIR, str(tmp_path))
     out = subprocess.run(["bash", "-c", command], capture_output=True, text=True, check=True)
-    report = crc.parse("## versions\n" + out.stdout)
-    served: dict[str, set[str]] = {}
-    for line in report.sections["versions"]:
-        name, _, versions = line.partition("\t")
-        served.setdefault(name, set()).update(versions.split())
-    assert served == {"weblogs": {"v2", "v1", "v0"}, "reviews": {"r1"}}
+    report = crc.parse("## image\n" + out.stdout)
+    assert crc.served_versions(report) == {"weblogs": {"v2"}, "reviews": {"r1"}}
+
+
+def test_a_sandbox_vm_without_the_demo_images_record_is_named():
+    report = crc.parse(_report(_ALL_ACTIVE, _ALL_RUNNING, image=None))
+    assert crc.machine_problems(SANDBOX, report) == [
+        f"sbx: no {crc.RECORD} in {crc.BUNDLES_DIR}: the demo image's bundles are not there"
+    ]
+
+
+def test_the_sandbox_vm_runs_no_demo_stores_timer_or_path_unit():
+    """REQ-2006 (amended 2026-12-05): its stores start once, through one oneshot unit."""
+    units = (*SANDBOX.active, *SANDBOX.not_failed)
+    assert [u for u in units if u.startswith("provisa-demo-stores")] == [
+        "provisa-demo-stores.service"
+    ]
 
 
 def test_the_machine_reads_are_read_only():
@@ -234,7 +246,7 @@ def test_the_check_names_every_demo_and_machine_problem_together():
     def remote(machine, _command):
         if machine == "coord":
             raise RuntimeError("ssh failed (255): connection timed out")
-        units = dict(_ALL_ACTIVE, **{"provisa-demo-stores.path": "inactive"})
+        units = dict(_ALL_ACTIVE, **{"provisa-demo-stores.service": "failed"})
         return _report(units, _ALL_RUNNING)
 
     problems = crc.check(
@@ -243,7 +255,7 @@ def test_the_check_names_every_demo_and_machine_problem_together():
     assert problems[0].startswith("demo b not ready after 30s: HTTP 200")
     assert problems[1:] == [
         "coord: not read: ssh failed (255): connection timed out",
-        "sbx: unit provisa-demo-stores.path is inactive",
+        "sbx: unit provisa-demo-stores.service failed",
     ]
 
 

@@ -145,12 +145,12 @@ def test_the_whole_body_is_the_union_of_its_tables() -> None:
     branches = body.split(" UNION ALL ")
     assert len(branches) == 2
     assert branches[0] == (
-        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS varchar) AS '
-        '"customer_name", ARRAY["email"] AS "email_address", CAST(NULL AS varchar) AS '
+        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS VARCHAR) AS '
+        '"customer_name", ARRAY["email"] AS "email_address", CAST(NULL AS VARCHAR) AS '
         '"loyalty_tier" FROM sales.customers'
     )
     assert branches[1] == (
-        'SELECT \'crm.clients\' AS "_source_table", CAST("full_name" AS varchar) AS '
+        'SELECT \'crm.clients\' AS "_source_table", CAST("full_name" AS VARCHAR) AS '
         '"customer_name", ARRAY["mail1", "mail2"] AS "email_address", "tier" AS '
         '"loyalty_tier" FROM crm.clients'
     )
@@ -224,8 +224,8 @@ def test_a_readers_body_reads_only_what_it_is_served() -> None:
         _customer(), {CUSTOMERS: frozenset({"id", "name"}), CLIENTS: frozenset()}.__getitem__
     )
     assert body == (
-        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS varchar) AS '
-        '"customer_name", CAST(NULL AS varchar[]) AS "email_address", CAST(NULL AS varchar) AS '
+        'SELECT \'sales.customers\' AS "_source_table", CAST("name" AS VARCHAR) AS '
+        '"customer_name", CAST(NULL AS VARCHAR[]) AS "email_address", CAST(NULL AS VARCHAR) AS '
         '"loyalty_tier" FROM sales.customers'
     )
     partly = reader_body(
@@ -275,7 +275,7 @@ def built(monkeypatch):
     import provisa.api.app as appmod
     from provisa.api import app_loaders
     from provisa.compiler.introspect import ColumnMetadata
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    from tests.sql_text import lower_to_catalog_physical
     from provisa.core import domain_policy
 
     monkeypatch.setattr(domain_policy, "single_domain", lambda: False)
@@ -433,14 +433,24 @@ async def test_the_build_serves_each_class_and_keeps_why_one_is_refused(
         [SimpleNamespace(term_id=t, table_id=i, column_name=c) for t, i, c in _REFS],
     )
     tables = _tables()
-    await register_class_tables(conn, tables)
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org("acme")
+    try:
+        await register_class_tables(conn, tables)
+    finally:
+        reset_current_org(token)
     assert [t["table_name"] for t in tables][-1] == "customer" and len(tables) == 4
     assert set(state.view_sql_map) == {"a_view", "ontology.customer"}
     assert state.view_sql_map["ontology.customer"] == whole_body(
         state.class_tables["ontology.customer"]
     )
     assert list(state.refused_classes) == [ORDER]
-    assert any(r.levelname == "ERROR" and "2nd order" in r.getMessage() for r in caplog.records)
+    # The refusal names the org whose model holds the Class: a tier logs many orgs' builds.
+    assert any(
+        r.levelname == "ERROR" and "2nd order" in r.getMessage() and "org acme" in r.getMessage()
+        for r in caplog.records
+    )
 
 
 def test_a_terms_api_row_says_why_its_class_is_not_offered(monkeypatch) -> None:
@@ -558,7 +568,7 @@ _CLASS_FOUR = {
 def test_a_table_named_as_a_class_is_read_as_the_table() -> None:
     # A keyed table is grounded in a Class named for it (REQ-2141), so the Class ``four`` and the
     # table ``sales.four`` share a name: reading the table must not read the Class in its place.
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     for sql in (
         "SELECT id FROM sales.four",
@@ -569,11 +579,11 @@ def test_a_table_named_as_a_class_is_read_as_the_table() -> None:
 
 
 def test_the_class_is_read_where_the_ontology_schema_is_named() -> None:
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     body = _CLASS_FOUR["ontology.four"]
     for sql in ("SELECT * FROM ontology.four", 'SELECT * FROM "ontology"."four"'):
-        assert expand_view_refs(sql, _CLASS_FOUR) == f'SELECT * FROM ({body}) "four"'
+        assert expand_view_refs(sql, _CLASS_FOUR) == f'SELECT * FROM ({body}) AS "four"'
     # A Class table is the derived source's, read under its catalog; under another catalog the
     # name is that catalog's table.
     assert expand_view_refs('SELECT * FROM "__derived__"."ontology"."four" AS c', _CLASS_FOUR) == (
@@ -642,7 +652,7 @@ def test_a_bare_name_a_class_shares_with_a_table_is_lowered_to_the_table() -> No
     # ``orders_live``. Counted as two tables of that name, the bare ref read as ambiguous and was
     # left unlowered, so the engine was handed ``orders_live`` and found no such table.
     from provisa.compiler.sql_gen import CompilationContext, TableMeta
-    from provisa.compiler.sql_rewrite import normalize_table_refs
+    from tests.sql_text import normalize_table_refs
 
     live_id, live_term = 8, 80
     live = {

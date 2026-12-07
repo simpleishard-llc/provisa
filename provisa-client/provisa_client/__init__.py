@@ -60,7 +60,8 @@ def __getattr__(name: str) -> Any:
 
 
 def load_ipython_extension(ipython: Any) -> None:
-    """``%load_ext provisa_client``: the %%sql, %%graphql and %%cypher cell magics."""
+    """``%load_ext provisa_client``: the %%sql, %%graphql, %%cypher and %%sparql cell
+    magics."""
     from provisa_client.magics import load_ipython_extension as load
 
     load(ipython)

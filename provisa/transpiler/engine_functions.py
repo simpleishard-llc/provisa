@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import re
 
-import sqlglot
 import sqlglot.expressions as exp
 
 #: The source dialects whose own SQL computes every one of them: the engines' own.
@@ -61,12 +60,15 @@ _MENTIONED = re.compile(
 )
 
 
-def uncomputable(sql: str, dialect: str) -> str | None:
-    """The first engine function ``sql`` (PostgreSQL-dialect text) calls that a source of
-    ``dialect`` does not compute, or None. A lambda, which only those functions take, counts."""
-    if dialect in COMPUTED_BY or not _MENTIONED.search(sql):
+def uncomputable(said: str, tree: exp.Expr, dialect: str) -> str | None:
+    """The first engine function the statement ``tree`` (``said`` its PostgreSQL-dialect text)
+    calls that a source of ``dialect`` does not compute, or None. A lambda, which only those
+    functions take, counts."""
+    if dialect in COMPUTED_BY or not _MENTIONED.search(
+        said
+    ):  # REQ-913: walk-test, decides the walk
         return None
-    for node in sqlglot.parse_one(sql, read="postgres").walk():
+    for node in tree.walk():
         typed = _TYPED.get(type(node))
         if typed is not None:
             return typed

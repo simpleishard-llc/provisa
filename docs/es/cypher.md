@@ -28,7 +28,7 @@ Provisa traduce un subconjunto de openCypher a SQL mediante el módulo `provisa/
 
 | Patrón | Estado | Notas |
 | --------- | -------- | ------- |
-| `(n)` — nodo sin etiqueta | ✓ | UNION ALL sobre todos los tipos conocidos |
+| `(n)` (nodo sin etiqueta) | ✓ | UNION ALL sobre todos los tipos conocidos |
 | `(n:Label)` | ✓ | Se asigna a la tabla registrada para ese tipo GraphQL |
 | `(n:Label {prop: val})` | ✓ | El filtro de propiedad en línea se convierte en WHERE |
 | `(a)-[:TYPE]->(b)` | ✓ | Dirigido, un solo salto |
@@ -36,6 +36,7 @@ Provisa traduce un subconjunto de openCypher a SQL mediante el módulo `provisa/
 | `(a)-[]->(b)` | ✓ | Cualquier relación dirigida a→b; UNION ALL si coinciden varios tipos |
 | `(a)-[]-(b)` | ✓ | Bidireccional; se expande a UNION ALL de todas las relaciones directas e inversas |
 | `(a)-[:TYPE*..N]->(b)` | ✓ | Longitud variable con límite superior; CTE recursiva para casos autorreferenciales, JOIN plano en el resto |
+| `(a)-[:TYPE*]->(b)`, `[*n..]` | ✓ | Longitud variable sin límite superior; recorre hasta la profundidad máxima (véase abajo) |
 | `(a)-[]->(b)-[]->(c)` | ✓ | JOIN encadenados de múltiples saltos |
 | `(n:DomainLabel)` | ✓ | Etiqueta de dominio → subconsulta UNION ALL sobre todos los tipos del dominio |
 | `(n:A\|B)` | ✓ | Alternancia de etiquetas → dominio ad hoc inyectado en el mapa de etiquetas; UNION ALL sobre los tipos coincidentes |
@@ -74,7 +75,7 @@ Provisa traduce un subconjunto de openCypher a SQL mediante el módulo `provisa/
 | Sintaxis | Asignación SQL |
 | -------- | ------------ |
 | `n { .prop1, .prop2 }` | `MAP(ARRAY['prop1','prop2'], ARRAY[n."prop1",n."prop2"])` |
-| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])` — expandido desde el esquema |
+| `n { .* }` | `MAP(ARRAY[all props...], ARRAY[n."col",...])`, expandido desde el esquema |
 | `n { .*, extra: expr }` | Todas las propiedades del esquema más la clave nombrada; MAP combinado |
 | `n { key: expr }` | `MAP(ARRAY['key'], ARRAY[expr])` |
 
@@ -180,16 +181,23 @@ Cypher admite tres patrones de escritura a través del endpoint `/data/cypher`, 
 
 Los nombres de propiedad se asignan a columnas mediante la eliminación del prefijo de dominio y la resolución de alias; los valores escalares de Cypher se convierten al tipo de columna de destino. El cuerpo de la respuesta incluye un recuento `affected_rows`.
 
-La propiedad de un nodo es el nombre publicado de su columna: el alias de la columna cuando lo tiene, si no el nombre según la convención de nomenclatura —el nombre con el que la leen GraphQL y SQL— en `MATCH`, `RETURN`, `CREATE`, `SET` y `MERGE` por igual.
+La propiedad de un nodo es el nombre publicado de su columna: el alias de la columna cuando lo tiene, si no el nombre según la convención de nomenclatura, el nombre con el que la leen GraphQL y SQL, en `MATCH`, `RETURN`, `CREATE`, `SET` y `MERGE` por igual.
+
+Un nombre que no es propiedad de la etiqueta es nulo dondequiera que se lea (`WHERE`, `RETURN`, `ORDER BY`, cualquier expresión), como lo es una propiedad ausente en Neo4j. Una columna que la etiqueta no publica (una columna de objeto gobernada) o que el rol no puede ver se lee igual, como nulo sin ningún indicio de que existe. Una escritura nunca es silenciosa. `CREATE` o `SET` de ese nombre se rechaza con `<Label> has no property <name>`.
+
+Todo nodo tiene una propiedad integrada, `_id`, que es su clave. Es el valor de la columna de clave o, para una clave compuesta, la identidad del nodo, `Label|v1|v2` (cada columna de clave en el orden de la clave, con un `|` o `\` en un valor escapado por un `\`). `_id` funciona en `WHERE`, `RETURN` y `ORDER BY`, y todo nodo del modelo devuelto la lleva entre sus propiedades. Un nodo que creó una sesión de grafo no tiene una clave escrita por una sentencia. Se responde con las propiedades que se le dieron (`CREATE (:X {prop: 42})` devuelve `(:X {prop: 42})`), y su `_id` es el identificador propio de la sesión para él. Donde la clave es la propia columna `_id` de un origen, como la de una colección de MongoDB, la propiedad integrada lee el mismo valor.
 
 Reglas:
 
 - La etiqueta debe resolverse a exactamente una tabla registrada. Las etiquetas ambiguas o desconocidas son errores irrecuperables; no hay coincidencia aproximada. No se pueden crear nuevas etiquetas ni tipos a través de Cypher.
-- Cada escritura está condicionada a los permisos de escritura de la tabla de destino: el rol necesita el derecho `write` y un permiso para la operación, y las columnas escritas deben estar en el permiso. Un rol que no los tiene se rechaza en tiempo de compilación.
+- Cada escritura está condicionada a las restricciones de escritura de la tabla de destino: el rol necesita el derecho `write` y un permiso para la operación, y las columnas escritas deben estar en el permiso. Un rol que no los tiene se rechaza en tiempo de compilación.
 - El conector del origen de datos subyacente debe admitir DML. Los orígenes de solo lectura (federados con Trino, Iceberg sin conector Delta) rechazan las escrituras en tiempo de traducción.
-- No se pueden escribir relaciones: se derivan de las uniones declaradas en el modelo, no se almacenan como aristas. Apuntar a una relación es un error irrecuperable. Una arista respaldada por una tabla de unión (junction) no es una excepción: la tabla asociativa que hay detrás es a su vez una tabla registrada, y las filas se escriben en esa tabla, no en la arista.
+- Una relación respaldada por una clave foránea o por columnas de una de sus tablas extremas es de solo lectura. Escribir una se rechaza indicando su nombre.
+- Una relación respaldada por una tabla de junction registrada se puede escribir como arista. `CREATE (a)-[:TYPE]->(b)` inserta la fila de junction cuando ambos extremos ya están emparejados en la sentencia; `DELETE` de una arista así elimina esa fila; `SET` de sus propiedades la actualiza. La escritura se gobierna exactamente igual que cualquier otra escritura sobre la tabla de junction: se aplican las restricciones de escritura, las reglas de filas, las máscaras y la admisión del rol. Un tipo de relación que el modelo no registra, o uno registrado entre etiquetas distintas de los dos nodos que une, se rechaza indicando su nombre. Ambos nodos extremos deben emparejarse en la misma sentencia; una escritura de relación nunca crea sus nodos extremos.
 - Las escrituras se ejecutan a través del pipeline de escritura completo: inyección de RLS y hooks posteriores a la mutación (invalidación de caché de respuesta, marcado de vista materializada como obsoleta, eventos de cambio de Kafka, recarga de tabla activa).
-- `MERGE`, `DETACH DELETE` y `REMOVE` no son compatibles y se rechazan en tiempo de análisis.
+- `MERGE` se reescribe como MATCH y luego CREATE bajo las mismas reglas de escritura de arriba. Es una escritura gobernada del modelo cuando la etiqueta del resultado nombra exactamente una tabla del modelo, y efímera en caso contrario.
+- `DETACH DELETE` de un nodo del modelo está gobernado cuando su etiqueta nombra exactamente una tabla del modelo y cada relación que desvincula es una fila de junction registrada. Una relación de clave foránea no se puede desvincular y se rechaza indicando su nombre.
+- `REMOVE n:Label` quita una etiqueta de sesión de un nodo. `REMOVE` de las propiedades de un nodo del modelo se rechaza.
 
 ---
 
@@ -197,8 +205,8 @@ Reglas:
 
 Cypher llega al mismo pipeline gobernado a través de dos transportes:
 
-- **HTTP** — `POST /data/cypher` con un cuerpo JSON (`{"query": "...", "params": {...}}`). Devuelve filas tipadas, o `affected_rows` para escrituras. Las variables de grafo en la cláusula `RETURN` se serializan como JSON: los nodos llevan `id`, `label`, `tableLabel` y `properties`; las aristas llevan `identity`, `start`, `end`, `type`, `properties`, `startNode` y `endNode`; las rutas llevan `nodes`, `edges` y `length`/`hops`. Los comandos registrados también se pueden invocar aquí mediante `CALL fn(args) YIELD col1, col2`, y los argumentos posicionales se asignan a los nombres de argumento declarados del comando, en orden.
-- **Bolt** — un servidor de protocolo binario compatible con Neo4j (códec PackStream, framing por fragmentos) que permite a Neo4j Browser, Bloom y los controladores Bolt ejecutar Cypher sobre el grafo federado. Se inicia cuando `PROVISA_BOLT_PORT` se establece con un valor distinto de cero y está deshabilitado de forma predeterminada; configure `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` para TLS. La autenticación de Bolt asigna el principal a un usuario y la base de datos a un rol: `SHOW DATABASES` lista una entrada por cada par (vista × rol), nombrada `provisa_<role>` (dominios de negocio) o `provisa_ops_<role>` (con dominios system/meta/ops); `:use` selecciona el rol y la vista activos. Las relaciones reciben ID enteros duraderos mediante una tabla `rel_ids`, siguiendo el diseño de `node_ids`. Los comandos registrados se pueden invocar con `CALL command(args)`, y los argumentos posicionales se asignan a los nombres de argumento declarados, en orden; los procedimientos `CALL dbms.*` / `CALL db.*` tienen prioridad.
+- **HTTP.** `POST /data/cypher` con un cuerpo JSON (`{"query": "...", "params": {...}}`). Devuelve filas tipadas, o `affected_rows` para escrituras. Las variables de grafo en la cláusula `RETURN` se serializan como JSON: los nodos llevan `id`, `label`, `tableLabel` y `properties`; las aristas llevan `identity`, `start`, `end`, `type`, `properties`, `startNode` y `endNode`; las rutas llevan `nodes`, `edges` y `length`/`hops`. Los comandos registrados también se pueden invocar aquí mediante `CALL fn(args) YIELD col1, col2`, y los argumentos posicionales se asignan a los nombres de argumento declarados del comando, en orden.
+- **Bolt.** Un servidor de protocolo binario compatible con Neo4j (códec PackStream, framing por fragmentos) que permite a Neo4j Browser, Bloom y los controladores Bolt ejecutar Cypher sobre el grafo federado. Se inicia cuando `PROVISA_BOLT_PORT` se establece con un valor distinto de cero y está deshabilitado de forma predeterminada; configure `PROVISA_BOLT_CERT` / `PROVISA_BOLT_KEY` para TLS. La autenticación de Bolt asigna el principal a un usuario y la base de datos a un rol: `SHOW DATABASES` lista una entrada por cada par (vista × rol), nombrada `provisa_<role>` (dominios de negocio) o `provisa_ops_<role>` (con dominios system/meta/ops); `:use` selecciona el rol y la vista activos. Las relaciones reciben ID enteros duraderos mediante una tabla `rel_ids`, siguiendo el diseño de `node_ids`. Los comandos registrados se pueden invocar con `CALL command(args)`, y los argumentos posicionales se asignan a los nombres de argumento declarados, en orden; los procedimientos `CALL dbms.*` / `CALL db.*` tienen prioridad.
 
 ### Analítica de grafos {: #graph-analytics }
 
@@ -206,17 +214,89 @@ Cypher llega al mismo pipeline gobernado a través de dos transportes:
 
 ---
 
+## Sesión de grafo {: #graph-session }
+
+Cada principal tiene un grafo de sesión, compartido por sus conexiones Bolt, sus solicitudes Cypher por HTTP y sus llamadas MCP. Dentro de esa sesión puede crear nodos y relaciones que existen solo en la sesión, visibles solo para ese principal, y leerlos junto a los datos de su modelo gobernado en la misma consulta.
+
+### Crear nodos efímeros {: #creating-ephemeral-nodes }
+
+Un `CREATE` que nombra una etiqueta que el modelo no registra produce un nodo efímero. Las etiquetas siguen la misma convención `Domain:Table` que los nodos del modelo, con un dominio reservado, `Session`:
+
+```cypher
+CREATE (:Session:Note {text: 'follow up tomorrow'})
+CREATE (:Note {text: 'draft'})           -- resolves to Session:Note
+```
+
+La primera etiqueta libre de un `CREATE` se convierte en la tabla de almacenamiento del nodo en el dominio de sesión. Cada etiqueta adicional es una marca: va a una tabla `node_labels` de la sesión para que `MATCH (n:Tag)` encuentre el nodo y `labels(n)` liste todas sus etiquetas. Un `CREATE` que nombra una etiqueta de dominio se rechaza indicando su nombre; los nodos de sesión nunca se unen a un dominio gobernado.
+
+Un `CREATE` que nombra exactamente una tabla del modelo y ninguna etiqueta libre es una escritura gobernada del modelo, como antes.
+
+### Crear relaciones efímeras {: #creating-ephemeral-relationships }
+
+Una relación efímera puede llevar cualquier nombre de tipo. Cuando su nombre de tipo coincide con un tipo de junction registrado y ambos nodos extremos son nodos del modelo ya emparejados, es una escritura gobernada de junction (véase §Escrituras). Toda otra relación, con un extremo efímero o con un tipo que el modelo no registra, tiene ámbito de sesión.
+
+```cypher
+MATCH (c:Customer {id: 42})
+CREATE (n:Note {text: 'call back'})
+CREATE (c)-[:HAS_NOTE]->(n)
+```
+
+La fila de `Customer` está gobernada; `Note` y `HAS_NOTE` son solo de sesión.
+
+### Leer datos de sesión junto a datos gobernados {: #reading-session-data-beside-governed-data }
+
+Un `MATCH` sobre una etiqueta con coincidencias de sesión se expande para incluirlas junto a las filas del modelo, bajo el gobierno del rol. Las etiquetas sin coincidencias de sesión se compilan exactamente como antes, y nada cambia para una sesión que no contiene objetos efímeros.
+
+```cypher
+MATCH (c:Customer)-[:HAS_NOTE]->(n:Note) RETURN c.name, n.text
+```
+
+Si la sesión contiene nodos `Note`, esto devuelve clientes del modelo unidos a sus notas de sesión. Las filas gobernadas de `Customer` se leen, como siempre, bajo las reglas de filas y las máscaras del rol.
+
+`labels(n)` sobre un nodo del modelo devuelve su `Domain:Table` más las marcas de sesión que añadió con `SET n:Tag`. Sobre un nodo efímero devuelve las etiquetas que le dio el `CREATE`.
+
+### Añadir y quitar etiquetas en nodos vivos {: #adding-and-removing-labels-on-live-nodes }
+
+`SET n:Label` añade una etiqueta a cualquier nodo de la sesión. En un nodo del modelo registra una marca de sesión; el modelo en sí no cambia. `REMOVE n:Label` quita una marca de sesión de un nodo del modelo, o cualquier etiqueta de un nodo efímero. Las escrituras de etiquetas en nodos del modelo terminan con la sesión.
+
+### Ámbito de la sesión {: #session-scope }
+
+La sesión pertenece al principal en todas las superficies: Bolt, Cypher por HTTP y MCP. Se almacena por principal y se conserva durante `temp_tables.graph_session_retention_days` tras su último uso. Termina cuando el principal la borra, cuando cambian los derechos del principal o cuando caduca la retención.
+
+Una tabla temporal de SQL pertenece a su propia conexión y no forma parte de la sesión de grafo; solo la sesión de grafo se comparte entre las conexiones de un principal.
+
+### Borrar la sesión {: #clearing-the-session }
+
+Borre la sesión desde la página Cypher (`DELETE /data/cypher/session`) o mediante la herramienta MCP. Bolt no tiene ningún procedimiento para ello.
+
+---
+
 ## Limitaciones {: #limitations }
 
 ### Restricciones de diseño {: #design-constraints }
 
-1. **Las escrituras se limitan a `CREATE`, `SET` y `DELETE`.** Se ejecutan como escrituras directas de tabla a través del mismo pipeline que las mutaciones de GraphQL y SQL. Véase §Escrituras más arriba. `MERGE`, `DETACH DELETE` y `REMOVE` se rechazan en tiempo de análisis. Los procedimientos APOC también se rechazan.
+1. **Cláusulas de escritura admitidas:**
+   - `CREATE`
+   - `MATCH … SET`
+   - `MATCH … DELETE`
+   - `MERGE`
+   - `DETACH DELETE`
 
-2. **Las propiedades de relación solo existen en aristas respaldadas por una tabla de unión.** Una arista declarada sobre un par de columnas de clave foránea existe solo como metadatos de join en el modelo y no guarda atributos, así que `WHERE r.since > 2020` o `RETURN r.weight` no significan nada sobre ella. Una arista declarada sobre una tabla de unión sí los lleva. Las columnas restantes de la tabla asociativa son las propiedades de la relación, y `RETURN r` las devuelve. Un `WHERE` sobre una de ellas se compila como un predicado sobre el alias de la unión, así que restringe el propio recorrido en lugar de filtrar filas ya ensambladas. La tabla de unión se quita del lado de los nodos del esquema del grafo: aquí es una arista y en todo lo demás una tabla.
+   Cada una se ejecuta como una escritura gobernada de tabla. `MERGE` ejecuta MATCH y luego CREATE bajo las mismas reglas de escritura. `DETACH DELETE` está gobernado cuando el nodo tiene un destino exacto en el modelo y cada relación desvinculada es una junction registrada. `REMOVE n:Label` quita una etiqueta de sesión; `REMOVE` de las propiedades de un nodo del modelo se rechaza. Los procedimientos APOC no son compatibles.
+
+2. **Las propiedades de relación solo existen en aristas respaldadas por una tabla de unión.** Una arista declarada sobre un par de columnas de clave foránea existe solo como metadatos de join en el modelo y no guarda atributos, así que `WHERE r.since > 2020` o `RETURN r.weight` no significan nada sobre ella. Una arista declarada sobre una tabla de unión sí los lleva. Las columnas restantes de la tabla asociativa son las propiedades de la relación, y `RETURN r` las devuelve. Un `WHERE` sobre una de ellas se compila como un predicado sobre el alias de la unión, así que restringe el propio recorrido en lugar de filtrar filas ya ensambladas. La tabla de unión se quita del lado de los nodos del esquema del grafo, porque aquí es una arista y en todo lo demás una tabla.
 
 3. **El recorrido bidireccional** `(a)-[]-(b)` se reescribe como la UNION ALL hacia delante y hacia atrás de cada relación dirigida coincidente del modelo. Toda relación del modelo tiene dirección, y la sintaxis bidireccional es azúcar que se expande a ambas. Las ramas adicionales se emiten en el nivel más externo de la consulta. Un patrón MATCH posterior de la misma consulta no se duplica entre las ramas, lo que limita los patrones bidireccionales en una consulta con varias cláusulas MATCH.
 
-4. **Las rutas recursivas requieren un límite.** Los patrones de longitud variable (`[*]`) deben incluir un límite superior (por ejemplo, `[*..10]`). El recorrido sin límite se rechaza en tiempo de análisis para evitar CTE recursivas descontroladas.
+4. **Una ruta sin límite se detiene en la profundidad máxima.** Un patrón de longitud variable sin límite superior (`[*]`, `[*2..]` o un `shortestPath` sin límite) recorre hasta la profundidad máxima, 1000 saltos por defecto. Un recorrido nunca toma la misma relación dos veces en una ruta, así que en un grafo finito termina por sí solo. El límite es una red de seguridad. Un recorrido que lo alcanza y aún podría seguir falla con `variable-length path exceeded the maximum depth 1000`; nunca obtiene una respuesta cortada en silencio. Escriba un límite superior (`[*..10]`) cuando sepa hasta qué profundidad llegan los datos.
+
+   El máximo es el ajuste de operador `server.limits.graph_depth_limit` (variable de entorno `PROVISA_GRAPH_DEPTH_LIMIT`). Tiene efecto en la siguiente consulta, y las rutas de propiedad de SPARQL lo comparten.
+
+   ```yaml
+   server:
+     limits:
+       graph_depth_limit: 200
+   ```
 
 ### Notas de comportamiento {: #behaviour-notes }
 

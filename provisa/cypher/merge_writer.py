@@ -41,9 +41,13 @@ from provisa.cypher.write_translator import (
     MergePart,
     WriteAST,
     WriteTranslator,
+    _all,
+    _eq,
     _junction_table,
-    _q,
-    _read_column,
+    _qcol,
+    _read_column_expr,
+    _returning,
+    _update,
     _write_value,
     _written_column,
     bind_write_params,
@@ -51,6 +55,8 @@ from provisa.cypher.write_translator import (
     created_node,
     properties_set,
 )
+import sqlglot.expressions as exp
+
 from provisa.gql.label_map import NodeMapping, RelationshipMapping
 from provisa.gql.select_builder import NODE_KEY_PROPERTY, node_key
 
@@ -147,15 +153,12 @@ class _Merge:
         return {var: _Bound(self.mappings[var], props) for var, props in out.items()}
 
 
-def _returning(nm: NodeMapping, columns: dict[str, str]) -> str:
+def _returned(nm: NodeMapping, columns: dict[str, str]) -> list[tuple[exp.Expression, str]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """A made row's ``_id`` and each column it is read with (``columns``, column -> property)."""
-    key = node_key(None, nm).sql(dialect="postgres")
-    return ", ".join(
-        [f"{key} AS {_q(NODE_KEY_PROPERTY)}"] + [f"{_q(c)} AS {_q(p)}" for c, p in columns.items()]
-    )
+    return [(node_key(None, nm), NODE_KEY_PROPERTY)] + [(_qcol(c), p) for c, p in columns.items()]
 
 
-def _keys(bound: _Bound, columns: Any) -> list[tuple[str, str]]:
+def _keys(bound: _Bound, columns: Any) -> list[tuple[str, exp.Expression]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     """Each of ``columns`` of the row ``bound`` names, and its value as a literal of its type."""
     nm = bound.mapping
     types = dict(nm.property_types)
@@ -166,24 +169,28 @@ def _keys(bound: _Bound, columns: Any) -> list[tuple[str, str]]:
     return out
 
 
-def _node_update(translator: WriteTranslator, bound: _Bound, sets: list[tuple[str, Any]]) -> str:
+def _node_update(
+    translator: WriteTranslator, bound: _Bound, sets: list[tuple[str, Any]]
+) -> exp.Update:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     nm = bound.mapping
-    assignments = ", ".join(f"{_written_column(nm, p)} = {_write_value(v)}" for p, v in sets)
-    where = " AND ".join(
-        f"{_read_column(nm, nm.property_of(c))} = {literal}"
-        for c, literal in _keys(bound, nm.key_columns or nm.id_column)
+    assignments = [_eq(_written_column(nm, p), _write_value(v)) for p, v in sets]
+    where = _all(
+        [
+            _eq(_read_column_expr(nm, nm.property_of(c)), literal)
+            for c, literal in _keys(bound, nm.key_columns or nm.id_column)
+        ]
     )
-    return f"UPDATE {translator._qualified_table(nm)} SET {assignments} WHERE {where}"
+    return _update(translator._qualified_table(nm), assignments, where)
 
 
 def _junction_update(
     rel: RelationshipMapping, start: _Bound, end: _Bound, sets: list[tuple[str, Any]]
-) -> str:
+) -> exp.Update:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
     via = rel.via
     assert via is not None  # a merge's relationships are junctions (_Merge)
-    assignments = ", ".join(f"{_q(via.attributes[p])} = {_write_value(v)}" for p, v in sets)
+    assignments = [_eq(_qcol(via.attributes[p]), _write_value(v)) for p, v in sets]
     conditions = [
-        f"{_q(jc)} = {literal}"
+        _eq(_qcol(jc), literal)
         for junction_columns, held in (
             (via.source_columns, _keys(start, rel.join_source_column)),
             (via.target_columns, _keys(end, rel.join_target_column)),
@@ -192,8 +199,8 @@ def _junction_update(
     ]
     if via.type_column:
         typed = via.type_value if via.type_value is not None else rel.rel_type
-        conditions.append(f"{_q(via.type_column)} = {_write_value(typed)}")
-    return f"UPDATE {_junction_table(via)} SET {assignments} WHERE {' AND '.join(conditions)}"
+        conditions.append(_eq(_qcol(via.type_column), _write_value(typed)))
+    return _update(_junction_table(via), assignments, _all(conditions))
 
 
 async def _set(
@@ -316,7 +323,7 @@ async def _merge_part(
         create = WriteAST(kind="create", label=n.label, variable=n.variable, props=props)
         insert = plan.translator._translate_create(create)
         needed = plan.needed.get(n.variable, {})
-        sql = f"{insert} RETURNING {_returning(nm, needed)}"
+        sql = _returning(insert, _returned(nm, needed))
         columns, answer = await written_rows(
             write,
             *bind_write_params(sql, provided),

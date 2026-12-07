@@ -82,10 +82,10 @@ _QUOTED = re.compile(r'[{},"\\ \t\n\r\v\f]')
 def _array_element(text: str | None, kind: str) -> str:
     if text is None:
         return "NULL"
-    written = ELEMENT_OUT[kind](text)
-    if written == "" or written.upper() == "NULL" or _QUOTED.search(written):
-        return '"' + written.replace("\\", "\\\\").replace('"', '\\"') + '"'
-    return written
+    element = ELEMENT_OUT[kind](text)
+    if element == "" or element.upper() == "NULL" or _QUOTED.search(element):
+        return '"' + element.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    return element
 
 
 def array_out(elements: list[str | None], kind: str) -> str:

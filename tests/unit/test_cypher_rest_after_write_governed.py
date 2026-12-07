@@ -27,7 +27,7 @@ import pytest
 
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from tests.unit.governed_session_harness import _ROLE, GovernedSession, _empty_model
 
 pytestmark = pytest.mark.unit

@@ -29,9 +29,11 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
@@ -198,8 +200,12 @@ def _write_atomic(table: pa.Table, path: str) -> None:
     os.replace(tmp, path)
 
 
+#: A day's folder's name before its date (``_day_dir``).
+_DAY_PREFIX = "_date="
+
+
 def _day_dir(root: str, day: Any) -> str:
-    return os.path.join(root, f"_date={day.isoformat()}")
+    return os.path.join(root, f"{_DAY_PREFIX}{day.isoformat()}")
 
 
 @contextmanager
@@ -324,6 +330,42 @@ def landed_rows(spans: Sequence[Any]) -> list[dict]:
         if is_trace_record(row):
             rows.append(row)
     return rows
+
+
+def prune_days(root: str, before: date) -> list[str]:
+    """Remove each whole day's folder (``_date=YYYY-MM-DD``) of the folder at ``root`` dated
+    before ``before``; the folders removed. Nothing else under ``root`` is touched.
+
+    Called only by the sandbox tier's supervisor, for its children's folders
+    (provisa/sandbox_supervisor.py, ``sandbox.telemetry_retention_days``): every other deployment
+    keeps its rows indefinitely, as this module's compaction does. Runs under the folder's
+    compaction lock (``COMPACT_LOCK``), and removes only while no reader holds a lease
+    (``ReadLease``), under the readers gate: a query lists every day's files when it binds and
+    opens them as it runs. A pass that finds the lock held or a lease engaged removes nothing; the
+    next pass prunes."""
+    if not os.path.isdir(root):
+        return []
+    lock = FileLock(Path(root) / COMPACT_LOCK)
+    if not lock.try_acquire():
+        return []
+    try:
+        old = [
+            os.path.join(root, entry)
+            for entry in sorted(os.listdir(root))
+            if entry.startswith(_DAY_PREFIX)
+            and os.path.isdir(os.path.join(root, entry))
+            and date.fromisoformat(entry[len(_DAY_PREFIX) :]) < before
+        ]
+        if not old:
+            return []
+        with _readers_gate(root):
+            if _readers_active(root):
+                return []
+            for folder in old:
+                shutil.rmtree(folder)
+        return old
+    finally:
+        lock.release()
 
 
 def compact(

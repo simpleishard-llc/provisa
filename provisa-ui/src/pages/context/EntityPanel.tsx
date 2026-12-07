@@ -43,6 +43,7 @@ import {
   removeEntityAlias,
   reverseEntityExclusion,
   type EntityDetail,
+  type EntityReferenceLink,
   type EntityReferences,
   type EntityScan,
 } from "../../api/entities";
@@ -192,6 +193,48 @@ function ReverseForm({
   );
 }
 
+/** REQ-2281 (amended 2026-12-04): a column's links counted by the rung that resolved them (and
+ * its key space), in ladder order, so an identifier match is told from a name match. */
+const RUNG_ORDER: EntityReferenceLink["rung"][] = [
+  "locator",
+  "identifier",
+  "key",
+  "name",
+  "probabilistic",
+  "unresolved",
+];
+
+function rungCounts(links: EntityReferenceLink[]) {
+  const counts = new Map<string, { link: EntityReferenceLink; count: number }>();
+  for (const link of links) {
+    const id = `${link.rung}|${link.rung_key_space ?? ""}`;
+    const held = counts.get(id);
+    counts.set(id, { link, count: (held?.count ?? 0) + 1 });
+  }
+  return [...counts.entries()]
+    .sort(
+      ([a, x], [b, y]) =>
+        RUNG_ORDER.indexOf(x.link.rung) - RUNG_ORDER.indexOf(y.link.rung) || (a < b ? -1 : 1),
+    )
+    .map(([id, held]) => ({ id, ...held }));
+}
+
+function RungBadges({ testId, links }: { testId: string; links: EntityReferenceLink[] }) {
+  const { t } = useTranslation();
+  return (
+    <Group gap={4} component="span" display="inline-flex" data-testid={testId}>
+      {rungCounts(links).map(({ id, link, count }) => (
+        <Badge key={id} variant="light" color="gray" size="sm" tt="none">
+          {t("entitiesPage.rungCount", {
+            rung: t(`entitiesPage.rung.${link.rung}`, { space: link.rung_key_space }),
+            count,
+          })}
+        </Badge>
+      ))}
+    </Group>
+  );
+}
+
 /** The entity's references the reader may see, as counts of links per column, by domain. */
 function ReferencesSection({ entity }: { entity: EntityDetail }) {
   const { t } = useTranslation();
@@ -225,7 +268,11 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
               Object.entries(byColumn).map(([column, links]) => (
                 <List.Item key={`${table}.${column}`}>
                   <Code>{`${table}.${column}`}</Code>{" "}
-                  {t("entitiesPage.linkCount", { count: links.length })}
+                  {t("entitiesPage.linkCount", { count: links.length })}{" "}
+                  <RungBadges
+                    testId={`entity-reference-rungs-${domain}.${table}.${column}`}
+                    links={links}
+                  />
                 </List.Item>
               )),
             )}
@@ -312,7 +359,7 @@ export function EntityPanel({
       await fn();
       await onChanged();
     } catch (e) {
-      setProblem(String(e));
+      setProblem(e instanceof Error ? e.message : String(e));
     }
   };
   const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
@@ -326,7 +373,6 @@ export function EntityPanel({
             <Group gap="xs" wrap="nowrap">
               <Tip text={t("entitiesPage.edit")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.edit")}
                   data-testid={`entity-edit-${entity.name}`}
                   onClick={onEdit}
@@ -336,7 +382,6 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
@@ -348,7 +393,11 @@ export function EntityPanel({
           </fieldset>
         </PanelActions>
       )}
-      {problem && <Alert color="red">{problem}</Alert>}
+      {problem && (
+        <Alert color="red" data-testid={`entity-problem-${entity.name}`}>
+          {problem}
+        </Alert>
+      )}
       <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
         <Tabs.List aria-label={t("entitiesPage.panelTabs")}>
           <Tabs.Tab value="overview" data-testid="entity-tab-overview">

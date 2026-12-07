@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-2252 (amended 2026-11-29): a table's Query it line offers SPARQL wherever it offers Cypher,
-// and OData, each by the names the role is served.
+// and OData, each by the names the role is served; REQ-1319 (amended 2026-12-05): and MCP.
 
 import { describe, expect, it } from "vitest";
 import {
@@ -30,6 +30,9 @@ import {
   VOCABULARY,
   reader,
 } from "./relationshipQueryFixtures";
+
+/** The MCP chat's request, as commandQuery.mcpAsk words it in English. */
+const ASK = (tool: string, args: string) => `Call the ${tool} tool with these arguments: ${args}`;
 
 const orders: TableQueryRef = {
   ...ORDERS,
@@ -80,7 +83,7 @@ describe("OData", () => {
 
 describe("tableQueryLinks", () => {
   it("offers SPARQL and OData beside the other surfaces, in order", () => {
-    const links = tableQueryLinks(orders, all);
+    const links = tableQueryLinks(orders, all, ASK);
     expect(links.map((l) => l.surface)).toEqual([
       "cypher",
       "sql",
@@ -90,6 +93,7 @@ describe("tableQueryLinks", () => {
       "grpc",
       "jsonapi",
       "odata",
+      "mcp",
     ]);
     expect(links[7].link).toEqual({
       to: "/odata",
@@ -97,14 +101,38 @@ describe("tableQueryLinks", () => {
     });
   });
 
+  it("offers MCP asking the chat to run the table's SQL read with run_sql (REQ-1319)", () => {
+    // Amended 2026-12-05: MCP on every Query it row, the SQL link's own query.
+    const links = tableQueryLinks(orders, all, ASK);
+    const sql = links.find((l) => l.surface === "sql")?.link.state.sql;
+    expect(sql).toBe('select * from "sales"."orders" limit 25');
+    expect(links.find((l) => l.surface === "mcp")?.link).toEqual({
+      to: "/explore",
+      state: { mcpQuestion: ASK("run_sql", JSON.stringify({ sql })) },
+    });
+  });
+
+  it("offers MCP on the aggregate links, asking to run the aggregate SQL (REQ-1319)", () => {
+    const agg: AggregateQueryTable = { ...ORDERS, enableGroupBy: false, columns: [] };
+    expect(tableAggregateLinks(agg, all, ASK).find((l) => l.surface === "mcp")?.link).toEqual({
+      to: "/explore",
+      state: {
+        mcpQuestion: ASK(
+          "run_sql",
+          JSON.stringify({ sql: 'select count(*) from "sales"."orders"' }),
+        ),
+      },
+    });
+  });
+
   it("offers SPARQL for an aliased table by its node key", () => {
     const clients: TableQueryRef = { ...CUSTOMERS, columns: [] };
-    const sparql = tableQueryLinks(clients, all).find((l) => l.surface === "sparql");
+    const sparql = tableQueryLinks(clients, all, ASK).find((l) => l.surface === "sparql");
     expect(sparql?.link.state.query).toContain("?s a sales:clients .");
   });
 
   it("leaves OData out of the aggregate links", () => {
     const agg: AggregateQueryTable = { ...ORDERS, enableGroupBy: false, columns: [] };
-    expect(tableAggregateLinks(agg, all).map((l) => l.surface)).not.toContain("odata");
+    expect(tableAggregateLinks(agg, all, ASK).map((l) => l.surface)).not.toContain("odata");
   });
 });

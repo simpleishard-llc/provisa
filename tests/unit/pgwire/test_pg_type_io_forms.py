@@ -25,11 +25,13 @@ from typing import Any
 import duckdb
 import psycopg2
 import pytest
+import sqlglot
 
 from provisa.core.pg_error import PostgresError, from_engine
 from provisa.pgwire.cast_types import result_casts
 from provisa.pgwire.copy_handler import CopyHandler
 from provisa.pgwire.server import ProvisaSession, _sqlstate_of, startup_time_zone
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.session_zone import UNKNOWN_ZONE, SessionZone, refuse_other_zone
 from provisa.transpiler.function_macros import MACROS, outcome
 from provisa.transpiler.pg_forms_type_io import _HELD, ROWS, TRINO, ZONED, readable, zoned_call
@@ -141,8 +143,9 @@ def test_a_function_is_read_row_by_row():
     assert [row[0] for row in rows] == [b"\x00\x00\x00\x01", b"\xff\xff\xff\xf9", None]
 
 
-def test_a_statement_that_calls_none_of_them_is_not_parsed():
-    assert readable("SELECT ¿ FROM t") == "SELECT ¿ FROM t"
+def test_a_statement_that_calls_none_of_them_is_not_walked():
+    tree = sqlglot.parse_one("SELECT x FROM t", read="postgres")
+    assert readable("SELECT x FROM t", tree) is tree
 
 
 def test_a_call_keeps_the_name_of_its_column():
@@ -244,7 +247,7 @@ def test_a_form_bound_to_utc_is_refused_by_name_in_another_zone(function: str, z
 @pytest.mark.parametrize("function", sorted(ZONED))
 @pytest.mark.parametrize("zone", [None, "UTC", "utc", "Etc/UTC", "GMT"])
 def test_a_session_on_utc_is_answered(function: str, zone: str | None):
-    refuse_other_zone(_ZONED_CALLS[function], zone)
+    refuse_other_zone(ClientStatement(_ZONED_CALLS[function]), zone)
 
 
 @pytest.mark.parametrize(
@@ -256,12 +259,14 @@ def test_a_session_on_utc_is_answered(function: str, zone: str | None):
     ],
 )
 def test_a_statement_that_calls_no_such_form_is_not_refused(sql: str):
-    assert zoned_call(sql) is None
-    refuse_other_zone(sql, "America/New_York")
+    assert zoned_call(sql, sqlglot.parse_one(sql, read="postgres")) is None
+    refuse_other_zone(ClientStatement(sql), "America/New_York")
 
 
 def test_a_call_in_a_text_sqlglot_cannot_read_is_taken_for_a_call():
-    assert zoned_call("SELECT ¿ timestamptz_out(x) FROM (") == "timestamptz_out"
+    statement = ClientStatement("SELECT ¿ timestamptz_out(x) FROM (")
+    assert statement.tree() is None
+    assert zoned_call(statement.text, statement.tree()) == "timestamptz_out"
 
 
 def _zone_after(*statements: str, started: str | None = None) -> str | None:

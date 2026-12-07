@@ -42,10 +42,12 @@ def _strings(v: str) -> str:
     """The texts a value holds for ?: an object's keys, an array's string elements, a scalar
     string."""
     first = _FIRST.format(v=v)
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     elements = (
         f"arrayFilter(_e -> _e IS NOT NULL, arrayMap(_i -> if(JSONType({v}, _i) = 'String', "
         f"JSONExtractString({v}, _i), NULL), range(1, JSONLength({v}) + 1)))"
     )
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     return (
         f"multiIf({first} = '{{', JSONExtractKeys({v}), {first} = '[', "
         f"CAST({elements} AS Array(String)), {first} = '\"', [JSONExtractString({v})], "
@@ -55,11 +57,14 @@ def _strings(v: str) -> str:
 
 def _texts(a: str) -> str:
     """A text[]'s elements that are not NULL, of every dimension."""
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     return f"arrayFilter(_t -> _t IS NOT NULL, arrayFlatten({a}))"
 
 
 def _strict(holes: str, answer: str) -> str:
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     nulls = " OR ".join(f"${h} IS NULL" for h in holes)
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     return ch_once(f"CAST(if({nulls}, NULL, {answer}) AS Nullable(Bool))")
 
 
@@ -105,6 +110,7 @@ def _exists(name: str, form: str):
 def _keys(name: str, answer: str) -> str:
     """The rows of ``answer`` (an array of $v's keys); 22023 of a scalar or an array."""
     first = _FIRST.format(v="$v")
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     raises = [
         ch_fail("22023", f"cannot call {name} on a scalar").format(
             condition=f"$v IS NOT NULL AND {first} NOT IN ('{{', '[')"
@@ -115,6 +121,7 @@ def _keys(name: str, answer: str) -> str:
     ]
     # ClickHouse holds no Nullable(Array): each raise stands beside the answer, 0 where none does.
     none = "CAST([] AS Array(String))"
+    # REQ-913: template JSON key forms of constant hole names, authored at import
     return f"arrayJoin(if({' + '.join(raises)} = 0 AND $v IS NOT NULL, {answer}, {none}))"
 
 
@@ -126,6 +133,7 @@ _HELD = "ifNull(_v, 'null')"
 #: The family's place in the grid (polyfill.GRID), which tries the rules of one function in
 #: the order of their families.
 ORDER = 210
+# REQ-913: template JSON key forms of constant hole names, authored at import
 FEATURES: tuple[Feature, ...] = (
     _feature(
         "jsonb_exists",

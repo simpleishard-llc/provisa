@@ -28,9 +28,11 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
 from provisa.api.rest.cypher_router import access_violations
-from provisa.compiler.sql_validator import ValidationViolation, validate_sql
+from provisa.compiler.sql_validator import ValidationViolation
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import apply_governance, build_governance_context
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -177,7 +179,7 @@ class Model:
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, self.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, self.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), self.ctx), graph_vars
+        return make_semantic_sql(sql, self.ctx).sql(dialect="postgres"), graph_vars
 
     def violations(self, sql: str) -> list[ValidationViolation]:
         return validate_sql(

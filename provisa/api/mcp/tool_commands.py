@@ -62,10 +62,15 @@ COMMAND_OF: dict[str, str] = {
     "reset_environment_mutations": "provisa.environment_reset_mutations",
 }
 
+# Each converted tool's system command and the tool that is its MCP face (core/system_commands.yaml
+# excludes its MCP binding for that reason).
+TOOL_OF: dict[str, str] = {command: tool for tool, command in COMMAND_OF.items()}
+
 # The tools whose capability is the query language itself: SQL and Cypher.
 NATIVE: dict[str, str] = {
     "run_sql": "SQL is the feature",
     "run_cypher": "Cypher is the feature",
+    "call_command": "the command call is the feature",
 }
 
 # The tools no command backs, and why (docs/arch/mcp-tool-commands.md, Scope).

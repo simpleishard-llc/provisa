@@ -33,7 +33,7 @@ from buenavista.postgres import BVTYPE_TO_OID
 from tests.unit.pgwire import wire_cells as wire
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.introspect import ColumnMetadata, introspect_tables
-from provisa.compiler.result_shape import derive_result_shape
+from tests.sql_text import derive_result_shape
 from provisa.core import secrets_store
 from provisa.core.ir_types import HELD_AS_TEXT, SUBTYPES, column_typing, to_ir, to_physical
 from provisa.core.models import Column, Table
@@ -421,7 +421,10 @@ def _kept(table_map, sql="SELECT id, ip FROM net.hosts"):
     from provisa.pgwire._pipeline import _kept_result_shape
 
     state = SimpleNamespace(schema_build_cache={"column_types": {**_HOSTS, 2: _HOSTS[1][:1]}})
-    return _kept_result_shape({}, sql, table_map, _catalog_ctx(), state)
+    import sqlglot
+
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return _kept_result_shape({}, tree, table_map, _catalog_ctx(), state)
 
 
 def test_only_a_statement_reading_a_subtyped_column_derives_its_shape_for_the_wire():
@@ -460,15 +463,21 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
     pgwire conformance seed (run 40559811408)."""
     from provisa.api.admin.introspect import native_column_typings
 
-    class _Pool:
+    from tests.bound_statements import Binds
+
+    class _Pool(Binds):
+        """A postgresql source's pool: its driver's dialect and bind style (``SourcePool``)."""
+
         statements: list[str] = []
 
         def has(self, _source_id):
             return True
 
-        async def execute(self, _source_id, sql, _params=None):
+        async def execute(self, _source_id, statement, _params=None):
+            sql = statement.text
             self.statements.append(sql)
-            if "scale(" in sql:
+            # The one render writes a function name in capitals (SCALE).
+            if "scale(" in sql.lower():
                 assert '"price"' in sql, sql  # only the unsized numeric is sampled
                 return SimpleNamespace(rows=[(2,)])
             return SimpleNamespace(
@@ -478,13 +487,13 @@ async def test_a_money_column_registers_as_money_and_is_never_sampled_as_an_unsi
                 ]
             )
 
-    pool = _Pool()
+    pool = _Pool("postgresql")
     typings = await native_column_typings("pg", "postgresql", "public", "t", pool)  # type: ignore[arg-type]
     assert [(n, t.data_type) for n, t in typings or []] == [
         ("fee", "money"),
         ("price", "numeric(38,2)"),
     ]
-    assert sum("scale(" in s for s in pool.statements) == 1
+    assert sum("scale(" in s.lower() for s in pool.statements) == 1
 
 
 def test_pgwire_sends_the_shapes_ranges_bit_strings_and_tsvector_in_binary_form():

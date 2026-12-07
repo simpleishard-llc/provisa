@@ -17,7 +17,7 @@ from __future__ import annotations
 
 from itertools import product
 
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from provisa.transpiler import pg_forms_geometric as geometric
 
 VALUES: dict[str, tuple[str, ...]] = {
