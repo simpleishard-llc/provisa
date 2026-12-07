@@ -396,7 +396,7 @@
         ["term:6", "c:12:name"],
         ["c:12:name", "t:12"]
       ],
-      "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct"
+      "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct"
     },
     {
       "name": "Hops 1 from one root, every layer",
@@ -418,7 +418,7 @@
         ["c:12:name", "t:12"],
         ["term:6", "d:pets"]
       ],
-      "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+      "cypher": "MATCH (t:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 6})-[:KIND_OF|RELATED_TO*0..1]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
     },
     {
       "name": "All hops from one root, every layer",
@@ -466,7 +466,7 @@
         ["term:2", "d:sales"],
         ["term:3", "d:sales"]
       ],
-      "cypher": "MATCH (t:Ontology:Terms {id: 1})-[:KIND_OF|RELATED_TO*0..4]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 1})-[:KIND_OF|RELATED_TO*0..4]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
+      "cypher": "MATCH (t:Ontology:Terms {id: 1})-[:KIND_OF|RELATED_TO*0..4]-(a:Ontology:Terms) OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[rd:IN_DOMAIN]->(d:Meta:Domains) WHERE NOT d.id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 1})-[:KIND_OF|RELATED_TO*0..4]-(b:Ontology:Terms) } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp, rd, d"
     },
     {
       "name": "Hops 1 from one root, Columns and Data in one domain",
@@ -489,7 +489,7 @@
         ["term:2", "t:11"],
         ["p:p2", "t:11"]
       ],
-      "cypher": "MATCH (t:Ontology:Terms {id: 3})-[:KIND_OF*0..1]-(a:Ontology:Terms) WHERE (a.term_domains CONTAINS '|sales|' OR a.term_domains CONTAINS '|*|') OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE ct.domain_id IN ['sales'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE pt.domain_id IN ['sales'] OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE g.domain_id IN ['sales'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE gt.domain_id IN ['sales'] OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 3})-[:KIND_OF*0..1]-(b:Ontology:Terms) WHERE (b.term_domains CONTAINS '|sales|' OR b.term_domains CONTAINS '|*|') } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp"
+      "cypher": "MATCH (t:Ontology:Terms {id: 3})-[:KIND_OF*0..1]-(a:Ontology:Terms) WHERE (a.term_domains CONTAINS '|sales|' OR a.term_domains CONTAINS '|*|') OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND ct.domain_id IN ['sales'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND pt.domain_id IN ['sales'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND p.domain_id IN ['sales'] OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE NOT g.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND g.domain_id IN ['sales'] OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) WHERE NOT gt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gt.domain_id IN ['sales'] AND NOT gp.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND gp.domain_id IN ['sales'] OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { MATCH (u:Ontology:Terms {id: 3})-[:KIND_OF*0..1]-(b:Ontology:Terms) WHERE (b.term_domains CONTAINS '|sales|' OR b.term_domains CONTAINS '|*|') } RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp"
     },
     {
       "name": "A focus, with Columns and Data",
@@ -513,7 +513,7 @@
         ["c:11:total", "t:11"],
         ["p:p2", "t:11"]
       ],
-      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 3] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [1, 3] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
+      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 3] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) WHERE NOT pt.domain_id IN ['entities', 'meta', 'ontology', 'ops'] AND NOT p.domain_id IN ['entities', 'meta', 'ontology', 'ops'] OPTIONAL MATCH (a)-[r:KIND_OF|RELATED_TO]->(b:Ontology:Terms) WHERE b.id IN [1, 3] RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p"
     },
     {
       "name": "No link type kept: the roots alone, with Columns",
@@ -535,7 +535,7 @@
         ["term:6", "c:12:name"],
         ["c:12:name", "t:12"]
       ],
-      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 6] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) RETURN DISTINCT a, rc, c, rt, ct"
+      "cypher": "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 6] OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) WHERE NOT ct.domain_id IN ['entities', 'meta', 'ontology', 'ops'] RETURN DISTINCT a, rc, c, rt, ct"
     },
     {
       "name": "Hops 1 from one root in one domain: a term of another domain is not drawn",
