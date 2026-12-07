@@ -37,7 +37,7 @@ from provisa.executor.trino_flight import (
     execute_trino_flight,
     execute_trino_flight_sync,
 )
-from tests.bound_statements import native, trino_bound
+from tests.bound_statements import authored, trino_bound
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -157,7 +157,7 @@ def test_each_type_answers_as_the_trino_client(trino_conn, flight_conn, expr):
     # two-column rows keep each value one column, and the key fixes the row order.
     sql = f"SELECT v FROM (VALUES (1, {expr}), (2, NULL)) AS t(k, v) ORDER BY k"
     theirs, their_types = _via_trino_client(trino_conn, sql)
-    ours = execute_trino_flight(flight_conn, native(sql), context=_CONTEXT)
+    ours = execute_trino_flight(flight_conn, authored(sql, "trino"), context=_CONTEXT)
     assert ours.column_types == their_types
     assert _same(ours.rows, theirs), (ours.rows, theirs)
 
@@ -171,7 +171,7 @@ def test_a_multi_batch_result_answers_as_the_trino_client(trino_conn, flight_con
         "CROSS JOIN UNNEST(sequence(1, 1000)) AS b(y)) ORDER BY n"
     )
     theirs, their_types = _via_trino_client(trino_conn, sql)
-    ours = execute_trino_flight_sync(flight_conn, native(sql), context=_CONTEXT)
+    ours = execute_trino_flight_sync(flight_conn, authored(sql, "trino"), context=_CONTEXT)
     assert ours.column_types == their_types
     assert _same(ours.rows, theirs)
 
@@ -186,12 +186,12 @@ def test_session_properties_reach_trino(flight_conn):
         schema="runtime",
         properties={"query_max_run_time": "3h", "join_distribution_type": "BROADCAST"},
     )
-    result = execute_trino_flight(flight_conn, native("SHOW SESSION"), context=context)
+    result = execute_trino_flight(flight_conn, authored("SHOW SESSION", "trino"), context=context)
     values = {row[0]: row[1] for row in result.rows}
     assert values["query_max_run_time"] == "3h"
     assert values["join_distribution_type"] == "BROADCAST"
     # A statement without them is a session of its own: nothing carried over.
-    plain = execute_trino_flight(flight_conn, native("SHOW SESSION"), context=_CONTEXT)
+    plain = execute_trino_flight(flight_conn, authored("SHOW SESSION", "trino"), context=_CONTEXT)
     defaults = {row[0]: (row[1], row[2]) for row in plain.rows}
     assert defaults["query_max_run_time"][0] == defaults["query_max_run_time"][1]
 
@@ -200,7 +200,9 @@ def test_catalog_schema_and_source_reach_trino(trino_conn, flight_conn):
     marker = f"marker-{uuid.uuid4().hex}"
     context = TrinoContext(source="provisa/itest-org", catalog="system", schema="metadata")
     (current,) = execute_trino_flight(
-        flight_conn, native(f"SELECT current_catalog, current_schema, '{marker}'"), context=context
+        flight_conn,
+        authored(f"SELECT current_catalog, current_schema, '{marker}'", "trino"),
+        context=context,
     ).rows
     assert current == ("system", "metadata", marker)
     seen, _ = _via_trino_client(
@@ -217,10 +219,11 @@ def test_the_query_timeout_is_enforced(flight_conn):
         execute_trino_flight(
             flight_conn,
             # sequence() holds at most 10000 entries; three of them cross joined are 10^12 rows.
-            native(
+            authored(
                 "SELECT count(*) FROM UNNEST(sequence(1, 10000)) a(x) "
                 "CROSS JOIN UNNEST(sequence(1, 10000)) b(y) "
-                "CROSS JOIN UNNEST(sequence(1, 10000)) c(z)"
+                "CROSS JOIN UNNEST(sequence(1, 10000)) c(z)",
+                "trino",
             ),
             context=context,
         )
@@ -234,7 +237,7 @@ def test_a_statement_runs_on_the_coordinator_it_names(flight_conn):
     """The proxy dials the coordinator a statement names when the deployment declared it; the
     stack's own (``trino:8080``, the proxy's configured coordinator) always is."""
     context = TrinoContext(source="provisa/itest", server="http://trino:8080")
-    (row,) = execute_trino_flight(flight_conn, native("SELECT 1"), context=context).rows
+    (row,) = execute_trino_flight(flight_conn, authored("SELECT 1", "trino"), context=context).rows
     assert row == (1,)
 
 
@@ -243,7 +246,7 @@ def test_an_undeclared_coordinator_is_refused_by_name(flight_conn):
     declare is refused before anything is dialed."""
     context = TrinoContext(source="provisa/itest", server="http://169.254.169.254:80")
     with pytest.raises(CoordinatorRefused, match="not one this proxy is declared to reach"):
-        execute_trino_flight(flight_conn, native("SELECT 1"), context=context)
+        execute_trino_flight(flight_conn, authored("SELECT 1", "trino"), context=context)
 
 
 # -- errors -------------------------------------------------------------------------------------
@@ -263,7 +266,7 @@ def test_errors_arrive_by_trinos_name(trino_conn, flight_conn, sql):
     with pytest.raises(trino.exceptions.TrinoQueryError) as theirs:
         _via_trino_client(trino_conn, sql)
     with pytest.raises(FederationError) as ours:
-        execute_trino_flight(flight_conn, native(sql), context=_CONTEXT)
+        execute_trino_flight(flight_conn, authored(sql, "trino"), context=_CONTEXT)
     assert ours.value.error_name == theirs.value.error_name
     assert ours.value.error_type == theirs.value.error_type
     assert ours.value.message == theirs.value.message

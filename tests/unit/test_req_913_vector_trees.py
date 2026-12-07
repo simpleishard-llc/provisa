@@ -16,8 +16,7 @@
   PostgreSQL text only where the caller's governed read takes a client's statement, and each
   renders on every engine as its former text did;
 * the query-vector stages and ``embed()`` take a tree (``embed_text_queries``,
-  ``bind_tree_query_vectors``, ``fold_tree``) and read no text; the text forms of the last two
-  (``bind_query_vectors``, ``fold``) are kept for the callers still handed text.
+  ``bind_tree_query_vectors``, ``fold_tree``) and read no text; they have no text forms.
 
 ``req_913_fixtures/vector_former.json`` holds the former text, captured from the text builders
 before they became trees."""
@@ -222,11 +221,10 @@ def test_text_queries_are_embedded_in_a_tree_with_no_text_read(monkeypatch):
 
 def test_query_values_are_bound_from_a_tree_with_no_text_read(monkeypatch):
     params = ["rockets"]
-    want = asyncio.run(similarity.bind_query_vectors(EMBEDDING, params, _REGISTRY, _Provider()))
     tree = sqlglot.parse_one(EMBEDDING, read="postgres")
     _refuse_parse(monkeypatch)
     got = asyncio.run(similarity.bind_tree_query_vectors(tree, params, _REGISTRY, _Provider()))
-    assert got == want == ["[7.0, 1.0, 0.5]"]
+    assert got == ["[7.0, 1.0, 0.5]"]
 
 
 class _Providers:
@@ -242,13 +240,22 @@ FOLDED = "SELECT embed('mini', 'acme') AS q, embed('mini', title) AS v FROM docs
 
 def test_embed_calls_are_folded_in_a_tree_with_no_text_read(monkeypatch):
     provider = _Providers()
-    want = asyncio.run(embed_fn.fold(FOLDED, _REGISTRY, lambda _m: provider))
     tree = sqlglot.parse_one(FOLDED, read="postgres")
     _refuse_parse(monkeypatch)
     folded = asyncio.run(embed_fn.fold_tree(tree, _REGISTRY, lambda _m: provider))
     assert folded.tree is tree
-    assert (folded.sql, folded.rows, folded.audit) == (want.sql, want.rows, want.audit)
+    assert tree.sql(dialect="postgres") == (
+        "SELECT CAST(ARRAY[1.0, 2.0, 3.0] AS REAL[]) AS q, title AS v FROM docs"
+    )
     assert folded.rows == (embed_fn.RowEmbed(1, "v", "mini"),)
+    assert folded.audit == ({"id": "mini", "provider": "openai", "dimensions": 3, "version": "v1"},)
+
+
+def test_the_text_forms_are_gone():
+    """REQ-913: the staged reads take trees, so nothing is left handed text."""
+    assert not hasattr(similarity, "bind_query_vectors")
+    assert not hasattr(embed_fn, "fold")
+    assert not hasattr(embed_fn.Folded, "sql")
 
 
 def test_a_tree_with_no_embed_call_folds_to_itself_unaudited():

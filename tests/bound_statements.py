@@ -43,12 +43,10 @@ def physical_bound(
     return Lowered(physical, dialect).bound(DIALECT, values)
 
 
-def engine_args(statement: str | BoundStatement) -> tuple[str, Any]:
-    """What an engine terminal is handed (``EngineRuntime.execute_engine``: text with no values, or
-    a statement written with them) as a native runtime runs it: its text and its values (None for
-    none)."""
-    if isinstance(statement, str):
-        return statement, None
+def engine_args(statement: BoundStatement) -> tuple[str, Any]:
+    """What an engine terminal is handed (``EngineRuntime.execute_engine``: a statement written
+    from its tree, with or without values) as a native runtime runs it: its text and its values
+    (None for none)."""
     from provisa.federation.native_backend import runtime_args
 
     return runtime_args(statement)
@@ -65,9 +63,35 @@ def trino_bound(sql: str, values: Sequence[Any]) -> BoundStatement:
     return build_trino_engine().backend.bound_physical(tree, values)
 
 
-def native(sql: str) -> BoundStatement:
-    """``sql`` as its author wrote it in the driver's own SQL, with no values."""
-    return BoundStatement.native(sql)
+def authored(sql: str, dialect: str = "postgres", style: BindStyle | None = None) -> BoundStatement:
+    """``sql``, a statement with no values its author wrote in ``dialect`` (the driver's own SQL:
+    a catalog listing, SHOW, a test's fixture DDL), read once and written from its tree for a
+    driver of ``style`` (the dialect's own when not given), as every statement reaches a driver
+    (REQ-913)."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    tree = sqlglot.parse_one(sql, read=dialect)
+    return Lowered(tree, dialect).bound(DIALECT if style is None else style, ())
+
+
+def malformed(sql: str, dialect: str = "postgres") -> BoundStatement:
+    """``sql``, text no parser reads (a test of the server's own syntax error), carried as the
+    ``Command`` node SQLGlot keeps an unparsed statement in and written from it unchanged."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    head, _, rest = sql.partition(" ")
+    tree = (
+        exp.Command(this=head, expression=exp.Literal.string(rest))
+        if rest
+        else exp.Command(this=head)
+    )
+    return Lowered(tree, dialect).bound(DIALECT, ())
 
 
 def style_of(source_type: str) -> BindStyle:

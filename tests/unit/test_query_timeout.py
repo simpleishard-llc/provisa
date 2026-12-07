@@ -24,6 +24,7 @@ import pytest
 
 
 from provisa.executor.trino import _trino_query_timeout
+from tests.bound_statements import authored
 from tests.zaychik_double import ProxyConnection, backend_state, trino_backend
 
 
@@ -65,7 +66,7 @@ class TestExecuteTrinoInjectsTimeout:
     def _session(self, session_hints=None) -> dict:
         proxy = ProxyConnection()
         trino_backend().execute_sync(
-            backend_state(proxy), "SELECT 1 AS n", session_hints=session_hints
+            backend_state(proxy), authored("SELECT 1 AS n", "trino"), session_hints=session_hints
         ).rows
         (session,) = proxy.sessions
         return session["properties"]

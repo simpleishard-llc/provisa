@@ -29,7 +29,7 @@ from provisa.executor.drivers.base import DirectArrowStream
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
 from provisa.executor.result import ArrowStreamResult, StreamingQueryResult, is_arrow
 from provisa.federation.runtime import EngineRuntime
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 _TYPED_SQL = (
     "SELECT range::INTEGER AS i, 'v' || range::VARCHAR AS s, "
@@ -72,7 +72,7 @@ def _runtime() -> EngineRuntime:
 def _native_stream(driver: DuckDBDriver, sql: str):
     loop = asyncio.new_event_loop()
     stream = _runtime().execute_native_stream(
-        _Pools(driver), "src", native(sql), run=loop.run_until_complete
+        _Pools(driver), "src", authored(sql, "duckdb"), run=loop.run_until_complete
     )
     return stream, loop
 
@@ -93,7 +93,7 @@ def no_rows_built(monkeypatch):
 
 def test_a_driver_stream_hands_on_its_record_batches_with_their_declared_types(driver):
     async def run():
-        stream = await driver.open_stream(native(_TYPED_SQL))
+        stream = await driver.open_stream(authored(_TYPED_SQL, "duckdb"))
         batches = []
         while (batch := await stream.fetch_arrow()) is not None:
             batches.append(batch)
@@ -195,7 +195,7 @@ def test_a_row_driver_stays_a_row_stream():
     loop = asyncio.new_event_loop()
     try:
         stream = _runtime().execute_native_stream(
-            _RowPools(), "src", native("SELECT id FROM t"), run=loop.run_until_complete
+            _RowPools(), "src", authored("SELECT id FROM t", "duckdb"), run=loop.run_until_complete
         )
         assert type(stream) is StreamingQueryResult and not is_arrow(stream)
         assert stream.rows == [(1,), (2,)]

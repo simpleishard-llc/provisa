@@ -26,6 +26,7 @@ from provisa.freshness.producer import (
     run_producer,
 )
 from provisa.freshness.source_gate import gate_source, source_subject
+from tests.helpers import RendersTrees
 
 
 @pytest.fixture(autouse=True)
@@ -35,7 +36,10 @@ def host_code_on(monkeypatch):
     monkeypatch.setenv("PROVISA_COMMANDS_ALLOW_HOST_CODE", "true")
 
 
-class _Engine:
+class _Engine(RendersTrees):
+    #: The dialect a statement bound for this engine is written in (``EngineRuntime.dialect``).
+    dialect = "trino"
+
     def __init__(self, result):
         self._result = result
         self.sql: str | None = None
@@ -45,8 +49,8 @@ class _Engine:
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *a, **k):
-        self.sql = sql
+    async def execute_engine(self, statement, *a, **k):
+        self.sql = self.ran(statement)
         return self._result
 
 

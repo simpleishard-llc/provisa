@@ -453,7 +453,7 @@ async def _run_plan(plan: Any, state: AppState) -> QueryResult | Response:
 
 
 def access_violations(
-    semantic: str | exp.Expr, surface: Any, role_id: str, state: "AppState"
+    semantic: exp.Expr, surface: Any, role_id: str, state: "AppState"
 ) -> Response | None:
     """The 403 naming each access violation of a graph statement the role sent, or None: the
     validation every graph surface over HTTP runs before the pipeline (Cypher's, SPARQL's)."""
@@ -1505,7 +1505,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
     from provisa.cypher.parser import parse_cypher
     from provisa.gql.translator import cypher_to_sql
     from provisa.gql.graph_rewriter import apply_graph_rewrites
-    from provisa.compiler.params import bound_statement
+    from provisa.compiler.params import entry_statement
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
@@ -1531,7 +1531,7 @@ async def _graph_counts(request: Request) -> JSONResponse:
         sql_tree, _, _ = result
         try:
             plan = await _govern_and_route_compiled(
-                bound_statement(make_semantic_sql(sql_tree, ctx), []),
+                entry_statement(make_semantic_sql(sql_tree, ctx), []),
                 role_id,
                 cache_hint=NO_CACHE_HINT,
                 sdl_joins=False,

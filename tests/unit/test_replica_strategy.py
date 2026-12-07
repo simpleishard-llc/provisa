@@ -1129,6 +1129,7 @@ def test_stop_endpoint_closes_and_forgets_only_that_source(monkeypatch):  # REQ-
     endpoints = {source_key("a"): _Replica("a"), source_key("b"): _Replica("b")}
     endpoints[elsewhere] = _Replica("a-elsewhere")
     monkeypatch.setattr(pr, "_ENDPOINTS", endpoints)
+    monkeypatch.setattr(pr, "_SERVED_BY", {key: key for key in endpoints})
     pr.stop_endpoint("a")
     assert closed == ["a"]
     assert set(endpoints) == {source_key("b"), elsewhere}
@@ -1136,6 +1137,7 @@ def test_stop_endpoint_closes_and_forgets_only_that_source(monkeypatch):  # REQ-
 
 def test_stop_endpoint_noop_when_never_started(monkeypatch):  # REQ-1690
     monkeypatch.setattr(pr, "_ENDPOINTS", {})
+    monkeypatch.setattr(pr, "_SERVED_BY", {})
     pr.stop_endpoint("never-attached")  # must not raise
 
 

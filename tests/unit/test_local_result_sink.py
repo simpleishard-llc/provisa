@@ -37,6 +37,7 @@ from provisa.executor.local_results import schedule_removal as _real_schedule_re
 from provisa.executor.result import QueryResult
 from provisa.federation import result_sink
 from provisa.transpiler.bind_style import DIALECT, BoundStatement
+from tests.bound_statements import authored
 
 #: The statement a delivery runs, written with its value (``EngineRuntime.bound``, REQ-913).
 STATEMENT = BoundStatement("SELECT $1", (7,), DIALECT)
@@ -167,7 +168,7 @@ def test_a_result_with_no_user_to_serve_it_to_is_not_written(org_folder):
     with pytest.raises(local_results.ResultOwnerUnknown):
         local_results.write(
             SimpleNamespace(federation_engine=_RowsEngine()),
-            BoundStatement.native("SELECT 1"),
+            authored("SELECT 1"),
             "csv",
             60,
         )

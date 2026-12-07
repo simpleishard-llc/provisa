@@ -36,10 +36,10 @@ from provisa.nl.job import BranchResult, InMemoryJobStore, NlTarget, RedisJobSto
 from provisa.nl.loop import (
     CompileResult,
     LLMClient,
+    check_sql_tree,
     generation_loop,
     make_cypher_compiler,
     make_graphql_compiler,
-    make_sql_compiler,
 )
 
 if TYPE_CHECKING:
@@ -886,14 +886,13 @@ async def _generate_graphql_sql_from_nl(
 
     schema_sdl = print_schema(schema)
     validate_graphql = make_graphql_compiler(schema)
-    validate_sql = make_sql_compiler()
     llm_config, llm_api_keys = await _resolve_llm_org_ctx(app_state)
     llm = ProvisaLLMClient("sql_generation", config=llm_config, api_keys=llm_api_keys)
 
     # The SQL the panel shows is what has to be valid, so the loop validates all the way through
     # the real compile rather than stopping at "the GraphQL type-checks": generate → schema-validate
-    # → compile to semantic SQL → parse it. Anything that fails becomes the prior_error the next
-    # iteration refines against, so a SQL error is regenerated instead of rendered.
+    # → compile to semantic SQL → check its tree. Anything that fails becomes the prior_error the
+    # next iteration refines against, so a SQL error is regenerated instead of rendered.
     compiled_for: dict[str, dict] = {}
 
     async def _compile_through_to_sql(query: str) -> CompileResult:
@@ -911,11 +910,11 @@ async def _generate_graphql_sql_from_nl(
         # One root field per document is what the GraphQL validator enforces, and
         # _compile_query_governed returns one entry per root field, so this is the one statement.
         compiled = results[0]
-        sql = validate_sql(compiled["semantic_sql"])
+        # REQ-913: the group-by checks read the compiled semantic tree, never its rendered text.
+        sql = check_sql_tree(compiled["semantic_tree"])
         if not sql.valid:
             return CompileResult(
-                valid=False,
-                error=f"The query compiled to SQL that does not parse: {sql.error}",
+                valid=False, error=f"The query compiled to invalid SQL: {sql.error}"
             )
         if check is not None:
             for target, statement in (("graphql", query), ("sql", compiled["semantic_sql"])):

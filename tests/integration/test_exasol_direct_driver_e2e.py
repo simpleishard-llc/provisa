@@ -28,6 +28,7 @@ import ssl
 import pytest
 
 from provisa.executor.drivers.exasol import ExasolDriver
+from provisa.transpiler.bind_style import BoundStatement
 
 _AMD64 = platform.machine() in ("x86_64", "amd64")
 
@@ -71,15 +72,19 @@ async def test_exasol_direct_driver_ddl_dml_select() -> None:
     driver.configure({"tls_fingerprint": _served_fingerprint(_HOST, _PORT)})
     await driver.connect(host=_HOST, port=_PORT, database="", user=_USER, password=_PASSWORD)
     try:
-        await driver.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
-        await driver.execute(f"OPEN SCHEMA {_SCHEMA}")
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
-        await driver.execute(f"CREATE TABLE {_TABLE} (ID INTEGER, NAME VARCHAR(64))")
+        await driver.execute(BoundStatement.native(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}"))
+        await driver.execute(BoundStatement.native(f"OPEN SCHEMA {_SCHEMA}"))
+        await driver.execute(BoundStatement.native(f"DROP TABLE IF EXISTS {_TABLE}"))
+        await driver.execute(
+            BoundStatement.native(f"CREATE TABLE {_TABLE} (ID INTEGER, NAME VARCHAR(64))")
+        )
         values = ", ".join(f"({wid}, '{name}')" for wid, name in _WIDGETS)
-        await driver.execute(f"INSERT INTO {_TABLE} VALUES {values}")
-        result = await driver.execute(f"SELECT ID, NAME FROM {_TABLE} ORDER BY ID")
+        await driver.execute(BoundStatement.native(f"INSERT INTO {_TABLE} VALUES {values}"))
+        result = await driver.execute(
+            BoundStatement.native(f"SELECT ID, NAME FROM {_TABLE} ORDER BY ID")
+        )
         assert result.column_names == ["ID", "NAME"]
         assert result.rows == _WIDGETS
     finally:
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
+        await driver.execute(BoundStatement.native(f"DROP TABLE IF EXISTS {_TABLE}"))
         await driver.close()

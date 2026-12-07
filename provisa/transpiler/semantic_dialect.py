@@ -30,6 +30,9 @@ writes. A PostgreSQL target writes its own (``transpile.postgres_array_filters``
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.clickhouse import ClickHouse
@@ -42,6 +45,11 @@ from sqlglot.generator import Generator
 
 from provisa.core.pg_error import raising
 from provisa.transpiler.pg_literals import duckdb_year_of_era
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    ContainedByOrEqual,
+    ContainsOrEqual,
+    DialectForm,
+)
 
 
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
@@ -317,59 +325,43 @@ Postgres.Generator.TRANSFORMS[exp.ArrayFilter] = lambda self, e: self.func(
 )
 
 
-class ContainedByOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a <<= b``: an address within or equal to a network."""
-
-
-class ContainsOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a >>= b``: a network containing or equal to an address."""
-
-
-def _reads_containment(parser: type) -> None:
+def containment_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
     """REQ-2171: ``<<=`` and ``>>=`` read as their own operators (they tokenize as ``<`` ``<=``
-    and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them."""
+    and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them.
+    ``operand`` reads one side, as sqlglot's ``_parse_bitwise``: Provisa's PostgreSQL and DuckDB
+    parsers' override (provisa.transpiler.sqlglot_ext)."""
     from sqlglot.tokens import TokenType
 
-    parse_bitwise = parser._parse_bitwise
-
-    def _parse_bitwise_with_containment(self) -> exp.Expr | None:
-        this = parse_bitwise(self)
-        while True:
-            if self._match_pair(TokenType.LT, TokenType.LTE):
-                this = self.expression(
-                    ContainedByOrEqual(this=this, expression=parse_bitwise(self))
-                )
-            elif self._match_pair(TokenType.GT, TokenType.GTE):
-                this = self.expression(ContainsOrEqual(this=this, expression=parse_bitwise(self)))
-            else:
-                return this
-
-    parser._parse_bitwise = _parse_bitwise_with_containment
+    this = operand()
+    while True:
+        if parser._match_pair(TokenType.LT, TokenType.LTE):
+            this = parser.expression(ContainedByOrEqual(this=this, expression=operand()))
+        elif parser._match_pair(TokenType.GT, TokenType.GTE):
+            this = parser.expression(ContainsOrEqual(this=this, expression=operand()))
+        else:
+            return this
 
 
-_reads_containment(Postgres.Parser)
 Postgres.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")
 Postgres.Generator.TRANSFORMS[ContainsOrEqual] = lambda self, e: self.binary(e, ">>=")
 
 # DuckDB's inet extension has the same two operators, which its statements are read back with.
 from sqlglot.dialects.duckdb import DuckDB  # noqa: E402
 
-_reads_containment(DuckDB.Parser)
 DuckDB.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")
 DuckDB.Generator.TRANSFORMS[ContainsOrEqual] = lambda self, e: self.binary(e, ">>=")
 
 
-def _keyword_lambda_sql(
+def keyword_lambda_sql(
     self: Generator, expression: exp.Lambda, arrow_sep: str = "->", wrap: bool = True
 ) -> str:
     """DuckDB 2.0 binds a lambda only in its keyword form, ``LAMBDA x, y : body`` (the arrow form
     is a binder error there), so every lambda written for DuckDB takes it, however it was built.
     It is sqlglot's own spelling of a lambda read with the keyword (its ``colon`` form), written
-    here without marking the tree."""
+    here without marking the tree. Provisa's DuckDB generator's ``lambda_sql``
+    (provisa.transpiler.dialects)."""
     return "LAMBDA " + Generator.lambda_sql(self, expression, arrow_sep=":", wrap=False)
 
-
-DuckDB.Generator.lambda_sql = _keyword_lambda_sql  # type: ignore[method-assign]
 
 _duckdb_extract = DuckDB.Generator.extract_sql
 
@@ -687,15 +679,6 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
 
 
 DuckDB.Generator.TRANSFORMS[exp.RegexpCount] = _duckdb_regexp_count
-
-
-class DialectForm(exp.Expression):
-    """A dialect's own form SQLGlot cannot write (a JSON_TABLE, a regex pick, a stored value's
-    arithmetic): its text with ``{name}`` holes, each an argument node held under its alias, and
-    the dialect (and whether it quotes every identifier) its arguments are written in. The text is
-    written once, at emission (REQ-913: writer)."""
-
-    arg_types = {"this": True, "expressions": True, "dialect": True, "identify": True}
 
 
 def _dialect_form_sql(self: Generator, e: DialectForm) -> str:

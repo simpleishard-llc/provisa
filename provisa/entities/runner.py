@@ -310,7 +310,7 @@ class BrokerStore(_Addressed):
         physical = self._runtime.engine_physical(select)
         await asyncio.to_thread(self._stream, address, physical, fresh)
 
-    def _stream(self, address: Any, select: str, fresh: list[str]) -> None:
+    def _stream(self, address: Any, select: exp.Expr, fresh: list[str]) -> None:
         """The engine's SELECT, as Arrow batches, into the broker's write under one lock hold."""
         import pyarrow as pa
 

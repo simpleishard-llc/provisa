@@ -51,7 +51,7 @@ def test_a_catalog_qualified_engine_lowers_the_tree_without_a_parse(monkeypatch,
     runtime = _runtime(engine_name)
     read = _count_read()
     _no_parse(monkeypatch, runtime)
-    lowered = runtime.engine_physical(read)
+    lowered = runtime.render(runtime.engine_physical(read))
     assert '"src"."public"."orders"' in lowered
     assert "COUNT(*)" in lowered.upper()
 
@@ -60,6 +60,6 @@ def test_an_engine_with_no_catalog_folds_the_tree_without_a_parse(monkeypatch):
     runtime = _runtime("pg")
     read = _count_read()
     _no_parse(monkeypatch, runtime)
-    lowered = runtime.engine_physical(read)
+    lowered = runtime.render(runtime.engine_physical(read))
     assert '"src"."public"."orders"' not in lowered
     assert '"orders"' in lowered

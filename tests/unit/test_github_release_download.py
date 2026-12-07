@@ -117,6 +117,68 @@ def test_any_other_status_of_the_listing_is_reported_as_itself(github, monkeypat
     assert f"HTTP {status}" in str(refused.value)
 
 
+@pytest.fixture
+def pauses(monkeypatch) -> list[float]:
+    """The pauses github_release takes before resending a request, recorded instead of slept."""
+    taken: list[float] = []
+    monkeypatch.setattr(github_release, "_pause", taken.append)
+    return taken
+
+
+def _asset_api_requests(github: GitHubDouble) -> list[str]:
+    return [u for u in github.requests if "/releases/assets/" in u]
+
+
+def test_an_asset_answered_bad_gateway_once_is_fetched_on_the_resend(github, pauses, tmp_path):
+    """Docker Image run 47696767648: one HTTP 502 from the asset's API address of a release that
+    lists the asset."""
+    github.api_asset_statuses["a.tar.gz.sha256"] = [502]
+    dest = tmp_path / "a.tar.gz.sha256"
+    digest = github_release.download(ReleaseAsset(REPO, TAG, "a.tar.gz.sha256"), dest)
+    assert dest.read_bytes() == b"bytes of a.tar.gz.sha256"
+    assert digest == hashlib.sha256(b"bytes of a.tar.gz.sha256").hexdigest()
+    assert len(_asset_api_requests(github)) == 2
+    assert pauses == [github_release.GATEWAY_FIRST_PAUSE]
+
+
+@pytest.mark.parametrize("status", [502, 503, 504])
+def test_an_asset_that_stays_a_gateway_status_is_reported_as_itself(github, pauses, status):
+    github.api_asset_statuses["a.tar.gz"] = [status] * (github_release.GATEWAY_RETRIES + 1)
+    with pytest.raises(ReleaseAssetHTTPError) as refused:
+        github_release.fetch_bytes(ReleaseAsset(REPO, TAG, "a.tar.gz"))
+    assert refused.value.status == status
+    assert f"a.tar.gz of release {TAG} of {REPO}" in str(refused.value)
+    assert len(_asset_api_requests(github)) == github_release.GATEWAY_RETRIES + 1
+    assert pauses == [2.0, 4.0, 8.0]
+    assert github.downloaded == []
+
+
+@pytest.mark.parametrize("status", [403, 404, 500])
+def test_an_asset_answered_another_status_is_not_sent_again(github, pauses, status):
+    github.api_asset_statuses["a.tar.gz"] = [status]
+    with pytest.raises(ReleaseAssetHTTPError) as refused:
+        github_release.fetch_bytes(ReleaseAsset(REPO, TAG, "a.tar.gz"))
+    assert refused.value.status == status
+    assert len(_asset_api_requests(github)) == 1
+    assert pauses == []
+
+
+def test_a_listing_answered_gateway_timeout_once_is_read_on_the_resend(github, pauses):
+    github.listing_statuses = [504]
+    assert github_release.fetch_bytes(ReleaseAsset(REPO, TAG, "b.tar.gz")) == b"bytes of b.tar.gz"
+    assert len([u for u in github.requests if "/releases/tags/" in u]) == 2
+    assert pauses == [github_release.GATEWAY_FIRST_PAUSE]
+
+
+def test_a_listing_that_stays_bad_gateway_is_reported_as_itself(github, pauses):
+    github.listing_statuses = [502] * (github_release.GATEWAY_RETRIES + 1)
+    with pytest.raises(ReleaseAssetHTTPError) as refused:
+        github_release.fetch_bytes(ReleaseAsset(REPO, TAG, "b.tar.gz"))
+    assert refused.value.status == 502
+    assert not isinstance(refused.value, ReleaseAssetMissing)
+    assert pauses == [2.0, 4.0, 8.0]
+
+
 def test_github_token_authenticates_the_api_but_never_reaches_the_asset_host(github, monkeypatch):
     monkeypatch.setenv("GITHUB_TOKEN", "test-token")
     github_release.fetch_bytes(ReleaseAsset(REPO, TAG, "b.tar.gz"))

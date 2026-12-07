@@ -101,9 +101,12 @@ async function textFilter(col: string, value: string) {
 describe("Discovery results: every column has a filter", () => {
   it("gives every column the list's filter, with only the Score filter in force", async () => {
     await results();
-    const head = within(screen.getByTestId("discover-proposals")).getAllByRole("columnheader");
+    // The Relationships list behind the dialog has column filters of its own (its Kind, REQ-2371):
+    // the results' filters are read within the results.
+    const list = within(screen.getByTestId("discover-proposals"));
+    const head = list.getAllByRole("columnheader");
     for (const col of COLUMNS) {
-      const btn = screen.getByTestId(`col-filter-${col}-btn`);
+      const btn = list.getByTestId(`col-filter-${col}-btn`);
       expect(head.some((th) => th.contains(btn))).toBe(true);
       expect(btn.getAttribute("data-active")).toBe(col === "Score" ? "true" : null);
     }

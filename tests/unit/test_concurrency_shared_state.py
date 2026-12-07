@@ -260,6 +260,7 @@ async def test_source_pool_add_creates_one_driver_under_concurrency(monkeypatch)
     interleaving window; without the lock every racer opens (and leaks) its own driver."""
     import provisa.executor.pool as P
     from provisa.core import secrets_providers
+    from provisa.transpiler.bind_style import PYFORMAT
 
     # A deployment of one organization (REQ-2006): the API layer says it at import; none here.
     monkeypatch.setattr(secrets_providers, "_many_organisations", lambda: False)
@@ -269,6 +270,7 @@ async def test_source_pool_add_creates_one_driver_under_concurrency(monkeypatch)
     class _FakeDriver:
         names_own_destination = False  # REQ-2191: the DirectDriver default
         dialect = None  # REQ-2191: the type names its dialect
+        bind_style = PYFORMAT  # REQ-913: the postgresql driver's
 
         def bind_source(self, source_id):  # REQ-2000: a driver knows its source
             pass
@@ -279,7 +281,7 @@ async def test_source_pool_add_creates_one_driver_under_concurrency(monkeypatch)
         async def connect(self, *a):
             await asyncio.sleep(0.003)  # widen the interleaving window
 
-        async def execute(self, sql, params=None):  # the vector-capability probe (REQ-422)
+        async def execute(self, statement):  # the vector-capability probe (REQ-422)
             return types.SimpleNamespace(rows=[])
 
         async def close(self):

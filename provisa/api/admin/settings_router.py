@@ -1821,10 +1821,11 @@ async def get_traces_table_latest(request: Request):  # REQ-302, REQ-303, REQ-13
     engine = state.shared_federation_engine
     if "traces" not in engine.landed_signals:
         return {"tracked": False, "stale_after_seconds": TRACES_STALE_AFTER_SECONDS}
+    statement = engine.bound(engine.authored(_TRACES_LATEST_SQL), ())
     result = await asyncio.to_thread(
         engine.execute_engine_sync,
-        _TRACES_LATEST_SQL,
-        authorization=system_auth("traces table freshness", _TRACES_LATEST_SQL),
+        statement,
+        authorization=system_auth("traces table freshness", statement.text),
     )
     latest = result.rows[0][0]
     now = datetime.now(timezone.utc).replace(tzinfo=None)  # the table stores naive UTC

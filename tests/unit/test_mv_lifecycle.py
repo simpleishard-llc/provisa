@@ -100,7 +100,8 @@ class _FakeEngine(RegisteredNames):
         self.fail_exists = fail_exists
         self.sqls: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if self.fail_exists and "SELECT 1 FROM" in sql:
             raise Exception("TABLE_NOT_FOUND")

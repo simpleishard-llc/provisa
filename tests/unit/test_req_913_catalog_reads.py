@@ -985,3 +985,31 @@ def test_the_jdbc_checks_read_oracles_dual_as_authored():
         "SELECT t.x FROM (SELECT 1 AS x, 'a' AS y FROM dual UNION ALL SELECT 2 AS x, 'c' AS y "
         "FROM dual) t WHERE t.x = 1 AND t.y IN ('a', 'b')"
     )
+
+
+def test_conformance_source_pool_stub_satisfies_catalog_read_interface():
+    """The conformance _SourcePool stub must expose dialect_for and bind_style so catalog_read
+    can lower a statement for it (REQ-913: bind style applied at the one render)."""
+    import sys
+    import os
+
+    # Add the conformance scripts directory so the import resolves without install.
+    scripts_dir = os.path.join(os.path.dirname(__file__), "..", "..", "scripts", "conformance")
+    sys.path.insert(0, os.path.abspath(scripts_dir))
+    try:
+        import pgwire_catalog_types  # noqa: PLC0415
+
+        pool = pgwire_catalog_types._SourcePool("dbname=unused")
+        assert pool.dialect_for("any-source") == "postgres"
+        from provisa.transpiler.bind_style import PYFORMAT
+
+        assert pool.bind_style("any-source") is PYFORMAT
+
+        # catalog_read must not raise AttributeError with this stub.
+        from provisa.transpiler.catalog_read import catalog_read
+        import sqlglot.expressions as exp
+
+        stmt = catalog_read(pool, "any-source", exp.select(exp.Literal.number(1)))
+        assert stmt is not None
+    finally:
+        sys.path.remove(os.path.abspath(scripts_dir))

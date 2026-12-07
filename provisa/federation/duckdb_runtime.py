@@ -30,6 +30,7 @@ import asyncio
 import hashlib
 import logging
 import re
+import contextlib
 import threading
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
@@ -1361,6 +1362,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         """The underlying DuckDB connection — the backend's cache terminal writes the API-result
         cache through it against ``mat_store.*``, landing in the store (not DuckDB's own storage)."""
         return self._con
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     async def reconcile_replica(
         self,

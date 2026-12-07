@@ -26,17 +26,20 @@ import pytest
 import provisa.api.app  # noqa: F401 - imported before any test narrows process state
 from provisa.api.admin import settings_router
 from provisa.api.errors import ApiError
+from tests.helpers import RendersTrees
 
 
-class _Engine:
+class _Engine(RendersTrees):
+    dialect = "trino"  # the ops traces table is Trino's
+
     def __init__(self, signals, rows):
         self.landed_signals = frozenset(signals)
         self._rows = rows
         self.sql: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, *, authorization=None):
+    def execute_engine_sync(self, statement, params=None, *, authorization=None):
         assert authorization is not None
-        self.sql.append(sql)
+        self.sql.append(self.ran(statement))
         return types.SimpleNamespace(rows=self._rows)
 
 
@@ -62,7 +65,7 @@ def test_reports_the_newest_row_and_its_age(monkeypatch):
     assert out["latest"] == newest.isoformat()
     assert out["age_seconds"] == pytest.approx(90, abs=5)
     assert out["stale_after_seconds"] == settings_router.TRACES_STALE_AFTER_SECONDS
-    assert engine.sql == ['SELECT max("timestamp") FROM otel.signals.traces']
+    assert engine.sql == ['SELECT MAX("timestamp") FROM otel.signals.traces']
 
 
 def test_an_empty_table_has_no_latest_row(monkeypatch):

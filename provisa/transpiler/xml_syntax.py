@@ -23,41 +23,13 @@ from typing import Any
 from sqlglot import exp
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.tokens import TokenType
-
-
-class XmlParse(exp.Expression, exp.Func):
-    """XMLPARSE({DOCUMENT | CONTENT} value [{PRESERVE | STRIP} WHITESPACE])."""
-
-    _sql_names = ["XMLPARSE"]
-    arg_types = {"this": True, "document": True, "whitespace": False}
-
-
-class XmlPi(exp.Expression, exp.Func):
-    """XMLPI(NAME target [, value])."""
-
-    _sql_names = ["XMLPI"]
-    arg_types = {"this": True, "expression": False}
-
-
-class XmlRoot(exp.Expression, exp.Func):
-    """XMLROOT(value, VERSION {expression | NO VALUE} [, STANDALONE {YES | NO | NO VALUE}])."""
-
-    _sql_names = ["XMLROOT"]
-    arg_types = {"this": True, "version": False, "standalone": False}
-
-
-class XmlSerialize(exp.Expression, exp.Func):
-    """XMLSERIALIZE({DOCUMENT | CONTENT} value AS type [[NO] INDENT])."""
-
-    _sql_names = ["XMLSERIALIZE"]
-    arg_types = {"this": True, "document": True, "to": True, "indent": False}
-
-
-class XmlExists(exp.Expression, exp.Func):
-    """XMLEXISTS(path PASSING [BY {REF | VALUE}] value [BY {REF | VALUE}])."""
-
-    _sql_names = ["XMLEXISTS"]
-    arg_types = {"this": True, "expression": True}
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    XmlExists,
+    XmlParse,
+    XmlPi,
+    XmlRoot,
+    XmlSerialize,
+)
 
 
 #: The nodes that are an xml value.

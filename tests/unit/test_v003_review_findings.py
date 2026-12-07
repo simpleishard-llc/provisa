@@ -34,8 +34,8 @@ from provisa.compiler.sql_validator import (
     READ,
     _check_registered_relations,
     client_table_function,
-    validate_sql,
 )
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import apply_governance
 from provisa.compiler.view_expand import VIEW_MARK
 from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS

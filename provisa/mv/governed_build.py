@@ -197,7 +197,7 @@ async def _direct_columns(
     from provisa.mv.store_shape import shape_probe
 
     shape = await engine.execute_engine(
-        engine.render(shape_probe(await view_shape_sql(mv, engine))),
+        shape_probe(await view_shape_sql(mv, engine)),
         authorization=SystemAuth(mint_system_token(), reason=f"mv_direct_shape:{mv.id}"),
     )
     if shape.column_types is None:

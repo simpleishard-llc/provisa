@@ -418,6 +418,8 @@ class TestPgwireDispatchHopCount:
             dialect="postgres",
             exec_params=None,
             physical_sql="SELECT 1",
+            # REQ-913: an ENGINE plan always carries its tree; the engine writes it at execute time.
+            physical_tree=sqlglot.parse_one("SELECT 1", read="postgres"),
             pk_bounds=[],
             sources=["s"],
             stamp=_mint_stamp(),

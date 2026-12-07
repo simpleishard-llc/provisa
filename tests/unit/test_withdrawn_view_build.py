@@ -140,7 +140,7 @@ async def test_a_withdrawn_view_keeps_its_build_and_putting_it_back_enables_it(r
 async def test_a_view_is_keyed_by_its_schema_and_name(rebuilt):
     """A reference is the view only under the view's own schema: the view map keys it
     ``schema.table``, never by its name alone, which a table under another schema may have."""
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
 
     state = await rebuilt("big_orders", withdrawn=False, materialize=False)
     assert set(state.view_sql_map) == {"views.big_orders"}

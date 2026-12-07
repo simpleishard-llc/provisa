@@ -22,9 +22,10 @@ gains nothing from this."""
 from __future__ import annotations
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs
+from provisa.compiler.view_expand import VIEW_MARK
+from tests.sql_text import expand_view_refs
 
 _ROLE = {"id": "analyst", "capabilities": [], "domain_access": ["*"]}
 _COLUMNS = {
@@ -164,7 +165,7 @@ def test_the_statement_governance_validates_reads_each_view_as_itself():
     from types import SimpleNamespace
 
     from provisa.mv.registry import MVRegistry
-    from provisa.mv.view_read import semantic_statement
+    from tests.sql_text import semantic_statement
 
     line, theme, evokes = _meta(1, "line"), _meta(2, "theme"), _meta(3, "evokes")
     time_view = _meta(4, "theme_time")

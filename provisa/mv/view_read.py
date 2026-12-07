@@ -13,7 +13,7 @@
 The query compiler's order, on every surface: query -> ONE semantic SQL statement -> governance
 -> optimization -> plan -> route -> native.
 
-* Semantic stage (:func:`semantic_statement`): every view the statement reads is replaced by its
+* Semantic stage (:func:`semantic_trees`): every view the statement reads is replaced by its
   SQL, so governance judges one statement over registered tables, as if the reader had written
   it -- every V-rule (the relationship guard included), row filters, masks, column visibility.
   The view table's own declared rules apply on top.
@@ -25,7 +25,7 @@ The query compiler's order, on every surface: query -> ONE semantic SQL statemen
 * A view applying a column transform (REQ-2131) or calling a code command (REQ-2249) is landed
   and read only from its stored table, by every reader, as the registered table it is; the
   V-rules judge its definition for the reader (:func:`lands_stored_read`). Right after governance
-  (:func:`read_stored_views`) such a view's reference is read under the reader's row rules on
+  (:func:`read_stored_view_tree`) such a view's reference is read under the reader's row rules on
   its inputs and its masks (:mod:`provisa.mv.transform_view_rules`); no transform or command runs
   on a read.
 * A view that names another region (REQ-1921) is read from the copy that region keeps, by every
@@ -377,25 +377,6 @@ def _views_read_here(
     return {view: read[view] for view in view_sql_map if view in read and view not in home_copies}
 
 
-def semantic_statement(
-    sql: str,
-    view_sql_map: dict[str, str],
-    state: Any,
-    gov: "GovernanceContext",
-) -> tuple[str, str]:
-    """``sql`` as ONE semantic statement for governance: ``(governed, validated)``, as text --
-    :func:`semantic_trees` of the statement read once, as the validator reads it
-    (``sql_validator.READ``). A statement that reads no view is handed back as it came, both."""
-    from provisa.compiler.sql_validator import READ  # noqa: PLC0415
-    from provisa.compiler.view_expand import statement_tree  # noqa: PLC0415
-
-    trees = semantic_trees(statement_tree(sql, READ), view_sql_map, state, gov)
-    if trees is None:
-        return sql, sql
-    marked, validated = trees
-    return marked.sql(dialect="postgres"), validated.sql(dialect="postgres")
-
-
 def semantic_trees(
     tree: "exp.Expr",
     view_sql_map: dict[str, str],
@@ -452,7 +433,7 @@ def semantic_trees(
 
 
 def expanded_views(marked_sql: "str | exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
-    """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_statement`
+    """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_trees`
     governs -- reads through their expansion, a view nested in another's body among them: each is
     read, though the statement no longer names it (REQ-2099: a relationship whose source is one
     feeds the code table the statement joins). ``table_map``: the reader's, by which governance
@@ -559,7 +540,7 @@ def unnarrowed_view_bodies(
     changed: REQ-913) still references, directly or through another
     view -- its region's copy, an as-of read of a bitemporal view's append log, its stored rows
     when it is materialized and its build is fresh, else its own SQL. For a governed statement
-    these are the views :func:`semantic_statement` kept; for a read that acts for no role (an MV
+    these are the views :func:`semantic_trees` kept; for a read that acts for no role (an MV
     refresh builds a view whole) every view."""
     from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
     from provisa.mv.bitemporal import AsOf, view_read  # noqa: PLC0415
@@ -651,18 +632,6 @@ def _stored_views(state: Any) -> dict[str, str]:
         return {}
     definitions = _definitions(state.view_sql_map, state)
     return {view: definitions[view] for view in stored}
-
-
-async def read_stored_views(sql: str, state: Any, gov: "GovernanceContext") -> str:
-    """:func:`read_stored_view_tree` of a governed statement given as text, read once; handed
-    back as it came when it reads no stored view."""
-    if not _stored_views(state):
-        return sql
-    from provisa.compiler.view_expand import statement_tree  # noqa: PLC0415
-
-    tree = statement_tree(sql)
-    changed = await read_stored_view_tree(tree, state, gov)
-    return tree.sql(dialect="postgres") if changed else sql
 
 
 async def read_stored_view_tree(

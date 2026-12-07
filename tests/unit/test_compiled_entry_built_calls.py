@@ -26,7 +26,7 @@ from __future__ import annotations
 import duckdb
 import sqlglot.expressions as exp
 
-from provisa.compiler.params import bound_statement
+from provisa.compiler.params import entry_statement
 from provisa.compiler.sql_validator import calls_as_read
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
@@ -77,7 +77,7 @@ async def test_a_nested_map_member_the_translator_built_runs_on_duckdb(monkeypat
     statement = _translated("WITH {name: {name2: 'baz'}} AS m RETURN m.name.name2 AS v")
     assert "JSON_EXTRACT_SCALAR" in {a.name.upper() for a in statement.find_all(exp.Anonymous)}
     governed = await _pipeline._govern_compiled(
-        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+        entry_statement(statement, []), "analyst", state, {}, sdl_joins=False
     )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == [("baz",)]
@@ -97,7 +97,7 @@ async def test_a_built_scalar_subquery_keeps_its_result_column_name(monkeypatch)
     statement = _translated("RETURN duration({days: 14, hours: 16}) AS _n0_dur, 1 AS _n1_x")
     assert isinstance(statement.selects[0], exp.Subquery)  # the built shape, not a parse's
     governed = await _pipeline._govern_compiled(
-        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+        entry_statement(statement, []), "analyst", state, {}, sdl_joins=False
     )
     tree = governed.governed_tree.copy()
     name_as_postgres(tree)
@@ -115,7 +115,7 @@ async def test_a_list_comprehension_the_translator_built_runs_on_duckdb(monkeypa
     statement = _translated("RETURN [x IN [1, 2] | x + 1] AS r")
     assert statement.find(exp.Anonymous) is not None  # the built shape, not a parse's
     governed = await _pipeline._govern_compiled(
-        bound_statement(statement, []), "analyst", state, {}, sdl_joins=False
+        entry_statement(statement, []), "analyst", state, {}, sdl_joins=False
     )
     lowered = duckdb_lowered(governed.governed_tree.copy(), generated=True)
     assert duckdb.sql(lowered.sql(dialect="duckdb")).fetchall() == [([2, 3],)]

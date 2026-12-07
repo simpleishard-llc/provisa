@@ -27,6 +27,7 @@ loads where google-cloud-bigquery is absent.
 from __future__ import annotations
 
 import json
+import contextlib
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
@@ -141,6 +142,12 @@ class BigQueryFederationRuntime:  # REQ — BigQuery federation engine
     @property
     def connection(self):
         return self._client
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     def _ensure_dataset(self, dataset: str) -> None:
         from google.cloud import bigquery

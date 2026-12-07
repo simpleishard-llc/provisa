@@ -24,7 +24,7 @@ from unittest.mock import MagicMock
 import pyarrow as pa
 import pytest
 
-from tests.bound_statements import native
+from tests.bound_statements import authored
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone, bind_zone, reset_zone, trino_spelling
 from provisa.executor.errors import FederationError
@@ -333,7 +333,7 @@ def test_to_json_of_an_instant_on_trino_is_refused_by_name():
 
     with pytest.raises(PostgresError, match="to_json of a timestamptz") as refused:
         execute_trino_flight(
-            ProxyConnection(on_execute=refuse), native("SELECT CAST(c AS JSON) FROM t")
+            ProxyConnection(on_execute=refuse), authored("SELECT CAST(c AS JSON) FROM t", "trino")
         )
     assert refused.value.sqlstate == "0A000"
 

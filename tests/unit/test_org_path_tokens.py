@@ -23,7 +23,7 @@ import pytest
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.core import org_files, secrets_providers
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 
 @pytest.fixture
@@ -160,12 +160,12 @@ async def test_the_duckdb_driver_opens_a_token_path_and_names_it_as_written(org,
     driver = DuckDBDriver()
     await driver.connect("", 0, "{files}/survey/d.duckdb", "", "")
     try:
-        assert (await driver.execute(native("SELECT count(*) FROM t"))).rows == [(1,)]
+        assert (await driver.execute(authored("SELECT count(*) FROM t", "duckdb"))).rows == [(1,)]
         # Another process holds the file; the refusal names it as the source does, never its
         # physical place.
         with _held_elsewhere(f"import duckdb\nc = duckdb.connect({str(path)!r}, read_only=True)"):
             with pytest.raises(file_locks.FileLocked) as refused:
-                await driver.execute(native("INSERT INTO t VALUES (2)"))
+                await driver.execute(authored("INSERT INTO t VALUES (2)", "duckdb"))
         assert "{files}/survey/d.duckdb" in str(refused.value)
         assert str(org) not in str(refused.value)
     finally:

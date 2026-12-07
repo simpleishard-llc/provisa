@@ -37,6 +37,7 @@ from provisa.federation.replica_hot import (
     evaluate,
     evaluation_loop,
 )
+from tests.helpers import RendersTrees
 
 pytestmark = pytest.mark.unit
 
@@ -74,9 +75,11 @@ def _reg(table_id: int, name: str, **settings) -> SimpleNamespace:
     return SimpleNamespace(**row)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine runtime's two calls the size check makes. ``rows`` per table; a table mapped
     to an exception fails its count."""
+
+    dialect = "postgres"
 
     def __init__(self, rows: dict[str, object]) -> None:
         self.engine = build_engine("trino")
@@ -87,7 +90,8 @@ class _Engine:
         """The registered table (its identity) at its address on this engine."""
         return (table.source_id, table.schema_name, table.table_name)
 
-    async def execute_engine(self, sql: str, *_a, **_k):
+    async def execute_engine(self, statement, *_a, **_k):
+        sql = self.ran(statement)
         self.sent.append(sql)
         answer = self.rows[sql.rsplit('"', 2)[1]]
         if isinstance(answer, BaseException):

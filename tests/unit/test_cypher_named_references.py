@@ -55,7 +55,14 @@ def test_a_read_naming_every_reference_has_no_wildcard(query):
 )
 def test_each_wildcard_is_said_with_how_to_name_it(query, said):
     problem = wildcard_problem(parse_cypher(query))
-    assert problem is not None and said in problem and "REQ-2376" in problem
+    # The rule is stated in words; a requirement id stays out of the message
+    # (test_no_requirement_ids_in_messages.py).
+    assert problem is not None and said in problem
+    assert problem.startswith(
+        "a generated query names every label and relationship type it reaches, so it answers "
+        "the same under any domain filter: "
+    )
+    assert "REQ-" not in problem
 
 
 def test_the_nl_generation_loop_refuses_a_wildcard_for_the_model_to_correct():

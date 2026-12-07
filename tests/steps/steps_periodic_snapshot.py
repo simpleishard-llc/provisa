@@ -55,10 +55,11 @@ class _DuckEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
-    async def execute_engine(self, sql: str, params=None, *, authorization=None):
+    async def execute_engine(self, statement, params=None, *, authorization=None):
+        sql = self.ran(statement)
         del params, authorization
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []

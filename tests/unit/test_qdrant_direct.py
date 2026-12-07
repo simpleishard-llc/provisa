@@ -25,8 +25,8 @@ from provisa.core.statement_warnings import collecting
 from provisa.federation.mail_write import WriteRefused
 from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
-from provisa.transpiler.bind_style import TREE, BoundStatement
-from tests.bound_statements import bound
+from provisa.transpiler.bind_style import TREE
+from tests.bound_statements import authored, bound
 
 
 def _qdrant(sql: str, values: list):
@@ -675,7 +675,7 @@ async def test_execute_reads_the_statements_tree_and_parses_nothing(qdrant, monk
 async def test_a_statement_with_no_tree_is_refused_by_the_qdrant_driver(qdrant):
     driver, _ = qdrant
     with pytest.raises(TypeError, match="no binding was sent to a tree driver"):
-        await driver.execute(BoundStatement.native('SELECT "id" FROM "default"."docs"'))
+        await driver.execute(authored('SELECT "id" FROM "default"."docs"'))
 
 
 async def test_a_live_read_leaves_its_parts_tree_unchanged(qdrant):

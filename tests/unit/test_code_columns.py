@@ -29,7 +29,9 @@ import pytest
 
 from provisa.codesource import columns as columns_mod
 from provisa.codesource.columns import BATCH, ColumnTransformRefused, contract
-from provisa.codesource.columns_fold import ColumnsCall, apply, fold, reshape
+import sqlglot
+
+from provisa.codesource.columns_fold import ColumnsCall, apply, fold_tree, reshape
 from provisa.codesource.manifest import NODE_RULES, read_manifest
 from provisa.executor.result import QueryResult, StreamingQueryResult
 
@@ -142,8 +144,8 @@ def _streamed(rows: int, chunk: int, read: list) -> StreamingQueryResult:
 
 
 async def _applied(read: StreamingQueryResult):
-    folded = fold(
-        "SELECT id, clean_address(raw_address) FROM t",
+    folded = fold_tree(
+        sqlglot.parse_one("SELECT id, clean_address(raw_address) FROM t", read="postgres"),
         {"clean_address": COMMAND},
         lambda c, n: None,
     )
@@ -251,7 +253,8 @@ async def test_a_batch_answered_with_fewer_results_than_rows_is_refused_naming_t
 
 def _fold(sql: str, admitted: list | None = None):
     admitted = [] if admitted is None else admitted
-    return fold(sql, {"clean_address": COMMAND}, lambda c, n: admitted.append(n))
+    tree = sqlglot.parse_one(sql, read="postgres")  # REQ-913: the statement as a tree
+    return fold_tree(tree, {"clean_address": COMMAND}, lambda c, n: admitted.append(n))
 
 
 def test_a_select_list_call_reads_its_inputs_and_stands_for_its_outputs():
@@ -259,7 +262,7 @@ def test_a_select_list_call_reads_its_inputs_and_stands_for_its_outputs():
     folded = _fold(
         "SELECT s.id, clean_address(s.raw_address), s.name FROM sales.suppliers AS s", admitted
     )
-    assert folded.sql == (
+    assert folded.tree.sql(dialect="postgres") == (
         "SELECT s.id, s.raw_address AS __provisa_columns_0_0, s.name FROM sales.suppliers AS s"
     )
     assert folded.calls == (
@@ -301,12 +304,16 @@ def test_a_call_the_role_may_not_make_is_refused_by_the_command_admission():
         raise PermissionError(f"Unknown command: {name!r}")
 
     with pytest.raises(PermissionError, match="clean_address"):
-        fold("SELECT clean_address(raw_address) FROM t", {"clean_address": COMMAND}, admit)
+        fold_tree(
+            sqlglot.parse_one("SELECT clean_address(raw_address) FROM t", read="postgres"),
+            {"clean_address": COMMAND},
+            admit,
+        )
 
 
 def test_a_statement_that_calls_none_is_left_as_it_is():
     sql = "SELECT id FROM sales.suppliers"
-    assert _fold(sql).sql == sql and _fold(sql).calls == ()
+    assert _fold(sql).tree.sql(dialect="postgres") == sql and _fold(sql).calls == ()
 
 
 @pytest.mark.asyncio

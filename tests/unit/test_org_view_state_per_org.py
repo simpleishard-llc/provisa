@@ -22,7 +22,7 @@ import pytest
 from sqlglot import exp
 
 from provisa.api.org_runtime import OrgRuntime
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs
 from provisa.core.request_context import reset_current_org, set_current_org
 from provisa.mv.view_read import lowered_view_catalog
 

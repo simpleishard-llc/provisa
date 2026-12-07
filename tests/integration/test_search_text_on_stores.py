@@ -38,7 +38,8 @@ import psycopg
 import pytest
 import sqlglot
 
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.transpile import lowered_statement, transpile
+from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration]
 
@@ -116,12 +117,13 @@ class Engine:
         return [tuple(r) for r in cur.fetchall()]
 
 
-class Runtime:
+class Runtime(RendersTrees):
     """The federation runtime the entity store and the text readers address: the engine's
     addressing, its dialect, its statements and, for DuckDB, its store broker."""
 
     def __init__(self, engine: Engine) -> None:
         self.e = engine
+        self.dialect = engine.dialect
         backend = SimpleNamespace(replica_read_catalog=lambda state: engine.catalog)
         self.engine = SimpleNamespace(backend=backend)
 
@@ -131,8 +133,8 @@ class Runtime:
     def replica_address(self, *, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
 
-    def engine_physical(self, tree: Any) -> str:
-        return transpile(tree, self.e.dialect, generated=False)
+    def engine_physical(self, tree: Any) -> Any:
+        return lowered_statement(tree, self.e.dialect, generated=False).tree
 
     async def read_table(self, identity: Any) -> Any:
         if self.e.kind == "duckdb":
@@ -145,8 +147,8 @@ class Runtime:
             identity.table_name, db=identity.schema_name, catalog=catalog, quoted=True
         )
 
-    async def execute_engine(self, sql: str, *, authorization: Any = None) -> Any:
-        return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, sql))
+    async def execute_engine(self, statement: Any, *, authorization: Any = None) -> Any:
+        return SimpleNamespace(rows=await asyncio.to_thread(self.e.run, self.ran(statement)))
 
 
 class _Pool:
@@ -346,12 +348,14 @@ async def test_each_tagged_column_builds_its_companion_table(built):
     ]
     for column in ("body", "memo"):
         rows = built.engine.run(
-            built.runtime.engine_physical(
-                sqlglot.parse_one(
-                    "SELECT row_key, text_hash, model FROM "
-                    f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
-                    "ORDER BY row_key",
-                    read="postgres",
+            built.runtime.ran(
+                built.runtime.engine_physical(
+                    sqlglot.parse_one(
+                        "SELECT row_key, text_hash, model FROM "
+                        f"{built.engine.engine_ref(DOMAIN, companion_name('notes', column))} "
+                        "ORDER BY row_key",
+                        read="postgres",
+                    )
                 )
             )
         )

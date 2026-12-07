@@ -1174,7 +1174,13 @@ async def pushdown_row_materialize(
     }
     sources_by_id = {s.id: s for s in await registered_sources(state)}
 
-    tree = physical
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    # REQ-913: Trino's physical tree is its statement under the writer node that writes the
+    # routines it calls (``Backend.lower_physical``); the joins are the statement's, and each probe
+    # keeps the head so the routines it calls are written with it.
+    headed = isinstance(physical, RoutinesHead)
+    tree = physical.this if headed else physical
     if not isinstance(tree, exp.Select):
         return set()
 
@@ -1227,6 +1233,7 @@ async def pushdown_row_materialize(
             break
 
         pass_tree = tree.copy()
+        probe_tree = RoutinesHead(this=pass_tree) if headed else pass_tree
         joins_by_name = {joined(j): j for j in pass_tree.find_all(exp.Join)}
         key_cols: dict[str, tuple[str, Any]] = {}
         skip: set[str] = set()
@@ -1256,7 +1263,7 @@ async def pushdown_row_materialize(
 
         # A failed probe propagates, same as a failed keyed fetch below: breaking out left every
         # pending table unlanded with no error surfaced.
-        probe = engine.bound(pass_tree, params or [])
+        probe = engine.bound(probe_tree, params or [])
         result = await engine.execute_engine(probe, authorization=system_auth("row replication"))
 
         made_progress = False

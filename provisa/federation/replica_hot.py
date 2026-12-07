@@ -461,9 +461,7 @@ async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
     engine = state.federation_engine
     address = await engine.read_key(TableIdentity(*key))
     counted = exp.select(exp.Count(this=exp.Star())).from_(table_node(*address))
-    result = await engine.execute_engine(
-        counted.sql("postgres"), authorization=system_auth("replica row count")
-    )
+    result = await engine.execute_engine(counted, authorization=system_auth("replica row count"))
     return int(result.rows[0][0])
 
 

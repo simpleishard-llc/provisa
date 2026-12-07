@@ -29,8 +29,8 @@ from provisa.compiler.sql_validator import (
     _ROW_GENERATORS,
     READ,
     client_table_function,
-    validate_sql,
 )
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.pgwire.catalog import _declared_types
 from provisa.pgwire.catalog_route import (

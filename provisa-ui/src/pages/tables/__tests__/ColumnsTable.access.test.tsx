@@ -12,11 +12,17 @@
 // only, with an "Also admits N roles through inheritance" line beneath when inherited roles exist.
 
 import { useState } from "react";
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { fireEvent, render, screen } from "../../../test-utils/render";
 import "../../../i18n";
 import { ColumnsTable } from "../ColumnsTable";
 import type { ColumnForm } from "../types";
+
+// The expanded inherited roles are drawn as role links (EntityLink, REQ-2259), which read the
+// viewer's capabilities.
+vi.mock("../../../context/AuthContext", () => ({
+  useAuth: () => ({ capabilities: ["access_config"] }),
+}));
 
 const ROLES = [
   { id: "analyst", parents: [] as string[] },

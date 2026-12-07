@@ -27,6 +27,7 @@ ontologyQueryCorpus.test.ts), compiled as the golden harness compiles them."""
 from __future__ import annotations
 
 import asyncio
+import gc
 import importlib.util
 import json
 import random
@@ -202,6 +203,23 @@ def scaled_ontology(embedded_postgres, control_plane_template):
         plane.close()
 
 
+def _compile_seconds(golden, schema, ctx, read, view_sql) -> tuple[list[dict], float]:
+    """The snippet's physical statements and the CPU seconds this thread spent compiling them:
+    the compile's own work. Compiling is in-process Python with no I/O, so its time is its CPU.
+    Wall time in a unit worker also counted a full collection of the heap the worker's earlier
+    tests left (0.7 s per 2.2 M tracked objects locally) and the runner's other workers taking the
+    CPU: 2.11 s on a CI shard for a compile that takes 0.12 s alone. The collector runs before the
+    window, not in it."""
+    gc.collect()
+    gc.disable()
+    try:
+        started = time.thread_time()
+        stmts = golden.physical_statements(schema, ctx, read, view_sql)
+        return stmts, time.thread_time() - started
+    finally:
+        gc.enable()
+
+
 @pytest.mark.parametrize("depth", _DEPTHS)
 @pytest.mark.parametrize("focus", _FOCI)
 def test_a_snippet_compiles_and_answers_within_the_bound(scaled_ontology, focus, depth):
@@ -212,9 +230,7 @@ def test_a_snippet_compiles_and_answers_within_the_bound(scaled_ontology, focus,
     view_sql = golden._view_sql(golden.META_MODEL)
     text = _READS[f"ontology snippet: focus={focus} lanes=false depth={depth}"]
     read = golden.CorpusRead("bound", golden.META_MODEL, text)
-    started = time.perf_counter()
-    stmts = golden.physical_statements(schema, ctx, read, view_sql)
-    compiled = time.perf_counter() - started
+    stmts, compiled = _compile_seconds(golden, schema, ctx, read, view_sql)
     assert compiled < _BOUND_S, f"compiling took {compiled:.2f}s"
     for stmt in stmts:
         sql, params = _on_postgres(stmt)

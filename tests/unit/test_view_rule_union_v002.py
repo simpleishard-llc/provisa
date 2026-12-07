@@ -20,9 +20,9 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext, JoinMeta, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.mv.view_read import semantic_statement
+from tests.sql_text import semantic_statement
 
 _ROLE = {
     "id": "reviewer_ben",

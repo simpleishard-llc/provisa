@@ -19,7 +19,8 @@ from __future__ import annotations
 
 import sqlglot
 
-from provisa.compiler.view_expand import expand_view_refs, parsed_view, reads_view
+from provisa.compiler.view_expand import parsed_view, reads_view
+from tests.sql_text import expand_view_refs
 
 _BODY = "SELECT a FROM t WHERE b = 'x'"
 _VIEWS = {"city.view_x": _BODY}

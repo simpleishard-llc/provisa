@@ -314,7 +314,7 @@ async def test_a_kept_plan_hit_neither_copies_nor_renders_the_compiled_statement
     tree_work.trees.append(tree)
 
     async def _run(value):
-        statement = compiled.bound_statement([value])
+        statement = compiled.entry_statement([value])
         assert statement.tree is tree and statement.text == compiled.sql
         return await pipeline.mod._govern_and_route_compiled(
             statement, "analyst", cache_hint=NO_CACHE_HINT, sdl_joins=True

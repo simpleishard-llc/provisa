@@ -1026,7 +1026,7 @@ class PostgresFdwConnector(Connector):  # REQ-893
 
     def details(self, source: Source) -> dict:
         # local_schema/server are this connector's OWN internal staging names, private to this
-        # attach step -- they do NOT need to match fold_catalog_into_schema's convention. That
+        # attach step -- they do NOT need to match catalog_folded_into_schema's convention. That
         # reconciliation already happens one layer up, in PgFederationRuntime.attach_source
         # (provisa/federation/pg_runtime.py), which wraps whatever `remote =
         # "{local_schema}"."{table_name}"` this returns in a canonical

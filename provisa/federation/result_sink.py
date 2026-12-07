@@ -35,7 +35,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Any, ClassVar
+from typing import Any
 from urllib.parse import urlparse
 
 import sqlglot.expressions as exp
@@ -47,6 +47,7 @@ from sqlglot.dialects.duckdb import DuckDB
 from provisa.compiler.sql_literals import sql_literal
 from provisa.transpiler import bind_style
 from provisa.transpiler.bind_style import Statement
+from provisa.transpiler.sqlglot_nodes import DuckDBCopy, ServerParameter  # noqa: F401 -- REQ-2242
 
 
 class ResultFormatNotWritten(ValueError):
@@ -136,14 +137,6 @@ def duckdb_secret(config: Any) -> str:
     return f"CREATE OR REPLACE SECRET {DUCKDB_SECRET} ({', '.join(parts)})"
 
 
-class DuckDBCopy(exp.Expression):
-    """DuckDB's ``COPY (statement) TO '<file>' (<options>)``: ``this`` the statement
-    (:class:`bind_style.Statement`), ``file`` the string it is written to, ``options`` the COPY
-    options (``exp.CopyParameter``). SQLGlot writes DuckDB's options only as ``WITH (...)``."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "file": True, "options": True}
-
-
 def _duckdb_copy_sql(self: Any, node: DuckDBCopy) -> str:  # noqa: ANN401 -- the generator
     options = self.expressions(node, key="options", flat=True)
     # REQ-913: writer -- DuckDB's COPY ... TO with its options in parentheses, which SQLGlot writes
@@ -192,14 +185,6 @@ def duckdb_copy_file(select: exp.Expr, path: str, output_format: str) -> DuckDBC
 
 
 # -- ClickHouse --------------------------------------------------------------------------------------
-
-
-class ServerParameter(exp.Expression):
-    """A ClickHouse server-side query parameter named by its author, written ``{name:Type}``:
-    ``this`` the name, ``kind`` the ClickHouse type. SQLGlot reads ``{name:Type}`` as a
-    placeholder, which the one render binds by number; this one is bound by its name."""
-
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "kind": True}
 
 
 def _server_parameter_sql(self: Any, node: ServerParameter) -> str:  # noqa: ANN401

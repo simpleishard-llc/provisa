@@ -40,7 +40,7 @@ from provisa.federation.clickhouse_runtime import _ServerBackend
 from provisa.pgwire.session_zone import SessionZone
 from provisa.transpiler.transpile import transpile, transpile_to_trino
 from tests.unit.pgwire.session_zone_answers import ANSWERS, CASES, INSTANTS, sent, statement
-from tests.bound_statements import native
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration]
 
@@ -152,7 +152,7 @@ def _run_on_trino(zaychik: Any, pg_sql: str) -> Any:
         "FROM t ORDER", f"FROM (VALUES {_TRINO_ROWS}) AS t(i, c) ORDER"
     )
     # The zone travels with the statement, in its own Trino session.
-    return execute_trino_flight(zaychik, native(sql), context=_CONTEXT)
+    return execute_trino_flight(zaychik, authored(sql, "trino"), context=_CONTEXT)
 
 
 @pytest.mark.requires_trino
@@ -183,7 +183,7 @@ def test_trino_refuses_to_json_of_an_instant_by_name(zaychik, set_zone):
 def test_a_trino_client_after_another_is_on_its_own_zone(zaychik, trino_conn):
     def current() -> str:
         result = execute_trino_flight(
-            zaychik, native("SELECT current_timezone()"), context=_CONTEXT
+            zaychik, authored("SELECT current_timezone()", "trino"), context=_CONTEXT
         )
         return result.rows[0][0]
 

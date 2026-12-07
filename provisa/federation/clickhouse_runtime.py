@@ -627,7 +627,7 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         schema (MongoDB); file/relational engines ignore it.
 
         The view lives at ``live_view_schema(source.catalog, schema_name)``: the schema the engine
-        route's SQL names it by on this catalog-incapable engine (``fold_catalog_into_schema``,
+        route's SQL names it by on this catalog-incapable engine (``catalog_folded_into_schema``,
         REQ-1730), and a name carrying the source's org and environment (its catalog name,
         REQ-1266/1529), as every database the engine keeps for the source does.
         """
@@ -873,6 +873,12 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
         """The ClickHouse backend (command/query). Used by the cache terminal, which is not yet wired
         for ClickHouse — see ensure_materialize_attached."""
         return self._backend
+
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
 
     def ensure_materialize_attached(self) -> str:
         """ClickHouse reaches an external materialization store via CREATE DATABASE ENGINE=PostgreSQL,

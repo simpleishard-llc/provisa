@@ -276,17 +276,17 @@ _KEPT: dict[str, tuple[exp.Expr, str]] = {}
 
 def entry_statement(sql: str, params: list | None = None) -> Any:
     """``sql`` as the compiled pipeline entry takes a statement (REQ-913,
-    ``compiler.params.BoundStatement``): its tree, its rendering and ``params``. Read once per
+    ``compiler.params.EntryStatement``): its tree, its rendering and ``params``. Read once per
     text and the tree shared by every call, as a surface keeps its translated statement and hands
     each request the same tree, so a test counting the pipeline's parses counts none of its own
     after the first."""
-    from provisa.compiler.params import BoundStatement
+    from provisa.compiler.params import EntryStatement
 
     if sql not in _KEPT:
         tree = _read(sql)
         _KEPT[sql] = (tree, _written(tree))
     tree, text = _KEPT[sql]
-    return BoundStatement(tree, text, tuple(params or ()))
+    return EntryStatement(tree, text, tuple(params or ()))
 
 
 def entry_parts(statement: Any) -> tuple[str, list | None]:
@@ -309,3 +309,56 @@ def compiled_query(sql: str, **fields: Any) -> Any:
         **fields,
     }
     return CompiledQuery(sql=sql, built=(sql, _read(sql)), **stated)
+
+
+def validate_sql(sql: str | exp.Expr, *args: Any, **kwargs: Any) -> Any:
+    """``sql_validator.validate_sql`` of a statement read as a client's statement is read where
+    it is received (``sql_validator.READ``); a tree is handed over as it is."""
+    from provisa.compiler import sql_validator
+    from provisa.compiler.view_expand import parse_marked
+
+    tree = sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=sql_validator.READ)
+    return sql_validator.validate_sql(tree, *args, **kwargs)
+
+
+def expand_view_refs(sql: str, view_sql_map: Any, *, mark: bool = False, **kwargs: Any) -> str:
+    """``view_expand.expanded_statement`` of a statement read once -- as the validator reads it
+    when ``mark`` (``sql_validator.READ``), else as PostgreSQL; the statement as it was written
+    when it reads no view."""
+    from provisa.compiler.sql_validator import READ
+    from provisa.compiler.view_expand import expanded_statement, parse_marked
+
+    tree = parse_marked(sql, read=READ if mark else "postgres")
+    expanded = expanded_statement(tree, view_sql_map, mark=mark, **kwargs)
+    return sql if expanded is None else _written(expanded)
+
+
+def read_stored_views(sql: str, state: Any, gov: Any) -> Any:
+    """``view_read.read_stored_view_tree`` of a governed statement read once: awaitable, the
+    statement as it was written when no stored view is read."""
+    from provisa.mv import view_read
+
+    async def _read_stored() -> str:
+        tree = _read(sql)
+        return _written(tree) if await view_read.read_stored_view_tree(tree, state, gov) else sql
+
+    return _read_stored()
+
+
+def fold_catalog_into_schema(sql: str) -> str:
+    return _written(sql_rewrite.catalog_folded_into_schema(_read(sql)))
+
+
+def semantic_statement(sql: str, view_sql_map: Any, state: Any, gov: Any) -> tuple[str, str]:
+    """``view_read.semantic_trees`` of ``sql`` read once, as the validator reads it
+    (``sql_validator.READ``), written as ``(governed, validated)``; a statement that reads no view
+    is handed back as it came, both."""
+    from provisa.compiler.sql_validator import READ
+    from provisa.compiler.view_expand import statement_tree
+    from provisa.mv import view_read
+
+    trees = view_read.semantic_trees(statement_tree(sql, READ), view_sql_map, state, gov)
+    if trees is None:
+        return sql, sql
+    marked, validated = trees
+    return _written(marked), _written(validated)

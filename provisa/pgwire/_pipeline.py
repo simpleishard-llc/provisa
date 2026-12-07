@@ -50,10 +50,10 @@ from provisa.pgwire.catalog_route import current_request as current_catalog_requ
 
 if TYPE_CHECKING:
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.params import BoundStatement
+    from provisa.compiler.params import EntryStatement
     from provisa.compiler.pk_bounds import FilterBound, PkBound
     from provisa.executor.redirect import Delivery
-    from provisa.transpiler.bind_style import BoundStatement as DriverStatement
+    from provisa.transpiler.bind_style import BoundStatement
     from provisa.transpiler.router import Route
 
 log = logging.getLogger(__name__)
@@ -340,7 +340,7 @@ class _Plan:
 
     def bound_statement(
         self, pools: Any, values: list | None = None
-    ) -> "DriverStatement":  # REQ-913
+    ) -> "BoundStatement":  # REQ-913
         """The DIRECT statement written for its source's driver with the plan's values (or
         ``values``): the one render of :attr:`direct` in the driver's bind style
         (``SourcePool.bind_style``)."""
@@ -370,15 +370,14 @@ class _Plan:
 
 def engine_statement(
     plan: Any, engine: Any, values: list | None = None
-) -> "str | DriverStatement":  # REQ-913
+) -> "BoundStatement":  # REQ-913
     """``plan``'s ENGINE statement as the bound engine runs it with the plan's values (or
-    ``values``): written from ``physical_tree`` for the engine's driver at execute time
-    (``EngineRuntime.bound``), inside its EXPLAIN when the plan explains; ``physical_sql``, the
-    tree's render, when it binds no value."""
+    ``values``, none when neither gives any): written from ``physical_tree`` for the engine's
+    driver at execute time (``EngineRuntime.bound``), inside its EXPLAIN when the plan
+    explains."""
     given = plan.exec_params if values is None else values
-    if not given:
-        assert plan.physical_sql is not None  # an ENGINE plan carries its render
-        return plan.physical_sql
+    if given is None:
+        given = []
     assert plan.physical_tree is not None  # an ENGINE plan always carries its tree
     if plan.engine_explain is None:
         return engine.bound(plan.physical_tree, given)
@@ -2671,8 +2670,6 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     Every read is the governed statement's own, routed as any read is; the tables end with it."""
     import dataclasses
 
-    import sqlglot
-
     from provisa.api.data.action_exec import admit_command
     from provisa.codesource import columns_fold
     from provisa.codesource.columns_stage import own_params, stage_columns
@@ -2704,25 +2701,24 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
         table_id = gov.table_map.get(ref)
         return None if table_id is None else dict(gov.all_columns.get(table_id, []))
 
-    async def read(sql: str) -> QueryResult:
-        # Folded as the statement is governed: its column transforms, then its embed() calls,
-        # whose select-list positions are then the folded ones (REQ-2131, REQ-2002).
-        folded = columns_fold.fold(sql, transforms, admit)
+    async def read(tree: Any) -> QueryResult:
+        # REQ-913: each read is a tree of the staged statement, folded on a copy (the staged
+        # statement is kept for its next execution): its column transforms, then its embed()
+        # calls, whose select-list positions are then the folded ones (REQ-2131, REQ-2002).
+        folded = columns_fold.fold_tree(tree.copy(), transforms, admit)
         memo: dict[str, Any] = {"columns": folded} if folded.calls else {}
-        statement = folded.sql
-        if embed_fn.mentions(statement):
-            embedded = await embed_fn.fold(
-                statement, await vector_registry(state), embedding_provider
+        read_tree = folded.tree
+        if embed_fn.called(read_tree):
+            embedded = await embed_fn.fold_tree(
+                read_tree, await vector_registry(state), embedding_provider
             )
-            statement = embedded.sql
             memo["embed"] = embedded
         given = None
         if params:
-            statement, given = own_params(statement, params)
-        read_tree = sqlglot.parse_one(statement, read="postgres")
+            read_tree, given = own_params(read_tree, params)
         governed = dataclasses.replace(
             run.governed,
-            governed_semantic=statement,
+            governed_semantic=read_tree.sql(dialect="postgres"),
             tree=read_tree,
             parsed=read_tree.copy(),
             comment_params=None,
@@ -2735,9 +2731,10 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
     landed: list[str] = []
     try:
         for stage in run.staged.stages:
-            body = stage.body
-            if stage.key_read is not None:
-                body = stage.restricted([row[0] for row in (await read(stage.key_read)).rows])
+            body = stage.body_tree
+            if stage.key_read_tree is not None:
+                keys = (await read(stage.key_read_tree)).rows
+                body = stage.restricted([row[0] for row in keys])
             # Typed as the model declares its columns, so an empty stage lands an empty table.
             declared = stage_columns(body, table_types, transforms)
             enriched = await read(body)
@@ -2748,7 +2745,7 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
             landed.append(stage.table)
             await reland(state, session, stage.table, columns, list(enriched.rows))
             landed_types[stage.table] = dict(declared)
-        return await read(run.staged.outer)
+        return await read(run.staged.outer_tree)
     finally:
         store = state.federation_engine.engine.materialize_store()
         for table in landed:
@@ -3179,9 +3176,9 @@ async def route_governed(
     # searched column's model here -- once per execution, before anything reads the values.
     from provisa.vector import similarity as _similarity
 
-    if embedded_params and _similarity.mentions(governed_semantic):
-        embedded_params = await _similarity.bind_query_vectors(
-            governed_semantic, embedded_params, await vector_registry(state)
+    if embedded_params and _similarity.mentions(governed_semantic):  # REQ-913: walk-test
+        embedded_params = await _similarity.bind_tree_query_vectors(
+            governed.tree, embedded_params, await vector_registry(state)
         )
 
     # REQ-074/REQ-1386: open the audit record for this execution of the governed statement. The
@@ -5886,7 +5883,7 @@ async def govern_batch_final_plan_with_fn(
 
 
 async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-1044, REQ-913
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     *,
     state: Any | None = None,
@@ -5906,7 +5903,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     """Governance + routing for already-physical SQL, with the org's tier ceilings bound.
 
     ``statement`` (REQ-913): the compiled statement as the surface built it
-    (``compiler.params.BoundStatement``): its SQLGlot tree, never text the pipeline parses back;
+    (``compiler.params.EntryStatement``): its SQLGlot tree, never text the pipeline parses back;
     its rendering, written where the tree was built, its key; and the request's bound values. The
     tree is not changed: governance works on its own copy, made only when no governed plan is
     kept for the statement, so a kept-plan hit neither copies nor renders it (REQ-1877).
@@ -5921,7 +5918,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
     and Flight) has its joins checked against the approved relationships like a raw statement.
 
     ``compiled``: the compiler's ``CompiledQuery`` the statement came from, when the caller has
-    one (``statement`` is then its ``bound_statement``) — the prepare stage reads it
+    one (``statement`` is then its ``entry_statement``) — the prepare stage reads it
     (materialized-view rewrite, Kafka windows) and the statement is then its prepared tree; its API arguments and graphql_remote extra selections are the API stage's, and
     its API tables are filled before routing. ``extra_selections`` names those selections for a
     statement of the same query given without it (a nodes statement). ``as_of``, ``steward_hint`` and ``session_props``: the request's as-of time
@@ -5982,7 +5979,7 @@ async def _govern_and_route_compiled(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ
             if prepared is not compiled:
                 # The prepare step wrote a new statement (sql_types.CompiledQuery.built): its tree
                 # and rendering, with the request's values.
-                statement = prepared.bound_statement(list(statement.params))
+                statement = prepared.entry_statement(list(statement.params))
                 sql = statement.text
             compiled = prepared
             api_args = prepared.api_args or None
@@ -6042,7 +6039,7 @@ def _compiled_pre_key(
 
 
 async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-266, REQ-913
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     *,
     state: Any | None = None,
@@ -6384,7 +6381,7 @@ class _GovernedCompiled:
 
 
 async def _govern_compiled(
-    statement: BoundStatement,
+    statement: EntryStatement,
     role_id: str,
     state: Any,
     session_vars: dict[str, str],
@@ -6538,12 +6535,15 @@ async def _govern_compiled(
     )
     if sdl_joins and not _reader_bypass:
         # The SDL defined the statement's own joins; a view's joins are its author's, and the
-        # guard holds them for this reader.
+        # guard holds them for this reader. REQ-913: each definition judged as its tree, read
+        # once and cached by its text (view_expand.parsed_view), as the expansion reads it.
+        from provisa.compiler.view_expand import parsed_view
+
         for _view_sql in _views.values():
             violations += [
                 v
                 for v in validate_sql(
-                    _view_sql,
+                    parsed_view(_view_sql),
                     ctx,
                     gov_ctx,
                     _role,
@@ -6724,10 +6724,10 @@ async def _route_compiled(
         from provisa.compiler.directives import NO_CACHE_HINT
 
         async def _read_compiled(read: Any) -> _Plan:
-            from provisa.compiler.params import bound_statement
+            from provisa.compiler.params import entry_statement
 
             return await _govern_and_route_compiled(
-                bound_statement(read, exec_params),
+                entry_statement(read, exec_params),
                 role_id,
                 state=state,
                 cache_hint=NO_CACHE_HINT,
@@ -6834,10 +6834,10 @@ async def _route_compiled(
     from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
-    if exec_params and _similarity.mentions(governed_sql):
+    if exec_params and _similarity.mentions(governed_sql):  # REQ-913: walk-test
         # REQ-429/430: a similar search's query value made a vector of the column's model.
-        exec_params = await _similarity.bind_query_vectors(
-            governed_sql, exec_params, await vector_registry(state)
+        exec_params = await _similarity.bind_tree_query_vectors(
+            governed_tree, exec_params, await vector_registry(state)
         )
     # REQ-1986: the one step that binds the statement's parameters, as on the raw-SQL stage.
     # REQ-2031: a table kept for good is read from its landed rows, a parameter filtering them.

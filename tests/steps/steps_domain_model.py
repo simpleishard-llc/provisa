@@ -37,7 +37,7 @@ import pytest
 from pytest_bdd import given, when, then, scenarios
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import Cardinality, Column, Relationship, Table
 

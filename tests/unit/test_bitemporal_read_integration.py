@@ -9,7 +9,7 @@
 The other suites test each piece; this drives the whole read chain end-to-end through the REAL
 components (no mocks of the compiler): refresh_mv materializes the append log on a DuckDB engine, the
 view's inline-expansion entry is the view_read reconstruction (as app_rebuild wires it), a query
-referencing the view is put through the REAL expand_views, and the expanded SQL is executed on the
+referencing the view is put through the REAL view expansion (expanded_statement), and the expanded SQL is executed on the
 engine. It asserts current-by-default reads and as-of time-travel reads return the right
 rows — the live create->materialize->query path, minus only the HTTP/control-plane layer.
 """
@@ -23,10 +23,10 @@ from types import SimpleNamespace
 import pytest
 
 from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.sql_text import expand_view_refs
 
 import provisa.mv.refresh as refresh_mod
-from provisa.compiler.sql_gen import CompiledQuery
-from provisa.compiler.view_expand import VIEW_CATALOG, expand_views
+from provisa.compiler.view_expand import VIEW_CATALOG
 from provisa.executor.result import QueryResult
 from provisa.mv.bitemporal import (
     BitemporalSpec,
@@ -74,13 +74,14 @@ class DuckEngine(RendersTrees):
     def __init__(self, con):
         self.con = con
 
-    def engine_physical(self, tree) -> str:
-        return tree.sql(dialect="postgres")
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *_a, **_k):
+    async def execute_engine(self, statement, *_a, **_k):
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         desc = cur.description
         if desc is None:
@@ -91,14 +92,7 @@ class DuckEngine(RendersTrees):
 def _query(view_sql_map: dict[str, str]) -> str:
     """A compiled query that selects the business columns from the view, put through real expand."""
     cols = ", ".join(f'"t0"."{c}"' for c in BUSINESS)
-    compiled = CompiledQuery(
-        sql=f'SELECT {cols} FROM {VIEW_REF} "t0"',
-        params=[],
-        root_field=VIEW,
-        columns=[],
-        sources={VIEW_CATALOG},
-    )
-    return expand_views(compiled, view_sql_map).sql
+    return expand_view_refs(f'SELECT {cols} FROM {VIEW_REF} "t0"', view_sql_map)
 
 
 async def _materialize(monkeypatch, mode: str):

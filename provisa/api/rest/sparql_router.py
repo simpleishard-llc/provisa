@@ -215,7 +215,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
     """The rows of a lowered statement (:func:`semantic_statement`), its plan and its result, run
     through the one pipeline at ``as_of`` (``AsOf.key``, REQ-1163), or the refusal."""
     from provisa.api.rest.cypher_router import _dict_rows, _run_plan
-    from provisa.compiler.params import bound_statement
+    from provisa.compiler.params import entry_statement
     from provisa.gql.assembler import assemble_rows, take_cut
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
@@ -224,7 +224,7 @@ async def answer_rows(  # REQ-2135, REQ-2165
         # The one pipeline: governed whole (REQ-264's relationship guard, the role's rights,
         # masks and row filters), routed, executed and audited as every read is.
         plan = await _govern_and_route_compiled(
-            bound_statement(semantic, []),
+            entry_statement(semantic, []),
             role_id,
             buffered=True,
             cache_hint=cache_hint,

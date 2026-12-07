@@ -54,6 +54,7 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.transpiler import dialects, sqlglot_ext
 from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
@@ -84,16 +85,18 @@ _EXPLODE_NAMES = frozenset({"EXPLODE", "EXPLODE_OUTER", "POSEXPLODE", "POSEXPLOD
 _STRING_TO_ARRAY_NAMES = frozenset({"SPLIT_BY_STRING"})
 
 
-class PostgresAsWritten(Postgres):
+class PostgresAsWritten(dialects.Postgres):
     """PostgreSQL as the validator reads it (REQ-039, REQ-266): a function is read by the name it
     is written with -- ``explode`` is an unknown function, never PostgreSQL's unnest."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            name: build
-            for name, build in Postgres.Parser.FUNCTIONS.items()
-            if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
-        }
+    Parser = sqlglot_ext.PostgresAsWrittenParser
+
+
+sqlglot_ext.PostgresAsWrittenParser.FUNCTIONS = {
+    name: build
+    for name, build in Postgres.Parser.FUNCTIONS.items()
+    if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
+}
 
 
 #: The dialect a statement is parsed in for validation (:func:`validate_sql`).
@@ -254,7 +257,7 @@ class GovernanceRefused(PermissionError):
 
 
 def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
-    sql: str | exp.Expr,
+    sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -267,8 +270,9 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
 ) -> list[ValidationViolation]:
     """Validate SQL against role-scoped GraphQL-equivalent access rules.
 
-    ``sql``: the statement as text, or the pipeline's tree of it read as written
-    (:func:`as_written`, REQ-913), which is judged on a copy and left as it was.
+    ``sql``: the statement's tree (REQ-913: text only at the client boundary, read once where
+    it is received) -- a parse of the client's text or a surface's built tree, held as a parse
+    holds it (:func:`built_as_read`) -- judged on a copy and left as it was.
 
     ``view_commands``: the registered code commands, by the lower-cased name a statement calls
     them by, that a view's definition may call (:func:`view_command`).
@@ -295,7 +299,7 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
 
 
 def _validate_sql(
-    sql: str | exp.Expr,
+    sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -306,20 +310,8 @@ def _validate_sql(
     table_functions: frozenset[str],
     view_commands: Mapping[str, dict] | None,
 ) -> list[ValidationViolation]:
-    from provisa.compiler.view_expand import parse_marked  # noqa: PLC0415
-
-    if isinstance(sql, exp.Expr):
-        # REQ-913: the pipeline's tree, read as a parse of its text reads it; the copy is judged.
-        written = built_as_read(sql.copy())
-    else:
-        try:
-            # REQ-913: the one read of a statement handed over as text -- a client's statement
-            # judged where it is received (the Cypher router, the MCP check, the dev endpoint),
-            # whose parse error is itself the verdict (V000); a pipeline stage hands its tree.
-            # REQ-039: an error is reported against the statement without its view marks.
-            written = parse_marked(sql, read=READ)
-        except Exception as exc:
-            return [ValidationViolation("V000", f"SQL parse error: {exc}")]
+    # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
+    written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})

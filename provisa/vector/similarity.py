@@ -21,7 +21,7 @@ another embedding column of the same model. The call goes through the pipeline's
    the column's model and dimensions, as ``cosine_similarity(col, query, '<model>', <dims>)``;
 2. its text literals embedded, once per governed statement (:func:`embed_text_queries`);
 3. its bound query values made vectors of the model's dimensions, per execution
-   (:func:`bind_query_vectors`) — a vector always travels as a bound value, as JSON text;
+   (:func:`bind_tree_query_vectors`) — a vector always travels as a bound value, as JSON text;
 4. lowered to the terminal that runs it, after the dialect transpile (:func:`lower`).
 
 Row filters and domain rules apply to the statement as to any other: a row the role cannot read
@@ -36,7 +36,6 @@ import json
 from collections.abc import Callable, Sequence
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 FUNCTION = "cosine_similarity"
@@ -223,27 +222,15 @@ async def embed_text_queries(
     return tree
 
 
-async def bind_query_vectors(
-    governed_sql: str, params: list[Any] | None, registry: Any, provider: Any = None
-) -> list[Any] | None:
-    """``params`` with each value a call takes as its query made a vector of the column's model,
-    as JSON text: a list of numbers, a text spelling one, or a text to embed (REQ-429, REQ-430).
-    Run per execution: the values are the request's."""
-    if not params or not mentions(governed_sql):
-        return params
-    return await bind_tree_query_vectors(
-        sqlglot.parse_one(governed_sql, read="postgres"), params, registry, provider
-    )
-
-
 async def bind_tree_query_vectors(
     tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     params: list[Any],
     registry: Any,
     provider: Any = None,
 ) -> list[Any]:  # REQ-429, REQ-430
-    """``params`` with each value a governed call of ``tree`` takes as its query made a vector of
-    the column's model, as JSON text (see :func:`bind_query_vectors`)."""
+    """``params`` with each value a governed call of ``tree`` (read, never changed) takes as its
+    query made a vector of the column's model, as JSON text: a list of numbers, a text spelling
+    one, or a text to embed (REQ-429, REQ-430). Run per execution: the values are the request's."""
     bound = list(params)
     for call in _governed_calls(tree):
         _, query, model, dims = call.expressions

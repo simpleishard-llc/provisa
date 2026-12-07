@@ -57,7 +57,7 @@ export function RelationshipRow({
         }}
       >
         {domainsEnabled && (
-          <Table.Td style={{ whiteSpace: "nowrap" }}>{r.sourceDomainId || t("relationshipRow.none")}</Table.Td>
+          <Table.Td>{r.sourceDomainId || t("relationshipRow.none")}</Table.Td>
         )}
         <Table.Td>
           <Group gap="0.4rem" wrap="wrap">
@@ -68,7 +68,7 @@ export function RelationshipRow({
             <TagControl objectType="relationship" relationshipId={String(r.id)} />
           </Group>
         </Table.Td>
-        <Table.Td style={{ whiteSpace: "nowrap" }}>{targetLabel}</Table.Td>
+        <Table.Td>{targetLabel}</Table.Td>
         <Table.Td data-testid={`relationship-rel-type-${r.id}`}>
           <RelShapeBadge shape={r.shape} table={r.viaTableName} />
         </Table.Td>
@@ -77,7 +77,6 @@ export function RelationshipRow({
         <Table.Td
           data-testid={`relationship-kind-${r.id}`}
           data-kind-confirmed={r.relationKindConfirmed ? "true" : "false"}
-          style={{ whiteSpace: "nowrap" }}
         >
           {r.relationKindConfirmed ? (
             kindReading(t, r)

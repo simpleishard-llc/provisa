@@ -456,11 +456,11 @@ services:
       # REQ-2006: the children's connector-server range, carved by the supervisor into a block per
       # child (first-launch.sh's): a VM whose compose was written by a release from before it
       # has none, and its supervisor would not start.
-      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19767"
       # REQ-2006: the control-plane connections the children hold together (first-launch.sh's):
       # a VM whose compose was written before the pool floor (sandbox_pg_budget.CHILD_POOL_FLOOR)
       # holds a budget its supervisor refuses.
-      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1728"
       # REQ-2006: how many children may be starting at once, the CPUs the supervisor may run on
       # (first-launch.sh's): a VM whose compose was written before it has none, and its supervisor
       # would not start.

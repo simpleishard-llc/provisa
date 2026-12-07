@@ -197,7 +197,8 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """``runtime`` with its engine terminal recording what it is sent; every store table stands."""
     sent: list[str] = []
 
-    async def execute_engine(statement: str, **_kw: object) -> Any:
+    async def execute_engine(statement: Any, **_kw: object) -> Any:
+        statement = runtime._statement(statement).text
         sent.append(statement)
         return SimpleNamespace(rows=_counted(statement))
 
@@ -274,7 +275,8 @@ def test_a_broker_store_observation_refresh_reads_no_text(monkeypatch):
     runtime = _runtime("duckdb")
     engine_sent = _seam(runtime, monkeypatch)
 
-    def execute_engine_stream(statement: str, **_kw: object) -> Any:
+    def execute_engine_stream(statement: Any, **_kw: object) -> Any:
+        statement = runtime._statement(statement).text
         engine_sent.append(statement)
         return pa.schema([("entity", pa.string())]), iter(())
 

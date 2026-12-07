@@ -11,7 +11,7 @@
 """A registered column transform in a statement (REQ-2131): ``clean_address(raw_address)`` as an
 item of the select list stands for the function's output columns (``street, city, country``).
 
-Provisa applies it; no source or engine sees the call. After governance (:func:`fold`) each call
+Provisa applies it; no source or engine sees the call. After governance (:func:`fold_tree`) each call
 is admitted as any command is -- the role is assigned it and reaches its domain -- and its item is
 replaced by the call's input expressions, each under a name of its own, so the statement reads
 the inputs. As the rows are read (:func:`apply`), the inputs are handed to the function in
@@ -37,7 +37,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 #: The name a call's input column takes in the folded statement: call ``i``, input ``k``.
@@ -60,11 +59,6 @@ class Folded:
 
     tree: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
     calls: tuple[ColumnsCall, ...] = ()
-
-    @property
-    def sql(self) -> str:
-        """The statement as text, for a caller still handed text (:func:`fold`)."""
-        return self.tree.sql(dialect="postgres")
 
 
 def mentions(sql: str, transforms: Collection[str]) -> bool:
@@ -98,17 +92,6 @@ def _refused(name: str, reason: str) -> Exception:
     from provisa.codesource.columns import ColumnTransformRefused
 
     return ColumnTransformRefused(name, reason)
-
-
-def fold(
-    governed_sql: str,
-    transforms: Mapping[str, dict],
-    admit: Callable[[dict, str], None],
-) -> Folded:
-    """:func:`fold_tree` of the statement ``governed_sql``, for the staged reads that are still
-    handed text (``_pipeline._run_staged``; REQ-913: ast913-pipeline-codesource-trees hands them
-    trees and removes this)."""
-    return fold_tree(sqlglot.parse_one(governed_sql, read="postgres"), transforms, admit)
 
 
 def fold_tree(

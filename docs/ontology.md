@@ -52,6 +52,13 @@ A grounding takes a role: name, identifier, surrogate or attribute. An identifie
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 
+### Alias columns
+
+An alias grounding holds other names of the name in the same row. Each alias is normalized by the entity's name rules and matched like a name.
+
+- A column of text arrays is read as a list: each element is one alias.
+- A text column takes an optional separator. Each value is split on that exact text, each piece is trimmed, and empty pieces are dropped. With no separator, each value is one alias.
+
 ### Entity settings
 
 An entity is not a separate object. It is a Class term marked as an entity.
@@ -407,7 +414,7 @@ Relationship edges publish only when both endpoint terms publish. Column assets 
 
 ### Excluding a term from export
 
-Some columns carry plumbing, such as ETL batch identifiers, row versions and ingestion timestamps. A term derived from such a column may have an accurate definition and still not be business vocabulary. The **Exclude from metadata export** control withholds the term, and any relationship edges ending on it, from the catalogs Provisa publishes to. The columns themselves still export as assets.
+Some columns carry pipeline bookkeeping, such as ETL batch identifiers, row versions and ingestion timestamps. A term derived from such a column may have an accurate definition and still not be business vocabulary. The **Exclude from metadata export** control withholds the term, and any relationship edges ending on it, from the catalogs Provisa publishes to. The columns themselves still export as assets.
 
 What counts is whether the business uses the word. An ETL batch identifier has a clear meaning that belongs in the ontology for engineers, but it doesn't belong in a business catalog next to `customer` and `revenue`.
 

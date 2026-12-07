@@ -11,7 +11,7 @@
 """``embed(model, text)``: the embedding of a text by a registered model (REQ-2002).
 
 Provisa evaluates it; no source or engine ever sees the call. After governance
-(:func:`fold`), each call is resolved:
+(:func:`fold_tree`), each call is resolved:
 
 * a literal text is embedded once, with the statement, and the call becomes the vector;
 * a text read from rows -- a column or an expression -- is an item of the statement's select
@@ -32,7 +32,6 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 FUNCTION = "embed"
@@ -63,11 +62,6 @@ class Folded:
     # id, provider, dimensions and version (providers.model_version). None: no embed() call.
     audit: tuple[dict[str, Any], ...] | None = None
 
-    @property
-    def sql(self) -> str:
-        """The statement as text, for a caller still handed text (:func:`fold`)."""
-        return self.tree.sql(dialect="postgres")
-
 
 def mentions(sql: str) -> bool:
     """Whether ``sql`` may hold a call -- a cheap check before parsing."""
@@ -76,6 +70,11 @@ def mentions(sql: str) -> bool:
 
 def _calls(tree: exp.Expr) -> list[exp.Anonymous]:  # pyright: ignore[reportPrivateImportUsage]
     return [n for n in tree.find_all(exp.Anonymous) if n.name.lower() == FUNCTION]
+
+
+def called(tree: exp.Expr) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
+    """Whether the statement ``tree`` (read, never changed) calls ``embed()``."""
+    return bool(_calls(tree))
 
 
 def _output_select(tree: exp.Expr) -> exp.Select | None:  # pyright: ignore[reportPrivateImportUsage]
@@ -115,13 +114,6 @@ def _vector_value(vector: Sequence[float]) -> exp.Expr:  # pyright: ignore[repor
         this=exp.Array(expressions=[exp.Literal.number(float(v)) for v in vector]),
         to=exp.DataType.build("REAL[]", dialect="postgres"),
     )
-
-
-async def fold(governed_sql: str, registry: Any, provider_for: Any) -> Folded:  # REQ-2002
-    """:func:`fold_tree` of the statement ``governed_sql``, for the staged reads that are still
-    handed text (``_pipeline._run_staged``; REQ-913: ast913-pipeline-codesource-trees hands them
-    trees and removes this)."""
-    return await fold_tree(sqlglot.parse_one(governed_sql, read="postgres"), registry, provider_for)
 
 
 async def fold_tree(tree: exp.Expr, registry: Any, provider_for: Any) -> Folded:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2002, REQ-913

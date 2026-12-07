@@ -2384,6 +2384,11 @@ async def term_edges(conn: "Connection") -> list[tuple[int, int, str]]:  # REQ-2
     return [(r.from_term_id, r.to_term_id, r.rel_type) for r in rows.fetchall()]
 
 
+#: REQ-2281 rule 3 (amended 2026-12-06): the one term edge type that may run from a term to itself,
+#: a hierarchy among the term's own members.
+SELF_EDGE_TYPE = "PART_OF"
+
+
 async def add_edge(
     conn: "Connection",
     from_term_id: int,
@@ -2393,15 +2398,16 @@ async def add_edge(
 ) -> None:
     """Add (or restate) the edge, confirmed: a person stating an edge confirms it, a proposed one
     included (REQ-2281 rule 2). ``alias`` is its optional entity edge name (REQ-2281 rule 3). Only
-    a PART_OF or RELATED_TO edge may relate a term to itself: a hierarchy or relation within one
-    concept (a subsidiary of a party), which entity edges are read from (REQ-2281 rule 3)."""
+    a PART_OF edge may relate a term to itself: a hierarchy among the term's own members (a
+    customer CHILD_OF its parent customer), which entity edges are read from (REQ-2281 rule 3,
+    amended 2026-12-06); every other self-edge is refused."""
     if rel_type not in TERM_EDGE_TYPES:
         raise ValueError(f"rel_type must be one of {TERM_EDGE_TYPES}")
     refused = edge_alias_refusal(rel_type, alias)
     if refused is not None:
         raise ValueError(refused)
-    if from_term_id == to_term_id and rel_type not in ALIASED_EDGE_TYPES:
-        raise ValueError("a term cannot relate to itself")
+    if from_term_id == to_term_id and rel_type != SELF_EDGE_TYPE:
+        raise ValueError(f"a term cannot relate to itself by {rel_type}; only {SELF_EDGE_TYPE} can")
     for tid in (from_term_id, to_term_id):
         exists = (
             await conn.execute_core(select(glossary_terms.c.id).where(glossary_terms.c.id == tid))
