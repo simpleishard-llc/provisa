@@ -1330,3 +1330,55 @@ async def _refs(conn, term_id: int) -> list[dict]:
     ).fetchall()
     at = {r.id: f"{r.source_id}.{r.schema_name}.{r.table_name}" for r in rows}
     return [{"address": f"{at[r['table_id']]}.{r['column_name']}"} for r in term["refs"]]
+
+
+@pytest.mark.asyncio
+async def test_an_ontology_definition_table_proposes_no_class(control_plane, monkeypatch):
+    """REQ-2163: the ontology schema's definition tables are the ontology, not instances of a
+    Class. Keyed, ``_closure`` would propose a draft Class "closure", which names the field
+    _closure takes and was refused in every org that read the ontology (Docker Image run
+    47685858884); neither its registration nor a re-settling of keys (a relationship saved,
+    rehome_keys) proposes one. A business table beside it keeps its own."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+
+    async with _model(control_plane, monkeypatch) as db:
+        with control_plane.engine().begin() as c:
+            c.exec_driver_sql(f'SET LOCAL search_path TO "{SCHEMA}"')
+            c.execute(
+                pg_insert(domains)
+                .values(id=ONTOLOGY_DOMAIN_ID, description="")
+                .on_conflict_do_nothing()
+            )
+        async with db.acquire() as conn:
+            await table_repo.upsert(
+                conn,
+                Table(
+                    source_id="__derived__",
+                    domain_id=ONTOLOGY_DOMAIN_ID,
+                    schema_name="m",
+                    table_name="_closure",
+                    columns=[
+                        Column(name="id", data_type="text", visible_to=[], is_primary_key=True),
+                        Column(name="term_id", data_type="text", visible_to=[]),
+                    ],
+                    view_sql="SELECT 1",
+                ),
+            )
+            assert await _class_of(conn, "_closure") is None
+            closure = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == "_closure"
+                    )
+                )
+            ).scalar_one()
+            buyers = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(registered_tables.c.table_name == "buyers")
+                )
+            ).scalar_one()
+            await glossary_repo.rehome_keys(conn, {closure, buyers})
+            assert await _class_of(conn, "_closure") is None
+            assert await _class_of(conn, "buyers") == "buyer"
