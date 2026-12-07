@@ -109,19 +109,21 @@ export interface Best<P> {
  * ``budgetMs`` has passed since it began. Null when it was cancelled. */
 export async function fewestCrossings<P>(search: CandidateSearch<P>): Promise<Best<P> | null> {
   const start = search.now();
-  let best: Best<P> | null = null;
+  let best: { layout: P; crossings: number } | null = null;
+  let tried = 0;
   for (let seed = 1; seed <= search.maxCandidates; seed++) {
     if (search.cancelled()) return null;
     const layout = search.candidate(seed);
     const crossings = search.crossings(layout);
-    if (best === null || crossings < best.crossings) best = { layout, crossings, tried: seed };
-    else best = { ...best, tried: seed };
+    tried = seed;
+    if (best === null || crossings < best.crossings) best = { layout, crossings };
     if (crossings === 0) break;
     if (search.now() - start >= search.budgetMs) break;
     if (seed < search.maxCandidates) await search.nextTurn();
   }
   if (search.cancelled()) return null;
-  return best;
+  if (best === null) throw new Error("fewestCrossings: maxCandidates must be at least 1");
+  return { ...best, tried };
 }
 
 /** The [source, target] ids of every edge of ``cy``. */
@@ -141,19 +143,25 @@ export function nodePositions(cy: CyInstance): Positions {
   return out;
 }
 
-/** An off-screen copy of ``cy``: its elements and stylesheet (so nodes keep their sizes), with no
- * renderer and no listeners of the canvas. */
+/** An off-screen copy of ``cy``: its elements, with no renderer and no listeners of the canvas.
+ * Each node keeps the size it has on the canvas (a group its padding), which is what the layout
+ * spaces nodes by; the canvas's stylesheet maps sizes through functions, which do not copy. */
 export function offscreenCopy(cy: CyInstance): CyInstance {
-  const live = cy as unknown as {
-    elements(): { jsons(): unknown[] };
-    style(): { json(): unknown };
-  };
-  return cytoscape({
+  const live = cy as unknown as { elements(): { jsons(): unknown[] } };
+  const copy = cytoscape({
     headless: true,
     styleEnabled: true,
-    style: live.style().json() as never,
     elements: live.elements().jsons() as never,
   }) as unknown as CyInstance;
+  copy.batch(() => {
+    cy.nodes().forEach((n) => {
+      const twin = copy.getElementById(n.id() as string);
+      if ((n as unknown as { isParent(): boolean }).isParent())
+        twin.style("padding", n.style("padding"));
+      else twin.style({ width: n.width(), height: n.height() });
+    });
+  });
+  return copy;
 }
 
 /** The layout ``opts`` computes on ``copy`` when its random draws come from ``seed``. fcose
