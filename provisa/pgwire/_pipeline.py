@@ -2792,8 +2792,22 @@ async def _run_staged(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2131
             session.generation += 1
 
 
+@dataclass(frozen=True)
+class _CompiledWrite:  # REQ-2100, REQ-039, REQ-913
+    """What a write's plan reads of the governed statement on the compiled path (a GraphQL
+    mutation, a Cypher write), as :class:`_Governed` holds it on the raw-SQL path: its text, its
+    tree (the governed statement itself, of which ``governed_semantic`` is the text), the role,
+    the tables it reads and the role's governance context."""
+
+    governed_semantic: str
+    tree: Any
+    role_id: str
+    table_ids: tuple[int, ...]
+    gov_ctx: Any
+
+
 async def _code_write_plan(
-    governed: "_Governed",
+    governed: "_Governed | _CompiledWrite",
     table_id: int,
     *,
     tree: Any,
@@ -2843,7 +2857,7 @@ async def _run_code_write(plan: "_Plan", state: Any) -> QueryResult:  # REQ-2100
 
 
 async def _keyed_write_plan(
-    governed: "_Governed",
+    governed: "_Governed | _CompiledWrite",
     table_id: int,
     *,
     params: list | None,
@@ -6819,8 +6833,6 @@ async def _route_compiled(
         # REQ-2100: a GraphQL mutation on a code table, carried out by its bound command; its key
         # read governed and routed as any compiled read is.
         assert _written_table_id is not None
-        from types import SimpleNamespace
-
         from provisa.compiler.directives import NO_CACHE_HINT
 
         async def _read_compiled(read: Any) -> _Plan:
@@ -6835,9 +6847,7 @@ async def _route_compiled(
             )
 
         return await _code_write_plan(
-            SimpleNamespace(  # type: ignore[arg-type]
-                governed_semantic=governed_sql, role_id=role_id, table_ids=table_ids
-            ),
+            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
             _written_table_id,
             tree=_compiled_tree,
             params=exec_params,
@@ -6885,15 +6895,8 @@ async def _route_compiled(
         async def _read_keys(read_tree: Any) -> _Plan:
             return await _routed(read_tree, exec_params)
 
-        from types import SimpleNamespace
-
         _keyed = await _keyed_write_plan(
-            SimpleNamespace(  # type: ignore[arg-type]
-                governed_semantic=governed_sql,
-                role_id=role_id,
-                table_ids=table_ids,
-                gov_ctx=gov_ctx,
-            ),
+            _CompiledWrite(governed_sql, governed_tree, role_id, table_ids, gov_ctx),
             _written_table_id,
             params=exec_params,
             audit=audit,
@@ -7373,6 +7376,10 @@ async def reporting_generated(plan: _Plan, state: Any) -> _Plan:  # REQ-2167
         and plan.source_id
         and state.source_pools.has(plan.source_id)
     ):
+        return plan
+    if plan.two_step is not None or plan.code_write is not None or plan.keyed_write is not None:
+        # Carried out in steps by the pipeline terminal (REQ-2001, REQ-2100, REQ-039): no one
+        # statement of it runs on the source's driver, so there is none to report from.
         return plan
     driver = state.source_pools.get(plan.source_id)
     if driver.generated_keys is None:

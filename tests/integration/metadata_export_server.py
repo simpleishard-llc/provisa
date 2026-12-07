@@ -328,6 +328,11 @@ def model_config(
     }
     if not with_view:
         config["tables"] = [t for t in config["tables"] if t["table_name"] != VIEW]
+        # A product lists only registered members (REQ-1634): without the view, not the view.
+        for product_config in config["data_products"]:
+            product_config["tables"] = [
+                t for t in product_config["tables"] if t != f"__derived__.views.{VIEW}"
+            ]
     return config
 
 

@@ -419,9 +419,15 @@ def top_k_search_executed(shared_data):
         'FROM "org_acme_replicas"."src__public__docs" AS "d" '
         'ORDER BY cosine_similarity("d"."vec", $1, \'mini\', 3) DESC LIMIT 3'
     )
-    searched, used = index_top_k(governed, frozenset({_REPLICA}))
+    # index_top_k changes the statement's tree in place; lower takes and returns a tree (REQ-913).
+    tree = sqlglot.parse_one(governed, read="postgres")
+    used = index_top_k(tree, frozenset({_REPLICA}))
     shared_data["approximate"] = used
-    duck = lower(sqlglot.transpile(searched, read="postgres", write="duckdb")[0], "duckdb")
+    searched = tree.sql(dialect="postgres")
+    duck_tree = sqlglot.parse_one(
+        sqlglot.transpile(searched, read="postgres", write="duckdb")[0], read="duckdb"
+    )
+    duck = lower(duck_tree, "duckdb").sql(dialect="duckdb")
     runtime = shared_data["runtime"]
     duck = runtime._refresh_store_relations(
         duck.replace('"org_acme_replicas"', '"mat_store"."org_acme_replicas"').replace("$1", "?")
@@ -448,12 +454,17 @@ def index_answers_and_warns(shared_data):
 
 
 class _ProbedDriver:
-    """A connected PostgreSQL driver whose pg_extension probe answers ``rows``."""
+    """A connected PostgreSQL driver whose pg_extension probe answers ``rows``: it takes a
+    statement written from its tree in the PostgreSQL driver's bind style (REQ-913)."""
+
+    from tests.bound_statements import style_of as _style_of
+
+    bind_style = _style_of("postgresql")
 
     def __init__(self, rows):
         self.rows = rows
 
-    async def execute(self, sql, params=None):
+    async def execute(self, statement):
         return types.SimpleNamespace(rows=self.rows)
 
 
