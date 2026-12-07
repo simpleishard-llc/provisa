@@ -39,7 +39,10 @@ RENAME = "rename"
 #: The source hints the type label is read from (sourceTypeLabel in the UI): a brand, or the
 #: Kaggle dataset a files source was staged from. No other hint is copied.
 _BRAND_HINTS = ("brand", "kaggle_owner", "kaggle_ref")
-_FILE_TYPES = frozenset({"csv", "parquet", "files", "logs"})
+_FILE_TYPES = frozenset({"csv", "parquet", "files"})
+#: A Logs source names its files by the glob its mapping holds (provisa/logs/settings.py), not by
+#: its path.
+_LOGS = "logs"
 _CODE_TYPES = CODE_SOURCE_TYPES
 #: A document or search store: what its schema and table are called natively.
 _DOCUMENT_NAMES = {
@@ -78,6 +81,7 @@ class NativeTable:
         return {
             "relation": self.relation,
             "source": self.source_id,
+            "title": f"{self.source_id} · {native_name(self.source_type, self.address)}",
             "type": self.source_type,
             "hints": dict(self.hints),
             "address": [{"what": what, "value": value} for what, value in self.address],
@@ -156,6 +160,11 @@ def native_address(
         ]
     elif topic is not None:
         out = [("topic", topic)]
+    elif source_type == _LOGS:
+        # The glob is required of a Logs source (logs.settings.parse); one held by a secret
+        # reference is not copied.
+        glob = source.mapping["glob"]
+        out = [("files", None if "${" in glob else _public(glob))]
     elif source_type in _FILE_TYPES:
         out = [
             ("path", _public(source.path) if source.path else None),
@@ -187,6 +196,25 @@ def source_object(
         return None, None
     schema, _, table = qualified.partition(".")
     return schema, table
+
+
+#: What a box is titled by when its address names no table: an API operation, a remote GraphQL
+#: field, a topic, a function, a file glob, else the file's path -- the first of these it has.
+_TITLED_BY = ("operation", "field", "topic", "function", "files", "path")
+
+
+def native_name(source_type: str, address: tuple[tuple[str, str], ...]) -> str:
+    """The native thing a box reads, as its title names it: a database's table, a document store's
+    collection or index, else what its address names first by ``_TITLED_BY`` (REQ-2116: the box
+    names the native address it reads). Every address native_address builds names one of them."""
+    _, table = source_object(source_type, address)
+    if table:
+        return table
+    named = dict(address)
+    for what in _TITLED_BY:
+        if what in named:
+            return named[what]
+    raise ValueError(f"a {source_type} address names nothing a box is titled by: {address!r}")
 
 
 def _iso(at: datetime | None) -> str | None:

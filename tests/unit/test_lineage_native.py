@@ -29,6 +29,7 @@ from provisa.api.admin.lineage_router import _role_seeds, lineage_graph_for
 from provisa.lineage.native import (
     native_address,
     native_table,
+    natives_payload,
     served,
     sql_column_name,
     with_native_hop,
@@ -60,6 +61,7 @@ def _source(type_: str = "openapi", **kw) -> SimpleNamespace:
         type=type_,
         path=kw.pop("path", None),
         federation_hints=kw.pop("federation_hints", {}),
+        mapping=kw.pop("mapping", {}),
     )
 
 
@@ -306,3 +308,94 @@ def test_a_registered_column_is_named_as_a_view_reads_it() -> None:
     seeds, _ = _role_seeds([row], None, set())
     assert seeds == {"sales.customers.postal_code"}
     assert sql_column_name({"column_name": "x", "alias": "y"}) == "y"
+
+
+def _sqlite_native(table_name: str) -> object:
+    table = {
+        "source_id": "inquiries-sqlite",
+        "schema_name": "default",
+        "table_name": table_name,
+        "columns": [{"column_name": "id", "alias": None, "path": None, "native_filter_type": None}],
+    }
+    source = _source("sqlite", id="inquiries-sqlite")
+    address = native_address("sqlite", table, source)
+    return native_table(
+        f"pet_store.{table_name}", source, table, address, served(False, None, None, None)
+    )
+
+
+def test_each_table_of_one_source_is_its_own_box_titled_by_source_and_table() -> None:
+    natives = [_sqlite_native("users"), _sqlite_native("inquiries")]
+    graph = LineageGraph()
+    for name in ("users", "inquiries"):
+        graph.add_node(
+            Node(
+                id=f"pet_store.{name}.id", column="id", relation=f"pet_store.{name}", kind="source"
+            )
+        )
+    with_native_hop(graph, natives)
+    boxes = natives_payload(graph, natives)
+    assert {rel: box["title"] for rel, box in boxes.items()} == {
+        "native:pet_store.users": "inquiries-sqlite · users",
+        "native:pet_store.inquiries": "inquiries-sqlite · inquiries",
+    }
+    # Each native field lands in the table it is read from, not in its sibling's.
+    edges = {(e.source, e.target) for e in graph.edges}
+    assert ("native:pet_store.users.id", "pet_store.users.id") in edges
+    assert ("native:pet_store.inquiries.id", "pet_store.inquiries.id") in edges
+
+
+def test_an_openapi_box_is_titled_by_its_operation() -> None:
+    assert _customers_native().to_dict()["title"] == "crm · GET /v2/customers"
+
+
+@pytest.mark.parametrize(
+    ("stype", "table", "kw", "expected"),
+    [
+        ("mongodb", {"schema_name": "shop", "table_name": "orders"}, {}, "src · orders"),
+        ("elasticsearch", {"schema_name": "x", "table_name": "logs"}, {}, "src · logs"),
+        (
+            "kafka",
+            {"schema_name": "x", "table_name": "c"},
+            {"topic": "web.clicks"},
+            "src · web.clicks",
+        ),
+        ("python", {"schema_name": "x", "table_name": "forecast"}, {}, "src · forecast"),
+        (
+            "parquet",
+            {"schema_name": "main", "table_name": "s", "file_glob": "*.parquet"},
+            {},
+            "src · *.parquet",
+        ),
+        (
+            "csv",
+            {"schema_name": "main", "table_name": "s", "file_glob": None},
+            {},
+            "src · /data/a.csv",
+        ),
+        (
+            "graphql_remote",
+            {"schema_name": "graphql", "table_name": "issues"},
+            {"graphql": {"field_name": "issues"}},
+            "src · issues",
+        ),
+        ("postgresql", {"schema_name": "public", "table_name": "pets"}, {}, "src · pets"),
+    ],
+)
+def test_each_kind_of_box_is_titled_by_its_source_and_native_name(
+    stype, table, kw, expected
+) -> None:
+    table = {**table, "columns": []}
+    source = _source(stype, id="src", path="/data/a.csv")
+    address = native_address(stype, table, source, **kw)
+    native = native_table("d.t", source, table, address, served(False, None, None, None))
+    assert native.to_dict()["title"] == expected
+
+
+def test_a_logs_box_is_titled_by_the_glob_its_mapping_names() -> None:
+    table = {"schema_name": "main", "table_name": "system", "columns": []}
+    source = _source("logs", id="syslog", mapping={"glob": "/var/log/system.log*"})
+    address = native_address("logs", table, source)
+    assert address == (("files", "/var/log/system.log*"),)
+    native = native_table("ops.system", source, table, address, served(False, None, None, None))
+    assert native.to_dict()["title"] == "syslog · /var/log/system.log*"
