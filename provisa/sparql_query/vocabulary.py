@@ -25,8 +25,9 @@ vocabulary under ``/vocab/``:
 - a term's class or property, ``{base}/vocab/term/{name}``: a class term types the instances of
   the tables it grounds besides their table class, and a property term is the predicate of the
   columns it grounds, in place of their own (REQ-2163, A TERM-BOUND COLUMN'S PROPERTY IS THE
-  TERM'S): one IRI shared by every class that has it, as a Cypher property key is, its domains
-  (rdfs:domain) those classes;
+  TERM'S): one IRI shared by every class that has it, as a Cypher property key is. Its
+  rdfs:domain is the class when one has it, and an owl:unionOf class over them when several do
+  (REQ-2163, amended 2026-12-07: several rdfs:domain statements mean their intersection);
 - an edge type, ``{base}/vocab/rel/{relationship type}``;
 - a lookup's label on the referencing class (REQ-2371, amended 2026-12-03: the ontology and SPARQL
   serve the referenced label as a datatype property of the referencing class),
@@ -430,9 +431,9 @@ def vocabulary_document(
     """The vocabulary as GET /data/sparql/vocabulary answers it: its base and prefixes; each class
     (a table's own, or a Class term) with the labels it types and, for a Class term, the terms it
     is a KIND_OF (:func:`superclasses_of`); each predicate: a column's own once per column, with
-    its label, property and datatype, and a Property term once, with ``classes``, its rdfs:domain
-    per class whose column binds it, each that class's IRI with its label, property and datatype
-    (REQ-2163); each edge type with its source, its target and its ``join``, the same for a join
+    its label, property and datatype, and a Property term once, with ``classes``, one per class
+    whose column binds it -- the members of its rdfs:domain, a union when there are several --
+    each that class's IRI with its label, property and datatype (REQ-2163); each edge type with its source, its target and its ``join``, the same for a join
     declared from both ends; and the live Concept terms (:func:`concepts_of`). A class says it is
     ``parameterized`` when every label it types is read by arguments, and ``parameterized_labels``
     names those it types that are, which no path includes (REQ-2135). A Class or Property term, and

@@ -26,6 +26,13 @@ time travel), and the declarations of the role's own vocabulary:
 - each table class in scope declared an owl:Class, each column predicate and lookup label an
   owl:DatatypeProperty and each edge an owl:ObjectProperty, with their domains and ranges.
 
+A property has one rdfs:domain (REQ-2163, amended 2026-12-07): the class that has it when there is
+one, and an owl:unionOf class over the classes when there are several, since several rdfs:domain
+statements mean their intersection. Its classes are every class of the vocabulary that has it and
+every class the ontology states as its domain, so a scoped export states the same domain as a
+whole-graph one. The union is a blank node named from the property's IRI, so an export is the same
+document each time.
+
 Scope is the whole graph, a domain, or one class. The triples are written as a Turtle file, as
 N-Triples streamed one query's triples at a time, or loaded into a running store over the SPARQL
 1.1 Graph Store HTTP Protocol, one query's triples per request, reporting the triples loaded and
@@ -36,24 +43,28 @@ each request the store refused.
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
-from rdflib import Graph, URIRef
+from rdflib import BNode, Graph, URIRef
 
 from provisa.sparql_query.results import rdf_term
-from provisa.sparql_query.vocabulary import OWL, RDF_TYPE, RDFS, SKOS, Vocabulary
+from provisa.sparql_query.vocabulary import OWL, RDF, RDF_TYPE, RDFS, SKOS, Vocabulary
 
 Scope = Literal["graph", "domain", "class"]
 Triple = tuple[Any, Any, Any]
 
+_DOMAIN = f"{RDFS}domain"
+
 #: The ontology schema's predicates, each read from ontology._axioms in a query of its own: the
-#: compiler's axiom predicates (provisa.sparql_query.compiler._AXIOM_OBJECTS).
+#: compiler's axiom predicates (provisa.sparql_query.compiler._AXIOM_OBJECTS) but rdfs:domain,
+#: whose rows are each property's classes, read by the plan's ``domain_query`` and stated as one
+#: domain.
 _AXIOM_PREDICATES = (
     f"{RDFS}subClassOf",
     f"{RDFS}subPropertyOf",
-    f"{RDFS}domain",
     f"{RDFS}range",
     f"{SKOS}prefLabel",
     f"{SKOS}definition",
@@ -80,10 +91,15 @@ NTRIPLES = "application/n-triples"
 
 @dataclass(frozen=True)
 class ExportPlan:
-    """The CONSTRUCT queries an export answers, and the vocabulary triples it declares."""
+    """The CONSTRUCT queries an export answers, and the vocabulary triples it declares:
+    ``declarations`` but domains, ``domains`` each declared property's classes in the vocabulary,
+    and ``domain_query`` the ontology's rdfs:domain rows, whose classes join the vocabulary's
+    (None in a plan that reads no ontology)."""
 
     queries: list[str]
     declarations: list[tuple[str, str, str]]
+    domains: dict[str, list[str]]
+    domain_query: str | None
 
 
 class ScopeRefused(ValueError):
@@ -148,27 +164,66 @@ def _axiom_queries() -> list[str]:
     return queries
 
 
+def _properties_of(vocab: Vocabulary, label: str) -> list[str]:
+    """Every predicate IRI ``label``'s nodes have: its columns', its edges' and its lookup
+    labels'."""
+    return (
+        [iri for iri, _cp in vocab.columns_of.get(label, [])]
+        + [iri for iri, _ep in vocab.edges_of.get(label, [])]
+        + [ll.iri for ll in vocab.lookup_labels_of.get(label, [])]
+    )
+
+
 def _declarations(vocab: Vocabulary, labels: list[str]) -> list[tuple[str, str, str]]:
     """Each table class in scope an owl:Class, its column predicates owl:DatatypeProperty and its
-    edges owl:ObjectProperty, with their domains and ranges."""
+    edges owl:ObjectProperty, with their ranges (their domains are :func:`_domains`)."""
     out: set[tuple[str, str, str]] = set()
     for label in labels:
-        own = vocab.classes_of[label][0]
-        out.add((own, RDF_TYPE, f"{OWL}Class"))
+        out.add((vocab.classes_of[label][0], RDF_TYPE, f"{OWL}Class"))
         for iri, cp in vocab.columns_of.get(label, []):
             out.add((iri, RDF_TYPE, f"{OWL}DatatypeProperty"))
-            out.add((iri, f"{RDFS}domain", own))
             out.add((iri, f"{RDFS}range", cp.datatype))
         for iri, ep in vocab.edges_of.get(label, []):
             out.add((iri, RDF_TYPE, f"{OWL}ObjectProperty"))
-            out.add((iri, f"{RDFS}domain", own))
             out.add((iri, f"{RDFS}range", vocab.classes_of[ep.target][0]))
             out.update((iri, p, o) for p, o in _KIND_AXIOMS.get(ep.relation_kind, ()))
         for ll in vocab.lookup_labels_of.get(label, []):
             out.add((ll.iri, RDF_TYPE, f"{OWL}DatatypeProperty"))
-            out.add((ll.iri, f"{RDFS}domain", own))
             out.add((ll.iri, f"{RDFS}range", ll.datatype))
     return sorted(out)
+
+
+def _domains(vocab: Vocabulary, labels: list[str]) -> dict[str, list[str]]:
+    """Each property declared for ``labels``, with every class of the vocabulary that has it --
+    of any label, in scope or not, so a scoped export states the property's whole domain."""
+    in_scope = {iri for label in labels for iri in _properties_of(vocab, label)}
+    out: dict[str, set[str]] = {iri: set() for iri in in_scope}
+    for label, classes in vocab.classes_of.items():
+        for iri in _properties_of(vocab, label):
+            if iri in out:
+                out[iri].add(classes[0])
+    return {iri: sorted(classes) for iri, classes in sorted(out.items())}
+
+
+def domain_triples(prop: Any, classes: list[Any]) -> list[Triple]:
+    """``prop``'s one rdfs:domain over ``classes`` (REQ-2163, amended 2026-12-07): the class when
+    there is one, else an owl:unionOf class over them -- a blank node, with its list's cells,
+    named from ``prop``'s IRI so the export is the same document each time."""
+    if len(classes) == 1:
+        return [(prop, URIRef(_DOMAIN), classes[0])]
+    name = hashlib.sha256(str(prop).encode()).hexdigest()[:16]
+    union = BNode(f"domain{name}")
+    cells = [BNode(f"domain{name}c{i}") for i in range(len(classes))]
+    out: list[Triple] = [
+        (prop, URIRef(_DOMAIN), union),
+        (union, URIRef(RDF_TYPE), URIRef(f"{OWL}Class")),
+        (union, URIRef(f"{OWL}unionOf"), cells[0]),
+    ]
+    for i, (cell, cls) in enumerate(zip(cells, classes)):
+        out.append((cell, URIRef(f"{RDF}first"), cls))
+        rest = cells[i + 1] if i + 1 < len(cells) else URIRef(f"{RDF}nil")
+        out.append((cell, URIRef(f"{RDF}rest"), rest))
+    return out
 
 
 def plan_export(
@@ -186,25 +241,44 @@ def plan_export(
         queries += _edge_queries(vocab, label, typed_by)
         queries += _lookup_label_queries(vocab, label, typed_by)
     queries += _axiom_queries()
-    return ExportPlan(queries, _declarations(vocab, labels))
+    return ExportPlan(
+        queries,
+        _declarations(vocab, labels),
+        _domains(vocab, labels),
+        f"CONSTRUCT {{ ?s <{_DOMAIN}> ?o }} WHERE {{ ?s <{_DOMAIN}> ?o }}",
+    )
 
 
 #: One CONSTRUCT query answered through the one pipeline: its rows, each an ``s``/``p``/``o``.
 Runner = Callable[[str], Awaitable[list[dict]]]
 
 
+async def _triples(query: str, run: Runner, base: str) -> list[Triple]:
+    batch: list[Triple] = []
+    for row in await run(query):
+        s, p, o = (rdf_term(row.get(k), base) for k in ("s", "p", "o"))
+        # A CONSTRUCT template triple an OPTIONAL left unbound is no triple (SPARQL 1.1 16.2).
+        if s is not None and p is not None and o is not None:
+            batch.append((s, p, o))
+    return batch
+
+
 async def batches(plan: ExportPlan, run: Runner, base: str) -> AsyncIterator[list[Triple]]:
-    """The export's triples, a batch at a time: the declarations, then each query's triples as
-    ``run`` answers it."""
-    yield [(URIRef(s), URIRef(p), URIRef(o)) for s, p, o in plan.declarations]
+    """The export's triples, a batch at a time: the declarations with each property's one domain
+    (its vocabulary classes and those the ontology states, :func:`domain_triples`), then each
+    query's triples as ``run`` answers it."""
+    domains: dict[Any, set[Any]] = {
+        URIRef(iri): {URIRef(c) for c in classes} for iri, classes in plan.domains.items()
+    }
+    if plan.domain_query is not None:
+        for s, _p, o in await _triples(plan.domain_query, run, base):
+            domains.setdefault(s, set()).add(o)
+    first: list[Triple] = [(URIRef(s), URIRef(p), URIRef(o)) for s, p, o in plan.declarations]
+    for prop in sorted(domains):
+        first += domain_triples(prop, sorted(domains[prop]))
+    yield first
     for query in plan.queries:
-        batch: list[Triple] = []
-        for row in await run(query):
-            s, p, o = (rdf_term(row.get(k), base) for k in ("s", "p", "o"))
-            # A CONSTRUCT template triple an OPTIONAL left unbound is no triple (SPARQL 1.1 16.2).
-            if s is not None and p is not None and o is not None:
-                batch.append((s, p, o))
-        yield batch
+        yield await _triples(query, run, base)
 
 
 def _graph(triples: list[Triple], prefixes: dict[str, str]) -> Graph:

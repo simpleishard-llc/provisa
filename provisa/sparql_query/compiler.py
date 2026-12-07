@@ -137,7 +137,10 @@ _TERM, _EITHER, _LITERAL = "term", "either", "literal"
 _AXIOM_OBJECTS = {
     f"{RDFS}subClassOf": _TERM,
     f"{RDFS}subPropertyOf": _TERM,
-    f"{RDFS}domain": _EITHER,  # a Class term, or a table class a term-bound column is of
+    # A Class term, or a table class a term-bound column is of: one row per member of the
+    # property's domain, so ?p rdfs:domain ?c lists its classes (REQ-2163, amended 2026-12-07:
+    # the RDF export states them as one owl:unionOf domain, provisa.sparql_query.rdf_export).
+    f"{RDFS}domain": _EITHER,
     f"{RDFS}range": _EITHER,
     f"{SKOS}prefLabel": _LITERAL,
     f"{SKOS}definition": _LITERAL,
