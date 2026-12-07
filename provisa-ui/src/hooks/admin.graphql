@@ -38,6 +38,7 @@ fragment ColumnFields on TableColumnType {
   isPrimaryKey
   isForeignKey
   isAlternateKey
+  isProjectedKey
   scope
   isImplicitMeasure
   isImplicitDimension
@@ -373,6 +374,7 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       isPrimaryKey
       isForeignKey
       isAlternateKey
+      isProjectedKey
     }
   }
 }
