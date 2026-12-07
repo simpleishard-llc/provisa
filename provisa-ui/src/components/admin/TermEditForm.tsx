@@ -13,7 +13,8 @@
 // or claimed from another term), the tables it is grounded in, its relationships and its experts.
 // Save makes the changes (termDraft.ts) and Cancel drops them. What follows from the term's columns,
 // tables and relationships is shown with why it cannot be set here. A class (tables) holds its tables'
-// keys, shown and not claimed; a property (columns) claims attribute columns, the keys offered
+// keys and identifiers (tableIdentifiers, REQ-2141 amended 2026-12-07), shown by kind and not
+// claimed; a property (columns) claims attribute columns, the keys and identifiers offered
 // disabled; a concept may do either. A table is offered as the term's Class when every column the
 // term holds is that table's key or a reference to it (REQ-2141), each other table saying why not;
 // a pick held back only by the term's attribute columns releases them in the draft (REQ-2141
@@ -73,6 +74,8 @@ import {
   type TermDraft,
 } from "./termDraft";
 import { useCommandOutputColumns } from "../../hooks/useCommandOutputColumns";
+import { useTagAssignments } from "../../hooks/useTagQueries";
+import { tableIdentifiers, type IdentifierKind } from "./tableIdentifiers";
 import { useViewDomains } from "../../lib/viewDomains";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { type TermOption } from "./termLabel";
@@ -120,6 +123,7 @@ export function TermEditForm({
     [allTables],
   );
   const { relationships } = useRelationships();
+  const { tagAssignments } = useTagAssignments();
   // The term's tables as read, and the draft made from the term and them.
   const [read, setRead] = useState<{ termId: number; tables: number[] } | null>(null);
   const [draft, setDraft] = useState<TermDraft | null>(null);
@@ -241,14 +245,13 @@ export function TermEditForm({
     );
 
   const set = (patch: Partial<TermDraft>) => setDraft({ ...draft, ...patch });
-  // A key column -- a table's primary key, or the column of a declared many-to-one relationship,
-  // whatever it is named -- follows from its table's class: no term claims it, and none moves it.
-  const keys = new Set<string>();
-  for (const tb of allTables)
-    for (const c of tb.columns ?? []) if (c.isPrimaryKey) keys.add(columnKey(tb.id, c.columnName));
+  // A table's identifiers (tableIdentifiers: its keys and its identifier-tagged columns) and the
+  // column of a declared many-to-one relationship, whatever it is named, follow from their table's
+  // class: no term claims them, and none moves them. Each is shown by its kind.
+  const keys: Map<string, IdentifierKind> = tableIdentifiers(allTables, tagAssignments);
   for (const r of relationships)
     if (r.cardinality === "many-to-one" && r.viaTableId === null)
-      keys.add(columnKey(r.sourceTableId, r.sourceColumn));
+      keys.set(columnKey(r.sourceTableId, r.sourceColumn), "key");
   // What the term would be after Save: a class (tables), a property (columns) or a concept.
   const keepsColumns =
     term.refs.some(
@@ -578,7 +581,9 @@ export function TermEditForm({
                   <Table.Td>
                     {keys.has(key) ? (
                       <Text size="xs" c="dimmed" data-testid={`glossary-key-ref-${key}`}>
-                        {t("glossaryTab.keyColumn")}
+                        {keys.get(key) === "identifier"
+                          ? t("glossaryTab.identifierColumn")
+                          : t("glossaryTab.keyColumn")}
                       </Text>
                     ) : (
                       <Select

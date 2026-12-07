@@ -28,6 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
+from provisa.core.class_identifiers import table_identifiers
 from provisa.core.ontology_exclusion import excluded_columns
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
@@ -466,10 +467,11 @@ async def table_key(conn: "Connection", table_id: int) -> set[str]:
 async def _key_targets(
     conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
 ) -> dict[str, int]:
-    """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): a
-    primary-key column on its table's Class term, a foreign key -- by its declared many-to-one
+    """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): an
+    identifier -- a key or an identifier-tagged column (:func:`table_identifiers`, amended
+    2026-12-07) -- on its table's Class term, a foreign key -- by its declared many-to-one
     relationship, whatever the column is called -- on the target table's Class term, which wins
-    for a primary key that is also a foreign key. A table with no Class contributes nothing.
+    for an identifier that is also a foreign key. A table with no Class contributes nothing.
     ``assume`` maps a table to the Class it is about to have."""
     assume = assume or {}
 
@@ -479,7 +481,7 @@ async def _key_targets(
     out: dict[str, int] = {}
     own = await class_of(table_id)
     if own is not None:
-        out = {col: own for col in await _primary_keys(conn, table_id)}
+        out = dict.fromkeys(await table_identifiers(conn, table_id), own)
     for col, target in (await _references(conn, table_id)).items():
         parent = await class_of(target)
         if parent is not None:
@@ -3131,9 +3133,9 @@ async def term_column_count(conn: "Connection", term_id: int) -> int:
 
 
 async def is_key_column(conn: "Connection", table_id: int, column_name: str) -> bool:
-    """Whether the column is a key -- a primary key's, or a declared foreign key's -- whose ref is
-    placed on a Class by derivation (REQ-2141)."""
-    return column_name in await _primary_keys(conn, table_id) or column_name in (
+    """Whether the column's ref is placed on a Class by derivation (REQ-2141): an identifier of
+    its table (:func:`table_identifiers`, amended 2026-12-07) or a declared foreign key."""
+    return column_name in await table_identifiers(conn, table_id) or column_name in (
         await _references(conn, table_id)
     )
 
