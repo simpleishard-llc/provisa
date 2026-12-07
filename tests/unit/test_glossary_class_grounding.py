@@ -1443,3 +1443,118 @@ async def test_an_ontology_definition_table_proposes_no_class(control_plane, mon
             await glossary_repo.rehome_keys(conn, {closure, buyers})
             assert await _class_of(conn, "_closure") is None
             assert await _class_of(conn, "buyers") == "buyer"
+
+
+# --- a class holds its tables' identifiers (REQ-2141 amended 2026-12-07) -----------------------
+
+
+async def _tag_identifier(conn, table_id: int, column: str) -> None:
+    from provisa.core.models import TagAssignment
+    from provisa.core.repositories import tag as tag_repo
+
+    await tag_repo.assign(
+        conn,
+        TagAssignment(
+            tag_id="identifier", object_type="column", table_id=table_id, column_name=column
+        ),
+    )
+
+
+async def _untag_identifier(conn, table_id: int, column: str) -> None:
+    from provisa.core.repositories import tag as tag_repo
+
+    assert await tag_repo.unassign(conn, "identifier", f"column:{table_id}:{column}", "column")
+
+
+def test_the_identifier_rule_names_keys_and_tagged_columns_by_kind():
+    from provisa.core.class_identifiers import identifier_kinds
+
+    assert identifier_kinds(
+        primary=["id"],
+        alternate=["serial"],
+        unique_constraints=[
+            {"name": "u_tag", "columns": ["tag_no"]},
+            {"name": "u_pair", "columns": ["maker", "model"]},  # composite: no column is a key
+        ],
+        tagged=["name", "serial"],
+    ) == {"id": "key", "serial": "key", "tag_no": "key", "name": "identifier"}
+
+
+@pytest.mark.asyncio
+async def test_a_tables_keys_and_identifier_tagged_columns_follow_its_class(
+    control_plane, monkeypatch
+):
+    """An alternate key, a single-column unique constraint's column and an identifier-tagged
+    column are on the table's Class, held by no property term; removing the tag makes the column
+    an ordinary column again."""
+    from provisa.core.models import UniqueConstraint
+
+    async with _model(control_plane, monkeypatch) as db:
+        async with db.acquire() as conn:
+            collars = _keyed("collars", "id", "serial", "tag_no", "colour", "maker", "model")
+            next(c for c in collars.columns if c.name == "serial").is_alternate_key = True
+            collars.unique_constraints = [
+                UniqueConstraint(name="u_tag", columns=["tag_no"]),
+                UniqueConstraint(name="u_pair", columns=["maker", "model"]),
+            ]
+            await table_repo.upsert(conn, collars)
+            table = await _table_id(conn, "collars")
+            assert await _class_of(conn, "collars") == "collar"
+            for column in ("id", "serial", "tag_no"):
+                assert await _term_of(conn, "collars", column) == "collar", column
+            assert await _term_of(conn, "collars", "colour") == "colour"
+            assert await _term_of(conn, "collars", "maker") == "maker"
+            await _tag_identifier(conn, table, "colour")
+            assert await _term_of(conn, "collars", "colour") == "collar"
+            # not claimable by a property term
+            other = await glossary_repo.create_abstract_term(conn, "shade", domains={"sales"})
+            for column in ("serial", "tag_no", "colour"):
+                with pytest.raises(glossary_repo.KeyColumnDerived):
+                    await glossary_repo.move_ref(conn, table, column, other)
+            # the Class holding them can be the table's Class: none blocks it
+            collar = (await glossary_repo.get_term_by_ref(conn, table, "id"))["id"]
+            [row] = [
+                t for t in await glossary_repo.class_tables(conn, collar) if t["table_id"] == table
+            ]
+            assert (row["keyed"], row["blocking"]) == (True, [])
+            await _untag_identifier(conn, table, "colour")
+            assert await _term_of(conn, "collars", "colour") == "colour"
+            await glossary_repo.move_ref(conn, table, "colour", other)
+            assert await _term_of(conn, "collars", "colour") == "shade"
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_tagged_name_comes_with_its_table_and_is_never_released(
+    control_plane, monkeypatch
+):
+    """The maintainer's case: pets.name carries the identifier tag, though it is not declared
+    unique. It follows pets' Class, never blocks "pet" from being it, and a release of it is
+    refused as a key's is."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, pets, "name")
+            assert await glossary_repo.is_key_column(conn, pets, "name")
+        owners = await _id_of("owners")
+        listed = {
+            t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
+        }
+        assert listed[pets]["blocking"] == [{"table_id": owners, "column_name": "pet"}]
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": pets, "column_name": "name"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        await _ground_releasing(pet, pets, [{"table_id": owners, "column_name": "pet"}])
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            assert await _term_of(conn, "pets", "name") == "pet"
+            favourite = await glossary_repo.create_abstract_term(
+                conn, "pet label", domains={"sales"}
+            )
+            with pytest.raises(glossary_repo.KeyColumnDerived):
+                await glossary_repo.move_ref(conn, pets, "name", favourite)
