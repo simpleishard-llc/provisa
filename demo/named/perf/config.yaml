@@ -909,6 +909,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet dimension — entity projection of the pet inventory (star-schema demo)
   domain_id: pet-store
   materialize: true
@@ -1413,6 +1414,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet inventory — managed by the inventory department
   domain_id: pet-store
   enable_aggregates: true

@@ -375,6 +375,7 @@ tables:
     visible_to:
     - pet_analyst
     - data_steward
+  class_term: pet
   description: "Pet inventory \u2014 managed by the inventory department"
   domain_id: pet-store
   enable_aggregates: true

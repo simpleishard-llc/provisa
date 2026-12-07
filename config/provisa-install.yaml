@@ -785,6 +785,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: "Pet dimension \u2014 entity projection of the pet inventory (star-schema\
     \ demo)"
   domain_id: pet-store
@@ -1294,6 +1295,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: "Pet inventory \u2014 managed by the inventory department"
   domain_id: pet-store
   enable_aggregates: true
