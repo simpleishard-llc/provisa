@@ -1052,13 +1052,14 @@ _RELEASE_PYPI = (
 )
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
-_RELEASE_IMAGE_PUSH = "publish-connector-image"
+#: REQ-2006: so is the demo image prebuilt built and kept in the run.
+_RELEASE_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
 _RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
 #: REQ-2269: legs that run on a dry run alone, so no publishing job waits for them.
 _RELEASE_DRY_RUN_ONLY = {"install-host"}
 #: Every orchestrator job that is not a leg.
-_RELEASE_OWN = (*_RELEASE_PYPI, _RELEASE_IMAGE_PUSH)
+_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES)
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
 )
@@ -1080,7 +1081,7 @@ def _release_legs() -> dict[str, tuple[str, dict]]:
 def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     pypi = {job: jobs.pop(job) for job in _RELEASE_PYPI}
-    image_push = jobs.pop(_RELEASE_IMAGE_PUSH)
+    image_pushes = {job: jobs.pop(job) for job in _RELEASE_IMAGE_PUSHES}
     given = {job: body["with"] for job, body in jobs.items()}
     first = next(iter(given.values()))
     assert set(first) == {"version", "publish"}
@@ -1102,12 +1103,13 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
         assert body["permissions"] == {"id-token": "write"}, job
         uses = [str(step.get("uses", "")) for step in body["steps"]]
         assert uses == ["actions/download-artifact@v4", "pypa/gh-action-pypi-publish@release/v1"]
-    # The connector image's push: gated the same way, after every build leg, holding only what a
-    # push to the registry needs.
-    assert image_push["if"] == _RELEASE_PUBLISH
-    assert set(image_push["needs"]) == builds
-    assert image_push["permissions"] == {"contents": "read", "packages": "write"}
-    assert set(jobs["publish"]["needs"]) == builds | set(pypi) | {_RELEASE_IMAGE_PUSH}
+    # The connector and demo images' pushes: gated the same way, after every build leg, holding
+    # only what a push to the registry needs.
+    for job, image_push in image_pushes.items():
+        assert image_push["if"] == _RELEASE_PUBLISH, job
+        assert set(image_push["needs"]) == builds, job
+        assert image_push["permissions"] == {"contents": "read", "packages": "write"}, job
+    assert set(jobs["publish"]["needs"]) == builds | set(pypi) | set(_RELEASE_IMAGE_PUSHES)
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1134,7 +1136,7 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
         if job in _RELEASE_PYPI:
             assert body["if"] == _RELEASE_PUBLISH, job
             seen += sum("pypi-publish" in str(s.get("uses", "")) for s in body["steps"])
-        if job == _RELEASE_IMAGE_PUSH:
+        if job in _RELEASE_IMAGE_PUSHES:
             assert body["if"] == _RELEASE_PUBLISH, job
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
     assert seen >= 16, f"only {seen} publishing steps found: the pattern no longer matches them"
@@ -2698,7 +2700,7 @@ def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build
     }
     # A dry run's leg: no publishing job waits on it, so a release (where it is skipped) still
     # publishes.
-    for job in (_RELEASE_IMAGE_PUSH, "publish"):
+    for job in (*_RELEASE_IMAGE_PUSHES, "publish"):
         assert "install-host" not in jobs[job]["needs"], job
 
 
