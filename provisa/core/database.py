@@ -1600,6 +1600,12 @@ class Connection:
         insert_stmt = apply_meta_tenant_guard(guard_statement(_insert(table).values(**values)))
         try:
             if self.capabilities.savepoints:
+                if self._search_path and self.capabilities.dialect == "postgresql":
+                    # The UPDATE / existence check above committed outside transaction(): the
+                    # savepoint opens a new transaction, which must carry the org's search_path
+                    # (REQ-828). Opened by psycopg's own BEGIN it ran in the role's default path,
+                    # and the first start's seed failed: relation "sources" does not exist.
+                    _scope_transactions(self._sc, self._search_path)
                 with self._sc.begin_nested():
                     self._exec(insert_stmt)
             else:

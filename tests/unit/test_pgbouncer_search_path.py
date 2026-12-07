@@ -320,3 +320,21 @@ async def test_an_autocommit_read_reaches_the_org_schema(control_plane):
         rows = (await conn.read_alone(sa.select(probe.c.val))).all()
 
     assert [r[0] for r in rows] == [11]
+
+
+async def test_a_standalone_upsert_inserts_in_the_org_schema(control_plane):
+    """upsert's INSERT runs in a savepoint of its own after the UPDATE or existence check has
+    committed: the savepoint opens a new transaction, which still reaches the org schema. The
+    Linux install's first start failed here: seeding provisa-admin raised relation "sources"
+    does not exist (psycopg 3.3.9)."""
+    import sqlalchemy as sa
+
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    probe = sa.Table("pgbouncer_probe", sa.MetaData(), sa.Column("val", sa.Integer))
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        await conn.upsert(probe, {"val": 13}, index_elements=["val"], update_columns=[])
+
+    assert _probe_values(control_plane, schema) == [13]
