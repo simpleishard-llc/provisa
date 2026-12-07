@@ -76,6 +76,8 @@ jobs:
     with:
       version: ${{ inputs.version || github.ref_name }}
       publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    secrets:
+      ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
 
   packages:
     name: Packages
@@ -305,6 +307,42 @@ jobs:
             --config provisa/core/platform_connectors.yaml --name spark \
             --registry-user "$GITHUB_ACTOR" --registry-password-env REGISTRY_PASSWORD
 
+  # REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the release's demo image, which prebuilt's
+  # demo-image job built on the release's app image and opened every demo in, kept in the run and
+  # pushed byte for byte beside the engine image as provisa-demo:<version> -- after every leg, as
+  # the connector image is. The sandbox VM's start path pulls it (terraform/gcp-saas/sandbox.tf).
+  publish-demo-image:
+    name: Publish demo image
+    # Publishes and does nothing else: not run on a dry run.
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Download the demo image
+        uses: actions/download-artifact@v4
+        with:
+          name: demo-image-amd64
+          path: ${{ runner.temp }}/demo-image-amd64
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR }}
+
+      - name: Push the demo image
+        env:
+          TAG: ${{ inputs.version || github.ref_name }}
+        run: |
+          set -euo pipefail
+          gunzip -c "$RUNNER_TEMP/demo-image-amd64/provisa-demo-local.tar.gz" | docker load
+          docker tag provisa/provisa-demo:local "ghcr.io/simpleishard-llc/provisa-demo:$TAG"
+          docker push "ghcr.io/simpleishard-llc/provisa-demo:$TAG"
+
   # After every PyPI upload: the check that the draft has every asset and its undraft, the wheel
   # index on GitHub Pages, the image pushes. A failed or partial run publishes nothing. On a dry run
   # the publishing jobs are skipped, and a job is skipped with the jobs it needs unless it says
@@ -312,7 +350,7 @@ jobs:
   # publication that failed or was cancelled.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image]
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

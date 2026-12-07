@@ -271,8 +271,7 @@ push_deps() {
   local image have action
   image="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER" | tr -d '\r')"
   [ -n "$image" ] || { echo "dependencies on $NODE: no image for $API_CONTAINER" >&2; exit 1; }
-  scp_node "$STAGE/deps.tgz" /tmp/provisa-deps.tgz
-  ssh_node "sudo rm -rf $DEPS_DIR && sudo mkdir -p $DEPS_DIR && sudo tar xzf /tmp/provisa-deps.tgz -C $DEPS_DIR"
+  stage_deps_on_node
   # cat exits non-zero when the file is absent: an image no deploy has installed onto records
   # nothing, which deploy_deps plans as "install".
   have="$(ssh_node "sudo docker run --rm --entrypoint cat $image $DEPS_RECORD 2>/dev/null" | tr -d '\r')" || have=""
@@ -297,6 +296,12 @@ push_deps() {
     echo "== dependencies on $NODE: current"
   fi
   verify_deps "$image"
+}
+
+# The set build_deps staged, unpacked into DEPS_DIR on $NODE, where verify_deps reads it.
+stage_deps_on_node() {
+  scp_node "$STAGE/deps.tgz" /tmp/provisa-deps.tgz
+  ssh_node "sudo rm -rf $DEPS_DIR && sudo mkdir -p $DEPS_DIR && sudo tar xzf /tmp/provisa-deps.tgz -C $DEPS_DIR"
 }
 
 # Every locked requirement at its version, then the app's own import, in throwaway containers on the
@@ -357,6 +362,32 @@ RUNTIME_DEPS_DIR="/root/.provisa/runtime-deps"
 # whose compose push_compose has brought up to them. An overlay naming a service a node's compose
 # does not have stops that node's stack.
 REGIONS_NODES_OVERLAY=""
+
+# REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the image the sandbox and regions tiers run on
+# the node deploy_sandbox_vm reaches, written into their overlay services (render_overlay; the
+# regions tier's warehouse node's after REGIONS_NODES_OVERLAY, its last service). Empty on every
+# other node, whose overlay names no image: there the tiers' services are not run.
+SANDBOX_IMAGE=""
+
+# The deployed commit's demo image onto $NODE (REQ-2006): the app image of that commit with its
+# demo bundles and every prepared template baked in, built and published by the Docker Image
+# workflow on main (docker-image.yml) as $DEMO_IMAGE_REPO:<commit sha>. The tiers run it from the
+# restart (render_overlay), and the demo stores unit copies the bundles out of it
+# (start_demo_stores): nothing is synced, pulled or prepared at run time. A commit that workflow
+# did not build has no demo image, and the deploy is refused naming it. The image is that commit's
+# own build, its dependency set the commit's, so no dependency layer is added (push_deps); the set
+# the checkout locks and the pushed code's import are verified on it before the restart.
+push_demo_image() {
+  local commit image
+  commit="$(git -C "$REPO" rev-parse HEAD)"
+  image="$DEMO_IMAGE_REPO:$commit"
+  echo "== demo image: pulling $image onto $NODE"
+  ssh_node "sudo docker pull --quiet $image" \
+    || { echo "demo image: $NODE cannot pull $image. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2; exit 1; }
+  stage_deps_on_node
+  verify_deps "$image"
+  SANDBOX_IMAGE="$image"
+}
 
 # REQ-294: every connector's bundle (govdata's too, which the image does not hold), into the host
 # directory the overlay mounts. Staged by the running image's own Python against the deployed tree,
@@ -430,6 +461,7 @@ services:
   # REQ-2006: the sandbox tier runs the same app; without the tree it ran the image's own code
   # beside an API on the deployed one.
   provisa-sandbox:
+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
@@ -475,6 +507,7 @@ services:
   # (provisa-sandbox-regions.yaml, shipped in CONFIG_FILES); without the tree it ran the image's
   # code and the image's config directory.
   provisa-sandbox-regions:
+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
       PROVISA_PUBLIC_URL: "${SITE}"  # REQ-2135: as provisa-sandbox's
@@ -486,6 +519,7 @@ services:
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps
 ${REGIONS_NODES_OVERLAY}
+${REGIONS_NODES_OVERLAY:+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}}
 YAML
 }
 
@@ -1289,9 +1323,12 @@ push_sandbox_route_env() {
 # dangling, and its cache stays. Neither was ever removed: 16 GB of dangling images and 12 GB of
 # cache, part of the disk that filled to 92% on 2026-12-05 and jammed Elasticsearch. After the
 # restart, so the image the recreated tier left behind is no container's and goes too.
+# Each deploy of code also pulls its commit's demo image (push_demo_image), several gigabytes
+# that no dangling-image prune removes: every demo image but the one the tier now runs goes too.
 prune_sandbox_images() {
-  echo "== sandbox VM: removing dangling images and the build cache"
+  echo "== sandbox VM: removing dangling images, demo images not run and the build cache"
   ssh_node "sudo docker image prune --force"
+  ssh_node "sudo docker images --format '{{.Repository}}:{{.Tag}}' $DEMO_IMAGE_REPO | grep -vxF '$SANDBOX_IMAGE' | xargs -r sudo docker rmi"
   ssh_node "sudo docker builder prune --all --force"
 }
 
@@ -1333,6 +1370,10 @@ deploy_sandbox_vm() {
   # The supervisor's children's ports, on the VM's VPC address (first-launch.sh's provisa-sandbox):
   # a VM set up before the supervisor has no such variable.
   set_node_env PROVISA_SANDBOX_BIND_IP "${SANDBOX_PUBLISH%:*}"
+  # The image the tier runs now: the overlay keeps naming it unless this deploy pushes code, whose
+  # commit's demo image then replaces it (push_demo_image).
+  SANDBOX_IMAGE="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER" | tr -d '\r')"
+  [ -n "$SANDBOX_IMAGE" ] || { echo "sandbox VM: no image for $API_CONTAINER" >&2; exit 1; }
   REGIONS_NODES_OVERLAY="  provisa-sandbox-regions-warehouse:
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
@@ -1345,8 +1386,9 @@ deploy_sandbox_vm() {
   # changes, then the one restart: recreated before its code, the VM's new compose started a
   # module the old tree did not have and the tier restart-looped (2026-12-01).
   seed_overlay
-  # What this deploy built: the api arm has no configs, the cfg arm no package.
-  [ -f "$STAGE/api.tgz" ] && { push_api; push_deps; }
+  # What this deploy built: the api arm has no configs, the cfg arm no package. A package is
+  # deployed with its commit's demo image (REQ-2006), which holds the commit's dependency set.
+  [ -f "$STAGE/api.tgz" ] && { push_api; push_demo_image; }
   [ -f "$STAGE/cfg.tgz" ] && push_cfg
   push_plugin_tree
   push_unit_restart; push_demo_stores; push_compose; push_askamerica_env; push_overlay
