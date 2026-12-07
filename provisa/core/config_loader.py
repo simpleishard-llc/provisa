@@ -1343,15 +1343,11 @@ async def _load_after_tables(  # REQ-1919
 ) -> None:
     """The apply's steps after the tables: what refers to tables."""
 
-    # 6. Relationships (tables must exist first).
-    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
-
-    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
-    await _upsert_metrics(conn, config)
-
-    # 6.6 Tags (REQ-1373/REQ-1377): registry rows then assignments — tables and relationships
-    # must exist first so assignment FKs resolve. System tags are code-defined intrinsics
-    # (models.SYSTEM_TAGS) and never stored, so a config naming one upserts nothing.
+    # 5.9 Tags (REQ-1373/REQ-1377): registry rows, then the assignments on columns -- before the
+    # relationships, since a column the config tags identifier keeps the tag and is given no key
+    # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
+    # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
+    # stored, so a config naming one upserts nothing.
     from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
 
     for tg in config.tags:
@@ -1361,7 +1357,18 @@ async def _load_after_tables(  # REQ-1919
             continue
         await tag_repo.upsert(conn, tg)
     for ta in config.tag_assignments:
-        if ta.object_type in ("term", "rls_rule"):
+        if ta.object_type == "column":
+            await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
+
+    # 6. Relationships (tables must exist first).
+    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
+
+    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
+    await _upsert_metrics(conn, config)
+
+    # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
+    for ta in config.tag_assignments:
+        if ta.object_type in ("column", "term", "rls_rule"):
             continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 

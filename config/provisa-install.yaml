@@ -271,8 +271,10 @@ relationships:
   source_table_id: order_by_id
   target_column: id
   target_table_id: pet_by_status
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
+# pets.name is no unique key: it carries the identifier tag (tag_assignments), and pets.id is the key.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
   relation_kind: related
   source_column: name
@@ -1703,6 +1705,11 @@ tables:
 # REQ-1375: the system pii tag on every demo column that carries contact or identity data — the
 # employee contact object holds email, phone and ssn as nested fields, so the tag sits on the column.
 tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
 - tag_id: pii
   object_type: column
   table_ref: graphql-demo.graphql.employee
