@@ -255,6 +255,9 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
   # return the caller turns into std::bad_alloc) and create_foreignscan_path's fdw_restrictinfo
   # (NIL). PG 17 also drops tuplestore_donestoring, a no-op macro since PG 8.x, so its calls go.
   # The edits are idempotent: a cached, already-edited checkout is left as it is.
+  # No argument of a `find -exec ... {} +` may hold "{}" except the last: GNU find rejects it
+  # ("Only one instance of {} is supported with -exec ... +", dry run 47841488112, every linux
+  # parquet job), BSD find does not; so no perl s{...}{} with an empty brace replacement here.
   perl -pi -e 's/-std=c\+\+17/-std=c++20/' "$src/Makefile"
   find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0pi -e '
     s{status\s*=\s*parquet::arrow::FileReader::Make\(\s*(arrow::default_memory_pool\(\)),\s*(parquet::ParquetFileReader::Open(?:File)?\(.*?\)),\s*&(\w+)\);}{{ auto made = parquet::arrow::FileReader::Make($1, $2); status = made.status(); if (status.ok()) $3 = std::move(made).ValueUnsafe(); }}gs;
@@ -262,7 +265,7 @@ arrow_fdw() {  # $1 name, $2 repo, $3 ref, $4 static link line; Arrow and Parque
     s{status\s*=\s*parquet::arrow::OpenFile\(\s*([^;]*?),\s*&(\w+)\s*\);}{{ auto opened = parquet::arrow::OpenFile($1); status = opened.status(); if (status.ok()) $2 = std::move(opened).ValueUnsafe(); }}gs;
     s{context->methods->alloc\(context, size\)}{context->methods->alloc(context, size\n#if PG_VERSION_NUM >= 170000\n, MCXT_ALLOC_NO_OOM\n#endif\n)}g;
     s{(NULL,\s*/\*\s*no extra plan\s*\*/)(\s*\(List \*\))}{$1\n#if PG_VERSION_NUM >= 170000\nNIL, /* no fdw_restrictinfo list */\n#endif$2}g;
-    s{^[ \t]*tuplestore_donestoring\([^;]*\);[ \t]*\n}{}mg' {} +
+    s/^[ \t]*tuplestore_donestoring\([^;]*\);[ \t]*\n//mg' {} +
   left="$(find "$src" -maxdepth 2 -name '*.cpp' -exec perl -0ne \
     'print "$ARGV\n" if /(FileReader::Make|parquet::arrow::OpenFile)\([^;]*?,\s*&\w+\s*\)/s' {} +)"
   [ -z "$left" ] || { echo "FAIL: FileReader::Make/OpenFile out-parameter calls the edit did not rewrite: $left"; exit 1; }

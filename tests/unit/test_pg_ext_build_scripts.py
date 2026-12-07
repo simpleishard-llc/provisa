@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -281,3 +282,96 @@ def test_extras_keep_vcpkg_source_downloads_across_runs():
         "always() && steps.vcpkg-downloads-key.outputs.key"
         " != steps.vcpkg-downloads.outputs.cache-matched-key"
     )
+
+
+def _gnu_find_exec_plus_error(exec_args: list[str]) -> str | None:
+    """GNU find's rule for `-exec <cmd> ... {} +`: the command ends at a "+" right after a bare
+    "{}", and no other argument may hold "{}" (findutils counts substrings). BSD find checks only
+    the bare "{}" before "+", so a script passing on macOS can fail on linux."""
+    if exec_args[-2:] != ["{}", "+"]:
+        return "the command does not end in a bare {} +"
+    if sum("{}" in arg for arg in exec_args[:-1]) > 1:
+        return "Only one instance of {} is supported with -exec ... +"
+    return None
+
+
+def _find_exec_plus_commands(text: str) -> list[list[str]]:
+    code = "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+    joined = code.replace("\\\n", " ")
+    return [
+        shlex.split(m.group(1))
+        for m in re.finditer(r"\bfind [^\n]*?-exec\b(.*?\{\} \+)", joined, re.S)
+    ]
+
+
+def test_every_find_exec_plus_holds_one_brace_pair_as_gnu_find_requires():
+    """Every linux parquet_fdw and parquet_s3_fdw extras job failed "find: Only one instance of {}
+    is supported with -exec ... +" (dry run 47841488112): the arrow_fdw source edit's perl script
+    held `s{...}{}mg`, a second "{}" GNU find rejects and macOS's BSD find accepts."""
+    commands = _find_exec_plus_commands(BUILD.read_text())
+    assert len(commands) >= 2  # the arrow_fdw source edit and its out-parameter check
+    for args in commands:
+        assert _gnu_find_exec_plus_error(args) is None, args[0:3]
+    # The rule flags the form that failed.
+    old = ["perl", "-0pi", "-e", "s{^x\\n}{}mg", "{}", "+"]
+    assert _gnu_find_exec_plus_error(old) == (
+        "Only one instance of {} is supported with -exec ... +"
+    )
+
+
+def _arrow_fdw_snippet(pattern: str) -> str:
+    text = BUILD.read_text()
+    fdw = text[text.index("arrow_fdw() {") : text.index(': > "$XLOG"')]
+    found = re.search(pattern, fdw, re.S)
+    assert found is not None, pattern
+    return found.group(0)
+
+
+_EDIT = r"  find \"\$src\" -maxdepth 2 -name '\*\.cpp' -exec perl -0pi -e '\n.*?' \{\} \+\n"
+_CHECK = r"  left=\"\$\(find \"\$src\".*?\n  \[ -z \"\$left\" \] \|\| \{[^\n]*\}\n"
+_OUT_PARAM = "    status = parquet::arrow::FileReader::Make(pool, reader_src, &reader);\n"
+
+
+def _run_arrow_fdw_snippets(src: Path, *snippets: str) -> subprocess.CompletedProcess[str]:
+    script = 'set -euo pipefail\nsrc="$1"\n' + "".join(snippets)
+    return subprocess.run(  # noqa: S603
+        ["bash", "-c", script, "bash", str(src)],  # noqa: S607
+        capture_output=True,
+        text=True,
+    )
+
+
+def test_the_out_parameter_check_passes_a_rewritten_tree(tmp_path):
+    """The check arrow_fdw runs after its edit, run by the system find on a temp tree."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "reader.cpp").write_text(
+        "status = parquet::arrow::FileReader::Make(\n"
+        "    arrow::default_memory_pool(),\n"
+        "    parquet::ParquetFileReader::OpenFile(filename, use_mmap),\n"
+        "    &reader);\n"
+    )
+    (tmp_path / "sub" / "s3.cpp").write_text(
+        "arrow::Status status = parquet::arrow::OpenFile(input, entry->pool, &reader);\n"
+    )
+    done = _run_arrow_fdw_snippets(tmp_path, _arrow_fdw_snippet(_EDIT), _arrow_fdw_snippet(_CHECK))
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert done.stderr == ""
+    assert "&reader" not in (tmp_path / "reader.cpp").read_text()
+    assert "&reader" not in (tmp_path / "sub" / "s3.cpp").read_text()
+
+
+def test_the_out_parameter_check_fails_on_a_call_the_edit_left(tmp_path):
+    """A call form the edit does not rewrite still fails the build, naming the file."""
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "clean.cpp").write_text("int main() { return 0; }\n")
+    left = tmp_path / "sub" / "left.cpp"
+    left.write_text(_OUT_PARAM)
+    done = _run_arrow_fdw_snippets(tmp_path, _arrow_fdw_snippet(_EDIT), _arrow_fdw_snippet(_CHECK))
+    assert left.read_text() == _OUT_PARAM
+    assert done.returncode == 1, done.stdout + done.stderr
+    assert done.stderr == ""
+    assert done.stdout.startswith(
+        "FAIL: FileReader::Make/OpenFile out-parameter calls the edit did not rewrite: "
+    )
+    assert str(left) in done.stdout
+    assert str(tmp_path / "clean.cpp") not in done.stdout
