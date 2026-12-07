@@ -443,7 +443,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
     address this engine reads that region's views store by; None for a view built here."""
     from provisa.federation.replica_address import active_org_id, mv_schema
     from provisa.federation.replica_converge import builds_here
-    from provisa.federation.runtime import quoted_name
+    from provisa.federation.sql_nodes import select_all, table
 
     if builds_here(mv.region):
         return None
@@ -454,7 +454,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
         mv_schema(active_org_id(state), region=mv.region),
         mv.target_table,
     )
-    return f"SELECT * FROM {quoted_name(address)}"
+    return select_all(table(*address)).sql()
 
 
 async def ensure_resident(

@@ -72,6 +72,8 @@ def render_delta_fields(template: str, fields: Sequence[str], *, separator: str 
     Pure textual substitution — Provisa never parses the source-native filter. ``$wm`` is left
     intact to be bound natively to the stored cursor value at execution.
     """
+    # REQ-913: admin-rule, the registrant's source-native delta query, read as written: Provisa
+    # never parses it, it only fills its {{fields}} placeholder with the registered columns.
     return template.replace(_FIELDS_PLACEHOLDER, separator.join(fields))
 
 

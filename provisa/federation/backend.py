@@ -1189,7 +1189,7 @@ class TrinoBackend(EngineBackend):
             STATE,
             region_stores,
             store_catalog,
-            view_selects,
+            view_trees,
         )
 
         bound = region_stores(state)
@@ -1200,7 +1200,14 @@ class TrinoBackend(EngineBackend):
             self._store_catalog_named(
                 state, store_catalog(side, db), db.engine.url.render_as_string(hide_password=False)
             )
-        views = view_selects(model_schema, record, held, dialect="trino")
+        from provisa.federation.sql_nodes import create_schema, create_view, table as table_node
+
+        views = {
+            name: create_view(table_node(CATALOG, model_schema, name), select, replace=True).sql(
+                "trino"
+            )
+            for name, select in view_trees(model_schema, record, held).items()
+        }
         defined: set[tuple[str, frozenset]] = self.__dict__.setdefault("_region_ops_defined", set())
         key = (model_schema, frozenset(views.items()))
         if key in defined:
@@ -1211,17 +1218,12 @@ class TrinoBackend(EngineBackend):
                     f"no Trino terminal to define {CATALOG!r} on; the engine is not bound"
                 )
             cur = conn.cursor()
-            from provisa.federation.sql_nodes import create_schema, table as table_node
-
             # REQ-913: writer, SQLGlot has no CREATE CATALOG node; CATALOG is a constant name.
             define_catalog = "CREATE CATALOG IF NOT EXISTS " + CATALOG + " USING memory"
             for statement in (
                 define_catalog,
                 create_schema(table_node(CATALOG, model_schema)).sql("trino"),
-                *(
-                    f'CREATE OR REPLACE VIEW "{CATALOG}"."{model_schema}"."{name}" AS {select}'
-                    for name, select in views.items()
-                ),
+                *views.values(),
             ):
                 cur.execute(statement)
                 cur.fetchall()

@@ -114,30 +114,63 @@ def stage_and_external_table_ddl(
         url, pattern = location.rsplit("/", 1)[0] + "/", last
     else:
         url, pattern = location.rstrip("/") + "/", None
-    cred_clause = ""
+    import sqlglot.expressions as exp
+
+    from provisa.federation.sql_nodes import create_schema, select_all
+    from provisa.federation.sql_nodes import table as table_node
+
+    def prop(key: str, value: exp.Expr) -> exp.Property:
+        return exp.Property(this=exp.var(key), value=value)
+
+    stage_props: list[exp.Expr] = []
     if cred.get("access_key_id"):
-        cred_clause = (
-            f" CREDENTIALS = (AWS_KEY_ID = '{cred['access_key_id']}' "
-            f"AWS_SECRET_KEY = '{cred['secret_access_key']}')"
+        stage_props.append(
+            exp.CredentialsProperty(
+                expressions=[
+                    prop("AWS_KEY_ID", exp.Literal.string(cred["access_key_id"])),
+                    prop("AWS_SECRET_KEY", exp.Literal.string(cred["secret_access_key"])),
+                ]
+            )
         )
     # An S3-compatible ENDPOINT (R2, MinIO, ...) requires the s3compat:// URL scheme rather than
     # s3:// — Snowflake rejects ENDPOINT on the default (real AWS S3) storage type with "Endpoint
     # cannot be used with storage type S3". STORAGE_PROVIDER is a STORAGE INTEGRATION property, not
     # a CREATE STAGE property, so it does not appear here (credentials ride the stage directly).
     # ENDPOINT is a bare host (no scheme) — Snowflake rejects a URL-shaped value.
-    endpoint_clause = ""
     if cred.get("endpoint"):
         url = url.replace("s3://", "s3compat://", 1)
-        bare_endpoint = cred["endpoint"].split("://", 1)[-1]
-        endpoint_clause = f" ENDPOINT = '{bare_endpoint}'"
-    fq = f'"{database}"."{schema}"."{table}"'
-    stage_fq = f'"{database}"."{schema}"."{stage}"'
-    pattern_clause = f" PATTERN = '.*{pattern}'" if pattern else ""
-    return [
-        f'CREATE DATABASE IF NOT EXISTS "{database}"',
-        f'CREATE SCHEMA IF NOT EXISTS "{database}"."{schema}"',
-        f"CREATE STAGE IF NOT EXISTS {stage_fq} URL = '{url}'{cred_clause}{endpoint_clause}",
-        f"CREATE OR REPLACE EXTERNAL TABLE {fq} LOCATION = @{stage_fq}{pattern_clause} "
-        f"FILE_FORMAT = (TYPE = {fmt}) AUTO_REFRESH = FALSE",
-        f"SELECT * FROM {fq} LIMIT 1",  # validate the external attach (creds + reachability)
+        stage_props.append(
+            prop("ENDPOINT", exp.Literal.string(cred["endpoint"].split("://", 1)[-1]))
+        )
+    stage_props.insert(0, prop("URL", exp.Literal.string(url)))
+    fq = table_node(database, schema, table)
+    stage_fq = table_node(database, schema, stage)
+    # A stage is named by ``@`` and its quoted name, as SQLGlot reads LOCATION = @stage.
+    located: list[exp.Expr] = [
+        exp.ExternalProperty(),
+        exp.LocationProperty(this=exp.var("@" + stage_fq.sql("snowflake"))),
     ]
+    if pattern:
+        located.append(prop("PATTERN", exp.Literal.string(f".*{pattern}")))
+    located += [
+        exp.FileFormatProperty(expressions=[prop("TYPE", exp.var(fmt))]),
+        prop("AUTO_REFRESH", exp.false()),
+    ]
+    statements: list[exp.Expr] = [
+        exp.Create(this=table_node(database), kind="DATABASE", exists=True),
+        create_schema(table_node(database, schema)),
+        exp.Create(
+            this=stage_fq,
+            kind="STAGE",
+            exists=True,
+            properties=exp.Properties(expressions=stage_props),
+        ),
+        exp.Create(
+            this=fq.copy(),
+            kind="TABLE",
+            replace=True,
+            properties=exp.Properties(expressions=located),
+        ),
+        select_all(fq.copy()).limit(1),  # validate the external attach (creds + reachability)
+    ]
+    return [statement.sql("snowflake") for statement in statements]

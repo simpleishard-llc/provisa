@@ -945,16 +945,8 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("backend.py", "execute", "self.engine.name"),
         ("backend.py", "execute_sync", "self.engine.name"),
         ("backend.py", "prepare_region_ops", "CATALOG"),
-        ("backend.py", "prepare_region_ops", "model_schema"),
-        ("backend.py", "prepare_region_ops", "name"),
-        ("backend.py", "prepare_region_ops", "select"),
         ("backend.py", "refresh_landed_views", "PROVISA_ADMIN_CATALOG"),
         # bigquery_connectors.py
-        ("bigquery_connectors.py", "external_table_ddl", "dataset"),
-        ("bigquery_connectors.py", "external_table_ddl", "fmt"),
-        ("bigquery_connectors.py", "external_table_ddl", "project"),
-        ("bigquery_connectors.py", "external_table_ddl", "table"),
-        ("bigquery_connectors.py", "external_table_ddl", "uri"),
         ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
         # bigquery_runtime.py
         # bigquery_store.py
@@ -962,19 +954,8 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
         # clickhouse_store.py
         # codehost_connectors.py
-        ("codehost_connectors.py", "details", "DATABASE"),
-        ("codehost_connectors.py", "details", "USER"),
-        ("codehost_connectors.py", "details", "alias"),
         # REQ-2267: the host and port dialled (a built host's paired remote, or a sidecar's
         # engine endpoint), and the TLS settings naming the identity files Provisa wrote.
-        ("codehost_connectors.py", "details", "at.host"),
-        ("codehost_connectors.py", "details", "at.port"),
-        ("codehost_connectors.py", "details", "security"),
-        ("codehost_connectors.py", "details", "local_schema"),
-        ("codehost_connectors.py", "details", "options"),
-        ("codehost_connectors.py", "details", "quoted"),
-        ("codehost_connectors.py", "details", "schema"),
-        ("codehost_connectors.py", "details", "server"),
         # connector_base.py
         ("connector_base.py", "probe_pg_extension", "ext"),
         # connector_mssql.py
@@ -990,13 +971,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # duckdb_extensions.py
         # mail_write.py
         ("mail_write.py", "_insert", "table"),
-        ("mail_write.py", "holds", "', '.join(('?' for _ in columns))"),
-        (
-            "mail_write.py",
-            "holds",
-            "', '.join((f''{name}' {_DUCK_TYPES[kind]}' for name, kind in columns))",
-        ),
-        ("mail_write.py", "holds", "predicate"),
         # materialize_broker.py
         ("materialize_broker.py", "_with_store", "_MAT_STORE_ALIAS"),
         # mssql_warehouse_runtime.py
@@ -1007,18 +981,12 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("mssql_warehouse_runtime.py", "_reconcile", "fq"),
         # pgwire_replica.py
         # query_residency.py
-        ("query_residency.py", "home_view_read", "quoted_name(address)"),
         # replica_hot.py
         # replica_target.py
         ("replica_target.py", "_swap", "build"),
         ("replica_target.py", "_swap", "previous"),
         ("replica_target.py", "_swap", "quote(self._table)"),
         ("replica_target.py", "_swap", "replica"),
-        ("replica_target.py", "pg_statement_copy", "names"),
-        ("replica_target.py", "pg_statement_copy", "selected"),
-        ("replica_target.py", "pg_statement_copy", "source_relation"),
-        ("replica_target.py", "pg_statement_copy", "target"),
-        ("replica_target.py", "pg_statement_copy", "where"),
         # replica_target_warehouse.py
         ("replica_target_warehouse.py", "_abort", "self._ref(self._build)"),
         ("replica_target_warehouse.py", "_begin", "self._ref(self._build)"),
@@ -1078,16 +1046,11 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(credentials)"),
         ("singlestore_pipeline.py", "s3_link_ddl", "_qualified(schema, link)"),
         # snowflake_connectors.py
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "bare_endpoint"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "cred_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "database"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "endpoint_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "fmt"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "fq"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "pattern_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "schema"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "stage_fq"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "url"),
+        # bigquery_connectors.py: the writer step of an external table's DDL (REQ-913): its name a
+        # quoted table node, its format and URIs literal nodes, each written for BigQuery
+        ("bigquery_connectors.py", "external_table_ddl", "name"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[0]"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[1]"),
         # snowflake_runtime.py
         ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
         # snowflake_store.py
@@ -1097,9 +1060,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # store_scope.py
         # store_writer.py
         # trino_connectors.py
-        ("trino_connectors.py", "_lake_post_create", "catalog_name"),
-        ("trino_connectors.py", "_lake_post_create", "location"),
-        ("trino_connectors.py", "_lake_post_create", "table"),
     }
 )
 

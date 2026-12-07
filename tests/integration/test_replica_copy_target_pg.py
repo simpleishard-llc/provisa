@@ -263,6 +263,7 @@ def _engine_cursor(dsn):
 
 
 async def test_the_engines_own_copy_fills_a_build_table_hashes_it_and_swaps_it_in(store):
+    from provisa.federation.pg_quoting import pg_table
     from provisa.federation.replica_target import pg_statement_copy
 
     dsn, look = store
@@ -275,7 +276,7 @@ async def test_the_engines_own_copy_fills_a_build_table_hashes_it_and_swaps_it_i
     con, cur = _engine_cursor(dsn)
     try:
         args = dict(
-            source_relation='"remote"."orders"',
+            source_relation=pg_table("remote", "orders"),
             schema=SCHEMA,
             table=TABLE,
             columns=COLUMNS,
