@@ -26,6 +26,7 @@ checkout() {
   cd "$1" && git checkout -q "$2"
   git rev-parse HEAD > "$3"
   uv sync --frozen --extra dev -q
+  .venv/bin/python scripts/stage_duckdb_extensions.py
 }
 
 setup() {
