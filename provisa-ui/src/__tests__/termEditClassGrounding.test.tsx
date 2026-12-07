@@ -20,6 +20,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
 import i18n from "../i18n";
 import type { ClassTable, GlossaryTermDetail } from "../api/glossary";
+import type { TermOption } from "../components/admin/termLabel";
 
 const t = i18n.getFixedT("en");
 
@@ -29,11 +30,13 @@ const api = vi.hoisted(() => ({
   tagAssignments: [] as unknown[],
 }));
 const ground = vi.hoisted(() => vi.fn(async () => undefined));
+const move = vi.hoisted(() => vi.fn(async () => ({ source_term_removed: false })));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
   listTermTables: vi.fn(async () => api.termTables),
   listClassTables: vi.fn(async () => api.classTables),
   groundTermTable: ground,
+  moveGlossaryRef: move,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -53,7 +56,7 @@ vi.mock("../context/AuthContext", () => ({
 }));
 // events (11) is keyed by event_id; alerts.event_ref (12) is declared many-to-one into it. pets
 // (13) has a primary key, an alternate key, a single-column unique constraint, a composite one and
-// a name and a colour, neither declared unique. 21-24
+// a name and a colour, neither declared unique. visits (14) names its pet by pet_name. 21-24
 // are keyed tables of the system domains, which no picker offers (REQ-2382).
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
@@ -90,6 +93,17 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         uniqueConstraints: [
           { name: "u_chip", columns: ["chip"] },
           { name: "u_pair", columns: ["maker", "model"] },
+        ],
+      },
+      {
+        id: 14,
+        domainId: "sales",
+        tableName: "visits",
+        draft: false,
+        columns: [
+          { columnName: "id", isPrimaryKey: true },
+          { columnName: "pet_name" },
+          { columnName: "note" },
         ],
       },
       ...["meta", "ops", "ontology", "entities"].map((domainId, i) => ({
@@ -164,11 +178,15 @@ const term = (refs: GlossaryTermDetail["refs"]): GlossaryTermDetail => ({
   experts: [],
 });
 
-const renderForm = (detail: GlossaryTermDetail) =>
+const renderForm = (
+  detail: GlossaryTermDetail,
+  others: { options: TermOption[]; classes: number[] } = { options: [], classes: [] },
+) =>
   render(
     <TermEditForm
       term={detail}
-      otherTermOptions={[]}
+      otherTermOptions={others.options}
+      classTermIds={new Set(others.classes)}
       relTypeOptions={[]}
       kindOptions={[]}
       memberOptions={[]}
@@ -396,14 +414,14 @@ describe("Grounded in tables (REQ-2141)", () => {
 
   describe("a class holds its tables' identifiers (REQ-2141 amended 2026-12-07)", () => {
     const pets = (columns: string[]) => term(columns.map((c) => ref(13, "pets", c)));
-    const identifierTag = (columnName: string) => ({
+    const identifierTag = (columnName: string, tableId = 13) => ({
       tagId: "identifier",
       objectType: "column",
-      tableId: 13,
+      tableId,
       columnName,
     });
 
-    it("shows each key and identifier-tagged column by its kind, with no Move select", async () => {
+    it("shows each key and identifier-tagged column by its kind, a key with no Move select", async () => {
       api.termTables = [{ table_id: 13 }];
       api.classTables = [keyed(13)];
       api.tagAssignments = [identifierTag("name")];
@@ -414,8 +432,10 @@ describe("Grounded in tables (REQ-2141)", () => {
       expect(kind("serial")).toHaveTextContent(t("glossaryTab.keyColumn"));
       expect(kind("chip")).toHaveTextContent(t("glossaryTab.keyColumn"));
       expect(kind("name")).toHaveTextContent(t("glossaryTab.identifierColumn"));
-      for (const column of ["id", "serial", "chip", "name"])
+      for (const column of ["id", "serial", "chip"])
         expect(screen.queryByTestId(`glossary-move-select-13-${column}`)).toBeNull();
+      // an identifier moves, to a class only
+      expect(screen.getByTestId("glossary-move-select-13-name")).toBeInTheDocument();
       // a composite unique constraint makes none of its columns a key
       expect(screen.getByTestId("glossary-move-select-13-maker")).toBeInTheDocument();
     });
@@ -449,6 +469,81 @@ describe("Grounded in tables (REQ-2141)", () => {
       for (const column of ["name", "serial", "chip"])
         expect(option(`sales.pets.${column}`)).toHaveAttribute("data-combobox-disabled");
       expect(option("sales.pets.colour")).not.toHaveAttribute("data-combobox-disabled");
+    });
+  });
+
+  describe("an identifier of another table is a ref to the class (REQ-2141 amended 2026-12-07)", () => {
+    const identifierTag = (tableId: number, columnName: string) => ({
+      tagId: "identifier",
+      objectType: "column",
+      tableId,
+      columnName,
+    });
+    const option = (id: number, name: string): TermOption => ({
+      value: String(id),
+      label: name,
+      name,
+      domains: [],
+    });
+    // "owner" is a class term, "colour" a property term
+    const others = { options: [option(2, "owner"), option(3, "colour")], classes: [2] };
+    const pet = () =>
+      term([ref(13, "pets", "id"), ref(13, "pets", "name"), ref(14, "visits", "pet_name")]);
+
+    beforeEach(() => {
+      api.termTables = [{ table_id: 13 }];
+      api.classTables = [keyed(13)];
+      api.tagAssignments = [identifierTag(13, "name"), identifierTag(14, "pet_name")];
+    });
+
+    it("labels a key, an own identifier and an identifier ref", async () => {
+      renderForm(pet(), others);
+      await screen.findByTestId("glossary-key-ref-14:pet_name");
+      const kind = (key: string) => screen.getByTestId(`glossary-key-ref-${key}`);
+      expect(kind("13:id")).toHaveTextContent(t("glossaryTab.keyColumn"));
+      expect(kind("13:name")).toHaveTextContent(t("glossaryTab.identifierColumn"));
+      expect(kind("14:pet_name")).toHaveTextContent(t("glossaryTab.identifierRefColumn"));
+      expect(t("glossaryTab.identifierRefColumn")).toBe("Identifier ref");
+    });
+
+    it("offers only class terms as an identifier's Move to term targets", async () => {
+      renderForm(pet(), others);
+      await screen.findByTestId("glossary-move-select-14-pet_name");
+      const listbox = await openSelect("glossary-move-select-14-pet_name");
+      const labels = [...listbox.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+      expect(labels).toEqual(["owner"]);
+      expect(screen.queryByTestId("glossary-move-select-13-id")).toBeNull();
+    });
+
+    it("offers the identifier-tagged columns of any non-system table to claim", async () => {
+      api.tagAssignments = [
+        identifierTag(13, "name"),
+        identifierTag(14, "pet_name"),
+        identifierTag(21, "title"), // a system domain's: never offered (REQ-2382)
+      ];
+      move.mockClear();
+      renderForm(term([ref(13, "pets", "id")]), others);
+      await screen.findByTestId("glossary-claim-identifiers");
+      const listbox = await openSelect("glossary-claim-identifiers");
+      const options = [...listbox.querySelectorAll('[role="option"]')].map((o) => o.textContent);
+      expect(options).toEqual([
+        `sales.pets.name${t("glossaryTab.identifierColumn")}`,
+        `sales.visits.pet_name${t("glossaryTab.identifierRefColumn")}`,
+      ]);
+      fireEvent.click(within(listbox).getByText("sales.visits.pet_name"));
+      // a claimed identifier blocks none of the class's tables
+      await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+      fireEvent.click(screen.getByTestId("glossary-edit-save"));
+      await waitFor(() =>
+        expect(move).toHaveBeenCalledWith({ table_id: 14, column_name: "pet_name", to_term_id: 1 }),
+      );
+    });
+
+    it("offers no identifier to claim on a term that is no class", async () => {
+      api.termTables = [];
+      renderForm(term([]), others);
+      await screen.findByTestId("glossary-claim-columns");
+      expect(screen.queryByTestId("glossary-claim-identifiers")).toBeNull();
     });
   });
 });

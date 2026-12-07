@@ -91,6 +91,7 @@ function renderForm() {
     <TermEditForm
       term={TERM}
       otherTermOptions={[]}
+      classTermIds={new Set()}
       relTypeOptions={[]}
       kindOptions={[]}
       memberOptions={[]}
