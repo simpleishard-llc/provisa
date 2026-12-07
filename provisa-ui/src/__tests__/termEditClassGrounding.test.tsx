@@ -194,6 +194,19 @@ describe("Grounded in tables (REQ-2141)", () => {
     ).toBeInTheDocument();
   });
 
+  it("offers a table the server says a term's refs allow, though no loaded column marks them keys (#383)", async () => {
+    // alerts.note is no declared key or many-to-one column of the loaded tables; the server's rule
+    // (an inferred key, a name column) still lets alerts' Class hold it, so alerts is offered.
+    api.classTables = [keyed(11, [{ table_id: 12, column_name: "note" }]), keyed(12)];
+    renderForm(term([ref(12, "alerts", "note")]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect(SELECT);
+    const option = (label: string) =>
+      within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+    expect(option("sales.alerts")).not.toHaveAttribute("data-combobox-disabled");
+    expect(option("sales.events")).toHaveAttribute("data-combobox-disabled");
+  });
+
   it("is disabled for a term holding a value column, naming it", async () => {
     api.classTables = [
       keyed(11, [{ table_id: 12, column_name: "note" }]),
