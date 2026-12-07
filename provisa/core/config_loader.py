@@ -874,6 +874,11 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     source-physical name — and MUST be normalized through the central naming authority so all
     data in the store follows one convention. Attach sources keep their source-physical name
     (it must match the real table). Never rename inline — always route through apply_sql_name.
+
+    A source read through its own SQL driver (Oracle on DuckDB, :func:`_read_by_its_name`) also
+    keeps the name declared: its table is a named object in the source, and the landing read
+    names it as registered, every Oracle identifier quoted (REQ-1730). The replica's own name in
+    the store is :func:`federation.replica_address.replica_table_name`'s (REQ-1912), not this one.
     """
     from provisa.compiler.naming import apply_sql_name
     from provisa.federation.strategy import engine_attaches
@@ -884,8 +889,21 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     sources_by_id = {src.id: src for src in config.sources}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
-        if src is not None and not engine_attaches(engine, reach_type(src, engine)):
+        if src is None or _read_by_its_name(src.type.value):
+            continue
+        if not engine_attaches(engine, reach_type(src, engine)):
             tbl.table_name = apply_sql_name(tbl.table_name)
+
+
+def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
+    """Whether a table of ``source_type`` is read from its source by the name it is registered
+    under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
+    ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    d = descriptor(source_type)
+    return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
 
 async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
