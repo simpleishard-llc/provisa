@@ -32,7 +32,8 @@ from pathlib import Path
 
 import httpx
 import pytest
-from rdflib import Graph
+from rdflib import Graph, Literal
+from rdflib.compare import graph_diff, isomorphic, to_isomorphic
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_sparql]
 
@@ -106,9 +107,23 @@ def _held(graph: str) -> Graph:
     return Graph().parse(data=resp.text, format="nt")
 
 
-def _lexical(graph: Graph) -> set[tuple[str, str, str]]:
-    """The triples by their terms' text: a store writes an xsd:string literal plain (RDF 1.1)."""
-    return {(str(s), str(p), str(o)) for s, p, o in graph}
+def _lexical(graph: Graph) -> Graph:
+    """The graph with each literal by its text: a store writes an xsd:string literal plain (RDF
+    1.1). Its blank nodes (a property's owl:unionOf domain, REQ-2163) stay blank nodes: their
+    labels are each parse's own, so two graphs are compared by isomorphism, never by label."""
+    out = Graph()
+    for s, p, o in graph:
+        out.add((s, p, Literal(str(o)) if isinstance(o, Literal) else o))
+    return out
+
+
+def _same(got: Graph, want: Graph) -> tuple[bool, str]:
+    """Whether ``got`` and ``want`` are the same graph up to blank-node labels, and the triples
+    only one of them holds when not."""
+    if isomorphic(got, want):
+        return True, ""
+    _both, only_got, only_want = graph_diff(to_isomorphic(got), to_isomorphic(want))
+    return False, f"only exported: {sorted(only_got)[:10]}; only loaded: {sorted(only_want)[:10]}"
 
 
 def _load(endpoint: str, role: str, graph: str, store: str | None = None) -> httpx.Response:
@@ -161,7 +176,8 @@ def test_the_file_export_holds_what_the_load_does(endpoint, named_graph):
             timeout=300,
         )
         assert resp.status_code == 200, resp.text
-        assert _lexical(Graph().parse(data=resp.text, format=parse_as)) == held, fmt
+        same, diff = _same(_lexical(Graph().parse(data=resp.text, format=parse_as)), held)
+        assert same, f"{fmt}: {diff}"
 
 
 def test_a_store_that_refuses_is_reported_with_its_reason(endpoint, named_graph):

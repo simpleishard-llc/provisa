@@ -320,3 +320,46 @@ async def test_moves_the_model_derives_change_no_inherited_tag(control_plane, mo
             await glossary_repo.unground_table(conn, party, ids["customers"])
             assert await inherited_snapshot(conn) == before
             assert await tag_changes_of_moves(conn, before) == []
+
+
+async def _ground_releasing(ids: dict[str, int], **options) -> dict:
+    body = {
+        "table_id": ids["customers"],
+        "release": [
+            {"table_id": ids["customers"], "column_name": "home_address"},
+            {"table_id": ids["accounts"], "column_name": "home_address"},
+        ],
+        **options,
+    }
+    return await glossary_router.add_term_table(_request(body), ids["address"])
+
+
+@pytest.mark.asyncio
+async def test_a_grounding_that_releases_pii_columns_is_refused_until_the_loss_is_confirmed(
+    control_plane, monkeypatch
+):
+    """REQ-2141 (amended 2026-12-07), REQ-2145: the columns a grounding releases leave their term
+    for none, so a restricting tag they carried through it is lost only when confirmed."""
+    async with _model(control_plane, monkeypatch) as (db, ids):
+        with pytest.raises(ApiError) as refused:
+            await _ground_releasing(ids)
+        assert (refused.value.status_code, refused.value.code) == (409, "tag.move_loses")
+        assert sorted(
+            (c["table"], c["column"]) for c in refused.value.params["columns"] if c["loses"]
+        ) == [
+            ("__derived__.s.accounts", "home_address"),
+            ("__derived__.s.customers", "home_address"),
+        ]
+        async with db.acquire() as conn:  # nothing released, nothing grounded
+            assert await _term_of(conn, ids["customers"], "home_address") == ids["address"]
+            assert await glossary_repo.term_tables(conn, ids["address"]) == []
+        await _ground_releasing(ids, confirm_tag_loss=["pii"])
+        async with db.acquire() as conn:
+            assert (
+                await glossary_repo.get_term_by_ref(conn, ids["customers"], "home_address") is None
+            )
+            assert [
+                t["table_id"] for t in await glossary_repo.term_tables(conn, ids["address"])
+            ] == [ids["customers"]]
+        released = {(ids["customers"], "home_address"), (ids["accounts"], "home_address")}
+        assert not released & await _pii_columns(db)

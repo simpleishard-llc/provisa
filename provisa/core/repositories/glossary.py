@@ -28,6 +28,7 @@ both (``core.glossary.agent_view``).
 
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
+from provisa.core.class_identifiers import table_identifiers
 from provisa.core.ontology_exclusion import excluded_columns
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
@@ -335,7 +336,11 @@ async def _primary_keys(conn: "Connection", table_id: int) -> set[str]:
 async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
     """Each foreign-key column of ``table_id`` -- every part of a composite one -- with the table
     it refers to, as declared relationships say: the many side of a many-to-one (its source
-    column) or a one-to-many (its target column), and a junction's two keys."""
+    column) or a one-to-many (its target column), the source side of a one-to-one to another
+    table, and a junction's two keys. REQ-2141 (amended 2026-12-07): a class's grounded columns
+    include every foreign key elsewhere that refers to its instances, and a one-to-one's source
+    column (billing.accounts.customer_id, unique, IS_CUSTOMER to crm.customers) refers to the
+    target's rows as a many-to-one's does, though it is also a key of its own table."""
     rows = (
         await conn.execute_core(
             select(relationships).where(
@@ -357,6 +362,12 @@ async def _references(conn: "Connection", table_id: int) -> dict[str, int]:
         if r.target_table_id is None:
             continue
         if r.cardinality == Cardinality.many_to_one.value and r.source_table_id == table_id:
+            out.update({c: r.target_table_id for c in key_list(r.source_column)})
+        elif (
+            r.cardinality == Cardinality.one_to_one.value
+            and r.source_table_id == table_id
+            and r.target_table_id != table_id
+        ):
             out.update({c: r.target_table_id for c in key_list(r.source_column)})
         elif r.cardinality == Cardinality.one_to_many.value and r.target_table_id == table_id:
             out.update({c: r.source_table_id for c in key_list(r.target_column or "")})
@@ -466,10 +477,11 @@ async def table_key(conn: "Connection", table_id: int) -> set[str]:
 async def _key_targets(
     conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
 ) -> dict[str, int]:
-    """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): a
-    primary-key column on its table's Class term, a foreign key -- by its declared many-to-one
+    """Where each key column of ``table_id`` puts its ref (REQ-2141, KEYS ON THE CLASS): an
+    identifier -- a key or an identifier-tagged column (:func:`table_identifiers`, amended
+    2026-12-07) -- on its table's Class term, a foreign key -- by its declared many-to-one
     relationship, whatever the column is called -- on the target table's Class term, which wins
-    for a primary key that is also a foreign key. A table with no Class contributes nothing.
+    for an identifier that is also a foreign key. A table with no Class contributes nothing.
     ``assume`` maps a table to the Class it is about to have."""
     assume = assume or {}
 
@@ -479,12 +491,31 @@ async def _key_targets(
     out: dict[str, int] = {}
     own = await class_of(table_id)
     if own is not None:
-        out = {col: own for col in await _primary_keys(conn, table_id)}
+        out = dict.fromkeys(await table_identifiers(conn, table_id), own)
     for col, target in (await _references(conn, table_id)).items():
         parent = await class_of(target)
         if parent is not None:
             out[col] = parent
     return out
+
+
+async def _soft_identifiers(conn: "Connection", table_id: int) -> set[str]:
+    """The columns of ``table_id`` a curator may put on any Class (REQ-2141 amended 2026-12-07,
+    "what if there were identifiers in ref'd tables, for example, pet_name"): each carrying the
+    identifier tag that is neither a key nor a declared foreign key. Held by a Class it stays
+    there, in one of the Class's own tables an own identifier, in any other table a ref to the
+    Class; removing the tag makes it an ordinary column again."""
+    kinds = await table_identifiers(conn, table_id)
+    return {c for c, kind in kinds.items() if kind == "identifier"} - set(
+        await _references(conn, table_id)
+    )
+
+
+async def _without_soft_identifiers(conn: "Connection", rows: "list[Any]") -> list[Any]:
+    """``rows`` (held refs, each with ``table_id`` and ``column_name``) but the soft identifiers
+    (:func:`_soft_identifiers`): a Class may hold those whatever table they are in."""
+    soft = {t: await _soft_identifiers(conn, t) for t in dict.fromkeys(r.table_id for r in rows)}
+    return [r for r in rows if r.column_name not in soft[r.table_id]]
 
 
 async def _undeclared_references(
@@ -581,6 +612,12 @@ async def _class_targets(
     by role"). Unlike a key's, a name's ref is the steward's to move by hand."""
     assume = assume or {}
     out = await _key_targets(conn, table_id, assume=assume)
+    # REQ-2141 (amended 2026-12-07): a soft identifier folds onto the Class its name derives
+    # (pets.breed_name on "breed", invoices.status_code on "invoice status"), as a name does; only
+    # one whose name derives no Class is its own table's.
+    soft = await _soft_identifiers(conn, table_id)
+    for col in soft:
+        out.pop(col, None)
 
     async def class_of(tid: int) -> int | None:
         return assume[tid] if tid in assume else await _class_term_of(conn, tid)
@@ -601,9 +638,11 @@ async def _class_targets(
             things[await _concept_of(conn, tid)] = class_id
     table = (
         await conn.execute_core(
-            select(registered_tables.c.alias, registered_tables.c.table_name).where(
-                registered_tables.c.id == table_id
-            )
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
     assert table is not None  # a registered table's columns are asked for
@@ -622,15 +661,27 @@ async def _class_targets(
         things.setdefault(concept, class_id)
     if own is not None:
         things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
-    if not things:
-        return out
     for r in rows:
         if r.column_name in out:
             continue
-        thing = things.get(normalize_term(r.alias or r.column_name, table_context=context))
+        wanted = normalize_term(r.alias or r.column_name, table_context=context)
+        thing = things.get(wanted)
+        if thing is None and r.column_name in soft:
+            thing = await _class_named(conn, wanted, table.domain_id)
+            if thing is None:
+                thing = own
         if thing is not None:
             out[r.column_name] = thing
     return out
+
+
+async def _class_named(conn: "Connection", name: str, domain: str) -> int | None:
+    """The Class term a column deriving ``name`` in ``domain`` joins (:func:`_derivation_target`),
+    or None when that term is not a Class or there is none. Creates no term."""
+    found = await _derivation_target(conn, name, domain)
+    if found is None or not await _term_table_ids(conn, found):
+        return None
+    return found
 
 
 async def _property_term(
@@ -763,13 +814,20 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
 
 
 async def rehome_keys(
-    conn: "Connection", table_ids: "set[int]", *, keep: "frozenset[int]" = frozenset()
+    conn: "Connection",
+    table_ids: "set[int]",
+    *,
+    keep: "frozenset[int]" = frozenset(),
+    gave_way: "frozenset[int]" = frozenset(),
 ) -> None:
     """Re-settle the key refs of ``table_ids`` and of every table referring to one of them
     (REQ-2141): a key column's ref goes to the Class its key targets name; a ref on a Class that
     is no longer its key goes back to the Property its name derives. A ref on a curated Property
-    stays, as a curated column term does. The terms refs leave are settled, but for ``keep``.
-    Run when a table's Class changes and when a relationship is saved or removed."""
+    stays, as a curated column term does. A soft identifier (:func:`_soft_identifiers`) a Class
+    holds stays on it, but on a Class that has just stopped being its table's (``keep``, or
+    ``gave_way``, a draft that gave way). The terms refs leave are settled, but for ``keep``.
+    Run when a table's Class changes, when a relationship is saved or removed, and when a
+    column's identifier tag is added or removed."""
     referring = (
         await conn.execute_core(
             select(relationships.c.source_table_id).where(
@@ -806,6 +864,7 @@ async def rehome_keys(
     left: set[int] = set()
     for table_id in sorted(tables):
         targets = await _class_targets(conn, table_id)
+        soft = await _soft_identifiers(conn, table_id)
         rows = (
             await conn.execute_core(
                 select(
@@ -830,6 +889,9 @@ async def rehome_keys(
             node = graph.terms.get(r.term_id)
             # a term just ungrounded (``keep``) held its refs as a Class
             held_is_class = r.term_id in keep or bool(await _term_table_ids(conn, r.term_id))
+            # REQ-2141 (amended 2026-12-07): a Class holds a soft identifier wherever it lives.
+            if held_is_class and r.column_name in soft and r.term_id not in keep | gave_way:
+                continue
             target = targets.get(r.column_name)
             if target is None:
                 if not held_is_class:
@@ -911,6 +973,7 @@ async def sync_table_refs(
         if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = await _class_targets(conn, table_id)
+    soft = await _soft_identifiers(conn, table_id)
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
         target = targets.get(physical)
@@ -924,6 +987,9 @@ async def sync_table_refs(
             on_class = held in {t for t in targets.values()} or bool(
                 await _term_table_ids(conn, held)
             )
+            # REQ-2141 (amended 2026-12-07): a Class holds a soft identifier wherever it lives.
+            if physical in soft and await _term_table_ids(conn, held):
+                continue
             if (
                 target is None
                 and not on_class
@@ -2288,16 +2354,21 @@ async def move_ref(
         raise ValueError(f"term {to_term_id} does not exist")
     if row.term_id == to_term_id:
         return {"source_term_removed": False}
-    # REQ-2141: a key's ref is placed by derivation alone, and a Class takes no ref by hand.
-    key_class = (await _key_targets(conn, table_id)).get(column_name)
-    if key_class is not None:
-        table = (
-            await conn.execute_core(
-                select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
-            )
-        ).fetchone()
-        raise KeyColumnDerived(column_name, _address(table), await term_name(conn, key_class))
-    await refuse_property_on_class(conn, to_term_id)
+    # REQ-2141: a key's ref is placed by derivation alone, and a Class takes no ref by hand but a
+    # soft identifier's (amended 2026-12-07): any Class may hold one, whatever table it is in.
+    if not (
+        column_name in await _soft_identifiers(conn, table_id)
+        and await _term_table_ids(conn, to_term_id)
+    ):
+        key_class = (await _key_targets(conn, table_id)).get(column_name)
+        if key_class is not None:
+            table = (
+                await conn.execute_core(
+                    select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
+                )
+            ).fetchone()
+            raise KeyColumnDerived(column_name, _address(table), await term_name(conn, key_class))
+        await refuse_property_on_class(conn, to_term_id)
     # REQ-1591: before the move, so a losing term the settle keeps is stamped with the domains it
     # held rather than the empty set it is left with.
     domains_before = await term_domains(conn)
@@ -2888,7 +2959,7 @@ async def _non_key_columns(
     about to ground) and the foreign keys referring to them. Each as its table id, its column and
     its source.schema.table.column address."""
     assume = dict.fromkeys(also_grounding, term_id)
-    rows = await _held_refs(conn, term_id)
+    rows = await _without_soft_identifiers(conn, await _held_refs(conn, term_id))
     targets = {
         t: await _class_targets(conn, t, assume=assume)
         for t in dict.fromkeys(r.table_id for r in rows)
@@ -2937,7 +3008,7 @@ class _Asked(dict[int, int]):
     def __bool__(self) -> bool:  # kept, not replaced by ``assume or {}``
         return True
 
-    def __contains__(self, key: object) -> bool:
+    def __contains__(self, key: object) -> bool:  # object-ok: dict.__contains__ takes any key
         self.asked.add(key)
         return False
 
@@ -2972,7 +3043,7 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     tables = (
         await conn.execute_core(select(registered_tables.c.id).order_by(*_TABLE_ADDRESS[:3]))
     ).fetchall()
-    refs = await _held_refs(conn, term_id)
+    refs = await _without_soft_identifiers(conn, await _held_refs(conn, term_id))
     # Each ref table's targets with no table assumed, and the tables that run asked of: assuming a
     # table it never asked of changes nothing, so only the runs that asked are made again.
     base: dict[int, dict[str, int]] = {}
@@ -3131,9 +3202,9 @@ async def term_column_count(conn: "Connection", term_id: int) -> int:
 
 
 async def is_key_column(conn: "Connection", table_id: int, column_name: str) -> bool:
-    """Whether the column is a key -- a primary key's, or a declared foreign key's -- whose ref is
-    placed on a Class by derivation (REQ-2141)."""
-    return column_name in await _primary_keys(conn, table_id) or column_name in (
+    """Whether the column's ref is placed on a Class by derivation (REQ-2141): an identifier of
+    its table (:func:`table_identifiers`, amended 2026-12-07) or a declared foreign key."""
+    return column_name in await table_identifiers(conn, table_id) or column_name in (
         await _references(conn, table_id)
     )
 
@@ -3174,11 +3245,17 @@ async def _keyed_table(conn: "Connection", table_id: int) -> str:
 
 
 async def _home_key_refs(
-    conn: "Connection", table_id: int, *, keep: "frozenset[int]" = frozenset()
+    conn: "Connection",
+    table_id: int,
+    *,
+    keep: "frozenset[int]" = frozenset(),
+    gave_way: "frozenset[int]" = frozenset(),
 ) -> None:
     """A table's Class changed: its key refs, and the foreign keys of the tables referring to
-    it, go where REQ-2141 puts them; the terms they leave are settled but for ``keep``."""
-    await rehome_keys(conn, {table_id}, keep=keep)
+    it, go where REQ-2141 puts them; the terms they leave are settled but for ``keep``.
+    ``gave_way``: the Class the table had before, whose soft identifiers of it follow the
+    table's new Class."""
+    await rehome_keys(conn, {table_id}, keep=keep, gave_way=gave_way)
 
 
 async def _name_grounding(conn: "Connection", term_id: int, table_id: int) -> None:
@@ -3196,17 +3273,59 @@ async def _name_grounding(conn: "Connection", term_id: int, table_id: int) -> No
     )
 
 
-async def ground_table(conn: "Connection", term_id: int, table_id: int) -> None:
+async def _release_refs(
+    conn: "Connection", term_id: int, table_id: int, release: "Iterable[tuple[int, str]]"
+) -> None:
+    """REQ-2141 (amended 2026-12-07): each named column ref of ``term_id`` leaves it, held by no
+    term, as the term becomes ``table_id``'s Class. Only a column that would block that grounding
+    (:func:`_non_key_columns`) is released: one the term does not hold is refused, and a key -- a
+    primary or declared foreign key of any table -- or a reference to the table's rows comes with
+    its Class and is never released by hand (KeyColumnDerived)."""
+    release = list(release)
+    if not release:
+        return
+    held = {(r.table_id, r.column_name): r for r in await _held_refs(conn, term_id)}
+    blocking = {
+        (t, c) for t, c, _ in await _non_key_columns(conn, term_id, also_grounding=(table_id,))
+    }
+    for at in release:
+        row = held.get(at)
+        if row is None:
+            raise ValueError(f"term {term_id} holds no column {at[1]!r} of table {at[0]}")
+        if at not in blocking or await is_key_column(conn, *at):
+            follows = (await _key_targets(conn, at[0])).get(at[1], term_id)
+            raise KeyColumnDerived(at[1], _address(row), await term_name(conn, follows))
+    for ref_table, column_name in release:
+        await conn.execute_core(
+            _delete(glossary_term_refs).where(
+                (glossary_term_refs.c.table_id == ref_table)
+                & (glossary_term_refs.c.column_name == column_name)
+                & (glossary_term_refs.c.term_id == term_id)
+            )
+        )
+
+
+async def ground_table(
+    conn: "Connection",
+    term_id: int,
+    table_id: int,
+    *,
+    release: "Iterable[tuple[int, str]]" = (),
+) -> None:
     """Make ``term_id`` the class term of ``table_id``.
 
     Refused by name: a table without a primary key, whose rows are not identifiable instances,
     a term holding column refs a Class may not (a Property, REQ-2141), and a table a curated
     class (or this term) already grounds -- a table has one class term. A table's draft gives
     way. The table's key refs, and the foreign keys referring to it, move onto the term.
+    ``release``: the term's column refs, as (table id, column), that leave it with the grounding
+    and are held by no term (REQ-2141 amended 2026-12-07), so a term holding attribute columns
+    can be made the table's Class in one change.
     """
     if not await term_exists(conn, term_id):
         raise TermNotFound(f"term {term_id} not found")
     address = await _keyed_table(conn, table_id)
+    await _release_refs(conn, term_id, table_id, release)
     await refuse_class_on_property(conn, term_id, table_id)
     held = (
         await conn.execute_core(
@@ -3225,7 +3344,9 @@ async def ground_table(conn: "Connection", term_id: int, table_id: int) -> None:
         .where(registered_tables.c.id == table_id)
         .values(class_term_id=term_id, class_term_derived=False)
     )
-    await _home_key_refs(conn, table_id)
+    await _home_key_refs(
+        conn, table_id, gave_way=frozenset() if held is None else frozenset({held.id})
+    )
     await _name_grounding(conn, term_id, table_id)  # REQ-1524
 
 
@@ -3244,7 +3365,11 @@ async def declare_class_term(conn: "Connection", table_id: int, term_id: int) ->
         .where(registered_tables.c.id == table_id)
         .values(class_term_id=term_id, class_term_derived=False)
     )
-    await _home_key_refs(conn, table_id)
+    await _home_key_refs(
+        conn,
+        table_id,
+        gave_way=frozenset({held}) if held is not None and held != term_id else frozenset(),
+    )
     if held is not None and held != term_id:
         # A draft the configuration replaced keeps what else it holds, or goes (REQ-2141).
         await _settle_terms(conn, {held}, domains_before=await term_domains(conn))

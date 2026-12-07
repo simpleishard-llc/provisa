@@ -639,7 +639,7 @@ export function GraphCanvas({
       const fresh = restoreDrawing(cy, held, edgeDistanceRef.current);
       laidOutRef.current = true;
       nudgeLayout(fresh, fresh.size > 0);
-    } else if (els.length > 0) runLayout();
+    } else if (els.length > 0) runLayout(undefined, true);
     return () => {
       // A drawing whose first layout never finished has nowhere to keep; one nudged since has.
       heldDrawingRef.current =

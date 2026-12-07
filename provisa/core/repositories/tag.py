@@ -24,6 +24,7 @@ from collections.abc import Sequence
 
 from provisa.core import model_change, model_uri
 from provisa.core.ontology_exclusion import excludes
+from provisa.core.registration_tags import MODEL, PERSON
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as _delete, func, select, update
@@ -252,7 +253,21 @@ async def assign(  # REQ-1377, REQ-1919
     conn: "Connection", assignment: TagAssignment
 ) -> None:
     """Put the tag on the object, or change that assignment. REQ-2094: its why is stamped with
-    who decided it, when and on what evidence when the tag or its why changes."""
+    who decided it, when and on what evidence when the tag or its why changes. REQ-2141 (FIRST
+    REGISTRATION TAGS): every save here is a person's, and a person's save of a tag the model
+    applied makes it theirs."""
+    await _put(conn, assignment, PERSON)
+
+
+async def assign_at_first_registration(conn: "Connection", assignment: TagAssignment) -> None:
+    """REQ-2141 (FIRST REGISTRATION TAGS): put a tag a table's first registration applies, of
+    origin model (:mod:`provisa.core.registration_tags`), its only caller. Not a writer a
+    configuration or a person reaches (REQ-1919): the origin is who applied the tag, Provisa or a
+    person, never where a write came from."""
+    await _put(conn, assignment, MODEL)
+
+
+async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
     model_change.name("assign", model_change.uri(model_uri.tag_uri, assignment.tag_id))  # REQ-1524
     why = await _stamped_why(conn, assignment)
     await conn.upsert(
@@ -273,6 +288,7 @@ async def assign(  # REQ-1377, REQ-1919
             if why.get("decided_at")
             else None,
             "evidence": why.get("evidence"),
+            "tag_origin": tag_origin,
         },
         index_elements=["base_tag_id", "object_key"],
         # tag_id updates: re-assigning entity:employee where entity:customer sat is a
@@ -288,6 +304,7 @@ async def assign(  # REQ-1377, REQ-1919
             "decided_by",
             "decided_at",
             "evidence",
+            "tag_origin",
         ],
     )
     await _follow_exclusion(conn, assignment.tag_id, assignment.object_type, assignment.table_id)
@@ -297,12 +314,19 @@ async def _follow_exclusion(
     conn: "Connection", tag_id: str, object_type: str, table_id: int | None
 ) -> None:
     """REQ-1387 (THE TECHNICAL TAG EXCLUDES): tagging a column technical, or removing the tag,
-    moves its ontology refs now: the tag is the exclusion, so nothing else records it."""
-    if table_id is None or not excludes(tag_id, object_type):
+    moves its ontology refs now: the tag is the exclusion, so nothing else records it. So does
+    the identifier tag (REQ-2141 amended 2026-12-07): the tag is the soft identifier."""
+    if table_id is None:
         return
+    from provisa.core.class_identifiers import moves_identifiers
     from provisa.core.repositories import glossary as glossary_repo
 
-    await glossary_repo.resync_table_refs(conn, table_id)
+    if excludes(tag_id, object_type):
+        await glossary_repo.resync_table_refs(conn, table_id)
+    # REQ-2141 (amended 2026-12-07): an identifier-tagged column follows its table's Class, and
+    # an untagged one leaves it, at once.
+    elif moves_identifiers(tag_id, object_type):
+        await glossary_repo.rehome_keys(conn, {table_id})
 
 
 async def _stamped_why(conn: "Connection", assignment: TagAssignment) -> dict:
@@ -373,7 +397,9 @@ async def unassign(
     model_change.name("unassign", model_change.uri(model_uri.tag_uri, tag_id))  # REQ-1524
     held_in = _held_in(object_type or "")
     held_table = None
-    if excludes(tag_id, object_type or ""):
+    from provisa.core.class_identifiers import moves_identifiers
+
+    if excludes(tag_id, object_type or "") or moves_identifiers(tag_id, object_type or ""):
         held_table = (
             await conn.execute_core(
                 select(held_in.c.table_id).where(

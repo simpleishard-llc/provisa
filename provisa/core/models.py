@@ -1329,6 +1329,20 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         # the column while entity-type filters keep returning rows.
         param_policy="required",
     ),
+    # REQ-2141 (KEYS AND IDENTIFIERS, amended 2026-12-05 and 2026-12-07): a soft identifier -- a
+    # name, or a code meant to identify a row though not declared unique. Its table's Class holds
+    # it (provisa.core.class_identifiers); removing the tag makes it an ordinary column again.
+    Tag(
+        id="identifier",
+        description=(
+            "Column identifies its row's thing though it is not declared unique, such as a name -- "
+            "its table's class holds it"
+        ),
+        applies_to=["column"],
+        is_system=True,
+        reason_policy="hidden",  # the tag states its own purpose
+        expires_policy="hidden",  # a declaration about the column, not a countdown
+    ),
     # REQ-2282 (amended 2026-12-01): a prose column is also what the text scanner searches.
     # Bare, it is searched for every entity, glossary term and table and column name;
     # natural_language:<name>[,<name>...] narrows the scan to the entities and terms named. Its
