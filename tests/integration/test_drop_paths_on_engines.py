@@ -125,7 +125,10 @@ async def _cypher(server, query: str) -> dict:
 
 
 async def _labels(server) -> dict[str, str]:
-    """Each table's label as the UI writes it: the sidebar's compound label."""
+    """Each model table's label as the UI writes it: the sidebar's compound label. A system
+    domain's label is no table of this model: the ontology Class a table is grounded in shares its
+    table label where the Class is named for the table (staff's Class "Staff" is Ontology:Staff,
+    REQ-2163), and is read only by its qualified label."""
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         resp = await client.get("/data/graph-schema", headers={"X-Provisa-Role": "org_admin"})
     assert resp.status_code == 200, resp.text
@@ -134,6 +137,7 @@ async def _labels(server) -> dict[str, str]:
             f"{n['domain_label']}:{n['table_label']}" if n["domain_label"] else n["table_label"]
         )
         for n in resp.json()["node_labels"]
+        if not n["system_domain"]
     }
 
 
