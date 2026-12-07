@@ -100,6 +100,9 @@ class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,mi
         # Oracle's spelling: the precision after TIMESTAMP, the zone clause after it.
         plain = expression.copy()
         plain.set("this", exp.DType.TIMESTAMP)
+        # REQ-913: writer -- the dialect generator writes Oracle's TIMESTAMP(p) WITH LOCAL TIME
+        # ZONE once at emission from its type node; SQLGlot's Oracle generator writes
+        # TIMESTAMPLTZ(p), and a type mapping would put the precision after the zone clause.
         return f"{super().datatype_sql(plain)} WITH LOCAL TIME ZONE"
 
 
