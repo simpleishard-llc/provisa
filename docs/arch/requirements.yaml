@@ -99154,7 +99154,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     entity:party whose values are Bob@X.com and bob@x.com, when the party hub is built, then the hub holds one
     party with a stable key, each domain''s own link table maps its row to that key with score 1, a query reaches
     both sources through the hub with no registered relationship, a role that can read only the first domain sees
-    one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh.'
+    one reference and a count of one more, and a link a steward excluded is shown to nobody after the next refresh. (Amended 2026-12-07, maintainer, ANY TERM KIND:) Any term may be made an entity, whatever OWL role it
+    derives: a Class, a Property or an abstract Concept. A Property grounded across many Classes (the name of
+    a person, carried by customers, employees and contacts) is still an entity, its instances being the
+    values its grounded columns hold. Make an entity is never restricted to Class terms.'
 
 - id: REQ-2282
   status: accepted
