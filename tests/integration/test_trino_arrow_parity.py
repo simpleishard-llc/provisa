@@ -37,7 +37,7 @@ from provisa.executor.trino_flight import (
     execute_trino_flight,
     execute_trino_flight_sync,
 )
-from tests.bound_statements import authored, trino_bound
+from tests.bound_statements import authored, malformed, trino_bound
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -266,7 +266,9 @@ def test_errors_arrive_by_trinos_name(trino_conn, flight_conn, sql):
     with pytest.raises(trino.exceptions.TrinoQueryError) as theirs:
         _via_trino_client(trino_conn, sql)
     with pytest.raises(FederationError) as ours:
-        execute_trino_flight(flight_conn, authored(sql, "trino"), context=_CONTEXT)
+        # Text no parser reads is carried as SQLGlot keeps an unparsed statement (REQ-913).
+        statement = malformed(sql, "trino") if "FROMM" in sql else authored(sql, "trino")
+        execute_trino_flight(flight_conn, statement, context=_CONTEXT)
     assert ours.value.error_name == theirs.value.error_name
     assert ours.value.error_type == theirs.value.error_type
     assert ours.value.message == theirs.value.message

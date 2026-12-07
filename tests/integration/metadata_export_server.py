@@ -69,11 +69,11 @@ MEMBER_TTL = 3600
 GLOSSARY_TERM = "customer"
 GLOSSARY_DEFINITION = "A person or company that has placed at least one order."
 # REQ-2141/REQ-1389: a Class term grounded in the orders table, whose key orders.id puts its ref
-# on that Class (KEYS ON THE CLASS). Beside it, GLOSSARY_TERM is the Property orders.customer_id
-# derives; customers has no Class, so its key customers.id grounds that Property too. Each catalog
-# receives five assignments: the Class to orders and orders.id, the Property to customer_id,
-# customers.id, and customers.name (REQ-1387 amended 2026-12-01: name-like columns fold onto the
-# class term — customers.name normalizes to "customer" in its table context).
+# on that Class (KEYS ON THE CLASS). GLOSSARY_TERM is the Class the keyed customers table proposes
+# (TABLE PROPOSALS): it holds customers, its key customers.id, orders.customer_id (a <concept>_id
+# column whose concept is that Class's, amended 2026-12-02) and customers.name (REQ-1387 amended
+# 2026-12-01: name-like columns fold onto the class term). A catalog assigning terms to tables and
+# columns receives six assignments.
 CLASS_TERM = "order"
 CLASS_DEFINITION = "A customer's request to buy, placed once."
 # A view over orders, a member too: its column lineage is what a target's lineage holds.
@@ -328,6 +328,11 @@ def model_config(
     }
     if not with_view:
         config["tables"] = [t for t in config["tables"] if t["table_name"] != VIEW]
+        # A product lists only registered members (REQ-1634): without the view, not the view.
+        for product_config in config["data_products"]:
+            product_config["tables"] = [
+                t for t in product_config["tables"] if t != f"__derived__.views.{VIEW}"
+            ]
     return config
 
 

@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from provisa.api.metadata_export.provider import (
@@ -93,6 +94,21 @@ structure {PRODUCT_FORM} {{
     documentation: String
 }}
 """
+
+
+_FIELD = re.compile(r"^\s*(\w+)\s*:\s*(\w+)\s*$", re.MULTILINE)
+
+
+def form_fields(smithy: str) -> frozenset[tuple[str, str]]:
+    """The fields, name and type, a form type's Smithy model defines."""
+    return frozenset(_FIELD.findall(smithy))
+
+
+def _table_form_revision(asset_type: dict[str, Any]) -> str | None:
+    """The ``ProvisaTableForm`` revision the asset type ``asset_type`` names, or None when it
+    names no such form (an asset type created without it is revised like an outdated one)."""
+    entry = asset_type["formsOutput"].get(TABLE_FORM)
+    return None if entry is None else entry["typeRevision"]
 
 
 def table_form(table: "TableAsset", environment: "EnvironmentStage | None") -> dict[str, Any]:
@@ -218,28 +234,39 @@ class DataZoneExport(MetadataExport):  # REQ-2118
         return {"domainIdentifier": self._config.datazone_domain_id}
 
     def _form_revision(self, client: Any, name: str, model: str) -> str:
-        """The latest revision of the form type ``name``, created from ``model`` when absent."""
+        """The revision of the form type ``name`` that has ``model``'s fields: the latest one
+        when it has them, else a new revision created from ``model`` (CreateFormType on an
+        existing name adds a revision). A form type created by an earlier Provisa lacks the
+        fields added since (REQ-2261's environment and stage), and DataZone refuses a form whose
+        content names a field its type does not define."""
         try:
-            return client.get_form_type(**self._scope(), formTypeIdentifier=name)["revision"]
+            found = client.get_form_type(**self._scope(), formTypeIdentifier=name)
         except client.exceptions.ResourceNotFoundException:
-            created = client.create_form_type(
-                **self._scope(),
-                name=name,
-                model={"smithy": model},
-                owningProjectIdentifier=self._config.datazone_project_id,
-                status="ENABLED",
-            )
-            return created["revision"]
+            found = None
+        if found is not None and form_fields(found["model"]["smithy"]) == form_fields(model):
+            return found["revision"]
+        created = client.create_form_type(
+            **self._scope(),
+            name=name,
+            model={"smithy": model},
+            owningProjectIdentifier=self._config.datazone_project_id,
+            status="ENABLED",
+        )
+        return created["revision"]
 
     def _types(self, client: Any) -> dict[str, str]:
-        """The Provisa form and asset types' revisions, each created when absent."""
+        """The Provisa form and asset types' revisions, each created when absent or outdated."""
         table_form_rev = self._form_revision(client, TABLE_FORM, TABLE_FORM_MODEL)
         product_form_rev = self._form_revision(client, PRODUCT_FORM, PRODUCT_FORM_MODEL)
         try:
-            table_type_rev = client.get_asset_type(**self._scope(), identifier=TABLE_TYPE)[
-                "revision"
-            ]
+            found = client.get_asset_type(**self._scope(), identifier=TABLE_TYPE)
         except client.exceptions.ResourceNotFoundException:
+            found = None
+        # The asset type names the form revision its assets carry: a revised form type revises
+        # the asset type too (CreateAssetType on an existing name adds a revision).
+        if found is not None and _table_form_revision(found) == table_form_rev:
+            table_type_rev = found["revision"]
+        else:
             table_type_rev = client.create_asset_type(
                 **self._scope(),
                 name=TABLE_TYPE,
