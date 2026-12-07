@@ -10,7 +10,7 @@
 
 import { ApolloClient, InMemoryCache, HttpLink, ApolloLink } from "@apollo/client";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
-import { map } from "rxjs/operators";
+import { finalize, map } from "rxjs/operators";
 import { currentBearer, ENV_HEADER, ORG_HEADER, selectedEnv } from "./lib/authFetch";
 import { currentActingRoles, ROLE_HEADER } from "./lib/actingRole";
 import { getStored, removeStored, setStored, storageKey, storageScope } from "./lib/browserStorage";
@@ -116,15 +116,45 @@ export function adoptCacheScope(scope: string): Promise<unknown> {
   return modelReplaced();
 }
 
+// The snapshot writes (and deletes), serialized: idbSet is asynchronous and the interval does not
+// wait for it, so two writes of a multi-megabyte extract could otherwise overlap on every tick.
+let persisting: Promise<void> = Promise.resolve();
+
+// The server's model has changed, or a write that may change it was sent (a mutation, or a schema
+// version that advanced), and the active queries have not been read again since: the cache holds
+// the model as it was before. While this is set the snapshot on disk is dropped and none is written,
+// so a reload in that window (a save, then a navigation, before the refetch has landed) starts from
+// the server, not from the pre-save values the edit forms would initialize from (#98). The mark is
+// also kept in localStorage, written synchronously: a navigation can cut off the asynchronous
+// IndexedDB delete, and the next load then refuses the snapshot by the mark. It clears when a
+// refetch of the active queries lands.
+const SNAPSHOT_STALE_KEY = "apollo-cache-stale";
+let snapshotStale = false;
+
+function markSnapshotStale(): void {
+  snapshotStale = true;
+  setStored(SNAPSHOT_STALE_KEY, "1", { global: true });
+  void dropPersistedCache();
+}
+
+function snapshotFresh(): void {
+  snapshotStale = false;
+  removeStored(SNAPSHOT_STALE_KEY, { global: true });
+}
+
 /** Discard the persisted snapshot in both stores. The localStorage removal is not dead code: the
  * snapshot lived there until the move to IndexedDB, and a browser that ran the previous build
  * still holds that entry — several megabytes of the origin's 5 MB budget, charged to every other
  * feature that stores anything, until something deletes it. */
 function dropPersistedCache(): Promise<void> {
   removeStored(CACHE_KEY, { global: true });
-  return idbDel(CACHE_KEY).catch((e: unknown) => {
-    console.warn("Failed to discard the persisted Apollo cache:", e);
-  });
+  // Chained behind any snapshot write in flight, so that write cannot land after the delete.
+  persisting = persisting.then(() =>
+    idbDel(CACHE_KEY).catch((e: unknown) => {
+      console.warn("Failed to discard the persisted Apollo cache:", e);
+    }),
+  );
+  return persisting;
 }
 
 // Afterware: read X-Schema-Version from every /admin/graphql response.
@@ -140,6 +170,8 @@ function dropPersistedCache(): Promise<void> {
 // flight schedule exactly one follow-up storm, so the final state is always fetched.
 let _refetchTimer: ReturnType<typeof setTimeout> | null = null;
 let _refetchInFlight = false;
+// Mutations sent and not yet ended (see schemaVersionLink).
+let _writesInFlight = 0;
 function _scheduleActiveRefetch() {
   if (_refetchTimer !== null) return;
   _refetchTimer = setTimeout(() => {
@@ -164,14 +196,35 @@ function _scheduleActiveRefetch() {
     // would otherwise surface as an uncaught page error.
     client
       .refetchQueries({ include: "active" })
+      .then(() => {
+        // The cache now holds the changed model, unless a newer change is already queued.
+        if (_refetchTimer === null && _writesInFlight === 0) snapshotFresh();
+      })
       .catch(() => {})
       .finally(() => {
         _refetchInFlight = false;
       });
   }, 300);
 }
-const schemaVersionLink = new ApolloLink((operation, forward) =>
-  forward(operation).pipe(
+const schemaVersionLink = new ApolloLink((operation, forward) => {
+  // A write may change the model the cache holds: the snapshot is stale from the moment it is sent
+  // until the active queries are read again after it.
+  const writes = operation.query.definitions.some(
+    (d) => d.kind === "OperationDefinition" && d.operation === "mutation",
+  );
+  const tracked = writes && typeof window !== "undefined";
+  if (tracked) {
+    markSnapshotStale();
+    _writesInFlight += 1;
+  }
+  return forward(operation).pipe(
+    // Read again once the write has ended, answered or not: a refetch that lands while it is still
+    // running reads the model from before it.
+    finalize(() => {
+      if (!tracked) return;
+      _writesInFlight -= 1;
+      _scheduleActiveRefetch();
+    }),
     map((response) => {
       if (typeof window === "undefined") return response;
       const ctx = operation.getContext();
@@ -180,14 +233,15 @@ const schemaVersionLink = new ApolloLink((operation, forward) =>
       const stored = getStored(SCHEMA_VERSION_KEY, { global: true });
       if (stored !== null && stored !== version) {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
+        markSnapshotStale();
         _scheduleActiveRefetch();
       } else if (stored === null) {
         setStored(SCHEMA_VERSION_KEY, version, { global: true });
       }
       return response;
     }),
-  ),
-);
+  );
+});
 
 export const client = new ApolloClient({
   ssrMode: typeof window === "undefined",
@@ -221,6 +275,12 @@ export const cacheRestored: Promise<void> =
     ? Promise.resolve()
     : idbGet<{ version: string; scope: string; data: unknown }>(CACHE_KEY)
         .then((stored) => {
+          // Saved before a write whose refetch had not landed when the page was left: it holds
+          // the model as it was before the write.
+          if (getStored(SNAPSHOT_STALE_KEY, { global: true }) !== null) {
+            snapshotFresh();
+            return dropPersistedCache();
+          }
           if (stored === undefined) return;
           if (stored.version !== CACHE_VERSION) return dropPersistedCache();
           restoredScope = stored.scope;
@@ -240,25 +300,25 @@ if (typeof window !== "undefined") {
   // IndexedDB's quota is far larger than the localStorage budget this used to exhaust, but it is
   // still a quota: a full disk raises QuotaExceededError here too.
   let persistIntervalId: ReturnType<typeof setInterval> | null = null;
-  let persisting: Promise<void> = Promise.resolve();
   const persist = () => {
-    // Serialized: idbSet is asynchronous and the interval does not wait for it, so two writes of a
-    // multi-megabyte extract could otherwise overlap on every tick.
     // REQ-2008: saved with the scope it holds; nothing is saved before a scope is bound.
     if (storageScope() === null) return persisting;
     const scope = storageKey("");
     persisting = persisting.then(() =>
-      idbSet(CACHE_KEY, { version: CACHE_VERSION, scope, data: cache.extract() }).catch(
-        (e: unknown) => {
-          if (persistIntervalId !== null) clearInterval(persistIntervalId);
-          document.removeEventListener("visibilitychange", flushIfHidden);
-          void dropPersistedCache();
-          console.warn(
-            "Apollo cache snapshot could not be persisted; disabled for this session:",
-            e,
-          );
-        },
-      ),
+      // Checked when the write runs, not when it is queued: a change seen in between wins.
+      snapshotStale
+        ? undefined
+        : idbSet(CACHE_KEY, { version: CACHE_VERSION, scope, data: cache.extract() }).catch(
+            (e: unknown) => {
+              if (persistIntervalId !== null) clearInterval(persistIntervalId);
+              document.removeEventListener("visibilitychange", flushIfHidden);
+              void dropPersistedCache();
+              console.warn(
+                "Apollo cache snapshot could not be persisted; disabled for this session:",
+                e,
+              );
+            },
+          ),
     );
     return persisting;
   };
