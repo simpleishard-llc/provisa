@@ -133,6 +133,7 @@ describe("the ontology's AI assistants ask for the selected domains", () => {
       <TermEditForm
         term={TERM}
         otherTermOptions={[]}
+        classTermIds={new Set()}
         relTypeOptions={[]}
         kindOptions={[]}
         memberOptions={[]}

@@ -119,19 +119,6 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
   if (Object.keys(patch).length > 0)
     out.push({ field: "fields", run: () => updateGlossaryTerm(term.id, patch) });
 
-  for (const c of draft.claims)
-    out.push({
-      field: "columns",
-      moveTo: term.id,
-      run: async (resolve) => {
-        await moveGlossaryRef({
-          table_id: c.table_id,
-          column_name: c.column_name,
-          to_term_id: term.id,
-          ...resolve,
-        });
-      },
-    });
   for (const ref of term.refs) {
     const to = draft.moves[columnKey(ref.table_id, ref.column_name)];
     if (to === undefined) continue;
@@ -172,6 +159,21 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
   for (const id of tables)
     if (!draft.tables.includes(id))
       out.push({ field: "tables", run: () => ungroundTermTable(term.id, id) });
+  // After the groundings: a claimed identifier column is taken only by a term that is a class
+  // (REQ-2141 amended 2026-12-07), and an attribute column only by one that is not.
+  for (const c of draft.claims)
+    out.push({
+      field: "columns",
+      moveTo: term.id,
+      run: async (resolve) => {
+        await moveGlossaryRef({
+          table_id: c.table_id,
+          column_name: c.column_name,
+          to_term_id: term.id,
+          ...resolve,
+        });
+      },
+    });
 
   const held = term.command_refs.map(commandColumnKey);
   for (const key of draft.commandColumns)
