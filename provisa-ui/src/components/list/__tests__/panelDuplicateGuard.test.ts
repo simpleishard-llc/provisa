@@ -57,6 +57,11 @@ const STATED_EXCEPTIONS: Readonly<Record<string, string>> = {
     "Ontology import review: the panel is an import's review (Apply, Discard); its pencil edits " +
     "one proposed item of the import, an object that exists only inside the review. An import is " +
     "made by uploading a file, not by a create form a copy could fill.",
+  "pages/context/EntityPanel.tsx":
+    "Context › Entities (and a term's Entity tab): an entity is a kind of term, made from its " +
+    "term's panel on the Ontology page (TermEntityAction, by term id), never from a create form " +
+    "on the Entities page (REQ-2281). Its name is its term's, so a copy would need another term; " +
+    "there is no entity create form to open prefilled.",
 };
 
 function sources(dir: string): string[] {
