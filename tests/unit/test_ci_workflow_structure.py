@@ -2774,9 +2774,29 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     assert 'core_images_amd64_manifest_name=provisa-core-images-amd64-${TAG}.sha256"' in action
     # Dispatchable on its own, on the assets of a named dry run.
     dispatch = workflow[True]["workflow_dispatch"]["inputs"]
-    assert set(dispatch) == {"version", "run_id"}
-    assert all(spec["required"] for spec in dispatch.values())
+    assert set(dispatch) == {"version", "run_id", "overlay_python"}
+    assert dispatch["version"]["required"] and dispatch["run_id"]["required"]
     assert set(workflow[True]["workflow_call"]["inputs"]) == {"version", "publish"}
+
+
+def test_a_dispatch_can_prove_a_python_fix_on_a_prior_runs_assets():
+    """A release fix is proven by installing an earlier dry run's assets with only the dispatched
+    ref's changed provisa/*.py files over its provisa wheel (maintainer 2026-12-06: do not rebuild
+    every asset). Off by default and never on the called leg; anything else changed under
+    provisa/ is refused, and the wheel's RECORD is rewritten by `wheel pack`."""
+    workflow = yaml.safe_load(_INSTALL_LEG.read_text())
+    spec = workflow[True]["workflow_dispatch"]["inputs"]["overlay_python"]
+    assert spec["type"] == "boolean" and spec["default"] is False
+    steps = _install_job()["steps"]
+    runs = [str(s.get("run", "")) for s in steps]
+    (overlay,) = [i for i, s in enumerate(steps) if "overlay" in str(s.get("name", "")).lower()]
+    assert steps[overlay]["if"] == "inputs.run_id != '' && inputs.overlay_python"
+    laid_out = next(i for i, r in enumerate(runs) if "provisa-trino-plugins-${VERSION}" in r)
+    install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
+    assert laid_out < overlay < install
+    body = runs[overlay]
+    assert "--diff-filter=DR" in body and "grep -v '\\.py$'" in body
+    assert "wheel unpack" in body and "wheel pack" in body
 
 
 def test_the_install_leg_authenticates_install_host_through_sudo():
