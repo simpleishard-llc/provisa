@@ -21,10 +21,15 @@ from provisa.api.data.action_exec import invoke_tracked_function
 from provisa.cypher.command_call import CommandCallRefused, parse_command_call
 from provisa.security.rights import Capability
 from provisa.executor.result import QueryResult
+from tests.bound_statements import Binds
 
 
-class _FakePools:
+class _FakePools(Binds):
+    """A stand-in pool over a PostgreSQL source: it runs a statement written for its driver
+    (REQ-913), as ``SourcePool.execute`` does."""
+
     def __init__(self, connected=True, result=None):
+        super().__init__("postgresql")
         self._connected = connected
         self._result = result or QueryResult(
             rows=[(1, "ada")], column_names=["id", "name"], column_types=["integer", "text"]
@@ -34,8 +39,8 @@ class _FakePools:
     def has(self, src_id):
         return self._connected
 
-    async def execute(self, src_id, sql, params):
-        self.calls.append((src_id, sql, params))
+    async def execute(self, src_id, statement):
+        self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 
 
@@ -83,7 +88,7 @@ async def test_an_assigned_role_with_write_calls_and_builds_sql():
     assert rows == [{"id": 1, "name": "ada"}]
     src, sql, params = st.source_pools.calls[0]
     assert src == "s1"
-    assert sql == 'SELECT * FROM "public"."create_order"($1, $2)'
+    assert sql == 'SELECT * FROM "public"."create_order"(%(p1)s, %(p2)s)'
     assert params == [7, "x"]
 
 

@@ -27,6 +27,7 @@ import pytest
 
 from provisa.executor.trino_flight import create_flight_connection
 from provisa.pgwire._pipeline import _engine_session_hints
+from tests.bound_statements import authored
 from tests.zaychik_double import trino_backend
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
@@ -56,7 +57,11 @@ def state():
 def _run(state, hints: dict[str, str], sql: str = "SELECT 1"):
     state.source_federation_hints = {"mongo": hints}
     plan_hints = _engine_session_hints(state, ("mongo",), None, sql, writes=False)
-    result = trino_backend().execute_sync(state, sql, session_hints=plan_hints).materialize()
+    result = (
+        trino_backend()
+        .execute_sync(state, authored(sql, "trino"), session_hints=plan_hints)
+        .materialize()
+    )
     return plan_hints or {}, result
 
 

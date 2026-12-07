@@ -25,10 +25,15 @@ import provisa.executor.function_dispatch as fd
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.executor.result import QueryResult
+from tests.bound_statements import Binds
 
 
-class _FakePools:
+class _FakePools(Binds):
+    """A stand-in pool over a PostgreSQL source: it runs a statement written for its driver
+    (REQ-913), as ``SourcePool.execute`` does."""
+
     def __init__(self, connected=True):
+        super().__init__("postgresql")
         self._connected = connected
         self._result = QueryResult(
             rows=[(1, "ada"), (2, "grace")],
@@ -39,7 +44,7 @@ class _FakePools:
     def has(self, _src_id):
         return self._connected
 
-    async def execute(self, _src_id, _sql, _params):
+    async def execute(self, _src_id, _statement):
         return self._result
 
 
