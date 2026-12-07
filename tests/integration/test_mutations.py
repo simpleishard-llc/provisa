@@ -160,7 +160,9 @@ class TestInsertMutation:
         assert m.mutation_type == "insert"
 
         try:
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # INSERT ... RETURNING returns the inserted row
             assert len(result.rows) == 1
 
@@ -204,7 +206,9 @@ class TestInsertMutation:
             m = mutations[0]
             assert m.mutation_type == "update"
 
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # UPDATE ... RETURNING returns updated rows
             assert len(result.rows) >= 1
             amount_idx = result.column_names.index("amount")
@@ -243,7 +247,9 @@ class TestInsertMutation:
         m = mutations[0]
         assert m.mutation_type == "delete"
 
-        result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+        result = await execute_direct(
+            mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+        )
         # DELETE ... RETURNING * returns deleted rows
         assert len(result.rows) >= 1
 
@@ -288,7 +294,9 @@ class TestInsertMutation:
             assert "ON CONFLICT" in m.sql
             assert "DO UPDATE" in m.sql
 
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # RETURNING clause returns the upserted row
             assert len(result.rows) >= 1
         finally:
@@ -320,7 +328,9 @@ class TestInsertMutation:
         )
         governed = apply_governance(sql, gov, {}, [cid, pid, 55.55])
         try:
-            result = await execute_direct(mut_pool, "sales-pg", governed, [cid, pid, 55.55])
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", governed, [cid, pid, 55.55])
+            )
             assert len(result.rows) == 1
             assert result.rows[0][result.column_names.index("region")] == _TEST_REGION
         finally:

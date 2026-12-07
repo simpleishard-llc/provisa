@@ -32,9 +32,17 @@ pytest.importorskip("clickhouse_connect", reason="clickhouse-connect required")
 _HOST = os.environ.get("CLICKHOUSE_HOST")
 
 from provisa.executor.pool import SourcePool  # noqa: E402
+from tests.bound_statements import authored  # noqa: E402
 
 _SID = "ch_src_e2e"
 _TABLE = "provisa_src_e2e_widgets"
+
+
+def _ch(sql: str):
+    """The test's own ClickHouse SQL, written from its tree for the DIRECT driver (REQ-913)."""
+    from provisa.executor.drivers.clickhouse import ClickHouseDriver
+
+    return authored(sql, "clickhouse", ClickHouseDriver.bind_style)
 
 
 def _port() -> int:
@@ -77,7 +85,7 @@ async def test_clickhouse_named_source_reads_through_source_pool(seeded):
     assert pool.has(_SID)
     assert pool.dialect_for(_SID) == "clickhouse"
     driver = pool.get(_SID)
-    result = await driver.execute(f"SELECT id, name FROM {seeded} ORDER BY id")
+    result = await driver.execute(_ch(f"SELECT id, name FROM {seeded} ORDER BY id"))
     assert result.column_names == ["id", "name"]
     assert result.rows == [(1, "a"), (2, "b"), (3, "c")]
     await driver.close()
@@ -118,7 +126,7 @@ def test_concurrent_requests_on_one_worker_each_get_their_own_session(seeded):
             with connection_loop() as cl:
                 # sleep() keeps each statement in flight long enough to overlap the others
                 results[i] = cl.run(
-                    pool.execute(_SID, f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}")
+                    pool.execute(_SID, _ch(f"SELECT count() AS n, sleep(0.5) AS s FROM {seeded}"))
                 )
         except BaseException as exc:
             errors.append(exc)
@@ -170,7 +178,7 @@ async def test_a_result_is_read_as_arrow_with_the_servers_types():
 
     driver = await _driver(_port())
     try:
-        result = await driver.execute(_TYPED_SQL)
+        result = await driver.execute(_ch(_TYPED_SQL))
         assert isinstance(result, ArrowResult)
         schema = result.table.schema
         assert pa.types.is_decimal(schema.field("amount").type)
@@ -185,11 +193,11 @@ async def test_a_result_is_read_as_arrow_with_the_servers_types():
             )
         ]
 
-        empty = await driver.execute(f"SELECT * FROM ({_TYPED_SQL}) WHERE 0")
+        empty = await driver.execute(_ch(f"SELECT * FROM ({_TYPED_SQL}) WHERE 0"))
         assert empty.column_names == ["id", "amount", "at", "tags"]
         assert empty.rows == []
 
-        stream = await driver.open_stream("SELECT number AS n FROM numbers(5)")
+        stream = await driver.open_stream(_ch("SELECT number AS n FROM numbers(5)"))
         try:
             batch = await stream.fetch_arrow()
             assert stream.column_names == ["n"]
@@ -242,7 +250,9 @@ async def test_nonutf8_string_direct_reads_as_bytes_not_text():
         )
         driver = await _driver(_port())
         try:
-            result = await driver.execute(f"SELECT id, raw, name FROM {_TABLE_NUB} ORDER BY id")
+            result = await driver.execute(
+                _ch(f"SELECT id, raw, name FROM {_TABLE_NUB} ORDER BY id")
+            )
             assert result.column_names == ["id", "raw", "name"]
             rows = result.rows
             assert len(rows) == 1
@@ -320,7 +330,7 @@ async def test_a_result_read_as_arrow_holds_the_row_reads_values(seeded):
         autogenerate_session_id=False,
     )
     try:
-        result = await driver.execute(_PARITY_SQL)
+        result = await driver.execute(_ch(_PARITY_SQL))
         rows = client.query(_PARITY_SQL)
     finally:
         client.close()

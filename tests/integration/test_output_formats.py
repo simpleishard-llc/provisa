@@ -76,7 +76,7 @@ async def _fetch_orders(source_pool):
     result = await execute_direct(
         source_pool,
         "test-pg",
-        'SELECT "id", "amount" FROM "public"."orders" LIMIT 5',
+        source_pool.bound("test-pg", 'SELECT "id", "amount" FROM "public"."orders" LIMIT 5', ()),
     )
     return result
 

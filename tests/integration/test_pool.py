@@ -74,7 +74,7 @@ class TestSourcePool:
     async def test_execute(self, pool_params):
         sp = SourcePool()
         await sp.add("src", **pool_params)
-        result = await sp.execute("src", "SELECT 1 AS n")
+        result = await sp.execute("src", sp.bound("src", "SELECT 1 AS n", ()))
         assert result.rows == [(1,)]
         assert result.column_names == ["n"]
         await sp.close_all()

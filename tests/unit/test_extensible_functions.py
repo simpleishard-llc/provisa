@@ -24,6 +24,7 @@ import provisa.executor.function_dispatch as fd
 from provisa.executor.function_dispatch import dispatch_function
 from provisa.otel_compat import MemoryUdfTraceSink
 from provisa.executor.result import QueryResult
+from tests.bound_statements import Binds
 from tests.served_names import served_names
 
 
@@ -33,8 +34,12 @@ def host_code_allowed(monkeypatch):
     monkeypatch.setenv("PROVISA_COMMANDS_ALLOW_HOST_CODE", "true")
 
 
-class _FakePools:
+class _FakePools(Binds):
+    """A stand-in pool over a PostgreSQL source: it runs a statement written for its driver
+    (REQ-913), as ``SourcePool.execute`` does."""
+
     def __init__(self, connected=True, result=None):
+        super().__init__("postgresql")
         self._connected = connected
         self._result = result or QueryResult(
             rows=[(1, "ada")], column_names=["id", "name"], column_types=["integer", "text"]
@@ -44,8 +49,8 @@ class _FakePools:
     def has(self, _src_id):
         return self._connected
 
-    async def execute(self, src_id, sql, params):
-        self.calls.append((src_id, sql, params))
+    async def execute(self, src_id, statement):
+        self.calls.append((src_id, statement.text, list(statement.values)))
         return self._result
 
 
@@ -114,8 +119,39 @@ async def test_source_procedure_builds_sql():
     assert rows == [{"id": 1, "name": "ada"}]
     src, sql, params = st.source_pools.calls[0]
     assert src == "s1"
-    assert sql == 'SELECT * FROM "public"."create_order"($1, $2)'
+    assert sql == 'SELECT * FROM "public"."create_order"(%(p1)s, %(p2)s)'
     assert params == [7, "x"]
+
+
+class _RecordingDriver:
+    """A connected PostgreSQL driver that records the statement it is handed."""
+
+    from provisa.transpiler.bind_style import PYFORMAT as bind_style
+
+    def __init__(self) -> None:
+        self.ran: list = []
+
+    async def execute(self, statement):
+        self.ran.append(statement)
+        return QueryResult(rows=[(1, "ada")], column_names=["id", "name"])
+
+
+@pytest.mark.asyncio
+async def test_source_procedure_runs_through_the_source_pool_terminal():
+    """REQ-913: the call reaches the real ``SourcePool.execute(source_id, statement)`` as one
+    statement written for the source's driver, its arguments bound beside it."""
+    from provisa.executor.pool import SourcePool
+
+    pool = SourcePool()
+    driver = _RecordingDriver()
+    await pool.add_driver("s1", driver, "postgres")
+    st = _state(pools=pool)
+    fn = _fn(schema_name='odd"schema', function_name="create_order")
+    rows = await dispatch_function(fn, {"a0": 7, "a1": "x"}, st, "ops")
+    assert rows == [{"id": 1, "name": "ada"}]
+    (statement,) = driver.ran
+    assert statement.text == 'SELECT * FROM "odd""schema"."create_order"(%(p1)s, %(p2)s)'
+    assert statement.parameters == {"p1": 7, "p2": "x"}
 
 
 # ---- script kind -----------------------------------------------------------

@@ -32,7 +32,7 @@ import functools
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any, ClassVar
+from typing import Any, ClassVar, cast
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
@@ -67,6 +67,8 @@ class BindStyle:
     PostgreSQL): each parameter is written by the dialect's own generator, the values a list.
     ``tree`` is set for a driver that reads the statement as a tree (``TREE``): the statement it
     gets carries a copy of the written tree (:attr:`BoundStatement.tree`) beside its values.
+    ``by_value`` is set for a style whose placeholder is written from its value (ClickHouse's
+    ``{pN:Type}``, the type named for the value).
 
     The escapes are written only into a statement written with values: a driver runs a statement
     with none as its text, unformatted (:meth:`BoundStatement.args`)."""
@@ -82,6 +84,15 @@ class BindStyle:
     inline: bool = False
     own: bool = False
     tree: bool = False
+    by_value: bool = False
+
+    @property
+    def writes_values(self) -> bool:
+        """Whether a statement's text depends on its values, not only on how many there are: a
+        value written as a literal (``inline``, ``literal``) or a placeholder written from its
+        value (``by_value``). Every other style's statement is written once for its tree and
+        count of values (:func:`written_once`)."""
+        return self.inline or self.literal is not None or self.by_value
 
 
 def _pyformat(n: int, _value: object) -> str:  # object-ok: any bound value
@@ -157,7 +168,7 @@ def clickhouse_typed(type_of: Callable[[object], str]) -> BindStyle:
     def typed(n: int, value: object) -> str:  # object-ok: any bound value
         return f"{{p{n}:{type_of(value)}}}"
 
-    return BindStyle("clickhouse", positional=False, placeholder=typed)
+    return BindStyle("clickhouse", positional=False, placeholder=typed, by_value=True)
 
 
 @functools.cache
@@ -638,6 +649,48 @@ def bound_text(
         return BoundStatement(text, (), None)  # the values are written into the text
     kept = None if copy is None else _parameter_nodes(copy)
     return BoundStatement(text, binding.values, style if binding.values else None, tree=kept)
+
+
+@dataclass(frozen=True)
+class Written:
+    """A statement written for a style that writes no value into its text
+    (:attr:`BindStyle.writes_values` false), for ``count`` values: each request's values are
+    bound into it (:meth:`bind`) without writing it again (REQ-913, REQ-1877). ``order`` is, for a
+    positional style, the index of the value each placeholder binds, in the order the text holds
+    them; None for a style binding by number."""
+
+    text: str
+    style: BindStyle
+    count: int
+    order: tuple[int, ...] | None
+
+    def bind(self, values: Sequence[object]) -> BoundStatement:  # object-ok: any bound value
+        """The statement with ``values`` (``count`` of them, ``$1`` first) bound, as
+        :func:`bound_text` writes it with them."""
+        given = tuple(values)
+        if len(given) != self.count:
+            raise ParametersDoNotFit(
+                f"{len(given)} value(s) given to a statement written for {self.count}"
+            )
+        if self.order is None:
+            return BoundStatement(self.text, given, self.style if given else None)
+        ordered = tuple(given[i] for i in self.order)
+        return BoundStatement(self.text, ordered, self.style if ordered else None)
+
+
+def written_once(
+    tree: exp.Expr, dialect: str, identify: bool, style: BindStyle, count: int
+) -> Written:
+    """``tree`` written in ``dialect`` for ``style`` and ``count`` values, the values left to
+    bind (:meth:`Written.bind`). The text of such a style is a function of the tree and the count
+    alone, so it is written with each value standing for its own index. The tree is the caller's
+    and is written in place, as :func:`bound_text` writes it."""
+    if style.writes_values or style.tree:
+        raise TypeError(f"a {style.name} statement is written with its values, per request")
+    bound = bound_text(tree, dialect, identify, style, range(count))
+    # A positional render's values are the indices it was given, in the order the text binds them.
+    order = cast("tuple[int, ...]", bound.values) if style.positional else None
+    return Written(bound.text, style, count, order)
 
 
 def _parameter_nodes(tree: exp.Expr) -> exp.Expr:

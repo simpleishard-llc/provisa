@@ -158,7 +158,9 @@ class TestRLSExecution:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'us-east'"})
         compiled_rls = governed_for_role(compiled.sql, ctx, "analyst", rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", compiled_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled_rls, compiled.params)
+        )
 
         assert result.rows, "Expected at least one us-east row in test data"
         region_idx = _col_index(result, "region")
@@ -175,7 +177,9 @@ class TestRLSExecution:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'nonexistent-region-xyz'"})
         compiled_rls = governed_for_role(compiled.sql, ctx, "analyst", rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", compiled_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled_rls, compiled.params)
+        )
 
         assert result.rows == [], f"Expected empty result but got {len(result.rows)} rows"
 
@@ -187,7 +191,9 @@ class TestRLSExecution:
         # The role's effective filter on the table: both rules, ANDed.
         rls = RLSContext(rules={ORDERS_TABLE_ID: "(region = 'us-east') AND (amount > 0)"})
         governed = governed_for_role(compiled.sql, ctx, "analyst", rls=rls)
-        result = await execute_direct(source_pool, "test-pg", governed, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", governed, compiled.params)
+        )
 
         region_idx = _col_index(result, "region")
         amount_idx = _col_index(result, "amount")
@@ -206,8 +212,12 @@ class TestRLSExecution:
         # No rule on the table: the governed relation reads every row (REQ-039).
         assert sqlglot.parse_one(compiled_no_rls, dialect="postgres").find(exp.Where) is None
 
-        result_all = await execute_direct(source_pool, "test-pg", compiled.sql, [])
-        result_rls = await execute_direct(source_pool, "test-pg", compiled_no_rls, [])
+        result_all = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled.sql, [])
+        )
+        result_rls = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled_no_rls, [])
+        )
 
         assert len(result_all.rows) == len(result_rls.rows)
 
@@ -223,7 +233,9 @@ class TestRLSExecution:
         rls = RLSContext(rules={ORDERS_TABLE_ID: filter_expr})
         compiled_rls = governed_for_role(compiled.sql, ctx, "analyst", rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", compiled_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled_rls, compiled.params)
+        )
 
         region_idx = _col_index(result, "region")
         for row in result.rows:
@@ -240,7 +252,9 @@ class TestRLSExecution:
         rls = RLSContext(rules={ORDERS_TABLE_ID: "region = 'us-east'"})
         compiled_rls = governed_for_role(compiled.sql, ctx, "analyst", rls=rls)
 
-        result = await execute_direct(source_pool, "test-pg", compiled_rls, compiled.params)
+        result = await execute_direct(
+            source_pool, "test-pg", source_pool.bound("test-pg", compiled_rls, compiled.params)
+        )
 
         assert "region" in result.column_names
         region_idx = _col_index(result, "region")

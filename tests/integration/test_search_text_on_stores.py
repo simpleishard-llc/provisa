@@ -226,6 +226,7 @@ def _teardown(engine: Engine) -> None:
 )
 def built(request, tmp_path_factory):
     """The store of one kind, the tables the test tags, and one ``refresh_all`` over them."""
+    from provisa.api import catalog_commands
     from provisa.api.mcp import column_state as column_state_mod
     from provisa.api.mcp import tools
     from provisa.entities.text import scope
@@ -297,7 +298,7 @@ def built(request, tmp_path_factory):
     mp.setattr(scope, "load_targets", load_targets)
     mp.setattr(text_runtime, "declared_keys", declared_keys)
     mp.setattr(column_state_mod, "column_state", state_of)
-    mp.setattr(tools, "_role_governance", lambda _state, role: role)
+    mp.setattr(catalog_commands, "_role_governance", lambda _state, role: role)
     mp.setattr(tools, "resolve_embedding_model", model)
     mp.setattr(providers, "get_provider", lambda name: Provider())
     mp.setattr(_pipeline, "execute_sql_batch", execute_sql_batch)
