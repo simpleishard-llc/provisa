@@ -49,6 +49,7 @@ from provisa.federation.duckdb_quoting import (
     ident,
     lit,
     literal_node,
+    name_node,
     secret_ddl,
     table_node,
 )
@@ -547,6 +548,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self._on_instance(create_schema(catalog, source.schema_name))
         return ident(catalog, source.schema_name, source.table_name)
 
+    def _phys_table(self, source: Any) -> exp.Table:
+        """:meth:`_phys_name` as a table node (the catalog and schema it makes already made)."""
+        return table_node(self._catalog_of(source), source.schema_name, source.table_name)
+
     def attach_source(self, source: Any) -> None:
         """Expose an ATTACH source at its catalog-physical name via the engine's connector."""
         entry = self._engine.resolve(source)  # picks the (duckdb, source_type) connector
@@ -580,7 +585,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         else:  # ATTACH postgres / sqlite / extension source once, then view the remote table
             raw_alias = self._attach_raw(source, details)
             remote_schema = details.get("remote_schema", source.schema_name)
-            remote = ident(raw_alias, remote_schema, source.table_name)
+            remote = table_node(raw_alias, remote_schema, source.table_name)
             # #266: a column named apart from the field it reads (a MongoDB column's path) is
             # exposed under its own name beside the source's.
             # An attach from no table model (the introspection seam's) carries none and keeps
@@ -590,8 +595,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 fields = self._column_fields.get(phys, [])
             else:
                 self._column_fields[phys] = fields
-            renamed = "".join(f", {ident(field)} AS {ident(name)}" for field, name in fields)
-            self._on_instance(f"CREATE OR REPLACE VIEW {phys} AS SELECT *{renamed} FROM {remote}")
+            renamed = [
+                exp.alias_(exp.column(name_node(field)), name_node(name)) for field, name in fields
+            ]
+            view = exp.select(exp.Star(), *renamed).from_(remote)
+            created = exp.Create(
+                this=self._phys_table(source), kind="VIEW", replace=True, expression=view
+            )
+            self._on_instance(_duck_sql(created))
             view = (self._catalog_of(source), source.schema_name, source.table_name)
             self._remote_tables[view] = (raw_alias, remote_schema, source.table_name)
 
@@ -1708,8 +1719,9 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         self.attach_source(source)
         phys = self._phys_name(source)
         # REQ-899: a ClickHouse table has no view at its physical name — DESCRIBE its HTTP read.
+        read = exp.select(exp.Star()).from_(self._phys_table(source))
         target, live_http = self._rewrite_clickhouse_relations(
-            f"SELECT * FROM {phys}", None, deadline_s=request_deadline.remaining(), describe=True
+            _duck_sql(read), None, deadline_s=request_deadline.remaining(), describe=True
         )
         if not live_http:
             target = phys

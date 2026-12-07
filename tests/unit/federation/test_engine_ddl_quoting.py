@@ -771,23 +771,16 @@ _SQL_TEXT = re.compile(
 #: of the module, or a name of the engine's own. (module, function, expression).
 REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
     {
-        # duckdb_extensions.py: an extension name of the registry; the module's repository constant
-        ("duckdb_extensions.py", "load_statement", "extension"),
-        (
-            "duckdb_extensions.py",
-            "load_statement",
-            "repository",
-        ),  # extension_repository(): EXTENSION_REPOSITORIES constant
+        # duckdb_extensions.py: the LOAD writer's identifier nodes, written by the generator
+        ("duckdb_extensions.py", "_load_extension_sql", "self.sql(node, 'this')"),
+        ("duckdb_extensions.py", "_load_extension_sql", "self.sql(repository)"),
         # connector_duckdb.py
         # duckdb_runtime.py
         ("duckdb_runtime.py", "_point_databricks_view", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "_point_databricks_view", "scan_args"),  # the connector's constant
         ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "attach_source", "remote"),  # ident()
-        ("duckdb_runtime.py", "attach_source", "renamed"),  # ident() pairs
         ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
         ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "introspect_columns", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
         ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
         # connector_duckdb.py, PostgreSQL engine classes
@@ -995,8 +988,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         # databricks_store.py
         # delta.py
         # duckdb_extensions.py
-        ("duckdb_extensions.py", "load_staged", "extension"),
-        ("duckdb_extensions.py", "load_staged", "repository"),
         # mail_write.py
         ("mail_write.py", "_insert", "table"),
         ("mail_write.py", "holds", "', '.join(('?' for _ in columns))"),
