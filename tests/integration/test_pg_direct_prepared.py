@@ -20,6 +20,7 @@ from __future__ import annotations
 import asyncio
 import ipaddress
 import os
+import re
 import threading
 import time
 import uuid
@@ -29,7 +30,7 @@ import pytest
 
 from provisa.core import request_deadline
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
-from tests.bound_statements import authored
+from tests.bound_statements import authored, bound
 
 pytestmark = [pytest.mark.integration]
 
@@ -57,6 +58,18 @@ def _pg(sql: str):
     return authored(sql, "postgres", PostgreSQLDriver.bind_style)
 
 
+def _pg_with(sql: str, values: list | None):
+    """The test's own SQL (its values ``$1`` ... ``$N``) written from its tree for the driver with
+    ``values`` (REQ-913)."""
+    return bound(sql, values or (), style=PostgreSQLDriver.bind_style)
+
+
+def _served(sql: str, values: list | None) -> str:
+    """The text the source holds for ``sql`` as the driver sends it: written from its tree, each
+    value the ``$N`` parameter psycopg sends it as."""
+    return re.sub(r"%\(p(\d+)\)s", r"$\1", _pg_with(sql, values).text)
+
+
 _MARKED = "SELECT $1::int + 1 AS n /* provisa-prepared-probe */"
 _COUNT = (
     "SELECT count(*) FROM pg_prepared_statements "
@@ -68,8 +81,8 @@ def test_a_repeated_statement_is_prepared_once_and_reused():
     drv = _driver(max_pool=1)  # one connection, so every call lands on the same session
     try:
         for i in range(3):
-            assert _run(drv.execute(_MARKED, [i])).rows == [(i + 1,)]
-        assert _run(drv.execute(_COUNT)).rows == [(1,)]
+            assert _run(drv.execute(_pg_with(_MARKED, [i]))).rows == [(i + 1,)]
+        assert _run(drv.execute(_pg(_COUNT))).rows == [(1,)]
     finally:
         _run(drv.close())
 
@@ -78,8 +91,8 @@ def test_pgbouncer_mode_never_prepares():
     drv = _driver(use_pgbouncer=True, max_pool=1)
     try:
         for i in range(3):
-            assert _run(drv.execute(_MARKED, [i])).rows == [(i + 1,)]
-        assert _run(drv.execute(_COUNT)).rows == [(0,)]
+            assert _run(drv.execute(_pg_with(_MARKED, [i]))).rows == [(i + 1,)]
+        assert _run(drv.execute(_pg(_COUNT))).rows == [(0,)]
     finally:
         _run(drv.close())
 
@@ -89,7 +102,7 @@ def test_the_extra_borrower_waits_then_succeeds():
     try:
         held = drv._require_pool().getconn()
         got: list[object] = []
-        t = threading.Thread(target=lambda: got.append(_run(drv.execute("SELECT 1")).rows))
+        t = threading.Thread(target=lambda: got.append(_run(drv.execute(_pg("SELECT 1"))).rows))
         t.start()
         t.join(0.5)
         assert t.is_alive() and got == []  # waiting, not failed
@@ -150,7 +163,9 @@ def test_a_stream_is_fetched_in_bounded_batches():
     try:
 
         async def _drain() -> list[int]:
-            stream = await drv.open_stream("SELECT g FROM generate_series(1, $1) AS g", [2500])
+            stream = await drv.open_stream(
+                _pg_with("SELECT g FROM generate_series(1, $1) AS g", [2500])
+            )
             sizes = []
             while batch := await stream.fetch(700):
                 sizes.append(len(batch))
@@ -160,7 +175,8 @@ def test_a_stream_is_fetched_in_bounded_batches():
         sizes = _run(_drain())
         assert sum(sizes) == 2500
         assert sizes[0] == PostgreSQLDriver._FIRST_BATCH_ROWS and max(sizes) <= 1000
-        assert _run(drv.execute("SELECT 3")).rows == [(3,)]  # the stream returned its connection
+        # The stream returned its connection.
+        assert _run(drv.execute(_pg("SELECT 3"))).rows == [(3,)]
     finally:
         _run(drv.close())
 
@@ -182,12 +198,12 @@ def _session(drv: PostgreSQLDriver) -> dict[str, tuple[str, int]]:
     Every statement this driver sends goes by the extended protocol and is prepared on first use
     (prepare_threshold=0), so a statement absent here was never sent, an unchanged ``prepare_time``
     means no second Parse, and the execution count rises by one per Bind/Execute."""
-    return {text: (when, int(runs)) for text, when, runs in _run(drv.execute(_SESSION)).rows}
+    return {text: (when, int(runs)) for text, when, runs in _run(drv.execute(_pg(_SESSION))).rows}
 
 
 def _drain(drv: PostgreSQLDriver, sql: str, params: list | None = None) -> list[tuple]:
     async def _go():
-        stream = await drv.open_stream(sql, params)
+        stream = await drv.open_stream(_pg_with(sql, params))
         rows: list[tuple] = []
         try:
             while True:
@@ -231,9 +247,10 @@ def test_a_bounded_read_is_one_prepared_execute_with_no_cursor(sql, params, expe
         after = _session(drv)
     finally:
         _run(drv.close())
-    assert set(after) == set(before) == {sql}  # the one statement; nothing else ever reached it
-    assert after[sql][0] == before[sql][0]  # parsed once, before these five
-    assert after[sql][1] - before[sql][1] == 5  # one Bind/Execute per request
+    served = _served(sql, params)
+    assert set(after) == set(before) == {served}  # the one statement; nothing else reached it
+    assert after[served][0] == before[served][0]  # parsed once, before these five
+    assert after[served][1] - before[served][1] == 5  # one Bind/Execute per request
 
 
 def test_a_bounded_read_reports_its_columns_and_types():

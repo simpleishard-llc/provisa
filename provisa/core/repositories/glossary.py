@@ -736,7 +736,15 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     Every other keyed table of the concept in ``domain`` that has no Class yet derives this same
     term (tables of one concept share one term), so the refs their keys hold are the Class's keys,
     not non-key refs: a key a table gained after its first sync (assignments_by_breed.id, landed on
-    "assignment" before it was a key) does not stop the concept becoming the Class."""
+    "assignment" before it was a key) does not stop the concept becoming the Class.
+
+    None for a table of the ontology schema (REQ-2163): its definition tables (_terms ...
+    _closure) are the ontology itself, not instances of a Class, and a Class derived from one
+    names the field its definition table takes (_closure's draft "closure", refused in every org)."""
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+
+    if domain == ONTOLOGY_DOMAIN_ID:
+        return None
     held = await _derivation_target(conn, concept, domain)
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)

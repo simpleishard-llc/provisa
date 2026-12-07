@@ -82,7 +82,10 @@ def _s3():
 
 def _location(signal: str) -> tuple[str, str]:
     """``signal``'s table location, as its registration names it: (bucket, prefix)."""
-    [[ddl]] = _Engine().execute_engine_sync(f"SHOW CREATE TABLE otel.signals.{signal}").rows
+    engine = _Engine()
+    [[ddl]] = engine.execute_engine_sync(
+        engine.authored(f"SHOW CREATE TABLE otel.signals.{signal}")
+    ).rows
     location = re.search(r"location = '(s3://[^']+)'", ddl)
     assert location, ddl
     bucket, prefix = location.group(1).removeprefix("s3://").split("/", 1)

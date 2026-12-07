@@ -61,6 +61,7 @@ async def test_a_fetch_the_deadline_cancels_ends_with_the_deadline_and_frees_its
 ):
     from provisa.core import request_deadline
     from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from tests.bound_statements import authored, bound
 
     drv = await _driver(pg_dsn)
     try:
@@ -68,9 +69,12 @@ async def test_a_fetch_the_deadline_cancels_ends_with_the_deadline_and_frees_its
         # The first batch comes back at once; every row after it sleeps, so the next FETCH is
         # running on the server when the deadline cancels it.
         stream = await drv.open_stream(
-            "SELECT g, CASE WHEN g > $1 THEN pg_sleep(30) END AS slept "
-            "FROM generate_series(1, $2) g",
-            [first, first + 10],
+            bound(
+                "SELECT g, CASE WHEN g > $1 THEN pg_sleep(30) END AS slept "
+                "FROM generate_series(1, $2) g",
+                [first, first + 10],
+                style=PostgreSQLDriver.bind_style,
+            )
         )
         assert len(await stream.fetch(first)) == first
 
@@ -85,7 +89,9 @@ async def test_a_fetch_the_deadline_cancels_ends_with_the_deadline_and_frees_its
         assert "current transaction is aborted" not in str(raised.value)
 
         # The connection went back idle: the pool's only connection serves the next read.
-        result = await drv.execute("SELECT 1 AS one")
+        result = await drv.execute(
+            authored("SELECT 1 AS one", "postgres", PostgreSQLDriver.bind_style)
+        )
         assert result.rows == [(1,)]
     finally:
         await drv.close()

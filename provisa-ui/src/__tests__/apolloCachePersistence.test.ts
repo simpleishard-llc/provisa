@@ -19,6 +19,8 @@
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { get as idbGet, set as idbSet, del as idbDel } from "idb-keyval";
+import { ApolloLink, gql } from "@apollo/client";
+import { lastValueFrom } from "rxjs";
 
 const CACHE_KEY = "apollo-cache";
 const SNAPSHOT = { ROOT_QUERY: { __typename: "Query", roles: [{ __typename: "Role", id: "r1" }] } };
@@ -65,5 +67,76 @@ describe("persisted Apollo cache (IndexedDB)", () => {
 
     await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
     expect(localStorage.getItem(CACHE_KEY)).toBeNull();
+  });
+
+  it("a changed server model drops the snapshot, so a reload reads the server (#98)", async () => {
+    const { CACHE_VERSION, client } = await loadClientModule();
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    // The version this browser last saw; the save's response carries the next one.
+    localStorage.setItem("admin-schema-version", "1");
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ data: { ping: true } }), {
+          headers: { "content-type": "application/json", "x-schema-version": "2" },
+        }),
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      // A response through the client's own link chain, as every admin read and write takes.
+      const ping = gql`
+        query Ping {
+          ping
+        }
+      `;
+      await lastValueFrom(ApolloLink.execute(client.link, { query: ping }, { client }));
+      // The snapshot holds the model before the change: restored on a reload, the edit forms
+      // would initialize from the values the save just replaced.
+      await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
+      expect(localStorage.getItem("admin-schema-version")).toBe("2");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a write sent marks the snapshot stale at once, and the mark outlives the page (#98)", async () => {
+    const { CACHE_VERSION, client } = await loadClientModule();
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    let answer: (r: Response) => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => new Promise<Response>((resolve) => (answer = resolve))),
+    );
+    try {
+      const save = gql`
+        mutation Save {
+          save
+        }
+      `;
+      const sent = lastValueFrom(ApolloLink.execute(client.link, { query: save }, { client }));
+      // Before the answer: a navigation now must not restore the model from before the write.
+      await vi.waitFor(() => expect(localStorage.getItem("apollo-cache-stale")).toBe("1"));
+      await vi.waitFor(async () => expect(await idbGet(CACHE_KEY)).toBeUndefined());
+      answer(
+        new Response(JSON.stringify({ data: { save: true } }), {
+          headers: { "content-type": "application/json" },
+        }),
+      );
+      await sent;
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("a snapshot saved before a write's refetch landed is not restored", async () => {
+    const { CACHE_VERSION } = await import("../apolloClient");
+    await idbSet(CACHE_KEY, { version: CACHE_VERSION, data: SNAPSHOT });
+    localStorage.setItem("apollo-cache-stale", "1");
+
+    const { cacheRestored, client } = await loadClientModule();
+    await cacheRestored;
+
+    expect(client.cache.extract()).toEqual({});
+    expect(await idbGet(CACHE_KEY)).toBeUndefined();
+    expect(localStorage.getItem("apollo-cache-stale")).toBeNull();
   });
 });
