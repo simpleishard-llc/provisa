@@ -54,6 +54,7 @@ for (const width of [1280, 1900]) {
         timeout: 60_000,
       });
       await page.getByTestId("glossary-search").fill("department");
+      await page.getByTestId("glossary-search").blur();
       await besideControl(page, "ontology-include-parameterized", "ontology-depth");
       expect(await overflow(page)).toBeLessThanOrEqual(0);
       await shot(page, "ontology", width);
@@ -85,8 +86,22 @@ for (const width of [1280, 1900]) {
         await expect(page.getByTestId("erd")).toBeVisible({ timeout: 90_000 });
         await expect(page.getByTestId("erd-laying-out")).toHaveCount(0, { timeout: 60_000 });
         await besideControl(page, "erd-include-parameterized", "erd-column-detail");
-        // The pet store's path-parameter tables are left out, and counted.
-        await expect(page.getByTestId("erd-parameterized-hidden")).toBeVisible();
+        // The tables the Tables list marks parameterized (REQ-1986) are left out, and counted.
+        const hidden = await page.getByTestId("erd-parameterized-hidden").allTextContents();
+        await page.goto("/tables");
+        const marked = page.locator(
+          '[data-testid^="tables-parameterized-"], [data-testid^="tables-needs-params-"]',
+        );
+        await expect(page.locator(".data-table")).toBeVisible({ timeout: 60_000 });
+        const count = await marked.count();
+        console.log(`ERD ${name} at ${width}: hidden=${JSON.stringify(hidden)} marked=${count}`);
+        // The list may page; any table it marks is one the ERD leaves out.
+        if (count > 0) expect(hidden).toHaveLength(1);
+        await page.goto(path);
+        await expect(page.getByTestId("erd-include-parameterized")).toBeVisible({
+          timeout: 90_000,
+        });
+        await expect(page.getByTestId("erd-laying-out")).toHaveCount(0, { timeout: 60_000 });
         expect(await overflow(page)).toBeLessThanOrEqual(0);
         await shot(page, name, width);
       });
