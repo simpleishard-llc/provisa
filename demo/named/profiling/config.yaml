@@ -77,6 +77,7 @@ tables:
 - source_id: crm
   domain_id: harbor
   schema: public
+  class_term: customer
   table: customers
   profiler_source_id: harbor-profiler
   description: The acquired company's customers, as its CRM held them
@@ -94,6 +95,7 @@ tables:
 - source_id: crm
   domain_id: harbor
   schema: public
+  class_term: order
   table: orders
   profiler_source_id: harbor-profiler
   description: The acquired company's orders

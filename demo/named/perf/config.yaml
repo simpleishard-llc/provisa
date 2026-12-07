@@ -635,6 +635,57 @@ sources:
   database: neo4j
   description: Perf bench graph store — Customer/Order/Product with PLACED/CONTAINS edges (Neo4j)
 tables:
+- alias: pet_by_tags
+  columns:
+  - description: Tags to filter on - sent to the Petstore API as a query parameter
+    name: _nf_tags
+    data_type: json
+    native_filter_type: query_param
+    native_filter_required: false
+    visible_to: [viewer]
+  - description: Store category the pet is listed under
+    name: category
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet identifier assigned by the Petstore API
+    name: id
+    is_primary_key: true
+    data_type: integer
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Pet's name as listed in the store
+    name: name
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Photo URLs published with the listing
+    name: photoUrls
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Availability status - available, pending, or sold
+    name: status
+    data_type: varchar
+    visible_to:
+    - data_steward
+    - pet_analyst
+  - description: Tags the store applies to the pet
+    name: tags
+    data_type: json
+    visible_to:
+    - data_steward
+    - pet_analyst
+  description: Pets filtered by tag from Petstore API
+  domain_id: pet-store
+  schema: default
+  source_id: petstore-api
+  class_term: pet
+  table: find_pets_by_tags
 - alias: animal_breed
   columns:
   - description: Breed name to fetch - sent to the GraphQL query as an argument
@@ -663,6 +714,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward
@@ -684,6 +736,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreed
 - alias: animal_breeds
   columns:
@@ -728,6 +781,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreeds
 - columns:
   - description: Breed the employee is assigned to care for
@@ -966,6 +1020,7 @@ tables:
     - pet_analyst
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -981,6 +1036,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employee
 - columns:
   - data_type: jsonb
@@ -1038,6 +1094,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employees
 - columns:
   - description: Identifier of the inquiry
@@ -1109,56 +1166,8 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_status
-- alias: pet_by_tags
-  columns:
-  - description: Tags to filter on - sent to the Petstore API as a query parameter
-    name: _nf_tags
-    data_type: json
-    native_filter_type: query_param
-    native_filter_required: false
-    visible_to: [viewer]
-  - description: Store category the pet is listed under
-    name: category
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Pet identifier assigned by the Petstore API
-    name: id
-    data_type: integer
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Pet's name as listed in the store
-    name: name
-    data_type: varchar
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Photo URLs published with the listing
-    name: photoUrls
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Availability status - available, pending, or sold
-    name: status
-    data_type: varchar
-    visible_to:
-    - data_steward
-    - pet_analyst
-  - description: Tags the store applies to the pet
-    name: tags
-    data_type: json
-    visible_to:
-    - data_steward
-    - pet_analyst
-  description: Pets filtered by tag from Petstore API
-  domain_id: pet-store
-  schema: default
-  source_id: petstore-api
-  table: find_pets_by_tags
 - alias: inventory
   columns:
   - description: Number of pets in the store with that status
@@ -1188,6 +1197,7 @@ tables:
     - pet_analyst
   - description: Order identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1226,6 +1236,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: order
   table: get_order_by_id
 - alias: pet_by_id
   columns:
@@ -1275,6 +1286,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: get_pet_by_id
 - alias: user_by_name
   columns:
@@ -1291,6 +1303,7 @@ tables:
     - pet_analyst
   - description: User identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1326,10 +1339,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: user
   table: get_user_by_name
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1377,6 +1392,7 @@ tables:
   schema: default
   profiler_source_id: demo-profiler
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -1469,6 +1485,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1496,6 +1513,7 @@ tables:
   schema: pet_store
   profiler_source_id: demo-profiler
   source_id: pet-store-sqlite
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -1537,6 +1555,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1565,6 +1584,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-sqlite
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -1662,6 +1682,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1689,6 +1710,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: scheduleByEmployee
 - columns:
   - description: Day of the week the shift falls on
@@ -1706,6 +1728,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1733,6 +1756,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: schedules
 - columns:
   - description: When the customer record was created
@@ -1767,10 +1791,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
 - source_id: bench-postgresql
   domain_id: perf-bench
   schema: public
+  class_term: order
   table: orders
   description: Sales dept OLTP orders (26 cols) — see generate_postgres.py
   enable_aggregates: true
@@ -1936,6 +1962,7 @@ tables:
 - source_id: bench-postgresql
   domain_id: perf-bench
   schema: public
+  class_term: order item
   table: order_items
   description: Sales dept OLTP order line items (16 cols) — see generate_postgres.py
   enable_aggregates: true
@@ -2041,6 +2068,7 @@ tables:
 - source_id: bench-clickhouse
   domain_id: perf-bench
   schema: default
+  class_term: order event
   table: order_events
   description: Sales dept analytics event fact table (22 cols) — see generate_clickhouse.py
   enable_aggregates: true
@@ -2184,6 +2212,7 @@ tables:
 - source_id: bench-mongodb
   domain_id: perf-bench
   schema: provisa_bench
+  class_term: order doc
   table: order_docs
   description: Sales dept case-file doc-store orders — top-level + flattened nested fields, see generate_mongo.py
   row_materialize: true
@@ -2257,6 +2286,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: order
   table: bench_order_node
   alias: Order
   description: One row per Order node
@@ -2369,6 +2399,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: customer
   table: bench_customer_node
   alias: Customer
   description: One row per Customer node
@@ -2443,6 +2474,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: product
   table: bench_product_node
   alias: Product
   description: One row per Product node
@@ -2510,6 +2542,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: bench placed edge
   table: bench_placed_edge
   description: One row per PLACED edge (which customer placed which order)
   row_materialize: true
@@ -2533,6 +2566,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: bench contains edge
   table: bench_contains_edge
   description: 'One row per CONTAINS edge (order, product pair), keyed by the edge''s own surrogate id
     (REQ-1865: the prior flat shape had no natural single-column key -- order_id repeats per item, product_id
