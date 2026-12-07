@@ -1345,7 +1345,12 @@ async def test_a_release_the_term_does_not_hold_or_of_a_key_is_refused_and_chang
                 ],
             )
         assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        # pets.id blocks "pet" as visits' Class, but a key is never released by hand
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(pet, visits, [{"table_id": pets, "column_name": "id"}])
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
         async with db.acquire() as conn:
+            assert await _class_of(conn, "visits") != "pet"
             assert await _class_of(conn, "pets") is None
             assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == pet
 

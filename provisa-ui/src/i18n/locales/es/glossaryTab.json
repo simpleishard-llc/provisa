@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Hay columnas fuera de sus permisos que no son la clave de la tabla ni una referencia a ella",
     "groundNoKey": "Esta tabla no tiene clave, ni declarada ni inferida, así que sus filas no pueden ser instancias de una clase",
     "groundNoKeyedTable": "Ninguna tabla tiene clave, ni declarada ni inferida, así que no se puede anclar ninguna",
+    "groundReleases": "Al elegirla se liberan estas columnas del término: {{columns}}",
+    "releasedColumns": "Al guardar, estas columnas salen del término y no pertenecen a ningún término. Para enviar alguna a otro término, use su selector «Mover al término…».",
     "claimFrom": "de: {{term}}",
     "claimFromDraft": "de: {{term}} (borrador)",
     "danglingHelp": "No está conectado a ningún término que nombre una tabla o columna: aún no nombra datos.",

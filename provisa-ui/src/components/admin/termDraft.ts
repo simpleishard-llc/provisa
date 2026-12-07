@@ -61,6 +61,10 @@ export interface TermDraft {
   domains: string[];
   /** A column of the term moved to another term: its key, and the term it moves to. */
   moves: Record<string, number>;
+  /** REQ-2141 (amended 2026-12-07): a column of the term released by a table picked as its Class:
+   * its key, and the table whose pick releases it. It leaves the term on Save, held by no term,
+   * unless it is moved instead; un-picking the table restores it. */
+  released: Record<string, number>;
   claims: Claim[];
   /** The tables the term is grounded in. */
   tables: number[];
@@ -78,6 +82,7 @@ export function draftOf(term: GlossaryTermDetail, tables: number[]): TermDraft {
     calculationMethod: term.calculation_method ?? "",
     domains: [...term.domains],
     moves: {},
+    released: {},
     claims: [],
     tables: [...tables],
     commandColumns: term.command_refs.map(commandColumnKey),
@@ -93,7 +98,8 @@ export function draftOf(term: GlossaryTermDetail, tables: number[]): TermDraft {
 export interface Change {
   field: "fields" | "columns" | "tables" | "relationships" | "experts";
   run: (resolve?: TagLossResolution) => Promise<{ termRemoved?: boolean } | void>;
-  moveTo?: number;
+  /** The term the change moves columns to; null when it releases them to no term. */
+  moveTo?: number | null;
 }
 
 const edgeKey = (from: number, to: number, rel: string) => `${from}>${to}:${rel}`;
@@ -144,9 +150,25 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
     });
   }
 
-  for (const id of draft.tables)
-    if (!tables.includes(id))
-      out.push({ field: "tables", run: () => groundTermTable(term.id, id) });
+  for (const id of draft.tables) {
+    if (tables.includes(id)) continue;
+    // REQ-2141 (amended 2026-12-07): the columns this pick releases, but those moved instead.
+    const release = term.refs
+      .filter((r) => {
+        const key = columnKey(r.table_id, r.column_name);
+        return draft.released[key] === id && draft.moves[key] === undefined;
+      })
+      .map((r) => ({ table_id: r.table_id, column_name: r.column_name }));
+    out.push(
+      release.length > 0
+        ? {
+            field: "tables",
+            moveTo: null,
+            run: (resolve) => groundTermTable(term.id, id, release, resolve),
+          }
+        : { field: "tables", run: () => groundTermTable(term.id, id) },
+    );
+  }
   for (const id of tables)
     if (!draft.tables.includes(id))
       out.push({ field: "tables", run: () => ungroundTermTable(term.id, id) });

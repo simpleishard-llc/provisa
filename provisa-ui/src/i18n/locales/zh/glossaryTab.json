@@ -111,6 +111,8 @@
     "groundBlockedUnread": "您权限之外的列既不是该表的键，也不是对它的引用",
     "groundNoKey": "此表没有已声明或推断的键，因此其行不能成为类的实例",
     "groundNoKeyedTable": "没有任何表具有已声明或推断的键，因此无法关联任何表",
+    "groundReleases": "选择它会将这些列从术语中释放：{{columns}}",
+    "releasedColumns": "保存时这些列将离开该术语，不再属于任何术语。如需改为移到其他术语，请使用其“移动到术语…”选择。",
     "claimFrom": "来自：{{term}}",
     "claimFromDraft": "来自：{{term}}（草稿）",
     "danglingHelp": "未连接到任何指代表或列的术语：它尚未指代任何数据。",

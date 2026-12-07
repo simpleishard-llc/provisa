@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Des colonnes hors de vos autorisations ne sont ni la clé de la table ni une référence à celle-ci",
     "groundNoKey": "Cette table n'a pas de clé, déclarée ou inférée : ses lignes ne peuvent pas être des instances d'une classe",
     "groundNoKeyedTable": "Aucune table n'a de clé, déclarée ou inférée : aucune ne peut être ancrée",
+    "groundReleases": "La choisir libère ces colonnes du terme : {{columns}}",
+    "releasedColumns": "À l’enregistrement, ces colonnes quittent le terme et n’appartiennent à aucun terme. Pour en envoyer une vers un autre terme, utilisez son sélecteur « Déplacer vers le terme… ».",
     "claimFrom": "de : {{term}}",
     "claimFromDraft": "de : {{term}} (brouillon)",
     "danglingHelp": "Relié à aucun terme qui nomme une table ou une colonne : il ne nomme encore aucune donnée.",

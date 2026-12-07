@@ -768,13 +768,21 @@ export async function listClassTables(termId: number): Promise<ClassTable[]> {
   return res.json();
 }
 
-export async function groundTermTable(termId: number, tableId: number): Promise<void> {
+/** Ground a term in a table. ``release``: the term's columns that leave it with the grounding,
+ * held by no term (REQ-2141 amended 2026-12-07); a release that takes tags off columns is refused
+ * (TagLossRefused) until each lost tag is confirmed. */
+export async function groundTermTable(
+  termId: number,
+  tableId: number,
+  release: { table_id: number; column_name: string }[] = [],
+  resolve: TagLossResolution = {},
+): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ table_id: tableId }),
+    body: JSON.stringify({ table_id: tableId, release, ...resolve }),
   });
-  if (!res.ok) throw await mutationError(res, "groundTermTable");
+  if (!res.ok) throw await moveRefusal(res, "groundTermTable");
 }
 
 /** REQ-1159 (amended 2026-11-25): a command's output column, which a term is the meaning of. */

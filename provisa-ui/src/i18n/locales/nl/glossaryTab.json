@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Kolommen buiten uw rechten zijn niet de sleutel van de tabel en geen verwijzing ernaar",
     "groundNoKey": "Deze tabel heeft geen sleutel, gedeclareerd of afgeleid, dus zijn rijen kunnen geen instanties van een klasse zijn",
     "groundNoKeyedTable": "Geen enkele tabel heeft een sleutel, gedeclareerd of afgeleid, dus geen enkele kan worden verankerd",
+    "groundReleases": "Deze kiezen maakt deze kolommen los van de term: {{columns}}",
+    "releasedColumns": "Bij Opslaan verlaten deze kolommen de term en horen bij geen enkele term. Verplaats er een naar een andere term met de keuze ‘Verplaatsen naar term…’ ervan.",
     "claimFrom": "van: {{term}}",
     "claimFromDraft": "van: {{term}} (concept)",
     "danglingHelp": "Met geen enkele term verbonden die een tabel of kolom benoemt: het benoemt nog geen gegevens.",

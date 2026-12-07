@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Há colunas fora de suas permissões que não são a chave da tabela nem uma referência a ela",
     "groundNoKey": "Esta tabela não tem chave, nem declarada nem inferida, portanto suas linhas não podem ser instâncias de uma classe",
     "groundNoKeyedTable": "Nenhuma tabela tem chave, nem declarada nem inferida, portanto nenhuma pode ser ancorada",
+    "groundReleases": "Escolhê-la libera estas colunas do termo: {{columns}}",
+    "releasedColumns": "Ao salvar, estas colunas saem do termo e não pertencem a nenhum termo. Para enviar alguma a outro termo, use o seletor «Mover para o termo…» dela.",
     "claimFrom": "de: {{term}}",
     "claimFromDraft": "de: {{term}} (rascunho)",
     "danglingHelp": "Não está ligado a nenhum termo que nomeie uma tabela ou coluna: ainda não nomeia dados.",

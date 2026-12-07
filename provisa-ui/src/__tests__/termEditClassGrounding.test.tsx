@@ -11,7 +11,10 @@
 // REQ-2141 (amended 2026-12-05, "a term with row-reference columns can be grounded in a table"):
 // the term editor offers Grounded in tables on the server's rule -- a table is offered as the
 // term's Class when it is keyed and every column the term holds is its key or a reference to it --
-// and says, for each table it does not offer, which columns block it.
+// and says, for each table it does not offer, which columns block it. (Amended 2026-12-07) a table
+// held back only by the term's attribute columns is offered, and picking it releases them in the
+// draft; Save grounds the table and releases them in one change. REQ-2382: no picker offers a
+// table or column of a system domain.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "../test-utils/render";
@@ -21,10 +24,12 @@ import type { ClassTable, GlossaryTermDetail } from "../api/glossary";
 const t = i18n.getFixedT("en");
 
 const api = vi.hoisted(() => ({ classTables: [] as unknown[] }));
+const ground = vi.hoisted(() => vi.fn(async () => undefined));
 vi.mock("../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/glossary")>()),
   listTermTables: vi.fn(async () => []),
   listClassTables: vi.fn(async () => api.classTables),
+  groundTermTable: ground,
 }));
 vi.mock("../api/actions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api/actions")>()),
@@ -37,7 +42,8 @@ vi.mock("../components/admin/claimColumns", async (importOriginal) => ({
 vi.mock("../context/AuthContext", () => ({
   useAuth: () => ({ capabilities: ["glossary_read", "glossary_rw"], actingRoles: "analyst" }),
 }));
-// events (11) is keyed by event_id; alerts.event_ref (12) is declared many-to-one into it.
+// events (11) is keyed by event_id; alerts.event_ref (12) is declared many-to-one into it. 21-24
+// are keyed tables of the system domains, which no picker offers (REQ-2382).
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../hooks/useAdminQueries")>()),
   useTables: () => ({
@@ -56,6 +62,13 @@ vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({
         draft: false,
         columns: [{ columnName: "event_ref" }, { columnName: "note" }],
       },
+      ...["meta", "ops", "ontology", "entities"].map((domainId, i) => ({
+        id: 21 + i,
+        domainId,
+        tableName: `${domainId}_docs`,
+        draft: false,
+        columns: [{ columnName: "doc_id", isPrimaryKey: true }, { columnName: "title" }],
+      })),
     ],
     loading: false,
   }),
@@ -204,21 +217,114 @@ describe("Grounded in tables (REQ-2141)", () => {
     const option = (label: string) =>
       within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
     expect(option("sales.alerts")).not.toHaveAttribute("data-combobox-disabled");
-    expect(option("sales.events")).toHaveAttribute("data-combobox-disabled");
+    // (amended 2026-12-07) events is offered too: picking it releases alerts.note
+    expect(option("sales.events")).not.toHaveAttribute("data-combobox-disabled");
+    expect(
+      within(option("sales.events")).getByText(
+        t("glossaryTab.groundReleases", { columns: "sales.alerts.note" }),
+      ),
+    ).toBeInTheDocument();
   });
 
-  it("is disabled for a term holding a value column, naming it", async () => {
+  it("offers a table to a term holding a value column, saying the pick releases it", async () => {
     api.classTables = [
       keyed(11, [{ table_id: 12, column_name: "note" }]),
       keyed(12, [{ table_id: 12, column_name: "note" }]),
     ];
     renderForm(term([ref(12, "alerts", "note")]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect(SELECT);
+    const option = within(listbox).getByText("sales.alerts").closest('[role="option"]');
+    expect(option).not.toHaveAttribute("data-combobox-disabled");
+    expect(
+      within(option as HTMLElement).getByText(
+        t("glossaryTab.groundReleases", { columns: "sales.alerts.note" }),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("releases the value columns a pick needs, and un-picking gives them back", async () => {
+    api.classTables = [
+      keyed(11, [{ table_id: 12, column_name: "note" }]),
+      keyed(12, [{ table_id: 12, column_name: "note" }]),
+    ];
+    renderForm(term([ref(12, "alerts", "note")]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    expect(screen.queryByTestId("glossary-released-columns")).toBeNull();
+    const listbox = await openSelect(SELECT);
+    fireEvent.click(within(listbox).getByText("sales.alerts"));
+    const alert = await screen.findByTestId("glossary-released-columns");
+    expect(within(alert).getByTestId("glossary-released-12-note")).toHaveTextContent(
+      "sales.alerts.note",
+    );
+    // the released column keeps its Move to term select, to send it elsewhere instead
+    expect(screen.getByTestId("glossary-move-select-12-note")).toBeInTheDocument();
+    fireEvent.click(within(listbox).getByText("sales.alerts"));
+    await waitFor(() => expect(screen.queryByTestId("glossary-released-columns")).toBeNull());
+  });
+
+  it("saves the table and the columns it releases as one grounding", async () => {
+    ground.mockClear();
+    api.classTables = [
+      keyed(11, [{ table_id: 12, column_name: "note" }]),
+      keyed(12, [{ table_id: 12, column_name: "note" }]),
+    ];
+    renderForm(term([ref(12, "alerts", "note")]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect(SELECT);
+    fireEvent.click(within(listbox).getByText("sales.events"));
+    await screen.findByTestId("glossary-released-columns");
+    fireEvent.click(screen.getByTestId("glossary-edit-save"));
     await waitFor(() =>
-      expect(hintOf(SELECT)).toHaveTextContent(
-        t("glossaryTab.groundBlocked", { columns: "sales.alerts.note" }),
+      expect(ground).toHaveBeenCalledWith(
+        1,
+        11,
+        [{ table_id: 12, column_name: "note" }],
+        undefined,
       ),
     );
-    expect(screen.getByTestId(SELECT)).toBeDisabled();
+    expect(ground).toHaveBeenCalledTimes(1);
+  });
+
+  it("never releases a key: a table a key column holds back stays disabled", async () => {
+    // events.event_id is events' key: it comes with events' Class, so alerts is not offered
+    api.classTables = [keyed(11), keyed(12, [{ table_id: 11, column_name: "event_id" }])];
+    renderForm(term([ref(11, "events", "event_id")]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect(SELECT);
+    const option = within(listbox).getByText("sales.alerts").closest('[role="option"]');
+    expect(option).toHaveAttribute("data-combobox-disabled");
+    expect(
+      within(listbox).getByText(
+        t("glossaryTab.groundBlocked", { columns: "sales.events.event_id" }),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("offers a key column disabled in Claim columns", async () => {
+    api.classTables = [keyed(11), keyed(12)];
+    renderForm(term([]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const listbox = await openSelect("glossary-claim-columns");
+    const option = (label: string) =>
+      within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
+    expect(option("sales.events.event_id")).toHaveAttribute("data-combobox-disabled");
+    expect(option("sales.events.churn_flag")).not.toHaveAttribute("data-combobox-disabled");
+  });
+
+  it("offers no table or column of a system domain (REQ-2382)", async () => {
+    api.classTables = [keyed(11), keyed(12), keyed(21), keyed(22), keyed(23), keyed(24)];
+    renderForm(term([]));
+    await waitFor(() => expect(screen.getByTestId(SELECT)).toBeEnabled());
+    const system = /^(meta|ops|ontology|entities)\./;
+    const labels = (box: HTMLElement) =>
+      [...box.querySelectorAll('[role="option"]')].map((o) => o.textContent ?? "");
+    const tables = labels(await openSelect(SELECT));
+    expect(tables.some((l) => l.startsWith("sales.events"))).toBe(true);
+    expect(tables.filter((l) => system.test(l))).toEqual([]);
+    const columns = labels(await openSelect("glossary-claim-columns"));
+    expect(columns.some((l) => l.startsWith("sales.alerts.note"))).toBe(true);
+    expect(columns.filter((l) => system.test(l))).toEqual([]);
   });
 
   it("names a claimed column as what stops a concept being a table's Class", async () => {

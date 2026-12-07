@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Spalten außerhalb Ihrer Berechtigungen sind weder der Schlüssel der Tabelle noch ein Verweis darauf",
     "groundNoKey": "Diese Tabelle hat keinen Schlüssel, weder deklariert noch abgeleitet, daher können ihre Zeilen keine Instanzen einer Klasse sein",
     "groundNoKeyedTable": "Keine Tabelle hat einen Schlüssel, weder deklariert noch abgeleitet, daher kann keine verankert werden",
+    "groundReleases": "Die Auswahl löst diese Spalten aus dem Begriff: {{columns}}",
+    "releasedColumns": "Beim Speichern verlassen diese Spalten den Begriff und gehören zu keinem Begriff. Verschieben Sie stattdessen eine davon mit ihrer Auswahl „Zu Begriff verschieben…“ zu einem anderen Begriff.",
     "claimFrom": "von: {{term}}",
     "claimFromDraft": "von: {{term}} (Entwurf)",
     "danglingHelp": "Mit keinem Begriff verbunden, der eine Tabelle oder Spalte benennt: Er benennt noch keine Daten.",

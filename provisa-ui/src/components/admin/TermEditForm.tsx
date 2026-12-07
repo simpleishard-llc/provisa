@@ -15,7 +15,9 @@
 // tables and relationships is shown with why it cannot be set here. A class (tables) holds its tables'
 // keys, shown and not claimed; a property (columns) claims attribute columns, the keys offered
 // disabled; a concept may do either. A table is offered as the term's Class when every column the
-// term holds is that table's key or a reference to it (REQ-2141), each other table saying why not.
+// term holds is that table's key or a reference to it (REQ-2141), each other table saying why not;
+// a pick held back only by the term's attribute columns releases them in the draft (REQ-2141
+// amended 2026-12-07). The pickers offer no table of a system domain (REQ-2382).
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -72,6 +74,7 @@ import {
 } from "./termDraft";
 import { useCommandOutputColumns } from "../../hooks/useCommandOutputColumns";
 import { useViewDomains } from "../../lib/viewDomains";
+import { isInternalDomain } from "../../lib/internalDomains";
 import { type TermOption } from "./termLabel";
 
 type Option = { value: string; label: string };
@@ -110,7 +113,12 @@ export function TermEditForm({
   const { t } = useTranslation();
   const viewDomains = useViewDomains();
   const { actingRoles } = useAuth();
-  const { tables } = useTables({ inPage: true });
+  const { tables: allTables } = useTables({ inPage: true });
+  // REQ-2382: the pickers offer the tables of business domains only, never a system domain's.
+  const tables = useMemo(
+    () => allTables.filter((tb) => !isInternalDomain(tb.domainId)),
+    [allTables],
+  );
   const { relationships } = useRelationships();
   // The term's tables as read, and the draft made from the term and them.
   const [read, setRead] = useState<{ termId: number; tables: number[] } | null>(null);
@@ -125,7 +133,7 @@ export function TermEditForm({
   const [loss, setLoss] = useState<{
     at: number;
     columns: ColumnTagChange[];
-    into: string;
+    into: string | null;
   } | null>(null);
 
   const [saving, setSaving] = useState(false);
@@ -236,7 +244,7 @@ export function TermEditForm({
   // A key column -- a table's primary key, or the column of a declared many-to-one relationship,
   // whatever it is named -- follows from its table's class: no term claims it, and none moves it.
   const keys = new Set<string>();
-  for (const tb of tables)
+  for (const tb of allTables)
     for (const c of tb.columns ?? []) if (c.isPrimaryKey) keys.add(columnKey(tb.id, c.columnName));
   for (const r of relationships)
     if (r.cardinality === "many-to-one" && r.viaTableId === null)
@@ -253,7 +261,9 @@ export function TermEditForm({
   const role = draft.tables.length > 0 ? "class" : keepsColumns ? "property" : "concept";
   // REQ-2141 (amended 2026-12-05): the term can be a table's Class when the table is keyed and
   // every column the term holds is the table's key or a reference to it, as the server answers.
-  // A column the draft moves away no longer blocks; a claimed or command column is one more.
+  // A column the draft moves away or releases no longer blocks; a claimed or command column is one
+  // more. (Amended 2026-12-07) an attribute column of the term that blocks is released by the
+  // pick, so only a key, a claimed or command column, or an unread column holds a table back.
   const refLabels = new Map(
     term.refs.map((r) => [
       columnKey(r.table_id, r.column_name),
@@ -271,17 +281,19 @@ export function TermEditForm({
   const groundOf = (tableId: number) => {
     const found = classTables?.get(tableId);
     if (found === undefined) return null; // a table the server answers nothing of is not offered
+    const held = found.blocking
+      .map((c) => columnKey(c.table_id, c.column_name))
+      .filter((key) => draft.moves[key] === undefined && draft.released[key] === undefined);
+    const releases = held.filter((key) => !keys.has(key));
     const blocking = [
-      ...found.blocking
-        .map((c) => columnKey(c.table_id, c.column_name))
-        .filter((key) => draft.moves[key] === undefined)
-        .map((key) => refLabels.get(key) as string),
+      ...held.filter((key) => keys.has(key)).map((key) => refLabels.get(key) as string),
       ...added,
     ];
     return {
       keyed: found.keyed,
       unread: found.unread,
       blocking,
+      releases,
       offered: found.keyed && found.unread === 0 && blocking.length === 0,
     };
   };
@@ -307,6 +319,23 @@ export function TermEditForm({
       : nearest === undefined
         ? t("glossaryTab.groundNoKeyedTable")
         : whyNot(nearest);
+  // The grounded tables as picked: a new pick releases the attribute columns that held it back,
+  // and a table taken out of the draft gives back the columns its pick released.
+  const pickTables = (ids: number[]) => {
+    const released: Record<string, number> = {};
+    for (const [key, table] of Object.entries(draft.released))
+      if (ids.includes(table)) released[key] = table;
+    for (const id of ids) {
+      if (draft.tables.includes(id)) continue;
+      const g = groundOf(id);
+      if (g !== null) for (const key of g.releases) released[key] = id;
+    }
+    set({ tables: ids, released });
+  };
+  const releasedRows = term.refs.filter((r) => {
+    const key = columnKey(r.table_id, r.column_name);
+    return draft.released[key] !== undefined && draft.moves[key] === undefined;
+  });
   const said = (field: Change["field"]) =>
     refused?.field === field ? (
       <Alert color="red" data-testid={`glossary-edit-refused-${field}`}>
@@ -333,7 +362,12 @@ export function TermEditForm({
             setLoss({
               at: i,
               columns: e.columns,
-              into: change.moveTo === term.id ? draft.name.trim() : nameOf(change.moveTo),
+              into:
+                change.moveTo === null
+                  ? null
+                  : change.moveTo === term.id
+                    ? draft.name.trim()
+                    : nameOf(change.moveTo),
             });
             return;
           }
@@ -656,7 +690,7 @@ export function TermEditForm({
               };
             })}
             value={draft.tables.map(String)}
-            onChange={(ids) => set({ tables: ids.map(Number) })}
+            onChange={(ids) => pickTables(ids.map(Number))}
             disabled={groundBlocked}
             renderOption={({ option }) => {
               const g = grounds.get(option.value);
@@ -666,6 +700,13 @@ export function TermEditForm({
                   {g && !g.offered && !draft.tables.includes(Number(option.value)) && (
                     <Text size="xs" c="dimmed">
                       {whyNot(g)}
+                    </Text>
+                  )}
+                  {g && g.offered && g.releases.length > 0 && (
+                    <Text size="xs" c="dimmed">
+                      {t("glossaryTab.groundReleases", {
+                        columns: g.releases.map((key) => refLabels.get(key)).join(", "),
+                      })}
                     </Text>
                   )}
                 </Stack>
@@ -678,6 +719,22 @@ export function TermEditForm({
           />
         </FormField>
       </FormLayout>
+      {releasedRows.length > 0 && (
+        <Alert color="yellow" data-testid="glossary-released-columns">
+          <Stack gap={2}>
+            <Text size="sm">{t("glossaryTab.releasedColumns")}</Text>
+            {releasedRows.map((r) => (
+              <Text
+                size="sm"
+                key={columnKey(r.table_id, r.column_name)}
+                data-testid={`glossary-released-${r.table_id}-${r.column_name}`}
+              >
+                {refLabels.get(columnKey(r.table_id, r.column_name))}
+              </Text>
+            ))}
+          </Stack>
+        </Alert>
+      )}
       {/* REQ-2144: what binding each table chosen here changes, seen before Save. */}
       {read !== null &&
         read.termId === term.id &&

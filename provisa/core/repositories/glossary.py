@@ -3201,9 +3201,9 @@ async def _release_refs(
 ) -> None:
     """REQ-2141 (amended 2026-12-07): each named column ref of ``term_id`` leaves it, held by no
     term, as the term becomes ``table_id``'s Class. Only a column that would block that grounding
-    (:func:`_non_key_columns`) is released: one the term does not hold is refused, and a key or a
-    reference to the table's rows comes with the table and is never released by hand
-    (KeyColumnDerived)."""
+    (:func:`_non_key_columns`) is released: one the term does not hold is refused, and a key -- a
+    primary or declared foreign key of any table -- or a reference to the table's rows comes with
+    its Class and is never released by hand (KeyColumnDerived)."""
     release = list(release)
     if not release:
         return
@@ -3215,8 +3215,9 @@ async def _release_refs(
         row = held.get(at)
         if row is None:
             raise ValueError(f"term {term_id} holds no column {at[1]!r} of table {at[0]}")
-        if at not in blocking:
-            raise KeyColumnDerived(at[1], _address(row), await term_name(conn, term_id))
+        if at not in blocking or await is_key_column(conn, *at):
+            follows = (await _key_targets(conn, at[0])).get(at[1], term_id)
+            raise KeyColumnDerived(at[1], _address(row), await term_name(conn, follows))
     for ref_table, column_name in release:
         await conn.execute_core(
             _delete(glossary_term_refs).where(

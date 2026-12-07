@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Columns outside your grants are not the table's key or a reference to it",
     "groundNoKey": "This table has no key, declared or inferred, so its rows can't be a class's instances",
     "groundNoKeyedTable": "No table has a key, declared or inferred, so none can be grounded",
+    "groundReleases": "Picking it releases these columns from the term: {{columns}}",
+    "releasedColumns": "On Save these columns leave the term and are held by no term. Move any of them to another term instead with its Move to term… select.",
     "claimFrom": "from: {{term}}",
     "claimFromDraft": "from: {{term}} (draft)",
     "danglingHelp": "Connected to no term that names a table or column: it names no data yet.",

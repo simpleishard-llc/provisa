@@ -111,6 +111,8 @@
     "groundBlockedUnread": "Alcune colonne fuori dai tuoi permessi non sono la chiave della tabella né un riferimento a essa",
     "groundNoKey": "Questa tabella non ha una chiave, né dichiarata né dedotta, quindi le sue righe non possono essere istanze di una classe",
     "groundNoKeyedTable": "Nessuna tabella ha una chiave, né dichiarata né dedotta, quindi nessuna può essere ancorata",
+    "groundReleases": "Sceglierla libera queste colonne dal termine: {{columns}}",
+    "releasedColumns": "Al salvataggio queste colonne lasciano il termine e non appartengono a nessun termine. Per spostarne una in un altro termine, usa il suo selettore «Sposta nel termine…».",
     "claimFrom": "da: {{term}}",
     "claimFromDraft": "da: {{term}} (bozza)",
     "danglingHelp": "Non collegato ad alcun termine che nomini una tabella o una colonna: non nomina ancora dati.",
