@@ -1549,7 +1549,7 @@ def test_the_warehouse_lane_stages_the_govdata_bundle_and_has_the_key():
         in block
     )
     job = _lanes_workflow()["jobs"]["warehouse"]
-    assert job["env"]["ASKAMERICA_API_KEY"] == "${{ secrets.ASKAMERICA_API_KEY }}"
+    assert job["env"]["ASKAMERICA_API_KEY"] == "${{ secrets.FREE_ASKAMERICA_KEY }}"
     assert "ASKAMERICA_API_KEY" in _credentials_step("warehouse")["run"]
     stage_at = steps.index(prepare)
     (run_lane,) = [s for s in steps if s.get("name") == "Run lane"]

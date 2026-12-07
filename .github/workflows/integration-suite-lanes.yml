@@ -86,7 +86,7 @@ on:
         required: false
       SPLUNKBASE_PASSWORD:
         required: false
-      ASKAMERICA_API_KEY:
+      FREE_ASKAMERICA_KEY:
         required: false
       PROVISA_SAP_SANDBOX_API_KEY:
         required: false
@@ -576,7 +576,7 @@ jobs:
       # MotherDuck, read in place by the DuckDB engine and through pg_duckdb (REQ-1998, REQ-1868).
       MOTHERDUCK_API_TOKEN: ${{ secrets.MOTHERDUCK_API_TOKEN }}
       # GovData's engine fetches its R2 read credentials with this key.
-      ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      ASKAMERICA_API_KEY: ${{ secrets.FREE_ASKAMERICA_KEY }}
       # The SAP Business Accelerator Hub sandbox, read only (REQ-2192; test_sap_sandbox_e2e.py).
       PROVISA_SAP_SANDBOX_API_KEY: ${{ secrets.PROVISA_SAP_SANDBOX_API_KEY }}
       SINGLESTORE_HOST: ${{ secrets.SINGLESTORE_HOST }}
