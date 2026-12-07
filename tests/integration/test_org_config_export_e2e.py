@@ -62,10 +62,15 @@ def test_the_org_admin_downloads_the_orgs_config_and_then_deletes_it(server):
     tenancy.register(server, operator, "founder", "founder@hq.test")
     tenancy.register(server, operator, "carol", "carol@carolco.test")
     founder = tenancy.sign_in(server, "founder")
-    tenancy.claim_platform_admin(server, founder)
+    claimed = tenancy.claim_platform_admin(server, founder)
+    # The claim seats the founder in the deployment's org (REQ-1296); deployment settings are
+    # an act in that org, so the call names it.
+    assert claimed["org_id"] == server.org_id, claimed
 
     # The deployment's live config export is off: the opt-in patch surface answers it is disabled.
-    status, body = tenancy.call(server, "GET", "/admin/config/diff", token=founder)
+    status, body = tenancy.call(
+        server, "GET", "/admin/config/diff", token=founder, org=server.org_id
+    )
     assert (status, body["code"]) == (404, "settings.live_export_disabled"), tenancy.said(
         server, "live export", status, body
     )
