@@ -1558,3 +1558,90 @@ async def test_an_identifier_tagged_name_comes_with_its_table_and_is_never_relea
             )
             with pytest.raises(glossary_repo.KeyColumnDerived):
                 await glossary_repo.move_ref(conn, pets, "name", favourite)
+
+
+# --- identifiers in other tables are refs to a class (REQ-2141 amended 2026-12-07, "pet_name") ---
+
+
+@asynccontextmanager
+async def _visits(control_plane, monkeypatch):
+    """pets (Class "pet") and visits (Class "visit"), whose chip identifies a pet once tagged."""
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            await table_repo.upsert(conn, _keyed("pets", "id", "name"))
+            await table_repo.upsert(conn, _keyed("visits", "id", "chip", "note"))
+            ids = {t: await _table_id(conn, t) for t in ("pets", "visits")}
+            ids["pet"] = (await glossary_repo.get_term_by_ref(conn, ids["pets"], "id"))["id"]
+            assert await _class_of(conn, "pets") == "pet"
+            assert await _class_of(conn, "visits") == "visit"
+        yield db, ids
+
+
+async def _move(table_id: int, column: str, to_term_id: int) -> dict:
+    body = {"table_id": table_id, "column_name": column, "to_term_id": to_term_id}
+    return await glossary_router.move_ref(_with_json(_request(), body))
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_tagged_column_of_another_table_moves_into_a_class_as_a_ref(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, ids["visits"], "chip")
+            assert await _term_of(conn, "visits", "chip") == "visit"  # its own table's identifier
+        await _move(ids["visits"], "chip", ids["pet"])
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "chip") == "pet"
+            # sync and a re-settle of keys leave it on the class that holds it
+            await glossary_repo.resync_table_refs(conn, ids["visits"])
+            await glossary_repo.rehome_keys(conn, {ids["visits"], ids["pets"]})
+            assert await _term_of(conn, "visits", "chip") == "pet"
+            # the ref blocks nothing and is no role conflict
+            listed = {t["table_id"]: t for t in await glossary_repo.class_tables(conn, ids["pet"])}
+            assert listed[ids["pets"]]["blocking"] == []
+            conflicts = await glossary_repo.role_conflicts(conn)
+            assert [t["term"] for t in conflicts["terms"]] == []
+
+
+@pytest.mark.asyncio
+async def test_an_untagged_column_of_another_table_is_refused_by_a_class(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        for column in ("note", "chip"):
+            with pytest.raises(ApiError) as err:
+                await _move(ids["visits"], column, ids["pet"])
+            assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_class")
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "note") == "note"
+            assert await _term_of(conn, "visits", "chip") == "chip"
+
+
+@pytest.mark.asyncio
+async def test_removing_the_identifier_tag_releases_a_ref_to_an_ordinary_column(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, ids["visits"], "chip")
+        await _move(ids["visits"], "chip", ids["pet"])
+        async with db.acquire() as conn:
+            await _untag_identifier(conn, ids["visits"], "chip")
+            assert await _term_of(conn, "visits", "chip") == "chip"
+            assert await glossary_repo.term_role(conn, ids["pet"]) == "class"
+
+
+@pytest.mark.asyncio
+async def test_a_key_column_stays_unclaimable_by_another_class(control_plane, monkeypatch):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            visit = (await glossary_repo.get_term_by_ref(conn, ids["visits"], "id"))["id"]
+            await _tag_identifier(conn, ids["visits"], "id")  # a key tagged is still a key
+        for table, column, into in (("visits", "id", ids["pet"]), ("pets", "id", visit)):
+            with pytest.raises(ApiError) as err:
+                await _move(ids[table], column, into)
+            assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "id") == "visit"
+            assert await _term_of(conn, "pets", "id") == "pet"

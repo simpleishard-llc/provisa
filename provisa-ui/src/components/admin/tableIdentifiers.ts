@@ -56,3 +56,18 @@ export function tableIdentifiers(
   }
   return out;
 }
+
+/** How a class term holds an identifier column (REQ-2141 amended 2026-12-07, "pet_name"): a key;
+ * an identifier of one of the class's own tables; or an identifier of any other table, a ref to
+ * the class (visits.pet_name on "pet"). A term grounding no table holds a plain identifier. */
+export type HeldKind = "key" | "identifier" | "identifierRef";
+
+/** How a term grounded in ``classTables`` holds a column of ``tableId`` whose kind is ``kind``. */
+export function heldKind(
+  kind: IdentifierKind,
+  tableId: number,
+  classTables: readonly number[],
+): HeldKind {
+  if (kind === "key") return "key";
+  return classTables.length === 0 || classTables.includes(tableId) ? "identifier" : "identifierRef";
+}

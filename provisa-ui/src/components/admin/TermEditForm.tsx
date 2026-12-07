@@ -13,9 +13,10 @@
 // or claimed from another term), the tables it is grounded in, its relationships and its experts.
 // Save makes the changes (termDraft.ts) and Cancel drops them. What follows from the term's columns,
 // tables and relationships is shown with why it cannot be set here. A class (tables) holds its tables'
-// keys and identifiers (tableIdentifiers, REQ-2141 amended 2026-12-07), shown by kind and not
-// claimed; a property (columns) claims attribute columns, the keys and identifiers offered
-// disabled; a concept may do either. A table is offered as the term's Class when every column the
+// keys and identifiers (tableIdentifiers, REQ-2141 amended 2026-12-07), shown by kind, and claims
+// the identifier-tagged column of any table, in another table a ref to it; a key is never moved,
+// and an identifier moves only to a class. A property (columns) claims attribute columns, the
+// keys and identifiers offered disabled; a concept may do either. A table is offered as the term's Class when every column the
 // term holds is that table's key or a reference to it (REQ-2141), each other table saying why not;
 // a pick held back only by the term's attribute columns releases them in the draft (REQ-2141
 // amended 2026-12-07). The pickers offer no table of a system domain (REQ-2382).
@@ -75,16 +76,24 @@ import {
 } from "./termDraft";
 import { useCommandOutputColumns } from "../../hooks/useCommandOutputColumns";
 import { useTagAssignments } from "../../hooks/useTagQueries";
-import { tableIdentifiers, type IdentifierKind } from "./tableIdentifiers";
+import { heldKind, tableIdentifiers, type HeldKind, type IdentifierKind } from "./tableIdentifiers";
 import { useViewDomains } from "../../lib/viewDomains";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { type TermOption } from "./termLabel";
 
 type Option = { value: string; label: string };
 
+/** The label of each way a term holds an identifier column (heldKind). */
+const HELD_LABEL: Record<HeldKind, string> = {
+  key: "glossaryTab.keyColumn",
+  identifier: "glossaryTab.identifierColumn",
+  identifierRef: "glossaryTab.identifierRefColumn",
+};
+
 export function TermEditForm({
   term,
   otherTermOptions,
+  classTermIds,
   relTypeOptions,
   kindOptions,
   memberOptions,
@@ -98,6 +107,8 @@ export function TermEditForm({
 }: {
   term: GlossaryTermDetail;
   otherTermOptions: TermOption[];
+  /** REQ-2141 (amended 2026-12-07): the class terms, the only ones an identifier column moves to. */
+  classTermIds: ReadonlySet<number>;
   relTypeOptions: Option[];
   kindOptions: Option[];
   memberOptions: Option[];
@@ -274,8 +285,12 @@ export function TermEditForm({
     ]),
   );
   const claimLabels = new Map(claimOptions.map((o) => [o.value, o.label]));
+  // An identifier column a class claims blocks none of its tables (REQ-2141 amended 2026-12-07).
   const added = [
-    ...draft.claims.map((c) => claimLabels.get(columnKey(c.table_id, c.column_name)) as string),
+    ...draft.claims
+      .map((c) => columnKey(c.table_id, c.column_name))
+      .filter((key) => keys.get(key) !== "identifier")
+      .map((key) => claimLabels.get(key) as string),
     ...draft.commandColumns.map((key) => {
       const ref = commandColumnOf(key);
       return `${ref.command_name}.${ref.column_name}`;
@@ -339,6 +354,20 @@ export function TermEditForm({
     const key = columnKey(r.table_id, r.column_name);
     return draft.released[key] !== undefined && draft.moves[key] === undefined;
   });
+  // REQ-2141 (amended 2026-12-07): an identifier column moves only to a class, and a class claims
+  // the identifier column of any table.
+  const classOptions = otherTermOptions.filter((o) => classTermIds.has(Number(o.value)));
+  const identifierClaims = claimOptions.filter((o) => keys.get(o.value) === "identifier");
+  // The claims made of the columns a picker holds, each by its columnKey.
+  const claimsOf = (picked: string[]): TermDraft["claims"] =>
+    picked.map((key) => {
+      const at = key.indexOf(":");
+      return {
+        table_id: Number(key.slice(0, at)),
+        column_name: key.slice(at + 1),
+        from: owners?.get(key) ?? null,
+      };
+    });
   const said = (field: Change["field"]) =>
     refused?.field === field ? (
       <Alert color="red" data-testid={`glossary-edit-refused-${field}`}>
@@ -575,20 +604,23 @@ export function TermEditForm({
             {term.refs.map((ref) => {
               const key = columnKey(ref.table_id, ref.column_name);
               const to = draft.moves[key];
+              const kind = keys.get(key);
+              const held = kind === undefined ? null : heldKind(kind, ref.table_id, read.tables);
               return (
                 <Table.Tr key={key} data-testid={`glossary-ref-${ref.table_id}-${ref.column_name}`}>
                   <Table.Td>{`${ref.domain_id}.${ref.alias || ref.table_name}.${ref.column_name}`}</Table.Td>
                   <Table.Td>
-                    {keys.has(key) ? (
+                    {held !== null && (
                       <Text size="xs" c="dimmed" data-testid={`glossary-key-ref-${key}`}>
-                        {keys.get(key) === "identifier"
-                          ? t("glossaryTab.identifierColumn")
-                          : t("glossaryTab.keyColumn")}
+                        {t(HELD_LABEL[held])}
                       </Text>
-                    ) : (
+                    )}
+                  </Table.Td>
+                  <Table.Td>
+                    {held !== "key" && (
                       <Select
                         size="xs"
-                        data={otherTermOptions}
+                        data={held === null ? otherTermOptions : classOptions}
                         value={to === undefined ? null : String(to)}
                         placeholder={t("glossaryTab.moveToPlaceholder")}
                         onChange={(v) => {
@@ -611,9 +643,35 @@ export function TermEditForm({
         </Table>
       )}
       {role === "class" ? (
-        <Text size="xs" c="dimmed" data-testid="glossary-class-keys">
-          {t("glossaryTab.classKeys")}
-        </Text>
+        <>
+          <Text size="xs" c="dimmed" data-testid="glossary-class-keys">
+            {t("glossaryTab.classKeys")}
+          </Text>
+          <FormLayout>
+            <FormField size="long" help={t("glossaryTab.claimIdentifiersHint")}>
+              <MultiSelect
+                label={t("glossaryTab.claimIdentifiers")}
+                data={identifierClaims.map((o) => ({ value: o.value, label: o.label }))}
+                value={draft.claims.map((c) => columnKey(c.table_id, c.column_name))}
+                onChange={(picked) => set({ claims: claimsOf(picked) })}
+                renderOption={({ option }) => {
+                  const tableId = Number(option.value.slice(0, option.value.indexOf(":")));
+                  return (
+                    <Stack gap={0}>
+                      <span>{option.label}</span>
+                      <Text size="xs" c="dimmed">
+                        {t(HELD_LABEL[heldKind("identifier", tableId, draft.tables)])}
+                      </Text>
+                    </Stack>
+                  );
+                }}
+                searchable
+                clearable
+                data-testid="glossary-claim-identifiers"
+              />
+            </FormField>
+          </FormLayout>
+        </>
       ) : (
         <FormLayout>
           <FormField size="long" hint={t("glossaryTab.claimHint")}>
@@ -625,18 +683,7 @@ export function TermEditForm({
                 disabled: keys.has(o.value),
               }))}
               value={draft.claims.map((c) => columnKey(c.table_id, c.column_name))}
-              onChange={(keys) =>
-                set({
-                  claims: keys.map((key) => {
-                    const at = key.indexOf(":");
-                    return {
-                      table_id: Number(key.slice(0, at)),
-                      column_name: key.slice(at + 1),
-                      from: owners?.get(key) ?? null,
-                    };
-                  }),
-                })
-              }
+              onChange={(picked) => set({ claims: claimsOf(picked) })}
               renderOption={({ option }) => {
                 const from = claimOptions.find((o) => o.value === option.value)?.from;
                 return (
