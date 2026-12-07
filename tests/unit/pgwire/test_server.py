@@ -29,6 +29,7 @@ from provisa.core.ir_arrow import row_batch
 from tests.bound_statements import engine_args, physical_bound
 from tests.unit.pgwire.result_rows import rows_of
 from buenavista.core import BVType
+from provisa.pgwire.client_statement import ClientStatement
 
 
 class TestTagFromSql:
@@ -115,7 +116,7 @@ class TestInferBvtype:
 class TestProvisaQueryResult:
     def _make(self, rows, cols, sql="SELECT 1"):
         tr = EngineResult(rows=rows, column_names=cols)
-        return ProvisaQueryResult(tr, sql)
+        return ProvisaQueryResult(tr, ClientStatement(sql))
 
     def test_has_results_with_columns(self):
         qr = self._make([], ["id", "name"])
@@ -165,13 +166,13 @@ class TestProvisaQueryResultStreaming:
 
     def test_rows_flatten_across_batches(self):
         stream = self._stream([[(1, "a"), (2, "b")], [(3, "c")]], ["id", "name"])
-        qr = ProvisaQueryResult(stream, "SELECT 1")
+        qr = ProvisaQueryResult(stream, ClientStatement("SELECT 1"))
         assert [tuple(r) for r in rows_of(qr)] == [(1, "a"), (2, "b"), (3, "c")]
 
     def test_type_inference_buffers_only_first_batch(self):
         # No column_types → ONE batch is buffered to infer types up front, not the whole result.
         stream = self._stream([[(1,)], [(2,)], [(3,)]], ["id"])
-        qr = ProvisaQueryResult(stream, "SELECT 1")
+        qr = ProvisaQueryResult(stream, ClientStatement("SELECT 1"))
         # Head buffered → first batch's row counted; the tail is untouched until it is read.
         assert stream.stats.row_count == 1
         assert not stream.stats.done
@@ -183,7 +184,7 @@ class TestProvisaQueryResultStreaming:
     def test_declared_types_skip_buffering(self):
         # column_types present with no None → no head buffered; the stream stays fully lazy.
         stream = self._stream([[(1,)], [(2,)]], ["id"], column_types=["BIGINT"])
-        qr = ProvisaQueryResult(stream, "SELECT 1")
+        qr = ProvisaQueryResult(stream, ClientStatement("SELECT 1"))
         assert stream.stats.row_count == 0  # nothing pulled at construction
         _, bvtype = qr.column(0)
         assert bvtype == BVType.BIGINT
@@ -198,7 +199,7 @@ class TestProvisaQueryResultStreaming:
         # reaching new rows — confirmed live on perf-bench: large_scan never advanced past its
         # first batch. rows_of(qr, 2) takes an Execute's 2 rows as send_data_rows does.
         stream = self._stream([[(1,), (2,)], [(3,), (4,)]], ["id"])
-        qr = ProvisaQueryResult(stream, "SELECT 1")
+        qr = ProvisaQueryResult(stream, ClientStatement("SELECT 1"))
         first_execute = [tuple(r) for r in rows_of(qr, 2)]
         second_execute = [tuple(r) for r in rows_of(qr, 2)]
         assert first_execute == [(1,), (2,)]

@@ -22,6 +22,7 @@ from unittest.mock import MagicMock
 from provisa.pgwire.catalog import answer
 
 from .test_catalog import _ColMeta, _TableMeta
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state(*tables: _TableMeta):
@@ -48,27 +49,30 @@ _CATS = _TableMeta(2, "cats", "provisa", "public", "cats")
 def test_statements_of_a_role_read_the_same_model():
     state = _state(_DOGS)
     for _ in range(3):
-        assert answer(_LISTED, "analyst", state).rows == [("dogs",)]
+        assert answer(ClientStatement(_LISTED), "analyst", state).rows == [("dogs",)]
 
 
 def test_a_role_reads_its_own_model():
     state = _state(_DOGS)
-    assert answer(_LISTED, "analyst", state).rows == [("dogs",)]
-    assert answer("SELECT current_user", "auditor", state).rows == [("auditor",)]
+    assert answer(ClientStatement(_LISTED), "analyst", state).rows == [("dogs",)]
+    assert answer(ClientStatement("SELECT current_user"), "auditor", state).rows == [("auditor",)]
 
 
 def test_a_table_registered_is_shown_by_the_next_read():
-    assert answer(_LISTED, "analyst", _state(_DOGS)).rows == [("dogs",)]
-    assert answer(_LISTED, "analyst", _state(_DOGS, _CATS)).rows == [("cats",), ("dogs",)]
+    assert answer(ClientStatement(_LISTED), "analyst", _state(_DOGS)).rows == [("dogs",)]
+    assert answer(ClientStatement(_LISTED), "analyst", _state(_DOGS, _CATS)).rows == [
+        ("cats",),
+        ("dogs",),
+    ]
 
 
 def test_concurrent_statements_are_each_answered():
     state = _state(_DOGS)
-    assert answer(_LISTED, "analyst", state).rows == [("dogs",)]
+    assert answer(ClientStatement(_LISTED), "analyst", state).rows == [("dogs",)]
     answers: list[list] = []
 
     def read() -> None:
-        answers.append(answer(_LISTED, "analyst", state).rows)
+        answers.append(answer(ClientStatement(_LISTED), "analyst", state).rows)
 
     threads = [
         threading.Thread(target=contextvars.copy_context().run, args=(read,)) for _ in range(4)

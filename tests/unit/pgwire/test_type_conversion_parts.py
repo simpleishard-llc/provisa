@@ -28,6 +28,7 @@ import pytest
 from provisa.pgwire.cast_types import result_casts
 from provisa.pgcatalog_core.array_text import array_elements
 from provisa.transpiler.transpile import transpile_to_duckdb
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _duck(sql: str):
@@ -185,8 +186,8 @@ def _state():
 def _answer(sql: str):
     from provisa.pgwire.catalog import answer, classify
 
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "testrole", _state())
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "testrole", _state())
 
 
 @pytest.mark.parametrize(

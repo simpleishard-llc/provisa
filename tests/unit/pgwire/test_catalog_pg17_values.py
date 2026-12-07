@@ -28,6 +28,7 @@ from provisa.pgwire.catalog_constraints import (
     _build_unique_constraint_rows,
 )
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 _ROLE = "testrole"
 
@@ -43,7 +44,10 @@ def _state():
 
 
 def _rows(sql: str, state=None, session=None) -> list[tuple]:
-    return [tuple(r) for r in answer(sql, _ROLE, state or _state(), session=session).rows]
+    return [
+        tuple(r)
+        for r in answer(ClientStatement(sql), _ROLE, state or _state(), session=session).rows
+    ]
 
 
 @pytest.mark.parametrize(

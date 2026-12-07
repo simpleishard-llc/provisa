@@ -29,6 +29,7 @@ import pytest
 from provisa.executor.result import QueryResult as EngineResult
 from provisa.mv.time_travel import Travel
 from tests.unit.pgwire.result_rows import rows_of
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _governed(stamp: str, generation=("boot", 3)):
@@ -184,7 +185,7 @@ def test_a_described_statements_rows_are_encoded_to_the_described_shape():
         column_types=["numeric", "HUGEINT", "date", "numeric"],
     )
     shape = [("avg", "DOUBLE PRECISION"), ("n", "BIGINT"), ("d", "TIMESTAMP"), ("z", "INT")]
-    qr = ProvisaQueryResult(result, "SELECT 1", shape)
+    qr = ProvisaQueryResult(result, ClientStatement("SELECT 1"), shape)
     assert [qr.column(i) for i in range(4)] == [
         ("avg", BVType.FLOAT),
         ("n", BVType.BIGINT),
@@ -201,7 +202,7 @@ def test_an_execution_that_contradicts_the_described_column_count_is_an_error():
 
     result = EngineResult(rows=[(1, 2)], column_names=["a", "b"], column_types=["int4", "int4"])
     with pytest.raises(RuntimeError, match=r"described with 1 result column.*returned 2"):
-        ProvisaQueryResult(result, "SELECT 1", [("a", "INT")])
+        ProvisaQueryResult(result, ClientStatement("SELECT 1"), [("a", "INT")])
 
 
 def test_starting_the_pgwire_server_installs_no_log_handler_and_changes_no_level():

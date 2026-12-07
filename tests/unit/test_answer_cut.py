@@ -36,6 +36,7 @@ from provisa.core.statement_warnings import (
     header_value,
     warn,
 )
+from provisa.pgwire.client_statement import ClientStatement
 
 BASE = "http://api.test"
 
@@ -270,7 +271,7 @@ def test_pgwire_sends_each_warning_as_a_notice_ahead_of_the_rows_once():
     with patch("provisa.pgwire._pipeline.audit_on_drain", lambda plan, it, rows_in=len: it):
         result = ProvisaQueryResult(
             QueryResult(rows=[(1,)], column_names=["id"], column_types=["integer"]),
-            "SELECT id FROM pets",
+            ClientStatement("SELECT id FROM pets"),
             plan=plan,
         )
     handler.send_data_rows(result)

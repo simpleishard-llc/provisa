@@ -35,6 +35,7 @@ import pytest
 
 from tests.pgwire_pg_model import ROLE, TABLE, build_state, meta_catalog
 from tests.unit.pgwire.catalog_plane import grant_catalog_client, plane_engine, write_model
+from provisa.pgwire.client_statement import ClientStatement
 
 # DuckDB 1.5.5's postgres extension, verbatim: its table discovery on ATTACH.
 _DUCKDB_DISCOVERY = """SELECT pg_namespace.oid AS namespace_id, relname, relpages, attname,
@@ -114,7 +115,7 @@ def test_duckdb_discovery_answers_the_registered_table_past_the_row_cap(served):
     from provisa.pgwire import catalog
 
     state, run = served
-    result = catalog.answer(_DUCKDB_DISCOVERY, ROLE["id"], state, None, run=run)
+    result = catalog.answer(ClientStatement(_DUCKDB_DISCOVERY), ROLE["id"], state, None, run=run)
     columns = {
         row[3] for row in result.rows if row[0] == _PUBLIC_OID and row[1] == TABLE and row[3]
     }

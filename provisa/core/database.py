@@ -1910,12 +1910,10 @@ class Database:
     The engine's pool is thread-safe and shared by every request thread (REQ-1882); ``acquire``
     waits for a free pooled connection, bounded by the request's remaining budget.
 
-    ``search_path`` scopes every acquired connection to the org namespace on
-    schema-capable backends, preserving the isolation the former asyncpg pool
-    provided via its ``setup`` callback. The scoping statement is dialect-
-    dispatched (``Capabilities.enter_org_sql``): PG search_path, MySQL current
-    database, Oracle current schema. Non-schema-capable backends (SQLite) carry
-    the org in the file, so this is a no-op there — org = which engine.
+    ``search_path`` scopes every transaction of an acquired connection to the org
+    namespace on PostgreSQL, the one control plane Provisa opens (REQ-2014): a
+    ``SET LOCAL search_path`` in the transaction's own BEGIN (REQ-828). No other
+    dialect's connection is scoped here.
     """
 
     def __init__(

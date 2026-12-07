@@ -23,6 +23,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from provisa.pgwire.catalog import answer
+from provisa.pgwire.client_statement import ClientStatement
 
 #: The functions conformance run's engine: a statement whose forms read no table runs on PostgreSQL.
 pytestmark = pytest.mark.postgres_engine
@@ -42,7 +43,7 @@ def _state():
 
 
 def _rows(sql: str) -> list[tuple]:
-    return [tuple(r) for r in answer(sql, _ROLE, _state()).rows]
+    return [tuple(r) for r in answer(ClientStatement(sql), _ROLE, _state()).rows]
 
 
 def _value(sql: str):
@@ -747,7 +748,7 @@ def _enum_state():
 
 
 def _enum_rows(sql: str) -> list[tuple]:
-    return [tuple(r) for r in answer(sql, _ROLE, _enum_state()).rows]
+    return [tuple(r) for r in answer(ClientStatement(sql), _ROLE, _enum_state()).rows]
 
 
 def test_a_sources_enum_is_a_type_of_the_catalog():
@@ -802,7 +803,7 @@ def test_json_object_is_the_engines_not_the_catalogs(sql):
     from provisa.pgwire.catalog import classify
     from provisa.transpiler.transpile import transpile
 
-    assert classify(sql) == "PASS_THROUGH"
+    assert classify(ClientStatement(sql)) == "PASS_THROUGH"
     assert "json_object" in transpile(sql, "postgres", generated=False).lower()
 
 

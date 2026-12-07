@@ -29,6 +29,7 @@ from provisa.pgwire.ext_surfaces import _ENV_VAR, rewrite_surface_operators
 from provisa.pgwire.server import _current_query_said, _substitute_params
 from provisa.transpiler.pg_functions import readable_tree
 from provisa.transpiler.transpile import DuckDBInput, transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 DIALECTS = ("postgres", "duckdb", "trino", "clickhouse")
 
@@ -95,7 +96,7 @@ def test_a_null_array_clickhouse_serves_untyped_is_described_as_its_cast(sql: st
 
     types = [_sql_type_to_bvtype("BLOB")]
     oids: list[int | None] = [_type_oid("BLOB")]
-    _describe_casts(sql, types, oids, [-1], [], ["BLOB"])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], ["BLOB"])
     assert oids == [oid]
 
 
@@ -312,15 +313,21 @@ def test_pgvector_negative_inner_product_is_the_engine_s_function(monkeypatch) -
 
 
 def test_parameters_are_bound_on_the_tree_not_in_strings() -> None:
-    bound = _substitute_params("SELECT $1, '$1', $2 FROM t WHERE a = $10", list(range(1, 11)))
+    bound = _substitute_params(
+        ClientStatement("SELECT $1, '$1', $2 FROM t WHERE a = $10"), list(range(1, 11))
+    ).text
     assert bound == "SELECT 1, '$1', 2 FROM t WHERE a = 10"
-    assert _substitute_params("SELECT $1, $2", [None, "it's"]) == "SELECT NULL, 'it''s'"
+    assert (
+        _substitute_params(ClientStatement("SELECT $1, $2"), [None, "it's"]).text
+        == "SELECT NULL, 'it''s'"
+    )
 
 
 def test_current_query_is_the_client_s_statement() -> None:
     said = _current_query_said(
-        "SELECT current_query(), pg_catalog.current_query(), 'current_query()'", "SELECT 'x'"
-    )
+        ClientStatement("SELECT current_query(), pg_catalog.current_query(), 'current_query()'"),
+        "SELECT 'x'",
+    ).text
     assert said == (
         "SELECT CAST('SELECT ''x''' AS TEXT), CAST('SELECT ''x''' AS TEXT), 'current_query()'"
     )
@@ -340,7 +347,7 @@ def test_session_settings_are_their_literals_on_each_engine(dialect: str) -> Non
 
 
 def test_unbound_parameters_are_null_outside_strings() -> None:
-    assert _unbound("SELECT $1, '$2' FROM t WHERE a = $2") == (
+    assert _unbound(ClientStatement("SELECT $1, '$2' FROM t WHERE a = $2")).text == (
         "SELECT NULL, '$2' FROM t WHERE a = NULL"
     )
 
