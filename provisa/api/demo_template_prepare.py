@@ -26,8 +26,9 @@ DuckDB stores are closed, and each template is exported into ``DIR/<demo>``
 (provisa.core.template_export).
 
 ``open`` runs in the demo image once it is built: the tier starts on a fresh control plane, imports
-every template the image holds, and a sandbox of every demo is opened; a demo that is not ready on
-its first status, or whose open is refused, fails the run by name.
+every template the image holds, and a sandbox of every demo is opened and closed again in turn, so
+no more than ``sandbox.max_concurrent`` are open at once; a demo that is not ready on its first
+status, or whose open or close is refused, fails the run by name.
 """
 
 # Requirements: REQ-2006
@@ -41,6 +42,7 @@ import os
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import httpx
@@ -50,6 +52,8 @@ from provisa.core.demo_image import TEMPLATES_ENV
 
 #: How much of the tier's log a failed run shows.
 _LOG_TAIL = 200
+#: How often an open waiting for a place asks the tier's status again.
+_PLACE_POLL_S = 5.0
 #: The refusals a demo's status gives that end its preparation: it failed. A demo image's tier
 #: that did not import a template refuses it for good (demo_templates.refuse_not_prepared).
 _FAILED = ("sandbox.demo_failed", "sandbox.demo_stores_failed", "sandbox.demo_not_prepared")
@@ -254,17 +258,66 @@ def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float
     try:
         with _tier(work, demos, url, host, port, from_image=True) as (base, tier, log):
             _wait_ready(base, tier, log, demos, timeout)
-            failed = []
-            for name in demos:
-                answer = httpx.post(f"{base}/public/demos/{name}", timeout=300)
-                if answer.status_code != 200 or not answer.json().get("token"):
-                    failed.append(f"{name}: {answer.status_code} {answer.text[:500]}")
-                else:
-                    print(f"demo {name}: opened", flush=True)
+            with httpx.Client(base_url=base) as client:
+                failed = open_each(client, demos, timeout)
             if failed:
                 raise PrepareError("demos not opened: " + "; ".join(failed) + f"\n{_tail(log)}")
     finally:
         _stop_control_plane(work)
+
+
+def _wait_for_place(
+    client: httpx.Client,
+    name: str,
+    timeout: float,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> str | None:
+    """Wait until the tier has a place free for ``name``'s sandbox, as its status says; None when
+    one is free, else why not. A sandbox this run closed holds its place until the tier's reaper
+    deletes it, ``CLOSE_GRACE_S`` after its close, at the reaper's next minute (REQ-2065)."""
+    deadline = clock() + timeout
+    while True:
+        answer = client.get(f"/public/demos/{name}/status", timeout=60)
+        if answer.status_code != 200:
+            return f"status {answer.status_code} {answer.text[:500]}"
+        if answer.json()["places_free"] > 0:
+            return None
+        if clock() > deadline:
+            return f"no place free in {timeout:.0f}s"
+        sleep(_PLACE_POLL_S)
+
+
+def open_each(
+    client: httpx.Client,
+    demos: list[str],
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Open a visitor's sandbox of each demo in turn through the public route, then close it
+    through the route its visitor's tab closes it with (``POST /sandboxes/closing``, REQ-2065),
+    so the run never holds more than ``sandbox.max_concurrent`` places: each open first waits for
+    a place free (:func:`_wait_for_place`). The failures, each ``<demo>: <why>``; an open refused
+    for want of a place is one."""
+    failed = []
+    for name in demos:
+        why = _wait_for_place(client, name, timeout, clock, sleep)
+        if why is not None:
+            failed.append(f"{name}: {why}")
+            continue
+        answer = client.post(f"/public/demos/{name}", timeout=300)
+        opened = answer.json() if answer.status_code == 200 else {}
+        if not opened.get("token"):
+            failed.append(f"{name}: {answer.status_code} {answer.text[:500]}")
+            continue
+        print(f"demo {name}: opened", flush=True)
+        visitor = {"Authorization": f"Bearer {opened['token']}", "X-Org-Provisa": opened["org_id"]}
+        closed = client.post("/sandboxes/closing", headers=visitor, timeout=60)
+        if closed.status_code != 204:
+            failed.append(f"{name}: close answered {closed.status_code} {closed.text[:500]}")
+    return failed
 
 
 def _stop_control_plane(work: Path) -> None:
