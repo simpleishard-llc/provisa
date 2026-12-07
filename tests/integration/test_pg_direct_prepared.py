@@ -29,6 +29,7 @@ import pytest
 
 from provisa.core import request_deadline
 from provisa.executor.drivers.postgresql import PostgreSQLDriver
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.integration]
 
@@ -49,6 +50,11 @@ def _driver(*, use_pgbouncer: bool = False, max_pool: int = 1) -> PostgreSQLDriv
 
 def _run(coro):
     return asyncio.run(coro)
+
+
+def _pg(sql: str):
+    """The test's own SQL with no values, written from its tree for the driver (REQ-913)."""
+    return authored(sql, "postgres", PostgreSQLDriver.bind_style)
 
 
 _MARKED = "SELECT $1::int + 1 AS n /* provisa-prepared-probe */"
@@ -99,9 +105,9 @@ def test_the_request_deadline_cancels_a_running_statement():
     try:
         t0 = time.monotonic()
         with request_deadline.within(0.5), pytest.raises(TimeoutError, match="0.5s budget"):
-            _run(drv.execute("SELECT pg_sleep(5)"))
+            _run(drv.execute(_pg("SELECT pg_sleep(5)")))
         assert time.monotonic() - t0 < 3.0
-        assert _run(drv.execute("SELECT 2")).rows == [(2,)]  # the connection is reusable
+        assert _run(drv.execute(_pg("SELECT 2"))).rows == [(2,)]  # the connection is reusable
     finally:
         _run(drv.close())
 
@@ -111,9 +117,11 @@ def test_value_types_match_the_asyncpg_driver():
     try:
         res = _run(
             drv.execute(
-                "SELECT '{\"a\": 1}'::json AS j, '{\"a\": 1}'::jsonb AS jb, "
-                "'5f1c2c9e-6d0a-4b8e-9c3e-2a4b6d8f0a1c'::uuid AS u, '10.0.0.1'::inet AS i, "
-                "'\\x0102'::bytea AS b, 12.34::numeric(18,2) AS d, 7::int4 AS n, 'x'::text AS t"
+                _pg(
+                    "SELECT '{\"a\": 1}'::json AS j, '{\"a\": 1}'::jsonb AS jb, "
+                    "'5f1c2c9e-6d0a-4b8e-9c3e-2a4b6d8f0a1c'::uuid AS u, '10.0.0.1'::inet AS i, "
+                    "'\\x0102'::bytea AS b, 12.34::numeric(18,2) AS d, 7::int4 AS n, 'x'::text AS t"
+                )
             )
         )
         j, jb, u, i, b, d, n, t = res.rows[0]
@@ -233,7 +241,7 @@ def test_a_bounded_read_reports_its_columns_and_types():
     try:
 
         async def _go():
-            stream = await drv.open_stream("SELECT 7::int AS n, 'x'::text AS s LIMIT 1")
+            stream = await drv.open_stream(_pg("SELECT 7::int AS n, 'x'::text AS s LIMIT 1"))
             try:
                 return stream.column_names, stream.column_types, await stream.fetch(10)
             finally:
@@ -273,7 +281,7 @@ def test_a_limit_past_one_stream_batch_keeps_the_cursor():
     try:
 
         async def _sizes():
-            stream = await drv.open_stream(sql)
+            stream = await drv.open_stream(_pg(sql))
             sizes = []
             try:
                 while True:
