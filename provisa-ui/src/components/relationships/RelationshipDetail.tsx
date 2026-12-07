@@ -415,7 +415,7 @@ export function RelationshipDetail({
           </FormLayout>
           {/* REQ-2371: the steward's pick confirms the kind; until one is picked the Select shows
               the suggested kind, and a save keeps it as suggested. */}
-          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#identity-and-association-relationships">
+          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#relationship-kinds">
             <Select
               label={t("relationshipRow.relationKind")}
               data={RELATION_KINDS.map((k) => ({
