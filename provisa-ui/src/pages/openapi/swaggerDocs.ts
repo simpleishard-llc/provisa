@@ -45,6 +45,37 @@ export function findOperation(doc: Document, method: string, fullPath: string) {
   );
 }
 
+type WaitFor = (predicate: () => boolean) => Promise<boolean>;
+
+/** The operation block of `method fullPath`, its tag opened to render it. The docs start with every
+ * tag collapsed (openapi_spec.py: docExpansion "none"), and a collapsed tag renders none of its
+ * operations. Each closed tag is opened in turn, the one the path names first (a table's tag is its
+ * domain, the path's first segment under the server base), and closed again when it does not hold
+ * the operation. Undefined when no tag does. */
+export async function revealOperation(
+  doc: Document,
+  method: string,
+  fullPath: string,
+  waitFor: WaitFor,
+): Promise<HTMLElement | undefined> {
+  const shown = findOperation(doc, method, fullPath);
+  if (shown) return shown;
+  const segments = fullPath.split("/");
+  const headers = Array.from(doc.querySelectorAll<HTMLElement>(".opblock-tag[data-tag]")).filter(
+    (h) => h.getAttribute("data-is-open") !== "true",
+  );
+  const named = (h: HTMLElement) => segments.includes(h.getAttribute("data-tag") ?? "");
+  for (const header of [...headers.filter(named), ...headers.filter((h) => !named(h))]) {
+    header.click();
+    await waitFor(() => header.getAttribute("data-is-open") === "true");
+    await waitFor(() => !!findOperation(doc, method, fullPath));
+    const block = findOperation(doc, method, fullPath);
+    if (block) return block;
+    header.click();
+  }
+  return undefined;
+}
+
 function paramRow(block: Element, name: string): Element | null {
   return block.querySelector(`tr[data-param-name="${CSS.escape(name)}"]`);
 }
@@ -53,8 +84,6 @@ function paramRow(block: Element, name: string): Element | null {
 export function hasParam(block: Element, name: string): boolean {
   return paramRow(block, name) !== null;
 }
-
-type WaitFor = (predicate: () => boolean) => Promise<boolean>;
 
 /** A list parameter's items as the URL spells them, each as its field takes it. Two spellings, both
  * the OpenAPI document's: a JSON-content parameter (`filter`, `orderBy`) is a JSON array of
