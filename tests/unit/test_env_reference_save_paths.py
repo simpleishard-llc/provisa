@@ -125,9 +125,10 @@ def test_every_statement_a_connection_executes_is_listed_with_its_guard():
 
 
 def test_a_transaction_scopes_its_search_path_in_its_begin_and_executes_nothing():
-    """``Connection.transaction`` carries the org search_path in psycopg's own BEGIN (REQ-828,
+    """``Connection.transaction`` carries the org search_path in the BEGIN that opens it (REQ-828,
     ``_scope_transactions``) and so executes no statement of its own, which is why it is not in
-    ``_CONNECTION``. The BEGIN it rewrites names only ``SET LOCAL search_path``: no row."""
+    ``_CONNECTION``. The one statement ``_scope_transactions`` sends is psycopg's own BEGIN with
+    ``SET LOCAL search_path`` appended: no row."""
     tree = ast.parse((_PROVISA / "core" / "database.py").read_text())
     (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Connection"]
     (transaction,) = [
@@ -138,7 +139,8 @@ def test_a_transaction_scopes_its_search_path_in_its_begin_and_executes_nothing(
     (scope,) = [
         n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_scope_transactions"
     ]
-    assert not _calls(scope) & _EXECUTES
+    assert "send_query" in _calls(scope)
+    assert not _calls(scope) & (_EXECUTES - {"execute"})  # execute: psycopg reads the results
     statements = [
         "".join(p.value if isinstance(p, ast.Constant) else "{}" for p in node.values)
         for node in ast.walk(scope)

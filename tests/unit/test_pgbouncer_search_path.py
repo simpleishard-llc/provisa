@@ -137,8 +137,8 @@ async def test_the_scoped_begin_is_reapplied_after_psycopg_rebuilds_its_begin(co
 
 
 async def test_the_scoped_begin_does_not_outlive_the_checkout(control_plane):
-    """After release the pooled connection opens transactions with psycopg's own BEGIN: a raw
-    checkout of the same connection starts on the role's default search_path."""
+    """psycopg's own BEGIN is never rewritten: after release a raw checkout of the same pooled
+    connection opens its transactions on the role's default search_path."""
     schema = org_schema(_ORG)
     engine = control_plane.engine(pool_size=1, max_overflow=0)
     db = Database(engine, name="pgbouncer-test", search_path=schema)
@@ -146,16 +146,82 @@ async def test_the_scoped_begin_does_not_outlive_the_checkout(control_plane):
     async with db.acquire() as conn:
         await conn.fetchval("SELECT 1")
         driver = conn._sc.connection.driver_connection
-        assert driver._begin_statement.endswith(f'SET LOCAL search_path TO "{schema}"'.encode())
-
-    # Checked in: psycopg's cached BEGIN is its own again (empty, so rebuilt from the settings),
-    # which only _unscope_transactions puts back -- RESET search_path sends no BEGIN.
-    assert driver._begin_statement == b""
-    assert driver._get_tx_start_command() == b"BEGIN"
+        assert driver._get_tx_start_command() == b"BEGIN"
 
     with engine.connect() as raw:
         assert raw.connection.driver_connection is driver
         assert raw.exec_driver_sql("SHOW search_path").scalar() == '"$user", public'
+
+
+def _internal_commands(driver) -> list[bytes]:
+    """Every internal command psycopg sends on ``driver`` from here on through its own
+    ``_exec_command`` (its BEGIN, COMMIT, ROLLBACK)."""
+    seen: list[bytes] = []
+    own = driver._exec_command
+
+    def recording(command, *args, **kwargs):
+        seen.append(command if isinstance(command, bytes) else str(command).encode())
+        return own(command, *args, **kwargs)
+
+    driver._exec_command = recording
+    return seen
+
+
+async def test_psycopg_never_sends_a_two_command_begin(control_plane):
+    """psycopg 3.3.5+ refuses an internal command that returns more than one result ("received 2
+    results from command 'BEGIN; SET LOCAL search_path ...'"), which crash-looped a clean install
+    resolving the newest psycopg 3.3. The scoped BEGIN is sent by Provisa itself; every command
+    psycopg sends on its own is a single one, for a standalone statement, an explicit transaction,
+    a savepoint, an executemany and a COPY."""
+    import sqlalchemy as sa
+
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+    probe = sa.Table("pgbouncer_probe", sa.MetaData(), sa.Column("val", sa.Integer))
+
+    async with db.acquire() as conn:
+        sent = _internal_commands(conn._sc.connection.driver_connection)
+        _pgbouncer_reset(conn)
+        await conn.fetchval("SELECT count(*) FROM pgbouncer_probe")
+        await conn.executemany("INSERT INTO pgbouncer_probe VALUES ($1)", [(1,)])
+        await conn.bulk_copy(probe, [{"val": 2}])
+        async with conn.transaction():
+            async with conn.transaction():
+                await conn.execute("INSERT INTO pgbouncer_probe VALUES ($1)", 3)
+
+    assert sent, "psycopg sent no internal command (no COMMIT): the recorder is not in its path"
+    assert not [c for c in sent if b";" in c], sent
+    assert _probe_values(control_plane, schema) == [1, 2, 3]
+
+
+async def test_a_transaction_that_runs_nothing_opens_none(control_plane):
+    """The scoped BEGIN goes out with a block's first statement: an empty block leaves the
+    connection idle, not inside a transaction SQLAlchemy never saw begin."""
+    from psycopg import pq
+
+    db, _schema = _db_without_url_search_path(control_plane)
+
+    async with db.acquire() as conn:
+        async with conn.transaction():
+            pass
+        status = conn._sc.connection.driver_connection.pgconn.transaction_status
+
+    assert status == pq.TransactionStatus.IDLE
+
+
+async def test_a_savepoint_first_in_a_transaction_reaches_the_org_schema(control_plane):
+    """A nested block as the outer block's first step opens the transaction with the scoped
+    BEGIN, so the statements inside the savepoint run in the org schema."""
+    db, schema = _db_without_url_search_path(control_plane)
+    _probe(control_plane, schema)
+
+    async with db.acquire() as conn:
+        _pgbouncer_reset(conn)
+        async with conn.transaction():
+            async with conn.transaction():
+                await conn.execute("INSERT INTO pgbouncer_probe VALUES ($1)", 12)
+
+    assert _probe_values(control_plane, schema) == [12]
 
 
 def _probe(control_plane, schema: str) -> None:
