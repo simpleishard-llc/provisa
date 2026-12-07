@@ -41,6 +41,34 @@ def test_two_preloaded_libraries_are_two_list_entries():
     assert sql == "ALTER SYSTEM SET shared_preload_libraries = 'pg_duckdb', 'pg_analytics';"
 
 
+def test_pg_analytics_is_created_in_its_own_schema():
+    """pg_analytics and parquet_fdw both define parquet_fdw_handler(): in one schema the second
+    CREATE EXTENSION fails (dry run 47841488112, every darwin bundle: pg_analytics "did not
+    register it", "function parquet_fdw_handler() is already a member of extension
+    "parquet_fdw"")."""
+    smoke = _smoke()
+    assert smoke.create_sql("pg_analytics") == (
+        "CREATE SCHEMA IF NOT EXISTS pg_analytics; "
+        "CREATE EXTENSION IF NOT EXISTS pg_analytics SCHEMA pg_analytics CASCADE;"
+    )
+    assert smoke.create_sql("parquet_fdw") == "CREATE EXTENSION IF NOT EXISTS parquet_fdw CASCADE;"
+
+
+def test_a_plain_server_passes_psql_errors_on(tmp_path, monkeypatch, capsys):
+    """A plain-mode run dropped psql's stderr, so its log never said why an extension failed."""
+    smoke = _smoke()
+    server = object.__new__(smoke.PlainServer)
+    server.bin = tmp_path
+    server.sock = tmp_path
+
+    def run(*_args, **_kwargs):
+        return subprocess.CompletedProcess([], 0, stdout="", stderr="ERROR:  boom\n")
+
+    monkeypatch.setattr(smoke.subprocess, "run", run)
+    server.psql("SELECT 1")
+    assert "ERROR:  boom" in capsys.readouterr().err
+
+
 def test_one_preloaded_library_is_one_literal():
     assert (
         _smoke().preload_sql(["pg_duckdb"])

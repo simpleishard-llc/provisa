@@ -68,6 +68,25 @@ def preload_sql(libraries: list[str]) -> str:
     return f"ALTER SYSTEM SET shared_preload_libraries = {listed};"
 
 
+# Extensions created in a schema of their own. pg_analytics (paradedb, a supabase-wrappers FDW set)
+# names its Parquet handler parquet_fdw_handler(), the function parquet_fdw creates: in one schema
+# the second CREATE EXTENSION fails (dry run 47841488112, every darwin bundle: "ERROR: function
+# parquet_fdw_handler() is already a member of extension "parquet_fdw""). Functions are
+# schema-scoped, so each keeps its own; pg_analytics is not relocatable but names no schema, so
+# CREATE EXTENSION ... SCHEMA places it (REQ-898).
+OWN_SCHEMA = frozenset({"pg_analytics"})
+
+
+def create_sql(key: str) -> str:
+    """The CREATE EXTENSION for ``key``: into a schema named for it when it is in OWN_SCHEMA."""
+    if key in OWN_SCHEMA:
+        return (
+            f"CREATE SCHEMA IF NOT EXISTS {key}; "
+            f"CREATE EXTENSION IF NOT EXISTS {key} SCHEMA {key} CASCADE;"
+        )
+    return f"CREATE EXTENSION IF NOT EXISTS {key} CASCADE;"
+
+
 # The repository root: the smoke runs Provisa's own fake functions and interpreter linking.
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -115,6 +134,10 @@ class PlainServer:
             text=True,
             check=False,
         )
+        # psql reports an SQL error on stderr only: pass it on, as pgserver's psql does, so a
+        # failed CREATE EXTENSION names its reason in the log (dry run 47841488112: the plain
+        # darwin-*-pg17 runs said only "did not register it").
+        sys.stderr.write(done.stderr)
         return done.stdout
 
     def cleanup(self) -> None:
@@ -264,7 +287,7 @@ def main(bundle: Path, pginstall: Path | None, required: set[str]) -> int:
     failures = []
     for key in created:
         # psql does NOT raise on an SQL error: verify the load via pg_extension, not the return.
-        db.psql(f"CREATE EXTENSION IF NOT EXISTS {key} CASCADE;")
+        db.psql(create_sql(key))
         loaded = key in db.psql(f"SELECT extname FROM pg_extension WHERE extname = '{key}'")
         extra = ""
         if loaded and key == "pg_duckdb":
