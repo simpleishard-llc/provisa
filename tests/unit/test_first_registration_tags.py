@@ -173,17 +173,29 @@ async def test_a_column_a_later_sync_adds_is_not_tagged(control_plane):
         assert await _tags(conn, table_id) == {}
 
 
-def test_an_unknown_origin_is_refused():
-    import asyncio
+@pytest.mark.asyncio
+async def test_an_origin_other_than_model_or_person_is_refused(control_plane):
+    """The store holds only the two origins: who applied the tag, Provisa or a person."""
+    from sqlalchemy.exc import IntegrityError
 
-    with pytest.raises(ValueError, match="tag origin"):
-        asyncio.run(
-            tag_repo.assign(
-                None,  # type: ignore[arg-type]  # refused before the connection is used
-                TagAssignment(tag_id=EXCLUDING_TAG, object_type="column", table_id=1),
-                origin="sync",
-            )
+    async with _conn(control_plane) as conn:
+        table_id = await table_repo.upsert(conn, _tbl(["pet_id", "weight"]))
+        assignment = TagAssignment(
+            tag_id=EXCLUDING_TAG, object_type="column", table_id=table_id, column_name="weight"
         )
+        with pytest.raises(IntegrityError):
+            async with conn.transaction():
+                await conn.execute_core(
+                    insert(tag_assignments).values(
+                        tag_id=EXCLUDING_TAG,
+                        base_tag_id=EXCLUDING_TAG,
+                        object_type="column",
+                        table_id=table_id,
+                        column_name="weight",
+                        object_key=assignment.object_key(),
+                        tag_origin="sync",
+                    )
+                )
 
 
 @pytest.mark.parametrize(
@@ -247,25 +259,22 @@ def test_a_technical_column_is_not_also_an_identifier():
 
 def test_no_other_path_applies_a_tag_as_the_model():
     """Only a table's first registration applies a tag of origin model: the one caller of
-    ``apply_first_registration`` is the table repository, and the one ``assign`` with an origin
-    other than a person's is in registration_tags."""
+    ``apply_first_registration`` is the table repository, and the one caller of
+    ``assign_at_first_registration`` is registration_tags. Every other assignment goes through
+    ``assign``, which takes no origin and records a person's (REQ-1919)."""
     root = Path(__file__).resolve().parents[2] / "provisa"
     importers, model_assigns = set(), set()
     for path in root.rglob("*.py"):
         where = str(path.relative_to(root))
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
             if isinstance(node, ast.ImportFrom) and node.module == "provisa.core.registration_tags":
-                if {a.name for a in node.names} & {"MODEL", "apply_first_registration"}:
+                if "apply_first_registration" in {a.name for a in node.names}:
                     importers.add(where)
             if (
                 isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "assign"
+                and node.func.attr == "assign_at_first_registration"
             ):
-                for kw in node.keywords:
-                    if kw.arg == "origin" and not (
-                        isinstance(kw.value, ast.Constant) and kw.value.value == PERSON
-                    ):
-                        model_assigns.add(where)
+                model_assigns.add(where)
     assert importers == {"core/repositories/table.py"}
     assert model_assigns == {"core/registration_tags.py"}

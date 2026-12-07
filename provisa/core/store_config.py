@@ -57,6 +57,7 @@ from provisa.core.models import (
     TagAssignment,
     Webhook,
 )
+from provisa.core.registration_tags import MODEL
 from provisa.core.schema_org import (
     glossary_term_domains,
     glossary_term_edges,
@@ -515,6 +516,10 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     tag_assignments = []
     for row in await tag_repo.list_assignments(conn):
         if row.get("table_id") is not None and int(row["table_id"]) in system:
+            continue
+        # REQ-2141 (FIRST REGISTRATION TAGS): a tag the model applied is derived again by its
+        # table's first registration, so the configuration carries only a person's.
+        if row["tag_origin"] == MODEL:
             continue
         fields = _fields(TagAssignment, row)
         fields.pop("table_id", None)  # a serial: the configuration names the table by table_ref

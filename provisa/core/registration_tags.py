@@ -34,7 +34,7 @@ the ontology (REQ-1387), so it identifies no class's instances.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from provisa.compiler.sql_types import is_integer_type
 from provisa.core.class_identifiers import IDENTIFIER_TAG
@@ -50,7 +50,6 @@ if TYPE_CHECKING:
 #: The origin of an assignment Provisa made by itself; a person's is ``person``.
 MODEL = "model"
 PERSON = "person"
-ORIGINS = (MODEL, PERSON)
 
 #: Name prefixes loaders put on the columns they add (lower case, compared to the raw name).
 TECHNICAL_PREFIXES: tuple[str, ...] = (
@@ -136,54 +135,6 @@ def registration_tags(columns: "Iterable[RegisteredColumn]") -> list[tuple[str, 
     return out
 
 
-async def registered_columns(
-    conn: "Connection", table_id: int, declared: "Iterable[Any]"
-) -> list[RegisteredColumn]:
-    """The columns of ``table_id`` as its registration wrote them, in ``declared`` order (the
-    registration's Column models): native-filter pseudo-columns left out, as they derive no terms
-    (REQ-1387), and a key being a primary, alternate or single-column unique key (REQ-1093) or a
-    foreign key."""
-    from sqlalchemy import select
-
-    from provisa.core.schema_org import registered_tables, table_columns
-
-    stored = {
-        r.column_name: r
-        for r in (
-            await conn.execute_core(
-                select(
-                    table_columns.c.column_name,
-                    table_columns.c.data_type,
-                    table_columns.c.is_primary_key,
-                    table_columns.c.is_alternate_key,
-                    table_columns.c.is_foreign_key,
-                ).where(table_columns.c.table_id == table_id)
-            )
-        ).fetchall()
-    }
-    uniques = (
-        await conn.execute_core(
-            select(registered_tables.c.unique_constraints).where(registered_tables.c.id == table_id)
-        )
-    ).scalar_one()
-    unique = {u["columns"][0] for u in uniques if len(u["columns"]) == 1}
-    out = []
-    for col in declared:
-        if getattr(col, "native_filter_type", None) is not None or col.name.startswith("_nf_"):
-            continue
-        row = stored[col.name]
-        out.append(
-            RegisteredColumn(
-                name=col.name,
-                business_name=getattr(col, "alias", None) or col.name,
-                data_type=row.data_type,
-                key=bool(row.is_primary_key or row.is_alternate_key or row.is_foreign_key)
-                or col.name in unique,
-            )
-        )
-    return out
-
-
 async def apply_first_registration(
     conn: "Connection", table_id: int, columns: "Iterable[RegisteredColumn]"
 ) -> None:
@@ -192,10 +143,9 @@ async def apply_first_registration(
     from provisa.core.repositories import tag as tag_repo
 
     for column, tag_id in registration_tags(columns):
-        await tag_repo.assign(
+        await tag_repo.assign_at_first_registration(
             conn,
             TagAssignment(
                 tag_id=tag_id, object_type="column", table_id=table_id, column_name=column
             ),
-            origin=MODEL,
         )

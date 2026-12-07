@@ -81,7 +81,7 @@ async def test_the_customer_entity_spans_crm_billing_and_gleif(loaded):
 def test_no_term_of_the_customers_groundings_is_a_kind_of_customer():
     terms = {t["name"]: t for t in yaml.safe_load(CONFIG.read_text())["glossary_terms"]}
     named = {g["term"] for g in terms["customer"]["entity"]["groundings"] if g.get("term")}
-    assert named == {"customer lei", "legal name", "gleif entity", "gleif parent"}
+    assert named == {"customer lei", "gleif entity", "gleif parent"}
     for name in named:
         assert not [e for e in terms[name].get("edges", []) if e["rel_type"] == "KIND_OF"], name
 

@@ -602,6 +602,12 @@ async def _class_targets(
     by role"). Unlike a key's, a name's ref is the steward's to move by hand."""
     assume = assume or {}
     out = await _key_targets(conn, table_id, assume=assume)
+    # REQ-2141 (amended 2026-12-07): a soft identifier folds onto the Class its name derives
+    # (pets.breed_name on "breed", invoices.status_code on "invoice status"), as a name does; only
+    # one whose name derives no Class is its own table's.
+    soft = await _soft_identifiers(conn, table_id)
+    for col in soft:
+        out.pop(col, None)
 
     async def class_of(tid: int) -> int | None:
         return assume[tid] if tid in assume else await _class_term_of(conn, tid)
@@ -622,9 +628,11 @@ async def _class_targets(
             things[await _concept_of(conn, tid)] = class_id
     table = (
         await conn.execute_core(
-            select(registered_tables.c.alias, registered_tables.c.table_name).where(
-                registered_tables.c.id == table_id
-            )
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
     assert table is not None  # a registered table's columns are asked for
@@ -643,15 +651,27 @@ async def _class_targets(
         things.setdefault(concept, class_id)
     if own is not None:
         things[await _concept_of(conn, table_id)] = own  # its own thing first, where both name one
-    if not things:
-        return out
     for r in rows:
         if r.column_name in out:
             continue
-        thing = things.get(normalize_term(r.alias or r.column_name, table_context=context))
+        wanted = normalize_term(r.alias or r.column_name, table_context=context)
+        thing = things.get(wanted)
+        if thing is None and r.column_name in soft:
+            thing = await _class_named(conn, wanted, table.domain_id)
+            if thing is None:
+                thing = own
         if thing is not None:
             out[r.column_name] = thing
     return out
+
+
+async def _class_named(conn: "Connection", name: str, domain: str) -> int | None:
+    """The Class term a column deriving ``name`` in ``domain`` joins (:func:`_derivation_target`),
+    or None when that term is not a Class or there is none. Creates no term."""
+    found = await _derivation_target(conn, name, domain)
+    if found is None or not await _term_table_ids(conn, found):
+        return None
+    return found
 
 
 async def _property_term(

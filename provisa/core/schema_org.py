@@ -3133,11 +3133,16 @@ reference_document_tags = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
+    # REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('document', 'section')",
         name="reference_document_tags_object_type_check",
+    ),
+    CheckConstraint(
+        "tag_origin IN ('model', 'person')", name="reference_document_tags_tag_origin_check"
     ),
 )
 

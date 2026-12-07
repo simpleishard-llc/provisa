@@ -3390,9 +3390,13 @@ CREATE TABLE IF NOT EXISTS reference_document_tags (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
     tenant_id       UUID,
     UNIQUE (base_tag_id, object_key)
 );
+ALTER TABLE reference_document_tags ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL
+    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person'));
 
 -- REQ-2208: citations of reference library documents and their sections. One shape for whatever
 -- cites the library: a tag's definition (citer_kind 'tag', object_key ''), and each assignment of
