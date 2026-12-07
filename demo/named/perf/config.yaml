@@ -710,6 +710,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward

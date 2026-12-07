@@ -117,7 +117,10 @@ async def test_a_demo_load_grounds_the_class_of_every_keyed_table(plane, monkeyp
         async with plane.acquire() as conn:
             await apply_config(parse_config_dict(read_config_with_includes(config)), conn)
         async with plane.acquire() as conn:
-            keyed = await _keyed_tables(conn)
+            # A ``views:`` entry takes no class_term (config_loader._VIEW_KEYS): what a demo
+            # config can ground is the keyed tables its ``tables:`` declares.
+            views = {f"view_{v['id'].replace('-', '_')}" for v in raw.get("views", [])}
+            keyed = {t: v for t, v in (await _keyed_tables(conn)).items() if t not in views}
             names = {
                 r.id: r.name
                 for r in (
