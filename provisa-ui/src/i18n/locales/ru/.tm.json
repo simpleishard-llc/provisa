@@ -2522,6 +2522,7 @@
   "ru/entitiesPage.json::entitiesPage.normalizationTitle": "Normalization",
   "ru/entitiesPage.json::entitiesPage.notASource": "Not a source: role unconfirmed (suggested: {{suggested}})",
   "ru/entitiesPage.json::entitiesPage.notASourceWithdrawn": "Not a source: withdrawn",
+  "ru/entitiesPage.json::entitiesPage.notASourceGroup": "Not a source ({{count}})",
   "ru/entitiesPage.json::entitiesPage.panelLabel": "Entity",
   "ru/entitiesPage.json::entitiesPage.panelTab.matching": "Matching",
   "ru/entitiesPage.json::entitiesPage.panelTab.overview": "Overview",

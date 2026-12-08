@@ -142,6 +142,7 @@
     "attributesTitle": "屬性",
     "attributesIntro": "來自術語：其類別的表中除鍵和識別碼以外的欄，每欄以其中錨定的屬性命名。每個屬性的值按其自身規則選取。",
     "noAttributes": "無：該術語是屬性或概念，或其類別沒有屬性欄。",
-    "notASourceWithdrawn": "不是來源：已撤回"
+    "notASourceWithdrawn": "不是來源：已撤回",
+    "notASourceGroup": "不是來源（{{count}}）"
   }
 }

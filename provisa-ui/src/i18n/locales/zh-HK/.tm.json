@@ -2522,6 +2522,7 @@
   "zh-HK/entitiesPage.json::entitiesPage.normalizationTitle": "Normalization",
   "zh-HK/entitiesPage.json::entitiesPage.notASource": "Not a source: role unconfirmed (suggested: {{suggested}})",
   "zh-HK/entitiesPage.json::entitiesPage.notASourceWithdrawn": "Not a source: withdrawn",
+  "zh-HK/entitiesPage.json::entitiesPage.notASourceGroup": "Not a source ({{count}})",
   "zh-HK/entitiesPage.json::entitiesPage.panelLabel": "Entity",
   "zh-HK/entitiesPage.json::entitiesPage.panelTab.matching": "Matching",
   "zh-HK/entitiesPage.json::entitiesPage.panelTab.overview": "Overview",

@@ -231,6 +231,8 @@ const STAFF: StatingRelationship = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  // An expander opened in one test is remembered (collapsibleState): each test starts as never opened.
+  localStorage.clear();
   auth.capabilities = ["glossary_read"];
   navDomains.reset();
   api.fetchEntityReferences.mockResolvedValue({
@@ -347,12 +349,75 @@ describe("EntitiesPage", () => {
     const panel = await screen.findByTestId("entity-detail-party");
     await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
     const roles = within(panel).getByTestId("entity-groundings");
+    await userEvent.click(within(roles).getByTestId("entity-not-a-source-toggle"));
     expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain(
       "Not a source: withdrawn",
     );
     expect(within(roles).getByTestId("entity-grounding-2.holder").textContent).toContain(
       "role unconfirmed",
     );
+  });
+
+  it("lists sources first and keeps every Not a source grounding behind one closed expander", async () => {
+    // Maintainer request 2026-12-08: sources first; Not a source groundings behind "Not a source (n)".
+    const WITHDRAWN = grounding({
+      table_id: 2,
+      table_name: "accounts",
+      domain_id: "billing",
+      column_name: "note",
+      role: null,
+      key_space: null,
+      suggested: null,
+      source: false,
+      not_a_source: "withdrawn",
+    });
+    const FK = grounding({
+      table_id: 3,
+      table_name: "orders",
+      domain_id: "sales",
+      column_name: "customer_id",
+      role: null,
+      key_space: null,
+      suggested: null,
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "placed_by",
+        table_name: "customers",
+        column_name: "id",
+      },
+    });
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(false),
+      groundings: [PENDING, EMAIL, WITHDRAWN, FK, NAME],
+    });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
+    const roles = within(panel).getByTestId("entity-groundings");
+    const shown = () =>
+      [...roles.querySelectorAll("[data-testid^='entity-grounding-']")].map((li) =>
+        li.getAttribute("data-testid")?.replace("entity-grounding-", ""),
+      );
+    const SOURCES = ["1.email", "3.customer_id", "1.full_name"];
+    expect(shown()).toEqual(SOURCES);
+    const toggle = within(roles).getByTestId("entity-not-a-source-toggle");
+    expect(toggle.textContent).toContain("Not a source (2)");
+    await userEvent.click(toggle);
+    expect(shown()).toEqual([...SOURCES, "2.holder", "2.note"]);
+  });
+
+  it("draws no Not a source expander when every grounding is a source", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(false), groundings: [EMAIL, NAME] });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
+    const roles = within(panel).getByTestId("entity-groundings");
+    expect(within(roles).getByTestId("entity-grounding-1.email")).toBeInTheDocument();
+    expect(within(roles).queryByTestId("entity-not-a-source-toggle")).toBeNull();
   });
 
   it("opens the panel from its deep link with the term, groundings, canonical setting and references", async () => {
@@ -373,6 +438,7 @@ describe("EntitiesPage", () => {
       "Identifier",
     );
     expect(within(roles).getByTestId("entity-grounding-1.full_name").textContent).toContain("Name");
+    await userEvent.click(within(roles).getByTestId("entity-not-a-source-toggle"));
     expect(within(roles).getByTestId("entity-grounding-2.holder").textContent).toContain(
       "Not a source",
     );

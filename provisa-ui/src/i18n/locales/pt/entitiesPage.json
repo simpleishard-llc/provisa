@@ -144,6 +144,7 @@
     "attributesTitle": "Atributos",
     "attributesIntro": "Do termo: as colunas das tabelas de suas classes, exceto chaves e identificadores, cada uma nomeada pela propriedade ancorada nela. O valor de cada atributo é escolhido por sua própria regra.",
     "noAttributes": "Nenhum: o termo é uma propriedade ou um conceito, ou suas classes não têm colunas de atributo.",
-    "notASourceWithdrawn": "Não é fonte: retirada"
+    "notASourceWithdrawn": "Não é fonte: retirada",
+    "notASourceGroup": "Não é fonte ({{count}})"
   }
 }
