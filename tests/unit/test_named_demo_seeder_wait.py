@@ -1,3 +1,13 @@
+# Copyright (c) 2026 SimpleIsHard LLC
+# Canary: 4527f472-ff3e-436f-b697-1ddeb2b9b315
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
 """start-ui-install.sh waits on a named demo's seeder with `docker compose wait`, never an attached `up`.
 
 `docker compose up -d --build` already starts the seeder; a seeder that finishes in under a second
