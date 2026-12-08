@@ -230,7 +230,8 @@ class GrpcAdapter(TransportAdapter):
         _pool, svc = role_descriptor_pool(self._base_url, role)
         channel = grpc.insecure_channel(self._target)
         try:
-            method = next(m for m in svc.methods if m.name.startswith("Query") and "rder" in m.name)
+            # sa__orders -> SaOrders; exact, since the role also serves ontology Class tables (REQ-2163).
+            method = next(m for m in svc.methods if m.name == "QuerySaOrders")
             req_cls = GetMessageClass(method.input_type)
             resp_cls = GetMessageClass(method.output_type)
             rpc = channel.unary_stream(
