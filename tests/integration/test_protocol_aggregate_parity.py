@@ -145,11 +145,8 @@ def _read_grpc(srv: IsolatedServer) -> dict[str, int]:
     _pool, svc = role_descriptor_pool(srv.base_url, _ROLE)
     channel = grpc.insecure_channel(f"127.0.0.1:{srv.grpc_port}")
     try:
-        method = next(
-            m
-            for m in svc.methods
-            if m.name.startswith("Query") and m.name.endswith("GroupBy") and "rder" in m.name
-        )
+        # sa__orders -> SaOrders; exact, since the role also serves ontology Class tables (REQ-2163).
+        method = next(m for m in svc.methods if m.name == "QuerySaOrdersGroupBy")
         req_cls = GetMessageClass(method.input_type)
         resp_cls = GetMessageClass(method.output_type)
         rpc = channel.unary_stream(
