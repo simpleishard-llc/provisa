@@ -328,11 +328,62 @@ def test_retry_after_beyond_the_total_wait_is_refused_without_waiting(tmp_path, 
         limiter.close()
 
 
-def test_429_without_retry_after_is_refused(tmp_path, slept):
-    limiter = _limited(refusals=1, retry_after=None)
+def test_429_without_retry_after_backs_off_then_installs(tmp_path, slept, monkeypatch):
+    """REQ-1989 (amended 2026-11-24): a 429 that names no wait is retried with a jittered
+    exponential backoff (run 48075348789: Maven Central sent 429 with no Retry-After)."""
+    from provisa.runtime_deps import rate_limit
+
+    monkeypatch.setattr(rate_limit.random, "uniform", lambda low, high: high)
+    limiter = _limited(refusals=2, retry_after=None)
     try:
-        with pytest.raises(BundleUnavailable, match="no usable Retry-After"):
-            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
-        assert slept == []
+        out = tmp_path / "a.tar.gz"
+        maven_bundles._download(limiter.url, out)
+        assert out.read_bytes() == b"payload"
+        assert slept == [rate_limit.BACKOFF_BASE, rate_limit.BACKOFF_BASE * 2]
+        assert limiter.hits == 3
     finally:
         limiter.close()
+
+
+def test_backoff_is_jittered_within_its_upper_half(tmp_path, slept, monkeypatch):
+    from provisa.runtime_deps import rate_limit
+
+    bounds: list[tuple[float, float]] = []
+
+    def _low(low: float, high: float) -> float:
+        bounds.append((low, high))
+        return low
+
+    monkeypatch.setattr(rate_limit.random, "uniform", _low)
+    limiter = _limited(refusals=1, retry_after=None)
+    try:
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        assert bounds == [(0.0, rate_limit.BACKOFF_BASE / 2)]
+        assert slept == [rate_limit.BACKOFF_BASE / 2]
+    finally:
+        limiter.close()
+
+
+def test_429_without_retry_after_that_never_clears_fails_by_name_within_the_bound(tmp_path, slept):
+    from provisa.runtime_deps import rate_limit
+
+    limiter = _limited(refusals=100, retry_after=None)
+    try:
+        with pytest.raises(BundleUnavailable) as err:
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        text = str(err.value)
+        assert limiter.url in text and "HTTP 429" in text and "Maven is rate-limiting" in text
+        assert "no Retry-After" in text
+        assert len(slept) == rate_limit.MAX_RETRIES
+        assert sum(slept) <= rate_limit.MAX_TOTAL_WAIT
+    finally:
+        limiter.close()
+
+
+def test_backoff_past_the_total_wait_is_refused_without_waiting(slept):
+    from provisa.runtime_deps import rate_limit
+
+    waiter = rate_limit.RateLimitWaiter("http://repo/a.tar.gz", max_total_wait=1.0)
+    with pytest.raises(rate_limit.RateLimited, match="http://repo/a.tar.gz: HTTP 429"):
+        waiter.wait(429, None)
+    assert slept == []

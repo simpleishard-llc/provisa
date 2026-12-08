@@ -8,17 +8,20 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Waiting out a repository that rate-limits a download (HTTP 429 or 503 with Retry-After).
+"""Waiting out a repository that rate-limits a download (HTTP 429 or 503).
 
 Standard library only, so the CI scripts that fetch a pinned artifact share it with the runtime
-fetch. A refused attempt is waited out for the server's Retry-After (delay-seconds or an HTTP date),
-for at most MAX_RETRIES retries and MAX_TOTAL_WAIT seconds in all; past either, or with no
-usable Retry-After, RateLimited names the URL and the status.
+fetch. A refused attempt is waited out for the server's Retry-After (delay-seconds or an HTTP date);
+a refusal that names no usable wait (Maven Central sends 429 without one) is retried after a
+jittered exponential backoff (REQ-1989, amended 2026-11-24: "A download refused with HTTP 429 is
+retried with backoff, then fails by name"). Either way at most MAX_RETRIES retries and
+MAX_TOTAL_WAIT seconds in all; past either, RateLimited names the URL and the status.
 """
 
 from __future__ import annotations
 
 import math
+import random
 import time
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
@@ -27,6 +30,12 @@ from email.utils import parsedate_to_datetime
 RETRY_STATUSES = frozenset({429, 503})
 MAX_RETRIES = 4
 MAX_TOTAL_WAIT = 240.0
+#: The backoff for a refusal without Retry-After (REQ-1989): BACKOFF_BASE * 2**retry seconds, at
+#: most BACKOFF_CAP, of which a random part of the lower half is waited ("equal jitter"), so the
+#: parallel builds a repository refused together do not come back together. Nominal 5+10+20+40 =
+#: 75 s over MAX_RETRIES, inside MAX_TOTAL_WAIT.
+BACKOFF_BASE = 5.0
+BACKOFF_CAP = 60.0
 
 
 class RateLimited(Exception):
@@ -68,17 +77,24 @@ class RateLimitWaiter:
         self.retries = 0
         self.waited = 0.0
 
+    def _backoff(self) -> float:
+        """The jittered exponential wait for the next retry of a refusal that named none."""
+        nominal = min(BACKOFF_CAP, BACKOFF_BASE * 2**self.retries)
+        return nominal / 2 + random.uniform(0.0, nominal / 2)
+
     def wait(self, status: int, header: str | None) -> None:
-        seconds = retry_after(header)
-        if seconds is None:
-            raise RateLimited(
-                f"{self.url}: HTTP {status}, the repository is rate-limiting and sent no usable "
-                f"Retry-After ({header!r})"
-            )
+        named = retry_after(header)
+        # REQ-1989: no usable Retry-After is backed off, not refused; the bound below still holds.
+        seconds = float(named) if named is not None else self._backoff()
+        asked = (
+            f"Retry-After {named}s"
+            if named is not None
+            else f"no Retry-After ({header!r}), backoff {seconds:.1f}s"
+        )
         if self.retries >= self.max_retries or self.waited + seconds > self.max_total_wait:
             raise RateLimited(
                 f"{self.url}: HTTP {status}, the repository is rate-limiting; still refused after "
-                f"{self.retries} retries and {self.waited:.0f}s (Retry-After {seconds}s, "
+                f"{self.retries} retries and {self.waited:.0f}s ({asked}, "
                 f"limit {self.max_retries} retries / {self.max_total_wait:.0f}s)"
             )
         time.sleep(seconds)
