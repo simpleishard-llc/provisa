@@ -102,6 +102,7 @@ def test_pk_bounds_resolve_from_the_in_memory_registry_without_a_control_plane_r
     state = SimpleNamespace(
         federation_engine=engine,
         source_types={"neo": "neo4j", "pg": "postgresql"},
+        source_federation_hints={},
         tables=[
             {
                 "id": 1,
@@ -166,7 +167,10 @@ def test_row_materialize_is_ignored_for_a_source_the_engine_attaches():
         "columns": [],
     }
     state = SimpleNamespace(
-        federation_engine=MagicMock(), source_types={"mongo": "mongodb"}, tables=[table]
+        federation_engine=MagicMock(),
+        source_types={"mongo": "mongodb"},
+        source_federation_hints={},
+        tables=[table],
     )
     with patch("provisa.federation.strategy.engine_attaches", lambda eng, source_type: True):
         assert _row_materialize_tables_in_memory(state) == {}

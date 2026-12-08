@@ -490,12 +490,63 @@ async def test_a_key_given_as_an_input_is_read_by_the_key_fetch(prepared, remote
     assert [(r["id"], r["title"]) for r in read.rows] == [("b2", "Compilers")]
 
 
+def _read_with_filters(prepared, name: str, filters: list[dict]) -> list[dict]:
+    """``name`` read as an engine's attach reads it through the sidecar: no inputs, the
+    statement's conditions in the read context (REQ-2267)."""
+    export = prepared.manifest.export(name)
+    context = {"filters": filters, "order_by": [], "limit": None, "columns": [], "keys": None}
+    return [
+        row
+        for batch in prepared.worker().rows(
+            name,
+            "table",
+            [],
+            [],
+            schema=schema_text(row_schema(prepared.manifest, export)),
+            takes=export.takes,
+            context=context,
+        )
+        for row in batch
+    ]
+
+
+def test_an_attached_read_holding_the_key_to_a_list_sends_those_keys_in_one_request(
+    prepared, remote
+):
+    """REQ-2267 (amended 2026-11-27): a statement's key condition is pushed into the one remote
+    call. Read whole, the remote was asked for every row and the statement filtered them."""
+    before = len(remote.requests)
+    rows = _read_with_filters(
+        prepared, "books", [{"column": "id", "op": "in", "value": ["b1", "b2"]}]
+    )
+    assert [r["variables"] for r in remote.requests[before:]] == [
+        {"where": {"id": {"_in": ["b1", "b2"]}}}
+    ]
+    assert sorted(r["id"] for r in rows) == ["b1", "b2"]
+
+
+def test_an_attached_read_with_the_key_equal_to_a_value_sends_that_key(prepared, remote):
+    before = len(remote.requests)
+    rows = _read_with_filters(prepared, "books", [{"column": "id", "op": "eq", "value": "b2"}])
+    assert [r["variables"] for r in remote.requests[before:]] == [
+        {"where": {"id": {"_in": ["b2"]}}}
+    ]
+    assert [r["id"] for r in rows] == ["b2"]
+
+
+def test_an_attached_read_with_no_key_condition_reads_the_table(prepared, remote):
+    before = len(remote.requests)
+    _read_with_filters(prepared, "books", [{"column": "title", "op": "eq", "value": "Notes"}])
+    (sent,) = remote.requests[before:]
+    assert "where" not in (sent.get("variables") or {})
+
+
 async def test_a_relay_nodes_key_fetch_selects_the_type_on_the_interface(remote):
     plan = gd.plan(_config(remote.url))
     books = plan.tables["books"]
     by_ids = {"style": "ids", "field": "nodes", "arg": "ids", "arg_type": "[ID!]!", "on": "Book"}
     relay = gd.Plan(plan.config, {"books": gd.Table(**{**books.__dict__, "key_fetch": by_ids})})
-    answered = await gd.read_table(relay, "books", {}, {"h1": {"id": "b1"}, "h2": {"id": "a1"}})
+    answered = await gd.read_table(relay, "books", {}, {"h1": {"id": "b1"}, "h2": {"id": "a1"}}, ())
     assert answered == {"h1": [{"id": "b1", "title": "Notes", "author_id": "a1"}], "h2": []}
     assert "... on Book" in remote.requests[-1]["query"]
 
@@ -553,7 +604,7 @@ async def test_a_read_cut_at_max_rows_carries_the_warning_the_sources_statement_
 
     async def served() -> tuple[list, list]:
         ps._bind(1, None)  # as the host binds the call it serves
-        rows = await gd.read_table(plan, "authors", {}, None)
+        rows = await gd.read_table(plan, "authors", {}, None, ())
         return rows, ps._taken()
 
     rows, taken = await asyncio.create_task(served())
