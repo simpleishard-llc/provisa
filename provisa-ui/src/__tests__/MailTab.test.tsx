@@ -24,6 +24,9 @@ vi.mock("../api/mail", () => ({
   sendTestMail: vi.fn(),
 }));
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
+
 import { fetchMail, setMail, fetchMailStats, sendTestMail } from "../api/mail";
 
 const mockFetch = vi.mocked(fetchMail);
@@ -206,6 +209,20 @@ describe("is mail going out", () => {
     await waitFor(() =>
       expect(screen.getByTestId("mail-test-result")).toHaveTextContent("550 relay access denied"),
     );
+  });
+
+  it("confirms a delivered test send with a toast, not an inline banner (REQ-2386)", async () => {
+    mockTest.mockResolvedValue({ success: true });
+    render(<MailTab />);
+    await waitFor(() => expect(screen.getByTestId("mail-tab")).toBeInTheDocument());
+    fireEvent.change(screen.getByTestId("mail-test-recipient"), {
+      target: { value: "sam@example.com" },
+    });
+    fireEvent.click(screen.getByTestId("mail-test-send"));
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith("Test message sent to sam@example.com."),
+    );
+    expect(screen.queryByTestId("mail-test-result")).toBeNull();
   });
 
   it("re-reads the record after a test send, so the panel includes the attempt just made", async () => {

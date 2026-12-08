@@ -22,7 +22,7 @@
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ActionIcon, Alert, Badge, Button, Group, Stack, Table, Text, Title } from "@mantine/core";
-import { Check, Pencil, TriangleAlert } from "lucide-react";
+import { Pencil, TriangleAlert } from "lucide-react";
 import {
   exportsTo,
   importsFrom,
@@ -42,6 +42,7 @@ import { Tip } from "../../Tip";
 import { CollapsibleItem, Collapsibles } from "../../collapsible/Collapsible";
 import { EntrySync } from "./EntrySync";
 import { EntryFields, type EntryFieldsProps, type Secrets } from "./EntryFields";
+import { notifySuccess } from "../../../lib/notifySuccess";
 
 /** The result of a publish: what it published, and each asset the system refused with why. */
 export function LastRun({ outcome }: { outcome: PublishOutcome }) {
@@ -207,7 +208,8 @@ export function EntryPanel({
   const [problem, setProblem] = useState<string | null>(null);
   const [importCronProblem, setImportCronProblem] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState("");
-  const [health, setHealth] = useState<EntryHealth | null>(null);
+  // A refused connection test stays in place; one the catalog accepted is a toast (REQ-2386).
+  const [refusedHealth, setRefusedHealth] = useState<EntryHealth | null>(null);
 
   const isCatalog = entry.type === "data_catalog";
   const exporting = isCatalog && exportsTo(entry.direction);
@@ -309,7 +311,13 @@ export function EntryPanel({
                 data-testid="syncing-test"
                 onClick={() =>
                   act("test", async () => {
-                    setHealth(await onTest());
+                    const health = await onTest();
+                    if (health.ok) {
+                      setRefusedHealth(null);
+                      notifySuccess(t("syncingTab.healthOk"));
+                    } else {
+                      setRefusedHealth(health);
+                    }
                   })
                 }
               >
@@ -371,13 +379,9 @@ export function EntryPanel({
             {problem}
           </Alert>
         )}
-        {health && (
-          <Alert
-            color={health.ok ? "green" : "red"}
-            icon={health.ok ? <Check size={16} /> : <TriangleAlert size={16} />}
-            data-testid="syncing-health"
-          >
-            {health.ok ? t("syncingTab.healthOk") : health.error}
+        {refusedHealth && (
+          <Alert color="red" icon={<TriangleAlert size={16} />} data-testid="syncing-health">
+            {refusedHealth.error}
           </Alert>
         )}
         <FormRead testId={`syncing-entry-read-${entry.id}`}>

@@ -36,6 +36,7 @@ import {
 } from "../../api/profiler";
 import { useAuth } from "../../context/AuthContext";
 import { CancelButton } from "../../components/form/CancelButton";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 type Proposal = Record<string, unknown>;
 
@@ -67,7 +68,8 @@ export function ProfileConstraintsModal({
   const [checkers, setCheckers] = useState<CheckerTable[]>([]);
   const [checker, setChecker] = useState<string | null>(null);
   const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // A failure stays in place; a success is a toast (REQ-2386).
+  const [problem, setProblem] = useState<string | null>(null);
 
   const reload = useCallback(
     () =>
@@ -76,7 +78,7 @@ export function ProfileConstraintsModal({
           setDecisions(r.decisions);
           setCheckers(r.checkers);
         })
-        .catch((e: unknown) => setNotice({ ok: false, text: message(e) })),
+        .catch((e: unknown) => setProblem(message(e))),
     [tableId],
   );
 
@@ -97,7 +99,7 @@ export function ProfileConstraintsModal({
         setRunId(latest.run_id);
         setProposals(results.constraints ?? []);
       })
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
   }, [tableId, actingRoles]);
 
   const decide = async (p: Proposal, status: "accepted" | "dismissed", definition?: string) => {
@@ -115,10 +117,10 @@ export function ProfileConstraintsModal({
         runId,
       });
       setEditing(null);
-      setNotice(null);
+      setProblem(null);
       await reload();
     } catch (e: unknown) {
-      setNotice({ ok: false, text: message(e) });
+      setProblem(message(e));
     }
   };
 
@@ -133,14 +135,14 @@ export function ProfileConstraintsModal({
   const exportOne = async (d: ConstraintDecision) => {
     try {
       const r = await exportConstraint(tableId, d.id, checker == null ? null : Number(checker));
-      setNotice({
-        ok: true,
-        text: r.added
+      setProblem(null);
+      notifySuccess(
+        r.added
           ? t("profileConstraintsModal.exported", { table: r.checkerTable.tableName })
           : t("profileConstraintsModal.alreadyExported", { table: r.checkerTable.tableName }),
-      });
+      );
     } catch (e: unknown) {
-      setNotice({ ok: false, text: message(e) });
+      setProblem(message(e));
     }
   };
 
@@ -149,7 +151,7 @@ export function ProfileConstraintsModal({
       await forgetConstraint(tableId, d.id);
       await reload();
     } catch (e: unknown) {
-      setNotice({ ok: false, text: message(e) });
+      setProblem(message(e));
     }
   };
 
@@ -161,9 +163,9 @@ export function ProfileConstraintsModal({
       title={t("profileConstraintsModal.title", { table: tableName })}
       data-testid="profile-constraints-modal"
     >
-      {notice && (
-        <Alert color={notice.ok ? "green" : "red"} mb="xs" data-testid="constraints-notice">
-          {notice.text}
+      {problem && (
+        <Alert color="red" mb="xs" data-testid="constraints-notice">
+          {problem}
         </Alert>
       )}
       <Title order={6}>{t("profileConstraintsModal.proposed")}</Title>

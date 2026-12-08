@@ -22,6 +22,9 @@ const createDomain = vi.fn(async (_id: string, _description: string, _alias: str
 }));
 const refetch = vi.fn(async () => undefined);
 // One object per hook, the same on every render: the page derives state from these in effects.
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../lib/notifySuccess", () => toast);
+
 const hooks = vi.hoisted(() => ({
   sources: { loading: false, sources: [] },
   domains: {
@@ -124,7 +127,11 @@ describe("Admin > Domains: adding a domain", () => {
     await waitFor(() =>
       expect(createDomain).toHaveBeenCalledWith("finance", "", null, null, [], []),
     );
-    expect(await screen.findByTestId("domain-msg")).toHaveTextContent("finance");
+    // REQ-2386: an add is confirmed by a toast; the inline alert is for a refusal only.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(expect.stringContaining("finance")),
+    );
+    expect(screen.queryByTestId("domain-msg")).toBeNull();
     expect(screen.queryByTestId("new-domain-form")).toBeNull();
   });
 });

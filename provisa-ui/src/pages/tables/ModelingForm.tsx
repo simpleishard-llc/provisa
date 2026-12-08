@@ -40,6 +40,7 @@ import {
   isNumeric as _isNumeric,
   isUserTable as _isUserTable,
 } from "./modeling/columns";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 // REQ-1164: declarative entity/fact modeling. The form collects the spec and the backend lowers it
 // to the underlying MV (+ relationships) — the star dimension/fact or Data Vault hub/satellite/link.
@@ -176,6 +177,8 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
         setError(serverMessage(result, result.message));
         return;
       }
+      // REQ-2386: the creation is confirmed by a toast; the panel keeps what to do next.
+      notifySuccess(t("modelingForm.createdTitle", { name: name.trim() }));
       setCreated({
         kind,
         name: name.trim(),
@@ -194,25 +197,23 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
     const kindLabel = t(`modelingForm.${created.kind}`);
     return (
       <PanelBody data-testid="modeling-created">
-        <Alert color="green" title={t("modelingForm.createdTitle", { name: created.name })}>
-          <Stack gap="xs">
-            <Text size="sm">
-              {t("modelingForm.createdMv", {
-                kind: kindLabel,
-                name: created.name,
-                domain: created.domainId,
-              })}
-            </Text>
-            {created.historized && <Text size="sm">{t("modelingForm.createdHistory")}</Text>}
-            {created.dimCount > 0 && (
-              <Text size="sm">{t("modelingForm.createdDims", { count: created.dimCount })}</Text>
-            )}
-            <Text size="sm" fw={600} mt="xs">
-              {t("modelingForm.reviseTitle")}
-            </Text>
-            <Text size="sm">{t("modelingForm.reviseBody", { name: created.name })}</Text>
-          </Stack>
-        </Alert>
+        <Stack gap="xs">
+          <Text size="sm">
+            {t("modelingForm.createdMv", {
+              kind: kindLabel,
+              name: created.name,
+              domain: created.domainId,
+            })}
+          </Text>
+          {created.historized && <Text size="sm">{t("modelingForm.createdHistory")}</Text>}
+          {created.dimCount > 0 && (
+            <Text size="sm">{t("modelingForm.createdDims", { count: created.dimCount })}</Text>
+          )}
+          <Text size="sm" fw={600} mt="xs">
+            {t("modelingForm.reviseTitle")}
+          </Text>
+          <Text size="sm">{t("modelingForm.reviseBody", { name: created.name })}</Text>
+        </Stack>
         <Group justify="flex-start">
           <Button onClick={onSuccess} data-testid="modeling-done">
             {t("modelingForm.done")}

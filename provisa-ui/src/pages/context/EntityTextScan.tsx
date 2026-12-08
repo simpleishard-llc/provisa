@@ -27,6 +27,7 @@ import {
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /**
  * REQ-2282: the text scanner's progress as one line, with Scan now for an Entities steward (every
@@ -99,7 +100,6 @@ export function TextScanSettingsForm() {
   const [budget, setBudget] = useState<number | string>(0);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const take = (s: TextScanSettings) => {
     setHeld(s);
@@ -120,7 +120,6 @@ export function TextScanSettingsForm() {
   const save = async () => {
     setSaving(true);
     setProblem(null);
-    setSaved(false);
     try {
       take(
         await saveTextScanSettings({
@@ -133,7 +132,7 @@ export function TextScanSettingsForm() {
           budget: typeof budget === "number" ? budget : Number(budget),
         }),
       );
-      setSaved(true);
+      notifySuccess(t("entityTextScan.saved"));
     } catch (e) {
       setProblem(String(e));
     } finally {
@@ -218,7 +217,6 @@ export function TextScanSettingsForm() {
           </FieldGroup>
         </FormLayout>
       </PanelSection>
-      {saved && <Alert color="green">{t("entityTextScan.saved")}</Alert>}
       <FormLayout>
         {!readOnly && (
           <FormFooter

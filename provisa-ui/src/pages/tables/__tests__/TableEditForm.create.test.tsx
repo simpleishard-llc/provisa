@@ -18,6 +18,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../../test-utils/render";
 
 // The table's class term reads the meta domain as the user: its own tests (termGrounding) hold it.
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 vi.mock("../TableClassTerm", () => ({ TableClassTerm: () => <span>class term</span> }));
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
@@ -144,8 +146,9 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
         }),
       ),
     );
-    expect(await screen.findByTestId("write-grants-saved")).toHaveTextContent(
-      "Kept: saved with the table.",
+    // REQ-2386: the keep is confirmed by a toast, not an inline banner.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith("Kept: saved with the table."),
     );
   });
 

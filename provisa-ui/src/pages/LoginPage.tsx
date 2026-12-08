@@ -42,6 +42,7 @@ import { SessionStorageError } from "../lib/browserStorage";
 import { startSession, startSuperuserSession } from "../lib/session";
 import { forgetInvite, pendingInvite, rememberInvite } from "../lib/pendingInvite";
 import { storedToken } from "../lib/sessionToken";
+import { notifySuccess } from "../lib/notifySuccess";
 import { isOrgSubdomainHost } from "../lib/authHost";
 import { nextParam, redirectToControlPlaneLogin } from "../lib/crossSubdomainAuth";
 import { fetchPublicBranding } from "../api/branding";
@@ -93,7 +94,6 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
   // REQ-1264: the break-glass sign-in was refused until its generated password is replaced.
   const [passwordChange, setPasswordChange] = useState(false);
   // REQ-1264: the password was changed on a deployment that cannot issue the session itself.
-  const [passwordChanged, setPasswordChanged] = useState(false);
   // REQ-1486: the branding of the org this sign-in is for. Null until it is read, and null forever
   // on a sign-in that belongs to no org — the header renders nothing in both cases.
   const [branding, setBranding] = useState<PublicBranding | null>(null);
@@ -298,7 +298,6 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
         const body = await resp.json().catch(() => ({ detail: resp.statusText }));
         // REQ-1264: the first sign-in with the generated password is refused until it is changed.
         if (resp.status === 403 && body.code === PASSWORD_CHANGE_REQUIRED) {
-          setPasswordChanged(false);
           setPasswordChange(true);
           return;
         }
@@ -441,7 +440,7 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
             setPasswordChange(false);
             setPassword("");
             if (token === null) {
-              setPasswordChanged(true);
+              notifySuccess(t("breakglassPassword.changedSignIn"));
               return;
             }
             // REQ-1472: the new session is an operator session, under the operator key.
@@ -467,11 +466,6 @@ export function LoginPage({ onLoginSuccess, authDisabled }: LoginPageProps) {
       <div className="page">
         <OrgBrandingHeader branding={branding} />
         <Title order={2}>{t("loginPage.operatorSignInTitle")}</Title>
-        {passwordChanged && (
-          <Alert color="green" mb="sm" data-testid="breakglass-password-changed">
-            {t("breakglassPassword.changedSignIn")}
-          </Alert>
-        )}
         <form onSubmit={handleOperatorLogin} style={{ maxWidth: 360 }}>
           <FormLayout>
             <FormField size="long">
