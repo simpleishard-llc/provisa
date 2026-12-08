@@ -14,7 +14,7 @@
 // by default.
 
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "../../../test-utils/render";
+import { fireEvent, render, screen, within } from "../../../test-utils/render";
 import i18n from "../../../i18n";
 import type { GlossaryTermDetail } from "../../../api/glossary";
 
@@ -24,6 +24,12 @@ vi.mock("../../graph3d/OntologyGraph", () => ({
 vi.mock("../GlossaryGroundedTables", () => ({ GlossaryGroundedTables: () => null }));
 vi.mock("../GlossaryRelationships", () => ({ GlossaryRelationships: () => null }));
 vi.mock("../../TagControl", () => ({ TagControl: () => null }));
+// REQ-2384: the grounded lists' links are drawn for the viewer's rights.
+const auth = vi.hoisted(() => ({ capabilities: [] as string[] }));
+vi.mock("../../../context/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../context/AuthContext")>()),
+  useAuth: () => auth,
+}));
 
 import { TermReadView } from "../TermReadView";
 
@@ -228,5 +234,55 @@ describe("a term's page fields", () => {
     expect(screen.queryByTestId("glossary-ungrounded")).toBeNull();
     expect(screen.queryByTestId("glossary-pending-on")).toBeNull();
     expect(document.querySelector(".form-read__hint")).toBeNull();
+  });
+});
+
+// REQ-2384: every entry in Grounded in columns links to its own page.
+describe("a term's grounded columns", () => {
+  beforeEach(() => window.localStorage.clear());
+
+  const grounded: GlossaryTermDetail = {
+    ...term,
+    refs: [
+      {
+        table_id: 12,
+        column_name: "customer_id",
+        source_id: "sales-pg",
+        schema_name: "public",
+        table_name: "orders",
+        alias: null,
+        domain_id: "sales",
+      },
+    ],
+  };
+  const row = () => screen.getByTestId("glossary-ref-12-customer_id");
+  const linkIn = (name: string) => within(row()).getByRole("link", { name });
+
+  it("links the column to its table opened at it, and its table, source and domain", () => {
+    auth.capabilities = ["table_registration", "source_registration", "org_settings"];
+    render(view(grounded));
+    expect(screen.getByTestId("glossary-term-grounded-columns-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(linkIn("customer_id")).toHaveAttribute(
+      "href",
+      "/tables?table=12&section=columns&column=customer_id",
+    );
+    expect(linkIn("orders")).toHaveAttribute("href", "/tables?table=12");
+    expect(linkIn("sales-pg")).toHaveAttribute("href", "/sources?expanded=sales-pg");
+    expect(linkIn("sales")).toHaveAttribute("href", "/admin/domains?domain=sales");
+  });
+
+  it("names each as plain text to a viewer who cannot open its page", () => {
+    auth.capabilities = ["glossary_read"];
+    render(view(grounded));
+    expect(screen.getByTestId("glossary-term-grounded-columns-toggle")).toHaveAttribute(
+      "aria-expanded",
+      "true",
+    );
+    expect(within(row()).queryByRole("link")).toBeNull();
+    for (const name of ["customer_id", "orders", "sales-pg", "sales"])
+      expect(within(row()).getByText(name)).toBeInTheDocument();
   });
 });

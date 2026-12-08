@@ -13,7 +13,7 @@
 // such term and needs a primary key, which the server checks and says why when it refuses. Each
 // choice is saved as it is made, as the term's other relationships are.
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Stack, Text } from "@mantine/core";
 import { DataMultiSelect as MultiSelect } from "../Select";
@@ -24,6 +24,7 @@ import {
   type GlossaryTermTable,
 } from "../../api/glossary";
 import { useTables } from "../../hooks/useAdminQueries";
+import { EntityLink } from "../EntityLink";
 
 const label = (t: { domain_id: string; table_name: string }) => `${t.domain_id}.${t.table_name}`;
 
@@ -118,8 +119,17 @@ export function GlossaryGroundedTables({
           {t("glossaryTab.noGroundedTables")}
         </Text>
       ) : (
+        // REQ-2384: each table links to its table's page, as plain text to a viewer who cannot
+        // open it.
         <Text size="sm" data-testid="glossary-grounded-tables-list">
-          {grounded.map(label).join(", ")}
+          {grounded.map((g, i) => (
+            <Fragment key={g.table_id}>
+              {i > 0 && ", "}
+              <EntityLink kind="table" id={g.table_id}>
+                {label(g)}
+              </EntityLink>
+            </Fragment>
+          ))}
         </Text>
       )}
     </Stack>

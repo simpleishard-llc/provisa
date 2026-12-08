@@ -30,6 +30,8 @@ import {
 import { FormRead, ReadRow } from "../form/FormLayout";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { TagControl } from "../TagControl";
+import { EntityLink } from "../EntityLink";
+import { entityName } from "../entityName";
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { GlossaryGroundedTables } from "./GlossaryGroundedTables";
@@ -297,10 +299,20 @@ export function TermReadView({
                 key={`${ref.table_id}:${ref.column_name}`}
                 testId={`glossary-ref-${ref.table_id}-${ref.column_name}`}
               >
-                <Table.Td>{ref.column_name}</Table.Td>
-                <Table.Td>{ref.alias || ref.table_name}</Table.Td>
-                <Table.Td>{ref.source_id}</Table.Td>
-                <Table.Td>{ref.domain_id}</Table.Td>
+                {/* REQ-2384: each names its own page -- the column its table's Columns tab
+                    marked at it -- as plain text to a viewer who cannot open that page. */}
+                <Table.Td>
+                  <EntityLink kind="column" id={ref.column_name} table={ref.table_id}>
+                    {ref.column_name}
+                  </EntityLink>
+                </Table.Td>
+                <Table.Td>
+                  <EntityLink kind="table" id={ref.table_id}>
+                    {ref.alias || ref.table_name}
+                  </EntityLink>
+                </Table.Td>
+                <Table.Td>{entityName("source", ref.source_id)}</Table.Td>
+                <Table.Td>{entityName("domain", ref.domain_id)}</Table.Td>
               </ListRow>
             )}
           />
