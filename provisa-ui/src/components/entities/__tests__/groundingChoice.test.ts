@@ -148,6 +148,12 @@ describe("groundingChoice for an undecided column (REQ-2281, amended 2026-12-08)
     expect(initialChoice(grounding({}), true)).toEqual({ role: "name", key_space: null });
   });
 
+  it("starts a withdrawn column at Not a source even when it has a suggested role", () => {
+    const withdrawn = grounding({ not_a_source: "withdrawn" });
+    expect(withdrawn.suggested).not.toBeNull();
+    expect(initialChoice(withdrawn, true)).toBeNull();
+  });
+
   it("tells undecided apart from Not a source", () => {
     expect(sameChoice(UNDECIDED, UNDECIDED)).toBe(true);
     expect(sameChoice(UNDECIDED, null)).toBe(false);

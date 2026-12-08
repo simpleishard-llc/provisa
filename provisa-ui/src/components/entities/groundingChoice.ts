@@ -41,14 +41,16 @@ export function isUndecided(g: TermGrounding): boolean {
   return g.references === null && g.role === null && g.not_a_source !== "withdrawn";
 }
 
-/** The choice a grounding starts at: its confirmed role, or (``suggest``) the suggested one, if
- * any; else undecided, or Not a source once withdrawn. A foreign key takes no role. */
+/** The choice a grounding starts at: its confirmed role; else Not a source once withdrawn, ahead
+ * of any suggestion, so a withdrawal is never re-grounded (REQ-2281, amended 2026-12-08); else
+ * (``suggest``) the suggested role, if any; else undecided. A foreign key takes no role. */
 export function initialChoice(g: TermGrounding, suggest: boolean): GroundingChoice {
   if (g.references !== null) return null;
   if (g.role !== null)
     return { role: g.role, key_space: g.key_space, separator: g.separator };
+  if (g.not_a_source === "withdrawn") return null;
   if (suggest && g.suggested !== null) return { ...g.suggested };
-  return isUndecided(g) ? UNDECIDED : null;
+  return UNDECIDED;
 }
 
 /** The role a choice confirms: none for Not a source and for undecided. */

@@ -404,6 +404,31 @@ describe("TermEntityAction", () => {
     });
   });
 
+  it("starts a withdrawn column at Not a source despite its suggestion and leaves it out", async () => {
+    // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): a withdrawal is never re-grounded.
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const WITHDRAWN = grounding({ not_a_source: "withdrawn" });
+    api.fetchTermGroundings.mockResolvedValue(listing([WITHDRAWN, NAME]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    expect(await screen.findByTestId("term-entity-role-1.email")).toHaveValue("Not a source");
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      kind: "resolved",
+      sources: [
+        {
+          table_id: 1,
+          column_name: "full_name",
+          role: "name",
+          key_space: null,
+          separator: null,
+        },
+      ],
+    });
+  });
+
   it("makes a text column an alias column split on the separator typed", async () => {
     api.createEntity.mockResolvedValue({ name: "party" });
     const AKA = grounding({
