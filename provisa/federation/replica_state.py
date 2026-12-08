@@ -11,7 +11,9 @@
 """The state store's record of each replica (REQ-1920, REQ-1912, REQ-826, REQ-1915).
 
 ``replica_state`` holds one row per replica of a source table, keyed by the table's registered
-identity ``(source_id, schema_name, table_name)``. It is STATE, not model: nothing declares it,
+identity ``(source_id, schema_name, table_name)`` -- and, for the replica a calling region reads of
+a homed table (REQ-1921), that calling region as well: each calling region has its own record in
+the home region's store. It is STATE, not model: nothing declares it,
 the runtime derives it while making the estate match the model, and every worker and node shares
 it. A table promoted in one process is promoted for all of them; a build started on one node is
 seen as running by every other.
@@ -68,11 +70,70 @@ if TYPE_CHECKING:
 
     from provisa.core.database import Connection
 
-#: A replica's key: the registered identity of its table.
-ReplicaKey = tuple[str, str, str]
+_t = replica_state.c
+
+#: A replica's key: the registered identity of its table, ``(source_id, schema_name,
+#: table_name)``; for the replica a calling region reads of a homed table (REQ-1921), that
+#: identity and the calling region, ``(source_id, schema_name, table_name, for_region)``. A table's
+#: own replica -- one naming no region, or a homed table's read in its home region -- keeps the
+#: three-part key.
+ReplicaKey = tuple[str, str, str] | tuple[str, str, str, str]
+#: A table's registered identity: the key of its own replica. Hot promotion (REQ-826) is a
+#: decision about a table, so it is recorded on its own replica alone.
+TableKey = tuple[str, str, str]
+
+#: What the store holds in ``for_region`` for a table's own replica: a primary-key column cannot be
+#: NULL, and '' names no region (REQ-1921).
+NO_CALLING_REGION = ""
 
 
-async def set_promoted(conn: "Connection", key: ReplicaKey, promoted: bool) -> bool:
+def replica_key(
+    source_id: str, schema_name: str, table_name: str, *, for_region: str | None = None
+) -> ReplicaKey:
+    """The key of the replica of ``source_id``'s table ``schema_name.table_name``: the table's own
+    replica when ``for_region`` is None, else the one the calling region ``for_region`` reads of
+    the homed table, built in its home region (REQ-1921)."""
+    if for_region is None:
+        return (source_id, schema_name, table_name)
+    if not for_region:
+        raise ValueError("a calling region is named by its id; '' names no region")
+    return (source_id, schema_name, table_name, for_region)
+
+
+def calling_region(key: ReplicaKey) -> str | None:
+    """The calling region the replica ``key`` is built for (REQ-1921); None for a table's own."""
+    return key[3] if len(key) == 4 else None
+
+
+def _stored_region(key: ReplicaKey) -> str:
+    """``key``'s calling region as the store holds it (:data:`NO_CALLING_REGION` for none)."""
+    region = calling_region(key)
+    return NO_CALLING_REGION if region is None else region
+
+
+def _key_of(source_id: str, schema_name: str, table_name: str, for_region: str) -> ReplicaKey:
+    """The key of a stored row: its calling region read back from the store's form."""
+    return replica_key(
+        source_id,
+        schema_name,
+        table_name,
+        for_region=None if for_region == NO_CALLING_REGION else for_region,
+    )
+
+
+def _row_key(row: "dict[str, Any]") -> ReplicaKey:
+    """The key of a whole record given as a dict (a seed's, a copy's). A record that gives no
+    ``for_region`` is inserted with the column's default, :data:`NO_CALLING_REGION`: the table's
+    own replica, as every record written before REQ-1921's calling regions is."""
+    return _key_of(
+        row["source_id"],
+        row["schema_name"],
+        row["table_name"],
+        row["for_region"] if "for_region" in row else NO_CALLING_REGION,
+    )
+
+
+async def set_promoted(conn: "Connection", key: TableKey, promoted: bool) -> bool:
     """Record that the table ``key`` is (or is no longer) promoted. The one write site of the
     promoted flag. True when the flag changed.
 
@@ -89,6 +150,7 @@ async def set_promoted(conn: "Connection", key: ReplicaKey, promoted: bool) -> b
             "source_id": source_id,
             "schema_name": schema_name,
             "table_name": table_name,
+            "for_region": NO_CALLING_REGION,
             "promoted": promoted,
         }
         if promoted:
@@ -96,25 +158,28 @@ async def set_promoted(conn: "Connection", key: ReplicaKey, promoted: bool) -> b
         await conn.upsert(
             replica_state,
             values,
-            index_elements=["source_id", "schema_name", "table_name"],
+            index_elements=["source_id", "schema_name", "table_name", "for_region"],
         )
         await config_stamp.advance(conn, config_stamp.REPLICA)
     return True
 
 
-async def promoted_keys(conn: "Connection") -> frozenset[ReplicaKey]:
+async def promoted_keys(conn: "Connection") -> frozenset[TableKey]:
     """The tables currently promoted."""
     result = await conn.execute_core(
-        select(
-            replica_state.c.source_id, replica_state.c.schema_name, replica_state.c.table_name
-        ).where(replica_state.c.promoted.is_(True))
+        select(_t.source_id, _t.schema_name, _t.table_name).where(_promoted_table())
     )
     return frozenset((r[0], r[1], r[2]) for r in result.fetchall())
 
 
+def _promoted_table() -> Any:
+    """A promoted table's own replica: promotion is recorded on no calling region's (REQ-1921)."""
+    return and_(_t.promoted.is_(True), _t.for_region == NO_CALLING_REGION)
+
+
 async def promotion(
     conn: "Connection", store: "Callable[[], str]"
-) -> tuple[frozenset[ReplicaKey], frozenset[ReplicaKey]]:
+) -> tuple[frozenset[TableKey], frozenset[TableKey]]:
     """``(promoted, serving)``: the tables that passed their Hot threshold (REQ-826), and those
     of them whose replica exists in the store ``store`` identifies
     (``replica_builds.store_identity``) — the ones whose reads go to their replica. A promoted
@@ -127,7 +192,7 @@ async def promotion(
             replica_state.c.table_name,
             replica_state.c.completed_at,
             replica_state.c.built_store,
-        ).where(replica_state.c.promoted.is_(True))
+        ).where(_promoted_table())
     )
     rows = result.fetchall()
     built = [r for r in rows if r[3] is not None]
@@ -141,7 +206,7 @@ async def promotion(
     )
 
 
-async def serving_keys(conn: "Connection", store: str) -> frozenset[ReplicaKey]:
+async def serving_keys(conn: "Connection", store: str) -> frozenset[TableKey]:
     """The promoted tables served from their replica in ``store`` (see :func:`promotion`)."""
     return (await promotion(conn, lambda: store))[1]
 
@@ -197,8 +262,6 @@ REASONS = (
     REASON_READ,
     REASON_WRITE,
 )
-
-_t = replica_state.c
 
 #: The build method of a build that applied changes to the replica it had (REQ-874).
 DELTA_METHOD = "delta"
@@ -321,6 +384,7 @@ _COLUMNS = (
     _t.build_wait,
     _t.build_progress,
     _t.index_state,
+    _t.for_region,
 )
 
 
@@ -334,7 +398,7 @@ def _aware(value: datetime | None) -> datetime | None:
 
 def _record(row: Any) -> ReplicaRecord:
     return ReplicaRecord(
-        key=(row[0], row[1], row[2]),
+        key=_key_of(row[0], row[1], row[2], row[35]),
         build_state=row[3],
         requested_at=_aware(row[4]),
         requested_reason=row[5],
@@ -380,7 +444,12 @@ async def add_note(conn: "Connection", key: ReplicaKey, note: "BuildNote") -> No
 
 
 def _is(key: ReplicaKey) -> Any:
-    return and_(_t.source_id == key[0], _t.schema_name == key[1], _t.table_name == key[2])
+    return and_(
+        _t.source_id == key[0],
+        _t.schema_name == key[1],
+        _t.table_name == key[2],
+        _t.for_region == _stored_region(key),
+    )
 
 
 class ReplicaBuilding(TimeoutError):
@@ -578,7 +647,11 @@ async def request_build(
     try:
         await conn.execute_core(
             replica_state.insert().values(
-                source_id=key[0], schema_name=key[1], table_name=key[2], **requested
+                source_id=key[0],
+                schema_name=key[1],
+                table_name=key[2],
+                for_region=_stored_region(key),
+                **requested,
             )
         )
     except IntegrityError:
@@ -602,12 +675,12 @@ async def candidates(
 ) -> list[ReplicaKey]:
     """The replicas a runner may try to build (:func:`_claimable`), oldest request first."""
     result = await conn.execute_core(
-        select(_t.source_id, _t.schema_name, _t.table_name)
+        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region)
         .where(_claimable(now, retry))
         .order_by(_t.requested_at.asc().nulls_last(), _t.next_refresh_at.asc())
         .limit(limit)
     )
-    return [(r[0], r[1], r[2]) for r in result.fetchall()]
+    return [_key_of(*r) for r in result.fetchall()]
 
 
 async def claim(
@@ -833,6 +906,16 @@ REPLICA_BUILD_LOG_KEEP = 200
 _log_t = replica_build_log.c
 
 
+def _logged(key: ReplicaKey) -> Any:
+    """The build log's rows of the replica ``key``."""
+    return and_(
+        _log_t.source_id == key[0],
+        _log_t.schema_name == key[1],
+        _log_t.table_name == key[2],
+        _log_t.for_region == _stored_region(key),
+    )
+
+
 async def _log_build(
     conn: "Connection",
     key: ReplicaKey,
@@ -855,6 +938,7 @@ async def _log_build(
             source_id=key[0],
             schema_name=key[1],
             table_name=key[2],
+            for_region=_stored_region(key),
             started_at=started,
             finished_at=now,
             outcome=outcome,
@@ -864,9 +948,7 @@ async def _log_build(
             error_message=error_message,
         )
     )
-    mine = and_(
-        _log_t.source_id == key[0], _log_t.schema_name == key[1], _log_t.table_name == key[2]
-    )
+    mine = _logged(key)
     kept = select(_log_t.id).where(mine).order_by(_log_t.id.desc()).limit(REPLICA_BUILD_LOG_KEEP)
     await conn.execute_core(delete(replica_build_log).where(mine, _log_t.id.not_in(kept)))
 
@@ -1030,11 +1112,11 @@ async def unbuild(conn: "Connection", key: ReplicaKey) -> bool:
 async def retired_before(conn: "Connection", before: datetime) -> list[ReplicaKey]:
     """The replicas retired at or before ``before``: those whose wait is over."""
     result = await conn.execute_core(
-        select(_t.source_id, _t.schema_name, _t.table_name).where(
+        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region).where(
             _t.retired_at.is_not(None), _t.retired_at <= before
         )
     )
-    return [(r[0], r[1], r[2]) for r in result.fetchall()]
+    return [_key_of(*r) for r in result.fetchall()]
 
 
 async def forget(conn: "Connection", key: ReplicaKey) -> bool:
@@ -1045,13 +1127,7 @@ async def forget(conn: "Connection", key: ReplicaKey) -> bool:
     )
     forgotten = (result.rowcount or 0) > 0
     if forgotten:  # its builds go with it
-        await conn.execute_core(
-            delete(replica_build_log).where(
-                _log_t.source_id == key[0],
-                _log_t.schema_name == key[1],
-                _log_t.table_name == key[2],
-            )
-        )
+        await conn.execute_core(delete(replica_build_log).where(_logged(key)))
     return forgotten
 
 
@@ -1072,9 +1148,7 @@ def _index_row(key: ReplicaKey) -> tuple[Any, Any]:
     (``mv_build_state``), a replica's on its own."""
     if key[0] == VIEW_INDEXES:
         return mv_build_state, mv_build_state.c.mv_id == key[2]
-    return replica_state, and_(
-        _t.source_id == key[0], _t.schema_name == key[1], _t.table_name == key[2]
-    )
+    return replica_state, _is(key)
 
 
 def _spec(rec: dict[str, Any]) -> Any:
@@ -1106,10 +1180,7 @@ async def record_index_plan(
     )
     await conn.execute_core(
         update(replica_state)
-        .where(
-            and_(_t.source_id == key[0], _t.schema_name == key[1], _t.table_name == key[2]),
-            _t.completed_at == landed_at,
-        )
+        .where(_is(key), _t.completed_at == landed_at)
         .values(index_state=state)
     )
 
@@ -1160,16 +1231,16 @@ async def due_indexes(conn: "Connection") -> list[DueIndexes]:
     failed."""
     rows = (
         await conn.execute_core(
-            select(_t.source_id, _t.schema_name, _t.table_name, _t.index_state).where(
-                _t.index_state.is_not(None), _t.retired_at.is_(None)
-            )
+            select(
+                _t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.index_state
+            ).where(_t.index_state.is_not(None), _t.retired_at.is_(None))
         )
     ).fetchall()
     out: list[DueIndexes] = []
     for row in rows:
         left = _left(row.index_state)
         if left:
-            key = (row.source_id, row.schema_name, row.table_name)
+            key = _key_of(row.source_id, row.schema_name, row.table_name, row.for_region)
             out.append(DueIndexes(key, row.index_state["for"], left))
     views = (
         await conn.execute_core(
@@ -1250,7 +1321,6 @@ async def record_adopted(conn: "Connection", rows: list[dict]) -> None:
     whatever was recorded of them before: each is completed as the row says, idle."""
     async with conn.transaction():
         for row in rows:
-            key = (row["source_id"], row["schema_name"], row["table_name"])
-            await conn.execute_core(delete(replica_state).where(_is(key)))
+            await conn.execute_core(delete(replica_state).where(_is(_row_key(row))))
         if rows:
             await conn.execute_core_many(insert(replica_state), rows)

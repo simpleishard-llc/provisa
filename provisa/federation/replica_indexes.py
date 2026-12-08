@@ -52,7 +52,9 @@ if TYPE_CHECKING:
 
 log = logging.getLogger(__name__)
 
-ReplicaKey = tuple[str, str, str]
+#: A replica's key: the table's registered identity, and the calling region for the replica a
+#: calling region reads of a homed table (REQ-1921), whose indexes are its own.
+ReplicaKey = replica_state.ReplicaKey
 
 #: The code of an index that could not be built because the replica's rows repeat its key: a fact
 #: of the source's data, not a failure a retry fixes.

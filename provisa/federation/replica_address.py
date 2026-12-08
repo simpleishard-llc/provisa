@@ -94,7 +94,9 @@ class ReplicaAddress:
     table: str
 
 
-def replica_table_name(source_id: str, schema_name: str, table_name: str) -> str:
+def replica_table_name(
+    source_id: str, schema_name: str, table_name: str, *, for_region: str | None = None
+) -> str:
     """The one name of a table's replica, on every engine: source, schema and table joined, in
     lower case -- the name every engine reaches, quoted or not (Trino folds every name it is given
     to lower case, so a store table named with a capital, Oracle's ``SYSTEM``, was out of its reach).
@@ -102,15 +104,34 @@ def replica_table_name(source_id: str, schema_name: str, table_name: str) -> str
     A name lower case changed ends in a digest of the name as written, so two tables whose names
     differ only in case (PostgreSQL's ``"Orders"`` and ``orders``) never fold into one replica. A
     name longer than PostgreSQL's identifier limit keeps its head and ends in a digest of the
-    whole, so two long names never fold into one table either."""
+    whole, so two long names never fold into one table either.
+
+    ``for_region`` names the calling region whose replica of a homed table this is (REQ-1921):
+    each calling region has its own, beside the others in the home region's store. Its name is the
+    table's joined with ``__for_<region>`` and always ends in a digest of the four parts kept
+    apart, so it never folds into another region's replica nor into the own replica of any table,
+    however that table is named. ``for_region`` None is the table's own replica, named as before."""
     joined = f"{source_id}__{schema_name}__{table_name}"
+    if for_region is not None:
+        if not for_region:
+            raise ValueError("a calling region is named by its id; '' names no region")
+        whole = "\x00".join((source_id, schema_name, table_name, for_region))
+        return _bounded(f"{joined}__for_{for_region}".lower(), whole, always=True)
     name = joined.lower()
     if name != joined:
         name = f"{name}__{_digest(joined)}"
+    return _bounded(name, joined)
+
+
+def _bounded(name: str, whole: str, *, always: bool = False) -> str:
+    """``name`` within PostgreSQL's identifier limit: over it, its head and a digest of ``whole``.
+    ``always`` ends it in that digest whatever its length."""
+    if always:
+        name = f"{name}__{_digest(whole)}"
     if len(name.encode()) <= _MAX_NAME_BYTES:
         return name
     head = name.encode()[: _MAX_NAME_BYTES - _DIGEST_CHARS - 2].decode(errors="ignore")
-    return f"{head}__{_digest(joined)}"
+    return f"{head}__{_digest(whole)}"
 
 
 def _digest(joined: str) -> str:
@@ -195,15 +216,21 @@ def replica_address(
     schema_name: str,
     table_name: str,
     region: str | None = None,
+    for_region: str | None = None,
 ) -> ReplicaAddress:
     """The address of the replica of ``source_id``'s table ``schema_name.table_name``, for
     ``org_id`` in the environment being served — in this node's region, or ``region``'s (REQ-1922:
     another region's replica, read where that region wrote it). One rule on every engine: the
     engine decides only which store the address is in (``FederationEngine.materialize_store``,
-    which refuses a store with no schemas). Pure — no store is opened and nothing is read."""
+    which refuses a store with no schemas). Pure — no store is opened and nothing is read.
+
+    ``for_region`` names the calling region whose replica of a homed table this is (REQ-1921): it
+    is in the home region's store (``region``, or this node's when the home region is this node's
+    own), under a name of its own (:func:`replica_table_name`). The calling region changes the
+    name only, never the store."""
     return ReplicaAddress(
         replica_schema(org_id, region=region),
-        replica_table_name(source_id, schema_name, table_name),
+        replica_table_name(source_id, schema_name, table_name, for_region=for_region),
     )
 
 

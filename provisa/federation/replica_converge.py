@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -186,7 +187,7 @@ last_error: dict[str | None, dict] = {}
 
 
 async def wanted_shapes(
-    state: Any, whole: set[ReplicaKey] | None = None, *, address_org: str | None = None
+    state: Any, whole: AbstractSet[ReplicaKey] | None = None, *, address_org: str | None = None
 ) -> dict[ReplicaKey, tuple[str, list[tuple[str, str]]]]:
     """What a build of each replica of the org ``state`` serves would record: its definition
     (:func:`definition_hash`) and its columns, for each table whose columns are all resolved --
@@ -287,8 +288,10 @@ async def converge_replicas(state: Any) -> Converged:
         for key, record in sorted(records.items()):
             # REQ-1922: a copy of a table declared but kept in another region (it named none,
             # or another, when this region built it) holds data this region may not keep: it
-            # goes exactly as an undeclared one does.
-            if (key in declared and builds_here(homes[key])) or record.retired_at is not None:
+            # goes exactly as an undeclared one does. REQ-1921: a calling region's replica of a
+            # homed table stays while its table is declared and homed here.
+            table = key[:3]
+            if (table in declared and builds_here(homes[table])) or record.retired_at is not None:
                 continue
             if record.model_stamp is not None and (stamp is None or stamp < record.model_stamp):
                 continue  # requested under a newer model than this node has loaded: not gone
@@ -402,7 +405,11 @@ async def drop_replica_table(state: Any, key: ReplicaKey) -> None:
 
     backend = state.federation_engine.engine.backend
     address = backend.replica_address(
-        state, source_id=key[0], schema_name=key[1], table_name=key[2]
+        state,
+        source_id=key[0],
+        schema_name=key[1],
+        table_name=key[2],
+        for_region=replica_state.calling_region(key),  # REQ-1921: a calling region's own
     )
     target = backend.replica_target(
         state,

@@ -3115,6 +3115,10 @@ CREATE TABLE IF NOT EXISTS replica_state (
     source_id    TEXT NOT NULL,
     schema_name  TEXT NOT NULL,
     table_name   TEXT NOT NULL,
+    -- REQ-1921: the calling region whose replica of a homed table this is, built in the home
+    -- region under that region's rules; '' for the table's own replica (a primary-key column
+    -- cannot be NULL, and '' names no region).
+    for_region   TEXT NOT NULL DEFAULT '',
     promoted     BOOLEAN NOT NULL DEFAULT FALSE,  -- reads go to the replica once it is built
     promoted_at  TIMESTAMPTZ,                     -- when it was last promoted (NULL = never)
     -- REQ-1915: the replica's build. A replica exists when completed_at is set, whatever
@@ -3161,7 +3165,7 @@ CREATE TABLE IF NOT EXISTS replica_state (
     -- (completed_at) they belong to, "wanted": [{name, columns, primary}], "built": [name],
     -- "failed": {name: {error, code, columns}}}. NULL: no landing has asked for any.
     index_state      JSONB,
-    PRIMARY KEY (source_id, schema_name, table_name)
+    PRIMARY KEY (source_id, schema_name, table_name, for_region)
 );
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_state TEXT NOT NULL DEFAULT 'idle' CONSTRAINT replica_state_build_state_check CHECK (build_state IN ('idle','requested','building','failed'));
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ;
@@ -3204,6 +3208,7 @@ CREATE TABLE IF NOT EXISTS replica_build_log (
     source_id     TEXT NOT NULL,
     schema_name   TEXT NOT NULL,
     table_name    TEXT NOT NULL,
+    for_region    TEXT NOT NULL DEFAULT '',  -- REQ-1921: the replica's calling region, as replica_state holds it
     started_at    TIMESTAMPTZ,     -- NULL: the build's start was not recorded
     finished_at   TIMESTAMPTZ NOT NULL,
     outcome       TEXT NOT NULL
@@ -3214,7 +3219,7 @@ CREATE TABLE IF NOT EXISTS replica_build_log (
     error_message TEXT             -- a failed build's error, in English
 );
 CREATE INDEX IF NOT EXISTS idx_replica_build_log_replica
-    ON replica_build_log(source_id, schema_name, table_name, id);
+    ON replica_build_log(source_id, schema_name, table_name, for_region, id);
 
 -- Preserved snapshots (REQ-983): a point-in-time dataset MATERIALIZED-AND-SEALED because it is NOT
 -- reconstructible from current state + retained event history — the one PIT form that departs from

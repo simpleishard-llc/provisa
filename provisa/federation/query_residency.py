@@ -289,11 +289,18 @@ async def require_home_replica(state: Any, table: Any, home: str) -> Any:
     the read the same way (``query.home_region_unavailable``)."""
     from sqlalchemy.exc import SQLAlchemyError
 
+    from provisa.core import process_region
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation import replica_state
 
     region = state.foreign_regions[home]  # bound with the org: a table names a selected region
-    key = (table.source_id, table.schema_name, table.table_name)
+    # REQ-1921: the replica this calling region reads, its own in the home region's store.
+    key = replica_state.replica_key(
+        table.source_id,
+        table.schema_name,
+        table.table_name,
+        for_region=process_region.region(),
+    )
     try:
         async with region.state_db.acquire() as conn:
             record = await replica_state.read(conn, key)
@@ -325,6 +332,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
     build. A store that cannot be attached refuses the read like one that cannot be reached."""
     import asyncio
 
+    from provisa.core import process_region
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation.backend import RegionStoreUnreachable
 
@@ -335,6 +343,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
         schema_name=table.schema_name,
         table_name=table.table_name,
         region=home,
+        for_region=process_region.region(),  # REQ-1921: this calling region's own replica
     )
     build = (record.definition_hash, repr(record.built_columns))
     try:

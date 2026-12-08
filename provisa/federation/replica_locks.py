@@ -43,15 +43,17 @@ from sqlalchemy.exc import DBAPIError
 from provisa.core import request_deadline
 from provisa.core.host_lock import FileLock, host_lock_dir
 
+# A replica's key: the table's registered identity, and the calling region for the replica a
+# calling region reads of a homed table (REQ-1921), which is a replica of its own with a lock of
+# its own.
+from provisa.federation.replica_state import ReplicaKey
+
 log = logging.getLogger(__name__)
 
 # First halves of the two-key advisory locks; the second half is the hash of the name.
 _REPLICA_LOCK_CLASS = 0x50565242  # "PVRB"
 _ENGINE_JOBS_LOCK_CLASS = 0x5056454A  # "PVEJ"
 _INDEX_LOCK_CLASS = 0x50564958  # "PVIX"
-
-#: A replica's lock name: the org it belongs to and the table's registered identity.
-ReplicaKey = tuple[str, str, str]
 
 
 def replica_lock_name(org_id: str, key: ReplicaKey) -> str:

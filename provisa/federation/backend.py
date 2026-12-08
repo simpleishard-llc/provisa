@@ -256,11 +256,14 @@ class EngineBackend:
         schema_name: str,
         table_name: str,
         region: str | None = None,
+        for_region: str | None = None,
     ) -> ReplicaAddress:
         """Where the replica of a source table is written in this engine's store (REQ-1912): the
         replicas schema of the org and environment being served, under the one replica name. The
         same on every engine — no engine places a replica at its table's registered address.
-        ``region`` names another region's replica: where that region wrote it (REQ-1922)."""
+        ``region`` names another region's replica: where that region wrote it (REQ-1922).
+        ``for_region`` names the calling region whose replica of a homed table it is, in the home
+        region's store (REQ-1921)."""
         from provisa.federation.replica_address import active_org_id, replica_address
 
         return replica_address(
@@ -269,6 +272,7 @@ class EngineBackend:
             schema_name=schema_name,
             table_name=table_name,
             region=region,
+            for_region=for_region,
         )
 
     def export_view_address(
