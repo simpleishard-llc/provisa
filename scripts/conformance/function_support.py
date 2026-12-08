@@ -3998,10 +3998,16 @@ def require_column_table(provisa: Session) -> None:
         raise SystemExit(f"{COLUMN_RELATION} is not served: {found}")
 
 
-def _classifier() -> Any:
+def _classifier() -> Callable[[str], str]:
+    """pgwire's routing of a statement text: the text read as a client statement, as the server
+    reads one where it arrives (REQ-913)."""
     from provisa.pgwire.catalog import classify
+    from provisa.pgwire.client_statement import ClientStatement
 
-    return classify
+    def routed(sql: str) -> str:
+        return classify(ClientStatement(sql.strip()))
+
+    return routed
 
 
 def parse_shard(text: str) -> tuple[int, int]:
