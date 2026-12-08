@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
-# Build pg_duckdb (v1.1.1 embeds DuckDB v1.4.3) against our cached PG 16.11 source build,
-# so the artifact drops into pgserver's embedded PG 16.11 (same major). Long build: compiles DuckDB.
-# Proven install route is the same as file_fdw/postgres_fdw (scripts/prove_embedded_fdw.sh).
+# Build pg_duckdb (v1.1.1 embeds DuckDB v1.4.3) against a cached PG source build, so the artifact
+# drops into a PostgreSQL of the same major (pgserver's embedded 16.11 for the PG 16 bundle). Long
+# build: compiles DuckDB. Proven install route is the same as file_fdw/postgres_fdw
+# (scripts/prove_embedded_fdw.sh).
 set -euo pipefail
 
 CACHE="${PROVISA_FDW_CACHE:-$HOME/.cache/provisa-fdw}"
-PREFIX="$CACHE/pg1611"
+# PG_VERSION names the cached build (scripts/ci/build_pg_extensions.sh passes its own); 16.11 is
+# pgserver's, the version this script was written against when run by hand.
+PG_VERSION="${PG_VERSION:-16.11}"
+PREFIX="$CACHE/pg${PG_VERSION//./}"
 PGC="$PREFIX/bin/pg_config"
-[ -x "$PGC" ] || { echo "FAIL: cached PG 16.11 not built at $PREFIX (run prove_embedded_fdw.sh first)"; exit 1; }
+[ -x "$PGC" ] || { echo "FAIL: cached PG $PG_VERSION not built at $PREFIX (run prove_embedded_fdw.sh first)"; exit 1; }
 
 # pg_duckdb calls ExecCheckOneRelPerms from v1.1.0 on (src/pgduckdb_planner.cpp), which PostgreSQL
 # declares from 16.10 on: v1.1.x needs pixeltable-pgserver's 16.11, not pgserver 0.1.4's 16.2 (REQ-901).
@@ -19,7 +23,8 @@ case "$TAG" in
   v1.1.1) HTTPFS=9c7d34977b10346d0b4cbbde5df807d1dab0b2bf; ICEBERG=1c0c4c60818f58b603fc50d5267b1f1202fe5484 ;;  # DuckDB v1.4.3
   *) echo "FAIL: no extension pins for pg_duckdb $TAG"; exit 1 ;;
 esac
-SRC="$CACHE/pg_duckdb-$TAG"
+# Per PG major: a tree compiled against one major's headers must never be reused for another.
+SRC="$CACHE/pg_duckdb-$TAG-pg${PG_VERSION%%.*}"
 echo "== 1. clone pg_duckdb $TAG + duckdb submodule (shallow) =="
 if [ ! -d "$SRC/.git" ]; then
   git clone --depth 1 --branch "$TAG" --recurse-submodules --shallow-submodules \
@@ -43,7 +48,7 @@ duckdb_extension_load(iceberg
 )
 EOF
 
-echo "== 2. build pg_duckdb against cached PG 16.11 ($("$PGC" --version)) =="
+echo "== 2. build pg_duckdb against cached PG $PG_VERSION ($("$PGC" --version)) =="
 cd "$SRC"
 export PG_CONFIG="$PGC"
 # DuckDB's httpfs extension (S3/HTTP reach) needs OpenSSL; macOS ships only LibreSSL headers.

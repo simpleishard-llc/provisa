@@ -20,6 +20,8 @@ build-dmg fails.
 
 from __future__ import annotations
 
+import fnmatch
+import importlib.util
 import re
 from pathlib import Path
 
@@ -37,6 +39,11 @@ def test_ensure_release_action_creates_draft():
 
 
 _WORKFLOWS = _ROOT / ".github" / "workflows"
+
+#: The provisa-pg-ext distributions attached and published (REQ-898, amended 2026-12-07): the
+#: PostgreSQL 16 project and each provisa-pg-ext-pg<major>.
+_PG_EXT_WHEELS = ("dist-pg-ext/provisa_pg_ext-*.whl", "dist-pg-ext/provisa_pg_ext_pg*-*.whl")
+
 # The release is an orchestrator (build-dmg.yml) and its legs; publish-release is a job of the
 # last leg, which the orchestrator starts only after every other leg has succeeded.
 _LEGS = {
@@ -579,10 +586,14 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
     """provisa-duckdb-ext and provisa-pg-ext are release assets and PyPI packages: each workflow
     attaches its wheels under the publish input from a job holding no id-token. provisa-pg-ext goes
     to PyPI from its own workflow; provisa-duckdb-ext's workflow is also a reusable one (the release
-    calls it), so the orchestrator uploads the wheels the release's own run built."""
+    calls it), so the orchestrator uploads the wheels the release's own run built.
+
+    REQ-898 (amended 2026-12-07): provisa-pg-ext ships one wheel per platform per PostgreSQL major,
+    provisa-pg-ext for 16 and provisa-pg-ext-pg<major> for each other major. The draft gets, and
+    PyPI is sent, exactly those distributions and nothing else from dist-pg-ext."""
     for name, wheels in (
-        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl"),
-        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl"),
+        ("build-duckdb-extensions.yml", {"dist-ext/provisa_duckdb_ext-*.whl"}),
+        ("build-pg-extensions.yml", set(_PG_EXT_WHEELS)),
     ):
         workflow = _load(name)
         assert workflow[True]["workflow_dispatch"]["inputs"]["publish"]["default"] is False
@@ -590,7 +601,8 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
         assert "id-token" not in job["permissions"]
         attach = [s for s in job["steps"] if s.get("uses") == _ATTACH]
         assert len(attach) == 1 and attach[0]["if"] == "inputs.publish", name
-        assert wheels in attach[0]["with"]["files"]
+        attached = {f for f in attach[0]["with"]["files"].split() if f.endswith(".whl")}
+        assert attached == wheels, (name, attached)
     duckdb = (_ROOT / ".github" / "workflows" / "build-duckdb-extensions.yml").read_text()
     for line in duckdb.splitlines():
         if not line.lstrip().startswith("#"):
@@ -603,7 +615,109 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
     assert 'gh workflow run "$workflow" --ref "$VERSION" -f publish=true' in cut
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
-    assert "provisa_pg_ext-" in required and required.count("provisa_duckdb_ext-") == 4
+    assert required.count("provisa_duckdb_ext-") == 4
+
+    pg_ext = _load("build-pg-extensions.yml")["jobs"]
+    uploaded = [
+        s["with"]["name"]
+        for s in pg_ext["wheel"]["steps"]
+        if "upload-artifact" in str(s.get("uses"))
+    ]
+    downloaded = [
+        s["with"]["name"]
+        for s in pg_ext["publish-pypi"]["steps"]
+        if "download-artifact" in str(s.get("uses"))
+    ]
+    assert downloaded and downloaded[0] in uploaded, (downloaded, uploaded)
+    [upload] = [
+        s
+        for s in pg_ext["wheel"]["steps"]
+        if "upload-artifact" in str(s.get("uses")) and s["with"]["name"] == downloaded[0]
+    ]
+    assert set(upload["with"]["path"].split()) == set(_PG_EXT_WHEELS)
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
+def test_the_pg_ext_wheel_globs_name_each_major_distribution_and_nothing_else():
+    """provisa_pg_ext-*.whl takes only the PostgreSQL 16 project, provisa_pg_ext_pg*-*.whl only
+    the per-major projects; any other wheel in dist-pg-ext matches neither (REQ-898)."""
+
+    def matched(wheel: str) -> list[str]:
+        return [g for g in _PG_EXT_WHEELS if fnmatch.fnmatchcase(f"dist-pg-ext/{wheel}", g)]
+
+    assert matched("provisa_pg_ext-0.3.0-py3-none-manylinux_2_35_x86_64.whl") == [
+        "dist-pg-ext/provisa_pg_ext-*.whl"
+    ]
+    assert matched("provisa_pg_ext_pg17-0.3.0-py3-none-macosx_15_0_arm64.whl") == [
+        "dist-pg-ext/provisa_pg_ext_pg*-*.whl"
+    ]
+    assert matched("provisa_pg_ext_pg18-0.3.0-py3-none-win_amd64.whl") == [
+        "dist-pg-ext/provisa_pg_ext_pg*-*.whl"
+    ]
+    for other in ("provisa_duckdb_ext-0.3.0-py3-none-any.whl", "wheel-0.45.1-py3-none-any.whl"):
+        assert matched(other) == [], other
+
+
+#: The provisa-pg-ext wheels the undraft requires (REQ-898, amended 2026-12-07): one per
+#: PostgreSQL major per Unix platform the wheel job always builds. Windows is its own optional build.
+_PG_EXT_REQUIRED = {
+    f"{dist}-*-py3-none-{tag}.whl"
+    for dist in ("provisa_pg_ext", "provisa_pg_ext_pg17")
+    for tag in (
+        "macosx_15_0_arm64",
+        "macosx_15_0_x86_64",
+        "manylinux_2_35_x86_64",
+        "manylinux_2_35_aarch64",
+    )
+}
+
+
+def _pg_ext_collect():
+    spec = importlib.util.spec_from_file_location(
+        "pg_ext_collect_release", _ROOT / "packaging" / "pg-ext" / "collect.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_undraft_requires_the_pg_ext_wheel_of_every_mandatory_platform_and_major():
+    """The publish leg refuses to undraft without a provisa-pg-ext wheel for each platform and
+    PostgreSQL major the unix job builds: the wheel job runs only when every unix bundle built, so
+    each of those wheels is always attached. The Windows wheel is not required: a red Windows build
+    leaves the Unix wheels to publish (REQ-898, amended 2026-12-07)."""
+    collect = _pg_ext_collect()
+    pg_ext = _load("build-pg-extensions.yml")["jobs"]
+    assert "needs.unix.result == 'success'" in pg_ext["wheel"]["if"]
+    assert "windows" not in pg_ext["wheel"]["if"]
+
+    def wheel_name(platform: str, major: str) -> str:
+        dist = collect.project_name(major).replace("-", "_")
+        return f"{dist}-0.3.0-py3-none-{collect.PLATFORMS[platform]}.whl"
+
+    mandatory = {
+        wheel_name(f"{t['os']}-{t['arch']}", t["pg"].split(".")[0])
+        for t in pg_ext["unix"]["strategy"]["matrix"]["include"]
+    }
+    assert len(mandatory) == 8, mandatory
+
+    step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
+    required = {
+        line.strip()
+        for line in step["env"]["REQUIRED"].splitlines()
+        if line.strip().startswith("provisa_pg_ext")
+    }
+    assert required == _PG_EXT_REQUIRED
+
+    for wheel in mandatory:
+        hits = [r for r in required if fnmatch.fnmatchcase(wheel, r)]
+        assert len(hits) == 1, (wheel, hits)
+        assert any(fnmatch.fnmatchcase(f"dist-pg-ext/{wheel}", g) for g in _PG_EXT_WHEELS), wheel
+    for pattern in required:
+        assert any(fnmatch.fnmatchcase(w, pattern) for w in mandatory), pattern
+    windows = wheel_name("windows-x64", collect.PRIMARY_MAJOR)
+    assert not any(fnmatch.fnmatchcase(windows, r) for r in required), windows
 
 
 if __name__ == "__main__":

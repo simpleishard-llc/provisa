@@ -10,8 +10,9 @@
 
 """Locator for the bundled PostgreSQL extension/FDW blobs.
 
-The blobs live under ``_ext/<os>-<arch>/{manifest.json, lib/<name>.<suf>}`` (the layout
-scripts/ci/build_pg_extensions.sh emits per platform). ``provisa.pg_extensions.catalog`` reads
+The blobs live under ``_ext/<bundle>/{manifest.json, lib/<name>.<suf>}`` (the layout
+scripts/ci/build_pg_extensions.sh emits per bundle: ``<os>-<arch>`` for PostgreSQL 16,
+``<os>-<arch>-pg<major>`` for another major). ``provisa.pg_extensions.catalog`` reads
 ``ext_root()`` to stage the running platform's binaries offline — no github.com/releases round trip.
 """
 
@@ -19,7 +20,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-__version__ = "0.1.4"
+__version__ = "0.3.0"
 
 
 def ext_root() -> Path:

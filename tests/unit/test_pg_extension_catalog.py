@@ -20,18 +20,21 @@ from pathlib import Path
 
 import pytest
 
+import yaml
+
 from provisa.pg_extensions.catalog import (
     BUNDLE_PLATFORMS,
+    EXTRA_EXTENSIONS,
     NAMED_EXTENSIONS,
     PLATFORM_TAGS,
     CatalogError,
     ExtensionArtifactUnavailable,
     ExtensionBuild,
     ExtensionCatalog,
+    bundle_artifact,
     current_platform,
     load_catalog,
 )
-
 
 _ROOT = Path(__file__).resolve().parents[2]
 
@@ -84,7 +87,6 @@ def test_every_build_is_on_a_known_pin_axis(catalog: ExtensionCatalog) -> None:
 
 def test_every_extension_ships_in_both_bundles(catalog: ExtensionCatalog) -> None:
     # One bundle per platform, each holding every extension: darwin-arm64 and linux-x64, PG 16.
-    assert BUNDLE_PLATFORMS == {"macos_arm64": "darwin-arm64", "manylinux_x86_64": "linux-x64"}
     for ext in catalog.extensions:
         pins = {(b.pg_major, b.platform) for b in catalog.entry(ext).builds}
         assert pins == {(16, "macos_arm64"), (16, "manylinux_x86_64")}
@@ -139,22 +141,125 @@ def test_bad_platform_tag_is_rejected(tmp_path: Path) -> None:
         load_catalog(src)
 
 
-def test_bundle_for_an_unbuilt_platform_is_rejected(tmp_path: Path) -> None:
-    # windows_amd64 is a host tag, but no build publishes a bundle for it: a row naming it is a defect.
-    src = _write(
+_NAMED_BODY = "".join(
+    f"""
+          {ext}:
+            kind: fdw
+            source_types: []
+            native_deps: []"""
+    for ext in sorted(NAMED_EXTENSIONS)
+)
+
+
+def _catalog_with(tmp_path: Path, bundles: str, extensions: str = "") -> Path:
+    return _write(
         tmp_path,
-        """
+        f"""
         schema_version: 2
         bundles:
-          - {pg_major: 16, platform: windows_amd64}
-        extensions:
-          sqlite_fdw:
-            kind: fdw
-            source_types: [sqlite]
-            native_deps: [libsqlite3]
+{textwrap.indent(textwrap.dedent(bundles).strip(), " " * 10)}
+        extensions:{_NAMED_BODY}{extensions}
         """,
     )
-    with pytest.raises(CatalogError, match="platform"):
+
+
+def test_the_workflow_builds_a_bundle_for_every_bundle_platform() -> None:
+    # The code's platforms are the ones build-pg-extensions.yml builds: a catalog row can name only
+    # a bundle some job of that workflow makes.
+    jobs = yaml.safe_load((_ROOT / ".github/workflows/build-pg-extensions.yml").read_text())["jobs"]
+    built = {row["bundle"] for row in jobs["unix"]["strategy"]["matrix"]["include"]}
+    built.add(jobs["windows"]["env"]["BUNDLE"])
+    assert {name for name in BUNDLE_PLATFORMS.values()} <= built
+    for platform, name in BUNDLE_PLATFORMS.items():
+        if platform != "windows_amd64":
+            assert f"{name}-pg17" in built, f"no PostgreSQL 17 bundle for {name}"
+
+
+def test_a_bundle_holds_only_the_extensions_it_lists(tmp_path: Path) -> None:
+    src = _catalog_with(
+        tmp_path,
+        """
+        - {pg_major: 16, platform: manylinux_x86_64}
+        - {pg_major: 16, platform: windows_amd64, extensions: [file_fdw, postgres_fdw, fuzzystrmatch]}
+        """,
+    )
+    cat = load_catalog(src)
+    assert cat.resolve("file_fdw", 16, "windows_amd64").artifact == (
+        "provisa-pg-ext-windows-x64.tar.gz"
+    )
+    with pytest.raises(ExtensionArtifactUnavailable, match="no prebuilt artifact published"):
+        cat.resolve("pg_duckdb", 16, "windows_amd64")
+    assert cat.resolve("pg_duckdb", 16, "manylinux_x86_64").platform == "manylinux_x86_64"
+
+
+def test_another_major_has_its_own_bundle_file(tmp_path: Path) -> None:
+    src = _catalog_with(
+        tmp_path,
+        """
+        - {pg_major: 16, platform: manylinux_aarch64}
+        - {pg_major: 17, platform: manylinux_aarch64}
+        """,
+    )
+    cat = load_catalog(src)
+    assert cat.resolve("sqlite_fdw", 16, "manylinux_aarch64").artifact == (
+        "provisa-pg-ext-linux-arm64.tar.gz"
+    )
+    assert cat.resolve("sqlite_fdw", 17, "manylinux_aarch64").artifact == (
+        "provisa-pg-ext-linux-arm64-pg17.tar.gz"
+    )
+    assert bundle_artifact("macos_x86_64", 17) == "provisa-pg-ext-darwin-x64-pg17.tar.gz"
+
+
+def test_a_built_extra_is_listed_in_the_bundles_that_hold_it(tmp_path: Path) -> None:
+    src = _catalog_with(
+        tmp_path,
+        """
+        - {pg_major: 16, platform: macos_arm64}
+        - {pg_major: 16, platform: manylinux_x86_64, extensions: [parquet_fdw, file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb, pg_clickhouse, plpython3]}
+        """,
+        """
+          parquet_fdw:
+            kind: fdw
+            source_types: [parquet]
+            native_deps: []""",
+    )
+    cat = load_catalog(src)
+    assert "parquet_fdw" in EXTRA_EXTENSIONS
+    assert {b.platform for b in cat.entry("parquet_fdw").builds} == {
+        "macos_arm64",
+        "manylinux_x86_64",
+    }
+
+
+def test_an_extension_no_build_makes_is_rejected(tmp_path: Path) -> None:
+    src = _catalog_with(
+        tmp_path,
+        "- {pg_major: 16, platform: macos_arm64}",
+        """
+          timescaledb:
+            kind: analytics
+            source_types: []
+            native_deps: []""",
+    )
+    with pytest.raises(CatalogError, match="unknown=\\['timescaledb'\\]"):
+        load_catalog(src)
+
+
+def test_a_bundle_naming_an_uncatalogued_extension_is_rejected(tmp_path: Path) -> None:
+    src = _catalog_with(
+        tmp_path,
+        """
+        - {pg_major: 16, platform: manylinux_x86_64}
+        - {pg_major: 16, platform: macos_arm64, extensions: [file_fdw, pg_lake]}
+        """,
+    )
+    with pytest.raises(CatalogError, match="uncatalogued"):
+        load_catalog(src)
+
+
+def test_an_extension_no_bundle_holds_is_rejected(tmp_path: Path) -> None:
+    src = _catalog_with(tmp_path, "- {pg_major: 16, platform: macos_arm64, extensions: [file_fdw]}")
+    with pytest.raises(CatalogError, match="no bundle holds it"):
         load_catalog(src)
 
 
@@ -287,8 +392,8 @@ def test_current_platform_is_a_known_tag() -> None:
 def test_the_bundle_smoke_imports_need_only_the_bundle_runtime() -> None:
     """The bundle smoke (scripts/ci/smoke_pg_extensions.py) and the clean staging check run with
     only pyyaml, faker and asyncpg installed: the provisa modules they import must not reach any
-    other third-party package. catalog.py's import of provisa.codesource.wheel_source reached
-    SQLAlchemy."""
+    other third-party package. Dry run 46717409445 failed every bundle on catalog.py's import of
+    provisa.codesource.wheel_source, which reaches SQLAlchemy."""
     import subprocess
     import sys
 
@@ -303,6 +408,10 @@ def test_the_bundle_smoke_imports_need_only_the_bundle_runtime() -> None:
                     return None
                 raise ModuleNotFoundError(f"No module named {name!r} (not in the smoke runtime)")
         sys.meta_path.insert(0, Block())
+        from provisa.fakes.digest import definition_hash, digest, fingerprint
+        from provisa.fakes.duckdb_functions import fake_method
+        from provisa.fakes.pg_functions import FUNCTIONS_SQL
+        from provisa.pg_extensions.staging import link_interpreter, plpython_environment
         from provisa.pg_extensions.catalog import load_catalog
         print("ok")
         """
