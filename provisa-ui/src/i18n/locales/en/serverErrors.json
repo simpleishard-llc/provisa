@@ -844,7 +844,10 @@
         "no_data": "This draft concept is connected to no term that holds data.",
         "approved_not_grounded": "This term is approved but reaches no data, so no agent sees it.",
         "path_pending": "Grounded · path pending approval: it reaches data only through terms not yet approved.",
-        "path_pending_approve": "Grounded · path pending approval: approving {{approve}} grounds it."
+        "path_pending_approve": "Grounded · path pending approval: approving {{approve}} grounds it.",
+        "antonym_value": "Its antonym {{antonym}} is bound to {{column}} = '{{antonym_value}}'. The column holds exactly {{values}} and no null over {{rows}} rows, so this term may be {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "This term is bound to {{column}} = '{{value}}', but the column is no longer bound to a term.",
+        "orphaned_value_ref_moved": "This term is bound to {{column}} = '{{value}}', but the column now means {{column_term}}, which this term is not a valid value of."
       },
       "term_not_approved": "Only an approved term can be deprecated; this one is {{status}}.",
       "term_not_draft": "Only a draft term can be approved; this one is {{status}}.",

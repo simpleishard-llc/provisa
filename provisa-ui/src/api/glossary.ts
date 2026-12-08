@@ -610,7 +610,11 @@ export type FindingKind =
   | "retirement_blocked"
   | "no_data"
   | "approved_not_grounded"
-  | "path_pending";
+  | "path_pending"
+  // REQ-2385: the ungrounded side of a binary antonym pair, suggested at the column's other value.
+  | "antonym_value"
+  // REQ-2385: a value ref whose column ref was dropped or moved.
+  | "orphaned_value_ref";
 
 export interface GlossaryFinding {
   kind: FindingKind;
@@ -623,6 +627,35 @@ export interface TermFindings {
   term_id: number;
   term: string;
   findings: GlossaryFinding[];
+}
+
+/** REQ-2385: bind the term to one value of a table's column (a value ref). */
+export async function bindGlossaryTermValue(
+  termId: number,
+  body: { table_id: number; column_name: string; value: string },
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/values`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await mutationError(res, "bindGlossaryTermValue");
+}
+
+/** REQ-2385: take the term off one value of a table's column. */
+export async function unbindGlossaryTermValue(
+  termId: number,
+  ref: { table_id: number; column_name: string; value: string },
+): Promise<void> {
+  const q = new URLSearchParams({
+    table_id: String(ref.table_id),
+    column_name: ref.column_name,
+    value: ref.value,
+  });
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/values?${q}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await mutationError(res, "unbindGlossaryTermValue");
 }
 
 export async function fetchGlossaryFindings(): Promise<TermFindings[]> {

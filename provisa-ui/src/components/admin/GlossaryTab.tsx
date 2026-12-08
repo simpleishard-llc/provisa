@@ -48,7 +48,7 @@ import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
-import { defaultFindDomains, tableNames } from "./termFindings";
+import { defaultFindDomains, tableNames, valueFindingFix } from "./termFindings";
 import { RelatedToFilter, RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import {
   linkedTermFilters,
@@ -948,6 +948,9 @@ export function GlossaryTab() {
                                       ]
                                     : [];
                                 });
+                              case "antonym_value": // REQ-2385
+                              case "orphaned_value_ref":
+                                return canCurate ? [valueFindingFix(f, detail.id, act, t)] : [];
                               case "class_and_attribute":
                               case "no_data":
                               case "approved_not_grounded":
