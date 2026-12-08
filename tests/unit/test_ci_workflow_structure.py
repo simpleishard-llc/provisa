@@ -255,7 +255,9 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         assert dockerfile.count("\nFROM scratch AS duckdb-ext-wheels\n") == 1, name
         stage = (
             "RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \\\n"
-            "    PIP_FIND_LINKS=/duckdb-ext-wheels python -m provisa.runtime_deps.stage_assets\n"
+            "    --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \\\n"
+            "    PIP_FIND_LINKS=/duckdb-ext-wheels PROVISA_PGWIRE_BUNDLE_SEED=/pgwire-bundles \\\n"
+            "    python -m provisa.runtime_deps.stage_assets\n"
         )
         assert stage in dockerfile, name
         assert dockerfile.count("provisa.runtime_deps.stage_assets") == 1, name
@@ -3637,6 +3639,109 @@ def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
         assert restored < min(stages), name
         assert _pgwire_step(steps, "prime") == [], name
     assert staging, f"{workflow}: no job stages a pgwire bundle"
+
+
+_APP_DOCKERFILES = ("Dockerfile", "Dockerfile.dev")
+
+
+def _docker_build_commands(run: str) -> list[list[str]]:
+    """Each ``docker build`` command of a step's script, as its arguments."""
+    import shlex
+
+    joined = run.replace("\\\n", " ")
+    commands = []
+    for line in joined.splitlines():
+        if "docker build" not in line or line.lstrip().startswith("#"):
+            continue
+        tokens = shlex.split(line[line.index("docker build") :], comments=True)
+        commands.append(tokens[2:])
+    return commands
+
+
+def _stages_the_app_assets(args: list[str]) -> bool:
+    """A build of Dockerfile or Dockerfile.dev that reaches the stage running stage_assets: the
+    repository as its context and no --target (a --target provisa-wheel build stops before it)."""
+    if "--target" in args or not args or args[-1] != ".":
+        return False
+    for flag in ("-f", "--file"):
+        if flag in args and args[args.index(flag) + 1] not in _APP_DOCKERFILES:
+            return False
+    return True
+
+
+def _app_image_builds(steps: list[dict]) -> list[tuple[int, str]]:
+    """(index, the build-context text) of each step building the app image's staging stage."""
+    found = []
+    for i, step in enumerate(steps):
+        uses = step.get("uses") or ""
+        if uses.startswith("docker/build-push-action"):
+            spec = step.get("with") or {}
+            if (
+                spec.get("context", ".") == "."
+                and spec.get("file", "Dockerfile") in _APP_DOCKERFILES
+                and "target" not in spec
+            ):
+                found.append((i, spec.get("build-contexts") or ""))
+            continue
+        for args in _docker_build_commands(step.get("run") or ""):
+            if _stages_the_app_assets(args):
+                contexts = [args[j + 1] for j, a in enumerate(args) if a == "--build-context"]
+                found.append((i, "\n".join(contexts)))
+    return found
+
+
+def test_every_image_build_stages_the_pgwire_bundles_its_job_primed_or_restored():
+    """REQ-294, REQ-1989 (amended 2026-11-24): an image build takes the pgwire bundles from the
+    run's pgwire-bundles action (its cache, else the priming job's artifact) as the
+    ``pgwire-bundles`` build context, never from Maven Central inside the build. Docker Image run
+    48075348789 fetched every bundle's .sha256 and tarball from repo1.maven.org in its
+    stage_assets step on a shared runner IP and was refused with HTTP 429. A job that restores
+    needs the priming job; a job that primes sets up the project's Python first."""
+    building: set[str] = set()
+    for path in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
+        for name, job in jobs.items():
+            steps = job.get("steps") or []
+            builds = _app_image_builds(steps)
+            if not builds:
+                continue
+            building.add(path.name)
+            where = f"{path.name}:{name}"
+            primed = _pgwire_step(steps, "prime")
+            restored = _pgwire_step(steps, "restore")
+            assert len(primed + restored) == 1, where
+            [bundles] = primed + restored
+            needs = job.get("needs") or []
+            if restored:
+                assert "pgwire-bundles" in needs, where
+            else:
+                setup = [
+                    i
+                    for i, s in enumerate(steps)
+                    if s.get("uses") == "./.github/actions/setup-python"
+                ]
+                assert setup and setup[0] < bundles, where
+            for index, contexts in builds:
+                assert bundles < index, where
+                assert "pgwire-bundles=" in contexts, where
+                assert "PROVISA_PGWIRE_BUNDLES" in contexts, where
+    # Not vacuous: the workflows that build the app image are all found.
+    assert {"docker-image.yml", "integration-suite-lanes.yml", "release-prebuilt.yml"} <= building
+
+
+def test_the_pgwire_bundles_action_names_its_directory_for_an_image_build():
+    """The action exports the directory an image build mounts as its pgwire-bundles context, and
+    names the run's artifact by platform: release-prebuilt primes on an arm64 and an amd64 runner
+    in one run, and a restore must never take the other platform's bundles."""
+    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
+    assert "dir" in action["outputs"]
+    steps = action["runs"]["steps"]
+    [exported] = [s for s in steps if "PROVISA_PGWIRE_BUNDLES=" in (s.get("run") or "")]
+    assert "GITHUB_ENV" in exported["run"]
+    [upload] = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
+    [download] = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert "runner.arch" in upload["with"]["name"] and "runner.os" in upload["with"]["name"]
 
 
 def test_the_lane_workflow_restores_the_pgwire_bundles_before_its_prepare_script():

@@ -214,6 +214,17 @@ jobs:
           name: provisa-duckdb-ext-wheels
           path: ${{ runner.temp }}/duckdb-ext-wheels
 
+      # The pgwire connector bundles (REQ-294) for this runner's platform, from the cache keyed on
+      # their pins; Maven Central is asked only on a miss, once, here, and the image's stage step
+      # takes them from this directory (Docker Image run 48075348789: HTTP 429 inside the build).
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       - name: Pull core images and build zaychik
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -256,6 +267,7 @@ jobs:
           docker build --platform linux/arm64 \
             --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS" \
             --build-context duckdb-ext-wheels="$DUCKDB_EXT_WHEELS" \
+            --build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES" \
             -t provisa/provisa:local .
           docker save --platform linux/arm64 provisa/provisa:local | gzip -9 > images/provisa-local.tar.gz
 
@@ -362,6 +374,17 @@ jobs:
           name: provisa-duckdb-ext-wheels
           path: ${{ runner.temp }}/duckdb-ext-wheels
 
+      # The pgwire connector bundles (REQ-294) for this runner's platform, from the cache keyed on
+      # their pins; Maven Central is asked only on a miss, once, here, and the image's stage step
+      # takes them from this directory (Docker Image run 48075348789: HTTP 429 inside the build).
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       - name: Pull core images (amd64), build zaychik and provisa
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -401,6 +424,7 @@ jobs:
           docker build --platform linux/amd64 \
             --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS" \
             --build-context duckdb-ext-wheels="$DUCKDB_EXT_WHEELS" \
+            --build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES" \
             -t provisa/provisa:local .
           docker save --platform linux/amd64 provisa/provisa:local | gzip -9 > images/provisa-local.tar.gz
 
