@@ -281,3 +281,24 @@ def test_a_region_bound_for_one_request_filters_that_request_only(server, transp
     assert read(server, "regional", bound) == _EAST
     assert read(server, "regional") == set()
     assert read(server, "regional", {"x-provisa-session-user_region": "west"}) == _ALL - _EAST
+
+
+def test_a_session_variable_rule_runs_direct_on_postgres_with_the_bound_value(server):
+    """The one PostgreSQL source is read DIRECT, on a pooled connection nothing SETs: the statement
+    PostgreSQL runs carries the bound region as a literal (REQ-1682), never current_setting, and
+    PostgreSQL runs it (EXPLAIN ANALYZE) with no unknown setting."""
+    explained = _ok(
+        *_http(
+            server,
+            "regional",
+            "POST",
+            "/data/sql/explain",
+            {"sql": "SELECT id FROM sales.orders", "role": "regional", "analyze": True},
+            {"x-provisa-session-user_region": "east"},
+        )
+    )
+    assert explained["route"] == "DIRECT", explained
+    assert explained["dialect"] == "postgres", explained
+    assert "current_setting" not in explained["sql"].lower(), explained["sql"]
+    assert "'east'" in explained["sql"], explained["sql"]
+    assert explained["plan"], explained
