@@ -126,6 +126,7 @@ def _table(source_type: str, **changed) -> dict:
         "schema_name": source_type,
         "table_name": "list_pets",
         "cache_ttl": None,
+        "arguments": None,
         "columns": [
             {"column_name": "id", "native_filter_type": None},
             {"column_name": "_nf_limit", "native_filter_type": "query_arg"},

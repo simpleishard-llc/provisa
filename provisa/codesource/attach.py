@@ -79,6 +79,12 @@ def attached(state: Any, table: dict) -> bool:
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
     if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
+    # REQ-2061: a table that fixes arguments lands, as an ordinary table: its fixed arguments go
+    # on its function's call (table.call_arguments), and an engine's attach gives the host only
+    # the parameters the statement's own ``_nf_`` conditions give. The store holds None for a
+    # table that fixes none (repositories.table: ``dict(table.arguments) or None``).
+    if table["arguments"]:
+        return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
         # REQ-2267: its sidecar serves the code as it is now: every table its code serves as a

@@ -100,6 +100,7 @@ def _tables(source_id: str, source_type: str) -> list[dict]:
             "table_name": name,
             "region": None,
             "cache_ttl": None,
+            "arguments": None,
             "columns": [{"column_name": "id", "native_filter_type": None}],
         }
         for i, name in enumerate(sorted(_registered(source_id)), start=1)

@@ -270,4 +270,4 @@ async def test_the_columns_the_catalog_calls_personal_and_provisa_does_not_mask(
     # the catalog was read to its end, the second page by the cursor the first answered
     reads = [q.get("after") for q in catalog.asked]
     assert reads[-2:] == [None, "cGFnZS0y"], catalog.asked
-    assert all(q["fields"] == "columns,tags" for q in catalog.asked), catalog.asked
+    assert all(q.get("fields") == "columns,tags" for q in catalog.asked), json.dumps(catalog.asked)
