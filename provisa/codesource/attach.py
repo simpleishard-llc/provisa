@@ -424,10 +424,15 @@ async def _prepare_built(state: Any) -> None:
 
 
 def _register_on_engine(state: Any, source_ids: list[str]) -> None:
-    """Provision each of ``source_ids`` on the bound engine again (its catalog)."""
-    config = getattr(state, "config", None)
-    for source in getattr(config, "sources", None) or []:
-        if source.id in source_ids:
-            state.federation_engine.register_source(
-                source, "", catalog_name=state.source_catalogs[source.id]
-            )
+    """Provision each of ``source_ids`` on the bound engine again (its catalog).
+
+    Each is a ``sources`` row of ``state.runtime_sources``, the registry the attach walk reads
+    (the callers name only its ids). A seeded source (graphql-demo, SEEDED_SOURCE_IDS) is never
+    one of ``state.config.sources`` (store_config._sources), so the config is not read here."""
+    from provisa.core.repositories.source import source_from_row
+
+    rows = state.runtime_sources
+    for sid in source_ids:
+        state.federation_engine.register_source(
+            source_from_row(rows[sid]), "", catalog_name=state.source_catalogs[sid]
+        )
