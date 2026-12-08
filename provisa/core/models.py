@@ -547,6 +547,19 @@ class Source(BaseModel):  # REQ-012, REQ-052, REQ-053, REQ-204, REQ-229, REQ-250
                 raise ConnectionStringWithPort(self.id)
         return self
 
+    @model_validator(mode="after")
+    def _motherduck_database_is_no_share(self) -> "Source":  # REQ-1998
+        """A MotherDuck source pointed at a share is refused when saved: a share cannot land
+        through MotherDuck's Postgres endpoint. A database held as a secret reference is checked
+        where it is resolved, at use."""
+        if self.type == SourceType.motherduck:
+            from provisa.core.motherduck_share import share_refusal
+
+            refused = share_refusal(self.id, self.database)
+            if refused is not None:
+                raise ValueError(refused)
+        return self
+
     @model_validator(mode="before")
     @classmethod
     def _resolve_push_source_change_signal(cls, data: Any) -> Any:  # REQ-1907, REQ-929

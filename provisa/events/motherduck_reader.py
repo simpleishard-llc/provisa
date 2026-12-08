@@ -36,6 +36,7 @@ from typing import Any
 
 import certifi
 
+from provisa.core.motherduck_share import share_refusal
 from provisa.executor.drivers.postgresql import quoted_select, stream_rows
 
 #: The port of MotherDuck's Postgres endpoint, in every region.
@@ -48,7 +49,7 @@ LOAD_BATCH_ROWS = 10_000
 
 def connection_settings(source: Any) -> dict[str, Any]:
     """The psycopg connection settings of ``source``'s endpoint, refusing by name a source with
-    no endpoint host, token or database."""
+    no endpoint host, token or database, or whose database resolves to a share."""
     from provisa.core.secrets import resolve_secrets
 
     if not source.host:
@@ -64,10 +65,14 @@ def connection_settings(source: Any) -> dict[str, Any]:
         )
     if not source.database:
         raise ValueError(f"Source {source.id!r}: name the MotherDuck database to read")
+    database = resolve_secrets(source.database)
+    refused = share_refusal(source.id, database)
+    if refused is not None:
+        raise ValueError(refused)
     return {
         "host": resolve_secrets(source.host),
         "port": source.port or PG_PORT,
-        "dbname": resolve_secrets(source.database),
+        "dbname": database,
         "user": PG_USER,
         "password": resolve_secrets(source.password, credential=True),
         "sslmode": "verify-full",
