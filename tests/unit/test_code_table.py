@@ -81,6 +81,7 @@ def _orders_table(**changed) -> dict:
         "table_name": "orders",
         "source_id": "orders-src",
         "query_template": None,
+        "arguments": None,  # REQ-2061: as the store holds a table that fixes none
         "columns": [
             _column("id", "bigint"),
             _column("placed", "timestamp"),
@@ -243,6 +244,25 @@ def test_arguments_go_in_declared_order_and_one_left_out_is_absent(manifest):
     assert code_table.cache_arguments(_orders_table(), {"customer_id": "acme"}) == {
         "customer_id": "acme"
     }
+
+
+def test_a_fixed_argument_is_given_on_every_call(manifest):
+    # REQ-2061: the table fixes since; a read gives customer_id, and since is the fixed value.
+    table = _orders_table(
+        arguments={"since": "2026-01-01T00:00:00"},
+        columns=[c for c in _orders_table()["columns"] if c["column_name"] != "_nf_since"],
+    )
+    args, names = code_table.call_arguments(
+        table, manifest.export("orders"), {"customer_id": "acme"}
+    )
+    assert names == ["customer_id", "since"]
+    assert args == ["acme", "2026-01-01T00:00:00"]
+
+
+def test_a_fixed_argument_its_function_does_not_take_is_refused(manifest):
+    table = _orders_table(arguments={"region": "emea"})
+    with pytest.raises(CodeTableRefused, match="region"):
+        code_table.call_arguments(table, manifest.export("orders"), {"customer_id": "acme"})
 
 
 def test_a_code_table_is_read_by_provisa_and_landed():
