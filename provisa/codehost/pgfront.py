@@ -61,6 +61,7 @@ from sqlglot import exp
 # beside this program, in the image
 residual = importlib.import_module("residual")
 pgcatalog = importlib.import_module("pgcatalog")
+duckdb_sql = importlib.import_module("duckdb_sql")
 
 SCHEMA = "public"
 
@@ -235,8 +236,11 @@ class Catalog:
 
     def query(self, statement: exp.Expr, params: list | None) -> pa.Table:
         """A statement that reads no function -- the client's, as the session parsed it from its
-        PostgreSQL text -- answered from the catalog."""
-        tree = pgcatalog.rewrite(statement, self.schemas)
+        PostgreSQL text -- answered from the catalog. Its LIKEs take PostgreSQL's escape, a
+        backslash: a JDBC client looks a table up by its name with ``_`` escaped
+        (``c.relname LIKE 'get\\_inventory'``), which DuckDB's LIKE, with no escape character
+        unless one is written, matched to no table."""
+        tree = duckdb_sql.escape_likes(pgcatalog.rewrite(statement, self.schemas))
         with self._lock:
             cursor = self.db.cursor()
         try:
