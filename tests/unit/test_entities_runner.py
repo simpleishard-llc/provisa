@@ -21,9 +21,9 @@ import duckdb
 import pytest
 from sqlglot import exp
 
-from provisa.entities.build import Exclusion, Grounding
+from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.model import Entity
-from provisa.entities.plans import EntityPlan, GroundedColumn
+from provisa.entities.plans import EntityPlan, GroundedColumn, ListedTable
 from provisa.entities.runner import BrokerStore, EngineStore, ScanBook, refresh_plan
 from provisa.entities.served import LINK_TABLE, hub_table, link_table
 from provisa.federation.replica_address import ReplicaAddress
@@ -513,3 +513,79 @@ def test_a_failed_build_leaves_no_link_table_lacking_current_columns(con, tmp_pa
         assert book.status("party").state == "failed"
         # The outdated table is gone: the entity reads as never built, not as an error.
         assert asyncio.run(read_links(store, "party", ["crm"])) == []
+
+
+# -- REQ-2281 (amended 2026-12-08): an alias list's table is a change signal of the entity ---------
+
+
+def _named(domain: str, table: str) -> GroundedColumn:
+    return GroundedColumn(
+        11,
+        "pg",
+        "public",
+        Grounding(
+            domain,
+            table,
+            exp.table_(table, db="src", quoted=True),
+            "name",
+            "name",
+            key_columns=("id",),
+        ),
+    )
+
+
+NICKNAMES = ListedTable(
+    21,
+    "pg",
+    "public",
+    AliasList(
+        "ref",
+        "nicknames",
+        exp.table_("nicknames", db="src", quoted=True),
+        canonical_column="canon",
+        alias_column="nick",
+    ),
+)
+
+
+def _named_plan():
+    return EntityPlan(
+        3, PARTY, [_named("crm", "firms"), _named("billing", "payers")], [], listed=(NICKNAMES,)
+    )
+
+
+def test_an_alias_lists_table_is_signalled_and_rebuilt_when_its_signal_moves(con):
+    con.execute("CREATE TABLE src.firms (id INTEGER, name VARCHAR)")
+    con.execute("INSERT INTO src.firms VALUES (1, 'International Business Machines')")
+    con.execute("CREATE TABLE src.payers (id INTEGER, name VARCHAR)")
+    con.execute("INSERT INTO src.payers VALUES (1, 'IBM')")
+    con.execute("CREATE TABLE src.nicknames (canon VARCHAR, nick VARCHAR)")
+    plan = _named_plan()
+    assert plan.domains == {"crm", "billing", "ref"}
+    assert NICKNAMES in plan.signalled
+    runtime = FakeRuntime(con)
+    store = _engine_store(runtime)
+    book = ScanBook()
+    signals = Signals()
+    signals.by_domain = {"crm": "wm:1", "billing": "wm:1", "ref": "wm:1"}
+    _run(plan, store, book, signals)
+    assert "ref" in signals.asked
+
+    def hubs() -> set[str]:
+        return {
+            r[0]
+            for r in con.execute(
+                f"SELECT hub_key FROM {store_ref(store, link_table('billing'))} "
+                f"UNION ALL SELECT hub_key FROM {store_ref(store, link_table('crm'))}"
+            ).fetchall()
+        }
+
+    assert len(hubs()) == 2
+    con.execute("INSERT INTO src.nicknames VALUES ('International Business Machines', 'IBM')")
+    # The list's signal did not move: its observations stand as they were.
+    _run(plan, store, book, signals, at="2026-11-30 11:00:00")
+    assert len(hubs()) == 2
+    signals.by_domain["ref"] = "wm:2"
+    _run(plan, store, book, signals, at="2026-11-30 12:00:00")
+    assert book.status("party").domains == ("ref",)
+    assert len(hubs()) == 1

@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from sqlglot import exp
 
     from provisa.core.database import Connection
-    from provisa.entities.plans import DeclaredEdges, GroundedColumn
+    from provisa.entities.plans import DeclaredEdges, GroundedColumn, ListedTable
     from provisa.entities.served import ServedTable
     from provisa.entities.references import Link
     from provisa.entities.weights import NameWeight
@@ -215,7 +215,7 @@ async def _candidates(
 
 
 async def _signal(
-    state: Any, domain_id: str, tagged: "Sequence[GroundedColumn | DeclaredEdges]"
+    state: Any, domain_id: str, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges]"
 ) -> str | None:
     """The domain's change signal: its grounded (or declared) tables' input token
     (``mv.input_signals``), None when one of them offers none."""
@@ -228,7 +228,7 @@ async def _signal(
 
 
 async def _signals_read(
-    state: Any, tagged: "Sequence[GroundedColumn | DeclaredEdges]"
+    state: Any, tagged: "Sequence[GroundedColumn | ListedTable | DeclaredEdges]"
 ) -> "Callable[[str, Any], Awaitable[str | None]]":
     """Every domain's change signal among ``tagged`` (grouped by domain), read before anything is
     built: a watermark that cannot be read (``WatermarkReadError``) fails the refresh here, with no
@@ -320,7 +320,7 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
         writer = entity_store(state, name)
         async with held(_LOCKS, (*_bound(), name)):
             try:
-                signals = await _signals_read(state, plan.grounded)
+                signals = await _signals_read(state, plan.signalled)
                 await refresh_plan(plan, writer, book=book, now=now, signals=signals)
             except Exception as exc:
                 # refresh_plan recorded its own failure; one before it (a watermark that cannot be

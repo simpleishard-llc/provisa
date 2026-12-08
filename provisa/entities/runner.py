@@ -70,7 +70,13 @@ from provisa.entities.sql_tree import (
     ordered,
     select,
 )
-from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
+from provisa.entities.plans import (
+    DeclaredEdges,
+    EdgePlan,
+    EntityPlan,
+    GroundedColumn,
+    ListedTable,
+)
 from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
 from provisa.entities.served import (
@@ -90,7 +96,9 @@ from provisa.entities.served import (
 #: A domain's change signal: the input token of its grounded tables (or, for its edges, of its
 #: declared tables: each names its source_id, schema_name and table_name), or None when a table
 #: has none.
-Signals = Callable[[str, "list[GroundedColumn] | list[DeclaredEdges]"], Awaitable["str | None"]]
+Signals = Callable[
+    [str, "list[GroundedColumn | ListedTable] | list[DeclaredEdges]"], Awaitable["str | None"]
+]
 
 
 def obs_table(domain_id: str) -> ServedTable:
@@ -439,6 +447,7 @@ def _fingerprint(plan: EntityPlan, domain_id: str) -> str:
         sorted(entity.aliases.items()),
         sorted(entity.negative_aliases),
         sorted(repr(g) for g in plan.grounded if g.domain_id == domain_id),
+        sorted(repr(a) for a in plan.listed if a.domain_id == domain_id),
     )
     return hashlib.sha256(repr(parts).encode()).hexdigest()
 
@@ -520,7 +529,7 @@ async def refresh_plan(
         await _replace_outdated_links(store, feeding | set(stale))
         rebuilt: list[str] = []
         for domain_id in sorted(feeding):
-            grounded = [g for g in plan.grounded if g.domain_id == domain_id]
+            grounded = [g for g in plan.signalled if g.domain_id == domain_id]
             signal = await signals(domain_id, grounded)
             token = None if signal is None else f"{_fingerprint(plan, domain_id)}|{signal}"
             key = (name, domain_id)
@@ -532,7 +541,7 @@ async def refresh_plan(
                 lambda fresh, node=_node(store, obs): observation_store_statements(
                     entity, node, fresh
                 ),
-                observation_select(entity, plan.groundings, domain_id),
+                observation_select(entity, plan.groundings, domain_id, plan.alias_lists),
             )
             if token is None:
                 book.tokens.pop(key, None)

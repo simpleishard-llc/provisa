@@ -1756,3 +1756,166 @@ async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, requi
     read = {s["table_name"] for s in sources} | {a["table_name"] for a in attributes}
     assert ("get_user_by_name" in read) is not required
     assert {s["table_name"] for s in sources} >= {"customers", "accounts"}
+
+
+# -- REQ-2281 (amended 2026-12-08): alias lists from a pair of columns, with a score and a cutoff ---
+
+
+async def _nicknames_table() -> int:
+    """crm.nicknames: a canonical name, its alias, a numeric score and a text label per row."""
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        table_id = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "pg",
+                "domain_id": "crm",
+                "schema_name": "public",
+                "table_name": "nicknames",
+            },
+            returning="id",
+        )
+        for column, data_type in (
+            ("canon", "varchar"),
+            ("nick", "varchar"),
+            ("conf", "double precision"),
+            ("label", "varchar"),
+        ):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id, domain_id="crm", column_name=column, data_type=data_type
+                )
+            )
+    return table_id
+
+
+async def _set_lists(lists: list, role: str = "entity_steward") -> dict:
+    return await entities_router.update_entity(
+        _request(role, {"alias_lists": lists}),  # type: ignore[arg-type]
+        "party",
+    )
+
+
+NICKNAMES = {"canonical": "crm.nicknames.canon", "alias": "crm.nicknames.nick"}
+
+
+async def test_a_steward_adds_an_alias_list_and_a_reader_of_its_domain_sees_it(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    table_id = await _nicknames_table()
+    await _set_lists([{**NICKNAMES, "score": "crm.nicknames.conf", "cutoff": 0.8}])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert read["alias_lists"] == [
+        {
+            "table_id": table_id,
+            "canonical_column": "canon",
+            "alias_column": "nick",
+            "score_column": "conf",
+            "cutoff": 0.8,
+            "hidden": False,
+            "domain_id": "crm",
+            "table_name": "nicknames",
+            "canonical": "crm.nicknames.canon",
+            "alias": "crm.nicknames.nick",
+            "score": "crm.nicknames.conf",
+        }
+    ]
+    # A reader who cannot read crm is shown the list in its place, unnamed.
+    hidden = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    [shown] = hidden["alias_lists"]
+    assert shown["hidden"] is True and "canonical" not in shown
+
+
+async def test_an_alias_list_without_a_score_counts_every_row(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _nicknames_table()
+    await _set_lists([NICKNAMES])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    [held] = read["alias_lists"]
+    assert (held["score_column"], held["cutoff"], held["score"]) == (None, None, None)
+    await _set_lists([])
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert read["alias_lists"] == []
+
+
+async def test_an_entity_is_made_with_its_alias_lists(plane):
+    term_id, _ids = plane
+    await _nicknames_table()
+    await entities_router.create_entity(
+        _request("entity_steward", {"term_id": term_id, "alias_lists": [NICKNAMES]})  # type: ignore[arg-type]
+    )
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert [a["alias"] for a in read["alias_lists"]] == ["crm.nicknames.nick"]
+
+
+@pytest.mark.parametrize(
+    ("listed", "code"),
+    [
+        ({**NICKNAMES, "alias": "crm.nicknames.missing"}, "entity.alias_list_column_not_found"),
+        ({**NICKNAMES, "canonical": "nowhere"}, "entity.alias_list_column_not_found"),
+        # A column of a domain the steward cannot read does not resolve for it.
+        (
+            {**NICKNAMES, "canonical": "billing.accounts.email"},
+            "entity.alias_list_column_not_found",
+        ),
+        ({**NICKNAMES, "canonical": "crm.customers.email"}, "entity.alias_list_tables_differ"),
+        ({**NICKNAMES, "score": "crm.customers.id"}, "entity.alias_list_tables_differ"),
+        ({**NICKNAMES, "alias": "crm.nicknames.canon"}, "entity.alias_list_same_column"),
+        ({**NICKNAMES, "score": "crm.nicknames.label"}, "entity.alias_list_score_not_numeric"),
+        ({**NICKNAMES, "cutoff": 0.5}, "entity.alias_list_cutoff_without_score"),
+        (
+            {**NICKNAMES, "score": "crm.nicknames.conf", "cutoff": 1.5},
+            "entity.alias_list_bad_cutoff",
+        ),
+        ("crm.nicknames.nick", "entity.bad_alias_lists"),
+    ],
+)
+async def test_an_alias_list_is_refused_by_name(plane, listed, code):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _nicknames_table()
+    with pytest.raises(ApiError) as refused:
+        await _set_lists([listed])
+    assert refused.value.code == code
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert read["alias_lists"] == []
+
+
+async def test_an_alias_list_given_twice_is_refused(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _nicknames_table()
+    with pytest.raises(ApiError) as refused:
+        await _set_lists([NICKNAMES, NICKNAMES])
+    assert refused.value.code == "entity.alias_list_repeated"
+
+
+async def test_a_table_that_needs_a_parameter_cannot_be_an_alias_list(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _parameterized_table(term_id)
+    with pytest.raises(ApiError) as refused:
+        await _set_lists(
+            [{"canonical": "crm.get_user_by_name.email", "alias": "crm.get_user_by_name.nickname"}]
+        )
+    assert refused.value.code == "entity.alias_list_requires_parameters"
+    assert "username" in refused.value.detail
+
+
+async def test_a_held_list_is_kept_when_sent_back_as_stored(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _nicknames_table()
+    await _set_lists([NICKNAMES])
+    read = await entities_router.get_entity(_request("entity_reader"), "party")  # type: ignore[arg-type]
+    [hidden] = read["alias_lists"]
+    stored = {k: hidden[k] for k in ("table_id", "canonical_column", "alias_column")}
+    await _set_lists([{**stored, "score_column": None, "cutoff": None}], "entity_steward")
+    read = await entities_router.get_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert [a["alias"] for a in read["alias_lists"]] == ["crm.nicknames.nick"]
+    with pytest.raises(ApiError) as refused:
+        await _set_lists(
+            [{**stored, "alias_column": "label", "score_column": None, "cutoff": None}]
+        )
+    assert refused.value.code == "entity.alias_list_not_held"

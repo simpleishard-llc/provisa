@@ -22,9 +22,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
-from provisa.entities.build import Exclusion, Grounding
+from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
-from provisa.entities.model import Entity
+from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
@@ -61,6 +61,27 @@ class GroundedColumn:
 
 
 @dataclass(frozen=True)
+class ListedTable:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): an alias list feeding an
+    entity: its registered table (id, source and schema, what its change signal names: a change to
+    a list's table refreshes the entity like a change to its sources) and the list as a build
+    reads it."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    alias_list: AliasList
+
+    @property
+    def domain_id(self) -> str:
+        return self.alias_list.domain_id
+
+    @property
+    def table_name(self) -> str:
+        return self.alias_list.table_name
+
+
+@dataclass(frozen=True)
 class EntityPlan:
     term_id: int
     entity: Entity
@@ -71,14 +92,26 @@ class EntityPlan:
     #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
     #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
+    #: REQ-2281 (amended 2026-12-08): the entity's alias lists.
+    listed: tuple[ListedTable, ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
         return [g.grounding for g in self.grounded]
 
     @property
+    def alias_lists(self) -> list[AliasList]:
+        return [a.alias_list for a in self.listed]
+
+    @property
+    def signalled(self) -> "list[GroundedColumn | ListedTable]":
+        """Every table whose change refreshes the entity: its sources' and its alias lists'."""
+        return [*self.grounded, *self.listed]
+
+    @property
     def domains(self) -> set[str]:
-        return {g.domain_id for g in self.grounded}
+        """The domains feeding the entity: its sources' and its alias lists'."""
+        return {g.domain_id for g in self.signalled}
 
 
 def _grounding(
@@ -99,6 +132,60 @@ def _grounding(
         key_columns=tuple(row["key_columns"]),
         locators=tuple(row["locators"]),
     )
+
+
+async def _listed_tables(
+    conn: "Connection",
+    entity: dict,
+    table_node: Callable[[dict], Awaitable["exp.Table"]],
+    rules: dict[tuple[str, str], list[str]],
+) -> tuple[ListedTable, ...]:
+    """Entity ``entity``'s alias lists as a build reads them. A list whose table is no longer
+    registered, is withdrawn or cannot be read without a parameter is refused by name: a build
+    never reads it, and never builds without it unsaid."""
+    from provisa.entities.groundings import tables_needing_parameters
+
+    lists = entity["alias_lists"]
+    places = await store.alias_list_places(conn, lists)
+    needing = await tables_needing_parameters(conn, sorted(places))
+    out: list[ListedTable] = []
+    for a in lists:
+        place = places.get(int(a["table_id"]))
+        if place is None or place.withdrawn or place.id in needing:
+            raise EntityRefused(
+                f"Entity {entity['name']!r} has an alias list of table {a['table_id']} that a "
+                "build cannot read (no longer registered, withdrawn or needing a parameter); "
+                "remove the list",
+                "entity.alias_list_unreadable",
+                entity=entity["name"],
+                tableId=int(a["table_id"]),
+            )
+        ref = await table_node(
+            {
+                "source_id": place.source_id,
+                "schema_name": place.schema_name,
+                "table_name": place.table_name,
+            }
+        )
+        out.append(
+            ListedTable(
+                table_id=place.id,
+                source_id=place.source_id,
+                schema_name=place.schema_name,
+                alias_list=AliasList(
+                    domain_id=place.domain_id,
+                    table_name=place.table_name,
+                    table_ref=ref,
+                    canonical_column=a["canonical_column"],
+                    alias_column=a["alias_column"],
+                    score_column=a["score_column"],
+                    cutoff=a["cutoff"],
+                    canonical_rules=tuple(rules.get((place.table_name, a["canonical_column"]), [])),
+                    alias_rules=tuple(rules.get((place.table_name, a["alias_column"]), [])),
+                ),
+            )
+        )
+    return tuple(out)
 
 
 async def load_plans(
@@ -150,6 +237,7 @@ async def load_plans(
                 grounded,
                 exclusions,
                 broader,
+                listed=await _listed_tables(conn, row, table_node, rules),
             )
         )
     plans.extend(await builtin_plans(conn))

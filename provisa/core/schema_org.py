@@ -1136,6 +1136,9 @@ entities = Table(
     # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule a steward
     # chose per attribute, {attribute name: rule}; an attribute absent takes most_complete.
     Column("attribute_survivorship", JSON, nullable=False, server_default="{}"),
+    # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
+    # each [{table_id, canonical_column, alias_column, score_column, cutoff}] of one table.
+    Column("alias_lists", JSON, nullable=False, server_default="[]"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(

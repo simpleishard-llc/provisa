@@ -293,6 +293,42 @@ def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str
     return {"attributes": [by_name[k] for k in sorted(by_name)]}
 
 
+async def _alias_lists(
+    conn: "Connection", entity: dict, allowed: frozenset[str] | None
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists
+    as stored, each with its columns' addresses (``domain.table.column``) where the caller reads
+    its table's domain; one it cannot read is kept in its place, unnamed (``hidden``), so an edit
+    sends it back unchanged."""
+    places = await store.alias_list_places(conn, entity["alias_lists"])
+    out: list[dict] = []
+    for a in entity["alias_lists"]:
+        place = places.get(int(a["table_id"]))
+        shown = place is not None and (allowed is None or place.domain_id in allowed)
+        held = dict(a)
+        if not shown:
+            out.append({**held, "hidden": True})
+            continue
+        assert place is not None  # shown only when it is registered
+        table = f"{place.domain_id}.{place.table_name}"
+
+        def address(column: str | None, table: str = table) -> str | None:
+            return None if column is None else f"{table}.{column}"
+
+        out.append(
+            {
+                **held,
+                "hidden": False,
+                "domain_id": place.domain_id,
+                "table_name": place.table_name,
+                "canonical": address(a["canonical_column"]),
+                "alias": address(a["alias_column"]),
+                "score": address(a["score_column"]),
+            }
+        )
+    return out
+
+
 def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
@@ -712,6 +748,7 @@ async def get_entity(request: Request, name: str) -> dict:
         exclusions = await store.exclusions(c, name)
         columns = await groundings.entity_sources(c, name)
         listing = await _term_listing(c, entity["term_id"], allowed)
+        alias_lists = await _alias_lists(c, entity, allowed)
     return {
         **_public(entity),
         **_feeding(columns, allowed),
@@ -729,6 +766,7 @@ async def get_entity(request: Request, name: str) -> dict:
             }
             for a in aliases
         ],
+        "alias_lists": alias_lists,
         "exclusions": [
             {
                 **{k: e[k] for k in ("id", "hub_key", "reason", "excluded_by", "reversed")},
@@ -899,6 +937,14 @@ async def create_entity(request: Request) -> dict:
                     kind=str(body.get("kind", "resolved")),
                     by=by,
                 )
+                if body.get("alias_lists") is not None:
+                    await store.update_entity(
+                        c,
+                        name,
+                        alias_lists=await store.check_alias_lists(
+                            c, name, body["alias_lists"], allowed_domains_request(request)
+                        ),
+                    )
                 await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
@@ -942,6 +988,14 @@ async def update_entity(request: Request, name: str) -> dict:
                     closed=body.get("closed"),
                     attribute_survivorship=_attribute_survivorship(
                         body.get("attribute_survivorship")
+                    ),
+                    # REQ-2281 (amended 2026-12-08): the alias lists replace the entity's.
+                    alias_lists=(
+                        None
+                        if body.get("alias_lists") is None
+                        else await store.check_alias_lists(
+                            c, name, body["alias_lists"], allowed_domains_request(request)
+                        )
                     ),
                 )
                 await _refuse_kinds_without_rules(c, name)

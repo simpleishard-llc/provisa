@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete, literal_column, select, update
 from sqlglot import exp
+from sqlglot.errors import ParseError
 
 from provisa.core.schema_org import (
     entities,
@@ -40,6 +41,7 @@ from provisa.core.schema_org import (
     entity_exclusions,
     glossary_terms,
     registered_tables,
+    table_columns,
 )
 from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
@@ -253,6 +255,7 @@ def _entity_row(row: Any) -> dict:
     out["normalization"] = dict(out["normalization"] or {})
     out["canonical"] = list(out["canonical"] or [])
     out["attribute_survivorship"] = dict(out["attribute_survivorship"])
+    out["alias_lists"] = list(out["alias_lists"])
     return out
 
 
@@ -303,12 +306,14 @@ async def update_entity(
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
     attribute_survivorship: "dict[str, str] | None" = None,
+    alias_lists: "list[dict] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
     name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
     closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
-    {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07); None
-    leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
+    {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07) or its
+    alias lists (``alias_lists``, as :func:`check_alias_lists` returns them, replacing the lists
+    before; amended 2026-12-08); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
     equal name merge, ``default_blocking`` blocks by the roles' defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
@@ -345,6 +350,8 @@ async def update_entity(
         values["attribute_survivorship"] = await _check_attribute_survivorship(
             conn, name, attribute_survivorship
         )
+    if alias_lists is not None:
+        values["alias_lists"] = alias_lists
     if closed is not None or canonical is not None:
         held = await _require(conn, name)
         if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):
@@ -421,6 +428,193 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
             )
         out.append({"table_id": key[0], "column_name": key[1]})
     return out
+
+
+async def _alias_list_column(
+    conn: "Connection", address: Any, readable: "frozenset[str] | None"
+) -> Any:
+    """The registered column at ``address`` (``domain.table.column``) a caller reaching
+    ``readable`` domains (None: every one) may read: its table's id, domain and name, its name and
+    its data type. A column of a withdrawn table, of a domain the caller cannot read, or none at
+    all, is refused by its address."""
+    text = address if isinstance(address, str) else ""
+    table_address, _, column = text.rpartition(".")
+    row = None
+    if table_address and column:
+        row = (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.domain_id,
+                    registered_tables.c.table_name,
+                    table_columns.c.column_name,
+                    table_columns.c.data_type,
+                )
+                .join(table_columns, table_columns.c.table_id == registered_tables.c.id)
+                .where(
+                    (registered_tables.c.domain_id + "." + registered_tables.c.table_name)
+                    == table_address,
+                    table_columns.c.column_name == column,
+                    registered_tables.c.withdrawn.is_(False),
+                )
+            )
+        ).fetchone()
+    if row is None or (readable is not None and row.domain_id not in readable):
+        raise EntityRefused(
+            f"No column {address!r} you can read: an alias list names columns as "
+            "domain.table.column",
+            "entity.alias_list_column_not_found",
+            address=str(address),
+        )
+    return row
+
+
+def _numeric(data_type: str | None) -> bool:
+    """Whether a column of ``data_type`` holds numbers (an integer, decimal or floating type)."""
+    if data_type is None:
+        return False
+    try:
+        built = exp.DataType.build(data_type, dialect="postgres")
+    except ParseError:  # a type name no dialect parses is no numeric type
+        return False
+    return built.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+async def check_alias_lists(
+    conn: "Connection", name: str, listed: Any, readable: "frozenset[str] | None"
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY
+    A SCORE): entity ``name``'s alias lists as stored, from ``listed``: each ``{"canonical",
+    "alias", "score", "cutoff"}``, its columns named ``domain.table.column`` among those a caller
+    reaching ``readable`` domains may read, or a list the entity holds already, unchanged (one in
+    a domain the caller cannot read is kept as stored). Refused by name: a column that does not
+    resolve, columns of two tables, the canonical column as its own alias, a table that cannot be
+    read without a parameter, a score column that is not numeric, a cutoff without a score column
+    or outside 0 to 1, and a list given twice."""
+    from provisa.entities.groundings import tables_needing_parameters
+
+    entity = await _require(conn, name)
+    if not isinstance(listed, list):
+        raise EntityRefused(
+            "Alias lists are a list of {canonical, alias, score, cutoff}",
+            "entity.bad_alias_lists",
+        )
+    held = [dict(h) for h in entity["alias_lists"]]
+    out: list[dict] = []
+    for item in listed:
+        if not isinstance(item, dict):
+            raise EntityRefused(
+                "Alias lists are a list of {canonical, alias, score, cutoff}",
+                "entity.bad_alias_lists",
+            )
+        if "table_id" in item:
+            # A list the entity holds, sent back as stored (as one in a domain the caller cannot
+            # read is shown to it).
+            kept = {k: item.get(k) for k in _ALIAS_LIST_KEYS}
+            if kept not in held:
+                raise EntityRefused(
+                    f"Entity {name!r} holds no such alias list; name a new one by its columns",
+                    "entity.alias_list_not_held",
+                    entity=name,
+                )
+            stored = kept
+        else:
+            canonical = await _alias_list_column(conn, item.get("canonical"), readable)
+            alias = await _alias_list_column(conn, item.get("alias"), readable)
+            score = (
+                None
+                if item.get("score") is None
+                else await _alias_list_column(conn, item["score"], readable)
+            )
+            columns = [c for c in (canonical, alias, score) if c is not None]
+            if len({c.id for c in columns}) > 1:
+                raise EntityRefused(
+                    "An alias list's columns are of one table: "
+                    + ", ".join(f"{c.domain_id}.{c.table_name}.{c.column_name}" for c in columns),
+                    "entity.alias_list_tables_differ",
+                    entity=name,
+                )
+            if canonical.column_name == alias.column_name:
+                raise EntityRefused(
+                    f"Column {item.get('alias')!r} cannot be its own canonical column",
+                    "entity.alias_list_same_column",
+                    address=str(item.get("alias")),
+                )
+            required = (await tables_needing_parameters(conn, [canonical.id])).get(canonical.id)
+            if required:
+                raise EntityRefused(
+                    f"Table {canonical.table_name!r} cannot be read without "
+                    f"{', '.join(required)}, so it cannot be an alias list",
+                    "entity.alias_list_requires_parameters",
+                    table=canonical.table_name,
+                    parameters=", ".join(required),
+                )
+            if score is not None and not _numeric(score.data_type):
+                raise EntityRefused(
+                    f"Score column {item['score']!r} is {score.data_type or 'of no known type'}, "
+                    "not numeric",
+                    "entity.alias_list_score_not_numeric",
+                    address=str(item["score"]),
+                    dataType=score.data_type,
+                )
+            cutoff = item.get("cutoff")
+            if cutoff is not None:
+                if score is None:
+                    raise EntityRefused(
+                        "A cutoff needs a score column to compare",
+                        "entity.alias_list_cutoff_without_score",
+                    )
+                if (
+                    isinstance(cutoff, bool)
+                    or not isinstance(cutoff, (int, float))
+                    or not (0 <= cutoff <= 1)
+                ):
+                    raise EntityRefused(
+                        f"A cutoff is a score from 0 to 1, not {cutoff!r}",
+                        "entity.alias_list_bad_cutoff",
+                        cutoff=str(cutoff),
+                    )
+            stored = {
+                "table_id": int(canonical.id),
+                "canonical_column": canonical.column_name,
+                "alias_column": alias.column_name,
+                "score_column": None if score is None else score.column_name,
+                "cutoff": None if cutoff is None else float(cutoff),
+            }
+        if stored in out:
+            raise EntityRefused(
+                f"Alias list {stored['alias_column']!r} of {stored['canonical_column']!r} is "
+                "given twice",
+                "entity.alias_list_repeated",
+                entity=name,
+            )
+        out.append(stored)
+    return out
+
+
+#: The keys of a stored alias list.
+_ALIAS_LIST_KEYS = ("table_id", "canonical_column", "alias_column", "score_column", "cutoff")
+
+
+async def alias_list_places(conn: "Connection", lists: list[dict]) -> dict[int, Any]:
+    """The registered tables of ``lists`` by id: domain, name, source and schema, and whether
+    withdrawn. A table no longer registered is absent."""
+    ids = sorted({int(a["table_id"]) for a in lists})
+    if not ids:
+        return {}
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.domain_id,
+                registered_tables.c.table_name,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.withdrawn,
+            ).where(registered_tables.c.id.in_(ids))
+        )
+    ).fetchall()
+    return {r.id: r for r in rows}
 
 
 async def normalize_value(conn: "Connection", rules: "Iterable[str]", value: str) -> str | None:
