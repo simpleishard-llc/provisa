@@ -7,8 +7,9 @@
 # enterprise firewall where only PyPI/Maven/npm/NuGet are proxied (Artifactory), that host is
 # unreachable and the OOTB extension layer breaks. This package embeds the pinned binaries as
 # ordinary wheel data so acquisition flows through PyPI instead. One wheel per platform, tagged for
-# it (packaging/pg-ext/collect.py PLATFORMS), carries every PostgreSQL major's bundle for that
-# platform; provisa.pg_extensions.staging stages the running platform's blobs from
+# it (packaging/pg-ext/collect.py PLATFORMS), carries that platform's PostgreSQL 16 bundle only; each
+# other major ships as its own project, provisa-pg-ext-pg<major> (REQ-898, amended 2026-12-07), so no
+# wheel reaches PyPI's 100 MB limit. provisa.pg_extensions.staging stages the running platform's blobs from
 # provisa_pg_ext.ext_root() before pgserver's CREATE EXTENSION. Mirrors provisa-duckdb-ext (REQ-1142).
 [build-system]
 requires = ["setuptools>=68", "wheel"]
@@ -25,5 +26,5 @@ requires-python = ">=3.10"
 packages = ["provisa_pg_ext"]
 
 [tool.setuptools.package-data]
-# The blobs: <bundle>/{manifest.json, lib/<name>.{so,dylib,dll}, share/extension/*}, one platform.
+# The blobs: <bundle>/{manifest.json, lib/<name>.{so,dylib,dll}, share/extension/*}, one platform, one major.
 "provisa_pg_ext" = ["_ext/**/*"]

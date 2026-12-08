@@ -334,10 +334,12 @@ jobs:
           gh release upload "$TAG" dist/provisa-pg-ext-windows-x64.tar.gz \
             dist/provisa-pg-ext-windows-x64.tar.gz.sha256 --clobber
 
-  # One provisa-pg-ext wheel per platform (packaging/pg-ext/collect.py PLATFORMS), holding every
-  # major's bundle for it, so `provisa[embedded]` gets the FDW binaries through PyPI/Artifactory, never
-  # github.com/releases. The runtime (provisa.pg_extensions.staging) stages the running platform's
-  # blobs out of the wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
+  # One wheel per platform (packaging/pg-ext/collect.py PLATFORMS) per PostgreSQL major (REQ-898,
+  # amended 2026-12-07): provisa-pg-ext holds PostgreSQL 16 only, the major pgserver runs, so
+  # `provisa[embedded]` gets the FDW binaries through PyPI/Artifactory, never github.com/releases;
+  # each other major is its own project, provisa-pg-ext-pg<major>, so adding a major never grows a
+  # wheel past PyPI's 100 MB. The runtime (provisa.pg_extensions.staging) stages the running
+  # platform's blobs out of the wheel via provisa_pg_ext.ext_root(). Mirrors build-duckdb-extensions.yml.
   # No sdist: it would carry every platform's blobs again. publish-pypi below uploads them to PyPI.
   wheel:
     name: Build + publish provisa-pg-ext wheels
@@ -370,7 +372,7 @@ jobs:
           done
           find pg-ext-extracted -name manifest.json | sort
 
-      - name: Build one wheel per platform
+      - name: Build one wheel per platform per major
         run: |
           python -m pip install --upgrade build wheel
           bash scripts/ci/build_pg_ext_wheels.sh pg-ext-extracted dist-pg-ext
@@ -407,7 +409,7 @@ jobs:
         with:
           tag: ${{ github.ref_name }}
           files: |
-            dist-pg-ext/provisa_pg_ext-*.whl
+            dist-pg-ext/*.whl
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
 
@@ -461,8 +463,8 @@ jobs:
       - name: Stage it and read through every FDW
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/v/bin/python" scripts/ci/pg_ext_clean_staging.py ${{ matrix.platform }}
 
-  # PyPI: provisa-pg-ext's trusted publisher names this workflow, which is never called as a
-  # reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
+  # PyPI: provisa-pg-ext's (and each provisa-pg-ext-pg<major>'s) trusted publisher names this
+  # workflow, which is never called as a reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
   # proven on each platform; only on publish. skip-existing: the wheel's version is its own
   # (packaging/pg-ext/pyproject.toml), not the release's, so a release that does not bump it
   # uploads nothing.

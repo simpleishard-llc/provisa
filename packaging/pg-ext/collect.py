@@ -4,15 +4,23 @@
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
-"""Merge PG-extension build outputs into provisa_pg_ext/_ext for one platform's wheel.
+"""Stage PG-extension build outputs into one wheel project per platform and PostgreSQL major.
 
 CI extracts each ``provisa-pg-ext-<bundle>.tar.gz`` (built by scripts/ci/build_pg_extensions.sh)
 into ``<artifacts_root>/<bundle>/``, each holding ``manifest.json`` + ``lib/<name>.<suf>``; a bundle
-is ``<os>-<arch>`` for PostgreSQL 16 and ``<os>-<arch>-pg<major>`` for another major. One wheel per
-platform carries every major's bundle for it: all platforms in one wheel pass PyPI's 100 MB limit.
+is ``<os>-<arch>`` for PostgreSQL 16 and ``<os>-<arch>-pg<major>`` for another major.
+
+REQ-898 (amended 2026-12-07): one wheel per platform per major. ``provisa-pg-ext`` holds only the
+major the embedded pgserver runs (PRIMARY_MAJOR); each other major ships as its own project,
+``provisa-pg-ext-pg<major>``, so adding a major never grows an existing wheel. A per-major project
+installs its trees into the same ``provisa_pg_ext/_ext/`` directory and depends on the
+``provisa-pg-ext`` of its version, so ``provisa_pg_ext.ext_root()`` lists every installed major.
+PyPI refuses a file of 100 MB or more; check-wheels refuses one here first.
 
 Usage:
-  python collect.py <artifacts_root> [<os>-<arch>]   # stage that platform's bundles (all: none named)
+  python collect.py stage <artifacts_root> <os>-<arch> <major> <project_dir>
+                                                     # write that platform+major's wheel project
+  python collect.py majors <artifacts_root> <os>-<arch>   # the majors built for the platform
   python collect.py wheel-tag <os>-<arch>            # the platform's wheel tag
   python collect.py platforms [<artifacts_root>]     # the wheel platforms (with a bundle there)
   python collect.py check-wheels <dist_dir>          # tagged platform wheels, each under 100 MB
@@ -22,11 +30,17 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 
-_DEST = Path(__file__).resolve().parent / "provisa_pg_ext" / "_ext"
+#: packaging/pg-ext: provisa-pg-ext's own project (pyproject.toml, README.md, provisa_pg_ext/).
+_PROJECT = Path(__file__).resolve().parent
+
+#: The PostgreSQL major the embedded pgserver runs: the only one provisa-pg-ext holds.
+PRIMARY_MAJOR = "16"
 
 #: Bundle platform -> its wheel's platform tag: the oldest OS the bundle's libraries load on. The
 #: Linux bundles are built on ubuntu-22.04 (glibc 2.35); the macOS ones vendor Homebrew's libraries,
@@ -41,6 +55,21 @@ PLATFORMS: dict[str, str] = {
 
 #: PyPI's per-file limit for the project, in decimal megabytes (the stricter reading).
 MAX_WHEEL_BYTES = 100 * 1000 * 1000
+
+#: A wheel this build makes: <dist>-<version>-py3-none-<platform tag>.whl, where <dist> is
+#: provisa_pg_ext (PRIMARY_MAJOR) or provisa_pg_ext_pg<major>.
+_WHEEL = re.compile(r"^(provisa_pg_ext(?:_pg\d+)?)-[^-]+-py3-none-([a-z0-9_]+)\.whl$")
+
+
+def project_name(major: str) -> str:
+    """The PyPI project that ships a major's bundles."""
+    return "provisa-pg-ext" if major == PRIMARY_MAJOR else f"provisa-pg-ext-pg{major}"
+
+
+def version() -> str:
+    """provisa-pg-ext's version; every per-major project ships at the same one."""
+    pyproject = tomllib.loads((_PROJECT / "pyproject.toml").read_text())
+    return pyproject["project"]["version"]
 
 
 def stale_rows(platform_dir: Path) -> list[str]:
@@ -65,56 +94,120 @@ def tree_platform(platform_dir: Path) -> str:
     return f"{manifest['os']}-{manifest['arch']}"
 
 
-def main(src_root: Path, platform: str | None = None) -> int:
-    # Each bundle tree is identified by its manifest.json at the <bundle>/ root.
-    manifests = sorted(src_root.rglob("manifest.json"))
-    if platform is not None:
-        if platform not in PLATFORMS:
-            print(f"[collect] ERROR: unknown platform {platform!r}", file=sys.stderr)
-            return 1
-        manifests = [m for m in manifests if tree_platform(m.parent) == platform]
+def tree_major(platform_dir: Path) -> str:
+    """The PostgreSQL major a bundle tree was built for, from its manifest."""
+    return str(json.loads((platform_dir / "manifest.json").read_text())["pg_major"])
+
+
+def majors(src_root: Path, platform: str) -> list[str]:
+    """The majors with a bundle for the platform under src_root, in numeric order."""
+    found = {
+        tree_major(m.parent)
+        for m in src_root.rglob("manifest.json")
+        if tree_platform(m.parent) == platform
+    }
+    return sorted(found, key=int)
+
+
+def _major_pyproject(major: str, ver: str) -> str:
+    name = project_name(major)
+    return f"""[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "{name}"
+version = "{ver}"
+description = "Pinned, per-platform PostgreSQL {major} extension/FDW binaries for Provisa (PyPI-delivered, offline)."
+readme = "README.md"
+requires-python = ">=3.10"
+# Its trees land in provisa-pg-ext's provisa_pg_ext/_ext/, read through provisa_pg_ext.ext_root().
+dependencies = ["provisa-pg-ext=={ver}"]
+
+[tool.setuptools]
+packages = ["provisa_pg_ext"]
+
+[tool.setuptools.package-data]
+"provisa_pg_ext" = ["_ext/**/*"]
+"""
+
+
+def _major_readme(major: str) -> str:
+    return (
+        f"# {project_name(major)}\n\n"
+        f"Pinned, per-platform PostgreSQL {major} extension/FDW binaries for "
+        "[Provisa](https://github.com/simpleishard-llc/provisa), delivered via PyPI. It adds the "
+        f"PostgreSQL {major} bundle to `provisa-pg-ext`'s `provisa_pg_ext.ext_root()`, from which "
+        "`provisa pg-ext install` stages an operator's own PostgreSQL "
+        f"{major}. `provisa-pg-ext` holds PostgreSQL {PRIMARY_MAJOR} only; each other major is "
+        "its own project so no wheel passes PyPI's 100 MB limit.\n"
+    )
+
+
+def stage(src_root: Path, platform: str, major: str, project_dir: Path) -> int:
+    """Write the wheel project for one platform and major into project_dir: that major's project
+    files and only that platform+major's bundle trees under provisa_pg_ext/_ext/."""
+    if platform not in PLATFORMS:
+        print(f"[collect] ERROR: unknown platform {platform!r}", file=sys.stderr)
+        return 1
+    manifests = [
+        m
+        for m in sorted(src_root.rglob("manifest.json"))
+        if tree_platform(m.parent) == platform and tree_major(m.parent) == major
+    ]
     if not manifests:
         print(
-            f"[collect] ERROR: no manifest.json for {platform or 'any platform'} — nothing to package",
+            f"[collect] ERROR: no manifest.json for {platform} PostgreSQL {major} — nothing to package",
             file=sys.stderr,
         )
         return 1
     refused = {m.parent.name: stale_rows(m.parent) for m in manifests}
-    refused = {plat: rows for plat, rows in refused.items() if rows}
+    refused = {tree: rows for tree, rows in refused.items() if rows}
     if refused:
-        for plat, rows in refused.items():
-            print(f"[collect] ERROR: {plat}: " + "; ".join(rows), file=sys.stderr)
+        for tree, rows in refused.items():
+            print(f"[collect] ERROR: {tree}: " + "; ".join(rows), file=sys.stderr)
         return 1
-    # The previous platform's blobs must never ride along in this platform's wheel.
-    shutil.rmtree(_DEST, ignore_errors=True)
-    n = 0
+    # A previous platform's or major's blobs must never ride along in this wheel.
+    if project_dir.exists():
+        shutil.rmtree(project_dir)
+    package = project_dir / "provisa_pg_ext"
+    package.mkdir(parents=True)
+    if major == PRIMARY_MAJOR:
+        shutil.copy2(_PROJECT / "pyproject.toml", project_dir / "pyproject.toml")
+        shutil.copy2(_PROJECT / "README.md", project_dir / "README.md")
+        shutil.copy2(_PROJECT / "provisa_pg_ext" / "__init__.py", package / "__init__.py")
+    else:
+        # No __init__.py: provisa-pg-ext owns the module; this project adds data files only.
+        (project_dir / "pyproject.toml").write_text(_major_pyproject(major, version()))
+        (project_dir / "README.md").write_text(_major_readme(major))
     for manifest in manifests:
-        platform_dir = manifest.parent  # <artifacts_root>/.../<os>-<arch>
-        dst = _DEST / platform_dir.name
-        if dst.exists():
-            shutil.rmtree(dst)
-        shutil.copytree(platform_dir, dst)
-        n += 1
-        print(f"[collect] staged {platform_dir.name} -> {dst}")
-    print(f"[collect] gathered {n} platform tree(s) into {_DEST}")
+        dst = package / "_ext" / manifest.parent.name
+        shutil.copytree(manifest.parent, dst)
+        print(f"[collect] staged {manifest.parent.name} -> {dst}")
+    print(f"[collect] {project_name(major)} {platform}: {len(manifests)} tree(s) in {project_dir}")
     return 0
 
 
 def check_wheels(dist: Path) -> int:
-    """Every wheel is tagged ``py3-none-<a platform's tag>``, one per platform, under PyPI's limit."""
+    """Every wheel is ``<project>-<version>-py3-none-<a platform's tag>.whl``, at most one per
+    project and platform, each under PyPI's limit."""
     failures: list[str] = []
     wheels = sorted(dist.glob("*.whl"))
-    for platform, tag in PLATFORMS.items():
-        mine = [w for w in wheels if w.name.endswith(f"-py3-none-{tag}.whl")]
-        if len(mine) > 1:
-            failures.append(f"{platform}: {len(mine)} wheels tagged {tag}")
+    seen: dict[tuple[str, str], list[str]] = {}
+    tags = set(PLATFORMS.values())
     for wheel in wheels:
         size = wheel.stat().st_size
         print(f"[collect] {wheel.name}: {size / 1e6:.1f} MB")
-        if not any(wheel.name.endswith(f"-py3-none-{t}.whl") for t in PLATFORMS.values()):
-            failures.append(f"{wheel.name}: not a platform wheel")
+        match = _WHEEL.match(wheel.name)
+        if match is None or match.group(2) not in tags:
+            failures.append(f"{wheel.name}: not a provisa-pg-ext platform wheel")
+        else:
+            seen.setdefault((match.group(1), match.group(2)), []).append(wheel.name)
         if size >= MAX_WHEEL_BYTES:
             failures.append(f"{wheel.name} is {size / 1e6:.1f} MB, at or over PyPI's 100 MB limit")
+    for (dist_name, tag), names in sorted(seen.items()):
+        if len(names) > 1:
+            failures.append(f"{dist_name}: {len(names)} wheels tagged {tag}")
     if not wheels:
         failures.append(f"no wheel in {dist}")
     for failure in failures:
@@ -134,12 +227,13 @@ def _cli(argv: list[str]) -> int:
             found = {tree_platform(m.parent) for m in Path(root).rglob("manifest.json")}
             print("\n".join(p for p in PLATFORMS if p in found))
             return 0
+        case ["majors", root, platform] if platform in PLATFORMS:
+            print("\n".join(majors(Path(root), platform)))
+            return 0
+        case ["stage", root, platform, major, project_dir]:
+            return stage(Path(root).resolve(), platform, major, Path(project_dir).resolve())
         case ["check-wheels", dist]:
             return check_wheels(Path(dist))
-        case [root]:
-            return main(Path(root).resolve())
-        case [root, platform]:
-            return main(Path(root).resolve(), platform)
     print(__doc__)
     return 2
 

@@ -504,3 +504,21 @@ def test_a_wheel_one_byte_under_the_limit_passes_and_at_the_limit_fails(tmp_path
     with wheel.open("r+b") as f:
         f.truncate(collect.MAX_WHEEL_BYTES)
     assert collect.check_wheels(dist) == 1
+
+
+def test_the_wheel_build_makes_one_wheel_per_platform_per_major_and_ships_them_all():
+    """REQ-898 (amended 2026-12-07): a pg16+pg17 linux-x64 wheel was about 120 MB stripped. The
+    build stages and builds each platform's majors as separate projects, the size gate runs on
+    them, and the release attaches every project's wheel, not only provisa-pg-ext's."""
+    script = (REPO / "scripts/ci/build_pg_ext_wheels.sh").read_text()
+    assert 'for major in $(python "$collect" majors "$root" "$platform"); do' in script
+    assert 'python "$collect" stage "$root" "$platform" "$major" "$work/project"' in script
+    wheel_job = yaml.safe_load(WORKFLOW.read_text())["jobs"]["wheel"]
+    steps = [s.get("run", "") for s in wheel_job["steps"]]
+    build_at = next(i for i, run in enumerate(steps) if "build_pg_ext_wheels.sh" in run)
+    gate_at = next(i for i, run in enumerate(steps) if "collect.py check-wheels" in run)
+    assert build_at < gate_at
+    attach = next(
+        s for s in wheel_job["steps"] if s.get("uses") == "./.github/actions/attach-release-assets"
+    )
+    assert "dist-pg-ext/*.whl" in attach["with"]["files"].split()
