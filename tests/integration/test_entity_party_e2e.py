@@ -215,32 +215,18 @@ def party(server):
         },
         {"table_id": tables["gleif"], "column_name": "legal_name", "role": "name"},
     ]
-    # gleif.lei is a key column: refs/move is blocked (REQ-2141, KeyColumnDerived).
-    # Move only the non-key columns to the party term.
-    for source in sources:
-        if source["table_id"] == tables["gleif"] and source["column_name"] == "lei":
-            continue
-        moved = _steward(
+    # Each source column is a key (gleif.lei) or an identifier (the names) of its table and
+    # follows its table's Class term, never moved by hand (REQ-2141, amended 2026-12-07). Each
+    # Class is made a kind of party, so kind_of_closure(party) reaches their refs.
+    all_terms = _steward(server, "GET", "/admin/glossary/terms")
+    for class_name in ("customer", "gleif"):
+        [cls] = [t for t in all_terms if t["name"] == class_name]
+        _steward(
             server,
             "POST",
-            "/admin/glossary/refs/move",
-            {
-                "table_id": source["table_id"],
-                "column_name": source["column_name"],
-                "to_term_id": term["id"],
-            },
+            f"/admin/glossary/terms/{cls['id']}/edges",
+            {"to_term_id": term["id"], "rel_type": "KIND_OF"},
         )
-        assert moved["ok"] is True and "requested" not in moved, moved
-    # gleif.lei sits on the gleif class term (auto-derived, REQ-2141).  Add a KIND_OF edge so
-    # kind_of_closure(party) reaches gleif's class term and includes gleif.lei as a grounding.
-    all_terms = _steward(server, "GET", "/admin/glossary/terms")
-    [gleif_class] = [t for t in all_terms if t["name"] == "gleif"]
-    _steward(
-        server,
-        "POST",
-        f"/admin/glossary/terms/{gleif_class['id']}/edges",
-        {"to_term_id": term["id"], "rel_type": "KIND_OF"},
-    )
     # REQ-2281 rules 2 and 3: the steward confirms the PART_OF term edge within party, the child
     # (the subsidiary) to the parent, with its alias.
     _steward(
@@ -250,7 +236,15 @@ def party(server):
         {"to_term_id": term["id"], "rel_type": "PART_OF", "alias": "SUBSIDIARY_OF"},
     )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
-    assert listed["entity"] is None and len(listed["groundings"]) == 3, listed
+    # The Classes' refs: each table's key and name, and the customers' sub, a foreign key.
+    assert listed["entity"] is None, listed
+    assert sorted((g["table_name"], g["column_name"]) for g in listed["groundings"]) == [
+        ("customers", "id"),
+        ("customers", "name"),
+        ("customers", "sub"),
+        ("gleif", "legal_name"),
+        ("gleif", "lei"),
+    ], listed
     created = _steward(
         server, "POST", "/admin/entities", {"term_id": term["id"], "sources": sources}
     )

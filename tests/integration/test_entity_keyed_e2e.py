@@ -313,13 +313,15 @@ def connected(inquiry):
     listed = _steward(inquiry, "POST", "/admin/graphql", {"query": "{ tables { id tableName } }"})
     assert "errors" not in listed, listed
     [pets] = [t["id"] for t in listed["data"]["tables"] if t["tableName"] == "pets"]
-    moved = _steward(
+    # pets.name is a name, an identifier of its table: it follows the pets' Class term, pet, and
+    # is never moved by hand (REQ-2141, amended 2026-12-07). The Class is made a kind of animal,
+    # so the animal entity's groundings reach it.
+    _steward(
         inquiry,
         "POST",
-        "/admin/glossary/refs/move",
-        {"table_id": pets, "column_name": "name", "to_term_id": animal["id"]},
+        f"/admin/glossary/terms/{terms['pet']}/edges",
+        {"to_term_id": animal["id"], "rel_type": "KIND_OF"},
     )
-    assert moved["ok"] is True and "requested" not in moved, moved
     created = _steward(
         inquiry,
         "POST",
