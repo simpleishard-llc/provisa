@@ -85,6 +85,13 @@ def _documents(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
     return docs
 
 
+def _runs_the_client_alone(service: dict) -> bool:
+    """A service of a PostgreSQL image whose command is psql runs no server, so no shared memory
+    (docker-compose.core.yml's postgres-source-login, REQ-2387)."""
+    command = service.get("command")
+    return isinstance(command, list) and bool(command) and command[0] == "psql"
+
+
 @pytest.fixture(scope="module")
 def postgres_services(tmp_path_factory) -> dict[str, dict]:
     """Every service that runs PostgreSQL, or raises a PostgreSQL service's connections."""
@@ -92,6 +99,8 @@ def postgres_services(tmp_path_factory) -> dict[str, dict]:
     for path, doc in _documents(tmp_path_factory).items():
         for name, service in (doc.get("services") or {}).items():
             service = service or {}
+            if _runs_the_client_alone(service):
+                continue
             if _is_postgres(str(service.get("image") or "")) or (
                 "max_connections=" in _command_text(service)
             ):

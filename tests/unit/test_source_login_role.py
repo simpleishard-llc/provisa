@@ -234,6 +234,25 @@ def _grants(conn: psycopg.Connection) -> list[tuple]:
     ).fetchall()
 
 
+def _start(datadir: str, init_sql: Path) -> subprocess.CompletedProcess:
+    """A start as the launcher runs it: its own process (pgserver keeps one handle per data
+    directory a process has started, so a stopped one is started again from a new process)."""
+    return subprocess.run(
+        [sys.executable, "-m", "provisa.core.control_plane_pg", "start", datadir]
+        + ["--init-sql", str(init_sql)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _started(datadir: str) -> tuple[str, str, int, str]:
+    done = _start(datadir, _INIT_SQL)
+    assert done.returncode == 0, done.stderr
+    printed = dict(line.split("=", 1) for line in done.stdout.splitlines())
+    return datadir, printed["PG_HOST"], int(printed["PG_PORT"]), printed["PG_PASSWORD"]
+
+
 @pytest.fixture(scope="module")
 def old_plane(tmp_path_factory):
     """A data directory as one made before the source login existed: its database initialized by
@@ -249,8 +268,7 @@ def old_plane(tmp_path_factory):
         ).fetchone() == (0,)
         assert conn.execute("SELECT count(*) FROM pet_store.pets").fetchone()[0] > 0
     cp.stop(datadir)
-    host, port, password = cp.start(datadir, str(_INIT_SQL))
-    yield datadir, host, port, password
+    yield _started(datadir)
     cp.stop(datadir)
 
 
@@ -287,7 +305,7 @@ def test_a_rerun_changes_nothing(old_plane):
         first = _grants(conn)
     assert ("role", source_login.USER, "falsefalsetrue") in first
     cp.stop(datadir)
-    restarted = (datadir, *cp.start(datadir, str(_INIT_SQL)))
+    restarted = _started(datadir)
     with _as_control_plane(restarted) as conn:
         assert _grants(conn) == first
     with _as_source(restarted) as conn:
@@ -298,8 +316,9 @@ def test_a_start_fails_when_the_source_login_cannot_be_applied(tmp_path, old_pla
     """No fallback: an init file with no source login beside it fails the start."""
     alone = tmp_path / "init.sql"
     alone.write_text(_INIT_SQL.read_text())
-    with pytest.raises(FileNotFoundError, match=cp.SOURCE_LOGIN_SQL):
-        cp.start(old_plane[0], str(alone))
+    done = _start(old_plane[0], alone)
+    assert done.returncode != 0
+    assert "FileNotFoundError" in done.stderr and str(tmp_path / cp.SOURCE_LOGIN_SQL) in done.stderr
 
 
 # --- the compose stack's wiring -----------------------------------------------------------------
