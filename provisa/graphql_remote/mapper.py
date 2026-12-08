@@ -43,6 +43,16 @@ def _gql_to_provisa_type(type_ref: dict) -> str:
     return "jsonb"
 
 
+def _gql_to_column_type(type_ref: dict) -> str:
+    """The type of a column or answer field: a list (``[String!]!``) is answered as a list per
+    row, so it is json, as an OpenAPI array or an OData collection is -- never its leaf scalar's
+    type, which the Arrow read refuses a list for. An argument keeps its leaf scalar's type
+    (:func:`_gql_to_provisa_type`): GraphQL coerces one value to a list."""
+    if _is_list_type(type_ref):
+        return "jsonb"
+    return _gql_to_provisa_type(type_ref)
+
+
 def _build_gql_field_selection(
     fields: list[dict],
     types: list[dict],
@@ -167,7 +177,7 @@ def _build_object_fields_recursive(
             continue
         kind, name = _unwrap_type(f["type"])
         if kind in ("SCALAR", "ENUM"):
-            result.append({"name": f["name"], "type": _gql_to_provisa_type(f["type"])})
+            result.append({"name": f["name"], "type": _gql_to_column_type(f["type"])})
         elif kind in _COMPOSITE_KINDS and name:
             obj_type = _find_type(types, name)
             if _is_connection(obj_type):
@@ -211,7 +221,7 @@ def _build_columns(
         kind, name = _unwrap_type(f["type"])
         col: dict = {
             "name": f["name"],
-            "type": _gql_to_provisa_type(f["type"]),
+            "type": _gql_to_column_type(f["type"]),
             "description": f.get("description") or None,
         }
         if kind == "UNION" and types is not None:
@@ -360,7 +370,7 @@ def _build_optional_args(field: dict) -> list[dict]:  # REQ-1986
 
 def _build_return_schema(fields: list[dict]) -> list[dict]:
     """Build inline_return_type compatible schema from object fields."""
-    return [{"name": f["name"], "type": _gql_to_provisa_type(f["type"])} for f in (fields or [])]
+    return [{"name": f["name"], "type": _gql_to_column_type(f["type"])} for f in (fields or [])]
 
 
 # The types list last searched and its index by name. A schema's mapping looks types up
@@ -495,7 +505,7 @@ def _build_query_function_return_schema(
     if ret_kind == "OBJECT" and ret_name:
         obj_type = _find_type(types, ret_name)
         return _build_return_schema((obj_type or {}).get("fields") or [])
-    return [{"name": "value", "type": _gql_to_provisa_type(field["type"])}]
+    return [{"name": "value", "type": _gql_to_column_type(field["type"])}]
 
 
 def _make_function_entry(

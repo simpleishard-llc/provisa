@@ -69,7 +69,7 @@ type Author implements Node {
   address: Address
 }
 
-type Book implements Node { id: ID! title: String! authorId: ID! author: Author }
+type Book implements Node { id: ID! title: String! authorId: ID! author: Author tags: [String!]! }
 
 type Publisher { code: String! name: String }
 
@@ -105,9 +105,15 @@ AUTHORS = [
      "active": True, "address": {"city": "Austin", "street": None}},
 ]  # fmt: skip
 BOOKS = [
-    {"__typename": "Book", "id": "b1", "title": "Notes", "authorId": "a1"},
-    {"__typename": "Book", "id": "b2", "title": "Compilers", "authorId": "a2"},
-    {"__typename": "Book", "id": "b3", "title": "Discipline", "authorId": "a3"},
+    {"__typename": "Book", "id": "b1", "title": "Notes", "authorId": "a1", "tags": ["math"]},
+    {
+        "__typename": "Book",
+        "id": "b2",
+        "title": "Compilers",
+        "authorId": "a2",
+        "tags": ["cs", "cobol"],
+    },
+    {"__typename": "Book", "id": "b3", "title": "Discipline", "authorId": "a3", "tags": []},
 ]
 PUBLISHERS = [{"code": "p1", "name": "Pearson"}]
 
@@ -541,13 +547,37 @@ def test_an_attached_read_with_no_key_condition_reads_the_table(prepared, remote
     assert "where" not in (sent.get("variables") or {})
 
 
+def test_a_list_of_scalars_field_is_a_json_column():
+    """A remote ``[String!]!`` field answers a list per row (countries' ``currencies``,
+    ``phones``): its column is json, as an OpenAPI array or an OData collection is, never the
+    scalar's text, which the Arrow read refused (``Expected bytes, got a 'list' object``)."""
+    from provisa.graphql_remote.mapper import _build_columns
+
+    book = next(t for t in _introspected()["types"] if t["name"] == "Book")
+    columns = {c["name"]: c["type"] for c in _build_columns(book["fields"], [])}
+    assert columns["tags"] == "jsonb"
+    assert columns["title"] == "text"
+
+
+def test_an_attached_read_answers_a_list_of_scalars_column_as_its_lists(prepared, remote):
+    rows = _read_with_filters(prepared, "books", [])
+    assert sorted((r["id"], r["tags"]) for r in rows) == [
+        ("b1", ["math"]),
+        ("b2", ["cs", "cobol"]),
+        ("b3", []),
+    ]
+
+
 async def test_a_relay_nodes_key_fetch_selects_the_type_on_the_interface(remote):
     plan = gd.plan(_config(remote.url))
     books = plan.tables["books"]
     by_ids = {"style": "ids", "field": "nodes", "arg": "ids", "arg_type": "[ID!]!", "on": "Book"}
     relay = gd.Plan(plan.config, {"books": gd.Table(**{**books.__dict__, "key_fetch": by_ids})})
     answered = await gd.read_table(relay, "books", {}, {"h1": {"id": "b1"}, "h2": {"id": "a1"}}, ())
-    assert answered == {"h1": [{"id": "b1", "title": "Notes", "author_id": "a1"}], "h2": []}
+    assert answered == {
+        "h1": [{"id": "b1", "title": "Notes", "author_id": "a1", "tags": ["math"]}],
+        "h2": [],
+    }
     assert "... on Book" in remote.requests[-1]["query"]
 
 
