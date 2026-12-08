@@ -48,6 +48,7 @@ async def _complete(db, *, content_hash: str, rows: int = 7) -> None:
             store=STORE,
             next_refresh_at=None,
             now=now,
+            kept_for_good=False,
         )
 
 

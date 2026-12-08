@@ -173,6 +173,7 @@ async def _landed(db, key, at: datetime) -> None:
             store="store-a",
             next_refresh_at=None,
             now=at,
+            kept_for_good=False,
         )
 
 
@@ -316,6 +317,9 @@ def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, task
     async def none(*_args):
         return None
 
+    async def never_kept(*_args):
+        return False
+
     return ReplicaRunner(
         db=control_plane.org(),
         org_id=ORG,
@@ -325,6 +329,7 @@ def _runner(control_plane, tmp_path, *, build, plan_indexes, build_indexes, task
         source_cap=none,
         permits=None,
         next_refresh_at=none,
+        kept_for_good=never_kept,
         store=lambda: "store-a",
         retry=lambda: RetryPolicy(60.0, 3600),
         builds_per_node=lambda: 1,

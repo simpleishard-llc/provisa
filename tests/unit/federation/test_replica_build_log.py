@@ -45,6 +45,7 @@ async def _build(conn, key, at, *, fail: str | None = None, code: str | None = N
             store="store-a",
             next_refresh_at=None,
             now=done,
+            kept_for_good=False,
         )
 
 

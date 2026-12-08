@@ -64,6 +64,7 @@ async def _built(db: Database) -> None:
             store="eu-store",
             next_refresh_at=None,
             now=datetime.now(UTC),
+            kept_for_good=False,
         )
 
 

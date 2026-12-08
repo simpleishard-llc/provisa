@@ -98,6 +98,7 @@ class _Node:
         cap=None,
         engine=ENGINE,
         retry=60.0,
+        kept=frozenset(),
     ):
         self.tasks: list[asyncio.Task] = []
         self.locks = BuildLocks(url)
@@ -111,6 +112,7 @@ class _Node:
             source_cap=_async(lambda _key: cap),
             permits=permits,
             next_refresh_at=_async(lambda _key, _now: None),
+            kept_for_good=_async(lambda key: key in kept),
             store=lambda: "store-a",
             retry=lambda: RetryPolicy(retry, 3600),
             builds_per_node=lambda: per_node,
@@ -171,6 +173,42 @@ async def test_two_runners_build_each_requested_replica_once_and_both_build(plan
     records = await _records(db_a)
     assert all(r.build_state == build_state.IDLE and r.exists for r in records.values())
     assert all(r.rows_copied == 1 and r.build_method == "stream_batches" for r in records.values())
+
+
+async def _replica_stamp(db) -> int:
+    async with db.acquire() as conn:
+        rows = await conn.fetch("SELECT stamp FROM config_stamp WHERE kind = 'replica'")
+    return int(rows[0]["stamp"])
+
+
+async def test_the_first_build_of_a_table_kept_for_good_is_announced(plane, tmp_path):
+    """REQ-2031: a table whose cache_ttl never expires is read from its replica from the moment
+    its first build lands, never from its source again. The runner says which tables are kept,
+    and that first landing advances the replica-state stamp, so every process republishes its
+    routes (``ReplicaRoutes.kept_for_good``) instead of reading the source live for good. A
+    table that is not kept, and a later build of a kept one, are not announced."""
+    url, connect = plane
+    db = connect()
+    kept, other = _key(0), _key(1)
+
+    async def build(key, progress):
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    node = _Node("a", url, db, tmp_path, build=build, permits=_Permits(), kept=frozenset({kept}))
+    before = await _replica_stamp(db)
+    await _request(db, other)
+    assert await node.runner.run_pass() == 1
+    await node.drain()
+    assert await _replica_stamp(db) == before
+    await _request(db, kept)
+    assert await node.runner.run_pass() == 1
+    await node.drain()
+    assert await _replica_stamp(db) == before + 1
+    async with db.acquire() as conn:
+        await build_state.request_build(conn, kept, build_state.REASON_OPERATOR)
+    assert await node.runner.run_pass() == 1
+    await node.drain()
+    assert await _replica_stamp(db) == before + 1
 
 
 async def test_a_runner_at_its_node_limit_claims_nothing_more(plane, tmp_path):
@@ -418,6 +456,7 @@ async def test_a_refresh_that_is_due_is_claimed_like_a_request(plane, tmp_path):
             store="store-a",
             next_refresh_at=now - timedelta(seconds=1),
             now=now - timedelta(minutes=5),
+            kept_for_good=False,
         )
     built = []
 
