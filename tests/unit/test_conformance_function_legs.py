@@ -474,7 +474,11 @@ def test_the_workflow_gives_the_warehouse_step_exactly_the_legs_secrets():
     up = steps[names.index("Bring up the warehouse")]
     assert up["if"] == "matrix.lane == 'warehouse'"
     wanted = {name for engine in WAREHOUSES for name in _leg(engine)["secrets"]}
-    assert up["env"] == {name: f"${{{{ secrets.{name} }}}}" for name in wanted}
+    variables = {name for engine in WAREHOUSES for name in _leg(engine).get("variables", ())}
+    assert up["env"] == {
+        **{name: f"${{{{ secrets.{name} }}}}" for name in wanted},
+        **{name: f"${{{{ vars.{name} }}}}" for name in variables},
+    }
     assert "warehouse_leg.py up" in up["run"] and '--env-file "$GITHUB_ENV"' in up["run"]
     assert names.index("Bring up the warehouse") < names.index("Start the Provisa instance")
 
@@ -486,6 +490,26 @@ def test_the_workflow_leaves_the_warehouse_stopped_after_the_instance_whatever_h
     assert down["if"] == "${{ always() && matrix.lane == 'warehouse' }}"
     assert "warehouse_leg.py down" in down["run"] and "exit 1" in down["run"]
     assert names.index("Stop the Provisa instance") < names.index("Leave the warehouse stopped")
+
+
+def test_a_warehouse_leg_reads_only_variables_the_warehouse_lane_already_reads():
+    job = _warehouse_lane()
+    lane = {name for name, value in job["env"].items() if value == f"${{{{ vars.{name} }}}}"}
+    synapse = _leg("synapse")["variables"]
+    assert synapse == ["SYNAPSE_CI_ADMIN_GROUP_ID", "SYNAPSE_CI_ADMIN_GROUP_NAME"]
+    for engine in WAREHOUSES:
+        names = _leg(engine).get("variables", [])
+        assert set(names) <= lane, (engine, sorted(set(names) - lane))
+
+
+def test_a_warehouse_leg_missing_a_variable_fails_by_name_and_wakes_nothing(tmp_path):
+    env_file, state = tmp_path / "github-env", tmp_path / "state"
+    given = {name: "x" for name in warehouse_leg.secrets_of("synapse")}
+    given["SYNAPSE_CI_ADMIN_GROUP_ID"] = "g"
+    with pytest.raises(SystemExit, match="variables not set: SYNAPSE_CI_ADMIN_GROUP_NAME"):
+        warehouse_leg.up("synapse", given, env_file, state)
+    assert not env_file.exists()
+    assert not state.exists()
 
 
 def test_a_warehouse_leg_missing_a_secret_fails_by_name_and_wakes_nothing(tmp_path):
