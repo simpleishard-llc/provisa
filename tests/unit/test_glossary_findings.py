@@ -57,6 +57,8 @@ def test_the_registry_holds_one_finder_per_kind():
         "no_data",
         "approved_not_grounded",
         "path_pending",
+        "antonym_value",
+        "orphaned_value_ref",
     ]
 
 

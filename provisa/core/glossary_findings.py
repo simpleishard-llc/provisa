@@ -14,7 +14,7 @@ one. A plain draft -- a term not yet approved -- is not a finding: drafts are th
 ordinary state, and the term list already says which they are. A term reaching data only through
 drafts is (path_pending), naming the approval that grounds it."""
 
-# Requirements: REQ-2146
+# Requirements: REQ-2146, REQ-2385
 
 from __future__ import annotations
 
@@ -197,6 +197,104 @@ async def path_pending(conn: "Connection") -> dict[int, list[Finding]]:
     return out
 
 
+async def antonym_value(conn: "Connection") -> dict[int, list[Finding]]:
+    """A suggestion to ground the ungrounded side of a binary antonym pair (REQ-2385). Two terms
+    linked ANTONYM_OF that are the only two VALID_VALUE_OF terms of one parent, the parent bound
+    whole to a column measured to hold exactly two values and no null, one of them bound to one of
+    the values and the other grounded nowhere: the other is suggested at the other value. The
+    finding only suggests; ANTONYM_OF itself grounds nothing (NARROWING_EDGE_TYPES), and accepting
+    writes the ordinary value ref."""
+    edges = await glossary_repo.term_edges(conn)
+    children: dict[int, set[int]] = {}
+    antonyms: set[frozenset[int]] = set()
+    for src, dst, rel in edges:
+        if rel == "VALID_VALUE_OF":
+            children.setdefault(dst, set()).add(src)
+        elif rel == "ANTONYM_OF":
+            antonyms.add(frozenset((src, dst)))
+    pairs = {
+        parent: tuple(sorted(kids))
+        for parent, kids in children.items()
+        if len(kids) == 2 and frozenset(kids) in antonyms
+    }
+    if not pairs:
+        return {}
+    grounding = await glossary_repo.grounding(conn)
+    out: dict[int, list[Finding]] = {}
+    for parent, (a, b) in pairs.items():
+        for ref in await glossary_repo.term_column_refs(conn, parent):
+            measured = await glossary_repo.two_valued_column(
+                conn, ref["table_id"], ref["column_name"]
+            )
+            if measured is None:
+                continue
+            held = await glossary_repo.column_value_refs(conn, ref["table_id"], ref["column_name"])
+            by_term = {term_id: value for value, term_id in held.items()}
+            for grounded, other in ((a, b), (b, a)):
+                value = by_term.get(grounded)
+                if value not in measured.values or other in by_term:
+                    continue
+                if grounding[other] != NOT_GROUNDED:
+                    continue
+                (free,) = (v for v in measured.values if v != value)
+                if free in held:
+                    continue
+                column = f"{ref['table']}.{ref['column_name']}"
+                out.setdefault(other, []).append(
+                    _finding(
+                        "antonym_value",
+                        f"the antonym {await glossary_repo.term_name(conn, grounded)} is bound to "
+                        f"{column} = {value!r}; the column holds exactly {measured.values[0]!r} "
+                        f"and {measured.values[1]!r} and no null over {measured.rows} rows, so "
+                        f"this term may be {column} = {free!r}",
+                        antonym=await glossary_repo.term_name(conn, grounded),
+                        column=column,
+                        table_id=str(ref["table_id"]),
+                        column_name=ref["column_name"],
+                        value=free,
+                        antonym_value=value,
+                        values=f"{measured.values[0]}, {measured.values[1]}",
+                        rows=str(measured.rows),
+                    )
+                )
+    return out
+
+
+async def orphaned_value_ref(conn: "Connection") -> dict[int, list[Finding]]:
+    """A value ref whose column ref was dropped or moved (REQ-2385): the column is no longer bound
+    whole, or is bound to a term this one is not VALID_VALUE_OF, so the value no longer reads as
+    a value of what the column means."""
+    out: dict[int, list[Finding]] = {}
+    for ref in await glossary_repo.orphaned_value_refs(conn):
+        column = f"{ref['table']}.{ref['column_name']}"
+        params = {
+            "column": column,
+            "table_id": str(ref["table_id"]),
+            "column_name": ref["column_name"],
+            "value": ref["value"],
+        }
+        if ref["column_term_id"] is None:
+            found = _finding(
+                "orphaned_value_ref",
+                f"the term is bound to {column} = {ref['value']!r}, but the column is no longer "
+                "bound to a term",
+                case="dropped",
+                **params,
+            )
+        else:
+            column_term = await glossary_repo.term_name(conn, ref["column_term_id"])
+            found = _finding(
+                "orphaned_value_ref",
+                f"the term is bound to {column} = {ref['value']!r}, but the column now means "
+                f"{column_term}, which this term is not a valid value of",
+                case="moved",
+                column_term=column_term,
+                **params,
+            )
+        out.setdefault(ref["term_id"], []).append(found)
+    return out
+
+
 FINDERS: dict[str, Finder] = {
     "unlinked_tables": unlinked_tables,
     "class_and_attribute": class_and_attribute,
@@ -205,6 +303,8 @@ FINDERS: dict[str, Finder] = {
     "no_data": no_data,
     "approved_not_grounded": approved_not_grounded,
     "path_pending": path_pending,
+    "antonym_value": antonym_value,
+    "orphaned_value_ref": orphaned_value_ref,
 }
 
 

@@ -2608,6 +2608,161 @@ async def term_value_refs(conn: "Connection", term_id: int) -> list[dict]:
     return [dict(r._mapping) for r in rows]
 
 
+async def column_value_refs(conn: "Connection", table_id: int, column_name: str) -> dict[str, int]:
+    """The values of a table's column bound to a term (REQ-2385), each with its term's id."""
+    refs = glossary_term_value_refs
+    rows = (
+        await conn.execute_core(
+            select(refs.c.value, refs.c.term_id).where(
+                (refs.c.table_id == table_id) & (refs.c.column_name == column_name)
+            )
+        )
+    ).fetchall()
+    return {r.value: r.term_id for r in rows}
+
+
+async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
+    """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, table}``, the
+    table by its address."""
+    refs = glossary_term_refs
+    rows = (
+        await conn.execute_core(
+            select(refs.c.table_id, refs.c.column_name, *_TABLE_ADDRESS)
+            .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .where(refs.c.term_id == term_id)
+            .order_by(registered_tables.c.table_name, refs.c.column_name)
+        )
+    ).fetchall()
+    return [
+        {"table_id": r.table_id, "column_name": r.column_name, "table": _address(r)} for r in rows
+    ]
+
+
+@dataclass(frozen=True)
+class TwoValues:
+    """A column measured to hold exactly two values and no null (REQ-2385): its latest profile
+    run read the whole table and found ``rows`` rows, no null and these two distinct values."""
+
+    values: tuple[str, str]
+    rows: int
+    run_id: str
+
+
+async def two_valued_column(
+    conn: "Connection", table_id: int, column_name: str
+) -> TwoValues | None:
+    """The column's two values when the table's latest measured profile run read the whole table
+    (not a sample: a sample proves no value absent) and found the column holds exactly two
+    distinct values and no null (REQ-2385). None otherwise, and for a table never profiled."""
+    from provisa.judgments.evidence import latest_run
+    from provisa.profiler.schema import result_exists, result_sa_table
+
+    reg = (
+        await conn.execute_core(
+            select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if reg is None:
+        return None
+    run = await latest_run(conn, None, dict(reg._mapping))
+    if run is None:
+        return None
+    tid, run_id = run
+    runs = result_sa_table(reg.table_name, tid, "runs")
+    sampled = (
+        await conn.execute_core(select(runs.c.sampled).where(runs.c.run_id == run_id))
+    ).scalar_one()
+    if sampled is not False:
+        return None
+    columns = result_sa_table(reg.table_name, tid, "columns")
+    measured = (
+        await conn.execute_core(
+            select(
+                columns.c.column_name,
+                columns.c.row_count,
+                columns.c.null_count,
+                columns.c.distinct_count,
+            ).where((columns.c.run_id == run_id) & (columns.c.physical_column == column_name))
+        )
+    ).fetchone()
+    if (
+        measured is None
+        or not measured.row_count
+        or measured.null_count != 0
+        or measured.distinct_count != 2
+    ):
+        return None
+    if not await result_exists(conn, reg.table_name, tid, "top_values", None):
+        return None
+    top = result_sa_table(reg.table_name, tid, "top_values")
+    values = sorted(
+        {
+            r.value
+            for r in (
+                await conn.execute_core(
+                    select(top.c.value).where(
+                        (top.c.run_id == run_id)
+                        & (top.c.column_name == measured.column_name)
+                        & (top.c.kind == "frequency")
+                    )
+                )
+            ).fetchall()
+        }
+    )
+    if len(values) != 2:
+        return None
+    return TwoValues(values=(values[0], values[1]), rows=int(measured.row_count), run_id=run_id)
+
+
+async def orphaned_value_refs(conn: "Connection") -> list[dict]:
+    """The value refs whose column ref was dropped or moved (REQ-2385): the column is no longer
+    bound whole, or is bound whole to a term the value's term is not a confirmed VALID_VALUE_OF.
+    Each ``{term_id, table_id, column_name, value, table, column_term_id}``; ``column_term_id``
+    is None for a dropped column ref."""
+    refs = glossary_term_value_refs
+    whole = glossary_term_refs
+    rows = (
+        await conn.execute_core(
+            select(
+                refs.c.term_id,
+                refs.c.table_id,
+                refs.c.column_name,
+                refs.c.value,
+                whole.c.term_id.label("column_term_id"),
+                *_TABLE_ADDRESS,
+            )
+            .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .outerjoin(
+                whole,
+                (whole.c.table_id == refs.c.table_id) & (whole.c.column_name == refs.c.column_name),
+            )
+            .order_by(registered_tables.c.table_name, refs.c.column_name, refs.c.value)
+        )
+    ).fetchall()
+    parents = {
+        (r.from_term_id, r.to_term_id)
+        for r in (
+            await conn.execute_core(
+                select(glossary_term_edges.c.from_term_id, glossary_term_edges.c.to_term_id).where(
+                    (glossary_term_edges.c.rel_type == "VALID_VALUE_OF") & _CONFIRMED
+                )
+            )
+        ).fetchall()
+    }
+    return [
+        {
+            "term_id": r.term_id,
+            "table_id": r.table_id,
+            "column_name": r.column_name,
+            "value": r.value,
+            "table": _address(r),
+            "column_term_id": r.column_term_id,
+        }
+        for r in rows
+        if r.column_term_id is None or (r.term_id, r.column_term_id) not in parents
+    ]
+
+
 async def command_column_terms(conn: "Connection", command_name: str) -> dict[str, dict]:
     """The term each of a command's output columns means (REQ-1159), by column: its id and name."""
     refs = glossary_term_refs
