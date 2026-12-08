@@ -14,7 +14,9 @@ A cache_ttl -1 OpenAPI table -- a branded SaaS source such as Stripe -- whose so
 replica rows is answered from the replica those rows landed as (REQ-2031): the API stage neither
 fetches it over REST nor fills it for a GraphQL read, and routing reads its replica as it does a
 database-backed one's. Such a table that has not landed is refused by name before anything is
-sent to the service. An API table that is not kept is read through its endpoint as before."""
+sent to the service. So is one with no declared rows and no parameters: before it lands, its read
+waits on its build or is refused by name, never read live (REQ-2031, amended 2026-12-08). An API
+table that is not kept, or a parameterized one, is read through its endpoint as before."""
 
 # Requirements: REQ-2089, REQ-2031
 
@@ -152,11 +154,42 @@ async def test_an_api_table_not_kept_is_still_read_through_its_endpoint(undeclar
     assert fetched == ["stripe_customers"]
 
 
-async def test_an_undeclared_never_expiring_api_table_is_still_read_through_its_endpoint(
+def _floored(state) -> SimpleNamespace:
+    """``state`` with the customers table floored as the schema build publishes a never-expiring
+    one (``replica_routing.table_floor``: cache_ttl)."""
+    state.replica_routes = ReplicaRoutes(
+        kept_for_good=state.replica_routes.kept_for_good,
+        floored={CUSTOMERS: ("stripe", "cache_ttl")},
+    )
+    return state
+
+
+async def test_an_undeclared_never_expiring_api_table_not_landed_is_left_to_its_replica(
+    undeclared, no_http
+):
+    """REQ-2031 (amended 2026-12-08): before its replica lands, a read of a never-expiring API
+    table with no declared rows and no parameters is never sent to its endpoint: the API stage
+    leaves it to routing, and the read backstop (``query_residency.ensure_resident``) waits on its
+    requested or running build, or refuses it by name with none pending."""
+    (rewrites, ctes, dropped), fetched = await _materialize(_floored(_state(frozenset())))
+    assert fetched == [], "the API stage read a never-expiring table live from its endpoint"
+    assert (rewrites, ctes, dropped) == ({}, {}, {})
+
+
+async def test_a_graphql_read_fills_no_undeclared_never_expiring_api_table_not_landed(
+    undeclared, fresh_expiry, no_http
+):
+    assert await _hydrate(_floored(_state(frozenset()))) == []
+
+
+async def test_a_parameterized_never_expiring_api_table_still_reads_its_arguments_live(
     undeclared,
 ):
-    _out, fetched = await _materialize(_state(frozenset()))
-    assert fetched == ["stripe_customers"]
+    """A parameterized API table is a function of its arguments: a new argument set is read live."""
+    state = _floored(_with_parameters(_state(frozenset())))
+    from provisa.api.data.materialization import api_answered_from_replica
+
+    assert api_answered_from_replica(state, state.tables[0]) is False
 
 
 @pytest.fixture

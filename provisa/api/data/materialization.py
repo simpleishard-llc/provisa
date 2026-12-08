@@ -165,21 +165,24 @@ def api_answered_from_replica(state, table: dict) -> bool:
     REQ-030, REQ-826: any other API table the operator's setting puts on its replica (the
     published routes floor it: Always, load_protected, or promoted and serving) is answered from
     it too, when it has a whole copy (no parameter): the read backstop waits on its build and
-    routing reads the replica (a Wikidata class table, replicate Always)."""
+    routing reads the replica (a Wikidata class table, replicate Always). REQ-2031 (amended
+    2026-12-08): that includes a never-expiring table with no declared rows that has not landed
+    (its cache_ttl floors it): the backstop (``query_residency.ensure_resident``) waits on its
+    requested or running build, or refuses it by name with none pending; it is never read live.
+    A parameterized table is a function of its arguments: a new argument set is read live."""
     if not _is_api_table(state, table):
         return False
-    if not _never_expires(state, table):
-        return table["id"] in state.replica_routes.floored and not is_parameterized(table)
-    if _kept_for_good(state, table):
-        return True
-    from provisa.federation.declared_replica_rows import declares_rows
-    from provisa.federation.replica_state import ReplicaNotLanded
+    if _never_expires(state, table):
+        if _kept_for_good(state, table):
+            return True
+        from provisa.federation.declared_replica_rows import declares_rows
+        from provisa.federation.replica_state import ReplicaNotLanded
 
-    if declares_rows(table["source_id"]):
-        raise ReplicaNotLanded(
-            ".".join((table["source_id"], table["schema_name"], table["table_name"]))
-        )
-    return False
+        if declares_rows(table["source_id"]):
+            raise ReplicaNotLanded(
+                ".".join((table["source_id"], table["schema_name"], table["table_name"]))
+            )
+    return table["id"] in state.replica_routes.floored and not is_parameterized(table)
 
 
 def remote_arguments(gql_tbl: dict) -> list[dict]:

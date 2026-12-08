@@ -1248,6 +1248,20 @@ async def test_a_table_that_never_expires_and_has_not_landed_is_refused_and_noth
 
 
 @pytest.mark.asyncio
+async def test_a_table_that_never_expires_waits_on_its_requested_first_build(wiring, plane):
+    """REQ-2031 (amended 2026-12-08): a read of a never-expiring table before it lands waits on
+    the build the model asked for, then reads the replica -- an API table's as a database one's."""
+    pets = _table("pets-db", "pets", cache_ttl=-1)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(pets), "model")
+    residency = await _residency(state, {"pets-db"})
+    assert residency.built == [("pets-db", "pets")] and _key(pets) in residency.replicas_read
+    assert wiring.built == [_key(pets)]
+    assert (await _record(plane, pets)).requested_reason == "model"
+
+
+@pytest.mark.asyncio
 async def test_a_landed_table_that_never_expires_is_read_from_its_replica_however_old(
     wiring, plane
 ):
