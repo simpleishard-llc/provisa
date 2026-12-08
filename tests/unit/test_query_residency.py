@@ -172,6 +172,7 @@ class _Runner:
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    kept_for_good=False,
                 )
                 self.built.append(key)
 
@@ -261,6 +262,7 @@ async def _built(plane, table, *, at: datetime | None = None, store: str = STORE
             store=store,
             next_refresh_at=None,
             now=when,
+            kept_for_good=False,
         )
 
 
@@ -759,6 +761,7 @@ async def test_a_ttl_0_build_that_lands_just_after_the_read_looks_answers_the_re
                 store=STORE,
                 next_refresh_at=None,
                 now=datetime.now(UTC),
+                kept_for_good=False,
             )
         return record
 
@@ -1166,7 +1169,13 @@ async def _first_part_landed(plane, table) -> None:
             conn, _key(table), holder="test:1", retry=RetryPolicy(60, 3600), now=now
         )
         await replica_state.record_partial(
-            conn, _key(table), store=STORE, now=now, definition_hash=None, built_columns=None
+            conn,
+            _key(table),
+            store=STORE,
+            now=now,
+            definition_hash=None,
+            built_columns=None,
+            kept_for_good=False,
         )
         await replica_state.record_parts(
             conn, _key(table), done=1, total=40, unit="mailboxes", first=True
@@ -1210,6 +1219,7 @@ async def test_a_read_gated_on_freshness_waits_for_the_pass_that_is_filling_it(
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    kept_for_good=False,
                 )
 
         asyncio.get_running_loop().create_task(finish())
@@ -1239,6 +1249,20 @@ async def test_a_table_that_never_expires_and_has_not_landed_is_refused_and_noth
     assert refused.value.params == {"table": "pets-db.pet_store.pets"}
     assert await _record(plane, pets) is None  # no build was asked for
     assert wiring.kicks == 0
+
+
+@pytest.mark.asyncio
+async def test_a_table_that_never_expires_waits_on_its_requested_first_build(wiring, plane):
+    """REQ-2031 (amended 2026-12-08): a read of a never-expiring table before it lands waits on
+    the build the model asked for, then reads the replica -- an API table's as a database one's."""
+    pets = _table("pets-db", "pets", cache_ttl=-1)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(pets), "model")
+    residency = await _residency(state, {"pets-db"})
+    assert residency.built == [("pets-db", "pets")] and _key(pets) in residency.replicas_read
+    assert wiring.built == [_key(pets)]
+    assert (await _record(plane, pets)).requested_reason == "model"
 
 
 @pytest.mark.asyncio

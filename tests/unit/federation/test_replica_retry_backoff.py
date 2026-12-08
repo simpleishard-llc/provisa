@@ -98,6 +98,7 @@ async def test_a_completed_build_puts_the_wait_back_to_the_interval(conn):
     await build_state.record_completed(
         conn, KEY, rows_copied=1, method="stream_batches", content_hash="h", store="s",
         next_refresh_at=None, now=at,
+        kept_for_good=False,
     )  # fmt: skip
     assert (await build_state.read(conn, KEY)).failed_attempts == 0
 
@@ -403,6 +404,9 @@ async def test_a_build_that_keeps_failing_is_not_attempted_again_until_its_wait_
     async def none(*_args):
         return None
 
+    async def never_kept(*_args):
+        return False
+
     shortest = settings_registry_min()
     locks = BuildLocks(url)
     locks._slots = tmp_path / "slots"  # noqa: SLF001
@@ -415,6 +419,7 @@ async def test_a_build_that_keeps_failing_is_not_attempted_again_until_its_wait_
         source_cap=none,
         permits=None,
         next_refresh_at=none,
+        kept_for_good=never_kept,
         store=lambda: "store-a",
         retry=lambda: RetryPolicy(shortest, 3600),
         builds_per_node=lambda: 1,

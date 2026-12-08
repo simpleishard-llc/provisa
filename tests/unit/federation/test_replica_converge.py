@@ -213,6 +213,7 @@ class _Model:
                 now=now,
                 definition_hash=self.wanted_hash(key) if stamp_hash else None,
                 built_columns=[[n, t] for n, t in cols],
+                kept_for_good=False,
             )
         self.store.tables.add(replica_table_name(*key))
 

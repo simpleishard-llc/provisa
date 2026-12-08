@@ -489,6 +489,24 @@ def _next_refresh_at(state: Any) -> Any:
     return due
 
 
+def _kept_for_good(state: Any) -> Any:
+    """Whether the table a replica is built for never expires (REQ-2031): its reads move onto
+    its replica, and off its source for good, once its first build lands in this store
+    (``replica_state.mark_first_completion``). False for a table that left the model while it
+    was built: it has no route to move."""
+
+    async def kept(key: ReplicaKey) -> bool:
+        from provisa.federation.role_ttl import never_expires
+
+        try:
+            source, table, _sources = await _model_row(state, key)
+        except ReplicaTableGone:
+            return False
+        return never_expires(table, source)
+
+    return kept
+
+
 def _deferred_until(state: Any) -> Any:
     """When a build of a replica that stands in this store may run, when it may not run now: a
     load-protected table's refresh runs only while its off-peak window is open (REQ-1141).
@@ -878,6 +896,7 @@ async def _land_units(
     from provisa.federation.change_group import TableChanges
     from provisa.federation.mail_units import METHOD, Part, ReplicaUnitJob
     from provisa.federation.replica_hot import _row_count
+    from provisa.federation.role_ttl import never_expires
 
     engine = state.federation_engine
     store = store_identity(state)
@@ -922,7 +941,7 @@ async def _land_units(
     async def first_write() -> None:
         now = datetime.now(UTC)
         async with state.tenant_db.acquire() as conn:
-            for key, (_src, _table, args, _address) in prepared.items():
+            for key, (src, table, args, _address) in prepared.items():
                 if first[key]:
                     await replica_state.record_partial(
                         conn,
@@ -931,6 +950,7 @@ async def _land_units(
                         now=now,
                         definition_hash=hashes[key],
                         built_columns=[[name, ir_type] for name, ir_type in args.columns],
+                        kept_for_good=never_expires(table, src),
                     )
 
     async def mailbox_done(done: int) -> None:
@@ -1084,6 +1104,7 @@ def make_runner(state: Any, org_id: str, platform_url: str) -> ReplicaRunner:
         source_cap=_source_cap(state),
         permits=state.live_permit_store,
         next_refresh_at=_next_refresh_at(state),
+        kept_for_good=_kept_for_good(state),
         store=lambda: store_identity(state),
         retry=replica_state.retry_policy,
         housekeeping=lambda locks, org: drop_retired(state, locks, org),

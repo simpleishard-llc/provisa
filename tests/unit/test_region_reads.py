@@ -93,6 +93,7 @@ async def _built(db: Database, key: replica_records.ReplicaKey = _US_KEY) -> Non
             store="eu-store",
             next_refresh_at=None,
             now=datetime.now(UTC),
+            kept_for_good=False,
         )
 
 

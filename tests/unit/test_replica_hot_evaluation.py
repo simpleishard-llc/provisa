@@ -175,6 +175,7 @@ async def _promote(world, key=ORDERS, *, built: bool = False) -> None:
                 store="store-a",
                 next_refresh_at=None,
                 now=datetime.now(UTC),
+                kept_for_good=False,
             )
 
 

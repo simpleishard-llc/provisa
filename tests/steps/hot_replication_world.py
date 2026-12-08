@@ -149,6 +149,7 @@ class World:
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    kept_for_good=False,
                 )
 
         asyncio.run(_go())

@@ -112,6 +112,7 @@ class _Builds:
             source_cap=_async(lambda _key: None),
             permits=_NoCap(),
             next_refresh_at=_async(lambda _key, _now: None),
+            kept_for_good=_async(lambda _key: False),
             store=lambda: STORE,
             retry=lambda: replica_state.RetryPolicy(interval=60.0, ceiling=3600.0),
             builds_per_node=lambda: 4,
@@ -228,6 +229,7 @@ async def _built(db: Database, age_seconds: float) -> None:
             store=STORE,
             next_refresh_at=None,
             now=at,
+            kept_for_good=False,
         )
 
 
