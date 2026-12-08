@@ -399,9 +399,17 @@ class NativeEngineBackend(EngineBackend):
             # whatever org is bound. Walked against the org's catalog names, that file's sources
             # named catalogs the org never registered (KeyError: 'dq-checker' on cloud.provisa.dev,
             # failing every replica build of the weblogs template).
+            # REQ-1488/1942: that file is prod's too. An environment's sources are its own rows
+            # (runtime_sources, routed to the bound environment): a source bound to a synthetic
+            # store has the store's type there, and walked from the file instead it was taken for
+            # the API source prod has (an attach of an OpenAPI source the environment does not hold).
+            from provisa.core.request_context import active_env
+            from provisa.core.environments import PROD
+
             walked_config = (
                 SimpleNamespace(sources=[], tables=[])
-                if _active_org is not None and _owns_engine and _active_org != _default_org
+                if (_active_org is not None and _owns_engine and _active_org != _default_org)
+                or active_env() != PROD
                 else config
             )
             complete = self._walk_registry(state, walked_config)
