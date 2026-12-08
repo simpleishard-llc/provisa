@@ -106,6 +106,7 @@
     "noGroundings": "該術語未錨定到您可讀取的任何欄。",
     "keySpaceOf": "鍵空間 {{keySpace}}",
     "notASource": "不是來源：角色未確認（建議：{{suggested}}）",
+    "notASourceWithdrawn": "不是來源：已撤回",
     "viaTerm": "透過 {{term}}",
     "canonicalTitle": "規範來源",
     "canonicalIntro": "按優先次序排列的名稱和識別碼錨定：第一個連結到中心表列的錨定提供其顯示名稱和參考識別碼。",

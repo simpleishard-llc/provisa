@@ -106,6 +106,7 @@
     "noGroundings": "The term is grounded to no column you can read.",
     "keySpaceOf": "key space {{keySpace}}",
     "notASource": "Not a source: role unconfirmed (suggested: {{suggested}})",
+    "notASourceWithdrawn": "Not a source: withdrawn",
     "viaTerm": "through {{term}}",
     "canonicalTitle": "Canonical sources",
     "canonicalIntro": "Name and identifier groundings in order of precedence: the first one linked to a hub row gives its display name and reference identifiers.",

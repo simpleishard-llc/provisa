@@ -106,6 +106,7 @@
     "noGroundings": "该术语未锚定到您可读取的任何列。",
     "keySpaceOf": "键空间 {{keySpace}}",
     "notASource": "不是来源：角色未确认（建议：{{suggested}}）",
+    "notASourceWithdrawn": "不是来源：已撤回",
     "viaTerm": "通过 {{term}}",
     "canonicalTitle": "规范来源",
     "canonicalIntro": "按优先顺序排列的名称和标识符锚定：第一个链接到中心表行的锚定提供其显示名称和参考标识符。",

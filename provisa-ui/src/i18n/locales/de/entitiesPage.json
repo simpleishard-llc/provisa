@@ -106,6 +106,7 @@
     "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
     "keySpaceOf": "Schlüsselraum {{keySpace}}",
     "notASource": "Keine Quelle: Rolle unbestätigt (vorgeschlagen: {{suggested}})",
+    "notASourceWithdrawn": "Keine Quelle: zurückgezogen",
     "viaTerm": "über {{term}}",
     "canonicalTitle": "Kanonische Quellen",
     "canonicalIntro": "Namens- und Kennungsverankerungen in Rangfolge: Die erste, die mit einer Hub-Zeile verknüpft ist, liefert deren Anzeigenamen und Referenzkennungen.",

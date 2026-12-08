@@ -641,7 +641,7 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_withdrawn(plane):
     assert out["entities"] == ["party"]
     async with appmod.state.model_db.acquire() as conn:
         with pytest.raises(Exception) as refused:
-            await groundings.remove_role(conn, ids["accounts"], "email")
+            await groundings.remove_role(conn, ids["accounts"], "email", by="s")
     assert getattr(refused.value, "code", None) == "entity.last_grounding"
 
 
@@ -685,7 +685,7 @@ async def test_grounding_a_column_to_an_entitys_term_needs_the_right_or_asks(pla
             conn, _request("crm_steward"), move, "crm", label
         )
         assert touched == {"party"}
-        await groundings.remove_role(conn, ids["customers"], "email")
+        await groundings.remove_role(conn, ids["customers"], "email", by="s")
         away = {"table_id": ids["accounts"], "column_name": "email", "to_term_id": label}
         with pytest.raises(ApiError) as refused:
             await glossary_router._entity_grounding_gate(

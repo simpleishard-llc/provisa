@@ -55,7 +55,7 @@ import re
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select
+from sqlalchemy import select
 
 from provisa.core.schema_org import (
     entities,
@@ -82,6 +82,7 @@ from provisa.entities.model import (
     RETIRED_ROLE,
     ROLES,
     SUPERSEDED_ROLES,
+    WITHDRAWN_ROLE,
     EntityRefused,
 )
 from provisa.security.masking import is_text_type
@@ -318,10 +319,20 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     # entity analysis entirely: its columns are no grounding any entity reads or lists.
     needing = await tables_needing_parameters(conn, sorted({r.table_id for r in rows}))
     return [
-        _with_text_array(_without_retired_role(dict(r._mapping)))
+        _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
         for r in rows
         if r.table_id not in needing
     ]
+
+
+def _withdrawn_unconfirmed(row: dict) -> dict:
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): ``row`` with ``withdrawn``, whether a
+    person set its column Not a source (:data:`WITHDRAWN_ROLE`). A withdrawn grounding has no
+    role, so it is no source; :func:`entity_attributes` and :func:`entity_sources` also keep it
+    out as an attribute or a locator."""
+    if row["role"] != WITHDRAWN_ROLE:
+        return {**row, "withdrawn": False}
+    return {**row, "role": None, "key_space": None, "survivorship": None, "withdrawn": True}
 
 
 def _with_text_array(row: dict) -> dict:
@@ -745,6 +756,18 @@ async def _confirmed(conn: "Connection", term_id: int) -> list[dict]:
     ]
 
 
+async def withdrawn_columns(conn: "Connection", term_id: int) -> set[tuple[int, str]]:
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the ``(table_id, column_name)`` of
+    each grounding of the entity of ``term_id`` (:func:`entity_groundings_of`) a person set Not a
+    source. None is an attribute of the entity or feeds its build until a role is confirmed
+    again."""
+    return {
+        (g["table_id"], g["column_name"])
+        for g in await entity_groundings_of(conn, term_id)
+        if g["withdrawn"]
+    }
+
+
 #: REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the rule that chooses an attribute's
 #: value where its entity's steward chose none -- "survivorship stays per attribute (most complete
 #: by default, a steward may change it)".
@@ -759,13 +782,14 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     Concept) has none. Each as its table (id, registered name, domain), column, data type, the
     term naming it (the Property grounded in the column, else the Class) and its attribute name
     (``attribute``). A column that is one of the entity's own groundings (:func:`_confirmed`) is
-    not also its attribute (amended 2026-12-07)."""
+    not also its attribute (amended 2026-12-07), nor is one a person set Not a source
+    (:func:`withdrawn_columns`, amended 2026-12-08)."""
     from provisa.core.class_attributes import class_attribute_columns
 
     out: list[dict] = []
     held: set[tuple[int, str]] = {
         (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
-    }
+    } | await withdrawn_columns(conn, term_id)
     found = [
         (t, a)
         for t in await kind_of_closure(conn, term_id)
@@ -917,7 +941,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
     Property the entity owns rather than a term of its kind-of closure (``owned``,
     :func:`owned_groundings`; never an attribute, which is no grounding). A foreign key
     (:func:`foreign_keys`) is no source, and neither is a source whose table has no key
-    (:func:`unresolvable_tables`)."""
+    (:func:`unresolvable_tables`), nor a column a person set Not a source
+    (:func:`withdrawn_columns`, amended 2026-12-08)."""
     stmt = select(entities.c.name, entities.c.term_id, entities.c.attribute_survivorship).where(
         entities.c.retired.is_(False)
     )
@@ -930,6 +955,8 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         closure = set(await kind_of_closure(conn, e.term_id))
         held = [*confirmed, *attributes]
         held += await _identity_sources(conn, closure, {g["table_id"] for g in held})
+        withdrawn = await withdrawn_columns(conn, e.term_id)
+        held = [g for g in held if (g["table_id"], g["column_name"]) not in withdrawn]
         ids = sorted({g["table_id"] for g in held})
         keys = await table_keys(conn, ids)
         # REQ-2281 (amended a2d88dfd65): a table that cannot be read without a parameter is left
@@ -1168,18 +1195,44 @@ async def refuse_parameterized(conn: "Connection", table_id: int, column_name: s
         )
 
 
-async def remove_role(conn: "Connection", table_id: int, column_name: str) -> bool:
-    """Withdraw a grounding's confirmed role: the column stays grounded and feeds nothing."""
+async def remove_role(
+    conn: "Connection", table_id: int, column_name: str, *, by: str | None
+) -> bool:
+    """Set the column's grounding Not a source: the column stays grounded and feeds nothing.
+    REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice is recorded as a withdrawn
+    grounding (:data:`WITHDRAWN_ROLE`) replacing any confirmed role, not as the absence of one, so
+    the column is never the entity's attribute and never feeds its build, even on a table of its
+    Class, until a role is confirmed again (:func:`confirm_role` replaces it). False when the
+    column is grounded to no term: there is nothing to withdraw."""
     term_id = await _grounded_term(conn, table_id, column_name)
-    if term_id is not None:
-        await refuse_last_role_change(conn, table_id, column_name, term_id, new_role=None)
-    result = await conn.execute_core(
-        delete(entity_groundings).where(
-            (entity_groundings.c.table_id == table_id)
-            & (entity_groundings.c.column_name == column_name)
-        )
+    if term_id is None:
+        return False
+    await refuse_last_role_change(conn, table_id, column_name, term_id, new_role=None)
+    await conn.upsert(
+        entity_groundings,
+        {
+            "table_id": table_id,
+            "column_name": column_name,
+            "term_id": term_id,
+            "role": WITHDRAWN_ROLE,
+            "key_space": None,
+            "survivorship": None,
+            "separator": None,
+            "confirmed_by": by,
+            "confirmed_at": _now(),
+        },
+        index_elements=["table_id", "column_name"],
+        update_columns=[
+            "term_id",
+            "role",
+            "key_space",
+            "survivorship",
+            "separator",
+            "confirmed_by",
+            "confirmed_at",
+        ],
     )
-    return (result.rowcount or 0) > 0
+    return True
 
 
 async def move_grounding(

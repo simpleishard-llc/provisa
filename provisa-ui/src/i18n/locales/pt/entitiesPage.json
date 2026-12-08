@@ -106,6 +106,7 @@
     "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
     "keySpaceOf": "espaço de chaves {{keySpace}}",
     "notASource": "Não é fonte: papel não confirmado (sugerido: {{suggested}})",
+    "notASourceWithdrawn": "Não é fonte: retirada",
     "viaTerm": "por meio de {{term}}",
     "canonicalTitle": "Fontes canônicas",
     "canonicalIntro": "Ancoragens de nome e identificador em ordem de precedência: a primeira vinculada a uma linha do hub dá o seu nome exibido e os seus identificadores de referência.",

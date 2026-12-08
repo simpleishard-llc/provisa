@@ -457,7 +457,11 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "text_array": g["text_array"],
         "suggested": g["suggested"],
         "source": entity is not None and g["role"] is not None,
-        "not_a_source": None if g["role"] is not None else "role_unconfirmed",
+        # REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): a column a person set Not a source
+        # is listed as withdrawn, apart from one whose role nobody has decided.
+        "not_a_source": (
+            None if g["role"] is not None else "withdrawn" if g["withdrawn"] else "role_unconfirmed"
+        ),
         "references": None,
     }
 
@@ -576,8 +580,10 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
 
 @router.delete("/groundings/{table_id}/{column_name}")
 async def withdraw_grounding_role(request: Request, table_id: int, column_name: str) -> dict:
-    """Withdraw a grounding's role: the column stays grounded and feeds nothing. Refused, naming
-    the entity, for the last name or identifier grounding of an entity's term."""
+    """Set a grounding Not a source: the column stays grounded and feeds nothing. REQ-2281
+    (amended 2026-12-08, NOT A SOURCE IS KEPT): recorded as a withdrawn grounding, so the column is
+    no attribute of the entity and feeds no build until a role is confirmed again (PUT). Refused,
+    naming the entity, for the last name or identifier grounding of an entity's term."""
     from provisa.api import _entity_tables
     from provisa.api.admin.domain_guard import table_domain
 
@@ -592,7 +598,12 @@ async def withdraw_grounding_role(request: Request, table_id: int, column_name: 
         fed = [] if term_id is None else await groundings.entities_fed_by_term(c, term_id)
         try:
             async with c.transaction():
-                removed = await groundings.remove_role(c, table_id, column_name)
+                removed = await groundings.remove_role(
+                    c,
+                    table_id,
+                    column_name,
+                    by=getattr(getattr(request.state, "identity", None), "user_id", None),
+                )
                 await _servable(c)
         except EntityRefused as exc:
             raise _refused(exc) from exc
@@ -601,8 +612,8 @@ async def withdraw_grounding_role(request: Request, table_id: int, column_name: 
     if not removed:
         raise ApiError(
             404,
-            "entity.grounding_role_not_found",
-            f"Column {column_name!r} of table {table_id} has no confirmed role",
+            "entity.not_grounded",
+            f"Column {column_name!r} of table {table_id} is grounded to no term",
             tableId=table_id,
             column=column_name,
         )

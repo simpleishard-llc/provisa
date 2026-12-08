@@ -106,6 +106,7 @@
     "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen.",
     "keySpaceOf": "sleutelruimte {{keySpace}}",
     "notASource": "Geen bron: rol niet bevestigd (voorgesteld: {{suggested}})",
+    "notASourceWithdrawn": "Geen bron: ingetrokken",
     "viaTerm": "via {{term}}",
     "canonicalTitle": "Canonieke bronnen",
     "canonicalIntro": "Naam- en identificatieverankeringen in volgorde van voorrang: de eerste die aan een hubrij gekoppeld is, levert de weergavenaam en referentie-identificaties.",

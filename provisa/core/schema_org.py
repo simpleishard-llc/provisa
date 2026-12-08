@@ -1176,7 +1176,7 @@ entity_groundings = Table(
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key')",
+        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key', 'withdrawn')",
         name="entity_groundings_role_check",
     ),
     CheckConstraint(
@@ -1184,9 +1184,10 @@ entity_groundings = Table(
         name="entity_groundings_survivorship_check",
     ),
     # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias or an
-    # authoritative key (amended 2026-12-03).
+    # authoritative key (amended 2026-12-03), nor a withdrawn grounding (amended 2026-12-08).
     CheckConstraint(
-        "(role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key') = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key' "
+        "OR role = 'withdrawn') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(

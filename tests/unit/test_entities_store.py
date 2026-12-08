@@ -533,7 +533,7 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
         await store.create_entity(conn, term_id, by="steward")
         [only] = await groundings.term_groundings(conn, [term_id])
         for attempt in (
-            groundings.remove_role(conn, only["table_id"], "email"),
+            groundings.remove_role(conn, only["table_id"], "email", by="s"),
             groundings.refuse_last_grounding(conn, only["table_id"], "email"),
             groundings.confirm_role(
                 conn,
@@ -552,7 +552,7 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
         other = await _table(conn, "vendors", (("vname", "varchar"),))
         await _ground(conn, term_id, other, "vname")
         await groundings.confirm_role(conn, other, "vname", role="name", key_space=None, by="s")
-        assert await groundings.remove_role(conn, only["table_id"], "email") is True
+        assert await groundings.remove_role(conn, only["table_id"], "email", by="s") is True
 
 
 @pytest.mark.asyncio
@@ -696,7 +696,7 @@ async def test_an_integer_column_is_an_attribute_or_numeric_kind_identifier(cont
         assert await store.create_entity(conn, term_id, by="steward") == "party"
         # The text identifier is now the entity's last text grounding.
         with pytest.raises(EntityRefused) as refused:
-            await groundings.remove_role(conn, table_id, "mail")
+            await groundings.remove_role(conn, table_id, "mail", by="s")
         assert refused.value.code == "entity.last_grounding"
 
 

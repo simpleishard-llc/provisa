@@ -106,6 +106,7 @@
     "noGroundings": "El término no está anclado en ninguna columna que pueda leer.",
     "keySpaceOf": "espacio de claves {{keySpace}}",
     "notASource": "No es fuente: rol sin confirmar (sugerido: {{suggested}})",
+    "notASourceWithdrawn": "No es fuente: retirada",
     "viaTerm": "a través de {{term}}",
     "canonicalTitle": "Fuentes canónicas",
     "canonicalIntro": "Anclajes de nombre e identificador por orden de precedencia: el primero vinculado a una fila del hub da su nombre visible y sus identificadores de referencia.",

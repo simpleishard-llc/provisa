@@ -325,6 +325,36 @@ describe("EntitiesPage", () => {
     expect(await screen.findByTestId("entity-map-stub")).toHaveTextContent("party");
   });
 
+  it("lists a column set Not a source as withdrawn, apart from an undecided one", async () => {
+    // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT).
+    const WITHDRAWN = grounding({
+      table_id: 2,
+      table_name: "accounts",
+      domain_id: "billing",
+      column_name: "note",
+      role: null,
+      key_space: null,
+      suggested: { role: "name", key_space: null },
+      source: false,
+      not_a_source: "withdrawn",
+    });
+    api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(false),
+      groundings: [EMAIL, NAME, PENDING, WITHDRAWN],
+    });
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await userEvent.click(within(panel).getByTestId("entity-tab-sources"));
+    const roles = within(panel).getByTestId("entity-groundings");
+    expect(within(roles).getByTestId("entity-grounding-2.note").textContent).toContain(
+      "Not a source: withdrawn",
+    );
+    expect(within(roles).getByTestId("entity-grounding-2.holder").textContent).toContain(
+      "role unconfirmed",
+    );
+  });
+
   it("opens the panel from its deep link with the term, groundings, canonical setting and references", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: false, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(detail(false));

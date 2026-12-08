@@ -106,6 +106,7 @@
     "noGroundings": "この用語は、読み取れる列に紐付いていません。",
     "keySpaceOf": "キー空間 {{keySpace}}",
     "notASource": "ソースではありません：ロール未確定（候補：{{suggested}}）",
+    "notASourceWithdrawn": "ソースではありません：取り下げ済み",
     "viaTerm": "{{term}} 経由",
     "canonicalTitle": "正規ソース",
     "canonicalIntro": "優先順位順の名前と識別子の紐付け。ハブ行にリンクする最初のものが、その表示名と参照識別子を決めます。",

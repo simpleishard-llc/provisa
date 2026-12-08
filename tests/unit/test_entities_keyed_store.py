@@ -156,7 +156,7 @@ async def test_a_keyed_entitys_authoritative_key_is_its_last_grounding(control_p
         term_id, table_id = await _keyed_term(conn)
         await store.create_entity(conn, term_id, kind="keyed", by="steward")
         with pytest.raises(EntityRefused) as refused:
-            await groundings.remove_role(conn, table_id, "id")
+            await groundings.remove_role(conn, table_id, "id", by="s")
         assert refused.value.code == "entity.last_grounding"
 
 
@@ -174,4 +174,4 @@ async def test_a_keyed_entitys_canonical_source_is_its_authoritative_key_alone(c
             )
         assert refused.value.code == "entity.keyed_canonical"
         # Its name grounding is no longer its last one: a keyed entity needs none.
-        assert await groundings.remove_role(conn, table_id, "subject")
+        assert await groundings.remove_role(conn, table_id, "subject", by="s")
