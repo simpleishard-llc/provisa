@@ -15,7 +15,10 @@ Parse message's where the message arrives (held by the session for its Describe 
 Each step pgwire takes with it -- syntax refusal at Parse, catalog classification, advisory
 locks, current_query(), the catalog's answers, parameter values -- is handed this one statement
 and reads its tree, so no step parses the statement again. Each step first tests the text for a
-mention (a walk test) where it can; the tree is read the first time one asks."""
+mention (a walk test) where it can; the tree is read the first time one asks. It is read as
+written (``sql_validator.READ``); the steps read its PostgreSQL reading, and the pipeline entry is
+handed a copy of the tree as written (:meth:`ClientStatement.as_written`), so the statement is
+parsed once from arrival through governance and routing."""
 
 # Requirements: REQ-913
 
@@ -27,26 +30,51 @@ from sqlglot.errors import ParseError, SqlglotError
 
 
 class ClientStatement:
-    """A statement as the client sent it (``text``) and its PostgreSQL tree, read once."""
+    """A statement as the client sent it (``text``), read once: its tree as written
+    (``sql_validator.READ``, which the pipeline validates and governs) and the PostgreSQL reading
+    of that one parse (``sql_validator.as_postgres``), which the protocol steps read."""
 
-    __slots__ = ("_error", "_read", "_tree", "text")
+    __slots__ = ("_as_written", "_error", "_read", "_tree", "text")
 
     def __init__(self, text: str, tree: exp.Expr | None = None) -> None:
         self.text = text
         self._tree = tree
+        # Only a statement read from its own text has a reading as written: one a step wrote from
+        # another (``tree`` given) reaches the pipeline as its text.
+        self._as_written: exp.Expr | None = None
         self._error: SqlglotError | None = None
         self._read = tree is not None
 
     def _parsed(self) -> None:
+        from provisa.compiler.sql_validator import READ, as_postgres
+
         self._read = True
         try:
             # REQ-913: client-statement -- the client's statement, read once where it enters
-            read = sqlglot.parse(self.text, read="postgres")
+            read = sqlglot.parse(self.text, read=READ)
         except SqlglotError as exc:
             self._error = exc
             return
         # As sqlglot.parse_one reads it: several statements are one Block; none is no tree.
-        self._tree = exp.Block(expressions=read) if len(read) > 1 else read[0]
+        written = exp.Block(expressions=read) if len(read) > 1 else read[0]
+        if written is None:
+            return
+        self._as_written = written
+        self._tree = as_postgres(written.copy())
+
+    def as_written(self, text: str) -> exp.Expr | None:
+        """A copy of the statement's tree as written, for the pipeline entry handed ``text``
+        (REQ-913): its own, so the pipeline may change it. None where ``text`` is not the text
+        this statement was read from, unchanged (the pipeline reads that text itself), where a
+        step wrote this statement from another, or where the text could not be read (the
+        pipeline's own reading refuses it, as it refuses any)."""
+        if text != self.text:
+            return None
+        if not self._read:
+            self._parsed()
+        if self._as_written is None:
+            return None
+        return self._as_written.copy()
 
     def tree(self) -> exp.Expr | None:
         """The statement's tree; None for a text PostgreSQL's grammar (as sqlglot reads it) does

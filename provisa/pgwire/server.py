@@ -2421,7 +2421,13 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                     with_audit_identity(
                         self.user_id,
                         "pgwire",
-                        describe_pgwire_statement(stripped, self.role_id, as_of=self.time_travel()),
+                        describe_pgwire_statement(
+                            stripped,
+                            self.role_id,
+                            as_of=self.time_travel(),
+                            # REQ-913: the statement read where it arrived, not parsed again
+                            parsed=statement.as_written(stripped),
+                        ),
                         statement=said,
                     ),
                 ),
@@ -2825,7 +2831,14 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             to_plan = plan_pgwire_statement(prepared, bound, _formats, deliver=delivery)
         else:
             to_plan = govern_pgwire_plan(
-                stripped, self.role_id, bound, _formats, deliver=delivery, as_of=as_of
+                stripped,
+                self.role_id,
+                bound,
+                _formats,
+                deliver=delivery,
+                as_of=as_of,
+                # REQ-913: the statement read where it arrived, not parsed again
+                parsed=statement.as_written(stripped),
             )
 
         # Govern on this connection's loop, then — for the ENGINE route — drain the engine's SYNC
