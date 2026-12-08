@@ -32,6 +32,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import (
     entity_groundings,
     glossary_term_refs,
+    glossary_terms,
     registered_tables,
     sources,
 )
@@ -55,7 +56,10 @@ ENTITY: dict[str, Any] = {
             "role": "identifier",
             "key_space": "email_address",
         },
-        {"table": "customers", "column": "full_name", "role": "name"},
+        # REQ-2141 (amended 2026-12-07): the full name is an identifier of the customers (tagged at
+        # first registration), so it follows their Class, customer, a kind of party, and is never
+        # moved to party by hand: the grounding names the narrower term it stays on.
+        {"table": "customers", "column": "full_name", "role": "name", "term": "customer"},
         # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): no grounding is an attribute.
         {"table": "customers", "column": "tier", "role": "alias"},
     ],
@@ -94,6 +98,14 @@ TERM: dict[str, Any] = {
     "definition": "Someone we deal with",
     "domains": ["entities"],
 }
+#: The customers' Class term (REQ-2141), a kind of party, so the party entity's groundings reach
+#: the identifiers it holds.
+CUSTOMER: dict[str, Any] = {
+    "name": "customer",
+    "definition": "A party who buys from us",
+    "domains": ["sales"],
+    "edges": [{"to": "party", "rel_type": "KIND_OF"}],
+}
 
 
 def _raw(*blocks: dict[str, Any] | None) -> dict[str, Any]:
@@ -113,7 +125,8 @@ def _raw(*blocks: dict[str, Any] | None) -> dict[str, Any]:
             }
         ],
         "glossary_terms": [
-            TERM if block is None else {**TERM, "entity": block} for block in blocks or (None,)
+            CUSTOMER,
+            *(TERM if block is None else {**TERM, "entity": block} for block in blocks or (None,)),
         ],
         "tables": [
             _table("sales", "customers", ["full_name", "email", "tier"]),
@@ -188,15 +201,17 @@ async def test_a_declared_entity_is_created_with_its_groundings_aliases_and_rule
             ("customers", "tier", "alias", None, None),
             ("accounts", "holder", "name", None, None),
         }
-        # Each grounded column's ref was moved to the entity's term, as a steward's move does.
+        # Each grounded column's ref was moved to the term its grounding names, as a steward's move
+        # does: the entity's, or the customers' Class for the identifier it holds (REQ-2141).
         refs = (
             await conn.execute_core(
-                select(glossary_term_refs.c.column_name).where(
-                    glossary_term_refs.c.term_id == entity["term_id"]
+                select(glossary_term_refs.c.column_name, glossary_terms.c.name).join(
+                    glossary_terms, glossary_terms.c.id == glossary_term_refs.c.term_id
                 )
             )
         ).fetchall()
-        assert {r.column_name for r in refs} == {"full_name", "email", "tier", "holder"}
+        assert {r.column_name for r in refs if r.name == "party"} == {"email", "tier", "holder"}
+        assert {r.column_name for r in refs if r.name == "customer"} == {"id", "full_name"}
         customers = int(
             (
                 await conn.execute_core(
@@ -252,7 +267,16 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
             "entity 'party': names table 'nowhere'",
         ),
         (
-            {"groundings": [{"table": "customers", "column": "full_name", "role": "boss"}]},
+            {
+                "groundings": [
+                    {
+                        "table": "customers",
+                        "column": "full_name",
+                        "role": "boss",
+                        "term": "customer",
+                    }
+                ]
+            },
             "entity 'party': Role 'boss'",
         ),
         (
@@ -598,7 +622,7 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
     grounded = tree["sales/tables/customers.yaml"]["groundings"]
     assert [(g["column_name"], g["role"], g["term"]) for g in grounded] == [
         ("email", "identifier", "terms/party.yaml"),
-        ("full_name", "name", "terms/party.yaml"),
+        ("full_name", "name", "terms/customer.yaml"),
         ("tier", "alias", "terms/party.yaml"),
     ]
     assert all("table_id" not in g and "term_id" not in g for g in grounded)
