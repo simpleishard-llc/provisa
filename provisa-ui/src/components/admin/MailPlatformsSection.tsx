@@ -39,6 +39,7 @@ import {
   type MailPlatforms,
 } from "../../api/mailPlatforms";
 import { useAuth } from "../../context/AuthContext";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { draftOf, needsClient, platformMissing, type Draft } from "./mailPlatformDraft";
 import { FieldGroup, FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayout";
 
@@ -48,7 +49,8 @@ export function MailPlatformsSection() {
   const [state, setState] = useState<MailPlatforms | null>(null);
   const [drafts, setDrafts] = useState<Record<string, Draft>>({});
   const [busy, setBusy] = useState("");
-  const [said, setSaid] = useState<{ platform: string; text: string; bad: boolean } | null>(null);
+  // A failed save or removal stays in place under its platform: the server's words are what the reader acts on.
+  const [failure, setFailure] = useState<{ platform: string; text: string } | null>(null);
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -76,13 +78,13 @@ export function MailPlatformsSection() {
 
   const run = async (platform: string, act: () => Promise<unknown>, done: string) => {
     setBusy(platform);
-    setSaid(null);
+    setFailure(null);
     try {
       await act();
-      setSaid({ platform, text: done, bad: false });
+      notifySuccess(done);
       load();
     } catch (e) {
-      setSaid({ platform, text: String(e), bad: true });
+      setFailure({ platform, text: String(e) });
     } finally {
       setBusy("");
     }
@@ -341,9 +343,9 @@ export function MailPlatformsSection() {
                     {t("mailPlatforms.remove")}
                   </Button>
                 )}
-                {said?.platform === p.platform && (
-                  <Text size="sm" c={said.bad ? "red" : "green"} data-testid={`${id}-said`}>
-                    {said.text}
+                {failure?.platform === p.platform && (
+                  <Text size="sm" c="red" data-testid={`${id}-failure`}>
+                    {failure.text}
                   </Text>
                 )}
               </FormFooter>

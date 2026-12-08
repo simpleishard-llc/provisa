@@ -61,14 +61,6 @@ const STANDING_TEXT: Readonly<Record<string, [number, string]>> = {
     1,
     "the token check's result, standing while the dataset picker it unlocked is open",
   ],
-  "components/admin/SparkClusterTab.tsx": [
-    1,
-    "a save or remove confirmation not yet moved to the toast: outside fix/success-toast-admin-tabs, reported to the lead",
-  ],
-  "components/admin/MailPlatformsSection.tsx": [
-    1,
-    "a save or remove confirmation not yet moved to the toast: outside fix/success-toast-admin-tabs, reported to the lead",
-  ],
 };
 
 /** Every opening <name ...> tag in a source, braces balanced so a JSX icon prop stays inside. */

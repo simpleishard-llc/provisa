@@ -25,6 +25,7 @@ import {
   type SparkClusterInUse,
 } from "../../api/sparkCluster";
 import { useAuth } from "../../context/AuthContext";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { FormFooter, FormLayout } from "../form/FormLayout";
 import { SparkClusterFields } from "../spark/SparkClusterFields";
 import {
@@ -62,7 +63,8 @@ export function SparkClusterTab() {
   const [kept, setKept] = useState(false);
   const [inUse, setInUse] = useState<SparkClusterInUse | null>(null);
   const [busy, setBusy] = useState("");
-  const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+  // A failed save, removal or test stays in place: the server's own words are what the reader acts on.
+  const [failure, setFailure] = useState("");
   const [error, setError] = useState("");
 
   const load = useCallback(() => {
@@ -93,11 +95,11 @@ export function SparkClusterTab() {
 
   const run = async (what: string, act: () => Promise<string>) => {
     setBusy(what);
-    setSaid(null);
+    setFailure("");
     try {
-      setSaid({ text: await act(), bad: false });
+      notifySuccess(await act());
     } catch (e) {
-      setSaid({ text: e instanceof Error ? e.message : String(e), bad: true });
+      setFailure(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy("");
     }
@@ -160,9 +162,9 @@ export function SparkClusterTab() {
                 {t("sparkCluster.remove")}
               </Button>
             )}
-            {said && (
-              <Text size="sm" c={said.bad ? "red" : "green"} data-testid="spark-cluster-said">
-                {said.text}
+            {failure && (
+              <Text size="sm" c="red" data-testid="spark-cluster-failure">
+                {failure}
               </Text>
             )}
           </FormFooter>
