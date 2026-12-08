@@ -456,8 +456,14 @@ if [ -n "$DEMO_NAME" ]; then
     echo "Named demo '$DEMO_NAME': bringing up its data stack (docker compose -f $_NAMED_DIR/docker-compose.yml up -d)..."
     docker compose -f "$_NAMED_DIR/docker-compose.yml" up -d --build
     if docker compose -f "$_NAMED_DIR/docker-compose.yml" config --services | grep -qx seeder; then
+      # `up -d` above already started the seeder; `wait` returns its exit code whether it is still
+      # running or already exited. An attached `up seeder` hangs on a seeder that exited first.
       echo "Named demo '$DEMO_NAME': waiting for its seeder (no-op if already seeded; can take a while on first run)..."
-      docker compose -f "$_NAMED_DIR/docker-compose.yml" up seeder
+      if ! docker compose -f "$_NAMED_DIR/docker-compose.yml" wait seeder; then
+        echo "Named demo '$DEMO_NAME': its seeder failed; its log follows." >&2
+        docker compose -f "$_NAMED_DIR/docker-compose.yml" logs seeder >&2
+        exit 1
+      fi
     fi
   fi
   # REQ-2016: the optional dependency groups the demo's demo.yaml names (extras:), synced for
