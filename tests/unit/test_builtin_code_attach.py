@@ -24,6 +24,7 @@ import pytest
 
 from provisa.codesource import attach, pgwire_sidecar
 from provisa.codesource.languages import ATTACHED_CODE_TYPES, BUILTIN_TYPES
+from provisa.codesource.manifest import Anonymous, Field, Scalar
 from provisa.federation import codehost_connectors
 from provisa.federation.clickhouse_connectors import ClickHouseCodeHostConnector
 from provisa.federation.codehost_connectors import (
@@ -135,6 +136,11 @@ def _table(source_type: str, **changed) -> dict:
     }
 
 
+def _row(*names: str) -> Anonymous:
+    """An export's row type: a field of each of ``names``, as its code declares it."""
+    return Anonymous(tuple(Field(n, Scalar("bigint"), True) for n in names))
+
+
 def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None):
     key = ("api-src", source_type, "list_pets")
     if connector is not None:
@@ -144,6 +150,7 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
             name="list_pets",
             kind="table",
             parameters=(SimpleNamespace(name="limit", required=False),),
+            returns=_row("id"),
         )
         prepared = SimpleNamespace(
             source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
@@ -342,6 +349,7 @@ def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint
         name="get_pet_by_id",
         kind="table",
         parameters=(SimpleNamespace(name="petId", required=True),),
+        returns=_row("id"),
     )
     connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
     table = _table(
@@ -363,3 +371,61 @@ def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint
     assert attach.parameters(state, [7, 8]) == {"_nf_limit"}
     # The plain list beside it stays attached.
     assert attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_a_registered_column_its_code_does_not_serve_is_not_attached(
+    source_type,
+):
+    """The demo's remote ``Schedule`` type holds ``employee``, an object, and no ``employee_id``;
+    the model registers ``schedules.employee_id`` read as ``employee_id: employee { id }``. The
+    built-in's code is written from the endpoint's schema, so its row -- the sidecar's catalog of
+    the table -- has no ``employee_id``, and every attached read of the registered column failed
+    (``Binder Error: Values list "schedules" does not have a column named "employee_id"``). Such a
+    table is no table the code serves: it is read through its endpoint path, which selects every
+    registered column as registered (``executor.with_registered_columns``)."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector)
+    schedules = SimpleNamespace(
+        name="schedules", kind="table", parameters=(), returns=_row("id", "employee")
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(schedules)
+    table = _table(
+        source_type,
+        id=9,
+        table_name="schedules",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {
+                "column_name": "employee_id",
+                "native_filter_type": None,
+                "gql_selection": "employee_id: employee { id }",
+            },
+        ],
+    )
+    state.tables.append(table)
+    assert not attach.attached(state, table)
+    assert not attach.builtin_serves_as_table(state, "api-src", "schedules")
+    # The plain list beside it, every registered column of which its row holds, stays attached.
+    assert attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(source_type):
+    """A registered column named as its row's field in another spelling (``petName`` for
+    ``pet_name``) is the same column of the sidecar's catalog, which names it in sql form."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector)
+    pets = SimpleNamespace(name="pets", kind="table", parameters=(), returns=_row("id", "petName"))
+    connector.dev_source("api-src").prepared.manifest.exports.append(pets)
+    table = _table(
+        source_type,
+        id=10,
+        table_name="pets",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {"column_name": "pet_name", "native_filter_type": None},
+        ],
+    )
+    state.tables.append(table)
+    assert attach.attached(state, table)

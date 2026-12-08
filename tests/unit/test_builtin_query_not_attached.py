@@ -28,6 +28,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 from provisa.api.data import materialization
 from provisa.codesource import attach
@@ -40,6 +41,7 @@ from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.replica_address import ReplicaRoutes
 from tests.sql_text import materialize_api_to_engine_cache
 from tests.unit.test_builtin_demo_attach_names import (
+    _DEMO_CONFIG,
     _graphql_manifest,
     _petstore_manifest,
     _registered,
@@ -102,8 +104,37 @@ def _served(manifest) -> set[str]:
     }
 
 
+#: The demo's registered tables of each built-in source holding a column its code's row does not
+#: (graphql-demo's ``schedules.employee_id``, read as ``employee_id: employee { id }`` from the
+#: endpoint's ``employee`` object): no table the sidecar serves, read through the endpoint path.
+_UNSERVED_COLUMNS = {"petstore-api": set(), "graphql-demo": {"schedules"}}
+
+
+def _registered_columns(source_id: str) -> dict[str, list[dict]]:
+    """The columns the demo registers for each table of ``source_id``, as ``state.tables`` rows
+    hold them, by table name (a name registered twice: each registration's columns)."""
+    from provisa.compiler.naming import apply_sql_name
+
+    config = yaml.safe_load(_DEMO_CONFIG.read_text())
+    out: dict[str, list[dict]] = {}
+    for t in config["tables"]:
+        if t["source_id"] != source_id:
+            continue
+        out.setdefault(apply_sql_name(t["table"]), []).extend(
+            {
+                "column_name": c["name"],
+                "native_filter_type": c.get("native_filter_type"),
+                "gql_selection": c.get("gql_selection"),
+            }
+            for c in t["columns"]
+        )
+    return out
+
+
 def _tables(source_id: str, source_type: str) -> list[dict]:
-    """The source's registered tables, as ``state.tables`` rows."""
+    """The source's registered tables, as ``state.tables`` rows, with the columns the demo
+    registers for them."""
+    columns = _registered_columns(source_id)
     return [
         {
             "id": i,
@@ -113,7 +144,7 @@ def _tables(source_id: str, source_type: str) -> list[dict]:
             "region": None,
             "cache_ttl": None,
             "arguments": None,
-            "columns": [{"column_name": "id", "native_filter_type": None}],
+            "columns": columns[name],
         }
         for i, name in enumerate(sorted(_registered(source_id)), start=1)
     ]
@@ -192,7 +223,7 @@ def test_only_a_builtins_table_exports_are_attached(demo_source):
     source_id, source_type, manifest = demo_source
     state = _state(source_id, source_type, _named_connector(source_id, source_type, manifest))
     attached = {t["table_name"] for t in state.tables if attach.attached(state, t)}
-    assert attached == _served(manifest) & _registered(source_id)
+    assert attached == (_served(manifest) & _registered(source_id)) - _UNSERVED_COLUMNS[source_id]
     assert not attached & _exports(manifest, QUERY)
 
 
@@ -229,7 +260,10 @@ def test_the_attach_walk_attempts_only_a_builtins_table_exports(demo_source):
     backend = _Backend(connector)
     with backend._walk_lock:
         complete = backend._walk_registry(state, state.config)
-    assert set(backend._runtime.attached) == _served(manifest) & _registered(source_id)
+    assert (
+        set(backend._runtime.attached)
+        == (_served(manifest) & _registered(source_id)) - _UNSERVED_COLUMNS[source_id]
+    )
     # The queries are skipped by design: no attach of them failed, and the walk is complete.
     assert complete
     assert not backend._failed
@@ -275,7 +309,7 @@ def _read(state, monkeypatch, table: dict) -> list[str]:
 def test_each_query_table_is_read_through_its_endpoint_path(demo_source, monkeypatch):
     source_id, source_type, manifest = demo_source
     state = _state(source_id, source_type, _named_connector(source_id, source_type, manifest))
-    served = _served(manifest)
+    served = _served(manifest) - _UNSERVED_COLUMNS[source_id]
     endpoint_read = set()
     for table in state.tables:
         reads = _read(state, monkeypatch, table)
@@ -286,3 +320,4 @@ def test_each_query_table_is_read_through_its_endpoint_path(demo_source, monkeyp
             assert reads == [table["table_name"]]
             endpoint_read.add(table["table_name"])
     assert endpoint_read >= _exports(manifest, QUERY) & _registered(source_id)
+    assert endpoint_read >= _UNSERVED_COLUMNS[source_id]
