@@ -90824,8 +90824,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     ''the query reads each hop as a nested level of the terms an edge reaches''. (Amended 2026-11-27 after verification. The hop-at-a-time read above is superseded by REQ-2174''s 2026-11-27 amendment, one root field with a reach filter.) (Amended 2026-12-07 by the maintainer, NO INTERNAL DOMAINS:) The Ontology View never draws the internal
     domains (meta, ops, ontology, entities) or their tables, columns and products, at any layer or preset and with
     the rest of the model shown. The domain filter holds for everything drawn, the rest of the model included:
-    a table outside the chosen domains is not drawn. (Amended 2026-12-07, maintainer accepted the recommended option, INTERNAL-ONLY TERMS:) A term whose every
-    grounding is in an internal domain is not drawn either.'
+    a table outside the chosen domains is not drawn.'
   use_case: >-
     An ontology of thousands of terms opens at once, and a search shows the terms it matches and
     what they touch, read by the server and exportable as the same query, rather than reading the
