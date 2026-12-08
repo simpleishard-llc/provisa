@@ -117,24 +117,25 @@ _lock = threading.Lock()
 _PREPARED: dict[tuple[str, str, str], Prepared] = {}
 #: REQ-2267: each dev-mode source the schema build named, by (engine, source type, organisation).
 _DEV: dict[tuple[str, str, str], dict[str, DevSource]] = {}
-#: REQ-2267: ``prepared -> (host an engine reaches the sidecar by, its port)``, starting it if it is
-#: not running. Set by provisa.codesource.pgwire_sidecar at import.
-_sidecar: Callable[[Any], tuple[str, int]] | None = None
+#: REQ-2267: ``(prepared, source type) -> (host an engine reaches the sidecar by, its port)``,
+#: starting it if it is not running. Set by provisa.codesource.pgwire_sidecar at import.
+_sidecar: Callable[[Any, str], tuple[str, int]] | None = None
 
 
-def register_sidecar(resolver: Callable[[Any], tuple[str, int]]) -> None:
+def register_sidecar(resolver: Callable[[Any, str], tuple[str, int]]) -> None:
     global _sidecar
     _sidecar = resolver
 
 
-def sidecar_endpoint(prepared: Any) -> tuple[str, int]:
-    """The (host, port) an engine dials for a dev-mode source's sidecar, started on demand."""
+def sidecar_endpoint(prepared: Any, source_type: str) -> tuple[str, int]:
+    """The (host, port) an engine dials for a dev-mode source of ``source_type``'s sidecar,
+    started on demand."""
     if _sidecar is None:
         raise RuntimeError(
             f"the pgwire sidecar of code source {prepared.source_id!r} cannot be started: "
             "provisa.codesource.pgwire_sidecar has not been imported in this process"
         )
-    return _sidecar(prepared)
+    return _sidecar(prepared, source_type)
 
 
 def is_dev(source: Any) -> bool:
@@ -231,7 +232,7 @@ class CodeHost:
         dev-mode source's sidecar (REQ-2267), started now if it is not running."""
         if is_dev(source):
             dev = self.dev_source(source.id)
-            host, port = sidecar_endpoint(dev.prepared)
+            host, port = sidecar_endpoint(dev.prepared, getattr(self, "source_type"))
             return Target(host, port, dev.schemas, None)
         if not self.identity_given():
             self.refuse_built(source)

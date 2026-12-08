@@ -46,7 +46,7 @@ def isolated(monkeypatch):
     the bound organisation."""
     asked: list = []
 
-    def _resolver(prepared):
+    def _resolver(prepared, _source_type):
         asked.append(prepared)
         return ("host.docker.internal", 15433)
 
@@ -211,7 +211,7 @@ def test_the_sidecar_module_is_how_an_engine_starts_a_sidecar(monkeypatch):
     # pgwire_sidecar registers its resolver at import: the attach starts the sidecar through it.
     monkeypatch.setattr(codehost_connectors, "_sidecar", None)
     with pytest.raises(RuntimeError, match="pgwire_sidecar has not been imported"):
-        codehost_connectors.sidecar_endpoint(_PREPARED)
+        codehost_connectors.sidecar_endpoint(_PREPARED, "python")
     pgwire_sidecar._register_engine_endpoint()  # what its import runs
     assert codehost_connectors._sidecar is pgwire_sidecar._engine_endpoint
 
