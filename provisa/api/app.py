@@ -2497,13 +2497,13 @@ async def _bind_region_stores(org_id: str, env: str, *, initialise: bool) -> Non
     from provisa.core.region_stores import bind_foreign_regions
 
     state._active_runtime().foreign_regions = await bind_foreign_regions(
-        org_id, env, state.model_db, pool_size=cp.pool_max, max_overflow=cp.max_overflow
+        org_id, env, state.model_db, pool_size=cp.pool_min, max_overflow=cp.max_overflow
     )
     state.model_db, state.tenant_db, state.record_db = await bind_region_stores(
         org_id,
         env,
         OrgStores(state.model_db, state.tenant_db, state.record_db),
-        pool_size=cp.pool_max,
+        pool_size=cp.pool_min,
         max_overflow=cp.max_overflow,
         schema_sql=(Path(__file__).parent.parent / "core" / "schema.sql").read_text(),
         initialise=initialise,
