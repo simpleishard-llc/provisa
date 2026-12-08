@@ -616,6 +616,18 @@ for i in $(seq 1 120); do
   sleep 2
 done
 
+# REQ-2387: the one-shot postgres-source-login service gives the source login its role and grants;
+# the app signs in as that login, so it starts only after the service exits 0. `up -d` above already
+# started it; `wait` returns its exit code whether it is still running or already exited.
+echo "Waiting for postgres-source-login (the source login's role and grants)..."
+# shellcheck disable=SC2086
+if ! docker compose $COMPOSE_FILES wait postgres-source-login; then
+  echo "postgres-source-login failed; its log follows." >&2
+  # shellcheck disable=SC2086
+  docker compose $COMPOSE_FILES logs postgres-source-login >&2
+  exit 1
+fi
+
 echo -n "Waiting for Trino"
 for i in $(seq 1 270); do
   TRINO_OK=$(docker inspect --format '{{.State.Health.Status}}' provisa-trino-1 2>/dev/null || echo "missing")
