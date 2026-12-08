@@ -313,6 +313,35 @@ async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
     assert missing.value.status_code == 404
 
 
+async def test_a_failed_refresh_answers_its_failure_by_name_with_its_scan_status(
+    plane, monkeypatch
+):
+    # REQ-2281: a refresh that fails is the entity's scan status (failed, with its error),
+    # answered by code, never a 500.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import EntityRefreshFailed, ScanBook, ScanStatus
+
+    term_id, _ids = plane
+    await _create(term_id)
+    book = ScanBook()
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def failing(names=None) -> bool:
+        book.statuses["party"] = ScanStatus(
+            "failed", "2026-12-08 10:00:00", (), "Table get_user_by_name does not exist", None
+        )
+        raise EntityRefreshFailed("party", "Table get_user_by_name does not exist")
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", failing)
+    with pytest.raises(ApiError) as failed:
+        await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert (failed.value.status_code, failed.value.code) == (422, "entity.refresh_failed")
+    assert failed.value.params["entity"] == "party"
+    assert "get_user_by_name" in failed.value.params["error"]
+    assert failed.value.params["scan"]["state"] == "failed"
+    assert failed.value.params["scan"]["refreshed_at"] == "2026-12-08 10:00:00"
+
+
 def _served_tables(ids: dict, *, mask_on: str | None = None) -> list[dict]:
     def column(table: str) -> dict:
         return {
@@ -448,6 +477,54 @@ async def test_a_link_its_row_rule_excludes_is_not_shown(plane, monkeypatch):
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {}
     assert out["hidden_count"] == 1
+
+
+async def test_the_references_of_a_never_built_entity_name_its_scan_state(plane, monkeypatch):
+    # REQ-2281: a never-built entity reads no links and says so by its scan status.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import ScanBook
+
+    term_id, ids = plane
+    await _create(term_id)
+
+    async def links(name, domains):
+        return []
+
+    async def governed(name, domains, role_id):
+        return []
+
+    monkeypatch.setattr(_entity_tables, "scan_book", ScanBook)
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(_entity_tables, "governed_links", governed)
+    monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
+    out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert out["references"] == {}
+    assert out["scan"]["state"] == "never"
+
+
+async def test_references_in_a_link_table_an_earlier_build_wrote_are_a_named_state(
+    plane, monkeypatch
+):
+    # REQ-2281: a link table lacking the columns a build writes now is answered by name, not 500.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import EntityLinksNotBuilt, ScanBook, ScanStatus
+
+    term_id, _ids = plane
+    await _create(term_id)
+    book = ScanBook()
+    book.statuses["party"] = ScanStatus("failed", "2026-12-08 10:00:00", (), "boom", None)
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def links(name, domains):
+        raise EntityLinksNotBuilt(name, "crm", ["rung", "rung_key_space"])
+
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    with pytest.raises(ApiError) as unbuilt:
+        await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert (unbuilt.value.status_code, unbuilt.value.code) == (409, "entity.links_not_built")
+    assert unbuilt.value.params["missing"] == "rung, rung_key_space"
+    assert unbuilt.value.params["scan"]["state"] == "failed"
+    assert unbuilt.value.params["scan"]["error"] == "boom"
 
 
 # -- groundings (REQ-2281, amended 2026-12-01) ------------------------------------------------------

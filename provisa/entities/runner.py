@@ -42,6 +42,7 @@ from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.build import (
+    LINK_COLUMNS,
     MAX_ROUNDS,
     BuildTargets,
     Resolution,
@@ -58,7 +59,17 @@ from provisa.entities.graph import (
     edge_statements,
     find_cycle,
 )
-from provisa.entities.sql_tree import and_all, col, delete, eq, in_list, lit, ordered, select
+from provisa.entities.sql_tree import (
+    and_all,
+    col,
+    delete,
+    drop,
+    eq,
+    in_list,
+    lit,
+    ordered,
+    select,
+)
 from provisa.entities.plans import DeclaredEdges, EdgePlan, EntityPlan, GroundedColumn
 from provisa.entities.references import Link, link_of, reference_links
 from provisa.entities.weights import NameWeight
@@ -129,6 +140,31 @@ class FuzzyMatchUnavailable(RuntimeError):
         )
 
 
+class EntityRefreshFailed(RuntimeError):
+    """REQ-2281: a refresh of entity ``entity_name`` that failed, answered by the entity's name and
+    the failure; its scan status records it (``failed``, with the error)."""
+
+    def __init__(self, entity_name: str, error: str) -> None:
+        super().__init__(f"refresh of entity {entity_name!r} failed: {error}")
+        self.entity_name = entity_name
+        self.error = error
+
+
+class EntityLinksNotBuilt(RuntimeError):
+    """REQ-2281: a link table of entity ``entity_name`` standing in the store without the columns
+    a build writes now (``missing``): it was written by an earlier build and no build has replaced
+    it since, so its links are not read until the entity is next built."""
+
+    def __init__(self, entity_name: str, domain_id: str, missing: list[str]) -> None:
+        super().__init__(
+            f"entity {entity_name!r} has no current build of its links in domain {domain_id!r}: "
+            f"its link table lacks {', '.join(missing)}; refresh the entity"
+        )
+        self.entity_name = entity_name
+        self.domain_id = domain_id
+        self.missing = missing
+
+
 class EntityStore(Protocol):
     """Where a refresh writes the hub and the link tables."""
 
@@ -147,6 +183,7 @@ class EntityStore(Protocol):
         select: exp.Query | None,
     ) -> None: ...
     async def exists(self, table: ServedTable) -> bool: ...
+    async def columns(self, table: ServedTable) -> list[str] | None: ...
 
 
 class _Addressed:
@@ -233,6 +270,20 @@ class EngineStore(_Addressed):
     async def exists(self, table: ServedTable) -> bool:
         address = self._address(table.schema_name, table.table_name)
         return await self._runtime.landed_table_exists(schema=address.schema, table=address.table)
+
+    async def columns(self, table: ServedTable) -> list[str] | None:
+        """``table``'s column names, None where it does not stand: what the engine answers to a
+        read of it that returns no row."""
+        if not await self.exists(table):
+            return None
+        probe = exp.Select(
+            expressions=[exp.Star()],
+            from_=exp.From(this=self.table(table.schema_name, table.table_name)),
+        ).limit(0)
+        result = await self._runtime.execute_engine(
+            self._runtime.engine_physical(probe), authorization=self._auth
+        )
+        return list(result.column_names)
 
 
 class BrokerStore(_Addressed):
@@ -328,6 +379,10 @@ class BrokerStore(_Addressed):
         columns = await asyncio.to_thread(self._broker.table_columns, address.schema, address.table)
         return columns is not None
 
+    async def columns(self, table: ServedTable) -> list[str] | None:
+        address = self._address(table.schema_name, table.table_name)
+        return await asyncio.to_thread(self._broker.table_columns, address.schema, address.table)
+
 
 # -- what a refresh records ------------------------------------------------------------------------
 
@@ -409,6 +464,25 @@ async def _run(store: EntityStore, statements: Iterable[exp.Expr]) -> None:
         await store.run(statement)
 
 
+async def missing_link_columns(store: EntityStore, table: ServedTable) -> list[str] | None:
+    """The columns a build writes (:data:`LINK_COLUMNS`) that link table ``table`` standing in the
+    store lacks; None where it does not stand."""
+    standing = await store.columns(table)
+    if standing is None:
+        return None
+    return [n for n, _ in LINK_COLUMNS if n not in standing]
+
+
+async def _replace_outdated_links(store: EntityStore, domains: Iterable[str]) -> None:
+    """REQ-2281: each of ``domains``' link tables standing without the columns a build writes now
+    is dropped, so the build writes it anew with them: a derived table, replaced (V1: no
+    migrations)."""
+    for domain_id in sorted(domains):
+        table = link_table(domain_id)
+        if await missing_link_columns(store, table):
+            await store.run(drop(_node(store, table)))
+
+
 async def _resolve(resolution: Resolution, store: EntityStore) -> None:
     statements: list[exp.Expr] | None = resolution.setup()
     while statements is not None:
@@ -443,6 +517,7 @@ async def refresh_plan(
             raise FuzzyMatchUnavailable(name)
         feeding = plan.domains
         stale = sorted(book.fed.get(name, set()) - feeding)
+        await _replace_outdated_links(store, feeding | set(stale))
         rebuilt: list[str] = []
         for domain_id in sorted(feeding):
             grounded = [g for g in plan.grounded if g.domain_id == domain_id]
@@ -652,8 +727,11 @@ async def read_links(store: EntityStore, entity_name: str, domains: list[str]) -
     out: list[Link] = []
     for domain_id in domains:
         table = link_table(domain_id)
-        if not await store.exists(table):
+        missing = await missing_link_columns(store, table)
+        if missing is None:
             continue
+        if missing:
+            raise EntityLinksNotBuilt(entity_name, domain_id, missing)
         rows = await store.read(
             _store_read(
                 store,
@@ -682,8 +760,11 @@ async def read_unmatched(store: EntityStore, entity_name: str, domains: list[str
     out: list[dict] = []
     for domain_id in domains:
         table = link_table(domain_id)
-        if not await store.exists(table):
+        missing = await missing_link_columns(store, table)
+        if missing is None:
             continue
+        if missing:
+            raise EntityLinksNotBuilt(entity_name, domain_id, missing)
         rows = await store.read(
             _store_read(
                 store,

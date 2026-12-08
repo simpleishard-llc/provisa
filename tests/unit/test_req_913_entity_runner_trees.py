@@ -107,6 +107,12 @@ class _Recorder:
     async def exists(self, table: Any) -> bool:
         return True
 
+    async def columns(self, table: Any) -> list[str]:
+        # Every table stands as the current build writes it (here: a link table's columns).
+        from provisa.entities.build import LINK_COLUMNS
+
+        return [n for n, _ in LINK_COLUMNS]
+
     async def read(self, statement: exp.Expr) -> list[tuple]:
         self.sent.append(statement)
         return self.rows
@@ -221,9 +227,12 @@ def _seam(runtime: Any, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     sent: list[str] = []
 
     async def execute_engine(statement: Any, **_kw: object) -> Any:
+        from provisa.entities.build import LINK_COLUMNS
+
         statement = runtime._statement(statement).text
         sent.append(statement)
-        return SimpleNamespace(rows=[])
+        # A link table stands with the columns a build writes now (runner.missing_link_columns).
+        return SimpleNamespace(rows=[], column_names=[n for n, _ in LINK_COLUMNS])
 
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
@@ -255,4 +264,5 @@ def test_the_runners_reads_read_no_text_at_the_engine_seam(monkeypatch, engine_n
     sent.clear()
     _refuse_parse(monkeypatch)
     asyncio.run(_every_read(store))
-    assert len(sent) == 6 * len(DOMAINS)
+    # Six reads, and the column probe of each link table read_links and read_unmatched read.
+    assert len(sent) == 8 * len(DOMAINS)
