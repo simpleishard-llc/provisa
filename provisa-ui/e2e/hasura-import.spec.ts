@@ -59,7 +59,12 @@ async function fieldFor(
 test("import Hasura's sample through the tab, then query it as the sample's user role", async ({
   page,
   request,
-}) => {
+}, testInfo) => {
+  // The domains are named per attempt: an import is a merge (REQ-1919), so a retry re-applies the
+  // same sources and tables into these new domains, and the "new domain" badge holds again.
+  const tag = `${Date.now().toString(36)}${testInfo.retry}`;
+  const music = `music${tag}`;
+  const geo = `geo${tag}`;
   await page.goto("/admin/import");
   await expect(page.getByRole("button", { name: "Choose file" })).toBeVisible({ timeout: 60_000 });
 
@@ -73,10 +78,10 @@ test("import Hasura's sample through the tab, then query it as the sample's user
   await page.getByTestId("import-source-database-default").fill("chinook");
   await page.getByTestId("import-source-username-default").fill("provisa");
   await page.getByTestId("import-source-password-default").fill("provisa");
-  // A new domain for the schema and one for the remote schema, both typed (none exists yet).
-  await page.getByTestId("import-domain-public").fill("music");
+  // A new domain for the schema and one for the remote schema, both typed (neither exists yet).
+  await page.getByTestId("import-domain-public").fill(music);
   await expect(page.getByTestId("import-domain-new-public")).toBeVisible();
-  await page.getByTestId("import-domain-countries").fill("geo");
+  await page.getByTestId("import-domain-countries").fill(geo);
   await page.getByTestId("import-reconvert").click();
   await expect(page.getByText("What this import produces")).toBeVisible({ timeout: 60_000 });
 
