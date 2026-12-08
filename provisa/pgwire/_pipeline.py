@@ -61,10 +61,12 @@ _tracer = _get_tracer(__name__)
 
 
 def _resolve_session_settings(sql: str, session_vars: dict[str, str], dialect: str) -> str:
-    """Resolve ``current_setting('provisa.<var>')`` to a SQL literal for engines
-    that lack the function (the federation engine). A missing var becomes NULL —
-    the RLS predicate then matches no rows, a safe deny-by-default. PostgreSQL
-    keeps native ``current_setting`` (fed by ``SET LOCAL``) and is untouched.
+    """Resolve ``current_setting('provisa.<var>')`` to a SQL literal on every route,
+    the direct PostgreSQL route included: nothing SETs the variable on a direct
+    connection, so native ``current_setting`` is never kept. A missing var becomes
+    NULL — the RLS predicate then matches no rows, a safe deny-by-default. The
+    request path resolves on the tree (:func:`resolve_settings`) before routing and
+    again at the compiled stage; this is the same resolution over SQL text.
     """
     # REQ-913: a statement naming no current_setting has no term to resolve, and a statement can
     # be large (a Cypher MATCH (n) is hundreds of KB): this check only spares reading it. What is
@@ -7170,10 +7172,11 @@ async def _route_compiled(
             lambda: _engine_form(_routed.copy() if _unchanged else _routed),
         )
         # REQ-041/402: RLS is added to the governed semantic SQL as a
-        # current_setting('provisa.<var>') predicate; PostgreSQL resolves it
-        # natively (SET LOCAL) but the federation engine has no such function.
-        # Resolve it to the session's literal value here at planning so it works
-        # regardless of the requesting query language.
+        # current_setting('provisa.<var>') predicate. The request's literal is already
+        # substituted on every route before routing (resolve_settings on the governed
+        # statement, REQ-1120/REQ-1682), so DIRECT lowers the resolved tree. The engine form
+        # is resolved here as well, so the federation engine (which has no current_setting)
+        # never receives the function, whatever the requesting query language.
         from provisa.core.request_context import session_vars_for
 
         _session_vars = session_vars_for(state.roles.get(role_id))  # REQ-1682
