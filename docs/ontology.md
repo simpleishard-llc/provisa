@@ -32,6 +32,16 @@ A foreign key works the same way. Every column of a declared relationship's many
 
 Provisa places key references by derivation alone, whenever a table syncs, a relationship changes, or a table's Class changes. You can't move a key column by hand, and the refusal names the column, its table and its Class. Ground a table on another term and its keys follow at once.
 
+### Identifier columns a Class claims
+
+A column with the identifier tag names an instance without being a declared key. `pets.name` is one: a pet's name identifies a pet, though two pets may share it. When a tagged column is neither a key nor a foreign key, any Class may claim it, from any table.
+
+Where it lands decides what it is. In one of the Class's own tables, the claimed column is an identifier of the Class. In any other table it is a ref to the Class: `visits.pet_name`, claimed by `pet`, says which pet a visit is about. The edit form labels each one **Identifier** or **Identifier ref**.
+
+To claim one, open the Class in the edit form and pick it under **Claim identifier columns**, which offers identifier-tagged columns only. **Move to term** beside an identifier column offers only Classes. Moving an untagged value column onto a Class is refused, naming the Class and its tables.
+
+Remove the identifier tag and the column leaves the Class. A Property can then hold it.
+
 ### The same entity in several tables
 
 Instances from different tables are distinct by default. Provisa derives same entity automatically for any relationship that is one-to-one, direct, identity kind, grounded on the same Class at both ends, and joined on a key of each table. You confirm the kind; the same-entity fact follows.
@@ -436,7 +446,7 @@ Approving, retiring and binding a term each change what reaches data. Before any
 
 - **Rename** the term to change its wording without moving its columns. A term's name must be unique within each of its domains; creating or renaming a term is refused only when another term with the same name already belongs to one of its domains. Two terms may carry the same name when they belong to different domains.
 - **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path—masks and redaction applied, none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
-- **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved.
+- **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved. A Class claims identifier-tagged columns instead, under **Claim identifier columns**, as [Identifier columns a Class claims](#identifier-columns-a-class-claims) describes.
 - **Ground tables** on a Class, or remove them.
 - **Mark PII** on a Property.
 - **Add a relationship**, choosing its type. Retype an existing edge in place instead of deleting and re-adding it.

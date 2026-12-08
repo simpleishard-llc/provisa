@@ -648,7 +648,11 @@ export function TermEditForm({
             {t("glossaryTab.classKeys")}
           </Text>
           <FormLayout>
-            <FormField size="long" help={t("glossaryTab.claimIdentifiersHint")}>
+            <FormField
+              size="long"
+              docs="ontology/#identifier-columns-a-class-claims"
+              help={t("glossaryTab.claimIdentifiersHint")}
+            >
               <MultiSelect
                 label={t("glossaryTab.claimIdentifiers")}
                 data={identifierClaims.map((o) => ({ value: o.value, label: o.label }))}
