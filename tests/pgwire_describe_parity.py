@@ -81,7 +81,7 @@ def describes_as(*columns: tuple[str, str]):
     the test's own ``govern_pgwire_plan`` double."""
     from provisa.pgwire._pipeline import _Described
 
-    async def _describe(sql, role_id, *, as_of=None):
+    async def _describe(sql, role_id, *, as_of=None, parsed=None):
         del sql, role_id
         return _Described(list(columns), None)
 
@@ -150,10 +150,12 @@ async def fetch_through_pgwire(
     state.multitenancy = False
     state.federation_engine = engine
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         return _engine_plan(sql)
 
-    async def _describe(text, role_id, *, as_of=None):
+    async def _describe(text, role_id, *, as_of=None, parsed=None):
         return _Described(registered_shape(text, registry), cast(Any, "governed"))
 
     async def _plan(held, params, wire_formats=None, *, deliver):

@@ -253,7 +253,7 @@ class TestDescribeWithoutExecuteDoesNotLeak:
             orig_close(self)
 
         async def _fake_govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
         ):
             del sql, role_id
             return EngineResult(rows=[(1,)], column_names=["v"])
@@ -298,7 +298,7 @@ class TestDescribeWithoutExecuteDoesNotLeak:
             orig_init(self, *args, **kwargs)
 
         async def _fake_govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
         ):
             del role_id
             executed.append(sql)
@@ -337,7 +337,7 @@ class TestAsyncpgBinaryTypeRoundTrip:
         state = _make_mock_state("admin", "none")
 
         async def _fake_govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
         ):
             del sql, role_id
             return EngineResult(rows=[(42,)], column_names=["n"], column_types=["int4"])
@@ -359,7 +359,7 @@ class TestAsyncpgBinaryTypeRoundTrip:
         state = _make_mock_state("admin", "none")
 
         async def _fake_govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
         ):
             del sql, role_id
             return EngineResult(rows=[(9_876_543_210,)], column_names=["n"], column_types=["int8"])

@@ -176,10 +176,12 @@ def live(pgwire: int):
         plan.exec_params = params or []
         return plan
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         return _plan_of(text, params)
 
-    async def _describe(text, role_id, *, as_of=None):
+    async def _describe(text, role_id, *, as_of=None, parsed=None):
         return _Described(
             registered_shape(text, _REGISTRY),
             ("governed", text),  # type: ignore[arg-type]

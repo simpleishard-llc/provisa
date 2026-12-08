@@ -55,7 +55,7 @@ def served(monkeypatch):
             return QueryResult(rows=[(1,), (2,)], column_names=["n"])  # a registered function's
         return types.SimpleNamespace(sql=sql)
 
-    async def _describe(sql, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
+    async def _describe(sql, role_id, *, as_of=None, parsed=None):  # noqa: ARG001  # pgwire's signature
         return types.SimpleNamespace(shape=None, governed=None)  # a write has no result columns
 
     def _verify(plan):

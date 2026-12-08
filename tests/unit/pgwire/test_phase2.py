@@ -177,7 +177,7 @@ class TestWireParamBinding:
         captured = {}
 
         async def _mock_pipeline(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
         ):
             captured["sql"] = sql
             captured["params"] = params

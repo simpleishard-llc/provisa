@@ -291,7 +291,9 @@ class TestProvisaSessionEngineStreaming:
             stamp=_mint_stamp(),
         )
 
-        async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        async def _govern(
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        ):
             captured["governed"] = sql
             return plan
 
@@ -352,7 +354,9 @@ class TestProvisaSessionEngineStreaming:
             stamp=None,
         )
 
-        async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        async def _govern(
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        ):
             return plan
 
         monkeypatch.setattr(_pipeline, "govern_pgwire_plan", _govern)
@@ -426,7 +430,9 @@ class TestPgwireDispatchHopCount:
             stamp=_mint_stamp(),
         )
 
-        async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        async def _govern(
+            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        ):
             return plan
 
         monkeypatch.setattr(_pipeline, "govern_pgwire_plan", _govern)
