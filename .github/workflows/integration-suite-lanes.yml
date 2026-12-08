@@ -440,7 +440,7 @@ jobs:
 
   cluster:
     name: cluster (helm on minikube)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: github.event_name != 'schedule' && needs.plan.outputs.cluster == 'true'
     runs-on: ubuntu-latest
     # Past tests/e2e/test_helm_minikube.py's per-test bound (CLUSTER_TEST_BOUND_S, the sum of its
@@ -478,6 +478,12 @@ jobs:
         with:
           phase: restore
 
+      # ... and the pgwire bundles the run's priming job staged, so its stage step fetches none.
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Install minikube and helm
         run: |
           curl -fsSLo minikube https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
@@ -505,6 +511,7 @@ jobs:
           build-contexts: |
             pyodide-downloads=${{ env.PROVISA_NOTEBOOK_DOWNLOADS }}
             duckdb-ext-wheels=${{ env.PROVISA_DUCKDB_EXT_WHEELS }}
+            pgwire-bundles=${{ env.PROVISA_PGWIRE_BUNDLES }}
           cache-from: type=gha,scope=cluster-provisa-image
           cache-to: type=gha,scope=cluster-provisa-image,mode=max
 
