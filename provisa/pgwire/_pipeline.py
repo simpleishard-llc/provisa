@@ -5942,6 +5942,7 @@ async def govern_batch_final_plan(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
+    parsed: Any = None,
 ) -> _Plan:
     """Govern+execute all but the LAST statement of a batch, and return the governed+stamped plan for
     the last statement — for Arrow/streaming surfaces (Flight SQL, airport) that render the final
@@ -5951,7 +5952,9 @@ async def govern_batch_final_plan(
     (see :func:`route_governed`). ``deliver``: the forced redirect the request asked for
     (REQ-1194), applied to the last statement -- the one whose result is answered. ``as_of``: the
     request's as-of time, a validated SQL timestamp literal (``mv.bitemporal.parse_as_of``): every
-    statement of the batch reads bitemporal views as of it (REQ-1163)."""
+    statement of the batch reads bitemporal views as of it (REQ-1163). ``parsed``: ``sql``'s tree
+    as written, read where it arrived (REQ-913): see :func:`govern_statement`; handed on only when
+    the batch is that one statement, its text unchanged."""
     from provisa.compiler.sql_rewrite import split_sql_statements
 
     if state is None:
@@ -5959,6 +5962,9 @@ async def govern_batch_final_plan(
     statements = split_sql_statements(sql)
     if not statements:
         raise ValueError("empty SQL batch")
+    if statements != [sql]:
+        # REQ-913: the tree was read from the whole text, not from the statement governed.
+        parsed = None
     for stmt in statements[:-1]:
         plan = await _govern_and_route(
             stmt, role_id, session_vars=session_vars, serve_cached=True, as_of=as_of
@@ -5971,6 +5977,7 @@ async def govern_batch_final_plan(
         serve_cached=serve_cached,
         deliver=deliver,
         as_of=as_of,
+        parsed=parsed,
     )
 
 
@@ -5983,9 +5990,10 @@ async def govern_batch_final_plan_with_fn(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
+    parsed: Any = None,
 ) -> _Plan | QueryResult:
     """``govern_batch_final_plan`` with the registered-function check folded into the SAME
-    coroutine (REQ-1887).
+    coroutine (REQ-1887). ``parsed``: see :func:`govern_batch_final_plan`.
 
     Matches pgwire's ``govern_pgwire_plan`` pattern (function-invocation check, then
     governance, in one dispatch) for the Flight SQL DIRECT route: a `SELECT fn(...)` ticket
@@ -6012,6 +6020,7 @@ async def govern_batch_final_plan_with_fn(
         serve_cached=serve_cached,
         deliver=deliver,
         as_of=as_of,
+        parsed=parsed,
     )
 
 
