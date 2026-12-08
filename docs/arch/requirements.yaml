@@ -84922,7 +84922,7 @@
     (amended 2026-10-15, lead ruling): rows a per-statement table keeps under their arguments (REQ-2003),
     and a response-cache entry reading only such tables, are kept for good. A per-statement table avoids
     contacting its source only for argument sets it has already kept; a new argument set still reads
-    the source.'
+    the source. (Amended 2026-12-08, accepted recommendation, API TABLES WAIT TOO:) A never-expiring API-backed table with no declared rows and no parameters follows the same rule as a database-backed one: before its replica has landed, a read waits on the requested or running build, and with no build pending it is refused by name (ReplicaNotLanded); it is never read live from its endpoint. A parameterized API table still reads a new argument set live. A kept-for-good table''s first landing in a store republishes the routes, so reads move to the replica at once.'
   use_case: 'A demo is built in CI against real Salesforce, ServiceNow and Jira accounts: its sources are registered
     with TTL -1, each table lands once, and the model plus the replica store are packaged into the demo template.
     Every visitor''s sandbox then reads only the replicas, with no credentials and no call to any live account.'
