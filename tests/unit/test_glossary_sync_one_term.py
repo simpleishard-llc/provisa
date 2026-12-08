@@ -137,7 +137,8 @@ async def test_a_resync_keeps_the_one_term(control_plane):
 
 
 @pytest.mark.asyncio
-async def test_a_nickname_is_suggested_an_attribute(control_plane):
+async def test_a_nickname_is_suggested_no_role(control_plane):
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): no grounding is an attribute.
     async with _conn(control_plane) as conn:
         await _breeds(conn)
         nickname = (
@@ -146,11 +147,7 @@ async def test_a_nickname_is_suggested_an_attribute(control_plane):
             )
         ).scalar_one()
         suggested = await _suggested(conn, [nickname])
-    assert suggested["nickname"] == {
-        "role": "attribute",
-        "key_space": "nickname",
-        "survivorship": "most_complete",
-    }
+    assert suggested["nickname"] is None
 
 
 async def _ground_to_breed(conn, table_id: int, column: str) -> int:
@@ -172,7 +169,7 @@ async def _ground_to_breed(conn, table_id: int, column: str) -> int:
 
 
 @pytest.mark.asyncio
-async def test_a_long_description_is_an_attribute_and_never_a_name(control_plane):
+async def test_a_long_description_is_never_a_name(control_plane):
     async with _conn(control_plane) as conn:
         table_id = await _breeds(conn)
         breed = await _ground_to_breed(conn, table_id, "description")
@@ -184,26 +181,19 @@ async def test_a_long_description_is_an_attribute_and_never_a_name(control_plane
                 )
             assert refused.value.code == "entity.prose_not_name"
             assert refused.value.params["column"] == "description"
-        await groundings.confirm_role(
-            conn,
-            table_id,
-            "description",
-            role="attribute",
-            key_space="description",
-            survivorship="most_complete",
-            by="s",
-        )
-    assert suggested["description"] == {
-        "role": "attribute",
-        "key_space": "description",
-        "survivorship": "most_complete",
-    }
+        # Nor an attribute (REQ-2281 amended 2026-12-07): an entity's attributes come from its term.
+        with pytest.raises(EntityRefused) as refused:
+            await groundings.confirm_role(
+                conn, table_id, "description", role="attribute", key_space="description", by="s"
+            )
+        assert refused.value.code == "entity.attribute_role_superseded"
+    assert suggested["description"] is None
 
 
 @pytest.mark.asyncio
 async def test_a_natural_language_column_is_never_a_name(control_plane):
-    # notes is description-like, an attribute by its name alone (REQ-1387 amended 2026-12-02), so
-    # label shows the tag turning a name into an attribute.
+    # notes is description-like, never a name by its name alone (REQ-1387 amended 2026-12-02), so
+    # label shows the tag turning a name into no role (REQ-2281 amended 2026-12-07).
     async with _conn(control_plane) as conn:
         table_id = await _breeds(conn)
         breed = await _ground_to_breed(conn, table_id, "label")
@@ -218,7 +208,7 @@ async def test_a_natural_language_column_is_never_a_name(control_plane):
                 object_key=f"column:{table_id}:label",
             )
         )
-        assert (await _suggested(conn, [breed]))["label"]["role"] == "attribute"
+        assert (await _suggested(conn, [breed]))["label"] is None
         with pytest.raises(EntityRefused) as refused:
             await groundings.confirm_role(
                 conn, table_id, "label", role="name", key_space=None, by="s"

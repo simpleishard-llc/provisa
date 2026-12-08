@@ -29,7 +29,6 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   key: false,
   role: null,
   key_space: null,
-  survivorship: null,
   separator: null,
   text_array: false,
   suggested: { role: "name", key_space: null },
@@ -51,7 +50,6 @@ describe("groundingChoice for an alias column", () => {
     expect(choiceFor(grounding({}), "alias")).toEqual({
       role: "alias",
       key_space: null,
-      survivorship: null,
       separator: null,
     });
   });
@@ -60,7 +58,6 @@ describe("groundingChoice for an alias column", () => {
     expect(cleanChoice({ role: "alias", key_space: "x", separator: " | " })).toEqual({
       role: "alias",
       key_space: null,
-      survivorship: null,
       separator: " | ",
     });
     expect(cleanChoice({ role: "alias", key_space: null, separator: "" }).separator).toBeNull();
@@ -88,7 +85,6 @@ describe("groundingChoice for an authoritative key (REQ-2281, amended 2026-12-03
     expect(choiceFor(grounding({ key: true }), "key")).toEqual({
       role: "key",
       key_space: null,
-      survivorship: null,
     });
     expect(cleanChoice({ role: "key", key_space: "x" }).key_space).toBeNull();
   });
@@ -109,8 +105,11 @@ describe("groundingChoice for a value-kind column (REQ-2281 amended 2026-12-05)"
     expect(rolesFor(valueKind(), [])).not.toContain("alias");
   });
 
-  it("always offers Attribute for a value-kind column", () => {
-    expect(rolesFor(valueKind(), [])).toContain("attribute");
+  it("never offers an attribute: an entity's attributes come from its term (amended 2026-12-07)", () => {
+    expect(rolesFor(valueKind(), [])).not.toContain("attribute");
+    expect(rolesFor(grounding({ data_type: "integer", integer: true }), [])).not.toContain(
+      "attribute",
+    );
   });
 
   it("offers Identifier when the org declares a kind, not when it declares none", () => {
@@ -124,11 +123,11 @@ describe("groundingChoice for a value-kind column (REQ-2281 amended 2026-12-05)"
     expect(rolesFor(valueKind(), [])).not.toContain("key");
   });
 
-  it("offers all roles for a non-value-kind text column", () => {
+  it("offers every grounding role for a non-value-kind text column", () => {
     const text = grounding({ value_kind: false, data_type: "varchar" });
     expect(rolesFor(text, [])).toContain("name");
     expect(rolesFor(text, [])).toContain("alias");
-    expect(rolesFor(text, [])).toContain("attribute");
+    expect(rolesFor(text, [])).not.toContain("attribute");
     expect(rolesFor(text, [])).toContain("identifier");
   });
 });

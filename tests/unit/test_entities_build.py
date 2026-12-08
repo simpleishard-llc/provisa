@@ -485,6 +485,20 @@ def test_an_attribute_survives_by_its_own_rule(con):
     assert (value, reason) == ("gold", "survivorship:most_recent")
 
 
+def test_an_attribute_observation_feeds_the_values_but_is_never_a_link(con):
+    # REQ-2281 (amended 2026-12-07): links record only what resolved a row; an attribute feeds
+    # survivorship and the values table.
+    con.execute("ALTER TABLE customers ADD COLUMN tier VARCHAR")
+    con.execute("UPDATE customers SET tier = 'gold'")
+    groundings = [
+        _g("crm", "customers", "email", "identifier", "email_address"),
+        _g("crm", "customers", "tier", "attribute", "tier", survivorship="most_complete"),
+    ]
+    _refresh(con, groundings)
+    assert [(k, v) for _key, k, v, _ref, _why in _values(con, "attribute")] == [("tier", "gold")]
+    assert {(t, c) for t, c, *_ in _links(con, "crm")} == {("customers", "email")}
+
+
 def test_one_attribute_stated_by_two_rules_is_refused_by_name():
     with pytest.raises(EntityRefused) as refused:
         Resolution(
@@ -1482,9 +1496,12 @@ def test_rung_1_an_identity_relationship_resolves_its_rows_and_no_later_rung_see
     ]
     _refresh(con, groundings)
     assert len(_hub(con)) == 2
-    links = {r[2]: r for r in _links(con, "crm")}
-    assert links["first"][3] != links["second"][3]
-    assert {r[5] for r in links.values()} == {"exact"}
+    # Each note is an attribute of its own person's hub row (an attribute is never a link,
+    # REQ-2281 amended 2026-12-07); each person's name links exactly.
+    notes = {v: key for key, _k, v, _ref, _why in _values(con, "attribute")}
+    assert notes["first"] != notes["second"]
+    assert {(r[1], r[5]) for r in _links(con, "crm")} == {("pname", "exact")}
+    assert {r[3] for r in _links(con, "crm")} == set(notes.values())
 
 
 def test_rung_2_a_crosswalk_ties_key_spaces_and_no_later_rung_sees_its_rows(con):

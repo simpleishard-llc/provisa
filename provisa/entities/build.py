@@ -73,8 +73,9 @@ never compared. A block holding more rows than the entity's block size limit is 
 whole: it is written, with its key, value and size, to each domain's blocks table that holds a row
 of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
 
-LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
-a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
+LINKS. Each source domain's link table holds each observation that resolved a row (its identifier,
+name and key groundings; amended 2026-12-07, an attribute observation is never a link: it feeds
+survivorship and the values table), with its hub key, a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
 row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
 another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
@@ -131,7 +132,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import KEY_ROLE, Entity, EntityRefused
+from provisa.entities.model import KEY_ROLE, LOCATOR_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
     add_column,
@@ -353,10 +354,8 @@ WEIGHT_COLUMNS: tuple[tuple[str, str], ...] = (
     ("merges", "BOOLEAN"),
 )
 
-#: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
-#: through which an identity relationship joins its rows to another source's. No grounding role:
-#: it joins rows and is never an entity value, a link or a hub row's value.
-LOCATOR = "locator"
+#: REQ-2281 (amended 2026-12-02): the observation role of a row locator (:data:`LOCATOR_ROLE`).
+LOCATOR = LOCATOR_ROLE
 
 #: REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
 #: declared, its value, how many rows it holds and the limit it passed.
@@ -604,7 +603,9 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             where=kept,
         )
 
-    by_column = {g.column_name: g for g in groundings}
+    # An alias column's grounding, by column: a column may also be an attribute of the entity
+    # (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM), observed once per role.
+    by_column = {g.column_name: g for g in groundings if g.role == "alias"}
     parts = [
         observed(
             g.column_name,
@@ -614,7 +615,9 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
             _observed_norm(entity, g),
             _negative(entity, g, col("raw_value")),
         )
-        for g in sorted(groundings, key=lambda g: g.column_name)
+        for g in sorted(groundings, key=lambda g: (g.column_name, g.role))
+        # A locator source's column is observed as its locator, below.
+        if g.role != LOCATOR
     ]
     # A row locator's value is compared as its text alone: equal values in one space are one row.
     parts.extend(
@@ -1781,6 +1784,11 @@ class Resolution:
             *self._final_labels(),
             create_as(self._t("row"), self._rows()),
         ]
+        # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a locator source's row is
+        # linked by its foreign identifier, the one value it observes (billing's customer_id).
+        located = [
+            lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
+        ]
         linked: exp.Query = query(
             _cs(
                 "o.entity",
@@ -1804,7 +1812,12 @@ class Resolution:
             ),
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
-            where=neq(c("o.role"), lit(LOCATOR)),
+            where=or_all(
+                [
+                    neq(c("o.role"), lit(LOCATOR)),
+                    *([in_values(c("o.source_ref"), located)] if located else []),
+                ]
+            ),
         )
         withheld = _not_withheld(self.exclusions)
         if withheld:
@@ -1814,7 +1827,14 @@ class Resolution:
             table = self.targets.link_table(d)
             out.extend(link_table_statements(table))
             out.append(delete(table.copy(), _is("entity", e.name)))
-            rows = query(names(LINK_COLUMNS), self._t("link"), where=_is("domain_id", d))
+            # REQ-2281 (amended 2026-12-07): a link records only what resolved its row. An
+            # attribute observation stays in the staged links, which survivorship and the values
+            # table read, and is never written to a domain's link table.
+            rows = query(
+                names(LINK_COLUMNS),
+                self._t("link"),
+                where=and_all([_is("domain_id", d), neq(c("role"), lit("attribute"))]),
+            )
             out.append(insert(table.copy(), LINK_COLUMNS, rows))
         out.extend(self._hub())
         out.extend(self._values())

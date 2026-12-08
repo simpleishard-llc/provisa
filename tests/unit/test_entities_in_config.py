@@ -56,13 +56,8 @@ ENTITY: dict[str, Any] = {
             "key_space": "email_address",
         },
         {"table": "customers", "column": "full_name", "role": "name"},
-        {
-            "table": "customers",
-            "column": "tier",
-            "role": "attribute",
-            "key_space": "tier",
-            "survivorship": "most_recent",
-        },
+        # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): no grounding is an attribute.
+        {"table": "customers", "column": "tier", "role": "alias"},
     ],
     "canonical": [{"table": "customers", "column": "full_name"}],
     "normalization": {
@@ -190,7 +185,7 @@ async def test_a_declared_entity_is_created_with_its_groundings_aliases_and_rule
         assert await _grounded(conn) == {
             ("customers", "full_name", "name", None, None),
             ("customers", "email", "identifier", "email_address", None),
-            ("customers", "tier", "attribute", "tier", "most_recent"),
+            ("customers", "tier", "alias", None, None),
             ("accounts", "holder", "name", None, None),
         }
         # Each grounded column's ref was moved to the entity's term, as a steward's move does.
@@ -270,6 +265,20 @@ async def test_an_unset_setting_is_written_back_as_unset(control_plane, monkeypa
             "entity 'party': Column 'tier'",
         ),
         ({"groundings": [ENTITY["groundings"][3]]}, "entity 'party':"),
+        (
+            {
+                "groundings": [
+                    *ENTITY["groundings"][:3],
+                    {
+                        "table": "customers",
+                        "column": "tier",
+                        "role": "attribute",
+                        "key_space": "tier",
+                    },
+                ]
+            },
+            "entity 'party': No grounding is an attribute",
+        ),
     ],
 )
 async def test_a_declaration_the_store_refuses_is_refused_by_name(
@@ -590,7 +599,7 @@ async def test_an_environment_tree_carries_the_entity_and_a_deploy_writes_it_bac
     assert [(g["column_name"], g["role"], g["term"]) for g in grounded] == [
         ("email", "identifier", "terms/party.yaml"),
         ("full_name", "name", "terms/party.yaml"),
-        ("tier", "attribute", "terms/party.yaml"),
+        ("tier", "alias", "terms/party.yaml"),
     ]
     assert all("table_id" not in g and "term_id" not in g for g in grounded)
 

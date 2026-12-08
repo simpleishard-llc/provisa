@@ -81,9 +81,7 @@ async def _ground(conn, term_id: int, table_id: int, column: str) -> None:
     )
 
 
-async def _entity_term(
-    conn, name: str = "party", role: str = "name", key_space=None, survivorship=None
-) -> int:
+async def _entity_term(conn, name: str = "party", role: str = "name", key_space=None) -> int:
     """A term grounded to customers.email in ``role``: what an entity is created from. The table
     declares its key, which locates its rows (REQ-2281 amended 2026-12-02)."""
     term_id = await _term(conn, name)
@@ -97,7 +95,6 @@ async def _entity_term(
         "email",
         role=role,
         key_space=key_space,
-        survivorship=survivorship,
         by="steward",
     )
     return term_id
@@ -160,17 +157,15 @@ async def test_a_term_with_no_name_or_identifier_grounding_is_refused_by_name(co
             await store.create_entity(conn, bare, by="steward")
         assert refused.value.code == "entity.term_without_name_or_identifier"
         assert refused.value.params["term"] == "vessel"
-        # An attribute is no entity value, and there is no surrogate role (REQ-2281 amended
-        # 2026-12-02): confirming one is refused by name.
+        # There is no surrogate role (REQ-2281 amended 2026-12-02), and no grounding is an
+        # attribute (amended 2026-12-07, ATTRIBUTES FROM THE TERM): confirming one is refused by
+        # name.
         with pytest.raises(EntityRefused) as refused:
             await _entity_term(conn, "cargo", role="surrogate")
         assert refused.value.code == "entity.no_surrogate"
-        carried = await _entity_term(
-            conn, "freight", role="attribute", key_space="email", survivorship="most_complete"
-        )
         with pytest.raises(EntityRefused) as refused:
-            await store.create_entity(conn, carried, by="steward")
-        assert refused.value.code == "entity.term_without_name_or_identifier"
+            await _entity_term(conn, "freight", role="attribute", key_space="email")
+        assert refused.value.code == "entity.attribute_role_superseded"
         # An unconfirmed grounding is no source either.
         unconfirmed = await _term(conn, "port")
         await _ground(conn, unconfirmed, await _table(conn, "ports"), "email")
@@ -544,9 +539,8 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
                 conn,
                 only["table_id"],
                 "email",
-                role="attribute",
-                key_space="email",
-                survivorship="most_complete",
+                role="alias",
+                key_space=None,
                 by="s",
             ),
         ):
@@ -564,7 +558,8 @@ async def test_the_last_name_or_identifier_grounding_cannot_be_removed_while_an_
 @pytest.mark.asyncio
 async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
     # REQ-2281 (amended 2026-12-02, supersedes the surrogate grounding role): the roles are name,
-    # identifier and attribute. The surrogate role is refused by name, and an integer key column
+    # identifier, alias and authoritative key; the attribute role is superseded (amended
+    # 2026-12-07). The surrogate role is refused by name, and an integer key column
     # is never a grounding in any of them (amended 2026-12-03: only as a keyed entity's
     # authoritative key, test_entities_keyed_store); an identifier names its kind, normalized.
     async with _conn(control_plane) as conn:
@@ -584,9 +579,8 @@ async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
                 conn,
                 table_id,
                 "id",
-                role="attribute",
-                key_space="id",
-                survivorship="most_complete",
+                role="identifier",
+                key_space="id_code",
                 by="s",
             )
         assert (refused.value.code, refused.value.params) == (
@@ -599,7 +593,7 @@ async def test_a_role_is_checked_and_there_is_no_surrogate_role(control_plane):
             ({"role": "name", "key_space": "x"}, "entity.bad_key_space"),
             ({"role": "identifier", "key_space": None}, "entity.identifier_without_kind"),
             ({"role": "identifier", "key_space": "Tax ID"}, "entity.bad_identifier_kind"),
-            ({"role": "attribute", "key_space": "tier"}, "entity.bad_attribute_rule"),
+            ({"role": "attribute", "key_space": "tier"}, "entity.attribute_role_superseded"),
         ):
             with pytest.raises(EntityRefused) as refused:
                 await groundings.confirm_role(conn, table_id, "tier", **bad, by="s")
@@ -647,6 +641,26 @@ async def test_a_stored_surrogate_grounding_is_read_as_unconfirmed_and_feeds_no_
         }
     assert (rows["party_ref"]["role"], rows["party_ref"]["key_space"]) == (None, None)
     assert sources == {("party_customers", "email")}
+
+
+@pytest.mark.asyncio
+async def test_a_text_grounding_of_a_narrower_term_makes_the_broader_term_an_entity(control_plane):
+    # REQ-2281 (amended 2026-12-01): an entity's sources are its term's groundings and those of
+    # every term that is a kind of it, so a name grounded on its narrower Class is its text
+    # grounding.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import glossary_term_edges
+
+    async with _conn(control_plane) as conn:
+        party = await _term(conn, "party")
+        customer = await _entity_term(conn, "customer")
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=customer, to_term_id=party, rel_type="KIND_OF"
+            )
+        )
+        assert await store.create_entity(conn, party, by="steward") == "party"
 
 
 @pytest.mark.asyncio
@@ -802,9 +816,8 @@ async def test_a_row_with_only_a_foreign_key_references_the_hub_row_through_its_
                 conn,
                 orders,
                 "customer_id",
-                role="attribute",
+                role="identifier",
                 key_space="customer_id",
-                survivorship="most_complete",
                 by="s",
             )
         rows = await groundings.term_groundings(conn, [term_id])
@@ -857,10 +870,9 @@ def test_a_role_is_suggested_from_the_column():
     assert groundings.suggest(
         {**row, "column_name": "name", "data_type": "varchar"}, None, key_rank=7, key=True
     ) == {"role": "name", "key_space": None}
-    # An integer code is no identifier of an unnamed kind.
-    assert groundings.suggest({**row, "column_name": "customer_code"}, None)["role"] == (
-        "attribute"
-    )
+    # An integer code is no identifier of an unnamed kind, and no grounding is an attribute
+    # (REQ-2281 amended 2026-12-07, ATTRIBUTES FROM THE TERM): it is suggested nothing.
+    assert groundings.suggest({**row, "column_name": "customer_code"}, None) is None
     assert groundings.suggest(
         {**row, "column_name": "customer_code", "data_type": "varchar"}, None
     ) == {"role": "identifier", "key_space": None}
@@ -870,13 +882,12 @@ def test_a_role_is_suggested_from_the_column():
         "key_space": "email_address",
     }
     assert groundings.suggest(email, None) == {"role": "name", "key_space": None}
-    assert groundings.suggest({**row, "column_name": "revenue", "data_type": "numeric"}, None) == {
-        "role": "attribute",
-        "key_space": "revenue",
-        "survivorship": "most_complete",
-    }
+    assert (
+        groundings.suggest({**row, "column_name": "revenue", "data_type": "numeric"}, None) is None
+    )
     # REQ-2281 (amended 2026-12-05): a varchar column whose name reads as a value kind
-    # (date, time, _at, _on, amount, count, etc.) is suggested attribute, never name.
+    # (date, time, _at, _on, amount, count, etc.) is never suggested a name; nor an attribute
+    # (amended 2026-12-07): it is suggested nothing.
     for name in (
         "start_date",
         "end_date",
@@ -892,27 +903,19 @@ def test_a_role_is_suggested_from_the_column():
         "order_total",
     ):
         result = groundings.suggest({**row, "column_name": name, "data_type": "varchar"}, None)
-        assert result is not None and result["role"] == "attribute", (
-            f"expected attribute for varchar {name!r}, got {result!r}"
-        )
+        assert result is None, f"expected no role for varchar {name!r}, got {result!r}"
     # A proper name column still suggests name.
     for name in ("legal_name", "display_name", "full_name", "label", "title"):
         result = groundings.suggest({**row, "column_name": name, "data_type": "varchar"}, None)
         assert result is not None and result["role"] == "name", (
             f"expected name for varchar {name!r}, got {result!r}"
         )
-    # A DATE-typed column is suggested attribute, not name.
-    assert groundings.suggest({**row, "column_name": "start_date", "data_type": "date"}, None) == {
-        "role": "attribute",
-        "key_space": "start_date",
-        "survivorship": "most_complete",
-    }
-    # A NUMERIC-typed column whose name has no special pattern is suggested attribute.
-    assert groundings.suggest({**row, "column_name": "score", "data_type": "numeric"}, None) == {
-        "role": "attribute",
-        "key_space": "score",
-        "survivorship": "most_complete",
-    }
+    # A DATE-typed column is suggested nothing, not name.
+    assert (
+        groundings.suggest({**row, "column_name": "start_date", "data_type": "date"}, None) is None
+    )
+    # A NUMERIC-typed column whose name has no special pattern is suggested nothing.
+    assert groundings.suggest({**row, "column_name": "score", "data_type": "numeric"}, None) is None
 
 
 def test_value_kind_column_is_flagged_in_with_suggestions():

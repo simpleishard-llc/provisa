@@ -137,6 +137,9 @@
     "hiddenEdges": "In domeinen die u niet kunt lezen: {{count}}",
     "saved": "Opgeslagen.",
     "savedRequested_one": "Opgeslagen. {{count}} rolwijziging is naar de stewards van het domein gestuurd.",
-    "savedRequested_other": "Opgeslagen. {{count}} rolwijzigingen zijn naar de stewards van hun domeinen gestuurd."
+    "savedRequested_other": "Opgeslagen. {{count}} rolwijzigingen zijn naar de stewards van hun domeinen gestuurd.",
+    "attributesTitle": "Attributen",
+    "attributesIntro": "Uit de term: de kolommen van de tabellen van zijn klassen behalve sleutels en identificatoren, elk genoemd naar de eigenschap die erin verankerd is. De waarde van elk attribuut wordt gekozen volgens zijn eigen regel.",
+    "noAttributes": "Geen: de term is een eigenschap of een concept, of zijn klassen hebben geen attribuutkolommen."
   }
 }

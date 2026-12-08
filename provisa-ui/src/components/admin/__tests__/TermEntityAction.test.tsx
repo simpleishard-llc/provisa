@@ -61,7 +61,6 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   key: false,
   role: null,
   key_space: null,
-  survivorship: null,
   separator: null,
   text_array: false,
   suggested: { role: "identifier", key_space: "email_address" },
@@ -83,7 +82,7 @@ const HEADCOUNT = grounding({
   column_name: "headcount",
   data_type: "integer",
   integer: true,
-  suggested: { role: "attribute", key_space: "headcount", survivorship: "most_complete" },
+  suggested: null,
 });
 const NAME = grounding({
   column_name: "full_name",
@@ -149,7 +148,6 @@ describe("TermEntityAction", () => {
     // not a source and is left out.
     expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
     expect(within(form).queryByTestId("term-entity-kind-1.id")).toBeNull();
-    expect(within(form).queryByTestId("term-entity-attribute-name-1.id")).toBeNull();
     expect(within(form).getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
     expect(within(form).getByTestId("term-entity-hidden")).toBeInTheDocument();
     await user.click(screen.getByTestId("term-entity-submit"));
@@ -162,7 +160,6 @@ describe("TermEntityAction", () => {
           column_name: "email",
           role: "identifier",
           key_space: "email_address",
-          survivorship: null,
           separator: null,
         },
         {
@@ -170,7 +167,6 @@ describe("TermEntityAction", () => {
           column_name: "full_name",
           role: "name",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
       ],
@@ -203,7 +199,6 @@ describe("TermEntityAction", () => {
     expect((await options(user, email)).map((o) => o.textContent)).toEqual([
       "Name",
       "Identifier",
-      "Attribute",
       "Alias",
       "Not a source",
     ]);
@@ -250,7 +245,6 @@ describe("TermEntityAction", () => {
           column_name: "id",
           role: "key",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
       ],
@@ -268,7 +262,6 @@ describe("TermEntityAction", () => {
     expect((await options(user, role)).map((o) => o.textContent)).toEqual([
       "Name",
       "Identifier",
-      "Attribute",
       "Alias",
       "Authoritative key",
       "Not a source",
@@ -281,10 +274,8 @@ describe("TermEntityAction", () => {
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
-    expect((await options(user, role)).map((o) => o.textContent)).toEqual([
-      "Attribute",
-      "Not a source",
-    ]);
+    // REQ-2281 (amended 2026-12-07): no grounding is an attribute.
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Not a source"]);
   });
 
   it("offers an integer column an identifier of a numeric code kind only", async () => {
@@ -294,11 +285,7 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
     const offered = await options(user, role);
-    expect(offered.map((o) => o.textContent)).toEqual([
-      "Identifier",
-      "Attribute",
-      "Not a source",
-    ]);
+    expect(offered.map((o) => o.textContent)).toEqual(["Identifier", "Not a source"]);
     await user.click(offered[0]);
     const kind = await screen.findByTestId("term-entity-kind-1.headcount");
     expect((await options(user, kind)).map((o) => o.textContent)).toEqual(["us_ssn US SSN"]);
@@ -334,7 +321,6 @@ describe("TermEntityAction", () => {
           column_name: "tax",
           role: "identifier",
           key_space: "tax_idnt",
-          survivorship: null,
           separator: null,
         },
       ],
@@ -349,7 +335,7 @@ describe("TermEntityAction", () => {
       column_name: "customer_id",
       data_type: "integer",
       integer: true,
-      suggested: { role: "attribute", key_space: "customer_id", survivorship: "most_complete" },
+      suggested: null,
       not_a_source: "foreign_key",
       references: {
         entity: "party",
@@ -376,7 +362,6 @@ describe("TermEntityAction", () => {
           column_name: "full_name",
           role: "name",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
       ],
@@ -411,7 +396,6 @@ describe("TermEntityAction", () => {
           column_name: "full_name",
           role: "name",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
         // The separator is a literal, sent as typed.
@@ -420,7 +404,6 @@ describe("TermEntityAction", () => {
           column_name: "aka",
           role: "alias",
           key_space: null,
-          survivorship: null,
           separator: "; ",
         },
       ],
@@ -455,7 +438,6 @@ describe("TermEntityAction", () => {
           column_name: "full_name",
           role: "name",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
         {
@@ -463,7 +445,6 @@ describe("TermEntityAction", () => {
           column_name: "akas",
           role: "alias",
           key_space: null,
-          survivorship: null,
           separator: null,
         },
       ],

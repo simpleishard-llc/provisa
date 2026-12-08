@@ -1450,6 +1450,10 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL 
 -- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
     CONSTRAINT entities_kind_check CHECK (kind IN ('resolved', 'keyed'));
+-- REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an entity's attributes come from its
+-- term, never from its groundings; the survivorship rule a steward chose per attribute,
+-- {attribute name: rule}, an attribute absent taking most_complete.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT NULL DEFAULT '{}';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is

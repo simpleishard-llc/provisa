@@ -71,7 +71,7 @@ async def test_the_customer_entity_spans_crm_billing_and_gleif(loaded):
     assert {
         ("customers", "customer_name", "name", None),
         ("customers", "lei", "identifier", "lei"),
-        ("accounts", "customer_id", "attribute", "customer_id"),
+        ("accounts", "customer_id", "locator", None),
         ("gleif_entities", "lei", "identifier", "lei"),
         ("gleif_entities", "legal_name", "name", None),
         ("gleif_parents", "child_lei", "identifier", "lei"),
@@ -256,7 +256,7 @@ async def test_each_crm_record_stays_its_own_customer_after_a_first_start(
         await _first_start(conn, con)
         held = await groundings.entity_sources(conn, "customer")
         plans = await load_plans(conn, table_ref)
-    assert ("accounts", "customer_id", "attribute") in {
+    assert ("accounts", "customer_id", "locator") in {
         (g["table_name"], g["column_name"], g["role"]) for g in held
     }
     store = EngineStore(FakeRuntime(con), catalog=None, reason="test")

@@ -139,6 +139,9 @@
     "savedRequested_one": "Salvato. {{count}} modifica di ruolo è stata inviata agli steward del suo dominio.",
     "savedRequested_other": "Salvato. {{count}} modifiche di ruolo sono state inviate agli steward dei loro domini.",
     "linkCount_many": "{{count}} di collegamenti",
-    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini."
+    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
+    "attributesTitle": "Attributi",
+    "attributesIntro": "Dal termine: le colonne delle tabelle delle sue classi tranne chiavi e identificatori, ciascuna denominata dalla proprietà ancorata in essa. Il valore di ogni attributo è scelto dalla propria regola.",
+    "noAttributes": "Nessuno: il termine è una proprietà o un concetto, oppure le sue classi non hanno colonne di attributo."
   }
 }

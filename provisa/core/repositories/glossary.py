@@ -3243,6 +3243,12 @@ async def term_column_count(conn: "Connection", term_id: int) -> int:
     ).scalar_one()
 
 
+async def foreign_identifiers(conn: "Connection", table_id: int) -> dict[str, int]:
+    """Each foreign identifier of ``table_id`` -- a column referring to another table's rows by a
+    declared relationship (:func:`_references`) -- with the table it refers to."""
+    return await _references(conn, table_id)
+
+
 async def is_key_column(conn: "Connection", table_id: int, column_name: str) -> bool:
     """Whether the column's ref is placed on a Class by derivation (REQ-2141): an identifier of
     its table (:func:`table_identifiers`, amended 2026-12-07) or a declared foreign key."""

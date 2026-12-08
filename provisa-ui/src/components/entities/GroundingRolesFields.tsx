@@ -9,15 +9,15 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a term's groundings, each with its role to confirm -- name,
-// identifier or attribute, or none (the grounding feeds nothing). An identifier names its
-// kind, an attribute its name and the survivorship rule that chooses it. Make an entity starts each
+// identifier, alias or authoritative key, or none (the grounding feeds nothing). An identifier
+// names its kind. No grounding is an attribute (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an
+// entity's attributes come from its term. Make an entity starts each
 // row at its confirmed role, else the one suggested from the column; the entity's edit form starts
 // each at its confirmed role.
 //
 // Amended 2026-12-02: there is no surrogate role; a row is located by its table's key. The roles
 // offered follow the column's type: an integer key column is offered none (it locates its table's
-// rows), another integer column is an attribute, and an identifier only of a declared numeric code
-// kind. An identifier's kind is chosen from the org's known kinds, near matches first, or a new kind
+// rows), another integer column is an identifier only of a declared numeric code kind. An identifier's kind is chosen from the org's known kinds, near matches first, or a new kind
 // is created, normalized (lowercase, underscores). A foreign-key column takes no role: it is shown
 // read-only as referencing its entity through its relationship.
 //
@@ -29,8 +29,6 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Text, TextInput } from "@mantine/core";
 import {
-  ENTITY_SURVIVORSHIP,
-  type EntitySurvivorship,
   type GroundingRole,
   type GroundingRoleChoice,
   type IdentifierKind,
@@ -212,34 +210,6 @@ export function GroundingRolesFields({
                   value={choice.separator ?? ""}
                   onChange={(e) => onChange(key, { ...choice, separator: e.currentTarget.value })}
                   data-testid={`${testPrefix}-separator-${key}`}
-                />
-              </FormField>
-            )}
-            {choice !== null && choice.role === "attribute" && (
-              <FormField size="medium" hint={t("groundingRoles.attributeHelp")}>
-                <TextInput
-                  label={t("groundingRoles.attributeLabel")}
-                  value={choice.key_space ?? ""}
-                  onChange={(e) => onChange(key, { ...choice, key_space: e.currentTarget.value })}
-                  data-testid={`${testPrefix}-attribute-name-${key}`}
-                />
-              </FormField>
-            )}
-            {choice !== null && choice.role === "attribute" && (
-              <FormField size="medium">
-                <Select
-                  label={t("groundingRoles.survivorshipLabel")}
-                  data={ENTITY_SURVIVORSHIP.map((s) => ({
-                    value: s,
-                    label: t(`entitiesPage.survivorship.${s}`),
-                  }))}
-                  value={choice.survivorship ?? null}
-                  allowDeselect={false}
-                  onChange={(v) =>
-                    v !== null &&
-                    onChange(key, { ...choice, survivorship: v as EntitySurvivorship })
-                  }
-                  data-testid={`${testPrefix}-survivorship-${key}`}
                 />
               </FormField>
             )}
