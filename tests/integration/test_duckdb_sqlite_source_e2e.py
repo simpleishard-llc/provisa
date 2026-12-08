@@ -82,3 +82,22 @@ async def test_sqlite_source_queryable_over_graphql_on_duckdb(duckdb_sqlite_serv
     first = rows[0]
     # GraphQL-shaped result — keyed by the camelCase field names, not raw SQL columns.
     assert {"petId", "userId", "status"} <= set(first)
+
+
+async def test_sqlite_time_column_compares_as_a_timestamp(duckdb_sqlite_server):
+    # The file declares submitted_at TIMESTAMP and the config registers it timestamp, so a filter
+    # compares instants, not text: '2025-10-20 09:30:00' (inquiry 17) is on or after
+    # 2025-10-20T00:00:00, which a varchar comparison (' ' sorts before 'T') would drop.
+    async with httpx.AsyncClient(base_url=duckdb_sqlite_server.base_url, timeout=60.0) as client:
+        resp = await client.post(
+            "/data/graphql",
+            json={
+                "query": '{ inquiries(where: {submittedAt: {gte: "2025-10-20T00:00:00"}}, '
+                "order_by: [{id: asc}]) { id submittedAt } }"
+            },
+        )
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert "errors" not in body or not body["errors"], body
+    assert [r["id"] for r in body["data"]["inquiries"]] == [14, 17, 21]

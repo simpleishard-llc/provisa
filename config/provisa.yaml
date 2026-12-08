@@ -874,7 +874,7 @@ tables:
     - data_steward
   - description: When the customer record was created
     name: created_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - pet_analyst
     - data_steward
@@ -924,7 +924,7 @@ tables:
     - data_steward
   - description: When the inquiry was submitted
     name: submitted_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - pet_analyst
     - data_steward
