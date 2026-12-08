@@ -69,6 +69,7 @@ def _risk_table() -> dict:
         "schema_name": "model",
         "table_name": "churn_risk",
         "cache_ttl": 0,
+        "arguments": None,
         "columns": [
             _param("customer_id", "integer", True),
             _param("email", "varchar", True),

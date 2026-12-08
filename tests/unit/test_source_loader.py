@@ -139,7 +139,7 @@ async def test_make_openapi_loader_calls_and_flattens(monkeypatch):
 
         return ApiAnswer([{"data": [{"id": 1}, {"id": 2}]}])
 
-    def _fake_flatten(page, root, columns, normalizer):
+    def _fake_flatten(page, root, columns, normalizer, *, json_values):
         return list(page[root])  # trivial: root points at the row list
 
     monkeypatch.setattr("provisa.api_source.caller.call_api", _fake_call_api)

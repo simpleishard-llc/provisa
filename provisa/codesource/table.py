@@ -143,11 +143,27 @@ def cache_arguments(table: dict, given: dict | None) -> dict[str, str]:
 
 
 def call_arguments(table: dict, export: Any, given: dict | None) -> tuple[list, list[str]]:
-    """The function's arguments in its declared order, and their names: a value the read gives,
-    else absent. ``export`` is the manifest's entry for the function."""
+    """The function's arguments in its declared order, and their names: a value the read gives
+    or the table fixes (REQ-2061), else absent. ``export`` is the manifest's entry for the
+    function."""
     from provisa.codesource.worker import ABSENT
+    from provisa.compiler.naming import apply_sql_name
 
     values = {name: value for name, (value, _) in _arguments(table, given).items()}
+    # REQ-2061: the table's fixed arguments are given on every call; a fixed argument is never a
+    # parameter of the table (Table._validate_arguments), so no read gives it. The store holds
+    # None for a table that fixes none (repositories.table: ``dict(table.arguments) or None``).
+    fixed = {apply_sql_name(k): v for k, v in (table["arguments"] or {}).items()}
+    unknown = sorted(set(fixed) - {apply_sql_name(p.name) for p in export.parameters})
+    if unknown:
+        raise CodeTableRefused(
+            table["table_name"],
+            f"it fixes argument(s) {', '.join(unknown)} its function {export.name!r} does not "
+            f"take (it takes {', '.join(p.name for p in export.parameters) or 'none'})",
+        )
+    for p in export.parameters:
+        if apply_sql_name(p.name) in fixed:
+            values[p.name] = fixed[apply_sql_name(p.name)]
     args = [ABSENT if values.get(p.name) is None else values[p.name] for p in export.parameters]
     return args, [p.name for p in export.parameters]
 

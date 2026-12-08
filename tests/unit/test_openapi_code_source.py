@@ -172,7 +172,7 @@ def _table(manifest, name: str) -> dict:
     columns = [
         {**c, "column_name": c["name"]} for c in declared_columns(manifest, manifest.export(name))
     ]
-    return {"table_name": name, "source_id": "pets-src", "columns": columns}
+    return {"table_name": name, "source_id": "pets-src", "columns": columns, "arguments": None}
 
 
 # -- what the existing OpenAPI source offers for the fixture spec ----------------------------------
@@ -558,7 +558,7 @@ async def test_a_read_cut_at_max_pages_carries_the_warning_handle_api_query_give
         return None
 
     monkeypatch.setattr(caller, "call_api", call_api)
-    monkeypatch.setattr(caller, "answer_rows", lambda _endpoint, _answer: (PETS, cut))
+    monkeypatch.setattr(caller, "answer_rows", lambda _endpoint, _answer, **_kw: (PETS, cut))
     openapi = oc.OpenAPICode.load(code.directory)
 
     async def served() -> tuple[list, list]:

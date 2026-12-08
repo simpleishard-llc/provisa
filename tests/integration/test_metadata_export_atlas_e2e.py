@@ -201,10 +201,11 @@ async def test_republishing_lands_the_same_catalog_state(published):
     (again,) = (await client.post("/admin/syncing/publish")).json()["entries"]
     assert again["ok"], refused(again)
     # Entities are upserted and counted on every publish; a term assignment is counted when it
-    # is added, so the second publish, finding all five in place, adds none.
-    # REQ-1387 (amended 2026-12-01): name-like columns (customers.name) fold onto the class term,
-    # so the "customer" Property also grounds customers.name — five assignments total.
-    assert first["published"]["term_assignment"] == 5
+    # is added, so the second publish, finding all six in place, adds none.
+    # REQ-2141 TABLE PROPOSALS: order on orders and its key orders.id; customer, the Class the
+    # keyed customers table proposes, on customers, its key customers.id, the foreign key
+    # orders.customer_id and the name customers.name (REQ-1387) -- six assignments.
+    assert first["published"]["term_assignment"] == 6
     assert again["published"] == {
         k: v for k, v in first["published"].items() if k != "term_assignment"
     }
@@ -236,19 +237,20 @@ async def test_no_rule_body_is_stored_in_the_external_catalog(published):
 
 
 async def test_provisa_assigns_its_terms_as_semantic_assignments_it_sourced(published):
-    """REQ-1389 (amended): the Class term is assigned to the table it grounds and to its key
-    column, the Property term to its columns, each an AtlasGlossarySemanticAssignment whose
-    source is Provisa.
-    REQ-1387 (amended 2026-12-01): name-like columns fold onto the class term; customers.name
-    normalizes to "customer" in its table context, so the Property grounds three columns."""
+    """REQ-1389 (amended): each Class term is assigned to the table it grounds and to the
+    columns whose refs it holds, each an AtlasGlossarySemanticAssignment whose source is Provisa.
+    REQ-2141 TABLE PROPOSALS, KEYS ON THE CLASS: the keyed customers table proposes the customer
+    Class, which holds its key customers.id and the foreign key orders.customer_id; REQ-1387
+    (amended 2026-12-01) folds the name customers.name onto it too."""
     orders = await _entity("provisa_table", ORDERS)
     orders_id = await _entity("provisa_column", f"{_ORDERS}.id@{CLUSTER}")
     customer_id = await _entity("provisa_column", f"{_ORDERS}.customer_id@{CLUSTER}")
     customers_id = await _entity("provisa_column", f"{SOURCE}.{SCHEMA}.customers.id@{CLUSTER}")
     customers_name = await _entity("provisa_column", f"{SOURCE}.{SCHEMA}.customers.name@{CLUSTER}")
+    customers = await _entity("provisa_table", CUSTOMERS)
     for term, entities in (
         (CLASS_TERM, [orders, orders_id]),
-        (GLOSSARY_TERM, [customer_id, customers_id, customers_name]),
+        (GLOSSARY_TERM, [customers, customers_id, customer_id, customers_name]),
     ):
         found = await _entity("AtlasGlossaryTerm", f"{term}@{_glossary_qn(ORG)}")
         assigned = found["relationshipAttributes"]["assignedEntities"]

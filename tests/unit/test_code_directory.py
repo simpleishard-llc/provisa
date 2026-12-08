@@ -133,6 +133,6 @@ async def test_saving_a_directory_source_pins_no_hash(roots, monkeypatch):
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     mapping = _mapping(roots / "rates")
-    assert await registration.record_code("rates", "python", mapping) is None
+    assert await registration.record_code("rates", "python", mapping, base_url=None) is None
     assert "content_hash" not in mapping
     assert registration.unpinned({"rates": {"type": "python", "mapping": mapping}}) == []

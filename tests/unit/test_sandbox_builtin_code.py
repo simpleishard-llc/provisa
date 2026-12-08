@@ -83,6 +83,7 @@ async def _saved_mapping(tmp_path, url: str) -> dict:
         url,
         _context(tmp_path, _TEMPLATE),
         GraphQLRemoteConfig(),
+        base_url=None,
     )
     assert mapping["code"] == {"kind": "builtin"}
     return mapping
@@ -160,7 +161,12 @@ async def test_a_template_rebuilt_on_a_fresh_folder_prepares_its_builtin_source(
         connector = DuckDBCodeHostConnector("graphql_remote")
         state = SimpleNamespace(
             runtime_sources={
-                _SOURCE: {"type": "graphql_remote", "mapping": kept, "path": remote.url}
+                _SOURCE: {
+                    "type": "graphql_remote",
+                    "mapping": kept,
+                    "path": remote.url,
+                    "base_url": None,
+                }
             },
             federation_engine=SimpleNamespace(
                 engine=SimpleNamespace(scan_connectors={"graphql_remote": connector})
@@ -262,7 +268,9 @@ def _booting(tmp_path, monkeypatch, mapping: dict, url: str, model_db=None):
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: _TEMPLATE)
     connector = DuckDBCodeHostConnector("graphql_remote")
     state = SimpleNamespace(
-        runtime_sources={_SOURCE: {"type": "graphql_remote", "mapping": mapping, "path": url}},
+        runtime_sources={
+            _SOURCE: {"type": "graphql_remote", "mapping": mapping, "path": url, "base_url": None}
+        },
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(scan_connectors={"graphql_remote": connector})
         ),

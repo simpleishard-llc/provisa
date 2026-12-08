@@ -112,7 +112,7 @@ def _saved(tmp_path, spec: dict, mapping: dict | None = None) -> oc.OpenAPICode:
     path = tmp_path / "spec.json"
     path.write_text(json.dumps(spec))
     directory = tmp_path / "code"
-    _openapi_code(directory, "vendor-src", str(path), mapping or {})
+    _openapi_code(directory, "vendor-src", str(path), mapping or {}, None)
     return oc.OpenAPICode.load(directory)
 
 

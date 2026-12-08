@@ -158,7 +158,9 @@ class TestBuiltinCodeWrite:
 
     async def _write(self) -> None:
         ctx = SimpleNamespace(org_id="acme")
-        await builtin.write("pets-src", "openapi", {}, "spec.json", ctx, None)  # type: ignore[arg-type]
+        await builtin.write(  # type: ignore[arg-type]
+            "pets-src", "openapi", {}, "spec.json", ctx, None, base_url=None
+        )
 
     async def test_a_refusal_by_name_is_raised_as_it_is(self, writing):
         failure = BundleRefused(

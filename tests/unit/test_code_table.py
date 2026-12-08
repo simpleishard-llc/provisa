@@ -81,6 +81,7 @@ def _orders_table(**changed) -> dict:
         "table_name": "orders",
         "source_id": "orders-src",
         "query_template": None,
+        "arguments": None,  # REQ-2061: as the store holds a table that fixes none
         "columns": [
             _column("id", "bigint"),
             _column("placed", "timestamp"),
@@ -245,6 +246,25 @@ def test_arguments_go_in_declared_order_and_one_left_out_is_absent(manifest):
     }
 
 
+def test_a_fixed_argument_is_given_on_every_call(manifest):
+    # REQ-2061: the table fixes since; a read gives customer_id, and since is the fixed value.
+    table = _orders_table(
+        arguments={"since": "2026-01-01T00:00:00"},
+        columns=[c for c in _orders_table()["columns"] if c["column_name"] != "_nf_since"],
+    )
+    args, names = code_table.call_arguments(
+        table, manifest.export("orders"), {"customer_id": "acme"}
+    )
+    assert names == ["customer_id", "since"]
+    assert args == ["acme", "2026-01-01T00:00:00"]
+
+
+def test_a_fixed_argument_its_function_does_not_take_is_refused(manifest):
+    table = _orders_table(arguments={"region": "emea"})
+    with pytest.raises(CodeTableRefused, match="region"):
+        code_table.call_arguments(table, manifest.export("orders"), {"customer_id": "acme"})
+
+
 def test_a_code_table_is_read_by_provisa_and_landed():
     from provisa.api.data.materialization import is_native_read
 
@@ -319,10 +339,10 @@ async def test_saving_a_code_source_records_the_content_hash_of_its_code(monkeyp
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     mapping = {"code": {"kind": "upload", "upload": "u1"}, "content_hash": "stale"}
-    assert await registration.record_code("orders-src", "python", mapping) is None
+    assert await registration.record_code("orders-src", "python", mapping, base_url=None) is None
     assert "content_hash" not in seen["mapping"]  # pinned afresh, not checked against the old
     assert mapping["content_hash"] == "fresh-hash"
-    assert await registration.record_code("pg", "postgresql", {}) is None
+    assert await registration.record_code("pg", "postgresql", {}, base_url=None) is None
 
 
 class _Model:
@@ -474,7 +494,7 @@ async def test_code_that_cannot_be_used_refuses_the_save_by_name(monkeypatch):
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     refused = await registration.record_code(
-        "orders-src", "python", {"code": {"kind": "upload", "upload": "u"}}
+        "orders-src", "python", {"code": {"kind": "upload", "upload": "u"}}, base_url=None
     )
     assert refused is not None and not refused.success
     assert refused.code == "codesource.no_lockfile"
