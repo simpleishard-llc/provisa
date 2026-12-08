@@ -201,3 +201,34 @@ def test_the_loader_is_wired_where_the_engine_cannot_attach_motherduck():
         )
     )
     assert "motherduck" not in build_adapter_loaders(state, attached)
+
+
+# REQ-1998: a MotherDuck share cannot land through the Postgres endpoint (the connection opens
+# the source's database alone, attach_mode=single, which refuses a share), so a source pointed at
+# one is refused by name when it is registered.
+@pytest.mark.parametrize("database", ["_share/x", "md:_share/x", "_share/shared_db/0a1b2c3d"])
+def test_a_source_pointed_at_a_share_is_refused_at_registration(database):
+    from pydantic import ValidationError
+
+    from provisa.core.models import Source
+
+    with pytest.raises(ValidationError) as refused:
+        Source(id="md", type="motherduck", database=database, password=TOKEN)
+    said = str(refused.value)
+    assert repr(database) in said
+    assert "share" in said
+    assert "attach_mode=single" in said
+    assert TOKEN not in said
+
+
+def test_an_ordinary_motherduck_database_is_registered():
+    from provisa.core.models import Source
+
+    source = Source(id="md", type="motherduck", database="analytics", password=TOKEN)
+    assert source.database == "analytics"
+
+
+def test_a_share_named_by_a_secret_reference_is_refused_where_it_is_resolved(monkeypatch):
+    monkeypatch.setenv("MD_DATABASE_UNDER_TEST", "md:_share/x")
+    with pytest.raises(ValueError, match=r"'md'.*'md:_share/x'.*share"):
+        connection_settings(_source(database="${env:MD_DATABASE_UNDER_TEST}"))
