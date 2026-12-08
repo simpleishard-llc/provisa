@@ -102,6 +102,9 @@ jobs:
       # expected asset is missing, fails WITHOUT publishing, so the release stays a draft
       # (unpublished, skipped by /dl) -- never a partial published release. A line of REQUIRED
       # may be a glob: a server wheel's macOS platform tag carries the SDK version it was built on.
+      # provisa-pg-ext (REQ-898, amended 2026-12-07): one wheel per PostgreSQL major (16 is
+      # provisa_pg_ext, 17 provisa_pg_ext_pg17) per Unix platform build-pg-extensions.yml's wheel job
+      # always builds; its Windows wheel is an optional build and is not required.
       - name: Publish release (verify every asset, then undraft)
         # Only a release: a dry run has no draft, and each asset's job proved its file exists (its
         # dry-run upload fails without it).
@@ -141,7 +144,14 @@ jobs:
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-manylinux_2_28_aarch64.whl
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-macosx_*_arm64.whl
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-win_amd64.whl
-            provisa_pg_ext-*-py3-none-any.whl
+            provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl
+            provisa_pg_ext-*-py3-none-macosx_15_0_x86_64.whl
+            provisa_pg_ext-*-py3-none-manylinux_2_35_x86_64.whl
+            provisa_pg_ext-*-py3-none-manylinux_2_35_aarch64.whl
+            provisa_pg_ext_pg17-*-py3-none-macosx_15_0_arm64.whl
+            provisa_pg_ext_pg17-*-py3-none-macosx_15_0_x86_64.whl
+            provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_x86_64.whl
+            provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_aarch64.whl
             provisa_duckdb_ext-*-py3-none-macosx_*_arm64.whl
             provisa_duckdb_ext-*-py3-none-manylinux_2_28_x86_64.whl
             provisa_duckdb_ext-*-py3-none-manylinux_2_28_aarch64.whl

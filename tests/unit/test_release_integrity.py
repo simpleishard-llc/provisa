@@ -21,6 +21,7 @@ build-dmg fails.
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import re
 from pathlib import Path
 
@@ -614,7 +615,7 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
     assert 'gh workflow run "$workflow" --ref "$VERSION" -f publish=true' in cut
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = step["env"]["REQUIRED"]
-    assert "provisa_pg_ext-" in required and required.count("provisa_duckdb_ext-") == 4
+    assert required.count("provisa_duckdb_ext-") == 4
 
     pg_ext = _load("build-pg-extensions.yml")["jobs"]
     uploaded = [
@@ -655,6 +656,68 @@ def test_the_pg_ext_wheel_globs_name_each_major_distribution_and_nothing_else():
     ]
     for other in ("provisa_duckdb_ext-0.3.0-py3-none-any.whl", "wheel-0.45.1-py3-none-any.whl"):
         assert matched(other) == [], other
+
+
+#: The provisa-pg-ext wheels the undraft requires (REQ-898, amended 2026-12-07): one per
+#: PostgreSQL major per Unix platform the wheel job always builds. Windows is its own optional build.
+_PG_EXT_REQUIRED = {
+    f"{dist}-*-py3-none-{tag}.whl"
+    for dist in ("provisa_pg_ext", "provisa_pg_ext_pg17")
+    for tag in (
+        "macosx_15_0_arm64",
+        "macosx_15_0_x86_64",
+        "manylinux_2_35_x86_64",
+        "manylinux_2_35_aarch64",
+    )
+}
+
+
+def _pg_ext_collect():
+    spec = importlib.util.spec_from_file_location(
+        "pg_ext_collect_release", _ROOT / "packaging" / "pg-ext" / "collect.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_undraft_requires_the_pg_ext_wheel_of_every_mandatory_platform_and_major():
+    """The publish leg refuses to undraft without a provisa-pg-ext wheel for each platform and
+    PostgreSQL major the unix job builds: the wheel job runs only when every unix bundle built, so
+    each of those wheels is always attached. The Windows wheel is not required: a red Windows build
+    leaves the Unix wheels to publish (REQ-898, amended 2026-12-07)."""
+    collect = _pg_ext_collect()
+    pg_ext = _load("build-pg-extensions.yml")["jobs"]
+    assert "needs.unix.result == 'success'" in pg_ext["wheel"]["if"]
+    assert "windows" not in pg_ext["wheel"]["if"]
+
+    def wheel_name(platform: str, major: str) -> str:
+        dist = collect.project_name(major).replace("-", "_")
+        return f"{dist}-0.3.0-py3-none-{collect.PLATFORMS[platform]}.whl"
+
+    mandatory = {
+        wheel_name(f"{t['os']}-{t['arch']}", t["pg"].split(".")[0])
+        for t in pg_ext["unix"]["strategy"]["matrix"]["include"]
+    }
+    assert len(mandatory) == 8, mandatory
+
+    step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
+    required = {
+        line.strip()
+        for line in step["env"]["REQUIRED"].splitlines()
+        if line.strip().startswith("provisa_pg_ext")
+    }
+    assert required == _PG_EXT_REQUIRED
+
+    for wheel in mandatory:
+        hits = [r for r in required if fnmatch.fnmatchcase(wheel, r)]
+        assert len(hits) == 1, (wheel, hits)
+        assert any(fnmatch.fnmatchcase(f"dist-pg-ext/{wheel}", g) for g in _PG_EXT_WHEELS), wheel
+    for pattern in required:
+        assert any(fnmatch.fnmatchcase(w, pattern) for w in mandatory), pattern
+    windows = wheel_name("windows-x64", collect.PRIMARY_MAJOR)
+    assert not any(fnmatch.fnmatchcase(windows, r) for r in required), windows
 
 
 if __name__ == "__main__":
