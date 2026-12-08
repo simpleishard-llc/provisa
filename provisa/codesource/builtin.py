@@ -21,7 +21,8 @@ reader and runs it in Provisa's Python host, as every Python code source runs.
 
 What the code is written from is the source as saved: an OpenAPI source's spec is the one its
 ``path`` names (read as ``load_source_spec`` reads it, with its mapping's exclusions), its address
-the source's own ``base_url`` (its ``sources`` row's) or the spec's first server, its auth the
+the source's own ``base_url`` (its ``sources`` row's, a reference in it resolved here, in the server,
+as its spec's ``path`` is: the host has no environment of Provisa's) or the spec's first server, its auth the
 mapping's, its headers the mapping's and its brand's, and the version each operation's calls carry its brand's (REQ-1874,
 as api_source.loader derives them for an ApiSource); a
 remote GraphQL source's endpoint is its ``path``, its schema the one the endpoint answers
@@ -224,10 +225,12 @@ def _openapi_code(
     module_of("openapi").declared_secrets(source_id, auth)  # a literal refused before any read
     spec_path = resolve_secrets(path)
     spec = load_source_spec(spec_path, mapping, source_id=source_id, auth=api_auth(auth))
-    # REQ-2265: the address the source was given is where its calls go (a secret reference in it
-    # resolved at each call, api_source.caller.prepare_call); a source given none is called at its
-    # spec's first server, a relative one read against where the spec was read.
-    declared = base_url.strip() if base_url else ""
+    # REQ-2265: the address the source was given is where its calls go; a source given none is
+    # called at its spec's first server, a relative one read against where the spec was read. A
+    # reference in the address (``${env:...}``, ``${secret:...}``) is resolved here, in the server,
+    # as the spec's path is: the code runs in a host given PATH only (worker.private_environment),
+    # where an ``${env:...}`` would read nothing of the server's.
+    declared = resolve_secrets(base_url.strip()) if base_url else ""
     return write_code(
         directory,
         source_id=source_id,
