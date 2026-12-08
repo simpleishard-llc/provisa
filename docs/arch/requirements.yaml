@@ -101018,4 +101018,19 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     used for a success confirmation. Inline alerts stay for what the user must read or act on in place: an error
     on a form, a warning, or a standing status (such as a failed scan). Every page that shows a success banner
     today moves to the toast.'
+- id: REQ-2387
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Source Registration
+  feature: source-registration-connect
+  priority: MUST
+  type: constraint
+  description: 'Lead 2026-12-08 under the maintainer''s standing rule (accept recommended), from the review of release
+    517''s tenant Cypher timeout: a source never connects to the control plane''s own PostgreSQL database as the
+    control plane''s login. A query routed DIRECT on such a source would read through the control plane''s login,
+    outside the admin terminal''s catalog client role and catalog settings (REQ-2190). Config load and source
+    registration (create and update) refuse a PostgreSQL source whose resolved host, port, database and user name
+    the control plane''s own, naming the source and the reason; host aliases of one machine (localhost, 127.0.0.1,
+    ::1, a socket path) count as the same host. Test configs give their sources their own database or login.'
 

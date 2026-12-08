@@ -28619,3 +28619,15 @@ Maintainer 2026-12-08 (Entities page "Saved." banner): a confirmation that an ac
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2387 · Source Registration {#REQ-2387}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** constraint
+
+Lead 2026-12-08 under the maintainer's standing rule (accept recommended), from the review of release 517's tenant Cypher timeout: a source never connects to the control plane's own PostgreSQL database as the control plane's login. A query routed DIRECT on such a source would read through the control plane's login, outside the admin terminal's catalog client role and catalog settings ([REQ-2190](#REQ-2190)). Config load and source registration (create and update) refuse a PostgreSQL source whose resolved host, port, database and user name the control plane's own, naming the source and the reason; host aliases of one machine (localhost, 127.0.0.1, ::1, a socket path) count as the same host. Test configs give their sources their own database or login.
+
+**Code:** —
+
+**Tests:** —
