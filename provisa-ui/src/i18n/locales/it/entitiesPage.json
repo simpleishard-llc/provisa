@@ -143,6 +143,7 @@
     "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
     "attributesTitle": "Attributi",
     "attributesIntro": "Dal termine: le colonne delle tabelle delle sue classi tranne chiavi e identificatori, ciascuna denominata dalla proprietà ancorata in essa. Il valore di ogni attributo è scelto dalla propria regola.",
-    "noAttributes": "Nessuno: il termine è una proprietà o un concetto, oppure le sue classi non hanno colonne di attributo."
+    "noAttributes": "Nessuno: il termine è una proprietà o un concetto, oppure le sue classi non hanno colonne di attributo.",
+    "notASourceWithdrawn": "Non è una fonte: ritirata"
   }
 }

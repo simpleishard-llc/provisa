@@ -486,6 +486,10 @@ export function EntityPanel({
                       <Text span fz="xs" c="dimmed">
                         {t("groundingRoles.references", { ...g.references })}
                       </Text>
+                    ) : g.not_a_source === "withdrawn" ? (
+                      <Text span fz="xs" c="dimmed">
+                        {t("entitiesPage.notASourceWithdrawn")}
+                      </Text>
                     ) : (
                       <Text span fz="xs" c="dimmed">
                         {t("entitiesPage.notASource", {

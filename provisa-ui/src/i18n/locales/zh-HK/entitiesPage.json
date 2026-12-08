@@ -141,6 +141,7 @@
     "savedRequested_other": "已儲存。{{count}} 項角色更改已傳送給各自領域的資料管理員。",
     "attributesTitle": "屬性",
     "attributesIntro": "來自術語：其類別的表中除鍵和識別碼以外的欄，每欄以其中錨定的屬性命名。每個屬性的值按其自身規則選取。",
-    "noAttributes": "無：該術語是屬性或概念，或其類別沒有屬性欄。"
+    "noAttributes": "無：該術語是屬性或概念，或其類別沒有屬性欄。",
+    "notASourceWithdrawn": "不是來源：已撤回"
   }
 }

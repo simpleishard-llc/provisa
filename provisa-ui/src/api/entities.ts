@@ -119,7 +119,9 @@ export interface TermGrounding {
   /** The role suggested from the column; null: none (an integer key column). */
   suggested: GroundingRoleChoice | null;
   source: boolean;
-  not_a_source: "role_unconfirmed" | "foreign_key" | null;
+  /** Why it is not a source: no role decided yet, a foreign key, or (REQ-2281 amended 2026-12-08)
+   * withdrawn -- a person set it Not a source, so it is never an attribute and feeds no build. */
+  not_a_source: "role_unconfirmed" | "foreign_key" | "withdrawn" | null;
   /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
    * and takes no role; null for every other grounding. */
   references: GroundingReference | null;

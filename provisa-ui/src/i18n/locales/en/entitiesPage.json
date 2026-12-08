@@ -141,6 +141,7 @@
     "savedRequested_other": "Saved. {{count}} role changes were sent to their domains' stewards.",
     "attributesTitle": "Attributes",
     "attributesIntro": "From the term: the columns of its Classes' tables other than keys and identifiers, each named by the Property grounded in it. Each attribute's value is chosen by its own rule.",
-    "noAttributes": "None: the term is a Property or a Concept, or its Classes have no attribute columns."
+    "noAttributes": "None: the term is a Property or a Concept, or its Classes have no attribute columns.",
+    "notASourceWithdrawn": "Not a source: withdrawn"
   }
 }

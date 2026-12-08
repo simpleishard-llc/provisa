@@ -141,6 +141,7 @@
     "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet.",
     "attributesTitle": "Attribute",
     "attributesIntro": "Aus dem Begriff: die Spalten der Tabellen seiner Klassen außer Schlüsseln und Identifikatoren, jeweils benannt nach der darin verankerten Eigenschaft. Der Wert jedes Attributs wird nach seiner eigenen Regel gewählt.",
-    "noAttributes": "Keine: Der Begriff ist eine Eigenschaft oder ein Konzept, oder seine Klassen haben keine Attributspalten."
+    "noAttributes": "Keine: Der Begriff ist eine Eigenschaft oder ein Konzept, oder seine Klassen haben keine Attributspalten.",
+    "notASourceWithdrawn": "Keine Quelle: zurückgezogen"
   }
 }

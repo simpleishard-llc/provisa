@@ -143,6 +143,7 @@
     "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
     "attributesTitle": "Attributs",
     "attributesIntro": "Issus du terme : les colonnes des tables de ses classes hormis les clés et les identifiants, chacune nommée d'après la propriété qui y est ancrée. La valeur de chaque attribut est choisie selon sa propre règle.",
-    "noAttributes": "Aucun : le terme est une propriété ou un concept, ou ses classes n'ont aucune colonne d'attribut."
+    "noAttributes": "Aucun : le terme est une propriété ou un concept, ou ses classes n'ont aucune colonne d'attribut.",
+    "notASourceWithdrawn": "Pas une source : retirée"
   }
 }

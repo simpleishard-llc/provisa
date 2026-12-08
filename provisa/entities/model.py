@@ -59,6 +59,7 @@ __all__ = [
     "ROLES",
     "SUPERSEDED_ROLES",
     "SURVIVORSHIP",
+    "WITHDRAWN_ROLE",
     "Entity",
     "EntityRefused",
 ]
@@ -100,6 +101,12 @@ RETIRED_ROLE = "surrogate"
 #: The roles a grounding stored before an amendment may hold that no grounding takes now: the
 #: surrogate (amended 2026-12-02) and the attribute (amended 2026-12-07). V1 rewrites no stored row.
 SUPERSEDED_ROLES: frozenset[str] = frozenset({RETIRED_ROLE, ATTRIBUTE_ROLE})
+
+#: REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the stored role of a grounding a person set
+#: Not a source. It is no grounding role a person confirms: the column is never an attribute of the
+#: entity and never feeds its build (even on a table of its Class) until a role is confirmed again,
+#: which replaces it (:func:`provisa.entities.groundings.remove_role`).
+WITHDRAWN_ROLE = "withdrawn"
 
 #: REQ-2281 (amended 2026-12-02): the observation role of a row locator -- a value of a column
 #: through which an identity relationship joins its rows to another source's. No grounding role:
