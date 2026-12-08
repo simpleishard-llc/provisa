@@ -115,6 +115,7 @@ def _state(ctx, *names: str) -> SimpleNamespace:
     return SimpleNamespace(
         tables=tables,
         source_types={"docs": "mongodb"},
+        source_federation_hints={},
         federation_engine=SimpleNamespace(connectors={}),
     )
 

@@ -99,6 +99,7 @@ def planning(monkeypatch):
     state = gov_state(["*"])
     state.tables = [_table("orders")]
     state.source_types = {"pg": "postgresql", "neo": "neo4j"}
+    state.source_federation_hints = {}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg", "neo": "neo"}
     state.source_pools = SimpleNamespace(

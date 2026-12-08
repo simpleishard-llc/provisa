@@ -158,7 +158,7 @@ def discover() -> Discovered:
 async def serve_table(name: str, inputs: dict, context: ReadContext) -> Any:
     from provisa.graphql_remote.discovered import read_table
 
-    return await read_table(_plan(), name, inputs, context.keys)
+    return await read_table(_plan(), name, inputs, context.keys, context.filters)
 
 
 async def serve_query(name: str, arguments: dict) -> list[dict]:
