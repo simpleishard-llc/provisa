@@ -21,10 +21,16 @@ Two facts have to be joined and they live in different places: the org row is ad
 ``org_<id>.user_role_assignments`` table per org. The view therefore names each org's schema
 explicitly and is regenerated whenever the set of orgs changes (create, delete). Between
 regenerations it still reads live rows — it is a view, not a snapshot.
+
+The sandbox tier's orgs (demo templates and visitor sandboxes, REQ-2006) are left out (REQ-1301,
+amended 2026-12-08): they come and go by the minute, and naming each one's schema made every open
+and every reap rebuild the view under the lock every org's schema drop takes. The view filters them
+by id, so a sandbox opened since the last rebuild is not listed either, and neither path rebuilds it.
 """
 
 from __future__ import annotations
 from provisa.compiler.sql_literals import sql_literal
+from provisa.core.org_ids import SANDBOX_PREFIX, is_sandbox_tier_org
 
 import logging
 from typing import TYPE_CHECKING, Awaitable, Callable
@@ -108,6 +114,8 @@ def build_view_sql(*, root_schema: str, admin_schema: str, org_schemas: dict[str
     ``org_schemas`` maps org id to the schema holding that org's ``user_role_assignments``. An org
     whose schema is missing (still provisioning, or provisioning failed) is simply absent from the
     admin-holder union — it keeps its registry row, with no org_admin, which is the true state.
+    A sandbox-tier org has no row at all (REQ-1301): the filter is on the org's id, so one opened
+    after the view was made is not listed either.
     """
     if org_schemas:
         holders = " UNION ALL ".join(
@@ -130,7 +138,8 @@ def build_view_sql(*, root_schema: str, admin_schema: str, org_schemas: dict[str
         f"       p.display_name AS org_admin_display_name\n"
         f"FROM {admin_schema}.orgs o\n"
         f"LEFT JOIN ({holders}) a ON a.org_id = o.id\n"
-        f"LEFT JOIN {admin_schema}.user_profiles p ON p.user_id = a.user_id"
+        f"LEFT JOIN {admin_schema}.user_profiles p ON p.user_id = a.user_id\n"
+        f"WHERE o.id NOT LIKE {_quote_literal(SANDBOX_PREFIX + '%')}"
     )
 
 
@@ -193,7 +202,8 @@ async def refresh_org_registry_view(
         # deleted after keeps its schema until this rebuild is done.
         async with admin_db.acquire() as admin_conn:
             rows = await admin_conn.fetch("SELECT id FROM orgs")
-        org_ids = [r[0] for r in rows if r[0] != dropping]
+        # REQ-1301: a sandbox-tier org is not in the view, so its schema is never named in it.
+        org_ids = [r[0] for r in rows if r[0] != dropping and not is_sandbox_tier_org(r[0])]
         visible = await conn.fetchval(f"SELECT to_regclass('{admin_schema}.orgs')")
         if visible is None:
             raise RegistryViewUnavailable(

@@ -629,7 +629,7 @@ async def _finish(
     environments and ready mark, and its visitor's token: everything of the open in the process
     that opens its DuckDB file. ``carried``: the view builds carried into its file. ``rows_copied``:
     its environments' rows are in its file already (``_prepare``)."""
-    from provisa.api.admin.orgs_router import _admin_pool, _refresh_root_registry_view
+    from provisa.api.admin.orgs_router import _admin_pool
     from provisa.api.app import state
     from provisa.auth.pat import PersonalAccessTokenStore
     from provisa.core.environments import PROD
@@ -676,8 +676,7 @@ async def _finish(
         async with _stage(org_id, demo.name, "its record"):
             await _record(rt.model_db, demo, org_id, person)
         await _environments(demo, org_id, person, rows_copied=rows_copied)
-        async with _stage(org_id, demo.name, "the registry view"):
-            await _refresh_root_registry_view()
+        # No registry view rebuild: the view leaves out sandbox-tier orgs (REQ-1301).
         async with _stage(org_id, demo.name, "its ready mark"), _admin_pool().acquire() as conn:
             await conn.execute_core(
                 update(orgs)

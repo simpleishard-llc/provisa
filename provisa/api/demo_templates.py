@@ -1754,7 +1754,7 @@ async def import_prepared(pool, demo: PublishedDemo) -> str:
     by name to its visitors (:func:`refuse_not_prepared`). What its template did."""
     import logging
 
-    from provisa.api.admin.orgs_router import _admin_pool, _pool, _refresh_root_registry_view
+    from provisa.api.admin.orgs_router import _admin_pool, _pool
     from provisa.core import org_files, settings_registry
     from provisa.core.demo_secrets import seed as seed_secrets
     from provisa.core.org_provisioning import provision_redis_acl
@@ -1796,7 +1796,7 @@ async def import_prepared(pool, demo: PublishedDemo) -> str:
     if (url := redis_url()) and password:
         await provision_redis_acl(url, org_id, password)
     await seed_secrets(_admin_pool(), org_id, demo.directory)
-    await _refresh_root_registry_view()
+    # No registry view rebuild: the view leaves out sandbox-tier orgs, templates among them (REQ-1301).
     if not await _served_as_built(pool, demo):
         _not_imported[demo.name] = await _not_served_why(pool, demo)
         template_builds.record(demo.name, False)
