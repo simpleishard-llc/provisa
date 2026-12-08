@@ -521,4 +521,6 @@ def test_the_wheel_build_makes_one_wheel_per_platform_per_major_and_ships_them_a
     attach = next(
         s for s in wheel_job["steps"] if s.get("uses") == "./.github/actions/attach-release-assets"
     )
-    assert "dist-pg-ext/*.whl" in attach["with"]["files"].split()
+    files = attach["with"]["files"].split()
+    assert "dist-pg-ext/provisa_pg_ext-*.whl" in files
+    assert "dist-pg-ext/provisa_pg_ext_pg*-*.whl" in files

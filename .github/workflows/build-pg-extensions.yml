@@ -402,23 +402,30 @@ jobs:
             -o sbom/provisa-pg-ext-sbom.cdx.json
           /tmp/toolchain-venv/bin/pip-audit --timeout 60 -f json | tee sbom/provisa-pg-ext-cve-report.json
 
-      # The wheels are attached to the draft by this job; the publish leg verifies them.
+      # The wheels are attached to the draft by this job; the publish leg verifies them. Exactly the
+      # per-major distributions (REQ-898, amended 2026-12-07): provisa-pg-ext (PostgreSQL 16) and
+      # each provisa-pg-ext-pg<major>; each line must match a wheel, so a missing major fails here.
       - name: Attach the wheels, SBOM and CVE report to the draft release
         if: inputs.publish
         uses: ./.github/actions/attach-release-assets
         with:
           tag: ${{ github.ref_name }}
           files: |
-            dist-pg-ext/*.whl
+            dist-pg-ext/provisa_pg_ext-*.whl
+            dist-pg-ext/provisa_pg_ext_pg*-*.whl
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
 
-      # Kept in the run for the dry run's inspection.
+      # Kept in the run for the dry run's inspection, and what publish-pypi uploads: the same
+      # per-major distributions the draft gets, nothing else from dist-pg-ext.
       - name: Upload wheels
         uses: actions/upload-artifact@v4
         with:
           name: provisa-pg-ext-wheels
-          path: dist-pg-ext/
+          if-no-files-found: error
+          path: |
+            dist-pg-ext/provisa_pg_ext-*.whl
+            dist-pg-ext/provisa_pg_ext_pg*-*.whl
 
   # The wheels just attached to the draft, downloaded from it and installed into a clean virtualenv
   # on each platform with a pgserver wheel, and proven there (scripts/ci/pg_ext_clean_staging.py): the

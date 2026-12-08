@@ -20,6 +20,7 @@ build-dmg fails.
 
 from __future__ import annotations
 
+import fnmatch
 import re
 from pathlib import Path
 
@@ -37,6 +38,11 @@ def test_ensure_release_action_creates_draft():
 
 
 _WORKFLOWS = _ROOT / ".github" / "workflows"
+
+#: The provisa-pg-ext distributions attached and published (REQ-898, amended 2026-12-07): the
+#: PostgreSQL 16 project and each provisa-pg-ext-pg<major>.
+_PG_EXT_WHEELS = ("dist-pg-ext/provisa_pg_ext-*.whl", "dist-pg-ext/provisa_pg_ext_pg*-*.whl")
+
 # The release is an orchestrator (build-dmg.yml) and its legs; publish-release is a job of the
 # last leg, which the orchestrator starts only after every other leg has succeeded.
 _LEGS = {
@@ -579,10 +585,14 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
     """provisa-duckdb-ext and provisa-pg-ext are release assets and PyPI packages: each workflow
     attaches its wheels under the publish input from a job holding no id-token. provisa-pg-ext goes
     to PyPI from its own workflow; provisa-duckdb-ext's workflow is also a reusable one (the release
-    calls it), so the orchestrator uploads the wheels the release's own run built."""
+    calls it), so the orchestrator uploads the wheels the release's own run built.
+
+    REQ-898 (amended 2026-12-07): provisa-pg-ext ships one wheel per platform per PostgreSQL major,
+    provisa-pg-ext for 16 and provisa-pg-ext-pg<major> for each other major. The draft gets, and
+    PyPI is sent, exactly those distributions and nothing else from dist-pg-ext."""
     for name, wheels in (
-        ("build-duckdb-extensions.yml", "dist-ext/provisa_duckdb_ext-*.whl"),
-        ("build-pg-extensions.yml", "dist-pg-ext/provisa_pg_ext-*.whl"),
+        ("build-duckdb-extensions.yml", {"dist-ext/provisa_duckdb_ext-*.whl"}),
+        ("build-pg-extensions.yml", set(_PG_EXT_WHEELS)),
     ):
         workflow = _load(name)
         assert workflow[True]["workflow_dispatch"]["inputs"]["publish"]["default"] is False
@@ -590,7 +600,8 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
         assert "id-token" not in job["permissions"]
         attach = [s for s in job["steps"] if s.get("uses") == _ATTACH]
         assert len(attach) == 1 and attach[0]["if"] == "inputs.publish", name
-        assert wheels in attach[0]["with"]["files"]
+        attached = {f for f in attach[0]["with"]["files"].split() if f.endswith(".whl")}
+        assert attached == wheels, (name, attached)
     duckdb = (_ROOT / ".github" / "workflows" / "build-duckdb-extensions.yml").read_text()
     for line in duckdb.splitlines():
         if not line.lstrip().startswith("#"):
@@ -617,6 +628,33 @@ def test_the_extension_wheels_are_attached_and_published_to_pypi():
         if "download-artifact" in str(s.get("uses"))
     ]
     assert downloaded and downloaded[0] in uploaded, (downloaded, uploaded)
+    [upload] = [
+        s
+        for s in pg_ext["wheel"]["steps"]
+        if "upload-artifact" in str(s.get("uses")) and s["with"]["name"] == downloaded[0]
+    ]
+    assert set(upload["with"]["path"].split()) == set(_PG_EXT_WHEELS)
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
+def test_the_pg_ext_wheel_globs_name_each_major_distribution_and_nothing_else():
+    """provisa_pg_ext-*.whl takes only the PostgreSQL 16 project, provisa_pg_ext_pg*-*.whl only
+    the per-major projects; any other wheel in dist-pg-ext matches neither (REQ-898)."""
+
+    def matched(wheel: str) -> list[str]:
+        return [g for g in _PG_EXT_WHEELS if fnmatch.fnmatchcase(f"dist-pg-ext/{wheel}", g)]
+
+    assert matched("provisa_pg_ext-0.3.0-py3-none-manylinux_2_35_x86_64.whl") == [
+        "dist-pg-ext/provisa_pg_ext-*.whl"
+    ]
+    assert matched("provisa_pg_ext_pg17-0.3.0-py3-none-macosx_15_0_arm64.whl") == [
+        "dist-pg-ext/provisa_pg_ext_pg*-*.whl"
+    ]
+    assert matched("provisa_pg_ext_pg18-0.3.0-py3-none-win_amd64.whl") == [
+        "dist-pg-ext/provisa_pg_ext_pg*-*.whl"
+    ]
+    for other in ("provisa_duckdb_ext-0.3.0-py3-none-any.whl", "wheel-0.45.1-py3-none-any.whl"):
+        assert matched(other) == [], other
 
 
 if __name__ == "__main__":
