@@ -119,7 +119,9 @@ def code(tmp_path_factory):
 
 def _sidecar(code, port: int) -> pgwire_sidecar.Sidecar:
     return pgwire_sidecar.Sidecar(
+        org_id="acme",
         source_id="shop-src",
+        source_type="python",
         content_hash="h1",
         names=name_tables(code.manifest),
         worker=lambda: code.worker,
@@ -335,15 +337,15 @@ def test_a_dev_mode_sources_sidecar_is_started_once_and_stopped_when_it_is_forgo
 ):
     from provisa.codesource.source import forget
 
-    first = pgwire_sidecar.ensure_sidecar(_prepared(code))  # type: ignore[arg-type]
+    first = pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
     assert first.host == "127.0.0.1"
     held = pgwire_sidecar._sidecars[("acme", "shop-src")]
-    assert pgwire_sidecar.ensure_sidecar(_prepared(code)) == first  # type: ignore[arg-type]
+    assert pgwire_sidecar.ensure_sidecar(_prepared(code), "python") == first  # type: ignore[arg-type]
     assert pgwire_sidecar._sidecars[("acme", "shop-src")] is held
     with psycopg.connect(_dsn(first.port), autocommit=True) as conn:
         assert _rows(conn, "SELECT count(*) FROM orders WHERE _nf_n = 2") == [(2,)]
     # Its code changed: a sidecar of the new code, where the engine already dials.
-    again = pgwire_sidecar.ensure_sidecar(_prepared(code, content_hash="h2"))  # type: ignore[arg-type]
+    again = pgwire_sidecar.ensure_sidecar(_prepared(code, content_hash="h2"), "python")  # type: ignore[arg-type]
     assert again == first
     assert pgwire_sidecar._sidecars[("acme", "shop-src")] is not held
     assert not held.alive()
@@ -355,7 +357,7 @@ def test_a_dev_mode_sources_sidecar_is_started_once_and_stopped_when_it_is_forgo
 def test_a_built_source_has_no_sidecar(registry, code):
     built = _prepared(code, remote={"host": "10.0.0.5", "port": 7443})
     with pytest.raises(ValueError, match="is built"):
-        pgwire_sidecar.ensure_sidecar(built)  # type: ignore[arg-type]
+        pgwire_sidecar.ensure_sidecar(built, "python")  # type: ignore[arg-type]
     assert pgwire_sidecar._sidecars == {}
 
 
@@ -465,7 +467,7 @@ def test_a_sidecar_that_ended_is_started_again_keeping_the_engines_catalogs(engi
 def test_every_call_gives_the_sidecar_the_operators_bounds_as_they_are_then(
     engines, code, monkeypatch
 ):
-    pgwire_sidecar.ensure_sidecar(_prepared(code))  # type: ignore[arg-type]
+    pgwire_sidecar.ensure_sidecar(_prepared(code), "python")  # type: ignore[arg-type]
     port = pgwire_sidecar._sidecars[("acme", "shop-src")].ports.pgwire_port
     held = code.root / "spill" / "duckdb.json"
     assert json.loads(held.read_text()) == BOUNDS  # the bounds it started with

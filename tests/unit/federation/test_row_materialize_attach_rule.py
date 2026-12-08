@@ -245,3 +245,73 @@ def _physical(sql: str, dialect: str):
     import sqlglot
 
     return sqlglot.parse_one(sql, read=dialect)
+
+
+def _code_attached_registry(monkeypatch):
+    """A remote GraphQL source, a built-in code source the DuckDB engine attaches through its
+    pgwire sidecar (REQ-2267), with a row_materialize table, beside the neo4j one DuckDB cannot
+    attach."""
+    sources = [
+        SimpleNamespace(
+            id="hasura",
+            type=SimpleNamespace(value="graphql_remote"),
+            cache_ttl=300,
+            change_signal="ttl",
+            federation_hints={},
+            mapping={},
+        ),
+        SimpleNamespace(
+            id="graph",
+            type=SimpleNamespace(value="neo4j"),
+            cache_ttl=300,
+            change_signal="ttl",
+            federation_hints={},
+            mapping={},
+        ),
+    ]
+    tables = [_table("hasura", "albums"), _table("graph", "order_node")]
+
+    async def _sources(state):
+        return sources
+
+    async def _tables(state):
+        return tables
+
+    monkeypatch.setattr("provisa.federation.registry_view.registered_sources", _sources)
+    monkeypatch.setattr("provisa.federation.registry_view.registered_tables", _tables)
+    return sources, tables
+
+
+def test_row_materialize_is_ignored_for_a_code_source_the_engine_attaches(monkeypatch):
+    """REQ-1865 with REQ-2267: the engine reads a remote GraphQL source live through its sidecar
+    (federate resolves it VIRTUAL), so its row_materialize flag is ignored there, as for any
+    attached source. Judging the attach by the source's type alone missed the sidecar: the row
+    cache fetched the statement's keys from the remote and the engine then read the remote again
+    through the sidecar -- two remote requests for one read."""
+    from provisa.federation.strategy import Strategy, federate
+
+    sources, _tables = _code_attached_registry(monkeypatch)
+    engine = _NoEngineCalls()
+    assert federate(sources[0], engine.engine) is Strategy.VIRTUAL
+    state = SimpleNamespace(federation_engine=engine)
+    active = asyncio.run(active_row_materialize_tables(state))
+    assert [t.table_name for t in active] == ["order_node"]
+    assert set(asyncio.run(row_materialized_tables_by_name(state))) == {"order_node"}
+
+
+def test_the_in_memory_row_level_tables_ignore_a_code_source_the_engine_attaches():
+    """The same rule on the in-memory registry the schema build and every statement's key bounds
+    read (``strategy.row_level_tables``)."""
+    from provisa.federation.strategy import row_level_tables
+
+    state = SimpleNamespace(
+        federation_engine=_NoEngineCalls(),
+        source_types={"hasura": "graphql_remote", "graph": "neo4j"},
+        source_federation_hints={},
+        runtime_sources={"hasura": {"mapping": {}}, "graph": {"mapping": {}}},
+        tables=[
+            {"id": 1, "source_id": "hasura", "table_name": "albums", "row_materialize": True},
+            {"id": 2, "source_id": "graph", "table_name": "order_node", "row_materialize": True},
+        ],
+    )
+    assert [t["table_name"] for t in row_level_tables(state, state.tables)] == ["order_node"]

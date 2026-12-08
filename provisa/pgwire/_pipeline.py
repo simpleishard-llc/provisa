@@ -4213,7 +4213,7 @@ def _row_materialize_tables_in_memory(state: Any) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
     # tables.source_id is a NOT NULL foreign key to sources.id, so the type is always known.
-    for t in row_level_tables(state.tables, state.federation_engine, state.source_types):
+    for t in row_level_tables(state, state.tables):
         table = SimpleNamespace(
             id=t["id"],
             source_id=t["source_id"],
