@@ -249,9 +249,23 @@ async def test_the_columns_the_catalog_calls_personal_and_provisa_does_not_mask(
         resp = await client.post(
             "/data/sql", json={"sql": _DRIFT}, headers={"X-Provisa-Role": _ROLE}
         )
-    assert resp.status_code == 200, f"{resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
-    body = resp.json()
-    rows = body["data"]["sql"]
+        assert resp.status_code == 200, f"{resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
+        body = resp.json()
+        rows = body["data"]["sql"]
+        if [(r["table_name"], r["column_name"]) for r in rows] != [("customers", "email")]:
+            # what each side of the join answered, for the failure below
+            sides = {}
+            for sql in (
+                "SELECT name, columns FROM catalog.list_tables",
+                "SELECT r.schema_name, r.table_name, c.column_name, c.masks"
+                " FROM meta.registered_tables r JOIN meta.table_columns c ON c.table_id = r.id"
+                f" WHERE r.schema_name = '{_SCHEMA}'",
+            ):
+                side = await client.post(
+                    "/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ROLE}
+                )
+                sides[sql] = side.text
+            body = {"answer": body, "sides": sides, "asked": catalog.asked}
     assert [(r["table_name"], r["column_name"]) for r in rows] == [("customers", "email")], body
     # the catalog was read to its end, the second page by the cursor the first answered
     reads = [q.get("after") for q in catalog.asked]
