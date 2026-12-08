@@ -44,7 +44,9 @@ from sqlalchemy import and_, delete as _delete, func, insert, or_, select, updat
 from provisa.core.term_edge_proposals import CONFIRMED, PROPOSED, REJECTED, proposals
 
 from provisa.core.glossary import (
+    EQUIVALENCE_EDGE_TYPES,
     GROUNDED,
+    NARROWING_EDGE_TYPES,
     NOT_GROUNDED,
     TERM_EDGE_TYPES,
     ALIASED_EDGE_TYPES,
@@ -3653,6 +3655,42 @@ async def _binding_addresses(conn: "Connection") -> dict[int, list[str]]:
     return {tid: sorted(held) for tid, held in out.items()}
 
 
+#: REQ-2385 (amended 2026-12-08): the term edge types that conduct no grounding -- every type but
+#: the narrowing and equivalence ones ``core.glossary`` walks down to data.
+NON_GROUNDING_EDGE_TYPES = tuple(
+    t for t in TERM_EDGE_TYPES if t not in NARROWING_EDGE_TYPES + EQUIVALENCE_EDGE_TYPES
+)
+
+
+def _links_not_grounding(
+    term_id: int,
+    edges: "list[tuple[int, int, str]]",
+    shown: "Collection[int]",
+    names: "dict[int, str]",
+    grounded: "dict[int, str]",
+) -> list[dict]:
+    """``term_id``'s confirmed links that conduct no grounding (REQ-2385, amended 2026-12-08),
+    each with its type, its direction from ``term_id``, and the other term's id, name and
+    grounding; an other end not in ``shown`` is left out."""
+    links = []
+    for a, b, rel_type in edges:
+        if rel_type not in NON_GROUNDING_EDGE_TYPES or term_id not in (a, b) or a == b:
+            continue
+        other, direction = (b, "outgoing") if a == term_id else (a, "incoming")
+        if other not in shown:
+            continue
+        links.append(
+            {
+                "type": rel_type,
+                "direction": direction,
+                "term_id": other,
+                "name": names[other],
+                "grounding": grounded[other],
+            }
+        )
+    return sorted(links, key=lambda link: (link["type"], link["name"], link["term_id"]))
+
+
 async def search_terms(
     conn: "Connection",
     query: str,
@@ -3705,9 +3743,13 @@ async def search_terms(
             node["bindings"] = addresses.get(tid, [])
         return node
 
+    # REQ-2385: a link's other end is shown only where the hit itself could be -- a term an agent
+    # may see by name, in the caller's read scope.
+    shown = {tid for tid in view.named if readable_term(domains, scope.get(tid, set()))}
+    names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
     for r in rows:
-        if not readable_term(domains, scope.get(r.id, set())):
+        if r.id not in shown:
             continue
         term = await get_term(conn, r.id)
         if term is None:
@@ -3724,6 +3766,9 @@ async def search_terms(
                 "experts": term["experts"],
                 "domains": term["domains"],
                 "paths": [[step(tid) for tid in path] for path in agent_paths(view, rooted, r.id)],
+                "links_not_grounding": _links_not_grounding(
+                    r.id, graph.edges, shown, names, grounded
+                ),
             }
         )
     return out
