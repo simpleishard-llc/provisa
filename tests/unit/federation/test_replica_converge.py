@@ -111,11 +111,15 @@ class _Model:
         self.regions: dict[tuple, str] = {}  # key -> the region the table names (REQ-1921)
         self.attaches: set[str] = set()  # source types the engine reads in place
         self.withdrawn: set[tuple] = set()  # withdrawn: out of the registry (REQ-1921)
+        self.live: set[tuple] = set()  # registered, read live: no replica of its own
         self.kicks = 0
         model = self
         backend = SimpleNamespace(
-            replica_address=lambda state, *, source_id, schema_name, table_name: ReplicaAddress(
-                "org_org1_replicas", replica_table_name(source_id, schema_name, table_name)
+            replica_address=lambda state, *, source_id, schema_name, table_name, for_region=None: (
+                ReplicaAddress(
+                    "org_org1_replicas",
+                    replica_table_name(source_id, schema_name, table_name, for_region=for_region),
+                )
             ),
             replica_target=lambda state, *, address, args, engine: model.store.target(address),
         )
@@ -146,6 +150,18 @@ class _Model:
                     },
                 )
                 for key, (src, cols, _pk) in model.tables.items()
+                if key not in model.withdrawn and key not in model.live
+            ]
+
+        async def registered_tables(state, conn=None, *, catalog=False):
+            return [
+                SimpleNamespace(
+                    source_id=key[0],
+                    schema_name=key[1],
+                    table_name=key[2],
+                    region=model.regions.get(key),
+                )
+                for key in model.tables
                 if key not in model.withdrawn
             ]
 
@@ -153,7 +169,9 @@ class _Model:
             return [
                 (src, key[1], key[2], cols, pk, None)
                 for key, (src, cols, pk) in model.tables.items()
-                if key not in model.unresolved and key not in model.withdrawn
+                if key not in model.unresolved
+                and key not in model.withdrawn
+                and key not in model.live
             ]
 
         def kick(org_id):
@@ -161,6 +179,7 @@ class _Model:
 
         monkeypatch.setattr("provisa.federation.replica_routing.replica_tables", replica_tables)
         monkeypatch.setattr("provisa.federation.replica_routing.landing_worklist", landing_worklist)
+        monkeypatch.setattr("provisa.federation.registry_view.registered_tables", registered_tables)
         monkeypatch.setattr("provisa.federation.replica_builds.store_identity", lambda s: STORE)
         monkeypatch.setattr("provisa.federation.replica_builds.kick", kick)
         monkeypatch.setattr(replica_converge, "last_error", {})
@@ -717,3 +736,61 @@ async def test_a_table_moved_to_another_region_is_built_there(model, monkeypatch
     model.regions[key] = "us"
     node_region("us")
     assert (await converge_replicas(model.state)).requested == [key]
+
+
+async def test_a_calling_regions_replica_stays_while_its_table_is_homed_here_then_goes_by_its_own_name(
+    model, monkeypatch, node_region
+):
+    """REQ-1921: the replica a calling region reads of a homed table is a record of its own in the
+    home region's store; convergence at home keeps it while the table is declared and homed here,
+    and retires and drops it -- at its own address, not the table's -- once the table is not."""
+    node_region("eu")
+    key = model.declare("orders")
+    model.regions[key] = "eu"
+    us = replica_state.replica_key(*key, for_region="us")
+    async with model.db.acquire() as conn:
+        assert await replica_state.request_build(conn, us, replica_state.REASON_READ)
+    done = await converge_replicas(model.state)
+    assert us not in done.retired and done.requested == [key]
+    assert (await model.record(us)).retired_at is None
+
+    model.regions[key] = "us"  # homed elsewhere now: neither copy may stay in eu
+    done = await converge_replicas(model.state)
+    assert sorted(done.retired) == sorted([key, us])
+    monkeypatch.setattr(replica_converge, "drop_grace_seconds", lambda: 0.0)
+    async with model.db.acquire() as conn:
+        await replica_state.record_completed(
+            conn,
+            us,
+            rows_copied=1,
+            method="stream_batches",
+            content_hash=None,
+            store="s",
+            next_refresh_at=None,
+            now=datetime.now(UTC),
+        )
+    assert us in await drop_retired(model.state, BuildLocks(model.url), ORG)
+    assert replica_table_name(*key[:3], for_region="us") in model.store.dropped
+    assert await model.record(us) is None
+
+
+async def test_a_calling_regions_replica_stays_while_its_homed_table_is_read_live_at_home(
+    model, node_region
+):
+    """REQ-1921 (A HOMED REPLICA IS BUILT ON DEMAND): a homed table read live in its home region
+    has no replica of its own there, and the replica a calling region reads of it is kept all the
+    same; it goes once the table is withdrawn or names no region."""
+    node_region("eu")
+    key = model.declare("orders")
+    model.regions[key] = "eu"
+    model.live.add(key)
+    us = replica_state.replica_key(*key, for_region="us")
+    async with model.db.acquire() as conn:
+        assert await replica_state.request_build(conn, us, replica_state.REASON_READ)
+    done = await converge_replicas(model.state)
+    assert done.retired == [] and done.requested == []  # nothing of its own is built
+    assert (await model.record(us)).retired_at is None
+
+    del model.regions[key]  # it names no region now: no calling region reads it from eu
+    done = await converge_replicas(model.state)
+    assert done.retired == [us]

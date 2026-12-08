@@ -283,25 +283,91 @@ class ReplicaAgeUnknown(RuntimeError):
 
 
 async def require_home_replica(state: Any, table: Any, home: str) -> Any:
-    """Refuse a read of ``table``, kept in region ``home``, unless its replica there is built
-    (REQ-1922): such a table is read only from that replica, never live. Whether it is built is
-    the home region's record, read from its state store; a store that cannot be reached refuses
-    the read the same way (``query.home_region_unavailable``)."""
+    """The record of the replica this calling region reads of ``table``, kept in region ``home``,
+    once it is built there (REQ-1921, REQ-1922). Each calling region reads a replica of its own,
+    recorded in the home region's state store; a read that finds it missing, retired or failed
+    requests its build there -- the home region's coordinator alone builds it -- and waits for it
+    as any replicated read waits for its build: up to the table's own read wait, else the
+    request's deadline (``query.replica_building``); a build that failed and may not be asked
+    again yet refuses the read with its error (``query.replica_build_failed``). A built replica
+    is read as it stands while the home region keeps it fresh. Only a home store that cannot be
+    reached refuses the read naming the region (``query.home_region_unavailable``)."""
+    from provisa.core import process_region, request_deadline
+    from provisa.federation import replica_state
+
+    region = state.foreign_regions[home]  # bound with the org: a table names a selected region
+    # REQ-1921: the replica this calling region reads, its own in the home region's store.
+    key = replica_state.replica_key(
+        table.source_id,
+        table.schema_name,
+        table.table_name,
+        for_region=process_region.region(),
+    )
+    retry = replica_state.retry_policy()
+    record = await _ask_home(region, table, home, key, retry)
+    if _home_answers(record):
+        return record
+    own = None if table.read_wait is None else float(table.read_wait)
+    started = time.monotonic()
+    budget = request_deadline.remaining()
+    # REQ-2224: while the table's own limit bounds the wait, the wait is not the request's to time.
+    with request_deadline.clock_stopped(0.0 if own is None else own):
+        while True:
+            waited = time.monotonic() - started
+            if _wait_over(own, budget, waited):
+                # The build goes on in the home region.
+                raise replica_state.ReplicaBuilding(".".join(key), waited)
+            await asyncio.sleep(_BUILD_POLL_S)
+            record = await _ask_home(region, table, home, key, retry)
+            if _home_answers(record):
+                return record
+
+
+def _home_answers(record: Any) -> bool:
+    """Whether a calling region's replica in the home region answers a read: it is built, kept
+    (not retired) and its last build did not fail (REQ-1661: a failed build's leavings are never
+    read)."""
+    return (
+        record is not None
+        and record.exists
+        and record.retired_at is None
+        and record.last_error is None
+    )
+
+
+async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) -> Any:
+    """Read the calling region's replica record ``key`` in ``region``'s state store and, when it
+    does not answer a read and no build of it is requested or running, request one there (a
+    retired one is kept again first: a read declares it). Returns the record as it then stands.
+    Raises ``ReplicaBuildFailed`` for a failed build the retry policy holds back, and
+    ``HomeRegionUnavailable`` when the store cannot be reached."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation import replica_state
 
-    region = state.foreign_regions[home]  # bound with the org: a table names a selected region
-    key = (table.source_id, table.schema_name, table.table_name)
     try:
         async with region.state_db.acquire() as conn:
             record = await replica_state.read(conn, key)
+            if not _home_answers(record) and not _build_coming(record):
+                if record is not None and record.retired_at is not None:
+                    await replica_state.unretire(conn, key)
+                await replica_state.request_build(conn, key, replica_state.REASON_READ, retry=retry)
+                record = await replica_state.read(conn, key)
     except (SQLAlchemyError, OSError) as exc:
         raise HomeRegionUnavailable(table.table_name, home, "cannot be reached") from exc
-    if record is None or not record.exists or record.retired_at is not None:
-        raise HomeRegionUnavailable(table.table_name, home, "is not built")
+    if record is not None and record.build_state == replica_state.FAILED:
+        raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
     return record
+
+
+def _wait_over(own: float | None, budget: float | None, waited: float) -> bool:
+    """Whether a read's wait for a build is over: its table's own limit ``own`` when it has one,
+    else the request's ``budget``. The request answers with ReplicaBuilding before its own
+    deadline cuts it off with a timeout that says nothing about why."""
+    if own is not None:
+        return waited >= own
+    return budget is not None and waited + _BUILD_POLL_S + _ANSWER_RESERVE_S >= budget
 
 
 def require_preview_in_its_region(table_name: str, home: str | None) -> None:
@@ -325,6 +391,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
     build. A store that cannot be attached refuses the read like one that cannot be reached."""
     import asyncio
 
+    from provisa.core import process_region
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation.backend import RegionStoreUnreachable
 
@@ -335,6 +402,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
         schema_name=table.schema_name,
         table_name=table.table_name,
         region=home,
+        for_region=process_region.region(),  # REQ-1921: this calling region's own replica
     )
     build = (record.definition_hash, repr(record.built_columns))
     try:
@@ -816,10 +884,7 @@ async def ensure_resident(
         """Whether this table's wait is over: its own limit, or the request's. The request answers
         with ReplicaBuilding before its own deadline cuts it off with a timeout that says nothing
         about why."""
-        own = own_wait.get(key)
-        if own is not None:
-            return waited >= own
-        return budget is not None and waited + _BUILD_POLL_S + _ANSWER_RESERVE_S >= budget
+        return _wait_over(own_wait.get(key), budget, waited)
 
     # REQ-2224: while a table's own limit bounds the wait, the wait is not the request's to time.
     with request_deadline.clock_stopped(max(own_wait.values(), default=0.0)):

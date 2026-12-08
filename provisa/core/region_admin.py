@@ -41,9 +41,12 @@ def governs_region_work() -> bool:
     return process_region.region() != DEFAULT_REGION
 
 
-def session_vars(state: Any) -> dict[str, str]:
-    """The administrator's session variables in this region: the role's own constants, and the
-    node's region over them — never a request's bound values."""
+def session_vars(state: Any, region: str | None = None) -> dict[str, str]:
+    """The administrator's session variables in ``region``: the role's own constants, and the
+    region over them — never a request's bound values. ``region`` None is this node's region. A
+    calling region's replica of a homed table is built in its home region as the administrator
+    in the calling region (REQ-1921, A CALLING REGION READS ITS OWN NAMED REPLICA): the one set
+    of rules evaluated with the calling region as the region attribute."""
     from provisa.core import process_region
     from provisa.core.request_context import REGION_VAR
 
@@ -55,7 +58,7 @@ def session_vars(state: Any) -> dict[str, str]:
         str(k): resolve_role_constant(str(k), str(v))
         for k, v in (role.get("session_vars") or {}).items()
     }
-    out[REGION_VAR] = process_region.region()
+    out[REGION_VAR] = process_region.region() if region is None else region
     return out
 
 

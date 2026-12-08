@@ -2796,6 +2796,11 @@ replica_state = Table(
     Column("source_id", Text, primary_key=True),
     Column("schema_name", Text, primary_key=True),
     Column("table_name", Text, primary_key=True),
+    # REQ-1921: the calling region whose replica of a homed table this is, built in the home
+    # region under that region's rules. '' for the table's own replica (a table naming no region,
+    # or a homed table's read in its home region): a primary-key column cannot be NULL, and ''
+    # names no region (``replica_state.NO_CALLING_REGION``).
+    Column("for_region", Text, primary_key=True, server_default=""),
     Column("promoted", Boolean, nullable=False, server_default=false()),
     Column("promoted_at", DateTime(timezone=True)),
     # REQ-1915: the replica's build, one record every worker and instance reads. A replica
@@ -2925,6 +2930,8 @@ replica_build_log = Table(
     Column("source_id", Text, nullable=False),
     Column("schema_name", Text, nullable=False),
     Column("table_name", Text, nullable=False),
+    # REQ-1921: the replica's calling region, as ``replica_state.for_region`` holds it.
+    Column("for_region", Text, nullable=False, server_default=""),
     Column("started_at", DateTime(timezone=True)),  # NULL: the build's start was not recorded
     Column("finished_at", DateTime(timezone=True), nullable=False),
     Column("outcome", Text, nullable=False),

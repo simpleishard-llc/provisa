@@ -280,7 +280,10 @@ async def test_dropping_a_replica_forgets_its_row_cache_table(tmp_path):
             dropped.append(True)
 
     class _Backend:
-        def replica_address(self, state, *, source_id, schema_name, table_name):
+        def replica_address(
+            self, state, *, source_id, schema_name, table_name, region=None, for_region=None
+        ):
+            assert (region, for_region) == (None, None)  # a home-region replica's own key
             return ReplicaAddress("replicas", f"{source_id}__{schema_name}__{table_name}")
 
         def replica_target(self, state, *, address, args, engine):
