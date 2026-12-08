@@ -290,17 +290,20 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     return expanded, normalized_sql
 
 
-def _parse(raw_sql: str) -> Any:
+def _parse(raw_sql: str, parsed: Any) -> Any:
     """``raw_sql``'s tree, its clauses refused when out of the order PostgreSQL takes them in,
     which sqlglot's parser would otherwise put back in order unseen (REQ-264).
 
     Read as written (``sql_validator.READ``: a function by the name it is written with), the one
     reading validation judges; the pipeline reads it as PostgreSQL does after validation
-    (``sql_validator.as_postgres``), from this same parse (REQ-913)."""
+    (``sql_validator.as_postgres``), from this same parse (REQ-913). ``parsed``: that tree, read
+    where the statement arrived (see :func:`prepare_front_end`), taken in place of a parse."""
     from provisa.compiler.clause_order import refuse_out_of_order
     from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
+    if parsed is not None:
+        return parsed
     # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
     return sqlglot.parse_one(raw_sql, read=READ)
 
@@ -312,13 +315,15 @@ async def prepare_front_end(
     # must not import (the exact layering violation this parameter's injection avoids below) —
     # only ever duck-typed via getattr, never a concrete attribute access on `state` itself.
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
+    *,
+    parsed: Any = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
     generation and never found an inline command to localize.
 
     `raw_sql` is always parsed exactly once per call, hit or miss (see module docstring for why
-    that parse cannot itself be avoided). What a hit skips is the STRUCTURAL work after it: the
+    that parse cannot itself be avoided), here or, handed as ``parsed``, where it arrived. What a hit skips is the STRUCTURAL work after it: the
     localize-check re-walk, and — for a metric-expanded shape — `expand_metric_query`'s
     dimension-resolution/join-plan rebuild, whose result is spliced with this call's own
     WHERE/LIMIT/ORDER literals instead of being recomputed.
@@ -328,6 +333,10 @@ async def prepare_front_end(
     on, never the reverse (enforced by this repo's import-linter contracts) — `_pipeline.py` lives
     above this module, so this module cannot import it, only accept it as a parameter from a
     caller that already can.
+
+    ``parsed`` (REQ-913): `raw_sql`'s tree as written (``sql_validator.READ``), read where the
+    statement arrived, the caller's own copy: taken in place of this call's parse, so the
+    statement is parsed once. The caller hands it only with the text it was read from.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),
@@ -340,7 +349,7 @@ async def prepare_front_end(
     # default thread pool so the loop stays free to dispatch other work while this parse runs.
     # This is the one mandatory parse every call pays (see module docstring); it also supplies the
     # tree the shape digest below is hashed from, so no second parse is needed to key the cache.
-    parsed_input = await loop.run_in_executor(None, lambda: _parse(raw_sql))
+    parsed_input = await loop.run_in_executor(None, lambda: _parse(raw_sql, parsed))
     # Nothing is defined through a query protocol (provisa/compiler/definitions.py): a statement
     # that creates, alters or drops a relation is refused here, as soon as its kind is known and
     # before any of the pipeline's work on it.

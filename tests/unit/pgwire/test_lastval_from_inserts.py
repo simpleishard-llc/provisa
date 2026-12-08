@@ -281,7 +281,9 @@ def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]
 
     governed: list[str] = []
 
-    async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         governed.append(sql)
         writes = sql.upper().startswith("INSERT")
         return _Plan(

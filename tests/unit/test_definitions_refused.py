@@ -185,7 +185,8 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
     from provisa.pgwire import _pipeline
 
     front = inspect.getsource(prepared.prepare_front_end)
-    assert front.index("_parse(raw_sql)") < front.index("refuse_definition(parsed_input)")
+    # The one tree, parsed here or handed as ``parsed`` from where it arrived, meets the guard.
+    assert front.index("_parse(raw_sql, parsed)") < front.index("refuse_definition(parsed_input)")
     assert front.index("refuse_definition(parsed_input)") < front.index("_shape_digest_from_tree")
 
     compiled = inspect.getsource(_pipeline._govern_compiled)
@@ -199,6 +200,28 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
 
     governed = inspect.getsource(_pipeline.govern_statement)
     assert "except DefinitionNotAvailable:" in governed  # not reported as a parse error
+
+
+def test_a_tree_read_where_the_statement_arrived_meets_the_same_guard():
+    """REQ-913: pgwire reads a statement once where it arrives (``ClientStatement``) and hands
+    the pipeline that tree (``parsed=``) instead of a second parse. The handed tree is refused
+    exactly as one parsed at the pipeline entry: no path past the parse skips the guard."""
+    import asyncio
+
+    from provisa.compiler.prepared import prepare_front_end
+    from provisa.pgwire.client_statement import ClientStatement
+
+    async def _never_localize(*_args):
+        raise AssertionError("governance work ran before the definition guard")
+
+    for sql, kind in _SQL_DEFINITIONS:
+        arrived = ClientStatement(sql).as_written(sql)
+        assert arrived is not None
+        with pytest.raises(DefinitionNotAvailable) as raised:
+            asyncio.run(
+                prepare_front_end(sql, "analyst", object(), _never_localize, parsed=arrived)
+            )
+        assert raised.value.kind == kind
 
 
 def test_the_refusal_takes_the_statement_not_the_role():

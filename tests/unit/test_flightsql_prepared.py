@@ -57,7 +57,7 @@ def served(monkeypatch):
         asked.append(dict(request))
         return flight.RecordBatchStream(pa.table({"statement": [request["query"]]}))
 
-    async def _describe(sql, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
+    async def _describe(sql, role_id, *, as_of=None, parsed=None):  # noqa: ARG001  # pgwire's signature
         described.append((sql, role_id))
         return types.SimpleNamespace(shape=_SHAPE, governed=None)
 
