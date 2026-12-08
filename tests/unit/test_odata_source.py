@@ -431,7 +431,7 @@ def _code_table(manifest, name: str) -> dict:
     columns = [
         {**c, "column_name": c["name"]} for c in declared_columns(manifest, manifest.export(name))
     ]
-    return {"table_name": name, "source_id": "od-src", "columns": columns}
+    return {"table_name": name, "source_id": "od-src", "columns": columns, "arguments": None}
 
 
 def _rows(ready, name: str, context: dict) -> list[dict]:
