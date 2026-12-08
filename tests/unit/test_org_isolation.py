@@ -241,7 +241,7 @@ class TestInitSchema:
             patch("provisa.core.config_stamp.install") as install_stamp,
             # REQ-2006: the role default is set on the server through the store's engine; the
             # engine here is a mock, so the call is checked rather than run.
-            patch("provisa.core.database.set_role_idle_txn_timeout") as set_timeout,
+            patch("provisa.core.database.set_role_session_defaults") as set_timeout,
             # REQ-1900: the reconcile's checkout goes through the pool gate.
             patch("provisa.core.database.bounded_connection") as gated,
         ):
@@ -283,7 +283,7 @@ class TestInitSchema:
             patch("provisa.core.db.add_missing_columns"),
             patch("provisa.core.config_stamp.install"),
             patch("provisa.core.repositories.standard_roles.assert_standard_roles"),
-            patch("provisa.core.database.set_role_idle_txn_timeout"),
+            patch("provisa.core.database.set_role_session_defaults"),
             patch("provisa.core.database.bounded_connection"),
         ):
             await init_schema(
