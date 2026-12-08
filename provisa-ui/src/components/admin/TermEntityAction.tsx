@@ -15,8 +15,7 @@
 // suggested from its column, to confirm as the entity's sources. The server refuses a term with no
 // name or identifier grounding, and the dialog shows its reason. Amended 2026-12-03 (keyed
 // entities): a table's key is offered the role "authoritative key"; choosing it saves a keyed
-// entity, which needs no name or identifier grounding. Amended 2026-12-08: a table that cannot be
-// read without a parameter is no source; its columns are listed under lookups (GroundingLookups).
+// entity, which needs no name or identifier grounding.
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -36,7 +35,6 @@ import { Tip } from "../Tip";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
-import { GroundingLookups } from "../entities/GroundingLookups";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
 import { cleanChoice, groundingKey, initialChoice, kindOf } from "../entities/groundingChoice";
 
@@ -168,7 +166,6 @@ function MakeEntityForm({
           testPrefix="term-entity"
         />
       )}
-      {listing !== null && <GroundingLookups lookups={listing.lookups} testPrefix="term-entity" />}
       {listing !== null && listing.hidden_groundings > 0 && (
         <FormField size="full">
           <Text fz="xs" c="dimmed" data-testid="term-entity-hidden">

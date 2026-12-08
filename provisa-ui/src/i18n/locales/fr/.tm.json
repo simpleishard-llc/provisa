@@ -12095,8 +12095,5 @@
   "fr/provisaGraph.json::provisaGraph.parameterizedHidden": "Parameterized tables hidden: {{n}}",
   "fr/entitiesPage.json::entitiesPage.attributesTitle": "Attributes",
   "fr/entitiesPage.json::entitiesPage.attributesIntro": "From the term: the columns of its Classes' tables other than keys and identifiers, each named by the Property grounded in it. Each attribute's value is chosen by its own rule.",
-  "fr/entitiesPage.json::entitiesPage.noAttributes": "None: the term is a Property or a Concept, or its Classes have no attribute columns.",
-  "fr/groundingRoles.json::groundingRoles.lookupsTitle": "Lookups",
-  "fr/groundingRoles.json::groundingRoles.lookupsNote": "These tables cannot be read without a parameter, so an entity build never reads them: each fetches one known record, it does not find records.",
-  "fr/groundingRoles.json::groundingRoles.lookupNeeds": "Needs {{parameters}}"
+  "fr/entitiesPage.json::entitiesPage.noAttributes": "None: the term is a Property or a Concept, or its Classes have no attribute columns."
 }

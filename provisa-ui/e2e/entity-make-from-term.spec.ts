@@ -28,7 +28,6 @@ const GROUNDINGS = (termId: number) => ({
   term_id: termId,
   entity: null,
   can_create: true,
-  lookups: [],
   hidden_groundings: 1,
   kinds: [
     { id: "email_address", label: "Email address", numeric: false },
@@ -220,7 +219,6 @@ for (const width of [1280, 1900]) {
  * table's integer key. */
 const INQUIRY_GROUNDINGS = (termId: number) => ({
   ...GROUNDINGS(termId),
-  lookups: [],
   hidden_groundings: 0,
   groundings: [
     {

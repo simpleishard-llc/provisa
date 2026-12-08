@@ -25,9 +25,6 @@
     "referencesHelp": "Ein Fremdschlüssel: Er verweist über seine Beziehung auf die Hub-Zeile der Entität und erhält keine Rolle.",
     "noGroundings": "Der Begriff ist in keiner Spalte verankert, die Sie lesen können.",
     "noSuggestion": "keine Rolle",
-    "lookupsTitle": "Nachschlagen",
-    "lookupsNote": "Diese Tabellen können nicht ohne einen Parameter gelesen werden, daher liest ein Entitäts-Build sie nie: Jede ruft einen bekannten Datensatz ab, sie findet keine Datensätze.",
-    "lookupNeeds": "Benötigt {{parameters}}",
     "keyLocates": "Ein Schlüssel seiner Tabelle: Er lokalisiert die Zeilen der Tabelle. Als maßgeblicher Schlüssel macht er die Entität verschlüsselt, ein Entitätsdatensatz pro Zeile."
   }
 }

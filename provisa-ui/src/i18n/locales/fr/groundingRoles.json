@@ -25,9 +25,6 @@
     "referencesHelp": "Une clé étrangère : elle référence la ligne du hub de l'entité via sa relation et ne prend aucun rôle.",
     "noGroundings": "Le terme n'est ancré dans aucune colonne que vous pouvez lire.",
     "noSuggestion": "aucun rôle",
-    "lookupsTitle": "Recherches",
-    "lookupsNote": "Ces tables ne peuvent pas être lues sans paramètre, donc une construction d'entité ne les lit jamais : chacune récupère un enregistrement connu, elle ne trouve pas d'enregistrements.",
-    "lookupNeeds": "Nécessite {{parameters}}",
     "keyLocates": "Une clé de sa table : elle localise les lignes de la table. Comme clé de référence, elle rend l'entité à clé, un enregistrement d'entité par ligne."
   }
 }

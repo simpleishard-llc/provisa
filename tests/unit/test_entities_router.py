@@ -1501,9 +1501,10 @@ async def test_refreshing_an_entity_the_store_refuses_answers_the_refusal(
     assert refused.value.params == params
 
 
-async def _lookup_table(ids: dict, term_id: int) -> int:
-    """REQ-2281 (amended 2026-12-08): get_user_by_name, a code export of crm that cannot be read
-    without the username it requires (REQ-1986), keyed by id, with its email grounded to party."""
+async def _parameterized_table(term_id: int, *, required: bool = True) -> int:
+    """REQ-2281 (amended 2026-12-08): get_user_by_name, a code export of crm whose Class is party,
+    that cannot be read without the username it requires (REQ-1986) unless ``required`` is False,
+    keyed by id, with its email grounded to party and a nickname column (an attribute candidate)."""
     db = appmod.state.model_db
     async with db.acquire() as conn:
         table_id = await conn.insert_returning(
@@ -1513,16 +1514,18 @@ async def _lookup_table(ids: dict, term_id: int) -> int:
                 "domain_id": "crm",
                 "schema_name": "public",
                 "table_name": "get_user_by_name",
+                "class_term_id": term_id,
             },
             returning="id",
         )
         for column, data_type, extra in (
             ("id", "integer", {"is_primary_key": True}),
             ("email", "varchar", {}),
+            ("nickname", "varchar", {}),
             (
                 "_nf_username",
                 "varchar",
-                {"native_filter_type": "path_param", "native_filter_required": True},
+                {"native_filter_type": "path_param", "native_filter_required": required},
             ),
         ):
             await conn.execute_core(
@@ -1542,39 +1545,23 @@ async def _lookup_table(ids: dict, term_id: int) -> int:
     return table_id
 
 
-async def test_a_table_that_needs_a_parameter_is_listed_under_lookups_never_as_a_source(plane):
-    """REQ-2281 (amended 2026-12-08): Make an entity lists a parameterized table's columns under
-    lookups, labelled with the parameter it needs, and never as a source candidate."""
-    term_id, ids = plane
-    table_id = await _lookup_table(ids, term_id)
+async def test_a_table_that_needs_a_parameter_is_listed_nowhere_in_make_an_entity(plane):
+    """REQ-2281 (amended 2026-12-08, LEFT OUT OF ENTITY ANALYSIS ENTIRELY): Make an entity lists no
+    column of a table that cannot be read without a parameter, neither as a grounding nor as a
+    hidden one, and offers no lookups."""
+    term_id, _ids = plane
+    await _parameterized_table(term_id)
     out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
     assert [g["table_name"] for g in out["groundings"]] == ["customers"]
-    assert out["lookups"] == [
-        {
-            "table_id": table_id,
-            "table_name": "get_user_by_name",
-            "domain_id": "crm",
-            "parameters": ["username"],
-            "columns": [
-                {
-                    "column_name": "email",
-                    "term_id": term_id,
-                    "term_name": "party",
-                    "data_type": "varchar",
-                }
-            ],
-        }
-    ]
-    # A reader who cannot reach crm sees no lookup of it.
-    out = await entities_router.term_groundings(_request("entity_reader"), term_id)  # type: ignore[arg-type]
-    assert out["lookups"] == []
+    assert out["hidden_groundings"] == 1
+    assert "lookups" not in out
 
 
-async def test_confirming_a_lookup_column_as_a_source_is_refused_by_name(plane):
+async def test_confirming_a_parameterized_tables_column_as_a_source_is_refused_by_name(plane):
     """REQ-2281 (amended 2026-12-08): an entity build never reads a table that needs a parameter,
     so a role on its column is refused, naming the table and the parameter."""
-    term_id, ids = plane
-    table_id = await _lookup_table(ids, term_id)
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id)
     with pytest.raises(ApiError) as refused:
         await entities_router.confirm_grounding(
             _request("crm_steward", {"role": "identifier", "key_space": "email_address"}),  # type: ignore[arg-type]
@@ -1593,12 +1580,14 @@ async def test_confirming_a_lookup_column_as_a_source_is_refused_by_name(plane):
     assert held == []
 
 
-async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane):
+@pytest.mark.parametrize("required", [True, False])
+async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, required):
     """REQ-2281 (amended 2026-12-08): a role held on a parameterized table's column (one written
-    before the refusal, or by a loaded config) feeds no build: the entity's sources, which the
-    build scans whole, never name the table."""
-    term_id, ids = plane
-    table_id = await _lookup_table(ids, term_id)
+    before the refusal, or by a loaded config) feeds no build, and none of its columns is an
+    attribute: the entity's sources, which the build scans whole, never name the table. The same
+    table with an optional parameter is read like any other."""
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id, required=required)
     await _create(term_id, "crm_steward")
     db = appmod.state.model_db
     async with db.acquire() as conn:
@@ -1612,5 +1601,9 @@ async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane):
                 confirmed_by="config",
             )
         )
-        sources = await groundings.entity_sources(cast("Connection", conn), "party")
-    assert {s["table_name"] for s in sources} == {"customers", "accounts"}
+        c = cast("Connection", conn)
+        sources = await groundings.entity_sources(c, "party")
+        attributes = await groundings.entity_attributes(c, term_id)
+    read = {s["table_name"] for s in sources} | {a["table_name"] for a in attributes}
+    assert ("get_user_by_name" in read) is not required
+    assert {s["table_name"] for s in sources} >= {"customers", "accounts"}

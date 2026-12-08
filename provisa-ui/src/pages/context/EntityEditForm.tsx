@@ -37,7 +37,6 @@ import {
 } from "../../api/entities";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
-import { GroundingLookups } from "../../components/entities/GroundingLookups";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
 import {
   cleanChoice,
@@ -369,7 +368,6 @@ export function EntityEditForm({
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
           testPrefix="entity-edit"
         />
-        <GroundingLookups lookups={entity.lookups} testPrefix="entity-edit" />
         <FormFooter
           panel
           onSave={save}

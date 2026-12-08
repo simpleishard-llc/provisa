@@ -25,9 +25,6 @@
     "referencesHelp": "外部索引鍵：透過其關係引用實體的中心表列，不承擔角色。",
     "noGroundings": "該術語未錨定到您可讀取的任何欄。",
     "noSuggestion": "無角色",
-    "lookupsTitle": "查找",
-    "lookupsNote": "這些表沒有參數就無法讀取，因此實體構建從不讀取它們：每個表擷取一條已知記錄，而不是查找記錄。",
-    "lookupNeeds": "需要 {{parameters}}",
     "keyLocates": "其表的鍵：它用於定位表的列。作為權威鍵，它使實體成為鍵控實體，每列一個實體記錄。"
   }
 }

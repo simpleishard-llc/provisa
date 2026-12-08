@@ -314,7 +314,14 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     if not term_ids:
         return []
     rows = (await conn.execute_core(_grounding_select(term_ids))).fetchall()
-    return [_with_text_array(_without_retired_role(dict(r._mapping))) for r in rows]
+    # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is left out of
+    # entity analysis entirely: its columns are no grounding any entity reads or lists.
+    needing = await tables_needing_parameters(conn, sorted({r.table_id for r in rows}))
+    return [
+        _with_text_array(_without_retired_role(dict(r._mapping)))
+        for r in rows
+        if r.table_id not in needing
+    ]
 
 
 def _with_text_array(row: dict) -> dict:
@@ -759,22 +766,28 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     held: set[tuple[int, str]] = {
         (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
     }
-    for t in await kind_of_closure(conn, term_id):
-        for a in await class_attribute_columns(conn, t):
-            if (a.table_id, a.column_name) in held:
-                continue
-            held.add((a.table_id, a.column_name))
-            out.append(
-                {
-                    "term_id": t if a.property_term_id is None else a.property_term_id,
-                    "table_id": a.table_id,
-                    "table_name": a.table_name,
-                    "domain_id": a.domain_id,
-                    "column_name": a.column_name,
-                    "data_type": a.data_type,
-                    "attribute": a.name,
-                }
-            )
+    found = [
+        (t, a)
+        for t in await kind_of_closure(conn, term_id)
+        for a in await class_attribute_columns(conn, t)
+    ]
+    # REQ-2281 (amended 2026-12-08): no attribute comes from a table that needs a parameter.
+    needing = await tables_needing_parameters(conn, sorted({a.table_id for _, a in found}))
+    for t, a in found:
+        if a.table_id in needing or (a.table_id, a.column_name) in held:
+            continue
+        held.add((a.table_id, a.column_name))
+        out.append(
+            {
+                "term_id": t if a.property_term_id is None else a.property_term_id,
+                "table_id": a.table_id,
+                "table_name": a.table_name,
+                "domain_id": a.domain_id,
+                "column_name": a.column_name,
+                "data_type": a.data_type,
+                "attribute": a.name,
+            }
+        )
     return out
 
 
@@ -919,10 +932,10 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         held += await _identity_sources(conn, closure, {g["table_id"] for g in held})
         ids = sorted({g["table_id"] for g in held})
         keys = await table_keys(conn, ids)
-        # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is never
-        # read by a build; it is a lookup (:func:`lookup_tables`), never a source.
-        lookups = await tables_requiring_parameters(conn, ids)
-        keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in lookups]
+        # REQ-2281 (amended a2d88dfd65): a table that cannot be read without a parameter is left
+        # out of entity analysis; no build, refresh or scan reads it.
+        needing = await tables_needing_parameters(conn, ids)
+        keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in needing]
         locators = await row_locators(conn, keyed)
         for g in keyed:
             out.append(
@@ -1084,7 +1097,7 @@ async def confirm_role(
             column=column_name,
         )
     check_role(role, key_space, separator)
-    await refuse_lookup(conn, table_id, column_name)
+    await refuse_parameterized(conn, table_id, column_name)
     await refuse_foreign_key(conn, table_id, column_name, term_id)
     await refuse_by_type(conn, table_id, column_name, role, key_space)
     if role == "alias":
@@ -1124,18 +1137,20 @@ async def confirm_role(
     return term_id
 
 
-async def lookup_tables(conn: "Connection", table_ids: list[int]) -> dict[int, list[str]]:
-    """REQ-2281 (amended 2026-12-08, A TABLE THAT NEEDS A PARAMETER IS NOT AN ENTITY SOURCE): those
-    of ``table_ids`` that cannot be read without a parameter (REQ-1986), each with the parameters a
-    read must give. A build scans a source whole, so such a table mines no names: it is a lookup,
-    a way to fetch one known record, never an entity source."""
+async def tables_needing_parameters(
+    conn: "Connection", table_ids: list[int]
+) -> dict[int, list[str]]:
+    """REQ-2281 (amended 2026-12-08, A TABLE THAT NEEDS A PARAMETER IS LEFT OUT OF ENTITY ANALYSIS
+    ENTIRELY): those of ``table_ids`` that cannot be read without a parameter (REQ-1986), each with
+    the parameters a read must give. A build scans a source whole, so such a table mines no names:
+    its columns are no grounding, suggestion, attribute or source of any entity."""
     return await tables_requiring_parameters(conn, table_ids)
 
 
-async def refuse_lookup(conn: "Connection", table_id: int, column_name: str) -> None:
+async def refuse_parameterized(conn: "Connection", table_id: int, column_name: str) -> None:
     """Refuse, naming the table and its parameters, a role on a column of a table that cannot be
-    read without a parameter (:func:`lookup_tables`): an entity build never reads it."""
-    required = (await lookup_tables(conn, [table_id])).get(table_id)
+    read without a parameter (:func:`tables_needing_parameters`): an entity build never reads it."""
+    required = (await tables_needing_parameters(conn, [table_id])).get(table_id)
     if required:
         table = (
             await conn.execute_core(
@@ -1144,7 +1159,7 @@ async def refuse_lookup(conn: "Connection", table_id: int, column_name: str) -> 
         ).scalar_one()
         raise EntityRefused(
             f"Table {table!r} cannot be read without {', '.join(required)}, so column "
-            f"{column_name!r} is a lookup, not an entity source",
+            f"{column_name!r} cannot be an entity source",
             "entity.table_requires_parameters",
             tableId=table_id,
             table=table,

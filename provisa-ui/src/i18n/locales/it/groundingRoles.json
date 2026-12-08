@@ -25,9 +25,6 @@
     "referencesHelp": "Una chiave esterna: fa riferimento alla riga dell'hub dell'entità tramite la sua relazione e non assume alcun ruolo.",
     "noGroundings": "Il termine non è ancorato a nessuna colonna che puoi leggere.",
     "noSuggestion": "nessun ruolo",
-    "lookupsTitle": "Ricerche",
-    "lookupsNote": "Queste tabelle non possono essere lette senza un parametro, quindi una build di entità non le legge mai: ognuna recupera un record noto, non trova record.",
-    "lookupNeeds": "Richiede {{parameters}}",
     "keyLocates": "Una chiave della sua tabella: individua le righe della tabella. Come chiave autorevole rende l'entità con chiave, un record di entità per riga."
   }
 }
