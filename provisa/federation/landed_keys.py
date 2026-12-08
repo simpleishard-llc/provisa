@@ -327,7 +327,17 @@ def with_terms(landed: list[LandedTable], glossary: dict[str, Any]) -> list[Land
         for r in glossary.get("table_refs", [])
         if identity(r["source_id"], r["schema_name"], r["table_name"]) in here
     ]
-    roots = {r["term_id"] for r in refs} | {r["term_id"] for r in table_refs}
+    # REQ-2385 (amended 2026-12-08): a value ref is data for its term, as a column ref is.
+    value_refs = [
+        r
+        for r in glossary.get("value_refs", [])
+        if identity(r["source_id"], r["schema_name"], r["table_name"]) in here
+    ]
+    roots = (
+        {r["term_id"] for r in refs}
+        | {r["term_id"] for r in table_refs}
+        | {r["term_id"] for r in value_refs}
+    )
     terms = glossary.get("terms", [])
     view = agent_view(
         terms,

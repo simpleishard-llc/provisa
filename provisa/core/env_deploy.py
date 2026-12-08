@@ -672,6 +672,7 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                 "row_policies",
                 "write_grants",
                 "glossary",
+                "glossary_values",
                 "groundings",
                 "class_term",
                 "meta_links",
@@ -733,6 +734,15 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                     {
                         "table_id": tid,
                         "column_name": ref["column_name"],
+                        "term_id": resolve_term(ref["term"], path),
+                    }
+                )
+            for ref in nested["glossary_values"]:  # REQ-2385: a term bound at a column value
+                rows["glossary_term_value_refs"].append(
+                    {
+                        "table_id": tid,
+                        "column_name": ref["column_name"],
+                        "value": ref["value"],
                         "term_id": resolve_term(ref["term"], path),
                     }
                 )

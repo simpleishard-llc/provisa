@@ -1285,6 +1285,20 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- REQ-2385 (amended 2026-12-08, A TERM BINDS A COLUMN AT A VALUE): a value ref binds a term to
+-- one value of a column, kept apart from the whole-column refs above. It is accepted only while
+-- that column is bound, whole, to a term the value term is VALID_VALUE_OF; one term per column
+-- value. Grounding counts it as data for its term, as a column ref is counted.
+CREATE TABLE IF NOT EXISTS glossary_term_value_refs (
+    id          SERIAL PRIMARY KEY,
+    term_id     INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    table_id    INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
+    column_name TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    tenant_id   UUID,
+    UNIQUE (table_id, column_name, value)
+);
+
 -- REQ-2130: a class term grounds a whole table or view -- the table is what the term names an
 -- instance of. A table has at most one class term (its class_term_id); a term may ground many.
 -- Only a table with a primary key may be grounded, so each of its rows is an identifiable instance.

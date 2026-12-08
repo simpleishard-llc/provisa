@@ -272,6 +272,8 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         key=lambda g: (g["role_id"], g["operation"]),
     )
     term_refs = await _rows(conn, org.glossary_term_refs, schema)
+    # REQ-2385: the column values terms are bound to, written in the table's file beside its refs.
+    value_refs = await _rows(conn, org.glossary_term_value_refs, schema)
     meta_links = await _rows(conn, org.table_meta_links, schema)
     assignments = await _rows(conn, org.tag_assignments, schema)
     terms = await _rows(conn, org.glossary_terms, schema)
@@ -314,6 +316,7 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
     rels_by_table = _by(relationships, "source_table_id")
     links_by_table = _by(meta_links, "source_table_id")
     refs_by_table = _by(term_refs, "table_id")
+    values_by_table = _by(value_refs, "table_id")
     groundings_by_table = _by(entity_groundings, "table_id")
     rls_by_table = _by(rls, "table_id")
     grants_by_table = _by(write_grants, "table_id")
@@ -337,6 +340,11 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
         own_refs = [
             {"column_name": r["column_name"], "term": term_paths[r["term_id"]]}
             for r in refs_by_table.get(table_id, [])
+        ]
+        # Sorted by value here: the child sort is by column alone, and stable.
+        own_values = [
+            {"column_name": r["column_name"], "value": r["value"], "term": term_paths[r["term_id"]]}
+            for r in sorted(values_by_table.get(table_id, []), key=lambda r: r["value"])
         ]
         own_groundings = [
             {**{k: v for k, v in g.items() if k != "term_id"}, "term": term_paths[g["term_id"]]}
@@ -394,6 +402,9 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
                 table="table_write_grants",
             ),
             glossary=Child("column_name", "table_id", own_refs, table="glossary_term_refs"),
+            glossary_values=Child(  # REQ-2385
+                "column_name", "table_id", own_values, table="glossary_term_value_refs"
+            ),
             groundings=Child(  # REQ-2281
                 "column_name", "table_id", own_groundings, table="entity_groundings"
             ),

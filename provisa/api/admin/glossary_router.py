@@ -2217,6 +2217,126 @@ async def remove_term_table(request: Request, term_id: int, table_id: int) -> di
     return {"ok": True}
 
 
+# ---------------------------------------------------------------------------
+# Value refs (REQ-2385, amended 2026-12-08): a term bound to one value of a column
+# ---------------------------------------------------------------------------
+
+
+async def _require_value_bindable(
+    conn: "Connection", term_id: int, table_id: int, column_name: str, request: Request
+) -> None:
+    """The column-ref move's gates: the column's table's domain is the caller's to curate, a
+    column the caller is not served is answered as missing (REQ-2152), and the term is gated by
+    the curation rule."""
+    from provisa.api.admin.domain_guard import DomainLookupError, table_domain
+    from provisa.api.admin.read_rights import reader_for_request
+
+    if not await glossary_repo.term_exists(conn, term_id):
+        raise ApiError(404, "glossary.term_not_found", f"term {term_id} not found")
+    try:
+        domain = await table_domain(conn, table_id)
+    except DomainLookupError as exc:
+        raise ApiError(404, "glossary.ref_not_found", "physical ref not found") from exc
+    if not reader_for_request(request).column(table_id, column_name):
+        raise ApiError(404, "glossary.ref_not_found", "physical ref not found")
+    _require_domain(request, domain)
+    await _require_term_curatable(conn, term_id, request)
+
+
+@router.get("/terms/{term_id}/values")
+async def list_term_values(request: Request, term_id: int) -> list[dict]:
+    """The column values the term is bound to (REQ-2385), those of columns the caller is served."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_term_readable(_conn, term_id, request)
+        values = await glossary_repo.term_value_refs(_conn, term_id)
+    from provisa.api.admin.read_rights import reader_for_request
+
+    reader = reader_for_request(request)  # REQ-2152
+    return [v for v in values if reader.column(v["table_id"], v["column_name"])]
+
+
+@router.post("/terms/{term_id}/values")
+async def bind_term_value(request: Request, term_id: int) -> dict:
+    """Bind the term to one value of a column (REQ-2385): accepted only while the whole column is
+    bound to a term this one is VALID_VALUE_OF, and one term per column value."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    table_id = int(body["table_id"])
+    column_name = str(body["column_name"])
+    value = str(body["value"])
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_value_bindable(_conn, term_id, table_id, column_name, request)
+        try:
+            await glossary_repo.bind_value(_conn, term_id, table_id, column_name, value)
+        except glossary_repo.ValueColumnNotBound as exc:
+            raise ApiError(
+                409,
+                "glossary.value_column_not_bound",
+                str(exc),
+                table=exc.table,
+                column=exc.column,
+            ) from exc
+        except glossary_repo.NotValidValueOf as exc:
+            raise ApiError(
+                409,
+                "glossary.not_valid_value_of",
+                str(exc),
+                term=exc.term,
+                column_term=exc.column_term,
+                column=exc.column,
+            ) from exc
+        except glossary_repo.ValueAlreadyBound as exc:
+            raise ApiError(
+                409,
+                "glossary.value_already_bound",
+                str(exc),
+                column=exc.column,
+                value=exc.value,
+                term_id=exc.term_id,
+                term_name=exc.term_name,
+            ) from exc
+    await _notify(org_id, "ontology value bound")
+    return {
+        "ok": True,
+        "term_id": term_id,
+        "table_id": table_id,
+        "column_name": column_name,
+        "value": value,
+    }
+
+
+@router.delete("/terms/{term_id}/values")
+async def unbind_term_value(
+    request: Request,
+    term_id: int,
+    table_id: Annotated[int, Query()],
+    column_name: Annotated[str, Query()],
+    value: Annotated[str, Query()],
+) -> dict:
+    """Take the term off one value of a column (REQ-2385)."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        await _require_value_bindable(_conn, term_id, table_id, column_name, request)
+        if not await glossary_repo.unbind_value(_conn, term_id, table_id, column_name, value):
+            raise ApiError(
+                404,
+                "glossary.value_ref_not_found",
+                f"term {term_id} is not bound to {value!r} of column {column_name}",
+            )
+    await _notify(org_id, "ontology value unbound")
+    return {"ok": True}
+
+
 async def tag_term(  # REQ-2145
     conn: "Connection", request: Request, term_id: int, tag_id: str, reason: str | None
 ) -> int:

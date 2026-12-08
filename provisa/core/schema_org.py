@@ -993,6 +993,22 @@ glossary_term_refs = Table(
     ),
 )
 
+# REQ-2385 (amended 2026-12-08, A TERM BINDS A COLUMN AT A VALUE): a term bound to one value of a
+# column, apart from the whole-column refs; one term per column value (schema.sql).
+glossary_term_value_refs = Table(
+    "glossary_term_value_refs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column(
+        "table_id", Integer, ForeignKey("registered_tables.id", ondelete="CASCADE"), nullable=False
+    ),
+    Column("column_name", Text, nullable=False),
+    Column("value", Text, nullable=False),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("table_id", "column_name", "value"),
+)
+
 # Closed, enum-typed relationship set — free-form edge types are not permitted (REQ-1387).
 glossary_term_edges = Table(
     "glossary_term_edges",
