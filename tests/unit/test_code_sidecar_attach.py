@@ -226,16 +226,20 @@ _TABLES = [
 ]
 
 
+def _row(source_id: str, mode: str) -> dict:
+    return {"id": source_id, "type": "python", "password_ref": "", "mapping": {"mode": mode}}
+
+
 def _state(connector, registered: list):
     return SimpleNamespace(
+        # ``sources`` rows as the schema build reads them (model_reload.registered_source_rows).
         runtime_sources={
-            "scores-src": {"type": "python", "mapping": {"mode": "dev"}},
-            "unregistered-src": {"type": "python", "mapping": {"mode": "dev"}},
-            "built-src": {"type": "python", "mapping": {"mode": "built"}},
+            "scores-src": _row("scores-src", "dev"),
+            "unregistered-src": _row("unregistered-src", "dev"),
+            "built-src": _row("built-src", "built"),
         },
         tables=_TABLES,
         source_catalogs={"scores-src": "org_acme__scores_src"},
-        config=SimpleNamespace(sources=[SimpleNamespace(id="scores-src")]),
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(scan_connectors={"python": connector}),
             register_source=lambda source, password, catalog_name: registered.append(
