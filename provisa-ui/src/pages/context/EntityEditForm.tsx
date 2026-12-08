@@ -19,7 +19,8 @@
 // kind with no rules the requirement states (only lei and email_address have them), held or newly
 // chosen, needs the entity's own: Save is blocked until they are picked. Amended 2026-12-08 (NOT A
 // SOURCE IS KEPT): a column nobody has decided on starts Undecided; moving it, or a role, to Not a
-// source withdraws it, and an untouched column sends nothing.
+// source withdraws it, and an untouched column sends nothing. Amended 2026-12-08 (ALIAS LISTS FROM A
+// PAIR OF COLUMNS): its alias lists are added and removed here (AliasListsFields).
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -40,6 +41,8 @@ import {
 } from "../../api/entities";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
+import { AliasListsFields } from "../../components/entities/AliasListsFields";
+import { aliasListInput, type AliasListDraft } from "../../components/entities/aliasLists";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
@@ -115,6 +118,7 @@ export function EntityEditForm({
     entity.canonical.map((c) => groundingKey(c)),
   );
   const [closed, setClosed] = useState(entity.closed);
+  const [aliasLists, setAliasLists] = useState<AliasListDraft[]>(entity.alias_lists);
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
   );
@@ -207,6 +211,7 @@ export function EntityEditForm({
         canonical: canonical.map((key) => places.get(key)!),
         closed,
         attribute_survivorship: attributeRules,
+        alias_lists: aliasLists.map(aliasListInput),
       });
       await onSaved(requested);
     } catch (e) {
@@ -349,6 +354,16 @@ export function EntityEditForm({
             />
           </FormField>
         </FormChecks>
+        <FormFolds id="entity-edit-alias-lists">
+          <FormFold
+            value="aliasLists"
+            title={t("entitiesPage.aliasListsTitle")}
+            note={t("entitiesPage.aliasListsIntro")}
+            defaultOpen={aliasLists.length > 0}
+          >
+            <AliasListsFields lists={aliasLists} onChange={setAliasLists} />
+          </FormFold>
+        </FormFolds>
         {entity.attributes.length > 0 && (
           <FormFolds id="entity-edit-attributes">
             <FormFold

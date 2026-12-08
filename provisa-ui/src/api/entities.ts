@@ -215,6 +215,37 @@ export interface EntityAlias {
   reason: string | null;
 }
 
+/** REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): an alias list as stored:
+ * a canonical column and an alias column of one table, and (AN ALIAS LIST MAY CARRY A SCORE) a
+ * numeric score column with a cutoff. */
+export interface EntityAliasListStored {
+  table_id: number;
+  canonical_column: string;
+  alias_column: string;
+  score_column: string | null;
+  cutoff: number | null;
+}
+
+/** An alias list as read: its columns' domain.table.column addresses where the reader reads its
+ * table's domain; one it cannot read is ``hidden`` and unnamed. */
+export type EntityAliasList = EntityAliasListStored &
+  (
+    | { hidden: true }
+    | {
+        hidden: false;
+        domain_id: string;
+        table_name: string;
+        canonical: string;
+        alias: string;
+        score: string | null;
+      }
+  );
+
+/** An alias list as an edit sends it: a held list unchanged, or a new one by its addresses. */
+export type EntityAliasListInput =
+  | EntityAliasListStored
+  | { canonical: string; alias: string; score: string | null; cutoff: number | null };
+
 export interface EntityExclusion {
   id: number;
   hub_key: string;
@@ -256,6 +287,8 @@ export interface EntityDetail extends EntitySummary {
   /** The identifier kinds a grounding's kind is chosen from. */
   kinds: IdentifierKind[];
   aliases: EntityAlias[];
+  /** REQ-2281 (amended 2026-12-08). */
+  alias_lists: EntityAliasList[];
   exclusions: EntityExclusion[];
 }
 
@@ -349,6 +382,8 @@ export const updateEntity = (
     closed?: boolean;
     /** REQ-2281 (amended 2026-12-07): the rule per attribute name, replacing those chosen. */
     attribute_survivorship?: Record<string, EntitySurvivorship>;
+    /** REQ-2281 (amended 2026-12-08): the alias lists, replacing the entity's. */
+    alias_lists?: EntityAliasListInput[];
   },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {

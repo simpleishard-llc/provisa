@@ -195,6 +195,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
   hidden_groundings: 1,
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],
+  alias_lists: [],
   exclusions: [
     {
       id: 3,
@@ -581,6 +582,7 @@ describe("EntitiesPage", () => {
       ],
       closed: false,
       attribute_survivorship: { nickname: "most_complete" },
+      alias_lists: [],
     });
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();

@@ -1,0 +1,226 @@
+// Copyright (c) 2026 SimpleIsHard LLC
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+
+// REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
+// SCORE): an entity's alias lists in its edit form. Each list is two columns of one table, a
+// canonical column and an alias column, with an optional numeric score column and cutoff. The
+// pickers offer the readable, published columns of business domains; once the canonical column is
+// picked, the others offer only its table's columns, and the score only its numeric ones. A list
+// in a domain the editor cannot read is kept in its place, unnamed, and may be removed.
+
+import { useMemo, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { ActionIcon, Button, Code, Group, List, NumberInput, Text } from "@mantine/core";
+import { X } from "lucide-react";
+import { useTables } from "../../hooks/useAdminQueries";
+import { isInternalDomain } from "../../lib/internalDomains";
+import { catalogTableName } from "../../naming";
+import { Select } from "../Select";
+import { FieldGroup, FormField } from "../form/FormLayout";
+import { isAdded, type AliasListDraft } from "./aliasLists";
+
+/** Column types a score may have: integers, decimals and floating point. The server decides. */
+const NUMERIC_TYPE =
+  /^(smallint|integer|int|int2|int4|int8|bigint|tinyint|hugeint|decimal|numeric|real|float|float4|float8|double)\b/i;
+
+interface ColumnOption {
+  value: string;
+  label: string;
+  table: string;
+  numeric: boolean;
+}
+
+/** The addresses of one list, as its label shows them. */
+function placeOf(
+  d: AliasListDraft,
+): { canonical: string; alias: string; score: string | null } | null {
+  if (isAdded(d)) return d;
+  if (d.hidden) return null;
+  return { canonical: d.canonical, alias: d.alias, score: d.score };
+}
+
+export function AliasListsFields({
+  lists,
+  onChange,
+}: {
+  lists: AliasListDraft[];
+  onChange: (next: AliasListDraft[]) => void;
+}) {
+  const { t } = useTranslation();
+  const { tables } = useTables({ inPage: true });
+  // REQ-2382: business domains' tables only; a withdrawn table is read by no engine.
+  const columns = useMemo<ColumnOption[]>(() => {
+    const out: ColumnOption[] = [];
+    for (const tb of tables) {
+      if (tb.withdrawn || isInternalDomain(tb.domainId)) continue;
+      const table = catalogTableName(tb);
+      for (const c of tb.columns ?? []) {
+        out.push({
+          value: `${table}.${c.columnName}`,
+          label: `${table}.${c.columnName}`,
+          table,
+          numeric: NUMERIC_TYPE.test(c.dataType ?? ""),
+        });
+      }
+    }
+    return out.sort((a, b) => a.label.localeCompare(b.label));
+  }, [tables]);
+  const [canonical, setCanonical] = useState<string | null>(null);
+  const [alias, setAlias] = useState<string | null>(null);
+  const [score, setScore] = useState<string | null>(null);
+  const [cutoff, setCutoff] = useState<number | string>("");
+  const table = columns.find((c) => c.value === canonical)?.table ?? null;
+  const sameTable = columns.filter((c) => c.table === table && c.value !== canonical);
+  const pick = (next: string | null) => {
+    setCanonical(next);
+    setAlias(null);
+    setScore(null);
+    setCutoff("");
+  };
+  const add = () => {
+    if (canonical === null || alias === null) return;
+    onChange([
+      ...lists,
+      {
+        added: true,
+        canonical,
+        alias,
+        score,
+        cutoff: score !== null && typeof cutoff === "number" ? cutoff : null,
+      },
+    ]);
+    pick(null);
+  };
+  return (
+    <>
+      {lists.length === 0 ? (
+        <Text c="dimmed" fz="sm">
+          {t("entitiesPage.noAliasLists")}
+        </Text>
+      ) : (
+        <List size="sm" data-testid="entity-edit-alias-lists">
+          {lists.map((d, i) => {
+            const place = placeOf(d);
+            return (
+              <List.Item key={i} data-testid={`entity-edit-alias-list-${i}`}>
+                <Group gap="xs" wrap="nowrap">
+                  {place === null ? (
+                    <Text fz="sm" c="dimmed">
+                      {t("entitiesPage.aliasListHidden")}
+                    </Text>
+                  ) : (
+                    <AliasListLabel place={place} cutoff={d.cutoff} />
+                  )}
+                  <ActionIcon
+                    variant="subtle"
+                    size="sm"
+                    aria-label={t("entitiesPage.removeAliasList")}
+                    data-testid={`entity-edit-alias-list-remove-${i}`}
+                    onClick={() => onChange(lists.filter((_, j) => j !== i))}
+                  >
+                    <X size={12} />
+                  </ActionIcon>
+                </Group>
+              </List.Item>
+            );
+          })}
+        </List>
+      )}
+      <FieldGroup row>
+        <FormField size="medium">
+          <Select
+            label={t("entitiesPage.aliasListCanonicalLabel")}
+            data={columns}
+            value={canonical}
+            onChange={pick}
+            searchable
+            clearable
+            data-testid="entity-edit-alias-list-canonical"
+          />
+        </FormField>
+        <FormField size="medium">
+          <Select
+            label={t("entitiesPage.aliasListAliasLabel")}
+            data={sameTable}
+            value={alias}
+            onChange={setAlias}
+            disabled={table === null}
+            searchable
+            clearable
+            data-testid="entity-edit-alias-list-alias"
+          />
+        </FormField>
+        <FormField size="medium">
+          <Select
+            label={t("entitiesPage.aliasListScoreLabel")}
+            placeholder={t("entitiesPage.aliasListScoreNone")}
+            data={sameTable.filter((c) => c.numeric && c.value !== alias)}
+            value={score}
+            onChange={(v) => {
+              setScore(v);
+              if (v === null) setCutoff("");
+            }}
+            disabled={table === null}
+            searchable
+            clearable
+            data-testid="entity-edit-alias-list-score"
+          />
+        </FormField>
+        <FormField size="short">
+          <NumberInput
+            label={t("entitiesPage.aliasListCutoffLabel")}
+            placeholder={t("entitiesPage.aliasListCutoffNone")}
+            min={0}
+            max={1}
+            step={0.05}
+            decimalScale={2}
+            value={cutoff}
+            onChange={setCutoff}
+            disabled={score === null}
+            data-testid="entity-edit-alias-list-cutoff"
+          />
+        </FormField>
+      </FieldGroup>
+      <Group>
+        <Button
+          variant="default"
+          disabled={canonical === null || alias === null}
+          onClick={add}
+          data-testid="entity-edit-alias-list-add"
+        >
+          {t("entitiesPage.addAliasList")}
+        </Button>
+      </Group>
+    </>
+  );
+}
+
+/** One list's columns: its alias column, the canonical column it maps to, and its score. */
+export function AliasListLabel({
+  place,
+  cutoff,
+}: {
+  place: { canonical: string; alias: string; score: string | null };
+  cutoff: number | null;
+}) {
+  const { t } = useTranslation();
+  return (
+    <Text fz="sm" component="span">
+      <Code>{place.alias}</Code> {t("entitiesPage.aliasListMapsTo")} <Code>{place.canonical}</Code>
+      {place.score !== null && (
+        <>
+          {" "}
+          {cutoff === null
+            ? t("entitiesPage.aliasListScored", { score: place.score })
+            : t("entitiesPage.aliasListScoredCutoff", { score: place.score, cutoff })}
+        </>
+      )}
+    </Text>
+  );
+}

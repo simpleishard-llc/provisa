@@ -49,6 +49,7 @@ import {
 } from "../../api/entities";
 import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import { EntityLink } from "../../components/EntityLink";
+import { AliasListLabel } from "../../components/entities/AliasListsFields";
 import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
@@ -640,6 +641,32 @@ export function EntityPanel({
                 </List>
               )}
               {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
+            </PanelSection>
+            {/* REQ-2281 (amended 2026-12-08): edited in the entity's edit form. */}
+            <PanelSection
+              title={t("entitiesPage.aliasListsTitle")}
+              description={t("entitiesPage.aliasListsIntro")}
+              data-testid="entity-alias-lists-section"
+            >
+              {entity.alias_lists.length === 0 ? (
+                <Text c="dimmed" fz="sm">
+                  {t("entitiesPage.noAliasLists")}
+                </Text>
+              ) : (
+                <List size="sm" data-testid="entity-alias-lists">
+                  {entity.alias_lists.map((a, i) => (
+                    <List.Item key={i}>
+                      {a.hidden ? (
+                        <Text span fz="sm" c="dimmed">
+                          {t("entitiesPage.aliasListHidden")}
+                        </Text>
+                      ) : (
+                        <AliasListLabel place={a} cutoff={a.cutoff} />
+                      )}
+                    </List.Item>
+                  ))}
+                </List>
+              )}
             </PanelSection>
             <DetailFields
               testId={`entity-matching-${entity.name}`}
