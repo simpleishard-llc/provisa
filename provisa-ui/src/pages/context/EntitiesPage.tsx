@@ -37,6 +37,7 @@ import {
 import { WHOLE_ORG } from "../../components/admin/referenceScope";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { useViewDomains } from "../../lib/viewDomains";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
@@ -134,7 +135,6 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
     null,
   );
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
   const within = useViewDomains();
   const { ensureDomainChecked } = useDomainFilter();
@@ -198,7 +198,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         onCancel={() => setEditing(false)}
         onSaved={async (requested) => {
           setEditing(false);
-          setMessage(
+          notifySuccess(
             requested > 0
               ? t("entitiesPage.savedRequested", { count: requested })
               : t("entitiesPage.saved"),
@@ -227,7 +227,6 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         {t("entitiesPage.intro")}
       </Text>
       {error && <Alert color="red">{error}</Alert>}
-      {message && <Alert color="green">{message}</Alert>}
       <SplitPane
         outOfList={detail.outOfList}
         testId="entities-split"

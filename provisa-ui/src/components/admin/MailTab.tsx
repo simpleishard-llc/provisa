@@ -35,6 +35,7 @@ import {
   type MailStats,
 } from "../../api/mail";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /**
  * REQ-1576: the deployment's mail transport, owned by the platform_admin.
@@ -58,11 +59,11 @@ export function MailTab() {
   const [config, setConfig] = useState<Record<string, Record<string, string>>>({});
   const [shared, setShared] = useState({ from_address: "", base_url: "", timeout_seconds: 10 });
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [testTo, setTestTo] = useState("");
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ success: boolean; error?: string } | null>(null);
+  // A failed test stays in place: the transport's own words are what the reader acts on.
+  const [testFailure, setTestFailure] = useState<{ error?: string } | null>(null);
 
   const load = () =>
     fetchMail()
@@ -106,11 +107,10 @@ export function MailTab() {
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       const res = await setMail({ provider: choice, ...shared, config: config[choice] ?? {} });
-      setMsg(t("mailTab.saved", { provider: res.provider }));
+      notifySuccess(t("mailTab.saved", { provider: res.provider }));
       load();
     } catch (e) {
       setError(String(e));
@@ -121,9 +121,11 @@ export function MailTab() {
 
   const test = async () => {
     setTesting(true);
-    setTestResult(null);
+    setTestFailure(null);
     try {
-      setTestResult(await sendTestMail(testTo));
+      const result = await sendTestMail(testTo);
+      if (result.success) notifySuccess(t("mailTab.testSucceeded", { to: testTo }));
+      else setTestFailure(result);
       loadStats();
     } catch (e) {
       setError(String(e));
@@ -147,13 +149,6 @@ export function MailTab() {
         {error && (
           <FormField size="full">
             <Alert color="red">{error}</Alert>
-          </FormField>
-        )}
-        {msg && (
-          <FormField size="full">
-            <Alert color="green" data-testid="mail-saved">
-              {msg}
-            </Alert>
           </FormField>
         )}
 
@@ -258,14 +253,14 @@ export function MailTab() {
               {t("mailTab.testSend")}
             </Button>
           </Group>
-          {testResult && (
+          {testFailure && (
             <Alert
-              color={testResult.success ? "green" : "red"}
+              color="red"
               data-testid="mail-test-result"
               // The transport's own words, verbatim: "550 sender domain not verified" is the
               // answer, and a paraphrase of it is not.
             >
-              {testResult.success ? t("mailTab.testSucceeded", { to: testTo }) : testResult.error}
+              {testFailure.error}
             </Alert>
           )}
         </Stack>

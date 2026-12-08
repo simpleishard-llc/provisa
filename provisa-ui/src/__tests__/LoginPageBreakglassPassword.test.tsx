@@ -28,6 +28,9 @@ vi.mock("../api/admin", async (importOriginal) => ({
   claimBootstrap: vi.fn().mockResolvedValue(true),
 }));
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
+
 vi.mock("../lib/firebase", () => ({
   signInWithGoogle: vi.fn(),
   signInWithGithub: vi.fn(),
@@ -80,7 +83,9 @@ function typeNew(newPw: string, confirm: string) {
 }
 
 function changeCalls(fetchSpy: FetchSpy) {
-  return fetchSpy.mock.calls.filter(([url]: Parameters<typeof fetch>) => String(url).endsWith("/auth/superuser-password"));
+  return fetchSpy.mock.calls.filter(([url]: Parameters<typeof fetch>) =>
+    String(url).endsWith("/auth/superuser-password"),
+  );
 }
 
 describe("LoginPage break-glass password change (REQ-1264)", () => {
@@ -224,7 +229,13 @@ describe("LoginPage break-glass password change (REQ-1264)", () => {
     typeNew(NEW_PW, NEW_PW);
     fireEvent.click(screen.getByTestId("breakglass-password-submit"));
 
-    expect(await screen.findByTestId("breakglass-password-changed")).toBeInTheDocument();
+    // REQ-2386: the change is confirmed by a toast, not an inline banner.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(
+        "Password changed. Sign in with the new password.",
+      ),
+    );
+    expect(screen.queryByTestId("breakglass-password-changed")).toBeNull();
     expect(screen.getByTestId("operator-password-input")).toHaveValue("");
     expect(onLoginSuccess).not.toHaveBeenCalled();
   });

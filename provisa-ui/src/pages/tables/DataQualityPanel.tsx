@@ -50,6 +50,7 @@ import type { DqCheck, DqCheckCatalog, DqCheckKind, DqDryRun } from "../../types
 import { CollapsibleSection } from "./CollapsibleSection";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { isInternalDomain } from "../../lib/internalDomains";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /** A column-less key for the dataset-level checks, matching the server's empty `column_name`. */
 const DATASET_SCOPE = "";
@@ -94,9 +95,8 @@ export function DataQualityPanel({
   const [buildError, setBuildError] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState<DqDryRun | null>(null);
   const [running, setRunning] = useState(false);
-  const [runNowResult, setRunNowResult] = useState<{ success: boolean; message: string } | null>(
-    null,
-  );
+  // A refused run stays in place; a run that went is a toast (REQ-2386).
+  const [runNowProblem, setRunNowProblem] = useState<string | null>(null);
   const [runningNow, setRunningNow] = useState(false);
 
   // The editors for the check being composed.
@@ -253,12 +253,14 @@ export function DataQualityPanel({
       setRunningNow(true);
       try {
         const result = await runCheckNow({ tableId: id });
-        setRunNowResult(result);
+        if (result.success) {
+          setRunNowProblem(null);
+          notifySuccess(result.message);
+        } else {
+          setRunNowProblem(result.message);
+        }
       } catch (error) {
-        setRunNowResult({
-          success: false,
-          message: error instanceof Error ? error.message : String(error),
-        });
+        setRunNowProblem(error instanceof Error ? error.message : String(error));
       } finally {
         setRunningNow(false);
       }
@@ -560,12 +562,8 @@ export function DataQualityPanel({
             </Text>
           </Group>
         )}
-        {runNowResult !== null && (
-          <Alert
-            color={runNowResult.success ? "green" : "red"}
-            data-testid="dq-run-now-result"
-            title={runNowResult.message}
-          />
+        {runNowProblem !== null && (
+          <Alert color="red" data-testid="dq-run-now-result" title={runNowProblem} />
         )}
         {dryRun !== null && (
           <Alert

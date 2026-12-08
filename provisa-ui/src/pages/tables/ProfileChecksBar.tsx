@@ -19,6 +19,7 @@ import {
   type ExportResult,
   type ProfileCheckCandidates,
 } from "../../api/profiler";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
@@ -34,35 +35,37 @@ export function ProfileChecksBar({ tableId }: { tableId: number }) {
   const [candidates, setCandidates] = useState<ProfileCheckCandidates | null>(null);
   const [checker, setChecker] = useState<string | null>(null);
   const [expectations, setExpectations] = useState<string | null>(null);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // A failure stays in place; a success is a toast (REQ-2386).
+  const [problem, setProblem] = useState<string | null>(null);
 
   const load = () => {
     if (candidates != null) return;
     fetchProfileChecks(tableId)
       .then(setCandidates)
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
   };
 
-  const report = (r: ExportResult) =>
-    setNotice({
-      ok: true,
-      text: r.added
+  const report = (r: ExportResult) => {
+    setProblem(null);
+    notifySuccess(
+      r.added
         ? t("profileChecksBar.added", { table: r.checkerTable.tableName })
         : t("profileChecksBar.already", { table: r.checkerTable.tableName }),
-    });
+    );
+  };
 
   const chosen = checker == null ? null : Number(checker);
   const drift = () => {
     load();
     createDriftCheck(tableId, chosen)
       .then(report)
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
   };
   const expectation = () =>
     expectations != null &&
     createExpectationCheck(tableId, Number(expectations), chosen)
       .then(report)
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
 
   return (
     <>
@@ -107,9 +110,9 @@ export function ProfileChecksBar({ tableId }: { tableId: number }) {
           {t("profileChecksBar.expectationCheck")}
         </Button>
       </Group>
-      {notice && (
-        <Alert color={notice.ok ? "green" : "red"} mb="xs" data-testid="profile-checks-notice">
-          {notice.text}
+      {problem && (
+        <Alert color="red" mb="xs" data-testid="profile-checks-notice">
+          {problem}
         </Alert>
       )}
     </>

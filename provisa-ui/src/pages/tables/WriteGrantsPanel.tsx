@@ -22,6 +22,7 @@ import type { MutationResult, WriteGrant, WriteOperation, WritePreset } from "..
 import { FieldGroup, FormField, FormLayout } from "../../components/form/FormLayout";
 import { serverMessage } from "../../i18n/serverMessage";
 import { DetailFields } from "../../components/detail/DetailFields";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 const OPERATIONS: WriteOperation[] = ["insert", "update", "delete"];
 const SOURCES: WritePreset["source"][] = ["session", "literal", "now"];
@@ -51,7 +52,8 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
   const { t } = useTranslation();
   const [draft, setDraft] = useState<WriteGrant[]>(grants ?? []);
   const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<MutationResult | null>(null);
+  // A refusal stays in place; a save is a toast (REQ-2386).
+  const [refused, setRefused] = useState<MutationResult | null>(null);
   // A grant list the page reloads (after a save) replaces the draft.
   const [shown, setShown] = useState(grants);
   if (grants !== shown) {
@@ -320,7 +322,13 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
               onClick={async () => {
                 setSaving(true);
                 try {
-                  setResult(await onSave(draft));
+                  const result = await onSave(draft);
+                  if (result.success) {
+                    setRefused(null);
+                    notifySuccess(t(kept ? "writeGrants.kept" : "writeGrants.saved"));
+                  } else {
+                    setRefused(result);
+                  }
                 } finally {
                   setSaving(false);
                 }
@@ -331,15 +339,10 @@ export function WriteGrantsPanel({ grants, columns, sourceWriteOps, roles, onSav
             </Button>
           </Group>
         </FormField>
-        {result && (
+        {refused && (
           <FormField size="full">
-            <Alert
-              color={result.success ? "green" : "red"}
-              data-testid={result.success ? "write-grants-saved" : "write-grants-refused"}
-            >
-              {result.success
-                ? t(kept ? "writeGrants.kept" : "writeGrants.saved")
-                : serverMessage(result, result.message)}
+            <Alert color="red" data-testid="write-grants-refused">
+              {serverMessage(refused, refused.message)}
             </Alert>
           </FormField>
         )}

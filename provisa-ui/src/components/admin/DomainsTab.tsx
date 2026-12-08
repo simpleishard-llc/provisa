@@ -52,6 +52,7 @@ import {
 import { DefaultReadRolesCard } from "./DefaultReadRolesCard";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /** REQ-2219 (amended 2026-11-24): what a domain's Steward field names, people and roles as
  * entered. */
@@ -92,11 +93,12 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
   // ...and roles (every holder of each a steward).
   const [newStewardRoles, setNewStewardRoles] = useState<string[]>([]);
   // The last domain change's outcome: done (green), or the server's refusal or error (red).
-  const [domainMsg, setDomainMsg] = useState<{ text: string; ok: boolean } | null>(null);
+  // A refusal stays in place; an add or delete is a toast (REQ-2386).
+  const [domainProblem, setDomainProblem] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const required = useRequiredFields({ id: newId });
   const onStewardSearchError = useCallback(
-    (e: unknown) => setDomainMsg({ text: e instanceof Error ? e.message : String(e), ok: false }),
+    (e: unknown) => setDomainProblem(e instanceof Error ? e.message : String(e)),
     [],
   );
   const [search, setSearch] = useUrlFilter();
@@ -200,7 +202,7 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
   const handleAdd = async () => {
     if (!required.validate()) return;
     const id = newId.trim();
-    setDomainMsg(null);
+    setDomainProblem(null);
     setSaving(true);
     let result: Awaited<ReturnType<typeof createDomain>>;
     try {
@@ -213,19 +215,19 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
         newStewardRoles,
       );
     } catch (e) {
-      setDomainMsg({ text: e instanceof Error ? e.message : String(e), ok: false });
+      setDomainProblem(e instanceof Error ? e.message : String(e));
       return;
     } finally {
       setSaving(false);
     }
     // A refusal (a reserved word, an id in use) is said, and the form stays open to correct it.
     if (!result.success) {
-      setDomainMsg({ text: result.message, ok: false });
+      setDomainProblem(result.message);
       return;
     }
     await refetchDomains();
     closeAdd();
-    setDomainMsg({ text: t("adminPage.domainAdded", { id }), ok: true });
+    notifySuccess(t("adminPage.domainAdded", { id }));
     detail.open(id);
   };
 
@@ -235,7 +237,7 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
     if (!result.success) throw new Error(result.message);
     await refetchDomains();
     detail.close({ only: id });
-    setDomainMsg({ text: t("adminPage.domainDeleted", { id }), ok: true });
+    notifySuccess(t("adminPage.domainDeleted", { id }));
     return true;
   };
 
@@ -417,9 +419,9 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
             </SimpleGrid>
           </CollapsibleItem>
         </Collapsibles>
-        {domainMsg && (
-          <Alert color={domainMsg.ok ? "green" : "red"} variant="light" data-testid="domain-msg">
-            {domainMsg.text}
+        {domainProblem && (
+          <Alert color="red" variant="light" data-testid="domain-msg">
+            {domainProblem}
           </Alert>
         )}
         {domainsEnabled && (

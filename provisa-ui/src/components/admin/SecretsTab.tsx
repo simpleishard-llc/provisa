@@ -62,6 +62,7 @@ import { useRequiredFields } from "../form/useRequiredFields";
 import { FilterInput } from "./FilterInput";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /**
  * REQ-1557, REQ-1558: the org's secrets — NAMES GO IN, VALUES NEVER COME BACK OUT.
@@ -83,7 +84,6 @@ export function SecretsServicePanel() {
   const [choice, setChoice] = useState("");
   const [config, setConfig] = useState<Record<string, Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
 
@@ -119,11 +119,10 @@ export function SecretsServicePanel() {
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       const res = await setSecretsService({ provider: choice, config: config[choice] ?? {} });
-      setMsg(t("secretsTab.serviceSaved", { provider: res.provider }));
+      notifySuccess(t("secretsTab.serviceSaved", { provider: res.provider }));
       load();
     } catch (e) {
       setError(String(e));
@@ -143,7 +142,6 @@ export function SecretsServicePanel() {
       </Text>
 
       {error && <Alert color="red">{error}</Alert>}
-      {msg && <Alert color="green">{msg}</Alert>}
 
       <Radio.Group value={choice} onChange={setChoice}>
         <Stack gap="xs">
@@ -241,7 +239,6 @@ function SecretsVault({ vault, title, header }: VaultProps) {
   const [error, setError] = useState("");
   // REQ-1918: what still names a secret whose delete was refused.
   const [stillNamedBy, setStillNamedBy] = useState<SecretReference[]>([]);
-  const [message, setMessage] = useState("");
   const [search, setSearch] = useUrlFilter();
   // REQ-2277 rule 9: a secret is open only while the search shows its row.
   const narrowings = [
@@ -297,7 +294,6 @@ function SecretsVault({ vault, title, header }: VaultProps) {
     setDescription(secret?.description ?? "");
     setValue("");
     setProblem(null);
-    setMessage("");
   };
   const closeForm = () => {
     setForm(null);
@@ -310,7 +306,7 @@ function SecretsVault({ vault, title, header }: VaultProps) {
     setProblem(null);
     try {
       await putSecret(activeOrgId, vault, name, { value, description: description || null });
-      setMessage(t(form === "replace" ? "secretsTab.replaced" : "secretsTab.created", { name }));
+      notifySuccess(t(form === "replace" ? "secretsTab.replaced" : "secretsTab.created", { name }));
       setForm(null);
       setValue("");
       await load();
@@ -338,7 +334,7 @@ function SecretsVault({ vault, title, header }: VaultProps) {
       }
       throw e;
     }
-    setMessage(t("secretsTab.deleted", { name: secret.name }));
+    notifySuccess(t("secretsTab.deleted", { name: secret.name }));
     await load();
     detail.close({ only: secret.name });
     return true;
@@ -540,7 +536,6 @@ function SecretsVault({ vault, title, header }: VaultProps) {
             )}
           </Alert>
         )}
-        {message && <Alert color="green">{message}</Alert>}
 
         <SplitPane
           outOfList={detail.outOfList}

@@ -21,6 +21,8 @@ const api = vi.hoisted(() => ({
   fetchProfileRun: vi.fn(),
 }));
 vi.mock("../../../api/profiler", () => api);
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 // The runs view is fetched as the viewer's acting role, which the server makes it safe for.
 vi.mock("../../../context/AuthContext", () => ({
   // "Role: All": the selected roles as one set, never the first of them alone (REQ-1620).
@@ -56,6 +58,7 @@ function table(
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
+  toast.notifySuccess.mockReset();
   api.fetchProfilers.mockResolvedValue(PROFILERS);
 });
 
@@ -121,9 +124,11 @@ describe("ProfilerPanel", () => {
       t("profilerPanel.scheduleWhole", { cron: "0 3 * * *" }),
     );
     fireEvent.click(screen.getByTestId("profiler-run-now"));
-    expect(await screen.findByTestId("profiler-run-message")).toHaveTextContent(
-      t("profilerPanel.runDone", { rows: 10 }),
+    // REQ-2386: a finished run is a toast; the inline message is for a failed run only.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(t("profilerPanel.runDone", { rows: 10 })),
     );
+    expect(screen.queryByTestId("profiler-run-message")).toBeNull();
     expect(api.runProfileNow).toHaveBeenCalledWith(7);
     fireEvent.click(screen.getByTestId("profiler-remove"));
     expect(setEditingTable).toHaveBeenCalledWith(

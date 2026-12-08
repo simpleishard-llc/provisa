@@ -12,7 +12,7 @@
 // Entity tab editing the term's entity block. Asserted here: a term that is no entity shows its own
 // sections alone, with no tabs; a term that is an entity shows Term and Entity tabs; the Entity tab
 // reads the entity and shows its panel, and Edit puts the entity's edit form in its place, which
-// saves the same block and reads it again.
+// saves the same block, confirms it with a toast (REQ-2386) and reads it again.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen } from "../../../test-utils/render";
@@ -24,6 +24,9 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
   ...api,
 }));
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 
 vi.mock("../../../pages/context/EntityPanel", () => ({
   EntityPanel: ({ entity, onEdit }: { entity: EntityDetail; onEdit: () => void }) => (
@@ -84,7 +87,9 @@ describe("TermDetailTabs", () => {
     expect(screen.getByTestId("form-party")).toBeInTheDocument();
     await user.click(screen.getByText("save"));
     expect(await screen.findByTestId("panel-party")).toBeInTheDocument();
-    expect(screen.getByTestId("term-entity-tab-saved")).toBeInTheDocument();
+    // REQ-2386: the save is confirmed by a toast, not an inline banner.
+    expect(toast.notifySuccess).toHaveBeenCalledWith("Saved.");
+    expect(screen.queryByTestId("term-entity-tab-saved")).toBeNull();
     expect(api.fetchEntity).toHaveBeenCalledTimes(2);
   });
 });

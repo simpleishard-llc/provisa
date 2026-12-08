@@ -18,6 +18,7 @@ import { useTranslation } from "react-i18next";
 import { Alert, Group, Loader, Tabs } from "@mantine/core";
 import { useUrlTab } from "../list/useUrlFilter";
 import { fetchEntity, type EntityDetail } from "../../api/entities";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { EntityEditForm } from "../../pages/context/EntityEditForm";
 import { EntityPanel } from "../../pages/context/EntityPanel";
 
@@ -61,7 +62,6 @@ export function TermEntityTab({ name }: { name: string }) {
   const { t } = useTranslation();
   const [entity, setEntity] = useState<EntityDetail | null>(null);
   const [problem, setProblem] = useState("");
-  const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
   const [tab, setTab] = useState("overview");
 
@@ -91,18 +91,13 @@ export function TermEntityTab({ name }: { name: string }) {
     );
   return (
     <div data-testid="term-entity-tab">
-      {message && (
-        <Alert color="green" mb="sm" data-testid="term-entity-tab-saved">
-          {message}
-        </Alert>
-      )}
       {editing ? (
         <EntityEditForm
           entity={entity}
           onCancel={() => setEditing(false)}
           onSaved={async (requested) => {
             setEditing(false);
-            setMessage(
+            notifySuccess(
               requested > 0
                 ? t("entitiesPage.savedRequested", { count: requested })
                 : t("entitiesPage.saved"),
@@ -116,7 +111,6 @@ export function TermEntityTab({ name }: { name: string }) {
           tab={tab}
           onTab={setTab}
           onEdit={() => {
-            setMessage("");
             setEditing(true);
           }}
           onChanged={load}

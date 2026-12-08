@@ -61,6 +61,9 @@ vi.mock("../../../../hooks/useAdminQueries", async (importOriginal) => ({
   useCreateRelationships: () => ({ createRelationships }),
 }));
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../../lib/notifySuccess", () => toast);
+
 const DOMAINS = [{ id: "sales", description: "" }] as unknown as Domain[];
 
 /** Open a picker and choose one of its options. */
@@ -80,6 +83,7 @@ function Where() {
 const next = () => userEvent.click(screen.getByTestId("wizard-next"));
 
 beforeEach(() => {
+  toast.notifySuccess.mockReset();
   registerEntity.mockReset().mockResolvedValue({ success: true, message: "" });
   registerFact.mockReset().mockResolvedValue({ success: true, message: "" });
   createRelationships
@@ -195,7 +199,11 @@ describe("the star schema wizard", () => {
       registerFact.mock.invocationCallOrder[0],
     );
     const result = screen.getByTestId("wizard-created");
-    expect(result).toHaveTextContent(t("modelingWizard.result.created", { count: 2 }));
+    // REQ-2386: a plan made in full is confirmed by a toast, not an inline banner.
+    expect(toast.notifySuccess).toHaveBeenCalledWith(
+      t("modelingWizard.result.created", { count: 2 }),
+    );
+    expect(result).not.toHaveTextContent(t("modelingWizard.result.created", { count: 2 }));
     expect(within(result).getByTestId("wizard-created-fact")).toHaveTextContent(
       t("modelingWizard.result.relatesTo", { tables: "customer" }),
     );
@@ -336,7 +344,7 @@ describe("the Data Vault wizard", () => {
       registerFact.mock.invocationCallOrder[0],
     );
     await waitFor(() =>
-      expect(screen.getByTestId("wizard-created")).toHaveTextContent(
+      expect(toast.notifySuccess).toHaveBeenCalledWith(
         t("modelingWizard.result.created", { count: 4 }),
       ),
     );

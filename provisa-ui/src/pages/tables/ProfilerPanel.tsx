@@ -21,6 +21,7 @@ import { useProfileReviewParam } from "./useProfileReviewParam";
 import { requiredParamColumns } from "../../components/nativeParams";
 import { ProfileClassificationsModal } from "./ProfileClassificationsModal";
 import { ProfileConstraintsModal } from "./ProfileConstraintsModal";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 // REQ-1934: a table's Data Profiler membership. Joining or leaving is a field of the table, saved
 // with it; Run Profile Now and View Profile Runs act on the saved member. The editor is shown only to
@@ -42,7 +43,8 @@ export function ProfilerPanel({
   const [profilers, setProfilers] = useState<Profiler[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
-  const [runMessage, setRunMessage] = useState<{ ok: boolean; text: string } | null>(null);
+  // A failed run stays in place; a finished one is a toast (REQ-2386).
+  const [runProblem, setRunProblem] = useState<string | null>(null);
   // REQ-2277: the runs dialog is open while the URL has `?profile=`.
   const runs = useProfileRunsParam();
   // REQ-2277: a review of the latest run is open while the URL has `?review=`.
@@ -68,15 +70,12 @@ export function ProfilerPanel({
 
   const runNow = async () => {
     setRunning(true);
-    setRunMessage(null);
+    setRunProblem(null);
     try {
       const run = await runProfileNow(editingTable.id);
-      setRunMessage({
-        ok: true,
-        text: t("profilerPanel.runDone", { rows: run.profiledRows ?? 0 }),
-      });
+      notifySuccess(t("profilerPanel.runDone", { rows: run.profiledRows ?? 0 }));
     } catch (e: unknown) {
-      setRunMessage({ ok: false, text: e instanceof Error ? e.message : String(e) });
+      setRunProblem(e instanceof Error ? e.message : String(e));
     } finally {
       setRunning(false);
     }
@@ -177,9 +176,9 @@ export function ProfilerPanel({
             {t("profilerPanel.unsaved")}
           </Text>
         )}
-        {runMessage && (
-          <Alert color={runMessage.ok ? "green" : "red"} mt="xs" data-testid="profiler-run-message">
-            {runMessage.text}
+        {runProblem && (
+          <Alert color="red" mt="xs" data-testid="profiler-run-message">
+            {runProblem}
           </Alert>
         )}
       </CollapsibleSection>

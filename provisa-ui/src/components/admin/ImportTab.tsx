@@ -26,7 +26,7 @@ import {
   Title,
 } from "@mantine/core";
 import { Autocomplete, Select } from "../Select";
-import { Check, TriangleAlert, Upload } from "lucide-react";
+import { TriangleAlert, Upload } from "lucide-react";
 import {
   applyImport,
   fileToBase64,
@@ -38,6 +38,7 @@ import {
 import { useDomains } from "../../hooks/useAdminQueries";
 import { FieldGroup, FormField, FormLayout } from "../form/FormLayout";
 import { assignableDomainIds } from "../../lib/internalDomains";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 const EMPTY_OVERRIDE: SourceOverride = {
   host: "",
@@ -92,7 +93,6 @@ export function ImportTab() {
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [yamlText, setYamlText] = useState("");
   const [busy, setBusy] = useState("");
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
   const runPreview = async (
@@ -102,7 +102,6 @@ export function ImportTab() {
     if (!file) return;
     setBusy("preview");
     setError("");
-    setMsg("");
     setPreview(null);
     try {
       // Only renames travel to the server; a name left as it arrived is not a mapping.
@@ -143,10 +142,9 @@ export function ImportTab() {
   const runApply = async () => {
     setBusy("apply");
     setError("");
-    setMsg("");
     try {
       const result = await applyImport(yamlText);
-      setMsg(
+      notifySuccess(
         t("importTab.applied", {
           sources: result.summary.sources,
           tables: result.summary.tables,
@@ -210,11 +208,6 @@ export function ImportTab() {
       {error && (
         <Alert color="red" icon={<TriangleAlert size={16} />}>
           {error}
-        </Alert>
-      )}
-      {msg && (
-        <Alert color="green" icon={<Check size={16} />}>
-          {msg}
         </Alert>
       )}
 
