@@ -183,10 +183,19 @@ async def test_a_class_entity_takes_its_classs_attributes_most_complete(control_
         ids = await _pets(conn)
         await store.create_entity(conn, ids["pet"], by="s")
         held = await _attributes(conn, "pet")
-    assert held == {
-        ("pets", "pet_name", "pet_name", "most_complete"),
-        ("pets", "color", "pet color", "most_complete"),
-    }
+    # pet_name is the entity's name grounding, so it is not also its attribute (amended 2026-12-07).
+    assert held == {("pets", "color", "pet color", "most_complete")}
+
+
+@pytest.mark.asyncio
+async def test_a_column_grounding_the_entity_is_not_also_its_attribute(control_plane):
+    async with _conn(control_plane) as conn:
+        ids = await _pets(conn)
+        await store.create_entity(conn, ids["pet"], by="s")
+        attributes = await groundings.entity_attributes(conn, ids["pet"])
+        sources = await groundings.entity_sources(conn, "pet")
+    assert [(a["table_name"], a["column_name"]) for a in attributes] == [("pets", "color")]
+    assert [s["role"] for s in sources if s["column_name"] == "pet_name"] == ["name"]
 
 
 @pytest.mark.asyncio
@@ -253,10 +262,9 @@ async def test_an_entity_spanning_properties_and_classes_takes_its_classes_attri
         )
         await store.create_entity(conn, animal, by="s")
         held = await _attributes(conn, "animal")
+    # pet_name and vet_name are name groundings of the closure, so neither is also an attribute.
     assert {(t, c, k) for t, c, k, _ in held} == {
-        ("pets", "pet_name", "pet_name"),
         ("pets", "color", "pet color"),
-        ("vets", "vet_name", "vet_name"),
         ("vets", "clinic", "clinic"),
     }
 
@@ -278,7 +286,7 @@ async def test_a_stewards_survivorship_choice_on_an_attribute_holds(control_plan
         with pytest.raises(EntityRefused) as bad:
             await store.update_entity(conn, "pet", attribute_survivorship={"pet color": "longest"})
     assert ("pets", "color", "pet color", "most_recent") in held
-    assert ("pets", "pet_name", "pet_name", "most_complete") in held
+    assert not any(c == "pet_name" for _, c, _, _ in held)
     assert unknown.value.code == "entity.unknown_attribute"
     assert bad.value.code == "entity.bad_survivorship"
 
@@ -353,8 +361,6 @@ async def test_a_class_entitys_values_hold_its_attributes_never_its_keys(control
         values = await _built_values(conn, con, "pet")
     attributes = {(k, v) for role, k, v in values if role == "attribute"}
     assert attributes == {
-        ("pet_name", "Rex"),
-        ("pet_name", "Tom"),
         ("pet color", "brown"),
         ("pet color", "grey"),
     }

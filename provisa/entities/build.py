@@ -73,8 +73,9 @@ never compared. A block holding more rows than the entity's block size limit is 
 whole: it is written, with its key, value and size, to each domain's blocks table that holds a row
 of it, which Context Health reads. Exact matches (identifiers, equal names) need no blocking.
 
-LINKS. Each source domain's link table holds every observation of a resolved row, with its hub key,
-a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
+LINKS. Each source domain's link table holds each observation that resolved a row (its identifier,
+name and key groundings; amended 2026-12-07, an attribute observation is never a link: it feeds
+survivorship and the values table), with its hub key, a score and how it matched: ``exact`` (score 1: an identifier, a row locator shared with another
 row, or a row alone in its hub row), ``name`` (reached through an equal normalized name, scored by
 the best name weight it shares), ``candidate`` (a name too common to merge, a scored candidate of
 another hub row holding it), ``fuzzy`` (a scored candidate of another hub row by Levenshtein
@@ -1826,7 +1827,14 @@ class Resolution:
             table = self.targets.link_table(d)
             out.extend(link_table_statements(table))
             out.append(delete(table.copy(), _is("entity", e.name)))
-            rows = query(names(LINK_COLUMNS), self._t("link"), where=_is("domain_id", d))
+            # REQ-2281 (amended 2026-12-07): a link records only what resolved its row. An
+            # attribute observation stays in the staged links, which survivorship and the values
+            # table read, and is never written to a domain's link table.
+            rows = query(
+                names(LINK_COLUMNS),
+                self._t("link"),
+                where=and_all([_is("domain_id", d), neq(c("role"), lit("attribute"))]),
+            )
             out.append(insert(table.copy(), LINK_COLUMNS, rows))
         out.extend(self._hub())
         out.extend(self._values())

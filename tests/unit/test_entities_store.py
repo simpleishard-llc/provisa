@@ -644,6 +644,26 @@ async def test_a_stored_surrogate_grounding_is_read_as_unconfirmed_and_feeds_no_
 
 
 @pytest.mark.asyncio
+async def test_a_text_grounding_of_a_narrower_term_makes_the_broader_term_an_entity(control_plane):
+    # REQ-2281 (amended 2026-12-01): an entity's sources are its term's groundings and those of
+    # every term that is a kind of it, so a name grounded on its narrower Class is its text
+    # grounding.
+    from sqlalchemy import insert
+
+    from provisa.core.schema_org import glossary_term_edges
+
+    async with _conn(control_plane) as conn:
+        party = await _term(conn, "party")
+        customer = await _entity_term(conn, "customer")
+        await conn.execute_core(
+            insert(glossary_term_edges).values(
+                from_term_id=customer, to_term_id=party, rel_type="KIND_OF"
+            )
+        )
+        assert await store.create_entity(conn, party, by="steward") == "party"
+
+
+@pytest.mark.asyncio
 async def test_an_integer_column_is_an_attribute_or_numeric_kind_identifier(control_plane):
     # REQ-2281 (amended 2026-12-02): an integer column that is not its table's key grounds as an
     # attribute, and as an identifier only of a declared numeric code kind (us_ssn: families text

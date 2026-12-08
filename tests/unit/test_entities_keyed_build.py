@@ -129,9 +129,13 @@ def test_another_source_joins_through_an_identity_relationship(con):
         locators=(("inquiry_id", space),),
     )
     _refresh(con, [key, reply], entity=INQUIRY)
-    assert _links(con, "support", entity="inquiry") == [
-        ("replies", "body", "yes", _key(con, "2"), 1.0, "exact"),
-    ]
+    # The reply's body is an attribute of inquiry 2's hub row; an attribute is never a link
+    # (REQ-2281 amended 2026-12-07).
+    attributes = con.execute(
+        "SELECT hub_key, key_space, value FROM \"values_inquiry\" WHERE role = 'attribute'"
+    ).fetchall()
+    assert attributes == [(_key(con, "2"), "body", "yes")]
+    assert _links(con, "support", entity="inquiry") == []
     # Reply 101 reaches no inquiry: it mints no hub row.
     assert len(_hub(con)) == 3
 

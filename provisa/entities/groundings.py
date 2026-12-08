@@ -750,11 +750,14 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
     kind-of closure, each once. An entity whose closure holds no Class (its term a Property or a
     Concept) has none. Each as its table (id, registered name, domain), column, data type, the
     term naming it (the Property grounded in the column, else the Class) and its attribute name
-    (``attribute``)."""
+    (``attribute``). A column that is one of the entity's own groundings (:func:`_confirmed`) is
+    not also its attribute (amended 2026-12-07)."""
     from provisa.core.class_attributes import class_attribute_columns
 
     out: list[dict] = []
-    held: set[tuple[int, str]] = set()
+    held: set[tuple[int, str]] = {
+        (g["table_id"], g["column_name"]) for g in await _confirmed(conn, term_id)
+    }
     for t in await kind_of_closure(conn, term_id):
         for a in await class_attribute_columns(conn, t):
             if (a.table_id, a.column_name) in held:
@@ -1398,11 +1401,12 @@ async def refuse_prose(conn: "Connection", table_id: int, column_name: str, role
 
 
 async def _matched(conn: "Connection", term_id: int) -> list[dict]:
-    """The term's text groundings: a name or identifier whose column is text (REQ-2281 amended
-    2026-12-02)."""
+    """The text groundings feeding the entity of ``term_id`` (:func:`entity_groundings_of`: its
+    kind-of closure's and its owned ones): a name or identifier whose column is text (REQ-2281
+    amended 2026-12-02)."""
     return [
         g
-        for g in await term_groundings(conn, [term_id])
+        for g in await entity_groundings_of(conn, term_id)
         if g["role"] in MATCHED_ROLES and is_text(g["data_type"])
     ]
 

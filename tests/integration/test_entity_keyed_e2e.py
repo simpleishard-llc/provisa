@@ -223,8 +223,12 @@ def inquiry(server):
 def test_the_entity_is_keyed_by_its_authoritative_source(inquiry):
     entity = _steward(inquiry, "GET", "/admin/entities/inquiry")
     assert entity["kind"] == "keyed"
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the Class's other columns are the
+    # entity's attributes, after its key.
     assert [(s["table_name"], s["column_name"], s["role"]) for s in entity["sources"]] == [
-        ("inquiries", "id", "key")
+        ("inquiries", "id", "key"),
+        ("inquiries", "inquiry_type", "attribute"),
+        ("inquiries", "message", "attribute"),
     ]
     assert [c["column_name"] for c in entity["canonical"]] == ["id"]
 
