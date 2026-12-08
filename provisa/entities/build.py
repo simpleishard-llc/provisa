@@ -132,7 +132,7 @@ from sqlglot import exp
 
 from provisa.compiler.naming import entity_stage_name
 from provisa.entities.blocking import effective_keys
-from provisa.entities.model import KEY_ROLE, LOCATOR_ROLE, Entity, EntityRefused
+from provisa.entities.model import KEY_ROLE, LISTED_ROLE, LOCATOR_ROLE, Entity, EntityRefused
 from provisa.entities.normalize import effective_rules, normalize_expr
 from provisa.entities.sql_tree import (
     add_column,
@@ -233,6 +233,29 @@ class Grounding:
 
 
 @dataclass(frozen=True)
+class AliasList:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): an alias list of an
+    entity: two columns of one table, a canonical column and an alias column, each row saying its
+    alias is another name for its canonical value, and (AN ALIAS LIST MAY CARRY A SCORE) a numeric
+    score column of the same table with a cutoff. Its rows give aliases only. Each column's
+    formatting rules are added to the entity's name rules."""
+
+    domain_id: str
+    table_name: str
+    table_ref: exp.Table
+    canonical_column: str
+    alias_column: str
+    score_column: str | None = None
+    cutoff: float | None = None
+    canonical_rules: tuple[str, ...] = ()
+    alias_rules: tuple[str, ...] = ()
+
+    @property
+    def source_ref(self) -> str:
+        return f"{self.table_name}.{self.alias_column}"
+
+
+@dataclass(frozen=True)
 class Exclusion:
     """An active exclusion: of one link (all four fields set) or of a whole hub row."""
 
@@ -275,6 +298,17 @@ OBS_COLUMNS: tuple[tuple[str, str], ...] = (
     ("norm_value", "TEXT"),
     # When the row was dated last, where its table dates its rows; else NULL.
     ("seen_at", "TIMESTAMP"),
+    # REQ-2281 (amended 2026-12-08): an alias list row's canonical name, normalized, and its
+    # score (1 with no score column); NULL on every other row.
+    ("canonical", "TEXT"),
+    ("score", "DOUBLE PRECISION"),
+)
+#: REQ-2281 (amended 2026-12-08): the columns an observation table gained after it was first built,
+#: each added where a standing table lacks it (V1: no migrations; an idempotent ADD COLUMN IF NOT
+#: EXISTS, as :data:`LINK_ADDED_COLUMNS`).
+OBS_ADDED_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("canonical", "TEXT"),
+    ("score", "DOUBLE PRECISION"),
 )
 LINK_COLUMNS: tuple[tuple[str, str], ...] = (
     ("entity", "TEXT"),
@@ -598,6 +632,8 @@ def _table_observations(entity: Entity, groundings: list[Grounding]) -> exp.Sele
                 aliased(lit(role), "role"),
                 aliased(null_of("TEXT") if key_space is None else lit(key_space), "key_space"),
                 *(col(c) for c in ("raw_value", "norm_value", "seen_at")),
+                aliased(null_of("TEXT"), "canonical"),
+                aliased(null_of("DOUBLE PRECISION"), "score"),
             ],
             derived(normalized, "r1"),
             where=kept,
@@ -638,19 +674,110 @@ def _table_order(table: exp.Table) -> tuple[str, ...]:
     return tuple(part.name for part in table.parts)
 
 
+def _list_observations(entity: Entity, listed: AliasList) -> exp.Select:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): one observation of role
+    :data:`LISTED_ROLE` per row of alias list ``listed`` that gives an alias: its alias and its
+    canonical value, each normalized by the entity's name rules (and its column's formatting
+    rules), and its score. A row gives none when either value normalizes to nothing, when they
+    are the same name, when its alias is a negative alias (never observed), or (AN ALIAS LIST MAY
+    CARRY A SCORE) when a score column is named and its score is null or below the cutoff; with no
+    score column every row counts and scores 1. A list row is no record of its table, so it is
+    located by its values, never by the table's key."""
+    alias_raw = cast(quoted_col(listed.alias_column), "TEXT")
+    canonical_raw = cast(quoted_col(listed.canonical_column), "TEXT")
+    score = (
+        num(1.0)
+        if listed.score_column is None
+        else cast(quoted_col(listed.score_column), "DOUBLE PRECISION")
+    )
+    rows = select(
+        [
+            aliased(alias_raw, "raw_value"),
+            aliased(
+                normalize_expr(
+                    alias_raw.copy(), effective_rules(entity.name_rules, listed.alias_rules)
+                ),
+                "norm_value",
+            ),
+            aliased(
+                normalize_expr(
+                    canonical_raw.copy(),
+                    effective_rules(entity.name_rules, listed.canonical_rules),
+                ),
+                "canonical",
+            ),
+            aliased(cast(score, "DOUBLE PRECISION"), "score"),
+        ],
+        listed.table_ref.copy(),
+    )
+    kept: list[exp.Expr] = [
+        is_not_null(col("norm_value")),
+        is_not_null(col("canonical")),
+        neq(col("norm_value"), col("canonical")),
+    ]
+    if entity.negative_aliases:
+        kept.append(not_(in_list(col("norm_value"), entity.negative_aliases)))
+    if listed.score_column is not None:
+        kept.append(is_not_null(col("score")))
+        if listed.cutoff is not None:
+            kept.append(gte(col("score"), num(listed.cutoff)))
+    located = func(
+        "md5",
+        concat(
+            [
+                lit(f"{entity.name}|{listed.table_name}|"),
+                col("canonical"),
+                lit("|"),
+                col("norm_value"),
+            ]
+        ),
+    )
+    return select(
+        [
+            aliased(lit(entity.name), "entity"),
+            aliased(located, "row_key"),
+            aliased(lit(listed.source_ref), "source_ref"),
+            aliased(lit(listed.table_name), "source_table"),
+            aliased(lit(listed.alias_column), "source_column"),
+            aliased(lit(LISTED_ROLE), "role"),
+            aliased(null_of("TEXT"), "key_space"),
+            col("raw_value"),
+            col("norm_value"),
+            aliased(null_of("TIMESTAMP"), "seen_at"),
+            col("canonical"),
+            col("score"),
+        ],
+        derived(rows, "l"),
+        where=and_all(kept),
+    )
+
+
 def observation_select(
-    entity: Entity, groundings: list[Grounding], domain_id: str
+    entity: Entity,
+    groundings: list[Grounding],
+    domain_id: str,
+    alias_lists: Iterable[AliasList] = (),
 ) -> exp.Select | None:
-    """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources;
-    None when the domain grounds none. It reads the sources only."""
+    """The SELECT computing domain ``domain_id``'s observations of ``entity`` from its sources
+    and (REQ-2281 amended 2026-12-08) its alias lists in the domain; None when the domain holds
+    neither. It reads the sources and the lists' tables only."""
     by_table: dict[tuple[str, exp.Table], list[Grounding]] = {}
     for g in groundings:
         if g.domain_id == domain_id:
             by_table.setdefault((g.table_name, g.table_ref), []).append(g)
-    if not by_table:
+    lists = sorted(
+        (a for a in alias_lists if a.domain_id == domain_id),
+        key=lambda a: (a.table_name, a.alias_column, a.canonical_column),
+    )
+    if not by_table and not lists:
         return None
     ordered = sorted(by_table.items(), key=lambda item: (item[0][0], _table_order(item[0][1])))
-    union = union_all([_table_observations(entity, gs) for _, gs in ordered])
+    union = union_all(
+        [
+            *(_table_observations(entity, gs) for _, gs in ordered),
+            *(_list_observations(entity, a) for a in lists),
+        ]
+    )
     return select(names(OBS_COLUMNS), derived(union, "x"))
 
 
@@ -662,6 +789,7 @@ def observation_store_statements(
     entities stay."""
     out: list[exp.Expr] = [
         create_table(table.copy(), OBS_COLUMNS),
+        *(add_column(table.copy(), n, k) for n, k in OBS_ADDED_COLUMNS),
         delete(table.copy(), eq(col("entity"), lit(entity.name))),
     ]
     if fresh is not None:
@@ -832,6 +960,8 @@ def found_observations(entity: Entity, found: Iterable[tuple[str, str]]) -> list
                     aliased(lit(display), "raw_value"),
                     aliased(lit(value), "norm_value"),
                     aliased(null_of("TIMESTAMP"), "seen_at"),
+                    aliased(null_of("TEXT"), "canonical"),
+                    aliased(null_of("DOUBLE PRECISION"), "score"),
                     aliased(null_of("TEXT"), "domain_id"),
                 ]
             )
@@ -969,6 +1099,13 @@ class Resolution:
         self._pass = 1
         self._stage = 0
         out: list[exp.Expr] = [drop(t) for t in self.stages()]
+        # REQ-2281 (amended 2026-12-08): a domain's observation table standing from before alias
+        # lists gains their columns; a domain not rebuilt this refresh is read with them.
+        out.extend(
+            add_column(self.targets.obs_ref(d).copy(), n, k)
+            for d in self.domains
+            for n, k in OBS_ADDED_COLUMNS
+        )
         selects: list[exp.Query] = [
             query(
                 [*names(OBS_COLUMNS), _as(lit(d), "domain_id")],
@@ -1227,27 +1364,34 @@ class Resolution:
 
     def _column_aliases(self) -> list[exp.Expr]:
         """REQ-2281 (amended 2026-12-03): each column alias mapped to the names of the rows holding
-        it (``als``: the alias, its least name and how many names it maps to), then the
-        observations every later statement reads (``obs``): the column aliases' rows dropped, and
-        a name that is an alias mapped to one name matched as that name. An alias mapped to two
-        different names resolves to neither. A steward's alias overrides a column alias of the
-        same alias: its names are folded already (:func:`provisa.entities.sql_tree.value_expr`)."""
-        steward = (
-            [not_(in_list(c("a.norm_value"), self.entity.aliases))] if self.entity.aliases else []
-        )
-        folded = case(
-            [(and_all([_is("r.role", "name"), eq(c("m.canonicals"), num(1))]), c("m.canonical"))],
-            c("r.norm_value"),
-        )
+        it and (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS) each listed alias to its
+        canonical name (``als``: the alias, its least name, how many names it maps to and its
+        best score -- a column alias scores 1), then the observations every later statement reads
+        (``obs``): the column aliases' and the lists' rows dropped, and a name that is an alias
+        mapped to one name matched as that name, carrying the alias's score (``score``) into the
+        link it makes. An alias mapped to two different names resolves to neither. A steward's
+        alias overrides a column or listed alias of the same alias: its names are folded already
+        (:func:`provisa.entities.sql_tree.value_expr`)."""
+
+        def steward(ref: str) -> list[exp.Expr]:
+            return [not_(in_list(c(ref), self.entity.aliases))] if self.entity.aliases else []
+
+        folded_name = and_all([_is("r.role", "name"), eq(c("m.canonicals"), num(1))])
+        folded = case([(folded_name, c("m.canonical"))], c("r.norm_value"))
+        alias_score = case([(folded_name.copy(), c("m.score"))], null_of("DOUBLE PRECISION"))
         cols: list[exp.Expr] = [
-            _as(folded, "norm_value") if name == "norm_value" else col(name, "r")
+            _as(folded, "norm_value")
+            if name == "norm_value"
+            else _as(alias_score, "score")
+            if name == "score"
+            else col(name, "r")
             for name, _ in OBS_COLUMNS
         ]
-        mapped = query(
+        from_columns = query(
             [
                 _as(c("a.norm_value"), "alias"),
-                _as(func("min", c("n.norm_value")), "canonical"),
-                _as(count(c("n.norm_value"), distinct=True), "canonicals"),
+                _as(c("n.norm_value"), "canonical"),
+                _as(cast(num(1.0), "DOUBLE PRECISION"), "score"),
             ],
             self._t("raw", "a"),
             joins=[
@@ -1257,15 +1401,37 @@ class Resolution:
                 )
             ],
             where=and_all(
-                [_is("a.role", "alias"), neq(c("n.norm_value"), c("a.norm_value")), *steward]
+                [
+                    _is("a.role", "alias"),
+                    neq(c("n.norm_value"), c("a.norm_value")),
+                    *steward("a.norm_value"),
+                ]
             ),
-            group=[c("a.norm_value")],
+        )
+        from_lists = query(
+            [
+                _as(c("l.norm_value"), "alias"),
+                _as(c("l.canonical"), "canonical"),
+                _as(c("l.score"), "score"),
+            ],
+            self._t("raw", "l"),
+            where=and_all([_is("l.role", LISTED_ROLE), *steward("l.norm_value")]),
+        )
+        mapped = query(
+            [
+                c("p.alias"),
+                _as(func("min", c("p.canonical")), "canonical"),
+                _as(count(c("p.canonical"), distinct=True), "canonicals"),
+                _as(func("max", c("p.score")), "score"),
+            ],
+            derived(union_all([from_columns, from_lists]), "p"),
+            group=[c("p.alias")],
         )
         observed = query(
             [*cols, c("r.domain_id"), c("r.canon_rank")],
             self._t("raw", "r"),
             joins=[join(self._t("als", "m"), _by(("m.alias", "r.norm_value")), side="LEFT")],
-            where=neq(c("r.role"), lit("alias")),
+            where=not_(in_values(c("r.role"), [lit("alias"), lit(LISTED_ROLE)])),
         )
         return [create_as(self._t("als"), mapped), create_as(self._t("obs"), observed)]
 
@@ -1789,27 +1955,37 @@ class Resolution:
         located = [
             lit(f"{g.table_name}.{g.column_name}") for g in self.groundings if g.role == LOCATOR
         ]
+        # REQ-2281 (amended 2026-12-08, AN ALIAS LIST MAY CARRY A SCORE): a name matched through a
+        # listed alias carries the alias's score, so its link scores the lower of the two.
+        capped = case(
+            [(lt(c("o.score"), c("r.score")), c("o.score"))],
+            c("r.score"),
+        )
         linked: exp.Query = query(
-            _cs(
-                "o.entity",
-                "r.hub_key",
-                "o.source_ref",
-                "o.source_table",
-                "o.source_column",
-                "o.raw_value",
-                "o.norm_value",
-                "o.role",
-                "o.key_space",
-                "o.row_key",
-                "r.score",
-                "r.match",
-                "r.rung",
-                "r.rung_key_space",
-                "o.seen_at",
-                "o.domain_id",
-                "o.canon_rank",
-                "r.resolved",
-            ),
+            [
+                *_cs(
+                    "o.entity",
+                    "r.hub_key",
+                    "o.source_ref",
+                    "o.source_table",
+                    "o.source_column",
+                    "o.raw_value",
+                    "o.norm_value",
+                    "o.role",
+                    "o.key_space",
+                    "o.row_key",
+                ),
+                _as(cast(capped, "DOUBLE PRECISION"), "score"),
+                *_cs(
+                    "r.match",
+                    "r.rung",
+                    "r.rung_key_space",
+                    "o.seen_at",
+                    "o.domain_id",
+                    "o.canon_rank",
+                    "r.resolved",
+                ),
+            ],
             self._t("obs", "o"),
             joins=[join(self._t("row", "r"), _by(("r.row_key", "o.row_key")))],
             where=or_all(
@@ -2030,7 +2206,35 @@ class Resolution:
                 "a.domain_id",
             ),
         )
-        return self._into_domains(self.targets.aliases_ref, ALIAS_COLUMNS, listed, replace=True)
+        # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): each alias an alias
+        # list gives, with its canonical name, listed as a column alias is.
+        from_lists = query(
+            [
+                c("a.entity"),
+                _as(c("a.norm_value"), "alias"),
+                _as(c("a.canonical"), "canonical"),
+                *_cs("a.source_ref", "a.source_table", "a.source_column"),
+                _as(func("min", c("a.raw_value")), "raw_value"),
+                _as(gt(c("m.canonicals"), num(1)), "conflict"),
+                c("a.domain_id"),
+            ],
+            self._t("raw", "a"),
+            joins=[join(self._t("als", "m"), eq(c("m.alias"), c("a.norm_value")))],
+            where=_is("a.role", LISTED_ROLE),
+            group=_cs(
+                "a.entity",
+                "a.norm_value",
+                "a.canonical",
+                "a.source_ref",
+                "a.source_table",
+                "a.source_column",
+                "m.canonicals",
+                "a.domain_id",
+            ),
+        )
+        return self._into_domains(
+            self.targets.aliases_ref, ALIAS_COLUMNS, union_all([listed, from_lists]), replace=True
+        )
 
     def _candidate_link(self, hub: str, score: exp.Expr, match: str) -> list[exp.Expr]:
         """A link row's columns from link ``l``, with hub row ``hub``'s key, ``score`` and

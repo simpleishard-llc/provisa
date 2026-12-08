@@ -25,6 +25,7 @@ from sqlglot import exp
 from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
+    AliasList,
     MAX_ROUNDS,
     BuildTargets,
     Exclusion,
@@ -126,16 +127,20 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
+    alias_lists=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
-    one), then the resolution of every feeding domain's."""
+    one), then the resolution of every feeding domain's. A domain holding an alias list feeds it."""
     listed = list(groundings)
-    feeding = sorted({g.domain_id for g in listed})
+    lists = list(alias_lists)
+    feeding = sorted({g.domain_id for g in listed} | {a.domain_id for a in lists})
     for d in feeding if domains is None else sorted(domains):
         _run(
             con,
             observation_store_statements(
-                entity, exp.table_(f"obs_{d}", quoted=True), observation_select(entity, listed, d)
+                entity,
+                exp.table_(f"obs_{d}", quoted=True),
+                observation_select(entity, listed, d, lists),
             ),
         )
     resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
@@ -767,6 +772,170 @@ def test_the_vocabulary_holds_column_aliases_under_the_stewards(con):
         "ibm": "international business machines",
         "big co": "bigco holdings",
     }
+
+
+# -- REQ-2281 (amended 2026-12-08): aliases from an alias list, a pair of columns of one table -------
+
+
+def _nicknames(con, rows, *, scored: bool = True):
+    """``nicknames`` (ref): a canonical name, an alias of it and (``scored``) a score per row."""
+    score = ", conf DOUBLE" if scored else ""
+    con.execute(f"CREATE TABLE nicknames (canon VARCHAR, nick VARCHAR{score})")
+    for row in rows:
+        con.execute(f"INSERT INTO nicknames VALUES ({', '.join('?' for _ in row)})", list(row))
+
+
+def _list(score_column=None, cutoff=None) -> AliasList:
+    return AliasList(
+        domain_id="ref",
+        table_name="nicknames",
+        table_ref=exp.table_("nicknames", quoted=True),
+        canonical_column="canon",
+        alias_column="nick",
+        score_column=score_column,
+        cutoff=cutoff,
+    )
+
+
+def _named_groundings():
+    return [_g("crm", "companies", "cname", "name"), _g("sales", "orders", "buyer", "name")]
+
+
+def _ibm(con, *nick_rows, scored=True):
+    _companies(con, rows=[("International Business Machines", None), ("Acme Labs", None)])
+    _buyers(con, "IBM")
+    _nicknames(con, nick_rows, scored=scored)
+
+
+def _buyer_link(con):
+    [(_t, _c, _raw, key, score, match)] = [r for r in _links(con, "sales") if r[2] == "IBM"]
+    return key, score, match
+
+
+def test_a_listed_alias_matches_as_its_canonical_name_at_the_name_rung(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _buyer_link(con)[0] == ibm
+    [rung] = con.execute(
+        "SELECT DISTINCT rung FROM \"links_sales\" WHERE raw_value = 'IBM'"
+    ).fetchall()
+    assert rung == ("name",)
+    # The list's rows are no records: no hub row, node or link of their own.
+    assert len(_hub(con)) == 2
+    assert _links(con, "ref") == []
+    assert _column_aliases(con, "ref") == [
+        ("ibm", "international business machines", "nick", "IBM", False)
+    ]
+
+
+def test_with_no_score_column_every_row_counts_and_scores_one(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    unlisted = con.execute(
+        "SELECT score FROM \"links_crm\" WHERE raw_value = 'International Business Machines'"
+    ).fetchall()
+    assert _buyer_link(con)[1] == unlisted[0][0]
+
+
+def test_a_listed_alias_caps_the_score_of_the_link_it_makes(con):
+    """The link scores the lower of the alias score and the match score: the alias's where it is
+    lower, the match's where the alias scores higher."""
+    for alias_score in (0.3, 0.99):
+        for table in ("companies", "orders", "nicknames"):
+            con.execute(f"DROP TABLE IF EXISTS {table}")
+        _ibm(con, ("International Business Machines", "IBM", alias_score))
+        _refresh(con, _named_groundings(), alias_lists=[_list("conf")])
+        key, score, match = _buyer_link(con)
+        assert key == _alias_hub(con, "crm", "companies", "International Business Machines")
+        assert match == "name"
+        # The canonical row's own link is not reached through the alias: it scores the match.
+        [(matched,)] = con.execute(
+            "SELECT score FROM \"links_crm\" WHERE raw_value = 'International Business Machines'"
+        ).fetchall()
+        assert 0.3 < matched < 0.99
+        assert score == pytest.approx(min(alias_score, matched))
+
+
+def test_a_pair_below_the_cutoff_or_without_a_score_gives_no_alias(con):
+    _ibm(
+        con,
+        ("International Business Machines", "IBM", 0.4),
+        ("Acme Labs", "Acme", None),
+        ("Acme Labs", "ACME Laboratories", 0.9),
+    )
+    _refresh(con, _named_groundings(), alias_lists=[_list("conf", cutoff=0.5)])
+    assert _buyer_link(con)[0] != _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert [a for a, *_ in _column_aliases(con, "ref")] == ["acme laboratories"]
+
+
+def test_a_cutoff_keeps_a_pair_at_the_cutoff(con):
+    _ibm(con, ("International Business Machines", "IBM", 0.5))
+    _refresh(con, _named_groundings(), alias_lists=[_list("conf", cutoff=0.5)])
+    assert _buyer_link(con)[0] == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+
+
+def test_a_stewards_alias_overrides_a_listed_alias(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    con.execute("INSERT INTO companies VALUES (3, 'IBM Corporation', NULL)")
+    entity = Entity(name="party", aliases={"ibm": "ibm"})
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(con, "crm", "companies", "IBM Corporation")
+    assert _column_aliases(con, "ref") == []
+
+
+def test_a_negative_alias_is_never_a_listed_alias(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    entity = Entity(name="party", negative_aliases=frozenset({"ibm"}))
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert [r for r in _links(con, "sales") if r[2] == "IBM"] == []
+    assert _column_aliases(con, "ref") == []
+
+
+def test_a_listed_alias_of_two_canonical_names_resolves_to_neither_and_is_listed(con):
+    _companies(con, rows=[("Acme Industries", None), ("Acme Labs", None)])
+    _buyers(con, "Acme")
+    _nicknames(con, [("Acme Industries", "ACME"), ("Acme Labs", "ACME")], scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    acme = _alias_hub(con, "sales", "orders", "Acme")
+    assert acme not in {
+        _alias_hub(con, "crm", "companies", "Acme Industries"),
+        _alias_hub(con, "crm", "companies", "Acme Labs"),
+    }
+    assert _column_aliases(con, "ref") == [
+        ("acme", "acme industries", "nick", "ACME", True),
+        ("acme", "acme labs", "nick", "ACME", True),
+    ]
+
+
+def test_a_listed_alias_and_a_column_alias_of_different_names_conflict(con):
+    _companies(con, rows=[("Acme Industries", "ACME"), ("Acme Labs", None)])
+    _buyers(con, "Acme")
+    _nicknames(con, [("Acme Labs", "ACME")], scored=False)
+    _refresh(con, _alias_groundings(), alias_lists=[_list()])
+    assert [(a, n, x) for a, n, _c, _r, x in _column_aliases(con)] == [
+        ("acme", "acme industries", True)
+    ]
+    assert [(a, n, x) for a, n, _c, _r, x in _column_aliases(con, "ref")] == [
+        ("acme", "acme labs", True)
+    ]
+
+
+def test_an_observation_table_standing_without_the_list_columns_gains_them(con):
+    con.execute(
+        'CREATE TABLE "obs_sales" (entity TEXT, row_key TEXT, source_ref TEXT, source_table TEXT, '
+        "source_column TEXT, role TEXT, key_space TEXT, raw_value TEXT, norm_value TEXT, "
+        "seen_at TIMESTAMP)"
+    )
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
 
 
 # -- incremental refresh ---------------------------------------------------------------------------

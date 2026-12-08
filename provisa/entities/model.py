@@ -54,6 +54,7 @@ __all__ = [
     "ENTITIES_DOMAIN_ID",
     "KEY_ROLE",
     "KINDS",
+    "LISTED_ROLE",
     "MATCHED_ROLES",
     "RETIRED_ROLE",
     "ROLES",
@@ -115,6 +116,11 @@ WITHDRAWN_ROLE = "withdrawn"
 #: entity's sources by a foreign identifier of its Class, such as billing's customer_id reached
 #: through IS_CUSTOMER: its rows are located by that relationship alone.
 LOCATOR_ROLE = "locator"
+#: REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the observation role of a row
+#: of an alias list -- its alias, normalized, with the canonical name it is another name for and
+#: its score. No grounding role: a list row is never an entity record, a node, a link or a source
+#: of names, identifiers or attributes; it only maps an alias to its canonical name.
+LISTED_ROLE = "listed"
 #: The roles whose values are the entity's own: a term becomes an entity only with a grounding in
 #: one of them whose column is text (amended 2026-12-02).
 MATCHED_ROLES: frozenset[str] = frozenset({"name", "identifier"})
