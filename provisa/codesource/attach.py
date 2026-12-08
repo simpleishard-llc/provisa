@@ -28,7 +28,9 @@ fetch cache (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py) and lands 
 registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
 NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
 read it generates -- a query, or a table of its own that requires a parameter -- is read through
-its endpoint path, as before live attach, its calls bound by the statement (REQ-1986).
+its endpoint path, as before live attach, its calls bound by the statement (REQ-1986); so is a
+table the model registers a column of that its code's row does not hold (a remote GraphQL column
+read through a ``gql_selection`` of the model's).
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -134,16 +136,45 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
     if not connector.dev_ready(source_id):
         return False
     manifest = connector.dev_source(source_id).prepared.manifest
+    export = next(
+        (e for e in manifest.exports if e.name == table_name and e.kind in (TABLE, STREAM)), None
+    )
+    if export is None:
+        return False
     # A table export that requires a parameter -- a by-id read whose row type no plain list
     # answers, generated as a table of its own -- is a parameterised read too: its statement's
     # calls are bound by REQ-1986 (one per value of an IN, per key a join keeps, its refusals
     # and its cap), which an attach, handing the sidecar only the engine's pushed equalities,
     # cannot give. It is read through its endpoint path at any TTL.
-    return any(
-        e.name == table_name
-        and e.kind in (TABLE, STREAM)
-        and not any(p.required for p in e.parameters)
-        for e in manifest.exports
+    if any(p.required for p in export.parameters):
+        return False
+    return _row_holds_registered_columns(state, source_id, manifest, export)
+
+
+def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, export: Any) -> bool:
+    """Whether ``export``'s row -- the sidecar's catalog of the table, named in sql form
+    (``codesource.names.name_tables``) -- holds every value column the model registers for the
+    tables reading it. A built-in's code is written from its endpoint's schema alone, so a
+    column the model registers read through a ``gql_selection`` of its own
+    (``employee_id: employee { id }`` on a type holding only the ``employee`` object) is no field
+    of it, and an attached read of that column fails in the engine's binder. Such a table is
+    read through its endpoint path, which selects every registered column as registered
+    (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
+    call, never a field of the row (REQ-1986)."""
+    from provisa.codesource.manifest import Named
+    from provisa.codesource.table import export_of
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import is_parameter
+
+    row = export.returns
+    fields = manifest.types[row.name].fields if isinstance(row, Named) else row.fields
+    held = {apply_sql_name(f.name) for f in fields}
+    return all(
+        apply_sql_name(c["column_name"]) in held
+        for t in state.tables
+        if t["source_id"] == source_id and export_of(t) == export.name
+        for c in t["columns"]
+        if not is_parameter(c)
     )
 
 
