@@ -227,9 +227,10 @@ def _refresh(store: Any) -> None:
 
 
 #: What one refresh's observation path sends: the schema; each feeding domain's observations
-#: (create, delete, insert); the withdrawn domain's observations (create, delete) and its rows of
-#: the link, veto, weights, blocks and aliases tables. The resolution's statements follow.
-REFRESH_STATEMENTS = 1 + 2 * 3 + 2 + 5
+#: (create, the two alias list columns added where absent -- REQ-2281 amended 2026-12-08 --,
+#: delete, insert); the withdrawn domain's observations (create, the two columns, delete) and its
+#: rows of the link, veto, weights, blocks and aliases tables. The resolution's statements follow.
+REFRESH_STATEMENTS = 1 + 2 * 5 + 4 + 5
 
 
 def _observation_path(sent: list[str]) -> list[str]:
