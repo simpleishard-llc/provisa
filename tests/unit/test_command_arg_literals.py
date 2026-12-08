@@ -26,17 +26,25 @@ from provisa.api.data.argument_literals import UnknownLiteral
 from provisa.api.errors import ApiError
 from provisa.executor.result import QueryResult
 from provisa.pgwire.function_call import maybe_invoke_registered_function
+from provisa.transpiler.bind_style import DOLLAR, BoundStatement
+from provisa.transpiler.transpile import lowered_statement
 
 
 class _Pools:
+    """A PostgreSQL source's pool: a statement is lowered for postgres and written for a
+    dollar-style driver with its values (``SourcePool.bound``), then executed."""
+
     def __init__(self):
         self.calls: list = []
 
     def has(self, src_id):
         return True
 
-    async def execute(self, src_id, sql, params):
-        self.calls.append((src_id, sql, params))
+    def bound(self, src_id, pg_sql, values) -> BoundStatement:
+        return lowered_statement(pg_sql, "postgres", generated=False).bound(DOLLAR, values)
+
+    async def execute(self, src_id, statement: BoundStatement):
+        self.calls.append((src_id, statement.text, list(statement.values)))
         return QueryResult(rows=[("hi",)], column_names=["greeting"], column_types=["text"])
 
 

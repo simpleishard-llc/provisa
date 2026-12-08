@@ -133,9 +133,15 @@ def when_load_invoked(shared_data, monkeypatch):
             )
             return caller_mod.ApiAnswer(fake_pages)  # what call_api returns
 
-        def _fake_flatten(page, root, columns, normalizer):
+        def _fake_flatten(page, root, columns, normalizer, *, json_values=False):
             flatten_calls.append(
-                {"page": page, "root": root, "columns": columns, "normalizer": normalizer}
+                {
+                    "page": page,
+                    "root": root,
+                    "columns": columns,
+                    "normalizer": normalizer,
+                    "json_values": json_values,
+                }
             )
             return list(page[root])
 
