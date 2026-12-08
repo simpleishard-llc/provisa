@@ -75843,7 +75843,7 @@
     the holder of data residency for the origin region withdraws the object, so no data is held or read
     anywhere, and a holder for the destination region puts it back into that region; putting back names
     a region, within the regions the person''s grant covers. A configuration file carries a withdrawn object
-    as withdrawn, so a promotion carries a move in progress.'
+    as withdrawn, so a promotion carries a move in progress. (Amended 2026-12-07, maintainer, HOMED READS STAY IN THE REGION:) Every read of a homed table is executed against its direct source or its materialized store within its home region, with the reader''''s row and column rules pushed down into that execution, so only the rows and columns the reader may see ever leave the region. No path fetches a homed table''''s unfiltered rows into another region to filter them there, and no cache, replica or engine mirror of it exists outside its home region (REQ-2383).'
   use_case: A regulated enterprise holds data that must stay in a country but still wants one governed
     layer over the whole estate, in which most data may be read from anywhere. Rules on user attributes
     already limit who sees what; what was missing was a guarantee that the platform itself never quietly
