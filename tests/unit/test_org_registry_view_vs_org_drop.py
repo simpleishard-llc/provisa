@@ -37,7 +37,9 @@ from provisa.core.org_provisioning import deprovision_org
 from provisa.core.org_registry_view import VIEW_COLUMNS, refresh_org_registry_view
 
 _ROOT = "default"
-_DOOMED = "sbxclosed"
+# An ordinary org: a sandbox-tier org is not in the view (REQ-1301, amended 2026-12-08), so the
+# race this models is an ordinary org's delete against a rebuild.
+_DOOMED = "closedorg"
 _REAPER = "reaper"
 
 

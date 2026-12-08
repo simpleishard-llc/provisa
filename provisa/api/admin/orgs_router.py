@@ -410,6 +410,21 @@ async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  
         reset_current_org(token)
 
 
+async def _drop_from_registry_view(org_id: str) -> None:  # REQ-1301
+    """Take an org that is going out of root's registry view before its schema is dropped.
+
+    A sandbox-tier org (a demo template, a visitor sandbox) was never in the view (amended
+    2026-12-08), so its reap leaves the view as it is: deprovision_org drops its schema with nothing
+    naming it. Any other org's schema goes in the transaction that makes the view without it
+    (refresh_org_registry_view), so the view is never missing.
+    """
+    from provisa.core.org_ids import is_sandbox_tier_org
+
+    if is_sandbox_tier_org(org_id):
+        return
+    await _refresh_root_registry_view(dropping=org_id)
+
+
 async def on_its_region_lane(org_id: str, rt: "OrgRuntime") -> "OrgRuntime":  # REQ-1922
     """The org's runtime as provisioning leaves it: in a region deployment, built again on the lane
     its model names for this node's region -- the engine and store every later build of it runs on
@@ -1219,8 +1234,9 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
             await deprovision_org(_pool(), org_id, env=env)
     # REQ-1301: the registry view names the org's schema, and the schema's drop (CASCADE) takes the
     # view with it. Both happen in one transaction with the view made again without the org, so no
-    # session ever finds it missing; deprovision_org then drops what else the org holds.
-    await _refresh_root_registry_view(dropping=org_id)
+    # session ever finds it missing; deprovision_org then drops what else the org holds. A sandbox's
+    # reap leaves the view alone: it never named the sandbox.
+    await _drop_from_registry_view(org_id)
     await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     # What this process holds for it, kept by its id, its schemas or its users (REQ-2006).
     from provisa.core.org_forget import forget_org
@@ -1279,7 +1295,7 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
     _app_state.org_registry.invalidate_org(org_id)  # REQ-1488: environments go with the org
     # REQ-1301: its schema goes with the registry view made again without it, in one transaction,
     # so the view is never missing (destroy_org).
-    await _refresh_root_registry_view(dropping=org_id)
+    await _drop_from_registry_view(org_id)
     await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     task = spawn_background(
         _provision_org_task(org_id, bool(seeded_demo), created_by, bool(iso_engine)),
