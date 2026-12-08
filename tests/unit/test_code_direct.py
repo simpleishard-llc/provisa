@@ -324,6 +324,7 @@ TABLE = {
     "source_id": "scores-src",
     "schema_name": "main",
     "query_template": None,
+    "arguments": None,
     "columns": [
         _column("id", "bigint"),
         _column("region", "text"),
@@ -342,6 +343,7 @@ REGIONS = {
     "source_id": "scores-src",
     "schema_name": "main",
     "query_template": None,
+    "arguments": None,
     "columns": [_column("region", "text"), _column("label", "text")],
 }
 

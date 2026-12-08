@@ -155,7 +155,12 @@ def _table(function: str = "churn") -> dict:
     ]
     if function != "stray":
         columns.append(_column("_nf_plan", "text", kind="query_arg"))
-    return {"table_name": function, "source_id": "scores-src", "columns": columns}
+    return {
+        "table_name": function,
+        "source_id": "scores-src",
+        "columns": columns,
+        "arguments": None,
+    }
 
 
 async def _joined(function: str, sets: list[dict]) -> list[dict]:

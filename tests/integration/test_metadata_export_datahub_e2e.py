@@ -166,9 +166,10 @@ async def _the_view_carries_its_column_lineage(published: dict) -> None:
 async def _the_glossary_term_lands_under_the_org_node(published: dict) -> None:
     term = await _aspect(glossary_term_urn(ORG, GLOSSARY_TERM), "glossaryTermInfo")
     assert term["definition"] == GLOSSARY_DEFINITION
-    # REQ-2141: in its role's child node of the org's node, carrying its role.
-    assert term["parentNode"] == role_node_urn(ORG, "property")
-    assert term["customProperties"]["provisaRole"] == "property"
+    # REQ-2141: in its role's child node of the org's node, carrying its role. customer is the
+    # Class the keyed customers table proposes (TABLE PROPOSALS), as order is orders'.
+    assert term["parentNode"] == role_node_urn(ORG, "class")
+    assert term["customProperties"]["provisaRole"] == "class"
     order = await _aspect(glossary_term_urn(ORG, CLASS_TERM), "glossaryTermInfo")
     assert order["parentNode"] == role_node_urn(ORG, "class")
     classes = await _aspect(role_node_urn(ORG, "class"), "glossaryNodeInfo")
@@ -177,8 +178,9 @@ async def _the_glossary_term_lands_under_the_org_node(published: dict) -> None:
 
 
 async def _provisa_assigns_its_terms_attributed_to_its_actor(published: dict) -> None:
-    """REQ-1389 (amended): the Class term on the dataset it grounds, the Property term on its
-    field, each association attributed to Provisa's actor."""
+    """REQ-1389 (amended): each Class term on the dataset it grounds and on the fields whose
+    refs it holds (REQ-2141 KEYS ON THE CLASS: the foreign key orders.customer_id on customer),
+    each association attributed to Provisa's actor."""
     dataset_terms = await _aspect(_dataset("orders"), "glossaryTerms")
     assert [(t["urn"], t["attribution"]["actor"]) for t in dataset_terms["terms"]] == [
         (glossary_term_urn(ORG, CLASS_TERM), PROVISA_ACTOR)

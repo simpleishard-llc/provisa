@@ -72,6 +72,7 @@ _TABLE = {
     "schema_name": "default",
     "table_name": "scores",
     "cache_ttl": None,
+    "arguments": None,
     "columns": [],
 }
 

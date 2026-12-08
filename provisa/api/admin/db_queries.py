@@ -124,6 +124,7 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         "file_glob, source_file_column, delta, table_format, "  # REQ-788/874/1981
         "change_signal, watermark_column, probe_type, "  # REQ-929/924/982: the table's own
         "pagination, "  # REQ-318
+        "arguments, "  # REQ-2061: the arguments the table fixes
         "landing_filter, "  # REQ-2062: what of the table its replica holds
         "read_wait, "  # REQ-2224: what a read does with nothing landed
         "query_template, "  # REQ-1668/1683/1980: the query a query-API or pipeline table runs
@@ -177,6 +178,9 @@ async def fetch_tables(  # REQ-155, REQ-393, REQ-399
         )
         table["pagination"] = (  # REQ-318: NULL = not paged here
             None if row["pagination"] is None else _as_dict(row["pagination"])
+        )
+        table["arguments"] = (  # REQ-2061: NULL = fixes none
+            None if row["arguments"] is None else _as_dict(row["arguments"])
         )
         table["columns"] = [
             {

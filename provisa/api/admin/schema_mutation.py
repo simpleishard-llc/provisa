@@ -3757,8 +3757,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _join_refusal = await join_connector(input.id, input.type, _mapping)  # REQ-2221
         if _join_refusal is not None:
             return _join_refusal
+        # A source created here is given no address of its own: SourceInput carries none (a
+        # configuration's is on its row, written into its code at its first build).
         _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-            input.id, input.type, _mapping, input.path
+            input.id, input.type, _mapping, input.path, base_url=None
         )
         if _code_refusal is not None:
             return _code_refusal
@@ -4168,7 +4170,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             if _fixed_refusal is not None:
                 return _fixed_refusal
             _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-                input.id, input.type, _stored_mapping, input.path
+                # REQ-1919: the form keeps the stored address (KEPT_ON_FORM_EDIT).
+                input.id,
+                input.type,
+                _stored_mapping,
+                input.path,
+                base_url=existing["base_url"],
             )
             if _code_refusal is not None:
                 return _code_refusal

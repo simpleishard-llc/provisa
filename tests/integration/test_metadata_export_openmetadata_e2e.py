@@ -239,9 +239,10 @@ async def test_each_member_carries_its_odcs_contract(published, token):
 
 
 async def test_provisa_assigns_its_terms_as_automated_glossary_labels(published, token):
-    """REQ-1389 (amended): the Class term labels the table it grounds and its key column, the
-    Property term its column, each as an Automated label -- what OpenMetadata shows as a system
-    assignment."""
+    """REQ-1389 (amended): each Class term labels the table it grounds and the columns whose refs
+    it holds, each as an Automated label -- what OpenMetadata shows as a system assignment.
+    REQ-2141 TABLE PROPOSALS, KEYS ON THE CLASS: the keyed customers table proposes the customer
+    Class, so the foreign key orders.customer_id carries that Class, not a Property."""
     table = await _get(token, f"/api/v1/tables/name/{ORDERS_FQN}", fields="columns,tags")
     glossary = f"provisa_{ORG}"
 
@@ -254,7 +255,7 @@ async def test_provisa_assigns_its_terms_as_automated_glossary_labels(published,
         (f"{glossary}.Classes.{CLASS_TERM}", "Automated")
     }
     assert _assigned(columns["customer_id"].get("tags") or []) == {
-        (f"{glossary}.Properties.{GLOSSARY_TERM}", "Automated")
+        (f"{glossary}.Classes.{GLOSSARY_TERM}", "Automated")
     }
 
 
