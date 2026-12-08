@@ -53,6 +53,11 @@ def secrets_of(engine: str, doc: dict | None = None) -> list[str]:
     return list(leg.get("secrets", ()))
 
 
+def variables_of(engine: str, doc: dict | None = None) -> list[str]:
+    leg = next(leg for leg in (doc or function_legs.load())["legs"] if leg["engine"] == engine)
+    return list(leg.get("variables", ()))
+
+
 def missing(names: list[str], env: dict[str, str]) -> list[str]:
     return [name for name in names if not env.get(name)]
 
@@ -285,6 +290,11 @@ def up(engine: str, env: dict[str, str], env_file: Path, state: Path) -> None:
     if absent:
         raise SystemExit(
             f"::error::the {engine} leg cannot run; repo secrets not set: {' '.join(absent)}"
+        )
+    absent = missing(variables_of(engine), env)
+    if absent:
+        raise SystemExit(
+            f"::error::the {engine} leg cannot run; repo variables not set: {' '.join(absent)}"
         )
     state.mkdir(parents=True, exist_ok=True)
     # From here on there may be something to leave stopped: ``down`` reads the secrets back from

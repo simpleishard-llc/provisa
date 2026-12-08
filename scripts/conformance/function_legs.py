@@ -55,6 +55,7 @@ FIELDS = (
     "demo-source",
     "engine-url",
     "secrets",
+    "variables",
     "concurrency",
     "ready-sql",
     "setup-url",

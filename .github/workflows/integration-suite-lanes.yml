@@ -595,6 +595,10 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      # The Entra group (provisa-ci a member) each Synapse workspace makes its Entra admin
+      # (tests/integration/synapse_provision.py, "Admission").
+      SYNAPSE_CI_ADMIN_GROUP_ID: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_ID }}
+      SYNAPSE_CI_ADMIN_GROUP_NAME: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_NAME }}
       # The cloudops source's three clouds (tests/integration/test_cloudops_source_e2e.py). The GCP
       # service-account key is a file the source is pointed at; it arrives as base64 and is
       # written under RUNNER_TEMP by "Credentials present" (CLOUDOPS_GCP_CREDENTIALS_PATH).
