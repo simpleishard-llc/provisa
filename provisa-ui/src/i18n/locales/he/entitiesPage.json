@@ -117,6 +117,7 @@
     "nameRulesHelp": "מוחלים על כל שם לפני השוואת שמות.",
     "identifierRulesLabel": "כללי {{kind}}",
     "identifierRulesHelp": "מוחלים על כל מזהה מסוג זה לפני השוואת מזהים.",
+    "identifierRulesPick": "בחרו את כללי הסוג הזה",
     "rulesStated": "{{rules}} (כללי הדרישה)",
     "noRules": "אין",
     "linkCount_one": "קישור {{count}}",

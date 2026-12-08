@@ -117,6 +117,7 @@
     "nameRulesHelp": "Wird auf jeden Namen angewendet, bevor Namen verglichen werden.",
     "identifierRulesLabel": "Regeln für {{kind}}",
     "identifierRulesHelp": "Wird auf jede Kennung dieser Art angewendet, bevor Kennungen verglichen werden.",
+    "identifierRulesPick": "Regeln für diese Art wählen",
     "rulesStated": "{{rules}} (die Regeln der Anforderung)",
     "noRules": "Keine",
     "linkCount_one": "{{count}} Verknüpfung",

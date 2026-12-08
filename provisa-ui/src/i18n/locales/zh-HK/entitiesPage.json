@@ -117,6 +117,7 @@
     "nameRulesHelp": "在比較名稱之前套用於每個名稱。",
     "identifierRulesLabel": "{{kind}} 規則",
     "identifierRulesHelp": "在比較識別碼之前套用於該類型的每個識別碼。",
+    "identifierRulesPick": "選擇此類型的規則",
     "rulesStated": "{{rules}}（需求的規則）",
     "noRules": "無",
     "linkCount_one": "{{count}} 個連結",

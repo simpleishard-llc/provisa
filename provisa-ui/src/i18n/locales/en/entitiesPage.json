@@ -117,6 +117,7 @@
     "nameRulesHelp": "Applied to every name before names are compared.",
     "identifierRulesLabel": "{{kind}} rules",
     "identifierRulesHelp": "Applied to every identifier of this kind before identifiers are compared.",
+    "identifierRulesPick": "Pick this kind's rules",
     "rulesStated": "{{rules}} (the requirement's rules)",
     "noRules": "None",
     "linkCount_one": "{{count}} link",

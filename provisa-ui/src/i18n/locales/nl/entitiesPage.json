@@ -117,6 +117,7 @@
     "nameRulesHelp": "Toegepast op elke naam voordat namen worden vergeleken.",
     "identifierRulesLabel": "Regels voor {{kind}}",
     "identifierRulesHelp": "Toegepast op elke identificatie van deze soort voordat identificaties worden vergeleken.",
+    "identifierRulesPick": "Kies de regels voor dit soort",
     "rulesStated": "{{rules}} (de regels van de eis)",
     "noRules": "Geen",
     "linkCount_one": "{{count}} koppeling",

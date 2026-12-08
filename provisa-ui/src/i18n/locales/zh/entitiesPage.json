@@ -117,6 +117,7 @@
     "nameRulesHelp": "在比较名称之前应用于每个名称。",
     "identifierRulesLabel": "{{kind}} 规则",
     "identifierRulesHelp": "在比较标识符之前应用于该类型的每个标识符。",
+    "identifierRulesPick": "选择此类型的规则",
     "rulesStated": "{{rules}}（需求的规则）",
     "noRules": "无",
     "linkCount_one": "{{count}} 个链接",

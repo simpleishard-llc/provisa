@@ -117,6 +117,7 @@
     "nameRulesHelp": "名前を比較する前に各名前に適用します。",
     "identifierRulesLabel": "{{kind}} のルール",
     "identifierRulesHelp": "識別子を比較する前に、この種類の各識別子に適用します。",
+    "identifierRulesPick": "この種類のルールを選択",
     "rulesStated": "{{rules}}（要件のルール）",
     "noRules": "なし",
     "linkCount_one": "{{count}} 件のリンク",

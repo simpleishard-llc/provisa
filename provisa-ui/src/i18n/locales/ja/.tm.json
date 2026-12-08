@@ -2494,6 +2494,7 @@
   "ja/entitiesPage.json::entitiesPage.hiddenReferences": "References in domains you cannot read: {{count}}",
   "ja/entitiesPage.json::entitiesPage.hiddenSources": "In domains you cannot read: {{count}}",
   "ja/entitiesPage.json::entitiesPage.identifierRulesHelp": "Applied to every identifier of this kind before identifiers are compared.",
+  "ja/entitiesPage.json::entitiesPage.identifierRulesPick": "Pick this kind's rules",
   "ja/entitiesPage.json::entitiesPage.identifierRulesLabel": "{{kind}} rules",
   "ja/entitiesPage.json::entitiesPage.intro": "An entity says which records across sources are the same thing. Its sources are its term's groundings, each with a role; Provisa builds its hub and links.",
   "ja/entitiesPage.json::entitiesPage.keySpaceOf": "key space {{keySpace}}",

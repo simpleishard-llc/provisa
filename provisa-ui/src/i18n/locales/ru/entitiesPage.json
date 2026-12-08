@@ -117,6 +117,7 @@
     "nameRulesHelp": "Применяются к каждому имени перед сравнением имён.",
     "identifierRulesLabel": "Правила для {{kind}}",
     "identifierRulesHelp": "Применяются к каждому идентификатору этого вида перед сравнением идентификаторов.",
+    "identifierRulesPick": "Выберите правила для этого вида",
     "rulesStated": "{{rules}} (правила требования)",
     "noRules": "Нет",
     "linkCount_one": "Связей: {{count}}",

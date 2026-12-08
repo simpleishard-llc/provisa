@@ -117,6 +117,7 @@
     "nameRulesHelp": "Se aplican a cada nombre antes de comparar nombres.",
     "identifierRulesLabel": "Reglas de {{kind}}",
     "identifierRulesHelp": "Se aplican a cada identificador de este tipo antes de comparar identificadores.",
+    "identifierRulesPick": "Elija las reglas de este tipo",
     "rulesStated": "{{rules}} (las reglas del requisito)",
     "noRules": "Ninguna",
     "linkCount_one": "{{count}} vínculo",

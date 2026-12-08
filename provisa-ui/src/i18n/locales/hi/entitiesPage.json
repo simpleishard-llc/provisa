@@ -117,6 +117,7 @@
     "nameRulesHelp": "नामों की तुलना से पहले हर नाम पर लागू होते हैं।",
     "identifierRulesLabel": "{{kind}} नियम",
     "identifierRulesHelp": "पहचानकर्ताओं की तुलना से पहले इस प्रकार के हर पहचानकर्ता पर लागू होते हैं।",
+    "identifierRulesPick": "इस प्रकार के नियम चुनें",
     "rulesStated": "{{rules}} (आवश्यकता के नियम)",
     "noRules": "कोई नहीं",
     "linkCount_one": "{{count}} लिंक",
