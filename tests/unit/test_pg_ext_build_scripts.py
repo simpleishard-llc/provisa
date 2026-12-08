@@ -410,3 +410,97 @@ def test_the_out_parameter_check_fails_on_a_call_the_edit_left(tmp_path):
     )
     assert str(left) in done.stdout
     assert str(tmp_path / "clean.cpp") not in done.stdout
+
+
+# ---- wheel size: dry run 47962297710, "provisa_pg_ext-0.3.0-py3-none-manylinux_2_35_x86_64.whl is
+# 101.3 MB, at or over PyPI's 100 MB limit". The linux-x64 bundle shipped every binary unstripped
+# (libduckdb.so 87.7 MB, parquet_s3_fdw.so 43.8 MB, parquet_fdw.so 31.1 MB per major).
+
+_STRIP_STEP = '"== strip: each binary keeps only what the loader reads =="'
+_VERIFY_STEP = '"== verify: the bundle loads only the OS\'s libraries and its own =="'
+_CHECKSUM_STEP = '"== manifest checksums: of the files as they ship =="'
+
+
+def _strip_function() -> str:
+    text = BUILD.read_text()
+    step = text[text.index(_STRIP_STEP) : text.index(_VERIFY_STEP)]
+    return step[step.index("strip_binaries() {") : step.index("\n}\n") + 3]
+
+
+def test_every_bundled_binary_is_stripped_before_its_checksum_is_taken():
+    """The strip runs on every build (core bundle and each extra alone, so a merged extra arrives
+    stripped), over lib/ and pgduck/, after relocation and before the manifest checksums."""
+    text = BUILD.read_text()
+    strip_at = text.index(_STRIP_STEP)
+    assert text.index("echo '' >> \"$manifest\"; echo ']}' >> \"$manifest\"") < strip_at
+    assert strip_at < text.index(_VERIFY_STEP) < text.index(_CHECKSUM_STEP)
+    step = text[strip_at : text.index(_VERIFY_STEP)]
+    assert 'for d in "$OUT/lib" "$OUT/pgduck"; do' in step
+    assert '[ ! -d "$d" ] || strip_binaries "$d"' in step
+    fn = _strip_function()
+    assert 'ELF*) strip --strip-unneeded "$f" ;;' in fn
+    # An ad-hoc signature no longer matches a stripped Mach-O file: it is signed again.
+    assert 'Mach-O*) strip -x "$f"; codesign -f -s - "$f" ;;' in fn
+
+
+def _symbols(lib: Path) -> str:
+    listed = subprocess.run(["nm", str(lib)], capture_output=True, text=True)  # noqa: S603,S607
+    return listed.stdout
+
+
+def test_a_stripped_library_loses_its_local_symbols_and_still_loads(tmp_path):
+    """The strip function itself, run on a shared library built here with debug info: its local
+    symbols are gone, the loader still opens it, and its exported function still answers."""
+    import ctypes
+
+    suffix = "dylib" if sys.platform == "darwin" else "so"
+    lib_dir = tmp_path / "lib"
+    lib_dir.mkdir()
+    src = tmp_path / "answer.c"
+    src.write_text(
+        "static int helper(int x) { return x * 2; }\nint answer(void) { return helper(21); }\n"
+    )
+    # Built outside lib/: macOS cc -g leaves a .dSYM bundle beside its output, which no bundle ships.
+    built_lib = tmp_path / f"answer.{suffix}"
+    built = subprocess.run(  # noqa: S603
+        ["cc", "-g", "-O0", "-shared", "-fPIC", "-o", str(built_lib), str(src)],  # noqa: S607
+        capture_output=True,
+        text=True,
+    )
+    assert built.returncode == 0, built.stderr
+    lib = lib_dir / built_lib.name
+    built_lib.rename(lib)
+    (lib_dir / "answer.control").write_text("comment = 'not a binary'\n")
+    assert "helper" in _symbols(lib)
+    script = "set -euo pipefail\n" + _strip_function() + 'strip_binaries "$1"\n'
+    done = subprocess.run(  # noqa: S603
+        ["bash", "-c", script, "bash", str(lib_dir)],  # noqa: S607
+        capture_output=True,
+        text=True,
+    )
+    assert done.returncode == 0, done.stdout + done.stderr
+    # The local symbol is gone; the exported one is still found by the loader.
+    assert "helper" not in _symbols(lib)
+    assert (lib_dir / "answer.control").read_text() == "comment = 'not a binary'\n"
+    assert ctypes.CDLL(str(lib)).answer() == 42
+
+
+def test_a_wheel_one_byte_under_the_limit_passes_and_at_the_limit_fails(tmp_path):
+    """The wheel job's size gate (collect.py check-wheels): PyPI's per-file limit read as decimal
+    megabytes, the stricter reading, so 100,000,000 bytes is already refused."""
+    spec = importlib.util.spec_from_file_location(
+        "pg_ext_collect", REPO / "packaging/pg-ext/collect.py"
+    )
+    collect = importlib.util.module_from_spec(spec)
+    assert spec.loader is not None
+    spec.loader.exec_module(collect)
+    assert collect.MAX_WHEEL_BYTES == 100 * 1000 * 1000
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    wheel = dist / "provisa_pg_ext-0.3.0-py3-none-manylinux_2_35_x86_64.whl"
+    with wheel.open("wb") as f:  # sparse: no 100 MB written
+        f.truncate(collect.MAX_WHEEL_BYTES - 1)
+    assert collect.check_wheels(dist) == 0
+    with wheel.open("r+b") as f:
+        f.truncate(collect.MAX_WHEEL_BYTES)
+    assert collect.check_wheels(dist) == 1

@@ -566,6 +566,24 @@ if [ "$OS" = darwin ]; then
 fi
 echo '' >> "$manifest"; echo ']}' >> "$manifest"
 
+echo "== strip: each binary keeps only what the loader reads =="
+# The symbol tables and debug info are for a debugger, not the loader: dynamic symbols (_PG_init,
+# Pg_magic_func, libduckdb's API) stay. Unstripped, linux-x64's two majors made a 101.3 MB wheel,
+# over PyPI's 100 MB per-file limit (dry run 47962297710); stripped, 90.6 MB. A Mach-O file is
+# re-signed after: arm64 macOS refuses to load one whose ad-hoc signature no longer matches.
+strip_binaries() {  # strip_binaries <dir>...: every ELF and Mach-O file under each dir
+  local f
+  while IFS= read -r -d '' f; do
+    case "$(file -b "$f")" in
+      ELF*) strip --strip-unneeded "$f" ;;
+      Mach-O*) strip -x "$f"; codesign -f -s - "$f" ;;
+    esac
+  done < <(find "$@" -type f -print0)
+}
+for d in "$OUT/lib" "$OUT/pgduck"; do
+  [ ! -d "$d" ] || strip_binaries "$d"
+done
+
 echo "== verify: the bundle loads only the OS's libraries and its own =="
 for f in "$OUT"/lib/*."$SUF" "$OUT"/pgduck/*; do
   [ -e "$f" ] || continue
