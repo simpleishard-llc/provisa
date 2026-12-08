@@ -21,6 +21,7 @@ each function to avoid an app <-> app_startup import cycle.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gc
 import logging
 import os
@@ -43,6 +44,12 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
+
+#: REQ-1900: the once-per-launch boot work this worker runs in the background (spawn_background)
+#: and readiness waits for: the graphql-demo registration and the schema build it ends with. Until
+#: it has ended, the demo source's tables and catalogs are not built, so /ready answers 503; a
+#: launcher or check that waits on /ready never reads the model mid-registration.
+_READY_AFTER: list[concurrent.futures.Future[None]] = []
 
 
 async def _warmup_readiness(_log: logging.Logger) -> None:
@@ -103,6 +110,11 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # REQ-1911: what the boot built (the model, schemas, caches) lives as long as the worker, so it
     # moves to the permanent generation once, here: a full collection no longer walks it on every
     # request's behalf (the stall round measured each gen-2 pass at ~400 ms with it in the heap).
+    # REQ-1900: the boot's background work ends before the worker is ready, and before its heap
+    # is frozen (the build it ends with is part of what the boot built). Each future resolves
+    # when its work ends, failed or not (spawn_background logs a failure by name).
+    while _READY_AFTER:
+        await asyncio.wrap_future(_READY_AFTER.pop(0))
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")
@@ -1237,8 +1249,11 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
         async with model_change.scope("register graphql-demo"):
             await _register_graphql_demo()
 
-    # REQ-1882: introspects the demo service and rebuilds schemas — a background worker.
-    spawn_background(_register_graphql_demo_as_one_change(), name="graphql-demo-register")
+    # REQ-1882: introspects the demo service and rebuilds schemas — a background worker. REQ-1900:
+    # boot work, so readiness waits for it (_warmup_readiness).
+    _READY_AFTER.append(
+        spawn_background(_register_graphql_demo_as_one_change(), name="graphql-demo-register")
+    )
 
 
 async def _capture_config_boot_snapshot(_log: logging.Logger) -> None:
