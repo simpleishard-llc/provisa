@@ -29,8 +29,8 @@ from provisa.core.request_context import (
     session_vars_for,
     set_session_vars,
 )
-from provisa.pgwire._pipeline import _resolve_session_settings
 from provisa.security.inheritance import flatten_role_dicts, with_own_domains
+from tests.helpers import resolved_session_sql
 from tests.rules import rule_of
 
 
@@ -82,7 +82,7 @@ def test_a_constant_binds_the_predicate_when_the_request_binds_nothing():
         values = session_vars_for({"session_vars": {"tier": "gold"}})
     finally:
         reset_session_vars(token)
-    assert _resolve_session_settings(_RULE, values, "postgres") == "tier = 'gold'"
+    assert resolved_session_sql(_RULE, values, "postgres") == "tier = 'gold'"
 
 
 def test_the_requests_binding_of_the_same_name_wins():
@@ -91,7 +91,7 @@ def test_the_requests_binding_of_the_same_name_wins():
         values = session_vars_for({"session_vars": {"tier": "gold"}})
     finally:
         reset_session_vars(token)
-    assert _resolve_session_settings(_RULE, values, "postgres") == "tier = 'platinum'"
+    assert resolved_session_sql(_RULE, values, "postgres") == "tier = 'platinum'"
 
 
 def test_the_nodes_region_and_org_are_set_over_any_constant(monkeypatch):

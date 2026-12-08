@@ -94,7 +94,7 @@ def _physical(statement: Any, session: dict[str, str] | None, params: list | Non
     import sqlglot
     import sqlglot.expressions as exp
 
-    from provisa.pgwire._pipeline import _resolve_session_settings
+    from provisa.pgwire._pipeline import resolve_settings
     from provisa.transpiler.transpile import transpile
 
     tree = (
@@ -105,7 +105,7 @@ def _physical(statement: Any, session: dict[str, str] | None, params: list | Non
         index = int(node.name) - 1
         assert params is not None and 0 <= index < len(params), f"${index + 1} is not bound"
         node.replace(exp.convert(params[index]))
-    resolved = _resolve_session_settings(tree.sql(dialect="postgres"), session or {}, "postgres")
+    resolved = resolve_settings(tree, session or {}).sql(dialect="postgres")
     return transpile(resolved, "postgres", generated=False)
 
 

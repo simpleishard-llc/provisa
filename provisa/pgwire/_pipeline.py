@@ -60,27 +60,6 @@ log = logging.getLogger(__name__)
 _tracer = _get_tracer(__name__)
 
 
-def _resolve_session_settings(sql: str, session_vars: dict[str, str], dialect: str) -> str:
-    """Resolve ``current_setting('provisa.<var>')`` to a SQL literal on every route,
-    the direct PostgreSQL route included: nothing SETs the variable on a direct
-    connection, so native ``current_setting`` is never kept. A missing var becomes
-    NULL — the RLS predicate then matches no rows, a safe deny-by-default. The
-    request path resolves on the tree (:func:`resolve_settings`) before routing and
-    again at the compiled stage; this is the same resolution over SQL text.
-    """
-    # REQ-913: a statement naming no current_setting has no term to resolve, and a statement can
-    # be large (a Cypher MATCH (n) is hundreds of KB): this check only spares reading it. What is
-    # resolved is decided on the tree (:func:`resolve_settings`), never on the text.
-    if "current_setting" not in sql.lower():
-        return sql
-    # REQ-913: the statement reaches this stage as text from the one before it (the stages
-    # exchange SQL text); it is read once here. REQ-2167: on the tree, a current_setting a string
-    # literal holds is its text.
-    tree = sqlglot.parse_one(sql, read=dialect)
-    resolved = resolve_settings(tree, session_vars)
-    return sql if resolved == tree else resolved.sql(dialect=dialect)
-
-
 def resolve_settings(tree: sqlglot.exp.Expr, session_vars: dict[str, str]) -> sqlglot.exp.Expr:
     """``tree`` with each ``current_setting('provisa.<var>')`` the request's value as a literal,
     NULL where it carries none (REQ-1682). The literal is a node, written in whatever dialect the
@@ -2494,7 +2473,7 @@ async def govern_statement(
     # Flight service) wins; otherwise the request's bindings over the role's constants. Nothing
     # SETs the variable on a direct Postgres connection, so a native current_setting there raises
     # "unrecognized configuration parameter"; the literal is the one mechanism every route shares.
-    # A missing var becomes NULL, the documented deny-by-default (_resolve_session_settings).
+    # A missing var becomes NULL, the documented deny-by-default (resolve_settings).
     if _rewritten:
         governed_semantic = governed_statement.sql(dialect="postgres")
     if "current_setting" in governed_semantic.lower():  # REQ-913: walk-test, spares the walk

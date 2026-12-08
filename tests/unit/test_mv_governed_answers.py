@@ -27,8 +27,8 @@ import pytest
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.compiler.stage2 import GovernanceContext, apply_governance
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
+from tests.helpers import resolved_session_sql
 from tests.sql_text import reinject
-from provisa.pgwire._pipeline import _resolve_session_settings
 from provisa.security.masking import MaskingRule, MaskType
 
 _ORDERS = '"pg"."public"."orders"'
@@ -172,7 +172,7 @@ def _governed(sql: str, rules: dict[int, str] | None = None, masks: dict | None 
 
 def _rows(con, sql: str, session: dict[str, str] | None = None) -> list:
     if session is not None:
-        sql = _resolve_session_settings(sql, session, "postgres")
+        sql = resolved_session_sql(sql, session, "postgres")
     return sorted(con.execute(sql).fetchall(), key=repr)
 
 

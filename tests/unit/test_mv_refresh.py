@@ -21,7 +21,12 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.executor.result import QueryResult
-from tests.helpers import engine_plan, RegisteredNames, build_through_a_stand_in_pipeline
+from tests.helpers import (
+    engine_plan,
+    RegisteredNames,
+    build_through_a_stand_in_pipeline,
+    resolved_session_sql,
+)
 from provisa.mv.models import TableIdentity, JoinPattern, MVDefinition, MVStatus
 from provisa.mv.refresh import _build_refresh_sql, _target_ref, refresh_mv
 from provisa.mv.registry import MVRegistry
@@ -189,7 +194,7 @@ class TestBuildRefreshSQL:
         with that region as its region attribute: a view whose SQL reads ``provisa.region``
         holds that region's rows, and any setting the administrator is not given resolves to
         NULL. The pipeline stands in for the one pipeline, which resolves the session values it
-        is handed (``_resolve_session_settings``)."""
+        is handed (``resolve_settings``)."""
         from types import SimpleNamespace
 
         from provisa.api import app
@@ -210,7 +215,7 @@ class TestBuildRefreshSQL:
         )
 
         async def _govern_and_route(sql, _role, *, session_vars, route_hint, building):
-            resolved = _pipeline._resolve_session_settings(sql, session_vars, "postgres")
+            resolved = resolved_session_sql(sql, session_vars, "postgres")
             return engine_plan(resolved)
 
         async def _residency(*_a):

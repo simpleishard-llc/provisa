@@ -20,7 +20,6 @@
 ["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/_pipeline.py", "_pk_bounds_inputs", "parse-text", 1, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "_resolve_session_settings", "parse-text", 1, "ast-one-expression"],
 ["provisa/pgwire/_pipeline.py", "opening_write_verb", "regex-read", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],

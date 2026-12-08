@@ -21,7 +21,6 @@ import pytest
 import sqlglot
 
 import provisa.transpiler  # noqa: F401 -- pg_syntax's reading of PostgreSQL
-from provisa.pgwire._pipeline import _resolve_session_settings
 from provisa.pgwire.catalog import _unbound
 from provisa.pgwire.catalog_rewrite import _literal_held, _oid_then_star
 from provisa.pgwire.catalog_route import _read
@@ -30,6 +29,7 @@ from provisa.pgwire.server import _current_query_said, _substitute_params
 from provisa.transpiler.pg_functions import readable_tree
 from provisa.transpiler.transpile import DuckDBInput, transpile
 from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import resolved_session_sql
 
 DIALECTS = ("postgres", "duckdb", "trino", "clickhouse")
 
@@ -340,7 +340,7 @@ def test_session_settings_are_their_literals_on_each_engine(dialect: str) -> Non
         "AND s = current_setting('provisa.gone', true) "
         "AND u = 'current_setting(''provisa.region'')'"
     )
-    assert _resolve_session_settings(sql, {"region": "e'u"}, dialect) == (
+    assert resolved_session_sql(sql, {"region": "e'u"}, dialect) == (
         "SELECT * FROM t WHERE r = 'e''u' AND s = NULL "
         "AND u = 'current_setting(''provisa.region'')'"
     )

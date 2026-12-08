@@ -12,12 +12,21 @@ import re
 from types import SimpleNamespace
 from typing import Any
 
+import sqlglot
 from sqlalchemy import text
 
 from provisa.core.pgvector import SCHEMA as PGVECTOR_SCHEMA
 from provisa.federation import store_writer
+from provisa.pgwire._pipeline import resolve_settings
 from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from tests.role_state import RoleState
+
+
+def resolved_session_sql(sql: str, session_vars: dict[str, str], dialect: str) -> str:
+    """``sql`` with each ``current_setting('provisa.<var>')`` its request value as a literal,
+    NULL where unbound: :func:`resolve_settings` on the parsed statement, written back in
+    ``dialect``."""
+    return resolve_settings(sqlglot.parse_one(sql, read=dialect), session_vars).sql(dialect=dialect)
 
 
 #: Every data-plane right a role can be GIVEN, named one by one — for a test role that is to be

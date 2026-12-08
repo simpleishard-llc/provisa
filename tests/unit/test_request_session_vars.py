@@ -22,7 +22,7 @@ from provisa.core.request_context import (
     session_vars_for,
     set_session_vars,
 )
-from provisa.pgwire._pipeline import _resolve_session_settings
+from tests.helpers import resolved_session_sql
 
 
 def _identity(user_id="u-7", claims=None, org=None):
@@ -120,7 +120,7 @@ class TestSessionVarsFor:
         assert out == {"region": "east", "user_id": "2", ORG_VAR: current_org.get()}
 
     def test_unbound_means_null_in_the_predicate(self):
-        sql = _resolve_session_settings(
+        sql = resolved_session_sql(
             "region = current_setting('provisa.region')", session_vars_for(None), "postgres"
         )
         assert sql == "region = NULL"
@@ -128,7 +128,7 @@ class TestSessionVarsFor:
     def test_bound_value_is_quoted(self):
         token = set_session_vars({"user_id": "o'neil"})
         try:
-            sql = _resolve_session_settings(
+            sql = resolved_session_sql(
                 "id = current_setting('provisa.user_id')", session_vars_for(None), "postgres"
             )
         finally:
@@ -154,8 +154,8 @@ class TestSessionVarsFor:
         token = set_session_vars(bound)
         try:
             vars_ = session_vars_for(None)
-            sql = _resolve_session_settings(rule, vars_, "postgres")
-            who = _resolve_session_settings("current_setting('provisa.user_id')", vars_, "postgres")
+            sql = resolved_session_sql(rule, vars_, "postgres")
+            who = resolved_session_sql("current_setting('provisa.user_id')", vars_, "postgres")
         finally:
             reset_session_vars(token)
         con = duckdb.connect()
