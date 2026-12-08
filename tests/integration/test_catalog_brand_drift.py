@@ -265,7 +265,7 @@ async def test_the_columns_the_catalog_calls_personal_and_provisa_does_not_mask(
                     "/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ROLE}
                 )
                 sides[sql] = side.text
-            body = {"answer": body, "sides": sides, "asked": catalog.asked}
+            body = json.dumps({"answer": body, "sides": sides, "asked": catalog.asked}, indent=1)
     assert [(r["table_name"], r["column_name"]) for r in rows] == [("customers", "email")], body
     # the catalog was read to its end, the second page by the cursor the first answered
     reads = [q.get("after") for q in catalog.asked]
