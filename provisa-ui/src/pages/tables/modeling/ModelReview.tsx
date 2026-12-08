@@ -146,10 +146,10 @@ function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => voi
           </Stack>
         </Alert>
       ) : (
-        <Stack gap={4}>
+        <>
           <Text size="sm">{t("modelingWizard.result.draftNote")}</Text>
           <Text size="sm">{t("modelingWizard.result.oneWay")}</Text>
-        </Stack>
+        </>
       )}
       {page.rows.map((r) => (
         <Group key={r.id} gap="xs" wrap="nowrap" data-testid={`wizard-created-${r.id}`}>

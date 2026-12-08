@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 import { useMemo, useState } from "react";
-import { PanelBody } from "../../components/list/PanelBody";
+import { PanelBody, PanelSection } from "../../components/list/PanelBody";
 import { usePanelDirty } from "../../components/list/panelLeave";
 import { useTranslation } from "react-i18next";
 import {
@@ -19,7 +19,6 @@ import {
   Group,
   Input,
   SegmentedControl,
-  Stack,
   Text,
   TextInput,
 } from "@mantine/core";
@@ -197,23 +196,21 @@ export function ModelingForm({ domains, onSuccess, onCancel }: ModelingFormProps
     const kindLabel = t(`modelingForm.${created.kind}`);
     return (
       <PanelBody data-testid="modeling-created">
-        <Stack gap="xs">
-          <Text size="sm">
-            {t("modelingForm.createdMv", {
-              kind: kindLabel,
-              name: created.name,
-              domain: created.domainId,
-            })}
-          </Text>
-          {created.historized && <Text size="sm">{t("modelingForm.createdHistory")}</Text>}
-          {created.dimCount > 0 && (
-            <Text size="sm">{t("modelingForm.createdDims", { count: created.dimCount })}</Text>
-          )}
-          <Text size="sm" fw={600} mt="xs">
-            {t("modelingForm.reviseTitle")}
-          </Text>
-          <Text size="sm">{t("modelingForm.reviseBody", { name: created.name })}</Text>
-        </Stack>
+        <Text size="sm">
+          {t("modelingForm.createdMv", {
+            kind: kindLabel,
+            name: created.name,
+            domain: created.domainId,
+          })}
+        </Text>
+        {created.historized && <Text size="sm">{t("modelingForm.createdHistory")}</Text>}
+        {created.dimCount > 0 && (
+          <Text size="sm">{t("modelingForm.createdDims", { count: created.dimCount })}</Text>
+        )}
+        <PanelSection
+          title={t("modelingForm.reviseTitle")}
+          description={t("modelingForm.reviseBody", { name: created.name })}
+        />
         <Group justify="flex-start">
           <Button onClick={onSuccess} data-testid="modeling-done">
             {t("modelingForm.done")}
