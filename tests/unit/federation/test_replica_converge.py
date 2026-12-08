@@ -114,8 +114,11 @@ class _Model:
         self.kicks = 0
         model = self
         backend = SimpleNamespace(
-            replica_address=lambda state, *, source_id, schema_name, table_name: ReplicaAddress(
-                "org_org1_replicas", replica_table_name(source_id, schema_name, table_name)
+            replica_address=lambda state, *, source_id, schema_name, table_name, for_region=None: (
+                ReplicaAddress(
+                    "org_org1_replicas",
+                    replica_table_name(source_id, schema_name, table_name, for_region=for_region),
+                )
             ),
             replica_target=lambda state, *, address, args, engine: model.store.target(address),
         )
@@ -717,3 +720,39 @@ async def test_a_table_moved_to_another_region_is_built_there(model, monkeypatch
     model.regions[key] = "us"
     node_region("us")
     assert (await converge_replicas(model.state)).requested == [key]
+
+
+async def test_a_calling_regions_replica_stays_while_its_table_is_homed_here_then_goes_by_its_own_name(
+    model, monkeypatch, node_region
+):
+    """REQ-1921: the replica a calling region reads of a homed table is a record of its own in the
+    home region's store; convergence at home keeps it while the table is declared and homed here,
+    and retires and drops it -- at its own address, not the table's -- once the table is not."""
+    node_region("eu")
+    key = model.declare("orders")
+    model.regions[key] = "eu"
+    us = replica_state.replica_key(*key, for_region="us")
+    async with model.db.acquire() as conn:
+        assert await replica_state.request_build(conn, us, replica_state.REASON_READ)
+    done = await converge_replicas(model.state)
+    assert us not in done.retired and done.requested == [key]
+    assert (await model.record(us)).retired_at is None
+
+    model.regions[key] = "us"  # homed elsewhere now: neither copy may stay in eu
+    done = await converge_replicas(model.state)
+    assert sorted(done.retired) == sorted([key, us])
+    monkeypatch.setattr(replica_converge, "drop_grace_seconds", lambda: 0.0)
+    async with model.db.acquire() as conn:
+        await replica_state.record_completed(
+            conn,
+            us,
+            rows_copied=1,
+            method="stream_batches",
+            content_hash=None,
+            store="s",
+            next_refresh_at=None,
+            now=datetime.now(UTC),
+        )
+    assert us in await drop_retired(model.state, BuildLocks(model.url), ORG)
+    assert replica_table_name(*key[:3], for_region="us") in model.store.dropped
+    assert await model.record(us) is None
