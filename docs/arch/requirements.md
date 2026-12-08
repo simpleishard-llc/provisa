@@ -28597,3 +28597,13 @@ Maintainer 2026-12-08: "everything in the grounded lists should have hyperlinks 
 **Code:** —
 
 **Tests:** —
+
+### REQ-2385 · Business Glossary & Ontology {#REQ-2385}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-08: an antonym of a grounded term may be provable from the same facts. ANTONYM_OF still conducts no grounding ([REQ-1387](#REQ-1387)): an antonym is a statement of meaning, not of evidence, and the absence of one value proves the other only when the two are the whole domain. When two terms are linked ANTONYM_OF, are the only two VALID_VALUE_OF terms of one parent, and that parent is bound to a column whose values are exactly those two with no nulls, and one of the pair is grounded while the other is not, a glossary finding suggests grounding the other term to the same column at its own value. The suggestion names the column, the value and the evidence (the column holds exactly two values and no nulls). Nothing is grounded until a person accepts the suggestion; accepting it writes the ordinary binding. No suggestion is made for a column with a third value or a null, or for gradable pairs whose parent is not bound to such a column.
+
+**Code:** —
+
+**Tests:** —
