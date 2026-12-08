@@ -28607,3 +28607,15 @@ Maintainer 2026-12-08: an antonym of a grounded term may be provable from the sa
 **Code:** —
 
 **Tests:** —
+
+## 10. UI & Admin Surfaces
+
+### REQ-2386 · UI & Design Patterns {#REQ-2386}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-08 (Entities page "Saved." banner): a confirmation that an action succeeded (Saved, Deleted, Sent, Copied and the like) is a toast, shown through the shared Mantine notifications in green, that closes by itself after a few seconds and never moves the page. An inline green banner is not used for a success confirmation. Inline alerts stay for what the user must read or act on in place: an error on a form, a warning, or a standing status (such as a failed scan). Every page that shows a success banner today moves to the toast.
+
+**Code:** —
+
+**Tests:** —

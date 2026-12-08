@@ -101004,4 +101004,18 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     Then a finding suggests grounding Inactive to accounts.status = 'inactive', citing the two values and no nulls
     And Inactive stays not_grounded until the suggestion is accepted
     And when accounts.status also holds 'suspended', no suggestion is made
+- id: REQ-2386
+  status: proposed
+  target: "2027-Q1"
+  group: 10. UI & Admin Surfaces
+  category: UI & Design Patterns
+  feature: admin-console-design
+  priority: SHOULD
+  type: ui
+  description: 'Maintainer 2026-12-08 (Entities page "Saved." banner): a confirmation that an action succeeded
+    (Saved, Deleted, Sent, Copied and the like) is a toast, shown through the shared Mantine notifications in
+    green, that closes by itself after a few seconds and never moves the page. An inline green banner is not
+    used for a success confirmation. Inline alerts stay for what the user must read or act on in place: an error
+    on a form, a warning, or a standing status (such as a failed scan). Every page that shows a success banner
+    today moves to the toast.'
 
