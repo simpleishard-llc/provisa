@@ -6360,7 +6360,8 @@ def create_app() -> FastAPI:
     @app.api_route("/ready", methods=["GET", "HEAD"])
     async def readiness(response: Response):  # noqa: F841  # pyright: ignore[reportUnusedFunction]
         # Readiness = the boot warmup probe has run (store attached, engine terminal warm), so the
-        # first real query is not cold. 503 while warming holds traffic (and the launcher's browser
+        # first real query is not cold, and the boot's background work has ended (REQ-1900: the
+        # graphql-demo registration and its schema build, app_startup._READY_AFTER). 503 while warming holds traffic (and the launcher's browser
         # open) until then. Distinct from /live (process up) and /health (dependencies reachable).
         if not state.is_warm:
             response.status_code = 503
