@@ -45,8 +45,13 @@ member, as the new workspace's Entra admin (``_set_entra_admin``). An Entra admi
 and every member of that group is then admitted as an administrator of the workspace's SQL pools
 (https://learn.microsoft.com/en-us/azure/synapse-analytics/sql/active-directory-authentication,
 https://learn.microsoft.com/en-us/cli/azure/synapse/sql/ad-admin).
-The service principal then connects with its own token and creates the database
-(``_create_database``). The group is named by ``SYNAPSE_CI_ADMIN_GROUP_ID`` (its object id) and
+That admits no service principal either (run 47938742368: the group recorded as admin with the
+token's tenant, its member provisa-ci refused 18456 until the bound). The endpoint matches an
+application's token by its application id, while the login it keeps for the workspace's creator,
+a Synapse Administrator, carries provisa-ci's object id. So the lane also assigns Synapse
+Administrator with the APPLICATION id as the principal id (``_admit_application``), giving the
+endpoint a login keyed the way the token is matched. The service principal then connects with its
+own token and creates the database (``_create_database``). The group is named by ``SYNAPSE_CI_ADMIN_GROUP_ID`` (its object id) and
 ``SYNAPSE_CI_ADMIN_GROUP_NAME``, both required (maintainer 2026-12-07). A security group bills
 nothing, so it may stand between runs; the lane never deletes it.
 
@@ -64,6 +69,7 @@ import string
 import subprocess
 import tempfile
 import time
+import uuid
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -236,7 +242,12 @@ def _wait_for_openrowset(server: str, adls_url: str) -> None:
 
 
 def _who_is_refused(
-    workspace: str, resource_group: str, group_id: str, sql_server: str, sql_password: str
+    workspace: str,
+    resource_group: str,
+    group_id: str,
+    app_id: str | None,
+    sql_server: str,
+    sql_password: str,
 ) -> str:
     """Why a member of the group the lane has just made the workspace's Entra admin may still be
     refused: the admin the workspace records (login, sid, tenant) beside the identifying claims of
@@ -285,8 +296,15 @@ def _who_is_refused(
             )
         finally:
             con.close()
+        # The application id is the runner's AZURE_CLIENT_ID secret: the login keyed by it is
+        # named, not printed, and whether it exists said in so many words.
+        app_sid = "0x" + uuid.UUID(app_id).bytes_le.hex().upper() if app_id else None
+        shown_rows = [
+            ("<login keyed by the token's appid>",) if r[2] == app_sid else tuple(r) for r in rows
+        ]
         endpoint = (
-            f"the SQL admin login is admitted; Azure AD principals: {[tuple(r) for r in rows]}"
+            f"the SQL admin login is admitted; Azure AD principals: {shown_rows}; "
+            f"a login keyed by the token's appid exists: {app_sid in {r[2] for r in rows}}"
         )
     return (
         "a member of the workspace's Entra admin group was still refused at the serverless "
@@ -316,8 +334,10 @@ def _create_database(server: str) -> None:
     # is the same freshness: the workspace's Entra admin was assigned a moment ago (_provision)
     # and the serverless endpoint does not admit that login until the assignment has reached it
     # (warehouse run 37777052154 failed here, on its first connect). The login is retried under the
-    # same bound; one still refused when the bound passes fails the lane with that error.
-    deadline = time.monotonic() + 300
+    # same bound; one still refused when the bound passes fails the lane with that error. The
+    # bound is 600 s: the Synapse Administrator assignment made with the application id
+    # (_admit_application) reaches the endpoint as a login asynchronously.
+    deadline = time.monotonic() + 600
     while True:
         try:
             rt = MssqlWarehouseRuntime(server=server, database="master", engine_name="synapse")
@@ -416,18 +436,38 @@ def _storage_gone(storage: str, group: str) -> None:
     raise RuntimeError(f"storage account {storage} still exists after its delete")
 
 
-def _signed_in_principal() -> tuple[str, str]:
-    """The object id and role-assignment principal type of whoever the Azure CLI is logged in as:
-    a developer (``az login``) or the CI lane's service principal (``az login
-    --service-principal``), for which ``az ad signed-in-user show`` is refused (it is a
-    delegated-flow call)."""
+def _signed_in_principal() -> tuple[str, str, str | None]:
+    """The object id, role-assignment principal type and application (client) id of whoever the
+    Azure CLI is logged in as: a developer (``az login``; no application id) or the CI lane's
+    service principal (``az login --service-principal``), for which ``az ad signed-in-user show``
+    is refused (it is a delegated-flow call)."""
     kind = _az("account", "show", "--query", "user.type", "-o", "tsv")
     if kind == "servicePrincipal":
         app_id = _az("account", "show", "--query", "user.name", "-o", "tsv")
         oid = _az("ad", "sp", "show", "--id", app_id, "--query", "id", "-o", "tsv", timeout=120)
-        return oid, "ServicePrincipal"
+        return oid, "ServicePrincipal", app_id
     oid = _az("ad", "signed-in-user", "show", "--query", "id", "-o", "tsv", timeout=120)
-    return oid, "User"
+    return oid, "User", None
+
+
+def _admit_application(workspace: str, app_id: str) -> None:
+    """Admit the CI service principal at the serverless endpoint by a Synapse Administrator
+    assignment whose principal id is its APPLICATION id.
+
+    The serverless endpoint keeps a login for each Synapse Administrator, its SID the assignment's
+    principal id: the workspace creator's login (sys.server_principals) carries provisa-ci's
+    OBJECT id. An application's token is matched by its application id (``appid``), never its
+    ``oid``, so that login never admits it (18456), nor does an Entra admin, user or group
+    (run 47938742368: the group recorded, its member's token refused). An assignment made with the
+    application id gives the endpoint a login whose SID is the one the token is matched by.
+    ``--assignee-object-id`` with a principal type skips the Graph lookup that would map the id
+    back to the object id."""
+    _az(
+        "synapse", "role", "assignment", "create",
+        "--workspace-name", workspace, "--role", "Synapse Administrator",
+        "--assignee-object-id", app_id, "--assignee-principal-type", "ServicePrincipal",
+        "-o", "none",
+    )  # fmt: skip
 
 
 def _admin_group() -> tuple[str, str]:
@@ -473,7 +513,7 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
     _register_provider()
     location = _resolve_location()
     group_id, group_name = _admin_group()
-    user_oid, principal_type = _signed_in_principal()
+    user_oid, principal_type, app_id = _signed_in_principal()
     sql_password = _sql_password()
 
     lane = {"resource_group": resource_group, "workspace": workspace, "storage": storage}
@@ -642,6 +682,9 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             "none",
         )
         _open_firewall(workspace, resource_group, "provisa-e2e-client")
+        if app_id is not None:
+            # A data-plane call (the workspace's dev endpoint), so after the firewall admits us.
+            _admit_application(workspace, app_id)
 
         sql_server = f"{workspace}-ondemand.sql.azuresynapse.net"
         adls_url = f"https://{storage}.dfs.core.windows.net/{_FILESYSTEM}/{_PARQUET_PATH}"
@@ -654,7 +697,9 @@ def _provision() -> tuple[dict[str, str], str, str, str]:
             # reaching the endpoint (warehouse run 37806460400: twenty refusals over 300 s). Say
             # who the workspace's admin is recorded as and who the token says is logging in.
             raise AssertionError(
-                _who_is_refused(workspace, resource_group, group_id, sql_server, sql_password)
+                _who_is_refused(
+                    workspace, resource_group, group_id, app_id, sql_server, sql_password
+                )
             ) from exc
         _wait_for_openrowset(sql_server, adls_url)
         print(f"== synapse lane ready: {sql_server} ==", flush=True)
