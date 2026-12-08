@@ -43802,7 +43802,7 @@
     additionally carries a registered view over the org registry - one row per organization with its id,
     name, provisioning state, creation time, and the contact details of each of its org_admins - so the
     deployment's own tenancy is queryable through the same surfaces as any other dataset. The view reads
-    the control plane and is read-only; it is scoped to root and is not present in any other org.
+    the control plane and is read-only; it is scoped to root and is not present in any other org. (Amended 2026-12-08, maintainer, SANDBOX ORGS ARE NOT IN THE REGISTRY VIEW) The cross-org registry view leaves out sandbox-tier orgs (demo templates and visitor sandboxes). Opening or reaping a sandbox does not rebuild the view; a reap still drops its schema.
   use_case: A platform_admin asked "who runs org acme, and when did it appear" has no answer inside the
     product - the org registry is control-plane state reachable only through admin endpoints, so the operator
     drops to SQL against the admin schema. Exposing it as a registered view in root makes the tenancy
