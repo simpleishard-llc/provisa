@@ -4651,7 +4651,22 @@ def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
 
 
 async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
-    """Everything the boot writes to the control plane and the engine's shared catalogs."""
+    """Everything the boot writes to the control plane and the engine's shared catalogs: the
+    deployment's (:func:`_deployment_boot`), then the hosted sandbox org's or, on the sandbox tier,
+    its demo templates'."""
+    await _deployment_boot(log)
+
+    # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
+    # registry and the org runtime are up, so a redemption never arrives at an org that is
+    # missing.
+    await _seed_sandbox_org(log)
+
+
+async def _deployment_boot(log: logging.Logger) -> None:  # REQ-1900, REQ-2006
+    """The deployment's once-per-launch work: its identity provider's configuration, the default
+    org's model laid out, seeded and built, its install settings and its graphql demo. On the
+    sandbox tier under a supervisor this runs once for the tier, at the supervisor's start
+    (:func:`boot_sandbox_tier`), and in none of its children (REQ-2006, amended 2026-12-08)."""
     from provisa.api.setup_router import (
         _idp_override,
         _seed_idp_accounts,
@@ -4691,10 +4706,73 @@ async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
 
     await _auto_register_graphql_demo(log)
 
-    # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
-    # registry and the org runtime are up, so a redemption never arrives at an org that is
-    # missing.
-    await _seed_sandbox_org(log)
+
+#: What :func:`_boot` did with the once-per-launch work: did it, found another worker of the
+#: launch had, or left it to the sandbox tier's supervisor (a sandbox child, REQ-2006).
+BOOT_APPLIED = "applied"
+BOOT_FOUND_COMPLETE = "found complete"
+BOOT_LEFT_TO_THE_TIER = "left to the tier"
+
+
+async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> str:
+    """This process's boot, bound to the deployment's org (``state.org_id``): the once-per-launch
+    work unless it is done, then the per-worker half. Answers which (``BOOT_*``).
+
+    REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the boot
+    lock does the once-per-launch work under it and records its generation complete; every other
+    worker takes the lock only to read that record, then does its per-worker half with no lock
+    held -- all of them at the same time. A process outside a launch (no launch id) has no
+    generation and does the whole boot under the lock. Waiting for the lock blocks this thread,
+    which at startup has nothing else to serve."""
+    from provisa.api.sandbox_tier import own_org
+    from provisa.core.boot_lock import control_plane_boot_lock
+
+    if own_org() is not None:
+        # REQ-2006 (amended 2026-12-08): a demo template's or a visitor sandbox's own process
+        # builds its own org only. The deployment boot -- the default org's schema laid out, the
+        # built-in sources seeded, the org registry view rebuilt -- ran once for the tier at its
+        # supervisor's start (boot_sandbox_tier), so the child takes no boot lock and writes none
+        # of it: under the lock every child waited on every other child's boot, and a child's
+        # start grew with the number of demos and sandboxes running. It builds this process
+        # (the per-worker half), then its own org's work: its template, or its demo's embedding
+        # models (_seed_sandbox_org).
+        async with model_change.scope("boot"):
+            await _load_and_build(apply=False)
+            await _seed_sandbox_org(log)
+        return BOOT_LEFT_TO_THE_TIER
+    scope = state.org_id
+    with control_plane_boot_lock(platform_url) as lock:
+        found = lock.completed(scope, _boot_generation(launch))
+        if not found:
+            # REQ-1524: what the boot writes to the model is one change, committed at its end.
+            async with model_change.scope("boot"):
+                await _once_per_launch(log)
+            # Computed again: the work above may have rewritten the config file (the auth
+            # section), and the generation the other workers compute is of the file as it now
+            # stands.
+            lock.mark_completed(scope, _boot_generation(launch))
+    if not found:
+        return BOOT_APPLIED
+    async with model_change.scope("boot"):
+        await _load_and_build(apply=False)
+    return BOOT_FOUND_COMPLETE
+
+
+async def boot_sandbox_tier(log: logging.Logger, platform_url: str) -> None:  # REQ-2006
+    """The sandbox tier's deployment boot, run once at its supervisor's start, before any child
+    starts (provisa/api/sandbox_tier_boot.py; REQ-2006, amended 2026-12-08): under the boot lock,
+    the deployment's once-per-launch work (:func:`_deployment_boot`). Not the demo templates': each
+    is its own process's. Bound to the deployment's org (``state.org_id``)."""
+    from provisa.api.sandbox_tier import own_org, serves_sandboxes
+    from provisa.core.boot_lock import control_plane_boot_lock
+
+    if not serves_sandboxes() or own_org() is not None:
+        raise RuntimeError(
+            "The sandbox tier's deployment boot runs in a process of the tier serving no one org"
+        )
+    with control_plane_boot_lock(platform_url):
+        async with model_change.scope("boot"):
+            await _deployment_boot(log)
 
 
 @asynccontextmanager
@@ -4739,13 +4817,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     start_audit_writer()
     try:
-        # REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the
-        # boot lock does the once-per-launch work under it and records its generation complete;
-        # every other worker takes the lock only to read that record, then does its per-worker
-        # half with no lock held — all of them at the same time. A process outside a launch (no
-        # launch id) has no generation and does the whole boot under the lock. Waiting for the
-        # lock blocks this thread, which at startup has nothing else to serve.
-        from provisa.core.boot_lock import control_plane_boot_lock, expected_workers, launch_id
+        # REQ-1900: the once-per-launch work and the per-worker half (_boot).
+        from provisa.core.boot_lock import expected_workers, launch_id
         from provisa.core.config_loader import load_control_plane
 
         _cp = load_control_plane(config_path_str())
@@ -4759,25 +4832,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         # A launcher that names a launch names its worker count with it; one without the other
         # fails here, at boot, rather than in the first /health request.
         expected_workers()
-        with control_plane_boot_lock(_cp.resolved_platform_url()) as _boot:
-            _applied_elsewhere = _boot.completed(_scope, _boot_generation(_launch))
-            if not _applied_elsewhere:
-                # REQ-1524: what the boot writes to the model is one change, committed at its end.
-                async with model_change.scope("boot"):
-                    await _once_per_launch(_log)
-                # Computed again: the work above may have rewritten the config file (the auth
-                # section), and the generation the other workers compute is of the file as it now
-                # stands.
-                _boot.mark_completed(_scope, _boot_generation(_launch))
-        if _applied_elsewhere:
-            async with model_change.scope("boot"):
-                await _load_and_build(apply=False)
-        _log.warning(
-            "startup phase %-20s %s pid=%d",
-            "once-per-launch",
-            "found complete" if _applied_elsewhere else "applied",
-            os.getpid(),
-        )
+        _outcome = await _boot(_log, _launch, _cp.resolved_platform_url())
+        _applied_elsewhere = _outcome != BOOT_APPLIED
+        _log.warning("startup phase %-20s %s pid=%d", "once-per-launch", _outcome, os.getpid())
     except Exception:
         _log.exception("Startup failed during _load_and_build")
         raise
