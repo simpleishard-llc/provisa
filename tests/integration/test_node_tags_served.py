@@ -285,6 +285,7 @@ def _accounts_table() -> dict:
             column("call", "double"),
             column("_nf_account_id", "text", kind="query_arg"),
         ],
+        "arguments": None,  # REQ-2061: as the store holds a table that fixes none
     }
 
 
