@@ -29,6 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
+    entity_groundings,
     glossary_term_refs,
     glossary_terms,
     registered_tables,
@@ -1498,3 +1499,111 @@ async def test_refreshing_an_entity_the_store_refuses_answers_the_refusal(
         await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert (refused.value.status_code, refused.value.code) == (400, code)
     assert refused.value.params == params
+
+
+async def _parameterized_table(term_id: int, *, required: bool = True) -> int:
+    """REQ-2281 (amended 2026-12-08): get_user_by_name, a code export of crm whose Class is party,
+    that cannot be read without the username it requires (REQ-1986) unless ``required`` is False,
+    keyed by id, with its email grounded to party and a nickname column (an attribute candidate)."""
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        table_id = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "pg",
+                "domain_id": "crm",
+                "schema_name": "public",
+                "table_name": "get_user_by_name",
+                "class_term_id": term_id,
+            },
+            returning="id",
+        )
+        for column, data_type, extra in (
+            ("id", "integer", {"is_primary_key": True}),
+            ("email", "varchar", {}),
+            ("nickname", "varchar", {}),
+            (
+                "_nf_username",
+                "varchar",
+                {"native_filter_type": "path_param", "native_filter_required": required},
+            ),
+        ):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id,
+                    domain_id="crm",
+                    column_name=column,
+                    data_type=data_type,
+                    **extra,
+                )
+            )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=table_id, column_name="email"
+            )
+        )
+    return table_id
+
+
+async def test_a_table_that_needs_a_parameter_is_listed_nowhere_in_make_an_entity(plane):
+    """REQ-2281 (amended 2026-12-08, LEFT OUT OF ENTITY ANALYSIS ENTIRELY): Make an entity lists no
+    column of a table that cannot be read without a parameter, neither as a grounding nor as a
+    hidden one, and offers no lookups."""
+    term_id, _ids = plane
+    await _parameterized_table(term_id)
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert [g["table_name"] for g in out["groundings"]] == ["customers"]
+    assert out["hidden_groundings"] == 1
+    assert "lookups" not in out
+
+
+async def test_confirming_a_parameterized_tables_column_as_a_source_is_refused_by_name(plane):
+    """REQ-2281 (amended 2026-12-08): an entity build never reads a table that needs a parameter,
+    so a role on its column is refused, naming the table and the parameter."""
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.confirm_grounding(
+            _request("crm_steward", {"role": "identifier", "key_space": "email_address"}),  # type: ignore[arg-type]
+            table_id,
+            "email",
+        )
+    assert refused.value.code == "entity.table_requires_parameters"
+    assert "get_user_by_name" in refused.value.detail and "username" in refused.value.detail
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        held = (
+            await conn.execute_core(
+                select(entity_groundings.c.role).where(entity_groundings.c.table_id == table_id)
+            )
+        ).fetchall()
+    assert held == []
+
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, required):
+    """REQ-2281 (amended 2026-12-08): a role held on a parameterized table's column (one written
+    before the refusal, or by a loaded config) feeds no build, and none of its columns is an
+    attribute: the entity's sources, which the build scans whole, never name the table. The same
+    table with an optional parameter is read like any other."""
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id, required=required)
+    await _create(term_id, "crm_steward")
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(entity_groundings).values(
+                table_id=table_id,
+                column_name="email",
+                term_id=term_id,
+                role="identifier",
+                key_space="email_address",
+                confirmed_by="config",
+            )
+        )
+        c = cast("Connection", conn)
+        sources = await groundings.entity_sources(c, "party")
+        attributes = await groundings.entity_attributes(c, term_id)
+    read = {s["table_name"] for s in sources} | {a["table_name"] for a in attributes}
+    assert ("get_user_by_name" in read) is not required
+    assert {s["table_name"] for s in sources} >= {"customers", "accounts"}
