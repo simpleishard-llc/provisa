@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """A table the org keeps in another region is read from its replica there, never live, and never
-built here (REQ-1922). A read is refused, naming the table and its region, while that replica is
-not built or that region's stores cannot be reached. Each calling region reads its own replica of
-a homed table, recorded and addressed in the home region's store (REQ-1921)."""
+built here (REQ-1922). Each calling region reads its own replica of a homed table, recorded and
+addressed in the home region's store (REQ-1921). A read that finds it not built requests its build
+in the home region's store and waits for it as any replicated read does; only a home region whose
+stores cannot be reached refuses the read naming the table and its region."""
 
 # Requirements: REQ-1922, REQ-1921
 
@@ -32,7 +33,9 @@ from provisa.federation.query_residency import require_home_replica
 _KEY = ("crm", "public", "orders")
 #: The replica the calling region us reads of the table homed in eu (REQ-1921).
 _US_KEY = replica_records.replica_key("crm", "public", "orders", for_region="us")
-_TABLE = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders")
+_TABLE = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=None)
+#: The table with a read wait of its own of none: its read answers at once (REQ-2224).
+_NO_WAIT = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=0)
 _PLATFORM = {
     "regions": [
         {"id": r, "description": f"The {r} region", "purposes": ["residency"]}
@@ -98,12 +101,50 @@ async def test_a_read_of_a_table_whose_home_replica_is_built_goes_ahead(eu_state
     await require_home_replica(_state(eu_state), _TABLE, "eu")
 
 
-async def test_a_read_is_refused_while_the_home_replica_is_not_built(eu_state):
-    with pytest.raises(HomeRegionUnavailable) as refused:
+async def test_a_read_of_an_unbuilt_home_replica_requests_it_in_the_home_store_and_waits(eu_state):
+    """REQ-1921 (58eff769a3): an unbuilt homed replica is no error. us's read asks for us's own
+    replica in eu's state store -- the home coordinator builds it -- and waits for it; past its
+    wait it answers that the build is running, never that the region is unavailable."""
+    with pytest.raises(replica_records.ReplicaBuilding) as building:
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+    assert building.value.replica == "crm.public.orders.us"
+    async with eu_state.acquire() as conn:
+        (record,) = await replica_records.read_all(conn)
+    assert record.key == _US_KEY  # (src, schema, table, calling region), in the home store
+    assert (record.build_state, record.requested_reason) == (
+        replica_records.REQUESTED,
+        replica_records.REASON_READ,
+    )
+
+
+async def test_a_read_waits_for_the_home_build_and_reads_it_once_it_lands(eu_state):
+    import asyncio
+
+    async def home_coordinator_builds() -> None:
+        while True:  # the home runner claims the request the read made, and completes it
+            async with eu_state.acquire() as conn:
+                record = await replica_records.read(conn, _US_KEY)
+            if record is not None and record.build_state == replica_records.REQUESTED:
+                break
+            await asyncio.sleep(0.05)
+        await _built(eu_state)
+
+    builder = asyncio.create_task(home_coordinator_builds())
+    record = await require_home_replica(_state(eu_state), _TABLE, "eu")
+    await builder
+    assert record.key == _US_KEY and record.exists
+
+
+async def test_a_failed_home_build_held_back_by_its_retry_refuses_the_read_with_its_error(
+    eu_state,
+):
+    async with eu_state.acquire() as conn:
+        await replica_records.request_build(conn, _US_KEY, replica_records.REASON_READ)
+        await replica_records.record_failed(
+            conn, _US_KEY, error="source refused", now=datetime.now(UTC)
+        )
+    with pytest.raises(replica_records.ReplicaBuildFailed, match="source refused"):
         await require_home_replica(_state(eu_state), _TABLE, "eu")
-    assert refused.value.code == "query.home_region_unavailable"
-    assert refused.value.params == {"table": "orders", "region": "eu"}
-    assert "is not built" in str(refused.value)
 
 
 async def test_a_read_is_refused_when_the_home_region_cannot_be_reached(control_plane, launched):
@@ -623,14 +664,16 @@ async def test_two_calling_regions_have_their_own_replica_records_in_the_home_st
 
     await require_home_replica(_state(eu_state), _TABLE, "eu")  # us reads its own, built
     launched("ap")
-    with pytest.raises(HomeRegionUnavailable, match="is not built"):
-        await require_home_replica(_state(eu_state), _TABLE, "eu")  # ap's is not built yet
+    with pytest.raises(replica_records.ReplicaBuilding, match="crm.public.orders.ap"):
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")  # ap's is not built yet
 
 
 async def test_the_tables_own_replica_does_not_answer_a_calling_regions_read(eu_state):
     await _built(eu_state, _KEY)
-    with pytest.raises(HomeRegionUnavailable, match="is not built"):
-        await require_home_replica(_state(eu_state), _TABLE, "eu")
+    with pytest.raises(replica_records.ReplicaBuilding):
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+    async with eu_state.acquire() as conn:
+        assert (await replica_records.read(conn, _US_KEY)).build_state == replica_records.REQUESTED
 
 
 def test_two_calling_regions_have_their_own_addresses_in_the_home_store_only(acme):

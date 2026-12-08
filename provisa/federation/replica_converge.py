@@ -171,6 +171,18 @@ def home_region(registration: Any) -> str | None:
     return registration["region"] if isinstance(registration, dict) else registration.region
 
 
+async def homed_here(state: Any) -> frozenset[replica_state.TableKey]:
+    """The registered tables homed in this node's region (REQ-1921): each names this region.
+    A table naming no region is homed nowhere; it is built in every region for itself."""
+    from provisa.federation.registry_view import registered_tables
+
+    return frozenset(
+        (t.source_id, t.schema_name, t.table_name)
+        for t in await registered_tables(state)
+        if home_region(t) is not None and builds_here(home_region(t))
+    )
+
+
 @dataclass
 class Converged:
     """What one pass did."""
@@ -250,6 +262,10 @@ async def converge_replicas(state: Any) -> Converged:
     # The tables of those whose columns are all resolved: what a build needs. One whose type
     # is not resolved yet is declared (never retired) and built once it is.
     shapes = await wanted_shapes(state, whole)
+    # REQ-1921: the tables homed in this region, whatever their own setting (live or replica):
+    # a calling region's replica of one is kept here while it is homed here, read live at home
+    # or not.
+    homed = await homed_here(state)
 
     done = Converged()
     now = datetime.now(UTC)
@@ -289,9 +305,13 @@ async def converge_replicas(state: Any) -> Converged:
             # REQ-1922: a copy of a table declared but kept in another region (it named none,
             # or another, when this region built it) holds data this region may not keep: it
             # goes exactly as an undeclared one does. REQ-1921: a calling region's replica of a
-            # homed table stays while its table is declared and homed here.
-            table = key[:3]
-            if (table in declared and builds_here(homes[table])) or record.retired_at is not None:
+            # homed table stays while its table is registered and homed here.
+            table = (key[0], key[1], key[2])
+            if replica_state.calling_region(key) is not None:
+                keep = table in homed
+            else:
+                keep = table in declared and builds_here(homes[table])
+            if keep or record.retired_at is not None:
                 continue
             if record.model_stamp is not None and (stamp is None or stamp < record.model_stamp):
                 continue  # requested under a newer model than this node has loaded: not gone
