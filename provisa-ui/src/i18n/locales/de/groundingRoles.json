@@ -8,6 +8,7 @@
       "key": "Maßgeblicher Schlüssel"
     },
     "none": "Keine Quelle",
+    "undecided": "Nicht entschieden",
     "columnOf": "Verankert {{term}} · {{type}} · vorgeschlagen: {{suggested}}",
     "typeUnknown": "Typ unbekannt",
     "kindLabel": "Kennungsart",

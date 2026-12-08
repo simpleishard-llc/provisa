@@ -8,6 +8,7 @@
       "key": "權威鍵"
     },
     "none": "不是來源",
+    "undecided": "未決定",
     "columnOf": "錨定 {{term}} · {{type}} · 建議：{{suggested}}",
     "typeUnknown": "類型不明",
     "kindLabel": "識別碼類型",

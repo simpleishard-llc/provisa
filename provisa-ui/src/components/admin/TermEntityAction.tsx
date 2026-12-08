@@ -29,7 +29,6 @@ import {
   createEntity,
   fetchTermGroundings,
   type EntityRule,
-  type GroundingRoleChoice,
   type TermGroundings,
 } from "../../api/entities";
 import { useAuth } from "../../context/AuthContext";
@@ -41,7 +40,14 @@ import { ModalLayout } from "../modal/ModalLayout";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../entities/IdentifierRulesFields";
 import { chosenKinds, hasStatedRules, useKindRulesRequired } from "../entities/identifierRules";
-import { cleanChoice, groundingKey, initialChoice, kindOf } from "../entities/groundingChoice";
+import {
+  cleanChoice,
+  groundingKey,
+  initialChoice,
+  kindOf,
+  roleChoice,
+  type GroundingChoice,
+} from "../entities/groundingChoice";
 
 export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
   const { t } = useTranslation();
@@ -111,12 +117,12 @@ function MakeEntityForm({
 }) {
   const { t } = useTranslation();
   const [listing, setListing] = useState<TermGroundings | null>(null);
-  const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>({});
+  const [choices, setChoices] = useState<Record<string, GroundingChoice>>({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   // REQ-2281: the rules picked for each identifier kind the requirement states none for.
   const [kindRules, setKindRules] = useState<Record<string, string[]>>({});
-  const unstated = chosenKinds(Object.values(choices)).filter((k) => !hasStatedRules(k));
+  const unstated = chosenKinds(Object.values(choices).map(roleChoice)).filter((k) => !hasStatedRules(k));
   const required = useKindRulesRequired(unstated, kindRules);
 
   useEffect(() => {
@@ -138,14 +144,15 @@ function MakeEntityForm({
     setProblem(null);
     try {
       const sources = listing.groundings.flatMap((g) => {
-        const choice = choices[groundingKey(g)];
+        // Not a source and undecided are left out alike.
+        const choice = roleChoice(choices[groundingKey(g)]);
         return choice
           ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
           : [];
       });
       // REQ-2281 (amended 2026-12-03): an authoritative key makes the entity keyed, saved with no
       // name or identifier grounding.
-      const kind = kindOf(listing.groundings.map((g) => choices[groundingKey(g)] ?? null));
+      const kind = kindOf(listing.groundings.map((g) => roleChoice(choices[groundingKey(g)] ?? null)));
       const { name } = await createEntity({
         term_id: termId,
         kind,

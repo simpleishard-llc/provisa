@@ -8,6 +8,7 @@
       "key": "מפתח סמכותי"
     },
     "none": "לא מקור",
+    "undecided": "לא הוחלט",
     "columnOf": "מעגן את {{term}} · {{type}} · מוצע: {{suggested}}",
     "typeUnknown": "סוג לא ידוע",
     "kindLabel": "סוג מזהה",

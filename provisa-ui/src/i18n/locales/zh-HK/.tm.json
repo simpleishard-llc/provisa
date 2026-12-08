@@ -3879,6 +3879,7 @@
   "zh-HK/groundingRoles.json::groundingRoles.separatorLabel": "Separator",
   "zh-HK/groundingRoles.json::groundingRoles.separatorPlaceholder": "None: one alias per value",
   "zh-HK/groundingRoles.json::groundingRoles.typeUnknown": "type unknown",
+  "zh-HK/groundingRoles.json::groundingRoles.undecided": "Undecided",
   "zh-HK/grpcPage.json::grpcPage.aggregateColumns": "Aggregate columns (blank = every eligible column)",
   "zh-HK/grpcPage.json::grpcPage.aggregateFunctions": "Aggregate functions",
   "zh-HK/grpcPage.json::grpcPage.body": "Body",

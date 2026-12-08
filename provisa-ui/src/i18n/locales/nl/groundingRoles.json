@@ -8,6 +8,7 @@
       "key": "Gezaghebbende sleutel"
     },
     "none": "Geen bron",
+    "undecided": "Niet besloten",
     "columnOf": "Verankert {{term}} · {{type}} · voorgesteld: {{suggested}}",
     "typeUnknown": "type onbekend",
     "kindLabel": "Soort identificatie",

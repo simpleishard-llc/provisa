@@ -27,13 +27,33 @@ import {
 export const groundingKey = (g: { table_id: number; column_name: string }) =>
   `${g.table_id}.${g.column_name}`;
 
+/** REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice of a grounding nobody has
+ * decided on, apart from Not a source (``null``), which withdraws it. */
+export const UNDECIDED = "undecided";
+
+/** A grounding's choice as the role picker holds it: a role, Not a source (``null``), or
+ * undecided. */
+export type GroundingChoice = GroundingRoleChoice | null | typeof UNDECIDED;
+
+/** Whether nobody has decided grounding ``g``'s role: no role confirmed and not withdrawn. A
+ * foreign key takes no role. */
+export function isUndecided(g: TermGrounding): boolean {
+  return g.references === null && g.role === null && g.not_a_source !== "withdrawn";
+}
+
 /** The choice a grounding starts at: its confirmed role, or (``suggest``) the suggested one, if
- * any. A foreign key takes no role. */
-export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRoleChoice | null {
+ * any; else undecided, or Not a source once withdrawn. A foreign key takes no role. */
+export function initialChoice(g: TermGrounding, suggest: boolean): GroundingChoice {
   if (g.references !== null) return null;
   if (g.role !== null)
     return { role: g.role, key_space: g.key_space, separator: g.separator };
-  return suggest && g.suggested !== null ? { ...g.suggested } : null;
+  if (suggest && g.suggested !== null) return { ...g.suggested };
+  return isUndecided(g) ? UNDECIDED : null;
+}
+
+/** The role a choice confirms: none for Not a source and for undecided. */
+export function roleChoice(c: GroundingChoice): GroundingRoleChoice | null {
+  return c === UNDECIDED ? null : c;
 }
 
 /** REQ-2281 (amended 2026-12-02, 2026-12-05): the roles grounding ``g`` is offered. An integer
@@ -140,9 +160,10 @@ export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   };
 }
 
-/** Whether two choices confirm the same thing. */
-export function sameChoice(a: GroundingRoleChoice | null, b: GroundingRoleChoice | null): boolean {
-  if (a === null || b === null) return a === b;
+/** Whether two choices are the same: the same role confirmed, both Not a source, or both
+ * undecided. */
+export function sameChoice(a: GroundingChoice, b: GroundingChoice): boolean {
+  if (a === null || b === null || a === UNDECIDED || b === UNDECIDED) return a === b;
   const x = cleanChoice(a);
   const y = cleanChoice(b);
   return (

@@ -716,6 +716,101 @@ describe("EntitiesPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("starts an undecided column at Undecided and withdraws it once moved to Not a source (REQ-2281)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    api.withdrawGroundingRole.mockResolvedValue({ entities: ["party"] });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const role = await screen.findByTestId("entity-edit-role-2.holder");
+    expect(role).toHaveValue("Undecided");
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    expect(listbox).not.toBeNull();
+    expect(
+      within(listbox as HTMLElement)
+        .getAllByRole("option", { hidden: true })
+        .map((o) => o.textContent),
+    ).toEqual(["Name", "Identifier", "Alias", "Undecided", "Not a source"]);
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+    );
+    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Not a source");
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
+    expect(api.withdrawGroundingRole).toHaveBeenCalledTimes(1);
+    expect(api.withdrawGroundingRole).toHaveBeenCalledWith(2, "holder");
+    expect(api.confirmGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("starts a withdrawn column at Not a source, offers no Undecided, and sends nothing untouched (REQ-2281)", async () => {
+    const WITHDRAWN = grounding({
+      table_id: 3,
+      table_name: "leads",
+      column_name: "contact",
+      role: null,
+      key_space: null,
+      suggested: { role: "name", key_space: null },
+      source: false,
+      not_a_source: "withdrawn",
+    });
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({
+      ...detail(true),
+      groundings: [EMAIL, NAME, PENDING, WITHDRAWN],
+    });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const role = await screen.findByTestId("entity-edit-role-3.contact");
+    expect(role).toHaveValue("Not a source");
+    expect(screen.getByTestId("entity-edit-role-2.holder")).toHaveValue("Undecided");
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    expect(listbox).not.toBeNull();
+    expect(
+      within(listbox as HTMLElement)
+        .getAllByRole("option", { hidden: true })
+        .map((o) => o.textContent),
+    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
+    // Neither the undecided nor the withdrawn column was touched.
+    expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+    expect(api.confirmGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("withdraws a column moved from a role to Not a source (REQ-2281)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    api.withdrawGroundingRole.mockResolvedValue({ entities: ["party"] });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const role = await screen.findByTestId("entity-edit-role-1.full_name");
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    expect(listbox).not.toBeNull();
+    // A decided column is never offered Undecided.
+    expect(
+      within(listbox as HTMLElement)
+        .getAllByRole("option", { hidden: true })
+        .map((o) => o.textContent),
+    ).toEqual(["Name", "Identifier", "Alias", "Not a source"]);
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: "Not a source", hidden: true }),
+    );
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    await waitFor(() => expect(api.updateEntity).toHaveBeenCalled());
+    expect(api.withdrawGroundingRole).toHaveBeenCalledTimes(1);
+    expect(api.withdrawGroundingRole).toHaveBeenCalledWith(1, "full_name");
+  });
+
   it("blocks Save until an identifier kind with no stated rules has rules picked (REQ-2281)", async () => {
     // The maintainer's case: an entity made with e164_phone and no rules; only lei and
     // email_address have rules the requirement states.

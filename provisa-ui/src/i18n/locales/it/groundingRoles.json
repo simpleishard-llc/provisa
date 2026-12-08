@@ -8,6 +8,7 @@
       "key": "Chiave autorevole"
     },
     "none": "Non è una fonte",
+    "undecided": "Non deciso",
     "columnOf": "Ancora {{term}} · {{type}} · suggerito: {{suggested}}",
     "typeUnknown": "tipo sconosciuto",
     "kindLabel": "Tipo di identificatore",

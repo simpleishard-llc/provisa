@@ -17,7 +17,9 @@
 // stewards as a request. Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): its attributes come from
 // its term and are not edited here; only the survivorship rule of each is chosen. An identifier
 // kind with no rules the requirement states (only lei and email_address have them), held or newly
-// chosen, needs the entity's own: Save is blocked until they are picked.
+// chosen, needs the entity's own: Save is blocked until they are picked. Amended 2026-12-08 (NOT A
+// SOURCE IS KEPT): a column nobody has decided on starts Undecided; moving it, or a role, to Not a
+// source withdraws it, and an untouched column sends nothing.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -35,7 +37,6 @@ import {
   type EntityDisclosure,
   type EntityRule,
   type EntitySurvivorship,
-  type GroundingRoleChoice,
 } from "../../api/entities";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
@@ -43,10 +44,13 @@ import { GroundingRolesFields } from "../../components/entities/GroundingRolesFi
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
 import {
+  UNDECIDED,
   cleanChoice,
   groundingKey,
   initialChoice,
+  roleChoice,
   sameChoice,
+  type GroundingChoice,
 } from "../../components/entities/groundingChoice";
 import {
   FieldGroup,
@@ -114,7 +118,7 @@ export function EntityEditForm({
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
   );
-  const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>(held);
+  const [choices, setChoices] = useState<Record<string, GroundingChoice>>(held);
   const [attributeRules, setAttributeRules] = useState<Record<string, EntitySurvivorship>>(() =>
     Object.fromEntries(entity.attributes.map((a) => [a.attribute, a.survivorship])),
   );
@@ -122,7 +126,7 @@ export function EntityEditForm({
   const [problem, setProblem] = useState<string | null>(null);
   // The kinds the entity compares once saved: those it holds (kept until the save, which may still
   // withdraw them) and those newly chosen.
-  const kinds = [...new Set([...heldKinds, ...chosenKinds(Object.values(choices))])].sort();
+  const kinds = [...new Set([...heldKinds, ...chosenKinds(Object.values(choices).map(roleChoice))])].sort();
   // REQ-2281: a kind not yet in kindRules starts at the requirement's rules for it, none when it
   // states none (as the held kinds start above).
   const rulesOf = (k: string) => kindRules[k] ?? [...(IDENTIFIER_KIND_RULES[k] ?? [])];
@@ -181,6 +185,8 @@ export function EntityEditForm({
         const key = groundingKey(g);
         const next = choices[key];
         if (sameChoice(held[key], next)) continue;
+        // Undecided is offered only while the column is undecided, so it is never a change.
+        if (next === UNDECIDED) throw new Error(`${key}: undecided is not a change`);
         if (next === null) {
           await withdrawGroundingRole(g.table_id, g.column_name);
         } else {

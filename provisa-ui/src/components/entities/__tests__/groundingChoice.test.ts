@@ -14,7 +14,15 @@
 
 import { describe, it, expect } from "vitest";
 import type { TermGrounding } from "../../../api/entities";
-import { choiceFor, cleanChoice, kindOf, rolesFor, sameChoice } from "../groundingChoice";
+import {
+  UNDECIDED,
+  choiceFor,
+  cleanChoice,
+  initialChoice,
+  kindOf,
+  rolesFor,
+  sameChoice,
+} from "../groundingChoice";
 
 const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   term_id: 7,
@@ -129,5 +137,20 @@ describe("groundingChoice for a value-kind column (REQ-2281 amended 2026-12-05)"
     expect(rolesFor(text, [])).toContain("alias");
     expect(rolesFor(text, [])).not.toContain("attribute");
     expect(rolesFor(text, [])).toContain("identifier");
+  });
+});
+
+describe("groundingChoice for an undecided column (REQ-2281, amended 2026-12-08)", () => {
+  it("starts a column nobody has decided on at undecided, a withdrawn one at Not a source", () => {
+    expect(initialChoice(grounding({}), false)).toBe(UNDECIDED);
+    expect(initialChoice(grounding({ not_a_source: "withdrawn" }), false)).toBeNull();
+    expect(initialChoice(grounding({ suggested: null }), true)).toBe(UNDECIDED);
+    expect(initialChoice(grounding({}), true)).toEqual({ role: "name", key_space: null });
+  });
+
+  it("tells undecided apart from Not a source", () => {
+    expect(sameChoice(UNDECIDED, UNDECIDED)).toBe(true);
+    expect(sameChoice(UNDECIDED, null)).toBe(false);
+    expect(sameChoice(null, UNDECIDED)).toBe(false);
   });
 });

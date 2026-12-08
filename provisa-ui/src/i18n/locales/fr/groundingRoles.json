@@ -8,6 +8,7 @@
       "key": "Clé de référence"
     },
     "none": "Pas une source",
+    "undecided": "Non décidé",
     "columnOf": "Ancre {{term}} · {{type}} · suggéré : {{suggested}}",
     "typeUnknown": "type inconnu",
     "kindLabel": "Type d'identifiant",

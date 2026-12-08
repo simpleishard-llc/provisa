@@ -8,6 +8,7 @@
       "key": "Authoritative key"
     },
     "none": "Not a source",
+    "undecided": "Undecided",
     "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
     "typeUnknown": "type unknown",
     "kindLabel": "Identifier kind",

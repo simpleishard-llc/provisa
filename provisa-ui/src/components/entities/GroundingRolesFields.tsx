@@ -24,6 +24,9 @@
 // Amended 2026-12-03 (ALIASES FROM A COLUMN): an alias column holds aliases of the name in the same
 // row. A text column may state the separator its values are split on (none: one alias per value);
 // an array column is read one alias per element and states none.
+//
+// Amended 2026-12-08 (NOT A SOURCE IS KEPT): a column nobody has decided on shows Undecided, apart
+// from Not a source, which withdraws it; Undecided is offered only while the column is undecided.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -36,12 +39,15 @@ import {
 } from "../../api/entities";
 import { Select } from "../Select";
 import {
+  UNDECIDED,
   choiceFor,
   groundingKey,
+  isUndecided,
   kindsFor,
   nearKinds,
   normalizeKind,
   rolesFor,
+  type GroundingChoice,
 } from "./groundingChoice";
 import { FieldGroup, FormField } from "../form/FormLayout";
 
@@ -125,8 +131,8 @@ export function GroundingRolesFields({
   groundings: TermGrounding[];
   /** The identifier kinds a grounding's kind is chosen from. */
   kinds: IdentifierKind[];
-  choices: Record<string, GroundingRoleChoice | null>;
-  onChange: (key: string, choice: GroundingRoleChoice | null) => void;
+  choices: Record<string, GroundingChoice>;
+  onChange: (key: string, choice: GroundingChoice) => void;
   testPrefix: string;
 }) {
   const { t } = useTranslation();
@@ -150,9 +156,11 @@ export function GroundingRolesFields({
             </FieldGroup>
           );
         }
-        const choice = choices[key] ?? null;
+        const held = choices[key] ?? null;
+        const choice: GroundingRoleChoice | null = held === UNDECIDED ? null : held;
         const roleOptions = [
           ...rolesFor(g, kinds).map((r) => ({ value: r, label: t(`groundingRoles.role.${r}`) })),
+          ...(isUndecided(g) ? [{ value: UNDECIDED, label: t("groundingRoles.undecided") }] : []),
           { value: NONE, label: t("groundingRoles.none") },
         ];
         return (
@@ -175,10 +183,14 @@ export function GroundingRolesFields({
               <Select
                 label={place}
                 data={roleOptions}
-                value={choice === null ? NONE : choice.role}
+                value={held === UNDECIDED ? UNDECIDED : held === null ? NONE : held.role}
                 allowDeselect={false}
                 onChange={(v) =>
-                  v !== null && onChange(key, v === NONE ? null : choiceFor(g, v as GroundingRole))
+                  v !== null &&
+                  onChange(
+                    key,
+                    v === NONE ? null : v === UNDECIDED ? UNDECIDED : choiceFor(g, v as GroundingRole),
+                  )
                 }
                 data-testid={`${testPrefix}-role-${key}`}
               />

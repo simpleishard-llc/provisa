@@ -144,9 +144,9 @@ describe("TermEntityAction", () => {
     expect(api.fetchTermGroundings).toHaveBeenCalledWith(7);
     expect(within(form).getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
     expect(within(form).getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
-    // The integer key is suggested no role: it only locates its table's rows, so it starts as
-    // not a source and is left out.
-    expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    // The integer key is suggested no role: it only locates its table's rows, so it starts
+    // undecided (REQ-2281 amended 2026-12-08) and is left out.
+    expect(within(form).getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
     expect(within(form).queryByTestId("term-entity-kind-1.id")).toBeNull();
     expect(within(form).getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
     expect(within(form).getByTestId("term-entity-hidden")).toBeInTheDocument();
@@ -229,11 +229,13 @@ describe("TermEntityAction", () => {
       "Name",
       "Identifier",
       "Alias",
+      "Undecided",
       "Not a source",
     ]);
     const role = screen.getByTestId("term-entity-role-1.id");
     expect((await options(user, role)).map((o) => o.textContent)).toEqual([
       "Authoritative key",
+      "Undecided",
       "Not a source",
     ]);
     expect(
@@ -293,6 +295,7 @@ describe("TermEntityAction", () => {
       "Identifier",
       "Alias",
       "Authoritative key",
+      "Undecided",
       "Not a source",
     ]);
   });
@@ -304,7 +307,7 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
     // REQ-2281 (amended 2026-12-07): no grounding is an attribute.
-    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Not a source"]);
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Undecided", "Not a source"]);
   });
 
   it("offers an integer column an identifier of a numeric code kind only", async () => {
@@ -314,7 +317,7 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
     const offered = await options(user, role);
-    expect(offered.map((o) => o.textContent)).toEqual(["Identifier", "Not a source"]);
+    expect(offered.map((o) => o.textContent)).toEqual(["Identifier", "Undecided", "Not a source"]);
     await user.click(offered[0]);
     const kind = await screen.findByTestId("term-entity-kind-1.headcount");
     expect((await options(user, kind)).map((o) => o.textContent)).toEqual(["us_ssn US SSN"]);

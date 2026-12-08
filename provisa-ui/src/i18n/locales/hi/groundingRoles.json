@@ -8,6 +8,7 @@
       "key": "प्रामाणिक कुंजी"
     },
     "none": "स्रोत नहीं",
+    "undecided": "तय नहीं",
     "columnOf": "{{term}} को आधार देता है · {{type}} · सुझाव: {{suggested}}",
     "typeUnknown": "प्रकार अज्ञात",
     "kindLabel": "पहचानकर्ता का प्रकार",

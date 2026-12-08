@@ -8,6 +8,7 @@
       "key": "権威キー"
     },
     "none": "ソースではない",
+    "undecided": "未決定",
     "columnOf": "{{term}} に紐付け · {{type}} · 候補：{{suggested}}",
     "typeUnknown": "型不明",
     "kindLabel": "識別子の種類",

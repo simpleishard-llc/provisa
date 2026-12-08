@@ -8,6 +8,7 @@
       "key": "Chave autoritativa"
     },
     "none": "Não é fonte",
+    "undecided": "Não decidido",
     "columnOf": "Ancora {{term}} · {{type}} · sugerido: {{suggested}}",
     "typeUnknown": "tipo desconhecido",
     "kindLabel": "Tipo de identificador",

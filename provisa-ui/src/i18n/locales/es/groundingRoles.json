@@ -8,6 +8,7 @@
       "key": "Clave autoritativa"
     },
     "none": "No es fuente",
+    "undecided": "Sin decidir",
     "columnOf": "Ancla {{term}} · {{type}} · sugerido: {{suggested}}",
     "typeUnknown": "tipo desconocido",
     "kindLabel": "Tipo de identificador",
