@@ -46,6 +46,9 @@ vi.mock("../../../api/entities", async (importOriginal) => ({
   ...api,
 }));
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
+
 const graphApi = vi.hoisted(() => ({
   fetchStatingRelationships: vi.fn(),
 }));
@@ -670,9 +673,7 @@ describe("EntitiesPage", () => {
     await user.click(rule);
     const listbox = document.getElementById(rule.getAttribute("aria-controls") ?? "");
     expect(listbox).not.toBeNull();
-    await user.click(
-      within(listbox as HTMLElement).getAllByRole("option", { hidden: true })[1],
-    );
+    await user.click(within(listbox as HTMLElement).getAllByRole("option", { hidden: true })[1]);
     await user.click(screen.getByTestId("entity-edit-submit"));
     expect(api.updateEntity).toHaveBeenLastCalledWith(
       "party",
@@ -779,9 +780,10 @@ describe("EntitiesPage", () => {
       key_space: null,
       separator: null,
     });
-    expect(
-      await screen.findByText("Saved. 1 role change was sent to its domain's stewards."),
-    ).toBeInTheDocument();
+    // REQ-2386: the save is confirmed by a green toast, not an inline banner.
+    const said = "Saved. 1 role change was sent to its domain's stewards.";
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith(said));
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("starts an undecided column at Undecided and withdraws it once moved to Not a source (REQ-2281)", async () => {
@@ -895,8 +897,9 @@ describe("EntitiesPage", () => {
     expect(rules).toHaveAttribute("aria-invalid", "true");
     await user.click(rules);
     await user.click(
-      within(document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement)
-        .getByRole("option", { name: "Phone number (E.164)", hidden: true }),
+      within(
+        document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement,
+      ).getByRole("option", { name: "Phone number (E.164)", hidden: true }),
     );
     await user.click(screen.getByTestId("entity-edit-submit"));
     expect(api.updateEntity).toHaveBeenCalledWith(
@@ -948,11 +951,14 @@ describe("EntitiesPage", () => {
     expect(api.updateEntity).not.toHaveBeenCalled();
     await user.click(rules);
     await user.click(
-      within(document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement)
-        .getByRole("option", { name: "Phone number (E.164)", hidden: true }),
+      within(
+        document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement,
+      ).getByRole("option", { name: "Phone number (E.164)", hidden: true }),
     );
     await user.click(screen.getByTestId("entity-edit-submit"));
-    await screen.findByText(/Saved/);
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(expect.stringMatching(/^Saved/)),
+    );
     expect(order).toEqual(["update", "role", "update"]);
     expect(api.updateEntity).toHaveBeenNthCalledWith(1, "party", {
       normalization: {
