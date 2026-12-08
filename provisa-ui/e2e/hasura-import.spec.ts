@@ -16,19 +16,18 @@
  * domains, converts again, edits the remote schema's endpoint in the config, and applies. Then the
  * data GraphQL endpoint answers as the sample's `user` role: the select permission's session
  * variable filter holds (REQ-1682), the FK-declared relationship joins (REQ-1680), and the landed
- * remote schema answers from the public countries API (REQ-1681, REQ-1685).
+ * remote schema answers from the countries API stand-in the harness serves (REQ-1681, REQ-1685).
  */
 
 import path from "path";
 import { fileURLToPath } from "url";
-import { test, expect, BACKEND_URL } from "./coverage";
+import { test, expect, BACKEND_URL, COUNTRIES_URL } from "./coverage";
 import { E2E_CHINOOK_PORT } from "./demo-source-containers";
 
 test.describe.configure({ timeout: 240_000 });
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const SAMPLE = path.join(ROOT, "tests/fixtures/hasura_v2_t1_metadata.json");
-const COUNTRIES_URL = "https://countries.trevorblades.com/graphql";
 const ACTION_BASE_URL = "http://localhost:3000";
 const DATA_GQL = `${BACKEND_URL}/data/graphql`;
 const USER = {
@@ -142,7 +141,7 @@ test("import Hasura's sample through the tab, then query it as the sample's user
   );
   expect(byId[2]).toBe("Accept");
 
-  // REQ-1681/REQ-1685: the landed remote schema answers from the public API on first query.
+  // REQ-1681/REQ-1685: the landed remote schema answers from the countries stand-in on first query.
   const countries = await fieldFor(request, "countries");
   const landed = await request.post(DATA_GQL, {
     headers: USER,
