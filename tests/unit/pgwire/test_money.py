@@ -51,6 +51,7 @@ from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
 from tests.unit.pgwire.test_type_conversions import ROLE, conn, pgwire  # noqa: F401
 
 import sqlglot
+from provisa.pgwire.client_statement import ClientStatement
 
 _TABLE_ID = 1
 
@@ -168,7 +169,9 @@ def money_table(request: Any, pgwire: int):
     state.federation_engine = engine
     state.engine_conn = None
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         plan = _engine_plan(transpile_to_duckdb(_physical(text), generated=False))
         plan.result_shape = _kept_result_shape(
             {},
@@ -185,7 +188,7 @@ def money_table(request: Any, pgwire: int):
     async def _resident(st, plan):
         return None
 
-    async def _describe(text, role_id, *, as_of=None):
+    async def _describe(text, role_id, *, as_of=None, parsed=None):
         physical = re.sub(r"\bFROM m\b", "FROM conformance.m", text)
         ctx.physical_to_sql = {}
         columns = {_TABLE_ID: _COLUMN_TYPES}
@@ -316,13 +319,13 @@ def test_a_described_money_expression_is_sent_as_it_was_described():
     ctx = _context()
     ctx.physical_to_sql = {}
     shape = derive_result_shape(sql, _MAP, ctx, {_TABLE_ID: _COLUMN_TYPES})
-    description = _StatementDescription(shape, None, sql)
+    description = _StatementDescription(shape, None, ClientStatement(sql))
     engine = QueryResult(
         rows=[(Decimal("2469.1200"), 1.0)],
         column_names=["v", "r"],
         column_types=["decimal(21,4)", "double"],
     )
-    result = ProvisaQueryResult(engine, sql, shape)
+    result = ProvisaQueryResult(engine, ClientStatement(sql), shape)
     for described in (description, result):
         oids = [
             described.column_type_oid(i) or BVTYPE_TO_OID[described.column(i)[1]] for i in range(2)

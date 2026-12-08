@@ -49,6 +49,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -434,9 +435,27 @@ async def _rows_by_keys(config: dict, table: Table, values: list) -> list[dict]:
     return keyed_rows(answer.rows, table.key)
 
 
-async def read_table(plan: Plan, name: str, inputs: dict, keys: dict | None) -> Any:
+def _filtered_keys(table: Table, filters: Sequence[Any]) -> list | None:
+    """The key values a read's ``filters`` (provisa_services.Filter) hold its rows to -- an ``eq``
+    or ``in`` on the table's loader key, the first such filter -- or None where none does."""
+    for f in filters:
+        if f.column != table.key:
+            continue
+        if f.op == "eq":
+            return [f.value]
+        if f.op == "in":
+            return list(dict.fromkeys(f.value))
+    return None
+
+
+async def read_table(
+    plan: Plan, name: str, inputs: dict, keys: dict | None, filters: Sequence[Any]
+) -> Any:
     """The table ``name``'s rows for ``inputs``; for a loader's batch (``keys``: ``{hash: key}``),
-    each key's rows by its hash, from one request."""
+    each key's rows by its hash, from one request. A read whose ``filters`` hold its rows to keys
+    of a table its remote fetches by a list of keys sends those keys in its one request
+    (REQ-2267, amended 2026-11-27: every key the endpoint can express is pushed into its call);
+    the rest of the statement is answered over the rows it returns."""
     table = plan.tables[name]
     if keys is not None:
         wanted: dict[str, Any] = {}
@@ -451,6 +470,8 @@ async def read_table(plan: Plan, name: str, inputs: dict, keys: dict | None) -> 
         return {hashed: by_value.get(value, []) for hashed, value in wanted.items()}
     if table.key is not None and inputs.get(table.key) is not None:
         return await _rows_by_keys(plan.config, table, [inputs[table.key]])
+    if table.key is not None and (wanted_keys := _filtered_keys(table, filters)) is not None:
+        return await _rows_by_keys(plan.config, table, wanted_keys)
     return await _read_rows(plan.config, table.read, table.columns, inputs)
 
 

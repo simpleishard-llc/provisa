@@ -22,10 +22,13 @@ engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
 A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
-through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``). Only the
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``), but for its
+landing TTL: an OpenAPI or remote GraphQL table's TTL holds its attached reads' answers in the
+fetch cache (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py) and lands nothing. Only the
 registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
 NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
-read it generates as a query is read through its endpoint path, as before live attach.
+read it generates -- a query, or a table of its own that requires a parameter -- is read through
+its endpoint path, as before live attach, its calls bound by the statement (REQ-1986).
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -79,6 +82,12 @@ def attached(state: Any, table: dict) -> bool:
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
     if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
+    # REQ-2061: a table that fixes arguments lands, as an ordinary table: its fixed arguments go
+    # on its function's call (table.call_arguments), and an engine's attach gives the host only
+    # the parameters the statement's own ``_nf_`` conditions give. The store holds None for a
+    # table that fixes none (repositories.table: ``dict(table.arguments) or None``).
+    if table["arguments"]:
+        return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
         # REQ-2267: its sidecar serves the code as it is now: every table its code serves as a
@@ -125,18 +134,35 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
     if not connector.dev_ready(source_id):
         return False
     manifest = connector.dev_source(source_id).prepared.manifest
-    return any(e.name == table_name and e.kind in (TABLE, STREAM) for e in manifest.exports)
+    # A table export that requires a parameter -- a by-id read whose row type no plain list
+    # answers, generated as a table of its own -- is a parameterised read too: its statement's
+    # calls are bound by REQ-1986 (one per value of an IN, per key a join keeps, its refusals
+    # and its cap), which an attach, handing the sidecar only the engine's pushed equalities,
+    # cannot give. It is read through its endpoint path at any TTL.
+    return any(
+        e.name == table_name
+        and e.kind in (TABLE, STREAM)
+        and not any(p.required for p in e.parameters)
+        for e in manifest.exports
+    )
 
 
 def answered_live(state: Any, table: dict) -> bool:
     """Whether a code table's reads are answered from its function, not its landed rows: the
-    operator puts it on no replica and it declares no landing TTL above 0."""
+    operator puts it on no replica and it declares no landing TTL above 0 -- or it is an OpenAPI
+    or remote GraphQL table, whose TTL holds its answers in the fetch cache (REQ-2267)."""
     routes = state.replica_routes
     key = (table["source_id"], table["schema_name"], table["table_name"])
     # The operator's settings put the table on its replica (load_protected, replicate, a source
     # floored as a whole), or it never expires and has landed (REQ-2031).
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
+    from provisa.codesource.fetch_cache import FETCH_CACHED_TYPES
+
+    if state.source_types[table["source_id"]] in FETCH_CACHED_TYPES:
+        # REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): an attached built-in
+        # read's TTL holds its pushed request's answer in the fetch cache; it lands nothing.
+        return True
     # The declared landing TTL decides, one rule for every code source (REQ-2267, REQ-1907): the
     # table's own, else its source's (``role_ttl.declared_cache_ttl``). The response cache is a
     # request's opt-in (REQ-544), never a reason to land a table.
@@ -178,15 +204,20 @@ async def seed_config_declared_builtin(
     path: str | None,
     ctx: Any,
     graphql_remote_config: Any,
+    *,
+    base_url: str | None,
 ) -> None:
     """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
     not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
     it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
     both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
-    ``graphql_remote_config`` is the deployment's graphql_remote limits."""
+    ``graphql_remote_config`` is the deployment's graphql_remote limits; ``base_url`` the
+    source's own address (its row's), None where it was given none."""
     from provisa.codesource import builtin
 
-    await builtin.write(source_id, source_type, mapping, path, ctx, graphql_remote_config)
+    await builtin.write(
+        source_id, source_type, mapping, path, ctx, graphql_remote_config, base_url=base_url
+    )
 
 
 async def prepare(state: Any) -> None:
@@ -263,7 +294,13 @@ async def _prepare_dev(state: Any) -> None:
 
                 try:
                     await seed_config_declared_builtin(
-                        sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                        sid,
+                        source_type,
+                        mapping,
+                        mine[sid].get("path"),
+                        ctx,
+                        graphql_remote_config,
+                        base_url=mine[sid]["base_url"],
                     )
                 except BundleRefused as exc:
                     # REQ-2267: an unreachable built-in source at startup must not stop the server.

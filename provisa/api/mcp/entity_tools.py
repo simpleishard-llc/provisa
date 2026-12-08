@@ -813,14 +813,13 @@ async def request_entity_grounding(
     *,
     grounding_role: str | None = None,
     key_space: str | None = None,
-    survivorship: str | None = None,
     separator: str | None = None,
     requested_by: str,
 ) -> dict:
     """Ask the stewards of a column's domain to make the column a source of entity ``entity``: an
     ``entity_grounding`` request, as the Entities page raises it, whose approval grounds the column
     to the entity's term (where it is grounded to a term the entity does not span) and confirms
-    its role (``grounding_role``, with its key space and attribute rule). Never grounds it. The
+    its role (``grounding_role``, with its key space and an alias's separator). Never grounds it. The
     caller reaches the column's domain; refusals the approval would meet are given now, by name."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_domain_request
@@ -843,7 +842,7 @@ async def request_entity_grounding(
         require_domain_request(request, domain)
         try:
             if grounding_role is not None:
-                groundings.check_role(grounding_role, key_space, survivorship, separator)
+                groundings.check_role(grounding_role, key_space, separator)
             term_id = await groundings._grounded_term(c, table_id, column)
             if term_id is None:
                 raise EntityRefused(
@@ -873,7 +872,6 @@ async def request_entity_grounding(
             payload.update(
                 role=grounding_role,
                 key_space=key_space,
-                survivorship=survivorship,
                 separator=separator,
             )
         payload["reason"] = why

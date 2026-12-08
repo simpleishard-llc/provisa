@@ -31,6 +31,8 @@
     },
     "overCap": "Deze weergave bevat {{count}} knooppunten, meer dan de {{cap}} die de graaf tekent. Selecteer minder domeinen of gebruik het filter.",
     "overCapDomains": "Domeinen selecteren",
-    "overCapFilter": "Filteren"
+    "overCapFilter": "Filteren",
+    "includeParameterized": "Geparametriseerde tabellen opnemen",
+    "parameterizedHidden": "Verborgen geparametriseerde tabellen: {{n}}"
   }
 }

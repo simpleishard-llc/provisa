@@ -67,6 +67,7 @@ tables:
 - source_id: portfolio
   domain_id: agriculture
   schema: public
+  class_term: county
   table: counties
   description: The counties the insurer writes crop policies in
   columns:
@@ -77,6 +78,7 @@ tables:
 - source_id: portfolio
   domain_id: agriculture
   schema: public
+  class_term: farm
   table: farms
   description: The farms the insurer covers, one row a farm and the crop it insures
   columns:
@@ -88,6 +90,7 @@ tables:
 - source_id: portfolio
   domain_id: agriculture
   schema: public
+  class_term: policy
   table: policies
   description: The policy each farm buys every crop year -- its coverage level, liability and premium
   columns:
@@ -99,6 +102,7 @@ tables:
 - source_id: portfolio
   domain_id: agriculture
   schema: public
+  class_term: claim
   table: claims
   description: The indemnities the insurer paid, one row a claim
   columns:
@@ -135,6 +139,7 @@ tables:
 - source_id: govdata
   domain_id: agriculture
   schema: weather
+  class_term: daily weather
   table: weather_daily_by_county
   alias: daily_weather
   # The growing season (May to August) of the crop years 2010 to 2017, in the portfolio's counties.

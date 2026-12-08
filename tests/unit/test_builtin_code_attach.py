@@ -126,6 +126,7 @@ def _table(source_type: str, **changed) -> dict:
         "schema_name": source_type,
         "table_name": "list_pets",
         "cache_ttl": None,
+        "arguments": None,
         "columns": [
             {"column_name": "id", "native_filter_type": None},
             {"column_name": "_nf_limit", "native_filter_type": "query_arg"},
@@ -139,7 +140,11 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
     if connector is not None:
         # The schema build named the source to the attach with its code, whose sidecar serves
         # ``list_pets`` as a table (REQ-2267, amended 2026-12-04: a query is not attached).
-        list_pets = SimpleNamespace(name="list_pets", kind="table")
+        list_pets = SimpleNamespace(
+            name="list_pets",
+            kind="table",
+            parameters=(SimpleNamespace(name="limit", required=False),),
+        )
         prepared = SimpleNamespace(
             source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
         )
@@ -148,7 +153,9 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
         )
     return SimpleNamespace(
         source_types={"api-src": source_type},
-        runtime_sources={"api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING)}},
+        runtime_sources={
+            "api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING), "base_url": None}
+        },
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(
                 scan_connectors={} if connector is None else {source_type: connector}
@@ -186,7 +193,6 @@ def test_a_builtins_table_is_attached_not_landed(connector_class, source_type):
     [
         {"floored": True},  # the operator's settings put it on its replica
         {"kept": True},  # it never expires and has landed
-        {"ttl": 300},  # it declares a landing TTL above 0
         {"no_attach": True},  # an engine with no CodeHost attach
     ],
 )
@@ -195,7 +201,15 @@ def test_a_builtins_table_is_landed_by_the_code_table_rules(source_type, landed)
     state = _state(
         source_type, connector, floored=landed.get("floored", False), kept=landed.get("kept", False)
     )
-    assert not attach.attached(state, _table(source_type, cache_ttl=landed.get("ttl")))
+    assert not attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_a_ttl_above_zero_is_attached(source_type):
+    """REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): its TTL holds its attached
+    reads' answers in the fetch cache; it lands nothing."""
+    state = _state(source_type, DuckDBCodeHostConnector(source_type))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -205,9 +219,9 @@ def test_a_builtins_table_with_ttl_zero_is_attached(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_source_ttl_above_zero_lands_its_tables(source_type):
+def test_a_source_ttl_above_zero_keeps_its_tables_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=300)
-    assert not attach.attached(state, _table(source_type))
+    assert attach.attached(state, _table(source_type))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -217,9 +231,9 @@ def test_a_table_ttl_of_zero_overrides_a_source_ttl(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_table_ttl_above_zero_wins_over_a_source_ttl_of_zero(source_type):
+def test_a_table_ttl_above_zero_over_a_source_ttl_of_zero_stays_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=0)
-    assert not attach.attached(state, _table(source_type, cache_ttl=300))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -310,3 +324,42 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     )
     assert source_read_catalog(state, "api-src") == "postgresql"
     assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+@pytest.mark.parametrize("source_ttl", [None, 0, 3600])
+def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint_path(
+    source_type, source_ttl
+):
+    """A by-id read whose row type no plain list answers is generated as a table of its own,
+    its required parameter a required input. Its statement's calls are bound by REQ-1986 (one per
+    value of an IN, per key a join keeps, its refusals and its cap), which an attach -- the
+    engine handing the sidecar only its pushed equalities -- cannot give: it is a parameterised
+    read, never attached, at any TTL (REQ-2267, amended 2026-12-04, A QUERY IS NOT ATTACHED)."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector, source_ttl=source_ttl)
+    by_id = SimpleNamespace(
+        name="get_pet_by_id",
+        kind="table",
+        parameters=(SimpleNamespace(name="petId", required=True),),
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
+    table = _table(
+        source_type,
+        id=8,
+        table_name="get_pet_by_id",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {
+                "column_name": "_nf_petId",
+                "native_filter_type": "path_param",
+                "native_filter_required": True,
+            },
+        ],
+    )
+    state.tables.append(table)
+    assert not attach.attached(state, table)
+    # Its parameter is bound by the statement (REQ-1986), not left to the engine's attach.
+    assert attach.parameters(state, [7, 8]) == {"_nf_limit"}
+    # The plain list beside it stays attached.
+    assert attach.attached(state, _table(source_type))

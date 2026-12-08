@@ -14,6 +14,7 @@
 // walk is bounded, so the filter's selection never changes what it answers.
 
 import { dataGraphql, metaReader, rootQuery } from "../../api/metaGraph";
+import { INTERNAL_DOMAIN_IDS } from "../../lib/internalDomains";
 
 /** A single hop the graph serves from a term (or a table) to a meta element: its relationship
  * type, and the label of the element it reaches. */
@@ -211,16 +212,23 @@ function served(hop: Hop | null, what: string): Hop {
 function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars: string[] } {
   const matches: string[] = [];
   const vars: string[] = [];
-  const within = (v: string, key: string) =>
-    shown.within.length === 0
-      ? ""
-      : ` WHERE ${v}.${key} IN [${[...shown.within].sort().map(quoted).join(", ")}]`;
+  // REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): each element drawn is never of an internal
+  // domain, and is in the domains the view keeps (every one, when none).
+  const listed = (ids: readonly string[]) => `[${[...ids].sort().map(quoted).join(", ")}]`;
+  const within = (...ends: [string, string][]) =>
+    " WHERE " +
+    ends
+      .flatMap(([v, key]) => [
+        `NOT ${v}.${key} IN ${listed(INTERNAL_DOMAIN_IDS)}`,
+        ...(shown.within.length === 0 ? [] : [`${v}.${key} IN ${listed(shown.within)}`]),
+      ])
+      .join(" AND ");
   if (shown.columns) {
     const col = served(graph.columns, "a term's columns");
     const tab = served(graph.columnTable, "a column's table");
     matches.push(
       `OPTIONAL MATCH (a)-[rc:${col.type}]->(c:${col.label})<-[rt:${tab.type}]-(ct:${tab.label})` +
-        within("ct", "domain_id"),
+        within(["ct", "domain_id"]),
     );
     vars.push("rc", "c", "rt", "ct");
     if (shown.products) {
@@ -228,7 +236,7 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
       matches.push(
         `OPTIONAL MATCH (a)-[:${col.type}]->(pc:${col.label})<-[:${tab.type}]-(pt:${tab.label})` +
           `-[rp:${prod.type}]->(p:${prod.label})` +
-          within("pt", "domain_id"),
+          within(["pt", "domain_id"], ["p", "domain_id"]),
       );
       vars.push("pt", "rp", "p");
     }
@@ -236,21 +244,21 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   if (shown.tables) {
     const tab = served(graph.tables, "a class term's tables");
     matches.push(
-      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within("g", "domain_id"),
+      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within(["g", "domain_id"]),
     );
     vars.push("rg", "g");
     if (shown.products) {
       const prod = served(graph.products, "a table's data products");
       matches.push(
         `OPTIONAL MATCH (a)-[:${tab.type}]->(gt:${tab.label})-[rgp:${prod.type}]->(gp:${prod.label})` +
-          within("gt", "domain_id"),
+          within(["gt", "domain_id"], ["gp", "domain_id"]),
       );
       vars.push("gt", "rgp", "gp");
     }
   }
   if (shown.domains) {
     const dom = served(graph.domains, "a term's domains");
-    matches.push(`OPTIONAL MATCH (a)-[rd:${dom.type}]->(d:${dom.label})` + within("d", "id"));
+    matches.push(`OPTIONAL MATCH (a)-[rd:${dom.type}]->(d:${dom.label})` + within(["d", "id"]));
     vars.push("rd", "d");
   }
   return { matches, vars };

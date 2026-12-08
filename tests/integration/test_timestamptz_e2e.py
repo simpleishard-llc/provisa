@@ -209,7 +209,9 @@ def _config(engine: str) -> dict:
                     "source_id": sid,
                     "domain_id": _DOMAIN,
                     "schema": schema,
-                    "table": _TABLES[mode],
+                    # Oracle's table is named as Oracle stored it (unquoted at CREATE: upper
+                    # case); Provisa writes every Oracle identifier quoted (REQ-1730).
+                    "table": _TABLES[mode].upper() if kind == "oracle" else _TABLES[mode],
                     # One SQL address per table in the domain (REQ-1933): the source and how
                     # it is read.
                     "alias": f"{sid}_{mode}",

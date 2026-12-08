@@ -31,6 +31,8 @@
     },
     "overCap": "此檢視包含 {{count}} 個節點，超過圖可繪製的 {{cap}} 個。請選擇較少的域，或使用篩選。",
     "overCapDomains": "選擇域",
-    "overCapFilter": "篩選"
+    "overCapFilter": "篩選",
+    "includeParameterized": "包含參數化表格",
+    "parameterizedHidden": "已隱藏的參數化表格：{{n}}"
   }
 }

@@ -52,6 +52,7 @@ tables:
 - source_id: drop
   domain_id: city
   schema: drop
+  class_term: complaint
   table: complaints
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
   enable_aggregates: true
@@ -69,6 +70,7 @@ tables:
 - source_id: drop
   domain_id: city
   schema: drop
+  class_term: permit
   table: building_permits
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
   enable_aggregates: true
@@ -101,6 +103,7 @@ tables:
 - source_id: drop
   domain_id: city
   schema: drop
+  class_term: inspection
   table: inspections
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
   enable_aggregates: true

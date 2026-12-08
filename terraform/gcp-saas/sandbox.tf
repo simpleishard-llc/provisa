@@ -43,6 +43,29 @@ locals {
   # into the demo image the tier runs: there is no sync, timer, path unit, on-demand start or pull.
   # Started by the script too, once the stack is up: a unit enabled while the VM boots does not
   # start until the next boot.
+  # REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the sandbox and regions tiers run the release's
+  # demo image, the app image with its demo bundles and prepared templates baked in, published by
+  # the release beside the engine image. Pulled before the stack starts and named for the tiers'
+  # services in a compose extension of its own (scripts/provisa reads every
+  # extensions/*/docker-compose.*.yml), which each boot rewrites for the release installed. A
+  # deploy of source (scripts/deploy-cloud.sh) names its commit's demo image in its overlay
+  # extension, read after this one, and a release install removes that overlay.
+  sandbox_demo_image         = "ghcr.io/simpleishard-llc/provisa-demo:${var.provisa_version}"
+  sandbox_demo_image_ext     = "/root/.provisa/extensions/demo-image/docker-compose.demo-image.yml"
+  sandbox_demo_image_install = <<-SHELL
+    docker pull --quiet ${local.sandbox_demo_image}
+    install -d ${dirname(local.sandbox_demo_image_ext)}
+    cat > ${local.sandbox_demo_image_ext} <<'YAML'
+    services:
+      provisa-sandbox:
+        image: ${local.sandbox_demo_image}
+      provisa-sandbox-regions:
+        image: ${local.sandbox_demo_image}
+      provisa-sandbox-regions-warehouse:
+        image: ${local.sandbox_demo_image}
+    YAML
+  SHELL
+
   sandbox_demo_stores = <<-SHELL
     install -d /root/.provisa/bin
     echo '${base64encode(file("${path.module}/../../scripts/demo_stores.py"))}' | base64 -d > /root/.provisa/bin/demo_stores.py
@@ -129,6 +152,7 @@ resource "google_compute_instance" "sandbox" {
       export PROVISA_SANDBOX_INSTANCE="${local.sandbox_instance_path}"
       export PROVISA_SANDBOX_IDLE_STOP_SECONDS="${var.sandbox_idle_stop_minutes * 60}"
       ${local.sandbox_demo_stores}
+      ${local.sandbox_demo_image_install}
       /opt/Provisa.AppImage \
         --non-interactive \
         --role control-plane \

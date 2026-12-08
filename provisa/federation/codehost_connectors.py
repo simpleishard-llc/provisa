@@ -117,24 +117,25 @@ _lock = threading.Lock()
 _PREPARED: dict[tuple[str, str, str], Prepared] = {}
 #: REQ-2267: each dev-mode source the schema build named, by (engine, source type, organisation).
 _DEV: dict[tuple[str, str, str], dict[str, DevSource]] = {}
-#: REQ-2267: ``prepared -> (host an engine reaches the sidecar by, its port)``, starting it if it is
-#: not running. Set by provisa.codesource.pgwire_sidecar at import.
-_sidecar: Callable[[Any], tuple[str, int]] | None = None
+#: REQ-2267: ``(prepared, source type) -> (host an engine reaches the sidecar by, its port)``,
+#: starting it if it is not running. Set by provisa.codesource.pgwire_sidecar at import.
+_sidecar: Callable[[Any, str], tuple[str, int]] | None = None
 
 
-def register_sidecar(resolver: Callable[[Any], tuple[str, int]]) -> None:
+def register_sidecar(resolver: Callable[[Any, str], tuple[str, int]]) -> None:
     global _sidecar
     _sidecar = resolver
 
 
-def sidecar_endpoint(prepared: Any) -> tuple[str, int]:
-    """The (host, port) an engine dials for a dev-mode source's sidecar, started on demand."""
+def sidecar_endpoint(prepared: Any, source_type: str) -> tuple[str, int]:
+    """The (host, port) an engine dials for a dev-mode source of ``source_type``'s sidecar,
+    started on demand."""
     if _sidecar is None:
         raise RuntimeError(
             f"the pgwire sidecar of code source {prepared.source_id!r} cannot be started: "
             "provisa.codesource.pgwire_sidecar has not been imported in this process"
         )
-    return _sidecar(prepared)
+    return _sidecar(prepared, source_type)
 
 
 def is_dev(source: Any) -> bool:
@@ -231,7 +232,7 @@ class CodeHost:
         dev-mode source's sidecar (REQ-2267), started now if it is not running."""
         if is_dev(source):
             dev = self.dev_source(source.id)
-            host, port = sidecar_endpoint(dev.prepared)
+            host, port = sidecar_endpoint(dev.prepared, getattr(self, "source_type"))
             return Target(host, port, dev.schemas, None)
         if not self.identity_given():
             self.refuse_built(source)
@@ -282,10 +283,13 @@ class DuckDBCodeHostConnector(CodeHost, Connector):
             f"host={at.host} port={at.port} dbname={DATABASE} user={USER} {security} "
             f"options='-c provisa.schemas={at.schemas}'"
         )
+        from provisa.federation.duckdb_quoting import attach, attach_option
+
         alias = f"_src_{source.id}"
-        quoted = dsn.replace("'", "''")
         return {
-            "attach": f"ATTACH '{quoted}' AS \"{alias}\" (TYPE postgres, READ_ONLY)",
+            "attach": attach(
+                dsn, alias, attach_option("TYPE", "postgres"), attach_option("READ_ONLY")
+            ),
             "raw_alias": alias,
         }
 
@@ -322,34 +326,44 @@ class PgCodeHostConnector(CodeHost, Connector):
         )
 
     def details(self, source: Any) -> dict:
+        from provisa.federation.pg_quoting import (
+            fdw_server_ddl,
+            fdw_user_mapping_ddl,
+            import_foreign_schema_ddl,
+            pg_create_schema,
+        )
+
         at = self.target(source)
         server = engine_attach_name("fdw_codehost", attach_catalog(source))
         local_schema = engine_attach_name("fdw_codehost", attach_catalog(source))
         schema = getattr(source, "schema_name")
         local_schema = f"{local_schema}_{schema}"
-        options = f"-c provisa.schemas={at.schemas}"
-        if at.tls is None:
-            security = "sslmode 'disable'"
-        else:
-            security = (
-                f"sslmode 'verify-ca', sslrootcert '{at.tls.root(source.id)}', "
-                f"sslcert '{at.tls.certificate}', sslkey '{at.tls.key}'"
-            )
+        security: list[tuple[str, str | int]] = (
+            [("sslmode", "disable")]
+            if at.tls is None
+            else [
+                ("sslmode", "verify-ca"),
+                ("sslrootcert", at.tls.root(source.id)),
+                ("sslcert", at.tls.certificate),
+                ("sslkey", at.tls.key),
+            ]
+        )
+        server_options: list[tuple[str, str | int]] = [
+            ("host", at.host),
+            ("port", at.port),
+            ("dbname", DATABASE),
+            *security,
+            ("options", f"-c provisa.schemas={at.schemas}"),
+        ]
         server_ddl = [
             "CREATE EXTENSION IF NOT EXISTS postgres_fdw",
-            f'CREATE SERVER IF NOT EXISTS "{server}" FOREIGN DATA WRAPPER postgres_fdw '
-            f"OPTIONS (host '{at.host}', port '{at.port}', dbname '{DATABASE}', {security}, "
-            f"options '{options}')",
+            fdw_server_ddl(server, "postgres_fdw", server_options),
             # The host signs in by certificate alone, the sidecar checks none: no password.
-            f'CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER "{server}" '
-            f"OPTIONS (user '{USER}', password_required 'false')",
-            f'CREATE SCHEMA IF NOT EXISTS "{local_schema}"',
+            fdw_user_mapping_ddl(server, [("user", USER), ("password_required", "false")]),
+            pg_create_schema(local_schema),
         ]
         return {
-            "attach_ddl": [
-                *server_ddl,
-                f'IMPORT FOREIGN SCHEMA "{schema}" FROM SERVER "{server}" INTO "{local_schema}"',
-            ],
+            "attach_ddl": [*server_ddl, import_foreign_schema_ddl(schema, server, local_schema)],
             "local_schema": local_schema,
             "server_ddl_for_copy": server_ddl,
             "server": server,

@@ -54,6 +54,10 @@ dependencies = [
     "adbc-driver-manager",
     "adbc-driver-postgresql",  # REQ-1220: Arrow-native zero-copy ADBC transport for the pg engine
     "httpx",
+    # The publicly trusted certificate authorities a code source's fetch trusts beside a
+    # registry's own CA (provisa/codesource/install.py, builds.py). Imported directly, so declared
+    # rather than left to httpx's transitive pull. MPL-2.0, used unmodified.
+    "certifi>=2026.10.19",
     # REQ-1993: uv makes a Python code source's virtual environment from the interpreter Provisa
     # runs on and installs its lockfile; its PyPI wheel carries the binary, so a pip-installed
     # Provisa fetches no uv release from GitHub (docs/arch/fetch-sources.md).

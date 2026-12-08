@@ -109,7 +109,7 @@ async def _saved(saving, monkeypatch, form: SimpleNamespace):
     assert refusal is None, refusal and refusal.message
     mapping = json.loads(form.mapping_json)
     (saving.code / _SOURCE).mkdir(exist_ok=True)
-    refusal = await record_code(_SOURCE, "odata", mapping, form.path)
+    refusal = await record_code(_SOURCE, "odata", mapping, form.path, base_url=None)
     assert refusal is None, refusal and refusal.message
     source = SimpleNamespace(id=_SOURCE, type=SimpleNamespace(value="odata"), mapping=mapping)
 
@@ -496,7 +496,7 @@ async def test_a_generic_odata_source_of_the_same_service_is_read_only(
 
     mapping = {"auth": _api_key_auth()}
     (saving.code / _SOURCE).mkdir(exist_ok=True)
-    assert await record_code(_SOURCE, "odata", mapping, gateway.service_root) is None
+    assert await record_code(_SOURCE, "odata", mapping, gateway.service_root, base_url=None) is None
     # No brand: no write is offered until the steward ticks one, and no client is sent.
     assert all(
         w == {"insert": False, "update": False, "delete": False} for w in mapping["writes"].values()

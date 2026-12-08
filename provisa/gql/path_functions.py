@@ -607,6 +607,7 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
                 CypherTranslateError,
                 backward=frozenset(id(r) for r in backward),
                 against_walk=against_walk,
+                tgt_held=tgt_held,
             )
 
         return self._translate_path_flat_branch(
@@ -853,11 +854,32 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         *,
         backward: frozenset[int] = frozenset(),
         against_walk: bool = False,
+        tgt_held: bool = False,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Dispatch to recursive CTE translation after validating base rels exist. ``backward``:
         the ids of the relationships an undirected walk takes from target to source (#310). A
         walk no relationship leaves the start of takes no hop: it reads no rows (REQ-347).
-        ``against_walk``: the walk starts at the pattern's last node (_in_pattern_order)."""
+        ``against_walk``: the walk starts at the pattern's last node (_in_pattern_order).
+
+        REQ-603 (amended 2026-12-07, A WALK THAT REACHES NOTHING ANSWERS): a walk no relationship
+        leaves the start of is answered without one. Its paths are the zero-hop ones alone: each
+        start node its own path, where the range includes zero and the ends share a label; else
+        it has none (_no_path). A far end an earlier clause holds is joined where the walk's own
+        rows are read (``tgt_held``), so such a walk keeps its recursive form."""
+        leaves = tgt_held or any(
+            r.source_label == src_nm.type_name
+            and r.source_label in self._lm.nodes
+            and r.target_label in self._lm.nodes
+            for r in allowed_rels
+        )
+        if not leaves:
+            if clause.variable and src_var and tgt_var:
+                self._path_vars[clause.variable] = (src_var, tgt_var, False)
+            if min_hops == 0 and src_type == tgt_type:
+                return self._zero_hop_path(clause, src_var, tgt_var, src_nm)
+            return self._no_path(
+                clause, src_var, tgt_var, src_nm, tgt_nm, against_walk=against_walk
+            )
         return self._translate_path_function_recursive(
             clause,
             src_var,
@@ -973,6 +995,30 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
             )
         return primary_from, primary_joins
 
+    def _zero_hop_path(
+        self,
+        clause: MatchClause,
+        src_var: str | None,
+        tgt_var: str | None,
+        src_nm: NodeMapping,
+    ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """A walk whose only paths are of zero hops: each start node is its own path, so the end
+        is the start, read once under the start's alias (REQ-603, amended 2026-12-07)."""
+        src_alias = src_var or src_nm.table_name
+        if tgt_var is not None and tgt_var != src_var:
+            self._var_table[tgt_var] = (src_alias, src_nm)
+        if clause.variable is not None:
+            self._path_steps[clause.variable] = ([(src_alias, src_nm)], [])  # type: ignore[attr-defined]
+        src_from = exp.alias_(
+            exp.Table(
+                this=exp.Identifier(this=src_nm.sql_table_name, quoted=True),
+                db=exp.Identifier(this=src_nm.schema_name, quoted=True),
+                catalog=exp.Identifier(this=src_nm.catalog_name, quoted=True),
+            ),
+            alias=src_alias,
+        )
+        return cast(exp.Expression, src_from), []  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+
     def _no_path(
         self,
         clause: MatchClause,
@@ -983,22 +1029,31 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
         *,
         against_walk: bool = False,
     ) -> tuple[exp.Expression, list[dict]]:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
-        """A path the schema has no relationships for: the start, joined to the end on nothing."""
+        """A path the schema has no relationships for: the start, and the end read with no row.
+
+        REQ-603 (amended 2026-12-07, A WALK THAT REACHES NOTHING ANSWERS): no relationship
+        reaches the end from the start, so the walk answers no rows (the end null for an OPTIONAL
+        MATCH), as two nodes with nothing joining them do. The end is read where no row comes out
+        (WHERE FALSE), so the statement combines no row of its table with the start's and the
+        relationship guard has no pairing to judge; a join of the two tables on nothing would be
+        a product of them, which V002 refuses."""
         src_alias = src_var or src_nm.table_name
         tgt_alias = tgt_var or tgt_nm.table_name
         if clause.variable is not None:
             nodes = [(src_alias, src_nm), (tgt_alias, tgt_nm)]
             self._path_steps[clause.variable] = _in_pattern_order((nodes, []), against_walk)  # type: ignore[attr-defined]
+        no_row = exp.select(exp.Star()).from_(
+            exp.Table(
+                this=exp.Identifier(this=tgt_nm.sql_table_name, quoted=True),
+                db=exp.Identifier(this=tgt_nm.schema_name, quoted=True),
+                catalog=exp.Identifier(this=tgt_nm.catalog_name, quoted=True),
+            )
+        )
         tgt_join = {
             "table": exp.alias_(
-                exp.Table(
-                    this=exp.Identifier(this=tgt_nm.sql_table_name, quoted=True),
-                    db=exp.Identifier(this=tgt_nm.schema_name, quoted=True),
-                    catalog=exp.Identifier(this=tgt_nm.catalog_name, quoted=True),
-                ),
-                alias=tgt_alias,
+                exp.Subquery(this=no_row.where(exp.false())), alias=tgt_alias, table=True
             ),
-            "on": exp.false(),
+            "on": exp.true(),
             "join_type": "LEFT" if clause.optional else "INNER",
         }
         src_from = exp.alias_(

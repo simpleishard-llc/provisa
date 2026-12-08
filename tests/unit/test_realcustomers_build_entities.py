@@ -10,8 +10,8 @@
 
 """The realcustomers demo's entities, each the entity block of its term in config.yaml (REQ-2281
 amended 2026-12-03), declare only groundings the server confirms (REQ-2281 amended 2026-12-02):
-every role is one of name, identifier and attribute with the key space and rule it needs, no integer
-key column of a table in config.yaml is grounded, and no integer column is a name. The setup client
+every role is one of name, identifier, alias and key with the key space it needs, no integer key
+column of a table in config.yaml is grounded, and no integer column is a name. The setup client
 (demo/named/realcustomers/build_entities.py) builds each entity config.yaml declares."""
 
 # Requirements: REQ-2281, REQ-2371

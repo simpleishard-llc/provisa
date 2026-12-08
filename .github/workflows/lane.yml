@@ -457,6 +457,9 @@ jobs:
           AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
           AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
           AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          # The Entra group each Synapse workspace makes its Entra admin (scripts/synapse_e2e.py).
+          SYNAPSE_CI_ADMIN_GROUP_ID: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_ID }}
+          SYNAPSE_CI_ADMIN_GROUP_NAME: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_NAME }}
           FREE_ASKAMERICA_KEY: ${{ secrets.FREE_ASKAMERICA_KEY }}
           KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
           STRIPE_API_KEY: ${{ secrets.STRIPE_API_KEY }}

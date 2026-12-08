@@ -95,6 +95,7 @@ tables:
 - source_id: crm
   domain_id: crm
   schema: public
+  class_term: customer
   table: customers
   description: One row per customer record, as sales typed it; a company may have several
   columns:
@@ -109,6 +110,7 @@ tables:
 - source_id: billing
   domain_id: billing
   schema: public
+  class_term: account
   table: accounts
   description: One billing account per CRM customer record, keyed by its customer_id
   columns:
@@ -158,6 +160,7 @@ tables:
 - source_id: billing
   domain_id: billing
   schema: public
+  class_term: payment state
   table: payment_states
   description: The payment states an invoice can be in, by code, and what each means
   columns:
@@ -178,6 +181,7 @@ tables:
 - source_id: billing
   domain_id: billing
   schema: public
+  class_term: invoice line
   table: invoice_lines
   description: What each invoice charges for, one row per product on it
   columns:
@@ -188,6 +192,7 @@ tables:
 - source_id: support
   domain_id: support
   schema: public
+  class_term: ticket
   table: tickets
   description: One row per support ticket, raised against the CRM record the agent found first
   columns:
@@ -201,6 +206,7 @@ tables:
 - source_id: support
   domain_id: support
   schema: public
+  class_term: document
   table: documents
   description: Notes, letters and transcripts filed with tickets; their text names customers as people wrote them
   columns:
@@ -212,6 +218,7 @@ tables:
 - source_id: gleif
   domain_id: reference
   schema: gleif
+  class_term: gleif entity
   table: gleif_entities
   description: One row per legal entity GLEIF registers, by its LEI (level 1 data)
   columns:
@@ -224,6 +231,7 @@ tables:
 - source_id: gleif
   domain_id: reference
   schema: gleif
+  class_term: gleif parent
   table: gleif_parents
   description: Each entity's direct parent, the entity that consolidates it (level 2 data)
   columns:
@@ -313,9 +321,8 @@ glossary_terms:
     groundings:
     - {table: customers, column: customer_name, role: name}
     - {table: customers, column: lei, role: identifier, key_space: lei, term: customer lei}
-    - {table: accounts, column: customer_id, role: attribute, key_space: customer_id, survivorship: most_complete}
     - {table: gleif_entities, column: lei, role: identifier, key_space: lei, term: gleif entity}
-    - {table: gleif_entities, column: legal_name, role: name, term: legal name}
+    - {table: gleif_entities, column: legal_name, role: name, term: gleif entity}
     - {table: gleif_parents, column: child_lei, role: identifier, key_space: lei, term: gleif parent}
     canonical:
     - {table: gleif_entities, column: legal_name}
@@ -324,17 +331,15 @@ glossary_terms:
 # crm.customers, so it is a Class and owns no other column ref). The LEI sales recorded on a CRM
 # record is a Property of the customer on its own table, and GLEIF's entities and parents are
 # reference tables related to it, sharing the LEI key space: each table's own Class (gleif entity,
-# gleif parent), whose keys (lei, child_lei) derive to it, and the legal name GLEIF registers, a
-# Property. None is a kind of customer: an entity owns the properties on its tables and on the
-# reference tables related to them (REQ-2281, amended 2026-12-04).
+# gleif parent), whose keys (lei, child_lei) derive to it. The legal name GLEIF registers is a name
+# of the gleif entity, so its first registration tags it an identifier and it follows that Class
+# (REQ-2141 amended 2026-12-07: a soft identifier is held by no Property term). None is a kind of
+# customer: an entity owns the properties on its tables and on the reference tables related to
+# them (REQ-2281, amended 2026-12-04).
 - name: customer lei
   approve: true
   definition: The Legal Entity Identifier sales recorded for a customer, where it has one.
   domains: [crm]
-- name: legal name
-  approve: true
-  definition: A company's legal name as GLEIF registers it, the authoritative name of a customer.
-  domains: [reference]
 - name: gleif entity
   approve: true
   definition: A legal entity as GLEIF registers it, by its Legal Entity Identifier.

@@ -30,10 +30,12 @@ from pydantic import ValidationError
 from provisa.api.metadata_export.builder import build_snapshot
 from provisa.api.metadata_export.datazone import (
     PRODUCT_FORM,
+    PRODUCT_FORM_MODEL,
     TABLE_FORM,
     TABLE_FORM_MODEL,
     TABLE_TYPE,
     DataZoneExport,
+    form_fields,
     product_form,
     table_form,
 )
@@ -143,10 +145,14 @@ def stubbed(monkeypatch):
 
 
 def _types_exist(stub: Stubber) -> None:
-    for name, rev in ((TABLE_FORM, "3"), (PRODUCT_FORM, "4")):
+    """The form and asset types as this Provisa defines them, already in DataZone."""
+    for name, rev, model in (
+        (TABLE_FORM, "3", TABLE_FORM_MODEL),
+        (PRODUCT_FORM, "4", PRODUCT_FORM_MODEL),
+    ):
         stub.add_response(
             "get_form_type",
-            {"domainId": DOMAIN, "name": name, "revision": rev, "model": {"smithy": "x"}},
+            {"domainId": DOMAIN, "name": name, "revision": rev, "model": {"smithy": model}},
             {**SCOPE, "formTypeIdentifier": name},
         )
     stub.add_response(
@@ -155,7 +161,9 @@ def _types_exist(stub: Stubber) -> None:
             "domainId": DOMAIN,
             "name": TABLE_TYPE,
             "revision": "5",
-            "formsOutput": {},
+            "formsOutput": {
+                TABLE_FORM: {"typeName": TABLE_FORM, "typeRevision": "3", "required": True}
+            },
             "owningProjectId": PROJECT,
         },
         {**SCOPE, "identifier": TABLE_TYPE},
@@ -846,3 +854,95 @@ async def test_each_asset_carries_the_environment_and_its_stage(stubbed):  # REQ
     _listing(stubbed, "dp-1", "DATA_PRODUCT", "1")
     result = await metadata_export(_target()).publish(snapshot)
     assert result.ok, result.errors
+
+
+def test_a_form_model_is_its_fields_whatever_its_layout():
+    assert form_fields(TABLE_FORM_MODEL) == form_fields(
+        " ".join(TABLE_FORM_MODEL.split())
+        .replace("{ ", "{\n")
+        .replace(" }", "\n}")
+        .replace(" provisaUri", "\nprovisaUri")
+        .replace(" address", "\naddress")
+        .replace(" columns", "\ncolumns")
+        .replace(" freshnessSeconds", "\nfreshnessSeconds")
+        .replace(" environment", "\nenvironment")
+        .replace(" stage", "\nstage")
+    )
+    assert ("stage", "String") in form_fields(TABLE_FORM_MODEL)
+
+
+def test_a_form_type_an_earlier_provisa_created_is_revised_with_the_asset_type(
+    stubbed,
+):  # REQ-2261
+    """A domain whose ProvisaTableForm predates environment and stage gets a new form revision
+    defining them, and the asset type a revision naming it: DataZone refuses a form whose content
+    names a field its type does not define."""
+    earlier = TABLE_FORM_MODEL.replace("    environment: String\n", "").replace(
+        "    stage: String\n", ""
+    )
+    assert form_fields(earlier) != form_fields(TABLE_FORM_MODEL)
+    stubbed.add_response(
+        "get_form_type",
+        {"domainId": DOMAIN, "name": TABLE_FORM, "revision": "3", "model": {"smithy": earlier}},
+        {**SCOPE, "formTypeIdentifier": TABLE_FORM},
+    )
+    stubbed.add_response(
+        "create_form_type",
+        {"domainId": DOMAIN, "name": TABLE_FORM, "revision": "6"},
+        {
+            **SCOPE,
+            "name": TABLE_FORM,
+            "model": {"smithy": TABLE_FORM_MODEL},
+            "owningProjectIdentifier": PROJECT,
+            "status": "ENABLED",
+        },
+    )
+    stubbed.add_response(
+        "get_form_type",
+        {
+            "domainId": DOMAIN,
+            "name": PRODUCT_FORM,
+            "revision": "4",
+            "model": {"smithy": PRODUCT_FORM_MODEL},
+        },
+        {**SCOPE, "formTypeIdentifier": PRODUCT_FORM},
+    )
+    stubbed.add_response(
+        "get_asset_type",
+        {
+            "domainId": DOMAIN,
+            "name": TABLE_TYPE,
+            "revision": "5",
+            "formsOutput": {
+                TABLE_FORM: {"typeName": TABLE_FORM, "typeRevision": "3", "required": True}
+            },
+            "owningProjectId": PROJECT,
+        },
+        {**SCOPE, "identifier": TABLE_TYPE},
+    )
+    stubbed.add_response(
+        "create_asset_type",
+        {
+            "domainId": DOMAIN,
+            "name": TABLE_TYPE,
+            "revision": "7",
+            "formsOutput": {},
+            "owningProjectId": PROJECT,
+        },
+        {
+            **SCOPE,
+            "name": TABLE_TYPE,
+            "description": ANY,
+            "formsInput": {
+                TABLE_FORM: {"typeIdentifier": TABLE_FORM, "typeRevision": "6", "required": True}
+            },
+            "owningProjectIdentifier": PROJECT,
+        },
+    )
+    exporter = metadata_export(_target())
+    assert isinstance(exporter, DataZoneExport)
+    assert exporter._types(stubbed.client) == {
+        TABLE_FORM: "6",
+        PRODUCT_FORM: "4",
+        TABLE_TYPE: "7",
+    }

@@ -38,6 +38,7 @@ from tests.pgwire_describe_parity import RuntimeEngine
 from tests.role_state import with_surfaces
 from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
+from provisa.pgwire.client_statement import ClientStatement
 
 ROLE = "alice"
 
@@ -167,7 +168,9 @@ def conn(pgwire):
     state.multitenancy = False
     state.federation_engine = engine
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         return _engine_plan(transpile_to_duckdb(text, generated=False))
 
     async def _no_cache(plan, st):
@@ -314,7 +317,9 @@ def registered(pgwire):
     state.engine_conn = None  # the catalog's row-count estimates are not asked of an engine
     table_map = {"conformance.types_fixture": FIXTURE_TABLE_ID, "types_fixture": FIXTURE_TABLE_ID}
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         plan = _engine_plan(transpile_to_duckdb(text, generated=False))
         tree = sqlglot.parse_one(text, read="postgres")
         plan.result_shape = _kept_result_shape({}, tree, table_map, ctx, state)
@@ -373,7 +378,7 @@ def test_a_described_registered_column_is_sent_as_its_registered_type():
         column_names=columns,
         column_types=["varchar", "double", "double", "varchar", "varchar", "varchar", "integer"],
     )
-    result = ProvisaQueryResult(engine, sql, shape)
+    result = ProvisaQueryResult(engine, ClientStatement(sql), shape)
     described = [
         (
             result.column_type_oid(i) or BVTYPE_TO_OID[result.column(i)[1]],
@@ -401,7 +406,7 @@ def test_a_statement_s_description_types_a_registered_column_as_its_registered_t
     table_map = {"conformance.types_fixture": FIXTURE_TABLE_ID}
     column_types = {FIXTURE_TABLE_ID: [c for *_, c in _FIXTURE]}
     shape = derive_result_shape(sql, table_map, _fixture_ctx(), column_types)
-    description = _StatementDescription(shape, None, sql)
+    description = _StatementDescription(shape, None, ClientStatement(sql))
     described = [
         (
             description.column_type_oid(i) or BVTYPE_TO_OID[description.column(i)[1]],

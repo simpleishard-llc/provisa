@@ -880,6 +880,10 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
+    # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting a
+    # key of the one table it reads unchanged (dim_pet.id from pets.id) is a key of the view,
+    # derived from its lineage (provisa.core.class_identifiers.projected_keys).
+    is_projected_key: bool = False
     scope: str = "domain"
     # REQ-1360: metadata-only discoverability flags — set when the owning table has
     # enable_aggregates/enable_group_by AND this column is eligible per the same

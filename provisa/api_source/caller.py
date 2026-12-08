@@ -622,16 +622,22 @@ class ApiAnswer:
         return last_page_rows >= paging.page_size
 
 
-def answer_rows(endpoint: ApiEndpoint, answer: ApiAnswer) -> tuple[list[dict], AnswerCut | None]:
+def answer_rows(
+    endpoint: ApiEndpoint, answer: ApiAnswer, *, json_values: bool = False
+) -> tuple[list[dict], AnswerCut | None]:
     """The rows of ``answer`` flattened as ``endpoint`` declares, and how it was cut (None when
-    it is the whole answer)."""
+    it is the whole answer). ``json_values``: a jsonb column holds the JSON value, not its text."""
     from provisa.api_source.flattener import flatten_response
 
     rows: list[dict] = []
     last = 0
     for page in answer.pages:
         page_rows = flatten_response(
-            page, endpoint.response_root, endpoint.columns, endpoint.response_normalizer
+            page,
+            endpoint.response_root,
+            endpoint.columns,
+            endpoint.response_normalizer,
+            json_values=json_values,
         )
         last = len(page_rows)
         rows.extend(page_rows)

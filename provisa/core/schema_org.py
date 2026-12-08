@@ -814,6 +814,9 @@ tag_assignments = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
+    # REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
+    # registration (provisa.core.registration_tags), or 'person'.
+    Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
@@ -821,6 +824,7 @@ tag_assignments = Table(
         "'term', 'rls_rule', 'role', 'metric')",
         name="tag_assignments_object_type_check",
     ),
+    CheckConstraint("tag_origin IN ('model', 'person')", name="tag_assignments_tag_origin_check"),
 )
 
 # REQ-1385/REQ-1389: vendor-side identity bindings captured at publish time — the catalog's
@@ -1113,6 +1117,9 @@ entities = Table(
     Column("tenant_id", Uuid),
     # REQ-2281 (amended 2026-12-03): the kind in the term's entity block, resolved or keyed.
     Column("kind", Text, nullable=False, server_default="resolved"),
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule a steward
+    # chose per attribute, {attribute name: rule}; an attribute absent takes most_complete.
+    Column("attribute_survivorship", JSON, nullable=False, server_default="{}"),
     CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
@@ -3129,11 +3136,16 @@ reference_document_tags = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
+    # REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('document', 'section')",
         name="reference_document_tags_object_type_check",
+    ),
+    CheckConstraint(
+        "tag_origin IN ('model', 'person')", name="reference_document_tags_tag_origin_check"
     ),
 )
 

@@ -60,11 +60,14 @@ def _boolean(value: object) -> bool:
     raise ValueError(f"{value!r} is not a boolean")
 
 
-def _extract_value(row: dict, col: ApiColumn) -> object:
-    """Extract and coerce a single column value from a row dict."""
+def _extract_value(row: dict, col: ApiColumn, json_values: bool) -> object:
+    """Extract and coerce a single column value from a row dict. ``json_values``: a jsonb
+    column's value is the JSON value itself, not its text."""
     value = row.get(col.name)
     if value is None:
         return None
+    if col.type == ApiColumnType.jsonb and json_values:
+        return value
     if col.type == ApiColumnType.jsonb:
         # Objects and arrays stored as JSON strings for JSONB
         if isinstance(value, (dict, list)):
@@ -88,9 +91,10 @@ def _extract_value(row: dict, col: ApiColumn) -> object:
     return str(value)
 
 
-def flatten_item(item: dict, columns: list[ApiColumn]) -> dict:
-    """One response item as a row: each declared column's value, extracted and coerced."""
-    return {col.name: _extract_value(item, col) for col in columns}
+def flatten_item(item: dict, columns: list[ApiColumn], *, json_values: bool = False) -> dict:
+    """One response item as a row: each declared column's value, extracted and coerced; a jsonb
+    column's its JSON text, or with ``json_values`` the JSON value itself."""
+    return {col.name: _extract_value(item, col, json_values) for col in columns}
 
 
 def flatten_response(  # REQ-295, REQ-297, REQ-299, REQ-316
@@ -98,17 +102,24 @@ def flatten_response(  # REQ-295, REQ-297, REQ-299, REQ-316
     root_path: str | None,
     columns: list[ApiColumn],
     response_normalizer: str | None = None,
+    *,
+    json_values: bool = False,
 ) -> list[dict]:
     """Flatten API response data into row dicts suitable for PG insertion.
 
     If response_normalizer is set, applies it before root_path navigation.
     Navigates to root_path, then for each item extracts column values.
-    Primitives become native values; objects/arrays become JSON strings.
+    Primitives become native values; objects/arrays become JSON strings, or with ``json_values``
+    stay the JSON values they are (a code source's json field, REQ-2267).
     """
     if response_normalizer:
         # Normalizer returns ready-made row dicts; skip root navigation.
         items = get_normalizer(response_normalizer)(data)
-        return [flatten_item(item, columns) for item in items if isinstance(item, dict)]
+        return [
+            flatten_item(item, columns, json_values=json_values)
+            for item in items
+            if isinstance(item, dict)
+        ]
 
     root = _navigate_path(data, root_path)
 
@@ -131,4 +142,8 @@ def flatten_response(  # REQ-295, REQ-297, REQ-299, REQ-316
             f"Expected dict or list at root path {root_path!r}, got {type(root).__name__}"
         )
 
-    return [flatten_item(item, columns) for item in items if isinstance(item, dict)]
+    return [
+        flatten_item(item, columns, json_values=json_values)
+        for item in items
+        if isinstance(item, dict)
+    ]

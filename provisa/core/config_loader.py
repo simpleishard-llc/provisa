@@ -874,6 +874,11 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     source-physical name — and MUST be normalized through the central naming authority so all
     data in the store follows one convention. Attach sources keep their source-physical name
     (it must match the real table). Never rename inline — always route through apply_sql_name.
+
+    A source read through its own SQL driver (Oracle on DuckDB, :func:`_read_by_its_name`) also
+    keeps the name declared: its table is a named object in the source, and the landing read
+    names it as registered, every Oracle identifier quoted (REQ-1730). The replica's own name in
+    the store is :func:`federation.replica_address.replica_table_name`'s (REQ-1912), not this one.
     """
     from provisa.compiler.naming import apply_sql_name
     from provisa.federation.strategy import engine_attaches
@@ -884,8 +889,21 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     sources_by_id = {src.id: src for src in config.sources}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
-        if src is not None and not engine_attaches(engine, reach_type(src, engine)):
+        if src is None or _read_by_its_name(src.type.value):
+            continue
+        if not engine_attaches(engine, reach_type(src, engine)):
             tbl.table_name = apply_sql_name(tbl.table_name)
+
+
+def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
+    """Whether a table of ``source_type`` is read from its source by the name it is registered
+    under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
+    ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    d = descriptor(source_type)
+    return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
 
 async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
@@ -1325,15 +1343,11 @@ async def _load_after_tables(  # REQ-1919
 ) -> None:
     """The apply's steps after the tables: what refers to tables."""
 
-    # 6. Relationships (tables must exist first).
-    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
-
-    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
-    await _upsert_metrics(conn, config)
-
-    # 6.6 Tags (REQ-1373/REQ-1377): registry rows then assignments — tables and relationships
-    # must exist first so assignment FKs resolve. System tags are code-defined intrinsics
-    # (models.SYSTEM_TAGS) and never stored, so a config naming one upserts nothing.
+    # 5.9 Tags (REQ-1373/REQ-1377): registry rows, then the assignments on columns -- before the
+    # relationships, since a column the config tags identifier keeps the tag and is given no key
+    # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
+    # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
+    # stored, so a config naming one upserts nothing.
     from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
 
     for tg in config.tags:
@@ -1343,7 +1357,18 @@ async def _load_after_tables(  # REQ-1919
             continue
         await tag_repo.upsert(conn, tg)
     for ta in config.tag_assignments:
-        if ta.object_type in ("term", "rls_rule"):
+        if ta.object_type == "column":
+            await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
+
+    # 6. Relationships (tables must exist first).
+    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
+
+    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
+    await _upsert_metrics(conn, config)
+
+    # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
+    for ta in config.tag_assignments:
+        if ta.object_type in ("column", "term", "rls_rule"):
             continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
@@ -1580,11 +1605,14 @@ async def _declared_term_id(conn: "Connection", term: GlossaryTermConfig) -> int
 
 
 async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> None:
-    declared = [t for t in config.tables if t.class_term is not None]
-    if not declared:
-        return
-    for table in declared:
-        assert table.class_term is not None
+    """The class terms the config declares, settled together (REQ-2141 amended 2026-12-07): a
+    term is checked against every table the config grounds in it, whatever their order in the
+    file (glossary_repo.declare_class_terms)."""
+    groundings: dict[int, int] = {}
+    declaring: dict[str, list[str]] = {}  # each class term's name -> the tables declaring it
+    for table in config.tables:
+        if table.class_term is None:
+            continue
         address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
         # REQ-1844: every term name in the catalog is lowercase. REQ-1591: the class term is
         # found from the table's domain, since a name is unique only within a domain.
@@ -1605,14 +1633,17 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
             )
         ).fetchone()
         assert row is not None, f"table {address} was upserted by this load"
-        try:
-            await glossary_repo.declare_class_term(conn, row.id, class_term_id)
-        except (
-            glossary_repo.TableHasNoPrimaryKey,
-            glossary_repo.TermIsProperty,
-            TableInIdentity,
-        ) as exc:
-            raise ValueError(f"table {address} cannot have a class term: {exc}") from exc
+        groundings[row.id] = class_term_id
+        declaring.setdefault(name, []).append(address)
+    if not groundings:
+        return
+    try:
+        await glossary_repo.declare_class_terms(conn, groundings)
+    except glossary_repo.TermIsProperty as exc:
+        tables = ", ".join(declaring[exc.term])
+        raise ValueError(f"table {tables} cannot have a class term: {exc}") from exc
+    except (glossary_repo.TableHasNoPrimaryKey, TableInIdentity) as exc:
+        raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 
 async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-1266, REQ-1919

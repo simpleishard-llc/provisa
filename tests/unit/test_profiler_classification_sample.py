@@ -321,6 +321,7 @@ async def test_classify_table_returns_kinds_and_too_few_and_records_nothing(monk
         values_per_column=500,
         # 4000 rows x 3 columns = 12,000 cells over a 3,000-cell budget: a quarter is sampled.
         sample_above_cells=3000,
+        low_cardinality_max=100,
     )
     by = {j.column: j for j in judged}
     assert [m.kind.id for m in by["city"].matches] == ["city"]
@@ -375,6 +376,72 @@ async def test_classify_table_reads_a_table_within_its_budget_whole(monkeypatch)
         table_name="visits",
         values_per_column=500,
         sample_above_cells=None,
+        low_cardinality_max=100,
     )
     assert seen == [Sample("whole")]
     assert all(j.too_few for j in judged)  # 4 values each: too few, not no kind
+
+
+_GIVEN_NAMES = [
+    "Olivia", "Liam", "Noah", "Emma", "Sophia", "James",
+    "Ava", "Mia", "Lucas", "Henry", "Amelia", "Oliver",
+]  # fmt: skip
+
+
+@pytest.mark.asyncio
+async def test_classify_table_gives_no_name_kind_to_a_sampled_category(monkeypatch):
+    """REQ-2147 (amended 2026-12-07): a previewed column whose sampled values repeat as a
+    category's do (plausible.is_category over the sample, the run's low_cardinality_max) gets no
+    name kind, though east, west and north are given names; a column of distinct names keeps it."""
+
+    class _Acquire:
+        async def __aenter__(self):
+            return _NoWrites()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    state = types.SimpleNamespace(
+        model_db=types.SimpleNamespace(acquire=lambda: _Acquire()),
+        contexts={run.PROFILE_ROLE: types.SimpleNamespace(parameters={})},
+    )
+    target = types.SimpleNamespace(
+        pgwire_name="sales.customers",
+        table_name="customers",
+        columns=[
+            ColumnSpec("region", "varchar", "text", "region"),
+            ColumnSpec("given", "varchar", "text", "given"),
+        ],
+    )
+    regions = ["east", "west", "north"] * 4
+
+    async def _tags(conn, table_id):
+        return {}
+
+    async def _kinds(model_db):
+        return (kind_of("first_name"),)
+
+    async def _governed(sql):
+        return ["row_count"], [(12,)]
+
+    async def _further(sql, sample, where, table_name):
+        rows = [(r, g, 12) for r, g in zip(regions, _GIVEN_NAMES)]
+        return ["region", "given", SAMPLE_ROWS], rows
+
+    monkeypatch.setattr(run, "column_tags", _tags)
+    monkeypatch.setattr(classifications, "enabled_kinds", _kinds)
+    monkeypatch.setattr(run, "resolve_target", lambda *a: target)
+    monkeypatch.setattr(run, "_governed", _governed)
+    monkeypatch.setattr(run, "_run_further", _further)
+    # The values alone pass first_name on both columns: the sample's shape must decide.
+    assert judge("text", regions, (kind_of("first_name"),)).matches
+    judged = await run.classify_table(
+        cast(Any, state),
+        table_id=9,
+        table_name="customers",
+        values_per_column=500,
+        sample_above_cells=None,
+        low_cardinality_max=50,
+    )
+    by = {j.column: {m.kind.id for m in j.matches} for j in judged}
+    assert by == {"region": set(), "given": {"first_name"}}

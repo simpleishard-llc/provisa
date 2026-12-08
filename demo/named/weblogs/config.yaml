@@ -91,6 +91,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: customer
   table: customers
   description: The shop's customers
   columns:
@@ -103,6 +104,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: product
   table: products
   description: What the shop sells
   columns:
@@ -115,6 +117,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: order
   table: orders
   description: Orders the shop's customers placed
   columns:
@@ -125,6 +128,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: order item
   table: order_items
   description: The lines of each order
   columns:
@@ -136,6 +140,7 @@ tables:
 - source_id: shop_access
   domain_id: shop
   schema: default
+  class_term: access log
   table: shop_access
   alias: access_log
   description: One row a request nginx served the shop
@@ -164,6 +169,7 @@ tables:
 - source_id: shop_db_log
   domain_id: shop
   schema: default
+  class_term: db log
   table: shop_db_log
   alias: db_log
   description: One row a record of the shop database's log -- a statement with its duration, or an

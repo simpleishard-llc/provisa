@@ -227,7 +227,12 @@ def _customers() -> dict:
         _column("name", "text"),
         _column("_nf_region", "text", kind="query_arg"),
     ]
-    return {"table_name": "customers", "source_id": "shop-src", "columns": columns}
+    return {
+        "table_name": "customers",
+        "source_id": "shop-src",
+        "columns": columns,
+        "arguments": None,
+    }
 
 
 def _accounts() -> dict:
@@ -237,7 +242,12 @@ def _accounts() -> dict:
         _column("call", "bigint"),
         _column("_nf_account_id", "text", kind="query_arg"),
     ]
-    return {"table_name": "accounts", "source_id": "shop-src", "columns": columns}
+    return {
+        "table_name": "accounts",
+        "source_id": "shop-src",
+        "columns": columns,
+        "arguments": None,
+    }
 
 
 # -- discovery records what @discover generates ----------------------------------------------------

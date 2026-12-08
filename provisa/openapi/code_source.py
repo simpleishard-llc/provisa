@@ -430,7 +430,10 @@ class OpenAPICode:
             auth=source.auth,
             source_headers=source.headers,
         )
-        rows, cut = answer_rows(endpoint, answer)
+        # A jsonb column is a json field of the row type (_PYTHON_TYPE: Any), sent on the wire
+        # as the JSON of its value: the value itself, never its text, which the wire would send
+        # as a JSON string (REQ-2265: the catalog's column list, read as JSON).
+        rows, cut = answer_rows(endpoint, answer, json_values=True)
         if cut is not None:
             # A cut answer (max_pages reached) is the rows read, with the warning
             # handle_api_query gives it (REQ-1350), carried by the call's answer (REQ-2267).

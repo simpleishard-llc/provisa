@@ -171,7 +171,9 @@ def conn(pgwire: int, runtime: ClickHouseFederationRuntime) -> Iterator[psycopg.
     state.multitenancy = False
     state.federation_engine = RuntimeEngine(runtime, "clickhouse")
 
-    async def _govern(text, _role_id, _params=None, _wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, _role_id, _params=None, _wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         del deliver, as_of
         return _plan(text)
 

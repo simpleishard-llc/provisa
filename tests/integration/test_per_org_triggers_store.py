@@ -205,8 +205,9 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
     # (REQ-506), the fakes' daily adequacy checks (REQ-2091), the hourly review of judgments
     # (REQ-2094), the one expiry run of role grants and their entitlement entries (REQ-2077,
     # REQ-2219), the access review schedule check (REQ-2266) and the retirement of deprecated
-    # glossary terms and data products on their planned date (REQ-2144, REQ-1634) and the
-    # refresh of the natural_language companion embeddings by text hash (REQ-427, REQ-2282).
+    # glossary terms and data products on their planned date (REQ-2144, REQ-1634), the
+    # relationship kind checks (REQ-2371), the rotating text scanner (REQ-2282) and the refresh of
+    # the natural_language companion embeddings by text hash (REQ-427, REQ-2282).
     per_org = (
         "sla:evaluate",
         "fake_adequacy",
@@ -214,6 +215,8 @@ async def test_each_orgs_trigger_writes_only_its_own_orgs_table(two_orgs):
         "entitlements:expiry_run",
         "access_review",
         "planned_retirement",
+        "relationships:kind_checks",
+        "entities:text_scan",
         "text-embeddings",
     )
     assert {j.id for j in scheduler.get_jobs()} == {

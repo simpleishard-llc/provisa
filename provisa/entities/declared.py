@@ -32,7 +32,12 @@ from sqlalchemy import select
 
 from provisa.core.schema_org import entity_groundings, glossary_term_refs, glossary_terms
 from provisa.entities import groundings, store
-from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, KEY_ROLE
+from provisa.entities.model import (
+    DEFAULT_BLOCK_SIZE_LIMIT,
+    ENTITIES_DOMAIN_ID,
+    KEY_ROLE,
+    SUPERSEDED_ROLES,
+)
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -117,7 +122,6 @@ async def _ground(
         grounding.column,
         role=grounding.role,
         key_space=grounding.key_space,
-        survivorship=grounding.survivorship,
         separator=grounding.separator,
         by=None,
     )
@@ -155,6 +159,7 @@ def _settings(decl: "EntityBlockConfig") -> dict[str, Any]:
         "block_size_limit": (
             DEFAULT_BLOCK_SIZE_LIMIT if decl.block_size_limit is None else decl.block_size_limit
         ),
+        "attribute_survivorship": decl.attribute_survivorship,
     }
 
 
@@ -199,7 +204,11 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
                     entity, f"its term {term!r} is named {created!r}, the entity's name"
                 )
         await store.update_entity(
-            conn, entity, canonical=await _canonical(conn, entity, decl), closed=decl.closed
+            conn,
+            entity,
+            canonical=await _canonical(conn, entity, decl),
+            closed=decl.closed,
+            attribute_survivorship=decl.attribute_survivorship,
         )
         for alias in decl.aliases:
             await store.add_alias(conn, entity, alias.alias, canonical=alias.canonical, by=None)
@@ -225,7 +234,8 @@ async def _term_names(conn: "Connection") -> dict[int, str]:
 async def _confirmed(
     conn: "Connection", term_ids: list[int], owned: set[tuple[int, str]]
 ) -> list[Any]:
-    """The confirmed groundings of ``term_ids`` and those at ``owned`` (table, column) pairs."""
+    """The confirmed groundings of ``term_ids`` and those at ``owned`` (table, column) pairs; a
+    grounding stored with a superseded role (REQ-2281, :data:`SUPERSEDED_ROLES`) is unconfirmed."""
     rows = (
         await conn.execute_core(
             select(entity_groundings).order_by(
@@ -233,7 +243,12 @@ async def _confirmed(
             )
         )
     ).fetchall()
-    return [r for r in rows if r.term_id in term_ids or (r.table_id, r.column_name) in owned]
+    return [
+        r
+        for r in rows
+        if r.role not in SUPERSEDED_ROLES
+        and (r.term_id in term_ids or (r.table_id, r.column_name) in owned)
+    ]
 
 
 async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
@@ -262,7 +277,6 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                         "column": g.column_name,
                         "role": g.role,
                         "key_space": g.key_space,
-                        "survivorship": g.survivorship,
                         "separator": g.separator,
                         "term": None if g.term_id == entity["term_id"] else terms[g.term_id],
                     }
@@ -297,6 +311,7 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 blocking_keys=entity["blocking_keys"],
                 block_size_limit=entity["block_size_limit"],
                 closed=bool(entity["closed"]),
+                attribute_survivorship=entity["attribute_survivorship"],
             )
         )
         out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)

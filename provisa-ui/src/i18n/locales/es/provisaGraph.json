@@ -31,6 +31,8 @@
     },
     "overCap": "Esta vista contiene {{count}} nodos, más de los {{cap}} que dibuja el gráfico. Seleccione menos dominios o use el filtro.",
     "overCapDomains": "Seleccionar dominios",
-    "overCapFilter": "Filtrar"
+    "overCapFilter": "Filtrar",
+    "includeParameterized": "Incluir tablas parametrizadas",
+    "parameterizedHidden": "Tablas parametrizadas ocultas: {{n}}"
   }
 }

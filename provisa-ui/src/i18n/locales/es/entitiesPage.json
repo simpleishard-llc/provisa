@@ -139,6 +139,9 @@
     "savedRequested_one": "Guardado. Se envió {{count}} cambio de rol a los stewards de su dominio.",
     "savedRequested_other": "Guardado. Se enviaron {{count}} cambios de rol a los stewards de sus dominios.",
     "linkCount_many": "{{count}} de vínculos",
-    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios."
+    "savedRequested_many": "Guardado. Se enviaron {{count}} de cambios de rol a los stewards de sus dominios.",
+    "attributesTitle": "Atributos",
+    "attributesIntro": "Del término: las columnas de las tablas de sus clases salvo claves e identificadores, cada una con el nombre de la propiedad anclada en ella. El valor de cada atributo se elige con su propia regla.",
+    "noAttributes": "Ninguno: el término es una propiedad o un concepto, o sus clases no tienen columnas de atributo."
   }
 }

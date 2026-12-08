@@ -615,7 +615,6 @@ async def test_confirming_a_role_without_the_right_raises_a_request(plane, monke
                 "column_name": "email",
                 "role": "name",
                 "key_space": None,
-                "survivorship": None,
                 "separator": None,
             },
             "u-outsider",

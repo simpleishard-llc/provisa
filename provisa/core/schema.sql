@@ -1003,6 +1003,9 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
+    -- registration, or 'person'.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
     -- REQ-1467: over the BASE id, so one column carries one entity type. A UNIQUE over the full
     -- tag_id would accept entity:customer and entity:employee on the same column, which is a
     -- contradiction — the column's values are entity names of ONE type.
@@ -1014,6 +1017,8 @@ ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS review_on TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_by TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS evidence JSONB;
+ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL DEFAULT 'person'
+    CHECK (tag_origin IN ('model', 'person'));
 
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
@@ -1445,6 +1450,10 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL 
 -- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
     CONSTRAINT entities_kind_check CHECK (kind IN ('resolved', 'keyed'));
+-- REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an entity's attributes come from its
+-- term, never from its groundings; the survivorship rule a steward chose per attribute,
+-- {attribute name: rule}, an attribute absent taking most_complete.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT NULL DEFAULT '{}';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -3385,9 +3394,13 @@ CREATE TABLE IF NOT EXISTS reference_document_tags (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
     tenant_id       UUID,
     UNIQUE (base_tag_id, object_key)
 );
+ALTER TABLE reference_document_tags ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL
+    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person'));
 
 -- REQ-2208: citations of reference library documents and their sections. One shape for whatever
 -- cites the library: a tag's definition (citer_kind 'tag', object_key ''), and each assignment of

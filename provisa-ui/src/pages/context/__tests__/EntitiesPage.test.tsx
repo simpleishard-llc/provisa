@@ -139,7 +139,6 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   key: false,
   role: "identifier",
   key_space: "email_address",
-  survivorship: null,
   separator: null,
   text_array: false,
   suggested: { role: "identifier", key_space: "email_address" },
@@ -175,6 +174,23 @@ const detail = (canEdit: boolean): EntityDetail => ({
     { table_id: 1, column_name: "email" },
   ],
   can_edit: canEdit,
+  // REQ-2281 (amended 2026-12-07): derived from the term, never a grounding's role.
+  attributes: [
+    {
+      attribute: "nickname",
+      survivorship: "most_complete",
+      columns: [
+        {
+          domain_id: "crm",
+          table_id: 1,
+          table_name: "customers",
+          column_name: "nick",
+          term_id: 7,
+        },
+      ],
+      hidden_columns: 0,
+    },
+  ],
   groundings: [EMAIL, NAME, PENDING],
   hidden_groundings: 1,
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
@@ -534,10 +550,36 @@ describe("EntitiesPage", () => {
         { table_id: 1, column_name: "email" },
       ],
       closed: false,
+      attribute_survivorship: { nickname: "most_complete" },
     });
     // No role was changed.
     expect(api.confirmGroundingRole).not.toHaveBeenCalled();
     expect(api.withdrawGroundingRole).not.toHaveBeenCalled();
+  });
+
+  it("lists the attributes derived from the term and saves a steward's rule for one (REQ-2281)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    const panel = await screen.findByTestId("entity-detail-party");
+    await user.click(within(panel).getByTestId("entity-tab-sources"));
+    const listed = within(panel).getByTestId("entity-attribute-nickname");
+    expect(listed.textContent).toContain("customers.nick");
+    await user.click(screen.getByTestId("entity-edit-party"));
+    const rule = await screen.findByTestId("entity-edit-attribute-survivorship-nickname");
+    await user.click(rule);
+    const listbox = document.getElementById(rule.getAttribute("aria-controls") ?? "");
+    expect(listbox).not.toBeNull();
+    await user.click(
+      within(listbox as HTMLElement).getAllByRole("option", { hidden: true })[1],
+    );
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenLastCalledWith(
+      "party",
+      expect.objectContaining({ attribute_survivorship: { nickname: "most_recent" } }),
+    );
   });
 
   it("shows the common-name threshold and lets a steward set and clear it (REQ-2372)", async () => {
@@ -637,7 +679,6 @@ describe("EntitiesPage", () => {
     expect(api.confirmGroundingRole).toHaveBeenCalledWith(2, "holder", {
       role: "name",
       key_space: null,
-      survivorship: null,
       separator: null,
     });
     expect(

@@ -68,9 +68,9 @@ _PYPI_ENV = {
 #: publish nothing, and no build or publication waits for one: on a release they are skipped, and a
 #: job that needed one would be skipped with them.
 _DRY_RUN_ONLY = {"install-host": "release-install-host.yml"}
-#: REQ-2225: the orchestrator's other publication, the Spark connector's image that
-#: platform-connectors built and kept in the run.
-_IMAGE_PUSH = "publish-connector-image"
+#: REQ-2225: the orchestrator's other publications, the images a leg built and kept in the run:
+#: the Spark connector's (platform-connectors) and, REQ-2006, the demo image (prebuilt).
+_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
 #: Build jobs whose names do not start with build-/package-: the platform connector block.
 _BUILDS_ALSO = frozenset({"platform-connectors"})
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
@@ -109,7 +109,7 @@ def test_build_dmg_publish_job_exists():
     assert {job: body["uses"] for job, body in orchestrator.items() if "uses" in body} == {
         job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_DRY_RUN_ONLY}.items()
     }
-    assert set(orchestrator) == set(_LEGS) | set(_DRY_RUN_ONLY) | set(_PYPI) | {_IMAGE_PUSH}
+    assert set(orchestrator) == set(_LEGS) | set(_DRY_RUN_ONLY) | set(_PYPI) | set(_IMAGE_PUSHES)
     assert "publish-release" in _load("release-publish.yml")["jobs"]
 
 
@@ -131,10 +131,11 @@ def test_build_dmg_publish_job_depends_on_all_builds():
     """Publishing waits for every build: the orchestrator's `publish` job needs every other leg,
     and each build job is a job of one of those legs."""
     orchestrator = _load("build-dmg.yml")["jobs"]
-    assert set(orchestrator["publish"]["needs"]) == (set(_LEGS) - {"publish"}) | set(_PYPI) | {
-        _IMAGE_PUSH
-    }
-    assert set(orchestrator[_IMAGE_PUSH]["needs"]) == set(_LEGS) - {"publish"}
+    assert set(orchestrator["publish"]["needs"]) == (set(_LEGS) - {"publish"}) | set(_PYPI) | set(
+        _IMAGE_PUSHES
+    )
+    for push in _IMAGE_PUSHES:
+        assert set(orchestrator[push]["needs"]) == set(_LEGS) - {"publish"}, push
     for job in _PYPI:
         assert set(orchestrator[job]["needs"]) == (set(_LEGS) - {"publish"}) | _PYPI_AFTER.get(
             job, set()
@@ -424,7 +425,7 @@ def test_no_publication_is_reachable_without_every_build():
         "publish-python-runtime-pypi": "orchestrator",
         "publish-spacy-model-pypi": "orchestrator",
         "publish-provisa-pypi": "orchestrator",
-        _IMAGE_PUSH: "orchestrator",
+        **{push: "orchestrator" for push in _IMAGE_PUSHES},
         "publish-release": "publish",
         "publish-engine-image": "publish",
         "publish-zaychik-image": "publish",
@@ -435,11 +436,12 @@ def test_no_publication_is_reachable_without_every_build():
     assert legs_built == set(_LEGS) - {"publish"}
     # Every PyPI publication needs every build (provisa's also its pinned notebook package); the
     # publish leg needs them too, so the release is undrafted only after every wheel is on PyPI.
-    for job in (*_PYPI, _IMAGE_PUSH):
+    for job in (*_PYPI, *_IMAGE_PUSHES):
         assert set(orchestrator[job]["needs"]) == legs_built | _PYPI_AFTER.get(job, set()), job
-    assert set(orchestrator["publish"]["needs"]) == legs_built | set(_PYPI) | {_IMAGE_PUSH}
+    assert set(orchestrator["publish"]["needs"]) == legs_built | set(_PYPI) | set(_IMAGE_PUSHES)
     # The image push is gated as the PyPI uploads are: never on a dry run.
-    assert orchestrator[_IMAGE_PUSH]["if"] == orchestrator["publish"]["with"]["publish"]
+    for push in _IMAGE_PUSHES:
+        assert orchestrator[push]["if"] == orchestrator["publish"]["with"]["publish"], push
     # A dry run skips the two publications; the publish leg (the asset check) still runs, and
     # never after one that failed.
     ran = orchestrator["publish"]["if"]

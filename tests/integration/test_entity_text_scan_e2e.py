@@ -227,23 +227,14 @@ async def scanned(tmp_path_factory):
     )
     srv.start(timeout=240)
     try:
-        term = await _send(
-            srv,
-            "POST",
-            "/admin/glossary/terms",
-            {"name": "product", "definition": "Something we sell", "domains": ["entities"]},
-        )
         ids = await _table_ids(srv)
         # REQ-2281 (amended 2026-12-01): an entity is made from a term with a name or identifier
-        # grounding, so the catalog's name column is grounded to the term first, and its name
-        # role confirmed as the entity is made.
-        moved = await _send(
-            srv,
-            "POST",
-            "/admin/glossary/refs/move",
-            {"table_id": ids["products"], "column_name": "name", "to_term_id": term["id"]},
-        )
-        assert moved["ok"] is True and "requested" not in moved, moved
+        # grounding. The catalog's name column is a name, an identifier of its table, so it is
+        # grounded to the products' Class term, product, and follows it, never moved by hand
+        # (REQ-2141, amended 2026-12-07); its name role is confirmed as the entity is made.
+        [term] = [
+            t for t in await _send(srv, "GET", "/admin/glossary/terms") if t["name"] == "product"
+        ]
         created = await _send(
             srv,
             "POST",

@@ -34,9 +34,11 @@ import {
 } from "../../api/metaGraph";
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 import { ownersFact, PRODUCT_NAMED, type OwnerRow } from "./productFacts";
+import { PARAMETERS, parameterized, type Parameters } from "./tableParameters";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
 import type { ProductInput, ProductLineage } from "../../api/lineage";
 import { catalogTableName, relationName } from "../../naming";
+import { INTERNAL_DOMAIN_IDS } from "../../lib/internalDomains";
 import { TERM_STATUSES } from "./graphModel";
 import type {
   GraphData,
@@ -131,6 +133,7 @@ const RELATIONSHIP: Selection = {
       sel: {
         fields: ["id", "table_name", "domain_id"],
         rels: {
+          ...PARAMETERS,
           dataProductTables: {
             sel: {
               fields: [],
@@ -158,6 +161,19 @@ const all = (conds: Where[]): Where | undefined =>
 export const inDomains = (domains: string[], column = "domain_id"): Where | undefined =>
   domains.length === 0 ? undefined : { [column]: { in: domains } };
 
+/** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): a row of what the view draws beside its
+ * terms -- a table, a column, a product, a domain -- by its domain: never an internal one, and one
+ * of ``domains`` when there are any. The domain filter holds for everything drawn. */
+export function drawnDomain(domains: string[], column = "domain_id"): Where {
+  const business: Where = { _not: { [column]: { in: [...INTERNAL_DOMAIN_IDS] } } };
+  return domains.length === 0 ? business : { _and: [business, { [column]: { in: domains } }] };
+}
+
+/** The domains a term's domains are kept by: the chosen ones and the enterprise-wide one, or every
+ * domain when none is chosen -- never an internal one (drawnDomain). */
+const termDomains = (domains: string[]): Where =>
+  drawnDomain(domains.length === 0 ? [] : [...domains, ENTERPRISE_DOMAIN]);
+
 /** The relationships declared from a table drawn: the Product map's, under Related tables (REQ-2174,
  * amended 2026-11-07), whatever the Term relationships filter keeps. The Ontology preset draws
  * none (REQ-2130, AN ONTOLOGY VIEW, NOT A DATA-FLOW VIEW). */
@@ -175,16 +191,19 @@ const productsNamed = (s: QueryScope) =>
 /** A reached table's data product: named (productsNamed), else read for the look of its columns
  * alone, with no product node. */
 function productOf(s: QueryScope): NonNullable<Selection["rels"]> {
+  const named = productsNamed(s);
   return {
     dataProductTables: {
       sel: {
         fields: [],
         rels: {
           dataProduct: {
-            sel: productsNamed(s) ? PRODUCT_NAMED : { fields: ["id"] },
+            sel: named ? PRODUCT_NAMED : { fields: ["id"] },
           },
         },
       },
+      // A product drawn is in the domains drawn (REQ-2143, amended 2026-12-07).
+      ...(named ? { where: { dataProduct: drawnDomain(s.domains) } } : {}),
     },
   };
 }
@@ -220,18 +239,11 @@ function related(s: QueryScope): Where {
         ? [
             { edgesOut: edge("target_term") },
             { edgesIn: edge("source_term") },
-            { tables: inDomains(s.domains) ?? {} },
+            { tables: drawnDomain(s.domains) },
           ]
         : []),
-      ...(s.layers.has("domains")
-        ? [
-            {
-              domains:
-                inDomains(s.domains.length === 0 ? [] : [...s.domains, ENTERPRISE_DOMAIN]) ?? {},
-            },
-          ]
-        : []),
-      ...(s.layers.has("columns") ? [{ refs: inDomains(s.domains) ?? {} }] : []),
+      ...(s.layers.has("domains") ? [{ domains: termDomains(s.domains) }] : []),
+      ...(s.layers.has("columns") ? [{ refs: drawnDomain(s.domains) }] : []),
     ],
   };
 }
@@ -302,15 +314,12 @@ function termSelection(s: QueryScope): Selection {
       // A class term's table has no columns drawn: its product is read only to be named.
       sel: {
         fields: ["id", "table_name", "domain_id"],
-        ...(productsNamed(s) ? { rels: productOf(s) } : {}),
+        rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
-      where: inDomains(s.domains),
+      where: drawnDomain(s.domains),
     };
   if (s.layers.has("domains"))
-    rels.domains = {
-      sel: { fields: ["domain_id"] },
-      where: inDomains(s.domains.length === 0 ? [] : [...s.domains, ENTERPRISE_DOMAIN]),
-    };
+    rels.domains = { sel: { fields: ["domain_id"] }, where: termDomains(s.domains) };
   if (s.layers.has("columns"))
     rels.refs = {
       sel: {
@@ -333,6 +342,7 @@ function termSelection(s: QueryScope): Selection {
               fields: ["id", ...TABLE_FACTS.fields],
               rels: {
                 ...TABLE_FACTS.rels,
+                ...PARAMETERS,
                 ...(s.products ? TAGS : {}),
                 ...productOf(s),
                 ...relationships(s),
@@ -342,7 +352,7 @@ function termSelection(s: QueryScope): Selection {
           },
         },
       },
-      where: inDomains(s.domains),
+      where: drawnDomain(s.domains),
     };
   // REQ-2174: its experts, its stewards on the graph's hover card and detail panel.
   rels.experts = { sel: { fields: ["user_id", "kind"] } };
@@ -393,7 +403,11 @@ export function ontologyCountQuery(m: MetaReader, s: QueryScope): string | null 
   const field = rootField(
     m,
     "_terms",
-    { fields: ["id"], rels: { domains: { sel: { fields: ["domain_id"] } } } },
+    // An internal domain is never drawn, so never counted (REQ-2143, amended 2026-12-07).
+    {
+      fields: ["id"],
+      rels: { domains: { sel: { fields: ["domain_id"] }, where: termDomains([]) } },
+    },
     rootWhere(s, false),
   );
   return field === null ? null : operation("OntologyCount", [field]);
@@ -606,18 +620,21 @@ type Memberships = { dataProduct?: ProductRef }[] | null;
 const productsOf = (rows: Memberships | undefined): NonNullable<ProductRef>[] =>
   (rows ?? []).flatMap((m) => (m.dataProduct ? [m.dataProduct] : []));
 
+/** A table a term or a relationship reaches, named, with its products and its parameters. */
+type ReachedTable = Parameters & {
+  id: number;
+  tableName: string;
+  domainId: string;
+  dataProductTables?: Memberships;
+};
+
 interface RelationshipRow {
   id: string;
   // Every relationship has its served type stored (relationship_names.store_effective_names).
   cypherType: string;
   targetTableId: number | null;
   // Absent where the role cannot read the table it reaches.
-  targetTable?: {
-    id: number;
-    tableName: string;
-    domainId: string;
-    dataProductTables?: Memberships;
-  } | null;
+  targetTable?: ReachedTable | null;
 }
 
 export interface TermRow {
@@ -646,8 +663,7 @@ export interface TermRow {
   edgesOut?: (TermEdgeRow & { targetTerm?: TermEnd | null })[] | null;
   edgesIn?: (TermEdgeRow & { sourceTerm?: TermEnd | null })[] | null;
   // REQ-2130 (class grounding): the tables whose rows the term names.
-  tables?:
-    { id: number; tableName: string; domainId: string; dataProductTables?: Memberships }[] | null;
+  tables?: ReachedTable[] | null;
   refs?:
     | {
         columnKey: string;
@@ -658,7 +674,8 @@ export interface TermRow {
         column?: (ColumnFacts & Tagged & { sensitivity?: { tags: string }[] | null }) | null;
         registeredTable?:
           | (TableFacts &
-              Tagged & {
+              Tagged &
+              Parameters & {
                 id: number;
                 dataProductTables?: Memberships;
                 // Under the Product map's Tables (with Columns).
@@ -752,6 +769,7 @@ function builder() {
     else {
       widen(seen, n.layers);
       if (n.inProduct) seen.inProduct = true;
+      if (n.parameterized) seen.parameterized = true;
       // Met first where its facts were not read (a class term's table): they are read here.
       if (n.info && !seen.info) seen.info = n.info;
       if (n.columns !== undefined && seen.columns === undefined) seen.columns = n.columns;
@@ -886,6 +904,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
+        ...parameterized(g),
       });
       b.edge(id, tid, "term_binding", "IS", ["ontology"]);
       for (const p of productsOf(g.dataProductTables)) productOf(tid, p);
@@ -904,6 +923,7 @@ export function glossaryGraph(terms: TermRow[], edges: TermEdgeRow[]): GraphData
         layers: [],
         ...(r.registeredTable ? facts(tableFacts(r.registeredTable)) : {}),
         ...columnCount(r.registeredTable?.tableColumns),
+        ...parameterized(r.registeredTable),
       });
       // Its sensitivity: its row in sensitive_coverage when sensitive; absent when not read.
       const sensitivity = r.column ? rowsOf(r.column.sensitivity) : undefined;
@@ -971,7 +991,7 @@ export function productMapGraph(
     domain: string,
     name: string,
     dataset: boolean,
-    row: (TableFacts & Tagged) | null | undefined,
+    row: (TableFacts & Tagged & Parameters) | null | undefined,
   ) =>
     node({
       id: `t:${id}`,
@@ -981,6 +1001,7 @@ export function productMapGraph(
       stored: true,
       layers: dataset ? ["data"] : [],
       ...(row ? { tags: tagIds(row), ...facts(tableFacts(row)) } : {}),
+      ...parameterized(row),
     });
   // A product is in its domain, as on the data product graph: drawn beside the domain's terms
   // even when none of its tables' columns is drawn.
@@ -1012,6 +1033,7 @@ export function productMapGraph(
         domains: [g.domainId],
         stored: true,
         layers: ["ontology"],
+        ...parameterized(g),
       });
       edge(id, `t:${g.id}`, "term_binding", "IS", ["ontology"]);
     }
@@ -1152,6 +1174,7 @@ export function productMapGraph(
       domains: [to.domainId],
       stored: true,
       layers: [],
+      ...parameterized(to),
     });
     edge(`t:${from}`, tid, "relationship", r.cypherType, ["related"]);
     for (const p of productsOf(to.dataProductTables)) {

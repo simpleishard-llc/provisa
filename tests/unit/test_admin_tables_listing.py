@@ -265,3 +265,41 @@ async def test_each_table_says_when_it_was_registered(plane):
     assert datetime.fromisoformat(by_id[2].registered_at) > datetime.fromisoformat(
         by_id[1].registered_at
     )
+
+
+@pytest.mark.asyncio
+async def test_a_view_projecting_its_tables_key_lists_that_column_as_a_projected_key(plane):
+    """REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view projecting a table's
+    key column unchanged (dim_t1.id from t1.id) has that column as its own key, which the listing
+    says (is_projected_key) so the UI shows it as a key without re-deriving lineage."""
+    from sqlalchemy import update
+
+    with plane.engine.begin() as c:
+        c.execute(
+            update(table_columns)
+            .where((table_columns.c.table_id == 1) & (table_columns.c.column_name == "id"))
+            .values(is_primary_key=True)
+        )
+        c.execute(
+            insert(registered_tables).values(
+                id=_TABLES + 1,
+                source_id="pg",
+                domain_id="sales",
+                schema_name="public",
+                table_name="dim_t1",
+                view_sql="SELECT id, name FROM t1",
+            )
+        )
+        for col in ("id", "name"):
+            c.execute(
+                insert(table_columns).values(
+                    table_id=_TABLES + 1, column_name=col, visible_to=["analyst"]
+                )
+            )
+    tables, _statements = await _listed(plane)
+    by_name = {t.table_name: t for t in tables}
+    assert [(c.column_name, c.is_projected_key) for c in by_name["dim_t1"].columns] == [
+        ("id", True),
+        ("name", False),
+    ]
+    assert [c.is_projected_key for c in by_name["t1"].columns] == [False, False, False]

@@ -138,7 +138,7 @@ def _saved(tmp_path, source_id: str, path: str, mapping: dict | None = None) -> 
     """The source's code as its save writes it (provisa/codesource/builtin.py), loaded as the
     code's entry module loads it."""
     directory = tmp_path / "code"
-    _openapi_code(directory, source_id, path, mapping or {})
+    _openapi_code(directory, source_id, path, mapping or {}, None)
     return oc.OpenAPICode.load(directory)
 
 

@@ -37,7 +37,6 @@ taught to its parser here:
 
 from __future__ import annotations
 
-from collections.abc import Callable
 from typing import Any
 
 from sqlglot import exp
@@ -228,20 +227,21 @@ def _pg_json_object(self: Any) -> exp.Expr:
     return _JSON_OBJECT(self)
 
 
-def inner_product_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
-    """``a <#> b``, which tokenizes as ``<`` then ``#>``: sqlglot refused it. ``operand`` reads one
-    side, as the parser's ``_parse_bitwise`` would without this operator."""
-    this = operand()
-    while parser._curr is not None and parser._next is not None:
-        if not (
-            parser._curr.token_type == TokenType.LT
-            and parser._next.token_type == TokenType.HASH_ARROW
-            and parser._curr.end + 1 == parser._next.start
-        ):
-            return this
-        parser._advance(2)
-        this = parser.expression(NegativeInnerProduct(this=this, expression=operand()))
-    return this
+def inner_product_after(parser: Any) -> bool:
+    """``a <#> b``, which tokenizes as ``<`` then ``#>``: sqlglot refused it. Whether the parser is
+    at the operator, consumed when it is. Provisa's PostgreSQL parsers' ``_parse_bitwise``
+    (provisa.transpiler.sqlglot_ext) loops on it in its own frame."""
+    current, following = parser._curr, parser._next
+    if (
+        current is None
+        or following is None
+        or current.token_type != TokenType.LT
+        or following.token_type != TokenType.HASH_ARROW
+        or current.end + 1 != following.start
+    ):
+        return False
+    parser._advance(2)
+    return True
 
 
 def keyword_label(parser: Any, this: exp.Expr | None) -> exp.Expr | None:

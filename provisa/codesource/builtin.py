@@ -21,8 +21,9 @@ reader and runs it in Provisa's Python host, as every Python code source runs.
 
 What the code is written from is the source as saved: an OpenAPI source's spec is the one its
 ``path`` names (read as ``load_source_spec`` reads it, with its mapping's exclusions), its address
-the mapping's ``base_url`` or the spec's first server, its auth the mapping's, its headers the
-mapping's and its brand's, and the version each operation's calls carry its brand's (REQ-1874,
+the source's own ``base_url`` (its ``sources`` row's, a reference in it resolved here, in the server,
+as its spec's ``path`` is: the host has no environment of Provisa's) or the spec's first server, its auth the
+mapping's, its headers the mapping's and its brand's, and the version each operation's calls carry its brand's (REQ-1874,
 as api_source.loader derives them for an ApiSource); a
 remote GraphQL source's endpoint is its ``path``, its schema the one the endpoint answers
 introspection with, its auth, namespace and field overrides the mapping's, and its mapping limits
@@ -210,7 +211,9 @@ def _refused(refused: Exception, source_id: str) -> BundleRefused:
     )
 
 
-def _openapi_code(directory: Path, source_id: str, path: str, mapping: dict) -> str:
+def _openapi_code(
+    directory: Path, source_id: str, path: str, mapping: dict, base_url: str | None
+) -> str:
     from provisa.api_source.openapi_endpoint import api_auth
     from provisa.core.secrets import resolve_secrets
     from provisa.openapi.brands import spec_headers, spec_operation_headers
@@ -222,12 +225,17 @@ def _openapi_code(directory: Path, source_id: str, path: str, mapping: dict) -> 
     module_of("openapi").declared_secrets(source_id, auth)  # a literal refused before any read
     spec_path = resolve_secrets(path)
     spec = load_source_spec(spec_path, mapping, source_id=source_id, auth=api_auth(auth))
-    base_url = (mapping.get("base_url") or "").strip() or spec_server_url(spec, spec_path)
+    # REQ-2265: the address the source was given is where its calls go; a source given none is
+    # called at its spec's first server, a relative one read against where the spec was read. A
+    # reference in the address (``${env:...}``, ``${secret:...}``) is resolved here, in the server,
+    # as the spec's path is: the code runs in a host given PATH only (worker.private_environment),
+    # where an ``${env:...}`` would read nothing of the server's.
+    declared = resolve_secrets(base_url.strip()) if base_url else ""
     return write_code(
         directory,
         source_id=source_id,
         spec=spec,
-        base_url=base_url,
+        base_url=declared or spec_server_url(spec, spec_path),
         auth=auth,
         # REQ-1874: every brand header reaches the code's calls -- the brand's beside the
         # mapping's, the brand's version prevailing, so an answer has the spec's shape.
@@ -300,13 +308,22 @@ async def _odata_config(source_id: str, path: str, mapping: dict) -> dict:
 
 
 async def write(
-    source_id: str, source_type: str, mapping: dict, path: str | None, ctx: Context, limits: Any
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None,
+    ctx: Context,
+    limits: Any,
+    *,
+    base_url: str | None,
 ) -> None:
     """Write the built-in's code for the source being saved and record it in ``mapping`` (in
     place): its ``code`` the built-in kind, its ``secrets`` the built-in's declared credential and
     its ``content_hash`` the written code's. ``limits``: the deployment's ``graphql_remote``
-    settings. Refused by name (:class:`BundleRefused`) when the credential is a value, the source
-    names no ``path``, or the spec or schema cannot be read."""
+    settings. ``base_url``: the source's own address (its ``sources`` row's ``base_url``), None
+    where it was given none; an OpenAPI source's calls go there. Refused by name
+    (:class:`BundleRefused`) when the credential is a value, the source names no ``path``, or the
+    spec or schema cannot be read."""
     from provisa.codesource.bundle import content_hash
 
     if not path:
@@ -321,7 +338,7 @@ async def write(
     try:
         if source_type == "openapi":
             secrets = module_of(source_type).declared_secrets(source_id, mapping.get("auth"))
-            _openapi_code(directory, source_id, path, mapping)
+            _openapi_code(directory, source_id, path, mapping, base_url)
         elif source_type == "odata":
             from provisa.odata_source.code_source import write_code as write_odata
 

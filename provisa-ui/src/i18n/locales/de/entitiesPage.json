@@ -137,6 +137,9 @@
     "hiddenEdges": "In Domänen, die Sie nicht lesen können: {{count}}",
     "saved": "Gespeichert.",
     "savedRequested_one": "Gespeichert. {{count}} Rollenänderung wurde an die Stewards ihrer Domäne gesendet.",
-    "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet."
+    "savedRequested_other": "Gespeichert. {{count}} Rollenänderungen wurden an die Stewards ihrer Domänen gesendet.",
+    "attributesTitle": "Attribute",
+    "attributesIntro": "Aus dem Begriff: die Spalten der Tabellen seiner Klassen außer Schlüsseln und Identifikatoren, jeweils benannt nach der darin verankerten Eigenschaft. Der Wert jedes Attributs wird nach seiner eigenen Regel gewählt.",
+    "noAttributes": "Keine: Der Begriff ist eine Eigenschaft oder ein Konzept, oder seine Klassen haben keine Attributspalten."
   }
 }

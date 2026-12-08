@@ -43,7 +43,12 @@ from provisa.api.errors import ApiError
 from provisa.compiler.context import ModelNotServable
 from provisa.compiler.sql_types import is_integer_type
 from provisa.entities import groundings, store
-from provisa.entities.model import DEFAULT_BLOCK_SIZE_LIMIT, ENTITIES_DOMAIN_ID, EntityRefused
+from provisa.entities.model import (
+    ATTRIBUTE_ROLE,
+    DEFAULT_BLOCK_SIZE_LIMIT,
+    ENTITIES_DOMAIN_ID,
+    EntityRefused,
+)
 from provisa.entities.normalize import UnknownRule
 from provisa.entities.weights import explain
 from provisa.security.rights import Capability
@@ -224,6 +229,55 @@ def _block_size_limit(value: Any) -> int:
     return value
 
 
+def _attribute_survivorship(value: Any) -> dict[str, str] | None:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a request's survivorship rule per
+    attribute, {attribute name: rule} (checked by the store); absent changes none."""
+    if value is None:
+        return None
+    if not isinstance(value, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in value.items()
+    ):
+        raise ApiError(
+            400,
+            "entity.bad_attribute_survivorship",
+            f"Attribute survivorship is an object of attribute name to rule, not {value!r}",
+            value=str(value),
+        )
+    return value
+
+
+def _attributes(columns: list[dict], allowed: frozenset[str] | None) -> dict[str, Any]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the entity's attributes, derived
+    from its term, each with its survivorship rule and the columns holding it the caller may name,
+    and how many columns of each it may not."""
+    by_name: dict[str, dict[str, Any]] = {}
+    for c in columns:
+        if c["role"] != ATTRIBUTE_ROLE:
+            continue
+        held = by_name.setdefault(
+            c["key_space"],
+            {
+                "attribute": c["key_space"],
+                "survivorship": c["survivorship"],
+                "columns": [],
+                "hidden_columns": 0,
+            },
+        )
+        if allowed is None or c["domain_id"] in allowed:
+            held["columns"].append(
+                {
+                    "domain_id": c["domain_id"],
+                    "table_id": c["table_id"],
+                    "table_name": c["table_name"],
+                    "column_name": c["column_name"],
+                    "term_id": c["term_id"],
+                }
+            )
+        else:
+            held["hidden_columns"] += 1
+    return {"attributes": [by_name[k] for k in sorted(by_name)]}
+
+
 def _public(entity: dict) -> dict:
     return {
         "name": entity["name"],
@@ -374,7 +428,6 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
             **_grounding_row(g, entity, None),
             "role": None,
             "key_space": None,
-            "survivorship": None,
             "separator": None,
             "source": False,
             "not_a_source": "foreign_key",
@@ -398,7 +451,6 @@ def _grounding_row(g: dict, entity: str | None, reference: dict | None) -> dict:
         "key": g["key"],
         "role": g["role"],
         "key_space": g["key_space"],
-        "survivorship": g["survivorship"],
         # REQ-2281 (amended 2026-12-03): an alias column's separator, and whether the column holds
         # arrays of text (an alias column read as a list, which states no separator).
         "separator": g["separator"],
@@ -460,7 +512,6 @@ def _role_payload(body: dict) -> dict:
     return {
         "role": str(body["role"]),
         "key_space": body.get("key_space"),
-        "survivorship": body.get("survivorship"),
         "separator": body.get("separator"),
     }
 
@@ -475,7 +526,6 @@ async def _confirm(
         column_name,
         role=payload["role"],
         key_space=payload["key_space"],
-        survivorship=payload["survivorship"],
         separator=payload["separator"],
         by=by,
     )
@@ -499,9 +549,7 @@ async def confirm_grounding(request: Request, table_id: int, column_name: str) -
         c = cast("Connection", conn)
         domain = await table_domain(c, table_id)
         try:
-            groundings.check_role(
-                payload["role"], payload["key_space"], payload["survivorship"], payload["separator"]
-            )
+            groundings.check_role(payload["role"], payload["key_space"], payload["separator"])
         except EntityRefused as exc:
             raise _refused(exc) from exc
         if not _holds_grounding_right(request, domain):
@@ -641,6 +689,7 @@ async def get_entity(request: Request, name: str) -> dict:
     return {
         **_public(entity),
         **_feeding(columns, allowed),
+        **_attributes(columns, allowed),
         "groundings": listing["groundings"],
         "hidden_groundings": listing["hidden_groundings"],
         "kinds": listing["kinds"],
@@ -749,7 +798,7 @@ async def entity_references(request: Request, name: str) -> dict:
 @router.post("")
 async def create_entity(request: Request) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
-    groundings the body lists (``sources``: table id, column, role, key space, attribute rule) in
+    groundings the body lists (``sources``: table id, column, role, key space, separator) in
     the same step. Confirming a role is the right in each column's domain. Refused by name when
     the term then has no name or identifier grounding. ``kind`` (amended 2026-12-03) is resolved,
     the design's default, or keyed: an entity whose one authoritative key grounding is its
@@ -779,7 +828,6 @@ async def create_entity(request: Request) -> dict:
                         str(source["column_name"]),
                         role=str(source["role"]),
                         key_space=source.get("key_space"),
-                        survivorship=source.get("survivorship"),
                         separator=source.get("separator"),
                         by=by,
                     )
@@ -845,6 +893,9 @@ async def update_entity(request: Request, name: str) -> dict:
                     ),
                     canonical=body.get("canonical"),
                     closed=body.get("closed"),
+                    attribute_survivorship=_attribute_survivorship(
+                        body.get("attribute_survivorship")
+                    ),
                 )
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:

@@ -136,6 +136,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet dimension — entity projection of the pet inventory (star-schema demo)
   domain_id: pet-store
   materialize: true
@@ -169,6 +170,7 @@ tables:
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -216,6 +218,7 @@ tables:
   schema: default
   profiler_source_id: demo-profiler
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -253,6 +256,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet inventory — managed by the inventory department
   domain_id: pet-store
   enable_aggregates: true
@@ -307,6 +311,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -334,6 +339,7 @@ tables:
   schema: pet_store
   profiler_source_id: demo-profiler
   source_id: pet-store-sqlite
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -375,6 +381,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -403,6 +410,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-sqlite
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -510,6 +518,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
   write_grants:
   - role: org_admin

@@ -103,11 +103,24 @@ def external_table_ddl(project: str, dataset: str, table: str, details: dict) ->
     uri = (
         location
         if location.endswith("*") or "." in location.rsplit("/", 1)[-1]
-        else location.rstrip("/") + "/*"
+        else "/".join((location.rstrip("/"), "*"))  # a URI glob, not SQL
     )
+    import sqlglot.expressions as exp
+
     conn = details.get("connection")
-    with_conn = f"WITH CONNECTION `{conn}` " if conn else ""
+    name = exp.table_(table, db=dataset, catalog=project, quoted=True).sql("bigquery")
+    options = (
+        exp.Literal.string(fmt).sql("bigquery"),
+        exp.Array(expressions=[exp.Literal.string(uri)]).sql("bigquery"),
+    )
+    # REQ-913: writer, SQLGlot cannot parse or write an external table's WITH CONNECTION; the
+    # connection is a quoted identifier node, written for BigQuery.
+    with_conn = (
+        f"WITH CONNECTION {exp.to_identifier(conn, quoted=True).sql('bigquery')} " if conn else ""
+    )
+    # REQ-913: writer, the external table's DDL around WITH CONNECTION; its name is a quoted
+    # table node and its format and URIs literal nodes, each written for BigQuery.
     return (
-        f"CREATE OR REPLACE EXTERNAL TABLE `{project}`.`{dataset}`.`{table}` "
-        f"{with_conn}OPTIONS (format = '{fmt}', uris = ['{uri}'])"
+        f"CREATE OR REPLACE EXTERNAL TABLE {name} "
+        f"{with_conn}OPTIONS (format = {options[0]}, uris = {options[1]})"
     )

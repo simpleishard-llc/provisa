@@ -339,8 +339,9 @@ def test_a_session_is_the_calls_role_and_reaches_the_pipeline_as_it(listener, mo
     token = _run(store.mint(_call()))
     seen: dict = {}
 
-    def pipeline(self, sql, *_args, **_kwargs):
-        seen.update(role=self.role_id, user=self.user_id, org=self.org_id, sql=sql)
+    def pipeline(self, arrived, *_args, **_kwargs):
+        # The pipeline takes the statement as the client sent it (a ClientStatement).
+        seen.update(role=self.role_id, user=self.user_id, org=self.org_id, sql=arrived.text)
         raise PermissionError("stop here")
 
     monkeypatch.setattr(ProvisaSession, "_execute_sql_bound", pipeline)

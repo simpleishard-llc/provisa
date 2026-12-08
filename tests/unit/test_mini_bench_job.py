@@ -160,6 +160,15 @@ def test_compare_fails_when_a_round_wrote_no_report(tmp_path: Path) -> None:
     assert (home / "out/compare/round1/pg-vs-base.json").exists()
 
 
+def test_checkout_stages_duckdb_extensions_after_uv_sync() -> None:
+    # REQ-294: a fresh VM has no DuckDB extensions; DuckDB starts only once they are staged.
+    text = (_BENCH / "mini-job.sh").read_text()
+    body = text[text.index("checkout() {") :]
+    body = body[: body.index("\n}\n")].splitlines()
+    sync = body.index("  uv sync --frozen --extra dev -q")
+    assert body[sync + 1] == "  .venv/bin/python scripts/stage_duckdb_extensions.py"
+
+
 def test_failed_setup_runs_no_round(tmp_path: Path) -> None:
     job = _send(tmp_path, "--base", "v0.1.0-alpha.512", "--rounds", "2")
     plan, _ = _run_job(tmp_path, job, SETUP_RC="1")

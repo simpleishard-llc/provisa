@@ -53,6 +53,7 @@ def _tables(secret_to: tuple[str, ...]) -> list[dict]:
             "write_ops": [],
             "write_returns_rows": False,
             "write_refused_forms": [],
+            "arguments": None,  # REQ-2061: as the store holds a table that fixes none
         }
     ]
 

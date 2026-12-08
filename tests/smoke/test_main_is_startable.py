@@ -102,7 +102,7 @@ class Instance:
     petstore: str
     env: dict[str, str] = field(default_factory=dict)
     # Stops the backend and starts it again on the same home, control plane and ports; returns
-    # once it answers /health. A test reproducing what a restart of the app does calls it.
+    # once it answers /ready. A test reproducing what a restart of the app does calls it.
     restart_backend: Any = None
     # What the backend has logged since it started.
     backend_log: Callable[[], str] = lambda: ""
@@ -141,17 +141,20 @@ def _spawn(name: str, args: list[str], log_dir: Path, env: dict[str, str]) -> su
     )
 
 
-def _wait_for_health(backend: subprocess.Popen, url: str, log: Path) -> None:
+def _wait_for_ready(backend: subprocess.Popen, url: str, log: Path) -> None:
+    """Until the backend answers /ready: its boot has ended, the boot's background work (the
+    graphql-demo registration and its schema build, REQ-1900) included. /health answers earlier,
+    while that work still runs."""
     deadline = time.monotonic() + _BOOT_SECONDS
     while True:
         assert backend.poll() is None, f"the backend exited:\n{log.read_text()[-4000:]}"
         try:
-            if httpx.get(f"{url}/health", timeout=5).status_code == 200:
+            if httpx.get(f"{url}/ready", timeout=5).status_code == 200:
                 return
         except httpx.TransportError:
             pass  # not listening yet: the deadline below decides
         assert time.monotonic() < deadline, (
-            f"no /health in {_BOOT_SECONDS}s:\n{log.read_text()[-4000:]}"
+            f"no /ready in {_BOOT_SECONDS}s:\n{log.read_text()[-4000:]}"
         )
         time.sleep(1)
 
@@ -374,7 +377,7 @@ def _local_instance() -> Iterator[Instance]:
                 env,
             )
             processes.append(backend)
-            _wait_for_health(backend, running.url, log_dir / f"{name}.log")
+            _wait_for_ready(backend, running.url, log_dir / f"{name}.log")
 
         running = Instance(
             api,
@@ -390,7 +393,7 @@ def _local_instance() -> Iterator[Instance]:
             restart_backend=_restart_backend,
             backend_log=lambda: (log_dir / "backend.log").read_text(errors="replace"),
         )
-        _wait_for_health(backend, running.url, log_dir / "backend.log")
+        _wait_for_ready(backend, running.url, log_dir / "backend.log")
         seat_principal(database_url)
         yield running
     finally:
@@ -487,11 +490,12 @@ def _installed_demo_files(install: _Install, root: Path) -> Path:
 
 
 def _restart_service(install: _Install) -> float:
-    """Restart the service; returns when its API answers /health, with the time it was started."""
+    """Restart the service; returns when its API answers /ready (its boot's background work
+    ended, REQ-1900), with the time it was started."""
     started = time.time()
     _root(["systemctl", "daemon-reload"])
     _root(["systemctl", "restart", _SERVICE])
-    url = f"http://127.0.0.1:{install.api}/health"
+    url = f"http://127.0.0.1:{install.api}/ready"
     deadline = time.monotonic() + _BOOT_SECONDS
     while True:
         active = subprocess.run(["systemctl", "is-active", "--quiet", _SERVICE], check=False)
@@ -502,7 +506,7 @@ def _restart_service(install: _Install) -> float:
         except httpx.TransportError:
             pass  # not listening yet: the deadline below decides
         assert time.monotonic() < deadline, (
-            f"no /health in {_BOOT_SECONDS}s:\n{_journal(started)[-4000:]}"
+            f"no /ready in {_BOOT_SECONDS}s:\n{_journal(started)[-4000:]}"
         )
         time.sleep(1)
 
@@ -819,7 +823,7 @@ def test_mcp(instance: Instance):
 
 
 def test_the_graphql_demo_source_registers_at_startup(instance: Instance):
-    """The boot's graphql-demo auto-registration runs after /health and logs its outcome once:
+    """The boot's graphql-demo auto-registration ends before /ready and logs its outcome once:
     the success line, never the failure line."""
     registered = "Auto-registered graphql-demo source"
     # Refused (the service down), or any other failure (logged by the background pool with its

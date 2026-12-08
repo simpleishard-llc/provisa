@@ -56,6 +56,7 @@ _TABLE = {
     "schema_name": "default",
     "table_name": "scores",
     "cache_ttl": 0,
+    "arguments": None,  # REQ-2061: as the store holds a table that fixes none
     "columns": [
         {"column_name": "id", "native_filter_type": None},
         {"column_name": "_nf_n", "native_filter_type": "query_arg"},
@@ -120,6 +121,8 @@ def test_a_dev_mode_sources_table_is_attached_through_its_sidecar():
         (_state(mode="dev", engine_connector=False), _TABLE),  # dev, on an engine with no attach
         (_state(mode="dev", floored=True), _TABLE),  # dev, put on its replica by the operator
         (_state(mode="dev"), {**_TABLE, "cache_ttl": 300}),  # dev, with a landing TTL above 0
+        # REQ-2061: it fixes its argument n, so n is no parameter of it
+        (_state(mode="dev"), {**_TABLE, "columns": _TABLE["columns"][:1], "arguments": {"n": 3}}),
         (_state(engine_connector=False), _TABLE),  # an engine with no attach for code hosts
         (_state(floored=True), _TABLE),  # the operator's settings put it on its replica
         (_state(), {**_TABLE, "cache_ttl": 300}),  # it declares a landing TTL above 0

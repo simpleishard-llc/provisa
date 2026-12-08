@@ -312,7 +312,7 @@ _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 
 
 def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool = True) -> str:
-    tokens = _raw_words(physical_name)
+    tokens = raw_words(physical_name)
     if not tokens:
         return physical_name.strip().lower() or physical_name
     expanded = [_ABBREVIATIONS.get(t, t) for t in tokens]
@@ -339,7 +339,7 @@ def table_concept(table_name: str) -> str:
     ``dim_pet`` and ``fact_pet_inquiries`` derive "pet" and "pet inquiry" so a dimension
     or fact table shares the Class term of the table it models.
     """
-    words = _raw_words(table_name)
+    words = raw_words(table_name)
     if len(words) > 1 and words[0] in _STAR_SCHEMA_PREFIXES:
         table_name = "_".join(words[1:])
     tokens = _phrase(table_name, cut_at_connective=True).split(" ")
@@ -375,7 +375,8 @@ class KeyWord:
     concept: str | None
 
 
-def _raw_words(physical_name: str) -> list[str]:
+def raw_words(physical_name: str) -> list[str]:
+    """The lower-case words of a physical name: camelCase, acronym and separator boundaries split."""
     spaced = _CAMEL_2.sub(r"\1 \2", physical_name)
     spaced = _CAMEL_1.sub(r"\1 \2", spaced)
     spaced = _NON_ALNUM.sub("", _SEPARATORS.sub(" ", spaced).lower())
@@ -385,7 +386,7 @@ def _raw_words(physical_name: str) -> list[str]:
 def key_word(physical_name: str) -> KeyWord | None:
     """The ranked key word ``physical_name`` ends in (REQ-2141 amended 2026-12-02); None when it
     ends in none."""
-    words = _raw_words(physical_name)
+    words = raw_words(physical_name)
     if not words:
         return None
     rank = next((i for i, ws in enumerate(KEY_WORDS, 1) if words[-1] in ws), None)

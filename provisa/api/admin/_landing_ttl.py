@@ -240,7 +240,59 @@ async def row_materialize_save_refusal(
                 params={"table": table_name},
             )
     refused = row_materialize_refusal(table_name, source_type, table_fetches_by_keys=own)
-    return None if refused is None else MutationResult(success=False, message=refused)
+    if refused is not None:
+        return MutationResult(success=False, message=refused)
+    return await _attached_code_refusal(conn, source_id, source_type, table_name)
+
+
+async def _attached_code_refusal(
+    conn: Any, source_id: str, source_type: str | None, table_name: str
+) -> MutationResult | None:
+    """REQ-1865 (amended 2026-12-07, IGNORED WHEN ATTACHED): a table of a code source the bound
+    engine attaches is refused row_materialize, which that engine ignores: it reads the source
+    live through its code host, judged by the reach federation gives the source
+    (``strategy.engine_attaches_source``)."""
+    from provisa.api.app import state
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+    from provisa.federation.strategy import engine_attaches_source
+
+    if source_type not in ATTACHED_CODE_TYPES:
+        return None
+    source = await _stored_reach(conn, source_id, source_type)
+    if not engine_attaches_source(state.federation_engine, source):
+        return None
+    return MutationResult(
+        success=False,
+        message=attached_code_refusal(table_name, source_id),
+        code="schema.row_materialize_attached",
+        params={"table": table_name, "source": source_id},
+    )
+
+
+async def _stored_reach(conn: Any, source_id: str, source_type: str) -> Any:
+    """The stored source ``source_id`` as federation judges its reach: its type, mapping (a code
+    source's mode) and federation hints. It is stored: its type was read from it."""
+    from types import SimpleNamespace
+
+    row = (
+        await conn.execute_core(
+            select(sources.c.mapping, sources.c.federation_hints).where(sources.c.id == source_id)
+        )
+    ).one()
+    return SimpleNamespace(
+        id=source_id,
+        type=SimpleNamespace(value=source_type),
+        mapping=dict(row.mapping or {}),
+        federation_hints=dict(row.federation_hints or {}),
+    )
+
+
+def attached_code_refusal(table_name: str, source_id: str) -> str:
+    """The refusal of row_materialize for a table of a code source the bound engine attaches."""
+    return (
+        f"{table_name}: row_materialize is ignored for a code source the engine attaches: "
+        f"the engine reads source {source_id!r} live through its code host"
+    )
 
 
 def _reach_type(source_id: str, source_type: str | None, hints: dict[str, str]) -> str | None:

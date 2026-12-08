@@ -129,8 +129,9 @@ observability:
     result_cache: true
     search_sources: true
 relationships:
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
   relation_kind: related
   source_column: name
@@ -375,6 +376,7 @@ tables:
     visible_to:
     - pet_analyst
     - data_steward
+  class_term: pet
   description: "Pet inventory \u2014 managed by the inventory department"
   domain_id: pet-store
   enable_aggregates: true
@@ -428,6 +430,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -454,6 +457,7 @@ tables:
   domain_id: pet-store
   schema: pet_store
   source_id: pet-store-pg
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -495,6 +499,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -523,6 +528,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-pg
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -613,6 +619,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_status
 - alias: pet_by_tags
   columns:
@@ -625,6 +632,7 @@ tables:
     - viewer
   - description: Pet identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -663,6 +671,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_tags
 - alias: pet_by_id
   columns:
@@ -713,6 +722,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: get_pet_by_id
 - alias: inventory
   columns:
@@ -744,6 +754,7 @@ tables:
     - viewer
   - description: Order identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -782,11 +793,13 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: order
   table: get_order_by_id
 - alias: user_by_name
   columns:
   - description: User identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -834,6 +847,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: user
   table: get_user_by_name
 - columns:
   - description: Identifier of the customer
@@ -868,10 +882,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - pet_analyst
@@ -918,10 +934,12 @@ tables:
   enable_group_by: true
   schema: default
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - pet_analyst
@@ -962,6 +980,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreeds
 - columns:
   - description: Breed name to fetch - sent to the GraphQL query as an argument
@@ -973,6 +992,7 @@ tables:
     - viewer
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - pet_analyst
@@ -1013,6 +1033,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreed
 - columns:
   - description: Identifier of the shelter employee
@@ -1071,6 +1092,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employees
 - columns:
   - description: Employee id to fetch - sent to the GraphQL query as an argument
@@ -1082,6 +1104,7 @@ tables:
     - viewer
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1136,6 +1159,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employee
 - columns:
   - description: Identifier of the assignment
@@ -1183,6 +1207,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignments
 - columns:
   - description: Employee id to filter on - sent to the GraphQL query as an argument
@@ -1238,6 +1263,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignmentsByEmployee
 - columns:
   - description: Breed name to filter on - sent to the GraphQL query as an argument
@@ -1293,10 +1319,12 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignmentsByBreed
 - columns:
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1337,6 +1365,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: schedules
 - columns:
   - description: Employee id to filter on - sent to the GraphQL query as an argument
@@ -1348,6 +1377,7 @@ tables:
     - viewer
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1389,6 +1419,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: scheduleByEmployee
 functions:
 - name: add_pet
@@ -1597,3 +1628,9 @@ webhooks:
   url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}/store/order
   visible_to:
   - data_steward
+tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-pg.pet_store.pets
+  column_name: name

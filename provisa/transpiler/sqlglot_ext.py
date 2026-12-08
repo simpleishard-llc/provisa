@@ -25,20 +25,22 @@ An override keeps the type sqlglot declares for the method it overrides: a compi
 any other (``_parse_interval_span`` returns sqlglot's Interval, and the reading PostgreSQL gives
 the text is swapped in by ``_parse_column_ops``, pg_syntax.INTERVAL_READ_AS)."""
 
-# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2204, REQ-423
+# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2204, REQ-423, REQ-2050
 
 from __future__ import annotations
 
 from sqlglot import exp
 from sqlglot.parsers.duckdb import DuckDBParser
 from sqlglot.parsers.materialize import MaterializeParser
+from sqlglot.parsers.oracle import OracleParser
 from sqlglot.parsers.postgres import PostgresParser
 from sqlglot.parsers.redshift import RedshiftParser
 from sqlglot.parsers.risingwave import RisingWaveParser
 from sqlglot.tokens import TokenType
 
-from provisa.transpiler import pg_syntax
-from provisa.transpiler.semantic_dialect import containment_read
+from provisa.transpiler import oracle_dialect, pg_syntax
+from provisa.transpiler.semantic_dialect import containment_after
+from provisa.transpiler.sqlglot_nodes import NegativeInnerProduct
 
 #: describe(...) and overlaps(...) are calls, as PostgreSQL reads them: sqlglot takes DESCRIBE for
 #: its statement in every position, so provisa.describe(sql) (REQ-1008, REQ-2090) read as a table.
@@ -78,13 +80,18 @@ class ProvisaPostgresParser(PostgresParser):
         return _interval_span(this, super()._parse_interval_span(this, parse_function_unit))
 
     def _parse_bitwise(self) -> exp.Expr | None:
-        return pg_syntax.inner_product_read(self, self._parse_contained)
+        this = self._parse_contained()
+        while pg_syntax.inner_product_after(self):
+            this = self.expression(
+                NegativeInnerProduct(this=this, expression=self._parse_contained())
+            )
+        return this
 
     def _parse_contained(self) -> exp.Expr | None:
-        return containment_read(self, self._parse_bitwise_operand)
-
-    def _parse_bitwise_operand(self) -> exp.Expr | None:
-        return super()._parse_bitwise()
+        this = super()._parse_bitwise()
+        while (operator := containment_after(self)) is not None:
+            this = self.expression(operator(this=this, expression=super()._parse_bitwise()))
+        return this
 
     def _parse_alias(self, this: exp.Expr | None, explicit: bool = False) -> exp.Expr | None:
         label = pg_syntax.keyword_label(self, this)
@@ -118,13 +125,18 @@ class ProvisaRedshiftParser(RedshiftParser):
         return _interval_span(this, super()._parse_interval_span(this, parse_function_unit))
 
     def _parse_bitwise(self) -> exp.Expr | None:
-        return pg_syntax.inner_product_read(self, self._parse_contained)
+        this = self._parse_contained()
+        while pg_syntax.inner_product_after(self):
+            this = self.expression(
+                NegativeInnerProduct(this=this, expression=self._parse_contained())
+            )
+        return this
 
     def _parse_contained(self) -> exp.Expr | None:
-        return containment_read(self, self._parse_bitwise_operand)
-
-    def _parse_bitwise_operand(self) -> exp.Expr | None:
-        return super()._parse_bitwise()
+        this = super()._parse_bitwise()
+        while (operator := containment_after(self)) is not None:
+            this = self.expression(operator(this=this, expression=super()._parse_bitwise()))
+        return this
 
     def _parse_alias(self, this: exp.Expr | None, explicit: bool = False) -> exp.Expr | None:
         label = pg_syntax.keyword_label(self, this)
@@ -158,13 +170,18 @@ class ProvisaMaterializeParser(MaterializeParser):
         return _interval_span(this, super()._parse_interval_span(this, parse_function_unit))
 
     def _parse_bitwise(self) -> exp.Expr | None:
-        return pg_syntax.inner_product_read(self, self._parse_contained)
+        this = self._parse_contained()
+        while pg_syntax.inner_product_after(self):
+            this = self.expression(
+                NegativeInnerProduct(this=this, expression=self._parse_contained())
+            )
+        return this
 
     def _parse_contained(self) -> exp.Expr | None:
-        return containment_read(self, self._parse_bitwise_operand)
-
-    def _parse_bitwise_operand(self) -> exp.Expr | None:
-        return super()._parse_bitwise()
+        this = super()._parse_bitwise()
+        while (operator := containment_after(self)) is not None:
+            this = self.expression(operator(this=this, expression=super()._parse_bitwise()))
+        return this
 
     def _parse_alias(self, this: exp.Expr | None, explicit: bool = False) -> exp.Expr | None:
         label = pg_syntax.keyword_label(self, this)
@@ -198,13 +215,18 @@ class ProvisaRisingWaveParser(RisingWaveParser):
         return _interval_span(this, super()._parse_interval_span(this, parse_function_unit))
 
     def _parse_bitwise(self) -> exp.Expr | None:
-        return pg_syntax.inner_product_read(self, self._parse_contained)
+        this = self._parse_contained()
+        while pg_syntax.inner_product_after(self):
+            this = self.expression(
+                NegativeInnerProduct(this=this, expression=self._parse_contained())
+            )
+        return this
 
     def _parse_contained(self) -> exp.Expr | None:
-        return containment_read(self, self._parse_bitwise_operand)
-
-    def _parse_bitwise_operand(self) -> exp.Expr | None:
-        return super()._parse_bitwise()
+        this = super()._parse_bitwise()
+        while (operator := containment_after(self)) is not None:
+            this = self.expression(operator(this=this, expression=super()._parse_bitwise()))
+        return this
 
     def _parse_alias(self, this: exp.Expr | None, explicit: bool = False) -> exp.Expr | None:
         label = pg_syntax.keyword_label(self, this)
@@ -218,10 +240,20 @@ class ProvisaDuckDBParser(DuckDBParser):
     """DuckDB's parser with its inet extension's ``<<=`` and ``>>=`` (REQ-2171)."""
 
     def _parse_bitwise(self) -> exp.Expr | None:
-        return containment_read(self, self._parse_bitwise_operand)
+        this = super()._parse_bitwise()
+        while (operator := containment_after(self)) is not None:
+            this = self.expression(operator(this=this, expression=super()._parse_bitwise()))
+        return this
 
-    def _parse_bitwise_operand(self) -> exp.Expr | None:
-        return super()._parse_bitwise()
+
+class ProvisaOracleParser(OracleParser):
+    """Oracle's parser, a TIMESTAMP literal with a zone read as a zoned timestamp (REQ-2050,
+    oracle_dialect.timestamp_literal)."""
+
+    TYPE_LITERAL_PARSERS = {
+        **OracleParser.TYPE_LITERAL_PARSERS,
+        exp.DType.TIMESTAMP: oracle_dialect.timestamp_literal,
+    }
 
 
 # The parsers of Provisa's PostgreSQL variants, each differing only in its FUNCTIONS table, which

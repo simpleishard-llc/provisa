@@ -19,7 +19,7 @@ own at run time (bind_style, federation.sql_nodes), which the compiled build all
 
 Imported by provisa.transpiler, after semantic_dialect has filled sqlglot's shared tables."""
 
-# Requirements: REQ-2242, REQ-2167, REQ-2171
+# Requirements: REQ-2242, REQ-2167, REQ-2171, REQ-2050
 
 from __future__ import annotations
 
@@ -28,11 +28,12 @@ from typing import Any
 from sqlglot import exp
 from sqlglot.dialects.duckdb import DuckDB as _DuckDB
 from sqlglot.dialects.materialize import Materialize as _Materialize
+from sqlglot.dialects.oracle import Oracle as _Oracle
 from sqlglot.dialects.postgres import Postgres as _Postgres
 from sqlglot.dialects.redshift import Redshift as _Redshift
 from sqlglot.dialects.risingwave import RisingWave as _RisingWave
 
-from provisa.transpiler import sqlglot_ext
+from provisa.transpiler import oracle_dialect, sqlglot_ext
 from provisa.transpiler.pg_syntax import quoted_call_sql
 from provisa.transpiler.semantic_dialect import keyword_lambda_sql
 
@@ -82,3 +83,30 @@ class DuckDB(_DuckDB):
 
     class Generator(_DuckDB.Generator):  # type: ignore[name-defined,misc]
         lambda_sql = keyword_lambda_sql
+
+
+class ProvisaOracleGenerator(_Oracle.Generator):  # type: ignore[name-defined,misc]
+    """Oracle's generator, TIMESTAMP WITH LOCAL TIME ZONE and a zoned string-to-time written as
+    Oracle has them (oracle_dialect)."""
+
+    TRANSFORMS: dict[type[exp.Expr], Any] = {
+        **_Oracle.Generator.TRANSFORMS,
+        exp.StrToTime: oracle_dialect.str_to_time_sql,
+    }
+
+    def datatype_sql(self, expression: exp.DataType) -> str:
+        if not expression.is_type(exp.DType.TIMESTAMPLTZ):
+            return super().datatype_sql(expression)
+        # Oracle's spelling: the precision after TIMESTAMP, the zone clause after it.
+        plain = expression.copy()
+        plain.set("this", exp.DType.TIMESTAMP)
+        # REQ-913: writer -- the dialect generator writes Oracle's TIMESTAMP(p) WITH LOCAL TIME
+        # ZONE once at emission from its type node; SQLGlot's Oracle generator writes
+        # TIMESTAMPLTZ(p), and a type mapping would put the precision after the zone clause.
+        return f"{super().datatype_sql(plain)} WITH LOCAL TIME ZONE"
+
+
+class Oracle(_Oracle):
+    TIME_MAPPING = {**_Oracle.TIME_MAPPING, **oracle_dialect.ZONE_TIME_MAPPING}
+    Parser = sqlglot_ext.ProvisaOracleParser
+    Generator = ProvisaOracleGenerator

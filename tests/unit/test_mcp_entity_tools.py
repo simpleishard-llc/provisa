@@ -784,7 +784,6 @@ async def test_request_entity_grounding_raises_an_entity_grounding_request():
         "to_term_id": _TERM_LEI,
         "role": "identifier",
         "key_space": "lei",
-        "survivorship": None,
         "separator": None,
         "reason": "it holds LEIs",
     }

@@ -10,10 +10,15 @@
 
 """The client's statement on the wire, read once (REQ-913).
 
-Each check pgwire makes of a statement before it is planned (its source enums, a form bound to
-UTC) first tests the statement's text for a mention (a walk test) and only then reads its tree.
-The tree is read the first time one asks, and every later step is handed the same one, so no
-step parses the statement again."""
+A statement is read where it arrives: a Query's statement where the session is handed it, a
+Parse message's where the message arrives (held by the session for its Describe and Execute).
+Each step pgwire takes with it -- syntax refusal at Parse, catalog classification, advisory
+locks, current_query(), the catalog's answers, parameter values -- is handed this one statement
+and reads its tree, so no step parses the statement again. Each step first tests the text for a
+mention (a walk test) where it can; the tree is read the first time one asks. It is read as
+written (``sql_validator.READ``); the steps read its PostgreSQL reading, and the pipeline entry is
+handed a copy of the tree as written (:meth:`ClientStatement.as_written`), so the statement is
+parsed once from arrival through governance and routing."""
 
 # Requirements: REQ-913
 
@@ -21,27 +26,83 @@ from __future__ import annotations
 
 import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
+from sqlglot.errors import ParseError, SqlglotError
 
 
 class ClientStatement:
-    """A statement as the client sent it (``text``) and its PostgreSQL tree, read once."""
+    """A statement as the client sent it (``text``), read once: its tree as written
+    (``sql_validator.READ``, which the pipeline validates and governs) and the PostgreSQL reading
+    of that one parse (``sql_validator.as_postgres``), which the protocol steps read."""
 
-    __slots__ = ("_read", "_tree", "text")
+    __slots__ = ("_as_written", "_error", "_read", "_tree", "text")
 
     def __init__(self, text: str, tree: exp.Expr | None = None) -> None:
         self.text = text
         self._tree = tree
+        # Only a statement read from its own text has a reading as written: one a step wrote from
+        # another (``tree`` given) reaches the pipeline as its text.
+        self._as_written: exp.Expr | None = None
+        self._error: SqlglotError | None = None
         self._read = tree is not None
+
+    def _parsed(self) -> None:
+        from provisa.compiler.sql_validator import READ, as_postgres
+
+        self._read = True
+        try:
+            # REQ-913: client-statement -- the client's statement, read once where it enters
+            read = sqlglot.parse(self.text, read=READ)
+        except SqlglotError as exc:
+            self._error = exc
+            return
+        # As sqlglot.parse_one reads it: several statements are one Block; none is no tree.
+        written = exp.Block(expressions=read) if len(read) > 1 else read[0]
+        if written is None:
+            return
+        self._as_written = written
+        self._tree = as_postgres(written.copy())
+
+    def as_written(self, text: str) -> exp.Expr | None:
+        """A copy of the statement's tree as written, for the pipeline entry handed ``text``
+        (REQ-913): its own, so the pipeline may change it. None where ``text`` is not the text
+        this statement was read from, unchanged (the pipeline reads that text itself), where a
+        step wrote this statement from another, or where the text could not be read (the
+        pipeline's own reading refuses it, as it refuses any)."""
+        if text != self.text:
+            return None
+        if not self._read:
+            self._parsed()
+        if self._as_written is None:
+            return None
+        return self._as_written.copy()
 
     def tree(self) -> exp.Expr | None:
         """The statement's tree; None for a text PostgreSQL's grammar (as sqlglot reads it) does
-        not hold, which no step here reads by its tree (each says what it does with one)."""
+        not hold, or that holds no statement, which no step here reads by its tree (each says what
+        it does with one). Shared by every step: a step that writes the statement writes a copy."""
         if not self._read:
-            self._read = True
-            try:
-                # REQ-913: client-statement -- the client's statement, read once where it enters
-                self._tree = sqlglot.parse_one(self.text, read="postgres")
-            except SqlglotError:
-                self._tree = None
+            self._parsed()
         return self._tree
+
+    def required(self) -> exp.Expr:
+        """The statement's tree, for a step that holds only a statement it can read: the error the
+        text could not be read with is raised, as ``sqlglot.parse_one`` raises it."""
+        tree = self.tree()
+        if tree is not None:
+            return tree
+        if self._error is not None:
+            raise self._error
+        raise ParseError(f"No expression was parsed from '{self.text}'")
+
+    def error(self) -> SqlglotError | None:
+        """Why the text could not be read: None where it was (or holds no statement)."""
+        if not self._read:
+            self._parsed()
+        return self._error
+
+    def written(self, tree: exp.Expr) -> ClientStatement:
+        """The statement a step wrote from this one: ``tree`` (a copy, never this one's tree) and
+        its PostgreSQL text; this statement itself where ``tree`` is unchanged."""
+        if tree == self._tree:
+            return self
+        return ClientStatement(tree.sql(dialect="postgres"), tree)

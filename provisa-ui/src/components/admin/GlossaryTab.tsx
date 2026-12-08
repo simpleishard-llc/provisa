@@ -87,6 +87,7 @@ import {
   ENTERPRISE_DOMAIN,
   onlyRelatedTo,
   orderRelTypes,
+  termRole,
   type RelatedToReview,
 } from "../../api/glossary";
 import { useCapability } from "../../hooks/useCapability";
@@ -593,6 +594,8 @@ export function GlossaryTab() {
     [],
   );
   const otherTermOptions = termOptions(terms.filter((term) => term.id !== detail?.id));
+  // REQ-2141 (amended 2026-12-07): the class terms, which an identifier column may move to.
+  const classTermIds = new Set(terms.filter((term) => termRole(term) === "class").map((x) => x.id));
   const statusOptions = (["draft", "approved", "deprecated", "retired"] as const).map((st) => ({
     value: st,
     label: t(`glossaryTab.status_${st}`),
@@ -958,6 +961,7 @@ export function GlossaryTab() {
                         <TermEditForm
                           term={detail}
                           otherTermOptions={otherTermOptions}
+                          classTermIds={classTermIds}
                           relTypeOptions={relTypeOptions}
                           kindOptions={kindOptions}
                           memberOptions={memberOptions}

@@ -20,6 +20,15 @@ import { anchoredPositions, computeLabelSizeRanges, applyNodeSize } from "./canv
 import { getStored } from "../../../lib/browserStorage";
 import { restyleCaptions } from "../graph-stylesheet";
 import { fitWhole } from "../../provisa-graph/viewport";
+import {
+  LAYOUT_BUDGET_MS,
+  MAX_CANDIDATES,
+  countCrossings,
+  edgeEnds,
+  fewestCrossings,
+  layoutCandidate,
+  offscreenCopy,
+} from "./layout-crossings";
 
 interface GraphLayoutRefs {
   cyRef: MutableRefObject<CyInstance | null>;
@@ -69,8 +78,10 @@ export function useGraphLayout({
   const pendingNudgeFreeNodesRef = useRef<Set<string> | undefined>(undefined);
   const nudgeLayoutRef = useRef<(freeNodes?: Set<string>, aggressive?: boolean) => void>(() => {});
 
+  // ``firstOfResult``: the first layout of a result, which opens with the fewest edge crossings
+  // found off screen (REQ-2381). A later layout keeps the layout mode it is given.
   const runLayout = useCallback(
-    (mode?: LayoutMode) => {
+    (mode?: LayoutMode, firstOfResult = false) => {
       const cy = cyRef.current;
       if (!cy) return;
       if (layoutRunningRef.current) return;
@@ -130,8 +141,6 @@ export function useGraphLayout({
           fixedNodeConstraint: anchoredPositions(cy, anchored),
         } as CyLayoutOptions;
       }
-      const layout = cy.layout(opts);
-      activeLayoutRef.current = layout;
       const applyStyles = () => {
         try {
           const labelSizeRange = computeLabelSizeRanges(cy, sizeByPropertyRef.current);
@@ -174,28 +183,67 @@ export function useGraphLayout({
         layoutRunningRef.current = false;
       };
 
-      const safetyTimer = setTimeout(() => {
-        applyStyles();
-        releaseRun();
-        try {
-          // A laid-out graph opens fitted whole, which a resize keeps (REQ-2277).
-          fitWhole(cy, FIT_MARGIN);
-        } catch {
-          /* cy may have been destroyed */
-        }
-      }, 1000);
-      layout.one("layoutstop", () => {
-        clearTimeout(safetyTimer);
-        applyStyles();
-        releaseRun();
-        try {
-          // A laid-out graph opens fitted whole, which a resize keeps (REQ-2277).
-          fitWhole(cy, FIT_MARGIN);
-        } catch {
-          /* cy may have been destroyed */
-        }
+      const startLayout = (layoutOpts: CyLayoutOptions) => {
+        const layout = cy.layout(layoutOpts);
+        activeLayoutRef.current = layout;
+        const safetyTimer = setTimeout(() => {
+          applyStyles();
+          releaseRun();
+          try {
+            // A laid-out graph opens fitted whole, which a resize keeps (REQ-2277).
+            fitWhole(cy, FIT_MARGIN);
+          } catch {
+            /* cy may have been destroyed */
+          }
+        }, 1000);
+        layout.one("layoutstop", () => {
+          clearTimeout(safetyTimer);
+          applyStyles();
+          releaseRun();
+          try {
+            // A laid-out graph opens fitted whole, which a resize keeps (REQ-2277).
+            fitWhole(cy, FIT_MARGIN);
+          } catch {
+            /* cy may have been destroyed */
+          }
+        });
+        layout.run();
+      };
+
+      if (!firstOfResult || opts.name !== "fcose") {
+        startLayout(opts);
+        return;
+      }
+      // The first layout of a result (REQ-2381): candidates are laid out on an off-screen copy,
+      // one per turn of the page, and the graph stays hidden until the one with the fewest
+      // crossings is applied, in one step, so no candidate is ever painted.
+      cy.batch(() => cy.elements().style("visibility", "hidden"));
+      const copy = offscreenCopy(cy);
+      const ends = edgeEnds(copy);
+      let stopped = false;
+      const search = {
+        stop: () => {
+          stopped = true;
+        },
+      };
+      activeLayoutRef.current = search;
+      void fewestCrossings({
+        maxCandidates: MAX_CANDIDATES,
+        budgetMs: LAYOUT_BUDGET_MS,
+        now: () => performance.now(),
+        candidate: (seed) => layoutCandidate(copy, opts, seed),
+        crossings: (positions) => countCrossings(positions, ends),
+        nextTurn: () => new Promise((resolve) => setTimeout(resolve, 0)),
+        cancelled: () => stopped || cy.destroyed() || activeLayoutRef.current !== search,
+      }).then((best) => {
+        copy.destroy();
+        // The canvas was rebuilt or closed: the drawing that replaced it lays itself out.
+        if (cy.destroyed()) return;
+        cy.batch(() => cy.elements().removeStyle("visibility"));
+        // Stopped (the context menu's unfix): what stopped it lays the graph out.
+        if (best === null) return;
+        startLayout({ name: "preset", positions: best.layout, animate: false, fit: false });
       });
-      layout.run();
     },
     [
       cyRef,

@@ -29,6 +29,7 @@ from provisa.pg_extensions.external_install import (
     TargetFacts,
     install,
     apply_preload,
+    create_extensions,
     preload_sql,
     preload_with,
     read_facts,
@@ -212,3 +213,25 @@ class TestPreloadSql:
             "ALTER SYSTEM SET shared_preload_libraries = "
             "'pg_stat_statements', 'pg_duckdb', 'pg_analytics'"
         )
+
+
+class TestCreateExtensions:
+    """pg_analytics and parquet_fdw both define parquet_fdw_handler(); pg_analytics goes into its own
+    schema so both can be created in one database (REQ-898)."""
+
+    def test_pg_analytics_own_schema_others_plain(self):
+        statements: list[str] = []
+
+        class _T:
+            def run(self, cmd):
+                statements.append(cmd[-1])
+                return ""
+
+        outcome = create_extensions(_T(), "u", "d", ["parquet_fdw", "pg_analytics", "pg_duckdb"])
+        assert outcome == {"parquet_fdw": None, "pg_analytics": None, "pg_duckdb": None}
+        assert statements == [
+            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"',
+            'CREATE SCHEMA IF NOT EXISTS "pg_analytics"; '
+            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "pg_analytics" CASCADE',
+            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"',
+        ]

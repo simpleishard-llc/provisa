@@ -305,23 +305,22 @@ def _with_spaced_placeholders(payload: bytes) -> bytes:
     return payload[: stmt_end + 1] + sql.encode("utf-8") + payload[sql_end:]
 
 
-def _refuse_bad_syntax(sql: str) -> None:
+def _refuse_bad_syntax(statement: ClientStatement) -> None:
     """Refuse at Parse a statement the pipeline cannot parse. Only a statement it governs is
     checked: the catalog emulation answers its own statements (catalog.classify). DuckDB's parser
     (PostgreSQL's grammar, microseconds) answers first; the statement is refused only when the
-    pipeline's own parser (sqlglot) refuses it too."""
-    import sqlglot
+    pipeline's own parser (sqlglot) refuses it too: the statement's one read (REQ-913)."""
     from sqlglot.errors import ParseError, TokenError
 
     from provisa.federation.duckdb_backend import parses
     from provisa.pgwire.catalog import classify
 
-    if not sql.strip() or classify(sql) != "PASS_THROUGH" or parses(sql):
+    sql = statement.text
+    if not sql.strip() or classify(statement) != "PASS_THROUGH" or parses(sql):
         return
-    try:
-        sqlglot.parse(sql, read="postgres")
-    except (ParseError, TokenError) as exc:
-        raise StatementSyntaxError(f"syntax error: {str(exc).splitlines()[0]}") from exc
+    error = statement.error()
+    if isinstance(error, (ParseError, TokenError)):
+        raise StatementSyntaxError(f"syntax error: {str(error).splitlines()[0]}") from error
 
 
 def _placeholder_count(sql: str) -> int:
@@ -555,16 +554,12 @@ def _bind_params(tree: Any, params: list | None) -> Any:
     return tree.transform(bound)
 
 
-def _substitute_params(sql: str, params: list | None) -> str:
-    """``sql`` with each $1, $2, ... the literal of its value, on the tree (REQ-2167): a ``$1``
-    in a string literal is its text."""
+def _substitute_params(statement: ClientStatement, params: list | None) -> ClientStatement:
+    """``statement`` with each $1, $2, ... the literal of its value, on its tree (REQ-2167): a
+    ``$1`` in a string literal is its text."""
     if not params:
-        return sql
-    import sqlglot
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    written = _bind_params(tree, params)
-    return sql if written == tree else written.sql(dialect="postgres")
+        return statement
+    return statement.written(_bind_params(statement.required(), params))
 
 
 def trust_mode(state: Any) -> bool:
@@ -635,14 +630,13 @@ def sign_in_validator(auth_provider, provider_name: str, username: str, password
     return scheme, token, validator_for_scheme(auth_provider, scheme)
 
 
-def _write_tag(sql: str, result: Any) -> str:
+def _write_tag(statement: ClientStatement, result: Any) -> str:
     """PostgreSQL's command tag for a data write: ``INSERT 0 n``, ``UPDATE n``, ``DELETE n``,
     ``MERGE n`` — the count the client reads as its rowcount."""
-    import sqlglot
     import sqlglot.expressions as exp
 
     verbs = {exp.Insert: "INSERT 0", exp.Update: "UPDATE", exp.Delete: "DELETE", exp.Merge: "MERGE"}
-    verb = verbs[type(sqlglot.parse_one(sql, read="postgres"))]
+    verb = verbs[type(statement.required())]
     count = result.rowcount if result.rowcount is not None else len(result.rows)
     return f"{verb} {count}"
 
@@ -651,15 +645,15 @@ def _write_tag(sql: str, result: Any) -> str:
 _TEMP_TAGS = {"create": "CREATE TABLE", "drop": "DROP TABLE"}
 
 
-def _status_of(sql: str, result: Any, plan: Any) -> str:
+def _status_of(statement: ClientStatement, result: Any, plan: Any) -> str:
     """The command tag a statement is answered with: a data write's count (``INSERT 0 n``), a
     temporary table's create or drop, a transaction statement's verb."""
     if plan is not None and getattr(plan, "writes_tables", False):
-        return _write_tag(sql, result)
+        return _write_tag(statement, result)
     temp = getattr(plan, "temp", None) if plan is not None else None
     if temp is not None:
-        return _TEMP_TAGS.get(temp.kind) or _write_tag(sql, result)
-    return _tag_from_sql(sql)
+        return _TEMP_TAGS.get(temp.kind) or _write_tag(statement, result)
+    return _tag_from_sql(statement.text)
 
 
 def _tag_from_sql(sql: str) -> str:
@@ -950,25 +944,21 @@ def _advisory_function(call: Any) -> Any:
     return call if is_one else None
 
 
-def _advisory_tree(sql: str) -> Any:
-    """``sql``'s parse if it names an advisory lock function; None if it names none."""
-    import sqlglot
-    from sqlglot.errors import SqlglotError
-
+def _advisory_tree(statement: ClientStatement) -> Any:
+    """``statement``'s tree if it names an advisory lock function; None if it names none, or
+    cannot be read (the statement's own path reports what it cannot read)."""
+    sql = statement.text
     if _ADVISORY_NAME.search(sql) is None:
         return None
-    try:
-        return sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
-        return None  # the statement's own path reports what it cannot read
+    return statement.tree()
 
 
-def _advisory_call(sql: str) -> _AdvisoryCall | None:  # REQ-2167
-    """The advisory lock function ``sql`` only calls, with constant keys; None for any other
+def _advisory_call(statement: ClientStatement) -> _AdvisoryCall | None:  # REQ-2167
+    """The advisory lock function ``statement`` only calls, with constant keys; None for any other
     statement. Its keys are evaluated outside governance, so anything else is not one."""
     import sqlglot.expressions as exp
 
-    tree = _advisory_tree(sql)
+    tree = _advisory_tree(statement)
     if not isinstance(tree, exp.Select) or tree.find(exp.From) is not None:
         return None
     if len(tree.selects) != 1:
@@ -988,15 +978,22 @@ def _is_key(arg: Any) -> bool:
     return bound or is_constant(arg)
 
 
-def _embedded_advisory_calls(sql: str) -> tuple[Any, list[Any]] | None:  # REQ-2167
-    """``sql``'s parse and the advisory lock functions it calls among other things, each with
-    constant keys; None where it calls none so, or is only such a call (``_advisory_call``)."""
+def _advisory_functions(tree: Any) -> list[Any]:
+    """Each advisory lock function call ``tree`` holds, in the order it is walked."""
     import sqlglot.expressions as exp
 
-    tree = _advisory_tree(sql)
-    if tree is None or _advisory_call(sql) is not None:
+    return [fn for fn in tree.find_all(exp.Anonymous) if fn.name.lower() in _ADVISORY_FUNCTIONS]
+
+
+def _embedded_advisory_calls(  # REQ-2167
+    statement: ClientStatement,
+) -> tuple[Any, list[Any]] | None:
+    """``statement``'s tree and the advisory lock functions it calls among other things, each
+    with constant keys; None where it calls none so, or is only such a call (``_advisory_call``)."""
+    tree = _advisory_tree(statement)
+    if tree is None or _advisory_call(statement) is not None:
         return None
-    calls = [fn for fn in tree.find_all(exp.Anonymous) if fn.name.lower() in _ADVISORY_FUNCTIONS]
+    calls = _advisory_functions(tree)
     if not calls or not all(_is_key(a) for fn in calls for a in fn.expressions):
         return None
     return tree, calls
@@ -1019,7 +1016,7 @@ def refuse_notifications(sql: str) -> None:  # REQ-2167
         )
 
 
-def refuse_server_function(sql: str) -> None:  # REQ-2167
+def refuse_server_function(statement: ClientStatement) -> None:  # REQ-2167
     """Refuse a statement that takes an advisory lock while it does anything else, or with a key
     that is not a constant, naming the function: a lock is taken by a statement that only calls
     it, and its key is evaluated outside governance."""
@@ -1027,8 +1024,8 @@ def refuse_server_function(sql: str) -> None:  # REQ-2167
 
     from provisa.compiler.definitions import NotAvailableHere
 
-    tree = _advisory_tree(sql)
-    if tree is None or _advisory_call(sql) is not None:
+    tree = _advisory_tree(statement)
+    if tree is None or _advisory_call(statement) is not None:
         return
     for fn in tree.find_all(exp.Anonymous):
         name = fn.name.lower()
@@ -1263,12 +1260,12 @@ _SHAPE_COERCERS: dict[BVType, Callable[[Any], Any]] = {
 _CURRENT_QUERY = re.compile(r'"?\bcurrent_query"?\s*\(\s*\)', re.IGNORECASE)
 
 
-def _current_query_said(sql: str, client_sql: str) -> str:  # REQ-2171
-    """``sql`` with each current_query() the statement the client wrote: what an engine's own would
-    answer is the statement as Provisa wrote it for that engine. Read on the tree (REQ-2167)."""
+def _current_query_said(statement: ClientStatement, client_sql: str) -> ClientStatement:  # REQ-2171
+    """``statement`` with each current_query() the statement the client wrote: what an engine's own
+    would answer is the statement as Provisa wrote it for that engine. Read on the tree (REQ-2167)."""
+    sql = statement.text
     if _CURRENT_QUERY.search(sql) is None:
-        return sql
-    import sqlglot
+        return statement
     import sqlglot.expressions as exp
 
     def called(node: exp.Expr) -> bool:
@@ -1285,9 +1282,7 @@ def _current_query_said(sql: str, client_sql: str) -> str:  # REQ-2171
             return exp.cast(exp.Literal.string(client_sql), exp.DataType.Type.TEXT)
         return node
 
-    tree = sqlglot.parse_one(sql, read="postgres")
-    written = tree.transform(said)
-    return sql if written == tree else written.sql(dialect="postgres")
+    return statement.written(statement.required().transform(said))
 
 
 def _null_alone(value: Any) -> Any:  # REQ-2171
@@ -1301,7 +1296,7 @@ _UNTYPED_RESULTS = frozenset({"UNKNOWN", "BLOB"})
 
 
 def _describe_casts(
-    sql: str,
+    statement: ClientStatement,
     types: list[BVType],
     oids: list[int | None],
     typmods: list[int],
@@ -1314,10 +1309,19 @@ def _describe_casts(
     column the engine could not type (``served``, its own type names) has none to differ. A
     column of a row result the engine gave no type and whose first rows hold NULL alone
     (``valueless``) was typed by no value: it is described as declared, and a later value is the
-    engine's own."""
-    from provisa.pgwire.cast_types import declared_casts, result_casts
+    engine's own. Read on the statement's one tree (REQ-913)."""
+    from sqlglot.errors import TokenError
 
-    casts = result_casts(sql) if sql else None
+    from provisa.pgwire.cast_types import declared_casts, tree_casts
+
+    sql = statement.text
+    if not sql:
+        return
+    error = statement.error()
+    if isinstance(error, TokenError):
+        raise error  # a text sqlglot cannot tokenize, as cast_types reads it
+    tree = statement.tree()
+    casts = None if tree is None else tree_casts(tree, sql)
     if casts is None or len(casts) != len(types):
         return
     declared = declared_casts(sql) if any(valueless) else casts
@@ -1469,7 +1473,7 @@ class _StatementDescription(BVQueryResult):  # REQ-589
         self,
         shape: list[Tuple[str, str]],
         prepared: Any,
-        sql: str,
+        statement: ClientStatement,
         parameters: dict[int, str] | None = None,
     ) -> None:
         super().__init__()
@@ -1481,8 +1485,8 @@ class _StatementDescription(BVQueryResult):  # REQ-589
         self._typmods = [_type_typmod(t) for _, t in shape]
         # REQ-1961: a registered column is described as its Execute sends it.
         _describe_registered(shape, self._types, self._type_oids, self._typmods, [])
-        _describe_casts(sql, self._types, self._type_oids, self._typmods, [])
-        self._status = _tag_from_sql(sql)
+        _describe_casts(statement, self._types, self._type_oids, self._typmods, [])
+        self._status = _tag_from_sql(statement.text)
 
     def has_results(self) -> bool:
         return len(self.statement_shape) > 0
@@ -1504,6 +1508,10 @@ class _StatementDescription(BVQueryResult):  # REQ-589
 
     def status(self) -> str:
         return self._status or "OK"
+
+
+#: A result no statement of the client's answers (a catalog answer built in-process).
+_NO_STATEMENT = ClientStatement("")
 
 
 class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
@@ -1530,7 +1538,7 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
     def __init__(
         self,
         engine_result: ResultStream,
-        original_sql: str = "",
+        statement: ClientStatement = _NO_STATEMENT,
         shape: list[Tuple[str, str]] | None = None,
         plan: Any = None,
         read_shape: list[Tuple[str, str]] | None = None,
@@ -1548,7 +1556,7 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         self._plan_warnings: list[Any] | None = plan.warnings if plan is not None else None
         self._said: list[Any] = list(self.warnings)
         self._cols = engine_result.column_names
-        self._status = _status_of(original_sql, engine_result, plan)
+        self._status = _status_of(statement, engine_result, plan)
         # REQ-2194, REQ-2195: a passthrough's DataRow messages are forwarded as they are, an
         # Arrow result's batches go to the encoder as Arrow, and a row result's rows as rows.
         self._raw = hasattr(engine_result, "datarow_batches")
@@ -1603,7 +1611,7 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
                     self._coerce.append((i, coercer))
             self._typmods = [_type_typmod(t) for _, t in shape]
             _describe_registered(shape, self._types, self._type_oids, self._typmods, self._coerce)
-            _describe_casts(original_sql, self._types, self._type_oids, self._typmods, self._coerce)
+            _describe_casts(statement, self._types, self._type_oids, self._typmods, self._coerce)
             return
         # A None entry (or absent types) means the type must be inferred from data, which
         # requires the first batch on hand before RowDescription is sent.
@@ -1642,7 +1650,7 @@ class ProvisaQueryResult(BVQueryResult):  # REQ-529, REQ-028
         if ctypes:
             valueless = [v and ctypes[i] is None for i, v in enumerate(valueless)]
         _describe_casts(
-            original_sql,
+            statement,
             self._types,
             self._type_oids,
             self._typmods,
@@ -2067,7 +2075,8 @@ class _SessionReads:  # REQ-2167
         return served_database_name(state)
 
     def rows(self, sql: str) -> tuple[list[xml_mapping.Column], list[Any]]:
-        result = self._session._execute_sql_bound(sql, None, None)
+        # A statement the call makes arrives here, and is read here (REQ-913).
+        result = self._session._execute_sql_bound(ClientStatement(sql.strip()), None, None)
         try:
             data = result.data()
             read = _columns_of(result), _python_rows(result, data.take(), data.raw, data.rows)
@@ -2077,7 +2086,7 @@ class _SessionReads:  # REQ-2167
             result.close()
 
     def shape(self, sql: str) -> list[xml_mapping.Column]:
-        return _columns_of(self._session._describe_bound(sql, None))
+        return _columns_of(self._session._describe_bound(ClientStatement(sql.strip()), None))
 
     def _cursor(self, name: str) -> "_CursorState":
         found = self._session.cursors.get(name)
@@ -2153,6 +2162,10 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         self.org_id: str | None = None
         # REQ-1862: named SQL cursors DECLAREd on this connection, keyed by normalized name.
         self.cursors: dict[str, _CursorState] = {}
+        # REQ-913: each prepared statement the connection holds, read where its Parse arrived, by
+        # its text: its Describe and every Execute are handed that one read (ProvisaHandler.
+        # handle_parse keeps it to the statements the connection holds).
+        self.parsed: dict[str, ClientStatement] = {}
         # REQ-615: the connection's own temporary tables. One session for the whole connection:
         # bound around each of its statements (_with_org) and ended with it (close_owned).
         from provisa.compiler.temp_tables import TempSession
@@ -2284,17 +2297,24 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         if self.call_scope is not None:  # REQ-2226
             self.call_scope.admit(sql)
         self.queries += 1
+        statement = self._arrived(sql)
         # REQ-2171: what runs the statement runs it in the session's zone. A SET in the statement
         # itself changes nothing an engine answers.
         zone = bind_zone(self.zone.statement_zone())
         try:
             return self._with_org(
                 lambda: self._execute_sql_bound(
-                    sql, params, result_fmt, prepared=prepared, shape=shape
+                    statement, params, result_fmt, prepared=prepared, shape=shape
                 )
             )
         finally:
             reset_zone(zone)
+
+    def _arrived(self, sql: str) -> ClientStatement:
+        """The statement ``sql`` as it arrived (REQ-913): a prepared statement's, read at its
+        Parse; any other (a Query's, a DECLARE's) arrives here, and is read here."""
+        held = self.parsed.get(sql)
+        return ClientStatement(sql.strip()) if held is None else held
 
     def describe_sql(self, sql: str, params=None) -> BVQueryResult:
         """Describe(Statement) (REQ-589, amended 2026-10-01): the statement is governed through
@@ -2308,7 +2328,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         Execute is."""
         if self.call_scope is not None:  # REQ-2226
             self.call_scope.admit(sql)
-        return self._with_org(lambda: self._describe_bound(sql, params))
+        statement = self._arrived(sql)
+        return self._with_org(lambda: self._describe_bound(statement, params))
 
     def _with_source_enums(self, statement: ClientStatement) -> ClientStatement:
         """``statement`` with its enum functions written over what the source declares
@@ -2356,32 +2377,33 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                 return column.native_type
         return None
 
-    def _describe_bound(self, sql: str, params) -> BVQueryResult:
+    def _describe_bound(self, arrived: ClientStatement, params) -> BVQueryResult:
         from provisa.pgwire.catalog import classify
 
-        said = sql.strip()  # what the client sent: audit and logs record this, the engine reads sql
-        sql = self._with_source_enums(ClientStatement(sql)).text
-        stripped = sql.strip()
+        # What the client sent: audit and logs record this, the engine reads what is written.
+        said = arrived.text
+        statement = self._with_source_enums(arrived)
+        stripped = statement.text
         refuse_notifications(stripped)  # REQ-2167
-        if _embedded_advisory_calls(stripped) is not None and not _placeholder_count(stripped):
+        if _embedded_advisory_calls(statement) is not None and not _placeholder_count(stripped):
             # REQ-2167: answered as its Execute is, as a statement that only calls one is.
-            return self._execute_sql_bound(sql, params, None, said=said)
-        refuse_server_function(stripped)  # REQ-2167
+            return self._execute_sql_bound(statement, params, None, said=said)
+        refuse_server_function(statement)  # REQ-2167
         if xml_mapping.calls_one(stripped):
             # REQ-2167: answered as its Execute is. With a parameter to come it is described with
             # no reads: the result is not held for that Execute.
             if _placeholder_count(stripped):
                 undescribed = xml_mapping.undescribed(stripped)
-                return self._execute_sql_bound(undescribed, None, None, said=said)
-            return self._execute_sql_bound(stripped, params, None, said=said)
-        advisory = _advisory_call(stripped)
+                return self._execute_sql_bound(ClientStatement(undescribed), None, None, said=said)
+            return self._execute_sql_bound(statement, params, None, said=said)
+        advisory = _advisory_call(statement)
         if advisory is not None and _placeholder_count(stripped):
             # Described with example values: the lock is taken by the Execute, with the Bind's.
-            return ProvisaQueryResult(self._advisory_shape(advisory), stripped)
+            return ProvisaQueryResult(self._advisory_shape(advisory), statement)
         if advisory is not None or _SERVER_FUNCTION_RE.match(stripped):
-            return self._execute_sql_bound(sql, params, None, said=said)
-        if classify(stripped) == "INTERCEPT":
-            return self._execute_sql_bound(sql, params, None, said=said)
+            return self._execute_sql_bound(statement, params, None, said=said)
+        if classify(statement) == "INTERCEPT":
+            return self._execute_sql_bound(statement, params, None, said=said)
         if self.role_id is None:
             raise RuntimeError("Not authenticated")
         if self.user_id is None:
@@ -2399,7 +2421,13 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                     with_audit_identity(
                         self.user_id,
                         "pgwire",
-                        describe_pgwire_statement(stripped, self.role_id, as_of=self.time_travel()),
+                        describe_pgwire_statement(
+                            stripped,
+                            self.role_id,
+                            as_of=self.time_travel(),
+                            # REQ-913: the statement read where it arrived, not parsed again
+                            parsed=statement.as_written(stripped),
+                        ),
                         statement=said,
                     ),
                 ),
@@ -2418,7 +2446,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             shape = _REDIRECT_SHAPE
         else:
             shape = described.shape
-        return _StatementDescription(shape, described.governed, stripped, described.parameters)
+        return _StatementDescription(shape, described.governed, statement, described.parameters)
 
     @staticmethod
     def _advisory_shape(call: _AdvisoryCall) -> Any:
@@ -2431,7 +2459,9 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             column_types=["BOOLEAN" if returns_bool else "void"],
         )
 
-    def _advisory_answer(self, call: _AdvisoryCall, sql: str, params: Any) -> ProvisaQueryResult:
+    def _advisory_answer(
+        self, call: _AdvisoryCall, statement: ClientStatement, params: Any
+    ) -> ProvisaQueryResult:
         """An advisory lock function, on this server's locks. Strict: a NULL key takes no lock."""
         answer = self._advisory_shape(call)
         value, warnings = self._advisory_value(call.name, call.args, params)
@@ -2439,7 +2469,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             if not self.transaction_open:
                 advisory_locks.LOCKS.end_transaction(self)  # the statement was its own transaction
         answer.rows.append((value,))
-        result = ProvisaQueryResult(answer, sql)
+        result = ProvisaQueryResult(answer, statement)
         result.warnings = warnings
         return result
 
@@ -2500,18 +2530,21 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             )
         return tuple(listed)
 
-    def _with_advisory_answered(self, sql: str, params: Any) -> str | None:
-        """``sql`` with each advisory lock function it calls among other things answered, each
-        lock taken (or released) in the order the statement names them; None where it calls none,
-        or one with a key that is not a constant, which refuse_server_function refuses. The keys
-        are constants: evaluating them reads nothing governance would govern."""
+    def _with_advisory_answered(
+        self, statement: ClientStatement, params: Any
+    ) -> ClientStatement | None:
+        """``statement`` with each advisory lock function it calls among other things answered,
+        each lock taken (or released) in the order the statement names them; None where it calls
+        none, or one with a key that is not a constant, which refuse_server_function refuses. The
+        keys are constants: evaluating them reads nothing governance would govern. Written on a
+        copy: the statement's own tree is every step's."""
         import sqlglot.expressions as exp
 
-        embedded = _embedded_advisory_calls(sql)
+        embedded = _embedded_advisory_calls(statement)
         if embedded is None:
             return None
-        tree, calls = embedded
-        for fn in calls:
+        tree = embedded[0].copy()
+        for fn in _advisory_functions(tree):
             value, _ = self._advisory_value(fn.name.lower(), tuple(fn.expressions), params)
             written = (
                 exp.null()
@@ -2522,7 +2555,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             )
             holder = fn.parent if isinstance(fn.parent, exp.Dot) else fn
             holder.replace(written)
-        return tree.sql(dialect="postgres")
+        return ClientStatement(tree.sql(dialect="postgres"), tree)
 
     def _server_function(self, match: re.Match[str]) -> Any:  # REQ-2167
         """pg_backend_pid(), pg_cancel_backend(pid) or pg_terminate_backend(pid[, timeout]), on
@@ -2655,10 +2688,19 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         )
 
     def _execute_sql_bound(
-        self, sql: str, params=None, result_fmt=None, *, prepared=None, shape=None, said=None
+        self,
+        arrived: ClientStatement,
+        params=None,
+        result_fmt=None,
+        *,
+        prepared=None,
+        shape=None,
+        said=None,
     ) -> ProvisaQueryResult:
-        """``said`` is the statement as the client sent it, where ``sql`` is one this session wrote
-        from it: what audit, logs and current_query() record, whatever is written for the engine."""
+        """``arrived`` is the statement, read where it arrived (REQ-913): every step below is
+        handed it, or the statement a step wrote from it, and none parses its text again. ``said``
+        is the statement as the client sent it, where ``arrived`` is one this session wrote from
+        it: what audit, logs and current_query() record, whatever is written for the engine."""
         from provisa.pgwire.catalog import CatalogSession, answer, classify
 
         # REQ-589: the statement keeps its $N placeholders and the client's values stay BOUND all
@@ -2666,62 +2708,63 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         # every value shares one SQL text (server-side prepares, SQL-text-keyed caches) and a value
         # can never change the governed shape. Only the INTERCEPT catalog emulation (not a governed
         # query) reads the values inline.
-        said = said or sql.strip()
-        statement = self._with_source_enums(ClientStatement(sql))
-        sql = statement.text
+        said = said or arrived.text
+        statement = self._with_source_enums(arrived)
         if self.last_generated is not None:
             from provisa.pgwire.generated_keys import answered_lastval
 
             # REQ-2167: lastval() is the session's own; a statement its Describe governed with
             # the call in it is governed again with the value held now.
-            answered = answered_lastval(sql, self.last_generated)
+            answered = answered_lastval(statement.text, self.last_generated)
             if answered is not None:
-                sql, prepared = answered, None
-                statement = ClientStatement(sql)
-        stripped = sql.strip()
+                statement, prepared = ClientStatement(answered.strip()), None
+        stripped = statement.text
         if xml_mapping.calls_one(stripped):
             # REQ-2167: each read the call makes is a statement of this session, governed here,
             # and what such a read warns of (rows cut at the limit) the statement warns of.
             reads = _SessionReads(self)
             folded = xml_mapping.fold(stripped, reads, params)
-            result = self._execute_sql_bound(folded, None, result_fmt, said=said)
+            result = self._execute_sql_bound(
+                ClientStatement(folded.strip()), None, result_fmt, said=said
+            )
             result.warnings = (*result.warnings, *reads.warnings)
             return result
         bound = list(params) if params else None
         refuse_notifications(stripped)  # REQ-2167
-        answered = self._with_advisory_answered(stripped, params)  # REQ-2167
-        if answered is not None:
+        answered_locks = self._with_advisory_answered(statement, params)  # REQ-2167
+        if answered_locks is not None:
             try:
-                return self._execute_sql_bound(answered, params, result_fmt, said=said)
+                return self._execute_sql_bound(answered_locks, params, result_fmt, said=said)
             finally:
                 if not self.transaction_open:
                     advisory_locks.LOCKS.end_transaction(self)  # its own transaction ended
-        refuse_server_function(stripped)  # REQ-2167
+        refuse_server_function(statement)  # REQ-2167
         refuse_other_zone(statement, self.zone.current)  # REQ-2171
-        advisory = _advisory_call(stripped)
+        advisory = _advisory_call(statement)
         if advisory is not None:
-            return self._advisory_answer(advisory, stripped, params)
+            return self._advisory_answer(advisory, statement, params)
         server_function = _SERVER_FUNCTION_RE.match(stripped)
         if server_function is not None:
-            return ProvisaQueryResult(self._server_function(server_function), stripped)
-        stripped = _current_query_said(stripped, said)
+            return ProvisaQueryResult(self._server_function(server_function), statement)
+        statement = _current_query_said(statement, said)
+        stripped = statement.text
         # REQ-1194: SET / RESET provisa.redirect*; REQ-2110: provisa.as_of / provisa.as_recorded
         if self._set_redirect(stripped) or self._set_time_travel(stripped):
             from provisa.executor.result import QueryResult
 
-            return ProvisaQueryResult(QueryResult(rows=[], column_names=[]), stripped)
+            return ProvisaQueryResult(QueryResult(rows=[], column_names=[]), statement)
         was_open = self.transaction_open
         self.transaction_open = _transaction_open(stripped, was_open)
         self.zone.note(stripped, was_open, self.transaction_open, params)  # REQ-2171
         if was_open and not self.transaction_open:
             advisory_locks.LOCKS.end_transaction(self)  # REQ-2167
-        disposition = classify(stripped)
+        disposition = classify(statement)
         if disposition == "INTERCEPT":
             from provisa.api.app import state
 
-            stripped = _substitute_params(stripped, params)
+            statement = _substitute_params(statement, params)
             result = answer(
-                stripped,
+                statement,
                 self.role_id or "",
                 state,
                 session=CatalogSession(
@@ -2744,7 +2787,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                 result.column_names,
                 result.rows[:3] if result.rows else [],
             )
-            return ProvisaQueryResult(result, stripped)
+            return ProvisaQueryResult(result, statement)
 
         if self.role_id is None:
             raise RuntimeError("Not authenticated")
@@ -2788,7 +2831,14 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             to_plan = plan_pgwire_statement(prepared, bound, _formats, deliver=delivery)
         else:
             to_plan = govern_pgwire_plan(
-                stripped, self.role_id, bound, _formats, deliver=delivery, as_of=as_of
+                stripped,
+                self.role_id,
+                bound,
+                _formats,
+                deliver=delivery,
+                as_of=as_of,
+                # REQ-913: the statement read where it arrived, not parsed again
+                parsed=statement.as_written(stripped),
             )
 
         # Govern on this connection's loop, then — for the ENGINE route — drain the engine's SYNC
@@ -3046,7 +3096,7 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             plan = governed if isinstance(governed, _Plan) else None
             return ProvisaQueryResult(
                 result,
-                stripped,
+                statement,
                 shape,
                 plan=plan,
                 read_shape=_undescribed_read_shape(plan, shape),
@@ -3307,6 +3357,16 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
         simple and the extended protocol alike; anything else as the base class sends it."""
         from provisa.compiler.definitions import definition_refusal
 
+        deadline = self._deadline
+        if deadline is not None and deadline.fired and not deadline.ended_early:
+            # REQ-1905: a statement failing once its request timeout has passed failed by it --
+            # its source's cancel (57014 "canceling statement due to user request") is how the
+            # deadline ended it. Reported as the timeout, naming the transport and the setting,
+            # as a request's own deadline scope reports any failure after its expiry.
+            self._send_request_timeout(deadline.expired_error())
+            if ctx:
+                ctx.mark_error()
+            return
         answered = from_engine(exception)  # REQ-2167: PostgreSQL's own error, from the engine
         if answered is not None:
             self._send_pg_error("ERROR", answered.sqlstate, str(answered))
@@ -3344,10 +3404,23 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
             return
         try:
             payload = _with_spaced_placeholders(payload)
-            _refuse_bad_syntax(_parse_message_sql(payload))
+            sql = _parse_message_sql(payload)
+            # REQ-913: the statement is read once, here where its Parse arrives; its Describe and
+            # every Execute are handed this read (ProvisaSession._arrived).
+            statement = ClientStatement(sql.strip())
+            _refuse_bad_syntax(statement)
             super().handle_parse(ctx, payload)
+            self._hold_parsed(ctx, sql, statement)
         except Exception as exc:  # noqa: BLE001 -- answered as the statement's ErrorResponse
             self.send_error(exc, ctx)
+
+    def _hold_parsed(self, ctx: BVContext, sql: str, statement: ClientStatement) -> None:
+        """Keep ``statement`` on the session for the prepared statement of text ``sql``, and only
+        the reads of the statements the connection still holds (a Parse replaces, a Close drops)."""
+        session = cast(ProvisaSession, ctx.session)
+        held = {text for text, _oids in ctx.stmts.values()}
+        session.parsed = {text: s for text, s in session.parsed.items() if text in held}
+        session.parsed[sql] = statement
 
     def handle_bind(self, ctx: BVContext, payload: bytes) -> None:
         self._open_request()

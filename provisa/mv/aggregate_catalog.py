@@ -49,9 +49,10 @@ from dataclasses import dataclass
 from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.errors import SqlglotError
+
+from provisa.compiler.view_expand import parsed_view
 
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
@@ -113,7 +114,7 @@ def derive_shape(sql: str) -> AggregateShape | None:
     """What the view defined by ``sql`` (its catalog-physical SQL) pre-aggregates, or None when
     it is not a single-table ``GROUP BY`` of storable measures."""
     try:
-        tree = sqlglot.parse_one(sql, read="postgres")
+        tree = parsed_view(sql)
     except (SqlglotError, RecursionError):
         return None
     table = _single_table_select(tree)

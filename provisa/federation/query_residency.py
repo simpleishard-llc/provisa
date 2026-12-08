@@ -443,7 +443,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
     address this engine reads that region's views store by; None for a view built here."""
     from provisa.federation.replica_address import active_org_id, mv_schema
     from provisa.federation.replica_converge import builds_here
-    from provisa.federation.runtime import quoted_name
+    from provisa.federation.sql_nodes import select_all, table
 
     if builds_here(mv.region):
         return None
@@ -454,7 +454,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
         mv_schema(active_org_id(state), region=mv.region),
         mv.target_table,
     )
-    return f"SELECT * FROM {quoted_name(address)}"
+    return select_all(table(*address)).sql()
 
 
 async def ensure_resident(
@@ -927,7 +927,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     set AND the bound engine declares it cannot direct-attach the table's source type.
 
     row_materialize is the reach for a source the engine cannot attach. When the engine DECLARES it
-    can attach the source (``strategy.engine_attaches`` -- its connector reads in place), the engine
+    can attach the source (``strategy.engine_attaches_source`` -- its connector reads in place), the engine
     attaches and reads the source live; the flag is ignored, by design, not as a fallback. A failed
     attach is then an error, never a detour through the row cache. Every row-materialize consumer
     (bound extraction, key pushdown, row fetch, background refresh/reap wiring) selects its tables
@@ -940,8 +940,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     in place."""
     from provisa.federation.registry_view import registered_sources, registered_tables
     from provisa.federation.replica_converge import builds_here, home_region
-    from provisa.federation.strategy import engine_attaches
-    from provisa.jdbc_source.attach import reach_type
+    from provisa.federation.strategy import engine_attaches_source
 
     flagged = [
         t
@@ -954,11 +953,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     # tables.source_id is a NOT NULL foreign key to sources.id (core/schema_org.py), so a missing
     # source is a KeyError, not a skip.
     sources_by_id = {s.id: s for s in await registered_sources(state)}
-    return [
-        t
-        for t in flagged
-        if not engine_attaches(engine, reach_type(sources_by_id[t.source_id], engine))
-    ]
+    return [t for t in flagged if not engine_attaches_source(engine, sources_by_id[t.source_id])]
 
 
 async def row_materialized_tables_by_name(state: Any) -> dict[str, Any]:

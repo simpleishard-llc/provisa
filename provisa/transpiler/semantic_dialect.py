@@ -30,7 +30,7 @@ writes. A PostgreSQL target writes its own (``transpile.postgres_array_filters``
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import re
 from typing import Any
 
 from sqlglot import exp
@@ -41,7 +41,9 @@ from sqlglot.dialects.postgres import Postgres
 from sqlglot.dialects.presto import Presto
 from sqlglot.dialects.spark import Spark
 from sqlglot.dialects.trino import Trino
+from sqlglot.errors import ParseError
 from sqlglot.generator import Generator
+from sqlglot.parser import Parser
 
 from provisa.core.pg_error import raising
 from provisa.transpiler.pg_literals import duckdb_year_of_era
@@ -87,6 +89,33 @@ def _trino_extract_year(self: Trino.Generator, expression: exp.Extract) -> str:
 
 
 Trino.Generator.TRANSFORMS[exp.Extract] = _trino_extract_year
+
+#: Trino's decimal literal (Decimals.parse): a sign, integral digits, a fraction.
+_TRINO_DECIMAL_LITERAL = re.compile(r"[+-]?(?P<zeros>0*)(?P<integral>\d*)(?:\.(?P<fraction>\d*))?")
+
+
+def _trino_decimal_literal(parser: Parser, this: exp.Expr, to: exp.DataType) -> exp.Cast:
+    """DECIMAL 'n' on Trino is decimal(p,s) of its digits (DECIMAL '1.50' is decimal(3,2)), but
+    sqlglot reads it as CAST('n' AS DECIMAL), which Trino types decimal(38,0): the literal's own
+    precision and scale go into the type, so the statement written again answers Trino's type."""
+    if to.expressions or not isinstance(this, exp.Literal) or not this.is_string:
+        return parser.expression(exp.Cast(this=this, to=to))
+    digits = _TRINO_DECIMAL_LITERAL.fullmatch(this.name)
+    if digits is None or not (digits["zeros"] or digits["integral"] or digits["fraction"]):
+        raise ParseError(f"'{this.name}' is not a valid decimal literal")
+    scale = len(digits["fraction"] or "")
+    # Trino: a literal of no significant digits (DECIMAL '0') is decimal(1,0).
+    precision = max(len(digits["integral"]) + scale, 1)
+    return parser.expression(
+        exp.Cast(this=this, to=exp.DataType.build(f"DECIMAL({precision}, {scale})"))
+    )
+
+
+Trino.Parser.TYPE_LITERAL_PARSERS = {
+    **Trino.Parser.TYPE_LITERAL_PARSERS,
+    exp.DType.DECIMAL: _trino_decimal_literal,
+}
+
 #: The names that have one spelling on ClickHouse: its other functions take any case.
 for _function, _name in (
     (exp.Cbrt, "cbrt"),
@@ -325,21 +354,20 @@ Postgres.Generator.TRANSFORMS[exp.ArrayFilter] = lambda self, e: self.func(
 )
 
 
-def containment_read(parser: Any, operand: Callable[[], exp.Expr | None]) -> exp.Expr | None:
+def containment_after(parser: Any) -> type[exp.Binary] | None:
     """REQ-2171: ``<<=`` and ``>>=`` read as their own operators (they tokenize as ``<`` ``<=``
     and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them.
-    ``operand`` reads one side, as sqlglot's ``_parse_bitwise``: Provisa's PostgreSQL and DuckDB
-    parsers' override (provisa.transpiler.sqlglot_ext)."""
+    The operator at the parser's position, consumed, or None. Provisa's PostgreSQL and DuckDB
+    parsers' ``_parse_bitwise`` (provisa.transpiler.sqlglot_ext) loops on it in its own frame:
+    a reading of each operand through a helper's frames costs Python's recursion limit a frame
+    per nesting level, and the deepest macro forms are read near it."""
     from sqlglot.tokens import TokenType
 
-    this = operand()
-    while True:
-        if parser._match_pair(TokenType.LT, TokenType.LTE):
-            this = parser.expression(ContainedByOrEqual(this=this, expression=operand()))
-        elif parser._match_pair(TokenType.GT, TokenType.GTE):
-            this = parser.expression(ContainsOrEqual(this=this, expression=operand()))
-        else:
-            return this
+    if parser._match_pair(TokenType.LT, TokenType.LTE):
+        return ContainedByOrEqual
+    if parser._match_pair(TokenType.GT, TokenType.GTE):
+        return ContainsOrEqual
+    return None
 
 
 Postgres.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")

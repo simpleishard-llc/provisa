@@ -415,7 +415,7 @@ async def _saved(saving, monkeypatch, path: str, mapping: dict | None = None):
 
     mapping = {} if mapping is None else mapping
     (saving.code / "od-src").mkdir(exist_ok=True)
-    refusal = await record_code("od-src", "odata", mapping, path)
+    refusal = await record_code("od-src", "odata", mapping, path, base_url=None)
     assert refusal is None, refusal and refusal.message
     source = SimpleNamespace(id="od-src", type=SimpleNamespace(value="odata"), mapping=mapping)
 
@@ -431,7 +431,7 @@ def _code_table(manifest, name: str) -> dict:
     columns = [
         {**c, "column_name": c["name"]} for c in declared_columns(manifest, manifest.export(name))
     ]
-    return {"table_name": name, "source_id": "od-src", "columns": columns}
+    return {"table_name": name, "source_id": "od-src", "columns": columns, "arguments": None}
 
 
 def _rows(ready, name: str, context: dict) -> list[dict]:
@@ -650,7 +650,7 @@ async def test_a_page_bound_that_is_not_a_positive_whole_number_is_refused_by_na
     from provisa.api.admin._code_source_registration import record_code
 
     (saving.code / "od-src").mkdir(exist_ok=True)
-    refusal = await record_code("od-src", "odata", {"max_pages": 0}, service.root)
+    refusal = await record_code("od-src", "odata", {"max_pages": 0}, service.root, base_url=None)
     assert refusal is not None and "max_pages" in refusal.message
 
 

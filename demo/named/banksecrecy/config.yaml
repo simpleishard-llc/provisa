@@ -75,6 +75,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: branch
   table: branches
   description: The bank's branches
   columns:
@@ -84,6 +85,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: teller
   table: tellers
   description: The tellers at each branch's windows
   columns:
@@ -93,6 +95,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: customer
   table: customers
   description: The bank's customers, people and businesses
   columns:
@@ -105,6 +108,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: account
   table: accounts
   description: Each customer's checking and savings accounts, each at a branch
   columns:
@@ -117,6 +121,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: cash transaction
   table: cash_transactions
   description: Every cash deposit and withdrawal at a teller's window, with the teller, the branch, the time and the business day it posted to
   columns:

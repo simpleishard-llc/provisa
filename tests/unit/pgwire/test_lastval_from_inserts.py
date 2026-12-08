@@ -30,13 +30,25 @@ from provisa.pgwire.generated_keys import (
     RETURNING,
     GeneratedKey,
     answered_lastval,
-    inserted_table,
-    returning_rewrite,
+    inserted_table_of,
+    returning_added,
 )
 from provisa.transpiler.bind_style import FORMAT
 from tests.bound_statements import authored, bound
 
 ID = (GeneratedColumn("id", 1),)
+
+
+def returning_rewrite(sql: str, columns: tuple[GeneratedColumn, ...]):
+    """The client's INSERT ``sql`` as the pipeline changes its tree (``returning_added``),
+    written, with how its result is read; None when it is left as it is."""
+    insert = sqlglot.parse_one(sql, read="postgres")
+    key = returning_added(insert, columns)
+    return None if key is None else (insert.sql(dialect="postgres"), key)
+
+
+def inserted_table(sql: str, dialect: str):
+    return inserted_table_of(sqlglot.parse_one(sql, read=dialect))
 
 
 def _returning(sql: str) -> list[str]:
@@ -244,6 +256,31 @@ async def test_a_read_or_an_update_is_not_asked():
     driver.generated_columns.assert_not_awaited()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", ["two_step", "code_write", "keyed_write"])
+async def test_a_write_carried_out_in_steps_is_not_asked(steps):
+    """A write the pipeline terminal carries out in steps (its rows read, then written; a code
+    table's command; a keyed write) runs no one statement on the source's driver: there is no
+    lowered statement to add RETURNING to, and the plan is left as it is (REQ-2167, REQ-913)."""
+    import dataclasses
+
+    from provisa.pgwire._pipeline import _Plan, reporting_generated
+    from provisa.transpiler.router import Route
+
+    driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
+    plan = _Plan(
+        route=Route.DIRECT,
+        sql='INSERT INTO "s"."t" ("x") SELECT "x" FROM "c"."u"',
+        source_id="src",
+        dialect="postgres",
+        writes_tables=True,
+    )
+    plan = dataclasses.replace(plan, **{steps: object()})
+    assert await reporting_generated(plan, _state(driver)) is plan
+    driver.generated_columns.assert_not_awaited()
+    assert plan.generated_key is None
+
+
 # --- the session --------------------------------------------------------------------------------
 
 
@@ -256,7 +293,9 @@ def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]
 
     governed: list[str] = []
 
-    async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         governed.append(sql)
         writes = sql.upper().startswith("INSERT")
         return _Plan(

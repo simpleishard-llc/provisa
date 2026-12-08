@@ -57,30 +57,35 @@ export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
  * (provisa/entities/model.py ROLES). Amended 2026-12-02: there is no surrogate role; a row is
  * located by its table's key, and integer key columns are never groundings. Amended 2026-12-03: an
  * alias column holds aliases of the name in the same row; ``key``, the authoritative key, is its
- * table's key as a keyed entity's identity (amendment cddda6318b). */
-export const GROUNDING_ROLES = ["name", "identifier", "attribute", "alias", "key"] as const;
+ * table's key as a keyed entity's identity (amendment cddda6318b). Amended 2026-12-07 (ATTRIBUTES
+ * FROM THE TERM): no grounding is an attribute; an entity's attributes come from its term. */
+export const GROUNDING_ROLES = ["name", "identifier", "alias", "key"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
-/** A confirmed grounding feeding an entity, in a domain the caller reaches. */
+/** A source feeding an entity, in a domain the caller reaches: a confirmed grounding, or
+ * (REQ-2281 amended 2026-12-07) an attribute derived from its term, role ``attribute``, or a
+ * table an identity relationship joins to its sources by a foreign identifier of its Class, role
+ * ``locator``. */
 export interface EntitySource {
   domain_id: string;
   table_id: number;
   table_name: string;
   column_name: string;
   term_id: number;
-  role: GroundingRole;
+  role: GroundingRole | "attribute" | "locator";
+  /** An identifier's kind, an attribute's name. */
   key_space: string | null;
+  /** An attribute's survivorship rule; null for a grounding. */
   survivorship: EntitySurvivorship | null;
   /** REQ-2281 (amended 2026-12-03): an alias column's separator; null: one alias per value. */
   separator: string | null;
 }
 
-/** A role, its key space (an identifier's kind, an attribute's name; none for a name, REQ-2281
- * amended 2026-12-02) and an attribute's survivorship rule. */
+/** A role and its key space (an identifier's kind; none for a name, REQ-2281 amended
+ * 2026-12-02). */
 export interface GroundingRoleChoice {
   role: GroundingRole;
   key_space: string | null;
-  survivorship?: EntitySurvivorship | null;
   /** REQ-2281 (amended 2026-12-03): the literal an alias text column's values are split on; null:
    * one alias per value. */
   separator?: string | null;
@@ -107,7 +112,6 @@ export interface TermGrounding {
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
   key_space: string | null;
-  survivorship: EntitySurvivorship | null;
   /** REQ-2281 (amended 2026-12-03): an alias column's separator. */
   separator: string | null;
   /** The column holds arrays of text: an alias column is read one alias per element. */
@@ -224,8 +228,27 @@ export interface EntityExclusion {
   hidden?: boolean;
 }
 
+/** REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an attribute of an entity, derived
+ * from its term -- an attribute column of a Class it spans, named by the Property grounded in it
+ * where there is one -- with its survivorship rule and the columns holding it. */
+export interface EntityAttribute {
+  attribute: string;
+  survivorship: EntitySurvivorship;
+  columns: {
+    domain_id: string;
+    table_id: number;
+    table_name: string;
+    column_name: string;
+    term_id: number;
+  }[];
+  /** Columns holding it in domains the caller cannot read. */
+  hidden_columns: number;
+}
+
 export interface EntityDetail extends EntitySummary {
   can_edit: boolean;
+  /** REQ-2281 (amended 2026-12-07): none for an entity whose term is a Property or a Concept. */
+  attributes: EntityAttribute[];
   groundings: TermGrounding[];
   hidden_groundings: number;
   /** The identifier kinds a grounding's kind is chosen from. */
@@ -320,6 +343,8 @@ export const updateEntity = (
     block_size_limit?: number;
     canonical?: EntityCanonical[];
     closed?: boolean;
+    /** REQ-2281 (amended 2026-12-07): the rule per attribute name, replacing those chosen. */
+    attribute_survivorship?: Record<string, EntitySurvivorship>;
   },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {

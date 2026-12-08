@@ -129,7 +129,7 @@ async def test_the_sandbox_lists_its_services_and_reads_sales_orders(api_key, sa
     )
     assert _preset_odata_brand_if_needed(form) is None
     mapping = json.loads(form.mapping_json)
-    refusal = await record_code(_SOURCE, "odata", mapping, form.path)
+    refusal = await record_code(_SOURCE, "odata", mapping, form.path, base_url=None)
     assert refusal is None, refusal and refusal.message
     source = SimpleNamespace(id=_SOURCE, type=SimpleNamespace(value="odata"), mapping=mapping)
 
