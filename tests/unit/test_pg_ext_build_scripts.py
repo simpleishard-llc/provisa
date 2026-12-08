@@ -48,10 +48,17 @@ def test_pg_analytics_is_created_in_its_own_schema():
     "parquet_fdw"")."""
     smoke = _smoke()
     assert smoke.create_sql("pg_analytics") == (
-        "CREATE SCHEMA IF NOT EXISTS pg_analytics; "
-        "CREATE EXTENSION IF NOT EXISTS pg_analytics SCHEMA pg_analytics CASCADE;"
+        "CREATE SCHEMA IF NOT EXISTS analytics; "
+        "CREATE EXTENSION IF NOT EXISTS pg_analytics SCHEMA analytics CASCADE;"
     )
     assert smoke.create_sql("parquet_fdw") == "CREATE EXTENSION IF NOT EXISTS parquet_fdw CASCADE;"
+
+
+def test_no_own_schema_takes_the_reserved_pg_prefix():
+    """Postgres refuses a schema named pg_*: "unacceptable schema name "pg_analytics"" (dry run
+    47962297710, all eight pg_analytics bundles)."""
+    for schema in _smoke().OWN_SCHEMA.values():
+        assert not schema.startswith("pg_"), schema
 
 
 def test_a_plain_server_passes_psql_errors_on(tmp_path, monkeypatch, capsys):

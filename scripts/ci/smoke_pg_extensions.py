@@ -72,17 +72,21 @@ def preload_sql(libraries: list[str]) -> str:
 # names its Parquet handler parquet_fdw_handler(), the function parquet_fdw creates: in one schema
 # the second CREATE EXTENSION fails (dry run 47841488112, every darwin bundle: "ERROR: function
 # parquet_fdw_handler() is already a member of extension "parquet_fdw""). Functions are
-# schema-scoped, so each keeps its own; pg_analytics is not relocatable but names no schema, so
-# CREATE EXTENSION ... SCHEMA places it (REQ-898).
-OWN_SCHEMA = frozenset({"pg_analytics"})
+# schema-scoped, so each keeps its own; pg_analytics is not relocatable but its control file names
+# no schema, so CREATE EXTENSION ... SCHEMA places it. Its install SQL qualifies no schema, and it
+# picks its FDW by the handler's bare proname (src/fdw/handler.rs), so any schema serves. The
+# schema may not be named pg_analytics: Postgres reserves the pg_ prefix ("unacceptable schema
+# name", dry run 47962297710, all eight pg_analytics bundles) (REQ-898).
+OWN_SCHEMA = {"pg_analytics": "analytics"}
 
 
 def create_sql(key: str) -> str:
-    """The CREATE EXTENSION for ``key``: into a schema named for it when it is in OWN_SCHEMA."""
+    """The CREATE EXTENSION for ``key``: into its own schema when it is in OWN_SCHEMA."""
     if key in OWN_SCHEMA:
+        schema = OWN_SCHEMA[key]
         return (
-            f"CREATE SCHEMA IF NOT EXISTS {key}; "
-            f"CREATE EXTENSION IF NOT EXISTS {key} SCHEMA {key} CASCADE;"
+            f"CREATE SCHEMA IF NOT EXISTS {schema}; "
+            f"CREATE EXTENSION IF NOT EXISTS {key} SCHEMA {schema} CASCADE;"
         )
     return f"CREATE EXTENSION IF NOT EXISTS {key} CASCADE;"
 
