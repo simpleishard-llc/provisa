@@ -200,7 +200,9 @@ def _seam(runtime: EngineRuntime, monkeypatch: pytest.MonkeyPatch) -> list[str]:
     async def execute_engine(statement: Any, **_kw: object) -> Any:
         statement = runtime._statement(statement).text
         sent.append(statement)
-        return SimpleNamespace(rows=_counted(statement))
+        # A link table standing probed by its columns: one built before its columns were added,
+        # as the broker's (REQ-2281: it is replaced).
+        return SimpleNamespace(rows=_counted(statement), column_names=["entity"])
 
     def replica_address(*, source_id: str, schema_name: str, table_name: str) -> Any:
         return SimpleNamespace(schema=schema_name, table=table_name)
@@ -226,18 +228,25 @@ def _refresh(store: Any) -> None:
     )
 
 
-#: What one refresh's observation path sends: the schema; each feeding domain's observations
-#: (create, the two alias list columns added where absent -- REQ-2281 amended 2026-12-08 --,
-#: delete, insert); the withdrawn domain's observations (create, the two columns, delete) and its
-#: rows of the link, veto, weights, blocks and aliases tables. The resolution's statements follow.
-REFRESH_STATEMENTS = 1 + 2 * 5 + 4 + 5
+#: What one refresh's observation path sends: the schema; each domain's link table built before
+#: its columns were added, dropped (REQ-2281: replaced), after an engine store probes its columns
+#: (a broker store reads them from its broker); each feeding domain's observations (create, the two
+#: alias list columns added where absent -- REQ-2281 amended 2026-12-08 --, delete, insert); the
+#: withdrawn domain's observations (create, the two columns, delete) and its rows of the link,
+#: veto, weights, blocks and aliases tables. The resolution's statements follow.
+DOMAINS = 3
 
 
-def _observation_path(sent: list[str]) -> list[str]:
+def _refresh_statements(*, probed: bool) -> int:
+    return 1 + DOMAINS * (2 if probed else 1) + 2 * 5 + 4 + 5
+
+
+def _observation_path(sent: list[str], *, probed: bool) -> list[str]:
     """The statements of the observation path, then the resolution's first (a stage table
     dropped)."""
-    assert sent[REFRESH_STATEMENTS].startswith("DROP TABLE IF EXISTS"), sent[REFRESH_STATEMENTS]
-    return sent[:REFRESH_STATEMENTS]
+    n = _refresh_statements(probed=probed)
+    assert sent[n].startswith("DROP TABLE IF EXISTS"), sent[n]
+    return sent[:n]
 
 
 @pytest.mark.parametrize("engine_name", ["duckdb", "pg", "clickhouse"])
@@ -249,7 +258,7 @@ def test_an_observation_refresh_reads_no_text_at_the_engine_seam(monkeypatch, en
     sent.clear()
     _refuse_parse(monkeypatch)
     _refresh(store)
-    observed = _observation_path(sent)
+    observed = _observation_path(sent, probed=True)
     assert sum(s.startswith("INSERT") for s in observed) == 2
 
 
@@ -291,4 +300,4 @@ def test_a_broker_store_observation_refresh_reads_no_text(monkeypatch):
     _refresh(store)
     # Each domain's observation SELECT runs on the engine; every store statement on the broker.
     assert len(engine_sent) == 2
-    assert sum(s.startswith("INSERT") for s in _observation_path(broker.sent)) == 2
+    assert sum(s.startswith("INSERT") for s in _observation_path(broker.sent, probed=False)) == 2
