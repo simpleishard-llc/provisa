@@ -28585,3 +28585,15 @@ Maintainer 2026-12-07, ACCESS MODES. A registered table declares the access mode
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2384 · Business Glossary & Ontology {#REQ-2384}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+
+Maintainer 2026-12-08: "everything in the grounded lists should have hyperlinks when possible". On a term (Ontology and Glossary read views), every entry in Grounded in columns and Grounded in tables links to its own detail page: a column to its table opened at that column, a table to its table (or view) detail, a source to its source detail, a domain to its domain detail. Links use the shared detail-link routes (useDetailParam DETAIL_VIEWS / detailHref). An entry is plain text only when the viewer has no page for that object (no route or no right to open it).
+
+**Code:** —
+
+**Tests:** —
