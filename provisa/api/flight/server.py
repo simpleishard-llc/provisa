@@ -1130,15 +1130,19 @@ class ProvisaFlightServer(
         names in Arrow (the protocol's dataset schema is a best guess, and may be absent)."""
         from provisa.compiler.result_shape import UnderivableColumn
         from provisa.pgwire._pipeline import describe_pgwire_statement
+        from provisa.pgwire.client_statement import ClientStatement
 
         request = self._caller_request(context, query)
 
         def _describe() -> list[tuple[str, str]] | None:
             if not request.get("role"):
                 raise _flight_error("role is required")
+            # REQ-913: the statement read once where it arrived; the pipeline is handed its tree
+            # as written, not the text to parse again.
+            arrived = ClientStatement(query).as_written(query)
             try:
                 described = self._run_on_loop(
-                    describe_pgwire_statement(query, str(request["role"]))
+                    describe_pgwire_statement(query, str(request["role"]), parsed=arrived)
                 )
             except UnderivableColumn:
                 return None
@@ -2398,10 +2402,14 @@ class ProvisaFlightServer(
             require_governed_plan,
             streams_from_terminal,
         )
+        from provisa.pgwire.client_statement import ClientStatement
 
         sql = str(request.get("query", ""))
         role_id = str(request.get("role", "org_admin"))
         delivery = _ticket_delivery(request, role_id)
+        # REQ-913: the statement read once where it arrived, on this handler's thread; the
+        # pipeline is handed its tree as written, not the text to parse again.
+        arrived = ClientStatement(sql).as_written(sql)
 
         # REQ-1156: a `SELECT fn(...)` naming a registered command invokes it through the single
         # governed executor, matching pgwire/MCP — otherwise commands are dark over Flight SQL.
@@ -2419,6 +2427,7 @@ class ProvisaFlightServer(
                     serve_cached=True,
                     deliver=delivery,
                     as_of=_ticket_as_of(request),  # REQ-1163
+                    parsed=arrived,
                 )
             )
         except PermissionError as exc:
