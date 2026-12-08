@@ -18,6 +18,9 @@ import { render, screen, waitFor } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { OrgFilesTab } from "../components/admin/OrgFilesTab";
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
+
 vi.mock("../api/admin", () => ({
   fetchOrgFiles: vi.fn(),
   setOrgFiles: vi.fn(),
@@ -66,6 +69,11 @@ describe("OrgFilesTab", () => {
     await waitFor(() =>
       expect(mockSet).toHaveBeenCalledWith({ encrypted: true, key_reference: "${secret:k}" }),
     );
+    // REQ-2386: the save is confirmed by a green toast, not inline green text.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledTimes(1));
+    const said = toast.notifySuccess.mock.calls[0][0] as string;
+    expect(said).toMatch(/^Saved\./);
+    expect(screen.queryByText(said)).toBeNull();
   });
 
   it("will not encrypt without a reference", async () => {

@@ -12,6 +12,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor, fireEvent, within } from "../test-utils/render";
 import { OrgEngineTab } from "../components/admin/OrgEngineTab";
 import { PlatformOrgEngine, PlatformOrgEngines } from "../components/admin/PlatformOrgEngine";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { OrgEngineState } from "../api/admin";
 
 vi.mock("../api/admin", () => ({
@@ -77,6 +80,7 @@ describe("OrgEngineTab", () => {
   beforeEach(() => {
     mockOrgFetch.mockReset();
     mockOrgSet.mockReset();
+    toast.notifySuccess.mockReset();
     mockOrgSet.mockResolvedValue({ success: true, mode: "external" });
     mockFetch.mockReset();
     mockSet.mockReset();
@@ -293,7 +297,9 @@ describe("OrgEngineTab", () => {
       external_port: 8443,
       external_url: null,
     });
-    expect(await screen.findByText("Engine updated.")).toBeInTheDocument();
+    // REQ-2386: the save is confirmed by a green toast, not inline green text.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Engine updated."));
+    expect(screen.queryByText("Engine updated.")).toBeNull();
     expect(mockFetch).not.toHaveBeenCalled();
     expect(mockSet).not.toHaveBeenCalled();
   });
@@ -321,7 +327,7 @@ describe("OrgEngineTab", () => {
     render(<OrgEngineTab />);
     fireEvent.click(await screen.findByTestId("org-engine-save-button"));
     expect(await screen.findByText(/refused by the server/)).toBeInTheDocument();
-    expect(screen.queryByText("Engine updated.")).not.toBeInTheDocument();
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
   });
 
   it("says a DSN is on file without showing one", async () => {
@@ -342,7 +348,9 @@ describe("OrgEngineTab", () => {
     expect(mockSet.mock.calls[0][0]).toBe("globex");
     expect(mockOrgFetch).not.toHaveBeenCalled();
     expect(mockOrgSet).not.toHaveBeenCalled();
-    expect(await screen.findByText("Engine updated.")).toBeInTheDocument();
+    // REQ-2386: the save is confirmed by a green toast, not inline green text.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Engine updated."));
+    expect(screen.queryByText("Engine updated.")).toBeNull();
   });
 
   // The plan is changed on the org's own Billing page, which is not the page the platform

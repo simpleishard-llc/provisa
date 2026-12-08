@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Badge, Button, Group, PasswordInput, Radio, Stack, Text } from "@mantine/core";
 import { fetchOrgEncryption, setOrgEncryption, type OrgEncryptionState } from "../../api/admin";
 import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
@@ -32,7 +33,6 @@ export function OrgEncryptionTab() {
   const [mode, setMode] = useState<"generate" | "supply">("generate");
   const [keyB64, setKeyB64] = useState("");
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
   const load = () =>
@@ -46,12 +46,11 @@ export function OrgEncryptionTab() {
 
   const apply = async () => {
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       const res = await setOrgEncryption({ key_b64: mode === "supply" ? keyB64.trim() : null });
       setKeyB64("");
-      setMsg(t("orgEncryptionTab.applied", { fingerprint: res.fingerprint, keyId: res.key_id }));
+      notifySuccess(t("orgEncryptionTab.applied", { fingerprint: res.fingerprint, keyId: res.key_id }));
       load();
     } catch (e) {
       setError(String(e));
@@ -149,7 +148,6 @@ export function OrgEncryptionTab() {
         >
           {s.configured ? t("orgEncryptionTab.rotate") : t("orgEncryptionTab.set")}
         </Button>
-        {msg && <Text c="green">{msg}</Text>}
         {error && <Text c="red">{error}</Text>}
       </FormFooter>
     </Stack>

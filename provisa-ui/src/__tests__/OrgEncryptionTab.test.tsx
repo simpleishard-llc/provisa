@@ -19,6 +19,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { OrgEncryptionTab } from "../components/admin/OrgEncryptionTab";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { OrgEncryptionState } from "../api/admin";
 
 vi.mock("../api/admin", () => ({
@@ -87,7 +90,10 @@ describe("OrgEncryptionTab (REQ-1574)", () => {
 
     await waitFor(() => expect(mockSet).toHaveBeenCalledWith({ key_b64: null }));
     // The applied message names the new key and its fingerprint. Anything more would be the value.
-    expect(await screen.findByText(/aa11bb22cc33dd44/)).toBeInTheDocument();
+    // REQ-2386: it is a green toast, not inline green text.
+    const applied = "Key k3 active, fingerprint aa11bb22cc33dd44";
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith(applied));
+    expect(screen.queryByText(/aa11bb22cc33dd44/)).toBeNull();
     expect(mockFetch).toHaveBeenCalledTimes(2);
   });
 
