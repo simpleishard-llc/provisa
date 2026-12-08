@@ -301,7 +301,7 @@ def load_control_plane(config_path: str | Path | None) -> ControlPlaneConfig:  #
     config is loaded (the admin UI needs the DB on first start, possibly before a
     config file exists), so this is parsed independently of ``parse_config``. It
     is the config layer — env/secret resolution happens here, not in callers."""
-    from provisa.core.sandbox_pg_budget import this_child_pool
+    from provisa.core.sandbox_pg_budget import CHILD_POOL_STEADY, this_child_pool
 
     if config_path and Path(config_path).exists():
         # REQ-1669: a wrapper config that only ``includes:`` the real one carries its
@@ -313,9 +313,10 @@ def load_control_plane(config_path: str | Path | None) -> ControlPlaneConfig:  #
     pool = this_child_pool()
     if pool is None:
         return cp
-    # REQ-2006: a sandbox process's pools are its share of the tier's connections, with no
-    # overflow, so the tier's processes together stay under the server's limit.
-    return cp.model_copy(update={"pool_min": pool, "pool_max": pool})
+    # REQ-2006: a sandbox process's pools open at most its share of the tier's connections, so the
+    # tier's processes together stay under the server's limit, and keep only the steady few of it,
+    # the rest overflow, so an idle process holds little.
+    return cp.model_copy(update={"pool_min": CHILD_POOL_STEADY, "pool_max": pool})
 
 
 def parse_config_dict(data: dict, *, stored: bool = False) -> ProvisaConfig:  # REQ-250

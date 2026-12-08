@@ -1019,7 +1019,7 @@ async def _init_control_planes(
         "tenant",
         state.tenant_engine,
         cp.resolved_tenant_url(),
-        pool_size=cp.pool_max,
+        pool_size=cp.pool_min,
         max_overflow=cp.max_overflow,
     )
     # REQ-1316: every later org runtime reuses THIS engine (see build_org_runtime) — one tenant
@@ -1044,8 +1044,8 @@ async def _init_control_planes(
             "platform",
             state.admin_db.engine if state.admin_db is not None else None,
             cp.resolved_platform_url(),
-            pool_size=cp.pool_max,
-            max_overflow=max(cp.pool_max - cp.pool_min, 0),
+            pool_size=cp.pool_min,
+            max_overflow=cp.max_overflow,
         ),
         org_id=org_id,
         initialise=initialise,

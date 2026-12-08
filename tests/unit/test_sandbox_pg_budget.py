@@ -32,11 +32,14 @@ from provisa.core.sandbox_pg_budget import (
     BUDGET_ENV,
     CHILD_POOL_ENV,
     CHILD_POOL_FLOOR,
+    CHILD_POOL_STEADY,
     CHILD_POOL_USERS,
     CHILD_POOLS,
     CHILD_SESSIONS,
     child_connections,
+    child_overflow,
     child_pool,
+    idle_child_connections,
     least_budget,
 )
 from provisa.sandbox_supervisor import (
@@ -122,21 +125,70 @@ def test_the_supervisor_refuses_a_budget_its_children_would_exceed(tmp_path):
     assert _made(least_budget(40)).pg_pool == CHILD_POOL_FLOOR
 
 
-def test_a_childs_control_plane_pools_are_its_share_with_no_overflow(tmp_path, monkeypatch):
+def test_the_budget_counts_each_handles_steady_connections_and_its_overflow():
+    """REQ-2006: a child's handle keeps a steady few and overflows to its share; the budget counts
+    the most it can hold, steady and overflow together, while an idle child holds the steady few."""
+    pool = child_pool(1440, 40)
+    assert (CHILD_POOL_STEADY, child_overflow(pool)) == (2, 8)
+    assert (
+        child_connections(pool)
+        == (CHILD_POOLS * (CHILD_POOL_STEADY + child_overflow(pool)) + CHILD_SESSIONS)
+        == 36
+    )
+    assert 40 * child_connections(pool) <= 1440
+    assert idle_child_connections() == CHILD_POOLS * CHILD_POOL_STEADY + CHILD_SESSIONS == 12
+
+
+def test_a_childs_control_plane_pools_keep_a_steady_few_and_overflow_to_its_share(
+    tmp_path, monkeypatch
+):
     config = tmp_path / "config.yaml"
     config.write_text(_CONFIG)
     monkeypatch.setenv("PROVISA_SANDBOX_TIER", "true")
     monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
     monkeypatch.setenv(CHILD_POOL_ENV, str(CHILD_POOL_FLOOR))
     cp = load_control_plane(str(config))
-    assert (cp.pool_min, cp.pool_max, cp.max_overflow) == (CHILD_POOL_FLOOR, CHILD_POOL_FLOOR, 0)
+    assert (cp.pool_min, cp.pool_max, cp.max_overflow) == (
+        CHILD_POOL_STEADY,
+        CHILD_POOL_FLOOR,
+        child_overflow(CHILD_POOL_FLOOR),
+    )
     # The planes' engines are built from these (startup_seed._init_control_planes).
     engine = create_engine_from_url(
-        cp.resolved_tenant_url(), pool_size=cp.pool_max, max_overflow=cp.max_overflow
+        cp.resolved_tenant_url(), pool_size=cp.pool_min, max_overflow=cp.max_overflow
     )
     try:
         assert isinstance(engine.pool, QueuePool)
+        assert engine.pool.size() == CHILD_POOL_STEADY
         assert _capacity(engine.pool) == CHILD_POOL_FLOOR
+    finally:
+        engine.dispose()
+
+
+def test_an_idle_childs_handle_holds_only_its_steady_connections(tmp_path, monkeypatch):
+    """Every user of a child's handle at once opens its whole share; once they are done, the
+    handle keeps the steady few and closes the overflow."""
+    config = tmp_path / "config.yaml"
+    config.write_text(_CONFIG)
+    monkeypatch.setenv("PROVISA_SANDBOX_ORG", "sbxtplweblogs")
+    monkeypatch.setenv(CHILD_POOL_ENV, str(CHILD_POOL_FLOOR))
+    cp = load_control_plane(str(config))
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'cp.db'}",
+        poolclass=QueuePool,
+        pool_size=cp.pool_min,
+        max_overflow=cp.max_overflow,
+        pool_timeout=0.5,
+    )
+    try:
+        held = [engine.connect() for _ in range(CHILD_POOL_FLOOR)]
+        assert engine.pool.checkedout() == CHILD_POOL_FLOOR
+        with pytest.raises(PoolTimeout):
+            engine.connect()  # the share is the most it opens
+        for conn in held:
+            conn.close()
+        assert engine.pool.checkedout() == 0
+        assert engine.pool.checkedin() == CHILD_POOL_STEADY
     finally:
         engine.dispose()
 
@@ -152,13 +204,14 @@ def test_a_child_given_a_pool_below_the_floor_is_refused(tmp_path, monkeypatch):
 
 def _hold_at_once(pool_size: int, users: dict[str, int], tmp_path) -> dict[str, BaseException]:
     """Each user, on a thread of its own, checks out its count of connections one under the other
-    from one engine of ``pool_size`` with no overflow, as a child's handle is built, and holds them
-    until every user holds its own. What each user that could not get its connections raised."""
+    from one engine opening at most ``pool_size``, its steady few and overflow as a child's handle is
+    built, and holds them until every user holds its own. What each user that could not get its
+    connections raised."""
     engine = create_engine(
         f"sqlite:///{tmp_path / 'cp.db'}",
         poolclass=QueuePool,
-        pool_size=pool_size,
-        max_overflow=0,
+        pool_size=CHILD_POOL_STEADY,
+        max_overflow=child_overflow(pool_size),
         pool_timeout=0.5,
     )
     holding = threading.Barrier(len(users), timeout=5)
