@@ -43,7 +43,8 @@ ONTOLOGY_BASE_TABLE: dict[str, str | None] = {
 
 #: REQ-1387: the edges grounding follows, as common table expressions every view that walks the
 #: term graph starts from, so grounding has one definition in SQL: ``in_service`` (the terms a
-#: chain passes through), ``rooted`` (in-service terms holding a column or a whole table) and
+#: chain passes through), ``rooted`` (in-service terms holding a column, a column value or a whole
+#: table) and
 #: ``conducting_edges`` (a, b, hop). Read after ``WITH RECURSIVE``; it ends with a comma.
 #: REQ-2281 rule 2: only confirmed edges conduct.
 GROUNDING_EDGES_CTES = """in_service AS (
@@ -54,7 +55,10 @@ GROUNDING_EDGES_CTES = """in_service AS (
             SELECT r.term_id AS id
             FROM (SELECT term_id FROM glossary_term_refs
                   UNION
-                  SELECT class_term_id FROM registered_tables WHERE class_term_id IS NOT NULL) r
+                  SELECT class_term_id FROM registered_tables WHERE class_term_id IS NOT NULL
+                  -- REQ-2385: a value ref is data for its term, as a column ref is.
+                  UNION
+                  SELECT term_id FROM glossary_term_value_refs) r
             JOIN in_service s ON s.id = r.term_id
         ),
         -- Each conducting edge as (a, b): b is directly above a on a path down to data. A kind,

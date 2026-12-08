@@ -719,6 +719,20 @@ def _published_bindings(
     return refs_by_term, tables_by_term
 
 
+def _published_value_terms(
+    glossary: dict, exported: list[Table], published_columns: set[tuple[str, ...]]
+) -> set[int]:  # REQ-2385
+    """The terms bound to a value of a published column (REQ-2385, amended 2026-12-08): a value
+    ref is data for its term, as a column ref is, and publishes only when its column does."""
+    by_identity = {(t.source_id, t.schema_name, t.table_name): t for t in exported}
+    valued: set[int] = set()
+    for ref in glossary.get("value_refs", []):
+        table = by_identity.get((ref["source_id"], ref["schema_name"], ref["table_name"]))
+        if table is not None and column_ref(table, ref["column_name"]).parts in published_columns:
+            valued.add(ref["term_id"])
+    return valued
+
+
 def _roles(glossary: dict) -> dict[int, str]:  # REQ-2141
     """Each term's ontology role: class, property or concept. It follows the control plane's
     grounding, not what an export narrows to -- a Class whose tables are all withheld is still a
@@ -756,6 +770,7 @@ def _glossary_assets(
     """
     refs_by_term, tables_by_term = _published_bindings(glossary, exported, published_columns)
     classes = set(tables_by_term)
+    valued = _published_value_terms(glossary, exported, published_columns)  # REQ-2385
     roles = _roles(glossary)
     domains_by_term: dict[int, list[str]] = {}
     for row in glossary.get("domains", []):
@@ -766,7 +781,7 @@ def _glossary_assets(
     grounding = term_grounding(
         glossary.get("terms", []),
         [(e["from_term_id"], e["to_term_id"], e["rel_type"]) for e in glossary.get("edges", [])],
-        set(refs_by_term) | classes,
+        set(refs_by_term) | classes | valued,
     )
     published_roots = set(refs_by_term) | classes
     terms = []

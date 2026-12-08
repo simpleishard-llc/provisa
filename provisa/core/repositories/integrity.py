@@ -253,6 +253,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("profiler_sensitive_hints", "table_id", "table"),
     _part("file_source_mtimes", "table_id", "table"),
     _part("glossary_term_refs", "table_id", "table"),
+    _part("glossary_term_value_refs", "table_id", "table"),  # REQ-2385
     _part("table_meta_links", "source_table_id", "table"),
     _part("table_meta_links", "target_table_id", "table"),
     _part("tag_assignments", "table_id", "table"),
@@ -370,6 +371,8 @@ REFERENCES: tuple[Reference, ...] = (
     # A term's physical refs point it at real data, so they block it: the operator retires the
     # term or moves its refs to another first. Its edges, domain links and experts go with it.
     _dep("glossary_term_refs", "term_id", "glossary_term", "table", "table_id"),
+    # REQ-2385: a term bound at a column value points at real data, as a column ref does.
+    _dep("glossary_term_value_refs", "term_id", "glossary_term", "table", "table_id"),
     # REQ-2130: a table a class term grounds is real data the term names, so it blocks the term as
     # a column ref does.
     _dep("registered_tables", "class_term_id", "glossary_term", "table", "id"),

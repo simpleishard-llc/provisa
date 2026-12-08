@@ -62,7 +62,12 @@ def graded(files: dict[str, str]) -> dict[str, str]:
     rooted = {
         ids[ref["term"]]
         for body in tree.values()
-        for ref in (*body.get("glossary", []), *body.get("class_term", []))
+        # REQ-2385: a value ref is data for its term, as a column ref is.
+        for ref in (
+            *body.get("glossary", []),
+            *body.get("class_term", []),
+            *body.get("glossary_values", []),
+        )
     }
     grounding = term_grounding(terms, edges, rooted)
     return {t["name"]: grounding[t["id"]] for t in terms}

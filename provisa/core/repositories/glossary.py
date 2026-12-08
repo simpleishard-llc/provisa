@@ -73,6 +73,7 @@ from provisa.core.schema_org import (
     glossary_term_refs,
     glossary_term_sources,
     glossary_term_statements,
+    glossary_term_value_refs,
     glossary_terms,
     registered_tables,
     relationships,
@@ -1294,6 +1295,13 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
     classes = {
         r.term_id for r in (await conn.execute_core(_class_term_ids().distinct())).fetchall()
     }
+    # REQ-2385 (amended 2026-12-08): a value ref is data for its term, as a column ref is.
+    valued = {
+        r.term_id
+        for r in (
+            await conn.execute_core(select(glossary_term_value_refs.c.term_id).distinct())
+        ).fetchall()
+    }
     edge_rows = (
         await conn.execute_core(
             select(
@@ -1331,7 +1339,7 @@ async def _load_graph(conn: "Connection") -> _TermGraph:
             "has_expert": r.id in with_experts,
             "tagged": r.id in tagged,
             "ref_count": counts.get(r.id, 0),
-            "rooted": counts.get(r.id, 0) > 0 or r.id in classes,
+            "rooted": counts.get(r.id, 0) > 0 or r.id in classes or r.id in valued,
         }
         for r in term_rows
     }
@@ -2464,6 +2472,140 @@ async def unground_command_column(conn: "Connection", command_name: str, column_
     return True
 
 
+# ---------------------------------------------------------------------------
+# Value refs: a term bound to one value of a column (REQ-2385, amended 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+class ValueColumnNotBound(ValueError):
+    """A value ref refused: its column is bound, whole, to no term."""
+
+    def __init__(self, table: str, column: str) -> None:
+        super().__init__(
+            f"column {column} of {table} is bound to no term; a term binds a column at a value "
+            "only when the whole column is bound to the term it is a valid value of"
+        )
+        self.table = table
+        self.column = column
+
+
+class NotValidValueOf(ValueError):
+    """A value ref refused: the value term is not a confirmed VALID_VALUE_OF the column's term."""
+
+    def __init__(self, term: str, column_term: str, column: str) -> None:
+        super().__init__(
+            f"term {term!r} is not VALID_VALUE_OF {column_term!r}, the term column {column} is "
+            "bound to"
+        )
+        self.term = term
+        self.column_term = column_term
+        self.column = column
+
+
+class ValueAlreadyBound(ValueError):
+    """A value ref refused: another term holds that value of the column."""
+
+    def __init__(self, column: str, value: str, term_id: int, term_name: str) -> None:
+        super().__init__(f"value {value!r} of column {column} is already bound to {term_name!r}")
+        self.column = column
+        self.value = value
+        self.term_id = term_id
+        self.term_name = term_name
+
+
+async def bind_value(
+    conn: "Connection", term_id: int, table_id: int, column_name: str, value: str
+) -> None:
+    """Bind ``term_id`` to ``value`` of a table's column (REQ-2385, amended 2026-12-08). Refused by
+    name unless the column is bound, whole, to a term ``term_id`` is a confirmed VALID_VALUE_OF,
+    and when another term holds that value. Binding the same term again changes nothing."""
+    if not await term_exists(conn, term_id):
+        raise TermNotFound(f"term {term_id} not found")
+    table = (
+        await conn.execute_core(
+            select(*_TABLE_ADDRESS[:3]).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if table is None:
+        raise TableNotFound(f"table {table_id} not found")
+    whole = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    if whole is None:
+        raise ValueColumnNotBound(_address(table), column_name)
+    edge = (
+        await conn.execute_core(
+            select(glossary_term_edges.c.id).where(
+                _edge_where(term_id, whole.term_id, "VALID_VALUE_OF") & _CONFIRMED
+            )
+        )
+    ).fetchone()
+    if edge is None:
+        raise NotValidValueOf(
+            await term_name(conn, term_id), await term_name(conn, whole.term_id), column_name
+        )
+    refs = glossary_term_value_refs
+    held = (
+        await conn.execute_core(
+            select(refs.c.term_id).where(
+                (refs.c.table_id == table_id)
+                & (refs.c.column_name == column_name)
+                & (refs.c.value == value)
+            )
+        )
+    ).fetchone()
+    if held is not None and held.term_id == term_id:
+        return
+    if held is not None:
+        raise ValueAlreadyBound(
+            column_name, value, held.term_id, await term_name(conn, held.term_id)
+        )
+    await conn.execute_core(
+        insert(refs).values(
+            term_id=term_id, table_id=table_id, column_name=column_name, value=value
+        )
+    )
+    await _touch(conn, term_id)
+
+
+async def unbind_value(
+    conn: "Connection", term_id: int, table_id: int, column_name: str, value: str
+) -> bool:
+    """Take ``term_id`` off ``value`` of a table's column (REQ-2385); False when it held none."""
+    refs = glossary_term_value_refs
+    result = await conn.execute_core(
+        _delete(refs).where(
+            (refs.c.term_id == term_id)
+            & (refs.c.table_id == table_id)
+            & (refs.c.column_name == column_name)
+            & (refs.c.value == value)
+        )
+    )
+    removed = (result.rowcount or 0) > 0
+    if removed:
+        await _touch(conn, term_id)
+    return removed
+
+
+async def term_value_refs(conn: "Connection", term_id: int) -> list[dict]:
+    """The column values ``term_id`` is bound to (REQ-2385), each with its table's address."""
+    refs = glossary_term_value_refs
+    rows = (
+        await conn.execute_core(
+            select(refs.c.table_id, refs.c.column_name, refs.c.value, *_TABLE_ADDRESS)
+            .join(registered_tables, registered_tables.c.id == refs.c.table_id)
+            .where(refs.c.term_id == term_id)
+            .order_by(registered_tables.c.table_name, refs.c.column_name, refs.c.value)
+        )
+    ).fetchall()
+    return [dict(r._mapping) for r in rows]
+
+
 async def command_column_terms(conn: "Connection", command_name: str) -> dict[str, dict]:
     """The term each of a command's output columns means (REQ-1159), by column: its id and name."""
     refs = glossary_term_refs
@@ -2842,6 +2984,25 @@ async def export_graph(conn: "Connection") -> dict:
             )
         ).fetchall()
     ]
+    # REQ-2385 (amended 2026-12-08): the column values terms are bound to, by config identity.
+    value_refs = [
+        dict(r._mapping)
+        for r in (
+            await conn.execute_core(
+                select(
+                    glossary_term_value_refs.c.term_id,
+                    glossary_term_value_refs.c.column_name,
+                    glossary_term_value_refs.c.value,
+                    registered_tables.c.source_id,
+                    registered_tables.c.schema_name,
+                    registered_tables.c.table_name,
+                ).join(
+                    registered_tables,
+                    glossary_term_value_refs.c.table_id == registered_tables.c.id,
+                )
+            )
+        ).fetchall()
+    ]
     # REQ-2141: abstract is derived -- a term rooted in no column and no table is a Concept.
     rooted = {r["term_id"] for r in refs} | {r["term_id"] for r in table_refs}
     statuses = await term_statuses(conn)  # REQ-2144
@@ -2859,6 +3020,7 @@ async def export_graph(conn: "Connection") -> dict:
         "terms": terms,
         "refs": refs,
         "table_refs": table_refs,
+        "value_refs": value_refs,
         "edges": edges,
         "experts": experts,
         "domains": domains,

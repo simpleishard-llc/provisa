@@ -75,6 +75,7 @@ CARRIED: frozenset[str] = frozenset(
         "glossary_terms",
         "judgment_bases",  # REQ-2094: the named bases judgments cite, as the glossary travels
         "glossary_term_refs",
+        "glossary_term_value_refs",  # REQ-2385: a term bound to one value of a column
         "glossary_term_edges",
         "glossary_term_experts",
         "glossary_term_statements",  # REQ-2237: what an imported ontology stated about a term
