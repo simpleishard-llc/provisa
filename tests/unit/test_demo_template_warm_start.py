@@ -347,6 +347,10 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/databricks_connectors.py": "a Databricks engine",
     "federation/databricks_runtime.py": "a Databricks engine",
     "federation/databricks_store.py": "a Databricks store",
+    "federation/codehost_connectors.py": "a pg engine's foreign schema of a code host (postgres_fdw)",
+    "federation/trino_connectors.py": "a Trino lakehouse catalog's schema in its metastore",
+    "federation/snowflake_connectors.py": "a Snowflake engine's database, schema, stage and "
+    "external tables of a source",
     "federation/duckdb_runtime.py": "a DuckDB engine",
     "federation/mail_write.py": "an in-process scratch table",
     "federation/materialize_broker.py": "replicas in the materialization store (data)",

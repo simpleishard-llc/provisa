@@ -4144,3 +4144,12 @@ def test_a_column_call_skipped_by_design_is_listed_by_its_group(monkeypatch):
     assert report.literal_only_lists(doc)[4] == (
         f"| `to_tsvector(text)` | skipped by design ({support.SERVER_FUNCTION_GROUP}) |"
     )
+
+
+def test_the_run_routes_a_statement_text_through_pgwires_classifier():
+    # Run 47987855394: pgwire's classify takes a ClientStatement (REQ-913); the run handed it the
+    # call's text and every engine leg stopped on AttributeError. The run's classifier takes text.
+    route = support._classifier()  # noqa: SLF001 - the run's own routing
+    assert route("SHOW server_version") == "INTERCEPT"
+    assert route("SELECT abs(1)") in {"INTERCEPT", "PASS_THROUGH"}
+    assert route("  SELECT abs(-1)  ") == route("SELECT abs(-1)")

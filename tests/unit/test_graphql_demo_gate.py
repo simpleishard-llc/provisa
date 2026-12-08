@@ -22,6 +22,7 @@ deployment is in, and is the state the old gate could not distinguish from "on".
 
 from __future__ import annotations
 
+import concurrent.futures
 import logging
 import re
 from pathlib import Path
@@ -31,6 +32,20 @@ import pytest
 from provisa.api import app_startup
 
 _URL = "http://graphql-demo:4000/graphql"
+
+
+@pytest.fixture(autouse=True)
+def _own_ready_after(monkeypatch):
+    """REQ-1900: each test's registration futures are its own, never left for another test's
+    readiness to wait on."""
+    monkeypatch.setattr(app_startup, "_READY_AFTER", [])
+
+
+def _done() -> concurrent.futures.Future[None]:
+    """What spawn_background returns, for work that has ended."""
+    future: concurrent.futures.Future[None] = concurrent.futures.Future()
+    future.set_result(None)
+    return future
 
 
 @pytest.fixture
@@ -43,7 +58,7 @@ def registrations(monkeypatch):
     def _fake_spawn(coro, *a, **kw):
         scheduled.append(getattr(coro, "__name__", repr(coro)))
         coro.close()  # never let the real introspection run
-        return None
+        return _done()
 
     monkeypatch.setattr(app_startup, "spawn_background", _fake_spawn)
     return scheduled
@@ -108,7 +123,9 @@ async def test_the_registration_writes_the_model_inside_one_change(monkeypatch):
 
     monkeypatch.setattr(graphql_remote_router, "_introspect_and_map", _introspect)
     spawned: list = []
-    monkeypatch.setattr(app_startup, "spawn_background", lambda coro, **_kw: spawned.append(coro))
+    monkeypatch.setattr(
+        app_startup, "spawn_background", lambda coro, **_kw: spawned.append(coro) or _done()
+    )
     monkeypatch.setenv("GRAPHQL_DEMO_ENABLED", "true")
     await app_startup._auto_register_graphql_demo(logging.getLogger("test"))
     assert len(spawned) == 1
@@ -120,7 +137,9 @@ async def test_the_registration_writes_the_model_inside_one_change(monkeypatch):
 
 async def _registration(monkeypatch, url: str):
     spawned: list = []
-    monkeypatch.setattr(app_startup, "spawn_background", lambda coro, **_kw: spawned.append(coro))
+    monkeypatch.setattr(
+        app_startup, "spawn_background", lambda coro, **_kw: spawned.append(coro) or _done()
+    )
     monkeypatch.setenv("GRAPHQL_DEMO_ENABLED", "true")
     monkeypatch.setenv("GRAPHQL_DEMO_URL", url)
     await app_startup._auto_register_graphql_demo(logging.getLogger("test.graphql_demo"))

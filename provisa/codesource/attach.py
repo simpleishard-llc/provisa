@@ -27,7 +27,8 @@ landing TTL: an OpenAPI or remote GraphQL table's TTL holds its attached reads' 
 fetch cache (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py) and lands nothing. Only the
 registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
 NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
-read it generates as a query is read through its endpoint path, as before live attach.
+read it generates -- a query, or a table of its own that requires a parameter -- is read through
+its endpoint path, as before live attach, its calls bound by the statement (REQ-1986).
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -133,7 +134,17 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
     if not connector.dev_ready(source_id):
         return False
     manifest = connector.dev_source(source_id).prepared.manifest
-    return any(e.name == table_name and e.kind in (TABLE, STREAM) for e in manifest.exports)
+    # A table export that requires a parameter -- a by-id read whose row type no plain list
+    # answers, generated as a table of its own -- is a parameterised read too: its statement's
+    # calls are bound by REQ-1986 (one per value of an IN, per key a join keeps, its refusals
+    # and its cap), which an attach, handing the sidecar only the engine's pushed equalities,
+    # cannot give. It is read through its endpoint path at any TTL.
+    return any(
+        e.name == table_name
+        and e.kind in (TABLE, STREAM)
+        and not any(p.required for p in e.parameters)
+        for e in manifest.exports
+    )
 
 
 def answered_live(state: Any, table: dict) -> bool:
