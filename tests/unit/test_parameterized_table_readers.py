@@ -242,6 +242,7 @@ async def _classify_table(state: Any, table_id: int) -> Any:
             table_name=_REGISTERED[table_id]["table_name"],
             values_per_column=10,
             sample_above_cells=None,
+            low_cardinality_max=100,
         )
 
 

@@ -70,6 +70,9 @@ VALUES_PER_COLUMN = 500
 #: The profiler's default sample budget (a profiler source's sample_above_cells, absent by
 #: default: the whole table is read), for a never-profiled table's classification.
 SAMPLE_ABOVE_CELLS: int | None = None
+#: The profiler's default low_cardinality_max (a profiler source's, provisa.api.admin.source_types):
+#: a never-profiled column whose sample holds no more distinct values, repeating, is a category.
+LOW_CARDINALITY_MAX = 100
 #: The bounded sample of a column read for repeated values when only it can choose a direction.
 UNIQUENESS_SAMPLE_ROWS = 500
 
@@ -303,6 +306,7 @@ async def _classified_now(state: Any, table_id: int, table_name: str) -> dict[st
             table_name=table_name,
             values_per_column=VALUES_PER_COLUMN,
             sample_above_cells=SAMPLE_ABOVE_CELLS,
+            low_cardinality_max=LOW_CARDINALITY_MAX,
         ),
     )
     return {j.physical: {m.kind.id for m in j.matches} for j in judged}
