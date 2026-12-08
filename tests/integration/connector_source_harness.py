@@ -95,7 +95,11 @@ async def connector_client():
     happened by the time any fixture runs. So the engine is rebuilt here explicitly — the same
     two lines startup uses for a dedicated per-org engine (``app.py:860-861``) — and both the env
     pin and the previous engine are restored on teardown, leaving the rest of the session on the
-    default engine.
+    default engine. The previous engine is the deployment runtime's raw slot, read without the
+    ``state.federation_engine`` accessor: that accessor builds the shared engine when none is built
+    (``AppState._shared_engine_runtime``), under this module's ``PROVISA_ENGINE=trino``, and putting
+    that back would leave every later module in the process on Trino. A slot that was empty is put
+    back empty, so the next module builds its own engine from its own configuration.
 
     The deployment org's ``source_catalogs``, ``source_types`` and ``tables`` are restored with it. A boot on
     Trino names a source Trino cannot read in place under Trino's materialize-store catalog
@@ -116,13 +120,12 @@ async def connector_client():
 
     # The engine is the deployment org's, set as its boot sets it (REQ-1266).
     with as_deployment_org():
-        prior_engine = app_mod.state.federation_engine
+        prior_engine = _bind_own_engine(app_mod.state, EngineRuntime(build_engine(), app_mod.state))
         prior_sources = _source_state(app_mod.state)
         # The boot below opens the control-plane stores (startup_seed._init_control_planes): the
         # platform's on the state, the deployment org's on its runtime. Its shutdown closes them, so
         # they are put back after, or a later module inherits a store this app opened and closed.
         prior_stores = _store_handles(app_mod.state)
-        app_mod.state.federation_engine = EngineRuntime(build_engine(), app_mod.state)
         app_mod.state.federation_engine.bind_terminal()
     try:
         app = app_mod.create_app()
@@ -132,13 +135,28 @@ async def connector_client():
                 yield c
     finally:
         with as_deployment_org():
-            app_mod.state.federation_engine = prior_engine
+            _put_back_engine(app_mod.state, prior_engine)
             _put_back(app_mod.state, prior_stores)
             _put_back_source_state(app_mod.state, prior_sources)
         if prior_env is None:
             os.environ.pop("PROVISA_ENGINE", None)
         else:
             os.environ["PROVISA_ENGINE"] = prior_env
+
+
+def _bind_own_engine(state: Any, engine: Any) -> Any:
+    """Put ``engine`` in the deployment runtime's engine slot and return what the slot held, read
+    raw: ``None`` when no shared engine was built yet. Never read through
+    ``state.federation_engine``, which builds one from the current ``PROVISA_ENGINE``."""
+    runtime = state._default_runtime()
+    prior = runtime.federation_engine
+    runtime.federation_engine = engine
+    return prior
+
+
+def _put_back_engine(state: Any, prior: Any) -> None:
+    """Put back the deployment runtime's engine slot exactly as :func:`_bind_own_engine` read it."""
+    state._default_runtime().federation_engine = prior
 
 
 def _source_state(state: Any) -> dict[str, Any]:
