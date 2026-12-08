@@ -844,7 +844,10 @@
         "no_data": "Dieses Entwurfskonzept ist mit keinem Begriff verbunden, der Daten enthält.",
         "approved_not_grounded": "Dieser Begriff ist freigegeben, erreicht aber keine Daten, daher sieht ihn kein Agent.",
         "path_pending": "Verankert · Pfad wartet auf Freigabe: Er erreicht Daten nur über noch nicht freigegebene Begriffe.",
-        "path_pending_approve": "Verankert · Pfad wartet auf Freigabe: Die Freigabe von {{approve}} verankert ihn."
+        "path_pending_approve": "Verankert · Pfad wartet auf Freigabe: Die Freigabe von {{approve}} verankert ihn.",
+        "antonym_value": "Sein Antonym {{antonym}} ist an {{column}} = '{{antonym_value}}' gebunden. Die Spalte enthält über {{rows}} Zeilen genau {{values}} und keine Nullwerte, daher könnte dieser Begriff {{column}} = '{{value}}' sein.",
+        "orphaned_value_ref_dropped": "Dieser Begriff ist an {{column}} = '{{value}}' gebunden, aber die Spalte ist an keinen Begriff mehr gebunden.",
+        "orphaned_value_ref_moved": "Dieser Begriff ist an {{column}} = '{{value}}' gebunden, aber die Spalte bedeutet jetzt {{column_term}}, und dieser Begriff ist kein gültiger Wert davon."
       },
       "term_not_approved": "Nur ein freigegebener Begriff kann als veraltet markiert werden; dieser ist {{status}}.",
       "term_not_draft": "Nur ein Entwurf kann freigegeben werden; dieser ist {{status}}.",

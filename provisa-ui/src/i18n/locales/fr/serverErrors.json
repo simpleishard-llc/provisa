@@ -844,7 +844,10 @@
         "no_data": "Ce concept en brouillon n'est relié à aucun terme qui contient des données.",
         "approved_not_grounded": "Ce terme est approuvé mais n'atteint aucune donnée ; aucun agent ne le voit donc.",
         "path_pending": "Ancré · chemin en attente d'approbation : il n'atteint les données qu'au moyen de termes pas encore approuvés.",
-        "path_pending_approve": "Ancré · chemin en attente d'approbation : approuver {{approve}} l'ancre."
+        "path_pending_approve": "Ancré · chemin en attente d'approbation : approuver {{approve}} l'ancre.",
+        "antonym_value": "Son antonyme {{antonym}} est lié à {{column}} = '{{antonym_value}}'. La colonne contient exactement {{values}} et aucun null sur {{rows}} lignes ; ce terme peut donc être {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "Ce terme est lié à {{column}} = '{{value}}', mais la colonne n'est plus liée à aucun terme.",
+        "orphaned_value_ref_moved": "Ce terme est lié à {{column}} = '{{value}}', mais la colonne signifie désormais {{column_term}}, dont ce terme n'est pas une valeur valide."
       },
       "term_not_approved": "Seul un terme approuvé peut être déprécié ; celui-ci est {{status}}.",
       "term_not_draft": "Seul un terme en brouillon peut être approuvé ; celui-ci est {{status}}.",

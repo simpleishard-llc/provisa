@@ -844,7 +844,10 @@
         "no_data": "此草稿概念未連接到任何持有資料的術語。",
         "approved_not_grounded": "此術語已批准，但未到達任何資料，因此沒有智能體能看到它。",
         "path_pending": "已錨定 · 路徑待批准：它只經過尚未批准的術語到達資料。",
-        "path_pending_approve": "已錨定 · 路徑待批准：批准 {{approve}} 後它即錨定。"
+        "path_pending_approve": "已錨定 · 路徑待批准：批准 {{approve}} 後它即錨定。",
+        "antonym_value": "其反義詞 {{antonym}} 綁定到 {{column}} = '{{antonym_value}}'。該欄在 {{rows}} 列中恰好包含 {{values}}，且沒有 null，因此此術語可能是 {{column}} = '{{value}}'。",
+        "orphaned_value_ref_dropped": "此術語綁定到 {{column}} = '{{value}}'，但該欄已不再綁定到任何術語。",
+        "orphaned_value_ref_moved": "此術語綁定到 {{column}} = '{{value}}'，但該欄現在表示 {{column_term}}，而此術語不是它的有效值。"
       },
       "term_not_approved": "只有已批准的術語才能棄用；此術語為 {{status}}。",
       "term_not_draft": "只有草稿術語才能批准；此術語為 {{status}}。",

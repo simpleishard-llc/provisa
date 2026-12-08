@@ -844,7 +844,10 @@
         "no_data": "Questo concetto in bozza non è collegato ad alcun termine che contenga dati.",
         "approved_not_grounded": "Questo termine è approvato ma non raggiunge alcun dato, quindi nessun agente lo vede.",
         "path_pending": "Ancorato · percorso in attesa di approvazione: raggiunge i dati solo tramite termini non ancora approvati.",
-        "path_pending_approve": "Ancorato · percorso in attesa di approvazione: approvare {{approve}} lo ancora."
+        "path_pending_approve": "Ancorato · percorso in attesa di approvazione: approvare {{approve}} lo ancora.",
+        "antonym_value": "Il suo antonimo {{antonym}} è collegato a {{column}} = '{{antonym_value}}'. La colonna contiene esattamente {{values}} e nessun null su {{rows}} righe, quindi questo termine potrebbe essere {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "Questo termine è collegato a {{column}} = '{{value}}', ma la colonna non è più collegata ad alcun termine.",
+        "orphaned_value_ref_moved": "Questo termine è collegato a {{column}} = '{{value}}', ma la colonna ora significa {{column_term}}, di cui questo termine non è un valore valido."
       },
       "term_not_approved": "Solo un termine approvato può essere deprecato; questo è {{status}}.",
       "term_not_draft": "Solo un termine in bozza può essere approvato; questo è {{status}}.",

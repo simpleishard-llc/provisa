@@ -844,7 +844,10 @@
         "no_data": "Dit ontwerpconcept is met geen enkele term verbonden die data bevat.",
         "approved_not_grounded": "Deze term is goedgekeurd maar bereikt geen data, dus geen agent ziet hem.",
         "path_pending": "Verankerd · pad wacht op goedkeuring: hij bereikt data alleen via termen die nog niet zijn goedgekeurd.",
-        "path_pending_approve": "Verankerd · pad wacht op goedkeuring: goedkeuring van {{approve}} verankert hem."
+        "path_pending_approve": "Verankerd · pad wacht op goedkeuring: goedkeuring van {{approve}} verankert hem.",
+        "antonym_value": "Het antoniem {{antonym}} is gekoppeld aan {{column}} = '{{antonym_value}}'. De kolom bevat over {{rows}} rijen precies {{values}} en geen null, dus deze term kan {{column}} = '{{value}}' zijn.",
+        "orphaned_value_ref_dropped": "Deze term is gekoppeld aan {{column}} = '{{value}}', maar de kolom is niet meer aan een term gekoppeld.",
+        "orphaned_value_ref_moved": "Deze term is gekoppeld aan {{column}} = '{{value}}', maar de kolom betekent nu {{column_term}}, waarvan deze term geen geldige waarde is."
       },
       "term_not_approved": "Alleen een goedgekeurde term kan worden afgeschaft; deze is {{status}}.",
       "term_not_draft": "Alleen een ontwerpterm kan worden goedgekeurd; deze is {{status}}.",

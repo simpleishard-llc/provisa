@@ -844,7 +844,10 @@
         "no_data": "この下書きの概念は、データを持つどの用語にもつながっていません。",
         "approved_not_grounded": "この用語は承認済みですがデータに到達しないため、どのエージェントにも見えません。",
         "path_pending": "紐付け済み · 経路が承認待ち: まだ承認されていない用語を通じてのみデータに到達します。",
-        "path_pending_approve": "紐付け済み · 経路が承認待ち: {{approve}} を承認すると紐付け済みになります。"
+        "path_pending_approve": "紐付け済み · 経路が承認待ち: {{approve}} を承認すると紐付け済みになります。",
+        "antonym_value": "反意語 {{antonym}} は {{column}} = '{{antonym_value}}' にバインドされています。この列は {{rows}} 行にわたって {{values}} のみを持ち、null はありません。そのため、この用語は {{column}} = '{{value}}' である可能性があります。",
+        "orphaned_value_ref_dropped": "この用語は {{column}} = '{{value}}' にバインドされていますが、列はもうどの用語にもバインドされていません。",
+        "orphaned_value_ref_moved": "この用語は {{column}} = '{{value}}' にバインドされていますが、列は現在 {{column_term}} を意味しており、この用語はその有効な値ではありません。"
       },
       "term_not_approved": "非推奨にできるのは承認済みの用語だけです。この用語は {{status}} です。",
       "term_not_draft": "承認できるのは下書きの用語だけです。この用語は {{status}} です。",

@@ -844,7 +844,10 @@
         "no_data": "Este concepto en borrador no está conectado a ningún término que contenga datos.",
         "approved_not_grounded": "Este término está aprobado pero no llega a ningún dato, por lo que ningún agente lo ve.",
         "path_pending": "Anclado · ruta pendiente de aprobación: solo llega a los datos a través de términos aún no aprobados.",
-        "path_pending_approve": "Anclado · ruta pendiente de aprobación: aprobar {{approve}} lo ancla."
+        "path_pending_approve": "Anclado · ruta pendiente de aprobación: aprobar {{approve}} lo ancla.",
+        "antonym_value": "Su antónimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. La columna contiene exactamente {{values}} y ningún nulo en {{rows}} filas, así que este término puede ser {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "Este término está vinculado a {{column}} = '{{value}}', pero la columna ya no está vinculada a ningún término.",
+        "orphaned_value_ref_moved": "Este término está vinculado a {{column}} = '{{value}}', pero la columna ahora significa {{column_term}}, del que este término no es un valor válido."
       },
       "term_not_approved": "Solo un término aprobado puede marcarse como obsoleto; este es {{status}}.",
       "term_not_draft": "Solo un término en borrador puede aprobarse; este es {{status}}.",

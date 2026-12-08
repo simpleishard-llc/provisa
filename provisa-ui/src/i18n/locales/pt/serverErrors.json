@@ -844,7 +844,10 @@
         "no_data": "Este conceito em rascunho não está ligado a nenhum termo que contenha dados.",
         "approved_not_grounded": "Este termo está aprovado mas não alcança dados, por isso nenhum agente o vê.",
         "path_pending": "Ancorado · caminho pendente de aprovação: só alcança dados através de termos ainda não aprovados.",
-        "path_pending_approve": "Ancorado · caminho pendente de aprovação: aprovar {{approve}} ancora-o."
+        "path_pending_approve": "Ancorado · caminho pendente de aprovação: aprovar {{approve}} ancora-o.",
+        "antonym_value": "Seu antônimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. A coluna contém exatamente {{values}} e nenhum nulo em {{rows}} linhas, então este termo pode ser {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "Este termo está vinculado a {{column}} = '{{value}}', mas a coluna não está mais vinculada a nenhum termo.",
+        "orphaned_value_ref_moved": "Este termo está vinculado a {{column}} = '{{value}}', mas a coluna agora significa {{column_term}}, do qual este termo não é um valor válido."
       },
       "term_not_approved": "Só um termo aprovado pode ser descontinuado; este está {{status}}.",
       "term_not_draft": "Só um termo em rascunho pode ser aprovado; este está {{status}}.",

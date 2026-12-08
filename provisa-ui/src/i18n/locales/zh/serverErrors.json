@@ -844,7 +844,10 @@
         "no_data": "此草稿概念未连接到任何持有数据的术语。",
         "approved_not_grounded": "此术语已批准，但未到达任何数据，因此没有智能体能看到它。",
         "path_pending": "已锚定 · 路径待批准：它只经过尚未批准的术语到达数据。",
-        "path_pending_approve": "已锚定 · 路径待批准：批准 {{approve}} 后它即锚定。"
+        "path_pending_approve": "已锚定 · 路径待批准：批准 {{approve}} 后它即锚定。",
+        "antonym_value": "其反义词 {{antonym}} 绑定到 {{column}} = '{{antonym_value}}'。该列在 {{rows}} 行中恰好包含 {{values}}，且没有 null，因此此术语可能是 {{column}} = '{{value}}'。",
+        "orphaned_value_ref_dropped": "此术语绑定到 {{column}} = '{{value}}'，但该列已不再绑定到任何术语。",
+        "orphaned_value_ref_moved": "此术语绑定到 {{column}} = '{{value}}'，但该列现在表示 {{column_term}}，而此术语不是它的有效值。"
       },
       "term_not_approved": "只有已批准的术语才能弃用；此术语为 {{status}}。",
       "term_not_draft": "只有草稿术语才能批准；此术语为 {{status}}。",
