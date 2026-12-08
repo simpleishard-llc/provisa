@@ -17,20 +17,24 @@ interpreter (cpython <= 3.12 today).
 is how the demo keeps its org settings while everything else is rebuilt from config.
 
 ``start`` ensures a ``provisa`` role + ``provisa`` database, applies ``db/init.sql``
-once, and prints the connection coordinates the backend needs as shell-eval lines
-(unix-socket host + port, the role's password, and the source login's password):
+once and ``db/source_login.sql`` at every start, and prints the connection coordinates the
+backend needs as shell-eval lines (unix-socket host + port, the role's password, and the source
+login's password):
 
     PG_HOST=/Users/me/.provisa/control-pg
     PG_PORT=5432
     PG_PASSWORD=<the data directory's own>
     PG_SOURCE_PASSWORD=<the data directory's own>
 
-The source login (REQ-2387). ``db/init.sql`` creates ``provisa_source``, the login the demo's
-PostgreSQL sources connect as, never the control plane's own. Its password is generated for the
-data directory too and kept in it (``provisa_source.password``, mode 600): ``start`` hands it to
-init.sql as ``PROVISA_SOURCE_PG_PASSWORD`` and sets it on the role at every start, as it does the
-control plane's. The launcher exports it as ``PROVISA_SOURCE_PG_PASSWORD``, which the demo config
-signs its sources in with.
+The source login (REQ-2387). ``db/source_login.sql``, kept beside ``db/init.sql``, creates
+``provisa_source``, the login the demo's PostgreSQL sources connect as, never the control plane's
+own, with its grants. ``start`` applies it whenever it is given the init file, on a fresh database
+and on one made before the login existed alike (the file is idempotent), so an existing data
+directory gains the login on its next start. Its password is generated for the data directory
+too and kept in it (``provisa_source.password``, mode 600): ``start`` hands it to the file as
+``PROVISA_SOURCE_PG_PASSWORD``, which sets it on the role at every start, as the control plane's
+is. The launcher exports it as ``PROVISA_SOURCE_PG_PASSWORD``, which the demo config signs its
+sources in with.
 
 Who may connect. pgserver initialises every data directory with ``trust`` authentication. On
 macOS and Linux it listens on a unix socket alone, inside the data directory (mode 700), so only
@@ -83,11 +87,14 @@ class EmbeddedPostgresAsRoot(PermissionError):
 #: The roles' password, generated for the data directory and kept in it.
 PASSWORD_FILE = "provisa.password"
 
-#: The source login (REQ-2387): db/init.sql creates it; its password is the data directory's own.
+#: The source login (REQ-2387): db/source_login.sql creates it; its password is the data
+#: directory's own.
 SOURCE_ROLE = "provisa_source"
 SOURCE_PASSWORD_FILE = "provisa_source.password"
-#: Where db/init.sql reads the source login's password from.
+#: Where db/source_login.sql reads the source login's password from.
 SOURCE_PASSWORD_ENV = "PROVISA_SOURCE_PG_PASSWORD"
+#: The source login's file, beside the init file (db/): the login of the database init.sql makes.
+SOURCE_LOGIN_SQL = "source_login.sql"
 
 
 def _refuse_root() -> None:
@@ -114,7 +121,7 @@ def source_password(datadir: str) -> str:
 
 @contextmanager
 def _source_password_env(password: str) -> Iterator[None]:
-    """db/init.sql, run by psql as a subprocess, reads the source login's password from the
+    """db/source_login.sql, run by psql as a subprocess, reads the source login's password from the
     environment (``\\getenv``); this process's own environment is restored after."""
     before = os.environ.get(SOURCE_PASSWORD_ENV)
     os.environ[SOURCE_PASSWORD_ENV] = password
@@ -127,11 +134,13 @@ def _source_password_env(password: str) -> Iterator[None]:
             os.environ[SOURCE_PASSWORD_ENV] = before
 
 
-def _set_source_password(srv, password: str) -> None:
-    """A data directory whose database has the source login keeps it signing in with the
-    directory's password (init.sql set it; a directory made before kept another). Idempotent."""
-    if "1" in srv.psql(f"SELECT 1 FROM pg_roles WHERE rolname='{SOURCE_ROLE}'"):
-        srv.psql(f"ALTER ROLE \"{SOURCE_ROLE}\" PASSWORD '{password}'")
+def _apply_source_login(srv, init_sql: str, password: str) -> None:
+    """The source login of the database ``init_sql`` made: ``source_login.sql`` beside it, run at
+    every start (idempotent). A database made before the login existed gains it here; one that has
+    it keeps it signing in with the directory's password. A failing statement fails the start."""
+    sql = (Path(init_sql).parent / SOURCE_LOGIN_SQL).read_text()
+    with _source_password_env(password):
+        srv.psql(f"\\set ON_ERROR_STOP on\n\\c provisa\n{sql}")
 
 
 @contextmanager
@@ -249,9 +258,10 @@ def _ensure_connection_capacity(srv, datadir: str) -> None:
 
 def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
     """Ensure a persistent control-plane postgres with a ``provisa`` role and
-    ``provisa`` database, apply ``init_sql`` once, and return ``(host, port, password)``
-    for an asyncpg connection (a unix socket, or TCP 127.0.0.1 on Windows). The source login's
-    password (REQ-2387) is :func:`source_password`."""
+    ``provisa`` database, apply ``init_sql`` once and its source login (``source_login.sql`` beside
+    it, REQ-2387) at every start, and return ``(host, port, password)`` for an asyncpg connection
+    (a unix socket, or TCP 127.0.0.1 on Windows). The source login's password is
+    :func:`source_password`."""
     _refuse_root()
     _stage_bundled_extensions()  # REQ-1158: make the PyPI-delivered FDWs loadable by the pg fed engine
     password = _password(datadir) or secrets.token_hex(24)
@@ -268,9 +278,9 @@ def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
         # own init is idempotent, but seeding here means the pool comes up on a ready DB.
         if fresh and init_sql:
             sql = Path(init_sql).read_text()
-            with _source_password_env(source):
-                srv.psql(f"\\c provisa\n{sql}")
-        _set_source_password(srv, source)
+            srv.psql(f"\\c provisa\n{sql}")
+        if init_sql:
+            _apply_source_login(srv, init_sql, source)
         host, port = _address(srv.get_postmaster_info())
     return host, port, password
 
@@ -422,7 +432,11 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Embedded control-plane postgres (native tier).")
     parser.add_argument("command", choices=["start", "stop", "reset", "dump-table", "apply"])
     parser.add_argument("datadir")
-    parser.add_argument("--init-sql", default=None, help="schema applied once on first DB creation")
+    parser.add_argument(
+        "--init-sql",
+        default=None,
+        help="schema applied once on first DB creation; the source_login.sql beside it every start",
+    )
     parser.add_argument(
         "--table", default=None, help="dump-table: the table to carry across a reset"
     )

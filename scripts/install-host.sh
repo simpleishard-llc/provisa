@@ -91,10 +91,10 @@ INSTALL_HOST_TRINO_SIDE_DIRS="kafka kafka-client codehost-client redis"
 
 # docker-compose.core.yml's postgres healthcheck, as the container's shell runs it: healthy once it
 # serves this install's password, which it sets again over the local socket when signing in with
-# it fails; the source login's (REQ-2387) likewise, where the database has that role.
+# it fails.
 INSTALL_HOST_PG_HEALTH_CMD="$(
   cat <<'PGHEALTH'
-pg_isready -U provisa && { PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U provisa -d provisa -tAc 'select 1' >/dev/null 2>&1 || printf '%s\n' "ALTER ROLE provisa PASSWORD :'pw';" | psql -v ON_ERROR_STOP=1 -q -U provisa -d provisa -v pw="$POSTGRES_PASSWORD"; } && { PGPASSWORD="$PROVISA_SOURCE_PG_PASSWORD" psql -h 127.0.0.1 -U provisa_source -d provisa -tAc 'select 1' >/dev/null 2>&1 || printf '%s\n' "SELECT format('ALTER ROLE provisa_source PASSWORD %L', :'pw') FROM pg_roles WHERE rolname = 'provisa_source' \\gexec" | psql -v ON_ERROR_STOP=1 -q -U provisa -d provisa -v pw="$PROVISA_SOURCE_PG_PASSWORD"; }
+pg_isready -U provisa && { PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U provisa -d provisa -tAc 'select 1' >/dev/null 2>&1 || printf '%s\n' "ALTER ROLE provisa PASSWORD :'pw';" | psql -v ON_ERROR_STOP=1 -q -U provisa -d provisa -v pw="$POSTGRES_PASSWORD"; }
 PGHEALTH
 )"
 

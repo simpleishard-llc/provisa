@@ -317,7 +317,7 @@ sources:
   password: ${env:PROVISA_SOURCE_PG_PASSWORD}
   port: 5432
   type: postgresql
-  # REQ-2387: the source login db/init.sql creates, never the control plane's own.
+  # REQ-2387: the source login db/source_login.sql creates, never the control plane's own.
   username: provisa_source
 - auth_config:
     type: none

@@ -11,9 +11,9 @@
 """The source login the tests' PostgreSQL sources connect as (REQ-2387).
 
 A source never signs in to the control plane's database as the control plane's own login
-(provisa). db/init.sql creates provisa_source, with rights on the schemas the demo's and the tests'
-sources read and write (public, analytics, pet_store) and on the tables the control-plane login
-creates there later; its password is PROVISA_SOURCE_PG_PASSWORD, which the test instance sets with
+(provisa). db/source_login.sql creates provisa_source, with rights on the schemas the demo's and
+the tests' sources read and write (public, analytics, pet_store) and on the tables the
+control-plane login creates there later; its password is PROVISA_SOURCE_PG_PASSWORD, which the test instance sets with
 its other store credentials (tests/store_credentials.py). A test YAML names the login as
 ``username: provisa_source`` and ``password: ${env:PROVISA_SOURCE_PG_PASSWORD}``; a source a test
 registers in code takes :func:`credentials` or :func:`dsn`. A schema a test makes for its source
@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import os
 
-#: The login db/init.sql creates for the sources.
+#: The login db/source_login.sql creates for the sources.
 USER = "provisa_source"
 #: Where its password is: the test instance's (tests/store_credentials.py), or a deployment's.
 PASSWORD_ENV = "PROVISA_SOURCE_PG_PASSWORD"

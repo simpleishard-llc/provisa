@@ -9,11 +9,14 @@
 # permission from the copyright holder.
 
 """REQ-2387: the demo's and the tests' PostgreSQL sources sign in to the control plane's database
-as provisa_source, which db/init.sql creates, never as the control plane's own login. Run on the
-embedded control plane as the native tier and the demo start it (control_plane_pg start
---init-sql db/init.sql): the login reads and writes what the sources need, including tables the
-control-plane login makes later, and nothing of the control plane's own; its password is the data
-directory's, and init.sql refuses to run without one."""
+as provisa_source, which db/source_login.sql creates, never as the control plane's own login. Run
+on the embedded control plane as the native tier and the demo start it (control_plane_pg start
+--init-sql db/init.sql, which applies the source_login.sql beside it at every start): the login
+reads and writes what the sources need, including tables the control-plane login makes later, and
+nothing of the control plane's own; its password is the data directory's, and the file refuses to
+run without one. A data directory made before the login existed gains it at its next start, and a
+rerun changes nothing. The compose stack applies the same file on first init and at every start
+(docker-compose.core.yml's postgres-source-login), before the app signs in."""
 
 from __future__ import annotations
 
@@ -25,12 +28,14 @@ from pathlib import Path
 
 import psycopg
 import pytest
+import yaml
 
 from provisa.core import control_plane_pg as cp
 from tests import source_login
 
 _REPO = Path(__file__).resolve().parents[2]
 _INIT_SQL = _REPO / "db" / "init.sql"
+_SOURCE_LOGIN_SQL = _REPO / "db" / cp.SOURCE_LOGIN_SQL
 
 
 @pytest.fixture(scope="module")
@@ -166,7 +171,7 @@ def test_it_reaches_nothing_of_the_control_planes_own(plane, sql):
             conn.execute(sql)
 
 
-def test_init_sql_refuses_to_run_without_the_source_password(plane):
+def test_the_source_login_file_refuses_to_run_without_the_source_password(plane):
     """No fallback: the database is not initialized with a source login it has no password for."""
     from pixeltable_pgserver.postgres_server import POSTGRES_BIN_PATH
 
@@ -192,7 +197,7 @@ def test_init_sql_refuses_to_run_without_the_source_password(plane):
             "-d",
             "refusal",
             "-f",
-            str(_INIT_SQL),
+            str(_SOURCE_LOGIN_SQL),
         ],
         env=env,
         capture_output=True,
@@ -201,3 +206,140 @@ def test_init_sql_refuses_to_run_without_the_source_password(plane):
     )
     assert done.returncode != 0
     assert "PROVISA_SOURCE_PG_PASSWORD is not set" in done.stderr
+
+
+# --- a data directory made before the source login existed -----------------------------------------
+
+
+def _grants(conn: psycopg.Connection) -> list[tuple]:
+    """The source login's attributes, the ACLs of the demo schemas and their objects, and the
+    default privileges: what db/source_login.sql sets."""
+    return conn.execute(
+        """
+        SELECT 'role', rolname, rolsuper::text || rolcreatedb::text || rolcanlogin::text
+          FROM pg_roles WHERE rolname = %(user)s
+        UNION ALL
+        SELECT 'rel', n.nspname || '.' || c.relname, coalesce(c.relacl::text, '')
+          FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+         WHERE n.nspname IN ('public', 'analytics', 'pet_store') AND c.relkind IN ('r', 'v', 'S')
+        UNION ALL
+        SELECT 'nsp', nspname, coalesce(nspacl::text, '')
+          FROM pg_namespace WHERE nspname IN ('public', 'analytics', 'pet_store')
+        UNION ALL
+        SELECT 'default', d.defaclobjtype::text || coalesce(n.nspname, ''), d.defaclacl::text
+          FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid = d.defaclnamespace
+        ORDER BY 1, 2
+        """,
+        {"user": source_login.USER},
+    ).fetchall()
+
+
+@pytest.fixture(scope="module")
+def old_plane(tmp_path_factory):
+    """A data directory as one made before the source login existed: its database initialized by
+    db/init.sql alone, then stopped. The next start is the one under test."""
+    datadir = str(tmp_path_factory.mktemp("oldplane") / "cp")
+    host, port, password = cp.start(datadir)
+    cp.apply_sql(datadir, str(_INIT_SQL))
+    with psycopg.connect(
+        host=host, port=port, user="provisa", password=password, dbname="provisa"
+    ) as conn:
+        assert conn.execute(
+            "SELECT count(*) FROM pg_roles WHERE rolname = %s", (source_login.USER,)
+        ).fetchone() == (0,)
+        assert conn.execute("SELECT count(*) FROM pet_store.pets").fetchone()[0] > 0
+    cp.stop(datadir)
+    host, port, password = cp.start(datadir, str(_INIT_SQL))
+    yield datadir, host, port, password
+    cp.stop(datadir)
+
+
+def test_an_existing_data_directory_gains_the_source_login_at_its_next_start(old_plane):
+    with _as_source(old_plane) as conn:
+        assert conn.execute("SELECT current_user").fetchone() == (source_login.USER,)
+        for table in ("public.orders", "analytics.customer_segments", "pet_store.pets"):
+            assert conn.execute(f"SELECT count(*) FROM {table}").fetchone()[0] > 0
+        with conn.transaction(force_rollback=True):
+            (new_id,) = conn.execute(
+                "INSERT INTO pet_store.pets (name, species, breed_name, price) "
+                "VALUES ('Probe', 'cat', 'Siamese', 1.00) RETURNING id"
+            ).fetchone()
+            conn.execute("DELETE FROM pet_store.pets WHERE id = %s", (new_id,))
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute("SELECT count(*) FROM public.iceberg_tables")
+
+
+def test_a_table_made_after_it_gains_the_login_is_the_sources_too(old_plane):
+    with _as_control_plane(old_plane) as conn:
+        conn.execute("CREATE TABLE pet_store.made_later (id int PRIMARY KEY)")
+    try:
+        with _as_source(old_plane) as conn:
+            conn.execute("INSERT INTO pet_store.made_later VALUES (1)")
+            assert conn.execute("SELECT id FROM pet_store.made_later").fetchall() == [(1,)]
+    finally:
+        with _as_control_plane(old_plane) as conn:
+            conn.execute("DROP TABLE pet_store.made_later")
+
+
+def test_a_rerun_changes_nothing(old_plane):
+    datadir = old_plane[0]
+    with _as_control_plane(old_plane) as conn:
+        first = _grants(conn)
+    assert ("role", source_login.USER, "falsefalsetrue") in first
+    cp.stop(datadir)
+    restarted = (datadir, *cp.start(datadir, str(_INIT_SQL)))
+    with _as_control_plane(restarted) as conn:
+        assert _grants(conn) == first
+    with _as_source(restarted) as conn:
+        assert conn.execute("SELECT count(*) FROM pet_store.pets").fetchone()[0] > 0
+
+
+def test_a_start_fails_when_the_source_login_cannot_be_applied(tmp_path, old_plane):
+    """No fallback: an init file with no source login beside it fails the start."""
+    alone = tmp_path / "init.sql"
+    alone.write_text(_INIT_SQL.read_text())
+    with pytest.raises(FileNotFoundError, match=cp.SOURCE_LOGIN_SQL):
+        cp.start(old_plane[0], str(alone))
+
+
+# --- the compose stack's wiring -----------------------------------------------------------------
+
+
+def _services(name: str) -> dict:
+    return yaml.safe_load((_REPO / name).read_text())["services"]
+
+
+def test_compose_applies_the_source_login_on_first_init_after_init_sql():
+    volumes = _services("docker-compose.core.yml")["postgres"]["volumes"]
+    init = volumes.index("./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro")
+    login = volumes.index("./db/source_login.sql:/docker-entrypoint-initdb.d/source_login.sql:ro")
+    # The entrypoint runs its scripts in name order: init.sql makes the schemas the login is given.
+    assert init < login and "init.sql" < "source_login.sql"
+
+
+def test_compose_applies_the_source_login_at_every_start_before_the_app_signs_in():
+    core = _services("docker-compose.core.yml")
+    job = core["postgres-source-login"]
+    assert job["image"] == core["postgres"]["image"]
+    assert job["depends_on"] == {"postgres": {"condition": "service_healthy"}}
+    assert job["volumes"] == ["./db/source_login.sql:/source_login.sql:ro"]
+    command = job["command"]
+    assert command[0] == "psql" and "ON_ERROR_STOP=1" in command
+    assert command[command.index("-h") + 1] == "postgres"
+    assert command[command.index("-U") + 1] == "provisa"
+    assert command[command.index("-f") + 1] == "/source_login.sql"
+    assert job["environment"]["PROVISA_SOURCE_PG_PASSWORD"].startswith(
+        "${PROVISA_SOURCE_PG_PASSWORD:?"
+    )
+    assert job["environment"]["PGPASSWORD"].startswith("${PROVISA_PG_PASSWORD:?")
+    app = _services("docker-compose.app.yml")["provisa"]
+    assert app["depends_on"]["postgres-source-login"] == {
+        "condition": "service_completed_successfully"
+    }
+
+
+def test_init_sql_leaves_the_source_login_to_its_own_file():
+    assert "provisa_source" not in "\n".join(
+        line for line in _INIT_SQL.read_text().splitlines() if not line.startswith("--")
+    )
+    assert "CREATE ROLE provisa_source" in _SOURCE_LOGIN_SQL.read_text()
