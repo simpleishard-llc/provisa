@@ -154,7 +154,7 @@ def catalog_from_rows(rows: list[dict]) -> list[dict]:
 # -- search_terms -----------------------------------------------------------------------------
 
 #: The columns of a term hit that hold a list, each one JSON text in a row.
-_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths")
+_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths", "links_not_grounding")
 
 
 async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
@@ -162,7 +162,8 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
 
     Matches term names and definitions among approved terms on a path to data and defined drafts
     on a path holding an approved term; each hit carries its status, grounding, physical refs,
-    experts and its paths down to data, an undefined term on them an anonymous hop.
+    experts and its paths down to data, an undefined term on them an anonymous hop, and its links
+    that conduct no grounding (REQ-2385) with the other term's grounding.
     """
     from provisa.api.mcp.tools import require_role
 
@@ -194,8 +195,14 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
 
 async def search_terms_command(args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.search_terms(query, limit)``: one row per term, its refs,
-    bindings, experts, domains and paths as JSON."""
-    found = await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
+    bindings, experts, domains, paths and links_not_grounding as JSON."""
+    return terms_to_rows(
+        await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
+    )
+
+
+def terms_to_rows(found: list[dict]) -> list[dict]:
+    """Term hits as ``provisa.search_terms``'s rows: each list column JSON text."""
     return [
         {k: json.dumps(v, default=str) if k in _TERM_LISTS else v for k, v in t.items()}
         for t in found

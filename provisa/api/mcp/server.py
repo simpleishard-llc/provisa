@@ -833,7 +833,10 @@ def build_mcp_server(state: Any):
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
         """Look up business-glossary terms by name or definition: each with its status, grounding,
         definition, physical refs, experts and paths down to data. Use to find which physical
-        fields mean a business concept (e.g. "order date") before writing SQL, and cite it."""
+        fields mean a business concept (e.g. "order date") before writing SQL, and cite it.
+        links_not_grounding lists the term's links that do not ground it (ANTONYM_OF, RELATED_TO,
+        DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR), each with the other term's
+        id, name and grounding: a lead to reason from, never a binding."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
