@@ -25,6 +25,9 @@
     "referencesHelp": "外键：通过其关系引用实体的中心表行，不承担角色。",
     "noGroundings": "该术语未锚定到您可读取的任何列。",
     "noSuggestion": "无角色",
+    "lookupsTitle": "查找",
+    "lookupsNote": "这些表没有参数就无法读取，因此实体构建从不读取它们：每个表获取一条已知记录，而不是查找记录。",
+    "lookupNeeds": "需要 {{parameters}}",
     "keyLocates": "其表的键：它用于定位表的行。作为权威键，它使实体成为键控实体，每行一个实体记录。"
   }
 }

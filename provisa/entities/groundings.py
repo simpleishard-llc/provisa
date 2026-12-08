@@ -73,6 +73,7 @@ from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
+from provisa.discovery.gather import tables_requiring_parameters
 from provisa.entities.model import (
     ATTRIBUTE_ROLE,
     KEY_ROLE,
@@ -916,8 +917,12 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         closure = set(await kind_of_closure(conn, e.term_id))
         held = [*confirmed, *attributes]
         held += await _identity_sources(conn, closure, {g["table_id"] for g in held})
-        keys = await table_keys(conn, sorted({g["table_id"] for g in held}))
-        keyed = [g for g in held if keys[g["table_id"]]]
+        ids = sorted({g["table_id"] for g in held})
+        keys = await table_keys(conn, ids)
+        # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is never
+        # read by a build; it is a lookup (:func:`lookup_tables`), never a source.
+        lookups = await tables_requiring_parameters(conn, ids)
+        keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in lookups]
         locators = await row_locators(conn, keyed)
         for g in keyed:
             out.append(
@@ -1079,6 +1084,7 @@ async def confirm_role(
             column=column_name,
         )
     check_role(role, key_space, separator)
+    await refuse_lookup(conn, table_id, column_name)
     await refuse_foreign_key(conn, table_id, column_name, term_id)
     await refuse_by_type(conn, table_id, column_name, role, key_space)
     if role == "alias":
@@ -1116,6 +1122,35 @@ async def confirm_role(
         ],
     )
     return term_id
+
+
+async def lookup_tables(conn: "Connection", table_ids: list[int]) -> dict[int, list[str]]:
+    """REQ-2281 (amended 2026-12-08, A TABLE THAT NEEDS A PARAMETER IS NOT AN ENTITY SOURCE): those
+    of ``table_ids`` that cannot be read without a parameter (REQ-1986), each with the parameters a
+    read must give. A build scans a source whole, so such a table mines no names: it is a lookup,
+    a way to fetch one known record, never an entity source."""
+    return await tables_requiring_parameters(conn, table_ids)
+
+
+async def refuse_lookup(conn: "Connection", table_id: int, column_name: str) -> None:
+    """Refuse, naming the table and its parameters, a role on a column of a table that cannot be
+    read without a parameter (:func:`lookup_tables`): an entity build never reads it."""
+    required = (await lookup_tables(conn, [table_id])).get(table_id)
+    if required:
+        table = (
+            await conn.execute_core(
+                select(registered_tables.c.table_name).where(registered_tables.c.id == table_id)
+            )
+        ).scalar_one()
+        raise EntityRefused(
+            f"Table {table!r} cannot be read without {', '.join(required)}, so column "
+            f"{column_name!r} is a lookup, not an entity source",
+            "entity.table_requires_parameters",
+            tableId=table_id,
+            table=table,
+            column=column_name,
+            parameters=", ".join(required),
+        )
 
 
 async def remove_role(conn: "Connection", table_id: int, column_name: str) -> bool:

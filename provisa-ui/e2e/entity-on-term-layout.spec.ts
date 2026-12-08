@@ -47,6 +47,7 @@ const DETAIL = {
   // REQ-2281 (amended 2026-12-07): a term grounding no table gives its entity no attributes.
   attributes: [],
   groundings: [],
+  lookups: [],
   hidden_groundings: 0,
   kinds: [],
   aliases: [],

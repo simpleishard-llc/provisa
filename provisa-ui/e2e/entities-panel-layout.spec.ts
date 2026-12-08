@@ -84,6 +84,7 @@ const DETAIL = {
     },
   ],
   groundings: PARTY.sources.map(grounding),
+  lookups: [],
   hidden_groundings: 1,
   aliases: [
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },

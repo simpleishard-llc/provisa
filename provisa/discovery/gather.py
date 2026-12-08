@@ -224,12 +224,16 @@ def _read_from_stored_rows(state: Any, ids: Sequence[int]) -> set[int]:
     return {i for i in ids if frozen_parameter_filters(state, [i])}
 
 
-async def tables_never_read(state: Any, conn: "Connection", ids: Sequence[int]) -> set[int]:
-    """Those of ``ids`` discovery never reads (REQ-1986): each requires a parameter, from its
-    registered columns, and its rows are not kept for good. Their suggestions were found on
-    reduced information."""
+async def tables_requiring_parameters(
+    conn: "Connection", ids: Sequence[int]
+) -> dict[int, list[str]]:
+    """Those of ``ids`` that require a parameter (REQ-1986), from their registered columns, each
+    with the parameters a read must give (:func:`required_parameters`): the one test of whether a
+    table can be read without a parameter."""
     from provisa.core.schema_org import table_columns as tc
 
+    if not ids:
+        return {}
     rows = (
         await conn.execute_core(
             select(
@@ -238,10 +242,23 @@ async def tables_never_read(state: Any, conn: "Connection", ids: Sequence[int]) 
                 tc.c.native_filter_type,
                 tc.c.native_filter_required,
                 tc.c.required_by_steward,
-            ).where(tc.c.table_id.in_(sorted(set(ids))))
+            )
+            .where(tc.c.table_id.in_(sorted(set(ids))))
+            .order_by(tc.c.table_id, tc.c.column_name)
         )
     ).fetchall()
-    requiring = {int(r.table_id) for r in rows if required_parameters([dict(r._mapping)])}
+    columns: dict[int, list[dict]] = {}
+    for r in rows:
+        columns.setdefault(int(r.table_id), []).append(dict(r._mapping))
+    found = {t: required_parameters(cs) for t, cs in columns.items()}
+    return {t: names for t, names in found.items() if names}
+
+
+async def tables_never_read(state: Any, conn: "Connection", ids: Sequence[int]) -> set[int]:
+    """Those of ``ids`` discovery never reads (REQ-1986): each requires a parameter, from its
+    registered columns, and its rows are not kept for good. Their suggestions were found on
+    reduced information."""
+    requiring = set(await tables_requiring_parameters(conn, ids))
     return requiring - _read_from_stored_rows(state, sorted(requiring))
 
 

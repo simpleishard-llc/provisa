@@ -143,12 +143,24 @@ export interface IdentifierKind {
   numeric: boolean;
 }
 
+/** REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter, so is never an
+ * entity source: the parameters it needs and its grounded columns. */
+export interface GroundingLookup {
+  table_id: number;
+  table_name: string;
+  domain_id: string;
+  parameters: string[];
+  columns: { column_name: string; term_id: number; term_name: string; data_type: string | null }[];
+}
+
 /** A term's groundings with their roles, and whether it is an entity already. */
 export interface TermGroundings {
   term_id: number;
   /** The entity the term is, or null. */
   entity: string | null;
   groundings: TermGrounding[];
+  /** Tables that need a parameter: listed, never sources. */
+  lookups: GroundingLookup[];
   hidden_groundings: number;
   /** The identifier kinds a grounding's kind is chosen from. */
   kinds: IdentifierKind[];
@@ -250,6 +262,8 @@ export interface EntityDetail extends EntitySummary {
   /** REQ-2281 (amended 2026-12-07): none for an entity whose term is a Property or a Concept. */
   attributes: EntityAttribute[];
   groundings: TermGrounding[];
+  /** Tables that need a parameter: listed, never sources. */
+  lookups: GroundingLookup[];
   hidden_groundings: number;
   /** The identifier kinds a grounding's kind is chosen from. */
   kinds: IdentifierKind[];

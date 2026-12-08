@@ -474,6 +474,9 @@ async def _term_listing(
     # The entity a foreign key references: the term's, named after it (store.create_entity).
     referenced = entity or await groundings.term_name(conn, term_id)
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
+    # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is no source;
+    # its columns are listed under lookups, labelled with the parameters it needs.
+    needs = await groundings.lookup_tables(conn, sorted({r["table_id"] for r in shown}))
 
     def reference(r: dict) -> dict | None:
         fk = fks.get((r["table_id"], r["column_name"]))
@@ -482,10 +485,42 @@ async def _term_listing(
     return {
         "term_id": term_id,
         "entity": entity,
-        "groundings": [_grounding_row(r, entity, reference(r)) for r in shown],
+        "groundings": [
+            _grounding_row(r, entity, reference(r)) for r in shown if r["table_id"] not in needs
+        ],
+        "lookups": _lookups(shown, needs),
         "kinds": await groundings.known_kinds(conn),
         "hidden_groundings": len(rows) - len(shown),
     }
+
+
+def _lookups(rows: list[dict], needs: dict[int, list[str]]) -> list[dict]:
+    """REQ-2281 (amended 2026-12-08): each table among ``rows`` that cannot be read without a
+    parameter, with the parameters it needs and its grounded columns: a way to fetch one known
+    record, not to find records."""
+    by_table: dict[int, dict] = {}
+    for r in rows:
+        if r["table_id"] not in needs:
+            continue
+        table = by_table.setdefault(
+            r["table_id"],
+            {
+                "table_id": r["table_id"],
+                "table_name": r["table_name"],
+                "domain_id": r["domain_id"],
+                "parameters": needs[r["table_id"]],
+                "columns": [],
+            },
+        )
+        table["columns"].append(
+            {
+                "column_name": r["column_name"],
+                "term_id": r["term_id"],
+                "term_name": r["term_name"],
+                "data_type": r["data_type"],
+            }
+        )
+    return list(by_table.values())
 
 
 @router.get("/terms/{term_id}/groundings")
@@ -691,6 +726,7 @@ async def get_entity(request: Request, name: str) -> dict:
         **_feeding(columns, allowed),
         **_attributes(columns, allowed),
         "groundings": listing["groundings"],
+        "lookups": listing["lookups"],
         "hidden_groundings": listing["hidden_groundings"],
         "kinds": listing["kinds"],
         "can_edit": _is_steward(request),

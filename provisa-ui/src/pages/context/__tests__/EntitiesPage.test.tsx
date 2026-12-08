@@ -192,6 +192,7 @@ const detail = (canEdit: boolean): EntityDetail => ({
     },
   ],
   groundings: [EMAIL, NAME, PENDING],
+  lookups: [],
   hidden_groundings: 1,
   kinds: [{ id: "email_address", label: "Email address", numeric: false }],
   aliases: [{ alias: "noreply@x.com", canonical: null, negative: true, reason: "system" }],

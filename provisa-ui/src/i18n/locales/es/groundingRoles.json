@@ -25,6 +25,9 @@
     "referencesHelp": "Una clave foránea: hace referencia a la fila del hub de la entidad mediante su relación y no toma ningún rol.",
     "noGroundings": "El término no está anclado en ninguna columna que pueda leer.",
     "noSuggestion": "ningún rol",
+    "lookupsTitle": "Búsquedas",
+    "lookupsNote": "Estas tablas no se pueden leer sin un parámetro, por lo que una construcción de entidades nunca las lee: cada una obtiene un registro conocido, no encuentra registros.",
+    "lookupNeeds": "Necesita {{parameters}}",
     "keyLocates": "Una clave de su tabla: localiza las filas de la tabla. Como clave autoritativa hace que la entidad sea con clave, un registro de entidad por fila."
   }
 }

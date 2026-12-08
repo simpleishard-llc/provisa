@@ -511,6 +511,27 @@ export function EntityPanel({
                 </Text>
               )}
             </PanelSection>
+            {/* REQ-2281 (amended 2026-12-08): tables that need a parameter, never sources. */}
+            {entity.lookups.length > 0 && (
+              <PanelSection
+                title={t("groundingRoles.lookupsTitle")}
+                description={t("groundingRoles.lookupsNote")}
+                data-testid="entity-lookups"
+              >
+                <List size="sm">
+                  {entity.lookups.map((l) => (
+                    <List.Item key={l.table_id} data-testid={`entity-lookup-${l.table_id}`}>
+                      {`${l.domain_id}.${l.table_name}`}{" "}
+                      <Text span fz="xs" c="dimmed">
+                        {l.columns.map((c) => c.column_name).join(", ")}
+                        {" · "}
+                        {t("groundingRoles.lookupNeeds", { parameters: l.parameters.join(", ") })}
+                      </Text>
+                    </List.Item>
+                  ))}
+                </List>
+              </PanelSection>
+            )}
             {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term. */}
             <PanelSection
               title={t("entitiesPage.attributesTitle")}

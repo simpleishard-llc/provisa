@@ -21,13 +21,15 @@
 // 2026-12-03: a text column may be an alias column stating the separator its values are split on;
 // an array column is an alias column read one alias per element, with no separator. Amended
 // 2026-12-03 (keyed entities): a table's key is offered the authoritative key, and choosing it
-// makes a keyed entity with no name or identifier grounding.
+// makes a keyed entity with no name or identifier grounding. Amended 2026-12-08: a table that
+// cannot be read without a parameter is listed under lookups, labelled with the parameters it
+// needs, and is never offered a role nor sent as a source.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, within } from "../../../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import type { GlossaryTermDetail } from "../../../api/glossary";
-import type { IdentifierKind, TermGrounding } from "../../../api/entities";
+import type { GroundingLookup, IdentifierKind, TermGrounding } from "../../../api/entities";
 
 const auth = vi.hoisted(() => ({ capabilities: ["glossary_read"], role: { id: "analyst" } }));
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => auth }));
@@ -99,10 +101,15 @@ const TEXT_KINDS: IdentifierKind[] = [
 ];
 const SSN: IdentifierKind = { id: "us_ssn", label: "US SSN", numeric: true };
 
-const listing = (groundings: TermGrounding[], kinds: IdentifierKind[] = TEXT_KINDS) => ({
+const listing = (
+  groundings: TermGrounding[],
+  kinds: IdentifierKind[] = TEXT_KINDS,
+  lookups: GroundingLookup[] = [],
+) => ({
   term_id: 7,
   entity: null,
   groundings,
+  lookups,
   hidden_groundings: 1,
   kinds,
   can_create: true,
@@ -447,6 +454,39 @@ describe("TermEntityAction", () => {
           key_space: null,
           separator: null,
         },
+      ],
+    });
+  });
+
+  it("lists a table that needs a parameter under lookups, never as a source", async () => {
+    const lookup: GroundingLookup = {
+      table_id: 9,
+      table_name: "get_user_by_name",
+      domain_id: "pet-store",
+      parameters: ["username"],
+      columns: [
+        { column_name: "username", term_id: 7, term_name: "party", data_type: "varchar" },
+        { column_name: "email", term_id: 7, term_name: "party", data_type: "varchar" },
+      ],
+    };
+    api.fetchTermGroundings.mockResolvedValue(listing([NAME], TEXT_KINDS, [lookup]));
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const field = await screen.findByTestId("term-entity-lookup-9");
+    expect(field).toHaveValue("username, email");
+    expect(screen.getByText("pet-store.get_user_by_name")).toBeInTheDocument();
+    expect(screen.getByText("Needs username")).toBeInTheDocument();
+    expect(screen.getByText("Lookups")).toBeInTheDocument();
+    expect(screen.queryByTestId("term-entity-role-9.username")).toBeNull();
+    expect(screen.queryByTestId("term-entity-role-9.email")).toBeNull();
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith({
+      term_id: 7,
+      kind: "resolved",
+      sources: [
+        { table_id: 1, column_name: "full_name", role: "name", key_space: null, separator: null },
       ],
     });
   });

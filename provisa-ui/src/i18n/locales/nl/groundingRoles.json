@@ -25,6 +25,9 @@
     "referencesHelp": "Een refererende sleutel: verwijst via zijn relatie naar de hubrij van de entiteit en krijgt geen rol.",
     "noGroundings": "De term is verankerd in geen enkele kolom die u kunt lezen.",
     "noSuggestion": "geen rol",
+    "lookupsTitle": "Opzoekingen",
+    "lookupsNote": "Deze tabellen kunnen niet zonder parameter worden gelezen, dus een entiteitsbuild leest ze nooit: elk haalt één bekend record op, het vindt geen records.",
+    "lookupNeeds": "Vereist {{parameters}}",
     "keyLocates": "Een sleutel van zijn tabel: hij lokaliseert de rijen van de tabel. Als gezaghebbende sleutel maakt hij de entiteit gesleuteld, één entiteitsrecord per rij."
   }
 }

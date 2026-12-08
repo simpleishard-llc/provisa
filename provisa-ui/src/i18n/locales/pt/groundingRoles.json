@@ -25,6 +25,9 @@
     "referencesHelp": "Uma chave estrangeira: referencia a linha do hub da entidade pelo seu relacionamento e não assume nenhum papel.",
     "noGroundings": "O termo não está ancorado em nenhuma coluna que você possa ler.",
     "noSuggestion": "nenhum papel",
+    "lookupsTitle": "Consultas",
+    "lookupsNote": "Estas tabelas não podem ser lidas sem um parâmetro, por isso uma construção de entidades nunca as lê: cada uma obtém um registro conhecido, não encontra registros.",
+    "lookupNeeds": "Requer {{parameters}}",
     "keyLocates": "Uma chave da sua tabela: localiza as linhas da tabela. Como chave autoritativa torna a entidade com chave, um registro de entidade por linha."
   }
 }
