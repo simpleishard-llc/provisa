@@ -793,6 +793,16 @@ def _decompose(  # noqa: C901 -- allow-complex: one branch per projected kind, a
                     }
                     for c in block_own.get("canonical") or []
                 ]
+                # REQ-2281 (amended 2026-12-08): an alias list's table by its path; a block that
+                # states none takes the column's schema default, no lists.
+                if "alias_lists" in block_own:
+                    block_own["alias_lists"] = [
+                        {
+                            "table_id": resolve_table(a["table"], path, "alias list"),
+                            **{k: v for k, v in a.items() if k != "table"},
+                        }
+                        for a in block_own["alias_lists"]
+                    ]
                 rows["entities"].append({**block_own, "name": name, "term_id": gid})
                 for alias in block_nested["aliases"]:
                     rows["entity_aliases"].append({**alias, "entity": name})

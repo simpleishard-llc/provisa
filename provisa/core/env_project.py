@@ -440,6 +440,12 @@ async def project(conn: "Connection", schema: str) -> dict[str, dict[str, Any]]:
             {"table": paths[int(c["table_id"])], "column_name": c["column_name"]}
             for c in row["canonical"] or []
         ]
+        # REQ-2281 (amended 2026-12-08): an alias list names its table by its path, as a canonical
+        # source does, never by its serial.
+        block["alias_lists"] = [
+            {"table": paths[int(a["table_id"])], **{k: v for k, v in a.items() if k != "table_id"}}
+            for a in row["alias_lists"]
+        ]
         block["aliases"] = [
             {k: v for k, v in entity("entity_aliases", a).items() if k != "entity"}
             for a in sorted(aliases_by_entity.get(row["name"], []), key=lambda a: a["alias"])

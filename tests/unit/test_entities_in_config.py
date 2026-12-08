@@ -663,3 +663,188 @@ async def test_an_environment_tree_carries_a_delimited_alias_separator_and_a_dep
     await deploy_tree(db, "default", None, tree, ref="test")
     async with _store(control_plane, monkeypatch) as conn:
         assert await _separators(conn) == {"full_name": None, "nicknames": ";"}
+
+
+# --- alias lists ----------------------------------------------------------------------------------
+
+#: REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
+#: SCORE): two lists of the sales nicknames table, one scored with a cutoff.
+ALIAS_LISTS: list[dict[str, Any]] = [
+    {
+        "canonical": "sales.nicknames.given",
+        "alias": "sales.nicknames.nickname",
+        "score": "sales.nicknames.confidence",
+        "cutoff": 0.8,
+    },
+    {"canonical": "sales.nicknames.given", "alias": "sales.nicknames.short"},
+]
+
+
+def _list_raw(alias_lists: list[dict[str, Any]]) -> dict[str, Any]:
+    """A configuration whose ``party`` entity is the customers' full name with ``alias_lists``,
+    the sales domain holding a nicknames table (given, nickname, short and a numeric confidence)."""
+    raw = _raw({"groundings": [ENTITY["groundings"][2]], "alias_lists": alias_lists})
+    nicknames = _table("sales", "nicknames", ["given", "nickname", "short"])
+    nicknames["columns"].append({"name": "confidence", "data_type": "numeric", "visible_to": ["r"]})
+    raw["tables"].append(nicknames)
+    return raw
+
+
+async def _table_id(conn, name: str) -> int:
+    return int(
+        (
+            await conn.execute_core(
+                select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+            )
+        ).scalar_one()
+    )
+
+
+async def test_a_declared_alias_list_is_stored_written_back_and_a_reapply_holds(
+    control_plane, monkeypatch
+):
+    from provisa.core.store_config import store_model, with_store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        raw = _list_raw(ALIAS_LISTS)
+        await _apply(conn, raw)
+        nicknames = await _table_id(conn, "nicknames")
+        stored = [
+            {
+                "table_id": nicknames,
+                "canonical_column": "given",
+                "alias_column": "nickname",
+                "score_column": "confidence",
+                "cutoff": 0.8,
+            },
+            {
+                "table_id": nicknames,
+                "canonical_column": "given",
+                "alias_column": "short",
+                "score_column": None,
+                "cutoff": None,
+            },
+        ]
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["alias_lists"] == stored
+        model = await store_model(conn)
+        [block] = _blocks(model)
+        assert block["alias_lists"] == ALIAS_LISTS
+        await _apply(conn, with_store_model(raw, model))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["alias_lists"] == stored
+        assert _blocks(await store_model(conn)) == [block]
+
+
+async def test_a_reapply_declaring_no_alias_list_clears_them(control_plane, monkeypatch):
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _list_raw(ALIAS_LISTS))
+        await _apply(conn, _list_raw([]))
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["alias_lists"] == []
+
+
+@pytest.mark.parametrize(
+    ("alias_list", "named"),
+    [
+        (
+            {"canonical": "sales.nowhere.given", "alias": "sales.nicknames.nickname"},
+            "entity 'party': No column 'sales.nowhere.given' you can read",
+        ),
+        (
+            {"canonical": "sales.nicknames.given", "alias": "sales.customers.tier"},
+            "entity 'party': An alias list's columns are of one table",
+        ),
+        (
+            {"canonical": "sales.nicknames.given", "alias": "sales.nicknames.given"},
+            "entity 'party': Column 'sales.nicknames.given' cannot be its own canonical column",
+        ),
+        (
+            {
+                "canonical": "sales.nicknames.given",
+                "alias": "sales.nicknames.nickname",
+                "score": "sales.nicknames.short",
+            },
+            "entity 'party': Score column 'sales.nicknames.short' is .*, not numeric",
+        ),
+        (
+            {
+                "canonical": "sales.nicknames.given",
+                "alias": "sales.nicknames.nickname",
+                "cutoff": 0.5,
+            },
+            "entity 'party': A cutoff needs a score column",
+        ),
+        (
+            {
+                "canonical": "sales.nicknames.given",
+                "alias": "sales.nicknames.nickname",
+                "score": "sales.nicknames.confidence",
+                "cutoff": 1.5,
+            },
+            "entity 'party': A cutoff is a score from 0 to 1",
+        ),
+    ],
+)
+async def test_an_alias_list_the_store_refuses_is_refused_by_name(
+    control_plane, monkeypatch, alias_list, named
+):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match=named):
+            await _apply(conn, _list_raw([alias_list]))
+
+
+async def test_an_alias_list_declared_twice_is_refused_by_name(control_plane, monkeypatch):
+    async with _store(control_plane, monkeypatch) as conn:
+        with pytest.raises(ValueError, match="entity 'party': Alias list 'short' of 'given'"):
+            await _apply(conn, _list_raw([ALIAS_LISTS[1], ALIAS_LISTS[1]]))
+
+
+async def test_an_environment_tree_carries_an_alias_list_by_its_table_path_and_a_deploy_writes_it_back(
+    control_plane, monkeypatch
+):
+    from sqlalchemy import delete
+
+    from provisa.core.env_deploy import deploy_tree
+    from provisa.core.env_project import project
+    from provisa.core.schema_org import entities, entity_aliases
+    from provisa.core.store_config import store_model
+
+    async with _store(control_plane, monkeypatch) as conn:
+        await _apply(conn, _list_raw(ALIAS_LISTS))
+        written = _blocks(await store_model(conn))
+        held = (await store.get_entity(conn, "party") or {})["alias_lists"]
+        tree = await project(conn, "org_default")
+    [body] = tree["terms/party.yaml"]["entity"]
+    # Its table by its path, never its serial.
+    assert body["alias_lists"] == [
+        {
+            "table": "sales/tables/nicknames.yaml",
+            "canonical_column": "given",
+            "alias_column": "nickname",
+            "score_column": "confidence",
+            "cutoff": 0.8,
+        },
+        {
+            "table": "sales/tables/nicknames.yaml",
+            "canonical_column": "given",
+            "alias_column": "short",
+            "score_column": None,
+            "cutoff": None,
+        },
+    ]
+
+    db = control_plane.org()
+    async with db.acquire() as conn:
+        await conn.execute_core(delete(entity_aliases))
+        await conn.execute_core(delete(entity_groundings))
+        await conn.execute_core(delete(entities))
+    await deploy_tree(db, "default", None, tree, ref="test")
+    async with _store(control_plane, monkeypatch) as conn:
+        entity = await store.get_entity(conn, "party")
+        assert entity is not None
+        assert entity["alias_lists"] == held
+        assert _blocks(await store_model(conn)) == written

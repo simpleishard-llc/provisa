@@ -1061,6 +1061,20 @@ class EntityNegativeAliasConfig(BaseModel):  # REQ-2281
     reason: str
 
 
+class EntityAliasListConfig(BaseModel):  # REQ-2281 (amended 2026-12-08, ALIAS LISTS)
+    """An alias list: a canonical and an alias column of one table, by address
+    (``domain.table.column``), with an optional numeric score column of the same table and a cutoff
+    from 0 to 1 below which a row gives no alias. Checked by
+    :func:`provisa.entities.store.check_alias_lists`, as the admin API's are."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    canonical: str
+    alias: str
+    score: str | None = None
+    cutoff: float | None = None
+
+
 class EntityBlockConfig(
     BaseModel
 ):  # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM)
@@ -1093,6 +1107,9 @@ class EntityBlockConfig(
     # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule chosen per
     # attribute (attribute name: rule); an attribute left out is chosen most_complete.
     attribute_survivorship: dict[str, str] = Field(default_factory=dict)
+    # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
+    # SCORE): the entity's alias lists, in order.
+    alias_lists: list[EntityAliasListConfig] = Field(default_factory=list)
 
 
 class GlossaryTermConfig(BaseModel):  # REQ-1641

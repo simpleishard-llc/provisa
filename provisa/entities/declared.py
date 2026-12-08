@@ -14,8 +14,8 @@ TERM): an entity as a configuration declares it, the entity block of its class t
 
 Writing goes through the functions the admin API calls -- :func:`groundings.move_grounding`,
 :func:`groundings.confirm_role`, :func:`store.create_entity`, :func:`store.update_entity`,
-:func:`store.add_alias`, :func:`store.add_negative_alias` -- so a configuration and a steward edit
-one model under the same refusals. A refusal is raised as a ``ValueError`` naming the entity, as
+:func:`store.add_alias`, :func:`store.add_negative_alias`, :func:`store.check_alias_lists` -- so a
+configuration and a steward edit one model under the same refusals. A refusal is raised as a ``ValueError`` naming the entity, as
 every other configuration section's is.
 
 Reading is the inverse: what :func:`declare` writes, as the configuration states it -- a table by
@@ -209,6 +209,11 @@ async def declare(conn: "Connection", term: str, decl: "EntityBlockConfig") -> s
             canonical=await _canonical(conn, entity, decl),
             closed=decl.closed,
             attribute_survivorship=decl.attribute_survivorship,
+            # REQ-2281 (amended 2026-12-08): checked as the admin API checks a steward's, a
+            # configuration reaching every domain.
+            alias_lists=await store.check_alias_lists(
+                conn, entity, [a.model_dump() for a in decl.alias_lists], None
+            ),
         )
         for alias in decl.aliases:
             await store.add_alias(conn, entity, alias.alias, canonical=alias.canonical, by=None)
@@ -249,6 +254,30 @@ async def _confirmed(
         if r.role not in SUPERSEDED_ROLES
         and (r.term_id in term_ids or (r.table_id, r.column_name) in owned)
     ]
+
+
+async def _alias_lists(conn: "Connection", entity: dict) -> list[dict[str, Any]]:
+    """The entity's alias lists as a configuration declares them: each column by its address
+    (``domain.table.column``), as :func:`store.check_alias_lists` reads it."""
+    places = await store.alias_list_places(conn, entity["alias_lists"])
+    out: list[dict[str, Any]] = []
+    for a in entity["alias_lists"]:
+        place = places.get(int(a["table_id"]))
+        if place is None:
+            raise ValueError(
+                f"entity {entity['name']!r}: an alias list names table {a['table_id']}, which no "
+                "registration holds"
+            )
+        table = f"{place.domain_id}.{place.table_name}"
+        out.append(
+            {
+                "canonical": f"{table}.{a['canonical_column']}",
+                "alias": f"{table}.{a['alias_column']}",
+                "score": None if a["score_column"] is None else f"{table}.{a['score_column']}",
+                "cutoff": a["cutoff"],
+            }
+        )
+    return out
 
 
 async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dict[str, Any]]:
@@ -312,6 +341,7 @@ async def declared(conn: "Connection", name_of: dict[int, str]) -> dict[int, dic
                 block_size_limit=entity["block_size_limit"],
                 closed=bool(entity["closed"]),
                 attribute_survivorship=entity["attribute_survivorship"],
+                alias_lists=await _alias_lists(conn, entity),
             )
         )
         out[int(entity["term_id"])] = decl.model_dump(exclude_defaults=True)
