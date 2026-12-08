@@ -15,7 +15,9 @@
 // suggested from its column, to confirm as the entity's sources. The server refuses a term with no
 // name or identifier grounding, and the dialog shows its reason. Amended 2026-12-03 (keyed
 // entities): a table's key is offered the role "authoritative key"; choosing it saves a keyed
-// entity, which needs no name or identifier grounding.
+// entity, which needs no name or identifier grounding. An identifier's kind with no rules the
+// requirement states (only lei and email_address have them) asks for its normalization rules, and
+// Save is blocked until they are picked: the entity declares them.
 
 import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -26,6 +28,7 @@ import type { GlossaryTermDetail } from "../../api/glossary";
 import {
   createEntity,
   fetchTermGroundings,
+  type EntityRule,
   type GroundingRoleChoice,
   type TermGroundings,
 } from "../../api/entities";
@@ -36,6 +39,8 @@ import { FormField, FormFooter, FormLayout } from "../form/FormLayout";
 import { detailHref } from "../list/useDetailParam";
 import { ModalLayout } from "../modal/ModalLayout";
 import { GroundingRolesFields } from "../entities/GroundingRolesFields";
+import { IdentifierRulesFields } from "../entities/IdentifierRulesFields";
+import { chosenKinds, hasStatedRules, useKindRulesRequired } from "../entities/identifierRules";
 import { cleanChoice, groundingKey, initialChoice, kindOf } from "../entities/groundingChoice";
 
 export function TermEntityAction({ term }: { term: GlossaryTermDetail }) {
@@ -109,6 +114,10 @@ function MakeEntityForm({
   const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>({});
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // REQ-2281: the rules picked for each identifier kind the requirement states none for.
+  const [kindRules, setKindRules] = useState<Record<string, string[]>>({});
+  const unstated = chosenKinds(Object.values(choices)).filter((k) => !hasStatedRules(k));
+  const required = useKindRulesRequired(unstated, kindRules);
 
   useEffect(() => {
     fetchTermGroundings(termId)
@@ -124,6 +133,7 @@ function MakeEntityForm({
   const save = async () => {
     // Save is offered only once the groundings are read.
     if (listing === null) return;
+    if (!required.validate()) return;
     setSaving(true);
     setProblem(null);
     try {
@@ -136,7 +146,22 @@ function MakeEntityForm({
       // REQ-2281 (amended 2026-12-03): an authoritative key makes the entity keyed, saved with no
       // name or identifier grounding.
       const kind = kindOf(listing.groundings.map((g) => choices[groundingKey(g)] ?? null));
-      const { name } = await createEntity({ term_id: termId, kind, sources });
+      const { name } = await createEntity({
+        term_id: termId,
+        kind,
+        sources,
+        // Every chosen kind without stated rules has its rules picked (required.validate above);
+        // the stated kinds keep the requirement's.
+        ...(unstated.length > 0
+          ? {
+              normalization: {
+                identifier: Object.fromEntries(
+                  unstated.map((k) => [k, kindRules[k] as EntityRule[]]),
+                ),
+              },
+            }
+          : {}),
+      });
       onMade(name);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -163,6 +188,15 @@ function MakeEntityForm({
           kinds={listing.kinds}
           choices={choices}
           onChange={(key, choice) => setChoices((all) => ({ ...all, [key]: choice }))}
+          testPrefix="term-entity"
+        />
+      )}
+      {listing !== null && (
+        <IdentifierRulesFields
+          kinds={unstated}
+          rules={kindRules}
+          onChange={(kind, rules) => setKindRules((all) => ({ ...all, [kind]: rules }))}
+          required={required}
           testPrefix="term-entity"
         />
       )}

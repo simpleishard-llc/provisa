@@ -1498,3 +1498,75 @@ async def test_refreshing_an_entity_the_store_refuses_answers_the_refusal(
         await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert (refused.value.status_code, refused.value.code) == (400, code)
     assert refused.value.params == params
+
+
+async def test_making_an_entity_with_an_identifier_kind_without_rules_is_refused_by_name(plane):
+    """REQ-2281: only lei and email_address have stated rules; any other identifier kind's rules
+    are the entity's to declare, so a make that declares none is refused before anything is
+    written, naming the kind."""
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "sources": [
+            {
+                "table_id": ids["customers"],
+                "column_name": "email",
+                "role": "identifier",
+                "key_space": "e164_phone",
+            },
+        ],
+    }
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    assert (refused.value.status_code, refused.value.code) == (
+        400,
+        "entity.identifier_kind_without_rules",
+    )
+    assert refused.value.params["kind"] == "e164_phone"
+    async with appmod.state.model_db.acquire() as conn:
+        stored = (await conn.execute_core(select(entities_t.c.name))).fetchall()
+        [kind] = [
+            g["key_space"]
+            for g in await groundings.entity_groundings_of(conn, term_id)
+            if g["table_id"] == ids["customers"]
+        ]
+    assert stored == [] and kind == "email_address"
+    declared = {**body, "normalization": {"identifier": {"e164_phone": ["e164"]}}}
+    assert await entities_router.create_entity(_request("crm_steward", declared)) == {  # type: ignore[arg-type]
+        "name": "party"
+    }
+
+
+async def test_an_update_dropping_an_identifier_kinds_rules_is_refused_by_name(plane):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "normalization": {"identifier": {"e164_phone": ["e164"]}},
+        "sources": [
+            {
+                "table_id": ids["customers"],
+                "column_name": "email",
+                "role": "identifier",
+                "key_space": "e164_phone",
+            },
+        ],
+    }
+    await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    with pytest.raises(ApiError) as refused:
+        await entities_router.update_entity(
+            _request("entity_steward", {"normalization": {"identifier": {}}}),  # type: ignore[arg-type]
+            "party",
+        )
+    assert refused.value.code == "entity.identifier_kind_without_rules"
+    assert refused.value.params["kind"] == "e164_phone"
+    async with appmod.state.model_db.acquire() as conn:
+        normalization = (
+            await conn.execute_core(
+                select(entities_t.c.normalization).where(entities_t.c.name == "party")
+            )
+        ).scalar_one()
+    assert normalization["identifier"] == {"e164_phone": ["e164"]}

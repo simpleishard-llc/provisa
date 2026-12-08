@@ -795,6 +795,19 @@ async def entity_references(request: Request, name: str) -> dict:
     }
 
 
+async def _refuse_kinds_without_rules(conn: "Connection", name: str) -> None:
+    """REQ-2281: refuse entity ``name`` as its make or edit stores it, inside the caller's
+    transaction, when an identifier grounding feeding it is of a kind with no rules: neither the
+    entity's own nor the requirement's (normalize.IDENTIFIER_KIND_RULES). The build would refuse
+    it the same way (Entity.rules_for), so it is refused here, by name, before anything is kept."""
+    built = await store.entity_for_build(conn, name)
+    entity = await store.get_entity(conn, name)
+    assert entity is not None  # entity_for_build refuses an entity that does not exist
+    for g in await groundings.entity_groundings_of(conn, int(entity["term_id"])):
+        if g["role"] == "identifier":
+            built.rules_for("identifier", g["key_space"])
+
+
 @router.post("")
 async def create_entity(request: Request) -> dict:
     """REQ-2281 (amended 2026-12-01): make the entity of a term, confirming the roles of the
@@ -853,6 +866,7 @@ async def create_entity(request: Request) -> dict:
                     kind=str(body.get("kind", "resolved")),
                     by=by,
                 )
+                await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc
@@ -897,6 +911,7 @@ async def update_entity(request: Request, name: str) -> dict:
                         body.get("attribute_survivorship")
                     ),
                 )
+                await _refuse_kinds_without_rules(c, name)
                 await _servable(c)
         except (EntityRefused, UnknownRule) as exc:
             raise _refused(exc) from exc

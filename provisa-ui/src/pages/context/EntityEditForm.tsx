@@ -15,7 +15,9 @@
 // order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
 // once in a domain where the steward may create relationships, else asked of that domain's
 // stewards as a request. Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): its attributes come from
-// its term and are not edited here; only the survivorship rule of each is chosen.
+// its term and are not edited here; only the survivorship rule of each is chosen. An identifier
+// kind with no rules the requirement states (only lei and email_address have them), held or newly
+// chosen, needs the entity's own: Save is blocked until they are picked.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -38,6 +40,8 @@ import {
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
+import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
+import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
 import {
   cleanChoice,
   groundingKey,
@@ -76,7 +80,7 @@ export function EntityEditForm({
   onSaved: (requested: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const kinds = identifierKinds(entity.groundings);
+  const heldKinds = identifierKinds(entity.groundings);
   // REQ-2281 (amended 2026-12-01): a part of the normalization the entity leaves out keeps the
   // requirement's rules, shown here as the field's starting value.
   const [nameRules, setNameRules] = useState<string[]>([
@@ -84,7 +88,7 @@ export function EntityEditForm({
   ]);
   const [kindRules, setKindRules] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(
-      kinds.map((k) => [
+      heldKinds.map((k) => [
         k,
         // The kind's own rules, else the requirement's for it; a kind it states none for has none.
         [...(entity.normalization.identifier?.[k] ?? IDENTIFIER_KIND_RULES[k] ?? [])],
@@ -116,6 +120,14 @@ export function EntityEditForm({
   );
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The kinds the entity compares once saved: those it holds (kept until the save, which may still
+  // withdraw them) and those newly chosen.
+  const kinds = [...new Set([...heldKinds, ...chosenKinds(Object.values(choices))])].sort();
+  // REQ-2281: a kind not yet in kindRules starts at the requirement's rules for it, none when it
+  // states none (as the held kinds start above).
+  const rulesOf = (k: string) => kindRules[k] ?? [...(IDENTIFIER_KIND_RULES[k] ?? [])];
+  const shownRules = Object.fromEntries(kinds.map((k) => [k, rulesOf(k)]));
+  const required = useKindRulesRequired(kinds, shownRules);
 
   // A canonical source is a name or identifier grounding. One in a domain the steward cannot
   // reach is kept in its place, unnamed.
@@ -147,11 +159,23 @@ export function EntityEditForm({
     ]),
   ].map((key) => ({ id: key, label: blockingKeyLabel(key, t) }));
   const ruleOptions = ENTITY_RULES.map((r) => ({ id: r, label: t(`entitiesPage.rule.${r}`) }));
+  const normalization = {
+    name: nameRules as EntityRule[],
+    identifier: Object.fromEntries(
+      Object.entries(shownRules).map(([k, rules]) => [k, rules as EntityRule[]]),
+    ),
+  };
 
   const save = async () => {
+    if (!required.validate()) return;
     setSaving(true);
     setProblem(null);
     try {
+      // A newly chosen identifier kind is refused by the role change unless the entity already
+      // has its rules: they are saved first.
+      if (kinds.some((k) => !heldKinds.includes(k))) {
+        await updateEntity(entity.name, { normalization });
+      }
       let requested = 0;
       for (const g of entity.groundings) {
         const key = groundingKey(g);
@@ -165,12 +189,7 @@ export function EntityEditForm({
         }
       }
       await updateEntity(entity.name, {
-        normalization: {
-          name: nameRules as EntityRule[],
-          identifier: Object.fromEntries(
-            Object.entries(kindRules).map(([k, rules]) => [k, rules as EntityRule[]]),
-          ),
-        },
+        normalization,
         disclosure,
         survivorship,
         fuzzy_threshold: thresholdOf(fuzzyThreshold),
@@ -203,17 +222,13 @@ export function EntityEditForm({
             onChange={setNameRules}
           />
         </FormField>
-        {kinds.map((kind) => (
-          <FormField key={kind} hint={t("entitiesPage.identifierRulesHelp")} size="long">
-            <MultiSelect
-              label={t("entitiesPage.identifierRulesLabel", { kind })}
-              ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
-              options={ruleOptions}
-              value={kindRules[kind]}
-              onChange={(v) => setKindRules((all) => ({ ...all, [kind]: v }))}
-            />
-          </FormField>
-        ))}
+        <IdentifierRulesFields
+          kinds={kinds}
+          rules={shownRules}
+          onChange={(kind, v) => setKindRules((all) => ({ ...all, [kind]: v }))}
+          required={required}
+          testPrefix="entity-edit"
+        />
         <FieldGroup>
           <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
             <Select

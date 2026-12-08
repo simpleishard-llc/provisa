@@ -326,6 +326,8 @@ export const createEntity = (body: {
   term_id: number;
   kind: EntityKind;
   sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
+  /** REQ-2281: the rules of each identifier kind the requirement states none for. */
+  normalization?: EntityNormalization;
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 
 export const updateEntity = (

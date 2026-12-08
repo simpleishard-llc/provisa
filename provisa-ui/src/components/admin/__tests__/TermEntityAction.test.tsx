@@ -174,6 +174,35 @@ describe("TermEntityAction", () => {
     expect(navigate).toHaveBeenCalledWith("/context/entities?entity=party");
   });
 
+  it("asks for the rules of an identifier kind the requirement states none for, and blocks Save until picked", async () => {
+    // REQ-2281: only lei and email_address have stated rules; e164_phone's are the entity's.
+    api.createEntity.mockResolvedValue({ name: "party" });
+    const PHONE = grounding({
+      column_name: "phone",
+      suggested: { role: "identifier", key_space: "e164_phone" },
+    });
+    api.fetchTermGroundings.mockResolvedValue(listing([EMAIL, PHONE]));
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const form = await screen.findByTestId("term-entity-form");
+    expect(await within(form).findByTestId("term-entity-kind-rules-e164_phone")).toBeInTheDocument();
+    // email_address keeps the requirement's rules: it is not asked for.
+    expect(within(form).queryByTestId("term-entity-kind-rules-email_address")).toBeNull();
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).not.toHaveBeenCalled();
+    const rules = within(form).getByRole("textbox", { name: "e164_phone rules" });
+    expect(rules).toHaveAttribute("aria-invalid", "true");
+    await user.click(rules);
+    await user.click(screen.getByRole("option", { name: "Phone number (E.164)", hidden: true }));
+    await user.click(screen.getByTestId("term-entity-submit"));
+    expect(api.createEntity).toHaveBeenCalledWith(
+      expect.objectContaining({
+        normalization: { identifier: { e164_phone: ["e164"] } },
+      }),
+    );
+  });
+
   it("shows the server's reason when the term has no name or identifier grounding", async () => {
     api.createEntity.mockRejectedValue(
       new Error("Term 'party' has no name or identifier grounding to make an entity of"),
@@ -311,6 +340,9 @@ describe("TermEntityAction", () => {
       "Create kind tax_idnt",
     ]);
     await user.click(offered[1]);
+    // REQ-2281: a kind the requirement states no rules for asks for the entity's own.
+    await user.click(screen.getByRole("textbox", { name: "tax_idnt rules" }));
+    await user.click(screen.getByRole("option", { name: "Digits only", hidden: true }));
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({
       term_id: 7,
@@ -324,6 +356,7 @@ describe("TermEntityAction", () => {
           separator: null,
         },
       ],
+      normalization: { identifier: { tax_idnt: ["digits_only"] } },
     });
   });
 

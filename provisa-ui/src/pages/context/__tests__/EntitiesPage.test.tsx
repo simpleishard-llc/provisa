@@ -686,6 +686,89 @@ describe("EntitiesPage", () => {
     ).toBeInTheDocument();
   });
 
+  it("blocks Save until an identifier kind with no stated rules has rules picked (REQ-2281)", async () => {
+    // The maintainer's case: an entity made with e164_phone and no rules; only lei and
+    // email_address have rules the requirement states.
+    const PHONE = { ...EMAIL, column_name: "phone", key_space: "e164_phone" };
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue({ ...detail(true), groundings: [EMAIL, NAME, PHONE] });
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const rules = await screen.findByRole("textbox", { name: "e164_phone rules" });
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).not.toHaveBeenCalled();
+    expect(rules).toHaveAttribute("aria-invalid", "true");
+    await user.click(rules);
+    await user.click(
+      within(document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement)
+        .getByRole("option", { name: "Phone number (E.164)", hidden: true }),
+    );
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).toHaveBeenCalledWith(
+      "party",
+      expect.objectContaining({
+        normalization: {
+          name: ["trim", "fold_name"],
+          identifier: { e164_phone: ["e164"], email_address: ["trim", "lowercase"] },
+        },
+      }),
+    );
+  });
+
+  it("asks for a newly chosen identifier kind's rules and saves them before the role (REQ-2281)", async () => {
+    api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
+    api.fetchEntity.mockResolvedValue(detail(true));
+    api.updateEntity.mockResolvedValue({ name: "party" });
+    api.confirmGroundingRole.mockResolvedValue({});
+    const order: string[] = [];
+    api.updateEntity.mockImplementation(async () => {
+      order.push("update");
+      return { name: "party" };
+    });
+    api.confirmGroundingRole.mockImplementation(async () => {
+      order.push("role");
+      return {};
+    });
+    const user = userEvent.setup();
+    render(<EntitiesPage />, { initialEntries: ["/context/entities?entity=party"] });
+    await user.click(await screen.findByTestId("entity-edit-party"));
+    const role = await screen.findByTestId("entity-edit-role-2.holder");
+    await user.click(role);
+    const listbox = document.getElementById(role.getAttribute("aria-controls") ?? "");
+    await user.click(
+      within(listbox as HTMLElement).getByRole("option", { name: "Identifier", hidden: true }),
+    );
+    const kind = screen.getByTestId("entity-edit-kind-2.holder");
+    await user.type(kind, "e164_phone");
+    await user.click(kind);
+    const kinds = document.getElementById(kind.getAttribute("aria-controls") ?? "");
+    await user.click(
+      within(kinds as HTMLElement).getByRole("option", {
+        name: "Create kind e164_phone",
+        hidden: true,
+      }),
+    );
+    const rules = await screen.findByRole("textbox", { name: "e164_phone rules" });
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    expect(api.updateEntity).not.toHaveBeenCalled();
+    await user.click(rules);
+    await user.click(
+      within(document.getElementById(rules.getAttribute("aria-controls") ?? "") as HTMLElement)
+        .getByRole("option", { name: "Phone number (E.164)", hidden: true }),
+    );
+    await user.click(screen.getByTestId("entity-edit-submit"));
+    await screen.findByText(/Saved/);
+    expect(order).toEqual(["update", "role", "update"]);
+    expect(api.updateEntity).toHaveBeenNthCalledWith(1, "party", {
+      normalization: {
+        name: ["trim", "fold_name"],
+        identifier: { e164_phone: ["e164"], email_address: ["trim", "lowercase"] },
+      },
+    });
+  });
+
   it("lets a steward reverse an exclusion only with a reason", async () => {
     api.fetchEntities.mockResolvedValue({ can_create: true, entities: [PARTY] });
     api.fetchEntity.mockResolvedValue(detail(true));
