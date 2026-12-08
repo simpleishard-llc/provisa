@@ -83800,7 +83800,7 @@
     that lags a future DuckDB release gets its own reader decision. (Amended 2026-11-10, MOTHERDUCK''S REGION
     IS ON ITS FORM:) Maintainer 2026-11-10: a MotherDuck source states its region on its form (a select
     of MotherDuck''s regions); the Postgres endpoint its replicas land through is derived from it (pg.<region>-aws.motherduck.com).
-    A MotherDuck source without one is refused by name when it lands; there is no default region.'
+    A MotherDuck source without one is refused by name when it lands; there is no default region. (Amended 2026-12-07, accepted recommendation, A SHARE IS REFUSED:) A MotherDuck source whose database is a share (_share/... or md:_share/...) is refused at registration, and where a database held as a secret reference is resolved, by a message naming the source and the database: the Postgres endpoint opens one database alone (attach_mode=single), which refuses a share.'
   use_case: 'An analyst keeps shared reference tables in MotherDuck and a large local DuckDB file of event data; a join between them runs as one DuckDB statement under hybrid execution.'
   scenario: 'Given a MotherDuck source with a token, on the DuckDB engine
 
