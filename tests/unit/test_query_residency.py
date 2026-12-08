@@ -984,26 +984,30 @@ def node_in_us():
 async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built_here(
     wiring, plane, node_in_us
 ):
-    """REQ-1922: a table naming eu, whose engine (Snowflake) cannot read the source in place and
-    so keeps a replica of it, read on a us node: read only from that replica — refused by name
-    while it is not built, never built here by the read, never read live."""
-    from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
+    """REQ-1922, REQ-1921: a table naming eu, whose engine (Snowflake) cannot read the source in
+    place and so keeps a replica of it, read on a us node: read only from us's own replica in
+    eu -- its build requested in eu's store while it is not built, and waited for (here no wait:
+    the table's read wait is none, so the read answers that the build is running), never built
+    here by the read, never read live."""
+    from provisa.core.region_stores import ForeignRegion
 
     pets = _table("pets-db", "pets")
     pets.region = "eu"
+    pets.read_wait = 0
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     state.foreign_regions = {
         "eu": ForeignRegion(
             "eu", "postgresql://eu/db", plane, "snowflake", "postgresql://eu/db", "replicas"
         )
     }
-    with pytest.raises(HomeRegionUnavailable) as refused:
+    with pytest.raises(replica_state.ReplicaBuilding):
         await _ensure(state, {"pets-db"})
-    assert refused.value.code == "query.home_region_unavailable"
-    assert refused.value.params == {"table": "pets", "region": "eu"}
-    assert "is not built" in str(refused.value)
     assert wiring.built == [] and wiring.kicks == 0
-    assert await _record(plane, pets) is None
+    assert await _record(plane, pets) is None  # the table's own replica: none
+    us = replica_state.replica_key(*_key(pets), for_region="us")
+    async with plane.acquire() as conn:
+        requested = await replica_state.read(conn, us)
+    assert requested.build_state == replica_state.REQUESTED  # in eu's store, for eu to build
 
 
 @pytest.mark.asyncio
