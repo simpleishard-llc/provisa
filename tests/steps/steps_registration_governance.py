@@ -1720,7 +1720,7 @@ def _req417_metadata(shared_data):
     rs = HasuraRemoteSchema(
         name="countries_api",
         definition={
-            "url": "https://countries.trevorblades.com/",
+            "url": "https://countries.example.com/",
             "headers": [{"name": "X-Api-Key", "value": "secret"}],
             "forward_client_headers": True,
             "timeout_seconds": 60,
@@ -1749,7 +1749,7 @@ def _req417_then(shared_data):
     # URL preserved — on ``path``, the field a graphql_remote source's endpoint is read from at
     # runtime (app_loaders._load_graphql_remote_sources_from_db; REQ-1681). ``base_url`` is the
     # OpenAPI sources' field and stays unset for a remote GraphQL source.
-    assert src.path == "https://countries.trevorblades.com/"
+    assert src.path == "https://countries.example.com/"
     assert src.base_url is None
     assert src.mapping["headers"] == {"X-Api-Key": "secret"}  # headers/auth preserved
     assert src.mapping["forward_client_headers"] is True

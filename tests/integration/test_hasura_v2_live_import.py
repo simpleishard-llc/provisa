@@ -14,8 +14,8 @@ Hasura's own metadatautil sample (cli/internal/metadatautil/testdata/json/t1/met
 snake_case Chinook subset) is imported through the admin import surface against a seeded Postgres
 in the test stack, then queried through the data GraphQL endpoint as the sample's ``user`` role:
 the select permission's session-variable filter holds row by row, its column list holds field by
-field, the FK-declared relationships join, and the remote schema's landed table answers from the
-public countries API.
+field, the FK-declared relationships join, and the remote schema's landed table answers from a
+stand-in for the public countries API (tests/fixtures/countries_api) served by this module.
 """
 
 from __future__ import annotations
@@ -23,6 +23,8 @@ from __future__ import annotations
 import base64
 import os
 import re
+import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -36,7 +38,6 @@ pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
 SAMPLE = Path(__file__).resolve().parents[1] / "fixtures" / "hasura_v2_t1_metadata.json"
 SEED = Path(__file__).resolve().parents[1] / "fixtures" / "hasura_v2_t1_seed.sql"
 DB = "hasura_t1"
-COUNTRIES_URL = "https://countries.trevorblades.com/graphql"
 # The address this module's client serves the app at. The sample's action handler is
 # ``{{ACTION_BASE_URL}}/foo``, imported as ``${env:ACTION_BASE_URL}/foo``, and the import report
 # names the variable for the operator to set before applying; no test here calls the action.
@@ -66,10 +67,34 @@ async def seeded_pg(docker_postgres):
     return {"host": host, "port": port, "database": DB, "username": user, "password": password}
 
 
+@pytest.fixture(scope="module")
+def countries_url():
+    """The sample's remote schema endpoint: a stand-in for the public countries API, served here
+    for this module's run so the test reads no outside service."""
+    import uvicorn
+
+    from provisa.core.port_lease import lease_ports
+    from tests.fixtures.countries_api.server import app
+
+    (port,) = lease_ports(1)
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 30
+    while not server.started:
+        assert time.monotonic() < deadline, "countries stand-in did not start"
+        time.sleep(0.1)
+    try:
+        yield f"http://127.0.0.1:{port}/graphql"
+    finally:
+        server.should_exit = True
+        thread.join(timeout=10)
+
+
 @pytest_asyncio.fixture(scope="module", loop_scope="session")
-async def client(seeded_pg):
+async def client(seeded_pg, countries_url):
     os.environ.setdefault("PG_PASSWORD", "provisa")
-    os.environ["RS_ENV"] = COUNTRIES_URL
+    os.environ["RS_ENV"] = countries_url
     os.environ["ACTION_BASE_URL"] = APP_BASE_URL
     # The materialization store (PROVISA_MATERIALIZE_URL) is the test stack's Postgres, set by
     # tests/conftest.py after the isolated stack's port is allocated.
@@ -175,7 +200,7 @@ class TestLiveImport:
         assert by_id[2]["artist"]["name"] == "Accept"
         assert by_id[1]["artist"]["name"] == "AC/DC"
 
-    async def test_landed_remote_schema_answers_from_the_public_api(self, client):
+    async def test_landed_remote_schema_answers_from_the_countries_api(self, client):
         field = await _field(client, "countries", USER)
         body = await _data(client, f"{{ {field} {{ code name }} }}", USER)
         assert not body.get("errors"), body
