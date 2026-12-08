@@ -2372,15 +2372,23 @@ def pg_uses_pgbouncer(engine: Engine) -> bool:
 IDLE_TXN_TIMEOUT_MS = 60_000
 _IDLE_TXN_TIMEOUT_OPTION = f"-c idle_in_transaction_session_timeout={IDLE_TXN_TIMEOUT_MS}"
 
-#: The server advisory lock :func:`set_role_idle_txn_timeout` alters the role under ("PROVISA8").
+#: The server advisory lock :func:`set_role_session_defaults` alters the role under ("PROVISA8").
 ROLE_SETTING_LOCK_KEY = 0x50524F5649534138
 
 
-def set_role_idle_txn_timeout(source: "Engine | str") -> None:
+def set_role_session_defaults(source: "Engine | str") -> None:
     """REQ-2006: set ``idle_in_transaction_session_timeout`` as the signed-in control-plane role's
     own default, on the server (``ALTER ROLE CURRENT_USER SET``). It binds every session that role
     opens whatever the client path: a store behind PgBouncer, which refuses the ``options`` startup
-    parameter and multiplexes server connections, gets it on each server connection it opens. Taken
+    parameter and multiplexes server connections, gets it on each server connection it opens.
+
+    REQ-748: ``jit = off`` the same way. A plan over the control plane's views (the meta domain's
+    reports) costs far above ``jit_above_cost``, so a JIT-on server compiles thousands of
+    expressions for each statement, seconds a view, and slower than it runs them. The admin
+    terminal turns it off for its own transaction (metadata_settings.WITHOUT_JIT); the role's
+    default covers every other session that reads the views: the engine's attach of the control
+    plane, and a source on the same database under the same login, whose connection a statement
+    reading both runs on (federation.colocation). Taken
     on the server itself (:func:`control_plane_lock_connection`), so the statement never goes through
     PgBouncer. Idempotent; ``source`` is the store's engine or its URL.
 
@@ -2394,6 +2402,7 @@ def set_role_idle_txn_timeout(source: "Engine | str") -> None:
                 f"ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = {IDLE_TXN_TIMEOUT_MS}"
             )
         )
+        conn.execute(sa.text("ALTER ROLE CURRENT_USER SET jit = off"))
 
 
 _PGBOUNCER_OPTION = "provisa_use_pgbouncer"
