@@ -94,6 +94,7 @@ def test_no_tracked_trino_catalog_carries_a_store_credential():
 
 _VARS = (
     "PROVISA_PG_PASSWORD",
+    "PROVISA_SOURCE_PG_PASSWORD",
     "PROVISA_REDIS_PASSWORD",
     "PROVISA_MINIO_ROOT_PASSWORD",
     "PROVISA_GRAFANA_ADMIN_PASSWORD",

@@ -18,11 +18,19 @@ is how the demo keeps its org settings while everything else is rebuilt from con
 
 ``start`` ensures a ``provisa`` role + ``provisa`` database, applies ``db/init.sql``
 once, and prints the connection coordinates the backend needs as shell-eval lines
-(unix-socket host + port, and the role's password):
+(unix-socket host + port, the role's password, and the source login's password):
 
     PG_HOST=/Users/me/.provisa/control-pg
     PG_PORT=5432
     PG_PASSWORD=<the data directory's own>
+    PG_SOURCE_PASSWORD=<the data directory's own>
+
+The source login (REQ-2387). ``db/init.sql`` creates ``provisa_source``, the login the demo's
+PostgreSQL sources connect as, never the control plane's own. Its password is generated for the
+data directory too and kept in it (``provisa_source.password``, mode 600): ``start`` hands it to
+init.sql as ``PROVISA_SOURCE_PG_PASSWORD`` and sets it on the role at every start, as it does the
+control plane's. The launcher exports it as ``PROVISA_SOURCE_PG_PASSWORD``, which the demo config
+signs its sources in with.
 
 Who may connect. pgserver initialises every data directory with ``trust`` authentication. On
 macOS and Linux it listens on a unix socket alone, inside the data directory (mode 700), so only
@@ -75,6 +83,12 @@ class EmbeddedPostgresAsRoot(PermissionError):
 #: The roles' password, generated for the data directory and kept in it.
 PASSWORD_FILE = "provisa.password"
 
+#: The source login (REQ-2387): db/init.sql creates it; its password is the data directory's own.
+SOURCE_ROLE = "provisa_source"
+SOURCE_PASSWORD_FILE = "provisa_source.password"
+#: Where db/init.sql reads the source login's password from.
+SOURCE_PASSWORD_ENV = "PROVISA_SOURCE_PG_PASSWORD"
+
 
 def _refuse_root() -> None:
     if hasattr(os, "geteuid") and os.geteuid() == 0:
@@ -84,6 +98,40 @@ def _refuse_root() -> None:
 def _password(datadir: str) -> str | None:
     path = Path(datadir) / PASSWORD_FILE
     return path.read_text().strip() if path.exists() else None
+
+
+def source_password(datadir: str) -> str:
+    """The source login's password: the data directory's own, generated on its first start."""
+    path = Path(datadir) / SOURCE_PASSWORD_FILE
+    if path.exists():
+        return path.read_text().strip()
+    password = secrets.token_hex(24)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "w") as out:
+        out.write(password)
+    return password
+
+
+@contextmanager
+def _source_password_env(password: str) -> Iterator[None]:
+    """db/init.sql, run by psql as a subprocess, reads the source login's password from the
+    environment (``\\getenv``); this process's own environment is restored after."""
+    before = os.environ.get(SOURCE_PASSWORD_ENV)
+    os.environ[SOURCE_PASSWORD_ENV] = password
+    try:
+        yield
+    finally:
+        if before is None:
+            os.environ.pop(SOURCE_PASSWORD_ENV, None)
+        else:
+            os.environ[SOURCE_PASSWORD_ENV] = before
+
+
+def _set_source_password(srv, password: str) -> None:
+    """A data directory whose database has the source login keeps it signing in with the
+    directory's password (init.sql set it; a directory made before kept another). Idempotent."""
+    if "1" in srv.psql(f"SELECT 1 FROM pg_roles WHERE rolname='{SOURCE_ROLE}'"):
+        srv.psql(f"ALTER ROLE \"{SOURCE_ROLE}\" PASSWORD '{password}'")
 
 
 @contextmanager
@@ -202,7 +250,8 @@ def _ensure_connection_capacity(srv, datadir: str) -> None:
 def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
     """Ensure a persistent control-plane postgres with a ``provisa`` role and
     ``provisa`` database, apply ``init_sql`` once, and return ``(host, port, password)``
-    for an asyncpg connection (a unix socket, or TCP 127.0.0.1 on Windows)."""
+    for an asyncpg connection (a unix socket, or TCP 127.0.0.1 on Windows). The source login's
+    password (REQ-2387) is :func:`source_password`."""
     _refuse_root()
     _stage_bundled_extensions()  # REQ-1158: make the PyPI-delivered FDWs loadable by the pg fed engine
     password = _password(datadir) or secrets.token_hex(24)
@@ -211,6 +260,7 @@ def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
             srv = _server(datadir)
             _ensure_connection_capacity(srv, datadir)
         _require_passwords(srv, datadir, password)
+        source = source_password(datadir)
         fresh = "1" not in srv.psql("SELECT 1 FROM pg_database WHERE datname='provisa'")
         if fresh:
             srv.psql("CREATE DATABASE provisa OWNER provisa")
@@ -218,7 +268,9 @@ def start(datadir: str, init_sql: str | None = None) -> tuple[str, int, str]:
         # own init is idempotent, but seeding here means the pool comes up on a ready DB.
         if fresh and init_sql:
             sql = Path(init_sql).read_text()
-            srv.psql(f"\\c provisa\n{sql}")
+            with _source_password_env(source):
+                srv.psql(f"\\c provisa\n{sql}")
+        _set_source_password(srv, source)
         host, port = _address(srv.get_postmaster_info())
     return host, port, password
 
@@ -382,6 +434,7 @@ def main() -> None:
         print(f"PG_HOST={host}")
         print(f"PG_PORT={port}")
         print(f"PG_PASSWORD={password}")
+        print(f"PG_SOURCE_PASSWORD={source_password(args.datadir)}")
     elif args.command == "stop":
         stop(args.datadir)
     elif args.command == "reset":

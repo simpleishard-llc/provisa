@@ -23,6 +23,8 @@ import os
 
 STORE_ENV = {
     "PROVISA_PG_PASSWORD": "provisa",
+    # The source login's (provisa_source, REQ-2387; tests/source_login.py).
+    "PROVISA_SOURCE_PG_PASSWORD": "provisa-source",
     "PROVISA_REDIS_PASSWORD": "provisa",
     "PROVISA_MINIO_ROOT_USER": "minioadmin",
     "PROVISA_MINIO_ROOT_PASSWORD": "minioadmin",

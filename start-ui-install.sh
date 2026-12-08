@@ -805,6 +805,10 @@ if [ "$DEMO" = true ] || [ "$NATIVE" = true ]; then
     CP_PG_HOST="$(echo "$_CP_OUT" | sed -n 's/^PG_HOST=//p')"
     CP_PG_PORT="$(echo "$_CP_OUT" | sed -n 's/^PG_PORT=//p')"
     CP_PG_PASSWORD="$(echo "$_CP_OUT" | sed -n 's/^PG_PASSWORD=//p')"
+    # REQ-2387: the demo's PostgreSQL source (pet-store-pg) signs in as the source login db/init.sql
+    # creates, with the data directory's own password, never as the control plane's login.
+    PROVISA_SOURCE_PG_PASSWORD="$(echo "$_CP_OUT" | sed -n 's/^PG_SOURCE_PASSWORD=//p')"
+    export PROVISA_SOURCE_PG_PASSWORD
     echo "OK (socket $CP_PG_HOST:$CP_PG_PORT)"
     # Both SQLAlchemy control planes (tenant + platform) connect to the embedded
     # instance over its unix socket — the directory travels in ?host=. The tenant
@@ -933,6 +937,7 @@ start_backend() {
     PG_USER=provisa
     PG_PASSWORD="${PG_PASSWORD:-provisa}"
     POSTGRES_HOST="$CP_PG_HOST"
+    PROVISA_SOURCE_PG_PASSWORD="${PROVISA_SOURCE_PG_PASSWORD:?the source login password: the embedded control plane or scripts/dev-store-credentials.sh sets it}"
     TRINO_HOST=localhost
     TRINO_PORT=8080
     TRINO_FLIGHT_PORT=8480

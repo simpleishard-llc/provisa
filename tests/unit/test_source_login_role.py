@@ -1,0 +1,202 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2387: the demo's and the tests' PostgreSQL sources sign in to the control plane's database
+as provisa_source, which db/init.sql creates, never as the control plane's own login. Run on the
+embedded control plane as the native tier and the demo start it (control_plane_pg start
+--init-sql db/init.sql): the login reads and writes what the sources need, including tables the
+control-plane login makes later, and nothing of the control plane's own; its password is the data
+directory's, and init.sql refuses to run without one."""
+
+from __future__ import annotations
+
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from provisa.core import control_plane_pg as cp
+from tests import source_login
+
+_REPO = Path(__file__).resolve().parents[2]
+_INIT_SQL = _REPO / "db" / "init.sql"
+
+
+@pytest.fixture(scope="module")
+def plane(tmp_path_factory):
+    # A short path: pgserver puts the socket in the data directory when its path fits a socket name.
+    datadir = str(tmp_path_factory.mktemp("srclogin") / "cp")
+    host, port, password = cp.start(datadir, str(_INIT_SQL))
+    yield datadir, host, port, password
+    cp.stop(datadir)
+
+
+def _connect(plane, user: str, password: str) -> psycopg.Connection:
+    _, host, port, _ = plane
+    return psycopg.connect(host=host, port=port, user=user, password=password, dbname="provisa")
+
+
+def _as_source(plane) -> psycopg.Connection:
+    return _connect(plane, source_login.USER, cp.source_password(plane[0]))
+
+
+def _as_control_plane(plane) -> psycopg.Connection:
+    return _connect(plane, "provisa", plane[3])
+
+
+def test_the_source_login_is_its_own_role_and_not_the_control_planes(plane):
+    with _as_source(plane) as conn:
+        user, superuser, createdb, createrole, bypassrls = conn.execute(
+            "SELECT current_user, rolsuper, rolcreatedb, rolcreaterole, rolbypassrls "
+            "FROM pg_roles WHERE rolname = current_user"
+        ).fetchone()
+    assert user == source_login.USER == cp.SOURCE_ROLE
+    assert user != "provisa"
+    assert not (superuser or createdb or createrole or bypassrls)
+
+
+def test_its_password_is_the_data_directorys_own_and_set_on_the_role(plane):
+    datadir, _, _, password = plane
+    kept = Path(datadir) / cp.SOURCE_PASSWORD_FILE
+    source = cp.source_password(datadir)
+    assert kept.read_text() == source and re.fullmatch(r"[0-9a-f]{48}", source)
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert source != password
+    # Handed to init.sql's psql alone: this process's own environment is as it was.
+    assert os.environ.get(cp.SOURCE_PASSWORD_ENV) != source
+    with _as_control_plane(plane) as conn:
+        (stored,) = conn.execute(
+            "SELECT rolpassword FROM pg_authid WHERE rolname = %s", (source_login.USER,)
+        ).fetchone()
+    assert stored.startswith("SCRAM-SHA-256$")
+
+
+def test_a_start_prints_the_source_password_for_the_launcher(plane, monkeypatch, capsys):
+    datadir = plane[0]
+    monkeypatch.setattr(sys, "argv", ["control_plane_pg", "start", datadir])
+    cp.main()
+    printed = dict(line.split("=", 1) for line in capsys.readouterr().out.splitlines())
+    assert printed["PG_SOURCE_PASSWORD"] == cp.source_password(datadir)
+    assert printed["PG_PASSWORD"] == plane[3]
+
+
+@pytest.mark.parametrize(
+    "table", ["public.orders", "public.customers", "analytics.customer_segments", "pet_store.pets"]
+)
+def test_it_reads_the_demo_and_test_tables(plane, table):
+    with _as_source(plane) as conn:
+        (count,) = conn.execute(f"SELECT count(*) FROM {table}").fetchone()
+    assert count > 0
+
+
+def test_it_reads_the_demo_function_and_view(plane):
+    with _as_source(plane) as conn:
+        assert conn.execute("SELECT count(*) FROM sa__orders").fetchone()[0] > 0
+        assert conn.execute("SELECT count(*) FROM get_customers_by_region(NULL)").fetchone()[0] > 0
+
+
+def test_it_writes_the_demo_tables_through_their_sequences(plane):
+    with _as_source(plane) as conn:
+        with conn.transaction(force_rollback=True):
+            (new_id,) = conn.execute(
+                "INSERT INTO pet_store.pets (name, species, breed_name, price) "
+                "VALUES ('Probe', 'cat', 'Siamese', 1.00) RETURNING id"
+            ).fetchone()
+            conn.execute("UPDATE pet_store.pets SET price = 2.00 WHERE id = %s", (new_id,))
+            conn.execute("DELETE FROM pet_store.pets WHERE id = %s", (new_id,))
+            conn.execute("UPDATE public.orders SET status = status WHERE id = 1")
+            conn.execute(
+                "UPDATE analytics.customer_segments SET score = score WHERE customer_id = 1"
+            )
+
+
+def test_a_table_the_control_plane_login_makes_later_is_the_sources_too(plane):
+    with _as_control_plane(plane) as conn:
+        conn.execute("CREATE TABLE public.made_later (id serial PRIMARY KEY, note text)")
+    try:
+        with _as_source(plane) as conn:
+            conn.execute("INSERT INTO public.made_later (note) VALUES ('a')")
+            assert conn.execute("SELECT note FROM public.made_later").fetchall() == [("a",)]
+    finally:
+        with _as_control_plane(plane) as conn:
+            conn.execute("DROP TABLE public.made_later")
+
+
+def test_a_schema_a_test_makes_is_opened_by_the_shared_grants(plane):
+    with _as_control_plane(plane) as conn:
+        conn.execute("CREATE SCHEMA test_made")
+        for statement in source_login.grant_statements("test_made"):
+            conn.execute(statement)
+        conn.execute("CREATE TABLE test_made.marks (id int PRIMARY KEY)")
+    try:
+        with _as_source(plane) as conn:
+            conn.execute("INSERT INTO test_made.marks VALUES (1)")
+            assert conn.execute("SELECT id FROM test_made.marks").fetchall() == [(1,)]
+    finally:
+        with _as_control_plane(plane) as conn:
+            conn.execute("DROP SCHEMA test_made CASCADE")
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        # The Iceberg JDBC catalog's metadata (db/init.sql) is the control plane's.
+        "SELECT count(*) FROM public.iceberg_tables",
+        # A schema the control plane makes for itself (an org's) is not a source's.
+        "SELECT count(*) FROM org_probe.settings",
+    ],
+)
+def test_it_reaches_nothing_of_the_control_planes_own(plane, sql):
+    with _as_control_plane(plane) as conn:
+        conn.execute("CREATE SCHEMA IF NOT EXISTS org_probe")
+        conn.execute("CREATE TABLE IF NOT EXISTS org_probe.settings (k text)")
+    with _as_source(plane) as conn:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            conn.execute(sql)
+
+
+def test_init_sql_refuses_to_run_without_the_source_password(plane):
+    """No fallback: the database is not initialized with a source login it has no password for."""
+    from pixeltable_pgserver.postgres_server import POSTGRES_BIN_PATH
+
+    _, host, port, password = plane
+    with _as_control_plane(plane) as conn:
+        conn.autocommit = True
+        conn.execute("DROP DATABASE IF EXISTS refusal")
+        conn.execute("CREATE DATABASE refusal OWNER provisa")
+    env = {k: v for k, v in os.environ.items() if k != cp.SOURCE_PASSWORD_ENV}
+    env["PGPASSWORD"] = password
+    done = subprocess.run(
+        [
+            str(POSTGRES_BIN_PATH / "psql"),
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            "-h",
+            host,
+            "-p",
+            str(port),
+            "-U",
+            "provisa",
+            "-d",
+            "refusal",
+            "-f",
+            str(_INIT_SQL),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert done.returncode != 0
+    assert "PROVISA_SOURCE_PG_PASSWORD is not set" in done.stderr

@@ -835,12 +835,13 @@ def test_postgres_runs_as_the_stack_runs_it_published_on_loopback_only():
 
 
 def test_the_postgres_env_is_the_stacks_database_and_role():
-    env = dict(line.split("=", 1) for line in _lines("render_postgres_env s3cret"))
+    env = dict(line.split("=", 1) for line in _lines("render_postgres_env s3cret s0urce"))
     compose = _core()["postgres"]["environment"]
     assert set(env) == set(compose)
     assert env["POSTGRES_DB"] == compose["POSTGRES_DB"]
     assert env["POSTGRES_USER"] == compose["POSTGRES_USER"]
     assert env["POSTGRES_PASSWORD"] == "s3cret"
+    assert env["PROVISA_SOURCE_PG_PASSWORD"] == "s0urce"
 
 
 def test_minio_runs_as_the_stack_runs_it_published_on_loopback_only():
@@ -1163,16 +1164,20 @@ def test_a_published_x86_64_install_pulls_the_releases_zaychik_image(tmp_path):
 
 def test_secrets_are_generated_once_and_kept(tmp_path):
     cfg = shlex.quote(str(tmp_path))
-    show = 'ensure_core_secrets {cfg}\nprintf "%s %s" "$IH_PG_PASSWORD" "$IH_MINIO_PASSWORD"'
+    show = (
+        "ensure_core_secrets {cfg}\n"
+        'printf "%s %s %s" "$IH_PG_PASSWORD" "$IH_SOURCE_PG_PASSWORD" "$IH_MINIO_PASSWORD"'
+    )
     first = _ok(show.format(cfg=cfg)).split()
-    assert len(first) == 2 and all(re.fullmatch(r"[A-Za-z0-9]{40,}", p) for p in first)
-    assert first[0] != first[1]
+    assert len(first) == 3 and all(re.fullmatch(r"[A-Za-z0-9]{40,}", p) for p in first)
+    assert len(set(first)) == 3
     # Re-running the install (an upgrade) keeps them.
     assert _ok(show.format(cfg=cfg)).split() == first
     secrets = tmp_path / "secrets.env"
     assert secrets.stat().st_mode & 0o777 == 0o600
     assert secrets.read_text() == (
-        f"PROVISA_PG_PASSWORD={first[0]}\nPROVISA_MINIO_ROOT_PASSWORD={first[1]}\n"
+        f"PROVISA_PG_PASSWORD={first[0]}\nPROVISA_SOURCE_PG_PASSWORD={first[1]}\n"
+        f"PROVISA_MINIO_ROOT_PASSWORD={first[2]}\n"
     )
 
 

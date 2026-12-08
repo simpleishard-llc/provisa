@@ -33,6 +33,7 @@ import os
 import uuid
 
 import pytest
+from tests import source_login
 
 pytestmark = [pytest.mark.integration]
 
@@ -78,6 +79,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.readers (statement text)")
         await conn.execute(
             f"CREATE TABLE {_SCHEMA}.wide (si int2, r float4, jb jsonb, tz timestamptz, "

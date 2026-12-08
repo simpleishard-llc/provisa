@@ -90,7 +90,8 @@ function Ensure-StoreCredentials {
       if ($line -match '^([A-Z_]+)=(.*)$') { $values[$Matches[1]] = $Matches[2] }
     }
   }
-  foreach ($name in 'PROVISA_PG_PASSWORD', 'PROVISA_REDIS_PASSWORD', 'PROVISA_MINIO_ROOT_PASSWORD',
+  foreach ($name in 'PROVISA_PG_PASSWORD', 'PROVISA_SOURCE_PG_PASSWORD', 'PROVISA_REDIS_PASSWORD',
+                    'PROVISA_MINIO_ROOT_PASSWORD',
                     'PROVISA_GRAFANA_ADMIN_PASSWORD', 'PROVISA_TRINO_SHARED_SECRET') {
     if (-not $values.Contains($name) -or -not $values[$name]) { $values[$name] = New-Secret }
   }
