@@ -168,7 +168,9 @@ def conn(pgwire):
     state.multitenancy = False
     state.federation_engine = engine
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         return _engine_plan(transpile_to_duckdb(text, generated=False))
 
     async def _no_cache(plan, st):
@@ -315,7 +317,9 @@ def registered(pgwire):
     state.engine_conn = None  # the catalog's row-count estimates are not asked of an engine
     table_map = {"conformance.types_fixture": FIXTURE_TABLE_ID, "types_fixture": FIXTURE_TABLE_ID}
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(
+        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+    ):
         plan = _engine_plan(transpile_to_duckdb(text, generated=False))
         tree = sqlglot.parse_one(text, read="postgres")
         plan.result_shape = _kept_result_shape({}, tree, table_map, ctx, state)

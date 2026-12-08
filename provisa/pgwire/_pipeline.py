@@ -1663,12 +1663,13 @@ async def _govern_and_route(
     product_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
+    parsed: Any = None,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
     ``serve_cached`` / ``wire_formats`` / ``route_hint`` / ``building``: see
     :func:`route_governed`.
-    ``product_statement`` / ``relation_argument``: see :func:`govern_statement`."""
+    ``product_statement`` / ``relation_argument`` / ``parsed``: see :func:`govern_statement`."""
     from provisa.api.app import state
 
     from provisa.core.statement_warnings import collecting
@@ -1717,6 +1718,7 @@ async def _govern_and_route(
             product_statement=product_statement,
             building=building,
             relation_argument=relation_argument,
+            parsed=parsed,
         )
     plan.warnings = list(found)
     return await _attach_live_caps(await _attach_tier_caps(plan, state), state)
@@ -1789,8 +1791,10 @@ async def _govern_and_route_planned(
     product_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
+    parsed: Any = None,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
-    """Govern, then route: the two stages of the one pipeline, run back to back."""
+    """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
+    :func:`govern_statement`."""
     if explain is not None and opening_write_verb(sql) is not None:
         # A write is never explained — EXPLAIN ANALYZE would perform it — whatever the role may
         # write: said before the statement is admitted, so the answer does not depend on rights.
@@ -1816,7 +1820,10 @@ async def _govern_and_route_planned(
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
     from provisa.mv.time_travel import bind_travel_params
 
-    sql, params = bind_travel_params(sql, params)
+    bound_sql, params = bind_travel_params(sql, params)
+    if bound_sql != sql:
+        # REQ-913: the tree was read from the text before its times were bound.
+        sql, parsed = bound_sql, None
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
         governed = await govern_statement(
@@ -1826,6 +1833,7 @@ async def _govern_and_route_planned(
             product_statement=product_statement,
             as_of=as_of,
             relation_argument=relation_argument,
+            parsed=parsed,
         )
     return await _route_bounded(
         governed,
@@ -2052,8 +2060,14 @@ async def govern_statement(
     product_statement: bool = False,
     as_of: str | None = None,
     relation_argument: bool = False,
+    parsed: Any = None,
 ) -> _Governed:
     """Stage one of the one pipeline: parse, validate and apply governance. Value-independent.
+
+    ``parsed`` (REQ-913): ``sql``'s tree as written (``sql_validator.READ``), where the surface
+    already read the statement where it arrived (pgwire's ``ClientStatement.as_written``): the
+    caller's own copy, taken in place of a parse of ``sql``. It is used only while the text
+    governed is ``sql`` as given; None: ``sql`` is parsed here.
 
     ``relation_argument`` (REQ-1159, amended 2026-11-28): the statement reads a command's relation
     argument, bounded by the role's hard row cap (stage2.hard_row_cap) and refused past it.
@@ -2147,6 +2161,9 @@ async def govern_statement(
 
     raw_sql, embedded_params = extract_params_comment(sql)
     raw_sql, sql_opts_out = extract_relationship_guard_comment(raw_sql)
+    if raw_sql != sql:
+        # REQ-913: the tree was read with the comments this text no longer holds.
+        parsed = None
 
     built: list[Any] = []
 
@@ -2166,7 +2183,9 @@ async def govern_statement(
     from provisa.compiler.definitions import DefinitionNotAvailable
 
     try:
-        _front = await prepare_front_end(raw_sql, role_id, state, _localize_inline_commands)
+        _front = await prepare_front_end(
+            raw_sql, role_id, state, _localize_inline_commands, parsed=parsed
+        )
     except DefinitionNotAvailable:
         # Not a parse error: a definition statement, refused as itself on every surface.
         raise
@@ -7421,8 +7440,12 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     *,
     deliver: Delivery | None,
     as_of: str | None = None,
+    parsed: Any = None,
 ) -> _Plan | QueryResult:
     """Govern a pgwire statement to its last-mile plan WITHOUT executing the ENGINE terminal.
+
+    ``parsed`` — the statement's tree as written, read where it arrived (REQ-913,
+    ``ClientStatement.as_written``): see :func:`govern_statement`.
 
     ``as_of`` — the session's time travel (``SET provisa.as_of`` / ``provisa.as_recorded``,
     REQ-2110), applied to the statement as a request's headers are on the HTTP transports.
@@ -7451,7 +7474,10 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     # surface is opted in for this deployment.
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
 
-    sql = rewrite_surface_operators(sql)
+    rewritten = rewrite_surface_operators(sql)
+    if rewritten != sql:
+        # REQ-913: the tree was read from the text before its operators were rewritten.
+        sql, parsed = rewritten, None
 
     # REQ-872: a bare SELECT of a registered tracked function routes to the shared executor
     # (its command admission there) instead of federation, unifying invocation across surfaces.
@@ -7473,6 +7499,7 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
         wire_formats=wire_formats,
         deliver=deliver,
         as_of=as_of,
+        parsed=parsed,
     )
     return await reporting_generated(plan, _state)  # REQ-2167
 
@@ -7526,18 +7553,22 @@ def _function_call_shape(name: str, state: Any) -> list[tuple[str, str]]:
 
 
 async def describe_pgwire_statement(  # REQ-589
-    sql: str, role_id: str, *, as_of: str | None = None
+    sql: str, role_id: str, *, as_of: str | None = None, parsed: Any = None
 ) -> _Described:
     """Govern *sql* and derive its result columns from registered metadata — nothing is routed,
     executed or sent to a source. The Execute continues from the returned governed statement
-    (:func:`plan_pgwire_statement`), so the statement is governed exactly once."""
+    (:func:`plan_pgwire_statement`), so the statement is governed exactly once. ``parsed``: the
+    statement's tree as written, read where it arrived (REQ-913): see :func:`govern_statement`."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
     from provisa.pgwire.function_call import detect_sql_function_call
     from provisa.compiler.parameter_types import parameter_types
     from provisa.compiler.result_shape import derive_result_shape
 
-    sql = rewrite_surface_operators(sql)
+    rewritten = rewrite_surface_operators(sql)
+    if rewritten != sql:
+        # REQ-913: the tree was read from the text before its operators were rewritten.
+        sql, parsed = rewritten, None
     call = detect_sql_function_call(sql, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
@@ -7549,7 +7580,8 @@ async def describe_pgwire_statement(  # REQ-589
         return _Described([], None)
 
     await _wake_before_governing(state)
-    governed = await govern_statement(sql, role_id, as_of=as_of)  # REQ-2110: the session's
+    # REQ-2110: the session's time travel
+    governed = await govern_statement(sql, role_id, as_of=as_of, parsed=parsed)
     # REQ-1882: the derivation parses and may annotate the statement (sqlglot); off-loaded like the
     # pipeline's other parse work (see _off_loop).
     shape = governed.memo.get("result_shape")
