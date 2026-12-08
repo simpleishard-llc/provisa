@@ -53,6 +53,7 @@ def _region(rid: str, engine: str | None = None) -> OrgRegion:
 @pytest.fixture
 def model(docker_postgres):
     """The org's model laid out in a schema of a real PostgreSQL."""
+    from provisa.core import pgvector
     from provisa.core.database import Database, create_engine_from_url
     from provisa.core.schema_org import metadata
 
@@ -63,6 +64,11 @@ def model(docker_postgres):
     )
     sync = sa.create_engine(url)
     with sync.begin() as conn:
+        # REQ-2185: the model's glossary term vectors are pgvector columns; a node creates the
+        # extension in public before an org's schema is laid out (pgvector.require), as it is here.
+        conn.execute(
+            sa.text(f'CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA "{pgvector.SCHEMA}"')
+        )
         conn.execute(sa.text(f'CREATE SCHEMA "{schema}"'))
         conn.execute(sa.text(f'SET search_path TO "{schema}"'))
         metadata.create_all(conn)
