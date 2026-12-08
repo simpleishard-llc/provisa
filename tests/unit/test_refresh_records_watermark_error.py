@@ -27,6 +27,7 @@ import pytest
 
 from provisa.core.request_context import current_org
 from provisa.mv import input_signals
+from provisa.entities.runner import EntityRefreshFailed
 from provisa.mv.input_signals import WatermarkReadError
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
@@ -148,8 +149,10 @@ async def test_an_entity_whose_watermark_cannot_be_read_is_marked_failed_and_not
 ):
     tables, built = entity_refresh
 
-    with pytest.raises(WatermarkReadError):
+    with pytest.raises(EntityRefreshFailed) as failed:
         await tables.refresh_entities({"party"}, edges=False)
+    assert isinstance(failed.value.__cause__, WatermarkReadError)
+    assert failed.value.entity_name == "party"
 
     status = tables.scan_book().status("party")
     assert (status.state, status.error) == ("failed", _UNREAD)

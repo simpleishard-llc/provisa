@@ -50,6 +50,7 @@ from provisa.entities.model import (
     EntityRefused,
 )
 from provisa.entities.normalize import UnknownRule
+from provisa.entities.runner import EntityLinksNotBuilt, EntityRefreshFailed
 from provisa.entities.weights import explain
 from provisa.security.rights import Capability
 
@@ -200,6 +201,20 @@ def _scan(name: str) -> dict:
         "domains": list(status.domains),
         "error": client_value(status.error),
     }
+
+
+def _links_not_built(exc: EntityLinksNotBuilt) -> ApiError:
+    """REQ-2281: a link table an earlier build wrote, which no build has replaced since, answered
+    by name with the entity's scan status: its links are read once the entity is built again."""
+    return ApiError(
+        409,
+        "entity.links_not_built",
+        str(exc),
+        entity=exc.entity_name,
+        domain=exc.domain_id,
+        missing=", ".join(exc.missing),
+        scan=_scan(exc.entity_name),
+    )
 
 
 def _blocking_keys(value: Any) -> list[str] | None:
@@ -762,7 +777,12 @@ async def entity_references(request: Request, name: str) -> dict:
         columns = await groundings.entity_sources(c, name)
     # Read as the system only to count the links in domains the caller cannot read; a readable
     # domain's links are read as the caller, through its link table's governance.
-    links = await _entity_tables.entity_links(name, sorted({col["domain_id"] for col in columns}))
+    try:
+        links = await _entity_tables.entity_links(
+            name, sorted({col["domain_id"] for col in columns})
+        )
+    except EntityLinksNotBuilt as exc:
+        raise _links_not_built(exc) from exc
     readable = sorted({lk.domain_id for lk in links if allowed is None or lk.domain_id in allowed})
     governed = await _entity_tables.governed_links(name, readable, request.state.role)
     seen = references(
@@ -792,6 +812,8 @@ async def entity_references(request: Request, name: str) -> dict:
             for domain, by_table in seen.grouped.items()
         },
         "hidden_count": seen.hidden_count,
+        # REQ-2281: the state the references were built in (never built, failed, built).
+        "scan": _scan(name),
     }
 
 
@@ -935,7 +957,10 @@ async def unmatched_rows(request: Request, name: str) -> dict:
         if await store.get_entity(c, name) is None:
             raise ApiError(404, "entity.not_found", f"No entity {name!r}", name=name)
         domains = sorted({s["domain_id"] for s in await groundings.entity_sources(c, name)})
-    rows = await _entity_tables.unmatched(name, domains)
+    try:
+        rows = await _entity_tables.unmatched(name, domains)
+    except EntityLinksNotBuilt as exc:
+        raise _links_not_built(exc) from exc
     shown = [r for r in rows if allowed is None or r["domain_id"] in allowed]
     return {"unmatched": shown, "hidden_count": len(rows) - len(shown)}
 
@@ -1115,6 +1140,17 @@ async def refresh_entity(request: Request, name: str) -> dict:
         # The refresh builds each entity from the store, which refuses aliases it cannot fold
         # (entity.alias_without_text, entity.aliases_fold_together): answered by code and name.
         raise _refused(exc) from exc
+    except EntityRefreshFailed as exc:
+        # REQ-2281: the failure is the entity's scan status (failed, with its error), answered
+        # by name with it.
+        raise ApiError(
+            422,
+            "entity.refresh_failed",
+            client_value(str(exc)),
+            entity=name,
+            error=client_value(exc.error),
+            scan=_scan(name),
+        ) from exc
     return {"name": name, "schema_rebuilt": rebuilt, "scan": _scan(name)}
 
 

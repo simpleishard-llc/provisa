@@ -29,6 +29,7 @@ from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.schema_org import (
     domains,
+    entity_groundings,
     glossary_term_refs,
     glossary_terms,
     registered_tables,
@@ -313,6 +314,35 @@ async def test_a_steward_refreshes_an_entity(plane, monkeypatch):
     assert missing.value.status_code == 404
 
 
+async def test_a_failed_refresh_answers_its_failure_by_name_with_its_scan_status(
+    plane, monkeypatch
+):
+    # REQ-2281: a refresh that fails is the entity's scan status (failed, with its error),
+    # answered by code, never a 500.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import EntityRefreshFailed, ScanBook, ScanStatus
+
+    term_id, _ids = plane
+    await _create(term_id)
+    book = ScanBook()
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def failing(names=None) -> bool:
+        book.statuses["party"] = ScanStatus(
+            "failed", "2026-12-08 10:00:00", (), "Table get_user_by_name does not exist", None
+        )
+        raise EntityRefreshFailed("party", "Table get_user_by_name does not exist")
+
+    monkeypatch.setattr(_entity_tables, "refresh_entities", failing)
+    with pytest.raises(ApiError) as failed:
+        await entities_router.refresh_entity(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert (failed.value.status_code, failed.value.code) == (422, "entity.refresh_failed")
+    assert failed.value.params["entity"] == "party"
+    assert "get_user_by_name" in failed.value.params["error"]
+    assert failed.value.params["scan"]["state"] == "failed"
+    assert failed.value.params["scan"]["refreshed_at"] == "2026-12-08 10:00:00"
+
+
 def _served_tables(ids: dict, *, mask_on: str | None = None) -> list[dict]:
     def column(table: str) -> dict:
         return {
@@ -448,6 +478,54 @@ async def test_a_link_its_row_rule_excludes_is_not_shown(plane, monkeypatch):
     out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
     assert out["references"] == {}
     assert out["hidden_count"] == 1
+
+
+async def test_the_references_of_a_never_built_entity_name_its_scan_state(plane, monkeypatch):
+    # REQ-2281: a never-built entity reads no links and says so by its scan status.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import ScanBook
+
+    term_id, ids = plane
+    await _create(term_id)
+
+    async def links(name, domains):
+        return []
+
+    async def governed(name, domains, role_id):
+        return []
+
+    monkeypatch.setattr(_entity_tables, "scan_book", ScanBook)
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    monkeypatch.setattr(_entity_tables, "governed_links", governed)
+    monkeypatch.setattr(appmod.state, "tables", _served_tables(ids), raising=False)
+    out = await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert out["references"] == {}
+    assert out["scan"]["state"] == "never"
+
+
+async def test_references_in_a_link_table_an_earlier_build_wrote_are_a_named_state(
+    plane, monkeypatch
+):
+    # REQ-2281: a link table lacking the columns a build writes now is answered by name, not 500.
+    from provisa.api import _entity_tables
+    from provisa.entities.runner import EntityLinksNotBuilt, ScanBook, ScanStatus
+
+    term_id, _ids = plane
+    await _create(term_id)
+    book = ScanBook()
+    book.statuses["party"] = ScanStatus("failed", "2026-12-08 10:00:00", (), "boom", None)
+    monkeypatch.setattr(_entity_tables, "scan_book", lambda: book)
+
+    async def links(name, domains):
+        raise EntityLinksNotBuilt(name, "crm", ["rung", "rung_key_space"])
+
+    monkeypatch.setattr(_entity_tables, "entity_links", links)
+    with pytest.raises(ApiError) as unbuilt:
+        await entities_router.entity_references(_request("entity_steward"), "party")  # type: ignore[arg-type]
+    assert (unbuilt.value.status_code, unbuilt.value.code) == (409, "entity.links_not_built")
+    assert unbuilt.value.params["missing"] == "rung, rung_key_space"
+    assert unbuilt.value.params["scan"]["state"] == "failed"
+    assert unbuilt.value.params["scan"]["error"] == "boom"
 
 
 # -- groundings (REQ-2281, amended 2026-12-01) ------------------------------------------------------
@@ -1570,3 +1648,111 @@ async def test_an_update_dropping_an_identifier_kinds_rules_is_refused_by_name(p
             )
         ).scalar_one()
     assert normalization["identifier"] == {"e164_phone": ["e164"]}
+
+
+async def _parameterized_table(term_id: int, *, required: bool = True) -> int:
+    """REQ-2281 (amended 2026-12-08): get_user_by_name, a code export of crm whose Class is party,
+    that cannot be read without the username it requires (REQ-1986) unless ``required`` is False,
+    keyed by id, with its email grounded to party and a nickname column (an attribute candidate)."""
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        table_id = await conn.insert_returning(
+            registered_tables,
+            {
+                "source_id": "pg",
+                "domain_id": "crm",
+                "schema_name": "public",
+                "table_name": "get_user_by_name",
+                "class_term_id": term_id,
+            },
+            returning="id",
+        )
+        for column, data_type, extra in (
+            ("id", "integer", {"is_primary_key": True}),
+            ("email", "varchar", {}),
+            ("nickname", "varchar", {}),
+            (
+                "_nf_username",
+                "varchar",
+                {"native_filter_type": "path_param", "native_filter_required": required},
+            ),
+        ):
+            await conn.execute_core(
+                insert(table_columns).values(
+                    table_id=table_id,
+                    domain_id="crm",
+                    column_name=column,
+                    data_type=data_type,
+                    **extra,
+                )
+            )
+        await conn.execute_core(
+            insert(glossary_term_refs).values(
+                term_id=term_id, table_id=table_id, column_name="email"
+            )
+        )
+    return table_id
+
+
+async def test_a_table_that_needs_a_parameter_is_listed_nowhere_in_make_an_entity(plane):
+    """REQ-2281 (amended 2026-12-08, LEFT OUT OF ENTITY ANALYSIS ENTIRELY): Make an entity lists no
+    column of a table that cannot be read without a parameter, neither as a grounding nor as a
+    hidden one, and offers no lookups."""
+    term_id, _ids = plane
+    await _parameterized_table(term_id)
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert [g["table_name"] for g in out["groundings"]] == ["customers"]
+    assert out["hidden_groundings"] == 1
+    assert "lookups" not in out
+
+
+async def test_confirming_a_parameterized_tables_column_as_a_source_is_refused_by_name(plane):
+    """REQ-2281 (amended 2026-12-08): an entity build never reads a table that needs a parameter,
+    so a role on its column is refused, naming the table and the parameter."""
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id)
+    with pytest.raises(ApiError) as refused:
+        await entities_router.confirm_grounding(
+            _request("crm_steward", {"role": "identifier", "key_space": "email_address"}),  # type: ignore[arg-type]
+            table_id,
+            "email",
+        )
+    assert refused.value.code == "entity.table_requires_parameters"
+    assert "get_user_by_name" in refused.value.detail and "username" in refused.value.detail
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        held = (
+            await conn.execute_core(
+                select(entity_groundings.c.role).where(entity_groundings.c.table_id == table_id)
+            )
+        ).fetchall()
+    assert held == []
+
+
+@pytest.mark.parametrize("required", [True, False])
+async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, required):
+    """REQ-2281 (amended 2026-12-08): a role held on a parameterized table's column (one written
+    before the refusal, or by a loaded config) feeds no build, and none of its columns is an
+    attribute: the entity's sources, which the build scans whole, never name the table. The same
+    table with an optional parameter is read like any other."""
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id, required=required)
+    await _create(term_id, "crm_steward")
+    db = appmod.state.model_db
+    async with db.acquire() as conn:
+        await conn.execute_core(
+            insert(entity_groundings).values(
+                table_id=table_id,
+                column_name="email",
+                term_id=term_id,
+                role="identifier",
+                key_space="email_address",
+                confirmed_by="config",
+            )
+        )
+        c = cast("Connection", conn)
+        sources = await groundings.entity_sources(c, "party")
+        attributes = await groundings.entity_attributes(c, term_id)
+    read = {s["table_name"] for s in sources} | {a["table_name"] for a in attributes}
+    assert ("get_user_by_name" in read) is not required
+    assert {s["table_name"] for s in sources} >= {"customers", "accounts"}

@@ -48,11 +48,26 @@ jobs:
         with:
           phase: prime
 
+      # The project's Python: the pgwire bundles' priming stages with it on a cache miss, and the
+      # demo image's steps below run with it.
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+
+      # The pgwire connector bundles (REQ-294), from the cache keyed on their pins; Maven Central
+      # is asked only on a miss, once, here. The image's stage step takes them from this
+      # directory and fetches none (run 48075348789 fetched every one inside the build: HTTP 429).
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       - name: Build the app image (linux/amd64, not pushed)
         run: >-
           docker build --platform linux/amd64
           --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS"
           --build-context duckdb-ext-wheels="$PROVISA_DUCKDB_EXT_WHEELS"
+          --build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES"
           -t provisa/provisa:ci .
 
       # Every `docker run` below is a launcher of this image, and PROVISA_CONFIG has no default
@@ -86,10 +101,6 @@ jobs:
       # commit's demo bundles and every prepared template baked in (docker/demo.Dockerfile). Its
       # build verifies every bundle and template inside the image and fails on one this code cannot
       # serve.
-      - uses: ./.github/actions/setup-python
-        with:
-          cache: "true"
-
       - name: Stage this commit's demo bundles
         run: uv run --frozen python scripts/demo_image.py stage --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
 

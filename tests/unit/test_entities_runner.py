@@ -65,8 +65,9 @@ def _plan(exclusions=()):
 
 
 class _Result:
-    def __init__(self, rows):
+    def __init__(self, rows, column_names=()):
         self.rows = rows
+        self.column_names = list(column_names)
 
 
 class FakeRuntime:
@@ -91,7 +92,9 @@ class FakeRuntime:
         assert authorization is not None
         self.executed.append(sql)
         cur = self.con.execute(sql)
-        return _Result(cur.fetchall() if cur.description else [])
+        if not cur.description:
+            return _Result([])
+        return _Result(cur.fetchall(), [d[0] for d in cur.description])
 
     def execute_engine_stream(self, sql, params=None, *, authorization=None):
         assert authorization is not None
@@ -436,3 +439,77 @@ def test_a_column_alias_is_read_back_from_each_store_with_its_conflicts(con, tmp
         assert {(a["domain_id"], a["table_name"], a["column_name"]) for a in listed} == {
             ("crm", "companies", "aka")
         }
+
+
+# -- REQ-2281: a link table an earlier build wrote ------------------------------------------------
+
+
+def _stores(runtime, tmp_path: Path):
+    """Each store kind, with a way to run DuckDB SQL on it directly (a test's own setup)."""
+    from provisa.federation.materialize_broker import get_broker
+
+    broker = get_broker(str(tmp_path / "s.duckdb"))
+    return [
+        (_engine_store(runtime), runtime.con.execute),
+        (BrokerStore(runtime, broker, reason="test"), broker.execute),
+    ]
+
+
+def _old_link_table(store, execute, domain_id: str, without: tuple[str, ...]) -> None:
+    """Domain ``domain_id``'s link table as an earlier build wrote it: without ``without``, and
+    holding another entity's link."""
+    from provisa.entities.build import LINK_COLUMNS
+
+    asyncio.run(store.prepare())
+    ref = store_ref(store, link_table(domain_id))
+    kept = [(n, k) for n, k in LINK_COLUMNS if n not in without]
+    execute(f"CREATE TABLE {ref} ({', '.join(f'{n} {k}' for n, k in kept)})")
+    execute(f"INSERT INTO {ref} (entity, raw_value) VALUES ('other', 'x')")
+
+
+def test_a_link_table_lacking_current_columns_is_a_named_state_not_a_read_error(
+    con, tmp_path: Path
+):
+    from provisa.entities.runner import EntityLinksNotBuilt, read_links, read_unmatched
+
+    for store, execute in _stores(FakeRuntime(con), tmp_path):
+        _old_link_table(store, execute, "crm", ("rung", "rung_key_space"))
+        for read in (read_links, read_unmatched):
+            with pytest.raises(EntityLinksNotBuilt) as unbuilt:
+                asyncio.run(read(store, "party", ["crm"]))
+            assert (unbuilt.value.entity_name, unbuilt.value.domain_id) == ("party", "crm")
+            assert unbuilt.value.missing == ["rung", "rung_key_space"]
+
+
+def test_a_never_built_entity_reads_no_links(con, tmp_path: Path):
+    from provisa.entities.runner import read_links
+
+    for store, _execute in _stores(FakeRuntime(con), tmp_path):
+        assert asyncio.run(read_links(store, "party", ["crm", "billing"])) == []
+
+
+def test_a_build_replaces_a_link_table_lacking_current_columns(con, tmp_path: Path):
+    from provisa.entities.build import LINK_COLUMNS
+    from provisa.entities.runner import read_links
+
+    for store, execute in _stores(FakeRuntime(con), tmp_path):
+        # seen_at is a column the build writes that no ADD COLUMN gives a standing table.
+        _old_link_table(store, execute, "crm", ("rung", "rung_key_space", "seen_at"))
+        _run(_plan(), store, ScanBook(), Signals())
+        assert asyncio.run(store.columns(link_table("crm"))) == [n for n, _ in LINK_COLUMNS]
+        links = asyncio.run(read_links(store, "party", ["crm"]))
+        assert [(link.raw_value, link.rung) for link in links] == [("Bob@X.com", "identifier")]
+
+
+def test_a_failed_build_leaves_no_link_table_lacking_current_columns(con, tmp_path: Path):
+    from provisa.entities.runner import read_links
+
+    for store, execute in _stores(FakeRuntime(con), tmp_path):
+        _old_link_table(store, execute, "crm", ("rung", "rung_key_space"))
+        con.execute("DROP TABLE IF EXISTS src.accounts")
+        book = ScanBook()
+        with pytest.raises(duckdb.Error):
+            _run(_plan(), store, book, Signals())
+        assert book.status("party").state == "failed"
+        # The outdated table is gone: the entity reads as never built, not as an error.
+        assert asyncio.run(read_links(store, "party", ["crm"])) == []

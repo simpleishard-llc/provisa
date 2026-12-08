@@ -47,7 +47,7 @@ REPOSITORY_ENV = "PROVISA_MAVEN_REPOSITORY"
 SHARED_MANIFEST = ".provisa-shared.json"
 SHARED_ARTIFACT = "pgwire-shared"
 #: The directory under ``<cache>/<version>`` that holds the shared files of one platform.
-_SHARED_STORE = ".shared-{variant}"
+SHARED_STORE = ".shared-{variant}"
 _M2 = "{http://maven.apache.org/SETTINGS/1.0.0}"
 
 
@@ -133,7 +133,7 @@ def _shared_store(spec: BundleSpec, dest: Path, repo: str) -> Path:
     """The shared files of ``spec``'s platform, fetched once per version however many connectors
     need them: under a lock of their own, and only when still missing once it is held."""
     variant = spec.variant or bundle_variant()
-    store = dest.parent / _SHARED_STORE.format(variant=variant)
+    store = dest.parent / SHARED_STORE.format(variant=variant)
     version = spec.version.removeprefix("engine-v")
     lock = FileLock(dest.parent / f"{store.name}.lock")
     lock.acquire()

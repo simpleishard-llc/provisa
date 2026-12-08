@@ -32,7 +32,14 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from provisa.entities.runner import BrokerStore, EngineStore, EntityStore, ScanBook, ScanStatus
+from provisa.entities.runner import (
+    BrokerStore,
+    EngineStore,
+    EntityRefreshFailed,
+    EntityStore,
+    ScanBook,
+    ScanStatus,
+)
 
 if TYPE_CHECKING:
     from sqlglot import exp
@@ -257,12 +264,24 @@ async def _built_ids(state: Any, conn: "Connection") -> set[int]:
     return {t.id for t in candidates if await writer.exists(t)}
 
 
+def _record_failure(book: ScanBook, names: "Sequence[str]", now: str, exc: BaseException) -> None:
+    """Each of entities ``names``' scan status: this refresh, failed with ``exc``; the last
+    build's time stands."""
+    for name in names:
+        book.statuses[name] = ScanStatus("failed", now, (), str(exc), book.status(name).built_at)
+
+
 async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | None = None) -> bool:
     """Refresh every entity in service (or those ``names``) on the bound org environment's engine,
     and the entity graph's edge tables when ``edges`` (None: when every entity is refreshed).
     Rebuilds the schema when the hubs, link and edge tables standing in the store are no longer
     those it serves (a refresh built a hub, or a domain's first link or edge table), so it serves
-    them; True then."""
+    them; True then.
+
+    A refresh that fails records each entity it was refreshing as failed with the error (its scan
+    status), and raises :class:`EntityRefreshFailed` naming the entity; a store refusal
+    (``EntityRefused``, answered by its own code) is recorded the same way and raised as it is."""
+    from provisa.entities.model import EntityRefused
     from provisa.api.app import _rebuild_schemas, state
     from provisa.entities.plans import load_edge_plan, load_plans
     from provisa.entities.runner import map_broader, refresh_edges, refresh_plan
@@ -280,29 +299,45 @@ async def refresh_entities(names: "set[str] | None" = None, *, edges: bool | Non
 
     assert state.model_db is not None, "an org's entities are its model"
     with_edges = names is None if edges is None else edges
-    async with state.model_db.acquire() as conn:
-        plans = await load_plans(conn, table_node)
     book = scan_book()
     now = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
-    for plan in plans:
-        if names is not None and plan.entity.name not in names:
-            continue
-        writer = entity_store(state, plan.entity.name)
-        async with held(_LOCKS, (*_bound(), plan.entity.name)):
+    async with state.model_db.acquire() as conn:
+        try:
+            plans = await load_plans(conn, table_node)
+        except Exception as exc:
+            from provisa.entities import store
+
+            failing = sorted(
+                names if names is not None else [e["name"] for e in await store.list_entities(conn)]
+            )
+            _record_failure(book, failing, now, exc)
+            if isinstance(exc, EntityRefused):
+                raise
+            raise EntityRefreshFailed(", ".join(failing), str(exc)) from exc
+    chosen = [p for p in plans if names is None or p.entity.name in names]
+    for plan in chosen:
+        name = plan.entity.name
+        writer = entity_store(state, name)
+        async with held(_LOCKS, (*_bound(), name)):
             try:
                 signals = await _signals_read(state, plan.grounded)
-            except WatermarkReadError as unread:
-                was = book.status(plan.entity.name)
-                book.statuses[plan.entity.name] = ScanStatus(
-                    "failed", now, (), str(unread), was.built_at
-                )
-                raise
-            await refresh_plan(plan, writer, book=book, now=now, signals=signals)
+                await refresh_plan(plan, writer, book=book, now=now, signals=signals)
+            except Exception as exc:
+                # refresh_plan recorded its own failure; one before it (a watermark that cannot be
+                # read, WatermarkReadError, with no domain's observations written) is recorded
+                # here, so the scan status is this refresh's, never an earlier one's.
+                _record_failure(book, [name], now, exc)
+                raise EntityRefreshFailed(name, str(exc)) from exc
     # REQ-2281 (amended 2026-12-01): a narrower entity's hub rows mapped to its broader
     # entities', once both are refreshed.
-    if any(names is None or p.entity.name in names for p in plans):
+    if chosen:
         async with held(_LOCKS, (*_bound(), "")):
-            await map_broader(plans, entity_store(state, "broader entities"))
+            try:
+                await map_broader(plans, entity_store(state, "broader entities"))
+            except Exception as exc:
+                mapped = sorted(p.entity.name for p in chosen if p.broader)
+                _record_failure(book, mapped, now, exc)
+                raise EntityRefreshFailed(", ".join(mapped), str(exc)) from exc
     if with_edges:
         async with state.model_db.acquire() as conn:
             edge_plan = await load_edge_plan(conn, table_node)

@@ -201,7 +201,7 @@ tables:
     - pet_analyst
   - description: When the inquiry was submitted
     name: submitted_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
@@ -488,7 +488,7 @@ tables:
 - columns:
   - description: When the customer record was created
     name: created_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
