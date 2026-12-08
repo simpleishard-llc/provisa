@@ -125,3 +125,18 @@ def test_a_node_a_statement_reads_a_property_of_is_answered_whole(answer):
         {"age": 5, "id": 2},
         {"age": 3, "id": 1, "name": "rex"},
     ]
+
+
+def test_a_type_lacking_a_property_the_where_filters_on_is_not_read():
+    # A node returned bare is still filtered by its WHERE: a type with no ``city`` reads it as null,
+    # which ``n.city = 'oslo'`` discards, so its table is never scanned (REQ-347). A MATCH (n) over
+    # a model of some hundred types read every one of them for a filter only a few could pass
+    # (release 517 integration run 48073249299, REQ-748's Cypher read).
+    tables = [arm.find(exp.Table).name for arm in _arms("MATCH (n) WHERE n.city = 'oslo' RETURN n")]
+    assert tables == ["shops"], tables
+
+
+def test_a_property_only_read_still_reads_every_type(answer):
+    # ORDER BY and RETURN read a property; neither filters, so every type is still answered.
+    rows = answer("MATCH (n) WHERE n.id IS NOT NULL RETURN n ORDER BY n.age DESC")
+    assert sorted(r["n"].id for r in rows) == ["Pet|1", "Pet|2", "Shop|7"]

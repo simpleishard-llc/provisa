@@ -43,7 +43,7 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
 from typing import Any
 from dataclasses import dataclass, replace
 
@@ -758,6 +758,17 @@ def _from_tables(
     return results
 
 
+def _tables_outside_subqueries(clause: exp.Expr) -> list[exp.Table]:
+    """The tables of a FROM item or join that no subquery in it holds. The walk stops at each
+    subquery: descending into it read the whole statement below the clause, once per call -- a
+    Cypher MATCH (n) is a derived table holding one arm per label (REQ-349)."""
+    return [
+        node
+        for node in clause.walk(prune=lambda n: isinstance(n, exp.Subquery))
+        if isinstance(node, exp.Table)
+    ]
+
+
 def _inside_subquery(node: exp.Expr, stop: exp.Expr) -> bool:
     cur = node.parent
     while cur is not None and cur is not stop:
@@ -842,16 +853,10 @@ def _alias_map(
     all_tables: list[exp.Table] = []
     if from_clause:
         all_tables += [
-            t
-            for t in from_clause.find_all(exp.Table)
-            if not _inside_subquery(t, select) and t.name not in cte_names_set
+            t for t in _tables_outside_subqueries(from_clause) if t.name not in cte_names_set
         ]
     for join in select.args.get("joins") or []:
-        all_tables += [
-            t
-            for t in join.find_all(exp.Table)
-            if not _inside_subquery(t, select) and t.name not in cte_names_set
-        ]
+        all_tables += [t for t in _tables_outside_subqueries(join) if t.name not in cte_names_set]
     for tbl in all_tables:
         tid = _resolve_table_id(tbl, gov_ctx)
         if tid is not None:
@@ -1189,8 +1194,8 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     in_view = _in_view_body(select)
     return [
         col
-        for col in select.find_all(exp.Column)
-        if _nearest_scope(col) is select
+        for col in _own_scope_nodes(select)
+        if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
         and (not in_view or _in_select_list(col, select))
     ]
@@ -1369,9 +1374,19 @@ def _scope_relations(scope: exp.Expr) -> list[exp.Expr]:
     statement's target -- not those of a SELECT nested in it, which is its own scope."""
     return [
         node
-        for node in scope.find_all(*_RELATIONS)
-        if node is not scope and _nearest_scope(node) is scope
+        for node in _own_scope_nodes(scope)
+        if node is not scope and isinstance(node, _RELATIONS)
     ]
+
+
+def _own_scope_nodes(scope: exp.Expr) -> Iterator[exp.Expr]:
+    """The nodes whose nearest scope is ``scope`` (and ``scope`` itself, first), with each nested
+    scope node but nothing below it. The walk stops at a nested scope rather than reading the
+    whole statement under ``scope`` and filtering by each node's nearest scope: a statement's
+    outer SELECT over a union of one arm per label (a Cypher MATCH (n), REQ-349) was read whole
+    for each column a scope resolves, and a model of some hundred tables spent its request
+    timeout here."""
+    return scope.walk(prune=lambda n: n is not scope and isinstance(n, _SCOPES))
 
 
 def _nearest_scope(node: exp.Expr) -> exp.Expr | None:
