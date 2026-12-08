@@ -101,3 +101,23 @@ async def test_a_config_declared_source_is_written_with_its_rows_address(monkeyp
     )
     await attach._prepare_dev(state)
     assert seeded == {"om": GIVEN}
+
+
+def test_an_env_reference_in_the_address_is_resolved_before_the_code_is_written(
+    tmp_path, monkeypatch
+):
+    """The code is run in a host with PATH only (codesource.worker.private_environment), so an
+    ``${env:...}`` in the address is the server's to resolve: the code holds the address the
+    server's environment gives, never the reference (the storefront demo's shipping API)."""
+    monkeypatch.setenv("SHOP_SHIPPING_HOST", "shipping.internal")
+    monkeypatch.setenv("SHOP_SHIPPING_PORT", "4180")
+    given = "http://${env:SHOP_SHIPPING_HOST:-localhost}:${env:SHOP_SHIPPING_PORT:-29680}/v1"
+    assert _written(tmp_path, "/api", given) == "http://shipping.internal:4180/v1"
+
+
+def test_a_whole_address_env_reference_is_resolved_before_the_code_is_written(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setenv("SHOP_PETSTORE_BASE_URL", "http://127.0.0.1:18080/api/v3")
+    given = "${env:SHOP_PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}"
+    assert _written(tmp_path, "/api", given) == "http://127.0.0.1:18080/api/v3"
