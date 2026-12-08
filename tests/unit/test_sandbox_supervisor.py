@@ -155,7 +155,10 @@ async def test_each_org_gets_a_process_and_a_port_of_its_own(tmp_path):
                 # Its share of the tier's control-plane connections.
                 "pg_pool": str(_POOL),
             }
-        assert supervisor.routes()[SANDBOX_A] == {
+        route = supervisor.routes()[SANDBOX_A]
+        # How long its start took, from its process's start to its /live answering.
+        assert route.pop("start_s") > 0
+        assert route == {
             "port": first.port,
             "pid": first.pid,
             "ready": True,
