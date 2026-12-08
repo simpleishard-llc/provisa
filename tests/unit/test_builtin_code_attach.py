@@ -140,7 +140,11 @@ def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None
     if connector is not None:
         # The schema build named the source to the attach with its code, whose sidecar serves
         # ``list_pets`` as a table (REQ-2267, amended 2026-12-04: a query is not attached).
-        list_pets = SimpleNamespace(name="list_pets", kind="table")
+        list_pets = SimpleNamespace(
+            name="list_pets",
+            kind="table",
+            parameters=(SimpleNamespace(name="limit", required=False),),
+        )
         prepared = SimpleNamespace(
             source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
         )
@@ -320,3 +324,42 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     )
     assert source_read_catalog(state, "api-src") == "postgresql"
     assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+@pytest.mark.parametrize("source_ttl", [None, 0, 3600])
+def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint_path(
+    source_type, source_ttl
+):
+    """A by-id read whose row type no plain list answers is generated as a table of its own,
+    its required parameter a required input. Its statement's calls are bound by REQ-1986 (one per
+    value of an IN, per key a join keeps, its refusals and its cap), which an attach -- the
+    engine handing the sidecar only its pushed equalities -- cannot give: it is a parameterised
+    read, never attached, at any TTL (REQ-2267, amended 2026-12-04, A QUERY IS NOT ATTACHED)."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector, source_ttl=source_ttl)
+    by_id = SimpleNamespace(
+        name="get_pet_by_id",
+        kind="table",
+        parameters=(SimpleNamespace(name="petId", required=True),),
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
+    table = _table(
+        source_type,
+        id=8,
+        table_name="get_pet_by_id",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {
+                "column_name": "_nf_petId",
+                "native_filter_type": "path_param",
+                "native_filter_required": True,
+            },
+        ],
+    )
+    state.tables.append(table)
+    assert not attach.attached(state, table)
+    # Its parameter is bound by the statement (REQ-1986), not left to the engine's attach.
+    assert attach.parameters(state, [7, 8]) == {"_nf_limit"}
+    # The plain list beside it stays attached.
+    assert attach.attached(state, _table(source_type))
