@@ -1040,6 +1040,8 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
 # the raw employee object field -- keying on a column the config does not land refuses the startup
 # column-drop of the stale object field. No pets<->assignments breed_name row: either direction makes
 # breed_name a replica key and it repeats on both tables (pets reach assignments via animal_breeds).
+# A row whose id the demo config also declares replaces the config's after it loads, so it states
+# exactly what the config states, alias included (tests/unit/test_demo_relationship_keys.py).
 _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | None, str], ...] = (
     (
         "employees_to_assignments",
@@ -1078,7 +1080,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "id",
         "many-to-one",
-        None,
+        "ASSIGNMENT_EMPLOYEE",
         "related",
     ),
     (
