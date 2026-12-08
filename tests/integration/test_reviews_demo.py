@@ -154,11 +154,59 @@ def _step(key: str) -> dict:
     )
 
 
-def test_the_bought_with_graph_answers_within_a_few_seconds(server):
-    """The tour's Cypher step (reviewsBoughtWith) answers well within the tour's wait: on a fresh
-    read of every table it joins, not only once its sources' answers are kept."""
+def _template_tables(stack: ReviewsStack, monkeypatch: pytest.MonkeyPatch) -> set[tuple[str, str]]:
+    """The (source, table) pairs the demo's template lands before any visitor reads it
+    (demo_templates.replicated_tables, REQ-2006): the never-expiring ratings pipeline and
+    bought-together pairs."""
+    from provisa.api.demo_templates import replicated_tables
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+
+    for name, value in stack.env.items():
+        monkeypatch.setenv(name, value)
+    config = parse_config_dict(read_config_with_includes(_DEMO / "config.yaml"))
+    return {(t.source_id, t.table_name) for t in replicated_tables(config)}
+
+
+def _await_template_landed(server: Any, tables: set[tuple[str, str]], seconds: float) -> None:
+    """Wait until every table in ``tables`` has a completed replica on ``server``: the state a
+    visitor's sandbox starts in, its template's copies landed (REQ-2006)."""
     import time
 
+    deadline = time.monotonic() + seconds
+    while True:
+        resp = httpx.post(
+            f"{server.base_url}/admin/graphql",
+            json={
+                "query": "{ replicaBuilds { builds { sourceId tableName state completedAt "
+                "lastError } } }"
+            },
+            headers={"X-Provisa-Role": _ROLE},
+            timeout=60,
+        )
+        assert resp.status_code == 200 and "errors" not in resp.json(), resp.text
+        builds = resp.json()["data"]["replicaBuilds"]["builds"]
+        landed = {(b["sourceId"], b["tableName"]) for b in builds if b["completedAt"]}
+        if tables <= landed:
+            return
+        assert time.monotonic() < deadline, (
+            f"the template's tables {sorted(tables - landed)} did not land in {seconds:g}s: "
+            f"{builds}\n{server.dump_stderr_debug()[-6000:]}"
+        )
+        time.sleep(0.5)
+
+
+def test_the_bought_with_graph_answers_within_a_few_seconds(stack, server, monkeypatch):
+    """The tour's Cypher step (reviewsBoughtWith) answers well within the tour's wait: on a fresh
+    read of every table it joins, not only once its sources' answers are kept.
+
+    Timed as a visitor meets it: in a sandbox whose template's replicas (ratings_by_product,
+    bought_together; cache_ttl -1) have landed, so no read waits on a replica build (REQ-2006).
+    This server plays the template: it lands them at boot, one build at a time behind its other
+    tables' builds, so the step is timed once they have."""
+    import time
+
+    tables = _template_tables(stack, monkeypatch)
+    _await_template_landed(server, tables, seconds=120)
     cypher = _step("reviewsBoughtWith")["cypher"]
     timings = []
     for _ in range(2):
