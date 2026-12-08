@@ -90,6 +90,18 @@ def _exports(manifest, kind: str) -> set[str]:
     return {e.name for e in manifest.exports if e.kind == kind}
 
 
+def _served(manifest) -> set[str]:
+    """The table exports the sidecar serves as tables: those requiring no parameter. A table
+    export that requires one (petstore's ``get_order_by_id``, ``get_user_by_name``) is a
+    parameterised read, its calls bound by the statement (REQ-1986): read through its endpoint
+    path, as a query is."""
+    return {
+        e.name
+        for e in manifest.exports
+        if e.kind == TABLE and not any(p.required for p in e.parameters)
+    }
+
+
 def _tables(source_id: str, source_type: str) -> list[dict]:
     """The source's registered tables, as ``state.tables`` rows."""
     return [
@@ -180,7 +192,7 @@ def test_only_a_builtins_table_exports_are_attached(demo_source):
     source_id, source_type, manifest = demo_source
     state = _state(source_id, source_type, _named_connector(source_id, source_type, manifest))
     attached = {t["table_name"] for t in state.tables if attach.attached(state, t)}
-    assert attached == _exports(manifest, TABLE) & _registered(source_id)
+    assert attached == _served(manifest) & _registered(source_id)
     assert not attached & _exports(manifest, QUERY)
 
 
@@ -217,7 +229,7 @@ def test_the_attach_walk_attempts_only_a_builtins_table_exports(demo_source):
     backend = _Backend(connector)
     with backend._walk_lock:
         complete = backend._walk_registry(state, state.config)
-    assert set(backend._runtime.attached) == _exports(manifest, TABLE) & _registered(source_id)
+    assert set(backend._runtime.attached) == _served(manifest) & _registered(source_id)
     # The queries are skipped by design: no attach of them failed, and the walk is complete.
     assert complete
     assert not backend._failed
@@ -263,7 +275,7 @@ def _read(state, monkeypatch, table: dict) -> list[str]:
 def test_each_query_table_is_read_through_its_endpoint_path(demo_source, monkeypatch):
     source_id, source_type, manifest = demo_source
     state = _state(source_id, source_type, _named_connector(source_id, source_type, manifest))
-    served = _exports(manifest, TABLE)
+    served = _served(manifest)
     endpoint_read = set()
     for table in state.tables:
         reads = _read(state, monkeypatch, table)
