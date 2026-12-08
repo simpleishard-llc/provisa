@@ -706,6 +706,9 @@ async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings
         return seen["keeping"]
 
     monkeypatch.setattr(sandbox_supervisor, "housekeeping", _keeping)
+    # The tier's deployment boot, run at the supervisor's start, stood in for: it is
+    # test_sandbox_supervisor_boot.py's; this reads the settings the supervisor starts with.
+    monkeypatch.setattr(sandbox_supervisor, "boot_command", lambda: [sys.executable, "-c", ""])
     app = sandbox_supervisor.deployment_app()
     async with app.router.lifespan_context(app):
         assert seen["at_once"] == 5

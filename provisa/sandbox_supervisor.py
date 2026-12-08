@@ -59,6 +59,12 @@ that one process.
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
   a minute in one process the supervisor designates (the first ready template's), given the
   supervisor's last use of any child (:class:`Housekeeping`); no other child runs it.
+- **Deployment boot.** At its start, before it serves or starts a child, it runs the tier's
+  deployment boot to its end in a process of its own (provisa/api/sandbox_tier_boot.py,
+  :meth:`Supervisor.boot_tier`): the default org's schema laid out, the built-in sources seeded,
+  the org registry view rebuilt, the configuration applied -- once for the tier. A child builds
+  its own org only and takes no boot lock (REQ-2006, amended 2026-12-08), so its start does not
+  grow with the number of children running.
 - **Settings.** It reads the operator's stored settings from the tier's control plane
   (:func:`bind_stored_settings`): ``sandbox.template_builds_at_once`` and ``sandbox.idle_ttl`` as
   set on the settings page. At its start, before it serves or starts a child, it brings the
@@ -214,6 +220,9 @@ class Child:
     queued: int = 0
     #: When its process was last started (monotonic seconds); None while it waits to start.
     started_at: float | None = None
+    #: How long its last start took, from its process's start to its ``/live`` answering, in
+    #: seconds; None until a start of it has been ready.
+    start_s: float | None = None
     #: Whether it holds one of the starts at once (:meth:`Supervisor._start_queued`).
     starting: bool = False
     #: Each start of its process: a start's readiness watch releases its own start only.
@@ -305,14 +314,16 @@ class Supervisor:
         """Each org with a child, ready or not, and its port."""
         return {org: c.port for org, c in self._children.items()}
 
-    def routes(self) -> dict[str, dict[str, int | None | bool]]:
-        """Each org with a child, its port, pid, readiness and whether it waits to start."""
+    def routes(self) -> dict[str, dict[str, int | float | None | bool]]:
+        """Each org with a child, its port, pid, readiness, whether it waits to start and how long
+        its last start took (``start_s``)."""
         return {
             org: {
                 "port": c.port,
                 "pid": c.pid,
                 "ready": c.ready.is_set(),
                 "queued": org in self._queue,
+                "start_s": c.start_s,
             }
             for org, c in self._children.items()
         }
@@ -549,6 +560,22 @@ class Supervisor:
             removed += prune_days(str(org / "parquet" / "traces"), before)
         return removed
 
+    async def boot_tier(self, command: Sequence[str]) -> None:
+        """Run the tier's deployment boot (``command``: :func:`boot_command`) to its end, once,
+        before any child starts (REQ-2006, amended 2026-12-08): a process of the tier serving no
+        one org, in the environment its children are started in. None of the children does that
+        work at its start, so a child's start does not grow with the children running. A boot
+        that fails stops the supervisor's start, naming its exit code."""
+        if self._children:
+            raise RuntimeError("The tier's deployment boot runs before any child starts")
+        env = {**self._env, "PROVISA_SANDBOX_TIER": "true"}
+        started = time.monotonic()
+        process = await asyncio.create_subprocess_exec(*command, env=env)
+        code = await process.wait()
+        if code != 0:
+            raise RuntimeError(f"The sandbox tier's deployment boot exited with {code}")
+        log.warning("sandbox tier's deployment boot done in %.1fs", time.monotonic() - started)
+
     async def stop_all(self) -> None:
         for org in list(self._children):
             await self.stop(org)
@@ -605,7 +632,8 @@ class Supervisor:
             while process.returncode is None and not child.stopping:
                 if await self._probe(child.port):
                     if generation == child.generation and child.started_at is not None:
-                        self._start_times.append(time.monotonic() - child.started_at)
+                        child.start_s = time.monotonic() - child.started_at
+                        self._start_times.append(child.start_s)
                     child.ready.set()
                     child.failures = 0
                     return
@@ -863,6 +891,12 @@ def uvicorn_command(org: str, port: int) -> list[str]:
     return argv
 
 
+def boot_command() -> list[str]:
+    """The tier's deployment boot (provisa/api/sandbox_tier_boot.py), run once by
+    :meth:`Supervisor.boot_tier` at the supervisor's start."""
+    return [sys.executable, "-m", "provisa.api.sandbox_tier_boot"]
+
+
 def child_url(port: int) -> str:
     """The child on ``port``, as a process on the sandbox machine reaches it: on the loopback, with
     the supervisor's TLS when it has any."""
@@ -1107,6 +1141,9 @@ def deployment_app() -> Starlette:
         # The settings page's values, as the tier's processes read them (REQ-1913: every operator
         # setting is honoured from its UI), from the plane once it is up: uvicorn calls this
         # factory inside its event loop, so the plane is brought up at the app's start.
+        # REQ-2006 (amended 2026-12-08): the deployment boot, once for the tier, before any
+        # child starts; no child does it.
+        await supervisor.boot_tier(boot_command())
         plane = load_control_plane(config_path_str())
         await bind_stored_settings(plane.resolved_platform_url(), plane.resolved_org_id())
         at_once = int(settings_registry.value("sandbox.template_builds_at_once"))
