@@ -15,6 +15,7 @@ goes into a release (REQ-2049)."""
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 import yaml
@@ -54,27 +55,60 @@ def test_the_plan_builds_only_the_published_demos_a_push_changed():
     assert "grep -qx 'published: true'" in run
 
 
+# REQ-2006 (amended 2026-12-05, THE DEMO TIER IS A CONTAINER IMAGE): the demo image is built in
+# two places, each tagging it locally under this name: per commit on main (docker-image.yml) and
+# per release (release-prebuilt.yml, pushed by build-dmg.yml's publish-demo-image).
+DEMO_IMAGE_BUILDS = {
+    "docker-image.yml": "provisa/provisa-demo:ci",
+    "release-prebuilt.yml": "provisa/provisa-demo:local",
+}
+GHCR_IMAGE = re.compile(r"ghcr\.io/simpleishard-llc/([\w.-]+):")
+
+
 def _demo_image_steps(steps: list[dict]) -> list[dict]:
     return [s for s in steps if "demo-bundle" in yaml.safe_dump(s)]
 
 
+def _steps(workflow: dict) -> list[dict]:
+    return [s for job in workflow["jobs"].values() for s in job.get("steps", [])]
+
+
 def test_no_release_or_image_build_carries_a_demo():
-    """No release and no app image carries a demo. The demo image the sandbox and regions tiers
-    run (REQ-2006, amended 2026-12-05: the demo tier is a container image) is the one image built
-    with bundles: docker-image.yml builds it from docker/demo.Dockerfile on top of the app image,
-    and its every step that names the bundles is that build."""
+    """No release asset and no app image carries a demo (REQ-2049). The demo image the sandbox
+    and regions tiers run (REQ-2006, amended 2026-12-05: the demo tier is a container image) is
+    the one image built with bundles: docker-image.yml builds it for each commit on main and
+    release-prebuilt.yml for each release, both from docker/demo.Dockerfile on top of the app
+    image, and in each the one step that names the bundles is that build."""
     for path in WORKFLOWS.glob("*.yml"):
-        if path.name in ("demo-bundles.yml", "ci-leaf-check.yml", "docker-image.yml"):
+        if path.name in ("demo-bundles.yml", "ci-leaf-check.yml", *DEMO_IMAGE_BUILDS):
             continue
         text = path.read_text()
         assert "demo_bundle.py" not in text and "demo-bundle" not in text, path.name
-    assert "demo_bundle.py" not in (WORKFLOWS / "docker-image.yml").read_text()
-    jobs = _load("docker-image.yml")["jobs"].values()
-    [build] = [s for job in jobs for s in _demo_image_steps(job.get("steps", []))]
-    assert "-f docker/demo.Dockerfile" in build["run"] and "provisa/provisa-demo:" in build["run"]
+    for name, local_tag in DEMO_IMAGE_BUILDS.items():
+        assert "demo_bundle.py" not in (WORKFLOWS / name).read_text(), name
+        [build] = _demo_image_steps(_steps(_load(name)))
+        assert "-f docker/demo.Dockerfile" in build["run"], name
+        assert f"-t {local_tag} ." in build["run"], name
     assert "demo/named" not in (ROOT / "Dockerfile").read_text()
     demo_image = (ROOT / "docker" / "demo.Dockerfile").read_text()
     assert "FROM ${APP_IMAGE}" in demo_image and "demo/named" not in demo_image
+
+
+def test_the_demo_image_publishes_only_as_provisa_demo_and_never_as_a_release_asset():
+    """The demo image is a separate image: every step that handles it pushes to ghcr only under
+    provisa-demo, never under the app image's name, and no release attaches it as an asset."""
+    handled = 0
+    for path in WORKFLOWS.glob("*.yml"):
+        for step in _steps(_load(path.name)):
+            run = step.get("run") or ""
+            if "provisa/provisa-demo:" in run:
+                handled += 1
+                assert set(GHCR_IMAGE.findall(run)) <= {"provisa-demo"}, (path.name, step)
+            if "action-gh-release" in (step.get("uses") or ""):
+                files = str((step.get("with") or {}).get("files", ""))
+                assert "provisa-demo-local" not in files, (path.name, step)
+                assert "demo-image-amd64" not in files, (path.name, step)
+    assert handled > 0
 
 
 def test_demo_jobs_restore_the_staged_pgwire_bundles_and_fetch_none_themselves():
