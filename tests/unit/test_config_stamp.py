@@ -110,6 +110,7 @@ def test_the_replica_stamp_has_no_trigger_and_moves_only_when_advanced(tenant_db
                     store="store-a",
                     next_refresh_at=None,
                     now=now,
+                    kept_for_good=False,
                 )
 
     before = _stamps(tenant_db)

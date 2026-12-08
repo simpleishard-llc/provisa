@@ -106,6 +106,7 @@ class _Node:
             source_cap=_async(lambda _key: None),
             permits=_NoCap(),
             next_refresh_at=_async(lambda _key, _now: None),
+            kept_for_good=_async(lambda _key: False),
             store=lambda: "store-a",
             retry=lambda: build_state.RetryPolicy(interval=60.0, ceiling=3600.0),
             builds_per_node=lambda: 1,

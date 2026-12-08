@@ -146,15 +146,19 @@ async def serving_keys(conn: "Connection", store: str) -> frozenset[ReplicaKey]:
     return (await promotion(conn, lambda: store))[1]
 
 
-async def mark_first_completion(conn: "Connection", key: ReplicaKey, store: str) -> bool:
+async def mark_first_completion(
+    conn: "Connection", key: ReplicaKey, store: str, *, kept_for_good: bool
+) -> bool:
     """Called by ``record_completed``, inside its transaction, BEFORE it writes the completion:
-    whether this completion is the one that makes a PROMOTED table's replica readable in
-    ``store`` for the first time — and if so, advance the replica-state stamp, so every process
-    moves the table's reads onto the replica.
+    whether this completion is the one that makes a PROMOTED table's replica, or the replica of
+    a table KEPT FOR GOOD (``kept_for_good``: its cache_ttl never expires, REQ-2031), readable
+    in ``store`` for the first time — and if so, advance the replica-state stamp, so every
+    process moves the table's reads onto the replica (a kept table's reads stop asking its
+    source: ``ReplicaRoutes.kept_for_good`` holds it from that publication on).
 
-    False, and no stamp, for a table that is not promoted (Always and load-protected tables are
-    addressed at their replica from the moment the setting is saved: nothing about their route
-    changes when a build completes) and for every refresh after the first."""
+    False, and no stamp, for any other table (Always and load-protected tables are addressed at
+    their replica from the moment the setting is saved: nothing about their route changes when
+    a build completes) and for every refresh after the first."""
     row = (
         await conn.execute_core(
             select(replica_state.c.promoted, replica_state.c.completed_at, _t.built_store).where(
@@ -162,7 +166,7 @@ async def mark_first_completion(conn: "Connection", key: ReplicaKey, store: str)
             )
         )
     ).fetchone()
-    if row is None or not row[0]:
+    if row is None or not (row[0] or kept_for_good):
         return False
     if row[1] is not None and row[2] == store:
         return False
@@ -784,6 +788,7 @@ async def record_partial(
     now: datetime,
     definition_hash: str | None,
     built_columns: list | None,
+    kept_for_good: bool,
 ) -> bool:
     """The first part of a replica that had no copy in ``store`` has landed: there is now a
     replica to read there, and its build goes on. Reads move onto it as they do at a
@@ -798,7 +803,7 @@ async def record_partial(
             return False
         # Before the copy is recorded, as at a completion: the stamp says "a replica that was
         # not there to read now is".
-        await mark_first_completion(conn, key, store)
+        await mark_first_completion(conn, key, store, kept_for_good=kept_for_good)
         await conn.execute_core(
             update(replica_state)
             .where(_is(key), _t.build_state == BUILDING)
@@ -884,6 +889,7 @@ async def record_completed(
     definition_hash: str | None = None,
     built_columns: list | None = None,
     notes: "tuple[BuildNote, ...]" = (),
+    kept_for_good: bool,
 ) -> None:
     """The build finished and its table was swapped in, in the store ``store`` identifies.
     ``definition_hash`` and ``built_columns`` say what it was built from and which columns it
@@ -891,11 +897,12 @@ async def record_completed(
     ``note`` is what the build had to say of its copy; a build with nothing to say clears the
     note the one before it left.
 
-    When this is the first replica of a promoted table in this store, the replica-state stamp
+    When this is the first replica in this store of a promoted table, or of one kept for good
+    (``kept_for_good``: its cache_ttl never expires, REQ-2031), the replica-state stamp
     advances with the completion (REQ-826, ``mark_first_completion``): the completion and the
     stamp are one transaction, so no process is told of a replica that was not recorded."""
     async with conn.transaction():
-        await mark_first_completion(conn, key, store)
+        await mark_first_completion(conn, key, store, kept_for_good=kept_for_good)
         await _log_build(
             conn, key, outcome="completed", now=now, method=method, rows_copied=rows_copied
         )

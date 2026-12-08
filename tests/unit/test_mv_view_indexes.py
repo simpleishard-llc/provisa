@@ -481,6 +481,9 @@ def _runner(control_plane, tmp_path, *, build_indexes, tasks) -> tuple[ReplicaRu
     async def none(*_args):
         return None
 
+    async def never_kept(*_args):
+        return False
+
     async def build(key, progress):
         raise AssertionError("no replica is due")
 
@@ -493,6 +496,7 @@ def _runner(control_plane, tmp_path, *, build_indexes, tasks) -> tuple[ReplicaRu
         source_cap=none,
         permits=None,
         next_refresh_at=none,
+        kept_for_good=never_kept,
         store=lambda: "store-a",
         retry=lambda: RetryPolicy(60.0, 3600),
         builds_per_node=lambda: 1,

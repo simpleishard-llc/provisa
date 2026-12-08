@@ -58,6 +58,7 @@ async def test_a_completed_replica_stays_readable_while_its_refresh_is_requested
         store="store-a",
         next_refresh_at=now + timedelta(hours=1),
         now=now,
+        kept_for_good=False,
     )
     record = await build_state.read(conn, KEY)
     assert record.exists and record.build_state == "idle" and record.rows_copied == 100
@@ -118,6 +119,7 @@ async def test_candidates_are_requested_due_and_building_rows_oldest_request_fir
             store="store-a",
             next_refresh_at=due,
             now=now,
+            kept_for_good=False,
         )
     assert await build_state.candidates(conn, retry=RetryPolicy(60, 3600), now=now, limit=10) == [
         c,
@@ -142,7 +144,7 @@ async def _stamp(conn) -> int:
     return int(rows[0]["stamp"])
 
 
-async def _complete(conn, key, *, store: str = "store-a") -> None:
+async def _complete(conn, key, *, store: str = "store-a", kept_for_good: bool = False) -> None:
     now = datetime.now(UTC)
     await build_state.record_completed(
         conn,
@@ -153,6 +155,7 @@ async def _complete(conn, key, *, store: str = "store-a") -> None:
         store=store,
         next_refresh_at=None,
         now=now,
+        kept_for_good=kept_for_good,
     )
 
 
@@ -204,6 +207,38 @@ async def test_a_build_of_a_table_that_is_not_promoted_does_not_advance_the_stam
     await _complete(conn, KEY)
     assert await _stamp(conn) == before
     assert await serving_keys(conn, "store-a") == frozenset()
+
+
+async def test_the_first_build_of_a_table_kept_for_good_advances_the_stamp(conn):
+    """REQ-2031: a table whose cache_ttl never expires is read from its replica once it has
+    landed in this store (``ReplicaRoutes.kept_for_good``), and its source is never asked again.
+    That route changes when the first build completes, so the completion is announced: without
+    it every process keeps reading the source live after the replica landed. A refresh after
+    the first changes nothing; a first build in another store is announced again."""
+    await build_state.request_build(conn, KEY, build_state.REASON_MODEL)
+    before = await _stamp(conn)
+    await _complete(conn, KEY, kept_for_good=True)
+    assert await _stamp(conn) == before + 1
+    await _complete(conn, KEY, kept_for_good=True)
+    assert await _stamp(conn) == before + 1
+    await _complete(conn, KEY, store="store-b", kept_for_good=True)
+    assert await _stamp(conn) == before + 2
+    # kept for good is not promoted: the Hot serving set is unchanged
+    assert await serving_keys(conn, "store-b") == frozenset()
+
+
+async def test_the_first_part_of_a_table_kept_for_good_advances_the_stamp(conn):
+    """REQ-2031: a replica built in parts is readable from its first part
+    (``record_partial``): that is the landing a kept-for-good table's route waits on."""
+    now = datetime.now(UTC)
+    await build_state.request_build(conn, KEY, build_state.REASON_MODEL, now=now)
+    await build_state.claim(conn, KEY, holder="h:1", retry=RetryPolicy(60, 3600), now=now)
+    before = await _stamp(conn)
+    assert await build_state.record_partial(
+        conn, KEY, store="store-a", now=now, definition_hash=None, built_columns=None,
+        kept_for_good=True,
+    )  # fmt: skip
+    assert await _stamp(conn) == before + 1
 
 
 async def test_a_replica_built_in_another_store_is_not_served_until_it_is_built_in_this_one(conn):
@@ -269,6 +304,7 @@ async def _build_completes(conn, now):
     await build_state.record_completed(
         conn, KEY, rows_copied=1, method="stream_batches", content_hash="h", store="store-a",
         next_refresh_at=None, now=now,
+        kept_for_good=False,
     )  # fmt: skip
 
 
@@ -320,6 +356,7 @@ async def _completed_saying(conn, *notes) -> None:
         next_refresh_at=None,
         now=now,
         notes=notes,
+        kept_for_good=False,
     )
 
 
@@ -432,6 +469,7 @@ async def _whole_build(conn, now, *, rows: int, method: str = "stream_batches") 
         store="store-a",
         next_refresh_at=None,
         now=now,
+        kept_for_good=False,
     )
 
 
