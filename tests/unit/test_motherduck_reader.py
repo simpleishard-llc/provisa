@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import date
 from types import SimpleNamespace
 
+import certifi
 import pyarrow as pa
 import pytest
 
@@ -64,8 +65,20 @@ def test_the_endpoint_is_signed_in_to_with_the_sources_token_over_verified_tls()
     assert settings["host"] == HOST and settings["port"] == 5432
     assert settings["user"] == "postgres" and settings["password"] == TOKEN
     assert settings["dbname"] == "analytics"
-    assert settings["sslmode"] == "verify-full" and settings["sslrootcert"] == "system"
+    assert settings["sslmode"] == "verify-full"
+    assert settings["sslrootcert"] == certifi.where()
     assert settings["options"] == "--attach_mode=single"
+
+
+def test_the_endpoint_trusts_the_shipped_bundle_not_libpqs_unresolvable_system_store():
+    """libpq's ``sslrootcert=system`` names the bundled OpenSSL's build directory, which exists on
+    no host (the warehouse lane failed "certificate verify failed"); the settings name a PEM bundle
+    that is on disk and holds certificates."""
+    from pathlib import Path
+
+    root = Path(connection_settings(_source())["sslrootcert"])
+    assert root.is_file()
+    assert "-----BEGIN CERTIFICATE-----" in root.read_text()
 
 
 def test_the_token_is_resolved_with_the_standard_resolution(monkeypatch):

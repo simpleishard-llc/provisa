@@ -132,3 +132,27 @@ def test_the_engine_signs_in_before_it_attaches():
         "SET GLOBAL motherduck_token = ?",
         "ATTACH 'md:analytics' AS \"_src_md-share\"",
     ]
+
+
+# MotherDuck's extension on the DuckDB versions it names (REQ-1998: read in place where it loads).
+@pytest.mark.parametrize("version", ["1.5.6", "2.0.1"])
+def test_motherduck_loads_on_the_duckdb_versions_it_supports(version):
+    from provisa.core.engine_memory import motherduck_extension_limit
+
+    assert motherduck_extension_limit(version) is None
+
+
+def test_motherduck_refuses_duckdb_2_0_0_naming_the_version_it_needs():
+    from provisa.core.engine_memory import motherduck_extension_limit
+
+    limit = motherduck_extension_limit("2.0.0")
+    assert limit is not None
+    assert "2.0.0" in limit and "2.0.1" in limit
+
+
+def test_motherduck_is_not_assumed_on_a_duckdb_newer_than_it_names():
+    from provisa.core.engine_memory import motherduck_extension_limit
+
+    limit = motherduck_extension_limit("2.0.2")
+    assert limit is not None
+    assert "2.0.2" in limit

@@ -61,6 +61,11 @@ _FAKES_BY_KIND = {
     "e164_phone": "phone_number()",
     "city": "city()",
     "country": "country()",
+    "first_name": "first_name()",
+    "last_name": "last_name()",
+    "full_name": "name()",
+    "street_address": "street_address()",
+    "postal_address": "address()",
 }
 _FAKES_BY_TYPE.update(_FAKES_BY_KIND)
 

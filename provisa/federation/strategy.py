@@ -68,14 +68,52 @@ def engine_attaches(engine: Any, source_type: str) -> bool:
     )  # ATTACH_* or SCAN — read live in place, never landed (REQ-951)
 
 
-def row_level_tables(tables: list[dict], engine: Any, source_types: dict[str, str]) -> list[dict]:
-    """The tables replicated ROW BY ROW on ``engine`` (REQ-1865): the flag is set AND the engine
-    cannot attach the table's source. Elsewhere the engine reads the table in place."""
-    return [
-        t
-        for t in tables
-        if t.get("row_materialize") and not engine_attaches(engine, source_types[t["source_id"]])
-    ]
+def engine_attaches_source(engine: Any, source: Any) -> bool:
+    """True iff ``engine`` reads ``source`` LIVE in place, judged by the reach :func:`federate`
+    gives it: a source that asks to be read in place -- a code source, whose host or pgwire
+    sidecar the engine attaches (REQ-2100, REQ-2267), or ``reach: "scan"`` (REQ-1867) -- by the
+    connector the engine reaches it with (``connector_for_source``); any other by its type's reach
+    (:func:`engine_attaches`, a live-attached JDBC source as the type its URL names, REQ-2191).
+    ``engine`` may be the EngineRuntime wrapper or the bare FederationEngine; None -> False."""
+    from provisa.federation.engine import FederationEngine
+    from provisa.jdbc_source.attach import reach_type
+
+    if engine is None:
+        return False
+    if FederationEngine.asks_in_place(source):
+        fed = engine if getattr(engine, "connectors", None) is not None else engine.engine
+        return fed.connector_for_source(source).reads_in_place
+    return engine_attaches(engine, reach_type(source, engine))
+
+
+def row_level_tables(state: Any, tables: list[dict]) -> list[dict]:
+    """The tables (``state.tables`` rows) replicated ROW BY ROW on the bound engine (REQ-1865):
+    the flag is set AND the engine does not read the table's source live in place
+    (:func:`engine_attaches_source`, the reach :func:`federate` gives it). Elsewhere the engine
+    reads the table in place and the flag is ignored."""
+    from types import SimpleNamespace
+
+    from provisa.codesource.attach import mapping_of
+    from provisa.codesource.languages import ATTACHED_CODE_TYPES
+
+    def _source(sid: str) -> Any:
+        source_type = state.source_types[sid]
+        view = SimpleNamespace(
+            id=sid,
+            type=SimpleNamespace(value=source_type),
+            federation_hints=hints.get(sid, {}),
+        )
+        if source_type in ATTACHED_CODE_TYPES:
+            # A code source's attach is judged by its mode (CodeHost.attaches), which its mapping
+            # names; no other source's reach reads its mapping.
+            view.mapping = mapping_of(state, sid)
+        return view
+
+    engine = state.federation_engine
+    hints = state.source_federation_hints
+    flagged = [t for t in tables if t.get("row_materialize")]
+    sources = {sid: _source(sid) for sid in {t["source_id"] for t in flagged}}
+    return [t for t in flagged if not engine_attaches_source(engine, sources[t["source_id"]])]
 
 
 def read_through_its_server(engine: Any, source_type: str) -> bool:

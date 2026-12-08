@@ -85,6 +85,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: product
   table: products
   description: What the roaster sells, and what one costs it
   columns:
@@ -97,6 +98,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: notice
   table: notices
   description: Each notice a team is sent that a dataset is ready, and the dataset's version time
   # Each new notice is published to the topic dataset-ready as it is written.
@@ -121,6 +123,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: pull
   table: pulls
   description: Each pull a team's consumer made of a dataset, as the consumer recorded it
   enable_aggregates: true
@@ -140,6 +143,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: order
   table: orders
   description: Every order as it arrives on the feed, landed here a few seconds later
   live:
@@ -162,6 +166,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: price
   table: prices
   description: Each product's current list price, from the price feed
   live:
@@ -175,6 +180,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: inventory
   table: inventory
   description: Each product's stock on hand, from the stock-count feed
   live:

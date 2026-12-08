@@ -11,9 +11,10 @@
 """REQ-1304: the org's configuration is handed back before the org is deleted -- through a started
 server's HTTP API.
 
-A person creates an org of their own and configures it (a domain only that org has). Before
-deleting it, its org_admin downloads the org's live config YAML: an attachment named for the org,
-carrying that org's model (its domain and its roles), on a deployment whose live config export is
+A person creates an org of their own and configures it (a domain and a role only that org has).
+Before deleting it, its org_admin downloads the org's live config YAML: an attachment named for the
+org, carrying that org's model (its domain and its role -- not Provisa's standard roles, which no
+config file declares, REQ-2155), on a deployment whose live config export is
 off -- the download is a standalone snapshot, not the opt-in patch surface. The deletion then goes
 through, and the org is gone with its configuration.
 
@@ -34,6 +35,7 @@ pytestmark = [pytest.mark.integration]
 
 _ORG = "carolco"
 _DOMAIN = "carolonly"
+_ROLE = "carol_reader"
 
 
 @pytest.fixture(scope="module")
@@ -62,10 +64,15 @@ def test_the_org_admin_downloads_the_orgs_config_and_then_deletes_it(server):
     tenancy.register(server, operator, "founder", "founder@hq.test")
     tenancy.register(server, operator, "carol", "carol@carolco.test")
     founder = tenancy.sign_in(server, "founder")
-    tenancy.claim_platform_admin(server, founder)
+    claimed = tenancy.claim_platform_admin(server, founder)
+    # The claim seats the founder in the deployment's org (REQ-1296); deployment settings are
+    # an act in that org, so the call names it.
+    assert claimed["org_id"] == server.org_id, claimed
 
     # The deployment's live config export is off: the opt-in patch surface answers it is disabled.
-    status, body = tenancy.call(server, "GET", "/admin/config/diff", token=founder)
+    status, body = tenancy.call(
+        server, "GET", "/admin/config/diff", token=founder, org=server.org_id
+    )
     assert (status, body["code"]) == (404, "settings.live_export_disabled"), tenancy.said(
         server, "live export", status, body
     )
@@ -97,6 +104,22 @@ def test_the_org_admin_downloads_the_orgs_config_and_then_deletes_it(server):
     assert status == 200, tenancy.said(server, "create the domain", status, made)
     assert made["data"]["createDomain"]["success"] is True, made
 
+    # And a role of its own that reaches that domain.
+    status, made = tenancy.call(
+        server,
+        "POST",
+        "/admin/graphql",
+        token=carol,
+        org=_ORG,
+        body={
+            "query": f'mutation {{ createRole(input: {{id: "{_ROLE}", '
+            f'description: "Reads Carol Co only.", capabilities: ["glossary_read"], '
+            f'domainAccess: ["{_DOMAIN}"]}}) {{ success message }} }}'
+        },
+    )
+    assert status == 200, tenancy.said(server, "create the role", status, made)
+    assert made["data"]["createRole"]["success"] is True, made
+
     # Pressing delete first downloads the org's live config YAML.
     status, exported = tenancy.call(
         server, "GET", f"/admin/orgs/{_ORG}/config-export", token=carol, org=_ORG
@@ -105,7 +128,11 @@ def test_the_org_admin_downloads_the_orgs_config_and_then_deletes_it(server):
     assert isinstance(exported, str), exported
     config = yaml.safe_load(exported)
     assert _DOMAIN in {d["id"] for d in config["domains"]}, sorted(config)
-    assert "org_admin" in {r["id"] for r in config["roles"]}, config["roles"]
+    roles = {r["id"] for r in config["roles"]}
+    # The org's own role is its configuration; the standard roles (org_admin among them) are
+    # Provisa's and seeded into every store, so the export never carries them (REQ-2155).
+    assert _ROLE in roles, config["roles"]
+    assert "org_admin" not in roles, config["roles"]
 
     # Then the confirmed deletion goes through.
     status, deleted = tenancy.call(

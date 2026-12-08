@@ -147,6 +147,15 @@ const scope = (layers: LayerId[], over: Partial<QueryScope> = {}): QueryScope =>
   ...over,
 });
 const squash = (q: string | null) => (q ?? "").replace(/\s+/g, " ");
+// REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): what is drawn beside the terms is never of an
+// internal domain, and is in the domains chosen.
+const NOT_INTERNAL = '{ _not: { domainId: { in: ["entities","meta","ontology","ops"] } } }';
+const drawnIn = (domains: string[]) =>
+  domains.length === 0
+    ? NOT_INTERNAL
+    : `{ _and: [${NOT_INTERNAL}, { domainId: { in: ${JSON.stringify(domains)} } }] }`;
+// A selection of ``rel``, narrowed by a where or not.
+const sel = (rel: string) => new RegExp(`\\b${rel}(?:\\(where: [^)]*\\))? \\{`, "g");
 
 describe("the Ontology View's query", () => {
   it("is one query with one root: the terms, each with the edges leaving it under Ontology", () => {
@@ -158,8 +167,8 @@ describe("the Ontology View's query", () => {
     expect(q).not.toContain("on_termEdges");
     expect(q.match(/\b(?:m__|on_)\w+/g)).toEqual(["on_terms"]);
     expect(squash(ontologyQuery(reader(), scope(["columns"])))).not.toContain("edgesOut {");
-    expect(q).toContain("domains { domainId }");
-    expect(q).toContain("refs {");
+    expect(q).toContain(`domains(where: ${NOT_INTERNAL}) { domainId }`);
+    expect(q).toContain(`refs(where: ${NOT_INTERNAL}) {`);
     // Data off: a column's product is read for its look alone, and no products are read.
     expect(q).toContain("dataProduct { id }");
     expect(q).not.toContain("data_products");
@@ -203,8 +212,8 @@ describe("the Ontology View's query", () => {
     expect(q).toContain(
       'on_terms(where: { _or: [{ termDomains: { like: "%|sales|%" } }, { termDomains: { like: "%|*|%" } }] })',
     );
-    expect(q).toContain('domains(where: { domainId: { in: ["sales","*"] } })');
-    expect(q).toContain('refs(where: { domainId: { in: ["sales"] } })');
+    expect(q).toContain(`domains(where: ${drawnIn(["sales", "*"])})`);
+    expect(q).toContain(`refs(where: ${drawnIn(["sales"])})`);
   });
 
   it("keeps the chosen edge types in its where, of the term edges", () => {
@@ -234,7 +243,7 @@ describe("the Ontology View's query", () => {
       `on_terms(where: { _and: [${kept}, { _or: [` +
         `{ edgesOut: { _and: [{ relType: { in: ["KIND_OF"] } }, { targetTerm: ${kept} }] } }, ` +
         `{ edgesIn: { _and: [{ relType: { in: ["KIND_OF"] } }, { sourceTerm: ${kept} }] } }, ` +
-        `{ tables: { } }, { refs: { } }] }] })`,
+        `{ tables: ${NOT_INTERNAL} }, { refs: ${NOT_INTERNAL} }] }] })`,
     );
     // With no layer drawing a relationship every term is an orphan: none is kept.
     const none = squash(ontologyQuery(reader(), scope(["data"], { orphans: false })));
@@ -244,20 +253,20 @@ describe("the Ontology View's query", () => {
   it("keeps, with Orphans off and Domains drawn, a term in a domain kept, as it is drawn linked to it", () => {
     // A draft named for a column is in its table's domain (term_domains), whatever else is drawn.
     const q = squash(ontologyQuery(reader(), scope(["ontology", "domains"], { orphans: false })));
-    expect(q).toContain("{ domains: { } }");
+    expect(q).toContain(`{ domains: ${NOT_INTERNAL} }`);
     const narrowed = squash(
       ontologyQuery(reader(), scope(["ontology", "domains"], { orphans: false, domains: ["x"] })),
     );
-    expect(narrowed).toContain('{ domains: { domainId: { in: ["x","*"] } } }');
+    expect(narrowed).toContain(`{ domains: ${drawnIn(["x", "*"])} }`);
   });
 
   it("reads the tables a class term grounds with the ontology, in the domains kept", () => {
     const q = squash(ontologyQuery(reader(), scope(["ontology"], { domains: ["sales"] })));
-    expect(q).toContain('tables(where: { domainId: { in: ["sales"] } }) { id tableName domainId }');
+    expect(q).toContain(`tables(where: ${drawnIn(["sales"])}) { id tableName domainId }`);
     expect(squash(ontologyQuery(reader(), scope(["domains"])))).not.toContain("tables:");
     // A class term is no orphan: its table is a relationship drawn.
     const orphans = squash(ontologyQuery(reader(), scope(["ontology"], { orphans: false })));
-    expect(orphans).toContain("{ tables: { } }");
+    expect(orphans).toContain(`{ tables: ${NOT_INTERNAL} }`);
   });
 
   it("is null when the role cannot read the glossary", () => {
@@ -306,8 +315,8 @@ describe("REQ-2143: the Ontology View's query under a search", () => {
     // REQ-2174 (amended 2026-11-27): a search's two hops are its root's where -- the terms two
     // steps or fewer from a match, either way -- each term read once, its edges' ends by id.
     const q = searched("cust");
-    expect(q.match(/refs \{/g)).toHaveLength(1);
-    expect(q.match(/ domains \{/g)).toHaveLength(1);
+    expect(q.match(sel("refs"))).toHaveLength(1);
+    expect(q.match(sel("domains"))).toHaveLength(1);
     expect(q).toContain("edgesIn");
     expect(q).not.toContain("sourceTerm { id name");
     expect(q).not.toContain("targetTerm { id name");
@@ -325,16 +334,16 @@ describe("REQ-2143: the Ontology View's query under a search", () => {
     });
     const hop = (n: number) => squash(ontologyHopQuery(reader(), s, n, [3, 4]));
     expect(hop(1)).toContain("on_terms(where: { id: { in: [3,4] } })");
-    expect(hop(1).match(/refs \{/g)).toHaveLength(1);
-    expect(hop(2).match(/domains \{/g)).toHaveLength(1);
+    expect(hop(1).match(sel("refs"))).toHaveLength(1);
+    expect(hop(2).match(sel("domains"))).toHaveLength(1);
     expect(hop(2)).toContain("edgesIn");
     // A fixed hop count is never walked.
-    expect(() =>
-      ontologyHopQuery(reader(), { ...s, depth: 2 }, 1, [3, 4]),
-    ).toThrow(/read by its reach filter/);
+    expect(() => ontologyHopQuery(reader(), { ...s, depth: 2 }, 1, [3, 4])).toThrow(
+      /read by its reach filter/,
+    );
     // Without a search: one level, the edges' ends by id, and no edges read the other way.
     const flat = squash(ontologyQuery(reader(), scope(["ontology", "domains", "columns"])));
-    expect(flat.match(/refs \{/g)).toHaveLength(1);
+    expect(flat.match(sel("refs"))).toHaveLength(1);
     expect(flat).not.toContain("edgesIn");
   });
 
@@ -344,7 +353,7 @@ describe("REQ-2143: the Ontology View's query under a search", () => {
     );
     expect(q).toContain("query OntologyCount");
     expect(q).toContain('{ name: { ilike: "%cust%" } }');
-    expect(q).toContain("{ id domains { domainId } }");
+    expect(q).toContain(`{ id domains(where: ${NOT_INTERNAL}) { domainId } }`);
   });
 });
 
@@ -361,7 +370,7 @@ describe("REQ-2174: a focus's hops, read as steps across the term links", () => 
       ),
     );
   // Each term read in full (with what it touches) is one refs selection.
-  const fullTerms = (q: string) => q.match(/refs \{/g)?.length ?? 0;
+  const fullTerms = (q: string) => q.match(sel("refs"))?.length ?? 0;
   // How many hops the root's where reaches: each step names the focus once more and twice over
   // either way, 2^(depth + 1) - 1 times; ``per``, how often the focus names ``seed``.
   const reach = (q: string, seed: string, per = 1) =>

@@ -89,6 +89,7 @@ tables:
 - source_id: fund
   domain_id: opioids
   schema: public
+  class_term: county
   table: counties
   description: The counties the fund pays, Ohio's 88
   columns:
@@ -98,6 +99,7 @@ tables:
 - source_id: fund
   domain_id: opioids
   schema: public
+  class_term: allocation
   table: allocations
   description: Every allocation the fund made -- the county, the program area, the provider paid,
     what was awarded and what was spent
@@ -114,6 +116,7 @@ tables:
 - source_id: govdata
   domain_id: opioids
   schema: health
+  class_term: overdose death
   table: cdc_county_overdose_deaths
   alias: overdose_deaths
   # Ohio's counties, the 12 months ending December 2023: calendar 2023.
@@ -131,6 +134,7 @@ tables:
 - source_id: govdata
   domain_id: opioids
   schema: health
+  class_term: overdose rate
   table: cdc_county_injury_mortality
   alias: overdose_rates
   landing_filter: st_name = 'Ohio' AND period = '2023' AND intent = 'Drug_OD'
@@ -148,6 +152,7 @@ tables:
 - source_id: govdata
   domain_id: opioids
   schema: census
+  class_term: population
   table: acs_population
   alias: population
   landing_filter: year = 2023 AND geography = 'county' AND county_fips LIKE '39%'
@@ -161,6 +166,7 @@ tables:
 - source_id: govdata
   domain_id: opioids
   schema: fiscal
+  class_term: federal spending
   table: usaspending_by_county
   alias: federal_spending
   landing_filter: year = 2023 AND county_fips LIKE '39%'

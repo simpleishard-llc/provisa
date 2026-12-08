@@ -529,6 +529,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward
@@ -550,6 +551,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreed
 - alias: animal_breeds
   columns:
@@ -573,6 +575,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward
@@ -594,6 +597,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreeds
 - columns:
   - description: Breed the employee is assigned to care for
@@ -641,6 +645,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignments
 - alias: assignments_by_breed
   columns:
@@ -695,6 +700,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignmentsByBreed
 - alias: assignments_by_employee
   columns:
@@ -749,6 +755,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: assignment
   table: assignmentsByEmployee
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -846,6 +853,7 @@ tables:
     - pet_analyst
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -861,6 +869,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employee
 - columns:
   - data_type: jsonb
@@ -919,6 +928,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employees
 - columns:
   - description: Identifier of the inquiry
@@ -992,6 +1002,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_status
 - alias: pet_by_tags
   columns:
@@ -1009,6 +1020,7 @@ tables:
     - pet_analyst
   - description: Pet identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1041,6 +1053,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_tags
 - alias: inventory
   columns:
@@ -1071,6 +1084,7 @@ tables:
     - pet_analyst
   - description: Order identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1109,6 +1123,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: order
   table: get_order_by_id
 - alias: pet_by_id
   columns:
@@ -1158,6 +1173,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: get_pet_by_id
 - alias: user_by_name
   columns:
@@ -1174,6 +1190,7 @@ tables:
     - pet_analyst
   - description: User identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1209,10 +1226,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: user
   table: get_user_by_name
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1260,6 +1279,7 @@ tables:
   schema: default
   profiler_source_id: demo-profiler
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -1354,6 +1374,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1381,6 +1402,7 @@ tables:
   schema: pet_store
   profiler_source_id: demo-profiler
   source_id: pet-store-sqlite
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -1425,6 +1447,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1456,6 +1479,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-sqlite
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -1589,6 +1613,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1616,6 +1641,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: scheduleByEmployee
 - columns:
   - description: Day of the week the shift falls on
@@ -1633,6 +1659,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1660,6 +1687,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: schedules
 # REQ-2074: the demo's one writable table. A role writes it only through its write grants, so the
 # org's admin can add, change and remove a prospective adopter (Cypher CREATE / SET / DELETE, SQL
@@ -1699,6 +1727,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
   write_grants:
   - {role: org_admin, operation: insert, columns: [created_at, email, id, name, phone]}

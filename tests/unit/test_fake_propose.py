@@ -109,6 +109,11 @@ def test_a_named_column_the_profile_does_not_hold_is_refused_by_name():
         ("e164_phone", "phone_number()"),
         ("city", "city()"),
         ("country", "country()"),
+        ("first_name", "first_name()"),
+        ("last_name", "last_name()"),
+        ("full_name", "name()"),
+        ("street_address", "street_address()"),
+        ("postal_address", "address()"),
     ],
 )
 def test_a_column_classified_by_a_kind_is_proposed_that_kinds_fake(kind, fake):

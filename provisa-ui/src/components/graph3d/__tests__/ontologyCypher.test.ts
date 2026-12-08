@@ -51,6 +51,8 @@ const GRAPH: TermsGraph = {
   domains: null,
 };
 const NONE = TERMS_ONLY;
+/** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): the domains no meta element drawn is in. */
+const INTERNAL = "['entities', 'meta', 'ontology', 'ops']";
 
 // REQ-2376: a query the product writes has no wildcard. The hop to a linked term names the link
 // types the view keeps, all of them or some, never no type: a hop of no type reaches only the
@@ -176,6 +178,7 @@ describe("allHopsCypher", () => {
       "MATCH (t:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(a:Ontology:Terms) " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
         "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        `WHERE NOT ct.domain_id IN ${INTERNAL} ` +
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) " +
         "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(b:Ontology:Terms) } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct",
@@ -186,9 +189,11 @@ describe("allHopsCypher", () => {
     const shown: Shown = { ...NONE, tables: true, products: true, within: ["sales", "hr"] };
     expect(allHopsCypher(GRAPH, [2, 1], 0, ["PART_OF"], shown)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
-        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE g.domain_id IN ['hr', 'sales'] " +
+        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
+        `WHERE NOT g.domain_id IN ${INTERNAL} AND g.domain_id IN ['hr', 'sales'] ` +
         "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
-        "WHERE gt.domain_id IN ['hr', 'sales'] " +
+        `WHERE NOT gt.domain_id IN ${INTERNAL} AND gt.domain_id IN ['hr', 'sales'] ` +
+        `AND NOT gp.domain_id IN ${INTERNAL} AND gp.domain_id IN ['hr', 'sales'] ` +
         "OPTIONAL MATCH (a)-[r:PART_OF]->(b:Ontology:Terms) WHERE b.id IN [1, 2] " +
         "RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp",
     );
@@ -198,7 +203,8 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [7], 2, ["ANTONYM_OF"], { ...NONE, columns: true })).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
-        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) RETURN DISTINCT a, rc, c, rt, ct",
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        `WHERE NOT ct.domain_id IN ${INTERNAL} RETURN DISTINCT a, rc, c, rt, ct`,
     );
   });
 

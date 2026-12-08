@@ -15,7 +15,11 @@ POSTGRES ENDPOINT): no second DuckDB version is run.
 The endpoint is ``<host>:5432`` -- ``pg.<region>-aws.motherduck.com``, the host MotherDuck's
 Postgres settings show for the account's region, entered as the source's host -- signed in as
 ``postgres`` with the source's own MotherDuck token (its password field) resolved with the
-standard resolution, over TLS verified against the system's roots, as MotherDuck asks. The
+standard resolution, over TLS verified (``verify-full``) against the publicly trusted authorities
+Provisa ships (certifi's bundle, as every other public fetch trusts). Not ``sslrootcert=system``:
+the psycopg wheels' bundled OpenSSL resolves "system" to the cert.pem of the directory it was
+built in (``/tmp/libpq.build`` on macOS, ``/host/tmp/libpq.build`` on Linux), present on no host,
+so every handshake failed verification. The
 connection opens the source's database alone (``attach_mode=single``), and a table's registered
 columns are read from ``<schema>.<table>`` there, in DuckDB SQL, which the endpoint speaks.
 
@@ -29,6 +33,8 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
+
+import certifi
 
 from provisa.executor.drivers.postgresql import quoted_select, stream_rows
 
@@ -65,7 +71,7 @@ def connection_settings(source: Any) -> dict[str, Any]:
         "user": PG_USER,
         "password": resolve_secrets(source.password, credential=True),
         "sslmode": "verify-full",
-        "sslrootcert": "system",
+        "sslrootcert": certifi.where(),
         "options": "--attach_mode=single",
         "autocommit": True,
     }

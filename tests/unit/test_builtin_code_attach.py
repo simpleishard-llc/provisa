@@ -186,7 +186,6 @@ def test_a_builtins_table_is_attached_not_landed(connector_class, source_type):
     [
         {"floored": True},  # the operator's settings put it on its replica
         {"kept": True},  # it never expires and has landed
-        {"ttl": 300},  # it declares a landing TTL above 0
         {"no_attach": True},  # an engine with no CodeHost attach
     ],
 )
@@ -195,7 +194,15 @@ def test_a_builtins_table_is_landed_by_the_code_table_rules(source_type, landed)
     state = _state(
         source_type, connector, floored=landed.get("floored", False), kept=landed.get("kept", False)
     )
-    assert not attach.attached(state, _table(source_type, cache_ttl=landed.get("ttl")))
+    assert not attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_a_ttl_above_zero_is_attached(source_type):
+    """REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): its TTL holds its attached
+    reads' answers in the fetch cache; it lands nothing."""
+    state = _state(source_type, DuckDBCodeHostConnector(source_type))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -205,9 +212,9 @@ def test_a_builtins_table_with_ttl_zero_is_attached(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_source_ttl_above_zero_lands_its_tables(source_type):
+def test_a_source_ttl_above_zero_keeps_its_tables_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=300)
-    assert not attach.attached(state, _table(source_type))
+    assert attach.attached(state, _table(source_type))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -217,9 +224,9 @@ def test_a_table_ttl_of_zero_overrides_a_source_ttl(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_table_ttl_above_zero_wins_over_a_source_ttl_of_zero(source_type):
+def test_a_table_ttl_above_zero_over_a_source_ttl_of_zero_stays_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=0)
-    assert not attach.attached(state, _table(source_type, cache_ttl=300))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)

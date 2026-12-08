@@ -85,6 +85,7 @@ function meets(row: Row, where: Row): boolean {
   return Object.entries(where).every(([k, cond]) => {
     if (k === "_and") return (cond as Row[]).every((c) => meets(row, c));
     if (k === "_or") return (cond as Row[]).some((c) => meets(row, c));
+    if (k === "_not") return !meets(row, cond as Row);
     const v = value(row, k);
     const c = cond as Row;
     if (Object.keys(c).every((op) => OPS.has(op)))
@@ -179,23 +180,32 @@ export const drawnTerms = (g: { nodes: string[] }) =>
     .sort((a, b) => a - b);
 
 /** A term world's parts: each table with its columns and the product holding it, each term with
- * the columns it IS (by table and column name), and the links between the terms. */
+ * the columns it IS (by table and column name) and the tables it is the class of (``grounds``),
+ * and the links between the terms. A product or a table is in the sales domain unless it names
+ * its own; a term is in its tables' domains. */
 export interface WorldSpec {
-  products: { id: string; name: string }[];
-  tables: { id: number; name: string; product: string; columns: string[] }[];
-  terms: { id: number; name: string; columns: [number, string][]; status?: string }[];
+  products: { id: string; name: string; domain?: string }[];
+  tables: { id: number; name: string; product: string; columns: string[]; domain?: string }[];
+  terms: {
+    id: number;
+    name: string;
+    columns: [number, string][];
+    grounds?: number[];
+    status?: string;
+  }[];
   links: [number, number, string][];
 }
 
-/** The rows of ``spec``, in the sales domain, as the meta model answers them. */
+/** The rows of ``spec`` as the meta model answers them. */
 export function world(spec: WorldSpec): World {
+  const domainOf = (table: number) => spec.tables.find((x) => x.id === table)?.domain ?? "sales";
   const product = (id: string): Row => {
     const p = spec.products.find((x) => x.id === id);
     if (!p) throw new Error(`no product ${id}`);
     return {
       id,
       name: p.name,
-      domainId: "sales",
+      domainId: p.domain ?? "sales",
       status: "active",
       owners: [{ principal: "sam", principalKind: "person", named: true, holds: true }],
     };
@@ -208,7 +218,7 @@ export function world(spec: WorldSpec): World {
     return {
       id,
       tableName: t.name,
-      domainId: "sales",
+      domainId: t.domain ?? "sales",
       sourceId: "pg",
       description: null,
       dqContract: null,
@@ -236,7 +246,12 @@ export function world(spec: WorldSpec): World {
     sourceTerm: () => terms.get(from),
     targetTerm: () => terms.get(to),
   });
-  for (const t of spec.terms)
+  for (const t of spec.terms) {
+    const grounds = t.grounds ?? [];
+    const termDomains = [
+      ...new Set([...t.columns.map(([tb]) => domainOf(tb)), ...grounds.map(domainOf)]),
+    ].sort();
+    const domains = termDomains.length === 0 ? ["sales"] : termDomains;
     terms.set(t.id, {
       id: t.id,
       name: t.name,
@@ -247,10 +262,18 @@ export function world(spec: WorldSpec): World {
       status: t.status ?? "approved",
       grounding: t.columns.length > 0 ? "grounded" : "not_grounded",
       identityGap: false,
-      termDomains: "|sales|",
-      domains: [{ domainId: "sales" }],
+      termDomains: `|${domains.join("|")}|`,
+      domains: domains.map((domainId) => ({ domainId })),
       experts: [],
-      tables: [],
+      tables: grounds.map((tb) => {
+        const table = tableRow(tb);
+        return {
+          id: tb,
+          tableName: table.tableName,
+          domainId: table.domainId,
+          dataProductTables: table.dataProductTables,
+        };
+      }),
       refs: t.columns.map(([tb, c]) => {
         const table = tableRow(tb);
         return {
@@ -258,7 +281,7 @@ export function world(spec: WorldSpec): World {
           columnName: c,
           tableId: tb,
           tableName: table.tableName,
-          domainId: "sales",
+          domainId: table.domainId,
           column: { dataType: "text", description: null, masks: null, sensitivity: [], tags: [] },
           registeredTable: table,
         };
@@ -274,6 +297,7 @@ export function world(spec: WorldSpec): World {
           .filter(([l]) => l[1] === t.id)
           .map(([l, i]) => edge(i, l)),
     });
+  }
   const products = spec.products.map((p) => ({
     ...product(p.id),
     dataProductTables: spec.tables

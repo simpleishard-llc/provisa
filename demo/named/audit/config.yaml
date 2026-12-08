@@ -110,6 +110,7 @@ tables:
 - source_id: firm
   domain_id: audit
   schema: public
+  class_term: client
   table: clients
   description: The firm's Single Audit clients -- nine nonprofits, the county each is in and the
     engagement team auditing it
@@ -125,6 +126,7 @@ tables:
 - source_id: firm
   domain_id: audit
   schema: public
+  class_term: grant schedule
   table: grant_schedule
   description: "Each client's draft Schedule of Expenditures of Federal Awards for its 2023 audit --
     one line an award: its Assistance Listing, direct or passed through, and what was spent"
@@ -143,6 +145,7 @@ tables:
 - source_id: firm
   domain_id: audit
   schema: public
+  class_term: award notice
   table: award_notices
   description: The federal award records each client holds for its direct awards -- one row an
     obligation, the federal fiscal year it was made in and how much

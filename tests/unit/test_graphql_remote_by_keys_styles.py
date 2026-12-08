@@ -394,7 +394,7 @@ async def test_a_generated_tables_loader_batch_maps_each_answer_to_its_key(
                                                    "key_fetch": key_fetches(
                                                        plan.config["schema"],
                                                        _table(schema, field))[key]})})  # fmt: skip
-    answered = await gd.read_table(keyed, name, {}, {f"h{v}": {key: v} for v in values})
+    answered = await gd.read_table(keyed, name, {}, {f"h{v}": {key: v} for v in values}, ())
     (sent,) = remote.requests
     assert sent["variables"] == variables
     expected = dict(_expected(key, values))

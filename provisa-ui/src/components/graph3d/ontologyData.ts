@@ -38,6 +38,7 @@ import { PARAMETERS, parameterized, type Parameters } from "./tableParameters";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
 import type { ProductInput, ProductLineage } from "../../api/lineage";
 import { catalogTableName, relationName } from "../../naming";
+import { INTERNAL_DOMAIN_IDS } from "../../lib/internalDomains";
 import { TERM_STATUSES } from "./graphModel";
 import type {
   GraphData,
@@ -160,6 +161,19 @@ const all = (conds: Where[]): Where | undefined =>
 export const inDomains = (domains: string[], column = "domain_id"): Where | undefined =>
   domains.length === 0 ? undefined : { [column]: { in: domains } };
 
+/** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): a row of what the view draws beside its
+ * terms -- a table, a column, a product, a domain -- by its domain: never an internal one, and one
+ * of ``domains`` when there are any. The domain filter holds for everything drawn. */
+export function drawnDomain(domains: string[], column = "domain_id"): Where {
+  const business: Where = { _not: { [column]: { in: [...INTERNAL_DOMAIN_IDS] } } };
+  return domains.length === 0 ? business : { _and: [business, { [column]: { in: domains } }] };
+}
+
+/** The domains a term's domains are kept by: the chosen ones and the enterprise-wide one, or every
+ * domain when none is chosen -- never an internal one (drawnDomain). */
+const termDomains = (domains: string[]): Where =>
+  drawnDomain(domains.length === 0 ? [] : [...domains, ENTERPRISE_DOMAIN]);
+
 /** The relationships declared from a table drawn: the Product map's, under Related tables (REQ-2174,
  * amended 2026-11-07), whatever the Term relationships filter keeps. The Ontology preset draws
  * none (REQ-2130, AN ONTOLOGY VIEW, NOT A DATA-FLOW VIEW). */
@@ -177,16 +191,19 @@ const productsNamed = (s: QueryScope) =>
 /** A reached table's data product: named (productsNamed), else read for the look of its columns
  * alone, with no product node. */
 function productOf(s: QueryScope): NonNullable<Selection["rels"]> {
+  const named = productsNamed(s);
   return {
     dataProductTables: {
       sel: {
         fields: [],
         rels: {
           dataProduct: {
-            sel: productsNamed(s) ? PRODUCT_NAMED : { fields: ["id"] },
+            sel: named ? PRODUCT_NAMED : { fields: ["id"] },
           },
         },
       },
+      // A product drawn is in the domains drawn (REQ-2143, amended 2026-12-07).
+      ...(named ? { where: { dataProduct: drawnDomain(s.domains) } } : {}),
     },
   };
 }
@@ -222,18 +239,11 @@ function related(s: QueryScope): Where {
         ? [
             { edgesOut: edge("target_term") },
             { edgesIn: edge("source_term") },
-            { tables: inDomains(s.domains) ?? {} },
+            { tables: drawnDomain(s.domains) },
           ]
         : []),
-      ...(s.layers.has("domains")
-        ? [
-            {
-              domains:
-                inDomains(s.domains.length === 0 ? [] : [...s.domains, ENTERPRISE_DOMAIN]) ?? {},
-            },
-          ]
-        : []),
-      ...(s.layers.has("columns") ? [{ refs: inDomains(s.domains) ?? {} }] : []),
+      ...(s.layers.has("domains") ? [{ domains: termDomains(s.domains) }] : []),
+      ...(s.layers.has("columns") ? [{ refs: drawnDomain(s.domains) }] : []),
     ],
   };
 }
@@ -306,13 +316,10 @@ function termSelection(s: QueryScope): Selection {
         fields: ["id", "table_name", "domain_id"],
         rels: { ...PARAMETERS, ...(productsNamed(s) ? productOf(s) : {}) },
       },
-      where: inDomains(s.domains),
+      where: drawnDomain(s.domains),
     };
   if (s.layers.has("domains"))
-    rels.domains = {
-      sel: { fields: ["domain_id"] },
-      where: inDomains(s.domains.length === 0 ? [] : [...s.domains, ENTERPRISE_DOMAIN]),
-    };
+    rels.domains = { sel: { fields: ["domain_id"] }, where: termDomains(s.domains) };
   if (s.layers.has("columns"))
     rels.refs = {
       sel: {
@@ -345,7 +352,7 @@ function termSelection(s: QueryScope): Selection {
           },
         },
       },
-      where: inDomains(s.domains),
+      where: drawnDomain(s.domains),
     };
   // REQ-2174: its experts, its stewards on the graph's hover card and detail panel.
   rels.experts = { sel: { fields: ["user_id", "kind"] } };
@@ -396,7 +403,11 @@ export function ontologyCountQuery(m: MetaReader, s: QueryScope): string | null 
   const field = rootField(
     m,
     "_terms",
-    { fields: ["id"], rels: { domains: { sel: { fields: ["domain_id"] } } } },
+    // An internal domain is never drawn, so never counted (REQ-2143, amended 2026-12-07).
+    {
+      fields: ["id"],
+      rels: { domains: { sel: { fields: ["domain_id"] }, where: termDomains([]) } },
+    },
     rootWhere(s, false),
   );
   return field === null ? null : operation("OntologyCount", [field]);
