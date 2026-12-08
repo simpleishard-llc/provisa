@@ -159,6 +159,7 @@
     "noAttributes": "אין: המונח הוא תכונה או מושג, או שלמחלקות שלו אין עמודות מאפיין.",
     "notASourceWithdrawn": "לא מקור: נמשך",
     "linkCount_two": "{{count}} קישורים",
-    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם."
+    "savedRequested_two": "נשמר. {{count}} שינויי תפקיד נשלחו לאחראי התחומים שלהם.",
+    "notASourceGroup": "לא מקור ({{count}})"
   }
 }

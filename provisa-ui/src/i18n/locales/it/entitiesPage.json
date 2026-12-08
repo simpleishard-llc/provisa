@@ -159,6 +159,7 @@
     "noAttributes": "Nessuno: il termine è una proprietà o un concetto, oppure le sue classi non hanno colonne di attributo.",
     "notASourceWithdrawn": "Non è una fonte: ritirata",
     "linkCount_many": "{{count}} di collegamenti",
-    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini."
+    "savedRequested_many": "Salvato. {{count}} di modifiche di ruolo sono state inviate agli steward dei loro domini.",
+    "notASourceGroup": "Non è una fonte ({{count}})"
   }
 }

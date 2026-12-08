@@ -157,6 +157,7 @@
     "attributesTitle": "属性",
     "attributesIntro": "用語から: そのクラスのテーブルの列のうちキーと識別子以外。各列は、そこにグラウンディングされたプロパティの名前で呼ばれます。各属性の値はそれぞれのルールで選ばれます。",
     "noAttributes": "なし: 用語がプロパティまたはコンセプトであるか、そのクラスに属性列がありません。",
-    "notASourceWithdrawn": "ソースではありません：取り下げ済み"
+    "notASourceWithdrawn": "ソースではありません：取り下げ済み",
+    "notASourceGroup": "ソースではありません（{{count}}）"
   }
 }

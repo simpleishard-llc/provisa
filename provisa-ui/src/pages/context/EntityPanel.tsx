@@ -46,11 +46,13 @@ import {
   type EntityReferenceLink,
   type EntityReferences,
   type EntityScan,
+  type TermGrounding,
 } from "../../api/entities";
 import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import { EntityLink } from "../../components/EntityLink";
 import { AliasListLabel } from "../../components/entities/AliasListsFields";
 import { Tip } from "../../components/Tip";
+import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
@@ -236,6 +238,59 @@ function RungBadges({ testId, links }: { testId: string; links: EntityReferenceL
   );
 }
 
+/** A grounding that is a source: a confirmed role, or a foreign key referencing its entity. */
+function isSource(g: TermGrounding): boolean {
+  return g.role !== null || g.references !== null;
+}
+
+/** One grounding of the Sources tab: its column, then its role, reference or why it is not a source. */
+function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }) {
+  const { t } = useTranslation();
+  return (
+    <List.Item
+      data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
+    >
+      <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+        {placeOf(g)}
+      </EntityLink>{" "}
+      {g.role !== null ? (
+        <>
+          <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
+          {g.key_space && (
+            <Text span fz="xs" c="dimmed">
+              {" "}
+              {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
+            </Text>
+          )}
+        </>
+      ) : g.references !== null ? (
+        <Text span fz="xs" c="dimmed">
+          {t("groundingRoles.references", { ...g.references })}
+        </Text>
+      ) : g.not_a_source === "withdrawn" ? (
+        <Text span fz="xs" c="dimmed">
+          {t("entitiesPage.notASourceWithdrawn")}
+        </Text>
+      ) : (
+        <Text span fz="xs" c="dimmed">
+          {t("entitiesPage.notASource", {
+            suggested:
+              g.suggested === null
+                ? t("groundingRoles.noSuggestion")
+                : t(`groundingRoles.role.${g.suggested.role}`),
+          })}
+        </Text>
+      )}
+      {g.term_id !== entity.term_id && (
+        <Text span fz="xs" c="dimmed">
+          {" "}
+          {t("entitiesPage.viaTerm", { term: g.term_name })}
+        </Text>
+      )}
+    </List.Item>
+  );
+}
+
 /** The entity's references the reader may see, as counts of links per column, by domain. */
 function ReferencesSection({ entity }: { entity: EntityDetail }) {
   const { t } = useTranslation();
@@ -366,6 +421,7 @@ export function EntityPanel({
   const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
   const kinds = identifierKinds(entity.groundings);
   const declaredName = entity.normalization.name;
+  const notSources = entity.groundings.filter((g) => !isSource(g));
   return (
     <PanelBody data-testid={`entity-detail-${entity.name}`}>
       {entity.can_edit && (
@@ -464,52 +520,30 @@ export function EntityPanel({
                   {t("entitiesPage.noGroundings")}
                 </Text>
               )}
+              {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source
+                  (no confirmed role and no reference) behind one expander, closed until opened. */}
               <List size="sm">
-                {entity.groundings.map((g) => (
-                  <List.Item
-                    key={`${g.table_id}.${g.column_name}`}
-                    data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
-                  >
-                    <EntityLink kind="column" id={g.column_name} table={g.table_id}>
-                      {placeOf(g)}
-                    </EntityLink>{" "}
-                    {g.role !== null ? (
-                      <>
-                        <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
-                        {g.key_space && (
-                          <Text span fz="xs" c="dimmed">
-                            {" "}
-                            {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
-                          </Text>
-                        )}
-                      </>
-                    ) : g.references !== null ? (
-                      <Text span fz="xs" c="dimmed">
-                        {t("groundingRoles.references", { ...g.references })}
-                      </Text>
-                    ) : g.not_a_source === "withdrawn" ? (
-                      <Text span fz="xs" c="dimmed">
-                        {t("entitiesPage.notASourceWithdrawn")}
-                      </Text>
-                    ) : (
-                      <Text span fz="xs" c="dimmed">
-                        {t("entitiesPage.notASource", {
-                          suggested:
-                            g.suggested === null
-                              ? t("groundingRoles.noSuggestion")
-                              : t(`groundingRoles.role.${g.suggested.role}`),
-                        })}
-                      </Text>
-                    )}
-                    {g.term_id !== entity.term_id && (
-                      <Text span fz="xs" c="dimmed">
-                        {" "}
-                        {t("entitiesPage.viaTerm", { term: g.term_name })}
-                      </Text>
-                    )}
-                  </List.Item>
+                {entity.groundings.filter(isSource).map((g) => (
+                  <GroundingItem key={`${g.table_id}.${g.column_name}`} entity={entity} g={g} />
                 ))}
               </List>
+              {notSources.length > 0 && (
+                <Collapsibles id="entities.groundings">
+                  <CollapsibleItem
+                    value="not-a-source"
+                    title={t("entitiesPage.notASourceGroup", { count: notSources.length })}
+                    controlTestId="entity-not-a-source-toggle"
+                    defaultOpen={false}
+                    mountWhenOpen
+                  >
+                    <List size="sm">
+                      {notSources.map((g) => (
+                        <GroundingItem key={`${g.table_id}.${g.column_name}`} entity={entity} g={g} />
+                      ))}
+                    </List>
+                  </CollapsibleItem>
+                </Collapsibles>
+              )}
               {entity.hidden_groundings > 0 && (
                 <Text fz="xs" c="dimmed" data-testid="entity-hidden-groundings">
                   {t("entitiesPage.hiddenSources", { count: entity.hidden_groundings })}

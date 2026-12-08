@@ -157,6 +157,7 @@
     "attributesTitle": "属性",
     "attributesIntro": "来自术语：其类的表中除键和标识符以外的列，每列以其中锚定的属性命名。每个属性的值按其自身规则选取。",
     "noAttributes": "无：该术语是属性或概念，或其类没有属性列。",
-    "notASourceWithdrawn": "不是来源：已撤回"
+    "notASourceWithdrawn": "不是来源：已撤回",
+    "notASourceGroup": "不是来源（{{count}}）"
   }
 }

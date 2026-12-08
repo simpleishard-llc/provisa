@@ -157,6 +157,7 @@
     "attributesTitle": "Attributen",
     "attributesIntro": "Uit de term: de kolommen van de tabellen van zijn klassen behalve sleutels en identificatoren, elk genoemd naar de eigenschap die erin verankerd is. De waarde van elk attribuut wordt gekozen volgens zijn eigen regel.",
     "noAttributes": "Geen: de term is een eigenschap of een concept, of zijn klassen hebben geen attribuutkolommen.",
-    "notASourceWithdrawn": "Geen bron: ingetrokken"
+    "notASourceWithdrawn": "Geen bron: ingetrokken",
+    "notASourceGroup": "Geen bron ({{count}})"
   }
 }

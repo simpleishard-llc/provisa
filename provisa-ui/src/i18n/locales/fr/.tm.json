@@ -2535,6 +2535,7 @@
   "fr/entitiesPage.json::entitiesPage.noRules": "None",
   "fr/entitiesPage.json::entitiesPage.normalizationTitle": "Normalization",
   "fr/entitiesPage.json::entitiesPage.notASource": "Not a source: role unconfirmed (suggested: {{suggested}})",
+  "fr/entitiesPage.json::entitiesPage.notASourceGroup": "Not a source ({{count}})",
   "fr/entitiesPage.json::entitiesPage.notASourceWithdrawn": "Not a source: withdrawn",
   "fr/entitiesPage.json::entitiesPage.panelLabel": "Entity",
   "fr/entitiesPage.json::entitiesPage.panelTab.matching": "Matching",

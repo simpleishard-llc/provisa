@@ -161,6 +161,7 @@
     "linkCount_few": "Связей: {{count}}",
     "linkCount_many": "Связей: {{count}}",
     "savedRequested_few": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
-    "savedRequested_many": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}."
+    "savedRequested_many": "Сохранено. Изменений ролей отправлено стюардам доменов: {{count}}.",
+    "notASourceGroup": "Не источник ({{count}})"
   }
 }

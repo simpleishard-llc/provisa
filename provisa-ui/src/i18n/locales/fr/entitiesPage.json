@@ -159,6 +159,7 @@
     "noAttributes": "Aucun : le terme est une propriété ou un concept, ou ses classes n'ont aucune colonne d'attribut.",
     "notASourceWithdrawn": "Pas une source : retirée",
     "linkCount_many": "{{count}} de liens",
-    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines."
+    "savedRequested_many": "Enregistré. {{count}} de changements de rôle ont été envoyés aux intendants de leurs domaines.",
+    "notASourceGroup": "Pas une source ({{count}})"
   }
 }
