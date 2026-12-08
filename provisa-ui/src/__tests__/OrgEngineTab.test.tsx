@@ -374,7 +374,9 @@ describe("OrgEngineTab", () => {
     fireEvent.click(pick);
     await waitFor(() => expect(pick).toHaveAttribute("aria-controls"));
     const list = document.getElementById(pick.getAttribute("aria-controls") as string);
-    fireEvent.click(within(list as HTMLElement).getByRole("option", { name: "globex", hidden: true }));
+    fireEvent.click(
+      within(list as HTMLElement).getByRole("option", { name: "globex", hidden: true }),
+    );
     await waitFor(() => expect(mockFetch).toHaveBeenCalledWith("globex"));
     expect(await screen.findByTestId("org-engine-save-button")).toBeInTheDocument();
   });

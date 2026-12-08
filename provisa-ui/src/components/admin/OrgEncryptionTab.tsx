@@ -50,7 +50,9 @@ export function OrgEncryptionTab() {
     try {
       const res = await setOrgEncryption({ key_b64: mode === "supply" ? keyB64.trim() : null });
       setKeyB64("");
-      notifySuccess(t("orgEncryptionTab.applied", { fingerprint: res.fingerprint, keyId: res.key_id }));
+      notifySuccess(
+        t("orgEncryptionTab.applied", { fingerprint: res.fingerprint, keyId: res.key_id }),
+      );
       load();
     } catch (e) {
       setError(String(e));

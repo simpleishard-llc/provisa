@@ -176,8 +176,7 @@ function RulesEditor({
             {t("redactionTab.add")}
           </Button>
         }
-      >
-      </FormFooter>
+      />
     </Stack>
   );
 }

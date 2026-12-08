@@ -97,9 +97,7 @@ function openTags(source: string, name: string): string[] {
 /** Whether a tag's prop (color or c) can resolve to green or teal, shades such as green.7 included. */
 function greenProp(tag: string, prop: string): boolean {
   const value = new RegExp(`\\s${prop}=(\\{(?:[^{}]|\\{[^{}]*\\})*\\}|"[^"]*")`).exec(tag);
-  return (
-    value !== null && /["'](green|teal)(\.\d)?["']|^"(green|teal)(\.\d)?"$/.test(value[1])
-  );
+  return value !== null && /["'](green|teal)(\.\d)?["']|^"(green|teal)(\.\d)?"$/.test(value[1]);
 }
 
 /** The tags among those whose color prop can resolve to green (or teal). */
@@ -146,7 +144,9 @@ describe("the success-text guard fails what it is meant to fail", () => {
   it("finds a literal green Text, a shade, a ternary that can be green, and teal", () => {
     expect(greenTexts(`{msg && <Text c="green">{msg}</Text>}`)).toHaveLength(1);
     expect(greenTexts(`<Text c="green.7" size="sm">x</Text>`)).toHaveLength(1);
-    expect(greenTexts(`<Text\n  size="sm"\n  c={bad ? "red" : "green"}\n>x</Text>`)).toHaveLength(1);
+    expect(greenTexts(`<Text\n  size="sm"\n  c={bad ? "red" : "green"}\n>x</Text>`)).toHaveLength(
+      1,
+    );
     expect(greenTexts(`<Text size="sm" c="teal">x</Text>`)).toHaveLength(1);
   });
 

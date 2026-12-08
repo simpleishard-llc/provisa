@@ -119,10 +119,7 @@ const CASES: Case[] = [
   {
     name: "cache storage",
     ui: () => <MaterializedSettingsPanel />,
-    save: async () => {
-      await userEvent.click(await screen.findByRole("button", { name: /settings/i }));
-      return screen.findByTestId("cache-storage-save");
-    },
+    save: () => screen.findByTestId("cache-storage-save"),
     answer: (restart) =>
       vi
         .mocked(api.setCacheStorage)
