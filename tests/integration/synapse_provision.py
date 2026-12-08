@@ -461,13 +461,27 @@ def _admit_application(workspace: str, app_id: str) -> None:
     (run 47938742368: the group recorded, its member's token refused). An assignment made with the
     application id gives the endpoint a login whose SID is the one the token is matched by.
     ``--assignee-object-id`` with a principal type skips the Graph lookup that would map the id
-    back to the object id."""
-    _az(
-        "synapse", "role", "assignment", "create",
-        "--workspace-name", workspace, "--role", "Synapse Administrator",
-        "--assignee-object-id", app_id, "--assignee-principal-type", "ServicePrincipal",
-        "-o", "none",
-    )  # fmt: skip
+    back to the object id.
+
+    The call goes to the workspace's dev endpoint, behind the firewall rule ``_open_firewall`` has
+    just created; the rule reaches that endpoint asynchronously, so ``ClientIpAddressNotAuthorized``
+    is waited out, bounded (warehouse run 47960385880 was refused this way seconds after the rule
+    was created). Any other error, or that one past the bound, fails the lane."""
+    deadline = time.monotonic() + 300
+    while True:
+        try:
+            _az(
+                "synapse", "role", "assignment", "create",
+                "--workspace-name", workspace, "--role", "Synapse Administrator",
+                "--assignee-object-id", app_id, "--assignee-principal-type", "ServicePrincipal",
+                "-o", "none",
+            )  # fmt: skip
+            return
+        except RuntimeError as exc:
+            if "ClientIpAddressNotAuthorized" not in str(exc) or time.monotonic() >= deadline:
+                raise
+            print("the workspace firewall has not admitted this host yet; retrying", flush=True)
+            time.sleep(15)
 
 
 def _admin_group() -> tuple[str, str]:
