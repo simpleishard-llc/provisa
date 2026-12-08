@@ -22,6 +22,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Checkbox, Code, NumberInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { TriangleAlert } from "lucide-react";
 import { fetchCacheStorage, setCacheStorage, type CacheStorageState } from "../../api/admin";
@@ -39,7 +40,7 @@ function useCacheStorage(blocks: StorageBlock[]) {
   const { t } = useTranslation();
   const [s, setS] = useState<CacheStorageState | null>(null);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
   // The block list is a literal at every call site, so the joined form is what `save` depends on.
@@ -54,17 +55,15 @@ function useCacheStorage(blocks: StorageBlock[]) {
   const save = useCallback(async () => {
     if (!s) return;
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     const payload: Record<string, unknown> = {};
     for (const block of blockKey.split(",") as StorageBlock[]) payload[block] = s[block];
     try {
       const res = await setCacheStorage(payload);
-      setMsg(
-        res.restart_required
-          ? t("cacheStorageTab.savedRestartRequired")
-          : t("cacheStorageTab.saved"),
-      );
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("cacheStorageTab.savedRestartRequired"));
+      else notifySuccess(t("cacheStorageTab.saved"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -72,7 +71,7 @@ function useCacheStorage(blocks: StorageBlock[]) {
     }
   }, [s, blockKey, t]);
 
-  return { s, setS, save, saving, msg, error, forbidden };
+  return { s, setS, save, saving, restartMsg, error, forbidden };
 }
 
 function SettingsPanel({
@@ -101,13 +100,13 @@ function SettingsPanel({
 function StorageSaveRow({
   save,
   saving,
-  msg,
+  restartMsg,
   error,
   note,
 }: {
   save: () => void;
   saving: boolean;
-  msg: string;
+  restartMsg: string;
   error: string;
   note: string;
 }) {
@@ -117,9 +116,9 @@ function StorageSaveRow({
         {note}
       </Alert>
       <FormFooter onSave={save} saving={saving} saveProps={{ "data-testid": "cache-storage-save" }}>
-        {msg && (
-          <Text c="green" size="sm">
-            {msg}
+        {restartMsg && (
+          <Text c="orange" size="sm">
+            {restartMsg}
           </Text>
         )}
         {error && (
@@ -159,7 +158,7 @@ export function ResponseCacheSettingsPanel() {
 /** Platform page: the store connection the response cache is written into (REQ-1327). */
 export function HotCacheStoreSettingsPanel() {
   const { t } = useTranslation();
-  const { s, setS, save, saving, msg, error, forbidden } = useCacheStorage(["cache"]);
+  const { s, setS, save, saving, restartMsg, error, forbidden } = useCacheStorage(["cache"]);
   if (forbidden) return <PlatformRequired />;
   if (!s) return error ? <Alert color="red">{error}</Alert> : null;
 
@@ -194,7 +193,7 @@ export function HotCacheStoreSettingsPanel() {
       <StorageSaveRow
         save={save}
         saving={saving}
-        msg={msg}
+        restartMsg={restartMsg}
         error={error}
         note={s.restart_required_note}
       />
@@ -297,7 +296,7 @@ export function HotTablesSettingsPanel() {
 /** Platform page: the default MV refresh TTL and the store the results land in (REQ-1327). */
 export function MaterializedSettingsPanel() {
   const { t } = useTranslation();
-  const { s, setS, save, saving, msg, error, forbidden } = useCacheStorage([
+  const { s, setS, save, saving, restartMsg, error, forbidden } = useCacheStorage([
     "materialized_views",
     "materialize",
   ]);
@@ -359,7 +358,7 @@ export function MaterializedSettingsPanel() {
       <StorageSaveRow
         save={save}
         saving={saving}
-        msg={msg}
+        restartMsg={restartMsg}
         error={error}
         note={s.restart_required_note}
       />

@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Badge, Button, Code, Group, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { missingRequired, secretPlaceholder, seedFields } from "./secretFields";
@@ -36,7 +37,7 @@ export function EncryptionTab() {
   const [config, setConfig] = useState<Record<string, Record<string, string>>>({});
   const [saving, setSaving] = useState(false);
   const [generating, setGenerating] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
 
@@ -75,7 +76,7 @@ export function EncryptionTab() {
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     try {
       const res = await setEncryption({
@@ -83,9 +84,9 @@ export function EncryptionTab() {
         key_id: keyId || null,
         config: config[provider] ?? {},
       });
-      setMsg(
-        res.restart_required ? t("encryptionTab.savedRestartRequired") : t("encryptionTab.saved"),
-      );
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("encryptionTab.savedRestartRequired"));
+      else notifySuccess(t("encryptionTab.saved"));
       load();
     } catch (e) {
       setError(String(e));
@@ -96,13 +97,13 @@ export function EncryptionTab() {
 
   const generate = async () => {
     setGenerating(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     try {
       // REQ-1574: the response carries no key material. A deployment with no keychain to hold the
       // key is a 503 with instructions, not a key printed on the screen.
       const res = await generateEncryptionKey({ key_id: keyId || null });
-      setMsg(t("encryptionTab.keyGeneratedStored", { keyId: res.key_id }));
+      notifySuccess(t("encryptionTab.keyGeneratedStored", { keyId: res.key_id }));
       load();
     } catch (e) {
       setError(String(e));
@@ -232,7 +233,7 @@ export function EncryptionTab() {
         saving={saving}
         saveProps={{ "data-testid": "save-encryption-button", disabled: unavailable || incomplete }}
       >
-        {msg && <Text c="green">{msg}</Text>}
+        {restartMsg && <Text c="orange">{restartMsg}</Text>}
         {error && <Text c="red">{error}</Text>}
       </FormFooter>
     </Stack>

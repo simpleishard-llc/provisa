@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Checkbox, NumberInput, PasswordInput, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import {
@@ -51,7 +52,7 @@ function DeploymentEngineForm() {
   // String for text/number fields; boolean for checkbox fields.
   const [values, setValues] = useState<Record<string, string | boolean>>({});
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
 
@@ -94,7 +95,7 @@ function DeploymentEngineForm() {
   const save = async () => {
     if (!state) return;
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     try {
       const body: { engine: string } & Record<string, unknown> = { engine: selected };
@@ -112,11 +113,9 @@ function DeploymentEngineForm() {
         body[f.config_key] = f.type === "number" && raw !== "" ? Number(raw) : raw;
       }
       const res = await setFederationEngine(body);
-      setMsg(
-        res.restart_required
-          ? t("federationEngineTab.savedRestartRequired")
-          : t("federationEngineTab.saved"),
-      );
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("federationEngineTab.savedRestartRequired"));
+      else notifySuccess(t("federationEngineTab.saved"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -152,7 +151,7 @@ function DeploymentEngineForm() {
             onChange={(v) => {
               if (!v) return;
               setSelected(v);
-              setMsg("");
+              setRestartMsg("");
             }}
             allowDeselect={false}
             data-testid="federation-engine-select"
@@ -267,9 +266,9 @@ function DeploymentEngineForm() {
         saving={saving}
         saveProps={{ "data-testid": "federation-engine-save-button", disabled: incomplete }}
       >
-        {msg && (
-          <Text c="green" size="sm">
-            {msg}
+        {restartMsg && (
+          <Text c="orange" size="sm">
+            {restartMsg}
           </Text>
         )}
         {error && (

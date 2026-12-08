@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Button, Checkbox, Code, List, Stack, Text, TextInput } from "@mantine/core";
 import {
   fetchOrgFiles,
@@ -34,7 +35,6 @@ export function OrgFilesTab() {
   const [reference, setReference] = useState("");
   const [generated, setGenerated] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -62,11 +62,10 @@ export function OrgFilesTab() {
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       setS(await setOrgFiles({ encrypted, key_reference: trimmed || null }));
-      setMsg(t("orgFilesTab.saved"));
+      notifySuccess(t("orgFilesTab.saved"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -138,7 +137,6 @@ export function OrgFilesTab() {
         saving={saving}
         saveProps={{ "data-testid": "org-files-save", disabled: referenceWrong || missing }}
       >
-        {msg && <Text c="green">{msg}</Text>}
         {error && <Text c="red">{error}</Text>}
       </FormFooter>
     </Stack>

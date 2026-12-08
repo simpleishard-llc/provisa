@@ -17,6 +17,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { RedactionTab } from "../components/admin/RedactionTab";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { RedactionState } from "../api/admin";
 
 vi.mock("../api/admin", () => ({
@@ -93,6 +96,11 @@ describe("RedactionTab (REQ-2087)", () => {
       { name: "employee_id", pattern: "EMP-\\d{6}", reference: null },
       { name: "badge", pattern: "B-\\d+", reference: null },
     ]);
+    // REQ-2386: the save is confirmed by a green toast, not inline green text.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith("Saved. The rules apply from now on."),
+    );
+    expect(screen.queryByText("Saved. The rules apply from now on.")).toBeNull();
   });
 
   it("removes an org rule before saving", async () => {

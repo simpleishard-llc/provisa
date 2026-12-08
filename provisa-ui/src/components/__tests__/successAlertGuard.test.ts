@@ -9,9 +9,10 @@
 // permission from the copyright holder.
 
 // REQ-2386: a success confirmation (Saved, Deleted, Sent, Copied and the like) is a green toast
-// through notifySuccess (lib/notifySuccess.ts), never an inline green Alert. This guard reads every
-// component's TSX for an <Alert> whose color can be green. The files below draw one on purpose: a
-// standing status or a result the reader must read or act on in place, not a confirmation.
+// through notifySuccess (lib/notifySuccess.ts), never an inline green Alert or green Text. This guard
+// reads every component's TSX for an <Alert> whose color, or a <Text> whose c, can be green (or teal).
+// The files below draw one on purpose: a standing status or a result the reader must read or act on in
+// place, not a confirmation.
 
 import { describe, it, expect } from "vitest";
 import { readFileSync, readdirSync, statSync } from "node:fs";
@@ -49,12 +50,34 @@ const STANDING: Readonly<Record<string, [number, string]>> = {
   ],
 };
 
-/** Every opening <Alert ...> tag in a source, braces balanced so a JSX icon prop stays inside. */
-function alertTags(source: string): string[] {
+/** The green Texts that are standing status or a result to read in place, and why: each file's count. */
+const STANDING_TEXT: Readonly<Record<string, [number, string]>> = {
+  "pages/QueryPage.tsx": [
+    2,
+    "the redirected result's row count and link, inside its standing Alert above",
+  ],
+  "pages/OnboardOrgPage.tsx": [1, "a plan's trial offer, shown while the plan is being chosen"],
+  "pages/sources/KaggleFormSection.tsx": [
+    1,
+    "the token check's result, standing while the dataset picker it unlocked is open",
+  ],
+  "components/admin/SparkClusterTab.tsx": [
+    1,
+    "a save or remove confirmation not yet moved to the toast: outside fix/success-toast-admin-tabs, reported to the lead",
+  ],
+  "components/admin/MailPlatformsSection.tsx": [
+    1,
+    "a save or remove confirmation not yet moved to the toast: outside fix/success-toast-admin-tabs, reported to the lead",
+  ],
+};
+
+/** Every opening <name ...> tag in a source, braces balanced so a JSX icon prop stays inside. */
+function openTags(source: string, name: string): string[] {
+  const open = `<${name}`;
   const tags: string[] = [];
-  let at = source.indexOf("<Alert");
+  let at = source.indexOf(open);
   while (at !== -1) {
-    const next = source[at + "<Alert".length];
+    const next = source[at + open.length];
     if (next === undefined || /[\s>/]/.test(next)) {
       let depth = 0;
       let end = at + 1;
@@ -66,17 +89,25 @@ function alertTags(source: string): string[] {
       }
       tags.push(source.slice(at, end + 1));
     }
-    at = source.indexOf("<Alert", at + 1);
+    at = source.indexOf(open, at + 1);
   }
   return tags;
 }
 
+/** Whether a tag's prop (color or c) can resolve to green or teal, shades such as green.7 included. */
+function greenProp(tag: string, prop: string): boolean {
+  const value = new RegExp(`\\s${prop}=(\\{(?:[^{}]|\\{[^{}]*\\})*\\}|"[^"]*")`).exec(tag);
+  return value !== null && /["'](green|teal)(\.\d)?["']|^"(green|teal)(\.\d)?"$/.test(value[1]);
+}
+
 /** The tags among those whose color prop can resolve to green (or teal). */
 function greenAlerts(source: string): string[] {
-  return alertTags(source).filter((tag) => {
-    const color = /\bcolor=(\{(?:[^{}]|\{[^{}]*\})*\}|"[^"]*")/.exec(tag);
-    return color !== null && /["'](green|teal)["']|^"(green|teal)"$/.test(color[1]);
-  });
+  return openTags(source, "Alert").filter((tag) => greenProp(tag, "color"));
+}
+
+/** The <Text> tags whose c (or color) prop can resolve to green (or teal). */
+function greenTexts(source: string): string[] {
+  return openTags(source, "Text").filter((tag) => greenProp(tag, "c") || greenProp(tag, "color"));
 }
 
 function componentFiles(dir: string): string[] {
@@ -109,6 +140,26 @@ describe("the success-alert guard fails what it is meant to fail", () => {
   });
 });
 
+describe("the success-text guard fails what it is meant to fail", () => {
+  it("finds a literal green Text, a shade, a ternary that can be green, and teal", () => {
+    expect(greenTexts(`{msg && <Text c="green">{msg}</Text>}`)).toHaveLength(1);
+    expect(greenTexts(`<Text c="green.7" size="sm">x</Text>`)).toHaveLength(1);
+    expect(greenTexts(`<Text\n  size="sm"\n  c={bad ? "red" : "green"}\n>x</Text>`)).toHaveLength(
+      1,
+    );
+    expect(greenTexts(`<Text size="sm" c="teal">x</Text>`)).toHaveLength(1);
+  });
+
+  it("passes a red, orange or dimmed Text, a TextInput, and a green Alert", () => {
+    expect(greenTexts(`<Text c="red">x</Text>`)).toEqual([]);
+    expect(greenTexts(`<Text c="orange" size="sm">x</Text>`)).toEqual([]);
+    expect(greenTexts(`<Text c={x ? "dimmed" : "red"}>x</Text>`)).toEqual([]);
+    expect(greenTexts(`<TextInput c="green" />`)).toEqual([]);
+    expect(greenTexts(`<Alert color="green">x</Alert>`)).toEqual([]);
+    expect(greenTexts(`<Text fz="xs" data-c="green">x</Text>`)).toEqual([]);
+  });
+});
+
 describe("no inline green Alert confirms a success (REQ-2386)", () => {
   const counts = Object.fromEntries(
     componentFiles(SRC)
@@ -118,6 +169,19 @@ describe("no inline green Alert confirms a success (REQ-2386)", () => {
 
   it("only the standing-status files draw a green Alert, each no more than listed", () => {
     const expected = Object.fromEntries(Object.entries(STANDING).map(([f, [n]]) => [f, n]));
+    expect(counts).toEqual(expected);
+  });
+});
+
+describe("no inline green Text confirms a success (REQ-2386)", () => {
+  const counts = Object.fromEntries(
+    componentFiles(SRC)
+      .map((file) => [file, greenTexts(readFileSync(join(SRC, file), "utf8")).length] as const)
+      .filter(([, n]) => n > 0),
+  );
+
+  it("only the standing-status files draw a green Text, each no more than listed", () => {
+    const expected = Object.fromEntries(Object.entries(STANDING_TEXT).map(([f, [n]]) => [f, n]));
     expect(counts).toEqual(expected);
   });
 });

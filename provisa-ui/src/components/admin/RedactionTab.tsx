@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import {
   ActionIcon,
   Alert,
@@ -72,7 +73,6 @@ function RulesEditor({
   const { t } = useTranslation();
   const [rows, setRows] = useState<Row[]>(() => toRows(rules));
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
   const change = (i: number, patch: Partial<Row>) =>
@@ -80,11 +80,10 @@ function RulesEditor({
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       onSaved(await saveRedactionRules(scope, toRules(rows)));
-      setMsg(t("redactionTab.saved"));
+      notifySuccess(t("redactionTab.saved"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -177,9 +176,7 @@ function RulesEditor({
             {t("redactionTab.add")}
           </Button>
         }
-      >
-        {msg && <Text c="green">{msg}</Text>}
-      </FormFooter>
+      />
     </Stack>
   );
 }

@@ -12,6 +12,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import userEvent from "@testing-library/user-event";
 import { render, screen, waitFor } from "../test-utils/render";
 import { SecurityTab } from "../components/admin/SecurityTab";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { SecurityState } from "../api/security";
 
 vi.mock("../api/security", () => ({
@@ -41,6 +44,7 @@ describe("SecurityTab", () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockSet.mockReset();
+    toast.notifySuccess.mockReset();
   });
 
   it("renders the loaded mode", async () => {
@@ -67,5 +71,20 @@ describe("SecurityTab", () => {
     await userEvent.click(screen.getByTestId("security-save"));
 
     await waitFor(() => expect(mockSet).toHaveBeenCalledWith({ mode: "high" }));
+    // REQ-2386: a save that needs a restart says so inline, as a warning, and is not a toast.
+    expect(await screen.findByText("Saved. Restart the service to apply.")).toBeInTheDocument();
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
+  });
+
+  it("confirms a save that needs no restart with a toast, not inline text", async () => {
+    mockFetch.mockResolvedValue(state({ mode: "standard" }));
+    mockSet.mockResolvedValue({ success: true, restart_required: false });
+    render(<SecurityTab />);
+
+    await waitFor(() => expect(screen.getByTestId("security-mode-select")).toHaveValue("Standard"));
+    await userEvent.click(screen.getByTestId("security-save"));
+
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Saved."));
+    expect(screen.queryByText("Saved.")).toBeNull();
   });
 });
