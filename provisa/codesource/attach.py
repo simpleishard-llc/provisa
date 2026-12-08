@@ -22,7 +22,9 @@ engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
 A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
-through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``). Only the
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``), but for its
+landing TTL: an OpenAPI or remote GraphQL table's TTL holds its attached reads' answers in the
+fetch cache (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py) and lands nothing. Only the
 registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
 NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
 read it generates as a query is read through its endpoint path, as before live attach.
@@ -130,13 +132,20 @@ def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool
 
 def answered_live(state: Any, table: dict) -> bool:
     """Whether a code table's reads are answered from its function, not its landed rows: the
-    operator puts it on no replica and it declares no landing TTL above 0."""
+    operator puts it on no replica and it declares no landing TTL above 0 -- or it is an OpenAPI
+    or remote GraphQL table, whose TTL holds its answers in the fetch cache (REQ-2267)."""
     routes = state.replica_routes
     key = (table["source_id"], table["schema_name"], table["table_name"])
     # The operator's settings put the table on its replica (load_protected, replicate, a source
     # floored as a whole), or it never expires and has landed (REQ-2031).
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
+    from provisa.codesource.fetch_cache import FETCH_CACHED_TYPES
+
+    if state.source_types[table["source_id"]] in FETCH_CACHED_TYPES:
+        # REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): an attached built-in
+        # read's TTL holds its pushed request's answer in the fetch cache; it lands nothing.
+        return True
     # The declared landing TTL decides, one rule for every code source (REQ-2267, REQ-1907): the
     # table's own, else its source's (``role_ttl.declared_cache_ttl``). The response cache is a
     # request's opt-in (REQ-544), never a reason to land a table.

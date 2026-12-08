@@ -147,11 +147,11 @@ def test_another_pushed_request_is_its_own_entry(state, worker):
     assert [c[4] for c in worker.calls] == [_CONTEXT, other]
 
 
-def test_the_entry_is_held_for_the_tables_ttl_and_indexed_under_it(state):
+def test_the_entry_is_held_for_the_tables_ttl_in_the_orgs_place(state):
     kept = FetchCache("acme", "hasura", _TYPES["hasura"], "h1").plan(_call(1, "albums"))
     assert kept is not None
     assert kept.ttl == 300
-    assert kept.table_ids == frozenset({7})
+    assert kept.tenant.startswith("acme")
     assert kept.key.startswith("fetch:")
 
 
@@ -189,12 +189,23 @@ def test_a_cache_store_that_keeps_nothing_keeps_no_answer(state, worker):
     assert len(worker.calls) == 2
 
 
-def test_another_model_reads_a_new_entry(state, worker):
-    """A table registered again advances the model stamp: its next read asks the code again."""
+def test_the_model_stamp_moving_keeps_the_entry(state, worker):
+    """A read itself may advance the model stamp: the next read within the TTL still finds it."""
     sidecar = _Sidecar(worker, "hasura")
     try:
         sidecar.ask(_call(1, "albums"))
         state.model_stamp = 2
+        sidecar.ask(_call(2, "albums"))
+    finally:
+        sidecar.close()
+    assert len(worker.calls) == 1
+
+
+def test_a_changed_ttl_reads_a_new_entry(state, worker):
+    sidecar = _Sidecar(worker, "hasura")
+    try:
+        sidecar.ask(_call(1, "albums"))
+        state.tables[0]["cache_ttl"] = 60
         sidecar.ask(_call(2, "albums"))
     finally:
         sidecar.close()

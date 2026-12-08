@@ -213,13 +213,14 @@ def test_the_rows_named_by_key_are_fetched_in_one_request_and_kept_for_the_ttl(s
         f"a read within the table's TTL asked the remote again: {remote.reads}"
     )
 
-    # The table registered again (row_materialize still unset): its next read is the same keyed
-    # request, never a read of the whole table.
+    # The table registered again (row_materialize still unset): a read of other keys is one
+    # request for exactly those keys, never a read of the whole table.
     again = _register(server, "hasura", "albums", row_materialize=False, name="title")
     assert again["success"], again
     remote.reads.clear()
-    assert _sql(server, sql) == first
-    assert _keyed(remote.reads) == [[1, 3]], f"remote reads: {remote.reads}"
+    other = _sql(server, "SELECT id, title FROM albums WHERE id = 2")
+    assert other == [{"id": 2, "title": "Abbey Road"}]
+    assert _keyed(remote.reads) == [[2]], f"remote reads: {remote.reads}"
 
 
 def test_row_materialize_on_a_table_of_the_attached_source_is_refused_with_that_reason(server):

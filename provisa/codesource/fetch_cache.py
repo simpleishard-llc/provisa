@@ -20,10 +20,13 @@ the existing cache store (Redis, REQ-544) keyed by the source, the code that ans
 pushed request, and held for the table's ``cache_ttl``: a read within the TTL sends no remote
 request. The rows kept are the source's before governance, which the engine applies on every read.
 
-The entry is kept under the response cache's scope (``cache.tenancy.cache_tenant``): the acting
-org, environment and loaded model. A change to the model -- a table registered again -- moves
-reads onto new entries, and a write to the table drops its entries with its responses (indexed
-under the table's id). A cache store that keeps nothing (caching disabled) keeps no answer.
+The entry is kept under the acting org's place (``cache.tenancy.cache_place``: org, environment
+and region), not its loaded model: the model stamp advances with writes a read itself makes, so an
+entry scoped to it would be missed by the very next read. What decides the answer is in the key
+instead -- the code that answers it (its content hash, changed with the source's spec or code),
+the pushed request (the table's columns among it) and the TTL held -- so a table whose columns or
+TTL change reads a new entry; an entry lives no longer than its TTL. A cache store that keeps
+nothing (caching disabled) keeps no answer.
 
 Which reads are kept. A table call (not a stream's) of a source of :data:`FETCH_CACHED_TYPES`,
 whose registered tables read by that function all declare a ``cache_ttl`` above 0, their own or
@@ -56,15 +59,16 @@ class Kept:
     key: str
     tenant: str
     ttl: int
-    table_ids: frozenset[int]
 
 
-def request_key(source_id: str, content_hash: str, message: dict) -> str:
-    """The key of a sidecar ``call`` message's answer: the source, the code answering it, and the
-    request -- function, kind, arguments and the pushed read context -- as the sidecar sent it."""
+def request_key(source_id: str, content_hash: str, ttl: int, message: dict) -> str:
+    """The key of a sidecar ``call`` message's answer: the source, the code answering it, the TTL
+    it is held for, and the request -- function, kind, arguments and the pushed read context -- as
+    the sidecar sent it."""
     request = [
         source_id,
         content_hash,
+        ttl,
         message["export"],
         message["kind"],
         message["args"],
@@ -130,7 +134,7 @@ class FetchCache:
         return self._bound(lambda state: self._plan(state, message))
 
     def _plan(self, state: Any, message: dict) -> Kept | None:
-        from provisa.cache.tenancy import cache_tenant
+        from provisa.cache.tenancy import cache_place
         from provisa.codesource.table import export_of
 
         if not state.response_cache_store.stores_results:
@@ -143,11 +147,11 @@ class FetchCache:
         ttls = [_table_ttl(state, t) for t in tables]
         if not ttls or any(ttl is None or ttl <= 0 for ttl in ttls):
             return None
+        ttl = min(ttl for ttl in ttls if ttl is not None)
         return Kept(
-            key=request_key(self.source_id, self.content_hash, message),
-            tenant=cache_tenant(state),
-            ttl=min(ttl for ttl in ttls if ttl is not None),
-            table_ids=frozenset(t["id"] for t in tables),
+            key=request_key(self.source_id, self.content_hash, ttl, message),
+            tenant=cache_place(state),
+            ttl=ttl,
         )
 
     def get(self, kept: Kept) -> list[bytes] | None:
@@ -160,16 +164,12 @@ class FetchCache:
         return None if held is None else decode(held.data)
 
     def put(self, kept: Kept, ipcs: list[bytes]) -> None:
-        """Keep the call's answer ``ipcs`` at ``kept``, for its TTL, indexed under its tables."""
+        """Keep the call's answer ``ipcs`` at ``kept``, for its TTL."""
 
         def _put(state: Any) -> None:
             asyncio.run(
                 state.response_cache_store.set(
-                    kept.key,
-                    encode(ipcs),
-                    kept.ttl,
-                    tenant_id=kept.tenant,
-                    table_ids=set(kept.table_ids),
+                    kept.key, encode(ipcs), kept.ttl, tenant_id=kept.tenant
                 )
             )
 
