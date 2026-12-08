@@ -248,7 +248,9 @@ def create_orders_sqlite() -> None:
 
 
 def create_inquiries_sqlite() -> None:
-    # Customer inquiries — users table + inquiries linked by user_id
+    # Customer inquiries — users table + inquiries linked by user_id. SQLite has no datetime
+    # storage class but keeps the declared type name, which the engines' sqlite readers and
+    # discovery read as a timestamp; the values are ISO 'YYYY-MM-DD HH:MM:SS' text they parse.
     db_path = HERE / "inquiries.sqlite"
     db_path.unlink(missing_ok=True)
     conn = sqlite3.connect(db_path)
@@ -258,7 +260,7 @@ def create_inquiries_sqlite() -> None:
             name TEXT NOT NULL,
             email TEXT NOT NULL UNIQUE,
             phone TEXT,
-            created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            created_at TIMESTAMP NOT NULL DEFAULT (datetime('now'))
         );
 
         CREATE TABLE inquiries (
@@ -268,7 +270,7 @@ def create_inquiries_sqlite() -> None:
             inquiry_type TEXT NOT NULL,
             message TEXT NOT NULL,
             status TEXT NOT NULL DEFAULT 'new',
-            submitted_at TEXT NOT NULL
+            submitted_at TIMESTAMP NOT NULL
         );
 
         -- 10 prospective adopters
