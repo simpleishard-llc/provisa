@@ -22,6 +22,8 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.federation import calling_region_build, replica_builds, replica_state
@@ -58,13 +60,13 @@ _ROWS = [
 def node_in():
     from provisa.core import process_region
 
-    was, regions = process_region._region, process_region._platform_regions
+    was = launch_state()
 
     def launch(region: str) -> None:
         process_region.bind_launch(_PLATFORM, requested=region)
 
     yield launch
-    process_region._region, process_region._platform_regions = was, regions
+    restore_launch(was)
 
 
 def _col(name, data_type="text", pk=False):

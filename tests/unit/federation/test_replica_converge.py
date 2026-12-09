@@ -17,6 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core.request_context import current_org
 
 from provisa.federation import replica_converge, replica_state
@@ -499,7 +501,7 @@ async def test_a_table_naming_a_region_is_built_only_there(model):
             {"id": "us", "description": "The us region", "purposes": ["residency"]},
         ]
     }
-    was = process_region._region
+    was = launch_state()
     try:
         eu_table, everywhere = model.declare("orders"), model.declare("items")
         model.regions[eu_table] = "eu"
@@ -510,7 +512,7 @@ async def test_a_table_naming_a_region_is_built_only_there(model):
         done = await converge_replicas(model.state)
         assert done.requested == [eu_table]
     finally:
-        process_region._region = was
+        restore_launch(was)
 
 
 _PLATFORM = {
@@ -526,9 +528,9 @@ def node_region():
     """Bind this process to a platform region for the test, and unbind it after."""
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     yield lambda region: process_region.bind_launch(_PLATFORM, requested=region)
-    process_region._region = was
+    restore_launch(was)
 
 
 async def _retired_then_dropped(model, monkeypatch, key) -> None:
@@ -769,6 +771,7 @@ async def test_a_calling_regions_replica_stays_while_its_table_is_homed_here_the
             store="s",
             next_refresh_at=None,
             now=datetime.now(UTC),
+            kept_for_good=False,  # orders declares no cache_ttl of -1 (REQ-2031)
         )
     assert us in await drop_retired(model.state, BuildLocks(model.url), ORG)
     assert replica_table_name(*key[:3], for_region="us") in model.store.dropped

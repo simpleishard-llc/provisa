@@ -326,6 +326,27 @@ def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool =
     return " ".join(_shed(expanded) if shed else expanded)
 
 
+#: The prefix a ``views:`` entry's registered name carries (``views_as_tables``, REQ-133): the
+#: view ``slowest_pages`` registers as ``view_slowest_pages``.
+VIEW_TABLE_PREFIX = "view_"
+
+
+def table_business_name(alias: str | None, table_name: str, *, view: bool) -> str:
+    """A registered table's business name: its alias where set, else its name; a view's name
+    without the prefix its registration gave it. REQ-2141 (amended 2026-12-08, VIEW CONCEPT AND
+    EMPTIED TERMS): a view's concept is named from its business name the way a table's is, so
+    ``view_slowest_pages`` proposes "slowest page"."""
+    if alias:
+        return alias
+    if (
+        view
+        and table_name.startswith(VIEW_TABLE_PREFIX)
+        and len(table_name) > len(VIEW_TABLE_PREFIX)
+    ):
+        return table_name[len(VIEW_TABLE_PREFIX) :]
+    return table_name
+
+
 def table_concept(table_name: str) -> str:
     """The table's concept phrase: normalized business name with a singular head noun.
 

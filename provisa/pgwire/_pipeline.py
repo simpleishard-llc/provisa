@@ -1644,7 +1644,7 @@ async def _govern_and_route(
     product_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Plan:
     """The top of the ONE pipeline: govern, route, then bind the org's tier ceilings (REQ-1044).
 
@@ -1772,7 +1772,7 @@ async def _govern_and_route_planned(
     product_statement: bool = False,
     building: str | None = None,
     relation_argument: bool = False,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
     :func:`govern_statement`."""
@@ -2041,14 +2041,16 @@ async def govern_statement(
     product_statement: bool = False,
     as_of: str | None = None,
     relation_argument: bool = False,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Governed:
     """Stage one of the one pipeline: parse, validate and apply governance. Value-independent.
 
-    ``parsed`` (REQ-913): ``sql``'s tree as written (``sql_validator.READ``), where the surface
-    already read the statement where it arrived (pgwire's ``ClientStatement.as_written``): the
-    caller's own copy, taken in place of a parse of ``sql``. It is used only while the text
-    governed is ``sql`` as given; None: ``sql`` is parsed here.
+    ``parsed`` (REQ-913): the reading of ``sql``'s tree as written (``sql_validator.READ``),
+    where the surface already holds the statement where it arrived (pgwire's and Flight SQL's
+    ``ClientStatement.reading``). It is asked only when the statement is not kept governed (a
+    kept one is never read again, REQ-1877) and answers the caller's own copy of the tree, taken
+    in place of a parse of ``sql``. It is used only while the text governed is ``sql`` as given;
+    None: ``sql`` is parsed here.
 
     ``relation_argument`` (REQ-1159, amended 2026-11-28): the statement reads a command's relation
     argument, bounded by the role's hard row cap (stage2.hard_row_cap) and refused past it.
@@ -5923,7 +5925,7 @@ async def govern_batch_final_plan(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Plan:
     """Govern+execute all but the LAST statement of a batch, and return the governed+stamped plan for
     the last statement — for Arrow/streaming surfaces (Flight SQL, airport) that render the final
@@ -5933,9 +5935,9 @@ async def govern_batch_final_plan(
     (see :func:`route_governed`). ``deliver``: the forced redirect the request asked for
     (REQ-1194), applied to the last statement -- the one whose result is answered. ``as_of``: the
     request's as-of time, a validated SQL timestamp literal (``mv.bitemporal.parse_as_of``): every
-    statement of the batch reads bitemporal views as of it (REQ-1163). ``parsed``: ``sql``'s tree
-    as written, read where it arrived (REQ-913): see :func:`govern_statement`; handed on only when
-    the batch is that one statement, its text unchanged."""
+    statement of the batch reads bitemporal views as of it (REQ-1163). ``parsed``: the reading of
+    ``sql``'s tree as written where it arrived (REQ-913): see :func:`govern_statement`; handed on
+    only when the batch is that one statement, its text unchanged."""
     from provisa.compiler.sql_rewrite import split_sql_statements
 
     if state is None:
@@ -5971,7 +5973,7 @@ async def govern_batch_final_plan_with_fn(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Plan | QueryResult:
     """``govern_batch_final_plan`` with the registered-function check folded into the SAME
     coroutine (REQ-1887). ``parsed``: see :func:`govern_batch_final_plan`.
@@ -7431,12 +7433,12 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     *,
     deliver: Delivery | None,
     as_of: str | None = None,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Plan | QueryResult:
     """Govern a pgwire statement to its last-mile plan WITHOUT executing the ENGINE terminal.
 
-    ``parsed`` — the statement's tree as written, read where it arrived (REQ-913,
-    ``ClientStatement.as_written``): see :func:`govern_statement`.
+    ``parsed`` — the reading of the statement's tree as written where it arrived (REQ-913,
+    ``ClientStatement.reading``): see :func:`govern_statement`.
 
     ``as_of`` — the session's time travel (``SET provisa.as_of`` / ``provisa.as_recorded``,
     REQ-2110), applied to the statement as a request's headers are on the HTTP transports.
@@ -7544,12 +7546,17 @@ def _function_call_shape(name: str, state: Any) -> list[tuple[str, str]]:
 
 
 async def describe_pgwire_statement(  # REQ-589
-    sql: str, role_id: str, *, as_of: str | None = None, parsed: Any = None
+    sql: str,
+    role_id: str,
+    *,
+    as_of: str | None = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> _Described:
     """Govern *sql* and derive its result columns from registered metadata — nothing is routed,
     executed or sent to a source. The Execute continues from the returned governed statement
     (:func:`plan_pgwire_statement`), so the statement is governed exactly once. ``parsed``: the
-    statement's tree as written, read where it arrived (REQ-913): see :func:`govern_statement`."""
+    reading of the statement's tree as written where it arrived (REQ-913): see
+    :func:`govern_statement`."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
     from provisa.pgwire.function_call import detect_sql_function_call
@@ -7599,13 +7606,19 @@ async def describe_pgwire_statement(  # REQ-589
             # REQ-2131: a column transform's inputs are read; its outputs are what is answered.
             shape = reshape(shape, transformed.calls)
         governed.memo["result_shape"] = shape
-    parameters = await _off_loop(
-        parameter_types,
-        governed.tree,
-        governed.gov_ctx.table_map,
-        governed.ctx,
-        state.schema_build_cache["column_types"],
-    )
+    # Kept with the governed statement as its result shape is: the same governed tree, table map,
+    # context and column types (a kept statement is dropped with the generation that built them),
+    # so a repeat's Describe does no typing work (REQ-1897).
+    parameters = governed.memo.get("parameter_types")
+    if parameters is None:
+        parameters = await _off_loop(
+            parameter_types,
+            governed.tree,
+            governed.gov_ctx.table_map,
+            governed.ctx,
+            state.schema_build_cache["column_types"],
+        )
+        governed.memo["parameter_types"] = parameters
     return _Described(shape, governed, parameters)
 
 

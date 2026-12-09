@@ -80,7 +80,8 @@ def test_describe_is_handed_the_arrived_tree():
         server._described_schema(MagicMock(), _READ)
     assert seen["sql"] == _READ
     assert seen["parsed"] is not None
-    assert seen["parsed"].sql(dialect="postgres") == _READ
+    # REQ-1897: a reading, asked only where the pipeline does not keep the statement governed
+    assert seen["parsed"]().sql(dialect="postgres") == _READ
 
 
 def test_execution_is_handed_the_arrived_tree():
@@ -101,13 +102,13 @@ def test_execution_is_handed_the_arrived_tree():
         server._do_get_sql_governed({"query": _READ, "role": "r"})
     assert seen["sql"] == _READ
     assert seen["parsed"] is not None
-    assert seen["parsed"].sql(dialect="postgres") == _READ
+    # REQ-1897: a reading, asked only where the pipeline does not keep the statement governed
+    assert seen["parsed"]().sql(dialect="postgres") == _READ
 
 
 @pytest.mark.asyncio
 async def test_a_flight_statement_is_parsed_once_through_governance(reader):  # noqa: F811
     """The arrived tree, governed to routing through Flight's execution entry: one parse."""
-    import asyncio
 
     from provisa.pgwire import _pipeline
     from provisa.pgwire.client_statement import ClientStatement
@@ -125,7 +126,7 @@ async def test_a_flight_statement_is_parsed_once_through_governance(reader):  # 
 
     await _governed(_READ, None)  # the modules' templates, read
     with _statement_parses() as counts:
-        arrived = await asyncio.to_thread(lambda: ClientStatement(_READ).as_written(_READ))
+        arrived = ClientStatement(_READ).reading(_READ)
         governed = await _governed(_READ, arrived)
     assert '"orders"' in governed
     assert counts[_READ] == 1, dict(counts)
@@ -150,6 +151,6 @@ async def test_a_batch_s_statements_are_parsed_as_themselves(reader):  # noqa: F
         patch.object(_pipeline, "_execute_plan", new=AsyncMock()),
     ):
         await _pipeline.govern_batch_final_plan(
-            batch, "r", reader, deliver=None, parsed=ClientStatement(batch).as_written(batch)
+            batch, "r", reader, deliver=None, parsed=ClientStatement(batch).reading(batch)
         )
     assert governed == [(_READ, None), (_READ, None)]

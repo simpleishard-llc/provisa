@@ -35,6 +35,7 @@ from provisa.core.ir_types import interval_parts, interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.federation.duckdb_pg_xml import xml_out
 from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_forms_json import jsonb_out
 from provisa.transpiler.pg_held_types import HELD_AS
@@ -671,6 +672,22 @@ def tree_casts(tree: Any, said: str) -> tuple[CastType | None, ...] | None:  # R
             return tuple(xmltable.values()) if xmltable else None
         out.append(_column_type(tree, expression, columns))
     return tuple(out)
+
+
+@kept_per_text
+def statement_casts(statement: ClientStatement) -> tuple[CastType | None, ...] | None:  # REQ-913
+    """:func:`tree_casts` of the client's statement, read on its one tree and kept per text, as
+    :func:`result_casts` is: every Describe and Execute of a statement asks, a repeat answered
+    from the response cache included (REQ-1897), and only the first reads the tree. A text sqlglot
+    cannot tokenize raises its error, as cast_types reads it; one PostgreSQL's grammar (as sqlglot
+    reads it) does not hold has none, and the engine's own types describe it."""
+    from sqlglot.errors import TokenError
+
+    error = statement.error()
+    if isinstance(error, TokenError):
+        raise error
+    tree = statement.tree()
+    return None if tree is None else tree_casts(tree, statement.text)
 
 
 @functools.lru_cache(maxsize=4096)

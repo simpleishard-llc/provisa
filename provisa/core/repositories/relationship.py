@@ -69,6 +69,22 @@ class RelationshipWithoutColumns(ValueError):
         super().__init__(f"relationship {rel_id!r} names no {end} column")
 
 
+def foreign_key_end(rel: Relationship) -> tuple[str, tuple[str, ...]] | None:
+    """The end of ``rel`` that holds its foreign key, and that key's columns: ``("source", ...)``
+    or ``("target", ...)``. REQ-2141 (amended 2026-12-07, THE REFERENCED SIDE IS A KEY): the
+    referencing column, the many side -- the target of a one-to-many, the source of a many-to-one,
+    the source of a one-to-one as declared. A computed relationship (no target table) has its
+    source column as the reference. None for a junction-backed edge: its foreign keys are the
+    junction's."""
+    from provisa.core.models import Cardinality
+
+    if rel.via_table:
+        return None
+    if not rel.target_function_name and rel.cardinality is Cardinality.one_to_many:
+        return ("target", key_list(rel.target_column))
+    return ("source", key_list(rel.source_column))
+
+
 def missing_column_end(rel: Relationship) -> str | None:
     """The end of ``rel`` that names no column, or None when both do."""
     if not rel.source_column:
@@ -121,23 +137,33 @@ async def _mark_referenced_key(
     otherwise an alternate key. A column already in the primary key stays there; a relationship
     never adds a column to an existing primary key. These keys are defaults (amended 2026-12-07):
     a column the operator or the config tagged identifier (a soft identifier, not unique) keeps
-    the tag and is made no key."""
+    the tag and is made no key. The identifier tag a table's first registration applied (origin
+    model) is derived, as this key is: the column becomes the key and the tag goes, since a key
+    is never a soft identifier (:mod:`provisa.core.registration_tags`)."""
     if table_id is None or not columns:
         return
     from provisa.core.class_identifiers import IDENTIFIER_TAG
+    from provisa.core.registration_tags import MODEL
 
+    identifier_tags = (
+        tag_assignments.c.table_id == table_id,
+        tag_assignments.c.object_type == "column",
+        tag_assignments.c.base_tag_id == IDENTIFIER_TAG,
+        tag_assignments.c.column_name.in_(columns),
+    )
     tagged = (
         await conn.execute_core(
-            select(tag_assignments.c.column_name).where(
-                tag_assignments.c.table_id == table_id,
-                tag_assignments.c.object_type == "column",
-                tag_assignments.c.base_tag_id == IDENTIFIER_TAG,
-                tag_assignments.c.column_name.in_(columns),
+            select(tag_assignments.c.object_key, tag_assignments.c.tag_origin).where(
+                *identifier_tags
             )
         )
     ).fetchall()
-    if tagged:
+    if any(row.tag_origin != MODEL for row in tagged):
         return
+    from provisa.core.repositories import tag as tag_repo
+
+    for row in tagged:
+        await tag_repo.unassign(conn, IDENTIFIER_TAG, row.object_key, "column")
     primary = {
         row[0]
         for row in (
@@ -366,23 +392,21 @@ async def upsert(
     # junction-backed edge's foreign keys are the junction's (above); both its ends are
     # referenced. A computed relationship has no target table: its source column is the
     # reference.
-    from provisa.core.models import Cardinality
 
+    end = foreign_key_end(rel)
     if via_tbl_id:
         referencing: tuple[int | None, tuple[str, ...]] = (None, ())
         referenced = [
             (source_tbl["id"], key_list(rel.source_column)),
             (target_tbl_id, key_list(rel.target_column)),
         ]
-    elif target_tbl_id is None:
-        referencing = (source_tbl["id"], key_list(rel.source_column))
-        referenced = []
-    elif rel.cardinality is Cardinality.one_to_many:
-        referencing = (target_tbl_id, key_list(rel.target_column))
+    elif end is not None and end[0] == "target":
+        referencing = (target_tbl_id, end[1])
         referenced = [(source_tbl["id"], key_list(rel.source_column))]
     else:
-        referencing = (source_tbl["id"], key_list(rel.source_column))
-        referenced = [(target_tbl_id, key_list(rel.target_column))]
+        assert end is not None  # an edge with no junction has a referencing end
+        referencing = (source_tbl["id"], end[1])
+        referenced = [] if target_tbl_id is None else [(target_tbl_id, key_list(rel.target_column))]
 
     fk_table, fk_columns = referencing
     if fk_columns:

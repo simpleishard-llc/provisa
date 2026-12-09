@@ -674,17 +674,58 @@ def _claimable(now: datetime, retry: RetryPolicy) -> Any:
     return and_(_t.retired_at.is_(None), or_(_t.build_state.in_((REQUESTED, BUILDING)), due, again))
 
 
+async def mark_awaited(conn: "Connection", keys: list[ReplicaKey], *, at: datetime) -> None:
+    """A read waits on the coming builds of ``keys`` (REQ-2031): each requested or running one
+    not already awaited is marked awaited at ``at``, so a runner takes it ahead of builds nobody
+    waits on. The first wait's time stands, so awaited builds are taken oldest wait first."""
+    for key in keys:
+        await conn.execute_core(
+            update(replica_state)
+            .where(
+                _is(key),
+                _t.awaited_at.is_(None),
+                _t.retired_at.is_(None),
+                _t.build_state.in_((REQUESTED, BUILDING)),
+            )
+            .values(awaited_at=at)
+        )
+
+
+def _candidate_rows(now: datetime, limit: int, retry: RetryPolicy) -> Any:
+    """The claimable records (:func:`_claimable`): awaited first, oldest wait first; then the
+    rest, oldest request first."""
+    return (
+        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region, _t.awaited_at)
+        .where(_claimable(now, retry))
+        .order_by(
+            _t.awaited_at.asc().nulls_last(),
+            _t.requested_at.asc().nulls_last(),
+            _t.next_refresh_at.asc(),
+        )
+        .limit(limit)
+    )
+
+
 async def candidates(
     conn: "Connection", *, now: datetime, limit: int, retry: RetryPolicy
 ) -> list[ReplicaKey]:
-    """The replicas a runner may try to build (:func:`_claimable`), oldest request first."""
-    result = await conn.execute_core(
-        select(_t.source_id, _t.schema_name, _t.table_name, _t.for_region)
-        .where(_claimable(now, retry))
-        .order_by(_t.requested_at.asc().nulls_last(), _t.next_refresh_at.asc())
-        .limit(limit)
-    )
-    return [_key_of(*r) for r in result.fetchall()]
+    """The replicas a runner may try to build (:func:`_claimable`): those a read waits on first,
+    oldest wait first, then oldest request first."""
+    result = await conn.execute_core(_candidate_rows(now, limit, retry))
+    return [_key_of(*r[:4]) for r in result.fetchall()]
+
+
+async def awaited_first(
+    conn: "Connection", *, now: datetime, limit: int, retry: RetryPolicy
+) -> tuple[list[ReplicaKey], list[ReplicaKey]]:
+    """:func:`candidates` split in two: those a read waits on, oldest wait first, and the rest
+    (REQ-2031)."""
+    result = await conn.execute_core(_candidate_rows(now, limit, retry))
+    awaited: list[ReplicaKey] = []
+    rest: list[ReplicaKey] = []
+    for row in result.fetchall():
+        (awaited if row[4] is not None else rest).append(_key_of(*row[:4]))
+    return awaited, rest
 
 
 async def claim(
@@ -755,7 +796,8 @@ async def defer(conn: "Connection", key: ReplicaKey, *, until: datetime, waiting
     await conn.execute_core(
         update(replica_state)
         .where(_is(key), _t.build_state.in_((REQUESTED, IDLE)))
-        .values(build_state=IDLE, next_refresh_at=until, waiting_on=waiting_on)
+        # A held build is no longer one a read can wait on: it is not taken first when due.
+        .values(build_state=IDLE, next_refresh_at=until, waiting_on=waiting_on, awaited_at=None)
     )
 
 
@@ -1028,6 +1070,7 @@ async def record_completed(
                 failed_at=None,
                 failed_attempts=0,
                 waiting_on=None,
+                awaited_at=None,
             )
         )
 
@@ -1070,6 +1113,7 @@ async def record_failed(
                 last_error_params=params,
                 failed_at=now,
                 failed_attempts=_t.failed_attempts + 1,
+                awaited_at=None,
             )
         )
     return Failure(attempts=earlier + 1, repeat=repeat)

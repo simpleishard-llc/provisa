@@ -215,8 +215,9 @@ def test_a_tree_read_where_the_statement_arrived_meets_the_same_guard():
         raise AssertionError("governance work ran before the definition guard")
 
     for sql, kind in _SQL_DEFINITIONS:
-        arrived = ClientStatement(sql).as_written(sql)
-        assert arrived is not None
+        statement = ClientStatement(sql)
+        assert statement.as_written(sql) is not None
+        arrived = statement.reading(sql)
         with pytest.raises(DefinitionNotAvailable) as raised:
             asyncio.run(
                 prepare_front_end(sql, "analyst", object(), _never_localize, parsed=arrived)

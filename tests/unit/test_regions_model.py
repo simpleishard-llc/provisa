@@ -17,6 +17,8 @@ the org's regions. Everything is checked when the model is loaded."""
 from __future__ import annotations
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from pydantic import ValidationError
 
 from provisa.core.models import ProvisaConfig
@@ -373,7 +375,7 @@ async def test_a_region_saved_with_an_embedded_engine_is_refused_with_more_than_
     from provisa.core.repositories import region as region_repo
 
     chdb = {"id": "eu-ch", "url": "chdb:///var/lib/eu", "kind": "clickhouse"}
-    was = process_region._region, process_region._platform_regions
+    was = launch_state()
     try:
         process_region.bind_launch(_PLATFORM, requested="eu")
         async with model.acquire() as conn:
@@ -384,7 +386,7 @@ async def test_a_region_saved_with_an_embedded_engine_is_refused_with_more_than_
             process_region.bind_launch({"regions": _PLATFORM["regions"][:1]}, requested="eu")
             await region_repo.upsert_region(conn, OrgRegion(**_region("eu", engine="eu-ch")))
     finally:
-        process_region._region, process_region._platform_regions = was
+        restore_launch(was)
 
 
 async def test_a_region_saved_with_replicas_and_views_apart_is_refused(model):

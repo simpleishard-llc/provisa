@@ -235,6 +235,7 @@ def views_as_tables(raw: dict) -> dict:
     (inline, and also materialized when it says so). Declared under ``views:``, a view used to be
     registered for refresh but never stored as a table, so nothing could read it. One spelling,
     one path: each entry becomes a table entry here, where the raw config is read."""
+    from provisa.core.glossary import VIEW_TABLE_PREFIX
     from provisa.core.models import DERIVED_SOURCE_ID
 
     views = raw.pop("views", None) or []
@@ -257,7 +258,7 @@ def views_as_tables(raw: dict) -> dict:
         entry: dict[str, Any] = {
             "source_id": DERIVED_SOURCE_ID,
             "schema": "views",
-            "table": f"view_{view['id'].replace('-', '_')}",
+            "table": f"{VIEW_TABLE_PREFIX}{view['id'].replace('-', '_')}",
         }
         entry.update({_VIEW_KEYS[k]: v for k, v in view.items() if k in _VIEW_KEYS})
         if entry.get("business_key") and entry.get("columns"):
@@ -780,8 +781,10 @@ async def _upsert_single_table(
     tbl: Table,
     src: Source | None,
     openapi_specs: dict[str, dict],
+    foreign_keys: frozenset[str],
 ) -> None:
-    """Upsert one table and run source-type-specific post-upsert steps."""
+    """Upsert one table and run source-type-specific post-upsert steps. ``foreign_keys``:
+    :func:`config_foreign_keys` of the table."""
     if src and src.type.value == "openapi" and src.base_url:
         spec = openapi_specs.get(src.id, {})
         if spec:
@@ -791,7 +794,12 @@ async def _upsert_single_table(
     # here. A column that reaches this point untyped means the design was never completed; the
     # repository refuses it rather than persisting a hole the catalog renders as "unknown".
     # REQ-1921: a configuration carries a withdrawn table as withdrawn.
-    await table_repo.upsert(conn, tbl, withdrawn=tbl.withdrawn)
+    await table_repo.upsert(
+        conn,
+        tbl,
+        withdrawn=tbl.withdrawn,
+        config_foreign_keys=foreign_keys,
+    )
 
     if src and src.type.value == "openapi" and src.base_url:
         spec = openapi_specs.get(src.id, {})
@@ -937,11 +945,43 @@ async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
     pending = [t for t in config.tables if _profile_result_pending(t)]
     for tbl in [t for t in config.tables if not _profile_result_pending(t)]:
         src = written_by_id.get(tbl.source_id)
-        await _upsert_single_table(conn, engine, await declared(tbl), src, openapi_specs)
+        await _upsert_single_table(
+            conn,
+            engine,
+            await declared(tbl),
+            src,
+            openapi_specs,
+            config_foreign_keys(config, tbl),
+        )
     await _resolve_profile_results(conn, config, required=True)
     for tbl in pending:
         src = written_by_id.get(tbl.source_id)
-        await _upsert_single_table(conn, engine, await declared(tbl), src, openapi_specs)
+        await _upsert_single_table(
+            conn,
+            engine,
+            await declared(tbl),
+            src,
+            openapi_specs,
+            config_foreign_keys(config, tbl),
+        )
+
+
+def config_foreign_keys(config: ProvisaConfig, tbl: Table) -> frozenset[str]:
+    """The columns of ``tbl`` that a relationship ``config`` declares makes foreign keys
+    (:func:`provisa.core.repositories.relationship.foreign_key_end`). REQ-2141 (amended
+    2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): the table's first registration, which runs before
+    the relationships are saved, tags none of them. A relationship reaches a table by its alias,
+    else its table name (:func:`declared_table_names`)."""
+    name = tbl.alias or tbl.table_name
+    out: set[str] = set()
+    for rel in config.relationships:
+        end = rel_repo.foreign_key_end(rel)
+        if end is None:
+            continue
+        side, columns = end
+        if (rel.source_table_id if side == "source" else rel.target_table_id) == name:
+            out.update(columns)
+    return frozenset(out)
 
 
 def _profile_result_pending(tbl: Table) -> bool:  # REQ-2052

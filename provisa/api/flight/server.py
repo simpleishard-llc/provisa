@@ -1137,9 +1137,10 @@ class ProvisaFlightServer(
         def _describe() -> list[tuple[str, str]] | None:
             if not request.get("role"):
                 raise _flight_error("role is required")
-            # REQ-913: the statement read once where it arrived; the pipeline is handed its tree
-            # as written, not the text to parse again.
-            arrived = ClientStatement(query).as_written(query)
+            # REQ-913: the statement read once where it arrived; the pipeline is handed the
+            # reading of its tree as written, not the text to parse again, and asks it only where
+            # it keeps the statement governed no longer.
+            arrived = ClientStatement(query).reading(query)
             try:
                 described = self._run_on_loop(
                     describe_pgwire_statement(query, str(request["role"]), parsed=arrived)
@@ -2407,9 +2408,10 @@ class ProvisaFlightServer(
         sql = str(request.get("query", ""))
         role_id = str(request.get("role", "org_admin"))
         delivery = _ticket_delivery(request, role_id)
-        # REQ-913: the statement read once where it arrived, on this handler's thread; the
-        # pipeline is handed its tree as written, not the text to parse again.
-        arrived = ClientStatement(sql).as_written(sql)
+        # REQ-913: the statement read once where it arrived; the pipeline is handed the reading
+        # of its tree as written, not the text to parse again, and asks it only where it keeps
+        # the statement governed no longer (read off the loop, prepared.prepare_front_end).
+        arrived = ClientStatement(sql).reading(sql)
 
         # REQ-1156: a `SELECT fn(...)` naming a registered command invokes it through the single
         # governed executor, matching pgwire/MCP — otherwise commands are dark over Flight SQL.

@@ -38,7 +38,8 @@ _ROLE = "steward"
 def _shelter_config(*, keyed: bool = True):
     """The graphql-demo tables of the shipped install configuration and the relationships among
     them, on a stub source and one role (what is under test is the model, not the source).
-    ``keyed=False`` drops the declared primary keys: the configuration as it was before them."""
+    ``keyed=False`` drops the declared primary keys and the class terms declared on them (a Class
+    is grounded only in a keyed table): the configuration as it was before them."""
     from provisa.core.config_loader import parse_config_dict
 
     raw = yaml.safe_load(_CONFIG.read_text())
@@ -46,6 +47,8 @@ def _shelter_config(*, keyed: bool = True):
     names = {t.get("alias") or t["table"] for t in tables}
     for t in tables:
         t["source_id"] = "cfg"
+        if not keyed:
+            t.pop("class_term", None)
         for c in t["columns"]:
             c["visible_to"] = [_ROLE]
             if not keyed:

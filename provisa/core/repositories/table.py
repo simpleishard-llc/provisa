@@ -24,6 +24,7 @@ from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type
 from provisa.core.models import Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
+from provisa.core.glossary import table_business_name
 from provisa.core.registration_tags import RegisteredColumn, apply_first_registration
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
@@ -343,6 +344,7 @@ async def upsert(
     *,
     declared: "DeclaredKeys | None" = None,
     withdrawn: bool | None = None,
+    config_foreign_keys: "frozenset[str]" = frozenset(),
 ) -> int | None:  # REQ-013, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
     """Upsert a registered table and its columns. Returns the table row id.
 
@@ -364,7 +366,13 @@ async def upsert(
 
     REQ-1921: ``withdrawn`` is written only when given -- by a configuration, which carries it as
     the store holds it. Every other save keeps what is held (a new table is live): a table is
-    withdrawn and put back only by ``withdrawTable`` / ``putBackTable``."""
+    withdrawn and put back only by ``withdrawTable`` / ``putBackTable``.
+
+    REQ-2141 (amended 2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): ``config_foreign_keys`` are the
+    columns a relationship of the configuration being registered makes foreign keys of this table.
+    That configuration's relationships are saved after its tables, so a first registration reads
+    them here and tags none of them: a foreign key is mechanical and never tagged. A registration
+    that is not a configuration's has no such relationships."""
     model_change.name("upsert", model_change.uri(model_uri.table_uri, table))  # REQ-1524
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
@@ -372,7 +380,7 @@ async def upsert(
             loop = await view_loop(conn, table.table_name, view_sql)
             if loop:
                 raise ViewLoopRefused(loop)
-        table_id = await _upsert(conn, table, declared, withdrawn)
+        table_id = await _upsert(conn, table, declared, withdrawn, config_foreign_keys)
         if table_id is not None:
             from provisa.dq.regulation import uncite_removed
 
@@ -520,7 +528,11 @@ async def _require_landed_if_member(  # REQ-1634
 
 
 async def _upsert(
-    conn: "Connection", table: Table, declared: "DeclaredKeys | None", withdrawn: bool | None
+    conn: "Connection",
+    table: Table,
+    declared: "DeclaredKeys | None",
+    withdrawn: bool | None,
+    config_foreign_keys: "frozenset[str]",
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
@@ -961,6 +973,9 @@ async def _upsert(
         _is_fk = (
             getattr(col, "is_foreign_key", False) or _derived_keys.get(col.name, (False, False))[0]
         )
+        # REQ-2141 (amended 2026-12-08): a foreign key the configuration's relationships make
+        # takes no first-registration tag; the relationship marks it when it is saved.
+        _config_fk = col.name in config_foreign_keys
         _is_ak = (
             getattr(col, "is_alternate_key", False)
             or _derived_keys.get(col.name, (False, False))[1]
@@ -973,7 +988,7 @@ async def _upsert(
                     name=col.name,
                     business_name=getattr(col, "alias", None) or col.name,
                     data_type=_data_type,
-                    key=_is_pk or _is_fk or _is_ak or col.name in _unique,
+                    key=_is_pk or _is_fk or _config_fk or _is_ak or col.name in _unique,
                 )
             )
         await conn.execute_core(
@@ -1055,7 +1070,12 @@ async def _upsert(
         ],
         # REQ-1591: the domain this upsert writes, which tells same-named terms apart.
         domain=domain_id,
-        table_context=getattr(table, "alias", None) or table.table_name,
+        # REQ-2141 (amended 2026-12-08): a view's business name drops its registered view_ prefix.
+        table_context=table_business_name(
+            getattr(table, "alias", None),
+            table.table_name,
+            view=getattr(table, "view_sql", None) is not None,
+        ),
     )
     return table_id
 

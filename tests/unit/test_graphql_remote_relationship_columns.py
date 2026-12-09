@@ -100,11 +100,14 @@ class _Conn:
         res.scalar.return_value = 0  # no conflicting PK on the target
         # Every table the relationship names is registered (find_by_table_name found it), so the
         # key re-homing that follows the upsert (REQ-2141) reads its alias and name; no
-        # relationship is held under the id.
+        # relationship is held under the id. Each is a table, not a view: it has no definition
+        # (view_sql), so it projects no key of another table (class_identifiers.projected_keys).
         registered = not isinstance(stmt, Update) and str(stmt).split("FROM ")[-1].startswith(
             "registered_tables"
         )
-        res.fetchone.return_value = MagicMock(alias=None, table_name="t") if registered else None
+        row = MagicMock(alias=None, table_name="t", view_sql=None, domain_id="src1")
+        res.fetchone.return_value = row if registered else None
+        res.one.return_value = row
         res.fetchall.return_value = []
         return res
 
