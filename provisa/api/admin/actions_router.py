@@ -861,7 +861,6 @@ async def update_function(
                 404, "actions.function_not_found", f"Function '{name}' not found", name=name
             )
     body.name = name
-    _refuse_second_name(body, operation)  # REQ-1986
     hidden = await _settle_table(request, body, operation, stored)  # REQ-1986
 
     async with state.model_db.acquire() as conn:
