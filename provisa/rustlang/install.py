@@ -227,6 +227,7 @@ def install_host(
     cargo_home: Path,
     dest: Path,
     target: str,
+    scratch_in: Path,
     run: CargoRunner = run_cargo,
 ) -> Manifest:
     """The code read and its host compiled for ``target`` at ``dest``; the manifest."""
@@ -234,12 +235,10 @@ def install_host(
     package = check_lockfile(crate, toolchain.version)["package"]["name"]
     document = read_document(reader_binary, crate, toolchain.version)
     manifest = read_manifest(document, RUST_RULES)
-    # The org's registry settings, in its folder's temporary directory (REQ-2323).
-    from provisa.core import org_files
-
-    with tempfile.TemporaryDirectory(
-        prefix="provisa-rust-install-", dir=org_files.org_tmp()
-    ) as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-rust-install-", dir=scratch_in) as scratch:
         setup = registry_setup(registries, Path(scratch))
         build.build_host(
             toolchain=toolchain,
@@ -286,6 +285,7 @@ def ensure_installed(
             cargo_home=cargo_home,
             dest=host_binary(root),
             target=static_target(toolchain.host),
+            scratch_in=bundles,
             run=run,
         )
 

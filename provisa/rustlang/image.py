@@ -63,6 +63,7 @@ def layers(
         cargo_home=plan.cache_root / "code" / "cargo-home",
         dest=binary,
         target=machine,
+        scratch_in=workdir,
     )
     host = [
         oci.Entry(HOST, source=binary, mode=0o755),
