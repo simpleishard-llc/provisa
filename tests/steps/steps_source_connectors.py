@@ -463,14 +463,14 @@ def queries_emit_iceberg_scan_with_allow_moved_paths(shared_data):
     details = connector.details(source)
 
     assert "scan" in details, "connector details must contain a 'scan' key"
-    scan = details["scan"]
+    scan = details["scan"].sql("postgres", normalize_functions=False)
 
     assert "iceberg_scan(" in scan, f"scan must call iceberg_scan(); got: {scan!r}"
     assert "s3://my-bucket/warehouse/orders" in scan, (
         f"scan must reference the table root path; got: {scan!r}"
     )
-    assert "allow_moved_paths := true" in scan, (
-        f"scan must include allow_moved_paths := true; got: {scan!r}"
+    assert "allow_moved_paths := TRUE" in scan, (
+        f"scan must include allow_moved_paths := TRUE; got: {scan!r}"
     )
 
     assert details.get("requires_preload") == "pg_duckdb", (

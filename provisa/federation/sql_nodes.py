@@ -19,7 +19,7 @@ statement is rendered once, by its dialect's generator, where it is handed to th
 from __future__ import annotations
 
 import functools
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
@@ -84,6 +84,19 @@ def create_view(target: exp.Table, query: exp.Query, *, replace: bool = False) -
 def select_all(source: exp.Expr) -> exp.Select:
     """``SELECT * FROM source``."""
     return exp.select(exp.Star()).from_(source)
+
+
+def table_function(
+    name: str, location: str, named: Mapping[str, object] | None = None
+) -> exp.Anonymous:
+    """``name('location', k := v, ...)``: a reader table function (DuckDB's ``read_parquet``,
+    ``iceberg_scan``) over ``location``, with ``named`` as its named arguments."""
+    arguments: list[exp.Expr] = [exp.Literal.string(location)]
+    arguments += [
+        exp.PropertyEQ(this=exp.to_identifier(key), expression=exp.convert(value))
+        for key, value in (named or {}).items()
+    ]
+    return exp.Anonymous(this=name, expressions=arguments)
 
 
 def insert_select(target: exp.Table, names: Sequence[str], source: exp.Expr) -> exp.Insert:

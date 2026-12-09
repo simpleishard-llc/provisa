@@ -217,7 +217,7 @@ def test_gsheets_view_reads_spreadsheet_id_from_database_and_has_no_pushdown(): 
     conn = DuckDBGsheetsConnector()
     assert conn.capability().predicate_pushdown is False
     d = conn.details(_src("gs", SourceType.google_sheets, database="abc123"))
-    assert "read_gsheet('abc123')" in d["view_ddl"]
+    assert "read_gsheet('abc123')" in d["view_ddl"].sql("duckdb", normalize_functions=False)
 
 
 def test_airport_attach_uses_base_url():

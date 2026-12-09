@@ -31,6 +31,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import Refusal, GRID, bytea, trino
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 
 def _held(value: Any) -> Any:
@@ -39,13 +40,13 @@ def _held(value: Any) -> Any:
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
 def _raised(runtime: ClickHouseFederationRuntime, sql: str) -> PostgresError:
     with pytest.raises(Exception) as raised:
-        list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+        list(runtime.run_sync(ch(sql)).iter_rows())
     error = from_engine(raised.value)
     assert error is not None, str(raised.value)[:300]
     return error
@@ -185,7 +186,7 @@ def test_a_column_of_values_reads_each_row(runtime):
         'SELECT pg_catalog."octet_length"(c) AS v FROM '
         f"(VALUES ({_b('0102')}), ('abc'::bytea), (NULL::bytea)) AS t(c)"
     )
-    rows = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    rows = list(runtime.run_sync(ch(sql)).iter_rows())
     # ClickHouse reads a VALUES list as a union of its rows, in no order.
     assert sorted(rows, key=repr) == sorted([(2,), (3,), (None,)], key=repr)
 

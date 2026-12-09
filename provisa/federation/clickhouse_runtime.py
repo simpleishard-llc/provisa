@@ -52,6 +52,7 @@ from urllib.parse import unquote, urlparse
 from provisa.core import request_deadline
 from provisa.core.session_time_zone import clickhouse_spelling, told_as
 import sqlglot.expressions as exp
+from sqlglot.dialects.clickhouse import ClickHouse
 
 from provisa.federation.clickhouse_quoting import bind_table, ch_ident, ch_lit
 from provisa.federation.clickhouse_store import drop_table_ddl, system_rows
@@ -66,14 +67,18 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator
 
     import pyarrow as pa
+
+    from provisa.transpiler.bind_style import BoundStatement
 from provisa.federation.engine import build_clickhouse_engine
 from provisa.federation.runtime_support import (
     columns_from_describe,
     run_async_materialized,
     stream_rows_from_arrow,
 )
-from provisa.transpiler.bind_style import clickhouse_typed
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler import bind_style
+from provisa.transpiler.bind_style import Statement, clickhouse_typed
+from provisa.transpiler.sqlglot_nodes import StatementSettings
+from provisa.transpiler.transpile import lowered_statement
 
 
 def _parameter_type(value: Any) -> str:
@@ -123,6 +128,10 @@ def _server_text(params: dict | None) -> dict[str, str] | None:
 class _CHBackend(Protocol):
     """The minimal execute seam shared by the server and embedded ClickHouse backends."""
 
+    #: The backend takes no settings beside a statement, so a request's zone is written into the
+    #: statement itself (``ClickHouseFederationRuntime._driven``).
+    zone_in_statement: bool
+
     def command(self, sql: str, params: dict | None = None) -> None:
         """Run a statement for its effect (DDL/INSERT); no result is returned. ``params`` are
         its server-side parameters by name (:data:`TYPED_PARAMETERS`)."""
@@ -167,21 +176,39 @@ def _settings(qid: str, sql: str) -> dict[str, str]:
     return settings if zone is None else {**settings, "session_timezone": zone}
 
 
-_HAS_SETTINGS = re.compile(r"\bSETTINGS\b(?![^']*'(?:[^']*'[^']*')*[^']*$)", re.IGNORECASE)
+def _with_setting(tree: exp.Expr, name: str, value: str) -> exp.Expr:
+    """``tree`` with the setting ``name = 'value'`` among its SETTINGS (REQ-913): added to the
+    statement's own clause where its node takes one (a query, an INSERT), else written after the
+    statement (:class:`StatementSettings`)."""
+    setting = exp.EQ(this=exp.column(name), expression=exp.Literal.string(value))
+    if isinstance(tree, exp.Query) and "settings" in type(tree).arg_types:
+        tree.set("settings", [*(tree.args.get("settings") or []), setting])
+        return tree
+    if isinstance(tree, exp.Insert):
+        if isinstance(tree.expression, exp.Query):
+            _with_setting(tree.expression, name, value)
+            return tree
+        held = tree.args.get("settings")
+        settings = [*(held.expressions if held else []), setting]
+        tree.set("settings", exp.SettingsProperty(expressions=settings))
+        return tree
+    return StatementSettings(this=Statement(this=tree), expressions=[setting])
 
 
-def _in_session_zone(sql: str) -> str:
-    """``sql`` with its zone in its own text: chdb takes no settings beside a statement, and a SET
-    on its one session would be every later statement's."""
-    zone = _settings("", sql).get("session_timezone")
-    if zone is None:
-        return sql
-    join = "," if _HAS_SETTINGS.search(sql) else " SETTINGS"
-    return f"{sql.rstrip().rstrip(';')}{join} session_timezone = '{zone}'"
+def _statement_settings_sql(self: Any, node: StatementSettings) -> str:  # noqa: ANN401
+    settings = self.expressions(node, flat=True)
+    # REQ-913: writer -- a statement whose node takes no SETTINGS clause, written once at
+    # emission with its settings after it.
+    return f"{self.sql(node, 'this')} SETTINGS {settings}"
+
+
+bind_style.register_writer(ClickHouse, StatementSettings, _statement_settings_sql)
 
 
 class _ServerBackend:
     """A running ClickHouse server reached over HTTP (clickhouse-connect)."""
+
+    zone_in_statement = False  # sent among the request's settings (_settings)
 
     def __init__(self, *, host: str, port: int, username: str, password: str) -> None:
         import clickhouse_connect
@@ -323,6 +350,8 @@ class _NativeBackend:
     Lower framing overhead than HTTP on large transfers; needs the native port (9000/9440) open.
     """
 
+    zone_in_statement = False  # sent among the request's settings (_settings)
+
     def __init__(self, *, host: str, port: int, username: str, password: str) -> None:
         from clickhouse_driver import Client
 
@@ -420,6 +449,8 @@ def _engine_text() -> Iterator[None]:
 class _EmbeddedBackend:
     """chdb — the ClickHouse engine in-process. ``path`` persists the store; None is in-memory."""
 
+    zone_in_statement = True  # chdb takes no settings beside a statement
+
     def __init__(self, *, path: str | None = None) -> None:
         from chdb import session
 
@@ -452,7 +483,6 @@ class _EmbeddedBackend:
     def query_arrow(self, sql: str, params: dict | None = None) -> pa.Table:
         import pyarrow as pa
 
-        sql = _in_session_zone(sql)
         with _engine_text():
             raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
         if not raw:
@@ -467,7 +497,6 @@ class _EmbeddedBackend:
         # Flight ARROW_STREAM transport is uniform across backends (REQ-986).
         import pyarrow as pa
 
-        sql = _in_session_zone(sql)
         with _engine_text():
             raw = self._session.query(sql, "ArrowStream", params=_server_text(params)).bytes()
         if not raw:
@@ -832,41 +861,62 @@ class ClickHouseFederationRuntime:  # REQ-825, REQ-840, REQ-909, REQ-912
 
     async def execute(self, physical_or_governed_sql: str, *, generated: bool) -> QueryResult:
         """Execute physical SQL (post-governance) on the engine (transpiled to ClickHouse)."""
-        return await self.run(
-            transpile(
-                physical_or_governed_sql,
-                "clickhouse",
-                generated=generated,
-                engine_kind=self.engine_kind,
-            )
+        lowered = lowered_statement(
+            physical_or_governed_sql,
+            "clickhouse",
+            generated=generated,
+            engine_kind=self.engine_kind,
         )
+        return await self.run(lowered.bound(TYPED_PARAMETERS, ()))
 
     # -- NativeEngineBackend runtime protocol ----------------------------------
 
-    def run_sync(self, sql: str, params: dict[str, object] | None = None) -> ResultStream:
-        """Execute SQL ALREADY in the ClickHouse dialect (transpiled by the backend seam) and STREAM it.
+    def _driven(self, statement: BoundStatement) -> tuple[str, dict | None]:
+        """What the backend runs ``statement`` with: its text and its values by name. A backend
+        that takes no settings beside a statement (chdb) has the request's zone written into the
+        statement from its tree (:func:`_with_setting`); a SET on its one session would be every
+        later statement's."""
+        if self._backend.zone_in_statement:
+            zone = told_as(statement.text, clickhouse_spelling, "ClickHouse")
+            if zone is not None:
+                statement = statement.wrapped(
+                    lambda tree: _with_setting(tree, "session_timezone", zone)
+                )
+        named = statement.parameters if statement.values else None
+        if named is not None and not isinstance(named, dict):
+            raise TypeError(f"a ClickHouse statement's values are by name, not {type(named)}")
+        return statement.text, named
+
+    def run_sync(self, statement: BoundStatement) -> ResultStream:
+        """Execute a statement ALREADY in the ClickHouse dialect (written by the backend seam) and
+        STREAM it.
 
         Built on the lazy ``query_arrow_stream`` terminal (``run_arrow_stream``) so the pgwire ENGINE
         route stays memory-bounded — no full ``QueryResult`` materialization (REQ-1217, Defect 3)."""
-        schema, batches = self.run_arrow_stream(sql, params)
+        schema, batches = self.run_arrow_stream(statement)
         return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
 
-    async def run(self, sql: str, params: dict[str, object] | None = None) -> QueryResult:
-        return await run_async_materialized(self.run_sync, sql, params)
+    def _stream_text(self, sql: str, params: dict | None) -> ResultStream:
+        schema, batches = self._backend.query_arrow_stream(sql, params)
+        return stream_rows_from_arrow(schema, (bytes_where_not_text(b) for b in batches))
 
-    def run_arrow(self, sql: str, params: dict[str, object] | None = None) -> pa.Table:
-        """Execute ClickHouse-dialect SQL and return a native Arrow table — the ENGINE ARROW terminal
-        the Flight server calls (REQ-986). Mirrors run_sync but keeps results columnar end-to-end.
-        ``params``: the typed server-side parameters the statement was written with
+    async def run(self, statement: BoundStatement) -> QueryResult:
+        sql, params = self._driven(statement)
+        return await run_async_materialized(self._stream_text, sql, params)
+
+    def run_arrow(self, statement: BoundStatement) -> pa.Table:
+        """Execute a ClickHouse-dialect statement and return a native Arrow table — the ENGINE
+        ARROW terminal the Flight server calls (REQ-986). Mirrors run_sync but keeps results
+        columnar end-to-end; its values go as typed server-side parameters
         (:data:`TYPED_PARAMETERS`), by name."""
-        return self._backend.query_arrow(sql, params)
+        return self._backend.query_arrow(*self._driven(statement))
 
     def run_arrow_stream(
-        self, sql: str, params: dict[str, object] | None = None
+        self, statement: BoundStatement
     ) -> tuple[pa.Schema, Iterator[pa.RecordBatch]]:
-        """Execute ClickHouse-dialect SQL and return ``(schema, lazy RecordBatch iterator)`` — the
-        ENGINE ARROW_STREAM terminal for the Flight server (REQ-986)."""
-        return self._backend.query_arrow_stream(sql, params)
+        """Execute a ClickHouse-dialect statement and return ``(schema, lazy RecordBatch
+        iterator)`` — the ENGINE ARROW_STREAM terminal for the Flight server (REQ-986)."""
+        return self._backend.query_arrow_stream(*self._driven(statement))
 
     @property
     def connection(self):

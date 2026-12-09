@@ -48,6 +48,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _US = 1_000_000
 
@@ -226,10 +227,7 @@ REFUSED = [
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[object]:
-    return [
-        row[0]
-        for row in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    return [row[0] for row in runtime.run_sync(ch(sql)).iter_rows()]
 
 
 def _held(value: object) -> object:

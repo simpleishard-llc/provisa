@@ -31,6 +31,7 @@ from provisa.core.pg_error import from_engine
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 ANSWERED = [
     ('SELECT pg_catalog."ascii"(NULL::text) AS v', None),
@@ -329,7 +330,7 @@ def runtime() -> ClickHouseFederationRuntime:
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 

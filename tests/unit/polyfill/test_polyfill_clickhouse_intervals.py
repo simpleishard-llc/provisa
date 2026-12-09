@@ -35,6 +35,7 @@ from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.pg_type_literals import interval_text as pg_interval_text
 from provisa.transpiler.polyfill import GRID, intervals
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 SAMPLES = [
     (
@@ -430,13 +431,13 @@ def _text(value: Any) -> str | None:
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
 def _raised(runtime: ClickHouseFederationRuntime, sql: str) -> PostgresError:
     with pytest.raises(Exception) as raised:
-        list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+        list(runtime.run_sync(ch(sql)).iter_rows())
     error = from_engine(raised.value)
     assert error is not None, str(raised.value)[:300]
     return error

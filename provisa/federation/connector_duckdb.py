@@ -22,7 +22,9 @@ import re
 
 
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from collections.abc import Mapping
+from types import MappingProxyType
+from typing import TYPE_CHECKING, Any, ClassVar
 
 from provisa.compiler.naming import attach_catalog, engine_attach_name
 from provisa.core import engine_memory
@@ -57,6 +59,7 @@ from provisa.federation.pg_quoting import (
     pg_create_schema,
     pg_lit,
 )
+from provisa.federation.sql_nodes import table_function
 
 if TYPE_CHECKING:
     from provisa.core.models import Source
@@ -78,7 +81,7 @@ def read_flat_file_sync(path: str, fmt: str, sql: str) -> list[dict]:  # REQ-229
     con = _duckdb_connect()
     try:
         scanner = "read_csv_auto" if fmt == "csv" else "read_parquet"
-        con.execute(_scan_view(view_name, scanner, path))
+        con.execute(_scan_view(view_name, scanner, path).sql("duckdb", normalize_functions=False))
         rel = con.execute(sql)
         cols = [desc[0] for desc in rel.description]
         rows = rel.fetchall()
@@ -199,23 +202,20 @@ def _s3_secret_ddl(source: "Source") -> str | None:
     return secret_ddl("_s3_" + source.id, "s3", options)
 
 
-def _scan_view_ddl(source: "Source", scanner: str, location: str) -> str:
+def _scan_view_ddl(source: "Source", scanner: str, location: str) -> exp.Create:
     """The view a scanner connector declares over ``location``: ``scanner`` is the connector's
-    own table function, the location a literal."""
+    own table function, the location a literal. The runtime reads its query (``expression``) and
+    exposes it at the source's physical name (REQ-913)."""
     return _scan_view(source.id, scanner, location)
 
 
-def _scan_view(view: str, scanner: str, location: str) -> str:
-    """``CREATE VIEW "view" AS SELECT * FROM scanner('location')``: SQLGlot's Create node,
-    written for DuckDB (REQ-913)."""
-    import sqlglot.expressions as exp
-
+def _scan_view(view: str, scanner: str, location: str) -> exp.Create:
+    """``CREATE VIEW "view" AS SELECT * FROM scanner('location')``: SQLGlot's Create node
+    (REQ-913)."""
     scan = exp.Anonymous(this=scanner, expressions=[literal_node(location)])
     query = exp.select(exp.Star()).from_(scan)
     named = exp.Table(this=name_node(view))
-    return exp.Create(this=named, kind="VIEW", expression=query).sql(
-        "duckdb", normalize_functions=False
-    )
+    return exp.Create(this=named, kind="VIEW", expression=query)
 
 
 def _located(source: "Source") -> str:
@@ -835,7 +835,7 @@ class DuckDBGsheetsConnector(_DuckDBExtensionConnector):  # REQ-899
                 "google_sheets connector"
             )
         sheet = source.database
-        details: dict[str, str] = {"view_ddl": _scan_view_ddl(source, "read_gsheet", sheet)}
+        details: dict[str, Any] = {"view_ddl": _scan_view_ddl(source, "read_gsheet", sheet)}
         credentials = source.mapping.get("credentials_json")
         if credentials:
             details["secret_ddl"] = secret_ddl(
@@ -882,7 +882,7 @@ class DuckDBIcebergConnector(_DuckDBExtensionConnector):  # REQ-899
     mechanism = Mechanism.SCAN  # iceberg_scan scanner view — read in place, no attach (REQ-951)
 
     def details(self, source: Source) -> dict:
-        details: dict[str, str] = {
+        details: dict[str, Any] = {
             "view_ddl": _scan_view_ddl(source, "iceberg_scan", str(source.path))
         }
         secret_ddl = _s3_secret_ddl(source)
@@ -906,7 +906,7 @@ class DuckDBDeltaConnector(_DuckDBExtensionConnector):  # REQ-899
     mechanism = Mechanism.SCAN  # delta_scan scanner view — read in place, no attach (REQ-951)
 
     def details(self, source: Source) -> dict:
-        details: dict[str, str] = {
+        details: dict[str, Any] = {
             "view_ddl": _scan_view_ddl(source, "delta_scan", str(source.path))
         }
         secret_ddl = _s3_secret_ddl(source)
@@ -1572,7 +1572,8 @@ class _PgDuckdbScanConnector(Connector):  # REQ-901
     engine = "postgres"
     mechanism = Mechanism.ATTACH_RW
     _reader = ""  # read_csv | read_parquet | read_json | iceberg_scan
-    _scan_args = ""  # extra reader args appended after the path, e.g. ", allow_moved_paths := true"
+    #: The reader's named arguments after the path (iceberg_scan's ``allow_moved_paths``).
+    _scan_args: ClassVar[Mapping[str, object]] = MappingProxyType({})
     runtime_deps = (
         RuntimeDep("libduckdb", DriverProvider.BUNDLED),  # the embedded DuckDB engine
         RuntimeDep(
@@ -1603,7 +1604,7 @@ class _PgDuckdbScanConnector(Connector):  # REQ-901
         return {
             "requires_preload": "pg_duckdb",
             "reader": self._reader,
-            "scan": f"{self._reader}({pg_lit(_located(source))}{self._scan_args})",
+            "scan": table_function(self._reader, _located(source), self._scan_args),
         }
 
 
@@ -1640,7 +1641,7 @@ class PgDuckdbIcebergConnector(_PgDuckdbScanConnector):  # REQ-908
 
     source_type = "iceberg"
     _reader = "iceberg_scan"
-    _scan_args = ", allow_moved_paths := true"
+    _scan_args = MappingProxyType({"allow_moved_paths": True})
     key = "pg_duckdb_iceberg"
     mechanism = Mechanism.SCAN  # iceberg_scan reads the table in place — no copy (REQ-951)
     runtime_deps = (
@@ -1686,7 +1687,7 @@ class PgDuckdbSnowflakeIcebergConnector(PgDuckdbIcebergConnector):  # REQ-1867
         return {
             "requires_preload": "pg_duckdb",
             "reader": self._reader,
-            "scan": f"{self._reader}('{metadata_location}'{self._scan_args})",
+            "scan": table_function(self._reader, metadata_location, self._scan_args),
         }
 
     async def probe(self, fetch) -> ProbeResult:  # REQ-904/1867
@@ -1720,7 +1721,7 @@ class PgDuckdbDatabricksIcebergConnector(_PgDuckdbScanConnector):  # REQ-1867
 
     source_type = "databricks"
     _reader = "iceberg_scan"
-    _scan_args = ", allow_moved_paths := true"
+    _scan_args = MappingProxyType({"allow_moved_paths": True})
     key = "pg_duckdb_databricks_iceberg"
     mechanism = Mechanism.SCAN  # iceberg_scan reads the table in place — no copy (REQ-951)
     opt_in_reach = True
@@ -1751,7 +1752,7 @@ class PgDuckdbDatabricksIcebergConnector(_PgDuckdbScanConnector):  # REQ-1867
             "requires_preload": "pg_duckdb",
             "reader": self._reader,
             # resolved per query (metadata pointer + vended storage credentials), never here
-            "databricks_iceberg": self._scan_args,
+            "databricks_iceberg": dict(self._scan_args),
         }
 
 
@@ -1825,7 +1826,7 @@ class PgDuckdbBigQueryIcebergConnector(_PgDuckdbScanConnector):  # REQ-1867
 
     source_type = "bigquery"
     _reader = "iceberg_scan"
-    _scan_args = ", allow_moved_paths := true"
+    _scan_args = MappingProxyType({"allow_moved_paths": True})
     key = "pg_duckdb_bigquery_iceberg"
     mechanism = Mechanism.ATTACH_R  # live BigLake-catalog-resolved scan, read-only (REQ-1867)
     mechanisms = frozenset({Mechanism.ATTACH_R, Mechanism.DIRECT})
@@ -1861,7 +1862,7 @@ class PgDuckdbBigQueryIcebergConnector(_PgDuckdbScanConnector):  # REQ-1867
         return {
             "requires_preload": "pg_duckdb",
             "reader": self._reader,
-            "scan": f"{self._reader}('{metadata_location}'{self._scan_args})",
+            "scan": table_function(self._reader, metadata_location, self._scan_args),
         }
 
 

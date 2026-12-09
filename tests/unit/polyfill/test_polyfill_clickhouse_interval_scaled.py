@@ -29,6 +29,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.pgwire.cast_types import interval_of_text
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 PG = [
     (
@@ -126,7 +127,7 @@ _RAISED = [(sql, want[1]) for sql, want in PG if isinstance(want, tuple)]
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
@@ -140,7 +141,7 @@ def test_clickhouse_answers_postgresql_s(runtime, sql, want):
 @pytest.mark.parametrize(("sql", "state"), _RAISED)
 def test_clickhouse_raises_postgresql_s_error(runtime, sql, state):
     with pytest.raises(Exception) as raised:
-        list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+        list(runtime.run_sync(ch(sql)).iter_rows())
     error = from_engine(raised.value)
     assert error is not None and error.sqlstate == state, str(raised.value)[:300]
 
@@ -150,11 +151,9 @@ def test_an_infinite_factor_s_infinite_answer_is_refused(runtime):
     with pytest.raises(Exception) as raised:
         list(
             runtime.run_sync(
-                transpile(
+                ch(
                     "SELECT pg_catalog.\"interval_mul\"('1 day'::interval, "
-                    "'Infinity'::double precision) AS v",
-                    "clickhouse",
-                    generated=False,
+                    "'Infinity'::double precision) AS v"
                 )
             ).iter_rows()
         )

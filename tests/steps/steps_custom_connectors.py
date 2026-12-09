@@ -38,6 +38,7 @@ from provisa.federation.custom_connectors import (  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime  # noqa: E402
 from provisa.federation.engine import build_pg_engine  # noqa: E402
+from tests.bound_statements import ch_authored  # noqa: E402
 
 scenarios("../features/REQ-1177.feature")
 scenarios("../features/REQ-1178.feature")
@@ -286,7 +287,9 @@ def _ch_sqlite_rows(cc_ctx):
     rt = cc_ctx["ch_ootb"]
     assert rt._engine.reachable("sqlite")
     rows = rt.run_sync(
-        f'SELECT "name" FROM {_phys_ch(cc_ctx["ch_src"])} WHERE "qty" >= 20 ORDER BY "id"'
+        ch_authored(
+            f'SELECT "name" FROM {_phys_ch(cc_ctx["ch_src"])} WHERE "qty" >= 20 ORDER BY "id"'
+        )
     )
     assert [r[0] for r in rows.rows] == ["gear", "cog"]
 
@@ -328,7 +331,7 @@ def _ch_config_driven(cc_ctx, tmp_path, monkeypatch):
 def _ch_config_rows(cc_ctx):
     rt, src = cc_ctx["ch_custom"]
     assert rt._engine.reachable("sqlite_custom")
-    rows = rt.run_sync(f'SELECT "id", "name" FROM {_phys_ch(src)} ORDER BY "id"')
+    rows = rt.run_sync(ch_authored(f'SELECT "id", "name" FROM {_phys_ch(src)} ORDER BY "id"'))
     assert [(r[0], r[1]) for r in rows.rows] == [(1, "sprocket"), (2, "gear"), (3, "cog")]
 
 
@@ -343,7 +346,7 @@ def _ch_absent_fails_loud(cc_ctx):
     rt = cc_ctx["ch_custom"][0]
 
     async def _fetch(sql):  # a rows-returning probe over the live embedded engine
-        return rt.run_sync(sql).rows
+        return rt.run_sync(ch_authored(sql)).rows
 
     loop = asyncio.new_event_loop()
     try:

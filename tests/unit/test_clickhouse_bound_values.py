@@ -39,7 +39,7 @@ def _bound(sql: str, values: list) -> BoundStatement:
 
 
 def _run(runtime, sql: str, values: list) -> list:
-    return runtime.run_sync(*runtime_args(_bound(sql, values))).rows
+    return runtime.run_sync(_bound(sql, values)).rows
 
 
 @pytest.fixture(scope="module")
@@ -75,9 +75,9 @@ def test_values_of_each_type_bind_as_their_type(runtime):
 
 
 def test_the_arrow_terminals_bind_too(runtime):
-    table = runtime.run_arrow(*runtime_args(_bound("SELECT $1 AS v", [HOSTILE])))
+    table = runtime.run_arrow(_bound("SELECT $1 AS v", [HOSTILE]))
     assert table.column("v").to_pylist() == [HOSTILE]
-    schema, batches = runtime.run_arrow_stream(*runtime_args(_bound("SELECT $1 AS v", [HOSTILE])))
+    schema, batches = runtime.run_arrow_stream(_bound("SELECT $1 AS v", [HOSTILE]))
     assert [b.to_pylist() for b in batches] == [[{"v": HOSTILE}]]
 
 

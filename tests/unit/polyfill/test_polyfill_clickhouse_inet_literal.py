@@ -23,6 +23,7 @@ import pytest
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 ANSWERED = [
     ('SELECT pg_catalog."abbrev"(NULL::cidr) AS v', [None]),
@@ -754,10 +755,7 @@ def _text(value: object) -> str | None:
 
 @pytest.mark.parametrize(("sql", "want"), ANSWERED)
 def test_clickhouse_answers_postgresql(runtime, sql, want):
-    got = [
-        _text(row[0])
-        for row in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    got = [_text(row[0]) for row in runtime.run_sync(ch(sql)).iter_rows()]
     assert got == want
 
 

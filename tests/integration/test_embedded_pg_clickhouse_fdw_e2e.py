@@ -32,6 +32,7 @@ clickhouse_connect = pytest.importorskip("clickhouse_connect")
 from provisa.compiler.naming import live_view_schema  # noqa: E402
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from tests.embedded_pg import start_local_postgres  # noqa: E402
+from tests.bound_statements import pg  # noqa: E402
 
 _TABLE = "itest_pg_fdw_events"
 _EVENT_AT = datetime.datetime(2026, 1, 15, 8, 30, 0, tzinfo=datetime.UTC)
@@ -100,12 +101,12 @@ def test_the_pg_engine_reads_clickhouse_at_the_declared_port(clickhouse_table, r
     runtime.attach_source(source)
 
     view = f'"{live_view_schema(source.catalog, source.schema_name)}"."{_TABLE}"'
-    assert runtime.run_sync(f"SELECT id, name FROM {view} ORDER BY id").rows == [
+    assert runtime.run_sync(pg(f"SELECT id, name FROM {view} ORDER BY id")).rows == [
         (1, "first"),
         (2, "second"),
         (3, "third"),
     ]
-    assert runtime.run_sync(f"SELECT count(*) FROM {view} WHERE id > 1").rows == [(2,)]
+    assert runtime.run_sync(pg(f"SELECT count(*) FROM {view} WHERE id > 1")).rows == [(2,)]
     # The instant survives the HTTP driver, in a column zoned other than the session.
-    [(at,)] = runtime.run_sync(f"SELECT at FROM {view} WHERE id = 1").rows
+    [(at,)] = runtime.run_sync(pg(f"SELECT at FROM {view} WHERE id = 1")).rows
     assert at == _EVENT_AT

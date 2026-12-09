@@ -93,11 +93,11 @@ def test_details_resolves_live_metadata_location(monkeypatch):
         federation_hints={"account": "acct", "iceberg_table": "DB.SCHEMA.TBL", "warehouse": "wh"},
     )
     details = PgDuckdbSnowflakeIcebergConnector().details(source)
-    scan = details["scan"]
+    scan = details["scan"].sql("postgres", normalize_functions=False)
     assert scan.startswith(
         "iceberg_scan('s3://bucket/warehouse/db/schema/tbl/metadata/00003-abc.metadata.json'"
     )
-    assert "allow_moved_paths := true" in scan
+    assert "allow_moved_paths := TRUE" in scan
     assert details["requires_preload"] == "pg_duckdb"
     assert details["reader"] == "iceberg_scan"
 

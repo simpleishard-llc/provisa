@@ -24,7 +24,7 @@ from unittest.mock import MagicMock, patch
 import asyncpg
 
 from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
-from tests.bound_statements import engine_args, physical_bound
+from tests.bound_statements import physical_bound
 from tests.role_state import with_surfaces
 
 
@@ -33,13 +33,8 @@ class RuntimeEngine:
     counting executions."""
 
     def __init__(self, runtime: Any, dialect: str) -> None:
-        from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
-
         self._rt = runtime
         self.dialect = dialect
-        # REQ-913: DuckDB's runtime takes the statement written from its tree
-        # (``NativeEngineBackend.runtime_reads_tree``); the others its text and values.
-        self._reads_tree = isinstance(runtime, DuckDBFederationRuntime)
         self.executed: list[str] = []
         self.described: list[str] = []
 
@@ -47,16 +42,15 @@ class RuntimeEngine:
         """REQ-913: the physical tree written with its values, as a native runtime takes them."""
         return physical_bound(tree, values, self.dialect)
 
-    def _args(self, statement) -> tuple:
-        return (statement,) if self._reads_tree else engine_args(statement)
-
+    # REQ-913: every runtime this adapter wraps (DuckDB, PostgreSQL, ClickHouse) takes the
+    # statement written from its tree (``NativeEngineBackend.runtime_reads_tree``).
     def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
         self.executed.append(statement.text)
-        return self._rt.run_sync(*self._args(statement))
+        return self._rt.run_sync(statement)
 
     def describe_engine_sync(self, statement):
         self.described.append(statement.text)
-        return self._rt.describe_sync(*self._args(statement))
+        return self._rt.describe_sync(statement)
 
 
 class PassthroughEngine(RuntimeEngine):
@@ -130,13 +124,15 @@ def registered_parameters(sql: str, registry: dict[str, list[tuple[str, str]]]) 
 
 def assert_runtime_parity(runtime: Any, sql: str) -> list[str]:
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.pg_runtime import PgFederationRuntime
 
-    from tests.bound_statements import duck
+    from tests.bound_statements import duck, pg
 
-    # REQ-913: DuckDB's runtime takes the statement written from its tree; the others its text.
-    args = (duck(sql),) if isinstance(runtime, DuckDBFederationRuntime) else (sql,)
-    shape = runtime.describe_sync(*args)
-    ran = runtime.run_sync(*args)
+    # REQ-913: each runtime takes the statement read once in its own SQL and written from its tree.
+    written = {DuckDBFederationRuntime: duck, PgFederationRuntime: pg}[type(runtime)]
+    statement = written(sql)
+    shape = runtime.describe_sync(statement)
+    ran = runtime.run_sync(statement)
     try:
         assert shape.rows == []
         assert shape.column_names == ran.column_names

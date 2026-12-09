@@ -17,12 +17,10 @@ from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
 from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS, ClickHouseFederationRuntime
-from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+from provisa.federation.native_backend import NativeEngineBackend
 
 if TYPE_CHECKING:
     import sqlglot.expressions as exp
-
-    from provisa.transpiler.bind_style import BoundStatement
 
 
 class ClickHouseBackend(NativeEngineBackend):
@@ -31,6 +29,8 @@ class ClickHouseBackend(NativeEngineBackend):
     chdb (``chdb://`` / default) per the configured engine URL."""
 
     bind_style = TYPED_PARAMETERS
+    # REQ-913: the runtime is handed the statement, and writes chdb's zone into it from its tree.
+    runtime_reads_tree = True
 
     @property
     def engine_kind(self) -> str:
@@ -107,15 +107,3 @@ class ClickHouseBackend(NativeEngineBackend):
         clickhouse.command(insert.text, {**named, **result_sink.clickhouse_store(target, config)})
         counted, _names = clickhouse.query(*result_sink.clickhouse_count(target, config))
         return {"s3_prefix": target.s3_prefix, "row_count": int(counted[0][0])}
-
-    # -- engine-specific Arrow transports (REQ-986) ----------------------------
-    # ClickHouse honors its declared ARROW / ARROW_STREAM capabilities: the runtime returns native
-    # Arrow (query_arrow over HTTP, chdb ArrowStream) with no row materialization, mirroring
-    # TrinoBackend.execute_arrow / execute_stream. The SQL is already ClickHouse-dialect (transpiled
-    # by the backend seam, like execute_sync). The native-TCP backend has no Arrow format and raises.
-
-    def execute_arrow(self, state: Any, statement: BoundStatement) -> Any:
-        return self._runtime_for(state).run_arrow(*runtime_args(statement))
-
-    def execute_stream(self, state: Any, statement: BoundStatement) -> Any:
-        return self._runtime_for(state).run_arrow_stream(*runtime_args(statement))

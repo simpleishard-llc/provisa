@@ -34,9 +34,12 @@ from __future__ import annotations
 
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from provisa.federation.pg_quoting import pg_ident
+from provisa.federation.pg_quoting import pg_ident, pg_table
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 SERVER = "motherduck"  # the name pg_duckdb's documentation uses, when the engine has none yet
 _POLL_S = 0.5
@@ -101,8 +104,8 @@ def _default_database(cur: Any) -> str:
     return row[0]
 
 
-def _located(cur: Any, schema: str, table: str) -> str | None:
-    """``"schema"."table"`` as pg_duckdb's sync created it (its schema matched without regard
+def _located(cur: Any, schema: str, table: str) -> exp.Table | None:
+    """The table ``"schema"."table"`` as pg_duckdb's sync created it (its schema matched without regard
     to case: MotherDuck names are case-insensitive), or None while it is not there."""
     cur.execute(
         "SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
@@ -110,7 +113,7 @@ def _located(cur: Any, schema: str, table: str) -> str | None:
         (schema, table),
     )
     row = cur.fetchone()
-    return None if row is None else pg_ident(row[0], table)
+    return None if row is None else pg_table(row[0], table)
 
 
 def _synced(cur: Any, database: str) -> frozenset[tuple[int, str | None]]:
@@ -132,7 +135,7 @@ def attach(
     table: str,
     wait_s: float,
     settled: set[str],
-) -> str:
+) -> exp.Table:
     """Sign the engine in (once), then wait up to ``wait_s`` seconds for pg_duckdb's sync to
     create ``schema.table`` of the source's database and, the first time this runtime reads the
     database (``settled`` holds the ones already settled), for the database's synced tables to

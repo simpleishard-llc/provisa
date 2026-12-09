@@ -142,13 +142,13 @@ def test_clickhouse_engine_writes_the_literal_placeholder_as_text() -> None:
 def test_clickhouse_engine_runs_the_literal_placeholder_as_text(chdb: Any) -> None:
     backend = build_clickhouse_engine().backend
     statement = backend.bound_physical(_tree("SELECT '$1' AS t, $1 AS v, 'x@1' AS u"), [7])
-    assert chdb.run_sync(*runtime_args(statement)).rows == [("$1", 7, "x@1")]
+    assert chdb.run_sync(statement).rows == [("$1", 7, "x@1")]
 
 
 def test_clickhouse_engine_binds_a_repeated_parameter_by_name(chdb: Any) -> None:
     backend = build_clickhouse_engine().backend
     statement = backend.bound_physical(_tree("SELECT $1 + $2 + $1 AS s"), [1, 10])
-    assert chdb.run_sync(*runtime_args(statement)).rows == [(12,)]
+    assert chdb.run_sync(statement).rows == [(12,)]
 
 
 # -- native engines -----------------------------------------------------------------------------

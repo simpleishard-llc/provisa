@@ -42,6 +42,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "confor
 
 import function_edges  # noqa: E402
 import polyfill_check  # noqa: E402
+from tests.bound_statements import ch  # noqa: E402
 
 #: The NULL calls whose ClickHouse form was an untyped NULL column (G6): each answers NULL.
 NULL_CALLS = [
@@ -106,7 +107,7 @@ def runtime() -> ClickHouseFederationRuntime:
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
@@ -271,7 +272,7 @@ def _described_oids(runtime: ClickHouseFederationRuntime, sql: str) -> list[int 
     """The result type oids pgwire describes ``sql``'s result by, served by embedded ClickHouse."""
     from provisa.pgwire.server import BVTYPE_TO_OID, _describe_casts, _sql_type_to_bvtype, _type_oid
 
-    served = runtime.run_sync(transpile(sql, "clickhouse", generated=False)).column_types
+    served = runtime.run_sync(ch(sql)).column_types
     types = [_sql_type_to_bvtype(t) for t in served]
     oids: list[int | None] = [_type_oid(t) for t in served]
     _describe_casts(

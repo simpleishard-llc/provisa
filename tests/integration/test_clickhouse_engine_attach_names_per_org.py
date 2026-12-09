@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.compiler.naming import live_view_schema, org_prefixed_catalog, source_to_catalog
+from tests.bound_statements import ch_authored  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -72,12 +73,15 @@ def test_orgs_and_environments_on_one_clickhouse_store_each_read_their_own_sourc
         def ids(runtime, source) -> list[int]:
             schema = live_view_schema(source.catalog, source.schema_name)
             sql = f'SELECT id FROM "{schema}"."widget" ORDER BY id'
-            return [r[0] for r in runtime.run_sync(sql).rows]
+            return [r[0] for r in runtime.run_sync(ch_authored(sql)).rows]
 
         assert ids(runtimes[0], boot) == [1, 2, 3]
         assert ids(runtimes[1], beta) == [900]
         assert ids(runtimes[2], beta_qa) == [950]
-        databases = {r[0] for r in runtimes[0].run_sync("SELECT name FROM system.databases").rows}
+        databases = {
+            r[0]
+            for r in runtimes[0].run_sync(ch_authored("SELECT name FROM system.databases")).rows
+        }
         assert {"ch_inv", "ch_org_beta__inv", "ch_org_beta_env_qa__inv"} <= databases
     finally:
         for runtime in runtimes:

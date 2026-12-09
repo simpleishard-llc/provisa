@@ -26,6 +26,7 @@ import pytest
 
 from provisa.federation.duckdb_pg_functions import register
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _NULL_ARRAY = (
     'SELECT pg_catalog."{f}"(NULL::double precision[]) WITHIN GROUP '
@@ -116,9 +117,7 @@ def test_a_null_fraction_on_clickhouse_is_one_row_of_the_group(function: str, ro
         f"FROM (VALUES {rows}) AS t(c){where}"
     )
     with closing(ClickHouseFederationRuntime.embedded()) as runtime:
-        assert list(
-            runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-        ) == [(None,)]
+        assert list(runtime.run_sync(ch(sql)).iter_rows()) == [(None,)]
 
 
 def test_trino_still_answers_a_null_fraction_array():
