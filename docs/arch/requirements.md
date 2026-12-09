@@ -13988,7 +13988,7 @@ An organization can be deleted. Deletion drops the org's tenant schema, its memb
 
 **Code:** `provisa/api/admin/orgs_router.py`, `provisa/core/org_provisioning.py`, `provisa/api/org_runtime.py`, `provisa-ui/src/components/admin/OrgsTab.tsx`, `provisa-ui/src/pages/TeamPage.tsx`
 
-**Tests:** `tests/integration/test_org_lifecycle.py`, `provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx`
+**Tests:** `tests/integration/test_org_deletion_e2e.py`, `tests/integration/test_org_lifecycle.py`, `provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx`
 
 ### REQ-1301 · Authorization {#REQ-1301}
 
@@ -14024,7 +14024,7 @@ When an org's administrators are unreachable, recovery runs through the platform
 
 **Code:** `provisa/api/admin/orgs_router.py`, `provisa/api/admin/roles_router.py`, `provisa/core/org_membership.py`
 
-**Tests:** `tests/integration/test_org_lifecycle.py`
+**Tests:** `tests/unit/test_platform_admin_recovery_grant.py`, `tests/integration/test_org_lifecycle.py`
 
 ### REQ-1304 · Authorization {#REQ-1304}
 
@@ -21728,7 +21728,7 @@ GraphQL object relationship paths (`many-to-one` and `one-to-one`) must not expo
 
 **Code:** `provisa/compiler/schema_gen.py`
 
-**Tests:** —
+**Tests:** `tests/unit/test_object_relationship_no_collection_args.py`
 
 ## 10. UI & Admin Surfaces
 
