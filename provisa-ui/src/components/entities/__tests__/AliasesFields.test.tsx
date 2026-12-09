@@ -143,8 +143,12 @@ describe("AliasesFields", () => {
     renderFields([], vi.fn(), [TYPED], onAliasesChange);
     await user.type(screen.getByTestId("entity-edit-alias-name"), "IBM");
     await choose(user, "entity-edit-alias-kind", "Never matches");
-    expect(screen.getByLabelText("Reason")).toBe(screen.getByTestId("entity-edit-alias-other"));
-    expect(screen.getByTestId("entity-edit-alias-add")).toBeDisabled();
+    expect(screen.getByLabelText(/^Reason/)).toBe(screen.getByTestId("entity-edit-alias-other"));
+    // REQ-1968: the press checks the empty reason; it marks it and moves focus there.
+    await user.click(screen.getByTestId("entity-edit-alias-add"));
+    expect(onAliasesChange).not.toHaveBeenCalled();
+    expect(screen.getByTestId("entity-edit-alias-other")).toHaveFocus();
+    expect(screen.getByTestId("entity-edit-alias-other")).toHaveAttribute("aria-invalid", "true");
     await user.type(screen.getByTestId("entity-edit-alias-other"), "a ticker, not a party");
     await user.click(screen.getByTestId("entity-edit-alias-add"));
     expect(onAliasesChange).toHaveBeenCalledWith([
