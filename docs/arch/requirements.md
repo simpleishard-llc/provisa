@@ -13980,7 +13980,7 @@ The deployment can never be left with zero platform_admins. Revoking the platfor
 
 ### REQ-1300 · Authorization {#REQ-1300}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 An organization can be deleted. Deletion drops the org's tenant schema, its membership and invite rows in the control plane, and its entry in the org registry, and evicts its OrgRuntime from the registry so no in-flight request resolves it. Only a platform_admin, or the org's own org_admin, may delete it. The root org cannot be deleted. Deletion is explicit and irreversible - it is never a side effect of removing the last member. Because it is irreversible, the UI gates it behind a stern confirmation that names the org being destroyed, states plainly that its data cannot be recovered by anyone including the platform_admin, and requires the operator to type the org id to proceed - a single click must never be enough to destroy an organization.
 
@@ -14016,7 +14016,7 @@ No organization can be left with zero org_admins by an ordinary administrative a
 
 ### REQ-1303 · Authorization {#REQ-1303}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 When an org's administrators are unreachable, recovery runs through the platform_admin via an explicit, audited operation. It never runs through a silent platform bypass that leaves no trace, nor through a secret the org was supposed to keep. A platform_admin may grant org_admin in any org at their own discretion; whatever verification satisfies them that the request is legitimate is a business process outside the product, not an automated check. The grant is a named operation, distinct from ordinary querying, and it writes an entry naming the platform_admin and the grantee into THAT org's audit trail so the intervention is visible to the org afterward. The same authority runs the other way: a platform_admin may revoke org_admin from any user in any org, subject only to the last-org_admin invariant ([REQ-1302](#REQ-1302)), and that revocation is audited into the org's trail identically. No per-org break-glass key is ever minted, because platform_admin holds zero standing data capabilities in any org ([REQ-1327](#REQ-1327)), so a customer-held token would add a permanent bearer secret. Tokens of that kind belong to vendors who are cryptographically unable to recover a customer's data; Provisa is not one.
 
@@ -17132,7 +17132,7 @@ A HOSTED DEPLOY ALSO ASSERTS THAT THE COMMERCIAL SEAM ACTUALLY LOADED. The setti
 
 ### REQ-1564 · Deployment {#REQ-1564}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 THE BILLING KEY IS ASSERTED FOR THE STORE THE DEPLOYMENT ACTUALLY TRANSACTS AGAINST, AND A BLANK KEY IS A MISSING KEY. [SUPERSEDED by REQ-1564, 2026-11-16 -- the credentials are Stripe's (a private commercial requirement). Kept here for history; do not implement against it.] LEMONSQUEEZY_MODE selects which credential signs every Lemon Squeezy call (a private commercial requirement): test mode reads TEST_LEMONSQUEEZY_API_KEY and leaves LEMONSQUEEZY_API_KEY inert. [END SUPERSEDED BLOCK] Two consequences follow. First, the reader raises a named error when the selected key is empty rather than signing with it. Docker compose forwards every declared variable, so an unset key reaches the process as an empty string that os.environ hands back happily, and the request then carries "Authorization: Bearer " for the transport to reject; the operator must see the setting they never wrote, not a protocol error from inside httpx. Second, the deploy preflight asserts the mode-selected key rather than a fixed list, because a node holding the live key with the test key blank satisfies a fixed list and still cannot price a single plan. (Amended 2026-11-16, STRIPE MANAGED PAYMENTS:) STRIPE_MODE selects the credentials: test mode reads STRIPE_TEST_SECRET_KEY and STRIPE_TEST_PUBLISHABLE_KEY and leaves STRIPE_SECRET_KEY and STRIPE_PUBLISHABLE_KEY inert. The publishable key is asserted with the secret one, because the embedded checkout cannot mount without it. A blank key is still a missing key. (Amended 2026-11-27 by the maintainer after verification. Moved to the cloud-dev operations track; it is not a product release feature and is off the release train. The blank-key check lives in the private commercial plugin and is verified there.)
 
@@ -21722,7 +21722,7 @@ Every GraphQL one-to-many nested path must expose the same query arguments as th
 
 ### REQ-451 · API & Integration {#REQ-451}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** behavioral
 
 GraphQL object relationship paths (`many-to-one` and `one-to-one`) must not expose collection query arguments such as `limit`, `offset`, `where`, `order_by`, or `distinct_on`; this follows Hasura v2 object relationship behavior.
 

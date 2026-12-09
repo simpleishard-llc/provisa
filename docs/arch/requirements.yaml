@@ -43708,7 +43708,7 @@
   - REQ-1298
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: Removal of the last platform_admin is refused, but the standing sole-admin warning on the admin overview and health endpoint does not exist.'
 - id: REQ-1300
-  status: in-progress
+  status: complete
   group: 1. Access Governance & Security
   category: Authorization
   feature: organizations-administration
@@ -43907,7 +43907,7 @@
   - REQ-1303
   notes: 'Roadmap audit 2026-10-13: delivered; verified against the code'
 - id: REQ-1303
-  status: in-progress
+  status: complete
   group: 1. Access Governance & Security
   category: Authorization
   feature: roles-and-capabilities-platform-admins
@@ -56704,7 +56704,8 @@
   - REQ-1562
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
 - id: REQ-1564
-  status: in-progress
+  status: complete
+  since: 2026-12
   target: 2026-Q4
   group: 11. Platform, Infrastructure & Delivery
   category: Deployment
@@ -77074,7 +77075,8 @@
 
     '
 - id: REQ-451
-  status: in-progress
+  status: complete
+  since: 2026-12
   group: 8. Client Access & Protocols
   category: API & Integration
   feature: graphql-schema
