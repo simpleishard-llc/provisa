@@ -92082,7 +92082,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     classes, a datatype union for datatypes), never several rdfs:range statements. A table class and the
     Class term that types its rows both stay in a domain or range union; neither is collapsed into the other. The SPARQL explorer''s Properties panel
     shows each term-backed property once, listing its classes, and a click queries it across them; the per-class
-    properties are grouped under their classes.'
+    properties are grouped under their classes. (Amended 2026-12-09, lead, recommended option accepted) A term bound to a many-to-one key column whose target has a Class is an owl:ObjectProperty everywhere: the vocabulary serves that column''s values as the referenced instances'' IRIs, never as literals of the key''s type, so the term''s ranges are classes and the export states their union as its one rdfs:range.'
   code:
   - provisa/compiler/ontology_classes.py
   - provisa/compiler/supertype.py
