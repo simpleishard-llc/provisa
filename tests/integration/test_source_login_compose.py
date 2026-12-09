@@ -101,15 +101,15 @@ class _Stack:
         self.port = _free_port()
         self.env = {**os.environ, "PG_PORT": str(self.port)}
         # The init the volume had before the source login existed: init.sql alone, its
-        # source_login.sql entry an empty file.
-        empty = tmp / "empty.sql"
+        # source_login.sh entry an empty script.
+        empty = tmp / "empty.sh"
         empty.write_text("")
         self.before = tmp / "before-source-login.yml"
         self.before.write_text(
             "services:\n"
             "  postgres:\n"
             "    volumes:\n"
-            f"      - {empty}:/docker-entrypoint-initdb.d/source_login.sql:ro\n"
+            f"      - {empty}:/docker-entrypoint-initdb.d/source_login.sh:ro\n"
         )
 
     def compose(self, *args: str, before: bool = False) -> subprocess.CompletedProcess:

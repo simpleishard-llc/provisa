@@ -208,6 +208,61 @@ def test_the_source_login_file_refuses_to_run_without_the_source_password(plane)
     assert "PROVISA_SOURCE_PG_PASSWORD is not set" in done.stderr
 
 
+def _run_source_login(plane, database: str, *variables: str) -> subprocess.CompletedProcess:
+    """db/source_login.sql run by its own caller's command line, on ``database``, with the source
+    login's password set and the psql ``variables`` given."""
+    from pixeltable_pgserver.postgres_server import POSTGRES_BIN_PATH
+
+    _, host, port, password = plane
+    with _as_control_plane(plane) as conn:
+        conn.autocommit = True
+        conn.execute(f"DROP DATABASE IF EXISTS {database}")
+        conn.execute(f"CREATE DATABASE {database} OWNER provisa")
+    env = {
+        **os.environ,
+        "PGPASSWORD": password,
+        cp.SOURCE_PASSWORD_ENV: cp.source_password(plane[0]),
+    }
+    return subprocess.run(
+        [
+            str(POSTGRES_BIN_PATH / "psql"),
+            "-X",
+            "-v",
+            "ON_ERROR_STOP=1",
+            *(arg for v in variables for arg in ("-v", v)),
+            "-h",
+            host,
+            "-p",
+            str(port),
+            "-U",
+            "provisa",
+            "-d",
+            database,
+            "-f",
+            str(_SOURCE_LOGIN_SQL),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_source_login_file_refuses_to_run_without_its_schemas(plane):
+    """No fallback: the schemas the login is given are its caller's (psql variable
+    source_schemas); the file names none of its own."""
+    done = _run_source_login(plane, "no_schemas")
+    assert done.returncode != 0
+    assert "source_schemas is not set" in done.stderr
+
+
+def test_a_schema_that_does_not_exist_fails_the_run(plane):
+    """No schema is skipped: one the database lacks fails the run by name."""
+    done = _run_source_login(plane, "missing_schema", "source_schemas=public,no_such_schema")
+    assert done.returncode != 0
+    assert 'schema "no_such_schema" does not exist' in done.stderr
+
+
 # --- a data directory made before the source login existed -----------------------------------------
 
 
@@ -328,12 +383,26 @@ def _services(name: str) -> dict:
     return yaml.safe_load((_REPO / name).read_text())["services"]
 
 
+#: The schemas db/init.sql makes for the demo's and the tests' sources.
+_SOURCE_SCHEMAS = "source_schemas=public,analytics,pet_store"
+
+
 def test_compose_applies_the_source_login_on_first_init_after_init_sql():
-    volumes = _services("docker-compose.core.yml")["postgres"]["volumes"]
+    postgres = _services("docker-compose.core.yml")["postgres"]
+    volumes = postgres["volumes"]
     init = volumes.index("./db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro")
-    login = volumes.index("./db/source_login.sql:/docker-entrypoint-initdb.d/source_login.sql:ro")
+    login = volumes.index(
+        "./db/source_login_initdb.sh:/docker-entrypoint-initdb.d/source_login.sh:ro"
+    )
+    assert "./db/source_login.sql:/source_login.sql:ro" in volumes
     # The entrypoint runs its scripts in name order: init.sql makes the schemas the login is given.
-    assert init < login and "init.sql" < "source_login.sql"
+    assert init < login and "init.sql" < "source_login.sh"
+    # The first-init script applies the file with the schemas compose gives it, the same value
+    # postgres-source-login passes at every start.
+    assert postgres["environment"]["PROVISA_SOURCE_LOGIN_SCHEMAS"] == _SOURCE_SCHEMAS
+    script = (_REPO / "db" / "source_login_initdb.sh").read_text()
+    assert '-v "$PROVISA_SOURCE_LOGIN_SCHEMAS" -f /source_login.sql' in script
+    assert "ON_ERROR_STOP=1" in script
 
 
 def test_compose_applies_the_source_login_at_every_start_before_the_app_signs_in():
@@ -347,6 +416,8 @@ def test_compose_applies_the_source_login_at_every_start_before_the_app_signs_in
     assert command[command.index("-h") + 1] == "postgres"
     assert command[command.index("-U") + 1] == "provisa"
     assert command[command.index("-f") + 1] == "/source_login.sql"
+    assert _SOURCE_SCHEMAS in command
+    assert command[command.index(_SOURCE_SCHEMAS) - 1] == "-v"
     assert job["environment"]["PROVISA_SOURCE_PG_PASSWORD"].startswith(
         "${PROVISA_SOURCE_PG_PASSWORD:?"
     )

@@ -95,6 +95,9 @@ SOURCE_PASSWORD_FILE = "provisa_source.password"
 SOURCE_PASSWORD_ENV = "PROVISA_SOURCE_PG_PASSWORD"
 #: The source login's file, beside the init file (db/): the login of the database init.sql makes.
 SOURCE_LOGIN_SQL = "source_login.sql"
+#: The schemas db/init.sql makes for the sources, given to the source login (its psql variable
+#: source_schemas).
+SOURCE_SCHEMAS = "public,analytics,pet_store"
 
 
 def _refuse_root() -> None:
@@ -140,7 +143,9 @@ def _apply_source_login(srv, init_sql: str, password: str) -> None:
     it keeps it signing in with the directory's password. A failing statement fails the start."""
     sql = (Path(init_sql).parent / SOURCE_LOGIN_SQL).read_text()
     with _source_password_env(password):
-        srv.psql(f"\\set ON_ERROR_STOP on\n\\c provisa\n{sql}")
+        srv.psql(
+            f"\\set ON_ERROR_STOP on\n\\set source_schemas {SOURCE_SCHEMAS}\n\\c provisa\n{sql}"
+        )
 
 
 @contextmanager
