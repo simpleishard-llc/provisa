@@ -122,8 +122,9 @@ def test_a_declaration_the_list_does_not_type_is_refused_by_name(declaration, co
 
 
 class _Result:
-    def __init__(self, rows):
+    def __init__(self, rows, column_names=()):
         self.rows = rows
+        self.column_names = list(column_names)
 
 
 class FakeRuntime:
@@ -143,7 +144,9 @@ class FakeRuntime:
         assert authorization is not None
         self.executed.append(sql)
         cur = self.con.execute(sql)
-        return _Result(cur.fetchall() if cur.description else [])
+        if not cur.description:
+            return _Result([])
+        return _Result(cur.fetchall(), [d[0] for d in cur.description])
 
     def replica_address(self, *, source_id, schema_name, table_name):
         from provisa.federation.replica_address import ReplicaAddress
