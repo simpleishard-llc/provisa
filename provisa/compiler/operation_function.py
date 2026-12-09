@@ -142,12 +142,12 @@ def _assigned(name: str, command: dict, call: exp.Anonymous) -> dict[str, exp.Ex
     return given
 
 
-def _table_name(meta: Any) -> str:
+def _table_node(meta: Any) -> exp.Table:
     """``meta``'s table as a statement names it: ``domain.table``."""
     from provisa.compiler.naming import domain_to_sql_name
     from provisa.compiler.sql_rewrite import semantic_table_name
 
-    return f"{domain_to_sql_name(meta.domain_id)}.{semantic_table_name(meta)}"
+    return exp.table_(semantic_table_name(meta), db=domain_to_sql_name(meta.domain_id))
 
 
 def _refuse_table_form(name: str, command: dict, ctx: Any) -> None:
@@ -161,15 +161,21 @@ def _refuse_table_form(name: str, command: dict, ctx: Any) -> None:
             f"function {name!r} returns the rows of a table this role does not read"
         )
     columns = {canonical_name(f.name): f.column for f in ctx.parameters.get(meta.table_id, ())}
-    bound = " AND ".join(
-        f'"{columns[canonical_name(a["name"])]}" = <{a["name"]}>'
-        for a in command.get("arguments") or []
-        if a.get("name") and canonical_name(a["name"]) in columns
-    )
-    table = _table_name(meta)
+    table = _table_node(meta)
+    read = exp.select("*").from_(table)
+    # Each argument bound by equality to a placeholder naming it: ``"<column>" = <argument>``.
+    for argument in command.get("arguments") or []:
+        column = columns.get(canonical_name(argument["name"])) if argument.get("name") else None
+        if column is not None:
+            read = read.where(
+                exp.EQ(
+                    this=exp.column(column, quoted=True),
+                    expression=exp.Var(this=f"<{argument['name']}>"),
+                )
+            )
     raise OperationFunctionRefused(
-        f"{name!r} is no SQL function: read its table {table}, each argument bound by equality "
-        f"(SELECT * FROM {table}" + (f" WHERE {bound})" if bound else ")")
+        f"{name!r} is no SQL function: read its table {table.sql(dialect='postgres')}, each "
+        f"argument bound by equality ({read.sql(dialect='postgres')})"
     )
 
 

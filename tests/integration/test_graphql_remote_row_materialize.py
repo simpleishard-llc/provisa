@@ -195,9 +195,21 @@ def _keyed(reads: list[dict]) -> list[list[int] | None]:
     return [None if w is None else sorted(w["id"]["_in"]) for w in wheres]
 
 
+def _model_stamp(srv) -> dict:
+    """The ``model`` stamp the server's runtime was loaded at and the one its control plane
+    holds (REQ-1914)."""
+    resp = httpx.get(f"{srv.base_url}/health", timeout=30)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["config"]["model"]
+
+
 def test_the_rows_named_by_key_are_fetched_in_one_request_and_kept_for_the_ttl(server, remote):
     registered = _register(server, "hasura", "albums", row_materialize=False, name="title")
     assert registered["success"], registered
+    # The registration's build wrote nothing to the model: the runtime is loaded at the stamp the
+    # control plane holds, so no reload moves it between the reads below.
+    stamp = _model_stamp(server)
+    assert stamp["loaded"] == stamp["stored"], stamp
     remote.reads.clear()  # registration offers the table to the remote once
 
     sql = "SELECT id, title FROM albums WHERE id IN (1, 3) ORDER BY id"
@@ -212,6 +224,7 @@ def test_the_rows_named_by_key_are_fetched_in_one_request_and_kept_for_the_ttl(s
     assert len(remote.reads) == 1, (
         f"a read within the table's TTL asked the remote again: {remote.reads}"
     )
+    assert _model_stamp(server) == stamp, "a read moved the model stamp"
 
     # The table registered again (row_materialize still unset): a read of other keys is one
     # request for exactly those keys, never a read of the whole table.

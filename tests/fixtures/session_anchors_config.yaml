@@ -22,8 +22,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: ${env:PG_DATABASE}
-    username: ${env:PG_USER}
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
 tables:
   - source_id: anchors-pg
     table: orders

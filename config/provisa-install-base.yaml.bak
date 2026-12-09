@@ -7,8 +7,9 @@ sources:
     host: ${env:POSTGRES_HOST:-postgres}
     port: 5432
     database: provisa
-    username: provisa
-    password: ${env:PG_PASSWORD:-provisa}
+    # REQ-2387: the source login, never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
     description: Internal pet store inventory — tracks animals available for sale, pricing, species, and breed assignments managed by the inventory department
 
 domains:
