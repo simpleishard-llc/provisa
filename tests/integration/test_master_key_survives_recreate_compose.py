@@ -35,7 +35,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from tests import duckdb_ext_wheels
+from tests import duckdb_ext_wheels, pgwire_bundles
 from tests.pyodide_downloads import build_context_args
 
 # The first test's setup builds the whole API image: about 300 s on an Ubuntu runner, 767 s in a
@@ -66,6 +66,8 @@ def image() -> str:
         *build_context_args(),
         # This commit's provisa-duckdb-ext wheels, which the Pages index does not hold.
         *duckdb_ext_wheels.build_context_args(),
+        # The pgwire bundles this run's CI already staged, when it did, not Maven.
+        *pgwire_bundles.build_context_args(),
         "-t",
         _IMAGE,
         str(_REPO),

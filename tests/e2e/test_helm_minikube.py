@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from tests import duckdb_ext_wheels
+from tests import duckdb_ext_wheels, pgwire_bundles
 from tests.pyodide_downloads import build_context_args
 
 # `cluster`: this test deploys the Helm chart to a minikube profile of its own, created for this
@@ -364,6 +364,8 @@ def helm_install(request):
                 *build_context_args(),
                 # This commit's provisa-duckdb-ext wheels, which the Pages index does not hold.
                 *duckdb_ext_wheels.build_context_args(),
+                # The pgwire bundles this run's CI already staged, when it did, not Maven.
+                *pgwire_bundles.build_context_args(),
                 "-t",
                 "provisa:latest",
                 str(repo_root),
