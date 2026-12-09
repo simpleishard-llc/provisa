@@ -89,6 +89,21 @@ const DETAIL = {
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },
     { alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null },
   ],
+  alias_lists: [
+    {
+      table_id: 4,
+      canonical_column: "canon",
+      alias_column: "nick",
+      score_column: null,
+      cutoff: null,
+      hidden: false,
+      domain_id: "ref",
+      table_name: "nicknames",
+      canonical: "ref.nicknames.canon",
+      alias: "ref.nicknames.nick",
+      score: null,
+    },
+  ],
   exclusions: [
     {
       id: 3,
@@ -181,7 +196,7 @@ for (const width of [1280, 1900]) {
     const TABS: [string, number, string][] = [
       ["overview", 1, "entity-read-party"],
       ["sources", 3, "entity-attribute-tier"],
-      ["matching", 3, "entity-alias-form"],
+      ["matching", 3, "entity-aliases-section"],
       ["references", 2, "entity-edge-rel-9"],
     ];
     for (const [tab, sections, shown] of TABS) {

@@ -20,7 +20,9 @@
 // chosen, needs the entity's own: Save is blocked until they are picked. Amended 2026-12-08 (NOT A
 // SOURCE IS KEPT): a column nobody has decided on starts Undecided; moving it, or a role, to Not a
 // source withdraws it, and an untouched column sends nothing. Amended 2026-12-08 (ALIAS LISTS FROM A
-// PAIR OF COLUMNS): its alias lists are added and removed here (AliasListsFields).
+// PAIR OF COLUMNS): its alias lists are added and removed here. Amended 2026-12-09 (ONE ALIASES
+// SECTION): its typed entries and alias tables are one Aliases fold (AliasesFields); the typed
+// entries an edit changes are removed and added when it is saved.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -31,7 +33,9 @@ import {
   ENTITY_SURVIVORSHIP,
   IDENTIFIER_KIND_RULES,
   NAME_RULES,
+  addEntityAlias,
   confirmGroundingRole,
+  removeEntityAlias,
   updateEntity,
   withdrawGroundingRole,
   type EntityDetail,
@@ -41,8 +45,12 @@ import {
 } from "../../api/entities";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
-import { AliasListsFields } from "../../components/entities/AliasListsFields";
-import { aliasListInput, type AliasListDraft } from "../../components/entities/aliasLists";
+import { AliasesFields, AliasesTitle } from "../../components/entities/AliasesFields";
+import {
+  aliasListInput,
+  typedAliasChanges,
+  type AliasListDraft,
+} from "../../components/entities/aliasLists";
 import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
 import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
 import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
@@ -119,6 +127,7 @@ export function EntityEditForm({
   );
   const [closed, setClosed] = useState(entity.closed);
   const [aliasLists, setAliasLists] = useState<AliasListDraft[]>(entity.alias_lists);
+  const [aliases, setAliases] = useState(entity.aliases);
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
   );
@@ -130,7 +139,9 @@ export function EntityEditForm({
   const [problem, setProblem] = useState<string | null>(null);
   // The kinds the entity compares once saved: those it holds (kept until the save, which may still
   // withdraw them) and those newly chosen.
-  const kinds = [...new Set([...heldKinds, ...chosenKinds(Object.values(choices).map(roleChoice))])].sort();
+  const kinds = [
+    ...new Set([...heldKinds, ...chosenKinds(Object.values(choices).map(roleChoice))]),
+  ].sort();
   // REQ-2281: a kind not yet in kindRules starts at the requirement's rules for it, none when it
   // states none (as the held kinds start above).
   const rulesOf = (k: string) => kindRules[k] ?? [...(IDENTIFIER_KIND_RULES[k] ?? [])];
@@ -213,6 +224,9 @@ export function EntityEditForm({
         attribute_survivorship: attributeRules,
         alias_lists: aliasLists.map(aliasListInput),
       });
+      const { removed, added } = typedAliasChanges(entity.aliases, aliases);
+      for (const alias of removed) await removeEntityAlias(entity.name, alias);
+      for (const a of added) await addEntityAlias(entity.name, a);
       await onSaved(requested);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -345,7 +359,11 @@ export function EntityEditForm({
           />
         </FormField>
         <FormChecks>
-          <FormField size="medium" help={t("entitiesPage.closedHelp")} docs="ontology/#closed-entities-and-canonical-sources">
+          <FormField
+            size="medium"
+            help={t("entitiesPage.closedHelp")}
+            docs="ontology/#closed-entities-and-canonical-sources"
+          >
             <Switch
               label={t("entitiesPage.closedLabel")}
               checked={closed}
@@ -354,14 +372,18 @@ export function EntityEditForm({
             />
           </FormField>
         </FormChecks>
-        <FormFolds id="entity-edit-alias-lists">
+        <FormFolds id="entity-edit-aliases-fold">
           <FormFold
-            value="aliasLists"
-            title={t("entitiesPage.aliasListsTitle")}
-            note={t("entitiesPage.aliasListsIntro")}
-            defaultOpen={aliasLists.length > 0}
+            value="aliases"
+            title={<AliasesTitle />}
+            defaultOpen={aliases.length > 0 || aliasLists.length > 0}
           >
-            <AliasListsFields lists={aliasLists} onChange={setAliasLists} />
+            <AliasesFields
+              aliases={aliases}
+              onAliasesChange={setAliases}
+              lists={aliasLists}
+              onChange={setAliasLists}
+            />
           </FormFold>
         </FormFolds>
         {entity.attributes.length > 0 && (
@@ -372,28 +394,31 @@ export function EntityEditForm({
               note={t("entitiesPage.attributesIntro")}
               defaultOpen
             >
-            {entity.attributes.map((a) => (
-              <FormField
-                key={a.attribute}
-                size="medium"
-                hint={a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
-              >
-                <Select
-                  label={a.attribute}
-                  data={ENTITY_SURVIVORSHIP.map((s) => ({
-                    value: s,
-                    label: t(`entitiesPage.survivorship.${s}`),
-                  }))}
-                  value={attributeRules[a.attribute]}
-                  allowDeselect={false}
-                  onChange={(v) =>
-                    v !== null &&
-                    setAttributeRules((all) => ({ ...all, [a.attribute]: v as EntitySurvivorship }))
-                  }
-                  data-testid={`entity-edit-attribute-survivorship-${a.attribute}`}
-                />
-              </FormField>
-            ))}
+              {entity.attributes.map((a) => (
+                <FormField
+                  key={a.attribute}
+                  size="medium"
+                  hint={a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                >
+                  <Select
+                    label={a.attribute}
+                    data={ENTITY_SURVIVORSHIP.map((s) => ({
+                      value: s,
+                      label: t(`entitiesPage.survivorship.${s}`),
+                    }))}
+                    value={attributeRules[a.attribute]}
+                    allowDeselect={false}
+                    onChange={(v) =>
+                      v !== null &&
+                      setAttributeRules((all) => ({
+                        ...all,
+                        [a.attribute]: v as EntitySurvivorship,
+                      }))
+                    }
+                    data-testid={`entity-edit-attribute-survivorship-${a.attribute}`}
+                  />
+                </FormField>
+              ))}
             </FormFold>
           </FormFolds>
         )}
