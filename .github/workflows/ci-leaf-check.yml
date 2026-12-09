@@ -169,22 +169,25 @@ jobs:
         uses: ./.github/actions/demo-bundle
         with:
           demo: weblogs
-      - name: the bundle holds the demo, its logs and its database, and no seed
+      - name: the bundle holds the demo, its logs, its database and the seed of its two log tables
         env:
           BUNDLE: ${{ steps.build.outputs.bundle }}
         run: |
           set -euo pipefail
           listed="$(tar -tzf "$BUNDLE")"
           for member in bundle.json config.yaml demo.yaml tour.yaml docker-compose.run.yml \
-                        dump/postgres/shop.sql dump/load-postgres.sh; do
+                        dump/postgres/shop.sql dump/load-postgres.sh \
+                        seeded/replicas.duckdb seeded/replicas.json; do
             grep -qx "$member" <<<"$listed" || { echo "::error::$BUNDLE has no $member"; exit 1; }
           done
-          # weblogs reads its own sources live and replicates none, so its build lands no seed
-          # (REQ-2049; scripts/demo_bundle.py _replicates).
-          if grep -q '^seeded/replicas' <<<"$listed"; then
-            echo "::error::$BUNDLE carries a replica seed, which a demo replicating nothing never lands"
-            exit 1
-          fi
+          # weblogs reads its database live; its two Logs sources the sandbox engine cannot read in
+          # place, so each is served from a replica its build lands in the seed (REQ-2006 amended
+          # 2026-11-30, REQ-2049; provisa/api/demo_templates.py replicated_tables), and only those.
+          tar -xzOf "$BUNDLE" seeded/replicas.json | python3 -c '
+          import json, sys
+          got = sorted({r["source_id"] for r in json.load(sys.stdin)["replicas"]})
+          assert got == ["shop_access", "shop_db_log"], got
+          '
           grep -q '^logs/nginx/access.json' <<<"$listed"
           test -z "$(docker ps -aq --filter label=com.provisa.demo=weblogs)"
 
@@ -512,6 +515,7 @@ jobs:
               "is_prerelease": "true",
               "channel": "alpha",
               "py_version": "1.2.3a45",
+              "npm_version": "1.2.3-alpha.45",
               "dmg_name": "Provisa-v1.2.3-alpha.45-macOS.dmg",
               "dmg_obs_name": "Provisa-Obs-v1.2.3-alpha.45-macOS.dmg",
               "dmg_container_name": "Provisa-Container-v1.2.3-alpha.45-macOS.dmg",
@@ -528,10 +532,15 @@ jobs:
               "trino_image_amd64_name": "provisa-trino-image-amd64-v1.2.3-alpha.45.tar.gz",
               "plugins_name": "provisa-trino-plugins-v1.2.3-alpha.45.tar.gz",
           }
-          assert alpha == expected, {k: (alpha.get(k), v) for k, v in expected.items() if alpha.get(k) != v}
-          assert (stable["channel"], stable["is_prerelease"], stable["py_version"]) == ("stable", "false", "2.0.0"), stable
-          assert (dry["channel"], dry["is_prerelease"], dry["py_version"]) == ("rc", "true", "0.0.0rc1"), dry
-          print("18 outputs as expected; stable and release-candidate forms resolve")
+          # Both ways: an output the action gives that is not expected fails as one that is missing.
+          assert alpha == expected, {
+              k: (alpha.get(k), expected.get(k))
+              for k in alpha.keys() | expected.keys()
+              if alpha.get(k) != expected.get(k)
+          }
+          assert (stable["channel"], stable["is_prerelease"], stable["py_version"], stable["npm_version"]) == ("stable", "false", "2.0.0", "2.0.0"), stable
+          assert (dry["channel"], dry["is_prerelease"], dry["py_version"], dry["npm_version"]) == ("rc", "true", "0.0.0rc1", "0.0.0-rc.1"), dry
+          print(f"{len(expected)} outputs as expected; stable and release-candidate forms resolve")
           EOF
 
   # ensure-release has no switch of its own: a leg skips it with `if: inputs.publish`. Gated
