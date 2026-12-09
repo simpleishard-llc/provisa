@@ -19,6 +19,8 @@ import uuid
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core import process_region
 from provisa.federation.replica_locks import BuildLocks, replica_lock_name
 
@@ -39,9 +41,9 @@ _PLATFORM = {
 
 @pytest.fixture
 def region():
-    was = process_region._region, process_region._platform_regions
+    was = launch_state()
     yield process_region
-    process_region._region, process_region._platform_regions = was
+    restore_launch(was)
 
 
 def test_the_implicit_region_keeps_its_lock_name(region):

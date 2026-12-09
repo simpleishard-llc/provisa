@@ -25,6 +25,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core import settings_registry
 from provisa.core.models import Source, SourceType
 from provisa.federation import replica_hot, replica_state
@@ -468,9 +470,9 @@ async def test_an_evaluation_that_fails_is_logged_and_the_loop_goes_on(world, mo
 def _region():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     yield process_region
-    process_region._region = was
+    restore_launch(was)
 
 
 _PLATFORM = {

@@ -12,6 +12,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 _REGIONS = {
     "regions": [
         {"id": "eu", "description": "The eu region", "purposes": ["residency"]},
@@ -28,7 +30,7 @@ async def test_an_answer_cached_in_one_region_is_never_served_in_another():
 
     store = RedisCacheStore(None)  # one Redis, both regions' nodes
     state = SimpleNamespace(org_id="acme", model_stamp=7)
-    was = process_region._region
+    was = launch_state()
     try:
         process_region.bind_launch(_REGIONS, requested="eu")
         eu = cache_tenant(state)
@@ -41,4 +43,4 @@ async def test_an_answer_cached_in_one_region_is_never_served_in_another():
         hit = await store.get("same-statement", tenant_id=cache_tenant(state))
         assert hit is not None and hit.data == b"eu rows"
     finally:
-        process_region._region = was
+        restore_launch(was)

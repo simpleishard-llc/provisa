@@ -31,14 +31,16 @@ from provisa.core.region_stores import open_org_stores
 from provisa.core.schema_org import domains, query_audit_log, registered_tables, sources
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from tests.unit.test_region_stores import _PLATFORM, _bind, _declare
 
 
 @pytest.fixture(autouse=True)
 def _restore_region():
-    was = process_region._region
+    was = launch_state()
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.fixture

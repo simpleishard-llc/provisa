@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.auth.middleware import request_session_vars
 from provisa.core.request_context import (
     ORG_VAR,
@@ -173,9 +175,9 @@ class TestSessionVarsFor:
 def _region():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     yield process_region
-    process_region._region = was
+    restore_launch(was)
 
 
 _PLATFORM = {

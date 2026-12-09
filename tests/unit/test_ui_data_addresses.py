@@ -18,6 +18,8 @@ cross-origin data calls with its sign-in token."""
 from __future__ import annotations
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from pydantic import ValidationError
 
 from provisa.auth.models import AuthIdentity, AuthProvider
@@ -29,10 +31,10 @@ _UI = "https://app.example.com"
 
 @pytest.fixture(autouse=True)
 def _launch():
-    mode, region = process_mode.mode(), process_region._region
+    mode, launch = process_mode.mode(), launch_state()
     yield
     process_mode.set_mode(mode)
-    process_region._region = region
+    restore_launch(launch)
 
 
 def _platform(**eu) -> PlatformConfig:
