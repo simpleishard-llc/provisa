@@ -64,6 +64,8 @@ def _server(cur: Any, options: Mapping[str, str]) -> str:
     if row is not None:
         return row[0]
     clause = ", ".join(f"{k} %s" for k in options)
+    # REQ-913: writer -- SQLGlot reads CREATE SERVER only as a command; the name is pg_ident and
+    # every option value a bound parameter (pg_quoting's writer would inline them as literals).
     cur.execute(
         f"CREATE SERVER {pg_ident(SERVER)} TYPE 'motherduck' FOREIGN DATA WRAPPER duckdb"
         + (f" OPTIONS ({clause})" if clause else ""),
@@ -81,6 +83,8 @@ def _signed_in(cur: Any, server: str, token: str, source_id: str) -> None:
     )
     row = cur.fetchone()
     if row is None:
+        # REQ-913: writer -- SQLGlot reads CREATE USER MAPPING only as a command; the token stays a
+        # bound parameter, never statement text (pg_quoting's writer would inline it as a literal).
         cur.execute(
             f"CREATE USER MAPPING FOR CURRENT_USER SERVER {pg_ident(server)} OPTIONS (token %s)",
             (token,),

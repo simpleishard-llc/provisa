@@ -39,6 +39,7 @@ from typing import Any, Callable, Iterator, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from sqlglot import exp
 
 from provisa.core.host_lock import FileLock
 from provisa.observability.ops_schema import (
@@ -167,13 +168,17 @@ def traces_scan(root: str) -> str:
     and the view reads each span once (DISTINCT ON its key, ``SPAN_KEY``: a batch's rows and their
     merged copy are the same spans, and a record landed for another org is another span of that
     org's)."""
-    schema = os.path.join(root, SCHEMA_FILE).replace("'", "''")
-    every = os.path.join(root, "**", "*.parquet").replace("'", "''")
-    key = ", ".join(SPAN_KEY)
-    return (
-        f"SELECT DISTINCT ON ({key}) * "
-        f"FROM read_parquet(['{schema}', '{every}'], hive_partitioning = false)"
+    files = exp.Array(
+        expressions=[
+            exp.Literal.string(os.path.join(root, SCHEMA_FILE)),
+            exp.Literal.string(os.path.join(root, "**", "*.parquet")),
+        ]
     )
+    unpartitioned = exp.EQ(this=exp.column("hive_partitioning"), expression=exp.false())
+    scan = exp.Anonymous(this="read_parquet", expressions=[files, unpartitioned])
+    select = exp.select(exp.Star()).from_(exp.Table(this=scan))
+    distinct = select.distinct(*(exp.column(c) for c in SPAN_KEY))
+    return distinct.sql(dialect="duckdb", normalize_functions=False)
 
 
 def signal_views(root: str, transpile: Callable[[str], str]) -> dict[str, str]:

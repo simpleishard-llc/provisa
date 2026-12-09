@@ -52,8 +52,9 @@ STATE = "state"
 
 
 @cache
-def _definitions() -> dict[str, str]:
-    """Every ops view's DDL, by the view's name, in the order the model's seed creates them."""
+def _authored() -> dict[str, tuple[str, exp.Expr]]:
+    """Every ops view's DDL as the model's seed runs it, with its tree, by the view's name, in the
+    order the seed creates them. Each DDL is parsed once, here; every reader takes the tree."""
     from provisa.api._meta_views import (
         _OPS_LOG_TABLE_VIEWS,
         _OPS_REPORT_VIEWS,
@@ -61,11 +62,21 @@ def _definitions() -> dict[str, str]:
     )
 
     ddls = [*_OPS_LOG_TABLE_VIEWS.values(), _ops_table_usage_ddl(), *_OPS_REPORT_VIEWS.values()]
-    return {sqlglot.parse_one(ddl, read="postgres").this.name: ddl for ddl in ddls}
+    authored: dict[str, tuple[str, exp.Expr]] = {}
+    for ddl in ddls:
+        # REQ-913: template -- Provisa's own constant view DDL, authored as text and parsed once.
+        tree = sqlglot.parse_one(ddl, read="postgres")
+        authored[tree.this.name] = (ddl, tree)
+    return authored
 
 
-def _reads(ddl: str) -> set[str]:
-    tree = sqlglot.parse_one(ddl, read="postgres")
+def _definitions() -> dict[str, exp.Expr]:
+    """Every ops view's CREATE VIEW tree, by the view's name, in creation order. Shared: a
+    reader that changes one copies it first."""
+    return {name: tree for name, (_ddl, tree) in _authored().items()}
+
+
+def _reads(tree: exp.Expr) -> set[str]:
     own = tree.this.name
     ctes = {cte.alias for cte in tree.find_all(exp.CTE)}
     return {t.name for t in _relations(tree) if t.name not in ctes and t.name != own}
@@ -141,10 +152,10 @@ async def lay_out(db: "Database", side: str) -> None:
     from provisa.core.database import Database
 
     layout = Database(db.engine, name="org-layout", search_path=db.search_path)
-    definitions = _definitions()
+    authored = _authored()
     async with layout.acquire() as conn:
         for name in store_views(side):
-            await _seed_view(conn, definitions[name])
+            await _seed_view(conn, authored[name][0])
 
 
 def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.Query:
@@ -154,8 +165,7 @@ def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.
     from provisa.core.store_sides import side_of
 
     definitions = _definitions()
-    tree = sqlglot.parse_one(definitions[name], read="postgres")
-    select = tree.expression
+    select = definitions[name].expression.copy()
     ctes = {cte.alias for cte in select.find_all(exp.CTE)}
     for table in _relations(select):
         if table.name in ctes:
