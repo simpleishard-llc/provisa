@@ -18,6 +18,7 @@ import time
 
 import pytest
 import trino.dbapi
+from tests import source_login
 
 pytestmark = [
     pytest.mark.requires_trino,
@@ -98,8 +99,9 @@ def test_federated_join_through_trino_to_clickhouse():
                 host="postgres",
                 port=5432,
                 database=os.environ["PG_DATABASE"],
-                username=os.environ["PG_USER"],
-                password=os.environ["PG_PASSWORD"],
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                username=source_login.USER,
+                password=source_login.password(),
             ),
             "",
         )

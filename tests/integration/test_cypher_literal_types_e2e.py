@@ -35,6 +35,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
+from tests import source_login
 
 pytestmark = [pytest.mark.integration]
 
@@ -107,8 +108,8 @@ def _postgres_source() -> dict:
         "host": conn_args["host"],
         "port": conn_args["port"],
         "database": conn_args["dbname"],
-        "username": conn_args["user"],
-        "password": conn_args["password"],
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        **source_login.credentials(),
     }
 
 

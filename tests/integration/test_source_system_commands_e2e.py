@@ -32,6 +32,7 @@ import httpx
 import pytest
 
 from provisa.core.port_lease import lease_ports
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -198,7 +199,13 @@ def test_a_literal_password_is_refused_by_name_and_nothing_is_stored(server):
 def test_a_source_the_build_refuses_is_refused_before_it_is_stored(server):
     (dead_port,) = lease_ports(1)
     settings = json.dumps(
-        {"host": _PG_HOST, "port": dead_port, "database": server.database, "username": "provisa"}
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        {
+            "host": _PG_HOST,
+            "port": dead_port,
+            "database": server.database,
+            "username": source_login.USER,
+        }
     )
     resp = _sql(server, f"CALL provisa.register_source('pg_dead', 'postgresql', {_text(settings)})")
     assert resp.status_code != 200, resp.text

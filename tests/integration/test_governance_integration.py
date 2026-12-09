@@ -69,6 +69,7 @@ from provisa.security.rights import (
     InsufficientRightsError,
 )
 from provisa.security.visibility import visible_tables
+from tests import source_login
 from tests.served_columns import is_column_visible, visible_column_names
 from provisa.security.row_filters import resolve_table_rules
 from tests.helpers import ALL_DATA_CAPABILITIES, governed_for_role
@@ -158,8 +159,9 @@ async def source_pool():
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        user=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        user=source_login.USER,
+        password=source_login.password(),
     )
     yield sp
     await sp.close_all()

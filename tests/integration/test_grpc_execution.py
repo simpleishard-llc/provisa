@@ -35,6 +35,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
+from tests import source_login
 from tests.integration.conftest import no_replica_routes
 
 grpc = pytest.importorskip("grpc")
@@ -371,8 +372,9 @@ class TestGrpcQueryExecution:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
 
         # integration: mock-justified — AppState is not a docker-compose service.

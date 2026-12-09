@@ -18,6 +18,7 @@ import os
 import pytest
 
 from provisa.executor.pool import SourcePool
+from tests import source_login
 
 
 pytestmark = [
@@ -33,8 +34,9 @@ def pool_params():
         "host": os.environ.get("PG_HOST", "localhost"),
         "port": int(os.environ.get("PG_PORT", "5432")),
         "database": os.environ.get("PG_DATABASE", "provisa"),
-        "user": os.environ.get("PG_USER", "provisa"),
-        "password": os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        "user": source_login.USER,
+        "password": source_login.password(),
     }
 
 

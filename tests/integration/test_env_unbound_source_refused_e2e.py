@@ -28,6 +28,7 @@ from typing import Any
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 
 pytestmark = [pytest.mark.integration]
@@ -46,8 +47,9 @@ def boot():
         "host": host,
         "port": port,
         "database": b.database,
-        "username": "provisa",
-        "password": "${env:PG_PASSWORD}",
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        "username": source_login.USER,
+        "password": "${env:" + source_login.PASSWORD_ENV + "}",
     }
     # A second source over the same database, so a join of the two is a two-source statement.
     b._extra_config = {
