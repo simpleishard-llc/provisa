@@ -30,7 +30,8 @@ import pytest
 
 from provisa.core.pg_error import from_engine
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
-from provisa.pgwire.cast_types import clock_of_text, result_casts
+from provisa.pgwire.cast_types import clock_of_text, statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID, clocks
 from provisa.transpiler.transpile import transpile
@@ -201,9 +202,9 @@ def test_no_time_statement_names_what_the_server_lacks(sql):
     ],
 )
 def test_a_time_column_is_text_pgwire_reads_back_as_the_time(runtime, sql):
-    """pgwire describes the column as time (result_casts) and reads the engine's text back
+    """pgwire describes the column as time (statement_casts) and reads the engine's text back
     (clock_of_text): the mechanism an interval's text answer uses."""
-    (cast,) = result_casts(sql) or (None,)
+    (cast,) = statement_casts(ClientStatement(sql)) or (None,)
     assert cast is not None and cast.oid == 1083
     got = _answer(runtime, sql)
     assert isinstance(got, str)

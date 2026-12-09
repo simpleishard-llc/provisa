@@ -38,6 +38,7 @@ from provisa.pgwire.catalog_route import (
     CatalogRequest,
     addressed_statement,
 )
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.catalog_types import result_types
 from provisa.pgwire.server import _described_oid
 from provisa.transpiler.metadata_facts import catalog_facts
@@ -121,15 +122,15 @@ _REQUEST = CatalogRequest(
 
 def test_grafanas_table_list_is_addressed_and_typed_as_postgresql_types_it():
     sql = _statement(4)
-    assert addressed_statement(sql, _REQUEST)
-    assert [name for name, _ in result_types(sql)] == ["table"]
+    assert addressed_statement(ClientStatement(sql), _REQUEST)
+    assert [name for name, _ in result_types(ClientStatement(sql))] == ["table"]
 
 
 @pytest.mark.parametrize("statement_id", [5, 6, 7, 8])
 def test_grafanas_column_list_is_addressed_and_typed_as_postgresql_types_it(statement_id):
     sql = _statement(statement_id)
-    assert addressed_statement(sql, _REQUEST)
-    assert [name for name, _ in result_types(sql)] == ["column", "type"]
+    assert addressed_statement(ClientStatement(sql), _REQUEST)
+    assert [name for name, _ in result_types(ClientStatement(sql))] == ["column", "type"]
 
 
 @pytest.mark.parametrize("statement_id", [5, 6, 7, 8])
@@ -137,6 +138,6 @@ def test_grafanas_column_type_is_described_as_varchar_as_postgresql_describes_it
     """information_schema.columns.data_type is the domain character_data; PostgreSQL describes a
     domain column with its base type (printtup.c getBaseTypeAndTypmod): varchar, oid 1043."""
     sql = _statement(statement_id)
-    names = [name for name, _ in result_types(sql)]
-    declared = _declared_types(sql, names, ["text"] * len(names))
+    names = [name for name, _ in result_types(ClientStatement(sql))]
+    declared = _declared_types(ClientStatement(sql), names, ["text"] * len(names))
     assert {n: _described_oid(t) for n, t in zip(names, declared)} == {"column": 25, "type": 1043}

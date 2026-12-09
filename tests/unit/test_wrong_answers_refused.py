@@ -24,7 +24,8 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.federation.duckdb_pg_scalars import register
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.function_types import call_result_type
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.pg_forms_geometric import routines_apart
@@ -241,7 +242,7 @@ def test_a_column_of_a_values_list_is_the_type_its_first_row_says():
     ],
 )
 def test_a_call_is_described_by_the_overload_its_arguments_name(sql, oid):
-    casts = result_casts(sql)
+    casts = statement_casts(ClientStatement(sql))
     assert casts is not None and casts[0] is not None and casts[0].oid == oid
 
 
@@ -283,7 +284,9 @@ def test_a_scale_still_rounds_and_truncates():
 
 
 def test_a_clickhouse_time_is_a_time_on_the_wire():
-    casts = result_casts("SELECT time_larger('12:30:45'::time, '12:30:45'::time) AS v")
+    casts = statement_casts(
+        ClientStatement("SELECT time_larger('12:30:45'::time, '12:30:45'::time) AS v")
+    )
     assert casts is not None and casts[0] is not None and casts[0].coerce is not None
     assert str(casts[0].coerce((45045500000).to_bytes(8, "little"))) == "12:30:45.500000"
 

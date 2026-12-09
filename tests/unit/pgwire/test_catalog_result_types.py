@@ -17,6 +17,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.pgwire.catalog_types import result_types
+from provisa.pgwire.client_statement import ClientStatement
 
 pytestmark = pytest.mark.unit
 
@@ -29,16 +30,21 @@ _PSQL_FDW_OPTIONS = (
 
 
 def test_psqls_fdw_options_keep_the_name_and_text_types():
-    assert result_types(_PSQL_FDW_OPTIONS) == (("relname", "name"), ("array_to_string", "text"))
+    assert result_types(ClientStatement(_PSQL_FDW_OPTIONS)) == (
+        ("relname", "name"),
+        ("array_to_string", "text"),
+    )
 
 
 def test_a_table_functions_columns_are_its_out_parameters():
-    named = result_types("SELECT * FROM pg_catalog.pg_options_to_table(ARRAY['a=b'])")
+    named = result_types(
+        ClientStatement("SELECT * FROM pg_catalog.pg_options_to_table(ARRAY['a=b'])")
+    )
     assert [name for name, _ in named] == ["option_name", "option_value"]
 
 
 def test_a_function_of_another_schema_is_not_named_as_pg_catalogs():
-    named = result_types("SELECT * FROM other.pg_options_to_table(ARRAY['a=b'])")
+    named = result_types(ClientStatement("SELECT * FROM other.pg_options_to_table(ARRAY['a=b'])"))
     assert [name for name, _ in named] != ["option_name", "option_value"]
 
 
@@ -67,7 +73,7 @@ def test_pgjdbc_get_columns_describes_its_char_columns_as_char():
     """nullif of a "char" column and an untyped literal is "char", as PostgreSQL's
     select_common_type resolves it: sqlglot's coercion of the user-defined type with the
     literal's varchar kept the type but dropped its name."""
-    named = dict(result_types(_PGJDBC_GET_COLUMNS))
+    named = dict(result_types(ClientStatement(_PGJDBC_GET_COLUMNS)))
     assert named["attidentity"] == '"char"'
     assert named["attgenerated"] == '"char"'
     assert named["typtype"] == '"char"'
@@ -84,6 +90,6 @@ def test_pgjdbc_get_columns_describes_its_char_columns_as_char():
     ],
 )
 def test_a_char_column_beside_untyped_literals_keeps_its_type(column):
-    assert result_types(f"SELECT {column} AS v FROM pg_catalog.pg_attribute a") == (
-        ("v", '"char"'),
-    )
+    assert result_types(
+        ClientStatement(f"SELECT {column} AS v FROM pg_catalog.pg_attribute a")
+    ) == (("v", '"char"'),)

@@ -1,8 +1,4 @@
 [
-["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/catalog_route.py", "_read", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/catalog_types.py", "result_types", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/ext_surfaces.py", "rewrite_surface_operators", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/function_call.py", "detect_sql_function_call", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/generated_keys.py", "answered_lastval", "parse-text", 1, "ast-pipeline-builders"],

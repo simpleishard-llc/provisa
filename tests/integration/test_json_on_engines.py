@@ -25,7 +25,8 @@ from typing import Any
 
 import pytest
 
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile, transpile_to_trino
 from tests.integration.replay_coverage import remaining
@@ -40,7 +41,7 @@ _SAID: dict[str, str] = {}
 
 
 def _served(sql: str, rows: list[Any]) -> list[tuple]:
-    casts = result_casts(sql) or ()
+    casts = statement_casts(ClientStatement(sql)) or ()
 
     def cell(index: int, value: Any) -> str | None:
         cast = casts[index] if index < len(casts) else None
