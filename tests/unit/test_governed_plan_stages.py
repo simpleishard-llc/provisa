@@ -836,9 +836,11 @@ async def test_the_kept_engine_form_follows_the_optimized_text_and_the_engine(en
     assert swapped.physical_sql.startswith("/* other engine */")
 
 
-def test_kept_pk_bounds_parse_once_and_follow_the_bound_values(monkeypatch):
-    """REQ-1865: the bounds are resolved per execution from that execution's values; the parsed
-    statement and the row_materialize table set they are resolved against are kept."""
+def test_kept_pk_bounds_read_the_tree_and_follow_the_bound_values(monkeypatch):
+    """REQ-1865: the bounds are resolved per execution from that execution's values; the
+    row_materialize table set they are resolved against is kept. REQ-913: they are read from the
+    governed tree, which is never parsed again."""
+    import sqlglot
     import sqlglot.parser
 
     from provisa.pgwire import _pipeline
@@ -866,6 +868,8 @@ def test_kept_pk_bounds_parse_once_and_follow_the_bound_values(monkeypatch):
         return {"customer_node": table}
 
     monkeypatch.setattr(_pipeline, "_row_materialize_tables_in_memory", _row_tables)
+    sql = 'SELECT c."customer_id" FROM "graph"."customer_node" c WHERE c."customer_id" = $1'
+    tree = sqlglot.parse_one(sql, read="postgres")
     parses = {"n": 0}
     real_parse = sqlglot.parser.Parser.parse
 
@@ -875,15 +879,14 @@ def test_kept_pk_bounds_parse_once_and_follow_the_bound_values(monkeypatch):
 
     monkeypatch.setattr(sqlglot.parser.Parser, "parse", _counting)
     state = SimpleNamespace(tables=[{"id": 1}], federation_engine=object())
-    sql = 'SELECT c."customer_id" FROM "graph"."customer_node" c WHERE c."customer_id" = $1'
     memo: dict = {}
-    seen = [_pipeline._kept_pk_bounds(memo, sql, state, [value]) for value in (7, 8, 9)]
-    assert parses["n"] == 1 and lookups["n"] == 1
+    seen = [_pipeline._kept_pk_bounds(memo, tree, state, [value]) for value in (7, 8, 9)]
+    assert parses["n"] == 0 and lookups["n"] == 1
     assert len({repr(b) for b in seen}) == 3, "the bounds did not follow the bound values"
     assert all(b for b in seen)
 
     state.tables = [{"id": 1}]  # a rebuild republished the registry
-    _pipeline._kept_pk_bounds(memo, sql, state, [7])
+    _pipeline._kept_pk_bounds(memo, tree, state, [7])
     assert lookups["n"] == 2
 
 

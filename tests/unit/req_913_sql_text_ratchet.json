@@ -19,8 +19,6 @@
 ["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/_pipeline.py", "_pk_bounds_inputs", "parse-text", 1, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "opening_write_verb", "regex-read", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/catalog.py", "_keep_set_config", "regex-read", 1, "ast-913-comments"],
@@ -49,8 +47,5 @@
 ["provisa/pgwire/server.py", "_tag_from_sql", "regex-read", 1, "ast-913-comments"],
 ["provisa/pgwire/server.py", "_transaction_open", "regex-read", 2, "ast-913-comments"],
 ["provisa/pgwire/session_zone.py", "SessionZone._set_config", "regex-read", 2, "ast-913-comments"],
-["provisa/pgwire/session_zone.py", "SessionZone.note", "regex-read", 2, "ast-913-comments"],
-["provisa/transpiler/pg_ranges.py", "_Rewrite._subdiff", "concat", 3, "ast-forms-templates"],
-["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
-["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"]
+["provisa/pgwire/session_zone.py", "SessionZone.note", "regex-read", 2, "ast-913-comments"]
 ]
