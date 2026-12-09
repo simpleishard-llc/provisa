@@ -39,19 +39,14 @@ from dataclasses import dataclass, replace
 from typing import Callable
 
 #: Provisa's own domains, which hold its catalog, operations and ontology rather than a model's
-#: data (provisa-ui/src/lib/internalDomains.ts names the same).
+#: data (provisa-ui/src/lib/internalDomains.ts names the same). REQ-2141 (amended 2026-12-08):
+#: never part of the ontology -- no term derives from or is grounded in their tables
+#: (provisa.core.glossary.table_excluded_from_ontology); their data stays queryable.
 INTERNAL_DOMAIN_IDS = ("meta", "ops", "ontology")
 #: REQ-2281: the Entities domain, in every org. Kept like the system domains (never deleted, kept
 #: across a replace-mode load) but a business domain held by ordinary domain rights, unlike them: no
 #: capability opens it and its hubs are business tables (:func:`kept_domain_ids`).
 ENTITIES_DOMAIN_ID = "entities"
-#: REQ-2141 (amended 2026-12-08): the domains whose tables are never part of the ontology -- the
-#: internal domains and the Entities domain's hub tables. No term derives from or is grounded in
-#: their tables (provisa.core.glossary.table_excluded_from_ontology); their data stays queryable
-#: and an entity stays a term (REQ-2281). An ontology set only, distinct from
-#: :data:`INTERNAL_DOMAIN_IDS`: rights keep treating Entities as a business domain (REQ-2281).
-#: provisa-ui/src/lib/internalDomains.ts INTERNAL_DOMAIN_IDS names the same four.
-ONTOLOGY_EXCLUDED_DOMAIN_IDS: frozenset[str] = frozenset((*INTERNAL_DOMAIN_IDS, ENTITIES_DOMAIN_ID))
 _SYSTEM_DOMAIN_IDS = ["", *INTERNAL_DOMAIN_IDS]
 
 

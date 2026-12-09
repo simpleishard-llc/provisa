@@ -8,11 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2141 (amended 2026-12-08, ONTOLOGY EXCLUDES INTERNAL DOMAINS): the tables of meta, ontology,
-ops and entities (the entity hubs) are never part of the ontology. Table sync derives no term from
+"""REQ-2141 (amended 2026-12-08, ONTOLOGY EXCLUDES INTERNAL DOMAINS): the tables of meta, ontology
+and ops are never part of the ontology. Table sync derives no term from
 them or their columns, no term is grounded in one (refused by name), a term derived from one
 before the rule goes on the next sync, and the glossary, export and SPARQL ontology reads show no
-term grounded only in them. Their data stays queryable; an entity stays a term (REQ-2281). A real
+term grounded only in them. Their data stays queryable. A real
 control plane (embedded PostgreSQL) through the table and glossary repositories."""
 
 # Requirements: REQ-2141
@@ -36,7 +36,7 @@ from provisa.core.schema_org import (
     sources,
 )
 
-INTERNAL = ("meta", "ontology", "ops", "entities")
+INTERNAL = ("meta", "ontology", "ops")
 
 
 @asynccontextmanager
@@ -78,16 +78,16 @@ async def _term(conn, name: str, **values) -> int:
     )
 
 
-def test_the_excluded_set_is_the_internal_domains_and_entities():
+def test_the_excluded_set_is_the_internal_domains():
     from provisa.core.glossary import table_excluded_from_ontology, term_excluded_from_ontology
 
-    assert domain_policy.ONTOLOGY_EXCLUDED_DOMAIN_IDS == frozenset(INTERNAL)
-    # REQ-2281: rights keep Entities a business domain; the system set is unchanged.
-    assert "entities" not in domain_policy.INTERNAL_DOMAIN_IDS
+    assert set(domain_policy.INTERNAL_DOMAIN_IDS) == set(INTERNAL)
+    assert not table_excluded_from_ontology(domain_policy.ENTITIES_DOMAIN_ID)
     assert all(table_excluded_from_ontology(d) for d in INTERNAL)
     assert not table_excluded_from_ontology("d")
     assert term_excluded_from_ontology({"ops"})
-    assert term_excluded_from_ontology({"ops", "entities"})
+    assert term_excluded_from_ontology({"ops", "meta"})
+    assert not term_excluded_from_ontology({"ops", "entities"})
     assert not term_excluded_from_ontology({"ops", "d"})
     assert not term_excluded_from_ontology(set())
 

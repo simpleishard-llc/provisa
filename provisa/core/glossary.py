@@ -520,14 +520,14 @@ def readable_term(allowed: "AbstractSet[str] | None", term_domains: "AbstractSet
 def table_excluded_from_ontology(domain_id: str) -> bool:
     """Is a table in ``domain_id`` left out of the ontology? (REQ-2141, amended 2026-12-08)
 
-    The one rule for a table: the internal domains meta, ontology and ops and the Entities
-    domain's hub tables (``domain_policy.ONTOLOGY_EXCLUDED_DOMAIN_IDS``) are never part of the
-    ontology, so table sync derives no term from such a table or its columns and no term is
-    grounded in one. Their data stays queryable: only terms and classes leave them out, and an
-    entity stays a term (REQ-2281). Every derivation, grounding and read point asks this."""
-    from provisa.core.domain_policy import ONTOLOGY_EXCLUDED_DOMAIN_IDS
+    The one rule for a table: the internal domains meta, ontology and ops
+    (``domain_policy.INTERNAL_DOMAIN_IDS``) are never part of the ontology, so table sync derives
+    no term from such a table or its columns and no term is grounded in one. Their data stays
+    queryable: only terms and classes leave them out. Every derivation, grounding and read point
+    asks this, so a further rule for leaving a table out is added here once."""
+    from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
 
-    return domain_id in ONTOLOGY_EXCLUDED_DOMAIN_IDS
+    return domain_id in INTERNAL_DOMAIN_IDS
 
 
 def term_excluded_from_ontology(term_domains: "AbstractSet[str]") -> bool:

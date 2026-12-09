@@ -20,6 +20,17 @@
  */
 export const INTERNAL_DOMAIN_IDS: readonly string[] = ["entities", "meta", "ontology", "ops"];
 
+/**
+ * REQ-2141 (amended 2026-12-08): the domains never part of the ontology -- meta, ontology and ops,
+ * as provisa/core/domain_policy.py INTERNAL_DOMAIN_IDS. Entities is part of it. The Context pages'
+ * Domains picker offers none of these.
+ */
+export const ONTOLOGY_EXCLUDED_DOMAIN_IDS: readonly string[] = ["meta", "ontology", "ops"];
+
+export function isOntologyExcludedDomain(domainId: string): boolean {
+  return ONTOLOGY_EXCLUDED_DOMAIN_IDS.includes(domainId);
+}
+
 export function isInternalDomain(domainId: string): boolean {
   return INTERNAL_DOMAIN_IDS.includes(domainId);
 }

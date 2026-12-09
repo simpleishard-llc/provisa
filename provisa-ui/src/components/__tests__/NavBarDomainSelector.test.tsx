@@ -133,4 +133,31 @@ describe("the navbar's domain selector", () => {
     expect(within(menu).getByTestId("navbar-domain-system-label")).toHaveTextContent("System");
     expect(trigger).toHaveTextContent("Domains (2/7)");
   });
+
+  // REQ-2141 (amended 2026-12-08): no internal domain is part of the ontology, so a Context page's
+  // picker offers none, and counts only what it offers; a Data page keeps the System group.
+  it.each(["/context/ontology", "/context/glossary", "/context/health"])(
+    "offers no internal domain on the Context page %s",
+    async (path) => {
+      renderWithProviders(<NavBar />, { initialEntries: [path] });
+      const trigger = screen.getByTestId("navbar-domain-trigger");
+      expect(trigger).toHaveTextContent("Domains (1/4)");
+      await userEvent.click(trigger);
+      expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+      for (const id of ["meta", "ontology", "ops"]) {
+        expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
+      }
+      // Entities is part of the ontology: offered, in the System group.
+      expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
+    },
+  );
+
+  it("keeps the internal domains on a Data page", async () => {
+    renderWithProviders(<NavBar />, { initialEntries: ["/tables"] });
+    const trigger = screen.getByTestId("navbar-domain-trigger");
+    expect(trigger).toHaveTextContent("Domains (2/7)");
+    await userEvent.click(trigger);
+    expect(await screen.findByTestId("navbar-domain-system-label")).toBeInTheDocument();
+    expect(screen.getAllByTestId("navbar-domain-item-ops")).not.toHaveLength(0);
+  });
 });

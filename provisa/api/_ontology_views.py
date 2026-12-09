@@ -20,7 +20,7 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
-from provisa.core.domain_policy import ONTOLOGY_EXCLUDED_DOMAIN_IDS
+from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
 from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
@@ -89,7 +89,7 @@ GROUNDING_EDGES_CTES = """in_service AS (
         ),
 """
 
-_EXCLUDED_DOMAINS_SQL = ", ".join(f"'{d}'" for d in sorted(ONTOLOGY_EXCLUDED_DOMAIN_IDS))
+_EXCLUDED_DOMAINS_SQL = ", ".join(f"'{d}'" for d in sorted(INTERNAL_DOMAIN_IDS))
 
 
 def _in_ontology_sql(term_id: str) -> str:
