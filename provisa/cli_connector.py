@@ -365,7 +365,7 @@ def _build_and_push(
     for private dependencies (:func:`_package_registries`); the rest come from the public ones.
     ``standard`` is held to what the code declares before anything is built or pushed."""
     from provisa.codesource import image_build, oci
-    from provisa.codesource.install import DirectoryCode
+    from provisa.codesource.install import DirectoryCode, install_root
     from provisa.codesource.languages import LANGUAGES
     from provisa.codesource.manifest import manifest_json
     from provisa.codesource.names import name_tables
@@ -376,8 +376,10 @@ def _build_and_push(
 
     code = DirectoryCode(str(root))
     runtime = _runtime(language, root)
-    # admin_db and org_id serve a source's uploads and service grant; a project has neither here.
-    ctx = Context(default_cache_root(), package_registries, [], cast(Any, None), "")
+    # admin_db and org_id serve a source's uploads and service grant; a project has neither here,
+    # and its bundle is no org's (install_root).
+    cache = default_cache_root()
+    ctx = Context(cache, package_registries, [], cast(Any, None), "", install_root(cache))
     config = CodeConfig(
         language, runtime, {"kind": "directory", "path": str(root)}, None, None, None
     )

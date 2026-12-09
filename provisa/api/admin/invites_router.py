@@ -47,6 +47,16 @@ def _pool(_request: Request) -> Database:  # pyright: ignore[reportUnusedParamet
     return state.admin_db
 
 
+def _holds_cross_org(identity) -> bool:  # REQ-1327, REQ-1337
+    """Whether ``identity`` is a platform administrator: ``cross_org`` read from the DEPLOYMENT
+    org's role definitions, where the platform grants live. The platform plane names no org, so a
+    platform administrator's request may be bound to none, and the bound org's definitions
+    (``state.roles``) are never where this right is read -- REQ-1297 ignores the role there."""
+    from provisa.api.admin.orgs_router import _platform_capabilities
+
+    return can_act_cross_org(_platform_capabilities(identity))
+
+
 async def _require_org_admin(
     request: Request, org_id: str, *, allow_cross_org: bool = False
 ) -> None:  # REQ-1266, REQ-1327
@@ -69,13 +79,16 @@ async def _require_org_admin(
     identity = getattr(request.state, "identity", None)
     if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
         return  # dev mode — no auth configured
-    caps = _resolved_capabilities(identity, _app_state)
-    if allow_cross_org and can_act_cross_org(caps):
+    if allow_cross_org and _holds_cross_org(identity):
         return  # holds cross_org — acts in any org
     # REQ-1337: RIGHTS, not role names. Issuing an invitation is user management, and the right is
-    # confined to the org being acted in because the caller does not hold cross_org.
+    # confined to the org being acted in because the caller does not hold cross_org. The org is
+    # compared first: the org's own rights are read from the org the request is bound to, and a
+    # request bound to another org (or, on the platform plane, to none) acts with none of them.
     active_org = getattr(request.state, "active_org_id", None)
-    if Capability.USER_MANAGEMENT.value not in caps or active_org != org_id:
+    if active_org != org_id or (
+        Capability.USER_MANAGEMENT.value not in _resolved_capabilities(identity, _app_state)
+    ):
         raise ApiError(
             403,
             "invites.user_management_in_org_required",
@@ -175,10 +188,11 @@ async def _require_org_admin_rights(request: Request, org_id: str) -> None:  # R
     identity = getattr(request.state, "identity", None)
     if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
         return  # dev mode — no auth configured, as _require_org_admin
+    if _holds_cross_org(identity):
+        return  # the platform administrator: an org's lifecycle and the appointment of its admins
     caps = _resolved_capabilities(identity, _app_state)
-    # The request acts in org_id (_require_org_admin confined it there, or the caller holds
-    # cross_org and lacks nothing), so state.roles is that org's: org_admin is a standard role,
-    # seeded in every org.
+    # The request acts in org_id (_require_org_admin confined it there), so state.roles is that
+    # org's: org_admin is a standard role, seeded in every org.
     missing = org_admin_rights_missing(_app_state.roles[ORG_ADMIN_ROLE]["capabilities"], caps)
     if missing:
         raise org_admin_refusal(missing)

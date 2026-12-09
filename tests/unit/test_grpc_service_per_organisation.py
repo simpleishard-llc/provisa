@@ -80,6 +80,16 @@ class _Deployment:
         self._compiled[current_org.get()] = value
 
 
+@pytest.fixture(autouse=True)
+def _organisations_folders_ready():
+    """Each organisation's folder, as its runtime's build makes it ready on the node: its service
+    is compiled there (REQ-2323)."""
+    from provisa.core import org_files
+
+    for org in ("acme", "globex"):
+        org_files.folder(org).mkdir(parents=True, exist_ok=True)
+
+
 @pytest.fixture
 def deployment(monkeypatch):
     """A real server on a loopback port over two organisations with different models. Each
@@ -299,8 +309,13 @@ def test_a_service_is_compiled_once_for_the_text_it_was_written_as():
 _TIMESTAMP_ROW = '''
 from datetime import datetime, timezone
 
+from provisa.core import org_files
+from provisa.core.request_context import set_current_org
 from provisa.grpc.descriptor import OrgDescriptor
 
+# The organisation's request, bound, with its folder ready: its service is compiled there.
+set_current_org("acme")
+org_files.folder("acme").mkdir(parents=True, exist_ok=True)
 orders = OrgDescriptor("""syntax = "proto3";
 package provisa.v1;
 import "google/protobuf/timestamp.proto";

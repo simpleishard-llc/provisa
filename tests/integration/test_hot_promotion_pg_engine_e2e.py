@@ -41,6 +41,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
@@ -92,6 +94,10 @@ class _Postgres:
         with psycopg.connect(self.url("provisa"), autocommit=True) as conn:
             conn.execute("CREATE DATABASE shop")
         with psycopg.connect(self.url("shop"), autocommit=True) as conn:
+            # REQ-2387: the source signs in as the source login, which this container (also the
+            # app's control plane) never runs db/source_login.sql to create.
+            for statement in source_login.create_statements("shop", "public"):
+                conn.execute(statement)
             conn.execute("CREATE TABLE orders (id INTEGER PRIMARY KEY, amount DOUBLE PRECISION)")
             conn.execute(f"INSERT INTO orders SELECT i, i * 1.5 FROM generate_series(1, {_ROWS}) i")
 
@@ -129,8 +135,8 @@ def _config(pg: _Postgres) -> dict:
                 "host": "127.0.0.1",
                 "port": pg.port,
                 "database": "shop",
-                "username": "provisa",
-                "password": "provisa",
+                "username": source_login.USER,
+                "password": source_login.password(),
                 # The replication clock a Default table needs before it may be promoted (REQ-1907):
                 # without one it is left live however busy, and never sized.
                 "cache_ttl": 86400,

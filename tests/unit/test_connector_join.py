@@ -169,6 +169,10 @@ def wired(monkeypatch):
     monkeypatch.setattr(remote_sources, "_image_labels", labels)
     monkeypatch.setattr(remote_sources, "identity", identity)
     token = set_current_org("acme")
+    from provisa.core import org_files
+
+    # As acme's runtime build makes it ready: dialling its host writes its identity there (REQ-2323).
+    org_files.folder("acme").mkdir(parents=True, exist_ok=True)
     yield held
     reset_current_org(token)
 
@@ -395,6 +399,9 @@ async def test_an_unreadable_image_is_refused_naming_the_connector(monkeypatch):
 
     monkeypatch.setattr(remote_sources, "_labels_at_digest", unreachable)
     monkeypatch.setattr(remote_sources, "_registry_for", registry_for)
+    from provisa.core import org_files
+
+    await org_files.prepare("acme")  # REQ-2323: the image is read in the org's folder
     with pytest.raises(remote_sources.RemoteRefused) as refused:
         await remote_sources._image_labels(
             SimpleNamespace(admin_db=None), "acme", "crm", _row("e" * 64)

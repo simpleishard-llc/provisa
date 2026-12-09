@@ -36,17 +36,17 @@ user wrote it. Written again when the source is re-pinned.
 Each file is named by the organisation, so two organisations' identities never share one.
 """
 
-# Requirements: REQ-2100
+# Requirements: REQ-2100, REQ-2323
 from __future__ import annotations
 
 import os
 import re
-import tempfile
 import threading
 from collections.abc import Mapping
 from pathlib import Path
 
 from provisa.codesource.remote import Identity
+from provisa.core import org_files
 from provisa.federation.codehost_connectors import (
     PG_FILES_AT_ENV,
     PG_FILES_ENV,
@@ -192,7 +192,8 @@ def for_this_process(org_id: str, identity: Identity, roots: Mapping[str, str]) 
     with _lock:
         directory = _private.get(org_id)
         if directory is None:
-            directory = _private[org_id] = Path(tempfile.mkdtemp(prefix="provisa-codehost-"))
+            # The org's identity, in its folder's temporary directory (REQ-2323).
+            directory = _private[org_id] = Path(org_files.mkdtemp("provisa-codehost-", org_id))
     # The engine is this process: its files are its own user's.
     return _write(
         directory, str(directory), org_id, identity, roots, (os.getuid(), os.getgid(), "")

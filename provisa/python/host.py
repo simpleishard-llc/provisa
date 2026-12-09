@@ -11,11 +11,10 @@
 """The host a Python source's worker runs (REQ-1993): the protocol of every code source
 (provisa/codesource/worker.py), in Python.
 
-    <python> host.py <socket path | fd:N[,M...]> <code directory> <entry module>
+    <python> host.py fd:N[,M...] <code directory> <entry module>
 
-It imports the entry module (which imports nothing of Provisa's), connects to the socket
-``PROVISA_HOST_CONNECTIONS`` times (or takes the connections it inherited, already connected),
-says on each which functions it has, and serves every connection's calls until one closes, when
+It imports the entry module (which imports nothing of Provisa's), takes the connections it
+inherited, already connected (REQ-2323: no socket file anywhere), says on each which functions it has, and serves every connection's calls until one closes, when
 it exits: each of Provisa's concurrent calls has a connection of its own, so one call's slow
 reader holds back no other. A coroutine function is awaited; a generator or an async generator
 is iterated; any other function runs on a thread, so a slow one holds no other call. A table's
@@ -66,8 +65,6 @@ _IR_KEY = b"provisa.ir"
 _KEY = "$key"
 #: An argument the read does not give: left out of the call, so the function's default applies.
 _ABSENT = object()
-#: How many connections the host makes to a socket path (provisa/codesource/worker.py).
-CONNECTIONS_ENV = "PROVISA_HOST_CONNECTIONS"
 #: REQ-2133: the function of the entry module that runs a preflight check. Only the module Provisa
 #: serves preflights with has it; any other code's host answers a preflight call with an error.
 PREFLIGHT = "_provisa_preflight"
@@ -617,15 +614,10 @@ def _is_arrow(value: typing.Any) -> bool:
 async def run(address: str, code: str, entry: str) -> None:
     module = load(code, entry)
     discovered = discovered_handlers()
-    if address.startswith("fd:"):
-        # The Linux sandbox refuses the host any new socket but TCP: Provisa hands it these.
-        socks = [socket.socket(fileno=int(fd)) for fd in address[3:].split(",")]
-    else:
-        socks = []
-        for _ in range(int(os.environ[CONNECTIONS_ENV])):
-            sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            sock.connect(address)
-            socks.append(sock)
+    if not address.startswith("fd:"):
+        raise SystemExit(f"provisa host: its connections are given as fd:N,..., not {address!r}")
+    # REQ-2323: sockets Provisa already connected and handed down; no socket file anywhere.
+    socks = [socket.socket(fileno=int(fd)) for fd in address[3:].split(",")]
     served = []
     for sock in socks:
         reader, writer = await asyncio.open_connection(sock=sock)

@@ -23,7 +23,7 @@ certificate Provisa presents from then on (:class:`Identity`). The fingerprint i
 host's pin: every later connection is to that certificate and no other.
 """
 
-# Requirements: REQ-2098
+# Requirements: REQ-2098, REQ-2323
 from __future__ import annotations
 
 import datetime
@@ -117,17 +117,22 @@ def parse_pairing_code(code: str) -> tuple[str, str]:
     return fingerprint, secret
 
 
-def _context(identity: Identity | None) -> ssl.SSLContext:
+def _context(identity: Identity | None, org_id: str | None = None) -> ssl.SSLContext:
     """A client context that checks the host by its pinned fingerprint, not by a CA: a remote host
-    has a self-signed certificate of its own."""
+    has a self-signed certificate of its own. ``org_id``: whose identity it is (the bound org when
+    None)."""
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     context.minimum_version = ssl.TLSVersion.TLSv1_3
     context.check_hostname = False
     context.verify_mode = ssl.CERT_NONE  # the pin is checked on the certificate itself (_dial)
     if identity is not None:
         # load_cert_chain reads files only: the identity is written to a private directory for
-        # the call and removed at once.
-        with tempfile.TemporaryDirectory(prefix="provisa-remote-") as private:
+        # the call, in the org's folder (REQ-2323), and removed at once.
+        from provisa.core import org_files
+
+        with tempfile.TemporaryDirectory(
+            prefix="provisa-remote-", dir=org_files.org_tmp(org_id)
+        ) as private:
             cert, key = Path(private) / "c.pem", Path(private) / "k.pem"
             cert.write_text(identity.certificate)
             key.write_text(identity.key)
@@ -158,7 +163,7 @@ def _dial(
     except OSError as exc:
         raise ConnectionError(f"remote host {where} could not be reached: {exc}") from exc
     try:
-        conn = _context(identity).wrap_socket(raw)
+        conn = _context(identity, org_id).wrap_socket(raw)
     except (OSError, ssl.SSLError) as exc:
         raw.close()
         raise ConnectionError(f"remote host {where} refused the TLS connection: {exc}") from exc

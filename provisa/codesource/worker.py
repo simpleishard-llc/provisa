@@ -13,8 +13,8 @@
 One long-running process per code source per Provisa process, keyed by the source and the content
 hash of its installed code (:class:`WorkerPool`). The process runs the language's host program
 (Node's ``provisa/node/host.mjs``, Python's ``host.py``), which imports the code and serves calls
-over a Unix domain socket in a private directory: Provisa listens, the host connects
-:data:`CONNECTIONS` times. A socket, not the process's output, so nothing the code prints reaches
+over :data:`CONNECTIONS` Unix domain socket pairs Provisa makes and the host inherits already
+connected (REQ-2323: no socket file anywhere). A socket, not the process's output, so nothing the code prints reaches
 the protocol; what it prints to stderr is kept (the last lines) to name a crash.
 
 A CONNECTION PER CONCURRENT CALL. Each call leases one of the worker's connections for its whole
@@ -91,11 +91,9 @@ import itertools
 import json
 import os
 import queue
-import shutil
 import socket
 import struct
 import subprocess  # nosec B404 - argv-list invocation only, never shell=True
-import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator, Iterator, Sequence
@@ -117,15 +115,13 @@ PROTOCOL = 5
 
 #: REQ-2100: how many connections a worker has, each serving one call at a time.
 CONNECTIONS = 8
-#: The variable a host reads how many times to connect to its socket path from.
-CONNECTIONS_ENV = "PROVISA_HOST_CONNECTIONS"
-#: The variable Node's and Bun's thread pools take their size from. A host on inherited descriptors
-#: holds a pool thread per read and per write while it waits, so its pool has two per connection
-#: beside the runtime's own four. Bun sizes its pool once, as it starts, and otherwise from the
+#: The variable Node's and Bun's thread pools take their size from. A host on its inherited
+#: descriptors holds a pool thread per read and per write while it waits, so its pool has two per
+#: connection beside the runtime's own four. Bun sizes its pool once, as it starts, and otherwise from the
 #: cores it has: with fewer threads than connections, a call on a connection no thread is reading
 #: is never heard. So the host's environment says it, from the start.
 THREADPOOL_ENV = "UV_THREADPOOL_SIZE"
-_INHERITED_THREADPOOL = 4 + 2 * CONNECTIONS
+_THREADPOOL = 4 + 2 * CONNECTIONS
 #: How many of a call's frames its connection holds for the call's thread before it stops reading.
 _QUEUED = 4
 #: How often a reader waiting on a full queue looks whether its lane is being shut.
@@ -151,9 +147,6 @@ DISCOVERED_ENV = "PROVISA_DISCOVERED"
 
 #: How long a started host has to connect and say hello.
 START_TIMEOUT_S = 30.0
-
-#: How often a start checks that its host is still coming while it waits for it to connect.
-_ACCEPT_POLL_S = 0.05
 
 #: REQ-2098: a remote host that failed is dialled again after this, doubling to the most.
 _REMOTE_BACKOFF_S = 1.0
@@ -210,17 +203,16 @@ TableReads = Literal["pgwire", "flight"]
 @dataclass(frozen=True)
 class HostCommand:
     """How a language starts its host for one source. ``argv`` is given the socket's address,
-    which the host reads as its first argument: a path (inside a private directory the worker
-    makes for it, which a sandbox names), or with ``inherit_socket`` ``fd:N``, a socket already
-    connected and inherited as descriptor N (the Linux sandbox refuses the host any new socket but
-    TCP, so it cannot connect one). The process gets exactly ``env``, in ``cwd``, and with
+    which the host reads as its first argument: ``fd:N,M,...``, its connections, already connected
+    and inherited as those descriptors. REQ-2323: no socket file is written anywhere, on any
+    platform (the Linux sandbox refuses the host any new socket but TCP, and a socket path in an
+    org's folder is past macOS's 104-byte limit). The process gets exactly ``env``, in ``cwd``, and with
     ``services`` the address of Provisa's services to code, under a token issued as the process
     starts and revoked when it stops (REQ-2104)."""
 
     argv: Callable[[str], Sequence[str]]
     env: dict[str, str]
     cwd: Path
-    inherit_socket: bool = False
     services: "ServiceGrant | None" = None
     #: REQ-2267: each item the code's @discover generated, by name, with the handler serving it
     #: (manifest.discovered_handlers); empty for code with no @discover.
@@ -468,7 +460,6 @@ class Worker:
         self._leases = threading.Condition()
         self._stderr: collections.deque[str] = collections.deque(maxlen=STDERR_LINES)
         self._ended: str | None = None
-        self._dir: Path | None = None
         self._process: subprocess.Popen | None = None
         self._stderr_thread: threading.Thread | None = None
         self._services_token: str | None = None
@@ -481,30 +472,14 @@ class Worker:
     def start(self, timeout: float = START_TIMEOUT_S) -> None:
         """Start the host and wait for its hello on each of its connections;
         :class:`WorkerFailed` when one does not come."""
-        if self._command.inherit_socket:
-            pairs = [
-                socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(CONNECTIONS)
-            ]
-            children = [child.fileno() for _, child in pairs]
-            try:
-                self._spawn(f"fd:{','.join(map(str, children))}", tuple(children))
-            finally:
-                for _, child in pairs:
-                    child.close()
-            conns = [mine for mine, _ in pairs]
-        else:
-            self._dir = Path(tempfile.mkdtemp(prefix="provisa-code-"))
-            self._dir.chmod(0o700)
-            path = self._dir / "worker.sock"
-            listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            try:
-                listener.bind(str(path))
-                listener.listen(CONNECTIONS)
-                listener.settimeout(_ACCEPT_POLL_S)
-                self._spawn(str(path), ())
-                conns = [self._accept(listener, timeout) for _ in range(CONNECTIONS)]
-            finally:
-                listener.close()
+        pairs = [socket.socketpair(socket.AF_UNIX, socket.SOCK_STREAM) for _ in range(CONNECTIONS)]
+        children = [child.fileno() for _, child in pairs]
+        try:
+            self._spawn(f"fd:{','.join(map(str, children))}", tuple(children))
+        finally:
+            for _, child in pairs:
+                child.close()
+        conns = [mine for mine, _ in pairs]
         hello: dict = {}
         for conn in conns:
             hello = self._hello(conn, timeout, conns)
@@ -559,11 +534,9 @@ class Worker:
         env = {
             **self._command.env,
             CODE_HASH_ENV: self.content_hash,
-            CONNECTIONS_ENV: str(CONNECTIONS),
             DISCOVERED_ENV: json.dumps(self._command.discovered),
         }
-        if self._command.inherit_socket:
-            env[THREADPOOL_ENV] = str(_INHERITED_THREADPOOL)
+        env[THREADPOOL_ENV] = str(_THREADPOOL)
         if self._command.services is not None:
             from provisa.codesource import services
 
@@ -584,29 +557,6 @@ class Worker:
             target=self._drain_stderr, name=f"code-worker-stderr-{self.source_id}", daemon=True
         )
         self._stderr_thread.start()
-
-    def _accept(self, listener: socket.socket, timeout: float) -> socket.socket:
-        """The host's connection; a host that exits first, or does not connect in time, is named
-        with what it said."""
-        process = self._process
-        assert process is not None
-        until = time.monotonic() + timeout
-        while True:
-            try:
-                conn, _ = listener.accept()
-                return conn
-            except TimeoutError:
-                pass  # not yet: whether the host is still coming is checked below
-            if process.poll() is not None:
-                self.stop()
-                raise WorkerFailed(
-                    self.source_id, f"its host ended before it connected{self._said()}"
-                )
-            if time.monotonic() >= until:
-                self.stop()
-                raise WorkerFailed(
-                    self.source_id, f"its host did not connect within {timeout:g}s{self._said()}"
-                )
 
     def alive(self) -> bool:
         return self._ended is None and self._process is not None and self._process.poll() is None
@@ -642,8 +592,6 @@ class Worker:
             except subprocess.TimeoutExpired:
                 self._process.kill()
                 self._process.wait()
-        if self._dir is not None:
-            shutil.rmtree(self._dir, ignore_errors=True)
 
     def _drain_stderr(self) -> None:
         process = self._process

@@ -204,7 +204,7 @@ def test_dependencies_are_installed_from_the_lockfile_and_imported_in_the_sandbo
         registries=[],
         python=python,
         uv=uv,
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
     )
     code = code_path(installed.path)
     entry = entry_module(code)

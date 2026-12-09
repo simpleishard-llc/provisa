@@ -311,7 +311,7 @@ def _ensure(
         expected_hash=expected,
         registries=list(registries),
         runtime_executable=node,
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
         lockfile=lockfile,
         run=runner or _Runner(),
     )
