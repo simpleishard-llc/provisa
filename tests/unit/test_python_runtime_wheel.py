@@ -174,8 +174,9 @@ def test_the_wheel_is_fetched_by_pip_hash_checked_from_the_configured_index(monk
     wheel, data = _stand_in()
     ran: dict = {}
 
-    def run(command, check):
+    def run(command, check, stdout):
         assert check is True
+        assert stdout is sys.stderr
         ran["command"] = command
         requirements = Path(command[command.index("-r") + 1])
         ran["requirements"] = requirements.read_text(encoding="utf-8")
@@ -197,7 +198,7 @@ def test_the_wheel_is_fetched_by_pip_hash_checked_from_the_configured_index(monk
 def test_a_pip_failure_is_refused_by_name(monkeypatch):
     wheel, _ = _stand_in()
 
-    def run(command, check):
+    def run(command, check, stdout):
         raise subprocess.CalledProcessError(1, command)
 
     monkeypatch.setattr(subprocess, "run", run)
@@ -428,6 +429,26 @@ def test_the_runs_wheels_are_served_to_pip_from_a_local_index(tmp_path, monkeypa
     monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "1")
     monkeypatch.setenv("PIP_INDEX_URL", index.as_uri())
     assert code_runtimes.pip_download_wheel(wheel) == data
+
+
+def test_pips_progress_stays_off_stdout(tmp_path, monkeypatch, capfd):
+    """REQ-2225: ``provisa connector build`` prints its block on stdout and the release parses that
+    as YAML; release 518's block step failed on pip's own lines in it ("Looking in indexes",
+    "Processing ...", "Saved ..."). A real ``pip download`` keeps stdout empty and says all of
+    that on stderr."""
+    wheel, data, artifact, builder = _indexed(tmp_path, monkeypatch)
+    index = tmp_path / "index"
+    assert builder.index(artifact, index) == 0
+    for name in ("PIP_FIND_LINKS", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX", "PIP_QUIET"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
+    monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+    monkeypatch.setenv("PIP_INDEX_URL", index.as_uri())
+    capfd.readouterr()
+    assert code_runtimes.pip_download_wheel(wheel) == data
+    captured = capfd.readouterr()
+    assert captured.out == ""
+    assert "Saved " in captured.err
 
 
 def test_the_index_refuses_a_wheel_whose_sum_is_not_the_pinned_one(tmp_path, monkeypatch):

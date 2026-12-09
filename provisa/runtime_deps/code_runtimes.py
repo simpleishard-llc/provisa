@@ -572,8 +572,10 @@ def pip_download_wheel(wheel: RuntimeWheel) -> bytes:
             "--platform", wheel.platform_tag, "--require-hashes",
             "--dest", str(dest), "-r", str(requirements),
         ]  # fmt: skip
+        # pip's progress on stderr: callers' stdout is their result (``provisa connector build``
+        # prints its block there, REQ-2225).
         try:
-            subprocess.run(command, check=True)  # nosec B603 - fixed argv, pinned requirement
+            subprocess.run(command, check=True, stdout=sys.stderr)  # nosec B603 - fixed argv
         except subprocess.CalledProcessError as failed:
             raise RuntimeUnavailable(
                 f"pip could not fetch {wheel.describe()}: exit {failed.returncode}. Check the "
