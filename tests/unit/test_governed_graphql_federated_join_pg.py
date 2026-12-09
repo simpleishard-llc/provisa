@@ -32,7 +32,8 @@ import sqlglot
 
 from provisa.compiler import sql_rewrite
 from tests.sql_text import lower_to_catalog_physical
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 
 
 def propagate_literal_join_predicates(

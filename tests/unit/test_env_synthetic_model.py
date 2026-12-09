@@ -242,7 +242,8 @@ def test_a_generated_camel_case_parameter_column_is_read_by_the_name_the_store_h
     from provisa.compiler.schema_gen import SchemaInput
     from provisa.compiler.sql_rewrite import make_semantic_sql
     from tests.sql_text import lower_to_catalog_physical
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
     from provisa.synthetic.datasets import as_generated
 
     role = {"id": "tester", "capabilities": ["query_development"], "domain_access": ["*"]}

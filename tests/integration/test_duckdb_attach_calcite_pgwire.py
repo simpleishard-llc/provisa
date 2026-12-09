@@ -31,7 +31,8 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from tests.sql_text import rewrite_semantic_to_physical
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.core.models import Source, SourceType
 from provisa.federation import pgwire_replica as pr
 from provisa.federation.connector_duckdb import _DuckDBPgwireConnector

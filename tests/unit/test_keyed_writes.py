@@ -22,7 +22,8 @@ from types import SimpleNamespace
 import pytest
 import sqlglot
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.executor.writable import WritePath, resolve_write_path, write_refused_forms
 from tests.write_governance import grants_over
 

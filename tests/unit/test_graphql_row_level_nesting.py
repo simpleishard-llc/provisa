@@ -176,7 +176,8 @@ def test_a_to_many_field_into_a_row_level_table_stays_refused():
 
 
 def test_the_row_level_table_is_still_scoped_by_its_row_rule():
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     ctx = _row_level("order_docs")
     docs = _table_id(ctx, "order_docs")

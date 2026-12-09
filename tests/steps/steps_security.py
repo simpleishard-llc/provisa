@@ -44,12 +44,8 @@ from tests.sql_text import validate_sql
 from provisa.compiler.sampling import (
     apply_sampling_if_needed,
 )
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-    resolve_row_cap,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context, resolve_row_cap
+from tests.sql_text import apply_governance
 from provisa.security.masking import (
     MaskingRule,
     MaskType,

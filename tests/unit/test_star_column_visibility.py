@@ -23,7 +23,8 @@ import pytest
 import sqlglot
 
 from provisa.compiler.sql_validator import _check_column_visibility
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
 from tests.write_governance import grants_over

@@ -24,7 +24,7 @@ import pytest
 from provisa.compiler.view_expand import VIEW_MARK, unqualified_keys
 from tests.sql_text import expand_view_refs
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.view_expand import statement_tree
+from tests.sql_text import statement_tree
 from provisa.mv.view_read import statement_as_read, view_names, views_read
 
 pytestmark = pytest.mark.unit
@@ -101,9 +101,9 @@ def test_a_cte_of_the_name_is_the_cte(mark: bool) -> None:
 
 
 def test_views_read_and_statement_as_read_take_the_same_key() -> None:
-    assert views_read("SELECT * FROM otherschema.v1", _VIEWS) == {}
-    assert views_read('SELECT * FROM "__derived__"."views"."v1"', _VIEWS) == _VIEWS
-    assert views_read("SELECT * FROM v1", _VIEWS) == _VIEWS
+    assert views_read(statement_tree("SELECT * FROM otherschema.v1"), _VIEWS) == {}
+    assert views_read(statement_tree('SELECT * FROM "__derived__"."views"."v1"'), _VIEWS) == _VIEWS
+    assert views_read(statement_tree("SELECT * FROM v1"), _VIEWS) == _VIEWS
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
     gov = GovernanceContext(table_map={})
     assert "vault" not in _as_read("SELECT * FROM otherschema.v1", _VIEWS, state, gov)
@@ -128,8 +128,8 @@ def test_a_name_governance_gives_the_view_is_the_view(mark: bool) -> None:
 
 def test_views_read_takes_the_names_governance_gives_the_view() -> None:
     names = view_names(_VIEWS, _GOV.table_map)
-    assert views_read('SELECT * FROM "sales"."v1"', _VIEWS, names) == _VIEWS
-    assert views_read("SELECT * FROM otherschema.v1", _VIEWS, names) == {}
+    assert views_read(statement_tree('SELECT * FROM "sales"."v1"'), _VIEWS, names) == _VIEWS
+    assert views_read(statement_tree("SELECT * FROM otherschema.v1"), _VIEWS, names) == {}
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
     assert "vault" in _as_read('SELECT * FROM "sales"."v1"', _VIEWS, state, _GOV)
     assert "vault" not in _as_read("SELECT * FROM otherschema.v1", _VIEWS, state, _GOV)
@@ -137,7 +137,9 @@ def test_views_read_takes_the_names_governance_gives_the_view() -> None:
 
 def test_a_nested_view_is_read_only_under_its_schema() -> None:
     views = {"views.outer_v": "SELECT * FROM otherschema.v1", "views.v1": _BODY}
-    assert set(views_read("SELECT * FROM views.outer_v", views)) == {"views.outer_v"}
+    assert set(views_read(statement_tree("SELECT * FROM views.outer_v"), views)) == {
+        "views.outer_v"
+    }
     out = expand_view_refs("SELECT * FROM views.outer_v", views)
     assert "otherschema.v1" in out and "vault" not in out
 
@@ -190,12 +192,12 @@ _GOV_PG = GovernanceContext(
 def test_read_against_the_readers_names_another_catalogs_table_is_that_table(mark: bool) -> None:
     names = view_names(_VIEWS, _GOV_PG.table_map)
     assert "vault" not in expand_view_refs(_PG_TABLE, _VIEWS, mark=mark, names=names)
-    assert views_read(_PG_TABLE, _VIEWS, names) == {}
+    assert views_read(statement_tree(_PG_TABLE), _VIEWS, names) == {}
     state = SimpleNamespace(mv_registry=SimpleNamespace(get=lambda _id: None))
     assert "vault" not in _as_read(_PG_TABLE, _VIEWS, state, _GOV_PG)
     own = 'SELECT * FROM "__derived__"."views"."v1"'
     assert "vault" in expand_view_refs(own, _VIEWS, mark=mark, names=names)
-    assert views_read(own, _VIEWS, names) == _VIEWS
+    assert views_read(statement_tree(own), _VIEWS, names) == _VIEWS
 
 
 @pytest.mark.parametrize("mark", [False, True])
@@ -205,7 +207,7 @@ def test_a_virtual_database_name_reads_the_view_as_governance_does(mark: bool) -
     names = view_names(_VIEWS, _GOV_PG.table_map)
     sql = 'SELECT * FROM "provisa"."views"."v1"'
     assert "vault" in expand_view_refs(sql, _VIEWS, mark=mark, names=names)
-    assert views_read(sql, _VIEWS, names) == _VIEWS
+    assert views_read(statement_tree(sql), _VIEWS, names) == _VIEWS
 
 
 def test_the_write_guard_and_time_travel_take_the_catalog() -> None:

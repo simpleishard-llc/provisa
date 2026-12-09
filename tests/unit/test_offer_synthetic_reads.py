@@ -30,7 +30,8 @@ from provisa.api import app as app_module
 from provisa.api import app_loaders
 from provisa.compiler import stage2
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.models import DataProduct, DataProductOffer
 from provisa.core.repositories import data_product as product_repo
 from provisa.core.repositories import data_product_offer as offers

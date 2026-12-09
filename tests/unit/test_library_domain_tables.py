@@ -36,7 +36,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
-from provisa.compiler.view_expand import statement_tree
+from tests.sql_text import statement_tree
 from provisa.mv.view_read import statement_as_read
 from tests.sql_text import semantic_statement
 from provisa.reference_library import domain_tables, library

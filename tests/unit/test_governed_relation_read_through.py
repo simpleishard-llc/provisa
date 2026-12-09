@@ -23,7 +23,8 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import base_table, read_through, relations
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.federation.query_residency import join_key_column
 from provisa.security.masking import MaskingRule, MaskType
 
