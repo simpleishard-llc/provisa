@@ -33,6 +33,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
@@ -73,6 +75,10 @@ class _PgVector:
                     raise
             time.sleep(1)
         with psycopg.connect(self.url(), autocommit=True) as conn:
+            # REQ-2387: the source signs in as the source login, which this container never
+            # runs db/source_login.sql to create.
+            for statement in source_login.create_statements("shop", "public"):
+                conn.execute(statement)
             conn.execute("CREATE EXTENSION vector")
             conn.execute("CREATE TABLE docs (id INT PRIMARY KEY, title TEXT, vec vector(3))")
             conn.execute("CREATE TABLE notes (id INT PRIMARY KEY, vec real[])")
@@ -145,8 +151,8 @@ def server(pgvector, tmp_path_factory):
                 "host": "127.0.0.1",
                 "port": pgvector.port,
                 "database": "shop",
-                "username": "provisa",
-                "password": "provisa",
+                "username": source_login.USER,
+                "password": source_login.password(),
             }
         ],
         "tables": [

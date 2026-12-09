@@ -32,6 +32,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
@@ -91,6 +93,10 @@ class _Stores:
             client.admin.command("ping")
             client["rl"][_TABLE].insert_many([dict(d) for d in _DOCS])
         with psycopg.connect(self.pg_url(), autocommit=True) as conn:
+            # REQ-2387: the source signs in as the source login, which this container (also the
+            # app's control plane) never runs db/source_login.sql to create.
+            for statement in source_login.create_statements("provisa", "public"):
+                conn.execute(statement)
             conn.execute(f"CREATE TABLE {_PARENT} (order_id integer PRIMARY KEY, amount integer)")
             # 500 has no document: its nested field is null and its row stands.
             conn.execute(f"INSERT INTO {_PARENT} VALUES (5, 50), (6, 60), (7, 70), (500, 1)")
@@ -157,8 +163,8 @@ def server(stores, tmp_path_factory):
                 "host": "127.0.0.1",
                 "port": stores.pg_port,
                 "database": "provisa",
-                "username": "provisa",
-                "password": "provisa",
+                "username": source_login.USER,
+                "password": source_login.password(),
             },
         ],
         "relationships": [

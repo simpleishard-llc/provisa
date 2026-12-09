@@ -41,6 +41,8 @@ from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _SourceAndEngine,
 )
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _NAME = "replica_convergence"
@@ -128,7 +130,8 @@ def _register(srv, pg: _SourceAndEngine) -> None:
     _mutate(
         srv,
         'createSource(input: {id: "src", type: "postgresql", host: "127.0.0.1", '
-        f'port: {pg.source_port}, database: "shop", username: "provisa", password: "provisa"}})',
+        f'port: {pg.source_port}, database: "shop", username: "{source_login.USER}", '
+        f'password: "{source_login.password()}"}})',
     )
     _mutate(
         srv,
