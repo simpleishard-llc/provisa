@@ -82650,7 +82650,7 @@
     amendment''s rule: on when no operation without a required parameter returns the same type, off
     otherwise. It is set once: a plain list of the same type registered later does not change it, since that
     would remove a table in use. Turning it off is refused while a relationship, a row rule, a data product
-    or another live object refers to the derived table, naming what refers to it, as deleting a table is.
+    or another live object refers to the derived table, naming what refers to it, as deleting a table is. (Amended 2026-12-08, lead, recommended option accepted, after the maintainer found parameterized tables missing from the Commands page) Every parameterized table has its function, so it is listed on the Commands page. Registering an operation that requires a parameter through Register Table registers its function, under a command name the steward gives on the form, with the parameterized table on; the table is the one derived from the function (the steward''s column aliases and descriptions carried in). The command name is the steward''s and is never generated: it cannot equal the table''s name, since a query command keeps its own GraphQL field. A config that declares a parameterized table with no function returning it is refused at load, naming the table.
     (Amended 2026-11-16, EQUALITY ON A PARAMETER ASSIGNS ITS VALUE:) Maintainer 2026-11-16 (''EQ means the
     value is assigned to the param''). An equality on an opaque parameter is not a comparison made against
     rows: it assigns the value to the parameter for the call. The returned rows are not filtered by it
