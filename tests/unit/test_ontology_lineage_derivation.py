@@ -285,3 +285,93 @@ async def test_a_hubs_refs_are_not_evidence_for_its_own_entity(control_plane):
         }
         assert (customers, "id") in evidence
         assert not {t for t, _ in evidence} & {hub}
+
+
+# --- a traced ref on a Class -------------------------------------------------------------------
+
+
+async def test_a_view_column_traced_to_a_class_key_does_not_make_the_class_a_property(
+    control_plane,
+):
+    """A view column carrying a grounded table's key unchanged holds its ref on the term the key
+    grounds (DERIVED BY LINEAGE). It refers to that Class's rows as the key does, so the Class
+    still grounds its table: the view's column is no value column of the Class."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with _conn(control_plane) as conn:
+        customers = await table_repo.upsert(conn, _customers())
+        customer = await _class_of(conn, customers)
+        assert customer is not None
+        await table_repo.upsert(
+            conn,
+            _view(
+                "orders",
+                "SELECT 1 AS order_id",
+                [_col("order_id", "integer", key=True), _col("customer_id", "integer")],
+            ),
+        )
+        # a join and an aggregate: the view does not keep its input's rows one for one, so the
+        # key it carries is no key of the view
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_slow_customers",
+                "SELECT c.id AS visitor, COUNT(o.order_id) AS visits "
+                'FROM "shop"."customers" AS c '
+                'LEFT JOIN "shop"."orders" AS o ON o.customer_id = c.id GROUP BY c.id',
+                [_col("visitor", "integer"), _col("visits", "bigint")],
+            ),
+        )
+        # named for nothing the Class is, the column is still the key it carries
+        assert (await _refs(conn, view))["visitor"] == customer
+        # a configuration's statement of the same Class, as a demo load makes it
+        await glossary_repo.declare_class_terms(conn, {customers: customer})
+        await glossary_repo.refuse_class_on_property_held(conn, customer)
+        offered = {
+            r["table_id"]: r["blocking"] for r in await glossary_repo.class_tables(conn, customer)
+        }
+        assert offered[customers] == []
+        assert await _class_of(conn, customers) == customer
+
+
+async def test_a_traced_ref_left_on_another_class_moves_to_its_sources_term(control_plane):
+    """A traced column's ref placed while its source column was on another term (a one-to-one's
+    target, before its own table was grounded) is placed again on the term its source grounds now
+    when a configuration declares that other term a Class: it is no value column of it."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with _conn(control_plane) as conn:
+        customers = await table_repo.upsert(conn, _customers())
+        customer = await _class_of(conn, customers)
+        orders = await table_repo.upsert(
+            conn,
+            _view(
+                "orders",
+                "SELECT 1 AS order_id",
+                [_col("order_id", "integer", key=True), _col("customer_id", "integer")],
+            ),
+        )
+        order = await _class_of(conn, orders)
+        assert customer is not None and order is not None and order != customer
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_slow_customers",
+                "SELECT c.id AS visitor, COUNT(o.order_id) AS visits "
+                'FROM "shop"."customers" AS c '
+                'LEFT JOIN "shop"."orders" AS o ON o.customer_id = c.id GROUP BY c.id',
+                [_col("visitor", "integer"), _col("visits", "bigint")],
+            ),
+        )
+        # the ref as an earlier sync left it, on the term its source column was on then
+        await conn.execute_core(
+            glossary_term_refs.update()
+            .where(
+                (glossary_term_refs.c.table_id == view)
+                & (glossary_term_refs.c.column_name == "visitor")
+            )
+            .values(term_id=order)
+        )
+        await glossary_repo.declare_class_terms(conn, {orders: order})
+        assert (await _refs(conn, view))["visitor"] == customer
+        assert await _class_of(conn, orders) == order
