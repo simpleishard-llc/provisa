@@ -169,9 +169,8 @@ def money_table(request: Any, pgwire: int):
     state.federation_engine = engine
     state.engine_conn = None
 
-    async def _govern(
-        text, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        text = statement.text
         plan = _engine_plan(transpile_to_duckdb(_physical(text), generated=False))
         plan.result_shape = _kept_result_shape(
             {},
@@ -188,7 +187,8 @@ def money_table(request: Any, pgwire: int):
     async def _resident(st, plan):
         return None
 
-    async def _describe(text, role_id, *, as_of=None, parsed=None):
+    async def _describe(statement, role_id, *, as_of=None):
+        text = statement.text
         physical = re.sub(r"\bFROM m\b", "FROM conformance.m", text)
         ctx.physical_to_sql = {}
         columns = {_TABLE_ID: _COLUMN_TYPES}

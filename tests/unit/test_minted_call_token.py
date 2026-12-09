@@ -33,6 +33,7 @@ from provisa.pgwire import minted, server as pgwire
 from provisa.pgwire.minted import CallTokenRefused, MintedCall, MintedTokenStore
 from provisa.pgwire.minted_server import start_minted_pgwire_server
 from provisa.pgwire.server import ProvisaSession, stop_pgwire_server
+from provisa.pgwire.client_statement import ClientStatement
 
 pytestmark = pytest.mark.unit
 
@@ -169,7 +170,7 @@ _STATE = SimpleNamespace(tracked_functions={"score": {}}, tracked_webhooks={})
     ],
 )
 def test_a_read_of_the_calls_table_and_what_a_driver_asks_are_admitted(sql):
-    minted.refuse_outside_call(sql, (ORDERS,), _STATE)
+    minted.refuse_outside_call(ClientStatement(sql), (ORDERS,), _STATE)
 
 
 @pytest.mark.parametrize(
@@ -199,13 +200,43 @@ def test_a_read_of_the_calls_table_and_what_a_driver_asks_are_admitted(sql):
 )
 def test_anything_else_is_refused(sql):
     with pytest.raises(CallTokenRefused):
-        minted.refuse_outside_call(sql, (ORDERS,), _STATE)
+        minted.refuse_outside_call(ClientStatement(sql), (ORDERS,), _STATE)
+
+
+def test_what_is_run_is_read_on_the_arrived_tree():
+    """REQ-913: the statement's tree, read where it arrived, decides -- its text is never parsed
+    again: a text naming the call's table whose tree reads another is refused."""
+    import sqlglot
+
+    other = sqlglot.parse_one("SELECT * FROM sales.customers", read="postgres")
+    with pytest.raises(CallTokenRefused):
+        minted.refuse_outside_call(
+            ClientStatement("SELECT * FROM sales.orders", other), (ORDERS,), _STATE
+        )
+    given = sqlglot.parse_one("SELECT id FROM sales.orders", read="postgres")
+    minted.refuse_outside_call(ClientStatement("SELECT * FROM t", given), (ORDERS,), _STATE)
+
+
+def test_each_statement_of_several_is_read():
+    minted.refuse_outside_call(
+        ClientStatement("BEGIN; SELECT id FROM sales.orders; COMMIT"), (ORDERS,), _STATE
+    )
+    with pytest.raises(CallTokenRefused):
+        minted.refuse_outside_call(
+            ClientStatement("SELECT id FROM sales.orders; DELETE FROM sales.orders"),
+            (ORDERS,),
+            _STATE,
+        )
 
 
 def test_a_quoted_name_is_the_name_it_quotes():
-    minted.refuse_outside_call('SELECT 1 FROM "sales"."Orders"', ('"sales"."Orders"',), _STATE)
+    minted.refuse_outside_call(
+        ClientStatement('SELECT 1 FROM "sales"."Orders"'), ('"sales"."Orders"',), _STATE
+    )
     with pytest.raises(CallTokenRefused):
-        minted.refuse_outside_call('SELECT 1 FROM "sales"."Orders"', ("sales.orders",), _STATE)
+        minted.refuse_outside_call(
+            ClientStatement('SELECT 1 FROM "sales"."Orders"'), ("sales.orders",), _STATE
+        )
 
 
 def test_the_read_statement_is_built_from_the_declared_columns():

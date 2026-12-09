@@ -496,11 +496,13 @@ def session(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, list[Any]]]:
 
     seen: list[Any] = []
 
-    async def govern(sql: str, *_args: Any, **_kwargs: Any) -> Any:
+    async def govern(statement: Any, *_args: Any, **_kwargs: Any) -> Any:
+        sql = statement.text
         seen.append((sql, current_audit_identity()))
         raise _Refused("stopped here")
 
-    async def describe(sql: str, *_args: Any, **_kwargs: Any) -> Any:
+    async def describe(statement: Any, *_args: Any, **_kwargs: Any) -> Any:
+        sql = statement.text
         seen.append((sql, current_audit_identity()))
         raise _Refused("stopped here")
 

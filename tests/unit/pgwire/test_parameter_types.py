@@ -148,5 +148,5 @@ async def test_describe_derives_the_parameters_of_the_governed_statement():
         patch("provisa.pgwire._pipeline.govern_statement", AsyncMock(return_value=governed)),
         patch("provisa.pgwire._pipeline._wake_before_governing", AsyncMock()),
     ):
-        described = await describe_pgwire_statement(sql, "alice")
+        described = await describe_pgwire_statement(ClientStatement(sql), "alice")
     assert described.parameters == {1: "TEXT"}

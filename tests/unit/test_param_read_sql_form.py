@@ -28,6 +28,7 @@ import sqlglot
 
 from provisa.compiler.operation_function import OperationFunctionRefused, expand
 from tests.unit.test_operation_functions import _GET_PET, _state
+from provisa.pgwire.client_statement import ClientStatement
 
 _TABLE_READ = {**_GET_PET, "exposed_as_table": True}
 _BASE_READ = {**_GET_PET, "exposed_as_table": False}
@@ -98,9 +99,14 @@ def test_a_standalone_pgwire_call_is_not_taken_as_a_command():
     from provisa.pgwire.function_call import detect_sql_function_call
 
     state = _state({"get_pet": _TABLE_READ})
-    assert detect_sql_function_call("SELECT * FROM get_pet(5)", state, "analyst") is None
+    assert (
+        detect_sql_function_call(ClientStatement("SELECT * FROM get_pet(5)"), state, "analyst")
+        is None
+    )
     base = _state({"get_pet": _BASE_READ})
-    assert detect_sql_function_call("SELECT * FROM get_pet(5)", base, "analyst") == (
+    assert detect_sql_function_call(
+        ClientStatement("SELECT * FROM get_pet(5)"), base, "analyst"
+    ) == (
         "get_pet",
         [5],
     )
