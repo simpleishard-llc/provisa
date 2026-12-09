@@ -14,6 +14,7 @@ a new source_type becomes reachable with no code change, and that descriptor typ
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 import sqlite3
 import textwrap
@@ -126,7 +127,7 @@ def _duckdb_attach(cc_ctx, tmp_path, monkeypatch):
 def _duckdb_attach_rows(cc_ctx):
     rt, src = cc_ctx["duckdb_attach"]
     assert rt._engine.reachable("ducklake")
-    res = rt.run_sync(f"SELECT id, kind FROM {_phys(src)} ORDER BY id")
+    res = rt.run_sync(duck(f"SELECT id, kind FROM {_phys(src)} ORDER BY id"))
     assert [r[0] for r in res.rows] == [1, 2, 3]
     assert res.rows[0][1] == "shipped"
 
@@ -176,7 +177,7 @@ def _duckdb_scan(cc_ctx, tmp_path, monkeypatch):
 def _duckdb_scan_rows(cc_ctx):
     rt, src = cc_ctx["duckdb_scan"]
     assert rt._engine.reachable("excel")
-    res = rt.run_sync(f"SELECT id, name FROM {_phys(src)} ORDER BY id")
+    res = rt.run_sync(duck(f"SELECT id, name FROM {_phys(src)} ORDER BY id"))
     assert [r[0] for r in res.rows] == [1, 2]
     assert res.rows[1][1] == "bob"
 

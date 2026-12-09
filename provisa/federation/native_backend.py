@@ -801,7 +801,7 @@ class NativeEngineBackend(EngineBackend):
                 "otel",
                 "signals",
                 {},
-                signal_views(root, lambda s: self.transpile_physical(s, generated=False)),
+                signal_views(root, lambda s: self.lower_physical(s, generated=False)),
             )
         return complete
 

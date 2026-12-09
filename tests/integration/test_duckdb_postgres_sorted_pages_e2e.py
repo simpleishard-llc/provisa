@@ -21,6 +21,7 @@ holds NULLs so the order of the NULLs is checked too. Self-provisioned embedded 
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import tempfile
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -90,8 +91,8 @@ async def _pages_match(rt: DuckDBFederationRuntime, relation: str, pg, schema: s
     for order_by, limit in _PAGES:
         expected = _postgres_page(pg, schema, order_by, limit)
         sql = f"SELECT id, score, name FROM {relation} ORDER BY {order_by} LIMIT {limit} OFFSET 0"
-        via_run = [tuple(r) for r in (await rt.run(sql)).rows]
-        via_sync = [tuple(r) for r in rt.run_sync(sql).rows]
+        via_run = [tuple(r) for r in (await rt.run(duck(sql))).rows]
+        via_sync = [tuple(r) for r in rt.run_sync(duck(sql)).rows]
         assert via_run == expected, (order_by, via_run, expected)
         assert via_sync == expected, (order_by, via_sync, expected)
 
@@ -150,6 +151,6 @@ async def test_a_large_sorted_page_past_the_nulls_holds_the_keyed_rows_too(pg, t
         cur.execute(f"SELECT id, score, name FROM remote.many ORDER BY {order_by} LIMIT 2005")
         expected = [tuple(r) for r in cur.fetchall()]
     sql = f"SELECT id, score, name FROM {rt._phys_name(src)} ORDER BY {order_by} LIMIT 2005"
-    got = [tuple(r) for r in rt.run_sync(sql).rows]
+    got = [tuple(r) for r in rt.run_sync(duck(sql)).rows]
     assert len(got) == 2005
     assert got == expected

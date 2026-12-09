@@ -39,6 +39,7 @@ from typing import Any, Callable, Iterator, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import sqlglot.expressions as exp
 
 from provisa.core.host_lock import FileLock
 from provisa.observability.ops_schema import (
@@ -149,7 +150,7 @@ def traces_dir() -> str:
     return os.path.join(telemetry_parquet_dir(), "traces")
 
 
-def traces_scan(root: str) -> str:
+def traces_scan(root: str) -> exp.Select:
     """The DuckDB scan the engine's ``otel.signals.traces`` view reads: every Parquet file under
     ``root``, the schema file included. A file being written is a dot-named ``.tmp`` until it is
     renamed into place, so the scan never reads one partly written.
@@ -167,23 +168,26 @@ def traces_scan(root: str) -> str:
     and the view reads each span once (DISTINCT ON its key, ``SPAN_KEY``: a batch's rows and their
     merged copy are the same spans, and a record landed for another org is another span of that
     org's)."""
-    schema = os.path.join(root, SCHEMA_FILE).replace("'", "''")
-    every = os.path.join(root, "**", "*.parquet").replace("'", "''")
-    key = ", ".join(SPAN_KEY)
-    return (
-        f"SELECT DISTINCT ON ({key}) * "
-        f"FROM read_parquet(['{schema}', '{every}'], hive_partitioning = false)"
+    files = exp.Array(
+        expressions=[
+            exp.Literal.string(os.path.join(root, SCHEMA_FILE)),
+            exp.Literal.string(os.path.join(root, "**", "*.parquet")),
+        ]
     )
+    no_hive = exp.EQ(this=exp.column("hive_partitioning"), expression=exp.false())
+    scan = exp.Table(this=exp.Anonymous(this="read_parquet", expressions=[files, no_hive]))
+    return exp.select(exp.Star()).from_(scan).distinct(*(exp.column(k) for k in SPAN_KEY))
 
 
-def signal_views(root: str, transpile: Callable[[str], str]) -> dict[str, str]:
-    """The views a native engine defines in ``otel.signals``, by name: ``traces`` over the Parquet
-    under ``root``, then each ops view over it (``OPS_SIGNAL_VIEWS``), its PostgreSQL SELECT
-    transpiled by ``transpile`` to the engine's SQL."""
+def signal_views(root: str, lower: Callable[[str], exp.Expr]) -> dict[str, exp.Expr]:
+    """The views a native engine defines in ``otel.signals``, by name, each its DuckDB tree:
+    ``traces`` over the Parquet under ``root``, then each ops view over it
+    (``OPS_SIGNAL_VIEWS``), its PostgreSQL SELECT lowered by ``lower`` to the engine's tree
+    (REQ-913)."""
     ensure_schema_file(root)
-    views = {"traces": traces_scan(root)}
+    views: dict[str, exp.Expr] = {"traces": traces_scan(root)}
     for name, _cols, select in OPS_SIGNAL_VIEWS:
-        views[name] = transpile(select)
+        views[name] = lower(select)
     return views
 
 

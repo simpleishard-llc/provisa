@@ -19,6 +19,7 @@ Before this, a burst left the whole share open, idle, for 60-90 s."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 import threading
 import time
@@ -91,7 +92,7 @@ def _burst(rt: DuckDBFederationRuntime, pg, database: str, readers: int) -> int:
         try:
             for _ in range(5):
                 barrier.wait(timeout=30)
-                loop.run_until_complete(rt.run(_READ))
+                loop.run_until_complete(rt.run(duck(_READ)))
         except BaseException as exc:  # reported by the assertion below
             errors.append(exc)
         finally:
@@ -142,7 +143,7 @@ def test_a_burst_opens_at_most_the_share_and_the_attach_lets_it_go(
         assert held == 0, f"the attach still holds {held} idle connections after its reads"
         assert _pool(rt)["total_connections"] == 0
         # It reads again after letting them go.
-        assert len(asyncio.run(rt.run(_READ)).rows) == 1
+        assert len(asyncio.run(rt.run(duck(_READ))).rows) == 1
     finally:
         rt.close()
 

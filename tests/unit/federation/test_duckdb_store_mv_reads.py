@@ -16,6 +16,7 @@ the broker hands over, and only the tables the statement names are copied."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 
 import pytest
@@ -48,7 +49,7 @@ def _attached_catalogs(rt) -> set[str]:
 
 
 def test_a_mat_store_read_returns_the_store_rows(runtime):
-    res = asyncio.run(runtime.run('SELECT id, amount FROM mat_store."org_x"."mv_a"'))
+    res = asyncio.run(runtime.run(duck('SELECT id, amount FROM mat_store."org_x"."mv_a"')))
     assert res.rows == [(1, 10)]
     assert res.column_names == ["id", "amount"]
 
@@ -56,16 +57,16 @@ def test_a_mat_store_read_returns_the_store_rows(runtime):
 def test_a_quoted_catalog_reference_is_served_too(runtime):
     # The compiled MV read (e.g. a bitemporal reconstruction) quotes every part.
     sql = 'SELECT amount FROM (SELECT * FROM "mat_store"."org_x"."mv_b" AS "mv_b") AS "v"'
-    assert asyncio.run(runtime.run(sql)).rows == [(20,)]
+    assert asyncio.run(runtime.run(duck(sql))).rows == [(20,)]
 
 
 def test_the_store_file_is_never_attached_to_the_engine_connection(runtime):
-    asyncio.run(runtime.run("SELECT * FROM mat_store.org_x.mv_a"))
+    asyncio.run(runtime.run(duck("SELECT * FROM mat_store.org_x.mv_a")))
     assert "mat_store" not in _attached_catalogs(runtime)
 
 
 def test_only_the_referenced_table_is_copied(runtime):
-    asyncio.run(runtime.run('SELECT * FROM mat_store."org_x"."mv_a"'))
+    asyncio.run(runtime.run(duck('SELECT * FROM mat_store."org_x"."mv_a"')))
     local = {
         r[0]
         for r in runtime.connection.execute(
@@ -76,7 +77,9 @@ def test_only_the_referenced_table_is_copied(runtime):
 
 
 def test_a_read_sees_rows_persisted_after_the_previous_read(runtime):
-    assert asyncio.run(runtime.run("SELECT count(*) FROM mat_store.org_x.mv_a")).rows == [(1,)]
+    assert asyncio.run(runtime.run(duck("SELECT count(*) FROM mat_store.org_x.mv_a"))).rows == [
+        (1,)
+    ]
     asyncio.run(
         runtime.persist_mv_table(
             schema="org_x",
@@ -86,7 +89,9 @@ def test_a_read_sees_rows_persisted_after_the_previous_read(runtime):
             persist="replace",
         )
     )
-    assert asyncio.run(runtime.run("SELECT count(*) FROM mat_store.org_x.mv_a")).rows == [(2,)]
+    assert asyncio.run(runtime.run(duck("SELECT count(*) FROM mat_store.org_x.mv_a"))).rows == [
+        (2,)
+    ]
 
 
 def test_a_write_aimed_at_mat_store_still_fails_loudly(runtime):
@@ -96,8 +101,8 @@ def test_a_write_aimed_at_mat_store_still_fails_loudly(runtime):
 
 
 def test_run_sync_and_run_arrow_serve_the_same_read(runtime):
-    assert runtime.run_sync("SELECT amount FROM mat_store.org_x.mv_b").rows == [(20,)]
-    assert runtime.run_arrow("SELECT amount FROM mat_store.org_x.mv_b").to_pylist() == [
+    assert runtime.run_sync(duck("SELECT amount FROM mat_store.org_x.mv_b")).rows == [(20,)]
+    assert runtime.run_arrow(duck("SELECT amount FROM mat_store.org_x.mv_b")).to_pylist() == [
         {"amount": 20}
     ]
 
@@ -118,13 +123,15 @@ def test_an_unchanged_store_table_is_copied_once_not_per_query(runtime, monkeypa
     """A landed/MV table is copied only when the store changed — never once per statement."""
     calls = _count_fetches(runtime, monkeypatch)
     for _ in range(3):
-        assert asyncio.run(runtime.run("SELECT count(*) FROM mat_store.org_x.mv_a")).rows == [(1,)]
+        assert asyncio.run(runtime.run(duck("SELECT count(*) FROM mat_store.org_x.mv_a"))).rows == [
+            (1,)
+        ]
     assert calls == [("org_x", "mv_a")]
 
 
 def test_a_store_write_forces_a_fresh_copy(runtime, monkeypatch):
     calls = _count_fetches(runtime, monkeypatch)
-    asyncio.run(runtime.run("SELECT count(*) FROM mat_store.org_x.mv_a"))
+    asyncio.run(runtime.run(duck("SELECT count(*) FROM mat_store.org_x.mv_a")))
     asyncio.run(
         runtime.persist_mv_table(
             schema="org_x",
@@ -134,7 +141,9 @@ def test_a_store_write_forces_a_fresh_copy(runtime, monkeypatch):
             persist="replace",
         )
     )
-    assert asyncio.run(runtime.run("SELECT count(*) FROM mat_store.org_x.mv_a")).rows == [(2,)]
+    assert asyncio.run(runtime.run(duck("SELECT count(*) FROM mat_store.org_x.mv_a"))).rows == [
+        (2,)
+    ]
     assert calls == [("org_x", "mv_a"), ("org_x", "mv_a")]
 
 
@@ -157,7 +166,7 @@ def test_every_write_advances_the_generation_even_within_one_clock_tick(runtime)
                 persist="replace",
             )
         )
-        assert asyncio.run(runtime.run("SELECT amount FROM mat_store.org_x.mv_a")).rows == [
+        assert asyncio.run(runtime.run(duck("SELECT amount FROM mat_store.org_x.mv_a"))).rows == [
             (amount,)
         ]
     assert runtime._store_broker.canary() == g0 + 2
@@ -184,7 +193,7 @@ def test_store_copies_racing_shared_connection_work_never_deadlock(runtime):
                         persist="replace",
                     )
                 )
-                asyncio.run(runtime.run("SELECT amount FROM mat_store.org_x.mv_a"))
+                asyncio.run(runtime.run(duck("SELECT amount FROM mat_store.org_x.mv_a")))
         except BaseException as exc:  # handed to the main thread's assertion
             errors.append(exc)
 
@@ -228,8 +237,10 @@ def test_a_time_with_its_offset_keeps_the_offset_through_the_copy(runtime):
     runtime._store_broker._run(land)
     res = asyncio.run(
         runtime.run(
-            "SELECT EXTRACT(HOUR FROM t), EXTRACT(TIMEZONE FROM t),"
-            ' EXTRACT(TIMEZONE FROM ts[1]), ts[2], n FROM mat_store."org_x"."zoned"'
+            duck(
+                "SELECT EXTRACT(HOUR FROM t), EXTRACT(TIMEZONE FROM t),"
+                ' EXTRACT(TIMEZONE FROM ts[1]), ts[2], n FROM mat_store."org_x"."zoned"'
+            )
         )
     )
     assert res.rows == [(12, 3600, 7200, None, 7)]
@@ -275,7 +286,7 @@ def test_the_runtime_works_while_its_connection_is_busy_with_another_call(runtim
     worker.start()
     started.wait()
     time.sleep(0.2)  # the long statement is running on the connection
-    result = asyncio.run(runtime.run("SELECT id FROM mat_store.org_x.mv_busy"))
+    result = asyncio.run(runtime.run(duck("SELECT id FROM mat_store.org_x.mv_busy")))
     worker.join(timeout=60)
     assert [tuple(r) for r in result.rows] == [(1,)]
     assert failed == []

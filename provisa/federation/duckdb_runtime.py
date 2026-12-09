@@ -36,7 +36,7 @@ import hashlib
 import logging
 import contextlib
 import threading
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, Protocol, TypeVar
 
@@ -51,7 +51,6 @@ from provisa.federation.duckdb_quoting import (
     configure_pool,
     create_schema,
     ident,
-    lit,
     literal_node,
     name_node,
     pool_settings,
@@ -75,6 +74,8 @@ from provisa.federation.runtime_support import (
     columns_from_describe,
     open_cursor,
 )
+
+from provisa.transpiler.transpile import written
 
 if TYPE_CHECKING:
     from provisa.transpiler.bind_style import BoundStatement
@@ -492,10 +493,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         # it; readers take a snapshot under the lock.
         self._ch_lock = threading.Lock()
         # REQ-1867: Databricks tables read in place — physical name, lowercased (catalog, schema,
-        # table) -> (source, iceberg_scan arguments). Their view is re-pointed before every
+        # table) -> (source, iceberg_scan's named arguments). Their view is re-pointed before every
         # statement that reads one (_refresh_databricks_relations), never left on an old snapshot
         # or expired credentials.
-        self._dbx_relations: dict[tuple[str, str, str], tuple[Any, str]] = {}
+        self._dbx_relations: dict[tuple[str, str, str], tuple[Any, dict[str, Any]]] = {}
         # #266: each attached view's columns named apart from their source fields, by its physical
         # name, as the attach walk gave them (native_backend._mongo_column_fields).
         self._column_fields: dict[str, list[tuple[str, str]]] = {}
@@ -750,7 +751,7 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._raw_attached.add(alias)
             del self._unreachable[alias]
 
-    def _attach_databricks(self, source: Any, scan_args: str) -> None:
+    def _attach_databricks(self, source: Any, scan_args: dict[str, Any]) -> None:
         """REQ-1867: register a Databricks table read in place, and point its view at the table's
         current snapshot now (so it can be described). The core iceberg and httpfs extensions are
         loaded once on this connection."""
@@ -764,10 +765,10 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._dbx_relations[key] = (source, scan_args)
             self._point_databricks_view(source, scan_args)
 
-    def _point_databricks_view(self, source: Any, scan_args: str) -> None:
+    def _point_databricks_view(self, source: Any, scan_args: dict[str, Any]) -> None:
         """Resolve the table's current metadata pointer and vended storage credentials, issue the
-        credentials as DuckDB secrets scoped to their storage prefix, and re-point the view.
-        Called with ``_dbx_lock`` held."""
+        credentials as DuckDB secrets scoped to their storage prefix, and re-point the view, its
+        ``iceberg_scan`` given ``scan_args`` as named arguments. Called with ``_dbx_lock`` held."""
         from provisa.federation.databricks_iceberg_resolver import (
             resolve_databricks_iceberg_table,
             s3_secret_options,
@@ -777,10 +778,20 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         for i, credential in enumerate(table.credentials):
             options = list(s3_secret_options(credential).items())
             self._on_instance(secret_ddl(f"_dbx_{source.id}_{i}", "s3", options))
-        self._on_instance(
-            f"CREATE OR REPLACE VIEW {ident(*self._phys_parts(source))} AS SELECT * FROM "
-            f"iceberg_scan({lit(table.metadata_location)}{scan_args})"
+        named = [
+            exp.PropertyEQ(this=exp.to_identifier(name), expression=exp.convert(value))
+            for name, value in scan_args.items()
+        ]
+        scan = exp.Anonymous(
+            this="iceberg_scan", expressions=[literal_node(table.metadata_location), *named]
         )
+        view = exp.Create(
+            this=table_node(*self._phys_parts(source)),
+            kind="VIEW",
+            replace=True,
+            expression=exp.select(exp.Star()).from_(scan),
+        )
+        self._on_instance(_duck_sql(view))
 
     def _phys_parts(self, source: Any) -> tuple[str, str, str]:
         """The (catalog, schema, table) a source's table is exposed at."""
@@ -1239,9 +1250,14 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             close_cursor(cur)
 
     def attach_region_ops(
-        self, catalog: str, schema: str, stores: dict[str, str], views: dict[str, str]
+        self,
+        catalog: str,
+        schema: str,
+        stores: dict[str, str],
+        views: Mapping[str, exp.Expr],
     ) -> None:
-        """Define ``views`` -- each ops view's SELECT, by name -- in ``catalog``.``schema``, over
+        """Define ``views`` -- each ops view's DuckDB SELECT tree, by name -- in
+        ``catalog``.``schema``, over
         ``stores`` (alias -> libpq DSN): the stores a region keeps its record and state in, each
         attached read-only once, as ``attach_control_plane`` attaches the model's
         (``api.region_ops_views``, REQ-1922). The views are defined again on each call, so a
@@ -1256,7 +1272,13 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
             self._phys_catalogs.add(catalog)
         self._on_instance(create_schema(catalog, schema))
         for name, select in views.items():
-            self._on_instance(f"CREATE OR REPLACE VIEW {ident(catalog, schema, name)} AS {select}")
+            view = exp.Create(
+                this=table_node(catalog, schema, name),
+                kind="VIEW",
+                replace=True,
+                expression=select.copy(),
+            )
+            self._on_instance(written(view, "duckdb"))
 
     def hold_reads(self, key: str, hold: _ReadHold) -> None:
         """Engage ``hold`` for as long as any query of this runtime runs (``_CatalogGate``): the

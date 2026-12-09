@@ -776,13 +776,8 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_extensions.py", "_load_extension_sql", "self.sql(repository)"),
         # connector_duckdb.py
         # duckdb_runtime.py
-        ("duckdb_runtime.py", "_point_databricks_view", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "_point_databricks_view", "scan_args"),  # the connector's constant
         ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
         ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
-        ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
-        ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
         # connector_duckdb.py, PostgreSQL engine classes
         # pg_motherduck.py
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
