@@ -20,6 +20,7 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
+from provisa.core.domain_policy import ONTOLOGY_EXCLUDED_DOMAIN_IDS
 from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
@@ -87,6 +88,18 @@ GROUNDING_EDGES_CTES = """in_service AS (
               AND e.from_term_id <> e.to_term_id
         ),
 """
+
+_EXCLUDED_DOMAINS_SQL = ", ".join(f"'{d}'" for d in sorted(ONTOLOGY_EXCLUDED_DOMAIN_IDS))
+
+
+def _in_ontology_sql(term_id: str) -> str:
+    """REQ-2141 (amended 2026-12-08): the term ``term_id`` is not one the ontology leaves out --
+    provisa.core.glossary.term_excluded_from_ontology in SQL: it has no domain, or one that is not
+    excluded (_domains_ontology, the one rule for a term's domains)."""
+    return f"""(NOT EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id})
+                 OR EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id}
+                            AND xd.domain_id NOT IN ({_EXCLUDED_DOMAINS_SQL})))"""
+
 
 ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-1591: each term's domains by the one rule (provisa.core.repositories.glossary.
@@ -246,7 +259,8 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-2163: the ontology stated as RDFS/OWL/SKOS, one triple a row, for SPARQL to lower its
     # RDFS/OWL/SKOS patterns to (SQL's alone: no GraphQL field, no Cypher label). A subject is a
     # term, named by its name (the answer writes its IRI); an object is a term, an IRI or a literal.
-    # A retired term states nothing. Class terms are owl:Class and Property terms owl:*Property; a
+    # A retired term states nothing, nor one the ontology leaves out (REQ-2141, amended
+    # 2026-12-08). Class terms are owl:Class and Property terms owl:*Property; a
     # kind-of edge from a Class is rdfs:subClassOf, from a Property rdfs:subPropertyOf. A
     # Property's rdfs:domain is the Class term of each table it binds a column of, and also (as
     # object_table_id, which SPARQL answers as the table's class IRI for the tables its role reads)
@@ -262,7 +276,8 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
             -- iri: the IRI an ontology import gave the term, stated equivalent below.
             SELECT o.id, o.name, o.definition, o.is_class, o.is_property, o.term_domains,
                    o.tenant_id, g.iri
-            FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id WHERE NOT o.retired
+            FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id
+            WHERE NOT o.retired AND {_in_ontology_sql("o.id")}
         ),
         bound AS (
             SELECT r.term_id, rt.class_term_id AS domain_term_id, tc.data_type,
@@ -351,7 +366,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         CREATE OR REPLACE VIEW _closure_ontology AS
         WITH RECURSIVE t AS (
             SELECT id, name, is_class, is_property, term_domains, tenant_id
-            FROM _terms_ontology WHERE NOT retired
+            FROM _terms_ontology o WHERE NOT retired AND {_in_ontology_sql("o.id")}
         ),
         kinds (predicate, sub_id, sup_id) AS (
             SELECT CASE WHEN f.is_class THEN '{RDFS}subClassOf' ELSE '{RDFS}subPropertyOf' END,

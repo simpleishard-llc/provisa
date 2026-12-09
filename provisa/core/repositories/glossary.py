@@ -64,6 +64,8 @@ from provisa.core.glossary import (
     term_status,
     readable_term,
     table_concept,
+    table_excluded_from_ontology,
+    term_excluded_from_ontology,
 )
 from provisa.compiler.sql_types import key_list
 from provisa.core.models import Cardinality
@@ -796,6 +798,43 @@ async def _table_domain(conn: "Connection", table_id: int) -> str:
     return row.domain_id
 
 
+class TableExcludedFromOntology(ValueError):
+    """A term grounded in a table the ontology leaves out (REQ-2141, amended 2026-12-08)."""
+
+    code = "glossary.table_excluded_from_ontology"
+
+    def __init__(self, table: str, domain: str) -> None:
+        super().__init__(
+            f"table {table} is in domain {domain!r}, which is never part of the ontology: "
+            "no term is grounded in its tables or columns"
+        )
+        self.table = table
+        self.domain = domain
+
+
+async def excluded_from_ontology(conn: "Connection", table_id: int) -> bool:
+    """Is ``table_id`` left out of the ontology? (REQ-2141, amended 2026-12-08) The one question
+    table sync, derivation and every grounding path ask of a table
+    (:func:`provisa.core.glossary.table_excluded_from_ontology`)."""
+    return table_excluded_from_ontology(await _table_domain(conn, table_id))
+
+
+async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
+    """Refuse grounding a term in ``table_id`` or one of its columns when the ontology leaves the
+    table out (:class:`TableExcludedFromOntology`, REQ-2141 amended 2026-12-08)."""
+    if not await excluded_from_ontology(conn, table_id):
+        return
+    table = (
+        await conn.execute_core(
+            select(*_TABLE_ADDRESS[:3], registered_tables.c.domain_id).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).fetchone()
+    assert table is not None  # _table_domain found it
+    raise TableExcludedFromOntology(_address(table), table.domain_id)
+
+
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
     """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
     concept's draft Class on its own sync (REQ-2141)."""
@@ -832,9 +871,8 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     None for a table of the ontology schema (REQ-2163): its definition tables (_terms ...
     _closure) are the ontology itself, not instances of a Class, and a Class derived from one
     names the field its definition table takes (_closure's draft "closure", refused in every org)."""
-    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
-
-    if domain == ONTOLOGY_DOMAIN_ID:
+    # REQ-2141 (amended 2026-12-08): nor for any table the ontology leaves out.
+    if await excluded_from_ontology(conn, table_id):
         return None
     held = await _derivation_target(conn, concept, domain)
     if held is None:
@@ -1012,6 +1050,21 @@ async def sync_table_refs(
     # REQ-1591: taken BEFORE any ref is dropped. A term's domains are derived from its refs, so
     # by the time the settle decides to deprecate one there is nothing left to derive them from.
     domains_before = await term_domains(conn)
+    # REQ-2141 (amended 2026-12-08): a table the ontology leaves out derives no term and grounds
+    # none. Every ref it holds departs and its Class, derived or declared, is withdrawn; the terms
+    # they leave settle like any term left grounding nothing (a draft goes, a curated one is kept).
+    withdrawn: set[int] = set()
+    if await excluded_from_ontology(conn, table_id):
+        columns = []
+        table_context = None
+        held_class = await _class_term_of(conn, table_id)
+        if held_class is not None:
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
     current = {physical for physical, _ in columns}
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1021,7 +1074,7 @@ async def sync_table_refs(
                 & (glossary_term_refs.c.column_name.in_(departed))
             )
         )
-    orphaned = {existing[c] for c in departed}
+    orphaned = {existing[c] for c in departed} | withdrawn
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
     if await _class_term_of(conn, table_id) is None and table_context is not None:
@@ -1560,6 +1613,8 @@ async def list_terms(
         }
         for r in rows
         if readable_term(domains, scope.get(r.id, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(r.id, set()))
     ]
 
 
@@ -2417,6 +2472,7 @@ async def move_ref(
         raise ValueError(f"term {to_term_id} does not exist")
     if row.term_id == to_term_id:
         return {"source_term_removed": False}
+    await refuse_excluded_table(conn, table_id)  # REQ-2141 (amended 2026-12-08)
     # REQ-2141: a key's ref is placed by derivation alone, and a Class takes no ref by hand but a
     # soft identifier's (amended 2026-12-07): any Class may hold one, whatever table it is in.
     if not (
@@ -3178,6 +3234,16 @@ async def export_graph(conn: "Connection") -> dict:
             )
         ).fetchall()
     ]
+    # REQ-2141 (amended 2026-12-08): a term the ontology leaves out is not exported, nor anything
+    # of it, nor an edge reaching it.
+    scope = await term_domains(conn)
+    kept = {t["id"] for t in terms if not term_excluded_from_ontology(scope.get(t["id"], set()))}
+    terms = [t for t in terms if t["id"] in kept]
+    refs, table_refs, value_refs, experts = (
+        [r for r in rows if r["term_id"] in kept]
+        for rows in (refs, table_refs, value_refs, experts)
+    )
+    edges = [e for e in edges if e["from_term_id"] in kept and e["to_term_id"] in kept]
     # REQ-2141: abstract is derived -- a term rooted in no column and no table is a Concept.
     rooted = {r["term_id"] for r in refs} | {r["term_id"] for r in table_refs}
     statuses = await term_statuses(conn)  # REQ-2144
@@ -3188,7 +3254,8 @@ async def export_graph(conn: "Connection") -> dict:
     # (Purview's Unified Catalog) places them from these.
     domains = [
         {"term_id": term_id, "domain_id": domain_id}
-        for term_id, held in sorted((await term_domains(conn)).items())
+        for term_id, held in sorted(scope.items())
+        if term_id in kept
         for domain_id in sorted(held)
     ]
     return {
@@ -3203,6 +3270,7 @@ async def export_graph(conn: "Connection") -> dict:
         "statements": [
             {"term_id": term_id, "statements": held}
             for term_id, held in sorted((await term_statements(conn)).items())
+            if term_id in kept
         ],
     }
 
@@ -3627,6 +3695,7 @@ async def _keyed_table(conn: "Connection", table_id: int) -> str:
     ).fetchone()
     if table is None:
         raise TableNotFound(f"table {table_id} not found")
+    await refuse_excluded_table(conn, table_id)  # REQ-2141 (amended 2026-12-08)
     address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
     # REQ-2141 (amended 2026-12-02): a table declaring no primary key is keyed by its inferred key.
     if not await table_key(conn, table_id):
@@ -4086,7 +4155,13 @@ async def search_terms(
 
     # REQ-2385: a link's other end is shown only where the hit itself could be -- a term an agent
     # may see by name, in the caller's read scope.
-    shown = {tid for tid in view.named if readable_term(domains, scope.get(tid, set()))}
+    shown = {
+        tid
+        for tid in view.named
+        if readable_term(domains, scope.get(tid, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(tid, set()))
+    }
     names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
     for r in rows:
@@ -4325,7 +4400,10 @@ async def glossary_entries(conn: "Connection", domains: "frozenset[str] | None")
             "changed_at": r.changed_at.isoformat(),  # REQ-2259: the recent-change sort
         }
         for r in rows
-        if term_status(r._mapping) == "approved" and readable_term(domains, scope.get(r.id, set()))
+        if term_status(r._mapping) == "approved"
+        and readable_term(domains, scope.get(r.id, set()))
+        # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
+        and not term_excluded_from_ontology(scope.get(r.id, set()))
     ]
     shown = {t["id"] for t in terms}
     edges = [
