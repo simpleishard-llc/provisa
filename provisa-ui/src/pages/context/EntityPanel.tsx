@@ -512,7 +512,6 @@ export function EntityPanel({
           <PanelBody>
             <PanelSection
               title={t("entitiesPage.groundingsTitle")}
-              description={t("entitiesPage.groundingsIntro")}
               data-testid="entity-groundings"
             >
               {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
@@ -550,17 +549,14 @@ export function EntityPanel({
                 </Text>
               )}
             </PanelSection>
-            {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term. */}
-            <PanelSection
-              title={t("entitiesPage.attributesTitle")}
-              description={t("entitiesPage.attributesIntro")}
-              data-testid="entity-attributes"
-            >
-              {entity.attributes.length === 0 ? (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noAttributes")}
-                </Text>
-              ) : (
+            {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term.
+                Maintainer 2026-12-09: an entity with no attributes shows no Attributes section. */}
+            {entity.attributes.length > 0 && (
+              <PanelSection
+                title={t("entitiesPage.attributesTitle")}
+                description={t("entitiesPage.attributesIntro")}
+                data-testid="entity-attributes"
+              >
                 <List size="sm">
                   {entity.attributes.map((a) => (
                     <List.Item key={a.attribute} data-testid={`entity-attribute-${a.attribute}`}>
@@ -574,20 +570,16 @@ export function EntityPanel({
                     </List.Item>
                   ))}
                 </List>
-              )}
-            </PanelSection>
-            <PanelSection
-              title={t("entitiesPage.canonicalTitle")}
-              description={t("entitiesPage.canonicalIntro")}
-              data-testid="entity-canonical"
-            >
-              {entity.canonical.length === 0 ? (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noCanonical", {
-                    rule: t(`entitiesPage.survivorship.${entity.survivorship}`),
-                  })}
-                </Text>
-              ) : (
+              </PanelSection>
+            )}
+            {/* Maintainer 2026-12-09: no canonical sources, no section; a steward adds them in the
+                edit form (EntityEditForm). */}
+            {entity.canonical.length > 0 && (
+              <PanelSection
+                title={t("entitiesPage.canonicalTitle")}
+                description={t("entitiesPage.canonicalIntro")}
+                data-testid="entity-canonical"
+              >
                 <List type="ordered" size="sm" data-testid="entity-canonical-list">
                   {entity.canonical.map((c) => {
                     const g = byKey.get(`${c.table_id}.${c.column_name}`);
@@ -604,8 +596,8 @@ export function EntityPanel({
                     );
                   })}
                 </List>
-              )}
-            </PanelSection>
+              </PanelSection>
+            )}
           </PanelBody>
         </Tabs.Panel>
         <Tabs.Panel value="matching" pt="sm">
