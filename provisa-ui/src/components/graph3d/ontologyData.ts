@@ -34,7 +34,7 @@ import {
 } from "../../api/metaGraph";
 import { COLUMN_FACTS, columnFacts, facts, type ColumnFacts } from "./columnFacts";
 import { ownersFact, PRODUCT_NAMED, type OwnerRow } from "./productFacts";
-import { PARAMETERS, parameterized, type Parameters } from "./tableParameters";
+import { COLUMN_MARK, PARAMETERS, parameterized, type Parameters } from "./tableParameters";
 import { focusProducts, seedWhere, within } from "./ontologyFocus";
 import type { ProductInput, ProductLineage } from "../../api/lineage";
 import { catalogTableName, relationName } from "../../naming";
@@ -73,11 +73,12 @@ export const TABLE_FACTS: Selection = {
   },
 };
 
-/** A table's columns by their keys alone: how many the role reads, so a term's graph offers to
+/** A table's columns by their keys: how many the role reads, so a term's graph offers to
  * expand a table only when it has columns beyond those its terms reach (a product's graph reads
- * its member tables' columns whole). */
+ * its member tables' columns whole). Each with its parameter mark, so the one read of the
+ * relationship also says whether the table is parameterized (tableParameters.ts). */
 const COLUMN_COUNT: NonNullable<Selection["rels"]> = {
-  tableColumns: { to: "table_columns", sel: { fields: ["column_key"] } },
+  tableColumns: { to: "table_columns", sel: { fields: ["column_key", COLUMN_MARK] } },
 };
 
 /** A column's or a table's tags, which the Product map's tag filter judges. */
@@ -342,11 +343,12 @@ function termSelection(s: QueryScope): Selection {
               fields: ["id", ...TABLE_FACTS.fields],
               rels: {
                 ...TABLE_FACTS.rels,
-                ...PARAMETERS,
+                // Its columns are read once: whole where they are counted, each with its parameter
+                // mark; under the Product map its parameter columns alone.
+                ...(s.products ? PARAMETERS : COLUMN_COUNT),
                 ...(s.products ? TAGS : {}),
                 ...productOf(s),
                 ...relationships(s),
-                ...(s.products ? {} : COLUMN_COUNT),
               },
             },
           },
@@ -680,8 +682,8 @@ export interface TermRow {
                 dataProductTables?: Memberships;
                 // Under the Product map's Tables (with Columns).
                 sourceRelationships?: RelationshipRow[] | null;
-                // By the Ontology preset's rules: its columns' keys, which count them.
-                tableColumns?: { columnKey: string }[] | null;
+                // Its columns (Parameters): by the Ontology preset's rules all of them, which
+                // count them.
               })
           | null;
       }[]

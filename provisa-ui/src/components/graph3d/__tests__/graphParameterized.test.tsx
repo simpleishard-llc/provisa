@@ -57,7 +57,10 @@ const ref = (table: number, column: string, parameters: string[] = []) => ({
   domainId: "sales",
   registeredTable: {
     id: table,
-    parameters: parameters.length === 0 ? null : parameters.map((p) => ({ columnKey: p })),
+    tableColumns:
+      parameters.length === 0
+        ? null
+        : parameters.map((p) => ({ columnKey: p, parameterOpaque: true })),
   },
 });
 const term = (id: number, name: string, refs: ReturnType<typeof ref>[]): TermRow => ({

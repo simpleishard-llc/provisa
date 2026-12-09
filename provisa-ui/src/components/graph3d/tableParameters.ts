@@ -13,26 +13,35 @@
 // parameterized table out. The meta view states a parameter's limits on its parameter columns
 // alone (parameter_opaque is null on every other column, _meta_views.py). A product's member is
 // never parameterized (data_product.py refuses it), so only the tables reached through a term or a
-// relationship read them.
+// relationship read them. They are the table's own tableColumns relationship, under its own key
+// with no alias (REQ-416): a selection that reads the table's columns whole reads each column's
+// mark with them (COLUMN_MARK) instead.
 
 import { rowsOf, type Selection } from "../../api/metaGraph";
 
+/** The column a parameter is marked by. */
+export const COLUMN_MARK = "parameter_opaque";
+
+/** A table's parameter columns alone. */
 export const PARAMETERS: NonNullable<Selection["rels"]> = {
-  parameters: {
+  tableColumns: {
     to: "table_columns",
-    sel: { fields: ["column_key"] },
-    where: { parameter_opaque: { is_null: false } },
+    sel: { fields: ["column_key", COLUMN_MARK] },
+    where: { [COLUMN_MARK]: { is_null: false } },
   },
 };
 
-/** A table's parameters as PARAMETERS reads them. */
+/** A table's columns as PARAMETERS, or a whole read carrying COLUMN_MARK, reads them. */
 export interface Parameters {
-  parameters?: { columnKey: string }[] | null;
+  tableColumns?: { columnKey: string; parameterOpaque?: boolean | null }[] | null;
 }
 
-/** ``row``'s table marked parameterized when it has a parameter; nothing when it has none, or
- * they were not read. */
+/** ``row``'s table marked parameterized when a column read is a parameter; nothing when none is,
+ * or its columns were not read. */
 export function parameterized(row: Parameters | null | undefined): { parameterized?: true } {
-  const rows = row ? rowsOf(row.parameters) : undefined;
-  return rows !== undefined && rows.length > 0 ? { parameterized: true } : {};
+  const rows = row ? rowsOf(row.tableColumns) : undefined;
+  return rows !== undefined &&
+    rows.some((c) => c.parameterOpaque !== undefined && c.parameterOpaque !== null)
+    ? { parameterized: true }
+    : {};
 }
