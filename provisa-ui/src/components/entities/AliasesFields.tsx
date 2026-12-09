@@ -28,6 +28,7 @@ import { isInternalDomain } from "../../lib/internalDomains";
 import { catalogTableName } from "../../naming";
 import { Select } from "../Select";
 import { FieldGroup, FormField, LabelWithHelp } from "../form/FormLayout";
+import { useRequiredFields } from "../form/useRequiredFields";
 import { isAdded, type AliasListDraft } from "./aliasLists";
 
 /** Column types a score may have: integers, decimals and floating point. The server decides. */
@@ -266,7 +267,9 @@ function TypedAliasAdder({
   const [kind, setKind] = useState<"same" | "never">("same");
   const [other, setOther] = useState("");
   const negative = kind === "never";
+  const required = useRequiredFields({ alias, other });
   const add = () => {
+    if (!required.validate()) return;
     const name = alias.trim();
     const value = other.trim();
     onChange([
@@ -277,6 +280,7 @@ function TypedAliasAdder({
     ]);
     setAlias("");
     setOther("");
+    required.reset();
   };
   return (
     <>
@@ -286,6 +290,7 @@ function TypedAliasAdder({
             label={t("entitiesPage.aliasLabel")}
             value={alias}
             onChange={(e) => setAlias(e.currentTarget.value)}
+            {...required.field("alias")}
             data-testid="entity-edit-alias-name"
           />
         </FormField>
@@ -307,6 +312,7 @@ function TypedAliasAdder({
             label={t(negative ? "entitiesPage.aliasReasonLabel" : "entitiesPage.canonicalLabel")}
             value={other}
             onChange={(e) => setOther(e.currentTarget.value)}
+            {...required.field("other")}
             data-testid="entity-edit-alias-other"
           />
         </FormField>
@@ -314,7 +320,6 @@ function TypedAliasAdder({
       <Group>
         <Button
           variant="default"
-          disabled={alias.trim() === "" || other.trim() === ""}
           onClick={add}
           data-testid="entity-edit-alias-add"
         >
