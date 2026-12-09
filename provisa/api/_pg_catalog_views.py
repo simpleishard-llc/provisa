@@ -898,6 +898,10 @@ _RETURNS_TABLE_ROWS = (
     "(f.impl_kind = 'source_operation' AND f.kind = 'query' AND COALESCE(f.returns, '') <> '')"
 )
 
+#: Over ``f``: whether it is a function SQL calls. A read with its table on is not: its one SQL
+#: form is its table (REQ-1986, ONE FIELD, compiler.operation_function.has_table_form).
+_SQL_FUNCTION = f"NOT ({_RETURNS_TABLE_ROWS} AND COALESCE(f.exposed_as_table, FALSE))"
+
 #: Joined to ``f``: ``ct``, the catalog_tables row of the table whose rows a source operation's
 #: function returns; NULL for every other function.
 _RETURNED_TABLE = (
@@ -946,7 +950,7 @@ def _pg_proc() -> str:
                 "prosrc": "f.name",
                 SCOPE_COLUMN: "rt.id",
             },
-            f"FROM tracked_functions f {_RETURNED_TABLE}",
+            f"FROM tracked_functions f {_RETURNED_TABLE} WHERE {_SQL_FUNCTION}",
         ),
         _select(
             relation,
@@ -1030,7 +1034,7 @@ def _is_routines() -> str:
                 "security_type": "'INVOKER'",
                 SCOPE_COLUMN: "rt.id",
             },
-            f"FROM tracked_functions f {_RETURNED_TABLE}",
+            f"FROM tracked_functions f {_RETURNED_TABLE} WHERE {_SQL_FUNCTION}",
         ),
     )
 
@@ -1051,7 +1055,7 @@ def _is_parameters() -> str:
                 "parameter_name": "a.argument ->> 'name'",
                 "data_type": _function_type("a.argument ->> 'type'"),
             },
-            f"FROM tracked_functions f CROSS JOIN LATERAL {_ARGUMENTS}",
+            f"FROM tracked_functions f CROSS JOIN LATERAL {_ARGUMENTS} WHERE {_SQL_FUNCTION}",
         ),
     )
 

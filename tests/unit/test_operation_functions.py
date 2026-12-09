@@ -495,7 +495,7 @@ async def test_registering_one_whose_table_is_not_registered_derives_it(monkeypa
 def test_a_call_on_its_own_is_the_select_from_the_function_with_its_arguments_bound():
     from provisa.executor.operation_call import statement
 
-    assert statement(_GET_PET, ["petId", "lang"]) == (
+    assert statement(_GET_PET, ["petId", "lang"], None, "analyst") == (
         'SELECT * FROM GET_PET("petId" => $1, "lang" => $2)'
     )
 

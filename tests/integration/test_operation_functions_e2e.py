@@ -11,13 +11,14 @@
 """Integration: a source operation that requires a parameter is a function, end to end (REQ-1986).
 
 A real server (DuckDB engine, its own control plane, pgwire on) over an HTTP API the test serves,
-which records every path it is asked. ``get_pet`` is the function of the operation ``getPetById``;
-``get_pet_by_id`` is its parameterized table; ``list_pets`` is the plain list.
+which records every path it is asked. ``get_pet`` is the read of the operation ``getPetById``, its
+table on; ``get_pet_by_id`` is that parameterized table; ``list_pets`` is the plain list.
 
-Called in FROM, the function is its table with the arguments assigned: the same rows and the same
-calls to the source as the table form, the same refusals, and the same governed result for a role
-with a row rule on the table. pg_proc and information_schema, read through a PostgreSQL driver,
-list it with its argument names and types and the rows it returns.
+A read with its table on has one SQL form, its table, each argument bound by equality (ONE
+FIELD): ``get_pet(...)`` in a statement is refused by name, pointing at the table, and asks the
+source nothing; pg_proc and information_schema, read through a PostgreSQL driver, list no
+function for it. Called on its own as a command (a Cypher CALL), it is read as its table with
+its arguments bound: the same rows and the same call as the table form.
 """
 
 # Requirements: REQ-1986
@@ -302,75 +303,53 @@ def _rows(server, sql: str, role: str = _ADMIN) -> list[tuple]:
 
 
 _TABLE_FORM = 'SELECT id, name FROM pets.get_pet_by_id WHERE "_nf_petId" = {}'
-_FUNCTION_FORM = "SELECT id, name FROM get_pet({})"
+
+
+def _refused_by_name(response: httpx.Response, name: str, table: str) -> None:
+    """Refused, naming the call and pointing at the table to read instead."""
+    assert response.status_code == 400, response.text
+    said = response.text
+    assert f"'{name}' is no SQL function" in said, said
+    assert f"read its table {table}" in said, said
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT id, name FROM get_pet(2)",
+        'SELECT id FROM get_pet("petId" => 4)',
+        "SELECT l.id, g.name FROM pets.list_pets l, get_pet(l.id) g WHERE l.status = 'sold'",
+        "SELECT get_pet(2)",
+        "SELECT id FROM get_pet()",
+    ],
+)
+def test_a_call_of_the_read_in_sql_is_refused_by_name_pointing_at_its_table(served, sql):
+    """REQ-1986, ONE FIELD: the read has no SQL function beside its table. The call is never
+    rewritten to the table: it is refused, and the source is never asked."""
+    server, api = served
+    api.by_id()
+    _refused_by_name(_sql(server, sql), "get_pet", "pets.get_pet_by_id")
+    assert api.by_id() == []
 
 
 @pytest.mark.parametrize("pet", [2, 3])
-def test_the_function_form_answers_the_table_forms_rows_with_the_same_call(served, pet):
+def test_the_table_form_reads_the_operation_with_the_argument_bound_by_equality(served, pet):
     server, api = served
     api.by_id()
-    as_table = _rows(server, _TABLE_FORM.format(pet))
+    assert _rows(server, _TABLE_FORM.format(pet)) == [(pet, f"detail of pet {pet}")]
     assert api.by_id() == [f"/pets/{pet}"]
-    as_function = _rows(server, _FUNCTION_FORM.format(pet))
-    assert api.by_id() == [f"/pets/{pet}"]
-    assert as_function == as_table == [(pet, f"detail of pet {pet}")]
 
 
-def test_an_argument_given_by_name_is_assigned_as_by_position(served):
+def test_a_join_on_the_parameter_calls_for_each_row_kept(served):
     server, api = served
     api.by_id()
-    assert _rows(server, 'SELECT id FROM get_pet("petId" => 4)') == [(4,)]
-    assert api.by_id() == ["/pets/4"]
-
-
-def test_an_argument_that_is_another_tables_column_calls_for_each_row_kept(served):
-    server, api = served
-    api.by_id()
-    as_function = _rows(
-        server,
-        "SELECT l.id, g.name FROM pets.list_pets l, get_pet(l.id) g WHERE l.status = 'sold'",
-    )
-    assert api.by_id() == ["/pets/1", "/pets/3", "/pets/5"]
-    as_table = _rows(
+    rows = _rows(
         server,
         "SELECT l.id, g.name FROM pets.list_pets l JOIN pets.get_pet_by_id g "
         "ON g.\"_nf_petId\" = l.id WHERE l.status = 'sold'",
     )
     assert api.by_id() == ["/pets/1", "/pets/3", "/pets/5"]
-    assert as_function == as_table
-
-
-@pytest.mark.parametrize(
-    "function_form, table_form",
-    [
-        ("SELECT id FROM get_pet()", "SELECT id FROM pets.get_pet_by_id"),
-        (
-            "SELECT id FROM get_pet(2 + 3)",
-            'SELECT id FROM pets.get_pet_by_id WHERE "_nf_petId" = 2 + 3',
-        ),
-        (
-            "SELECT id FROM get_pet('two')",
-            "SELECT id FROM pets.get_pet_by_id WHERE \"_nf_petId\" = 'two'",
-        ),
-    ],
-)
-def test_an_argument_that_assigns_nothing_is_the_table_forms_refusal(
-    served, function_form, table_form
-):
-    """Whatever the table form answers -- its refusal, and the calls it makes or does not --
-    the function form answers the same."""
-    server, api = served
-    api.by_id()
-    as_function = _sql(server, function_form)
-    function_calls = api.by_id()
-    as_table = _sql(server, table_form)
-    table_calls = api.by_id()
-    assert as_table.status_code >= 400, as_table.text
-    assert (as_function.status_code, as_function.json()) == (
-        as_table.status_code,
-        as_table.json(),
-    )
-    assert function_calls == table_calls
+    assert rows == [(i, f"detail of pet {i}") for i in (1, 3, 5)]
 
 
 @pytest.mark.parametrize(
@@ -404,11 +383,50 @@ def test_a_missing_or_wrongly_typed_parameter_is_refused_by_code_before_any_call
     assert api.by_id() == []
 
 
+def test_an_argument_an_equality_cannot_assign_is_refused_before_any_call(served):
+    server, api = served
+    api.by_id()
+    refused = _sql(server, 'SELECT id FROM pets.get_pet_by_id WHERE "_nf_petId" = 2 + 3')
+    assert refused.status_code >= 400, refused.text
+    assert api.by_id() == []
+
+
 @pytest.mark.parametrize("pet, rows", [(1, []), (2, [(2, "detail of pet 2")])])
-def test_a_role_with_a_row_rule_gets_the_same_governed_rows_through_both_forms(served, pet, rows):
+def test_a_role_with_a_row_rule_gets_the_governed_rows_of_the_table(served, pet, rows):
     server, _ = served
     assert _rows(server, _TABLE_FORM.format(pet), _READER) == rows
-    assert _rows(server, _FUNCTION_FORM.format(pet), _READER) == rows
+    _refused_by_name(
+        _sql(server, f"SELECT id, name FROM get_pet({pet})", _READER),
+        "get_pet",
+        "pets.get_pet_by_id",
+    )
+
+
+# --- called on its own as a command: read as its table ------------------------------------------
+
+
+def _cypher(server, query: str, role: str = _ADMIN) -> httpx.Response:
+    return httpx.post(
+        f"{server.base_url}/data/cypher",
+        json={"query": query, "params": {}},
+        headers={"X-Provisa-Role": role},
+        timeout=300,
+    )
+
+
+@pytest.mark.parametrize("role", [_ADMIN, _READER])
+def test_a_command_call_reads_the_table_with_its_argument_bound(served, role):
+    """REQ-1986: called on its own (operation_call.run), the read is its table with each argument
+    bound by equality, governed as the table: the reader's row rule keeps available pets only."""
+    server, api = served
+    api.by_id()
+    called = _cypher(server, "CALL get_pet(2) YIELD id, name RETURN id, name", role)
+    assert called.status_code == 200, called.text
+    assert "detail of pet 2" in called.text, called.text
+    assert api.by_id() == ["/pets/2"]
+    sold = _cypher(server, "CALL get_pet(3) YIELD id, name RETURN id, name", role)
+    assert sold.status_code == 200, sold.text
+    assert ("detail of pet 3" in sold.text) is (role == _ADMIN), sold.text
 
 
 # --- the catalogs a PostgreSQL client reads -----------------------------------------------------
@@ -431,37 +449,27 @@ def _read(server, sql: str) -> list[tuple]:
         conn.close()
 
 
-def test_pg_proc_lists_the_function_with_its_arguments_and_the_rows_it_returns(served):
+def test_pg_proc_lists_no_function_for_the_read_and_its_table_in_pg_class(served):
     server, _ = served
-    [(names, types, retset, rettype)] = _read(
-        server,
-        "SELECT proargnames, proargtypes::text, proretset, prorettype FROM pg_catalog.pg_proc "
-        "WHERE proname = 'get_pet'",
-    )
-    assert names == ["petId"]
-    assert types == "23"  # integer
-    assert retset is True
-    [(reltype,)] = _read(
-        server, "SELECT reltype FROM pg_catalog.pg_class WHERE relname = 'get_pet_by_id'"
-    )
-    assert rettype == reltype
+    assert _read(server, "SELECT proname FROM pg_catalog.pg_proc WHERE proname = 'get_pet'") == []
+    assert _read(
+        server, "SELECT relname FROM pg_catalog.pg_class WHERE relname = 'get_pet_by_id'"
+    ) == [("get_pet_by_id",)]
 
 
-def test_information_schema_lists_its_parameters_and_its_returned_table(served):
+def test_information_schema_lists_no_routine_or_parameter_for_the_read(served):
     server, _ = served
-    [(data_type, udt_name)] = _read(
-        server,
-        "SELECT data_type, type_udt_name FROM information_schema.routines "
-        "WHERE routine_name = 'get_pet'",
+    assert (
+        _read(server, "SELECT 1 FROM information_schema.routines WHERE routine_name = 'get_pet'")
+        == []
     )
-    assert (data_type, udt_name) == ("USER-DEFINED", "get_pet_by_id")
-    parameters = _read(
-        server,
-        "SELECT p.parameter_name, p.data_type FROM information_schema.parameters p "
-        "JOIN information_schema.routines r ON r.specific_name = p.specific_name "
-        "WHERE r.routine_name = 'get_pet' ORDER BY p.ordinal_position",
+    assert (
+        _read(
+            server,
+            "SELECT 1 FROM information_schema.parameters WHERE specific_name LIKE 'get_pet%'",
+        )
+        == []
     )
-    assert parameters == [("petId", "integer")]
 
 
 # --- the table as an attribute of the function (REQ-1986) ---------------------------------------
@@ -487,8 +495,8 @@ def _registered(server, name: str) -> dict:
 
 def test_a_function_no_plain_list_shares_a_type_with_derives_its_table(served):
     """Registered with nothing but its operation, getOwnerById is also a table (no plain list
-    returns Owner): the table is derived from the function, and answers as the function does.
-    The read is named by its operation, listed under its table's name (REQ-1986, ONE FIELD)."""
+    returns Owner): the table is derived from the function and is the read's one SQL form; a call
+    of the function is refused by name (REQ-1986, ONE FIELD)."""
     server, api = served
     created = _function(
         server, {"name": "get_owner_by_id", "sourceId": "api", "functionName": "getOwnerById"}
@@ -498,11 +506,15 @@ def test_a_function_no_plain_list_shares_a_type_with_derives_its_table(served):
     assert function["exposedAsTable"] is True
     assert function["returns"] == "openapi.getOwnerById"
     api.by_id()
-    as_function = _rows(server, "SELECT id, name FROM get_owner_by_id(3)")
-    assert api.by_id() == ["/owners/3"]
+    _refused_by_name(
+        _sql(server, "SELECT id, name FROM get_owner_by_id(3)"),
+        "get_owner_by_id",
+        "pets.get_owner_by_id",
+    )
+    assert api.by_id() == []
     as_table = _rows(server, 'SELECT id, name FROM pets.get_owner_by_id WHERE "_nf_ownerId" = 3')
     assert api.by_id() == ["/owners/3"]
-    assert as_table == as_function == [(3, "owner 3")]
+    assert as_table == [(3, "owner 3")]
 
 
 def test_turning_the_table_off_is_refused_while_a_relationship_and_a_row_rule_refer_to_it(
