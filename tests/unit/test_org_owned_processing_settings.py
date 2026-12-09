@@ -199,6 +199,9 @@ class TestRegistryReadsTheActingOrg:
             "hot_tables.max_bytes",
             "hot_tables.refresh_interval",
             "sampling.default_sample_size",
+            # REQ-1387 (amended 2026-12-07): the coverage target is set against the org's own
+            # ontology, which REQ-1327 puts in the org's layer (the data steward's "meaning").
+            "context_health.coverage_target",
         }
 
 
