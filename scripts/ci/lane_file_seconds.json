@@ -514,6 +514,7 @@
   "tests/integration/test_redis_pipeline_e2e.py": 87.6,
   "tests/integration/test_redshift_pipeline_e2e.py": 0.0,
   "tests/integration/test_redshift_source_e2e.py": 0.0,
+  "tests/integration/test_region_launch_guard.py": 1.2,
   "tests/integration/test_region_org_delete.py": 34.7,
   "tests/integration/test_region_read_in_place_e2e.py": 118.7,
   "tests/integration/test_region_reads_duckdb.py": 0.6,
