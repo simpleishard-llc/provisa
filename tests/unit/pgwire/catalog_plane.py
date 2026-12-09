@@ -231,11 +231,11 @@ class Plane:
             self._written = written
         request = catalog._catalog_request(statement, role_id, state, session)
         try:
-            addressed = addressed_statement(_bare(sql), request)
+            addressed = addressed_statement(ClientStatement(_bare(sql)), request)
         except MetadataFunctionRefused as exc:
             raise PostgresError("0A000", str(exc)) from exc
         if not reads_a_table(addressed):
-            return self._read_on_the_engine(sql, addressed)
+            return self._read_on_the_engine(statement, addressed)
         settings = statement_settings(
             role_id,
             _can_write(role_id, state),
@@ -262,7 +262,7 @@ class Plane:
         # Governance leaves a view's scope out of a star; this read is not governed.
         kept = [i for i, name in enumerate(names) if name != SCOPE_COLUMN]
         return catalog._as_declared(
-            sql,
+            statement,
             QueryResult(
                 rows=[tuple(row[i] for i in kept) for row in rows],
                 column_names=[names[i] for i in kept],
@@ -270,11 +270,11 @@ class Plane:
             ),
         )
 
-    def _read_on_the_engine(self, sql: str, addressed: str) -> QueryResult:
+    def _read_on_the_engine(self, statement: ClientStatement, addressed: str) -> QueryResult:
         """A statement reading no table, as the pipeline routes it: the engine's, never the plane's
         (REQ-2190)."""
         if self.engine_is_postgres:
-            return self._read_on_postgres(sql, addressed)
+            return self._read_on_postgres(statement, addressed)
         if self._runtime is None:
             self._runtime = DuckDBFederationRuntime()
         try:
@@ -285,7 +285,7 @@ class Plane:
                 raise answered from exc
             raise
         return catalog._as_declared(
-            sql,
+            statement,
             QueryResult(
                 rows=[tuple(r) for r in answer.rows],
                 column_names=list(answer.column_names),
@@ -293,7 +293,7 @@ class Plane:
             ),
         )
 
-    def _read_on_postgres(self, sql: str, addressed: str) -> QueryResult:
+    def _read_on_postgres(self, statement: ClientStatement, addressed: str) -> QueryResult:
         written = transpile(
             addressed, "postgres", generated=False
         )  # as the PostgreSQL engine is given it
@@ -310,7 +310,7 @@ class Plane:
             names = list(result.keys())
             rows = [tuple(r) for r in result.fetchall()]
         return catalog._as_declared(
-            sql, QueryResult(rows=rows, column_names=names, column_type_oids=described)
+            statement, QueryResult(rows=rows, column_names=names, column_type_oids=described)
         )
 
 

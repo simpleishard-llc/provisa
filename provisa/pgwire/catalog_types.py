@@ -20,16 +20,15 @@ from __future__ import annotations
 
 import functools
 
-import sqlglot
 import sqlglot.expressions as exp
 from provisa.transpiler.node_names import pg_type_name
-from sqlglot.errors import ParseError
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import MappingSchema
 
 from provisa.pgcatalog_core.pg17 import DOMAIN_TYPMODS, FUNCTION_RETURNS, RELATIONS, TYPES
 from provisa.pgcatalog_core.pg17_procs import PROCS
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.pgwire.function_types import call_result_type
 
 # The types whose text and binary forms are those of the wire type a catalog column is served
@@ -145,15 +144,15 @@ def _schema() -> MappingSchema:
     return MappingSchema(nested, dialect="postgres")
 
 
-@functools.lru_cache(maxsize=4096)
-def result_types(sql: str) -> tuple[tuple[str, str], ...]:
+@kept_per_text
+def result_types(statement: ClientStatement) -> tuple[tuple[str, str], ...]:  # REQ-913
     """Each result column's name and PostgreSQL type, as PostgreSQL's format_type names it (an
     unknown type is the empty string). An unqualified relation is pg_catalog's, first on PostgreSQL's
-    search path."""
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
+    search path. Read on a copy of the statement's one tree, kept per text."""
+    read = statement.tree()
+    if read is None:
         return ()  # a call sqlglot reads as syntax (convert): the engine's types describe it
+    tree = read.copy()  # qualified and annotated in place: the statement's tree is shared
     # A pg_catalog table function's columns are its OUT parameters: sqlglot will not resolve a
     # correlated subquery's column while a source's columns are unknown (psql's FDW options read
     # pg_options_to_table(c.reloptions)).

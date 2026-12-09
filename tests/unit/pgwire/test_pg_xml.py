@@ -25,7 +25,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from psycopg import pq
 
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
 from provisa.federation import duckdb_pg_xml as xml
 from provisa.compiler import xml_mapping
 from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
@@ -852,9 +852,13 @@ def test_a_passthroughs_datarow_messages_are_not_mapped_as_rows():
 
 def test_a_statement_of_xml_and_money_describes_each_column_as_its_own_type():
     sql = "SELECT xpath('/a', '<a/>'::xml), '$1'::money"
-    assert [column.oid for column in result_casts(sql)] == [143, 790]
-    assert [c.oid for c in result_casts("SELECT p FROM (SELECT '$1'::money AS p) s")] == [790]
-    assert [c.oid for c in result_casts("SELECT p FROM (SELECT '<a/>'::xml AS p) s")] == [142]
+    assert [column.oid for column in statement_casts(ClientStatement(sql))] == [143, 790]
+    assert [
+        c.oid for c in statement_casts(ClientStatement("SELECT p FROM (SELECT '$1'::money AS p) s"))
+    ] == [790]
+    assert [
+        c.oid for c in statement_casts(ClientStatement("SELECT p FROM (SELECT '<a/>'::xml AS p) s"))
+    ] == [142]
 
 
 def test_a_money_column_is_written_as_cash_out_writes_it():

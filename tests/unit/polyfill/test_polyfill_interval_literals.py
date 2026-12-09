@@ -484,9 +484,9 @@ def test_pgwire_reads_an_interval_served_as_text():
     reads it back as the interval it is."""
     from buenavista.core import BVType
 
-    from provisa.pgwire.cast_types import result_casts
+    from provisa.pgwire.cast_types import statement_casts
 
-    (interval,) = result_casts("SELECT '1 day 02:03'::interval AS v") or (None,)
+    (interval,) = statement_casts(ClientStatement("SELECT '1 day 02:03'::interval AS v")) or (None,)
     assert interval is not None and interval.oid == 1186
     assert BVType.TEXT in interval.served_as
     assert interval.of_text is not None

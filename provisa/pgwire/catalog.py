@@ -536,19 +536,21 @@ def _is_string_literal(node) -> bool:
 _NAMED_VALUES = frozenset({"regclass", "regnamespace"})
 
 
-def _pg_types(sql: str, names: list[str]) -> list[str]:
+def _pg_types(statement: ClientStatement, names: list[str]) -> list[str]:
     """Each column's type as PostgreSQL 17 declares it, by position or else by name; "" for one it
-    does not."""
+    does not. Read on the statement's one tree (REQ-913)."""
     from provisa.pgwire.catalog_types import result_types
 
-    declared = result_types(sql)
+    declared = result_types(statement)
     if len(declared) == len(names):
         return [pg_type for _, pg_type in declared]
     by_name = dict(reversed(declared))
     return [by_name.get(name, "") for name in names]
 
 
-def _declared_types(sql: str, names: list[str], served: list[str]) -> list[str]:  # REQ-2167
+def _declared_types(
+    statement: ClientStatement, names: list[str], served: list[str]
+) -> list[str]:  # REQ-2167
     """Each column's type as PostgreSQL 17 declares it where the served value has that type's
     wire form (a catalog column served as text that PostgreSQL declares name keeps its text, sent
     as name); otherwise the type it is served with. Columns pair up by position, or by name where
@@ -556,7 +558,7 @@ def _declared_types(sql: str, names: list[str], served: list[str]) -> list[str]:
     from provisa.pgwire.catalog_types import CATALOG_TYPE_OIDS
     from provisa.pgwire.server import same_wire_form
 
-    pg_types = _pg_types(sql, names)
+    pg_types = _pg_types(statement, names)
     return [
         pg_type
         if pg_type
@@ -862,9 +864,10 @@ def _served_type(oid: int) -> str:
     return entry[-1] if entry is not None else "text"
 
 
-def _as_declared(sql: str, result):
-    """``result`` with its columns of the statement as the client wrote it: a catalog relation's
-    columns are PostgreSQL 17's types, which a view holds as what it can."""
+def _as_declared(statement: ClientStatement, result):
+    """``result`` with its columns of the statement as the client wrote it (read on its one tree,
+    REQ-913): a catalog relation's columns are PostgreSQL 17's types, which a view holds as what it
+    can."""
     from provisa.executor.result import QueryResult
 
     # An engine answered a statement that reads no table: its own column types, no oids.
@@ -873,10 +876,10 @@ def _as_declared(sql: str, result):
     )
     if len(served) != len(result.column_names):
         served = ["text"] * len(result.column_names)
-    col_types = _declared_types(sql, result.column_names, served)
+    col_types = _declared_types(statement, result.column_names, served)
     if not result.rows or all(v is None for row in result.rows for v in row):
         # REQ-2171: a NULL has no form of its own, so it is what PostgreSQL declares it.
-        col_types = [d or c for d, c in zip(_pg_types(sql, result.column_names), col_types)]
+        col_types = [d or c for d, c in zip(_pg_types(statement, result.column_names), col_types)]
     oids = result.column_type_oids or ()
     vectors = [i for i, oid in enumerate(oids) if oid in _VECTOR_OIDS]
     procs = [i for i, oid in enumerate(oids) if oid == _REGPROC_OID]
@@ -955,9 +958,8 @@ def _read_meta(
     sql = statement.text.strip().rstrip(";")
     request = _catalog_request(statement, role_id, state, session)
     # A $N a value was not bound for (Describe of an unbound statement): any value describes it.
-    bare = sql if "$" not in sql else _unbound(statement).text
     try:
-        addressed, asked = address(bare, request)
+        addressed, asked = address(_unbound(statement), request)
     except MetadataFunctionRefused as exc:
         raise PostgresError("0A000", str(exc)) from exc
     if asked is not None:
@@ -969,7 +971,7 @@ def _read_meta(
         return await _execute_plan(plan)
 
     try:
-        return _as_declared(sql, run(read()))
+        return _as_declared(statement, run(read()))
     except Exception as exc:
         answered = postgres_error(exc) or from_engine(exc)
         if answered is not None:

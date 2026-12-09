@@ -41,6 +41,7 @@ from provisa.pgcatalog_core.statements import CATALOG_SCHEMAS, addressed, cte_na
 from provisa.pgwire.catalog_pin import asked_relations, narrow_kinds
 from provisa.pgwire.catalog_server_answers import as_written, input_check, input_failure
 from provisa.pgwire.catalog_types import one_column_function, scalar_function_row
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.ext_surfaces import extension_rows, surface_pg_type_rows
 from provisa.transpiler.metadata_arguments import read_oid_literals, strict_null
 from provisa.transpiler.metadata_facts import CatalogFacts
@@ -187,10 +188,11 @@ def _spelled(node: exp.Expr) -> exp.Expr:
     return node
 
 
-def _read(sql: str) -> exp.Expr:
-    """``sql``'s tree, each array type of ``_ARRAYS_NAMED`` by PostgreSQL's own name of it and each
-    call of ``_SYNTAX_CALLS`` pg_catalog's."""
-    tree = sqlglot.parse_one(sql, read="postgres")
+def _read(statement: ClientStatement) -> exp.Expr:
+    """A copy of ``statement``'s one tree (REQ-913), each array type of ``_ARRAYS_NAMED`` by
+    PostgreSQL's own name of it and each call of ``_SYNTAX_CALLS`` pg_catalog's. A statement that
+    could not be read raises the error it was read with."""
+    tree = statement.required().copy()  # changed in place below: the statement's tree is shared
     for dot in list(tree.find_all(exp.Dot)):
         if isinstance(dot.expression, exp.Anonymous) and dot.this.name.lower() == "pg_catalog":
             if dot.expression.name.lower() in _SYNTAX_CALLS:
@@ -1094,12 +1096,15 @@ def _server_state(tree: exp.Expr, extra: Mapping) -> exp.Expr:
     return tree
 
 
-def address(sql: str, request: CatalogRequest) -> tuple[str, frozenset[str] | None]:
-    """``sql``, a client's statement on PostgreSQL's catalog, as a statement on the meta domain, and
-    the relations it is about where it says (:mod:`provisa.pgwire.catalog_pin`)."""
+def address(
+    statement: ClientStatement, request: CatalogRequest
+) -> tuple[str, frozenset[str] | None]:
+    """``statement``, a client's statement on PostgreSQL's catalog, read on its one tree
+    (REQ-913), as a statement on the meta domain, and the relations it is about where it says
+    (:mod:`provisa.pgwire.catalog_pin`)."""
     token = _ENUMS.set(request.enums)
     try:
-        tree = _read(sql)
+        tree = _read(statement)
         if isinstance(tree, exp.Query):
             # REQ-2204: a result column is named from the statement the client wrote, before any
             # rewrite or the engine's own spelling of a call renames it.
@@ -1123,6 +1128,6 @@ def address(sql: str, request: CatalogRequest) -> tuple[str, frozenset[str] | No
         _ENUMS.reset(token)
 
 
-def addressed_statement(sql: str, request: CatalogRequest) -> str:
-    """``sql`` as :func:`address` writes it."""
-    return address(sql, request)[0]
+def addressed_statement(statement: ClientStatement, request: CatalogRequest) -> str:
+    """``statement`` as :func:`address` writes it."""
+    return address(statement, request)[0]

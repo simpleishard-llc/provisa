@@ -23,6 +23,7 @@ import yaml
 
 from provisa.pgwire.catalog import _declared_types
 from provisa.pgwire.catalog_types import result_types
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.server import _described_oid
 
 pytestmark = pytest.mark.unit
@@ -38,9 +39,9 @@ def _statement(tool: str, statement_id: int) -> str:
 def _described(sql: str, served: dict[str, str] | None = None) -> dict[str, int]:
     """Each column's described OID, the catalog answer serving every column as text unless
     ``served`` names its type."""
-    names = [name for name, _ in result_types(sql)]
+    names = [name for name, _ in result_types(ClientStatement(sql))]
     served_types = [(served or {}).get(name, "text") for name in names]
-    declared = _declared_types(sql, names, served_types)
+    declared = _declared_types(ClientStatement(sql), names, served_types)
     return {name: _described_oid(t) for name, t in zip(names, declared)}
 
 
@@ -62,14 +63,16 @@ def test_a_union_of_one_domain_keeps_the_domain():
         "SELECT t.table_name FROM information_schema.tables t "
         "UNION ALL SELECT v.table_name FROM information_schema.views v"
     )
-    assert result_types(sql) == (("table_name", "information_schema.sql_identifier"),)
+    assert result_types(ClientStatement(sql)) == (
+        ("table_name", "information_schema.sql_identifier"),
+    )
 
 
 def test_a_union_of_a_domain_and_null_is_the_base_type():
     sql = (
         "SELECT c.column_default AS d FROM information_schema.columns c UNION ALL SELECT NULL AS d"
     )
-    assert result_types(sql) == (("d", "character varying"),)
+    assert result_types(ClientStatement(sql)) == (("d", "character varying"),)
 
 
 def test_a_plain_domain_column_is_described_as_its_base_type():
@@ -88,7 +91,7 @@ def test_psqls_trigger_parent_is_regclass(statement_id):
 
 
 def test_current_catalog_is_name():
-    assert [t for _, t in result_types(_statement("metabase", 4))] == ["name"]
+    assert [t for _, t in result_types(ClientStatement(_statement("metabase", 4)))] == ["name"]
     assert list(_described(_statement("metabase", 4)).values()) == [19]
 
 
@@ -108,4 +111,4 @@ def test_grafanas_version_division_is_int4():
     ],
 )
 def test_integer_division_is_the_wider_operands_type(sql, expected):
-    assert result_types(sql) == (("v", expected),)
+    assert result_types(ClientStatement(sql)) == (("v", expected),)

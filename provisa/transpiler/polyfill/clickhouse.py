@@ -1666,7 +1666,7 @@ _UNTYPED_NULL = "Nullable(String)"
 #: The type an untyped NULL column PostgreSQL types is sent as (REQ-2236): one Arrow writes as a
 #: binary, as embedded ClickHouse writes a Nothing, which pgwire reads as a column the engine
 #: could not type (server._UNTYPED_RESULTS) and describes by PostgreSQL's type of the column
-#: (cast_types.result_casts). No ClickHouse type of PostgreSQL's would do in its place: an Array
+#: (cast_types.statement_casts). No ClickHouse type of PostgreSQL's would do in its place: an Array
 #: is never Nullable, and 24.3 has no Variant.
 _DESCRIBED_NULL = "Nullable(FixedString(1))"
 
@@ -1687,7 +1687,7 @@ def _untyped_null(value: exp.Expr) -> bool:
 def _described(given: exp.Expr, said: str, count: int) -> tuple[bool, ...]:
     """For each of a ``count``-column result of ``given`` (the statement as given; ``said`` its
     text), whether pgwire describes it by PostgreSQL's type of its expression: where
-    cast_types.result_casts types it, read as pgwire reads it (server._describe_casts), which
+    cast_types.tree_casts types it, read as pgwire reads it (server._describe_casts), which
     describes no column of a statement whose columns it does not count alike."""
     from provisa.pgwire.cast_types import tree_casts
 

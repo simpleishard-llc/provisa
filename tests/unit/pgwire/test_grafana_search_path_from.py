@@ -33,6 +33,7 @@ from provisa.pgwire.catalog_route import (
     addressed_statement,
     current_request,
 )
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.catalog_types import result_types
 from provisa.transpiler.metadata_facts import catalog_facts
 from provisa.transpiler.transpile import transpile_to_duckdb
@@ -83,29 +84,33 @@ async def _govern_catalog(monkeypatch, sql: str) -> None:
 
 @pytest.mark.parametrize("statement_id", [4, 5, 6, 7, 8])
 def test_grafanas_search_path_reads_no_table_function_on_the_meta_domain(statement_id):
-    addressed = addressed_statement(_statement(statement_id), _REQUEST)
+    addressed = addressed_statement(ClientStatement(_statement(statement_id)), _REQUEST)
     assert "string_to_array" in addressed.lower()
     assert _v006(addressed) == []
 
 
 @pytest.mark.parametrize("statement_id", [4, 5, 6, 7, 8])
 def test_grafanas_search_path_statement_is_described(statement_id):
-    names = [name for name, _ in result_types(_statement(statement_id))]
+    names = [name for name, _ in result_types(ClientStatement(_statement(statement_id)))]
     assert names == (["table"] if statement_id == 4 else ["column", "type"])
 
 
 async def test_the_search_path_subquery_clears_governance_on_a_catalog_statement(monkeypatch):
     with pytest.raises(_Routed):
-        await _govern_catalog(monkeypatch, addressed_statement(_OVER_ORDERS, _REQUEST))
+        await _govern_catalog(
+            monkeypatch, addressed_statement(ClientStatement(_OVER_ORDERS), _REQUEST)
+        )
 
 
 def test_the_search_path_is_read_as_postgresql_reads_it():
     # PostgreSQL: one row per search-path entry, "$user" the session user.
     addressed = addressed_statement(
-        "SELECT CASE WHEN trim(s[i]) = '\"$user\"' THEN 'analyst' ELSE trim(s[i]) END AS e "
-        "FROM generate_series(array_lower(string_to_array(current_setting('search_path'),','),1), "
-        "array_upper(string_to_array(current_setting('search_path'),','),1)) as i, "
-        "string_to_array(current_setting('search_path'),',') s ORDER BY i",
+        ClientStatement(
+            "SELECT CASE WHEN trim(s[i]) = '\"$user\"' THEN 'analyst' ELSE trim(s[i]) END AS e "
+            "FROM generate_series(array_lower(string_to_array(current_setting('search_path'),','),1), "
+            "array_upper(string_to_array(current_setting('search_path'),','),1)) as i, "
+            "string_to_array(current_setting('search_path'),',') s ORDER BY i"
+        ),
         _REQUEST,
     )
     written = transpile_to_duckdb(addressed, generated=False)
@@ -122,7 +127,7 @@ def test_the_search_path_is_read_as_postgresql_reads_it():
     ],
 )
 def test_a_scalar_function_in_from_is_one_row_named_as_postgresql_names_it(from_item, column):
-    addressed = addressed_statement(f"SELECT * FROM {from_item}", _REQUEST)
+    addressed = addressed_statement(ClientStatement(f"SELECT * FROM {from_item}"), _REQUEST)
     written = transpile_to_duckdb(addressed, generated=False)
     answered = duckdb.connect().execute(written)
     assert [d[0] for d in answered.description] == [column]
@@ -141,7 +146,9 @@ def test_a_scalar_function_in_from_is_one_row_named_as_postgresql_names_it(from_
 async def test_a_table_function_that_is_not_postgresqls_scalar_is_still_refused(
     monkeypatch, from_item
 ):
-    addressed = addressed_statement(f"SELECT o.id FROM sales.orders o, {from_item}", _REQUEST)
+    addressed = addressed_statement(
+        ClientStatement(f"SELECT o.id FROM sales.orders o, {from_item}"), _REQUEST
+    )
     assert _v006(addressed)
     with pytest.raises(PermissionError, match="V006"):
         await _govern_catalog(monkeypatch, addressed)
