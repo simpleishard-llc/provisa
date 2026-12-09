@@ -44,6 +44,8 @@ _TABLES = (
     # What registering an accepted relationship reads and writes besides.
     "glossary_terms",
     "glossary_term_refs",
+    # REQ-2385: the glossary graph reads value refs beside the column refs.
+    "glossary_term_value_refs",
     "glossary_term_domains",
     "glossary_term_edges",
     "glossary_term_experts",

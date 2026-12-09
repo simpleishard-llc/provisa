@@ -20,6 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.executor.result import QueryResult
 from tests.helpers import (
     engine_plan,
@@ -224,12 +226,12 @@ class TestBuildRefreshSQL:
         monkeypatch.setattr(app, "state", SimpleNamespace(roles={}, view_sql_map={}))
         monkeypatch.setattr(_pipeline, "_govern_and_route", _govern_and_route)
         monkeypatch.setattr(query_residency, "prepare_engine_residency", _residency)
-        was = process_region._region
+        was = launch_state()
         try:
             process_region.bind_launch(platform, requested="eu")
             sql = await _build_refresh_sql(mv, _FakeEngine())
         finally:
-            process_region._region = was
+            restore_launch(was)
         assert sql.sql() == "SELECT id FROM orders WHERE region = 'eu' AND team = NULL"
 
     async def test_a_join_views_build_is_its_semantic_join_through_the_pipeline(

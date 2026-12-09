@@ -21,6 +21,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.api import app
 
 _PLATFORM = {
@@ -36,7 +38,7 @@ def node(monkeypatch):
     """A node of ``region`` (None: no platform regions) with a model selecting ``selected``."""
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     bound: list[tuple[str, str]] = []
 
     async def _bind(org_id, env, *, initialise):
@@ -46,7 +48,7 @@ def node(monkeypatch):
 
     def make(region: str | None, selected: list[str]) -> list:
         if region is None:
-            process_region._region = was
+            restore_launch(was)
         else:
             process_region.bind_launch(_PLATFORM, requested=region)
 
@@ -64,7 +66,7 @@ def node(monkeypatch):
         return bound
 
     yield make
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.mark.asyncio

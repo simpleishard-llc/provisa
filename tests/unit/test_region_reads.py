@@ -23,6 +23,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from sqlalchemy import create_engine as sa_create_engine
 
 from provisa.core.database import Database
@@ -53,11 +55,10 @@ def _launch_in(region: str) -> None:
 @pytest.fixture
 def launched():
     """The process's launch is restored after the test: a test launches it in a calling region."""
-    from provisa.core import process_region
 
-    was, regions = process_region._region, process_region._platform_regions
+    was = launch_state()
     yield _launch_in
-    process_region._region, process_region._platform_regions = was, regions
+    restore_launch(was)
 
 
 @pytest.fixture
@@ -370,14 +371,14 @@ async def test_a_table_kept_in_another_region_is_read_where_that_region_reads_it
     registry = OrgRegistry()
     registry.set("acme", OrgRuntime(org_id="acme"))
     monkeypatch.setattr(app_mod.state, "org_registry", registry)
-    was = process_region._region
+    was = launch_state()
     org = set_current_org("acme")  # acme's routes, published with acme bound (REQ-1266)
     try:
         process_region.bind_launch(platform, requested="us")
         routes = await replica_routes(state)
     finally:
         reset_current_org(org)
-        process_region._region = was
+        restore_launch(was)
     sql = 'SELECT "o"."id" FROM "src"."public"."orders" AS "o"'
     if routed:
         from provisa.federation.replica_address import replica_table_name
@@ -588,11 +589,10 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, monkeypatch
+    eu_state, control_plane, launched
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
-    from provisa.core import process_region
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import registry_marking
     from provisa.federation.query_residency import read_home_view
@@ -619,7 +619,10 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):
             await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
-        monkeypatch.setattr(process_region, "_region", "eu")  # the eu node's event loop builds it
+        # The eu node's event loop builds it. Bound through ``launched``, which restores the
+        # session's launch: a monkeypatch here would be undone after ``launched`` (the autouse
+        # fixtures set monkeypatch up first) and leave the process in us for later tests.
+        launched("eu")
         built = registry_marking(MVRegistry(), control_plane.org(), eu_state)(mv)
         await built(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")

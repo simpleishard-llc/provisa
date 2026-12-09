@@ -31,6 +31,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import EU_US
+
 from provisa.core.models import Column, Source, SourceType, Table
 from provisa.core.operator_floor import floor_setting
 from provisa.core.replicate import (
@@ -394,12 +396,11 @@ async def no_synthetic_tables(_conn):
     return {}
 
 
-async def test_a_table_kept_in_another_region_is_not_reconciled_here(monkeypatch):
+async def test_a_table_kept_in_another_region_is_not_reconciled_here(monkeypatch, region_launch):
     """REQ-1922: a table naming another region has its replica there, never here. The landed-table
     reconcile (``landing_worklist``) creates each table it lists at this region's replica address,
     so a table kept elsewhere listed here came back as an empty copy right after this region's own
     copy was retired and dropped (test_region_retire_e2e)."""
-    from provisa.core import process_region
     from provisa.federation import replica_routing
 
     def _reg(table_id: int, table_name: str, region: str | None) -> dict:
@@ -437,6 +438,6 @@ async def test_a_table_kept_in_another_region_is_not_reconciled_here(monkeypatch
         return registry
 
     monkeypatch.setattr(replica_routing, "_registry", _registry)
-    monkeypatch.setattr(process_region, "_region", "us")
+    region_launch(EU_US, requested="us")
     worklist = await replica_routing.landing_worklist(_ENGINE, None)
     assert [entry[2] for entry in worklist] == ["everywhere", "in_us"]

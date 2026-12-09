@@ -119,7 +119,7 @@ def replica_table_name(
         return _bounded(f"{joined}__for_{for_region}".lower(), whole, always=True)
     name = joined.lower()
     if name != joined:
-        name = f"{name}__{_digest(joined)}"
+        name = _with_digest(name, joined)
     return _bounded(name, joined)
 
 
@@ -127,11 +127,16 @@ def _bounded(name: str, whole: str, *, always: bool = False) -> str:
     """``name`` within PostgreSQL's identifier limit: over it, its head and a digest of ``whole``.
     ``always`` ends it in that digest whatever its length."""
     if always:
-        name = f"{name}__{_digest(whole)}"
+        name = _with_digest(name, whole)
     if len(name.encode()) <= _MAX_NAME_BYTES:
         return name
     head = name.encode()[: _MAX_NAME_BYTES - _DIGEST_CHARS - 2].decode(errors="ignore")
-    return f"{head}__{_digest(whole)}"
+    return _with_digest(head, whole)
+
+
+def _with_digest(name: str, whole: str) -> str:
+    """``name`` ended in a digest of ``whole``."""
+    return f"{name}__{_digest(whole)}"
 
 
 def _digest(joined: str) -> str:

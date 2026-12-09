@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from sqlalchemy import insert
 
 from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
@@ -32,10 +34,10 @@ _REGIONS = {
 def node_in_us():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(_REGIONS, requested="us")
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 class _Backend:

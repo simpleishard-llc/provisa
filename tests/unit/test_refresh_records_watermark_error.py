@@ -103,9 +103,11 @@ def entity_refresh(monkeypatch):
 
     token = current_org.set("acme")
     built: list[str] = []
+    # REQ-2281 (amended 2026-12-08): the tables whose change refreshes the entity, its sources'
+    # and its alias lists' (``EntityPlan.signalled``).
     plan = SimpleNamespace(
         entity=SimpleNamespace(name="party"),
-        grounded=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
+        signalled=[SimpleNamespace(domain_id="d1"), SimpleNamespace(domain_id="d2")],
     )
     edge_plan = SimpleNamespace(declared=[SimpleNamespace(domain_id="e1")])
 

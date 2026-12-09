@@ -46,10 +46,9 @@ def _served(monkeypatch):
 
 
 @pytest.fixture
-async def two_domains(plane, monkeypatch):  # noqa: F811  (the fixture imported above)
+async def two_domains(plane, monkeypatch, region_launch):  # noqa: F811  (the fixture imported above)
     """``orders`` (a physical table) and ``sales_view`` (a view) in sales; a caller with the
     registering rights in finance only, and one with them in both domains."""
-    from provisa.core import process_region
     from provisa.core.models import Column, Table
     from provisa.core.repositories import table as table_repo
 
@@ -66,8 +65,7 @@ async def two_domains(plane, monkeypatch):  # noqa: F811  (the fixture imported 
     }
     monkeypatch.setattr(appmod.state, "roles", roles, raising=False)
     # A platform that declares no regions.
-    monkeypatch.setattr(process_region, "_region", process_region.DEFAULT_REGION)
-    monkeypatch.setattr(process_region, "_platform_regions", ())
+    region_launch({}, requested=None)
     async with plane.db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="__derived__", type="postgresql"))
         # The view reads no governed table, so the view gate's read half passes for any caller

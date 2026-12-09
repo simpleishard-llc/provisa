@@ -376,9 +376,8 @@ async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[
     return demos
 
 
-_DESCRIPTION = (
-    "Prepare every demo template for the demo image, or open every demo in it (REQ-2006)."
-)
+# REQ-2006
+_DESCRIPTION = "Prepare every demo template for the demo image, or open every demo in it."
 
 
 def main(argv: list[str] | None = None) -> int:

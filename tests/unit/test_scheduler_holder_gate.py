@@ -20,6 +20,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.scheduler import executor
 from provisa.scheduler.executor import PER_WORKER_JOB_IDS, BackgroundJobExecutor
 from provisa.scheduler.holder import Holders, SchedulerHolder
@@ -248,7 +250,7 @@ def test_a_nodes_region_claim_is_its_regions_and_with_no_regions_the_deployments
         if region
         else None
     )
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(platform, requested=region)
     url = control_plane.url
     monkeypatch.setattr(
@@ -268,7 +270,7 @@ def test_a_nodes_region_claim_is_its_regions_and_with_no_regions_the_deployments
             assert holders.region._scope == scope
             assert holders.deployment.holds() and holders.region.holds()
     finally:
-        process_region._region = was
+        restore_launch(was)
         if state._region_holder is not state._scheduler_holder:
             state._region_holder.close()
         state._scheduler_holder.close()
