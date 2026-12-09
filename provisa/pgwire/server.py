@@ -327,6 +327,13 @@ def _refuse_bad_syntax(statement: ClientStatement) -> None:
         raise StatementSyntaxError(f"syntax error: {str(error).splitlines()[0]}") from error
 
 
+def _arrived_statement(parsed: dict[str, ClientStatement], sql: str) -> ClientStatement:
+    """The statement ``sql`` as it arrived (REQ-913): a prepared statement's, read at its Parse
+    and held in ``parsed``; any other (a Query's, a DECLARE's) arrives here, and is read here."""
+    held = parsed.get(sql)
+    return ClientStatement(sql.strip()) if held is None else held
+
+
 def _refuse_wrong_parameter_count(ctx: BVContext, payload: bytes) -> None:
     portal_end = payload.index(0)
     stmt_end = payload.index(0, portal_end + 1)
@@ -337,7 +344,7 @@ def _refuse_wrong_parameter_count(ctx: BVContext, payload: bytes) -> None:
     (num_formats,) = struct.unpack("!h", payload[stmt_end + 1 : stmt_end + 3])
     at = stmt_end + 3 + 2 * num_formats
     (supplied,) = struct.unpack("!h", payload[at : at + 2])
-    statement = cast(ProvisaSession, ctx.session)._arrived(sql)
+    statement = _arrived_statement(cast(ProvisaSession, ctx.session).parsed, sql)
     required = max(len(param_oids), placeholder_count(statement))
     if supplied != required:
         raise BindParameterCountError(
@@ -2353,10 +2360,8 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             reset_zone(zone)
 
     def _arrived(self, sql: str) -> ClientStatement:
-        """The statement ``sql`` as it arrived (REQ-913): a prepared statement's, read at its
-        Parse; any other (a Query's, a DECLARE's) arrives here, and is read here."""
-        held = self.parsed.get(sql)
-        return ClientStatement(sql.strip()) if held is None else held
+        """The statement ``sql`` as it arrived (REQ-913), read from this session's held reads."""
+        return _arrived_statement(self.parsed, sql)
 
     def describe_sql(self, sql: str, params=None) -> BVQueryResult:
         """Describe(Statement) (REQ-589, amended 2026-10-01): the statement is governed through
