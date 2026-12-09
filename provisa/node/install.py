@@ -340,7 +340,7 @@ def ensure_installed(
     expected_hash: str | None,
     registries: Sequence[Resolved],
     runtime_executable: Path,
-    cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: Runner = run_command,
@@ -361,7 +361,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=_dependencies,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES[runtime],
     )

@@ -112,6 +112,43 @@ def test_an_in_process_engines_identity_is_written_in_the_orgs_folder(two_orgs, 
     _each_in_its_own([engine_identity._private[org] for org in ORGS], two_orgs)
 
 
+def test_each_orgs_code_bundle_is_installed_in_its_own_folder(two_orgs, bind_org, monkeypatch):
+    """REQ-2323: an org's installed code bundle is the org's, in its folder (this node's subtree),
+    never the machine-wide runtime cache; the runtimes it uses stay machine-wide (REQ-1992)."""
+    from provisa.codesource import install, source
+    from provisa.core import package_registries
+    from provisa.runtime_deps.pgwire_bundles import default_cache_root
+
+    async def no_registries(admin_db, org_id):
+        return []
+
+    monkeypatch.setattr(package_registries, "resolved", no_registries)
+    state = SimpleNamespace(admin_db=None, udf_egress_allowlist=[])
+
+    def fetch(dest: Path) -> Path:
+        dest.mkdir(parents=True)
+        (dest / "main.py").write_text("def orders():\n    return []\n")
+        return dest
+
+    installed: list[Path] = []
+    for org in ORGS:
+        bind_org(org)
+        ctx = asyncio.run(source.context_for(state))
+        assert ctx.cache_root == default_cache_root()  # runtimes and packages: machine-wide
+        got = install.ensure_installed(
+            source_id="orders-src",
+            runtime="python",
+            fetch=fetch,
+            install=lambda root: None,
+            expected_hash=None,
+            bundles=ctx.bundles,
+        )
+        assert (got.path / "main.py").is_file()
+        assert not _under(got.path, default_cache_root())
+        installed.append(got.path)
+    _each_in_its_own(installed, two_orgs)
+
+
 # --- no module calls the system temporary directory ------------------------------------------
 
 #: The packages REQ-2323 names: code sources (worker, remote, installs, image builds), each

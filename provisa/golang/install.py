@@ -256,6 +256,7 @@ def ensure_installed(
     go: Path,
     reader_binary: Path,
     cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: GoRunner = run_go,
@@ -282,7 +283,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=install,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES,
     )

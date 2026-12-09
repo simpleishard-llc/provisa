@@ -51,7 +51,7 @@ def _join(source_id: str, cache: Path) -> Prepared:
     # A module fixture joins it, before the per-test binding: the deployment org is bound and its
     # folder made ready here, where the install's and reader's scratch go (REQ-2323).
     with deployment_org_on_this_node():
-        ctx = Context(cache, [], [], cast(Any, None), app_mod.state.org_id)
+        ctx = Context(cache, [], [], cast(Any, None), app_mod.state.org_id, cache / "code-bundles")
         return LANGUAGES["rust"].prepare()(
             source_id, config, DirectoryCode(str(FIXTURE)), None, ctx
         )

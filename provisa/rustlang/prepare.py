@@ -57,6 +57,7 @@ def prepare(
         toolchain=toolchain,
         reader_binary=reader,
         cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
     manifest = read_code(

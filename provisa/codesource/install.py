@@ -16,6 +16,11 @@ A language adds its own package reference (an npm package, a PyPI wheel) and its
 install; :func:`ensure_installed` takes both as callables. The content hash is what a source
 records: a later install that finds other content is refused, naming both hashes.
 
+REQ-2323: an org's installed bundle is the org's, kept in its folder (:func:`org_bundles`); the
+runtimes and dependency packages it uses stay machine-wide (REQ-1992). Only a bundle of no org's --
+Provisa's own connector, a project built from the command line -- is kept in the machine-wide
+cache (:func:`install_root`).
+
 Credentials come from the organisation's package registries only (core/package_registries). A
 Git host's token is given to the fetch for that host and to nothing else. A registry's certificate
 authority (REQ-2088) is trusted beside the publicly trusted ones, by the fetches made through that
@@ -360,7 +365,18 @@ def place_lockfile(root: Path, lockfile: Lockfile, allowed: Sequence[str]) -> No
 
 
 def install_root(cache_root: Path) -> Path:
+    """Where a bundle of no org's is installed: Provisa's own connector, or a project built from
+    the command line. An org's code is never installed here (:func:`org_bundles`)."""
     return cache_root / "code-bundles"
+
+
+def org_bundles(org_id: str) -> Path:
+    """REQ-2323: where an org's code bundles are installed -- in this node's own subtree of the
+    org's folder, since an install links to this machine's runtimes (a Python environment's
+    interpreter)."""
+    from provisa.core import org_files
+
+    return org_files.node_path("code-bundles", org_id=org_id)
 
 
 def ensure_installed(
@@ -370,13 +386,13 @@ def ensure_installed(
     fetch: Callable[[Path], Path],
     install: Callable[[Path], None],
     expected_hash: str | None,
-    cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     lockfiles: Sequence[str] = (),
     usable: Callable[[Path], bool] | None = None,
 ) -> Installed:
-    """The source's bundle, installed and cached under ``<cache_root>/code-bundles/<runtime>/
-    <content hash>/``. A complete install already cached is used as it is: one marked installed
+    """The source's bundle, installed and cached under ``<bundles>/<runtime>/<content hash>/``
+    (an org's :func:`org_bundles`). A complete install already cached is used as it is: one marked installed
     and, where the runtime gives ``usable``, that it holds true of. The cache outlives what an
     install links to (a Python environment's interpreter, in a container made again), so one
     marked but no longer usable is installed again in its place.
@@ -387,7 +403,7 @@ def ensure_installed(
     found is then the one to record. Content whose hash is not the recorded one is refused by the
     source's name and both hashes. ``lockfile``, given beside the reference, is put into the code
     (one of the language's ``lockfiles``) before the hash is taken."""
-    base = install_root(cache_root) / runtime
+    base = bundles / runtime
     base.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".staging-", dir=base))
     try:

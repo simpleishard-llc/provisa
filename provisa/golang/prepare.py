@@ -53,6 +53,7 @@ def prepare(
         go=go,
         reader_binary=reader,
         cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
     from provisa.core import org_files

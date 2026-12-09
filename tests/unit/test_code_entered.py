@@ -152,7 +152,7 @@ def test_entered_code_is_installed_and_its_hash_recorded_on_the_uploads_path(lan
         fetch=lambda dest: _unpacked(upload, dest),
         install=lambda root: None,
         expected_hash=None,
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
     )
     assert installed.content_hash == content_hash(_unpacked(upload, tmp_path / "again"))
     # Saved, the recorded hash holds it: the same text is accepted, an edited one refused.
@@ -162,7 +162,7 @@ def test_entered_code_is_installed_and_its_hash_recorded_on_the_uploads_path(lan
         fetch=lambda dest: _unpacked(upload, dest),
         install=lambda root: None,
         expected_hash=installed.content_hash,
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
     )
     edited = entered.code_of(
         LANGUAGES[language], {**_mapping(language)["code"], "source": CODE[language] + "//\n"}
@@ -174,7 +174,7 @@ def test_entered_code_is_installed_and_its_hash_recorded_on_the_uploads_path(lan
             fetch=lambda dest: _unpacked(edited, dest),
             install=lambda root: None,
             expected_hash=installed.content_hash,
-            cache_root=tmp_path / "cache",
+            bundles=tmp_path / "cache" / "code-bundles",
         )
     assert refused.value.code == "codesource.content_changed"
 
