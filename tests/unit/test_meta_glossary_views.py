@@ -33,6 +33,9 @@ CREATE TABLE glossary_terms (
     tenant_id TEXT);
 CREATE TABLE glossary_term_refs (
     id TEXT PRIMARY KEY, term_id TEXT, table_id INTEGER, column_name TEXT, tenant_id TEXT);
+CREATE TABLE glossary_term_value_refs (
+    id INTEGER PRIMARY KEY, term_id TEXT, table_id INTEGER, column_name TEXT, value TEXT,
+    tenant_id TEXT);
 CREATE TABLE relationships (
     id TEXT PRIMARY KEY, source_table_id INTEGER, target_table_id INTEGER,
     same_entity BOOLEAN NOT NULL DEFAULT 0, tenant_id TEXT, retired BOOLEAN NOT NULL DEFAULT 0);

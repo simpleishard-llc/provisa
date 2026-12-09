@@ -42,6 +42,8 @@ _TABLES = (
     "relationship_candidates",
     "glossary_terms",
     "glossary_term_refs",
+    # REQ-2385: the glossary graph reads value refs beside the column refs.
+    "glossary_term_value_refs",
     # REQ-1159: a term's domains include those of the commands whose output columns it means.
     "tracked_functions",
     "tracked_webhooks",
