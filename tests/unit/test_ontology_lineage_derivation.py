@@ -167,15 +167,17 @@ async def test_a_view_joining_grounded_tables_traces_each_column_to_its_own_tabl
             conn,
             _view(
                 "view_order_regions",
-                'SELECT o.order_id, o.channel, c.region FROM "shop"."orders" AS o '
+                "SELECT o.order_id AS sale_id, o.channel AS sales_channel, c.region AS customer_area "
+                'FROM "shop"."orders" AS o '
                 'JOIN "shop"."customers" AS c ON c.id = o.customer_id',
-                [_col("order_id", "integer"), _col("channel"), _col("region")],
+                [_col("sale_id", "integer"), _col("sales_channel"), _col("customer_area")],
             ),
         )
+        # renamed on the way, each column is still its own table's
         assert await _refs(conn, view) == {
-            "order_id": by_order["order_id"],
-            "channel": by_order["channel"],
-            "region": by_customer["region"],
+            "sale_id": by_order["order_id"],
+            "sales_channel": by_order["channel"],
+            "customer_area": by_customer["region"],
         }
         assert await _terms(conn) == before
 
