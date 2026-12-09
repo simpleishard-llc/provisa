@@ -43734,6 +43734,7 @@
   - provisa-ui/src/components/admin/OrgsTab.tsx
   - provisa-ui/src/pages/TeamPage.tsx
   tests:
+  - tests/integration/test_org_deletion_e2e.py
   - tests/integration/test_org_lifecycle.py
   - provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx
   scenario: 'Given an org with a provisioned schema and members
@@ -43927,6 +43928,7 @@
   - provisa/api/admin/roles_router.py
   - provisa/core/org_membership.py
   tests:
+  - tests/unit/test_platform_admin_recovery_grant.py
   - tests/integration/test_org_lifecycle.py
   scenario: 'Given an org whose only org_admin is unreachable
 
@@ -77102,6 +77104,9 @@
     And a query passing one is rejected by validation
 
     '
+  tests:
+  - tests/unit/test_object_relationship_no_collection_args.py
+
 - id: REQ-452
   status: superseded
   group: 10. UI & Admin Surfaces
