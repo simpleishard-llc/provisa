@@ -1683,7 +1683,11 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
     except glossary_repo.TermIsProperty as exc:
         tables = ", ".join(declaring[exc.term])
         raise ValueError(f"table {tables} cannot have a class term: {exc}") from exc
-    except (glossary_repo.TableHasNoPrimaryKey, TableInIdentity) as exc:
+    except (
+        glossary_repo.TableHasNoPrimaryKey,
+        glossary_repo.TableExcludedFromOntology,  # REQ-2141 (amended 2026-12-08)
+        TableInIdentity,
+    ) as exc:
         raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 

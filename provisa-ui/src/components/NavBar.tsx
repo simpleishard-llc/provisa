@@ -29,6 +29,7 @@ import { WhatsNewModal } from "./WhatsNewModal";
 import { RELEASE_NOTES } from "../lib/releaseNotes";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { NavBarDomainList } from "./NavBarDomainList";
+import { isOntologyExcludedDomain } from "../lib/internalDomains";
 import { useSubnavExtraSlot } from "../context/subnavExtraSlot";
 import { RoutePageHelp } from "./RoutePageHelp";
 import { useAuth } from "../context/AuthContext";
@@ -216,8 +217,15 @@ export function NavBar() {
   // products offered, those outside the role included, with their own selection; every other
   // page lists the domains the active roles reach.
   const onProductsPage = location.pathname === "/data-products";
-  const domains = onProductsPage ? productDomains : roleDomains;
-  const checkedDomains = onProductsPage ? checkedProductDomains : checkedRoleDomains;
+  // REQ-2141 (amended 2026-12-08): meta, ontology and ops are not part of the ontology, so the
+  // Context pages' picker offers none of them; every other page keeps the whole System group.
+  const onContextPage = location.pathname.startsWith("/context/");
+  const offered = onProductsPage ? productDomains : roleDomains;
+  const domains = onContextPage ? offered.filter((d) => !isOntologyExcludedDomain(d)) : offered;
+  const offeredChecked = onProductsPage ? checkedProductDomains : checkedRoleDomains;
+  const checkedDomains = onContextPage
+    ? new Set([...offeredChecked].filter((d) => !isOntologyExcludedDomain(d)))
+    : offeredChecked;
   const toggleDomain = onProductsPage ? toggleProductDomain : toggleRoleDomain;
 
   function toggleGroup(id: string) {

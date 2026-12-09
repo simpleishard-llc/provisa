@@ -1197,6 +1197,8 @@ async def move_ref(request: Request) -> dict:
             raise ApiError(409, exc.code, str(exc), columns=exc.columns) from exc
         except TermTagRefused as exc:
             raise ApiError(409, exc.code, str(exc), **exc.params) from exc
+        except glossary_repo.TableExcludedFromOntology as exc:  # REQ-2141 (amended 2026-12-08)
+            raise ApiError(400, exc.code, str(exc), table=exc.table, domain=exc.domain) from exc
         except glossary_repo.TermIsClass as exc:
             from provisa.api.admin.read_rights import reader_for_request, told_glossary_refusal
 
@@ -1675,6 +1677,8 @@ async def ground_term_table(
         ) from exc
     except glossary_repo.TableHasNoPrimaryKey as exc:
         raise ApiError(400, "glossary.table_no_primary_key", str(exc), table=exc.table) from exc
+    except glossary_repo.TableExcludedFromOntology as exc:  # REQ-2141 (amended 2026-12-08)
+        raise ApiError(400, exc.code, str(exc), table=exc.table, domain=exc.domain) from exc
     except glossary_repo.TermIsProperty as exc:
         from provisa.api.admin.read_rights import reader_for_request, told_glossary_refusal
 
