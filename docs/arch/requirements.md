@@ -27526,7 +27526,7 @@ Split 2026-11-27 from [REQ-1264](#REQ-1264) (Seeded break-glass platform admin a
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-1299](#REQ-1299) (Never zero platform admins) after verification. These are the rules of [REQ-1299](#REQ-1299) not yet delivered, and [REQ-1299](#REQ-1299)'s text governs their detail. Revoking platform_admin from its last holder is refused. Disabling the last holder's account is refused. While only one platform admin exists, the admin overview and the health endpoint show a standing single-administrator warning. A host-side command grants platform_admin to a named user for recovery.
+Split 2026-11-27 from [REQ-1299](#REQ-1299) (Never zero platform admins) after verification. These are the rules of [REQ-1299](#REQ-1299) not yet delivered, and [REQ-1299](#REQ-1299)'s text governs their detail. Revoking platform_admin from its last holder is refused. Disabling the last holder's account is refused. While only one platform admin exists, the admin overview and the health endpoint show a standing single-administrator warning. A host-side command grants platform_admin to a named user for recovery. (Amended 2026-12-09, lead, recommended options accepted) The overview warning is shown to holders of cross_org, who can act on it; the health endpoint's warning names no holder, since it needs no login. An expiry on the last holder's grant is refused like a revoke, so an expiring grant cannot lapse to zero. The host grant writes the root audit trail entry and no effective rows.
 
 **Code:** —
 
