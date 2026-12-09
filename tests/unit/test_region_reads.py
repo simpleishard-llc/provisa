@@ -588,11 +588,10 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, monkeypatch
+    eu_state, control_plane, launched
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
-    from provisa.core import process_region
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import registry_marking
     from provisa.federation.query_residency import read_home_view
@@ -619,7 +618,10 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):
             await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
-        monkeypatch.setattr(process_region, "_region", "eu")  # the eu node's event loop builds it
+        # The eu node's event loop builds it. Bound through ``launched``, which restores the
+        # session's launch: a monkeypatch here would be undone after ``launched`` (the autouse
+        # fixtures set monkeypatch up first) and leave the process in us for later tests.
+        launched("eu")
         built = registry_marking(MVRegistry(), control_plane.org(), eu_state)(mv)
         await built(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")

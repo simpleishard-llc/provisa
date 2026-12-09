@@ -769,6 +769,7 @@ async def test_a_calling_regions_replica_stays_while_its_table_is_homed_here_the
             store="s",
             next_refresh_at=None,
             now=datetime.now(UTC),
+            kept_for_good=False,  # orders declares no cache_ttl of -1 (REQ-2031)
         )
     assert us in await drop_retired(model.state, BuildLocks(model.url), ORG)
     assert replica_table_name(*key[:3], for_region="us") in model.store.dropped

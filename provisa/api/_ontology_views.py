@@ -47,6 +47,7 @@ ONTOLOGY_BASE_TABLE: dict[str, str | None] = {
 #: table) and
 #: ``conducting_edges`` (a, b, hop). Read after ``WITH RECURSIVE``; it ends with a comma.
 #: REQ-2281 rule 2: only confirmed edges conduct.
+#: REQ-2385: a value ref (glossary_term_value_refs) roots its term, as a column ref does.
 GROUNDING_EDGES_CTES = """in_service AS (
             SELECT id FROM glossary_terms
             WHERE retired = FALSE AND deprecated = FALSE AND deprecation_asserted = FALSE
@@ -56,7 +57,7 @@ GROUNDING_EDGES_CTES = """in_service AS (
             FROM (SELECT term_id FROM glossary_term_refs
                   UNION
                   SELECT class_term_id FROM registered_tables WHERE class_term_id IS NOT NULL
-                  -- REQ-2385: a value ref is data for its term, as a column ref is.
+                  -- a value ref is data for its term, as a column ref is.
                   UNION
                   SELECT term_id FROM glossary_term_value_refs) r
             JOIN in_service s ON s.id = r.term_id
