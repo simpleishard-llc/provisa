@@ -152,6 +152,7 @@ const salesMetric: Metric = {
   term: null,
   dimensions: [],
   domains: ["sales"],
+  owners: [],
 };
 const reportingMetric: Metric = {
   name: "shipment_count",
@@ -164,6 +165,7 @@ const reportingMetric: Metric = {
   term: null,
   dimensions: [],
   domains: ["reporting"],
+  owners: [],
 };
 // REQ-1319 (amended 2026-12-04): a hand-authored metric's domains are derived from the tables it
 // reads, like any metric's: one reading a sales and a reporting table is in both.
@@ -178,6 +180,7 @@ const acrossMetric: Metric = {
   term: null,
   dimensions: [],
   domains: ["reporting", "sales"],
+  owners: [],
 };
 const reportingHandAuthored: Metric = {
   name: "carrier_count",
@@ -190,6 +193,7 @@ const reportingHandAuthored: Metric = {
   term: null,
   dimensions: [],
   domains: ["reporting"],
+  owners: [],
 };
 
 vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
