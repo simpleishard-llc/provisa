@@ -80,6 +80,13 @@
         48185346663
       ],
       "reason": "cypher golden e2e#1 recaptured after the bare-node WHERE prune (fix/r517-fs6-cypher-golden, test fixture only): test_cypher_golden_sql, test_ephemeral_golden, test_cypher_unlabelled_node_value"
+    },
+    "b6c126d5a28a3ecabfb7e5afadd1084267cab777": {
+      "tested_sha": "b6c126d5a28a3ecabfb7e5afadd1084267cab777",
+      "runs": [
+        48208816624
+      ],
+      "reason": "release notes drop a requirement-id scope in any case (fix/r517-notes-req-scope): test_gen_release_notes, test_release*"
     }
   }
 }
