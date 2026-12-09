@@ -5,9 +5,11 @@
 # Ubuntu runner -- Docker and systemd, nothing of Provisa's -- scripts/install-host.sh runs as a
 # user runs it, under sudo, on this run's own release assets: the provisa wheel, provisa_notebook,
 # provisa_duckdb_ext, the Trino plugin tarball and the amd64 core images (Zaychik), the files it
-# takes from a release. It ends with its own health check (Provisa a systemd service, Trino its
-# federation engine, PostgreSQL, MinIO and Zaychik healthy beside it). The smoke
-# checks (tests/smoke/test_main_is_startable.py) then run against that installed host: one known
+# takes from a release. Its Python packages come from a pip index on the runner holding the run's
+# own wheels, each checked against its recorded SHA-256, and the third-party wheels they need;
+# nothing is installed from PyPI (REQ-1989, amended 2026-12-08). It ends with its own health
+# check (Provisa a systemd service, Trino its federation engine, PostgreSQL, MinIO and Zaychik
+# healthy beside it). The smoke checks (tests/smoke/test_main_is_startable.py) then run against that installed host: one known
 # query through each front door, a read from each default source, a restricted role getting less.
 #
 # One leg of the release, called by build-dmg.yml after the legs that build those assets. A dry
@@ -57,55 +59,61 @@ defaults:
     shell: bash
 
 jobs:
-  install-host:
-    name: install-host.sh on a clean Ubuntu host, then the smoke checks
+  # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the install takes the run's own wheels
+  # from a pip index on the runner and nothing from PyPI. This job checks each wheel the run built
+  # against the SHA-256 its build job recorded, fetches once the third-party wheels they need (and
+  # the DuckDB extension wheels the installed service stages at first start, as its own code names
+  # them), and lays them out as that index with its own SHA256SUMS. On a runner of its own, so the
+  # install host stays clean of everything but install-host.sh's own work.
+  local-pip-index:
+    name: The run's own wheels as a local pip index
     if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
-    # The install (a Python environment from PyPI, the Trino image) and the smoke check each take
-    # minutes; without a limit a run that stops making progress held its runner for six hours.
-    timeout-minutes: 60
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
       # The run's own artifacts when build-dmg.yml calls this leg; the named run's when dispatched.
-      - name: The release assets (this run's)
+      - name: The run's wheels and their recorded SHA-256 (this run's)
         if: inputs.run_id == ''
         uses: actions/download-artifact@v4
         with:
-          pattern: "{provisa-wheel-linux-x86_64-dist,provisa-notebook-dist,provisa-duckdb-ext-wheels,trino-plugins,core-images-amd64-tarball}"
+          pattern: "{provisa-wheel-linux-x86_64-dist,provisa-wheel-linux-x86_64-dist-sha256,provisa-notebook-dist,provisa-notebook-dist-sha256,provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
           path: artifacts/
 
-      - name: The release assets (run ${{ inputs.run_id }})
+      - name: The run's wheels and their recorded SHA-256 (run ${{ inputs.run_id }})
         if: inputs.run_id != ''
         uses: actions/download-artifact@v4
         with:
-          pattern: "{provisa-wheel-linux-x86_64-dist,provisa-notebook-dist,provisa-duckdb-ext-wheels,trino-plugins,core-images-amd64-tarball}"
+          pattern: "{provisa-wheel-linux-x86_64-dist,provisa-wheel-linux-x86_64-dist-sha256,provisa-notebook-dist,provisa-notebook-dist-sha256,provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
           path: artifacts/
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
 
-      # The files as a release carries them, named as install-host.sh selects them. The
-      # plugin tarball is packed as release-prebuilt.yml's package-plugins packs it.
-      - name: Lay the assets out as a release
-        env:
-          VERSION: ${{ inputs.version }}
+      # A file missing from its artifact, one its build did not record, or one whose digest differs
+      # from the recorded one fails the run here.
+      - name: Check each wheel against its recorded SHA-256
         run: |
           set -euo pipefail
-          mkdir -p assets
-          cp artifacts/provisa-wheel-linux-x86_64-dist/provisa-*.whl assets/
-          cp artifacts/provisa-notebook-dist/provisa_notebook-*.whl assets/
-          cp artifacts/provisa-duckdb-ext-wheels/provisa_duckdb_ext-*.whl assets/
-          tar -czf "assets/provisa-trino-plugins-${VERSION}.tar.gz" -C artifacts/trino-plugins/ .
-          # The amd64 core image assets and their manifest (release-prebuilt.yml's
-          # package-core-images-amd64): Zaychik is loaded from its asset, as a published release's
-          # image is pulled from GHCR.
-          cp artifacts/core-images-amd64-tarball/* assets/
-          ls -l assets/
+          for name in provisa-wheel-linux-x86_64-dist provisa-notebook-dist provisa-duckdb-ext-wheels; do
+            python3 scripts/ci/stage_local_registries.py verify \
+              --root "artifacts/$name" --sums "artifacts/$name-sha256/SHA256SUMS"
+          done
+
+      - name: The run's own wheels
+        run: |
+          set -euo pipefail
+          mkdir first-party
+          cp artifacts/provisa-wheel-linux-x86_64-dist/provisa-*.whl first-party/
+          cp artifacts/provisa-notebook-dist/provisa_notebook-*.whl first-party/
+          cp artifacts/provisa-duckdb-ext-wheels/provisa_duckdb_ext-*.whl first-party/
+          ls -l first-party/
 
       # A release fix proven on the assets an earlier dry run built (the maintainer, 2026-12-06):
       # only the files the dispatched ref changes since that run's commit, and only Python ones,
       # which a rebuild would copy into the wheel as they are. `wheel pack` rewrites its RECORD.
+      # The overlaid wheel is the one recorded below, and so the one the index serves.
       - name: Overlay the ref's Python changes on the run's provisa wheel
         if: inputs.run_id != '' && inputs.overlay_python
         env:
@@ -124,23 +132,158 @@ jobs:
           (( ${#changed[@]} )) || { echo "::error::no provisa/*.py change since $base"; exit 1; }
           python3 -m venv /tmp/wheel-tool
           /tmp/wheel-tool/bin/pip install --quiet "wheel==0.45.1"
-          whl=$(ls assets/provisa-*.whl)
+          whl=$(ls first-party/provisa-*.whl)
           /tmp/wheel-tool/bin/wheel unpack "$whl" -d wheel-x
           tree=$(ls -d wheel-x/*/)
           for f in "${changed[@]}"; do install -D -m 644 "$f" "$tree$f"; echo "overlaid $f"; done
           rm "$whl"
-          /tmp/wheel-tool/bin/wheel pack "$tree" -d assets/
-          ls -l assets/provisa-*.whl
+          /tmp/wheel-tool/bin/wheel pack "$tree" -d first-party/
+          ls -l first-party/provisa-*.whl
+
+      - name: Record the staged wheels' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root first-party
+          --sums first-party/SHA256SUMS
+
+      # The Python install-host.sh builds its environment with (provisa requires >=3.12,<3.13), on
+      # the same platform, so the wheels fetched are the ones that install resolves.
+      - name: Set up Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # The run's wheels are named as files, so pip takes them and never asks an index for them;
+      # their third-party dependencies are built or fetched as wheels. A throwaway environment
+      # installed offline from those wheels proves the set complete and names, through the
+      # installed provisa's own wheel_requirements, the DuckDB extension wheels the service's
+      # stage command fetches at first start: provisa-duckdb-ext's parts from the run's own
+      # wheels, the core extensions' third-party projects from PyPI.
+      - name: Fetch the third-party wheels the run's wheels need
+        run: |
+          set -euo pipefail
+          python -m venv "$RUNNER_TEMP/resolve"
+          py="$RUNNER_TEMP/resolve/bin/python"
+          "$py" -m pip install --quiet --upgrade pip
+          provisa=$(ls first-party/provisa-*.whl)
+          notebook=$(ls first-party/provisa_notebook-*.whl)
+          "$py" -m pip wheel --wheel-dir closure "${provisa}[embedded]" "$notebook"
+          "$py" -m pip install --quiet --no-index --find-links closure "${provisa}[embedded]" "$notebook"
+          "$py" -I -c 'from provisa.federation.duckdb_extensions import wheel_requirements; print(*wheel_requirements(), sep="\n")' \
+            > "$RUNNER_TEMP/ext-requirements.txt"
+          while read -r req; do
+            case "$req" in
+              provisa*) "$py" -m pip download --no-deps --only-binary=:all: --no-index \
+                          --find-links first-party --dest closure "$req" ;;
+              *) "$py" -m pip download --no-deps --only-binary=:all: --dest closure "$req" ;;
+            esac
+          done < "$RUNNER_TEMP/ext-requirements.txt"
+
+      # A provisa distribution in the closure that is not byte for byte one of the run's own wheels
+      # fails here: the index never serves a first-party file from anywhere else.
+      - name: Lay out the local pip index
+        run: >-
+          python3 scripts/ci/stage_local_registries.py pip-index --first-party first-party
+          --closure closure --out local-pip-index
+
+      - name: Keep the local pip index
+        uses: actions/upload-artifact@v4
+        with:
+          name: local-pip-index
+          path: local-pip-index/
+          if-no-files-found: error
+          retention-days: 1
+
+  install-host:
+    name: install-host.sh on a clean Ubuntu host, then the smoke checks
+    if: ${{ !inputs.publish }}
+    needs: local-pip-index
+    runs-on: ubuntu-latest
+    # The install (a Python environment from the local index, the Trino image) and the smoke check
+    # each take minutes; without a limit a run that stops making progress held its runner for six
+    # hours.
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # The run's own artifacts when build-dmg.yml calls this leg; the named run's when dispatched.
+      - name: The release assets (this run's)
+        if: inputs.run_id == ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{trino-plugins,core-images-amd64-tarball}"
+          path: artifacts/
+
+      - name: The release assets (run ${{ inputs.run_id }})
+        if: inputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{trino-plugins,core-images-amd64-tarball}"
+          path: artifacts/
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ github.token }}
+
+      # Always this run's: the job above built it from the wheels the run (or run_id) built.
+      - name: The local pip index
+        uses: actions/download-artifact@v4
+        with:
+          name: local-pip-index
+          path: local-pip-index/
+
+      # Every file checked against the index's SHA256SUMS, then served on 127.0.0.1. Its url is the
+      # install's only index (PIP_INDEX_URL for pip, UV_DEFAULT_INDEX for uv).
+      - name: Serve the local pip index
+        id: index
+        uses: ./.github/actions/local-pip-index
+        with:
+          dir: local-pip-index
+
+      # The installed service's stage command runs pip (provisa.federation.stage_duckdb_extensions):
+      # a systemd drop-in gives the service the same index, as an enterprise names its Artifactory
+      # with PIP_INDEX_URL. install-host.sh writes the unit and reloads systemd before it starts it.
+      - name: Give the service the local pip index
+        env:
+          URL: ${{ steps.index.outputs.url }}
+        run: |
+          set -euo pipefail
+          sudo install -d -m 0755 /etc/systemd/system/provisa.service.d
+          printf '[Service]\nEnvironment=PIP_INDEX_URL=%s\n' "$URL" |
+            sudo tee /etc/systemd/system/provisa.service.d/local-pip-index.conf
+
+      # The files as a release carries them, named as install-host.sh selects them: the wheels from
+      # the index just checked. The plugin tarball is packed as release-prebuilt.yml's
+      # package-plugins packs it.
+      - name: Lay the assets out as a release
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          cp local-pip-index/simple/provisa/provisa-*.whl assets/
+          cp local-pip-index/simple/provisa-notebook/provisa_notebook-*.whl assets/
+          cp local-pip-index/simple/provisa-duckdb-ext/provisa_duckdb_ext-*.whl assets/
+          tar -czf "assets/provisa-trino-plugins-${VERSION}.tar.gz" -C artifacts/trino-plugins/ .
+          # The amd64 core image assets and their manifest (release-prebuilt.yml's
+          # package-core-images-amd64): Zaychik is loaded from its asset, as a published release's
+          # image is pulled from GHCR.
+          cp artifacts/core-images-amd64-tarball/* assets/
+          ls -l assets/
 
       # GITHUB_TOKEN authenticates install-host.sh's GitHub API requests (the uv release among
       # them): unauthenticated, they share the runner IP's 60 an hour and answered 403 (run
       # 47142281433). sudo resets the environment, so the token is kept through it by name. The
       # script sends it to api.github.com only; curl drops it on the redirect to the asset host.
+      # The local index is kept through sudo the same way: uv builds the environment from it alone
+      # (UV_DEFAULT_INDEX replaces PyPI), and pip reads PIP_INDEX_URL.
       - name: Install with install-host.sh
         env:
           VERSION: ${{ inputs.version }}
           GITHUB_TOKEN: ${{ github.token }}
-        run: sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh --version "$VERSION" --assets-dir assets
+          PIP_INDEX_URL: ${{ steps.index.outputs.url }}
+          UV_DEFAULT_INDEX: ${{ steps.index.outputs.url }}
+        run: >-
+          sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh
+          --version "$VERSION" --assets-dir assets
 
       # After the install, so the install ran on a machine with nothing of Provisa's on it. The
       # smoke check's clients: gx and soda are the demo's data-quality sources, provisa_client

@@ -269,12 +269,13 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
     assert called == {**called, "type": "boolean", "required": True}
     # Called from a release on its tag, it must not cancel the run "Release: cut" dispatches there.
     assert "${{ github.workflow }}" in extensions["concurrency"]["group"]
-    upload = next(
-        s
+    uploads = [
+        s["with"]["name"]
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
-    )
-    assert upload["with"]["name"] == "provisa-duckdb-ext-wheels"
+    ]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
+    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
@@ -292,7 +293,7 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         assert "if" not in download, job
         assert download["uses"].startswith("actions/download-artifact@"), job
         assert download["with"] == {
-            "name": upload["with"]["name"],
+            "name": "provisa-duckdb-ext-wheels",
             "path": "${{ runner.temp }}/duckdb-ext-wheels",
         }, job
         build = next(s for s in steps if "-t provisa/provisa:local" in (s.get("run") or ""))
@@ -1627,7 +1628,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 19
+    assert len(level_zero) == 20
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -2672,19 +2673,26 @@ def test_the_nightly_includes_every_lane_and_each_packaging_leg_with_publish_fal
 # --- the one-script Linux install, every night (REQ-2269) ----------------------------------------
 
 _INSTALL_LEG = REPO / ".github" / "workflows" / "release-install-host.yml"
-_INSTALL_ARTIFACTS = (
+#: The run's wheels: the local pip index job takes them, each with its recorded SHA-256 (REQ-1989,
+#: amended 2026-12-08), and the install host takes them from that index.
+_INSTALL_WHEELS = (
     "provisa-wheel-linux-x86_64-dist",
     "provisa-notebook-dist",
     "provisa-duckdb-ext-wheels",
+)
+_INSTALL_ARTIFACTS = (
     "trino-plugins",
     # REQ-2269 (amended 2026-11-26): Zaychik beside Trino, loaded from the amd64 core images.
     "core-images-amd64-tarball",
 )
 
 
+def _install_jobs() -> dict:
+    return yaml.safe_load(_INSTALL_LEG.read_text())["jobs"]
+
+
 def _install_job() -> dict:
-    (job,) = yaml.safe_load(_INSTALL_LEG.read_text())["jobs"].values()
-    return job
+    return _install_jobs()["install-host"]
 
 
 def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build_its_assets():
@@ -2744,7 +2752,13 @@ def test_the_install_artifacts_are_ones_the_dry_run_uploads():
     assert zipped[0]["if"] == "${{ !inputs.publish }}"
     for step in _install_job()["steps"]:
         if str(step.get("uses", "")).startswith("actions/download-artifact@"):
-            assert step["with"]["pattern"] == "{" + ",".join(_INSTALL_ARTIFACTS) + "}"
+            assert step["with"].get("pattern", "{" + ",".join(_INSTALL_ARTIFACTS) + "}") == (
+                "{" + ",".join(_INSTALL_ARTIFACTS) + "}"
+            )
+    wheels = "{" + ",".join(f"{a},{a}-sha256" for a in _INSTALL_WHEELS) + "}"
+    for step in _install_jobs()["local-pip-index"]["steps"]:
+        if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+            assert step["with"]["pattern"] == wheels
 
 
 def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_provisas():
@@ -2757,9 +2771,9 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     runs = [str(s.get("run", "")) for s in steps]
     install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
     # As a user runs it: the script itself, under sudo, for the version, from the release's files.
-    assert runs[install] == (
-        'sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh --version "$VERSION"'
-        " --assets-dir assets"
+    assert " ".join(runs[install].split()) == (
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh"
+        ' --version "$VERSION" --assets-dir assets'
     )
     assert steps[install]["env"]["VERSION"] == "${{ inputs.version }}"
     assert "continue-on-error" not in steps[install]
@@ -2791,13 +2805,17 @@ def test_a_dispatch_can_prove_a_python_fix_on_a_prior_runs_assets():
     workflow = yaml.safe_load(_INSTALL_LEG.read_text())
     spec = workflow[True]["workflow_dispatch"]["inputs"]["overlay_python"]
     assert spec["type"] == "boolean" and spec["default"] is False
-    steps = _install_job()["steps"]
+    # The overlay is made where the local pip index is built (REQ-1989, amended 2026-12-08): after
+    # the run's wheels are checked and laid out, before the staged wheels' SHA-256 is recorded, so
+    # the overlaid wheel is the one the index serves and the install takes.
+    steps = _install_jobs()["local-pip-index"]["steps"]
     runs = [str(s.get("run", "")) for s in steps]
     (overlay,) = [i for i, s in enumerate(steps) if "overlay" in str(s.get("name", "")).lower()]
     assert steps[overlay]["if"] == "inputs.run_id != '' && inputs.overlay_python"
-    laid_out = next(i for i, r in enumerate(runs) if "provisa-trino-plugins-${VERSION}" in r)
-    install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
-    assert laid_out < overlay < install
+    laid_out = next(i for i, r in enumerate(runs) if "mkdir first-party" in r)
+    recorded = next(i for i, r in enumerate(runs) if "record --root first-party" in r)
+    assert laid_out < overlay < recorded
+    assert not any("overlay" in str(s.get("name", "")).lower() for s in _install_job()["steps"])
     body = runs[overlay]
     assert "--diff-filter=DR" in body and "grep -v '\\.py$'" in body
     assert "wheel unpack" in body and "wheel pack" in body
@@ -2811,7 +2829,7 @@ def test_the_install_leg_authenticates_install_host_through_sudo():
     (install,) = [s for s in steps if "scripts/install-host.sh" in str(s.get("run", ""))]
     assert install["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
     assert str(install["run"]).startswith(
-        "sudo --preserve-env=GITHUB_TOKEN scripts/install-host.sh "
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh "
     )
     # The script sends the token to the API host only.
     script = (REPO / "scripts" / "install-host.sh").read_text()
