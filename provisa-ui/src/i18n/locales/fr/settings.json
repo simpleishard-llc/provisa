@@ -908,6 +908,12 @@
         "label": "Délai d'expiration des requêtes SPARQL",
         "help": "Durée maximale d'une requête SPARQL avant son abandon : une prévisualisation, une recherche de classe Wikidata et chaque chargement de la réplique d'une table SPARQL. Un point de terminaison public peut arrêter une requête plus tôt selon sa propre limite (60 secondes pour Wikidata)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Objectif de couverture de l'ontologie",
+        "help": "La part des colonnes non techniques, en pourcentage, que l'ontologie doit couvrir. Non définie tant que vous ne la définissez pas : Context Health affiche la couverture dans tous les cas et ne la compare à l'objectif que lorsqu'un objectif est défini."
+      }
     }
   }
 }

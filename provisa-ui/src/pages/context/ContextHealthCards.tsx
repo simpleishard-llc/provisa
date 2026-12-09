@@ -13,7 +13,18 @@
 
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Card, Code, Divider, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import {
+  Alert,
+  Card,
+  Code,
+  Divider,
+  Group,
+  Loader,
+  Progress,
+  Stack,
+  Text,
+  Title,
+} from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
 import { fetchOntologyDrift, listGlossaryTerms, type OntologyDrift } from "../../api/glossary";
 import {
@@ -24,11 +35,13 @@ import {
 } from "../../components/admin/termListFilters";
 import {
   fetchClassificationAwaiting,
+  fetchColumnCoverage,
   fetchRelationshipConsistency,
   fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
   type ConsistencyTermEdge,
+  type CoverageCounts,
   type RelationshipConsistency,
   type ScheduledRelationshipChecks,
   type SuspiciousRelationship,
@@ -199,6 +212,117 @@ export function TermsCard({ seq }: { seq: number }) {
                 testId={`health-terms-${row.testId}`}
               />
             ))}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** The height the uncovered columns list keeps, its rows scrolling inside it. */
+const UNCOVERED_HEIGHT = 200;
+
+/** REQ-1387 (COVERAGE STATES): the four counts, the uncovered split in two, in the card's order. */
+const COVERAGE_ROWS: { key: keyof CoverageCounts; label: string; testId: string }[] = [
+  { key: "covered", label: "contextHealth.coverageCovered", testId: "covered" },
+  { key: "provisional", label: "contextHealth.coverageProvisional", testId: "provisional" },
+  { key: "notModeled", label: "contextHealth.coverageNotModeled", testId: "not-modeled" },
+  {
+    key: "uncoveredDescribed",
+    label: "contextHealth.coverageUncoveredDescribed",
+    testId: "uncovered-described",
+  },
+  {
+    key: "uncoveredUndescribed",
+    label: "contextHealth.coverageUncoveredUndescribed",
+    testId: "uncovered-undescribed",
+  },
+];
+
+/** REQ-1387 (amended 2026-12-07, COVERAGE STATES): the ontology's coverage of the non-technical
+ * columns in view -- covered, provisional, not modeled, uncovered described and undescribed -- the
+ * percentage, compared with the operator's target only when one is set, and the uncovered columns,
+ * each linked to its column. */
+export function CoverageCard() {
+  const { t } = useTranslation();
+  const read = useViewRead(fetchColumnCoverage);
+  return (
+    <HealthCard title={t("contextHealth.coverageTitle")} testId="health-coverage">
+      <Body read={read} testId="health-coverage">
+        {({ counts, percent, target, uncovered, hidden }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.coveragePercent")}</Text>
+              <Text size="sm" fw={600} data-testid="health-coverage-percent">
+                {percent === null ? t("contextHealth.coverageNone") : `${percent}%`}
+              </Text>
+            </Group>
+            {percent !== null && (
+              <Progress
+                value={percent}
+                size="sm"
+                color={target !== null && percent < target ? "orange" : "teal"}
+                aria-label={t("contextHealth.coveragePercent")}
+              />
+            )}
+            {target !== null && (
+              <Text
+                size="xs"
+                c={percent !== null && percent < target ? "orange" : "dimmed"}
+                data-testid="health-coverage-target"
+              >
+                {t("contextHealth.coverageTarget", { target })}
+              </Text>
+            )}
+            <Text size="xs" c="dimmed">
+              {t("contextHealth.coverageHelp")}
+            </Text>
+            {COVERAGE_ROWS.map((row) => (
+              <Group key={row.key} justify="space-between" wrap="nowrap" gap="sm">
+                <Text size="sm">{t(row.label)}</Text>
+                <Text size="sm" fw={600} data-testid={`health-coverage-${row.testId}`}>
+                  {counts[row.key]}
+                </Text>
+              </Group>
+            ))}
+            {uncovered.length > 0 && (
+              <div
+                style={{ maxHeight: UNCOVERED_HEIGHT, overflowY: "auto" }}
+                data-testid="health-coverage-uncovered"
+              >
+                <Stack gap={2}>
+                  {uncovered.map((c) => (
+                    <Group
+                      key={`${c.tableId}.${c.column}`}
+                      justify="space-between"
+                      wrap="nowrap"
+                      gap="sm"
+                    >
+                      <Text size="xs" truncate="end">
+                        <EntityLink
+                          kind="column"
+                          id={c.column}
+                          table={c.tableId}
+                          testId={`health-coverage-column-${c.tableId}-${c.column}`}
+                        >
+                          {`${c.tableRef}.${c.column}`}
+                        </EntityLink>
+                      </Text>
+                      <Text size="xs" c="dimmed">
+                        {c.described
+                          ? t("contextHealth.coverageDescribed")
+                          : t("contextHealth.coverageUndescribed")}
+                      </Text>
+                    </Group>
+                  ))}
+                </Stack>
+              </div>
+            )}
+            {hidden > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-coverage-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden })}
+              </Text>
+            )}
           </Stack>
         )}
       </Body>

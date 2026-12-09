@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "排程檢查尚未運行",
     "entitiesTitle": "實體",
     "entitiesResolved": "跨來源解析",
-    "entitiesKeyed": "由權威來源鍵控"
+    "entitiesKeyed": "由權威來源鍵控",
+    "coverageTitle": "本體覆蓋率",
+    "coveragePercent": "已覆蓋的欄",
+    "coverageNone": "沒有需要覆蓋的欄",
+    "coverageTarget": "目標：{{target}}%",
+    "coverageHelp": "越高越好。已描述但未覆蓋的欄僅依賴其描述；不建模的欄不計入任何一部分。",
+    "coverageCovered": "已覆蓋",
+    "coverageProvisional": "暫定（草稿術語）",
+    "coverageNotModeled": "不建模",
+    "coverageUncoveredDescribed": "未覆蓋，已描述",
+    "coverageUncoveredUndescribed": "未覆蓋，未描述",
+    "coverageDescribed": "已描述",
+    "coverageUndescribed": "未描述"
   }
 }

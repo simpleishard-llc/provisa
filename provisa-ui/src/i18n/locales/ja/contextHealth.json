@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "スケジュールされたチェックはまだ実行されていません",
     "entitiesTitle": "エンティティ",
     "entitiesResolved": "ソース間で解決済み",
-    "entitiesKeyed": "権威ソースによるキー付き"
+    "entitiesKeyed": "権威ソースによるキー付き",
+    "coverageTitle": "オントロジーのカバー率",
+    "coveragePercent": "カバーされた列",
+    "coverageNone": "カバーする列はありません",
+    "coverageTarget": "目標: {{target}}%",
+    "coverageHelp": "高いほど良好です。説明のある未カバーの列は説明だけに頼っています。モデル化しない列はどちらにも数えません。",
+    "coverageCovered": "カバー済み",
+    "coverageProvisional": "暫定 (下書きの用語)",
+    "coverageNotModeled": "モデル化しない",
+    "coverageUncoveredDescribed": "未カバー、説明あり",
+    "coverageUncoveredUndescribed": "未カバー、説明なし",
+    "coverageDescribed": "説明あり",
+    "coverageUndescribed": "説明なし"
   }
 }

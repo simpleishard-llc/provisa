@@ -68,6 +68,18 @@
     "relationshipsScheduledNone": "I controlli pianificati non sono ancora stati eseguiti",
     "entitiesTitle": "Entità",
     "entitiesResolved": "Risolte tra le fonti",
-    "entitiesKeyed": "Con chiave di una fonte autorevole"
+    "entitiesKeyed": "Con chiave di una fonte autorevole",
+    "coverageTitle": "Copertura dell'ontologia",
+    "coveragePercent": "Colonne coperte",
+    "coverageNone": "Nessuna colonna da coprire",
+    "coverageTarget": "Obiettivo: {{target}}%",
+    "coverageHelp": "Di più è meglio. Una colonna descritta non coperta si affida solo alla sua descrizione; una colonna non modellata non conta in nessuna delle due parti.",
+    "coverageCovered": "Coperte",
+    "coverageProvisional": "Provvisorie (termini in bozza)",
+    "coverageNotModeled": "Non modellate",
+    "coverageUncoveredDescribed": "Non coperte, descritte",
+    "coverageUncoveredUndescribed": "Non coperte, non descritte",
+    "coverageDescribed": "descritta",
+    "coverageUndescribed": "non descritta"
   }
 }

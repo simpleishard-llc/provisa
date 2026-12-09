@@ -57,7 +57,7 @@ def _row(table_id: int, column: str | None, **extra) -> dict:
 def test_every_endpoint_is_gated_on_glossary_read():
     source = _ROUTER.read_text()
     blocks = re.split(r"^@router\.", source, flags=re.M)[1:]
-    assert len(blocks) == 4
+    assert len(blocks) == 5
     for block in blocks:
         assert "_require_glossary_read(request)" in block, block[:60]
     assert "Capability.GLOSSARY_READ.value" in source

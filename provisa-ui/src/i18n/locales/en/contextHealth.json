@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "The scheduled checks have not run yet",
     "entitiesTitle": "Entities",
     "entitiesResolved": "Resolved across sources",
-    "entitiesKeyed": "Keyed by an authoritative source"
+    "entitiesKeyed": "Keyed by an authoritative source",
+    "coverageTitle": "Ontology coverage",
+    "coveragePercent": "Columns covered",
+    "coverageNone": "No columns to cover",
+    "coverageTarget": "Target: {{target}}%",
+    "coverageHelp": "More is better. A described uncovered column relies on its description alone; a not modeled column counts in neither part.",
+    "coverageCovered": "Covered",
+    "coverageProvisional": "Provisional (draft terms)",
+    "coverageNotModeled": "Not modeled",
+    "coverageUncoveredDescribed": "Uncovered, described",
+    "coverageUncoveredUndescribed": "Uncovered, undescribed",
+    "coverageDescribed": "described",
+    "coverageUndescribed": "undescribed"
   }
 }
