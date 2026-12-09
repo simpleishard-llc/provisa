@@ -204,9 +204,17 @@ def host(tmp_path):
 
 
 @pytest.fixture
-def wired(monkeypatch):
-    """A dev-mode source, the org's identity, and the mapping the connect saves."""
+def wired(monkeypatch, tmp_path):
+    """A dev-mode source, the org's identity, and the mapping the connect saves. The org's folder
+    is ready on this node, as its runtime's build makes it before any request of the org is
+    served (REQ-2323): the connect writes the client identity it dials with in the org's folder."""
+    import asyncio
+
     from provisa.codesource import source as source_module
+    from provisa.core import org_files
+
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    asyncio.run(org_files.prepare("acme"))
 
     held: dict = {"identity": remote.new_identity(), "saved": None}
 
