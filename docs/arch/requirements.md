@@ -28631,3 +28631,15 @@ Lead 2026-12-08 under the maintainer's standing rule (accept recommended), from 
 **Code:** —
 
 **Tests:** —
+
+## 0. Architecture & Design Principles
+
+### REQ-2388 · Platform Thesis & Operational Proof {#REQ-2388}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** constraint
+
+Maintainer 2026-12-09 (product definition): Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, deployable on-prem or in the cloud. This replaces "a compiler and runtime for building your data control plane": Provisa is the control plane; what the customer ends up with is the data fabric. Every place that defines the product says this: the site footer on every page, the home page hero lead, meta descriptions and FAQ, the README opening and its translations, and the opening of docs/architecture.md and its translations. "Data fabric" stays out of the home page headline, which targets developers ("connect a, b and c, query in 5 minutes"). Category mapping: the closest analyst category is the AI context platform (enterprise context layer); data fabric is the architecture under it; Provisa is not positioned as a converged data management platform.
+
+**Code:** —
+
+**Tests:** —
