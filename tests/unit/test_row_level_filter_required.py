@@ -38,6 +38,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlglot
 
 from tests.sql_text import entry_statement, compiled_query
 from provisa.api.errors import ApiError, RowLevelFilterRequired
@@ -301,7 +302,8 @@ def _decide(monkeypatch, sql: str, params=None, tables=None):
         by_name[t["table_name"]] = ns
     monkeypatch.setattr(_pipeline, "_row_materialize_tables_in_memory", lambda state: by_name)
     state = SimpleNamespace(tables=[], federation_engine=object())
-    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(sql, state), params)
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(tree, state), params)
 
 
 @pytest.mark.parametrize(

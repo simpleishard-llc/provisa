@@ -238,6 +238,8 @@ class TestMaterializedViewPhysicalCompile:
         # Semantic schema ref must be gone; catalog-qualified physical ref present.
         assert "sales.orders" not in mv.sql
         assert '"sales_pg"."public"."orders"' in mv.sql
+        # REQ-913: the view keeps the lowered plan's tree, the form its readers read it in.
+        assert mv.tree.sql(dialect="postgres") == mv.sql
 
     def test_compile_is_idempotent(self, schema_and_ctx):
         from provisa.api.app_rebuild import compile_registry_mvs_to_physical

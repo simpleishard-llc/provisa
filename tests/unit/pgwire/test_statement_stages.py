@@ -25,6 +25,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
 import pytest
+import sqlglot
 
 from provisa.executor.result import QueryResult as EngineResult
 from provisa.mv.time_travel import Travel
@@ -148,11 +149,18 @@ def test_pk_bounds_resolve_from_the_in_memory_registry_without_a_control_plane_r
         patch("provisa.federation.strategy.engine_attaches", lambda eng, source_type: False),
     ):
         bounds = asyncio.run(
-            _resolve_pk_bounds("SELECT name FROM customer_node WHERE customer_id = $1", state, [42])
+            _resolve_pk_bounds(
+                sqlglot.parse_one(
+                    "SELECT name FROM customer_node WHERE customer_id = $1", read="postgres"
+                ),
+                state,
+                [42],
+            )
         )
         assert [(b.table_name, list(b.values)) for b in bounds] == [("customer_node", [(42,)])]
         # A statement touching no row_materialize table resolves nothing, still without a read.
-        assert asyncio.run(_resolve_pk_bounds("SELECT * FROM orders WHERE id = 1", state)) == ()
+        orders = sqlglot.parse_one("SELECT * FROM orders WHERE id = 1", read="postgres")
+        assert asyncio.run(_resolve_pk_bounds(orders, state)) == ()
 
 
 def test_row_materialize_is_ignored_for_a_source_the_engine_attaches():

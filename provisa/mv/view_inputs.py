@@ -70,11 +70,12 @@ class InputUnresolved(ValueError):
         super().__init__(f"materialized view {view!r} reads {ref!r}: {why}")
 
 
-def table_refs(sql: str) -> list[tuple[str, ...]]:
+def table_refs(sql: str | exp.Expr) -> list[tuple[str, ...]]:
     """The table references the view definition ``sql`` makes, each as its name parts
     (``catalog``, ``schema``, ``table`` as written, omitting the parts it leaves out), in
     first-reference order. A CTE defined in the same statement is not a reference. The
-    definition is read through :func:`parsed_view`, parsed once and kept by its text (REQ-913)."""
+    definition, its text or its tree, is read through :func:`parsed_view`: text is parsed once and
+    kept by its text (REQ-913)."""
     tree = parsed_view(sql)
     ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     out: list[tuple[str, ...]] = []
@@ -93,7 +94,7 @@ def table_refs(sql: str) -> list[tuple[str, ...]]:
     return out
 
 
-def call_table_refs(sql: str, commands: Mapping[str, dict]) -> list[tuple[str, ...]]:
+def call_table_refs(sql: str | exp.Expr, commands: Mapping[str, dict]) -> list[tuple[str, ...]]:
     """The tables ``sql``'s calls of registered commands read: each table argument (REQ-2226) of
     each call, as its name parts, in first-reference order. A call reads them as its caller, and
     what it returns is computed from them, so a view over the call reads them as it reads the
@@ -247,8 +248,9 @@ def view_refs(mv: Any, commands: Mapping[str, dict]) -> list[Ref]:
     (:func:`call_table_refs`), or — for a join-pattern view, which has no SQL of its own — the
     tables it joins, as they were bound when it was declared."""
     if mv.sql:
-        refs: list[Ref] = list(table_refs(mv.sql))
-        refs += [p for p in call_table_refs(mv.sql, commands) if p not in refs]
+        # REQ-913: read from the view's tree, the physical plan schema rebuild lowered it to.
+        refs: list[Ref] = list(table_refs(mv.tree))
+        refs += [p for p in call_table_refs(mv.tree, commands) if p not in refs]
         return refs
     if len(mv.inputs) != len(mv.source_tables):
         raise RuntimeError(

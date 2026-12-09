@@ -6,6 +6,7 @@ Static, framework-free landing page for provisa.dev. No build step.
 site/
   index.html            hero, job cards, one-model list and role proof, top sources, download, FAQ
   register.html         free license registration form (REQ-1793)
+  contact.html          Contact sales form; functions/api/contact.js mails it to SALES_INBOX (REQ-2286)
   start/                one page per home-page problem card: the pain, then a five-minute quick start
                          (the hero lines link to them; each carries the home page's navigation)
   styles.css            brand tokens mirror provisa-ui/src/theme/tokens.css (dark)

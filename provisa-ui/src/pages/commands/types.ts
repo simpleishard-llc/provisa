@@ -15,6 +15,7 @@ import type {
   LanguageBinding,
   TrackedFunction,
 } from "../../api/actions";
+import type { TableMetadata } from "../../api/admin";
 
 export const GRAPHQL_TYPES = [
   "String",
@@ -333,4 +334,10 @@ export function returnShapeOf(
 export function returnShapeText(shape: ReturnShape, typed: boolean): string {
   if ("table" in shape) return shape.table;
   return shape.columns.map((c) => (typed ? `${c.name}: ${c.type}` : c.name)).join(", ");
+}
+
+/** REQ-1986 (amended 2026-12-08): whether the operation ``name`` the source offers is a read of
+ *  it, registered only under its own name. */
+export function isSourceRead(offered: TableMetadata[], name: string | null | undefined): boolean {
+  return name != null && offered.some((f) => f.name === name && f.sourceRead === true);
 }

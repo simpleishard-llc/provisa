@@ -971,6 +971,7 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name
     comment
+    sourceRead
   }
 }
 

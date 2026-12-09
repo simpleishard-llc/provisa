@@ -558,6 +558,7 @@ def registered(api, monkeypatch):
     from provisa.mv.registry import MVRegistry
 
     monkeypatch.setattr(app_rebuild, "compile_view_sql_to_physical", lambda sql, ctx: sql)
+    monkeypatch.setattr(app_rebuild, "lower_mv_to_physical", lambda mv, ctx: None)
 
     async def _register() -> Any:
         # The state the library calls set (``_rights``), given what a build reads and writes.

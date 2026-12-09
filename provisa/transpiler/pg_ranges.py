@@ -1568,8 +1568,10 @@ class _Writer:
                 _string('["'), _replace(self._delimited(value.text), "|", '","'), _string('"]')
             )
             table = self.raw(
-                "JSON_TABLE({a}, '$[*]' COLUMNS (" + name + " VARCHAR(255) PATH '$')) AS " + alias,
+                "JSON_TABLE({a}, '$[*]' COLUMNS ({n} VARCHAR(255) PATH '$')) AS {s}",
                 a=json_list,
+                n=exp.to_identifier(name),
+                s=exp.to_identifier(alias),
             )
             item = exp.Nullif(this=item, expression=_string(""))
             found = (
@@ -2109,11 +2111,16 @@ class _Rewrite:
             # DuckDB holds the infinities, which PostgreSQL subtracts as the sentinels it stores
             # them as: its subdiff is (float8) v1 - (float8) v2 of the stored values (REQ-2236).
             stored = _DUCKDB_STORED[element]
-            difference = "(CAST(" + stored.format(v="{a}") + " AS DOUBLE) - CAST("
-            difference += stored.format(v="{b}") + " AS DOUBLE))"
+            double = exp.DataType.build("DOUBLE")
+            difference: exp.Expr = exp.Paren(
+                this=_minus(
+                    exp.Cast(this=w.raw(stored, v=first), to=double),
+                    exp.Cast(this=w.raw(stored, v=second), to=double.copy()),
+                )
+            )
             if element != "date":
-                difference += " / 1000000.0"
-            return w.raw(difference, a=first, b=second)
+                difference = exp.Div(this=difference, expression=exp.Literal.number("1000000.0"))
+            return difference
         if element == "date":
             days = exp.DateDiff(this=first, expression=second, unit=exp.Var(this="DAY"))
             return exp.Cast(this=days, to=exp.DataType.build("DOUBLE"))

@@ -41,6 +41,7 @@ const api = vi.hoisted(() => ({
   fetchEntityBlocks: vi.fn(),
   fetchSuspiciousRelationships: vi.fn(),
   fetchRelationshipConsistency: vi.fn(),
+  fetchColumnCoverage: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
@@ -54,6 +55,7 @@ vi.mock("../../../api/contextViews", async (importOriginal) => ({
   fetchTagsLost: api.fetchTagsLost,
   fetchSuspiciousRelationships: api.fetchSuspiciousRelationships,
   fetchRelationshipConsistency: api.fetchRelationshipConsistency,
+  fetchColumnCoverage: api.fetchColumnCoverage,
 }));
 vi.mock("../../../api/entities", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/entities")>()),
@@ -161,6 +163,22 @@ beforeEach(() => {
   });
   api.fetchReviewsDue.mockResolvedValue({
     documents: [{ id: 11, title: "Privacy policy", reviews: 2 }],
+  });
+  api.fetchColumnCoverage.mockResolvedValue({
+    counts: {
+      covered: 6,
+      provisional: 2,
+      notModeled: 3,
+      uncoveredDescribed: 1,
+      uncoveredUndescribed: 1,
+    },
+    percent: 80,
+    target: null,
+    uncovered: [
+      { tableId: 9, tableRef: "pg.public.customers", column: "notes", described: true },
+      { tableId: 9, tableRef: "pg.public.customers", column: "misc", described: false },
+    ],
+    hidden: 2,
   });
   api.fetchSyncing.mockResolvedValue({
     entries: [
@@ -413,6 +431,72 @@ describe("Context Health's cards, from real reads", () => {
     render(<ContextHealthPage />);
     expect(await screen.findByTestId("health-documents-error")).toHaveTextContent("500");
     expect(await count("health-terms-drafts")).toHaveTextContent("3");
+  });
+});
+
+// REQ-1387 (amended 2026-12-07, COVERAGE STATES): the four coverage states, the percentage over
+// the columns that are not not-modeled, the operator's target only when set, and the uncovered
+// columns, each linked to its column.
+describe("Context Health's ontology coverage", () => {
+  it("counts the four states, the uncovered split into described and undescribed", async () => {
+    render(<ContextHealthPage />);
+    expect(await count("health-coverage-percent")).toHaveTextContent("80%");
+    expect(screen.getByTestId("health-coverage-covered")).toHaveTextContent("6");
+    expect(screen.getByTestId("health-coverage-provisional")).toHaveTextContent("2");
+    expect(screen.getByTestId("health-coverage-not-modeled")).toHaveTextContent("3");
+    expect(screen.getByTestId("health-coverage-uncovered-described")).toHaveTextContent("1");
+    expect(screen.getByTestId("health-coverage-uncovered-undescribed")).toHaveTextContent("1");
+  });
+
+  it("lists each uncovered column the viewer reads, saying whether it is described", async () => {
+    render(<ContextHealthPage />);
+    const list = await count("health-coverage-uncovered");
+    expect(within(list).getByTestId("health-coverage-column-9-notes")).toHaveTextContent(
+      "pg.public.customers.notes",
+    );
+    expect(list).toHaveTextContent("described");
+    expect(list).toHaveTextContent("undescribed");
+    expect(screen.getByTestId("health-coverage-hidden")).toHaveTextContent("2");
+  });
+
+  it("compares with the target only when the operator set one", async () => {
+    render(<ContextHealthPage />);
+    await count("health-coverage-percent");
+    expect(screen.queryByTestId("health-coverage-target")).not.toBeInTheDocument();
+    api.fetchColumnCoverage.mockResolvedValue({
+      counts: {
+        covered: 1,
+        provisional: 0,
+        notModeled: 0,
+        uncoveredDescribed: 0,
+        uncoveredUndescribed: 1,
+      },
+      percent: 50,
+      target: 75,
+      uncovered: [],
+      hidden: 0,
+    });
+    render(<ContextHealthPage />);
+    expect(await count("health-coverage-target")).toHaveTextContent("75%");
+  });
+
+  it("says there is nothing to cover rather than a percentage of nothing", async () => {
+    api.fetchColumnCoverage.mockResolvedValue({
+      counts: {
+        covered: 0,
+        provisional: 0,
+        notModeled: 2,
+        uncoveredDescribed: 0,
+        uncoveredUndescribed: 0,
+      },
+      percent: null,
+      target: null,
+      uncovered: [],
+      hidden: 0,
+    });
+    render(<ContextHealthPage />);
+    expect(await count("health-coverage-percent")).toHaveTextContent("No columns to cover");
+    expect(screen.queryByTestId("health-coverage-uncovered")).not.toBeInTheDocument();
   });
 });
 
@@ -830,6 +914,7 @@ describe("Context Health under the navbar Domains filter", () => {
     "fetchEntityBlocks",
     "fetchSuspiciousRelationships",
     "fetchRelationshipConsistency",
+    "fetchColumnCoverage",
   ] as const;
 
   beforeEach(() => {

@@ -10,7 +10,8 @@
 
 // REQ-2281 (amended 2026-12-01): an entity's panel on the Entities page: its term (linked), its
 // groundings and their roles, its canonical setting (an ordered list of domain.table.column
-// groundings), its normalization, scan, references grouped by domain, aliases, exclusions, and
+// groundings), its normalization, scan, references grouped by domain, aliases (typed entries and
+// alias tables in one section, amended 2026-12-09), exclusions, and
 // its edges -- a read-only list of the registered relationships that state them, each linking to
 // its relationship. A steward edits the rules (EntityEditForm); nothing here declares an edge.
 // Its body is in four tabs, the one shown named in the address (?section=): Overview, Sources
@@ -33,14 +34,12 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Pencil, RefreshCw, X } from "lucide-react";
+import { Pencil, RefreshCw } from "lucide-react";
 import {
   IDENTIFIER_KIND_RULES,
   NAME_RULES,
-  addEntityAlias,
   fetchEntityReferences,
   refreshEntity,
-  removeEntityAlias,
   reverseEntityExclusion,
   type EntityDetail,
   type EntityReferenceLink,
@@ -50,7 +49,11 @@ import {
 } from "../../api/entities";
 import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import { EntityLink } from "../../components/EntityLink";
-import { AliasListLabel } from "../../components/entities/AliasListsFields";
+import {
+  AliasListLabel,
+  AliasesTitle,
+  TypedAliasLabel,
+} from "../../components/entities/AliasesFields";
 import { Tip } from "../../components/Tip";
 import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
@@ -101,56 +104,6 @@ const ruleNames = (t: TFunction, rules: readonly string[]) =>
 /** The relationships whose edges start or end at entity ``name``. */
 function edgesOf(name: string, stating: StatingRelationship[]): StatingRelationship[] {
   return stating.filter((d) => d.row_entity === name || d.end_entity === name);
-}
-
-function AliasForm({ entity, onAdded }: { entity: string; onAdded: () => Promise<void> }) {
-  const { t } = useTranslation();
-  const [alias, setAlias] = useState("");
-  const [canonical, setCanonical] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const required = useRequiredFields({ alias, canonical });
-  const save = async () => {
-    if (!required.validate()) return;
-    setSaving(true);
-    setProblem(null);
-    try {
-      await addEntityAlias(entity, { alias, canonical });
-      setAlias("");
-      setCanonical("");
-      await onAdded();
-    } catch (e) {
-      setProblem(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <FormLayout data-testid="entity-alias-form">
-      <FormField size="medium">
-        <TextInput
-          label={t("entitiesPage.aliasLabel")}
-          value={alias}
-          onChange={(e) => setAlias(e.currentTarget.value)}
-          {...required.field("alias")}
-        />
-      </FormField>
-      <FormField hint={t("entitiesPage.canonicalHelp")} size="medium">
-        <TextInput
-          label={t("entitiesPage.canonicalLabel")}
-          value={canonical}
-          onChange={(e) => setCanonical(e.currentTarget.value)}
-          {...required.field("canonical")}
-        />
-      </FormField>
-      <FormFooter
-        onSave={save}
-        saving={saving}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-alias-submit" }}
-      />
-    </FormLayout>
-  );
 }
 
 function ReverseForm({
@@ -247,9 +200,7 @@ function isSource(g: TermGrounding): boolean {
 function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }) {
   const { t } = useTranslation();
   return (
-    <List.Item
-      data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
-    >
+    <List.Item data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}>
       <EntityLink kind="column" id={g.column_name} table={g.table_id}>
         {placeOf(g)}
       </EntityLink>{" "}
@@ -510,10 +461,7 @@ export function EntityPanel({
         </Tabs.Panel>
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
-            <PanelSection
-              title={t("entitiesPage.groundingsTitle")}
-              data-testid="entity-groundings"
-            >
+            <PanelSection title={t("entitiesPage.groundingsTitle")} data-testid="entity-groundings">
               {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
                 <Text c="dimmed" fz="sm">
                   {t("entitiesPage.noGroundings")}
@@ -537,7 +485,11 @@ export function EntityPanel({
                   >
                     <List size="sm">
                       {notSources.map((g) => (
-                        <GroundingItem key={`${g.table_id}.${g.column_name}`} entity={entity} g={g} />
+                        <GroundingItem
+                          key={`${g.table_id}.${g.column_name}`}
+                          entity={entity}
+                          g={g}
+                        />
                       ))}
                     </List>
                   </CollapsibleItem>
@@ -561,7 +513,9 @@ export function EntityPanel({
                   {entity.attributes.map((a) => (
                     <List.Item key={a.attribute} data-testid={`entity-attribute-${a.attribute}`}>
                       <Code>{a.attribute}</Code>{" "}
-                      <Badge variant="light">{t(`entitiesPage.survivorship.${a.survivorship}`)}</Badge>{" "}
+                      <Badge variant="light">
+                        {t(`entitiesPage.survivorship.${a.survivorship}`)}
+                      </Badge>{" "}
                       <Text span fz="xs" c="dimmed">
                         {a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
                         {a.hidden_columns > 0 &&
@@ -631,57 +585,22 @@ export function EntityPanel({
                 ]}
               />
             </PanelSection>
-            <PanelSection
-              title={t("entitiesPage.aliasesTitle")}
-              data-testid="entity-aliases-section"
-            >
-              {entity.aliases.length === 0 ? (
+            {/* REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): the typed entries and the
+                alias tables in one list, edited in the entity's edit form. */}
+            <PanelSection title={<AliasesTitle />} data-testid="entity-aliases-section">
+              {entity.aliases.length === 0 && entity.alias_lists.length === 0 ? (
                 <Text c="dimmed" fz="sm">
                   {t("entitiesPage.noAliases")}
                 </Text>
               ) : (
                 <List size="sm" data-testid="entity-aliases">
                   {entity.aliases.map((a) => (
-                    <List.Item key={a.alias}>
-                      <Group gap="xs">
-                        <Code>{a.alias}</Code>
-                        <Text fz="sm">
-                          {a.negative
-                            ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
-                            : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
-                        </Text>
-                        {entity.can_edit && (
-                          <Button
-                            variant="subtle"
-                            size="compact-xs"
-                            aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
-                            data-testid={`entity-alias-remove-${a.alias}`}
-                            onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
-                          >
-                            <X size={12} />
-                          </Button>
-                        )}
-                      </Group>
+                    <List.Item key={`typed:${a.alias}`} data-testid={`entity-alias-${a.alias}`}>
+                      <TypedAliasLabel entry={a} />
                     </List.Item>
                   ))}
-                </List>
-              )}
-              {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
-            </PanelSection>
-            {/* REQ-2281 (amended 2026-12-08): edited in the entity's edit form. */}
-            <PanelSection
-              title={t("entitiesPage.aliasListsTitle")}
-              description={t("entitiesPage.aliasListsIntro")}
-              data-testid="entity-alias-lists-section"
-            >
-              {entity.alias_lists.length === 0 ? (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noAliasLists")}
-                </Text>
-              ) : (
-                <List size="sm" data-testid="entity-alias-lists">
                   {entity.alias_lists.map((a, i) => (
-                    <List.Item key={i}>
+                    <List.Item key={`table:${i}`} data-testid={`entity-alias-list-${i}`}>
                       {a.hidden ? (
                         <Text span fz="sm" c="dimmed">
                           {t("entitiesPage.aliasListHidden")}
