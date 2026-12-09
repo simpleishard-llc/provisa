@@ -111,7 +111,7 @@ async def test_an_edit_in_the_directory_is_read_by_the_next_query(roots, monkeyp
 
     monkeypatch.setattr(python_prepare, "prepare", _build)
     monkeypatch.setattr(code_source, "_prepared", {})
-    ctx = SimpleNamespace(org_id="acme", admin_db=None)
+    ctx = SimpleNamespace(org_id="acme", admin_db=None, model_db=None)
     mapping = _mapping(roots / "rates")
     first = await code_source.prepare("rates", "python", mapping, ctx)
     again = await code_source.prepare("rates", "python", mapping, ctx)

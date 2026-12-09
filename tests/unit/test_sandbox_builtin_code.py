@@ -55,7 +55,12 @@ _SOURCE = "graphql-demo"
 
 def _context(tmp_path, org_id: str) -> code_source.Context:
     return code_source.Context(
-        cache_root=tmp_path / "cache", registries=[], egress=[], admin_db=None, org_id=org_id
+        cache_root=tmp_path / "cache",
+        registries=[],
+        egress=[],
+        admin_db=None,
+        org_id=org_id,
+        model_db=None,
     )
 
 

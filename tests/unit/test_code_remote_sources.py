@@ -348,7 +348,9 @@ async def test_a_built_source_is_prepared_from_its_kept_manifest(monkeypatch):
             "manifest": manifest_json(_MANIFEST),
         },
     }
-    ctx = SimpleNamespace(org_id="acme", cache_root=None, registries=[], egress=[], admin_db=None)
+    ctx = SimpleNamespace(
+        org_id="acme", cache_root=None, registries=[], egress=[], admin_db=None, model_db=None
+    )
     prepared = await source_module.prepare("shop", "python", mapping, ctx)
     assert prepared.manifest == _MANIFEST
     assert prepared.remote["host"] == "gpu" and prepared.identity is me
