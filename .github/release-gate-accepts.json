@@ -87,6 +87,21 @@
         48208816624
       ],
       "reason": "release notes drop a requirement-id scope in any case (fix/r517-notes-req-scope): test_gen_release_notes, test_release*"
+    },
+    "d16dcf230b735c489ed782291fc00f6b9e227bd3": {
+      "tested_sha": "d16dcf230b735c489ed782291fc00f6b9e227bd3",
+      "runs": [
+        48216877153,
+        48216976262
+      ],
+      "reason": "the connector block takes provisa-python-runtime from this run's wheels through a local index (fix/r517-python-runtime-pypi): runtime wheel, release integrity and workflow structure tests, and a packages dry run"
+    },
+    "cd286c1818a7467417dcd0b0e9d16caf7cbed485": {
+      "tested_sha": "cd286c1818a7467417dcd0b0e9d16caf7cbed485",
+      "runs": [
+        48241013572
+      ],
+      "reason": "the release gate takes a green run from the release branch a release was started from (fix/gate-parent-release, REQ-1989): release gate, release lines and release cut tests"
     }
   }
 }
