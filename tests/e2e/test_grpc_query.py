@@ -42,7 +42,13 @@ def _make_pb2_with_descriptor(type_name: str, fields: list[str]):
     body = " ".join(
         f"optional {_FIELD_TYPES.get(f, 'string')} {f} = {n};" for n, f in enumerate(fields, 1)
     )
-    pb2 = OrgDescriptor(f'syntax = "proto3"; package provisa.v1; message {type_name} {{ {body} }}')
+    from tests.conftest import deployment_org_on_this_node
+
+    # REQ-2323: protoc's files are made in the bound org's folder, as a request's are.
+    with deployment_org_on_this_node():
+        pb2 = OrgDescriptor(
+            f'syntax = "proto3"; package provisa.v1; message {type_name} {{ {body} }}'
+        )
     return pb2, getattr(pb2, type_name)
 
 

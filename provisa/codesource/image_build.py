@@ -30,7 +30,7 @@ languages.py): Python's interpreter and wheels, Node's runtime and packages, Go'
 for the image's platform with the code linked in.
 """
 
-# Requirements: REQ-2098, REQ-2200
+# Requirements: REQ-2098, REQ-2200, REQ-2323
 from __future__ import annotations
 
 import importlib
@@ -414,7 +414,8 @@ def _front(
     uv = uv_executable()
     lib = workdir / "frontlib"
     lib.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="provisa-image-front-") as scratch:
+    # uv's scratch is the build's own, in its working directory (REQ-2323).
+    with tempfile.TemporaryDirectory(prefix="front-uv-", dir=workdir) as scratch:
         env = uv_install_env(plan, Path(scratch))
         requirements = here / "front_requirements.txt"
         run(

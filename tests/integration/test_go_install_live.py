@@ -86,6 +86,7 @@ def _install(toolchain, code, tmp_path, **given):
         go=go,
         reader_binary=reader,
         cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
         **given,
     )
 

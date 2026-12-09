@@ -16,7 +16,7 @@ Deno installs npm packages for the machine it runs on and has no way to name ano
 a Deno source's image is built from the server's own install, and is refused by name when the
 server's platform is not the image's and the code's lockfile holds packages for a platform."""
 
-# Requirements: REQ-2098
+# Requirements: REQ-2098, REQ-2323
 from __future__ import annotations
 
 import json
@@ -73,7 +73,8 @@ def layers(
     if node_install.needs_install(root, runtime):
         server = CodeRuntimeResolver(cache_root=plan.cache_root)
         executable = server.resolve(runtime)
-        with tempfile.TemporaryDirectory(prefix="provisa-image-node-") as scratch:
+        # The build's own scratch, in its working directory (REQ-2323).
+        with tempfile.TemporaryDirectory(prefix="provisa-image-node-", dir=workdir) as scratch:
             home = Path(scratch)
             rc = home / ".npmrc"
             env = scratch_env(plan.registries, home)

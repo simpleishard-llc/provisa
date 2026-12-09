@@ -34,7 +34,7 @@ succeeded or not; the install runs with a HOME of its own and none of the proces
 but its PATH, so no other credential reaches it. Nothing installed keeps a credential.
 """
 
-# Requirements: REQ-1984, REQ-2088
+# Requirements: REQ-1984, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -293,7 +293,12 @@ def _install(
 ) -> None:
     """Install ``root``'s dependencies with configuration written into an isolated directory of
     the install's own, removed when it ends."""
-    with tempfile.TemporaryDirectory(prefix="provisa-node-install-") as scratch:
+    # The org's registry settings, in its folder's temporary directory (REQ-2323).
+    from provisa.core import org_files
+
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-node-install-", dir=org_files.org_tmp()
+    ) as scratch:
         home = Path(scratch)
         rc, git = home / ".npmrc", home / ".gitconfig"
         cafile = shared.install_trust(registries, home)
@@ -335,7 +340,7 @@ def ensure_installed(
     expected_hash: str | None,
     registries: Sequence[Resolved],
     runtime_executable: Path,
-    cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: Runner = run_command,
@@ -356,7 +361,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=_dependencies,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES[runtime],
     )

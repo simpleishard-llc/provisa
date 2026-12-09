@@ -13,7 +13,7 @@ its host compiled once per code hash -- its functions read, and how its host sta
 (provisa/codesource/languages.py). Its entry is the package directory of the module its tables
 are in, the module's root when the source names none."""
 
-# Requirements: REQ-2200
+# Requirements: REQ-2200, REQ-2323
 from __future__ import annotations
 
 from typing import Any
@@ -53,9 +53,15 @@ def prepare(
         go=go,
         reader_binary=reader,
         cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
-    with tempfile.TemporaryDirectory(prefix="provisa-go-read-") as scratch:
+    from provisa.core import org_files
+
+    # The reader's scratch, in the org's folder (REQ-2323).
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-go-read-", dir=org_files.org_tmp(ctx.org_id)
+    ) as scratch:
         manifest = read_code(
             reader=reader,
             go=go,

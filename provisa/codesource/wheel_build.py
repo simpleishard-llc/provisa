@@ -24,7 +24,7 @@ checkout's is stale and rebuilt, so a source checkout never serves encoders olde
 A released wheel carries none and is keyed by its version alone.
 """
 
-# Requirements: REQ-2194, REQ-2098
+# Requirements: REQ-2194, REQ-2098, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -312,7 +312,10 @@ def build_wheel(
         target,
         crate,
     )
-    with tempfile.TemporaryDirectory(prefix="provisa-wheel-build-") as scratch:
+    # Cargo's target directory sits beside the wheel it builds, never in the node's temporary
+    # directory (REQ-2323).
+    house.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".wheel-build-", dir=house) as scratch:
         target_dir = Path(scratch) / "target"
         env = {
             **os.environ,
@@ -340,7 +343,6 @@ def build_wheel(
                 f"cargo-zigbuild built no {module.relative_to(target_dir)} for linux/{arch}",
                 arch=arch,
             )
-        house.mkdir(parents=True, exist_ok=True)
         _pack(module.read_bytes(), version, arch, sources, out)
     log.info("Build image: cached the provisa %s wheel for linux/%s at %s", version, arch, out)
     return out

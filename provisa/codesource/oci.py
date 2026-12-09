@@ -24,7 +24,7 @@ registry's bearer-token challenge, written as a ``docker load`` archive, or writ
 image layout to be pushed later, byte for byte, with the digest it was written with.
 """
 
-# Requirements: REQ-2098
+# Requirements: REQ-2098, REQ-2323
 from __future__ import annotations
 
 import gzip
@@ -280,7 +280,10 @@ def docker_archive(image: Image, repo_tag: str, out: Path) -> None:
         names = []
         for layer in image.layers:
             name = f"{layer.diff_id.removeprefix('sha256:')}/layer.tar"
-            with gzip.open(layer.blob, "rb") as plain, tempfile.TemporaryFile() as unpacked:
+            with (
+                gzip.open(layer.blob, "rb") as plain,
+                tempfile.TemporaryFile(dir=out.parent) as unpacked,
+            ):
                 for chunk in iter(lambda: plain.read(1 << 20), b""):
                     unpacked.write(chunk)
                 info = tarfile.TarInfo(name)
