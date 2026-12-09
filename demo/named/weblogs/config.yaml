@@ -345,7 +345,8 @@ views:
 # choice, REQ-1387). Two derived terms are left undefined on purpose, so the Ontology
 # page shows them as Draft: raw (a log record's own line) and query (which joins the access log's
 # query string and the database log's query id -- two meanings for a curator to split). A log
-# record's key (file, line offset, entry) is its log table's Class, not terms of its own. The abstract terms below the derived ones are the shop's
+# record's key (file, line offset, entry) is its log table's Class, not terms of its own, and a
+# keyed view's Class is named for the view (slowest page). The abstract terms below the derived ones are the shop's
 # ontology, grounded in the derived terms by their edges: down from a broader term to the narrower
 # terms that are a kind, a part or a valid value of it, and across a synonym, never across RELATED_TO
 # or DERIVED_FROM (REQ-1387). A server error, a slow page and an abandoned interest are each a row a
@@ -476,11 +477,6 @@ glossary_terms:
 - name: extra
   approve: true
   definition: Any field of a log record that none of its table's columns holds.
-  domains:
-  - shop
-- name: file
-  approve: true
-  definition: The log file a record was read from, named by its path.
   domains:
   - shop
 - name: hint
@@ -668,6 +664,12 @@ glossary_terms:
 - name: session start
   approve: true
   definition: When a database session began.
+  domains:
+  - shop
+- name: slowest page
+  approve: true
+  definition: A request the shop served, as the slowest pages view lists it, slowest first, with the
+    statements it ran.
   domains:
   - shop
 - name: slowest sql ms

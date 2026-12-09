@@ -56,6 +56,7 @@ from provisa.core.glossary import (
     approvals_that_ground,
     grounded_term_ids,
     infer_key,
+    table_business_name,
     key_word,
     normalize_term,
     own_key_rank,
@@ -99,6 +100,12 @@ if TYPE_CHECKING:
 def _now() -> datetime:
     """REQ-2259: the time a write to a term records as when it last changed (``changed_at``)."""
     return datetime.now(UTC)
+
+
+def _business(row: Any) -> str:
+    """The business name of a registered-table row selected with its alias, table_name and
+    view_sql (:func:`provisa.core.glossary.table_business_name`, REQ-2141)."""
+    return table_business_name(row.alias, row.table_name, view=row.view_sql is not None)
 
 
 async def _touch(conn: "Connection", *term_ids: int) -> None:
@@ -425,6 +432,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
             select(
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
+                registered_tables.c.view_sql,
                 registered_tables.c.unique_constraints,
             ).where(registered_tables.c.id == table_id)
         )
@@ -444,7 +452,7 @@ async def inferred_key(conn: "Connection", table_id: int) -> tuple[str, int] | N
     ).fetchall()
     if any(r.is_primary_key for r in rows):
         return None
-    context = table.alias or table.table_name
+    context = _business(table)
     business = {r.column_name: r.alias or r.column_name for r in rows}
     declared = {r.column_name for r in rows if r.is_alternate_key}
     # REQ-1093: stored as UniqueConstraint.model_dump() -- {name, columns}.
@@ -601,6 +609,7 @@ async def _undeclared_references(
                 registered_tables.c.id,
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
+                registered_tables.c.view_sql,
                 registered_tables.c.domain_id,
                 registered_tables.c.class_term_id,
             ).where(registered_tables.c.id != table_id)
@@ -609,7 +618,7 @@ async def _undeclared_references(
     by_concept: dict[str, list[tuple[str, int]]] = {}
     concepts = set(wanted.values())
     for t in tables:
-        concept = table_concept(t.alias or t.table_name)
+        concept = table_concept(_business(t))
         if concept not in concepts:
             continue  # asks ``assume`` only of the tables it reads (class_tables relies on it)
         class_id = assume[t.id] if t.id in assume else t.class_term_id
@@ -668,12 +677,13 @@ async def _class_targets(
             select(
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
+                registered_tables.c.view_sql,
                 registered_tables.c.domain_id,
             ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
     assert table is not None  # a registered table's columns are asked for
-    context = table.alias or table.table_name
+    context = _business(table)
     rows = (
         await conn.execute_core(
             select(table_columns.c.column_name, table_columns.c.alias).where(
@@ -763,14 +773,16 @@ async def draft_class_terms(conn: "Connection") -> set[int]:
 async def _concept_of(conn: "Connection", table_id: int) -> str:
     row = (
         await conn.execute_core(
-            select(registered_tables.c.alias, registered_tables.c.table_name).where(
-                registered_tables.c.id == table_id
-            )
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+            ).where(registered_tables.c.id == table_id)
         )
     ).fetchone()
     if row is None:
         raise ValueError(f"table {table_id} is not registered")
-    return table_concept(row.alias or row.table_name)
+    return table_concept(_business(row))
 
 
 async def _table_domain(conn: "Connection", table_id: int) -> str:
@@ -790,7 +802,10 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
     rows = (
         await conn.execute_core(
             select(
-                registered_tables.c.id, registered_tables.c.alias, registered_tables.c.table_name
+                registered_tables.c.id,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
             ).where(
                 registered_tables.c.domain_id == domain,
                 registered_tables.c.class_term_id.is_(None),
@@ -798,9 +813,7 @@ async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set
         )
     ).fetchall()
     return {
-        r.id
-        for r in rows
-        if table_concept(r.alias or r.table_name) == concept and await table_key(conn, r.id)
+        r.id for r in rows if table_concept(_business(r)) == concept and await table_key(conn, r.id)
     }
 
 
@@ -912,6 +925,7 @@ async def rehome_keys(
                     table_columns.c.alias,
                     registered_tables.c.alias.label("table_alias"),
                     registered_tables.c.table_name,
+                    registered_tables.c.view_sql,
                     registered_tables.c.domain_id,
                 )
                 .join(
@@ -935,7 +949,10 @@ async def rehome_keys(
                 if not held_is_class:
                     continue  # a Property, where a column with no key belongs
                 target = await _property_term(
-                    conn, r.alias or r.column_name, r.table_alias or r.table_name, r.domain_id
+                    conn,
+                    r.alias or r.column_name,
+                    table_business_name(r.table_alias, r.table_name, view=r.view_sql is not None),
+                    r.domain_id,
                 )
             elif not held_is_class and node is not None and _is_curated(graph, node):
                 continue
@@ -1062,6 +1079,7 @@ async def resync_table_refs(conn: "Connection", table_id: int) -> None:
             select(
                 registered_tables.c.alias,
                 registered_tables.c.table_name,
+                registered_tables.c.view_sql,
                 registered_tables.c.domain_id,
             ).where(registered_tables.c.id == table_id)
         )
@@ -1084,7 +1102,7 @@ async def resync_table_refs(conn: "Connection", table_id: int) -> None:
         table_id,
         [(c.column_name, c.alias or c.column_name) for c in stored],
         domain=row.domain_id,
-        table_context=row.alias or row.table_name,
+        table_context=_business(row),
     )
 
 
@@ -3479,7 +3497,12 @@ async def role_conflicts(conn: "Connection") -> dict:
     keyed = select(table_columns.c.table_id).where(table_columns.c.is_primary_key)
     ungrounded = (
         await conn.execute_core(
-            select(registered_tables.c.id, registered_tables.c.alias, *_TABLE_ADDRESS)
+            select(
+                registered_tables.c.id,
+                registered_tables.c.alias,
+                registered_tables.c.view_sql,
+                *_TABLE_ADDRESS,
+            )
             .where(registered_tables.c.id.in_(keyed))
             .where(registered_tables.c.class_term_id.is_(None))
             .order_by(*_TABLE_ADDRESS[:3])
@@ -3493,7 +3516,7 @@ async def role_conflicts(conn: "Connection") -> dict:
     }
     tables = []
     for t in ungrounded:
-        concept = table_concept(t.alias or t.table_name)
+        concept = table_concept(_business(t))
         term_id = by_name.get(concept)
         if term_id is None:
             continue
@@ -3769,13 +3792,14 @@ async def _sync_placed(
         return set()
     name = await term_name(conn, term_id)
     tables = {
-        r.id: r.alias or r.table_name
+        r.id: _business(r)
         for r in (
             await conn.execute_core(
                 select(
                     registered_tables.c.id,
                     registered_tables.c.alias,
                     registered_tables.c.table_name,
+                    registered_tables.c.view_sql,
                 ).where(registered_tables.c.id.in_({t for t, _ in columns}))
             )
         ).fetchall()
