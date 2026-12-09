@@ -215,19 +215,38 @@ def test_the_leg_builds_the_image_into_the_run_and_pushes_nothing() -> None:
     assert job["permissions"] == {"contents": "read"}
     steps = job["steps"]
     build = next(s for s in steps if "connector build" in s.get("run", ""))
-    assert build["if"] == "inputs.publish"
     # The image to a layout, the block naming its digest; no registry is signed in to.
     assert "--oci-layout spark-connector-image" in build["run"]
     assert "--registry" not in build["run"] and "REGISTRY_PASSWORD" not in build.get("env", {})
     kept = next(s for s in steps if s.get("with", {}).get("name") == "spark-connector-image")
-    assert kept["uses"] == "actions/upload-artifact@v4" and kept["if"] == "inputs.publish"
+    assert kept["uses"] == "actions/upload-artifact@v4"
     assert kept["with"]["path"] == "spark-connector-image/"
     assert kept["with"]["if-no-files-found"] == "error"
     upload = next(s for s in steps if s.get("with", {}).get("name") == "platform-connectors")
     assert upload["uses"] == "actions/upload-artifact@v4"
     assert upload["with"]["path"] == "provisa/core/platform_connectors.yaml"
-    # Uploaded on a dry run too: the legs' packages then carry the checkout's empty block.
     assert "if" not in upload
+
+
+def test_a_dry_run_builds_and_fills_the_block_as_a_publish_does() -> None:
+    """REQ-1989: the dry run is the whole release build, publishing nothing. The leg sends nothing
+    out of the run (the image goes to a layout kept in the run), so no step of it waits on
+    `publish`: a dry run builds the connector and fills the block exactly as a release does. 518's
+    tag build (48242331380) failed in the block step a dry run had skipped."""
+    job = yaml.safe_load((_WORKFLOWS / "release-platform-connectors.yml").read_text())["jobs"][
+        "platform-connectors"
+    ]
+    assert "if" not in job
+    gated = [s.get("name") for s in job["steps"] if "publish" in str(s.get("if", ""))]
+    assert gated == []
+    build = next(s for s in job["steps"] if "connector build" in s.get("run", ""))
+    assert "scripts/fill_platform_connectors.py block.yaml" in build["run"]
+    # What leaves the run stays behind `publish`: the image's push is the orchestrator's job.
+    orchestrator = yaml.safe_load((_WORKFLOWS / "build-dmg.yml").read_text())["jobs"]
+    push = orchestrator["publish-connector-image"]
+    assert push["if"] == orchestrator["publish"]["with"]["publish"]
+    assert "inputs.publish == true" in push["if"]
+    assert any("connector push" in s.get("run", "") for s in push["steps"])
 
 
 def test_the_image_is_pushed_after_every_leg_and_before_what_names_it() -> None:
