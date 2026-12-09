@@ -20,7 +20,6 @@ from __future__ import annotations
 
 import dataclasses
 
-import re
 from decimal import Decimal
 
 import pytest
@@ -34,7 +33,7 @@ from provisa.compiler.mutation_gen import compile_mutation
 from tests.write_governance import admitted, grants_over, write_governance
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.context import build_context
-from provisa.executor.direct import _WRITE_RE
+from tests.bound_statements import authored
 from tests.helpers import ALL_DATA_CAPABILITIES
 
 
@@ -137,11 +136,10 @@ def then_bypass_trino_enforce_write_authority(shared_data):
     assert "INSERT INTO" in compiled.sql
     assert '"orders"' in compiled.sql
 
-    # Write authority is required: the SQL is detected as a write statement by the
-    # direct executor's write-detection regex (which disables read-retry and routes
-    # to the single source, bypassing Trino federation).
-    assert _WRITE_RE.match(compiled.sql), "mutation SQL must be classified as a write"
-    assert isinstance(_WRITE_RE, re.Pattern)
+    # Write authority is required: the statement is a write by its tree (REQ-913), as the
+    # direct executor decides it (which disables read-retry and routes to the single source,
+    # bypassing Trino federation).
+    assert authored(compiled.sql).writes, "mutation SQL must be classified as a write"
 
     # No registry approval / routing decision: compile_mutation produces SQL bound to
     # the source with no Trino catalog routing or multi-source federation involved.
@@ -489,10 +487,10 @@ def then_rls_injected_into_sql(shared_data):
     )
 
     # The RLS injection must not break the write-statement classification
-    assert _WRITE_RE.match(update_with_rls.sql), (
+    assert authored(update_with_rls.sql).writes, (
         "RLS-injected UPDATE SQL is no longer classified as a write statement"
     )
-    assert _WRITE_RE.match(delete_with_rls.sql), (
+    assert authored(delete_with_rls.sql).writes, (
         "RLS-injected DELETE SQL is no longer classified as a write statement"
     )
 

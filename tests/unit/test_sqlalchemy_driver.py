@@ -96,3 +96,59 @@ async def test_write_commits_across_connections(tmp_path):
         assert result.rows == [(42,)]
     finally:
         await r.close()
+
+
+# ---- REQ-913: a SQLite write is known from the statement's tree ------------
+
+
+def _text_of(statement, other):
+    """``statement`` with the text of ``other``: its tree alone left to say what it does."""
+    import dataclasses
+
+    return dataclasses.replace(statement, text=other.text)
+
+
+@pytest.mark.asyncio
+async def test_a_sqlite_write_is_decided_from_the_tree_not_the_text(tmp_path, monkeypatch):
+    drv = SQLAlchemyDriver("sqlite")
+    await drv.connect("", 0, str(tmp_path / "db.sqlite"), "", "")
+    await drv.execute_ddl(authored("CREATE TABLE t (a INTEGER)"))
+    taken: list[str] = []
+    monkeypatch.setattr(drv, "_write_sqlite", lambda executable, bind: taken.append("write"))
+    try:
+        select = authored("SELECT 1", "sqlite", NAMED)
+        # A tree that inserts, whatever its text says, takes the write path ...
+        insert = _text_of(authored("INSERT INTO t VALUES (1)", "sqlite", NAMED), select)
+        await drv.execute(insert)
+        assert taken == ["write"]
+        # ... and a tree that reads does not, whatever its text says.
+        await drv.execute(_text_of(select, authored("DELETE FROM t", "sqlite", NAMED)))
+        assert taken == ["write"]
+    finally:
+        await drv.close()
+
+
+@pytest.mark.parametrize(
+    ("sql", "writes"),
+    [
+        ("SELECT 1", False),
+        ("SELECT 1 UNION ALL SELECT 2", False),
+        ("PRAGMA table_info(t)", False),
+        ("EXPLAIN SELECT 1", False),
+        ("ANALYZE t", False),
+        ("INSERT INTO t VALUES (1)", True),
+        ("UPDATE t SET a = 1", True),
+        ("DELETE FROM t", True),
+        ("CREATE TABLE t (a INTEGER)", True),
+        ("DROP TABLE t", True),
+    ],
+)
+def test_what_a_statement_writes_is_read_from_its_tree(sql, writes):
+    assert authored(sql, "sqlite", NAMED).writes is writes
+
+
+def test_a_statement_with_no_tree_is_refused_a_write_decision():
+    from provisa.transpiler.bind_style import BoundStatement
+
+    with pytest.raises(TypeError, match="no tree"):
+        BoundStatement("INSERT INTO t VALUES (1)", (), None).writes
