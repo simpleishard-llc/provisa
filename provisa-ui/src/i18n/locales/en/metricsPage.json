@@ -23,7 +23,8 @@
         "dependentViews": "Dependent metric views"
       },
       "noDimensions": "None",
-      "noDomains": "None"
+      "noDomains": "None",
+      "noOwners": "None"
     },
     "createTitle": "New Metric",
     "editTitle": "Edit Metric",
@@ -57,7 +58,9 @@
     "queryGrain": "Group by (optional)",
     "queryGrainHint": "Pick none for one total row",
     "fieldDomains": "Domains",
-    "needsEveryDomain": "Editing it needs the edit right in every one of its domains; you lack {{domains}}"
+    "needsEveryDomain": "Editing it needs the edit right in every one of its domains; you lack {{domains}}",
+    "fieldOwner": "Owner",
+    "fieldOwnerHint": "Only an org admin or a current owner changes it"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remove metric {{metricName}}",

@@ -16,7 +16,7 @@ for a relationship, the domains of the tables a metric's expression reads, and t
 command or webhook sits in.
 """
 
-# Requirements: REQ-1531, REQ-1530, REQ-2248
+# Requirements: REQ-1531, REQ-1530, REQ-2248, REQ-2342
 
 from __future__ import annotations
 
@@ -35,10 +35,13 @@ from provisa.core.schema_org import (
     metrics,
     registered_tables,
     relationships,
+    roles,
     sources,
     tracked_functions,
     tracked_webhooks,
+    user_role_assignments,
 )
+from provisa.entitlements.store import set_list
 from tests.unit.gate_identity import serve_every_column
 
 RIGHTS = ["table_registration", "create_relationship", "create_view"]
@@ -59,7 +62,9 @@ def _served(monkeypatch):
 @pytest.fixture
 async def plane(monkeypatch, control_plane) -> Database:
     """Two domains; a relationship inside sales, one inside finance and one across the two; a
-    metric per domain; a command and a webhook per domain and one of each in no domain."""
+    metric per domain; a command and a webhook per domain and one of each in no domain. The caller
+    (u1) owns every metric (REQ-2342: a metric_owner row naming the ``metrics`` schema), so a
+    metric's edit here asks the domain gate alone."""
     db = control_plane.org()
     async with db.acquire() as conn:
         await conn.execute_core(insert(sources).values(id="pg", type="postgresql"))
@@ -128,6 +133,26 @@ async def plane(monkeypatch, control_plane) -> Database:
                 ("of_none", ""),
             ):
                 await conn.execute_core(insert(table).values(name=name, domain_id=domain_id))
+        await conn.execute_core(
+            insert(roles).values(
+                id="metric_owners", capabilities=["metric_owner"], domain_access=[], parents=[]
+            )
+        )
+        await conn.execute_core(
+            insert(user_role_assignments).values(
+                user_id="u1", role_id="metric_owners", domain_id="*"
+            )
+        )
+        await set_list(
+            conn,
+            "u1",
+            "metric_owners",
+            "metrics",
+            ["metrics"],
+            set_by=None,
+            reason="owns every metric",
+            capability="metric_owner",
+        )
     monkeypatch.setattr(appmod.state, "tenant_db", db, raising=False)
     monkeypatch.setattr(appmod.state, "model_db", appmod.state.tenant_db, raising=False)
     monkeypatch.setattr(appmod.state, "roles", ROLES, raising=False)

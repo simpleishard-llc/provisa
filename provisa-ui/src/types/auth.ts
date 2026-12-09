@@ -74,6 +74,7 @@ export type Capability =
   // relationship, a domain (its steward), a glossary term (domain.term) and a judgment basis.
   | "data_product_owner"
   | "relationship_owner"
+  | "metric_owner"
   | "domain_steward"
   | "term_owner"
   | "judgment_basis_owner"

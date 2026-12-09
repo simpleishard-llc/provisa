@@ -23,7 +23,8 @@
         "dependentViews": "Views תלויים של מדדים"
       },
       "noDimensions": "אין",
-      "noDomains": "אין"
+      "noDomains": "אין",
+      "noOwners": "אין"
     },
     "createTitle": "מדד חדש",
     "editTitle": "עריכת מדד",
@@ -57,7 +58,9 @@
     "queryGrain": "קיבוץ לפי (אופציונלי)",
     "queryGrainHint": "ללא בחירה מתקבלת שורת סך הכול אחת",
     "fieldDomains": "דומיינים",
-    "needsEveryDomain": "עריכתו דורשת הרשאת עריכה בכל אחד מהדומיינים שלו; חסרים לך {{domains}}"
+    "needsEveryDomain": "עריכתו דורשת הרשאת עריכה בכל אחד מהדומיינים שלו; חסרים לך {{domains}}",
+    "fieldOwner": "בעלים",
+    "fieldOwnerHint": "רק מנהל הארגון או בעלים נוכחי רשאים לשנות זאת"
   },
   "sqlJoinCanvas": {
     "removeMetric": "הסרת המדד {{metricName}}",

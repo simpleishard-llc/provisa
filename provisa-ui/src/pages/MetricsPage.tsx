@@ -10,11 +10,12 @@
 
 import { Gauge } from "lucide-react";
 import { PageTitle } from "../components/PageTitle";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Button, Group, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
+import { PeopleMultiPicker } from "../components/entitlements/PeoplePicker";
 import {
   useMetrics,
   useTables,
@@ -65,6 +66,8 @@ interface MetricForm {
   aiContext: string;
   /** REQ-2243: the glossary term the metric names. */
   term: string | null;
+  /** REQ-2342: the people its Owner field names. */
+  owners: string[];
 }
 
 const EMPTY_FORM: MetricForm = {
@@ -74,6 +77,7 @@ const EMPTY_FORM: MetricForm = {
   description: "",
   aiContext: "",
   term: null,
+  owners: [],
 };
 
 // The expression-builder shape: AGG(fact.column). A hand-edited expression that
@@ -109,6 +113,8 @@ interface MetricFormCardProps {
   termNames: string[];
   saving: boolean;
   msg: string;
+  /** The Owner field's people search failed: said where the form says what went wrong. */
+  onPeopleError: (e: unknown) => void;
   onSave: () => void;
   onCancel: () => void;
 }
@@ -125,6 +131,7 @@ function MetricFormCard({
   termNames,
   saving,
   msg,
+  onPeopleError,
   onSave,
   onCancel,
 }: MetricFormCardProps) {
@@ -245,6 +252,17 @@ function MetricFormCard({
               data-testid="metric-term-input"
             />
           </FormField>
+          {/* REQ-2342: the Owner field names people (metric_owner rows, REQ-2219). Only an org
+              admin or a current owner changes it. */}
+          <FormField size="medium" hint={t("metricsPage.fieldOwnerHint")}>
+            <PeopleMultiPicker
+              label={t("metricsPage.fieldOwner")}
+              value={form.owners}
+              onChange={(owners) => setForm((f) => ({ ...f, owners }))}
+              onError={onPeopleError}
+              testId="metric-owner-input"
+            />
+          </FormField>
         </>
       )}
       <FormFooter
@@ -326,6 +344,11 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   const expanded = detail.id;
   const setExpanded = (name: string | null) => (name === null ? detail.close() : detail.open(name));
   const [msg, setMsg] = useState("");
+  // REQ-2342: the Owner field's people search failed: said where the form says what went wrong.
+  const onPeopleError = useCallback(
+    (e: unknown) => setMsg(e instanceof Error ? e.message : String(e)),
+    [],
+  );
   // REQ-2243: the glossary terms a metric may name, for the editor's term picker.
   const [termNames, setTermNames] = useState<string[]>([]);
   useEffect(() => {
@@ -366,6 +389,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     description: m.description ?? "",
     aiContext: m.aiContext ?? "",
     term: m.term,
+    owners: m.owners,
   });
   const builderOf = (m: Metric): BuilderState => {
     const match = BUILDER_EXPR_RE.exec(m.expression);
@@ -422,6 +446,8 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
         description: form.description.trim() || null,
         aiContext: form.aiContext.trim() || null,
         term: form.term,
+        // REQ-2342: the Owner field is edited once the metric exists; a create names no one.
+        ...(creating ? {} : { owners: form.owners }),
       },
       // The new-metric form creates; a metric's own detail updates it.
       creating,
@@ -459,6 +485,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       termNames={termNames}
       saving={saving}
       msg={msg}
+      onPeopleError={onPeopleError}
       onSave={handleSave}
       onCancel={closeForm}
     />

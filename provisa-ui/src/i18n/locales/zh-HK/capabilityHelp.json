@@ -44,6 +44,7 @@
     "no_aggregations": "取消此角色的彙總查詢。",
     "data_residency": "針對所列區域，設定資料表、來源或實體化檢視的資料所在位置。",
     "notHeldByParent": "此角色的任何父角色都不持有此能力。",
-    "domainNotHeldByParent": "此角色的任何父角色都無法存取此網域。"
+    "domainNotHeldByParent": "此角色的任何父角色都無法存取此網域。",
+    "metric_owner": "擁有指標：在同時擁有其讀取的每個網域的編輯權限時，編輯或停用它們，並移交擁有權。"
   }
 }

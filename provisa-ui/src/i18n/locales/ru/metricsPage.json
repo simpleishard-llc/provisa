@@ -23,7 +23,8 @@
         "dependentViews": "Зависимые представления метрик"
       },
       "noDimensions": "Нет",
-      "noDomains": "Нет"
+      "noDomains": "Нет",
+      "noOwners": "Нет"
     },
     "createTitle": "Новая метрика",
     "editTitle": "Редактировать метрику",
@@ -57,7 +58,9 @@
     "queryGrain": "Группировать по (необязательно)",
     "queryGrainHint": "Ничего не выбрано — одна итоговая строка",
     "fieldDomains": "Домены",
-    "needsEveryDomain": "Для изменения нужно право на изменение в каждом из её доменов; у вас его нет в {{domains}}"
+    "needsEveryDomain": "Для изменения нужно право на изменение в каждом из её доменов; у вас его нет в {{domains}}",
+    "fieldOwner": "Владелец",
+    "fieldOwnerHint": "Изменить это может только администратор организации или текущий владелец"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Убрать метрику {{metricName}}",

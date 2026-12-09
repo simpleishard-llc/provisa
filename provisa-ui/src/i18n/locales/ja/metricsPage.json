@@ -23,7 +23,8 @@
         "dependentViews": "依存するメトリクスビュー"
       },
       "noDimensions": "なし",
-      "noDomains": "なし"
+      "noDomains": "なし",
+      "noOwners": "なし"
     },
     "createTitle": "新規メトリクス",
     "editTitle": "メトリクスを編集",
@@ -57,7 +58,9 @@
     "queryGrain": "グループ化（任意）",
     "queryGrainHint": "何も選ばないと合計 1 行になります",
     "fieldDomains": "ドメイン",
-    "needsEveryDomain": "編集するには、そのすべてのドメインで編集権限が必要です。不足しているドメイン: {{domains}}"
+    "needsEveryDomain": "編集するには、そのすべてのドメインで編集権限が必要です。不足しているドメイン: {{domains}}",
+    "fieldOwner": "オーナー",
+    "fieldOwnerHint": "変更できるのは組織管理者または現在のオーナーだけです"
   },
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",
