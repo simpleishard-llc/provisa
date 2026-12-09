@@ -3,6 +3,17 @@
 All notable changes to Provisa are documented in this file.
 Format based on [Keep a Changelog](https://keepachangelog.com/).
 
+## v0.1.0-alpha.518
+
+Released 2026-12-09.
+
+### Changes
+
+#### release
+
+- Connector block takes provisa-python-runtime from this run's wheels via a local index
+- The gate takes a green run from the release branch a release was started from
+
 ## v0.1.0-alpha.517
 
 Released 2026-12-08.
