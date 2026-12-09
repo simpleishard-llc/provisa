@@ -35,6 +35,7 @@ from provisa.core.environments import SCHEMA_SUFFIXES, org_schema
 from provisa.core.regions import OrgRegion, StoreConfig
 from tests.helpers import create_pgvector
 from tests.region_launch import kept_launch
+from tests.bound_statements import ch_authored  # noqa: E402
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -311,11 +312,14 @@ class _Estate:
         """Every database, and staged table, of ``org`` in the ClickHouse store."""
         runtime = self._clickhouse()
         try:
-            databases = {r[0] for r in runtime.run_sync("SELECT name FROM system.databases").rows}
+            databases = {
+                r[0]
+                for r in runtime.run_sync(ch_authored("SELECT name FROM system.databases")).rows
+            }
             staged = {
                 f"_provisa_attach.{r[0]}"
                 for r in runtime.run_sync(
-                    "SELECT name FROM system.tables WHERE database = '_provisa_attach'"
+                    ch_authored("SELECT name FROM system.tables WHERE database = '_provisa_attach'")
                 ).rows
             }
         finally:

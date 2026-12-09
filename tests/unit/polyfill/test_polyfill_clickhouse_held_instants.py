@@ -34,6 +34,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.polyfill import GRID, held_instants
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _TS = "timestamp without time zone"
 _TZ = "timestamp with time zone"
@@ -49,7 +50,7 @@ def pg(embedded_postgres) -> Any:
 
 def _clickhouse(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
     """ClickHouse's one answer: a timestamp as its microseconds from 1970, a time as its text."""
-    table = runtime.run_arrow(transpile(sql, "clickhouse", generated=False))
+    table = runtime.run_arrow(ch(sql))
     column = table.column(0)
     if pa.types.is_timestamp(column.type):
         return column.cast(pa.int64()).to_pylist()[0]
