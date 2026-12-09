@@ -702,6 +702,19 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
                 .where(admin_audit_log.c.subject_id == user_id)
                 .values(subject_id=tombstone)
             )
+    # REQ-2293: the platform's trail (the deployment org's, platform_db) records acts on orgs the
+    # person need not belong to -- an org they deleted is in no org's trail but this one.
+    async with platform_db.acquire() as conn:
+        await conn.execute_core(
+            update(admin_audit_log)
+            .where(admin_audit_log.c.actor_id == user_id)
+            .values(actor_id=tombstone)
+        )
+        await conn.execute_core(
+            update(admin_audit_log)
+            .where(admin_audit_log.c.subject_id == user_id)
+            .values(subject_id=tombstone)
+        )
     return {"deleted": user_id, "tombstone": tombstone, "left_orgs": member_org_ids}
 
 

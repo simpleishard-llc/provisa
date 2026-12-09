@@ -694,6 +694,40 @@ def test_a_failed_org_is_deletable_without_confirmation(planes):  # REQ-1300, RE
     assert resp.status_code == 200, resp.text
 
 
+def test_org_deletion_is_recorded_on_the_platform_trail(planes):  # REQ-2293, REQ-1312
+    """The org's own trail goes with its schema, so the deletion is recorded on the platform's: the
+    deployment org's (root). The entry names the org, the actor and the time, and it survives the
+    scrub of the actor's personal data: their account's removal tombstones it, never deletes it."""
+    from provisa.core.org_membership import tombstone_id
+
+    with TestClient(_make_app(planes)) as client:
+        done = client.delete("/admin/orgs/acme?confirm=acme", headers=_alice_in_acme())
+        assert done.status_code == 200, done.text
+    assert _rows(planes.sync, _ADMIN_SCHEMA, select(orgs.c.id).where(orgs.c.id == "acme")) == []
+
+    entry = select(
+        admin_audit_log.c.actor_id,
+        admin_audit_log.c.subject_id,
+        admin_audit_log.c.detail,
+        admin_audit_log.c.created_at,
+    ).where(admin_audit_log.c.action == "delete_org")
+    recorded = _rows(planes.sync, _ORG_SCHEMAS["root"], entry)
+    assert len(recorded) == 1
+    actor, subject, detail, at = recorded[0]
+    assert (actor, subject, detail) == ("alice", "acme", {"org_id": "acme", "org_name": "Acme"})
+    assert at is not None
+
+    # alice is no longer the last org_admin of anything: acme is gone. Her account's removal
+    # scrubs her id from the platform trail too, and keeps the entry.
+    with TestClient(_make_app(planes)) as client:
+        removed = client.delete("/auth/account?confirm=alice", headers=_auth("tok-alice"))
+        assert removed.status_code == 200, removed.text
+    after = _rows(planes.sync, _ORG_SCHEMAS["root"], entry)
+    assert [(r[0], r[1], r[2], r[3]) for r in after] == [
+        (tombstone_id("alice"), "acme", {"org_id": "acme", "org_name": "Acme"}, at)
+    ]
+
+
 def test_org_creation_cap(planes, monkeypatch):  # REQ-1311
     monkeypatch.setattr("provisa.api.admin.orgs_router._MAX_ORGS_PER_USER", 2)
     with TestClient(_make_app(planes)) as client:
