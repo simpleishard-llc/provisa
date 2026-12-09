@@ -33,8 +33,13 @@ class RuntimeEngine:
     counting executions."""
 
     def __init__(self, runtime: Any, dialect: str) -> None:
+        from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
         self._rt = runtime
         self.dialect = dialect
+        # REQ-913: DuckDB's runtime takes the statement written from its tree
+        # (``NativeEngineBackend.runtime_reads_tree``); the others its text and values.
+        self._reads_tree = isinstance(runtime, DuckDBFederationRuntime)
         self.executed: list[str] = []
         self.described: list[str] = []
 
@@ -42,14 +47,16 @@ class RuntimeEngine:
         """REQ-913: the physical tree written with its values, as a native runtime takes them."""
         return physical_bound(tree, values, self.dialect)
 
-    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
-        sql, params = engine_args(statement)
-        self.executed.append(sql)
-        return self._rt.run_sync(sql, params)
+    def _args(self, statement) -> tuple:
+        return (statement,) if self._reads_tree else engine_args(statement)
 
-    def describe_engine_sync(self, sql, params=None):
-        self.described.append(sql)
-        return self._rt.describe_sync(sql, params)
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.executed.append(statement.text)
+        return self._rt.run_sync(*self._args(statement))
+
+    def describe_engine_sync(self, statement):
+        self.described.append(statement.text)
+        return self._rt.describe_sync(*self._args(statement))
 
 
 class PassthroughEngine(RuntimeEngine):
@@ -122,8 +129,14 @@ def registered_parameters(sql: str, registry: dict[str, list[tuple[str, str]]]) 
 
 
 def assert_runtime_parity(runtime: Any, sql: str) -> list[str]:
-    shape = runtime.describe_sync(sql)
-    ran = runtime.run_sync(sql)
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+
+    from tests.bound_statements import duck
+
+    # REQ-913: DuckDB's runtime takes the statement written from its tree; the others its text.
+    args = (duck(sql),) if isinstance(runtime, DuckDBFederationRuntime) else (sql,)
+    shape = runtime.describe_sync(*args)
+    ran = runtime.run_sync(*args)
     try:
         assert shape.rows == []
         assert shape.column_names == ran.column_names

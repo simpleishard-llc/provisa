@@ -23,7 +23,8 @@
         "dependentViews": "Afhankelijke metric-views"
       },
       "noDimensions": "Geen",
-      "noDomains": "Geen"
+      "noDomains": "Geen",
+      "noOwners": "Geen"
     },
     "createTitle": "Nieuwe metric",
     "editTitle": "Metric bewerken",
@@ -57,7 +58,9 @@
     "queryGrain": "Groeperen op (optioneel)",
     "queryGrainHint": "Kies niets voor één totaalrij",
     "fieldDomains": "Domeinen",
-    "needsEveryDomain": "Bewerken vereist het bewerkrecht in elk van de domeinen ervan; u mist {{domains}}"
+    "needsEveryDomain": "Bewerken vereist het bewerkrecht in elk van de domeinen ervan; u mist {{domains}}",
+    "fieldOwner": "Eigenaar",
+    "fieldOwnerHint": "Alleen een organisatiebeheerder of een huidige eigenaar kan dit wijzigen"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",

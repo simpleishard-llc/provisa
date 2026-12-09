@@ -20,6 +20,7 @@ by the runtime's listings and attached again by the next read of it.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 from types import SimpleNamespace
 
 import duckdb
@@ -133,7 +134,7 @@ def test_a_read_of_the_down_source_is_refused_by_its_name(down_and_up):
     runtime, down, _server, up = down_and_up
     runtime.introspect_schemas(up)  # sets the down source aside
     with pytest.raises(SourceUnreachable, match="'pg_down' cannot be reached") as refused:
-        runtime.run_sync(f'SELECT * FROM "{down.id}"."public"."widgets"')
+        runtime.run_sync(duck(f'SELECT * FROM "{down.id}"."public"."widgets"'))
     assert refused.value.params == {"source": "pg_down"}
     assert "password" not in str(refused.value)
 
@@ -142,5 +143,5 @@ def test_a_down_source_is_read_again_once_its_server_is_back(down_and_up):
     runtime, down, server, up = down_and_up
     runtime.introspect_schemas(up)  # sets the down source aside
     server._start(())
-    stream = runtime.run_sync(f'SELECT count(*) FROM "{down.id}"."public"."widgets"')
+    stream = runtime.run_sync(duck(f'SELECT count(*) FROM "{down.id}"."public"."widgets"'))
     assert [tuple(r) for r in stream.rows] == [(0,)]

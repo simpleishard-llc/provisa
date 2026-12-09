@@ -32,7 +32,8 @@ from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler import sql_rewrite
-from provisa.federation.clickhouse_http_scan import ClickHouseRelation, rewrite
+from provisa.federation.clickhouse_http_scan import ClickHouseRelation
+from tests.sql_text import clickhouse_rewrite as rewrite
 from provisa.federation.replica_address import ReplicaRoutes
 from tests.role_state import RoleState
 

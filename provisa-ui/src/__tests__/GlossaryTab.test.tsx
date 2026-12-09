@@ -393,12 +393,12 @@ describe("GlossaryTab", () => {
     expect(within(revenue).queryByTestId("glossary-status-1")).toBeNull();
   });
 
-  it("badges a draft term Draft in the list", async () => {
+  // REQ-1387 (amended 2026-12-07, COVERAGE STATES): a list row carries no Draft badge.
+  it("leaves a draft term unbadged in the list", async () => {
     mockList.mockResolvedValue([REVENUE, DANGLING]);
     render(<GlossaryTab />);
-    expect(await screen.findByTestId("glossary-status-4")).toHaveAccessibleName(
-      t("glossaryTab.status_draft"),
-    );
+    await screen.findByTestId("glossary-item-4");
+    expect(screen.queryByTestId("glossary-status-4")).toBeNull();
   });
 
   it("deprecates a live term with a reason", async () => {

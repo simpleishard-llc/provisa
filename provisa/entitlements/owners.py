@@ -8,12 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Who owns a data product or a relationship, and who stewards a domain: people, each holding a
-row of the owner capability naming the object (REQ-2219).
+"""Who owns a data product, a relationship or a metric, and who stewards a domain: people, each
+holding a row of the owner capability naming the object (REQ-2219, REQ-2342).
 
 Amended 2026-11-23: the Owner and Steward fields name people. Saving one writes or ends their
 Provisa-held rows of the kind's capability (:func:`set_holders`): ``data_product_owner`` for a
-product, ``domain_steward`` for a domain, ``relationship_owner`` for a relationship; one row per
+product, ``domain_steward`` for a domain, ``relationship_owner`` for a relationship,
+``metric_owner`` for a metric (REQ-2342); one row per
 role grant of theirs that holds the capability, scoped to the objects it lists. An object's owner
 (or steward) is a person whose entitlement row names it: a Provisa-held row of the capability, or
 an identity provider's list of the kind on a role holding it. A role holding the capability with
@@ -23,7 +24,7 @@ no list owns nothing by it.
 bound person (``entitlements.runtime.owned_products``), the store for everyone (:func:`holders`).
 """
 
-# Requirements: REQ-609, REQ-2219
+# Requirements: REQ-609, REQ-2219, REQ-2342
 
 from __future__ import annotations
 
@@ -34,6 +35,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.compiler.metric_expand import METRICS_SCHEMA
 from provisa.compiler.naming import domain_to_sql_name
 from provisa.entitlements import history
 from provisa.entitlements.index import matches
@@ -67,6 +69,7 @@ DOMAINS = OwnedKind(Capability.DOMAIN_STEWARD.value, "domains", "domain", "stewa
 RELATIONSHIPS = OwnedKind(
     Capability.RELATIONSHIP_OWNER.value, "relationships", "relationship", "owner"
 )
+METRICS = OwnedKind(Capability.METRIC_OWNER.value, "metrics", "metric", "owner")  # REQ-2342
 
 #: The capability a product's owner holds, and the kind of list that scopes it.
 DATA_PRODUCT_OWNER = PRODUCTS.capability
@@ -92,6 +95,16 @@ def relationship_identifier(domain_id: str, table_name: str, field: str) -> str:
     """How an owner's row names a relationship: its source table's domain, then the table and its
     field (``index._add_relationships``)."""
     return f"{domain_to_sql_name(domain_id)}.{table_name}_{field}"
+
+
+def metric_identifier(name: str) -> str:
+    """How an owner's row names a metric: its SQL address, ``metrics.<name>`` (REQ-2342). A
+    metric has no domain of its own (REQ-1319), so its row names none."""
+    return f"{METRICS_SCHEMA}.{name}"
+
+
+def metric_paths(name: str) -> "Paths":
+    return ((METRICS_SCHEMA, name.lower()),)
 
 
 def _segments(identifier: str) -> tuple[str, ...]:
@@ -155,6 +168,11 @@ async def owned_objects(conn: "Connection", kind: OwnedKind) -> Owned:
             {d: tuple((s.lower(),) for s in names) for d, names in spellings.items()},
             {d: ((d.lower(),), (domain_identifier(d).lower(),)) for d in spellings},
         )
+    if kind is METRICS:
+        from provisa.core.repositories import metric as metric_repo
+
+        paths = {r["name"]: metric_paths(r["name"]) for r in await metric_repo.list_all(conn)}
+        return Owned(paths, paths)
     paths = {rid: (_segments(i),) for rid, i in (await _relationship_spellings(conn)).items()}
     return Owned(paths, paths)
 
@@ -165,6 +183,8 @@ async def identifier_of(conn: "Connection", kind: OwnedKind, object_id: str, **a
         return product_identifier(object_id, at["domain_id"])
     if kind is DOMAINS:
         return domain_identifier(object_id)
+    if kind is METRICS:
+        return metric_identifier(object_id)
     spelled = (await _relationship_spellings(conn)).get(object_id)
     if spelled is None:
         raise LookupError(
@@ -410,7 +430,12 @@ async def fields_of(conn: "Connection", kind: OwnedKind) -> dict[str, Named]:
 
 
 #: The kinds by the name a client gives them (object_owners' names, :data:`_OBJECT_KIND`).
-KINDS_BY_NAME = {"data_product": PRODUCTS, "domain": DOMAINS, "relationship": RELATIONSHIPS}
+KINDS_BY_NAME = {
+    "data_product": PRODUCTS,
+    "domain": DOMAINS,
+    "relationship": RELATIONSHIPS,
+    "metric": METRICS,
+}
 
 
 async def field_of(conn: "Connection", kind: OwnedKind, object_id: str) -> Named:
@@ -425,6 +450,12 @@ async def field_of(conn: "Connection", kind: OwnedKind, object_id: str) -> Named
         return await named(conn, kind, product_paths(object_id, stored["domain_id"]))
     if kind is DOMAINS:
         return await named(conn, kind, _domain_paths(object_id))
+    if kind is METRICS:
+        from provisa.core.repositories import metric as metric_repo
+
+        if await metric_repo.get(conn, object_id) is None:
+            raise LookupError(f"metric {object_id!r} not found")
+        return await named(conn, kind, metric_paths(object_id))
     identifier = await identifier_of(conn, kind, object_id)
     return await named(conn, kind, (_segments(identifier),))
 
@@ -939,6 +970,60 @@ async def save_relationship_owners(
         roles=roles,
         set_by=set_by,
     )
+
+
+async def save_metric_owners(
+    conn: "Connection",
+    name: str,
+    owners: Iterable[str] | None,
+    *,
+    changer: Changer,
+    set_by: str | None,
+) -> set[str]:
+    """Write a metric's Owner field as a save does (REQ-2342): ``owners`` (people) become the
+    people Provisa holds as its owners, each by a metric_owner row naming ``metrics.<name>``.
+    Only an org admin or a current owner changes it (:class:`OwnerChangeRefused`); None keeps it.
+    Returns the people whose rows it wrote, before and after, for :func:`reload_owner_rows`."""
+    if owners is None:
+        return set()
+    paths = metric_paths(name)
+    before = await named(conn, METRICS, paths)
+    await _require_may_change(conn, METRICS, name, paths, before, owners, None, changer)
+    held_before = set((await _holders_of(conn, METRICS, {name: paths})).get(name, ()))
+    wanted = list(owners)
+    await set_holders(conn, METRICS, name, metric_identifier(name), paths, wanted, set_by=set_by)
+    held_after = set((await _holders_of(conn, METRICS, {name: paths})).get(name, ()))
+    return held_before | set(wanted) | held_after
+
+
+class MetricEditRefused(PermissionError):
+    """An edit or retirement of a metric by someone who is neither an org admin nor one of its
+    owners (REQ-2342). An owner also needs the edit right in every one of the metric's derived
+    domains, which the surface's domain gate asks: ownership adds to that right, never bypasses
+    it."""
+
+    code = "metric.edit_refused"
+
+    def __init__(self, name: str, user_id: str | None) -> None:
+        who = "the caller" if user_id is None else repr(user_id)
+        super().__init__(
+            f"only an org admin or an owner of metric {name!r} may edit or retire it, and {who} "
+            "is neither"
+        )
+        self.name = name
+        self.user_id = user_id
+
+
+async def require_may_edit_metric(conn: "Connection", name: str, changer: Changer) -> None:
+    """Refuse (:class:`MetricEditRefused`) an edit or retirement of metric ``name`` by someone
+    who is neither an org admin nor a current owner of it (REQ-2342): a person holding a
+    metric_owner row naming it, theirs or a role's they hold a grant of."""
+    if changer.org_admin:
+        return
+    current = (await _holders_of(conn, METRICS, {name: metric_paths(name)})).get(name, ())
+    if changer.user_id is not None and changer.user_id in current:
+        return
+    raise MetricEditRefused(name, changer.user_id)
 
 
 async def end_product_owners(

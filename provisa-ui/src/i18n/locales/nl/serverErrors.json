@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "Een logistisch doel heeft twee waarden; '{{target}}' heeft er {{values}}",
       "too_few_groups": "compare heeft twee of meer groepen van '{{group}}' met een waarde van '{{value}}' nodig",
       "group_too_small": "Elke groep heeft 2 of meer waarden nodig; {{groups}} heeft er minder"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} heeft geen rol met de capability metric_owner en kan daarom niet als eigenaar van metric {{metric}} worden aangewezen. Ken eerst zo'n rol toe.",
+      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van metric {{metric}} kan de eigenaren ervan wijzigen.",
+      "edit_refused": "Alleen een organisatiebeheerder of een eigenaar van metric {{metric}} kan deze bewerken of buiten gebruik stellen."
     }
   }
 }

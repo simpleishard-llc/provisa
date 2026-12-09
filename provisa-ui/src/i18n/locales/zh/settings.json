@@ -908,6 +908,12 @@
         "label": "SPARQL 查询超时",
         "help": "单个 SPARQL 查询在放弃前可运行的时长：预览、Wikidata 类查找，以及 SPARQL 表副本的每次加载。公共端点可能按其自身限制更早停止查询（Wikidata 为 60 秒）。"
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "本体覆盖率目标",
+        "help": "本体应覆盖的非技术列所占的百分比。在您设置之前保持未设置：Context Health 始终显示覆盖率，仅在设置了目标时才与目标比较。"
+      }
     }
   }
 }

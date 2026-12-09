@@ -26,6 +26,7 @@ const revenue: Metric = {
   term: null,
   dimensions: ["dim_pet.species", "dim_pet.breed_name"],
   domains: ["sales"],
+  owners: ["ana", "ben"],
 };
 
 function fields(name: string): [string, string][] {
@@ -60,6 +61,7 @@ describe("a metric's read view", () => {
       ["Tags", ""],
       ["Source fact", "orders"],
       ["Domains", "sales"],
+      ["Owner", "ana, ben"],
       ["Dimensions", "dim_pet.species, dim_pet.breed_name"],
       ["Visible to", "analyst, finance"],
       ["Dependent metric views", "sales_by_month"],
@@ -83,6 +85,7 @@ describe("a metric's read view", () => {
       visibleTo: null,
       dimensions: [],
       domains: [],
+      owners: [],
     });
     const shown = Object.fromEntries(fields("revenue"));
     expect(shown["Datatype"]).toBe("—");
@@ -91,6 +94,7 @@ describe("a metric's read view", () => {
     expect(shown["Source fact"]).toBe("hand-authored");
     expect(shown["Dimensions"]).toBe("None");
     expect(shown["Domains"]).toBe("None");
+    expect(shown["Owner"]).toBe("None");
     expect(shown["Visible to"]).toBe("not shown");
     expect(shown["Dependent metric views"]).toBe("—");
   });

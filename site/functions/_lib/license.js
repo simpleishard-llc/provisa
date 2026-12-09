@@ -81,13 +81,18 @@ export function isValidEmail(email) {
   return email.length <= 320 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
 }
 
-export async function sendEmail(env, { to, subject, html, text, attachments }) {
+export const LICENSE_SENDER = "Provisa Licensing <license@provisa.dev>";
+
+// `from` must be a provisa.dev address: that is the domain verified with Resend. `replyTo` sends a
+// reply to a person other than the sender (REQ-2286: sales answers the visitor directly).
+export async function sendEmail(env, { to, subject, html, text, attachments, from = LICENSE_SENDER, replyTo }) {
   const body = {
-    from: "Provisa Licensing <license@provisa.dev>",
+    from,
     to: [to],
     subject,
     text,
   };
+  if (replyTo) body.reply_to = replyTo;
   if (html) body.html = html;
   if (attachments) body.attachments = attachments;
   const res = await fetch("https://api.resend.com/emails", {

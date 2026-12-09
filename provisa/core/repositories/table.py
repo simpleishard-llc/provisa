@@ -17,7 +17,17 @@ from provisa.core import model_change, model_uri
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 
-from sqlalchemy import delete as _delete, select, update
+from dataclasses import dataclass
+
+from sqlalchemy import (
+    String,
+    bindparam,
+    delete as _delete,
+    func as _sa_func,
+    insert as _insert,
+    select,
+    update,
+)
 
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
@@ -55,6 +65,8 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
+
     from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
     from provisa.core.database import Connection
@@ -1398,6 +1410,151 @@ async def restore_column(conn: "Connection", table_id: int, column_name: str) ->
     return True
 
 
+#: REQ-1919: what :func:`update_values` never sets. A table's id is its key; its domain moves
+#: only with a registration (:func:`upsert`), where the guards that answer a domain change run.
+_NOT_SET_ALONE = frozenset({"id", "domain_id"})
+
+
+async def update_values(  # REQ-1919, REQ-2308
+    conn: "Connection", table_id: int, values: dict[str, Any]
+) -> int:
+    """Set ``values`` on the registered table ``table_id``: a setting saved on its own (its
+    cache, paging, naming, replication, load window, a view's SQL, a description, its address
+    when a view is deployed or a config renames it). Returns the row count changed, 0 when there
+    is no such table."""
+    refused = sorted(_NOT_SET_ALONE & values.keys())
+    if refused:
+        raise ValueError(f"table {table_id}: {', '.join(refused)} is not set by update_values")
+    held = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.domain_id,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if held is None:
+        return 0
+    model_change.name(  # REQ-1524
+        "update",
+        model_change.uri(model_uri.named_table_uri, held.domain_id, held.alias or held.table_name),
+    )
+    result = await conn.execute_core(
+        update(registered_tables).where(registered_tables.c.id == table_id).values(**values)
+    )
+    return int(result.rowcount or 0)
+
+
+async def set_clusters(  # REQ-1919, REQ-2308
+    conn: "Connection", clusters: dict[int, tuple[Any, Any, Any]]
+) -> None:
+    """Store each table's computed clusters (``table_id -> (l1, l2, l3)``) and when they were
+    computed: derived at boot, not authored, so no change is named for them."""
+    for table_id, (l1, l2, l3) in clusters.items():
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == table_id)
+            .values(
+                l1_cluster=l1,
+                l2_cluster=l2,
+                l3_cluster=l3,
+                clusters_computed_at=_sa_func.now(),
+            )
+        )
+
+
+async def save_table_row(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    values: dict[str, Any],
+    *,
+    update_columns: list[str],
+    set_extra: dict[str, Any] | None = None,
+) -> int:
+    """Register the table the stored row ``values`` describes, or set ``update_columns`` (and the
+    expressions in ``set_extra``) on the one held at its source, schema and name: a built-in
+    table a boot seeds. Returns its id."""
+    model_change.name(  # REQ-1524
+        "upsert",
+        model_change.uri(model_uri.named_table_uri, values["domain_id"], values["table_name"]),
+    )
+    return await conn.upsert_returning(
+        registered_tables,
+        values,
+        index_elements=["source_id", "schema_name", "table_name"],
+        returning="id",
+        update_columns=update_columns,
+        set_extra=set_extra,
+    )
+
+
+async def save_column_row(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    values: dict[str, Any],
+    *,
+    update_columns: list[str],
+    set_extra: dict[str, Any] | None = None,
+) -> None:
+    """Register the column the stored row ``values`` describes, or set ``update_columns`` (and
+    the expressions in ``set_extra``) on the one held at its table and name: a built-in table's
+    column a boot seeds."""
+    await conn.upsert(
+        table_columns,
+        values,
+        index_elements=["table_id", "column_name"],
+        update_columns=update_columns,
+        set_extra=set_extra,
+    )
+
+
+async def update_column_values(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    table_id: "int | ColumnElement[int]",
+    column_names: "str | list[str]",
+    values: dict[str, Any],
+) -> int:
+    """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
+    subquery that selects it by its address): a description, a key or not-null mark, nested
+    fields, a judgment's restamped reasons. Returns the row count changed, 0 when none of them is
+    registered."""
+    names = [column_names] if isinstance(column_names, str) else list(column_names)
+    result = await conn.execute_core(
+        update(table_columns)
+        .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names))
+        .values(**values)
+    )
+    return int(result.rowcount or 0)
+
+
+async def set_column_readers(  # REQ-1919, REQ-2308
+    conn: "Connection", readers: dict[int, list[str]]
+) -> None:
+    """Store each column's readers (``column id -> visible_to``), in one statement for every
+    column (REQ-2006)."""
+    await conn.execute_core_many(
+        update(table_columns)
+        .where(table_columns.c.id == bindparam("b_id"))
+        .values(visible_to=bindparam("b_visible_to", type_=table_columns.c.visible_to.type)),
+        [{"b_id": col_id, "b_visible_to": visible_to} for col_id, visible_to in readers.items()],
+    )
+
+
+async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
+    conn: "Connection", table_id: int, column_name: str, table_name: str
+) -> None:
+    """Take column ``column_name`` out of the registration of table ``table_id`` (named
+    ``table_name`` in a refusal). Refused (:class:`ColumnDropRefused`), naming them, while other
+    objects refer to the column; nothing is changed then."""
+    dependents = await column_dependents(conn, table_id, column_name)
+    if dependents:
+        raise ColumnDropRefused(table_name, {column_name: dependents})
+    await conn.execute_core(
+        _delete(table_columns).where(
+            table_columns.c.table_id == table_id, table_columns.c.column_name == column_name
+        )
+    )
+
+
 async def delete(  # REQ-014, REQ-1918, REQ-2248
     conn: "Connection", table_id: int, *, reason: str | None = None
 ) -> bool:
@@ -1500,3 +1657,157 @@ async def remove_registrations(conn: "Connection", *where) -> None:
     it was when each caller issued this statement itself: removed by the schema's cascades on
     PostgreSQL, left in place on SQLite."""
     await conn.execute_core(_delete(registered_tables).where(*where))
+
+
+@dataclass(frozen=True)
+class SeededColumn:  # REQ-2006, REQ-2308
+    """One column of a built-in table a boot seed registers."""
+
+    name: str
+    data_type: str
+    is_primary_key: bool
+    description: str | None
+
+
+@dataclass(frozen=True)
+class SeededTable:  # REQ-2006, REQ-2308
+    """One built-in table a boot seed registers (meta, ontology, ops), with its columns."""
+
+    domain_id: str
+    table_name: str
+    description: str | None
+    visible_to: tuple[str, ...]
+    columns: tuple[SeededColumn, ...]
+
+
+def _filled_description(column: Any, seeded: Any) -> Any:
+    """A blank description filled with the seeded text, an edited one left (as
+    :func:`provisa.api.startup_seed._keep_edited_description`), as an expression over a bound
+    ``seeded`` that may be NULL: then the description is left as it is."""
+    return _sa_func.coalesce(_sa_func.nullif(column, ""), seeded, column)
+
+
+async def register_seeded_tables(  # REQ-2006, REQ-1919, REQ-2308
+    conn: "Connection",
+    source_id: str,
+    schema_name: str,
+    tables: list[SeededTable],
+    *,
+    prune_columns: bool,
+) -> None:
+    """REQ-2006: register ``tables`` under ``source_id``/``schema_name`` as a set, in a fixed number
+    of statements whatever their number: each table's row and each column's, inserted when absent;
+    a held row keeps what it holds but its domain and a blank description, filled with the seeded
+    text (an edited one is kept, :func:`_filled_description`); with ``prune_columns``, a held
+    column a table no longer has is removed.
+
+    Written a row at a time, the meta domain's few hundred views and their thousands of columns
+    were an UPDATE, a SAVEPOINT and an INSERT each: on cloud, 42 s of a demo template's cold boot,
+    every template booting at once after a reset. The seed holds its schema's lock
+    (:func:`provisa.api.startup_seed._seed_lock_key`), so no other writer races these rows."""
+    if not tables:
+        return
+    rt = registered_tables
+    tc = table_columns
+    names = [t.table_name for t in tables]
+
+    async def _held_tables() -> dict[str, Any]:
+        rows = await conn.execute_core(
+            select(rt.c.id, rt.c.table_name, rt.c.domain_id, rt.c.description).where(
+                rt.c.source_id == source_id,
+                rt.c.schema_name == schema_name,
+                rt.c.table_name.in_(names),
+            )
+        )
+        return {row.table_name: row for row in rows.all()}
+
+    async with conn.transaction():  # one commit for the whole set
+        held = await _held_tables()
+        await conn.execute_core_many(
+            _insert(rt),
+            [
+                {
+                    "source_id": source_id,
+                    "domain_id": t.domain_id,
+                    "schema_name": schema_name,
+                    "table_name": t.table_name,
+                    "description": t.description,
+                }
+                for t in tables
+                if t.table_name not in held
+            ],
+        )
+        await conn.execute_core_many(
+            update(rt)
+            .where(rt.c.id == bindparam("b_id"))
+            .values(
+                domain_id=bindparam("b_domain"),
+                description=_filled_description(
+                    rt.c.description, bindparam("b_desc", type_=String)
+                ),
+            ),
+            [
+                {"b_id": row.id, "b_domain": t.domain_id, "b_desc": t.description}
+                for t in tables
+                if (row := held.get(t.table_name)) is not None
+                and (row.domain_id != t.domain_id or _blank_filled(row.description, t.description))
+            ],
+        )
+        ids = {name: row.id for name, row in (await _held_tables()).items()}
+        missing = sorted(set(names) - set(ids))
+        if missing:
+            raise RuntimeError(f"{schema_name}: {', '.join(missing)} not registered by the seed")
+        held_columns: dict[tuple[int, str], str | None] = {
+            (row.table_id, row.column_name): row.description
+            for row in (
+                await conn.execute_core(
+                    select(tc.c.table_id, tc.c.column_name, tc.c.description).where(
+                        tc.c.table_id.in_(list(ids.values()))
+                    )
+                )
+            ).all()
+        }
+        wanted = {(ids[t.table_name], c.name): (t, c) for t in tables for c in t.columns}
+        if prune_columns:
+            await conn.execute_core_many(
+                _delete(tc).where(
+                    tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column")
+                ),
+                [
+                    {"b_table": table_id, "b_column": column}
+                    for table_id, column in held_columns
+                    if (table_id, column) not in wanted
+                ],
+            )
+        await conn.execute_core_many(
+            _insert(tc),
+            [
+                {
+                    "table_id": table_id,
+                    "domain_id": t.domain_id,
+                    "column_name": c.name,
+                    "visible_to": list(t.visible_to),
+                    "data_type": c.data_type,
+                    "is_primary_key": c.is_primary_key,
+                    "description": c.description,
+                }
+                for (table_id, _), (t, c) in wanted.items()
+                if (table_id, c.name) not in held_columns
+            ],
+        )
+        await conn.execute_core_many(
+            update(tc)
+            .where(tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column"))
+            .values(description=bindparam("b_desc")),
+            [
+                {"b_table": table_id, "b_column": c.name, "b_desc": c.description}
+                for (table_id, _), (_t, c) in wanted.items()
+                if (table_id, c.name) in held_columns
+                and _blank_filled(held_columns[(table_id, c.name)], c.description)
+            ],
+        )
+
+
+def _blank_filled(held: str | None, seeded: str | None) -> bool:
+    """Whether a held description is blank and the seed has text for it."""
+    return seeded is not None and not held

@@ -138,11 +138,12 @@ async def vocabulary_for(state: Any, role_id: str, ctx: Any, label_map: Any) -> 
     assert pool is not None, "the control plane is opened before any request is served"
     async with pool.acquire() as conn:
         table_terms, column_terms = await glossary_repo.vocabulary_refs(conn)
+        object_terms, key_targets = await glossary_repo.object_key_targets(conn)
     return build_vocabulary(
         label_map,
         base,
         column_types_of(label_map, ctx),
-        grounding_from_refs(label_map, table_terms, column_terms),
+        grounding_from_refs(label_map, table_terms, column_terms, object_terms, key_targets),
     )
 
 

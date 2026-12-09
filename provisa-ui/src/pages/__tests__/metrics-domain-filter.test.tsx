@@ -30,6 +30,7 @@ function metric(name: string, domains: string[]): Metric {
     term: null,
     dimensions: [],
     domains,
+    owners: [],
   };
 }
 

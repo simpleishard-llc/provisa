@@ -131,10 +131,10 @@ org_admin:
   # REQ-1573: creating or deleting an environment spends the plan ceiling and drops a schema;
   # REQ-1942: an environment's data choices; REQ-1592: the override over any term, whoever authored it;
   # REQ-2188: every data product, with no U or D rule.
-  # REQ-2219: the five owner capabilities are held with no list, so an org admin owns every object
-  # of those kinds.
+  # REQ-2219: the six owner capabilities are held with no list, so an org admin owns every object
+  # of those kinds (metric_owner: REQ-2342).
   # data_product_owner it holds through its parent data_product_owner (REQ-2219, amended 2026-11-23).
-  capabilities: [environment_management, environment_data, org_glossary_rw, data_product_rw, relationship_owner, domain_steward, term_owner, judgment_basis_owner]
+  capabilities: [environment_management, environment_data, org_glossary_rw, data_product_rw, relationship_owner, metric_owner, domain_steward, term_owner, judgment_basis_owner]
 
 sandbox:
   description: "A Try it Out visitor: what the product does, inside an environment that expires, but not members, environments or the organization glossary."

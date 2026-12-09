@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "Die planmäßigen Prüfungen sind noch nicht gelaufen",
     "entitiesTitle": "Entitäten",
     "entitiesResolved": "Über Quellen hinweg aufgelöst",
-    "entitiesKeyed": "Durch eine maßgebliche Quelle verschlüsselt"
+    "entitiesKeyed": "Durch eine maßgebliche Quelle verschlüsselt",
+    "coverageTitle": "Ontologie-Abdeckung",
+    "coveragePercent": "Abgedeckte Spalten",
+    "coverageNone": "Keine Spalten abzudecken",
+    "coverageTarget": "Ziel: {{target}} %",
+    "coverageHelp": "Mehr ist besser. Eine beschriebene, nicht abgedeckte Spalte stützt sich allein auf ihre Beschreibung; eine nicht modellierte Spalte zählt in keinem Teil.",
+    "coverageCovered": "Abgedeckt",
+    "coverageProvisional": "Vorläufig (Begriffsentwürfe)",
+    "coverageNotModeled": "Nicht modelliert",
+    "coverageUncoveredDescribed": "Nicht abgedeckt, beschrieben",
+    "coverageUncoveredUndescribed": "Nicht abgedeckt, unbeschrieben",
+    "coverageDescribed": "beschrieben",
+    "coverageUndescribed": "unbeschrieben"
   }
 }

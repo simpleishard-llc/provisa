@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "邏輯迴歸目標有兩個值；'{{target}}' 有 {{values}} 個",
       "too_few_groups": "compare 需要兩個或更多帶有 '{{value}}' 值的 '{{group}}' 分組",
       "group_too_small": "每個分組需要 2 個或更多值；{{groups}} 不足"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} 沒有擁有 metric_owner 能力的角色，因此不能被指定為指標 {{metric}} 的擁有者。請先授予其此類角色。",
+      "owners_change_refused": "只有組織管理員或指標 {{metric}} 的現任擁有者可以更改其擁有者。",
+      "edit_refused": "只有組織管理員或指標 {{metric}} 的擁有者可以編輯或停用它。"
     }
   }
 }

@@ -20,7 +20,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any, cast
 
 import sqlglot
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, select
 from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
@@ -625,14 +625,15 @@ async def register_table(
                 if _conflict:
                     raise TableSaveRefused(MutationResult(success=False, message=_conflict))
                 if input.source_id == DERIVED_SOURCE_ID:
-                    await _conn.upsert(
-                        sources,
+                    from provisa.core.repositories import source as source_repo
+
+                    await source_repo.save_row(
+                        _conn,
                         {
                             "id": DERIVED_SOURCE_ID,
                             "type": SourceType.derived.value,  # REQ-2251
                             "description": "Provisa-managed virtual views — cross-source SQL views defined and published by the data team as governed data products",
                         },
-                        index_elements=["id"],
                         update_columns=[],
                     )
                 # REQ-1670/REQ-1683: a query-API table's query is checked before the row lands and
@@ -1129,10 +1130,12 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
     await state.source_pools.execute_ddl(target_source_id, ddl)
 
     async with pool.acquire() as conn:
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == table_id)
-            .values(source_id=target_source_id, schema_name=target_schema, view_sql=None)
+        from provisa.core.repositories import table as table_repo
+
+        await table_repo.update_values(
+            conn,
+            table_id,
+            {"source_id": target_source_id, "schema_name": target_schema, "view_sql": None},
         )
 
     await _rebuild_schemas()

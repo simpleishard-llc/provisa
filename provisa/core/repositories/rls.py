@@ -256,3 +256,9 @@ async def delete(  # REQ-041, REQ-402, REQ-2188
         stmt = stmt.where(rls_rules.c.id == rule_id)
     result = await conn.execute_core(stmt)
     return (result.rowcount or 0) > 0
+
+
+async def set_why(conn: "Connection", rule_id: int, why: Any) -> None:  # REQ-1919, REQ-2308
+    """Store row rule ``rule_id``'s reasons ``why``: a judgment reaffirmed restamps them. The
+    caller names the change."""
+    await conn.execute_core(update(rls_rules).where(rls_rules.c.id == rule_id).values(why=why))

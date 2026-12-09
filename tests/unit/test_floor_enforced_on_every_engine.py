@@ -23,6 +23,7 @@ read of it resolves to once the operator's setting is on:
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import sqlite3
 from types import SimpleNamespace
 
@@ -316,7 +317,8 @@ async def test_duckdb_reads_the_replica_once_a_live_attached_table_is_floored(
 
     async def _count(pg_sql: str, state: SimpleNamespace) -> int:
         lowered = address_replicas(pg_sql, await replica_routes(state))
-        return (await runtime.run(backend.transpile_physical(lowered, generated=False))).rows[0][0]
+        physical = backend.lower_physical(lowered, generated=False)
+        return (await runtime.run(backend.bound_physical(physical, ()))).rows[0][0]
 
     statement = f'SELECT COUNT(*) FROM {live_name} AS "o"'
     state = _walk(_source())
@@ -343,7 +345,7 @@ async def test_duckdb_reads_the_replica_once_a_live_attached_table_is_floored(
     assert (address.schema, address.table) == ("org_acme_replicas", "src__main__orders")
     assert await _count(statement, state) == 1  # the same statement now reads the replica
     with pytest.raises(duckdb.Error):
-        await runtime.run(f"SELECT COUNT(*) FROM {live_name}")  # no live view is left to read
+        await runtime.run(duck(f"SELECT COUNT(*) FROM {live_name}"))  # no live view is left to read
 
 
 def test_a_state_whose_replica_routes_are_not_replica_routes_is_rejected():

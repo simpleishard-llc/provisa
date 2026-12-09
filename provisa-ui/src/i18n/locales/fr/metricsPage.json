@@ -23,7 +23,8 @@
         "dependentViews": "Vues de métriques dépendantes"
       },
       "noDimensions": "Aucune",
-      "noDomains": "Aucun"
+      "noDomains": "Aucun",
+      "noOwners": "Aucun"
     },
     "createTitle": "Nouvelle métrique",
     "editTitle": "Modifier la métrique",
@@ -57,7 +58,9 @@
     "queryGrain": "Regrouper par (facultatif)",
     "queryGrainHint": "Sans sélection, une seule ligne de total",
     "fieldDomains": "Domaines",
-    "needsEveryDomain": "La modifier exige le droit de modification dans chacun de ses domaines ; il vous manque {{domains}}"
+    "needsEveryDomain": "La modifier exige le droit de modification dans chacun de ses domaines ; il vous manque {{domains}}",
+    "fieldOwner": "Propriétaire",
+    "fieldOwnerHint": "Seul un administrateur de l'organisation ou un propriétaire actuel peut le modifier"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Retirer la métrique {{metricName}}",

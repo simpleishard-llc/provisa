@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "逻辑回归目标有两个值；'{{target}}' 有 {{values}} 个",
       "too_few_groups": "compare 需要两个或更多带有 '{{value}}' 值的 '{{group}}' 分组",
       "group_too_small": "每个分组需要 2 个或更多值；{{groups}} 不足"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} 没有拥有 metric_owner 能力的角色，因此不能被指定为指标 {{metric}} 的所有者。请先授予其此类角色。",
+      "owners_change_refused": "只有组织管理员或指标 {{metric}} 的现任所有者可以更改其所有者。",
+      "edit_refused": "只有组织管理员或指标 {{metric}} 的所有者可以编辑或停用它。"
     }
   }
 }

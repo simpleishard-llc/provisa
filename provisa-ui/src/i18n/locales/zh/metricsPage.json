@@ -23,7 +23,8 @@
         "dependentViews": "依赖的指标视图"
       },
       "noDimensions": "无",
-      "noDomains": "无"
+      "noDomains": "无",
+      "noOwners": "无"
     },
     "createTitle": "新建指标",
     "editTitle": "编辑指标",
@@ -57,7 +58,9 @@
     "queryGrain": "分组依据（可选）",
     "queryGrainHint": "不选则返回一行总计",
     "fieldDomains": "域",
-    "needsEveryDomain": "编辑它需要在其每个域中都拥有编辑权限；您缺少 {{domains}}"
+    "needsEveryDomain": "编辑它需要在其每个域中都拥有编辑权限；您缺少 {{domains}}",
+    "fieldOwner": "所有者",
+    "fieldOwnerHint": "只有组织管理员或现任所有者可以更改"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指标 {{metricName}}",

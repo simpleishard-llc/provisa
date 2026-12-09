@@ -26,6 +26,7 @@ that pool after the shutdown:
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -99,7 +100,7 @@ def _instance_released(path: str) -> bool:
 def test_close_ends_an_undrained_arrow_stream_and_releases_the_instance(tmp_path):
     path = str(tmp_path / "engine.db")
     runtime = _file_runtime(path)
-    _schema, batches = runtime.run_arrow_stream("SELECT * FROM range(1000000)")
+    _schema, batches = runtime.run_arrow_stream(duck("SELECT * FROM range(1000000)"))
     next(batches)
     runtime.close()
     assert _instance_released(path)
@@ -110,7 +111,7 @@ def test_close_ends_an_undrained_arrow_stream_and_releases_the_instance(tmp_path
 def test_close_ends_an_unread_result_stream_and_releases_the_instance(tmp_path):
     path = str(tmp_path / "engine.db")
     runtime = _file_runtime(path)
-    result = runtime.run_sync("SELECT * FROM range(1000000)")
+    result = runtime.run_sync(duck("SELECT * FROM range(1000000)"))
     runtime.close()
     assert _instance_released(path)
     del result
@@ -119,7 +120,7 @@ def test_close_ends_an_unread_result_stream_and_releases_the_instance(tmp_path):
 def test_a_stream_closed_by_its_consumer_is_forgotten(tmp_path):
     path = str(tmp_path / "engine.db")
     runtime = _file_runtime(path)
-    _schema, batches = runtime.run_arrow_stream("SELECT * FROM range(10)")
+    _schema, batches = runtime.run_arrow_stream(duck("SELECT * FROM range(10)"))
     assert sum(b.num_rows for b in batches) == 10
     assert runtime._streams == set()
     runtime.close()

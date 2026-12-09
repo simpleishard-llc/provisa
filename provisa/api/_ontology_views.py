@@ -277,7 +277,10 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # each such table's own class. It is an
     # owl:ObjectProperty when every column it binds is a many-to-one key to a table with a Class,
     # whose Class is then its rdfs:range; otherwise an owl:DatatypeProperty ranging over its
-    # columns' xsd types. Every term has its name as skos:prefLabel and its definition, when it
+    # columns' xsd types. A row of rdfs:domain or rdfs:range is one member of the property's one
+    # domain or range, so ?p rdfs:range ?r lists them; the RDF export states them as one union
+    # (an owl:unionOf class, or an rdfs:Datatype owl:unionOf for datatypes), never as several
+    # rdfs:range statements (provisa.sparql_query.rdf_export.range_triples). Every term has its name as skos:prefLabel and its definition, when it
     # has one, as skos:definition. REQ-1385: a term's IRI is built from its name; one an import
     # gave it (glossary_terms.iri) is stated equivalent to it.
     "_axioms": f"""

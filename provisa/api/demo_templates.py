@@ -470,7 +470,7 @@ async def _unwrite_builtin_code(conn: Any) -> None:
     not there, and the build refused the source by both hashes. Each is written again into the
     template's own folder at this build's startup seed, as a config-declared built-in is
     (codesource.attach.seed_config_declared_builtin)."""
-    from sqlalchemy import select, update
+    from sqlalchemy import select
 
     from provisa.codesource.builtin import is_builtin, unwritten
     from provisa.core.schema_org import sources
@@ -480,9 +480,9 @@ async def _unwrite_builtin_code(conn: Any) -> None:
     ).fetchall()
     for source_id, source_type, mapping in rows:
         if is_builtin(source_type, mapping):
-            await conn.execute_core(
-                update(sources).where(sources.c.id == source_id).values(mapping=unwritten(mapping))
-            )
+            from provisa.core.repositories import source as source_repo
+
+            await source_repo.update_values(conn, source_id, {"mapping": unwritten(mapping)})
 
 
 async def write_declared_settings(model_db: Any, seed: Any) -> None:  # REQ-2006, REQ-2057

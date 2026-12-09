@@ -80,6 +80,7 @@ const METRICS: Metric[] = [
     term: null,
     dimensions: [],
     domains: ["sales"],
+    owners: [],
   },
 ];
 vi.mock("../hooks/useAdminQueries", async (importOriginal) => ({

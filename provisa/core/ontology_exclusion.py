@@ -7,7 +7,7 @@
 """REQ-1387 (THE TECHNICAL TAG EXCLUDES), REQ-1375 (amended 2026-12-08): the one rule for what the
 ontology leaves out.
 
-A column tagged ``technical`` is excluded from the ontology: it holds no glossary term ref, so it
+A column tagged ``technical``, or ``not_modeled`` (REQ-1387, COVERAGE STATES), is excluded from the ontology: it holds no glossary term ref, so it
 reaches no term, seeds none, sits in no review queue, is not an entity attribute, and is not
 counted as uncovered. A table tagged ``technical``, or a table of a technical domain, is excluded
 whole: no term derives from it or its columns and none is grounded in it. A domain is technical
@@ -39,13 +39,25 @@ EXCLUDING_TAG = "technical"
 #: it, and no person may assign or remove it.
 BUILT_IN_TECHNICAL_DOMAINS: frozenset[str] = frozenset(INTERNAL_DOMAIN_IDS)
 
+#: REQ-1387 (amended 2026-12-07, COVERAGE STATES): the system tag recording a person's decision
+#: that a column has meaning its description carries. Applied, recorded and removed as technical is
+#: on a column, and like it, it leaves the column out of the ontology: the column holds no ref.
+#: Unlike technical it is not plumbing, so the Data Product export keeps the column.
+NOT_MODELED_TAG = "not_modeled"
+
+#: The system tags whose assignment to a column leaves it out of the ontology.
+_COLUMN_EXCLUDING_TAGS = (EXCLUDING_TAG, NOT_MODELED_TAG)
+
 #: The object types whose technical tag changes ontology exclusion.
 _EXCLUDING_OBJECT_TYPES = ("column", "table", "domain")
 
 
 def excludes(tag_id: str, object_type: str) -> bool:
     """Whether assigning ``tag_id`` to an object of ``object_type`` changes ontology exclusion."""
-    return object_type in _EXCLUDING_OBJECT_TYPES and base_tag_id(tag_id) == EXCLUDING_TAG
+    base = base_tag_id(tag_id)
+    if base == NOT_MODELED_TAG:
+        return object_type == "column"
+    return object_type in _EXCLUDING_OBJECT_TYPES and base == EXCLUDING_TAG
 
 
 def built_in_technical(object_type: str, domain_id: str | None) -> bool:
@@ -55,13 +67,13 @@ def built_in_technical(object_type: str, domain_id: str | None) -> bool:
 
 
 async def excluded_columns(conn: "Connection", table_id: int) -> frozenset[str]:
-    """The physical names of the table's columns tagged ``technical``."""
+    """The physical names of the table's columns tagged ``technical`` or ``not_modeled``."""
     rows = (
         await conn.execute_core(
             select(tag_assignments.c.column_name).where(
                 (tag_assignments.c.table_id == table_id)
                 & (tag_assignments.c.object_type == "column")
-                & (tag_assignments.c.base_tag_id == EXCLUDING_TAG)
+                & tag_assignments.c.base_tag_id.in_(_COLUMN_EXCLUDING_TAGS)
             )
         )
     ).fetchall()

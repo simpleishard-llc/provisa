@@ -217,6 +217,15 @@ class _Ran:
         return self.rows
 
 
+class _DuckRan(_Ran):
+    """:class:`_Ran` as DuckDB's runtime is handed a statement: written from its lowered tree
+    (``NativeEngineBackend.runtime_reads_tree``, REQ-913)."""
+
+    def write_result(self, copy: Any, *, secret_sql: str | None) -> int:  # type: ignore[override]
+        self.ran.append((copy.text, list(copy.values), secret_sql))
+        return self.rows
+
+
 class _ClickHouse:
     def __init__(self) -> None:
         self.ran: list[tuple[Any, ...]] = []
@@ -255,7 +264,7 @@ def _redirect(backend: Any) -> dict:
 
 
 def test_duckdbs_ctas_redirect_runs_its_copy_with_the_querys_values(redirect_store):
-    runtime = _Ran(3)
+    runtime = _DuckRan(3)
     out = _redirect(_backend("duckdb", runtime))
     ((sql, params, secret),) = runtime.ran
     assert sql == (
@@ -267,7 +276,7 @@ def test_duckdbs_ctas_redirect_runs_its_copy_with_the_querys_values(redirect_sto
 
 
 def test_duckdbs_result_file_is_its_statement_wrapped_in_a_copy(monkeypatch):
-    runtime = _Ran(2)
+    runtime = _DuckRan(2)
     backend = _backend("duckdb", runtime)
     tree = sqlglot.parse_one(QUERY, read="postgres")
     statement = backend.bound_physical(tree, [7])

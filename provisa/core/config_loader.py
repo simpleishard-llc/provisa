@@ -1211,10 +1211,8 @@ async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE TH
         if len(earlier) != 1:
             continue
         (row,) = earlier
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == row.id)
-            .values(schema_name=tbl.schema_name, table_name=tbl.table_name)
+        await table_repo.update_values(
+            conn, row.id, {"schema_name": tbl.schema_name, "table_name": tbl.table_name}
         )
         # The endpoint a remote table is served from is keyed by its source and table name
         # (table_repo.discard): it follows the table's name.

@@ -23,7 +23,8 @@
         "dependentViews": "Abhängige Metriksichten"
       },
       "noDimensions": "Keine",
-      "noDomains": "Keine"
+      "noDomains": "Keine",
+      "noOwners": "Keine"
     },
     "createTitle": "Neue Metrik",
     "editTitle": "Metrik bearbeiten",
@@ -57,7 +58,9 @@
     "queryGrain": "Gruppieren nach (optional)",
     "queryGrainHint": "Keine Auswahl ergibt eine Gesamtzeile",
     "fieldDomains": "Domänen",
-    "needsEveryDomain": "Zum Bearbeiten ist das Bearbeitungsrecht in jeder ihrer Domänen nötig; Ihnen fehlt {{domains}}"
+    "needsEveryDomain": "Zum Bearbeiten ist das Bearbeitungsrecht in jeder ihrer Domänen nötig; Ihnen fehlt {{domains}}",
+    "fieldOwner": "Eigentümer",
+    "fieldOwnerHint": "Nur ein Org-Administrator oder ein aktueller Eigentümer kann dies ändern"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",

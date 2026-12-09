@@ -2080,6 +2080,8 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     # REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads and through the
     # metrics it references, theirs (domain_guard.derived_metric_domains); never declared.
     domains: list[str] = strawberry.field(default_factory=list)
+    # REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
+    owners: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type
@@ -2103,6 +2105,8 @@ class MetricInput:  # REQ-1317
     # REQ-1317: None at create is the acting role and Viewer; the roles named otherwise.
     visible_to: list[str] | None = None
     term: str | None = None  # REQ-2243: the glossary term the metric names, by its name
+    # REQ-2342: the people its Owner field names; None keeps the people it names.
+    owners: list[str] | None = None
 
 
 @strawberry.input

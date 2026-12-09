@@ -796,12 +796,15 @@ class Query:  # REQ-021, REQ-042
         from provisa.core.repositories import metric as metric_repo
         from provisa.core.repositories import relationship as relationship_repo
         from provisa.core.repositories import table as table_repo
+        from provisa.entitlements.owners import METRICS, fields_of
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
             rows = await metric_repo.list_all(cast("Connection", conn))
             tables = await table_repo.list_all(cast("Connection", conn))
             relationships = await relationship_repo.list_all(cast("Connection", conn))
+            # REQ-2342: the people each metric's Owner field names.
+            owner_fields = await fields_of(cast("Connection", conn), METRICS)
         # REQ-1319: each metric's dimensions, from the model, against every registered metric
         # (a fact's sibling measures are never a dimension).
         models = {
@@ -833,6 +836,7 @@ class Query:  # REQ-021, REQ-042
                         r["name"], r["expression"], r["from_fact"], models, table_domains
                     )
                 ),
+                owners=list(owner_fields[r["name"]].people),
             )
             for r in rows
         ]
@@ -1167,7 +1171,7 @@ class Query:  # REQ-021, REQ-042
         it: the people and the roles with Provisa-held rows naming it (amended 2026-11-23). It is
         read with the right that reads the object's owners elsewhere: a product's on its page
         (data_product_read), a domain's or relationship's in the meta views (catalog_read).
-        ``kind``: data_product, domain or relationship."""
+        ``kind``: data_product, domain, relationship or metric (REQ-2342)."""
         from provisa.entitlements.owners import KINDS_BY_NAME, field_of
 
         _resolve_admin_context(info)

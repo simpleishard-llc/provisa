@@ -12,7 +12,8 @@
 Customer as Turtle; the file declares Customer an owl:Class with its properties' domains and
 ranges, holds every instance the role reads with each email masked, and an export at the same
 as_recorded yields the same triples. A property has one rdfs:domain: its class, or the
-owl:unionOf of its classes when several have it (REQ-2163, amended 2026-12-07). Each CONSTRUCT query is compiled as /data/sparql compiles it,
+owl:unionOf of its classes when several have it, and one rdfs:range: its range, or the union of
+its ranges when it has several (REQ-2163, amended 2026-12-07). Each CONSTRUCT query is compiled as /data/sparql compiles it,
 governed (masks applied) and run on DuckDB; the route's own wiring is run with its pipeline seam
 (answer_rows) answered by that model."""
 
@@ -216,7 +217,10 @@ def _instance_plan(model: Model, scope: str, value: str | None):
     this DuckDB model does not hold)."""
     plan = plan_export(model.vocab, model.domains(), scope, value)  # type: ignore[arg-type]
     return dataclasses.replace(
-        plan, queries=[q for q in plan.queries if "/vocab/" in q], domain_query=None
+        plan,
+        queries=[q for q in plan.queries if "/vocab/" in q],
+        domain_query=None,
+        range_query=None,
     )
 
 
@@ -324,6 +328,107 @@ def test_a_scoped_export_states_the_whole_domain_and_the_same_document_each_time
 
     first, second = asyncio.run(collect()), asyncio.run(collect())
     assert sorted(first.splitlines()) == sorted(second.splitlines())
+
+
+RANGE = URIRef(f"{RDFS}range")
+AMOUNT = term_iri(BASE, "Amount")
+
+
+def _ground_columns(model: Model, term: str, *columns: tuple[str, str]) -> Model:
+    """``model`` with each (table class, column) of ``columns`` bound to the Property term
+    ``term``."""
+    grounding = Grounding(
+        property_terms={(model.vocab.classes[t][0], c): (term,) for t, c in columns}
+    )
+    model.vocab = build_vocabulary(
+        model.graph, BASE, column_types_of(model.graph, model.ctx), grounding
+    )
+    return model
+
+
+def _union_members(g: Graph, prop: str, predicate: URIRef, kind: str) -> set:
+    """The members of ``prop``'s one ``predicate``, a blank node of type ``kind`` that is their
+    owl:unionOf."""
+    (union,) = list(g.objects(URIRef(prop), predicate))
+    assert isinstance(union, BNode)
+    assert (union, URIRef(RDF_TYPE), URIRef(kind)) in g
+    (members,) = list(g.objects(union, URIRef(f"{OWL}unionOf")))
+    return set(Collection(g, members))
+
+
+def _with_ontology_ranges(model: Model, rows: list[tuple[str, dict]]):
+    """The customer export whose plan's rdfs:range query the ontology answers with ``rows``
+    (each a term's name and its range, as ontology._axioms states it)."""
+    plan = dataclasses.replace(
+        _instance_plan(model, "class", CUSTOMER), range_query="ontology ranges"
+    )
+
+    async def run(query: str) -> list[dict]:
+        if query == "ontology ranges":
+            return [{"s": {"term": s}, "p": {"iri": str(RANGE)}, "o": o} for s, o in rows]
+        return await model.run(query)
+
+    return plan, run
+
+
+def test_a_term_property_of_two_datatypes_has_one_range_their_datatype_union():
+    """REQ-2163 (amended 2026-12-07): several rdfs:range statements mean their intersection, so a
+    property whose values are of two datatypes states one range, an rdfs:Datatype owl:unionOf."""
+    model = _ground_columns(Model(), "Amount", (CUSTOMER, "name"), (ORDER, "total"))
+    g = _graph_of(model, _instance_plan(model, "class", CUSTOMER))
+    assert _union_members(g, AMOUNT, RANGE, f"{RDFS}Datatype") == {
+        URIRef(f"{XSD}string"),
+        URIRef(f"{XSD}integer"),
+    }
+
+
+def test_a_term_property_of_two_classes_has_one_range_their_owl_union():
+    """The ontology's rdfs:range rows (ontology._axioms: one per range) join in the one range: a
+    property ranging over two classes states an owl:unionOf class over both."""
+    model = Model()
+    plan, run = _with_ontology_ranges(
+        model, [("Owner", {"term": "Party"}), ("Owner", {"term": "Organization"})]
+    )
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    assert _union_members(g, term_iri(BASE, "Owner"), RANGE, f"{OWL}Class") == {
+        URIRef(term_iri(BASE, "Party")),
+        URIRef(term_iri(BASE, "Organization")),
+    }
+
+
+def test_a_property_of_one_range_states_that_range_alone():
+    """The vocabulary's range and the ontology's same range are one range, stated as is."""
+    model = _ground(Model(), CUSTOMER, ORDER)
+    plan, run = _with_ontology_ranges(model, [("Legal id", {"iri": f"{XSD}integer"})])
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    assert list(g.objects(URIRef(LEGAL_ID), RANGE)) == [URIRef(f"{XSD}integer")]
+    for prop in set(g.subjects(RANGE, None)):
+        assert len(list(g.objects(prop, RANGE))) == 1, prop
+
+
+def test_the_ranges_are_read_as_the_domains_are_and_stated_once():
+    """No declaration and no ontology query states a range of its own: the plan gathers the
+    vocabulary's ranges of every class (in scope or not) and reads the ontology's in
+    ``range_query``, which the route lowers with the plan's other queries."""
+    model = _ground_columns(Model(), "Amount", (CUSTOMER, "name"), (ORDER, "total"))
+    plan = plan_export(model.vocab, model.domains(), "class", CUSTOMER)
+    assert plan.ranges[AMOUNT] == sorted([f"{XSD}string", f"{XSD}integer"])
+    assert not any(p == str(RANGE) for _s, p, _o in plan.declarations)
+    assert plan.range_query is not None and str(RANGE) in plan.range_query
+    assert not any(str(RANGE) in q for q in plan.queries)
+    assert plan.range_query in plan.runs()
+
+
+def test_a_property_ranging_over_classes_and_datatypes_is_refused():
+    """No one rdfs:range states a property that is both an object and a datatype property."""
+    model = _ground(Model(), CUSTOMER)
+    plan, run = _with_ontology_ranges(model, [("Legal id", {"term": "Party"})])
+    with pytest.raises(ValueError, match="both classes and datatypes"):
+        asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes))
 
 
 def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():

@@ -17,6 +17,7 @@ them, each org reads only its own, and each day's small files are merged into fi
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import json
 import os
 from contextlib import contextmanager
@@ -45,7 +46,12 @@ from provisa.observability.ops_schema import (
     REQUEST_SPAN_ATTR,
 )
 from provisa.pgwire._pipeline import resolve_settings
-from provisa.transpiler.transpile import transpile_to_duckdb, transpile_to_trino
+from provisa.transpiler.transpile import (
+    duckdb_lowered,
+    transpile_to_duckdb,
+    transpile_to_trino,
+    written,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -72,9 +78,9 @@ def _engine(root: str) -> duckdb.DuckDBPyConnection:
     con.execute("ATTACH ':memory:' AS otel")
     con.execute("CREATE SCHEMA otel.signals")
     for name, select in nt.signal_views(
-        root, lambda sql: transpile_to_duckdb(sql, generated=False)
+        root, lambda sql: duckdb_lowered(sql, generated=False)
     ).items():
-        con.execute(f"CREATE VIEW otel.signals.{name} AS {select}")
+        con.execute(f"CREATE VIEW otel.signals.{name} AS {written(select, 'duckdb')}")
     return con
 
 
@@ -431,7 +437,7 @@ def test_defining_the_view_opens_no_batch_compaction_may_have_removed(tmp_path):
     )
     with pytest.raises(duckdb.Error, match="FileNotFoundError"):
         con.execute(f"CREATE VIEW bound_from_every_file AS {every_file}")
-    con.execute(f"CREATE VIEW traces AS {nt.traces_scan('vanish://t')}")
+    con.execute(f"CREATE VIEW traces AS {written(nt.traces_scan('vanish://t'), 'duckdb')}")
     cols = [r[0] for r in con.execute("DESCRIBE traces").fetchall()]
     assert cols == [c for c, _t, _k in OPS_TABLES["traces"]]
 
@@ -638,12 +644,12 @@ def test_compaction_removes_no_file_a_running_query_of_the_engine_may_open(tmp_p
         rt._on_instance("ATTACH ':memory:' AS otel")
         rt._on_instance("CREATE SCHEMA otel.signals")
         for name, select in nt.signal_views(
-            root, lambda sql: transpile_to_duckdb(sql, generated=False)
+            root, lambda sql: duckdb_lowered(sql, generated=False)
         ).items():
-            rt._on_instance(f"CREATE VIEW otel.signals.{name} AS {select}")
+            rt._on_instance(f"CREATE VIEW otel.signals.{name} AS {written(select, 'duckdb')}")
         removed: list[int] = []
         _compacting_mid_query(rt._con, root, removed)
-        assert rt.run_arrow(_RECURSIVE_READ).to_pylist() == [{"count_star()": 3}]
+        assert rt.run_arrow(duck(_RECURSIVE_READ)).to_pylist() == [{"count_star()": 3}]
         assert removed == [0]
         assert len(_day_parquet(root, "2026-11-28")) == 4
         # No query runs now: the lease is given back, and the merged batches go.
@@ -665,7 +671,7 @@ def test_a_streamed_result_keeps_the_lease_until_it_drains(tmp_path):
     rt = DuckDBFederationRuntime()
     try:
         rt.hold_reads(root, nt.ReadLease(root))
-        _schema, batches = rt.run_arrow_stream("SELECT 1 AS one")
+        _schema, batches = rt.run_arrow_stream(duck("SELECT 1 AS one"))
         assert nt.compact(root, grace_s=0) == 0
         assert len(list(batches)) == 1
         assert nt.compact(root, grace_s=0) == 3
