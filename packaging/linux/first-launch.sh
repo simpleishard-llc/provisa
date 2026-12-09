@@ -929,10 +929,12 @@ services:
     environment: &provisa_env
       PROVISA_ROLE: "control-plane"
       # The config the app loads (REQ-528). It has no default in code, and the image bakes no
-      # config/provisa.yaml, so a container without this boots into a startup error. The wizard
-      # skeleton is the non-demo answer, same as native launch (start-ui-install.sh:190); a demo
+      # config/provisa.yaml, so a container without this boots into a startup error. REQ-2387:
+      # without the demo this role loads the control-plane base -- the shared base
+      # (provisa-install-base.yaml) without its sample PostgreSQL source, whose source login this
+      # node never sets (its database is Cloud SQL, the platform's control plane). A demo
       # install's overlay overrides it with the pre-federated demo config.
-      PROVISA_CONFIG: "/app/config/provisa-install-base.yaml"
+      PROVISA_CONFIG: "/app/config/provisa-control-plane-base.yaml"
       PROVISA_TLS_CERT: "/app/certs/provisa.crt"
       PROVISA_TLS_KEY: "/app/certs/provisa.key"
       PROVISA_MCP_TLS: "1"

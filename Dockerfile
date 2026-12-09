@@ -259,6 +259,7 @@ COPY --from=ui-build /build/provisa-ui/dist/ ./static/
 # — NOT /app/demo, which docker-compose.app.yml bind-mounts (./demo) and would shadow.
 COPY config/capabilities.yaml config/pg_extension_catalog.yaml config/custom_connectors.yaml \
      config/provisa-install.yaml config/provisa-install-base.yaml \
+     config/provisa-control-plane-base.yaml \
      config/provisa-sandbox-regions.yaml ./config/
 COPY config/pgbouncer/ ./config/pgbouncer/
 COPY demo/files/pet_store.sqlite demo/files/inquiries.sqlite ./config/demo/files/
