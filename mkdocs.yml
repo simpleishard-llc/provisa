@@ -215,6 +215,7 @@ nav:
       - Features: features.md
       - Requirements: arch/requirements.md
   - Release Notes:
+      - v0.1.0-alpha.517: releases/v0.1.0-alpha.517.md
       - v0.1.0-alpha.515: releases/v0.1.0-alpha.515.md
       - v0.1.0-alpha.514: releases/v0.1.0-alpha.514.md
       - v0.1.0-alpha.513: releases/v0.1.0-alpha.513.md

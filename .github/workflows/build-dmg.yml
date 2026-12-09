@@ -15,7 +15,7 @@
 # has every asset and undrafts it. Every Python package goes to PyPI (maintainer 2026-12-01:
 # `pip install provisa` pulls only from PyPI): publish-pypi uploads provisa-client,
 # provisa-notebook, provisa-sdk, provisa-pyspark and provisa-duckdb-ext; publish-python-runtime-pypi
-# uploads provisa-python-runtime (the pinned python-build-standalone, built by the prebuilt leg) and
+# uploads provisa-python-runtime (the pinned python-build-standalone, built by the platform connector leg) and
 # publish-spacy-model-pypi the spaCy model (provisa-spacy-en-core-web-sm, REQ-2282), each from its
 # own environment; then publish-provisa-pypi
 # the server's platform wheels and sdist (provisa pins provisa-notebook at its own version).

@@ -20,6 +20,8 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import os
+import re
 import subprocess
 import sys
 import tarfile
@@ -292,10 +294,16 @@ def test_the_windows_installer_takes_the_runs_wheel_never_a_github_release():
     assert "extract" in script and "win_amd64" in script
 
 
+def _connector_leg() -> dict:
+    """The release's first leg (release-platform-connectors.yml): it builds the runtime wheels,
+    because its connector block's image is the first thing of the release that needs them."""
+    workflows = REPO / ".github" / "workflows"
+    return yaml.safe_load((workflows / "release-platform-connectors.yml").read_text())["jobs"]
+
+
 def test_the_release_builds_the_wheels_hands_windows_its_own_and_uploads_them_to_pypi():
     workflows = REPO / ".github" / "workflows"
-    prebuilt = yaml.safe_load((workflows / "release-prebuilt.yml").read_text())["jobs"]
-    steps = prebuilt["package-python-runtime"]["steps"]
+    steps = _connector_leg()["package-python-runtime"]["steps"]
     assert any(
         "packaging/python-runtime/build_wheels.py build dist-python-runtime" in str(s.get("run"))
         for s in steps
@@ -312,20 +320,25 @@ def test_the_release_builds_the_wheels_hands_windows_its_own_and_uploads_them_to
     assert steps[taken]["with"]["path"] == "packaging/python-runtime/dist/"
 
 
-def test_a_tagged_publish_uploads_the_wheels_the_prebuilt_leg_built():
+def test_a_tagged_publish_uploads_the_wheels_the_connector_leg_built():
     """The publish job downloads exactly the artifact the build job uploads, waits for the leg that
     builds it, runs on the tagged publish (and only then), and holds the environment PyPI's pending
     publisher is registered for (`pypi-python-runtime`)."""
     workflows = REPO / ".github" / "workflows"
     release = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"]
-    prebuilt = yaml.safe_load((workflows / "release-prebuilt.yml").read_text())["jobs"]
-    build = prebuilt["package-python-runtime"]
+    build = _connector_leg()["package-python-runtime"]
     assert "if" not in build, "the wheels are built on every run, dry run or publish"
     [upload] = [s for s in build["steps"] if s.get("uses") == "actions/upload-artifact@v4"]
     built = upload["with"]["name"]
     leg = next(
-        n for n, j in release.items() if j.get("uses") == "./.github/workflows/release-prebuilt.yml"
+        n
+        for n, j in release.items()
+        if j.get("uses") == "./.github/workflows/release-platform-connectors.yml"
     )
+    # Built once per run: no other leg builds them.
+    for path in sorted(workflows.glob("*.yml")):
+        if path.name != "release-platform-connectors.yml":
+            assert "build_wheels.py build dist-python-runtime" not in path.read_text(), path.name
 
     publish = release["publish-python-runtime-pypi"]
     assert leg in publish["needs"]
@@ -385,3 +398,83 @@ def test_ci_lanes_stage_this_commits_wheels_and_never_ask_pypi():
     assert stage["if"] == "inputs.python-runtime-wheels"
     suite = yaml.safe_load((workflows / "integration-suite-lanes.yml").read_text())["jobs"]["suite"]
     assert suite["with"]["python-runtime-wheels"] is True
+
+
+# -- the release's connector block: this run's wheels, from a local index ------------------------
+
+
+def _indexed(tmp_path, monkeypatch) -> tuple[RuntimeWheel, bytes, Path, object]:
+    """A stand-in wheel pinned in the builder's pins, its file in a run's artifact directory."""
+    builder = _builder()
+    pins = builder.load_pins()
+    wheel, data = _stand_in()
+    monkeypatch.setattr(builder, "load_pins", lambda: _with(pins, {LINUX_ARM64: wheel}))
+    artifact = tmp_path / "artifact"
+    artifact.mkdir()
+    (artifact / wheel.filename).write_bytes(data)
+    return wheel, data, artifact, builder
+
+
+def test_the_runs_wheels_are_served_to_pip_from_a_local_index(tmp_path, monkeypatch):
+    """REQ-1989 (amended 2026-12-08): the release installs the files its own run built, from a
+    local pip index named by PIP_INDEX_URL, never from PyPI. A real ``pip download`` (offline) of
+    the hash-pinned requirement finds the run's wheel in the index ``index`` writes."""
+    wheel, data, artifact, builder = _indexed(tmp_path, monkeypatch)
+    index = tmp_path / "index"
+    assert builder.index(artifact, index) == 0
+    for name in ("PIP_FIND_LINKS", "PIP_EXTRA_INDEX_URL", "PIP_NO_INDEX"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("PIP_CONFIG_FILE", os.devnull)
+    monkeypatch.setenv("PIP_DISABLE_PIP_VERSION_CHECK", "1")
+    monkeypatch.setenv("PIP_INDEX_URL", index.as_uri())
+    assert code_runtimes.pip_download_wheel(wheel) == data
+
+
+def test_the_index_refuses_a_wheel_whose_sum_is_not_the_pinned_one(tmp_path, monkeypatch):
+    wheel, data, artifact, builder = _indexed(tmp_path, monkeypatch)
+    (artifact / wheel.filename).write_bytes(data + b"x")
+    with pytest.raises(SystemExit, match="not the pinned"):
+        builder.index(artifact, tmp_path / "index")
+    assert not (tmp_path / "index").exists()
+
+
+def test_the_index_refuses_a_missing_wheel_and_a_file_it_does_not_pin(tmp_path, monkeypatch):
+    wheel, data, artifact, builder = _indexed(tmp_path, monkeypatch)
+    (artifact / "stray.whl").write_bytes(b"x")
+    with pytest.raises(SystemExit, match="stray.whl"):
+        builder.index(artifact, tmp_path / "index")
+    (artifact / "stray.whl").unlink()
+    (artifact / wheel.filename).unlink()
+    with pytest.raises(SystemExit, match=wheel.filename):
+        builder.index(artifact, tmp_path / "index")
+
+
+def test_the_connector_block_takes_the_runtime_from_this_runs_wheels_never_pypi():
+    """Run 48210249720: the block's image build asked PyPI for provisa-python-runtime, which this
+    same release publishes only after every leg passed. The block's job waits for the job that
+    builds the wheels, downloads that artifact, checks it into a local index, and names only that
+    index to pip (PIP_INDEX_URL) for the image build."""
+    leg = _connector_leg()
+    build = leg["package-python-runtime"]
+    [upload] = [s for s in build["steps"] if s.get("uses") == "actions/upload-artifact@v4"]
+    block = leg["platform-connectors"]
+    assert block["needs"] == "package-python-runtime"
+    steps = block["steps"]
+    [download] = [i for i, s in enumerate(steps) if s.get("uses") == "actions/download-artifact@v4"]
+    assert steps[download]["with"]["name"] == upload["with"]["name"]
+    # Staged on a dry run too: a dry run proves the artifact and its sums before a release needs them.
+    assert "if" not in steps[download]
+    wheels = steps[download]["with"]["path"]
+    [index] = [i for i, s in enumerate(steps) if "build_wheels.py index" in str(s.get("run"))]
+    assert "if" not in steps[index]
+    assert wheels in steps[index]["run"]
+    [connector] = [i for i, s in enumerate(steps) if "provisa connector build" in str(s.get("run"))]
+    assert steps[connector]["if"] == "inputs.publish"
+    assert download < index < connector
+    env = steps[connector]["env"]
+    # `build_wheels.py index <wheels> <served>`: the paths are the runner's temp directory's.
+    *_, served = re.findall(r"\$\{\{ runner\.temp \}\}/\S+", steps[index]["run"])
+    assert env["PIP_INDEX_URL"] == f"file://{served}"
+    for name in ("PIP_EXTRA_INDEX_URL", "PIP_FIND_LINKS"):
+        assert name not in env
+    assert "pypi.org" not in str(block)

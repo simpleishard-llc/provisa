@@ -76,7 +76,7 @@ jobs:
           path: provisa-ui/dist/
 
       # The pinned python-build-standalone the installer bundles, in the provisa-python-runtime
-      # wheels the prebuilt leg of this run built (release-prebuilt.yml package-python-runtime).
+      # wheels the first leg of this run built (release-platform-connectors.yml package-python-runtime).
       - name: Download provisa-python-runtime wheels
         uses: actions/download-artifact@v4
         with:

@@ -461,6 +461,107 @@ def test_no_publication_is_reachable_without_every_build():
     assert "!cancelled()" in ran and "contains(needs.*.result, 'failure')" in ran
 
 
+def _uploaded(job: dict) -> set[str]:
+    """The artifact names a job uploads: its own steps', those of the local composite actions it
+    runs (their `${{ inputs.* }}` filled from the step's `with` or the input's default), and every
+    job's of a reusable workflow it calls."""
+    if "uses" in job:
+        called = yaml.safe_load((_ROOT / job["uses"].removeprefix("./")).read_text())
+        return {name for body in called["jobs"].values() for name in _uploaded(body)}
+    names: set[str] = set()
+    for step in job.get("steps") or []:
+        uses = str(step.get("uses", ""))
+        if uses == "actions/upload-artifact@v4":
+            names.add(step["with"]["name"])
+        elif uses.startswith("./.github/actions/"):
+            action = yaml.safe_load((_ROOT / uses.removeprefix("./") / "action.yml").read_text())
+            given = {
+                key: str(spec.get("default", ""))
+                for key, spec in (action.get("inputs") or {}).items()
+            } | {key: str(value) for key, value in (step.get("with") or {}).items()}
+            for inner in action["runs"].get("steps") or []:
+                if inner.get("uses") == "actions/upload-artifact@v4":
+                    name = inner["with"]["name"]
+                    for key, value in given.items():
+                        name = name.replace("${{ inputs.%s }}" % key, value)
+                    names.add(name)
+    return names
+
+
+def _release_jobs() -> dict[tuple[str, str], set[tuple[str, str]]]:
+    """Every job of the release (the orchestrator's and each leg's), keyed (leg, job), with the
+    jobs that finish before it starts: its own leg's `needs`, and every job of each leg its leg
+    needs, transitively."""
+    orchestrator = _load("build-dmg.yml")["jobs"]
+
+    def listed(body: dict) -> list[str]:
+        needs = body.get("needs") or []
+        return [needs] if isinstance(needs, str) else list(needs)
+
+    called = {leg: name for leg, name in {**_LEGS, **_DRY_RUN_ONLY}.items() if leg in orchestrator}
+    jobs = {leg: _load(name)["jobs"] for leg, name in called.items()}
+    jobs["orchestrator"] = {j: b for j, b in orchestrator.items() if "uses" not in b}
+    before: dict[tuple[str, str], set[tuple[str, str]]] = {}
+
+    def nodes_of(need: str) -> list[tuple[str, str]]:
+        """What an orchestrator-level need names: every job of a leg, or one orchestrator job."""
+        if need in called:
+            return [(need, job) for job in jobs[need]]
+        return [("orchestrator", need)]
+
+    def preceding(node: tuple[str, str]) -> set[tuple[str, str]]:
+        if node in before:
+            return before[node]
+        leg, job = node
+        if leg == "orchestrator":
+            direct = [n for need in listed(jobs[leg][job]) for n in nodes_of(need)]
+        else:
+            direct = [(leg, need) for need in listed(jobs[leg][job])]
+            direct += [n for need in listed(orchestrator[leg]) for n in nodes_of(need)]
+        found: set[tuple[str, str]] = set()
+        for need in direct:
+            found |= {need} | preceding(need)
+        before[node] = found
+        return found
+
+    for leg, body in jobs.items():
+        for job in body:
+            preceding((leg, job))
+    return before
+
+
+def test_every_artifact_a_release_job_takes_is_built_before_it():
+    """A job takes an artifact of the run only from a job that has finished: one it needs, in its
+    own leg or in a leg its leg needs. Run 48210249720: the connector block, the release's first
+    leg, needed provisa-python-runtime, which the prebuilt leg (after it) built and this same
+    release published to PyPI only after every leg; the block asked PyPI and found nothing."""
+    before = _release_jobs()
+    loaded = {"orchestrator": _load("build-dmg.yml")["jobs"]} | {
+        leg: _load(name)["jobs"] for leg, name in {**_LEGS, **_DRY_RUN_ONLY}.items()
+    }
+    uploads: dict[str, set[tuple[str, str]]] = {}
+    for leg, job in before:
+        for name in _uploaded(loaded[leg][job]):
+            uploads.setdefault(name, set()).add((leg, job))
+    taken = 0
+    for (leg, job), earlier in before.items():
+        for step in loaded[leg][job].get("steps") or []:
+            if step.get("uses") != "actions/download-artifact@v4":
+                continue
+            name = (step.get("with") or {}).get("name")
+            if name is None or "${{" in name:
+                continue  # a pattern or a computed name: its own leg's test names its builder
+            taken += 1
+            assert uploads.get(name, set()) & earlier, (
+                f"{leg}:{job} takes {name} before it is built"
+            )
+    assert taken >= 10, taken
+    # The image's CPython: built in the block's own leg, before the block.
+    assert ("platform-connectors", "package-python-runtime") in before[
+        ("platform-connectors", "platform-connectors")
+    ]
+
+
 @pytest.mark.parametrize(
     ("step", "publishes"),
     [
