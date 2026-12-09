@@ -8,7 +8,8 @@
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance, build_governance_context
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.federation.connector_base import Capability
 from provisa.federation.promote import MaskEval, plan_mask_evaluation
 from provisa.security.masking import MaskType, MaskingRule, apply_mask_to_value

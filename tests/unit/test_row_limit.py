@@ -32,7 +32,8 @@ from provisa.compiler.row_limit import (
     cut_warning,
     next_row_tree,
 )
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.statement_warnings import collecting
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline

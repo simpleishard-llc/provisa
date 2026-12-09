@@ -25,7 +25,8 @@ import duckdb
 import pytest
 
 from provisa.compiler.sql_types import CompilationContext, TableMeta
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.mv.models import JoinPattern, MVDefinition, MVStatus, TableIdentity
 from tests.helpers import resolved_session_sql
 from tests.sql_text import reinject

@@ -389,7 +389,7 @@ def governed_for_role(
 ) -> str:
     """``sql`` as the one governed pipeline serves it to ``role_id``: ``apply_governance`` with
     the role's :func:`governance_for_role` context."""
-    from provisa.compiler.stage2 import apply_governance
+    from tests.sql_text import apply_governance
 
     if column_types is None:
         column_types = _columns_read(sql, ctx, rls, masking_rules)

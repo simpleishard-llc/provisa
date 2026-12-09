@@ -35,7 +35,8 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context, governed_tree
+from provisa.compiler.stage2 import build_governance_context, governed_tree
+from tests.sql_text import apply_governance, statement_tree
 from provisa.executor.explain import computed_placements
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.computed_pushdown import computed_reads, inexact
@@ -261,7 +262,7 @@ def test_a_role_not_served_an_input_is_not_served_the_column():
 
 def _governed(sql: str):
     _ctx, gov, _con, _tables = _model()
-    governed = governed_tree(sql, gov)
+    governed = governed_tree(statement_tree(sql), gov)
     return governed.sql(dialect="postgres"), governed
 
 

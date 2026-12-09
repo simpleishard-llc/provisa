@@ -595,9 +595,12 @@ def test_the_class_is_read_where_the_ontology_schema_is_named() -> None:
 
 def test_views_read_finds_a_class_only_where_the_ontology_schema_is_named() -> None:
     from provisa.mv.view_read import views_read
+    from tests.sql_text import statement_tree
 
-    assert views_read("SELECT id FROM sales.four", _CLASS_FOUR) == {}
-    assert set(views_read('SELECT * FROM "ontology"."four"', _CLASS_FOUR)) == {"ontology.four"}
+    assert views_read(statement_tree("SELECT id FROM sales.four"), _CLASS_FOUR) == {}
+    assert set(views_read(statement_tree('SELECT * FROM "ontology"."four"'), _CLASS_FOUR)) == {
+        "ontology.four"
+    }
 
 
 def test_a_bare_name_a_class_shares_with_a_table_resolves_to_the_table() -> None:

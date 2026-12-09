@@ -25,7 +25,8 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.transpiler.transpile import transpile
 from provisa.vector import similarity
 from provisa.vector.registry import VectorModel, VectorModelRegistry

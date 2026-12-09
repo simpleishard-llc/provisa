@@ -21,7 +21,7 @@ view's SQL, it became a scalar subquery returning every neighborhood, and the re
 
 from __future__ import annotations
 
-from tests.sql_text import expand_view_refs
+from tests.sql_text import expand_view_refs, statement_tree
 
 _VIEWS = {"city_files.neighborhood": "SELECT n FROM d"}
 
@@ -97,6 +97,6 @@ def test_a_statement_reading_only_a_column_named_like_a_view_reads_no_view():
     from provisa.mv.view_read import views_read
 
     sql = 'SELECT "t"."neighborhood" FROM "city_files"."budget" "t"'
-    assert views_read(sql, _VIEWS) == {}
+    assert views_read(statement_tree(sql), _VIEWS) == {}
     joined = 'SELECT "d"."neighborhood" FROM "city_files"."neighborhood" "d"'
-    assert views_read(joined, _VIEWS) == _VIEWS
+    assert views_read(statement_tree(joined), _VIEWS) == _VIEWS

@@ -26,7 +26,8 @@ import sqlglot
 
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.federation.engine import (
     build_duckdb_engine,
     build_pg_engine,

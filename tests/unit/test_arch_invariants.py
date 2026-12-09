@@ -22,7 +22,8 @@ from pathlib import Path
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.desktop_profile import (
     _COMPUTE_ONLY_TIER_ADDITIONS,
     load_profile,

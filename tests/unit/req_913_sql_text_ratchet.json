@@ -1,5 +1,4 @@
 [
-["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
 ["provisa/executor/drivers/sqlalchemy_driver.py", "_writes", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/federation/clickhouse_http_scan.py", "rewrite", "parse-text", 1, "ast-pipeline-builders"],

@@ -34,7 +34,8 @@ import pytest
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.federation.replica_address import ReplicaRoutes
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.bind_style import DOLLAR

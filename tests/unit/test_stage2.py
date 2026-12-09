@@ -6,11 +6,8 @@
 
 import pytest
 
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.compiler.sql_types import CompilationContext
 from tests.governed_pg import governed_database

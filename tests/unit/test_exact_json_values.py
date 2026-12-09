@@ -855,7 +855,8 @@ def test_a_json_path_leaf_is_text_even_when_its_value_is_an_array():
 
     from provisa.compiler.rls import RLSContext
     from provisa.compiler.sql_gen import compile_query
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     columns = ["id", {"column_name": "prefs", "alias": "tags", "path": "tags"}]
     ctx = _ctx(customer_columns=columns)
