@@ -1169,6 +1169,9 @@ class GlossaryTermConfig(BaseModel):  # REQ-1641
 # terms do (a pii policy section tagged as the pii columns are).
 TAG_OBJECT_TYPES = (
     "source",
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain, whose tables are technical by
+    # membership when it carries technical.
+    "domain",
     "table",
     "column",
     "relationship",
@@ -1308,12 +1311,14 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         # No semicolons in these descriptions: they are inlined into view DDL that the
         # SQLite execute path splits on ';'.
         description=(
-            "Technical plumbing with no business meaning — "
-            "excluded from the Data Product metadata export"
+            "Technical plumbing with no business meaning — left out of the ontology, and a "
+            "column also of the Data Product metadata export"
         ),
-        # Column-only: at table level the Data Product flag IS the export control, and a
-        # second, inverted switch for the same outcome would be a contradictory state.
-        applies_to=["column"],
+        # REQ-1375 (amended 2026-12-08): a column, a table or a domain. A technical table, or a
+        # table of a technical domain, is left out of the ontology whole
+        # (provisa.core.ontology_exclusion); at table level the Data Product flag stays the
+        # export control.
+        applies_to=["column", "table", "domain"],
         is_system=True,
         reason_policy="hidden",  # technical is self-explanatory
         expires_policy="hidden",  # technical is a state, not a countdown
@@ -1516,6 +1521,8 @@ class TagAssignment(BaseModel):  # REQ-1377
     rls_rule: RowRuleRef | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a "domain" assignment is on.
+    domain_id: str | None = None
 
     def base_tag_id(self) -> str:
         """The registry tag this assignment refers to, parameter stripped (REQ-1467)."""
@@ -1529,6 +1536,8 @@ class TagAssignment(BaseModel):  # REQ-1377
         """Canonical dedup identity for the tagged object."""
         if self.object_type == "source":
             return f"source:{self.source_id}"
+        if self.object_type == "domain":  # REQ-1375 (amended 2026-12-08)
+            return f"domain:{self.domain_id}"
         if self.object_type == "table":
             return f"table:{self.table_id}"
         if self.object_type == "column":

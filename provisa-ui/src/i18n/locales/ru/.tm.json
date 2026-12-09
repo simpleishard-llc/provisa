@@ -12121,5 +12121,6 @@
   "ru/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "ru/yourData.json::yourData.rest": "REST",
   "ru/yourData.json::yourData.sql": "SQL",
-  "ru/yourData.json::yourData.title": "Your data"
+  "ru/yourData.json::yourData.title": "Your data",
+  "ru/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}"
 }

@@ -969,7 +969,7 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     -- REQ-1467: tag_id with the parameter stripped ('entity:customer' -> 'entity'). Stored
     -- rather than derived at read time because the uniqueness rule below is stated over it.
     base_tag_id     TEXT NOT NULL,
-    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')),
+    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')),
     source_id       TEXT REFERENCES sources(id) ON DELETE CASCADE,
     table_id        INTEGER REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name     TEXT,
@@ -989,6 +989,8 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     rls_rule_id     INTEGER REFERENCES rls_rules(id) ON DELETE CASCADE,
     role_id         TEXT REFERENCES roles(id) ON DELETE CASCADE,
     metric_name     TEXT,
+    -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
+    domain_id       TEXT REFERENCES domains(id) ON DELETE CASCADE,
     object_key      TEXT NOT NULL,
     -- Why this tag is on this object; REQUIRED for 'deprecated' (system semantic).
     reason          TEXT,
@@ -1029,9 +1031,11 @@ END $$;
 -- REQ-1634: product-level tags, added to a table that predates them.
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS product_id TEXT REFERENCES data_products(id) ON DELETE CASCADE;
+    -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a tag on a domain.
+    ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS domain_id TEXT REFERENCES domains(id) ON DELETE CASCADE;
     ALTER TABLE tag_assignments DROP CONSTRAINT IF EXISTS tag_assignments_object_type_check;
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_object_type_check
-        CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
+        CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
 END $$;
 
 -- REQ-1467: base_tag_id on a table that predates it. Added nullable and backfilled from the
@@ -1308,6 +1312,9 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_id INTEGER
 -- configuration declared it or a person grounded it. A derived grounding whose term is not
 -- curated is a draft: the config export does not state it and it goes with its table.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
+-- table of a technical domain, bringing it back into the ontology; the removal sticks.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (

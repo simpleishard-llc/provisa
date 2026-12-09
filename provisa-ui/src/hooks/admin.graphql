@@ -275,11 +275,20 @@ query OfferedTags($target: TagTargetInput!) {
   offeredTags(target: $target)
 }
 
+query TechnicalScope {
+  technicalScope {
+    domains
+    builtInDomains
+    removedTableIds
+  }
+}
+
 query TagAssignmentsQuery {
   tagAssignments {
     tagId
     objectType
     sourceId
+    domainId
     tableId
     columnName
     relationshipId

@@ -9,7 +9,7 @@
 // permission from the copyright holder.
 
 // REQ-1634, REQ-2145, REQ-2208: the tag chip tables use, on a data product, a glossary term, a
-// reference library document and each of its sections: its pills are that object's own
+// reference library document and each of its sections, and a domain (REQ-1375): its pills are that object's own
 // assignments, its picker the tags that apply to it, and Apply names the object to the server.
 
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -74,6 +74,14 @@ const CASES: Case[] = [
     other: { tagId: "certified", objectType: "product", productId: "ledger" },
   },
   {
+    // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain, by its id.
+    name: "a domain",
+    props: { objectType: "domain", domainId: "staging" },
+    target: { objectType: "domain", domainId: "staging" },
+    own: { tagId: "certified", objectType: "domain", domainId: "staging" },
+    other: { tagId: "certified", objectType: "domain", domainId: "sales" },
+  },
+  {
     name: "a glossary term",
     props: { objectType: "term", termId: 4 },
     target: { objectType: "term", termId: 4 },
@@ -136,9 +144,9 @@ describe.each(CASES)("the tag chip on $name", ({ props, target, own, other }) =>
     assignSpy.mockClear();
     unassignSpy.mockClear();
     mockTags = [
-      tag("certified", ["product", "term", "document", "section", "command_column"]),
+      tag("certified", ["product", "term", "document", "section", "command_column", "domain"]),
       tag("finance", ["table"]),
-      tag("reviewed", ["product", "term", "document", "section", "command_column"]),
+      tag("reviewed", ["product", "term", "document", "section", "command_column", "domain"]),
     ];
     mockAssignments = [];
   });

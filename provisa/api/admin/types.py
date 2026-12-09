@@ -368,6 +368,7 @@ class TagAssignmentType:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2208 (CITATIONS PER ASSIGNMENT): the assignment's canonical key, its own citations, whether
     # one of them changed or is gone, and whether it lacks the citation its tag requires.
     object_key: str | None = None
@@ -1452,6 +1453,7 @@ class TagAssignmentInput:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2145: on a column, put the tag on the column's term instead, so it covers every column
     # with the same meaning, those to come included.
     also_term: bool = False
@@ -1476,6 +1478,18 @@ class TagTargetInput:  # REQ-2208
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08)
+
+
+@strawberry.type
+class TechnicalScopeType:  # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS)
+    """What the ontology leaves out by domain: every technical domain, those that carry technical
+    built in and immutable, and the tables of a technical domain a person brought back by taking
+    technical off them."""
+
+    domains: list[str]
+    built_in_domains: list[str]
+    removed_table_ids: list[int]
 
 
 @strawberry.input

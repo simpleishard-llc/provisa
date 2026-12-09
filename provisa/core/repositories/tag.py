@@ -23,7 +23,12 @@ import datetime as _dt
 from collections.abc import Sequence
 
 from provisa.core import model_change, model_uri
-from provisa.core.ontology_exclusion import excludes
+from provisa.core.ontology_exclusion import (
+    EXCLUDING_TAG,
+    built_in_technical,
+    excludes,
+    technical_domains,
+)
 from provisa.core.registration_tags import MODEL, PERSON
 from typing import TYPE_CHECKING
 
@@ -246,7 +251,22 @@ def _target(assignment: TagAssignment) -> dict:
         "rls_rule_id": assignment.rls_rule_id,  # REQ-2208
         "role_id": assignment.role_id,
         "metric_name": assignment.metric_name,
+        "domain_id": assignment.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
+
+
+class TechnicalBuiltIn(ValueError):  # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS)
+    """technical on a domain that carries it built in (meta, ontology, ops): never assigned or
+    removed by a person."""
+
+    code = "tag.technical_built_in"
+
+    def __init__(self, domain: str) -> None:
+        super().__init__(
+            f"domain {domain!r} carries the technical tag built in: it cannot be assigned or removed"
+        )
+        self.domain = domain
+        self.params = {"tag": EXCLUDING_TAG, "domain": domain}
 
 
 async def assign(  # REQ-1377, REQ-1919
@@ -268,6 +288,10 @@ async def assign_at_first_registration(conn: "Connection", assignment: TagAssign
 
 
 async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:
+    if excludes(assignment.tag_id, assignment.object_type) and built_in_technical(
+        assignment.object_type, assignment.domain_id
+    ):
+        raise TechnicalBuiltIn(str(assignment.domain_id))
     model_change.name("assign", model_change.uri(model_uri.tag_uri, assignment.tag_id))  # REQ-1524
     why = await _stamped_why(conn, assignment)
     await conn.upsert(
@@ -307,20 +331,55 @@ async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -
             "tag_origin",
         ],
     )
-    await _follow_exclusion(conn, assignment.tag_id, assignment.object_type, assignment.table_id)
+    if excludes(assignment.tag_id, assignment.object_type) and assignment.object_type == "table":
+        # REQ-1375 (amended 2026-12-08): a person putting technical back on a table undoes their
+        # earlier removal of its domain's.
+        await _set_technical_removed(conn, assignment.table_id, False)
+    await _follow_exclusion(
+        conn,
+        assignment.tag_id,
+        assignment.object_type,
+        assignment.table_id,
+        assignment.domain_id,
+    )
+
+
+async def _set_technical_removed(conn: "Connection", table_id: int | None, removed: bool) -> None:
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == table_id)
+        .values(technical_removed=removed)
+    )
 
 
 async def _follow_exclusion(
-    conn: "Connection", tag_id: str, object_type: str, table_id: int | None
+    conn: "Connection",
+    tag_id: str,
+    object_type: str,
+    table_id: int | None,
+    domain_id: str | None = None,
 ) -> None:
-    """REQ-1387 (THE TECHNICAL TAG EXCLUDES): tagging a column technical, or removing the tag,
-    moves its ontology refs now: the tag is the exclusion, so nothing else records it. So does
-    the identifier tag (REQ-2141 amended 2026-12-07): the tag is the soft identifier."""
-    if table_id is None:
-        return
+    """REQ-1387 (THE TECHNICAL TAG EXCLUDES), REQ-1375 (amended 2026-12-08): tagging a column, a
+    table or a domain technical, or removing the tag, moves the ontology refs of the column's
+    table, the table, or every table of the domain now: the tag is the exclusion, so nothing else
+    records it. So does the identifier tag (REQ-2141 amended 2026-12-07): the tag is the soft
+    identifier."""
     from provisa.core.class_identifiers import moves_identifiers
     from provisa.core.repositories import glossary as glossary_repo
 
+    if excludes(tag_id, object_type) and object_type == "domain":
+        members = (
+            await conn.execute_core(
+                select(registered_tables.c.id)
+                .where(registered_tables.c.domain_id == domain_id)
+                .order_by(registered_tables.c.id)
+            )
+        ).fetchall()
+        for member in members:
+            await glossary_repo.resync_table_refs(conn, member.id)
+        return
+    if table_id is None:
+        return
     if excludes(tag_id, object_type):
         await glossary_repo.resync_table_refs(conn, table_id)
     # REQ-2141 (amended 2026-12-07): an identifier-tagged column follows its table's Class, and
@@ -397,6 +456,11 @@ async def unassign(
     model_change.name("unassign", model_change.uri(model_uri.tag_uri, tag_id))  # REQ-1524
     held_in = _held_in(object_type or "")
     held_table = None
+    domain_id = None
+    if excludes(tag_id, object_type or "") and object_type == "domain":
+        domain_id = object_key.partition(":")[2]
+        if built_in_technical(object_type, domain_id):
+            raise TechnicalBuiltIn(domain_id)
     from provisa.core.class_identifiers import moves_identifiers
 
     if excludes(tag_id, object_type or "") or moves_identifiers(tag_id, object_type or ""):
@@ -416,8 +480,35 @@ async def unassign(
     removed = (result.rowcount or 0) > 0
     if removed:  # REQ-2208: its citations go with the assignment
         await citations.uncite_all(conn, citations.TAG_ASSIGNMENT, base_tag_id(tag_id), object_key)
-        await _follow_exclusion(conn, tag_id, object_type or "", held_table)
+    if excludes(tag_id, object_type or "") and object_type == "table":
+        # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): technical taken off a table of a
+        # technical domain brings the table back, and the removal sticks.
+        held_table = _keyed_id(object_key)
+        if await _technical_by_domain(conn, held_table):
+            await _set_technical_removed(conn, held_table, True)
+            removed = True
+    if removed:
+        await _follow_exclusion(conn, tag_id, object_type or "", held_table, domain_id)
     return removed
+
+
+def _keyed_id(object_key: str) -> int:
+    """The table serial of a ``table:<id>`` object key (TagAssignment.object_key)."""
+    return int(object_key.partition(":")[2])
+
+
+async def _technical_by_domain(conn: "Connection", table_id: int) -> bool:
+    """Whether the table is technical by its domain's tag, its own removal not yet recorded."""
+    row = (
+        await conn.execute_core(
+            select(registered_tables.c.domain_id, registered_tables.c.technical_removed).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    return not row.technical_removed and row.domain_id in await technical_domains(conn)
 
 
 # ---------------------------------------------------------------------------

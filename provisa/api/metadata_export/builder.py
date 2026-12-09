@@ -475,8 +475,9 @@ def _technical_columns(
 ) -> frozenset[tuple[tuple[str, ...], str]]:
     """The (table, column) pairs tagged 'technical' (REQ-1375).
 
-    Column-only by design: the table-level export control is the Data Product flag itself,
-    so 'technical' never applies to tables.
+    Columns only: the table-level export control is the Data Product flag itself. technical on a
+    table or a domain (REQ-1375, amended 2026-12-08) leaves the table out of the ontology, not out
+    of this export.
     """
     columns: set[tuple[tuple[str, ...], str]] = set()
     for assignment in config.tag_assignments:

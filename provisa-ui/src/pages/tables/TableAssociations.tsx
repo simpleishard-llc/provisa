@@ -33,8 +33,9 @@ export function TableAssociations({
   relationships,
   leading = [],
 }: {
-  /** The table, by its id: all the associations are read by it. */
-  table: Pick<RegisteredTable, "id">;
+  /** The table, by its id: all the associations are read by it; its domain, when known, is the one
+   *  it is technical through (REQ-1375). */
+  table: Pick<RegisteredTable, "id"> & Partial<Pick<RegisteredTable, "domainId">>;
   relationships: Relationship[];
   /** Fields listed first: the data product, where it is read rather than chosen. */
   leading?: DetailField[];
@@ -61,7 +62,7 @@ export function TableAssociations({
         },
         {
           label: t("tableSections.tags"),
-          value: <TagControl objectType="table" tableId={table.id} />,
+          value: <TagControl objectType="table" tableId={table.id} domainId={table.domainId} />,
         },
         {
           label: t("tableSections.glossaryTerms"),
@@ -101,32 +102,31 @@ export function TableAssociations({
         {
           label: t("tableSections.relationships"),
           testId: "table-associations-relationships",
-          value:
-            madeLoading ? (
-              <Text span size="sm" c="dimmed">
-                {t("common.loading")}
-              </Text>
-            ) : related.length === 0 ? (
-              <Text span size="sm" c="dimmed">
-                {t("tableSections.noRelationships")}
-              </Text>
-            ) : (
-              <Stack gap={2}>
-                {related.map((r) => (
-                  <Anchor
-                    key={r.id}
-                    component={Link}
-                    to={relationshipHref(r)}
-                    size="sm"
-                    data-testid={`table-association-relationship-${r.id}`}
-                  >
-                    {`${r.sourceTableName}.${r.sourceColumn} → ${r.targetTableName}${
-                      r.targetColumn ? `.${r.targetColumn}` : ""
-                    }`}
-                  </Anchor>
-                ))}
-              </Stack>
-            ),
+          value: madeLoading ? (
+            <Text span size="sm" c="dimmed">
+              {t("common.loading")}
+            </Text>
+          ) : related.length === 0 ? (
+            <Text span size="sm" c="dimmed">
+              {t("tableSections.noRelationships")}
+            </Text>
+          ) : (
+            <Stack gap={2}>
+              {related.map((r) => (
+                <Anchor
+                  key={r.id}
+                  component={Link}
+                  to={relationshipHref(r)}
+                  size="sm"
+                  data-testid={`table-association-relationship-${r.id}`}
+                >
+                  {`${r.sourceTableName}.${r.sourceColumn} → ${r.targetTableName}${
+                    r.targetColumn ? `.${r.targetColumn}` : ""
+                  }`}
+                </Anchor>
+              ))}
+            </Stack>
+          ),
         },
         {
           // REQ-2243: the governed metrics the table uses, with the terms they name.

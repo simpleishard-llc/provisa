@@ -50,6 +50,7 @@ import {
   OrgProcessingCards,
 } from "./settingsCards";
 import { DefaultReadRolesCard } from "./DefaultReadRolesCard";
+import { TagControl } from "../TagControl";
 import { PageActions } from "../PageActions";
 import { PageCommand } from "../PageCommand";
 import { notifySuccess } from "../../lib/notifySuccess";
@@ -364,6 +365,13 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
           },
           { label: t("adminPage.colParentDomain"), value: d.parentDomainId },
           { label: t("adminPage.colSteward"), value: stewardsCell(d) },
+          // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): technical here makes every table of
+          // the domain technical, those registered later too.
+          {
+            label: t("tableSections.tags"),
+            testId: `domain-tags-${d.id}`,
+            value: <TagControl objectType="domain" domainId={d.id} />,
+          },
         ]}
       />
     </Stack>

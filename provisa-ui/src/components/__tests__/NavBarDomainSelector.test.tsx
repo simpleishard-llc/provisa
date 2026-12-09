@@ -43,6 +43,20 @@ vi.mock("../../context/AuthContext", () => ({
   }),
 }));
 
+// REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): which domains are technical is the server's
+// to say: meta, ontology and ops built in, and any a person tagged.
+const technical = vi.hoisted(() => ({ domains: ["meta", "ontology", "ops"] }));
+vi.mock("../../hooks/useTagQueries", () => ({
+  useTechnicalScope: () => ({
+    technicalScope: {
+      domains: technical.domains,
+      builtInDomains: ["meta", "ontology", "ops"],
+      removedTableIds: [],
+    },
+    loaded: true,
+  }),
+}));
+
 vi.mock("../../context/subnavExtraSlot", () => ({
   useSubnavExtraSlot: () => ({ setNode: () => {} }),
 }));
@@ -151,6 +165,22 @@ describe("the navbar's domain selector", () => {
       expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
     },
   );
+
+  // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain a person tagged technical leaves the
+  // Context pages' picker as the built-in ones do, and stays on a Data page.
+  it("offers no domain tagged technical on a Context page", async () => {
+    technical.domains = ["meta", "ontology", "ops", "finance"];
+    try {
+      renderWithProviders(<NavBar />, { initialEntries: ["/context/glossary"] });
+      const trigger = screen.getByTestId("navbar-domain-trigger");
+      expect(trigger).toHaveTextContent("Domains (1/3)");
+      await userEvent.click(trigger);
+      expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+      expect(screen.queryByTestId("navbar-domain-item-finance")).toBeNull();
+    } finally {
+      technical.domains = ["meta", "ontology", "ops"];
+    }
+  });
 
   it("keeps the internal domains on a Data page", async () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/tables"] });

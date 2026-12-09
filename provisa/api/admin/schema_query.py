@@ -128,6 +128,7 @@ from provisa.api.admin.types import (
     TagAssignmentType,
     TagParamValueType,
     TagTargetInput,
+    TechnicalScopeType,
     TagType,
     OwnerFieldType,
     UserSummaryType,
@@ -612,6 +613,8 @@ async def _assignments_in_scope(conn, rows: list[dict], scope: frozenset[str]) -
             return row["document_id"] in document_domains and library_readable(
                 scope, document_domains[row["document_id"]]
             )
+        if kind == "domain":  # REQ-1375 (amended 2026-12-08): the domain itself
+            return reachable(row["domain_id"])
         if kind == "rls_rule":  # REQ-2208: the domains the rule decides rows in
             return row["rls_rule_id"] in rule_domains and all(
                 reachable(d) for d in rule_domains[row["rls_rule_id"]]
@@ -1305,6 +1308,28 @@ class Query:  # REQ-021, REQ-042
         ]
 
     @strawberry.field
+    async def technical_scope(self, info: StrawberryInfo) -> TechnicalScopeType:  # REQ-1375
+        """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains, built in and
+        tagged, and the tables of one a person took technical off. Pickers leave the domains out
+        of the ontology's pages, and a table's tags show technical through its domain."""
+        from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, technical_domains
+
+        _resolve_admin_context(info)
+        pool = await _get_pool()
+        async with pool.acquire() as conn:
+            domains = await technical_domains(cast("Connection", conn))
+            removed = (
+                await cast("Connection", conn).execute_core(
+                    select(registered_tables.c.id).where(registered_tables.c.technical_removed)
+                )
+            ).fetchall()
+        return TechnicalScopeType(
+            domains=sorted(domains),
+            built_in_domains=sorted(BUILT_IN_TECHNICAL_DOMAINS),
+            removed_table_ids=sorted(r.id for r in removed),
+        )
+
+    @strawberry.field
     async def tag_assignments(self, info: StrawberryInfo) -> list[TagAssignmentType]:  # REQ-1377
         from provisa.core.repositories import tag as tag_repo
 
@@ -1345,6 +1370,7 @@ class Query:  # REQ-021, REQ-042
                 rls_rule_id=r.get("rls_rule_id"),  # REQ-2208
                 role_id=r.get("role_id"),
                 metric_name=r.get("metric_name"),
+                domain_id=r.get("domain_id"),  # REQ-1375 (amended 2026-12-08)
                 object_key=r["object_key"],  # REQ-2208
                 citations=[citation_type(c) for c in _cited(r)],
                 needs_review=any(c.needs_review for c in _cited(r)),

@@ -21,6 +21,7 @@
     "piiInherited": "此列是 PII，因为它表示 {{term}}。",
     "piiUnmarkTerm": "取消标记 {{term}}",
     "piiMoveColumn": "移动列…",
-    "piiOpenTerm": "打开“{{term}}”"
+    "piiOpenTerm": "打开“{{term}}”",
+    "technicalViaDomain": "通过其域 {{domain}} 为技术性"
   }
 }
