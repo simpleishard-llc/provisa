@@ -400,6 +400,8 @@ def _split_action_fields(document, state) -> tuple[list, list]:
     """Return (command_sel_list, regular_field_names) from document root selections.
 
     A command field of a query is a read field; of a mutation, an action field (REQ-205)."""
+    from provisa.compiler.operation_function import has_table_form
+
     action_sels = []
     regular_names = []
     for defn in document.definitions:
@@ -411,7 +413,12 @@ def _split_action_fields(document, state) -> tuple[list, list]:
             if not isinstance(sel, _FieldNode):
                 continue
             fname = sel.name.value
-            if fname in state.tracked_functions or fname in state.tracked_webhooks:
+            function = state.tracked_functions.get(fname)
+            # REQ-1986 (ONE FIELD): a read whose one form is its parameterized table is read as
+            # the table, never as a command field.
+            if (function is not None and not has_table_form(function)) or (
+                fname in state.tracked_webhooks
+            ):
                 action_sels.append(sel)
             else:
                 regular_names.append(fname)

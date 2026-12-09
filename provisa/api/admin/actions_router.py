@@ -30,6 +30,7 @@ from provisa.api.admin.capabilities import require_capability_request
 from provisa.api.engine_error_names import client_text
 
 if TYPE_CHECKING:
+    from provisa.api.admin.types import TableInput
     from provisa.executor.source_operation import Operation
 
 log = logging.getLogger(__name__)
@@ -292,14 +293,19 @@ async def _as_source_operation(body: FunctionInput) -> "Operation | None":
 
 
 async def _settle_table(
-    request: Request, body: FunctionInput, operation: "Operation | None", stored: dict | None
+    request: Request,
+    body: FunctionInput,
+    operation: "Operation | None",
+    stored: dict | None,
+    sent: "TableInput | None" = None,
 ) -> int | None:
     """REQ-1986: the table attribute of a source operation that reads rows, and what it returns.
     ``stored`` is the function's row before this save (None at registration). On, it returns its
     derived table; off, the rows of the source's plain list of the same type. The attribute
     left out keeps its stored value, or at registration takes the default. Turned off, it is
     refused while anything refers to the derived table; else the id of the table to remove once
-    the function is saved."""
+    the function is saved. ``sent`` is the Register Table form the function is registered from,
+    whose table and column aliases and descriptions its derived table carries."""
     from provisa.api.admin import _function_table as ft
     from provisa.api.app import state
 
@@ -314,7 +320,7 @@ async def _settle_table(
             else await ft.default_exposed(state, body.sourceId, operation.returns_type)
         )
     if body.exposedAsTable:
-        body.returns = await ft.derive_table(request, body.sourceId, body.domainId, operation)
+        body.returns = await ft.derive_table(request, body.sourceId, body.domainId, operation, sent)
         return None
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
@@ -326,6 +332,24 @@ async def _settle_table(
         )
     body.returns = returns
     return hidden
+
+
+def _refuse_second_name(body: FunctionInput, operation: "Operation | None") -> None:
+    """REQ-1986 (ONE FIELD, BASE OBJECTS): a source operation's read has one name, its table's
+    or, returning a base type, the source's name for the operation; the two are one name. A
+    command registering it under another is refused, naming the one it has."""
+    from provisa.api.admin._function_table import is_operation_name
+
+    if operation is None or operation.table is None or is_operation_name(body.name, operation):
+        return
+    raise ApiError(
+        422,
+        "functions.read_named_by_operation",
+        f"Operation {operation.name!r} of source {body.sourceId!r} is a read named by the "
+        f"source; it is registered as {operation.name!r}, not {body.name!r}",
+        name=body.name,
+        operation=operation.name,
+    )
 
 
 def _source_type_of(body: FunctionInput) -> str | None:  # REQ-1986
@@ -728,10 +752,20 @@ async def create_function(
     body: FunctionInput,
 ):  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-253, REQ-304
     """Create a tracked DB function."""
+    return await register_function(request, body)
+
+
+async def register_function(
+    request: Request, body: FunctionInput, sent: "TableInput | None" = None
+) -> dict:  # REQ-205, REQ-1986
+    """Register the command ``body``. ``sent`` is the Register Table form when the command is an
+    operation's read registered from it (REQ-1986): its derived table carries the form's aliases
+    and descriptions."""
     require_capability_request(request, "table_registration")
     _refuse_system_definition(body.name)  # REQ-1008
     body.domainId = _saved_domain(request, body.name, body.domainId)
     operation = await _as_source_operation(body)
+    _refuse_second_name(body, operation)  # REQ-1986
     await _as_code_command(body)  # REQ-2226
     await _as_column_transform(body)  # REQ-2131
     _as_statement(body)  # REQ-2001
@@ -746,7 +780,7 @@ async def create_function(
         raise ApiError(503, "actions.database_not_connected", "Database not connected")
     async with state.model_db.acquire() as _conn:
         await _refuse_taken_name(_conn, tracked_functions, body.name, "function")
-    await _settle_table(request, body, operation, None)  # REQ-1986
+    await _settle_table(request, body, operation, None, sent)  # REQ-1986
 
     func = Function(
         name=body.name,
@@ -827,6 +861,7 @@ async def update_function(
                 404, "actions.function_not_found", f"Function '{name}' not found", name=name
             )
     body.name = name
+    _refuse_second_name(body, operation)  # REQ-1986
     hidden = await _settle_table(request, body, operation, stored)  # REQ-1986
 
     async with state.model_db.acquire() as conn:

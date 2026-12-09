@@ -86,6 +86,7 @@ from provisa.compiler.actions_schema import (
     CommandFieldTaken,
     _build_action_fields,
     _mutation_name,
+    mark_table_form_fields,
 )
 
 from provisa.compiler.schema_directives import (
@@ -1641,6 +1642,8 @@ def generate_schema(
         )
 
     extra_query, extra_mutation = _build_action_fields(si, gql_types, tables, domain_alias_map)
+    # REQ-1986 (ONE FIELD): a parameterized table's field is its read's command field.
+    mark_table_form_fields(si, tables, query_fields)
     for root, fields, extra in (
         ("Query", query_fields, extra_query),
         ("Mutation", mutation_fields, extra_mutation),

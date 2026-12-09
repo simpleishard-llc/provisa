@@ -89,8 +89,25 @@ class CommandField:
         return binding_name(self.definition, language)
 
     @property
+    def is_table_form(self) -> bool:
+        """REQ-1986 (ONE FIELD): whether the field is a parameterized table's, the one field of
+        the read it is."""
+        from provisa.compiler.operation_function import has_table_form
+
+        return has_table_form(self.definition)
+
+    @property
     def arguments(self) -> dict[str, GraphQLArgument]:
-        """The command's declared arguments, without a read's paging and filtering ones."""
+        """The command's declared arguments, without a read's paging and filtering ones. A
+        parameterized table's are its parameters (REQ-1986)."""
+        if self.is_table_form:
+            from provisa.core.parameters import PARAMETER_EXTENSION
+
+            return {
+                name: arg
+                for name, arg in self.field.args.items()
+                if PARAMETER_EXTENSION in (arg.extensions or {})
+            }
         return {
             name: arg
             for name, arg in self.field.args.items()
@@ -226,12 +243,15 @@ async def read_command(  # REQ-1929
     if not cf.is_read:
         raise ValueError(f"command {cf.command!r} is a write, not a read")
     inputs: dict[str, Any] = dict(arguments)
+    filters: dict[str, Any] = {}
     for name, value in (("where", where), ("order_by", order_by)):
         if value:
-            inputs[name] = value
+            filters[name] = value
     for name, value in (("limit", limit), ("offset", offset)):
         if value is not None:
-            inputs[name] = value
+            filters[name] = value
+    if not cf.is_table_form:
+        inputs.update(filters)
     document = parse(_document(cf, inputs))
     errors = validate(surface.schema, document)
     if errors:
@@ -244,6 +264,13 @@ async def read_command(  # REQ-1929
     (field_node,) = operation.selection_set.selections
     assert isinstance(field_node, FieldNode)
     # The registered name: the executor's lookup and admission know every command by it.
-    return await _execute_action_field(
+    rows = await _execute_action_field(
         cf.command, field_node, state, coerced, ctx=surface.context, role_id=role_id
     )
+    if not cf.is_table_form:
+        return rows
+    # REQ-1986: a parameterized table's field types its own where and order_by; the read's
+    # filtering and paging apply to the command's rows as on any command (REQ-360).
+    from provisa.api.data.mutations import _apply_action_filters
+
+    return _apply_action_filters(rows, filters, cf.command)

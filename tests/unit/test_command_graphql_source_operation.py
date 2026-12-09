@@ -177,9 +177,9 @@ async def test_a_read_whose_plain_list_is_registered_saves_returning_its_rows(pl
                 table_name="animal_breeds",
             )
         )
-    reply = await actions_router.create_function(_request(), _form("xxx", "animal_breed"))
-    assert reply == {"success": True, "name": "xxx"}
-    stored = await _stored(plane, "xxx")
+    reply = await actions_router.create_function(_request(), _form("animal_breed", "animal_breed"))
+    assert reply == {"success": True, "name": "animal_breed"}
+    stored = await _stored(plane, "animal_breed")
     assert stored is not None
     assert (stored["kind"], stored["impl_kind"], stored["returns"]) == (
         "query",
@@ -195,17 +195,17 @@ async def test_a_read_whose_plain_list_is_registered_saves_returning_its_rows(pl
 @pytest.mark.asyncio
 async def test_a_read_whose_plain_list_is_unregistered_is_refused_naming_it(plane):
     with pytest.raises(ApiError) as refused:
-        await actions_router.create_function(_request(), _form("xxx", "animal_breed"))
+        await actions_router.create_function(_request(), _form("animal_breed", "animal_breed"))
     assert refused.value.code == "functions.plain_list_unregistered"
     assert refused.value.params["lists"] == "animal_breeds"
-    assert await _stored(plane, "xxx") is None
+    assert await _stored(plane, "animal_breed") is None
 
 
 @pytest.mark.asyncio
 async def test_a_read_with_no_plain_list_saves_returning_the_table_derived_from_it(plane):
-    reply = await actions_router.create_function(_request(), _form("one_keeper", "keeper"))
-    assert reply == {"success": True, "name": "one_keeper"}
-    stored = await _stored(plane, "one_keeper")
+    reply = await actions_router.create_function(_request(), _form("keeper", "keeper"))
+    assert reply == {"success": True, "name": "keeper"}
+    stored = await _stored(plane, "keeper")
     assert stored is not None
     assert stored["exposed_as_table"] is True
     assert stored["returns"] == "graphql.keeper"
