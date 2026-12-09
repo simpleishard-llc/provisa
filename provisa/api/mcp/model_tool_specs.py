@@ -238,9 +238,9 @@ SPECS: list[dict] = [
             "The kinds of fake (categories, bool, distributions, relative fakes, sql, ...) and "
             "fake methods (email, name, phone, ...) a column can declare, with argument names and"
             " the column families each fits (text, integer, numeric, boolean, date, timestamp, "
-            "other). Read before writing a fake, and pick one whose families hold the column's "
+            "other). Pick one whose families hold the column's "
             "family (get_table_fakes). A declaration is one call, e.g. categories((shoes, bra),"
-            " (.4, .6)), normal(mean=50, sd=10, min=0), after(created_at, 1 to 10 days), email()."
+            " (.4, .6)), normal(mean=50, sd=10, min=0), after(created_at, 1 to 10 days)."
             " syntheticRuleOnly kinds may only be a synthetic rule. Read only. " + _RIGHT_TABLE
         ),
         "input_schema": _obj({}),
@@ -257,14 +257,13 @@ SPECS: list[dict] = [
     {
         "name": "set_column_fake",
         "description": (
-            "Set or clear one column's fake, synthetic rule (used only by synthetic generation, "
+            "Set or clear one column's fake, synthetic rule (synthetic generation only, "
             "over the fake) and stable flag. An omitted field keeps its value; '' clears a fake "
-            "or rule. column is a column of the table: a field inside a json column (contact.email)"
-            " is none. The fake must fit the column's family (get_table_fakes): no fake method "
+            "or rule. column: a table column, never a field of a json column (contact.email). "
+            "The fake must fit the column's family (get_table_fakes): no fake method "
             'fits an other (json) column, whose fake is a template: {"email": email(), "n": '
-            'pyint()::integer, "tags": [word()], "kind": "x"}. Checked as the table editor '
-            "checks it; refusals come back verbatim, and a missing right is named in them. "
-            + _RIGHT_TABLE
+            'pyint()::integer, "tags": [word()], "kind": "x"}. Refusals, a missing '
+            "right included, come back verbatim. " + _RIGHT_TABLE
         ),
         "input_schema": _obj(
             {
@@ -281,13 +280,12 @@ SPECS: list[dict] = [
         "name": "propose_fakes",
         "description": (
             "Propose a fake for each identifying column and a synthetic rule for the rest, from "
-            "the table's latest succeeded profile run. Saves nothing: show the proposals, ask the"
-            " user which to save (present_choice), then save each with set_column_fake. "
+            "the table's latest succeeded profile run. Saves nothing: ask the user"
+            " which to save (present_choice), then save each with set_column_fake. "
             "unmatchedPii: pii columns with no confident proposal. columns: only these, even if "
             "already declared; omitted, every column declaring neither. A table with no "
-            "succeeded profile run is refused (fakes.no_profile_run). It is not a prerequisite: "
-            "a column's fake can always be chosen from list_fake_kinds and saved with "
-            "set_column_fake. " + _RIGHT_TABLE
+            "succeeded profile run is refused (fakes.no_profile_run); not a prerequisite: any "
+            "fake from list_fake_kinds can be saved with set_column_fake. " + _RIGHT_TABLE
         ),
         "input_schema": _obj(
             {"table_id": _TABLE_ID, "columns": {"type": "array", "items": {"type": "string"}}},
@@ -314,7 +312,7 @@ SPECS: list[dict] = [
         "name": "define_synthetic_dataset",
         "description": (
             "Define or replace a synthetic dataset. scale: rows relative to the profiled tables;"
-            " tables from list_synthetic_profile_runs. A fanout condition's count: {fixed} | "
+            " tables from list_synthetic_profile_runs. A fanout count: {fixed} | "
             "{low, high} | {measured: true}. privateEpsilon makes it private; closenessThreshold "
             "and closenessDraws go together. Refused for an invalid name, a table missing a "
             "parent its relationships need, or a pii column with neither fake nor synthetic "
@@ -506,13 +504,12 @@ SPECS: list[dict] = [
         "name": "create_classification_kind",
         "description": (
             "Add a custom classification kind: label (its name; its id is custom.<name>), "
-            "pattern (a regular expression the whole value must match, written without ^ or $), "
+            "pattern (a regex the whole value must match, without ^ or $), "
             "check (null, or a shipped check by name, e.g. payment_card for Luhn, iban for mod "
-            "97, nl_bsn for the eleven test), ignore (null, or a regular expression of "
-            "characters removed before matching), threshold (0 to 1), sensitive, maskPreset (a "
+            "97, nl_bsn for the eleven test), ignore (null, or a regex of characters "
+            "removed before matching), threshold (0 to 1), sensitive, maskPreset (a "
             "sensitive kind's mask preset id; null otherwise), term (a glossary term name). To "
-            "change a shipped kind's test, copy its fields into a new custom kind. "
-            + _RIGHT_SENSITIVE
+            "change a shipped kind's test, copy it into a custom kind. " + _RIGHT_SENSITIVE
         ),
         "input_schema": _obj(
             {
@@ -540,10 +537,10 @@ SPECS: list[dict] = [
     {
         "name": "change_classification_kind",
         "description": (
-            "Change one classification kind by id; fields left out are unchanged. Any kind: "
-            "enabled, threshold, sensitive, maskPreset (a sensitive kind has one, any other "
-            "none). A custom kind also: label, pattern, check, ignore, term; a shipped kind's "
-            "test is refused. " + _RIGHT_SENSITIVE
+            "Change a classification kind by id; omitted fields are kept. Any kind: enabled, "
+            "threshold, sensitive, maskPreset (only a sensitive kind has one). A custom kind "
+            "also: label, pattern, check, ignore, term (refused for a shipped kind). "
+            + _RIGHT_SENSITIVE
         ),
         "input_schema": _obj(
             {

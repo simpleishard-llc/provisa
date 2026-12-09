@@ -834,9 +834,9 @@ def build_mcp_server(state: Any):
         """Look up business-glossary terms by name or definition: each with its status, grounding,
         definition, physical refs, experts and paths down to data. Use to find which physical
         fields mean a business concept (e.g. "order date") before writing SQL, and cite it.
-        links_not_grounding lists the term's links that do not ground it (ANTONYM_OF, RELATED_TO,
-        DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR), each with the other term's
-        id, name and grounding: a lead to reason from, never a binding."""
+        links_not_grounding: its links that do not ground it (ANTONYM_OF, RELATED_TO,
+        DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR) with the other term's id,
+        name and grounding: a lead, never a binding."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
@@ -1353,8 +1353,8 @@ def build_mcp_server(state: Any):
         support: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Create, or fully replace, a data product by id; domain_id must exist. Status is kept
-        (new: draft); the publish/deprecate/retire/restore tools change it. owners: owner user
+        """Create or fully replace a data product by id; domain_id must exist. Status is kept
+        (new: draft); publish/deprecate/retire/restore change it. owners: owner user
         ids; owner_roles: roles whose every holder is an owner; either omitted is kept. Only an
         org admin or a current owner changes them."""
         resolved = _role(role)
