@@ -15,7 +15,7 @@ statement lowered for the driver's dialect and written in its bind style with it
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from provisa.transpiler.bind_style import BindStyle, BoundStatement
@@ -89,6 +89,18 @@ def duck(sql: str, values: Sequence[Any] = ()) -> BoundStatement:
     return Lowered(sqlglot.parse_one(sql, read="duckdb"), "duckdb").bound(DIALECT, values)
 
 
+def pg(sql: str, values: Sequence[Any] = ()) -> BoundStatement:
+    """``sql``, a statement written in PostgreSQL with its values ``$1`` ... ``$N``, as the
+    PostgreSQL engine's runtime takes it (``NativeEngineBackend.runtime_reads_tree``, REQ-913):
+    read once, its tree kept, and written from it with ``values``."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(sqlglot.parse_one(sql, read="postgres"), "postgres").bound(DIALECT, values)
+
+
 def malformed(sql: str, dialect: str = "postgres") -> BoundStatement:
     """``sql``, text no parser reads (a test of the server's own syntax error), carried as the
     ``Command`` node SQLGlot keeps an unparsed statement in and written from it unchanged."""
@@ -155,3 +167,42 @@ class Binds:
 
     def bound(self, source_id: str, pg_sql: Any, values: Sequence[Any]) -> BoundStatement:  # noqa: ANN401
         return self.lowered(source_id, pg_sql).bound(self._binds_style, values)
+
+
+def ch(
+    sql: str,
+    values: Sequence[Any] = (),
+    *,
+    generated: bool = False,
+    engine_kind: str | None = None,
+    wrap: Callable[[Any], Any] | None = None,
+) -> BoundStatement:
+    """``sql`` (PostgreSQL, its values ``$1`` ... ``$N``) lowered for ClickHouse and written in
+    its typed server-side parameters, inside ``wrap`` when given, as the ClickHouse engine's
+    runtime takes it (``NativeEngineBackend.runtime_reads_tree``, REQ-913)."""
+    from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS
+
+    lowered = lowered_statement(sql, "clickhouse", generated=generated, engine_kind=engine_kind)
+    return lowered.bound(TYPED_PARAMETERS, values, wrap=wrap)
+
+
+def ch_type_of(sql: str) -> BoundStatement:
+    """``SELECT toTypeName(v) FROM (<sql>)``: the type ClickHouse serves ``sql``'s column ``v``
+    as, its statement lowered for ClickHouse and wrapped as a tree."""
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import Statement
+
+    def typed(tree: Any) -> Any:  # noqa: ANN401 -- a sqlglot tree
+        named = exp.Anonymous(this="toTypeName", expressions=[exp.column("v")])
+        return exp.select(named).from_(exp.Subquery(this=Statement(this=tree)), copy=False)
+
+    return ch(sql, wrap=typed)
+
+
+def ch_authored(sql: str) -> BoundStatement:
+    """``sql``, a statement with no values written in ClickHouse's own SQL (a test's fixture DDL,
+    a system table read), read once and written from its tree for the ClickHouse runtime."""
+    from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS
+
+    return authored(sql, "clickhouse", TYPED_PARAMETERS)

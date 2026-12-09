@@ -29,6 +29,12 @@ vi.mock("../../graph3d/OntologyGraph", () => ({
   },
 }));
 vi.mock("../GlossaryGroundedTables", () => ({ GlossaryGroundedTables: () => null }));
+// The app renders a term's page inside AuthProvider; its grounded columns link through
+// EntityLink (REQ-2384), which reads the viewer's capabilities.
+vi.mock("../../../context/AuthContext", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../../context/AuthContext")>()),
+  useAuth: () => ({ capabilities: [] as string[] }),
+}));
 vi.mock("../GlossaryRelationships", () => ({ GlossaryRelationships: () => null }));
 
 import { TermReadView } from "../TermReadView";

@@ -20,6 +20,7 @@ from __future__ import annotations
 import tempfile
 
 import pytest
+from tests.bound_statements import pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -57,5 +58,5 @@ def test_postgresql_s_error_keeps_its_sqlstate(runtime, sql, sqlstate):
     from provisa.pgwire.server import _sqlstate_of
 
     with pytest.raises(Exception) as raised:
-        runtime.run_sync(sql).rows
+        runtime.run_sync(pg(sql)).rows
     assert _sqlstate_of(raised.value) == sqlstate, repr(raised.value)

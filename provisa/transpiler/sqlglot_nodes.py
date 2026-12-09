@@ -54,6 +54,17 @@ class ServerParameter(exp.Expression):
     arg_types: ClassVar[dict[str, bool]] = {"this": True, "kind": True}
 
 
+# provisa.federation.clickhouse_runtime
+
+
+class StatementSettings(exp.Expression):
+    """A ClickHouse statement whose own node takes no SETTINGS clause (DDL, a mutation),
+    written with settings after it: ``this`` the statement (:class:`Statement`), ``expressions``
+    the settings (``name = value``)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expressions": True}
+
+
 # provisa.transpiler.bind_style
 
 

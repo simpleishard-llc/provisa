@@ -35,6 +35,7 @@ from tests.pgwire_describe_parity import (  # noqa: E402
     fetch_through_pgwire,
 )
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server  # noqa: E402
+from tests.bound_statements import pg  # noqa: E402
 
 _SQL = "SELECT i, b, d, f, s, flag, day, ts, j FROM parity ORDER BY i"
 # The tables as the registry records them (the types the pgwire catalog advertises).
@@ -120,7 +121,7 @@ def test_a_zero_row_statement_still_describes(runtime):
 
 
 def test_describe_keeps_duplicate_column_names(runtime):
-    assert runtime.describe_sync("SELECT i, i FROM parity").column_names == ["i", "i"]
+    assert runtime.describe_sync(pg("SELECT i, i FROM parity")).column_names == ["i", "i"]
 
 
 @pytest.mark.asyncio

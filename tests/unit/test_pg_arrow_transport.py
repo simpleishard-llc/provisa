@@ -30,6 +30,8 @@ import types
 
 import pytest
 
+from tests.bound_statements import pg
+
 
 class _FakeReader:
     """Stands in for ADBC's RecordBatchReader — yields batches only as they are pulled."""
@@ -125,11 +127,12 @@ def _runtime(dsn="postgresql://provisa@localhost:5432/warehouse"):
 def test_run_arrow_returns_the_drivers_table_without_building_python_rows(adbc):
     runtime = _runtime()
 
-    table = runtime.run_arrow("SELECT id FROM orders", ["p"])
+    table = runtime.run_arrow(pg("SELECT id FROM orders WHERE region = $1", ["p"]))
 
     assert table == "arrow-table"
     con = adbc.opened[0]
-    assert con.cursor_obj.executed == [("SELECT id FROM orders", ["p"])]
+    # ADBC binds the engine's own $N, as the statement is written.
+    assert con.cursor_obj.executed == [("SELECT id FROM orders WHERE region = $1", ["p"])]
 
 
 def test_run_arrow_opens_its_own_connection_and_returns_it_to_the_pool(adbc):
@@ -142,7 +145,7 @@ def test_run_arrow_opens_its_own_connection_and_returns_it_to_the_pool(adbc):
     test_run_arrow_closes_its_connection_even_when_the_read_raises below)."""
     runtime = _runtime()
 
-    runtime.run_arrow("SELECT 1")
+    runtime.run_arrow(pg("SELECT 1"))
 
     assert len(adbc.opened) == 1
     assert adbc.opened[0].dsn == "postgresql://provisa@localhost:5432/warehouse"
@@ -162,7 +165,7 @@ def test_run_arrow_closes_its_connection_even_when_the_read_raises(adbc):
     try:
         _FakeCursor.execute = _boom  # pyright: ignore[reportAttributeAccessIssue]
         with pytest.raises(RuntimeError, match="relation does not exist"):
-            runtime.run_arrow("SELECT 1")
+            runtime.run_arrow(pg("SELECT 1"))
     finally:
         _FakeCursor.execute = original  # pyright: ignore[reportAttributeAccessIssue]
 
@@ -174,7 +177,7 @@ def test_run_arrow_stream_hands_back_the_schema_before_any_batch_is_pulled(adbc)
     would defeat the streaming the requirement is about."""
     runtime = _runtime()
 
-    schema, batches = runtime.run_arrow_stream("SELECT id FROM orders")
+    schema, batches = runtime.run_arrow_stream(pg("SELECT id FROM orders"))
 
     assert schema == "arrow-schema"
     assert adbc.reader.pulled == 0
@@ -190,7 +193,7 @@ def test_run_arrow_stream_returns_the_connection_to_the_pool_when_the_stream_dra
     reused by the next ``run_arrow``/``run_arrow_stream`` call)."""
     runtime = _runtime()
 
-    _, batches = runtime.run_arrow_stream("SELECT id FROM orders")
+    _, batches = runtime.run_arrow_stream(pg("SELECT id FROM orders"))
     assert list(batches) == ["b1", "b2", "b3"]
 
     assert adbc.opened[0].cursor_obj.closed is True
@@ -204,7 +207,7 @@ def test_run_arrow_stream_returns_the_connection_to_the_pool_when_the_consumer_s
     path was built for -- REQ-1895 returns it to ``self._adbc_pool`` instead of closing it."""
     runtime = _runtime()
 
-    _, batches = runtime.run_arrow_stream("SELECT id FROM orders")
+    _, batches = runtime.run_arrow_stream(pg("SELECT id FROM orders"))
     assert next(batches) == "b1"
     batches.close()
 

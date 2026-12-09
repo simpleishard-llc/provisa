@@ -33,6 +33,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import ported
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 ANSWERED = [
     ("SELECT pg_catalog.dexp(709.0::double precision) AS v", 8.218407461554972e307),
@@ -188,7 +189,7 @@ REPLACED = [
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
@@ -231,10 +232,7 @@ def test_a_column_s_value_is_carried(runtime):
         "SELECT pg_catalog.text(c) AS v "
         "FROM (VALUES ('<a>x</a>'::xml), ('<b>日本</b>'::xml)) AS t(c) ORDER BY 1"
     )
-    rows = [
-        row[0]
-        for row in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    rows = [row[0] for row in runtime.run_sync(ch(sql)).iter_rows()]
     assert rows == ["<a>x</a>", "<b>日本</b>"]
 
 

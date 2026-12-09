@@ -36,10 +36,12 @@ _REQUEST = CatalogRequest(
 )
 
 
-def _read_once(sql: str) -> ClientStatement:
-    """``sql`` as a client statement whose one tree is already read."""
+def _read_once(sql: str, parsed: list[str]) -> ClientStatement:
+    """``sql`` as a client statement whose one tree is already read; its own read is not one of
+    the ``parsed`` texts a step under test parses."""
     statement = ClientStatement(sql)
     assert statement.tree() is not None
+    parsed.clear()
     return statement
 
 
@@ -60,7 +62,7 @@ def parsed(monkeypatch) -> list[str]:
 
 
 def test_declared_casts_types_a_null_cast_column_from_the_tree(parsed):
-    statement = _read_once("SELECT CAST(NULL AS date) AS d, 1 AS n /* declared_casts */")
+    statement = _read_once("SELECT CAST(NULL AS date) AS d, 1 AS n /* declared_casts */", parsed)
     before = statement.tree().sql(dialect="postgres")
     declared = declared_casts(statement)
     assert declared is not None
@@ -70,14 +72,14 @@ def test_declared_casts_types_a_null_cast_column_from_the_tree(parsed):
 
 
 def test_declared_casts_answers_none_for_a_statement_that_is_no_select(parsed):
-    statement = _read_once("INSERT INTO t VALUES (1) /* declared_casts none */")
+    statement = _read_once("INSERT INTO t VALUES (1) /* declared_casts none */", parsed)
     assert declared_casts(statement) is None
     assert statement_casts(statement) is None
     assert statement.text not in parsed
 
 
 def test_result_types_names_a_catalog_columns_type_on_a_copy_of_the_tree(parsed):
-    statement = _read_once("SELECT relname, oid FROM pg_class /* result_types */")
+    statement = _read_once("SELECT relname, oid FROM pg_class /* result_types */", parsed)
     before = statement.tree().sql(dialect="postgres")
     assert result_types(statement) == (("relname", "name"), ("oid", "oid"))
     assert statement.tree().sql(dialect="postgres") == before
@@ -89,7 +91,7 @@ def test_result_types_of_an_unreadable_statement_is_empty():
 
 
 def test_address_writes_the_meta_statement_from_the_tree(parsed):
-    statement = _read_once("SELECT relname FROM pg_catalog.pg_class")
+    statement = _read_once("SELECT relname FROM pg_catalog.pg_class", parsed)
     before = statement.tree().sql(dialect="postgres")
     addressed, _asked = address(statement, _REQUEST)
     assert addressed == ADDRESSED_PG_CLASS
@@ -105,7 +107,7 @@ def test_address_raises_the_error_an_unreadable_statement_was_read_with():
 
 
 def test_as_declared_types_a_catalog_result_by_the_statement(parsed):
-    statement = _read_once("SELECT relname FROM pg_class /* as_declared */")
+    statement = _read_once("SELECT relname FROM pg_class /* as_declared */", parsed)
     result = catalog._as_declared(
         statement, QueryResult(rows=[("t",)], column_names=["relname"], column_types=["VARCHAR"])
     )

@@ -183,6 +183,12 @@ def _result_of(stmt, empty):
         definition = MagicMock()
         definition.one.return_value = SimpleNamespace(view_sql=None, domain_id="default")
         return definition
+    if "registered_tables.technical_removed" in str(stmt):
+        # the saved table's own row: the save just wrote it, so the ontology question
+        # (glossary.excluded_from_ontology) finds it
+        own = MagicMock()
+        own.fetchone.return_value = SimpleNamespace(domain_id="default", technical_removed=False)
+        return own
     if (
         "registered_tables.alias" in str(stmt)
         and "retired" not in str(stmt)

@@ -362,7 +362,10 @@ class _Model:
                 return False
 
             async def execute_core(self, statement):
+                # A statement's result, as a real connection's: one row changed (the update of
+                # the one source written; REQ-2308's writers read its rowcount).
                 model.written.append(statement.compile().params)
+                return SimpleNamespace(rowcount=1)
 
         return _Conn()
 

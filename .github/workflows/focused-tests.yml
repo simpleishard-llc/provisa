@@ -56,6 +56,24 @@ jobs:
 
       - uses: actions/checkout@v4
 
+      # A named file missing on the branch does not fail the run by name under xdist: every
+      # worker drops the whole collection and pytest reports "no tests ran" (exit 5; runs
+      # 48352683291, 48357918272). Each name's file must exist before any setup.
+      - name: Refuse missing files
+        env:
+          TESTS: ${{ inputs.python }}
+        run: |
+          read -r -a tests <<< "$TESTS"
+          missing=0
+          for t in "${tests[@]}"; do
+            path="${t%%::*}"
+            if [[ ! -e "$path" ]]; then
+              echo "::error::$path does not exist on this branch: name only files it has."
+              missing=1
+            fi
+          done
+          exit "$missing"
+
       - name: Set up Python
         uses: ./.github/actions/setup-python
         with:

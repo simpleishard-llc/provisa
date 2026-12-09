@@ -74,9 +74,9 @@ def test_iceberg_runtime_deps_document_static_linked_libs():
 
 def test_details_emit_iceberg_scan_with_allow_moved_paths():
     details = PgDuckdbIcebergConnector().details(_src("lake", path="s3://bucket/tbl"))
-    scan = details["scan"]
+    scan = details["scan"].sql("postgres", normalize_functions=False)
     assert scan.startswith("iceberg_scan('s3://bucket/tbl'")
-    assert "allow_moved_paths := true" in scan
+    assert "allow_moved_paths := TRUE" in scan
     assert details["requires_preload"] == "pg_duckdb"
     assert details["reader"] == "iceberg_scan"
 

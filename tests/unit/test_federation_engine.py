@@ -84,7 +84,7 @@ def test_duckdb_sqlite_attach_details():
 
 def test_duckdb_parquet_view_details():
     entry = build_duckdb_engine().resolve(_src("prod", SourceType.parquet, path="/data/p.parquet"))
-    assert "read_parquet" in entry.details["view_ddl"]
+    assert "read_parquet" in entry.details["view_ddl"].sql("duckdb", normalize_functions=False)
 
 
 def test_mpp_is_declared_and_orthogonal_to_reach():

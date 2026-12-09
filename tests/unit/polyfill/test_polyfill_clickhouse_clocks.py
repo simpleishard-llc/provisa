@@ -36,6 +36,7 @@ from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID, clocks
 from provisa.transpiler.transpile import transpile
 from tests.integration.test_clickhouse_time_on_server import RECORDED
+from tests.bound_statements import ch  # noqa: E402
 
 #: Each statement and PostgreSQL's answer as its text (a time as time_out writes it).
 ANSWERED = [
@@ -114,7 +115,7 @@ EDGES = [
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    (row,) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    (row,) = list(runtime.run_sync(ch(sql)).iter_rows())
     return row[0]
 
 

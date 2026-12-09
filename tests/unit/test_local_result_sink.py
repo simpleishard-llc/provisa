@@ -225,6 +225,7 @@ def test_postgres_writes_the_csv_file_itself(embedded_postgres, tmp_path):
     import psycopg2.pool
 
     from provisa.federation.pg_runtime import PgFederationRuntime
+    from tests.bound_statements import pg
 
     pool = psycopg2.pool.ThreadedConnectionPool(1, 2, embedded_postgres.dsn())
     runtime = SimpleNamespace(_read_pool=pool, refresh_live_relations=lambda sql: None)
@@ -232,9 +233,11 @@ def test_postgres_writes_the_csv_file_itself(embedded_postgres, tmp_path):
     try:
         written = PgFederationRuntime.write_result_csv(
             runtime,  # type: ignore[arg-type]
-            "SELECT g AS id, 'it''s ' || g AS note FROM generate_series(1, 5) g "
-            "WHERE g > $1 AND 'a%' LIKE 'a%'",
-            [2],
+            pg(
+                "SELECT g AS id, 'it''s ' || g AS note FROM generate_series(1, 5) g "
+                "WHERE g > $1 AND 'a%' LIKE 'a%'",
+                [2],
+            ),
             str(path),
         )
     finally:

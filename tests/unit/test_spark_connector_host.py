@@ -144,7 +144,14 @@ def _row(code_hash: str, cluster: dict) -> dict:
 
 
 @pytest.fixture
-def wired(monkeypatch):
+def wired(monkeypatch, tmp_path):
+    """The org's folder is ready on this node, as its runtime's build makes it before any request
+    of the org is served (REQ-2323): the join dials with a client identity written in it."""
+    from provisa.core import org_files
+
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    asyncio.run(org_files.prepare("acme"))
+
     held: dict = {"identity": remote.new_identity(), "row": None, "labels": None}
 
     async def connector(name):

@@ -35,8 +35,10 @@ from tests.unit.gate_identity import serve_every_column
 _STORED = SimpleNamespace(
     mapping={},
     source_id="from-api",
+    domain_id="sales",  # NOT NULL on registered_tables: every stored table has its domain
     schema_name="public",
     table_name="customers",
+    alias=None,
     change_signal="kafka",
     cache_ttl=None,
     materialize=False,

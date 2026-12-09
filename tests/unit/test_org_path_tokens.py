@@ -141,7 +141,9 @@ def test_the_file_connectors_read_a_token_path_where_it_resolves(org, monkeypatc
     csv = DuckDBCsvConnector().details(
         SimpleNamespace(id="c", type="csv", path="{files}/survey/a.csv", federation_hints={})
     )
-    assert str(org / "files" / "survey" / "a.csv") in csv["view_ddl"]
+    assert str(org / "files" / "survey" / "a.csv") in csv["view_ddl"].sql(
+        "duckdb", normalize_functions=False
+    )
     attach = DuckDBDuckdbConnector().details(
         SimpleNamespace(id="d", type="duckdb", path="{files}/survey/d.duckdb", federation_hints={})
     )["attach"]

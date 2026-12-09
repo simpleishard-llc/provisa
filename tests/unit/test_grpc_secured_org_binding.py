@@ -112,6 +112,16 @@ def _state(*, multitenancy: bool = False) -> AppState:
     return state
 
 
+@pytest.fixture(autouse=True)
+def _org_folders_ready():
+    """Each org's folder, as its runtime's build makes it ready on the node: the service a call is
+    served is compiled there (REQ-2323)."""
+    from provisa.core import org_files
+
+    for org in ("root", "acme"):
+        org_files.folder(org).mkdir(parents=True, exist_ok=True)
+
+
 @pytest.fixture
 def serve(monkeypatch):
     """A real server over ``state``. The query body is stood in for: it answers one row carrying

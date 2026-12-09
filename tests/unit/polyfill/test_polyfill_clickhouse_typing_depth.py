@@ -26,6 +26,7 @@ import pytest
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.pgwire import function_types
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 #: range_agg(anymultirange) over values. Its fold is the range overload's, whose 973 reads of an
 #: item took transpiling and ClickHouse's analysis near the measure's 30 s a call: run 44365680057
@@ -80,7 +81,7 @@ def test_a_nested_call_is_typed_once_per_typing(counted, sql, want):
 @pytest.mark.parametrize(("sql", "want"), LISTED)
 def test_the_listed_engine_errors_answer_postgresql_s_value(sql, want):
     runtime = ClickHouseFederationRuntime.embedded()
-    ((got,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((got,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     assert got == want
 
 

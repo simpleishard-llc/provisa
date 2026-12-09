@@ -59,7 +59,9 @@ def _bound(sql: str, oids: list[int], values: list[str]) -> list:
     handler: Any = ProvisaHandler.__new__(ProvisaHandler)
     handler.wfile = _W()
     handler._open_request = lambda: None
-    ctx: Any = _Ctx(session=SimpleNamespace(org_id=None), has_error=False, stmts={}, portals={})
+    # The session holds the statements read at Parse (REQ-913); none here, so Bind reads the text.
+    session = SimpleNamespace(org_id=None, parsed={})
+    ctx: Any = _Ctx(session=session, has_error=False, stmts={}, portals={})
     ctx.stmts[""] = (sql, oids)
     handler.handle_bind(ctx, _bind_payload(values))
     assert not ctx.has_error, b"".join(written)

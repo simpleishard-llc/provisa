@@ -31,6 +31,7 @@ from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.pg_forms_geometric import routines_apart
 from provisa.transpiler.pg_literals import exact_inputs, values_cast
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
+from tests.bound_statements import ch, ch_authored  # noqa: E402
 
 ENGINES = ("trino", "clickhouse", "duckdb")
 
@@ -255,8 +256,8 @@ def test_a_statement_after_a_failed_one_has_its_own_answer():
 
     with closing(ClickHouseFederationRuntime.embedded()) as runtime:
         with pytest.raises(RuntimeError):
-            runtime.run_sync("SELECT throwIf(1, 'refused')")
-        assert runtime.run_sync("SELECT 'a' AS v").rows == [("a",)]
+            runtime.run_sync(ch_authored("SELECT throwIf(1, 'refused')"))
+        assert runtime.run_sync(ch_authored("SELECT 'a' AS v")).rows == [("a",)]
 
 
 def test_a_clickhouse_time_is_read_as_its_text_says():
@@ -264,9 +265,9 @@ def test_a_clickhouse_time_is_read_as_its_text_says():
 
     with closing(ClickHouseFederationRuntime.embedded()) as runtime:
         equal = "SELECT time_eq('23:59:59.5'::time, '23:59:59.5'::time) AS v"
-        assert runtime.run_sync(transpile(equal, "clickhouse", generated=False)).rows == [(1,)]
+        assert runtime.run_sync(ch(equal)).rows == [(1,)]
         missing = "SELECT time_eq(NULL::time, NULL::time) AS v"
-        assert runtime.run_sync(transpile(missing, "clickhouse", generated=False)).rows == [(None,)]
+        assert runtime.run_sync(ch(missing)).rows == [(None,)]
 
 
 def test_a_null_scale_answers_null():

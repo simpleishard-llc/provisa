@@ -96,7 +96,7 @@ def test_details_resolve_nothing_and_name_the_per_query_read():
 
     # The pointer and credentials are read per query by the runtime, never at catalog projection
     mock_resolve.assert_not_called()
-    assert details["databricks_iceberg"] == ", allow_moved_paths := true"
+    assert details["databricks_iceberg"] == {"allow_moved_paths": True}
     assert "scan" not in details
     assert details["requires_preload"] == "pg_duckdb"
     assert details["reader"] == "iceberg_scan"

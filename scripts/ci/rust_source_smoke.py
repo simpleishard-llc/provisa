@@ -28,7 +28,7 @@ if shutil.which("cc") is None:
 fixture = Path(sys.argv[1])
 cache = Path(tempfile.mkdtemp())
 config = CodeConfig("rust", "rust", {"kind": "directory", "path": str(fixture)}, None, None, None)
-ctx = Context(cache, [], [], cast(Any, None), "org", cache / "code-bundles")
+ctx = Context(cache, [], [], cast(Any, None), "org", None, cache / "code-bundles")
 prepared = LANGUAGES["rust"].prepare()("smoke-rust", config, DirectoryCode(str(fixture)), None, ctx)
 
 names = sorted(e.name for e in prepared.manifest.exports)

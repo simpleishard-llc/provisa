@@ -28,6 +28,7 @@ from provisa.core.schema_org import sources
 
 if TYPE_CHECKING:
     from provisa.api.admin.types import MutationResult, QueryPreviewType
+    from provisa.codesource.manifest import Manifest
     from provisa.core.auth_models import ApiAuth
     from provisa.core.database import Connection
     from provisa.core.models import Table
@@ -453,15 +454,32 @@ async def pipeline_table_refusal(conn: "Connection", model: "Table") -> "Mutatio
 async def _check_code_table(model: "Table") -> None:
     """``model`` against the functions its code source offers, the source prepared (installed and
     read) as it is for a read."""
-    from provisa.api.app import state
-    from provisa.codesource.source import context_for, prepare
     from provisa.codesource.table import check_table as check_code_table
-    from provisa.federation.registry_view import registered_sources
 
     check_code_table(model)
+    check_code_table(model, await _code_manifest(model))
+
+
+async def _code_manifest(model: "Table") -> "Manifest":
+    """The code of ``model``'s code source, prepared (installed and read) as it is for a read:
+    from the process's cache once a registration has prepared it."""
+    from provisa.api.app import state
+    from provisa.codesource.source import context_for, prepare
+    from provisa.federation.registry_view import registered_sources
+
     (source,) = [s for s in await registered_sources(state) if s.id == model.source_id]
     prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
-    check_code_table(model, prepared.manifest)
+    return prepared.manifest
+
+
+async def registration_manifest(conn: "Connection", model: "Table") -> "Manifest | None":
+    """REQ-1375 (amended 2026-12-09): a code table's code as its admin registration read it (the
+    read :func:`pipeline_table_refusal` checked the table against), for ``table_repo.upsert`` to
+    apply its ``@table tags=`` at the first registration. None: not a code source's table."""
+    row = await source_row(conn, model.source_id)
+    if row is None or row["type"] not in CODE_SOURCE_TYPES:
+        return None
+    return await _code_manifest(model)
 
 
 async def persist_query_api_registration(

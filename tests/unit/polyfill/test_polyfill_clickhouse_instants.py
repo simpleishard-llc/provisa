@@ -32,19 +32,20 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID, instants, trino
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _UTC = datetime.timezone.utc
 _TZ = "timestamp with time zone"
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
 def _raised(runtime: ClickHouseFederationRuntime, sql: str) -> PostgresError:
     with pytest.raises(Exception) as raised:
-        list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+        list(runtime.run_sync(ch(sql)).iter_rows())
     error = from_engine(raised.value)
     assert error is not None, str(raised.value)[:300]
     return error
@@ -440,9 +441,7 @@ def test_timezone_of_a_column_of_values_reads_each_row(runtime):
         "SELECT pg_catalog.\"timezone\"('Asia/Tokyo'::text, c1) AS v FROM (VALUES "
         f"({_SAMPLES[0]}::{_TZ}), ({_SAMPLES[1]}::{_TZ}), (NULL::{_TZ})) AS t(c1)"
     )
-    rows = [
-        r[0] for r in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    rows = [r[0] for r in runtime.run_sync(ch(sql)).iter_rows()]
     walls = [r and r.replace(tzinfo=None) for r in rows]
     # A VALUES list's rows reach ClickHouse as a UNION ALL: their order is not the statement's.
     assert sorted(walls, key=lambda w: (w is None, w or datetime.datetime.min)) == [
@@ -482,7 +481,7 @@ def test_a_value_past_the_bound_is_held(runtime, sql, answer):
     infinity at the Int64 end but one; no typmod (-1) leaves the value as it is."""
     import pyarrow as pa
 
-    column = runtime.run_arrow(transpile(sql, "clickhouse", generated=False)).column(0)
+    column = runtime.run_arrow(ch(sql)).column(0)
     value = column.cast(pa.int64()) if pa.types.is_timestamp(column.type) else column
     assert value.to_pylist() == [answer]
 

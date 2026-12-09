@@ -47,6 +47,7 @@ from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import intervals
 from provisa.transpiler.transpile import transpile
 from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import ch  # noqa: E402
 
 #: Each statement and PostgreSQL's text of its answer: a tuple for one of several rows, and
 #: ("error", SQLSTATE) for one PostgreSQL refuses.
@@ -301,7 +302,7 @@ def _stamp(value: datetime.datetime) -> str:
 
 
 def _ch_rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[Any]:
-    rows = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    rows = list(runtime.run_sync(ch(sql)).iter_rows())
     return [_stamp(r[0]) if isinstance(r[0], datetime.datetime) else r[0] for r in rows]
 
 
@@ -567,7 +568,7 @@ def test_an_engine_error_is_never_the_answer(runtime):
     """Every statement here either answers or is refused by name on ClickHouse."""
     for sql, _ in PG:
         try:
-            written = transpile(sql, "clickhouse", generated=False)
+            written = ch(sql)
         except FunctionRefused:
             continue
         try:

@@ -174,8 +174,9 @@ async def test_a_column_a_later_sync_adds_is_not_tagged(control_plane):
 
 
 @pytest.mark.asyncio
-async def test_an_origin_other_than_model_or_person_is_refused(control_plane):
-    """The store holds only the two origins: who applied the tag, Provisa or a person."""
+async def test_an_origin_other_than_model_person_or_source_is_refused(control_plane):
+    """The store holds only the three origins: who applied the tag, Provisa, the table's source
+    (REQ-1375 SOURCE-SUPPLIED TAGS) or a person."""
     from sqlalchemy.exc import IntegrityError
 
     async with _conn(control_plane) as conn:

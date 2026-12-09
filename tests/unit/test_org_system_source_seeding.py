@@ -112,12 +112,18 @@ def test_every_system_source_is_seeded(source_id):
 
 def test_the_seed_is_an_upsert_so_a_rebuild_does_not_collide():
     """An org runtime is rebuilt on config reload; a plain insert would fail the second time and
-    take the whole build with it."""
+    take the whole build with it.
+
+    REQ-2308: a source row is written only through the model store, so the seed calls
+    ``source.save_row`` once per system source, and ``save_row`` is the upsert on the id."""
     seed = (_REPO_ROOT / "provisa/api/startup_seed.py").read_text()
     body = seed.split("async def _seed_built_in_sources")[1]
 
-    assert body.count("upsert(") >= len(SYSTEM_SOURCES)
-    assert 'index_elements=["id"]' in body
+    assert body.count("_source_repo.save_row(") >= len(SYSTEM_SOURCES)
+    writer = (_REPO_ROOT / "provisa/core/repositories/source.py").read_text()
+    save_row = writer.split("async def save_row(")[1].split("\nasync def ")[0]
+    assert "conn.upsert(" in save_row
+    assert 'index_elements=["id"]' in save_row
 
 
 def test_only_a_demo_org_is_rebuilt_from_its_config_and_no_org_is_special():

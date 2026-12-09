@@ -22,6 +22,7 @@ from __future__ import annotations
 import pytest
 
 from provisa.federation.pg_runtime import PgFederationRuntime
+from tests.bound_statements import pg
 
 pytestmark = pytest.mark.unit
 
@@ -37,38 +38,38 @@ _READ = "SELECT 'us'::text AS region, SUM(n) AS total, COUNT(*) AS n FROM (VALUE
 
 
 async def test_a_read_reports_its_columns_types_with_no_row_returned(runtime):
-    result = await runtime.run(f"SELECT * FROM ({_READ}) AS probe LIMIT 0")
+    result = await runtime.run(pg(f"SELECT * FROM ({_READ}) AS probe LIMIT 0"))
     assert result.rows == []
     assert result.column_names == ["region", "total", "n"]
     assert result.column_types == ["text", "int8", "int8"]
 
 
 async def test_a_read_reports_the_same_types_as_the_streamed_read(runtime):
-    streamed = runtime.run_sync(_READ)
+    streamed = runtime.run_sync(pg(_READ))
     try:
         expected = streamed.column_types
     finally:
         streamed.close()
-    assert (await runtime.run(_READ)).column_types == expected
+    assert (await runtime.run(pg(_READ))).column_types == expected
 
 
 async def test_a_range_is_postgresqls_own_text(runtime):
-    result = await runtime.run("SELECT int4range(NULL, NULL) AS a, '[1,5)'::int4range AS b")
+    result = await runtime.run(pg("SELECT int4range(NULL, NULL) AS a, '[1,5)'::int4range AS b"))
     assert result.rows == [("(,)", "[1,5)")]
 
 
 def test_a_streamed_range_is_postgresqls_own_text(runtime):
-    assert runtime.run_sync("SELECT daterange(NULL, NULL) AS a").rows == [("(,)",)]
+    assert runtime.run_sync(pg("SELECT daterange(NULL, NULL) AS a")).rows == [("(,)",)]
 
 
 def test_an_empty_xml_array_is_no_elements(runtime):
-    assert runtime.run_sync("SELECT '{}'::xml[] AS a").rows == [([],)]
+    assert runtime.run_sync(pg("SELECT '{}'::xml[] AS a")).rows == [([],)]
 
 
 async def test_a_read_names_each_columns_own_type(runtime):
     read = "SELECT 'a'::char(1) AS c FROM (VALUES (1)) AS t(n)"
-    assert (await runtime.run(read)).column_type_oids[0] == 1042
-    assert runtime.run_sync(read).column_type_oids[0] == 1042
+    assert (await runtime.run(pg(read))).column_type_oids[0] == 1042
+    assert runtime.run_sync(pg(read)).column_type_oids[0] == 1042
 
 
 #: REQ-2167: what PostgreSQL wrote of a json value is its answer, spacing and key order kept; read
@@ -90,12 +91,12 @@ _JSON_BUILDERS = [
 
 @pytest.mark.parametrize(("sql", "want"), _JSON_BUILDERS)
 async def test_a_json_value_is_postgresqls_own_text(runtime, sql: str, want: str):
-    assert (await runtime.run(sql)).rows == [(want,)]
-    assert runtime.run_sync(sql).rows == [(want,)]
+    assert (await runtime.run(pg(sql))).rows == [(want,)]
+    assert runtime.run_sync(pg(sql)).rows == [(want,)]
 
 
 def test_a_json_array_keeps_each_elements_text(runtime):
-    assert runtime.run_sync("SELECT ARRAY['{\"a\" : 1}'::json] AS v").rows == [(['{"a" : 1}'],)]
+    assert runtime.run_sync(pg("SELECT ARRAY['{\"a\" : 1}'::json] AS v")).rows == [(['{"a" : 1}'],)]
 
 
 #: An array whose lower bounds are not 1 is written with its bounds, which psycopg2's array reader
@@ -111,12 +112,12 @@ _BOUNDED = [
 
 @pytest.mark.parametrize(("sql", "want"), _BOUNDED)
 async def test_an_array_with_its_own_bounds_is_postgresqls_own_text(runtime, sql: str, want: str):
-    assert (await runtime.run(sql)).rows == [(want,)]
-    assert runtime.run_sync(sql).rows == [(want,)]
+    assert (await runtime.run(pg(sql))).rows == [(want,)]
+    assert runtime.run_sync(pg(sql)).rows == [(want,)]
 
 
 def test_an_array_from_one_is_still_a_list(runtime):
-    assert runtime.run_sync("SELECT array_fill(3, ARRAY[2]) AS v").rows == [([3, 3],)]
+    assert runtime.run_sync(pg("SELECT array_fill(3, ARRAY[2]) AS v")).rows == [([3, 3],)]
 
 
 #: REQ-2167 (function check run 42527458223): interval_in('3 mons') answered '90 days' on the pg
@@ -139,8 +140,8 @@ async def test_an_interval_keeps_postgresqls_fields(runtime, text: str):
 
     sql = f"SELECT '{text}'::interval AS v"
     want = interval_fields(text)
-    assert interval_parts((await runtime.run(sql)).rows[0][0]) == want
-    assert interval_parts(runtime.run_sync(sql).rows[0][0]) == want
+    assert interval_parts((await runtime.run(pg(sql))).rows[0][0]) == want
+    assert interval_parts(runtime.run_sync(pg(sql)).rows[0][0]) == want
 
 
 @pytest.mark.parametrize("text", ["infinity", "-infinity"])
@@ -167,9 +168,9 @@ def test_an_interval_in_another_style_is_refused():
 def test_an_interval_array_keeps_each_elements_fields(runtime):
     from provisa.core.ir_types import interval_parts
 
-    (value,) = runtime.run_sync("SELECT ARRAY['3 mons', '1 day']::interval[] AS v").rows[0]
+    (value,) = runtime.run_sync(pg("SELECT ARRAY['3 mons', '1 day']::interval[] AS v")).rows[0]
     assert [interval_parts(v) for v in value] == [(3, 0, 0), (0, 1, 0)]
 
 
 def test_a_null_interval_is_null(runtime):
-    assert runtime.run_sync("SELECT NULL::interval AS v").rows == [(None,)]
+    assert runtime.run_sync(pg("SELECT NULL::interval AS v")).rows == [(None,)]

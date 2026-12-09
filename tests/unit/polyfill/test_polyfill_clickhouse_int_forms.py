@@ -32,6 +32,7 @@ from provisa.core.pg_error import PostgresError, from_engine
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _MIN = "'-9223372036854775808'::bigint"
 _MAX = "'9223372036854775807'::bigint"
@@ -43,7 +44,7 @@ def _select(call: str) -> str:
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple[Any, ...]]:
-    return list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    return list(runtime.run_sync(ch(sql)).iter_rows())
 
 
 def _raised(runtime: ClickHouseFederationRuntime, sql: str) -> PostgresError:

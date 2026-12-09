@@ -15,6 +15,7 @@ from pytest_bdd import given, scenarios, then, when
 
 from provisa.federation.engine import build_clickhouse_engine
 from provisa.federation.runtime import EngineCapability, EngineRuntime
+from tests.bound_statements import ch_authored  # noqa: E402
 
 # Reaches a Trino coordinator: the CI side (tests/local_platform.py).
 pytestmark = [pytest.mark.requires_trino]
@@ -39,7 +40,7 @@ def when_run_arrow(shared_data):
 
     rt = ClickHouseFederationRuntime.embedded()
     shared_data["rt"] = rt
-    shared_data["table"] = rt.run_arrow("SELECT number AS n FROM numbers(3)")
+    shared_data["table"] = rt.run_arrow(ch_authored("SELECT number AS n FROM numbers(3)"))
 
 
 @then("columnar data is returned as an Arrow table without row materialization")
@@ -53,7 +54,7 @@ def then_arrow_table_returned(shared_data):
 @when("the same query executes via run_arrow_stream")
 def when_run_arrow_stream(shared_data):
     rt = shared_data["rt"]
-    schema, batches = rt.run_arrow_stream("SELECT number AS n FROM numbers(5)")
+    schema, batches = rt.run_arrow_stream(ch_authored("SELECT number AS n FROM numbers(5)"))
     shared_data["schema"] = schema
     shared_data["batches"] = list(batches)
     rt.close()
