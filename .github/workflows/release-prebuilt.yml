@@ -494,7 +494,10 @@ jobs:
           path: ${{ runner.temp }}/core-images
 
       - name: Load the release's app image
-        run: gunzip -c "$RUNNER_TEMP/core-images/provisa-local.tar.gz" | docker load
+        run: |
+          # pipefail: a truncated or missing archive fails gunzip, not only docker load.
+          set -o pipefail
+          gunzip -c "$RUNNER_TEMP/core-images/provisa-local.tar.gz" | docker load
 
       - uses: ./.github/actions/setup-python
         with:

@@ -14,6 +14,8 @@ from types import SimpleNamespace
 
 from tests.helpers import engine_plan, RendersTrees
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 import sqlglot
 
 from provisa.mv.models import MVDefinition
@@ -31,13 +33,13 @@ _REGIONS = {
 def node_in():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
 
     def _bind(region):
         process_region.bind_launch(_REGIONS if region else None, requested=region)
 
     yield _bind
-    process_region._region = was
+    restore_launch(was)
 
 
 def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefinition:

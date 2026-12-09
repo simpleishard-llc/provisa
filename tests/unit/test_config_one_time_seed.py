@@ -1222,8 +1222,11 @@ async def test_a_member_no_registration_holds_is_refused_by_name(db):
 
 async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
     """The seeded source's tables, in the store before an export is applied to it, as a boot's
-    registration leaves them (a seeded table is in every store and in no file's export)."""
+    registration leaves them (a seeded table is in every store and in no file's export). A view
+    is on the derived-view source and is the model's like any table (store_config._internal_table):
+    the export brings it."""
     from provisa.core.db import SEEDED_SOURCE_IDS
+    from provisa.core.models import DERIVED_SOURCE_ID
 
     # Only what those tables stand on: anything more of the file would stand in for what the
     # export must bring itself.
@@ -1234,7 +1237,11 @@ async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
         "regions": raw.get("regions", []),
         "domains": raw.get("domains", []),
         "roles": raw.get("roles", []),
-        "tables": [t for t in raw.get("tables", []) if t["source_id"] in SEEDED_SOURCE_IDS],
+        "tables": [
+            t
+            for t in raw.get("tables", [])
+            if t["source_id"] in SEEDED_SOURCE_IDS - {DERIVED_SOURCE_ID}
+        ],
     }
     async with plane.acquire() as conn:
         await apply_config(parse_config_dict(seeded), conn)

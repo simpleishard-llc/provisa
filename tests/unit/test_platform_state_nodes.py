@@ -20,6 +20,8 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core import process_mode, process_region
 from provisa.core.platform_state import nodes
 
@@ -33,10 +35,10 @@ async def platform(control_plane):
 
 @pytest.fixture(autouse=True)
 def _launch():
-    mode, region = process_mode.mode(), process_region._region
+    mode, launch = process_mode.mode(), launch_state()
     yield
     process_mode.set_mode(mode)
-    process_region._region = region
+    restore_launch(launch)
 
 
 async def test_a_running_node_is_listed_with_its_mode_and_region(platform):

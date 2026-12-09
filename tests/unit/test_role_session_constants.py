@@ -17,6 +17,8 @@ import types
 from typing import Any
 
 import pytest
+
+from tests.region_launch import EU_US
 from pydantic import ValidationError
 from sqlalchemy import insert, select
 
@@ -94,12 +96,11 @@ def test_the_requests_binding_of_the_same_name_wins():
     assert resolved_session_sql(_RULE, values, "postgres") == "tier = 'platinum'"
 
 
-def test_the_nodes_region_and_org_are_set_over_any_constant(monkeypatch):
+def test_the_nodes_region_and_org_are_set_over_any_constant(region_launch):
     """Configuring them is refused, and a role dict carrying them anyway (one built by hand) still
     resolves to the node's facts: session_vars_for sets them last."""
-    from provisa.core import process_region
 
-    monkeypatch.setattr(process_region, "_region", "eu")
+    region_launch(EU_US, requested="eu")
     token = set_session_vars({})
     org_token = current_org.set("acme")
     try:

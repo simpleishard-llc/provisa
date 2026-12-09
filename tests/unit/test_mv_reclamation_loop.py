@@ -17,6 +17,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 import provisa.mv.refresh as refresh
 from provisa.mv.models import MVDefinition
 from provisa.mv.registry import MVRegistry
@@ -100,12 +102,12 @@ async def test_a_copy_of_a_view_another_region_keeps_is_an_orphan_here():
             )
         )
     engine = _RecordingEngine(tables=["mv_here", "mv_ours", "mv_theirs"])
-    was = process_region._region
+    was = launch_state()
     try:
         process_region.bind_launch(platform, requested="us")
         orphans = await refresh.detect_orphans(engine, reg, schema_name="s", catalog="c")
     finally:
-        process_region._region = was
+        restore_launch(was)
     assert orphans == ["mv_theirs"]
 
 

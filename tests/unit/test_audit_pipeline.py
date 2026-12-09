@@ -25,6 +25,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+
+from tests.region_launch import EU_US
 import sqlglot
 
 from provisa.audit.context import (
@@ -414,12 +416,11 @@ def test_require_governed_plan_callers_are_the_known_surface_set():
     )
 
 
-def test_the_row_names_the_region_whose_data_answered(captured, monkeypatch):
+def test_the_row_names_the_region_whose_data_answered(captured, region_launch):
     """REQ-1922: a statement's row names the answering node's region, unless the statement read
     only what another region keeps, in place there — then that region."""
-    from provisa.core import process_region
 
-    monkeypatch.setattr(process_region, "_region", "us")
+    region_launch(EU_US, requested="us")
     pending = PendingAudit("alice", "pgwire", "analyst", "SELECT 1", [], 0.0, 1, {})
     _audited(write_audit(pending, 200, _CapturingState()))
     _audited(write_audit(pending, 200, _CapturingState(), answered_in="eu"))

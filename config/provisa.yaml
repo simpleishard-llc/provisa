@@ -1038,6 +1038,7 @@ tables:
 - columns:
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst

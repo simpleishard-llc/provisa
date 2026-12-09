@@ -681,6 +681,11 @@ glossary_terms:
   - to: referral
     rel_type: PART_OF
 tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
 - tag_id: pii
   object_type: column
   table_ref: inquiries-sqlite.default.users

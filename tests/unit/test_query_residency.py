@@ -23,6 +23,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core.database import Database
 from provisa.core.schema_org import replica_state as replica_state_table
 from provisa.federation import replica_state
@@ -977,10 +979,10 @@ _PLATFORM = {
 def node_in_us():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(_PLATFORM, requested="us")
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.mark.asyncio

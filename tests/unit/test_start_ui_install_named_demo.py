@@ -80,7 +80,9 @@ def test_the_stack_is_torn_down_and_its_data_removed_before_it_comes_up() -> Non
     down = block.index('docker compose -f "$_NAMED_DIR/docker-compose.yml" down -v')
     remove = block.index('rm -rf "${_NAMED_DIR:?}/data"')
     up = block.index('docker compose -f "$_NAMED_DIR/docker-compose.yml" up -d --build')
-    seeder = block.index('docker compose -f "$_NAMED_DIR/docker-compose.yml" up seeder')
+    # The seeder is waited on, not attached: an attach after `up -d` hangs on a seeder that has
+    # already exited.
+    seeder = block.index('docker compose -f "$_NAMED_DIR/docker-compose.yml" wait seeder')
     assert reset < down < remove < up < seeder
 
 
