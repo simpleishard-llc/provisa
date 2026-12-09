@@ -26,12 +26,12 @@ import pytz
 from dateutil.relativedelta import relativedelta
 
 from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
-from tests.unit.grpc_encoder.python_ref import Service, rows_encode
+from tests.unit.grpc_encoder.python_ref import Service, bound_service, rows_encode
 
 
 @pytest.fixture(scope="module")
 def svc() -> Service:
-    return Service()
+    return bound_service()
 
 
 def sent(svc: Service, column: str, value: Any, declared: str | None = None) -> Any:
