@@ -52,6 +52,8 @@ from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _SourceAndEngine,
 )
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _NAME = "region_retire"
@@ -256,8 +258,8 @@ def test_a_copy_in_a_region_no_longer_its_tables_home_is_retired_and_dropped(sta
             _mutate(
                 eu,
                 'createSource(input: {id: "src", type: "postgresql", host: "127.0.0.1", '
-                f'port: {stack.pg.source_port}, database: "shop", username: "provisa", '
-                'password: "provisa"})',
+                f'port: {stack.pg.source_port}, database: "shop", username: "{source_login.USER}", '
+                f'password: "{source_login.password()}"}})',
             )
             _mutate(
                 eu,
