@@ -30,6 +30,8 @@ from provisa.core.models import (
     ControlPlaneConfig,
     DataProduct,
     Domain,
+    Function,
+    FunctionArgument,
     STORED_MODEL,
     ProvisaConfig,
     Source,
@@ -734,6 +736,120 @@ def _validate_table_arguments(config: ProvisaConfig) -> None:  # REQ-2061, REQ-2
                 f"table {tbl.table_name!r}: arguments are fixed only on a table of a "
                 f"graphql_remote, openapi or jira source, not {stype!r}"
             )
+
+
+#: REQ-1986 (amended 2026-12-08): the source types whose config-declared parameterized table has
+#: its read derived at load, and whose config read is named as its operation.
+_READ_SOURCE_TYPES = frozenset({"openapi", "graphql_remote"})
+
+
+def _validate_read_names(config: ProvisaConfig) -> None:  # REQ-1986
+    """A read of an OpenAPI or remote GraphQL source has one name, its operation's (ONE FIELD,
+    BASE OBJECTS): a config read declared under another is refused, naming both."""
+    from provisa.compiler.operation_function import is_operation_function
+
+    types = {s.id: s.type.value for s in config.sources}
+    for func in config.functions:
+        if types.get(func.source_id) not in _READ_SOURCE_TYPES:
+            continue
+        if not is_operation_function(
+            {"impl_kind": func.impl_kind, "kind": func.kind, "returns": func.returns}
+        ):
+            continue
+        if normalize_op_id(func.name) != normalize_op_id(func.function_name):
+            raise ValueError(
+                f"function {func.name!r}: the read of operation {func.function_name!r} of source "
+                f"{func.source_id!r} is named as its operation, {func.function_name!r}, "
+                f"not {func.name!r}"
+            )
+
+
+def _openapi_operation_id(spec: dict, tbl: Table) -> str:
+    """The id of the operation of ``spec`` that ``tbl`` is read from, as its endpoint is matched
+    (:func:`provisa.api_source.openapi_endpoint.openapi_operation`); refused, naming the table,
+    when the spec has none."""
+    from provisa.openapi.mapper import parse_spec
+
+    queries, _ = parse_spec(spec)
+    wanted = normalize_op_id(tbl.table_name)
+    found = next((q for q in queries if normalize_op_id(q.operation_id) == wanted), None)
+    if found is None:
+        raise ValueError(
+            f"table {tbl.table_name!r} of openapi source {tbl.source_id!r} requires a parameter, "
+            "and its spec has no operation of its name to read it"
+        )
+    return found.operation_id
+
+
+def _registered_type(column: Any) -> str:
+    """A parameter's type, as its column is registered: the table is stored first, and the
+    repository refuses a column the config left untyped (REQ-1426)."""
+    assert column.data_type is not None, column.name
+    return column.data_type
+
+
+def derived_reads(config: ProvisaConfig, openapi_specs: dict[str, dict]) -> list[Function]:
+    """REQ-1986 (amended 2026-12-08): the read of each parameterized table of an OpenAPI or
+    remote GraphQL source that no config read returns, derived as Register Table derives it:
+    named as the table, its operation the source's for the table, its arguments the table's
+    parameters, its table on. ``config``'s tables carry the names they are registered under.
+
+    An OpenAPI table's operation is the spec's operation of its name. A remote GraphQL table is
+    the root field of its own name, which the source offers as the operation of the table's SQL
+    name (``graphql_remote.mapper``)."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import is_parameter, parameter_name, required_parameters
+    from provisa.executor.source_operation import OPERATION_SCHEMA
+
+    types = {s.id: s.type.value for s in config.sources}
+    declared = {
+        (f.source_id, normalize_op_id(f.returns))
+        for f in config.functions
+        if types.get(f.source_id) in _READ_SOURCE_TYPES and f.returns
+    }
+    derived: list[Function] = []
+    for tbl in config.tables:
+        source_type = types.get(tbl.source_id)
+        if source_type not in _READ_SOURCE_TYPES or not required_parameters(tbl.columns):
+            continue
+        returns = f"{tbl.schema_name}.{tbl.table_name}"
+        if (tbl.source_id, normalize_op_id(returns)) in declared:
+            continue
+        if source_type == "openapi":
+            spec = openapi_specs.get(tbl.source_id)
+            if not spec:
+                # REQ-1986: the table itself is loaded without an endpoint when its source's spec
+                # could not be read (_load_openapi_specs warns; _upsert_single_table skips its
+                # endpoint), so there is no operation to name its read by.
+                log.error(
+                    "openapi source %s: spec not read; the read of table %s is not derived",
+                    tbl.source_id,
+                    tbl.table_name,
+                )
+                continue
+            operation = _openapi_operation_id(spec, tbl)
+        else:
+            operation = apply_sql_name(tbl.table_name)
+        derived.append(
+            Function(
+                name=tbl.table_name,
+                source_id=tbl.source_id,
+                schema_name=OPERATION_SCHEMA[source_type],
+                function_name=operation,
+                returns=returns,
+                arguments=[
+                    FunctionArgument(name=parameter_name(c), type=_registered_type(c))
+                    for c in tbl.columns
+                    if is_parameter(c)
+                ],
+                domain_id=tbl.domain_id,
+                description=tbl.description,
+                kind="query",
+                impl_kind="source_operation",
+                exposed_as_table=True,
+            )
+        )
+    return derived
 
 
 async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> None:  # REQ-1668
@@ -1790,6 +1906,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_seeded_sources(config)
     _validate_neo4j_sources(config)
     _validate_table_arguments(config)
+    _validate_read_names(config)  # REQ-1986
     _validate_row_materialize(config)
     _validate_file_globs(config)
     _validate_delta(config)
@@ -1800,6 +1917,9 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
+    # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
+    # derived, named as the table as registered, and registered with the config's own commands.
+    config.functions.extend(derived_reads(config, openapi_specs))
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
