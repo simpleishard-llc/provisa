@@ -61,7 +61,7 @@ def session(pipe):  # noqa: F811
         sess = ProvisaSession()
         sess.role_id = "analyst"
         sess.user_id = "u-1"
-        sess.org_id = "org-a"
+        sess.org_id = "org_a"
         try:
             yield sess
         finally:

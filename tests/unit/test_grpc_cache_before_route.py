@@ -67,6 +67,11 @@ def _serve_orders(p) -> None:
 
 
 def _servicer(p) -> ProvisaServicer:
+    from provisa.core import org_files
+
+    # The org's folder, as its runtime's build makes it ready: its service is compiled there
+    # (REQ-2323).
+    org_files.folder(p.state.org_id).mkdir(parents=True, exist_ok=True)
     _serve_orders(p)
     p.state.source_pools.supports_stream = lambda _source_id: False  # the buffered DIRECT read
     p.state.multitenancy = False
