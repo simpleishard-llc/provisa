@@ -616,7 +616,6 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     from provisa.core.schema_admin import (
         local_users,
         org_invites,
-        superadmin_bootstrap,
         user_profiles,
     )
     from provisa.core.schema_org import (
@@ -626,7 +625,6 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
         user_idp_attributes,
         user_idp_roles,
     )
-    from provisa.security.rights import PLATFORM_ADMIN_ROLE
 
     async with admin_db.acquire() as conn:
         result = await conn.execute_core(
@@ -644,23 +642,10 @@ async def remove_account(  # REQ-1307, REQ-1312, REQ-1918
     if blocking:
         raise AccountRemovalRefused(user_id, "last_org_admin", blocking)
 
-    # The deployment must not be left without a platform administrator either. platform_admin is
-    # held either by a role assignment in the platform-plane schema or by the bootstrap claimant.
-    async with platform_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(user_role_assignments.c.user_id).where(
-                user_role_assignments.c.role_id == PLATFORM_ADMIN_ROLE, grant_in_force()
-            )
-        )
-        platform_admins = {r[0] for r in result.fetchall()}
-    async with admin_db.acquire() as conn:
-        result = await conn.execute_core(
-            select(superadmin_bootstrap.c.user_id).where(superadmin_bootstrap.c.id == 1)
-        )
-        claimant = result.scalar()
-    if claimant is not None:
-        platform_admins.add(claimant)
-    if user_id in platform_admins and len(platform_admins) == 1:
+    # The deployment must not be left without a platform administrator either (REQ-1299).
+    from provisa.core.platform_admins import platform_admin_user_ids
+
+    if await platform_admin_user_ids(admin_db, platform_db) == {user_id}:
         raise AccountRemovalRefused(user_id, "last_platform_admin")
 
     for org_id in member_org_ids:

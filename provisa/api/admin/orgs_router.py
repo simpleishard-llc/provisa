@@ -24,6 +24,7 @@ from pydantic import BaseModel
 from sqlalchemy import and_, delete as _delete, func, select, update
 
 from provisa.core import model_change
+from provisa.api.admin.last_platform_admin import is_root_org, refuse_last_platform_admin
 from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
 from provisa.core.database import Database
@@ -1369,6 +1370,9 @@ async def remove_member(org_id: str, user_id: str, request: Request):  # REQ-130
 
     await _require_org_admin(request, org_id)
     model_db = await _org_model_db(org_id)
+    if is_root_org(org_id):
+        # REQ-2291: leaving the root org takes platform_admin with it; refused by name first.
+        await refuse_last_platform_admin(user_id)
     await require_held_roles_removable(request, model_db, user_id)  # REQ-1327
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
@@ -1412,6 +1416,9 @@ async def leave_org(org_id: str, request: Request):  # REQ-1306
     if user_id is None:
         raise ApiError(401, "orgs.auth_required_leave", "Authentication required to leave an org")
     model_db = await _org_model_db(org_id)
+    if is_root_org(org_id):
+        # REQ-2291: the last platform_admin cannot leave the root org either.
+        await refuse_last_platform_admin(user_id)
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
     except LastOrgAdminError as exc:

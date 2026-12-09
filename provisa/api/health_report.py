@@ -13,14 +13,15 @@ surfaces that are not HTTP (Arrow Flight's ``healthcheck`` action).
 
 The shape is ``/health``'s: ``status``, the ``dependencies`` it reaches (``postgres``), the
 launch's ``workers`` roll call (ready / expected, REQ-1900) and the ``config`` stamps this worker
-has loaded beside the ones stored (REQ-1914).
+has loaded beside the ones stored (REQ-1914), and the deployment's standing ``warnings`` (REQ-2291:
+the single platform administrator).
 
 The probe answers fast and says why: each control-plane read it makes waits for a free
 connection only ``_PROBE_WAIT_S`` (:func:`provisa.core.database.checkout_wait`). A pool with
 none free is the dependency's state, ``busy``; any dependency not ``ok`` makes the report
 ``degraded``, and what needed a connection is reported as not read (None), never as read."""
 
-# Requirements: REQ-1900, REQ-1914
+# Requirements: REQ-1900, REQ-1914, REQ-2291
 
 from __future__ import annotations
 
@@ -79,7 +80,12 @@ async def _deployment_health(state: Any) -> dict[str, Any]:
     # REQ-1916: the nodes now in the cluster, each with its mode (and region, when the platform
     # declares regions), so an operator sees whether any node does coordinator work.
     nodes = await _read(lambda: cluster_nodes.live(state.platform_state_db))
-    busy = ready is None or (pg_status == "ok" and config is None) or nodes is None
+    warnings = await _read(lambda: deployment_warnings(state)) if pg_status == "ok" else None
+    busy = (
+        ready is None
+        or (pg_status == "ok" and (config is None or warnings is None))
+        or nodes is None
+    )
     if busy and pg_status == "ok":
         pg_status = "busy"
     return {
@@ -88,7 +94,21 @@ async def _deployment_health(state: Any) -> dict[str, Any]:
         "workers": {"ready": ready, "expected": expected_workers()},
         "config": config,
         "nodes": None if nodes is None else [_node_view(n) for n in nodes],
+        "warnings": warnings,
     }
+
+
+async def deployment_warnings(state: Any) -> list[dict[str, str]]:
+    """The deployment's standing warnings, each a ``code`` and its ``message``: while exactly one
+    platform_admin exists, the single-administrator warning (REQ-1299, REQ-2291). The admin
+    overview shows what this lists."""
+    from provisa.core.platform_admins import single_platform_admin_warning
+
+    assert state.admin_db is not None
+    platform_db = state.platform_model_db
+    assert platform_db is not None, "the deployment org's model store holds the platform grants"
+    warning = await single_platform_admin_warning(state.admin_db, platform_db)
+    return [] if warning is None else [warning]
 
 
 async def _read(read: Any) -> Any:
