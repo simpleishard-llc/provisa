@@ -1005,10 +1005,7 @@ async def rehome_keys(
     left: set[int] = set()
     for table_id in sorted(tables):
         # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
-        targets = {
-            **await _class_targets(conn, table_id),
-            **await lineage_terms(conn, table_id),
-        }
+        targets = await _held_targets(conn, table_id)
         soft = await _soft_identifiers(conn, table_id)
         rows = (
             await conn.execute_core(
@@ -3470,10 +3467,26 @@ async def _non_key_columns(
     assume = dict.fromkeys(also_grounding, term_id)
     rows = await _without_soft_identifiers(conn, await _held_refs(conn, term_id))
     targets = {
-        t: await _class_targets(conn, t, assume=assume)
+        t: await _held_targets(conn, t, assume=assume)
         for t in dict.fromkeys(r.table_id for r in rows)
     }
     return _not_targeting(rows, targets, term_id)
+
+
+async def _held_targets(
+    conn: "Connection", table_id: int, *, assume: "dict[int, int] | None" = None
+) -> dict[str, int]:
+    """Where each column of ``table_id`` a Class may hold puts its ref: :func:`_class_targets`,
+    and each column traced by lineage to a column grounded elsewhere on that column's term
+    (:func:`lineage_terms`). REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column
+    adds its ref to the term its source column grounds, so it is that term's as its source is --
+    view_slowest_pages.request_id carries access_log's key and is a ref to the access log Class,
+    not a value column making it a Property. The same merge the table sync places refs by
+    (:func:`sync_table_refs`)."""
+    return {
+        **await _class_targets(conn, table_id, assume=assume),
+        **await lineage_terms(conn, table_id),
+    }
 
 
 async def _held_refs(conn: "Connection", term_id: int) -> list[Any]:
@@ -3566,7 +3579,7 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
     asked: dict[int, set[object]] = {}
     for table_id in dict.fromkeys(r.table_id for r in refs):
         recorder = _Asked()
-        base[table_id] = await _class_targets(conn, table_id, assume=recorder)
+        base[table_id] = await _held_targets(conn, table_id, assume=recorder)
         asked[table_id] = recorder.asked
     held = _not_targeting(refs, base, term_id)
     # table_key, the declared primary keys read once: a table declaring none has its inferred key.
@@ -3585,7 +3598,7 @@ async def class_tables(conn: "Connection", term_id: int) -> list[dict]:
         if keyed and held:
             targets = dict(base)
             for table_id in (t for t in base if r.id in asked[t]):
-                targets[table_id] = await _class_targets(conn, table_id, assume={r.id: term_id})
+                targets[table_id] = await _held_targets(conn, table_id, assume={r.id: term_id})
             blocking = _not_targeting(refs, targets, term_id)
         out.append(
             {
@@ -3905,8 +3918,9 @@ async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]
     resync: set[int] = set()
     for term_id, tables in by_term.items():
         blocking = await _non_key_columns(conn, term_id, also_grounding=tables)
-        placed = await _sync_placed(
-            conn, term_id, [(t, c) for t, c, _ in blocking if t not in tables]
+        elsewhere = [(t, c) for t, c, _ in blocking if t not in tables]
+        placed = await _sync_placed(conn, term_id, elsewhere) | await _lineage_placed(
+            conn, elsewhere
         )
         refused = [address for t, c, address in blocking if (t, c) not in placed]
         if refused:
@@ -3918,6 +3932,25 @@ async def declare_class_terms(conn: "Connection", groundings: "Mapping[int, int]
         await resync_table_refs(conn, table_id)
     for term_id in by_term:
         await refuse_class_on_property_held(conn, term_id)
+
+
+async def _lineage_placed(
+    conn: "Connection", columns: "list[tuple[int, str]]"
+) -> set[tuple[int, str]]:
+    """Of ``columns`` (table id, column), those traced by lineage to a column grounded elsewhere
+    (:func:`lineage_terms`). REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE; amended 2026-12-09,
+    "a view or copy registered before its source was grounded is resynced after the source
+    syncs"): the sync placed such a ref on the term its source column grounded then; once the
+    source's ref has moved (counties.county_fips onto "county" from the one-to-one target it was
+    first a reference to), the sync places it again on the source's term."""
+    by_table: dict[int, list[str]] = {}
+    for t, c in columns:
+        by_table.setdefault(t, []).append(c)
+    out: set[tuple[int, str]] = set()
+    for t, cols in by_table.items():
+        traced = await lineage_terms(conn, t)
+        out |= {(t, c) for c in cols if c in traced}
+    return out
 
 
 async def _sync_placed(
