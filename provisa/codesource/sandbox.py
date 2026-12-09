@@ -12,8 +12,8 @@
 
 Every runtime but Deno (which keeps to its own permissions) is started through here: on macOS
 under ``sandbox-exec`` (:mod:`provisa.codesource.macos_sandbox`), on Linux through the Landlock
-and seccomp launcher (:mod:`provisa.codesource.linux_sandbox`), which needs the worker's socket
-handed down already connected. Either way it reads only the directories named, writes nothing,
+and seccomp launcher (:mod:`provisa.codesource.linux_sandbox`). On both the worker's connections
+are handed down already connected (REQ-2323). Either way it reads only the directories named, writes nothing,
 and reaches the network only through the egress proxy. Elsewhere (Windows) a code source is
 refused by name: a worker never runs unsandboxed."""
 
@@ -80,7 +80,7 @@ def sandboxed(
     egress: Iterable[str],
     table_reads: TableReads,
 ) -> HostCommand:
-    """The host command ``argv`` (given the socket's address), confined to reading ``read`` and
+    """The host command ``argv`` (given its inherited connections' ``fd:N,...``), confined to reading ``read`` and
     the runtime ``executable``'s own directory, with the network only through the egress proxy
     and, for a call given a table (REQ-2226), to the ports its ``table_reads`` reads them over."""
     proxy = egress_proxy(egress)
@@ -90,12 +90,10 @@ def sandboxed(
     if system == "Darwin":
 
         def _macos(address: str) -> list[str]:
-            socket_path = Path(address)
             return macos_sandbox.confined_argv(
                 argv(address),
                 executable=executable,
-                read=[*read, socket_path.parent],
-                socket_path=socket_path,
+                read=read,
                 proxy_port=proxy.port,
                 connect_ports=minted,
             )
@@ -113,9 +111,7 @@ def sandboxed(
                 connect_ports=minted,
             )
 
-        return HostCommand(
-            argv=_linux, env=env, cwd=cwd, inherit_socket=True, table_reads=table_reads
-        )
+        return HostCommand(argv=_linux, env=env, cwd=cwd, table_reads=table_reads)
     raise SandboxUnavailable(f"a code source cannot run on {system}: it has no code-source sandbox")
 
 
@@ -134,7 +130,7 @@ def sandboxed_once(
     system = platform.system()
     if system == "Darwin":
         return macos_sandbox.confined_argv(
-            argv, executable=executable, read=read, socket_path=None, proxy_port=proxy.port
+            argv, executable=executable, read=read, proxy_port=proxy.port
         ), env
     if system == "Linux":
         readable = _linux_readable(executable, read, env)

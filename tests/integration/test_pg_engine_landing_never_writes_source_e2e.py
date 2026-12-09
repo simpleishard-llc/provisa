@@ -41,6 +41,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
@@ -111,6 +113,10 @@ class _SourceAndEngine:
                         raise
                 time.sleep(1)
         with psycopg.connect(self.url(self.source_port, "shop"), autocommit=True) as conn:
+            # REQ-2387: the source signs in as the source login, which this container never
+            # runs db/source_login.sql to create.
+            for statement in source_login.create_statements("shop", "public"):
+                conn.execute(statement)
             conn.execute(
                 "CREATE TABLE orders (id INTEGER PRIMARY KEY, amount DOUBLE PRECISION, note TEXT)"
             )
@@ -193,8 +199,8 @@ def _config(pg: _SourceAndEngine, *, columns: tuple[str, ...], **source_settings
                 "host": "127.0.0.1",
                 "port": pg.source_port,
                 "database": "shop",
-                "username": "provisa",
-                "password": "provisa",
+                "username": source_login.USER,
+                "password": source_login.password(),
                 **source_settings,
             }
         ],

@@ -208,6 +208,25 @@ class BoundStatement:
     #: ``exp.Parameter`` ``$N`` node whose value is ``values[N-1]``. The copy is this statement's
     #: own, shared with no plan; None for every other style.
     tree: exp.Expr | None = field(default=None, compare=False, repr=False)
+    #: The lowered tree :attr:`text` is the render of (``transpile.Lowered.bound``), for an engine
+    #: runtime that reads the statement as a tree before it runs it (``NativeEngineBackend``,
+    #: REQ-913). Shared and read-only: a runtime that changes the statement changes a copy,
+    #: through :meth:`wrapped`, and runs that render instead. None for a statement a driver
+    #: composes itself.
+    lowered: exp.Expr | None = field(default=None, compare=False, repr=False)
+
+    @property
+    def writes(self) -> bool:
+        """Whether the statement changes the database, read from its tree (:attr:`lowered`,
+        REQ-913): anything but a query, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
+        (the optimizer's statistics, no row). A statement a driver composed itself has no tree
+        and is refused: it never reaches a decision made from one."""
+        tree = self.lowered
+        if tree is None:
+            raise TypeError("a statement a driver composed itself has no tree to read")
+        if isinstance(tree, exp.Command):
+            return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
+        return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
 
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
         """The statement written again from its tree inside ``wrap`` (a tree wrapper of this

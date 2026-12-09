@@ -397,7 +397,12 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     (tmp_path / "data" / "orgs" / "acme" / "code" / "builtin").mkdir(parents=True)
     ctx = code_source.Context(
-        cache_root=tmp_path / "cache", registries=[], egress=[], admin_db=None, org_id="acme"
+        cache_root=tmp_path / "cache",
+        registries=[],
+        egress=[],
+        admin_db=None,
+        org_id="acme",
+        bundles=tmp_path / "cache" / "code-bundles",
     )
 
     async def _context(_state):

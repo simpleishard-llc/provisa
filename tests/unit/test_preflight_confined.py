@@ -774,7 +774,7 @@ if sys.platform == "darwin":
 
 
 def _host(monkeypatch, argv: list[str]) -> None:
-    """The sandbox answers with ``argv`` (given the socket's address last) as the host."""
+    """The sandbox answers with ``argv`` (given its connections' ``fd:N,...`` last) as the host."""
     monkeypatch.setattr(
         code_sandbox,
         "sandboxed",
@@ -815,9 +815,8 @@ async def test_a_launcher_that_refuses_to_confine_is_refused_with_what_it_said(
 _DIES_AT_ITS_FIRST_CALL = """
 import json, os, socket, struct, sys
 socks = []
-for _ in range(int(os.environ["PROVISA_HOST_CONNECTIONS"])):
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.connect(sys.argv[1])
+for fd in sys.argv[1].removeprefix("fd:").split(","):
+    sock = socket.socket(fileno=int(fd))
     hello = {"op": "hello", "protocol": 5, "code_hash": os.environ["PROVISA_CODE_HASH"],
              "exports": []}
     body = b"J" + json.dumps(hello).encode()

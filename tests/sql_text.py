@@ -30,6 +30,37 @@ def _written(tree: exp.Expr) -> str:
     return tree.sql(dialect="postgres")
 
 
+def parse_marked(sql: str, read: Any = "postgres") -> exp.Expr:
+    """``sqlglot.parse_one`` of a statement whose views may be expanded marked, as a test states
+    one. An error parsing it is the error the statement raises read without its marks, so no
+    error a test reports holds a mark (REQ-039)."""
+    from sqlglot.errors import ParseError, SqlglotError
+
+    from provisa.compiler.view_expand import VIEW_MARK, without_marks
+
+    try:
+        return sqlglot.parse_one(sql, read=read)
+    except SqlglotError:
+        if VIEW_MARK not in sql:
+            raise
+    sqlglot.parse_one(without_marks(sql), read=read)
+    raise ParseError("a statement whose views were expanded could not be read") from None
+
+
+def statement_tree(sql: str | exp.Expr, read: Any = "postgres") -> exp.Expr:
+    """The statement a test states as text, read once (:func:`parse_marked`); a tree is taken as
+    it is. REQ-913: the compiler's view stages and governance take only trees."""
+    return sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=read)
+
+
+def apply_governance(sql: str | exp.Expr, *args: Any, **kwargs: Any) -> str:
+    """``stage2.apply_governance`` of a statement a test states as text, read once
+    (:func:`statement_tree`); a tree is handed over as it is."""
+    from provisa.compiler import stage2
+
+    return stage2.apply_governance(statement_tree(sql), *args, **kwargs)
+
+
 def normalize_table_refs(sql: str, ctx: Any) -> str:
     return _written(sql_rewrite.normalized_tables(_read(sql), ctx))
 
@@ -315,7 +346,6 @@ def validate_sql(sql: str | exp.Expr, *args: Any, **kwargs: Any) -> Any:
     """``sql_validator.validate_sql`` of a statement read as a client's statement is read where
     it is received (``sql_validator.READ``); a tree is handed over as it is."""
     from provisa.compiler import sql_validator
-    from provisa.compiler.view_expand import parse_marked
 
     tree = sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=sql_validator.READ)
     return sql_validator.validate_sql(tree, *args, **kwargs)
@@ -326,7 +356,7 @@ def expand_view_refs(sql: str, view_sql_map: Any, *, mark: bool = False, **kwarg
     when ``mark`` (``sql_validator.READ``), else as PostgreSQL; the statement as it was written
     when it reads no view."""
     from provisa.compiler.sql_validator import READ
-    from provisa.compiler.view_expand import expanded_statement, parse_marked
+    from provisa.compiler.view_expand import expanded_statement
 
     tree = parse_marked(sql, read=READ if mark else "postgres")
     expanded = expanded_statement(tree, view_sql_map, mark=mark, **kwargs)
@@ -354,7 +384,6 @@ def semantic_statement(sql: str, view_sql_map: Any, state: Any, gov: Any) -> tup
     (``sql_validator.READ``), written as ``(governed, validated)``; a statement that reads no view
     is handed back as it came, both."""
     from provisa.compiler.sql_validator import READ
-    from provisa.compiler.view_expand import statement_tree
     from provisa.mv import view_read
 
     trees = view_read.semantic_trees(statement_tree(sql, READ), view_sql_map, state, gov)
@@ -362,3 +391,12 @@ def semantic_statement(sql: str, view_sql_map: Any, state: Any, gov: Any) -> tup
         return sql, sql
     marked, validated = trees
     return _written(marked), _written(validated)
+
+
+def clickhouse_rewrite(sql: str, *args: Any, **kwargs: Any) -> str | None:
+    """``clickhouse_http_scan.rewrite`` over DuckDB text: ``sql`` with each registered
+    ClickHouse relation replaced by its live HTTP read, written again; None when it names none."""
+    from provisa.federation.clickhouse_http_scan import rewrite
+
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    return tree.sql(dialect="duckdb") if rewrite(tree, *args, **kwargs) else None

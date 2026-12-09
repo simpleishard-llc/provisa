@@ -1323,6 +1323,22 @@ SYSTEM_TAGS: tuple[Tag, ...] = (
         reason_policy="hidden",  # technical is self-explanatory
         expires_policy="hidden",  # technical is a state, not a countdown
     ),
+    # REQ-1387 (amended 2026-12-07, COVERAGE STATES): a person's decision that the column has
+    # meaning its description carries. Applied, recorded and removed as technical is, and like it
+    # it leaves the column out of the ontology (provisa.core.ontology_exclusion), so it is never
+    # in the ontology, SPARQL, the RDF and catalog ontology exports, MCP or entity rules. Context
+    # Health counts it apart (provisa.core.column_coverage).
+    Tag(
+        id="not_modeled",
+        description=(
+            "Column has meaning its description carries, left out of the ontology by a "
+            "person's decision and counted apart in Context Health coverage"
+        ),
+        applies_to=["column"],
+        is_system=True,
+        reason_policy="hidden",  # as technical: the tag is the decision
+        expires_policy="hidden",  # a state, not a countdown
+    ),
     Tag(
         id="pii",
         description="Personally identifiable information",

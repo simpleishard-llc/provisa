@@ -2463,11 +2463,14 @@ class Lowered:  # REQ-913
         if wrap is None and not style.tree and not style.writes_values:
             written = _written_once(self.tree, self.dialect, self.identify, style, len(values))
             bound = written.bind(values)
+            # The kept tree, never changed after it is kept (_written_once): the text is its render.
+            lowered = self.tree
         else:
             tree = self.tree.copy()
             if wrap is not None:
                 tree = wrap(tree)
             bound = bound_text(tree, self.dialect, self.identify, style, values)
+            lowered = tree
         _traced(self.dialect, bound.text)
 
         def rerender(outer: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
@@ -2476,7 +2479,7 @@ class Lowered:  # REQ-913
                 style, values, wrap=outer if inner is None else (lambda t: outer(inner(t)))
             )
 
-        return dataclasses.replace(bound, rerender=rerender)
+        return dataclasses.replace(bound, rerender=rerender, lowered=lowered)
 
     def edited(self, edit: Callable[[exp.Expr], exp.Expr | None]) -> "Lowered | None":
         """A copy of the statement changed by ``edit`` (which changes the copy and answers it, or

@@ -96,6 +96,7 @@ def rebuilt(model, monkeypatch):
     monkeypatch.setattr(state, "federation_engine", runtime_engine, raising=False)
     monkeypatch.setattr(state, "view_context", object(), raising=False)
     monkeypatch.setattr(app_rebuild, "compile_view_sql_to_physical", lambda sql, ctx: sql)
+    monkeypatch.setattr(app_rebuild, "lower_mv_to_physical", lambda mv, ctx: None)
 
     async def _rebuild(name: str, *, withdrawn: bool, materialize: bool = True, **saved):
         async with model.acquire() as conn:

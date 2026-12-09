@@ -21,6 +21,7 @@ request deadline bounds an unpredicated download.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import datetime
 import decimal
 import os
@@ -122,10 +123,12 @@ async def test_live_read_types_projection_and_pushdown(seeded):
             "day": "date",
         }
         res = await rt.run(
-            "SELECT e.order_id, e.event_type, e.customer_id, e.amount, e.status, e.event_uuid, "
-            f"e.tags, e.ip, e.day, e.ts FROM {_PHYS} AS e "
-            "WHERE e.order_id IN ($1, 4, 7) AND e.event_type = 'shipped' ORDER BY e.order_id",
-            [2],
+            duck(
+                "SELECT e.order_id, e.event_type, e.customer_id, e.amount, e.status, e.event_uuid, "
+                f"e.tags, e.ip, e.day, e.ts FROM {_PHYS} AS e "
+                "WHERE e.order_id IN ($1, 4, 7) AND e.event_type = 'shipped' ORDER BY e.order_id",
+                [2],
+            ),
         )
         assert res.rows == [
             (
@@ -163,15 +166,19 @@ async def test_live_read_types_projection_and_pushdown(seeded):
         password = os.environ["CLICKHOUSE_PASSWORD"]
         assert password not in query
 
-        table = rt.run_arrow(f"SELECT count(*) AS n FROM {_PHYS} WHERE status = 'done'")
+        table = rt.run_arrow(duck(f"SELECT count(*) AS n FROM {_PHYS} WHERE status = 'done'"))
         assert table.column("n").to_pylist() == [50000]
-        schema, batches = rt.run_arrow_stream(f"SELECT order_id FROM {_PHYS} WHERE order_id < 10")
+        schema, batches = rt.run_arrow_stream(
+            duck(f"SELECT order_id FROM {_PHYS} WHERE order_id < 10")
+        )
         assert sum(b.num_rows for b in batches) == 10
         shape = rt.describe_sync(
-            f"SELECT order_id, event_uuid FROM {_PHYS} WHERE order_id = $1", [1]
+            duck(f"SELECT order_id, event_uuid FROM {_PHYS} WHERE order_id = $1", [1])
         )
         assert shape.column_types == ["UBIGINT", "UUID"]
-        stream = rt.run_sync(f"SELECT day FROM {_PHYS} WHERE day = '2026-01-02' AND order_id < 3")
+        stream = rt.run_sync(
+            duck(f"SELECT day FROM {_PHYS} WHERE day = '2026-01-02' AND order_id < 3")
+        )
         assert stream.rows == [(datetime.date(2026, 1, 2),)] * 3
     finally:
         rt.close()
@@ -203,7 +210,9 @@ def test_request_deadline_bounds_an_unpredicated_download(seeded):
         started = time.monotonic()
         with request_deadline.within(2.0):
             with pytest.raises(TimeoutError):
-                rt.run_sync('SELECT count(*) FROM "ch_http_src"."default"."itest_duckdb_http_slow"')
+                rt.run_sync(
+                    duck('SELECT count(*) FROM "ch_http_src"."default"."itest_duckdb_http_slow"')
+                )
         assert time.monotonic() - started < 10
     finally:
         rt.close()

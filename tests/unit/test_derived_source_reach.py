@@ -87,7 +87,8 @@ def test_a_masked_read_of_a_derived_table_governs_on_duckdb(monkeypatch):
     """The demo walks' failing stack: a masked column of a derived view, governed on DuckDB."""
     from provisa.compiler.rls import RLSContext
     from provisa.compiler.sql_gen import CompilationContext, TableMeta
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
     from provisa.security.masking import MaskingRule, MaskType
 
     role = {"id": "analyst", "domain_access": ["*"], "capabilities": ["query_development"]}

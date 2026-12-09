@@ -214,6 +214,11 @@ def _duckdb_runtime(rows: list[list[float] | None]):
     runtime._store_relation_lock = __import__("threading").Lock()
     # the embedded store file, read through a per-statement copy (REQ-1999: MotherDuck's is not)
     runtime._attached_store_dsn = "duckdb:///store.duckdb"
+    runtime._unreachable = {}  # no source set aside as unreachable
+    runtime._dbx_relations = {}  # no in-place Databricks table
+    runtime._dbx_lock = __import__("threading").Lock()
+    runtime._ch_relations = {}  # no ClickHouse table read over HTTP
+    runtime._ch_lock = __import__("threading").Lock()
     runtime._store_broker = _Broker(
         pa.table(
             {
@@ -251,9 +256,16 @@ def _left_exact(sql: str) -> bool:
 
 
 def _duckdb_search(runtime, sql: str):
-    duck = _lower_sql(sqlglot.transpile(sql, read="postgres", write="duckdb")[0], "duckdb")
-    duck = runtime._refresh_store_relations(duck.replace("$1", "?"))
-    return duck, ["[1, 2, 0]"] * duck.count("?")
+    """The text and values the engine's runtime runs ``sql`` (PostgreSQL) as, its store reads
+    renamed to their local copies (``DuckDBFederationRuntime._prepared``)."""
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    written = sqlglot.transpile(sql, read="postgres", write="duckdb")[0]
+    tree = lower(sqlglot.parse_one(written, read="duckdb"), "duckdb")
+    statement = Lowered(tree, "duckdb").bound(DIALECT, ["[1, 2, 0]"])
+    text, params, _ = runtime._prepared(statement, deadline_s=None)
+    return text, params
 
 
 def test_the_engine_indexes_its_copy_of_a_replica_and_a_top_k_search_reads_the_index():
@@ -271,22 +283,24 @@ def test_the_engine_indexes_its_copy_of_a_replica_and_a_top_k_search_reads_the_i
 
 def test_a_copy_outside_the_replicas_schema_is_not_indexed():
     runtime = _duckdb_runtime(_rows(20))
-    runtime._refresh_store_relations('SELECT * FROM "mat_store"."org_acme_mv"."docs"')
+    runtime._stored_reads(sqlglot.parse_one('SELECT * FROM "mat_store"."org_acme_mv"."docs"'))
     indexes = runtime._con.execute("SELECT count(*) FROM duckdb_indexes()").fetchone()
     assert indexes == (0,)
 
 
 def test_an_empty_replica_is_copied_with_nothing_to_index():
     runtime = _duckdb_runtime([])
-    runtime._refresh_store_relations(f'SELECT * FROM "mat_store"."{_REPLICAS}"."src__public__docs"')
+    runtime._stored_reads(
+        sqlglot.parse_one(f'SELECT * FROM "mat_store"."{_REPLICAS}"."src__public__docs"')
+    )
     assert runtime._con.execute("SELECT count(*) FROM duckdb_indexes()").fetchone() == (0,)
 
 
 def test_vectors_of_two_lengths_in_one_column_fail_the_read():
     runtime = _duckdb_runtime([[1.0, 0.0, 0.0], [1.0, 0.0]])
     with pytest.raises(duckdb.Error):
-        runtime._refresh_store_relations(
-            f'SELECT * FROM "mat_store"."{_REPLICAS}"."src__public__docs"'
+        runtime._stored_reads(
+            sqlglot.parse_one(f'SELECT * FROM "mat_store"."{_REPLICAS}"."src__public__docs"')
         )
 
 

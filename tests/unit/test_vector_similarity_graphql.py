@@ -27,7 +27,8 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.parser import parse_query
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 
 
 def _schema(*, analyst_sees_vec: bool = True, source_type: str = ""):

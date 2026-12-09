@@ -6,7 +6,7 @@ Governato fin dalla prima query.
 
 ---
 
-Provisa è un compilatore e un runtime per costruire il vostro control plane dei dati. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
+Provisa è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in un data fabric neutrale rispetto ai fornitori, on-premise o nel cloud. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
 
 È costruito come si costruisce un sistema operativo. I driver delle sorgenti, dei motori e dei segreti si inseriscono e si sostituiscono senza reinstallare, i command binding rispondono alle chiamate di altri strumenti, e i client si collegano tramite protocolli standard.
 

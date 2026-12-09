@@ -424,6 +424,7 @@
   "tests/integration/test_org_config_export_e2e.py": 70.0,
   "tests/integration/test_org_creator_role_request.py": 0.7,
   "tests/integration/test_org_creator_session_authorized.py": 11.1,
+  "tests/integration/test_org_deletion_e2e.py": 70.0,
   "tests/integration/test_org_demo_data_usable.py": 63.7,
   "tests/integration/test_org_demo_seed_visible.py": 27.6,
   "tests/integration/test_org_email_rule.py": 0.6,

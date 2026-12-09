@@ -18,12 +18,8 @@ import sqlglot.expressions as exp
 
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-    extract_sources,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context, extract_sources
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskType, MaskingRule
 from tests.governed_pg import governed_database
 from tests.helpers import unscoped_role

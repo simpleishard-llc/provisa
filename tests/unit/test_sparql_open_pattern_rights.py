@@ -33,7 +33,8 @@ from tests.sql_text import lower_to_catalog_physical
 from provisa.api.rest.cypher_router import access_violations
 from provisa.compiler.sql_validator import ValidationViolation
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap

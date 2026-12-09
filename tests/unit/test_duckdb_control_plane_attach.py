@@ -12,6 +12,7 @@ and a row the control plane commits is read by the next statement, with no snaps
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 import sqlite3
 import threading
@@ -79,23 +80,23 @@ def test_provisa_admin_catalog_missing_without_attach_raises():
 
 def test_the_control_plane_is_read_under_provisa_admin(control_plane, runtime):
     _register(control_plane, 1, "orders")
-    assert [r[0] for r in runtime.run_sync(_REGISTERED).rows] == ["orders"]
+    assert [r[0] for r in runtime.run_sync(duck(_REGISTERED)).rows] == ["orders"]
     # every table of the org's schema, not a hand-picked list
-    assert runtime.run_sync('SELECT id FROM "provisa_admin"."org_default"."sources"').rows == [
-        ("s1",)
-    ]
+    assert runtime.run_sync(
+        duck('SELECT id FROM "provisa_admin"."org_default"."sources"')
+    ).rows == [("s1",)]
 
 
 def test_a_row_committed_after_the_attach_is_read_by_the_next_statement(control_plane, runtime):
     _register(control_plane, 1, "orders")
-    assert [r[0] for r in runtime.run_sync(_REGISTERED).rows] == ["orders"]
+    assert [r[0] for r in runtime.run_sync(duck(_REGISTERED)).rows] == ["orders"]
     _register(control_plane, 2, "pets")
-    assert sorted(r[0] for r in runtime.run_sync(_REGISTERED).rows) == ["orders", "pets"]
+    assert sorted(r[0] for r in runtime.run_sync(duck(_REGISTERED)).rows) == ["orders", "pets"]
 
 
 def test_attaching_again_is_a_no_op(control_plane, runtime):
     runtime.attach_control_plane(libpq_dsn(control_plane.org().engine.url))
-    assert runtime.run_sync(_REGISTERED).rows == []
+    assert runtime.run_sync(duck(_REGISTERED)).rows == []
 
 
 def test_a_schema_the_control_plane_creates_after_a_read_is_read_after_the_next_walk(
@@ -105,7 +106,7 @@ def test_a_schema_the_control_plane_creates_after_a_read_is_read_after_the_next_
     schema created since (a later org's ``org_<id>``) is not there until the cache is cleared. The
     registry walk that attaches the control plane clears it when it is attached already."""
     _register(control_plane, 1, "orders")
-    assert [r[0] for r in runtime.run_sync(_REGISTERED).rows] == ["orders"]
+    assert [r[0] for r in runtime.run_sync(duck(_REGISTERED)).rows] == ["orders"]
 
     async def _late_schema() -> None:
         async with control_plane.org().acquire() as conn:
@@ -115,7 +116,7 @@ def test_a_schema_the_control_plane_creates_after_a_read_is_read_after_the_next_
 
     asyncio.run(_late_schema())
     runtime.attach_control_plane(libpq_dsn(control_plane.org().engine.url))
-    assert runtime.run_sync('SELECT x FROM "provisa_admin"."org_late"."t"').rows == [(1,)]
+    assert runtime.run_sync(duck('SELECT x FROM "provisa_admin"."org_late"."t"')).rows == [(1,)]
 
 
 def test_the_attach_is_read_only(runtime):
@@ -139,7 +140,7 @@ def test_concurrent_queries_never_steal_each_others_results(control_plane, runti
         loop = asyncio.new_event_loop()
         try:
             while not stop.is_set():
-                rows = loop.run_until_complete(runtime.run(sql)).rows
+                rows = loop.run_until_complete(runtime.run(duck(sql))).rows
                 if len(rows) != expected:
                     wrong.append(f"{sql[:40]}: {len(rows)} rows")
         except Exception as exc:
@@ -204,7 +205,7 @@ def test_a_source_named_under_provisa_admin_is_refused(control_plane, tmp_path):
         rt.attach_control_plane(libpq_dsn(control_plane.org().engine.url))
         rt.drop_source("inquiries-sqlite")
         _register(control_plane, 1, "orders")
-        assert [r[0] for r in rt.run_sync(_REGISTERED).rows] == ["orders"]
+        assert [r[0] for r in rt.run_sync(duck(_REGISTERED)).rows] == ["orders"]
     finally:
         rt.close()
 
@@ -215,7 +216,7 @@ def test_a_detached_control_plane_is_attached_again(control_plane, runtime):
     runtime._con.execute('DETACH "provisa_admin"')
     runtime.attach_control_plane(libpq_dsn(control_plane.org().engine.url))
     _register(control_plane, 1, "orders")
-    assert [r[0] for r in runtime.run_sync(_REGISTERED).rows] == ["orders"]
+    assert [r[0] for r in runtime.run_sync(duck(_REGISTERED)).rows] == ["orders"]
 
 
 def test_another_database_under_the_control_planes_name_is_refused(control_plane):

@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "Um alvo logístico tem dois valores; '{{target}}' tem {{values}}",
       "too_few_groups": "compare precisa de dois ou mais grupos de '{{group}}' com um valor de '{{value}}'",
       "group_too_small": "Cada grupo precisa de 2 ou mais valores; {{groups}} tem menos"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} não tem nenhuma função com a capacidade metric_owner, portanto não pode ser nomeado proprietário da métrica {{metric}}. Atribua-lhe primeiro uma função assim.",
+      "owners_change_refused": "Somente um administrador da organização ou um proprietário atual da métrica {{metric}} pode alterar os proprietários dela.",
+      "edit_refused": "Somente um administrador da organização ou um proprietário da métrica {{metric}} pode editá-la ou retirá-la."
     }
   }
 }

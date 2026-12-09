@@ -20,10 +20,15 @@ carries its name, so nothing collides). A replicated table naming no region is b
 regions. Then:
 
 * it names ``eu``: the copy us built goes from us's store (retired, then dropped after the grace),
-  eu's stays and answers; a read on us is answered from eu's replica in place and builds no copy
-  there;
+  eu's stays and answers; a read on us requests the replica made for us in eu's store, eu's
+  coordinator alone builds it, the read waits for it and is answered from it in place, and no copy
+  is built in us's store (REQ-1921, 2026-12-07: a calling region reads its own named replica,
+  built in the home region);
 * it names ``us``: the copy eu built goes from eu's store, us builds its own and answers, and a
-  read on eu is answered from us's replica the same way.
+  read on eu is answered from the replica made for eu in us's store the same way.
+
+A read that finds its replica unbuilt waits for the build as any replicated read does (REQ-2224):
+the table's read wait, in place of the short request timeout, is how long the read waits.
 
 The table's region is written in the model store as the operator's change; the write advances
 the model stamp, so every node reloads.
@@ -52,6 +57,8 @@ from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _SourceAndEngine,
 )
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _NAME = "region_retire"
@@ -63,6 +70,10 @@ def _replica(region: str) -> str:
 
 
 _RELOAD_S, _TIMEOUT_S = 0.5, 3
+#: REQ-2224: how long a read waits for its replica's build, in place of the request timeout. A read
+#: from the region that is not the table's home requests the replica made for it in the home
+#: region and waits for that build (REQ-1921); the request timeout alone is shorter than a build.
+_READ_WAIT_S = 90
 _ID_AMOUNT = [(i, amount) for i, amount, _note in _ROWS]
 _MASTER_KEY = base64.b64encode(os.urandom(32)).decode()
 
@@ -223,7 +234,7 @@ def _read(srv) -> list[tuple]:
         f"{srv.base_url}/data/graphql",
         json={"query": "{ orders { id amount } }"},
         headers={"X-Provisa-Role": _ROLE},
-        timeout=srv.request_timeout + 10,
+        timeout=_READ_WAIT_S + 10,
     )
     assert response.status_code == 200, response.text
     assert "errors" not in response.json(), response.text
@@ -256,14 +267,14 @@ def test_a_copy_in_a_region_no_longer_its_tables_home_is_retired_and_dropped(sta
             _mutate(
                 eu,
                 'createSource(input: {id: "src", type: "postgresql", host: "127.0.0.1", '
-                f'port: {stack.pg.source_port}, database: "shop", username: "provisa", '
-                'password: "provisa"})',
+                f'port: {stack.pg.source_port}, database: "shop", username: "{source_login.USER}", '
+                f'password: "{source_login.password()}"}})',
             )
             _mutate(
                 eu,
                 # No region: chosen explicitly (left out, a new table starts in the connected one).
                 'registerTable(input: {sourceId: "src", domainId: "shop", schemaName: "public", '
-                'tableName: "orders", region: null, columns: ['
+                f'tableName: "orders", region: null, readWait: {_READ_WAIT_S}, columns: ['
                 '{name: "id", visibleTo: ["org_admin"], dataType: "integer", isPrimaryKey: true}, '
                 '{name: "amount", visibleTo: ["org_admin"], dataType: "double"}]})',
             )
@@ -279,8 +290,9 @@ def test_a_copy_in_a_region_no_longer_its_tables_home_is_retired_and_dropped(sta
                     what=f"{region}'s copy",
                 )
 
-            # The table names eu: us's copy goes, eu's stays; eu answers, and us answers from
-            # eu's replica in place, building no copy of its own for the read.
+            # The table names eu: us's copy goes, eu's stays; eu answers, and us's read waits for
+            # the replica made for us in eu's store and is answered from it in place: no copy is
+            # built in us's store for the read.
             stack.set_region("eu")
             _wait(lambda: stack.replica_rows("us") is None, seconds=90, what="us's copy dropped")
             assert stack.replica_rows("eu") == len(_ROWS)
@@ -289,8 +301,8 @@ def test_a_copy_in_a_region_no_longer_its_tables_home_is_retired_and_dropped(sta
             time.sleep(2 * _RELOAD_S + 2)  # a build the read asked for would have started
             assert stack.replica_rows("us") is None
 
-            # It moves to us: eu's copy goes, us builds its own; us answers, and eu answers from
-            # us's replica in place.
+            # It moves to us: eu's copy goes, us builds its own; us answers, and eu's read waits
+            # for the replica made for eu in us's store and is answered from it in place.
             stack.set_region("us")
             _wait(lambda: stack.replica_rows("eu") is None, seconds=90, what="eu's copy dropped")
             _wait(lambda: stack.replica_rows("us") == len(_ROWS), seconds=90, what="us's new copy")

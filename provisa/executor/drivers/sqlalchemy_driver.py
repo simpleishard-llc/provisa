@@ -57,20 +57,6 @@ def _run_on(conn: Any, executable: Any, bind: dict[str, Any]) -> Any:  # noqa: A
     return conn.execute(executable, bind)
 
 
-def _writes(sql: str) -> bool:
-    """Whether ``sql`` changes the database: anything but a query, EXPLAIN or PRAGMA."""
-    import sqlglot
-    from sqlglot import exp
-
-    reads = (exp.Query, exp.Pragma, exp.Describe, exp.Show)
-    return any(
-        statement is not None
-        and not isinstance(statement, reads)
-        and not (isinstance(statement, exp.Command) and statement.name.upper() == "EXPLAIN")
-        for statement in sqlglot.parse(sql, read="sqlite")
-    )
-
-
 class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
     """A DirectDriver backed by a synchronous SQLAlchemy engine, offloaded to threads.
 
@@ -128,7 +114,7 @@ class SQLAlchemyDriver(DirectDriver):  # REQ-229, REQ-550
         engine = self._engine
         assert engine is not None
         executable, bind = _executable(statement, self.bind_style)
-        if self._drivername.startswith("sqlite") and _writes(statement.text):
+        if self._drivername.startswith("sqlite") and statement.writes:
             return self._write_sqlite(executable, bind)
         with engine.begin() as conn:  # begin() commits on success, rolls back on error
             result = _run_on(conn, executable, bind)

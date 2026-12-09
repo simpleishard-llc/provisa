@@ -34,6 +34,7 @@ from provisa.core.paging import (
     paging_row,
     stored_paging,
 )
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import api_endpoints, registered_tables, sources
 
 
@@ -124,11 +125,7 @@ async def save_table_paging(
             "is registered; register the table again to read its rows from elsewhere",
         )
     stored = paging_row(pagination)
-    await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == table_id)
-        .values(pagination=stored)
-    )
+    await table_repo.update_values(conn, table_id, {"pagination": stored})
     if pagination is None or pagination.is_endpoint:
         # The REST endpoint's copy: its row, and the endpoint this process serves it from.
         await conn.execute_core(

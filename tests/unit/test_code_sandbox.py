@@ -317,14 +317,12 @@ def test_the_launcher_refuses_to_run_what_it_could_not_confine(monkeypatch, caps
 def test_the_macos_profile_denies_all_but_what_the_worker_needs(tmp_path):
     runtime = tmp_path / "rt" / "bin" / "node"
     code = tmp_path / "code"
-    sock = tmp_path / "s" / "worker.sock"
-    text = macos_sandbox.profile(
-        executable=runtime, read=[code], socket_path=sock, proxy_port=40123
-    )
+    text = macos_sandbox.profile(executable=runtime, read=[code], proxy_port=40123)
     assert text.startswith("(version 1)\n(deny default)\n")
     assert f'(allow process-exec (literal "{runtime.resolve()}"))' in text
     assert f'(subpath "{code.resolve()}")' in text
-    assert f'(path-literal "{sock.resolve()}")' in text
+    # REQ-2323: its worker's connections are inherited, so it connects to no socket file.
+    assert "unix-socket" not in text and "path-literal" not in text
     assert '(remote ip "localhost:40123")' in text
     assert "file-write*" not in text  # writes: /dev/null only, by file-write-data
     assert str(Path.home()) not in text.replace(str(tmp_path), "")
@@ -353,7 +351,6 @@ def test_on_linux_the_host_inherits_its_socket_and_starts_through_the_launcher(
         egress=["api.example.test"],
         table_reads="pgwire",
     )
-    assert command.inherit_socket
     argv = command.argv_for("fd:5")
     assert argv[:3] == [sys.executable, "-I", lx.__file__]
     assert argv[argv.index("--") + 1 :] == _host("fd:5")
@@ -364,7 +361,7 @@ def test_on_linux_the_host_inherits_its_socket_and_starts_through_the_launcher(
     assert reads == [str(tmp_path), "/rt/bin", "/nix/store/a-rt"]
 
 
-def test_on_macos_the_host_starts_under_sandbox_exec(monkeypatch, tmp_path):
+def test_on_macos_the_host_inherits_its_socket_and_starts_under_sandbox_exec(monkeypatch, tmp_path):
     monkeypatch.setattr(sandbox.platform, "system", lambda: "Darwin")
     monkeypatch.setattr(macos_sandbox, "SANDBOX_EXEC", Path(sys.executable))  # present
     command = sandbox.sandboxed(
@@ -376,10 +373,10 @@ def test_on_macos_the_host_starts_under_sandbox_exec(monkeypatch, tmp_path):
         egress=[],
         table_reads="pgwire",
     )
-    assert not command.inherit_socket
-    argv = command.argv_for(str(tmp_path / "s" / "worker.sock"))
+    argv = command.argv_for("fd:5")
     assert argv[0] == sys.executable and argv[1] == "-p"
-    assert argv[3:] == _host(str(tmp_path / "s" / "worker.sock"))
+    assert argv[3:] == _host("fd:5")
+    assert "unix-socket" not in argv[2]  # REQ-2323: no socket file to reach
 
 
 def test_a_platform_with_no_sandbox_refuses_a_code_source_by_name(monkeypatch, tmp_path):
@@ -427,13 +424,13 @@ def _runs(text: str) -> list[str]:
 
 def test_a_framework_python_may_run_only_itself_and_the_program_it_re_executes(tmp_path):
     venv, real = _framework(tmp_path, app=True)
-    text = macos_sandbox.profile(executable=venv, read=[], socket_path=None, proxy_port=1)
+    text = macos_sandbox.profile(executable=venv, read=[], proxy_port=1)
     assert _runs(text) == [str(venv.resolve()), str(real.resolve())]
 
 
 def test_a_framework_with_no_python_app_adds_nothing_to_run(tmp_path):
     venv, _ = _framework(tmp_path, app=False)
-    text = macos_sandbox.profile(executable=venv, read=[], socket_path=None, proxy_port=1)
+    text = macos_sandbox.profile(executable=venv, read=[], proxy_port=1)
     assert _runs(text) == [str(venv.resolve())]
 
 
@@ -445,5 +442,5 @@ def test_any_other_runtime_may_run_only_itself(tmp_path):
     app = tmp_path / "rt" / "Resources/Python.app/Contents/MacOS/Python"
     app.parent.mkdir(parents=True)
     app.write_text("")
-    text = macos_sandbox.profile(executable=node, read=[], socket_path=None, proxy_port=1)
+    text = macos_sandbox.profile(executable=node, read=[], proxy_port=1)
     assert _runs(text) == [str(node.resolve())]

@@ -365,9 +365,9 @@ async def _store_spec(conn: Any, reg: dict, table_name: str, entry: dict) -> Non
     specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
     specs[table_name] = spec
     mapping[TABLE_SPECS_KEY] = specs
-    await conn.execute_core(
-        sources.update().where(sources.c.id == reg["source_id"]).values(mapping=mapping)
-    )
+    from provisa.core.repositories import source as source_repo
+
+    await source_repo.update_values(conn, reg["source_id"], {"mapping": mapping})
 
 
 # A table being registered, from the step that resolves its columns to the transaction that
@@ -467,9 +467,9 @@ async def stored_key_fetches(state: Any, source_id: str, table_name: str) -> dic
             specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
             specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: entry[BY_KEYS]}
             mapping[TABLE_SPECS_KEY] = specs
-            await conn.execute_core(
-                sources.update().where(sources.c.id == source_id).values(mapping=mapping)
-            )
+            from provisa.core.repositories import source as source_repo
+
+            await source_repo.update_values(conn, source_id, {"mapping": mapping})
     return entry[BY_KEYS]
 
 
@@ -540,8 +540,7 @@ async def _store_taking_its_column(
     objects refer to is not taken: ``ColumnDropRefused`` names them, and nothing is stored."""
     from provisa.core.models import Cardinality, Relationship
     from provisa.core.repositories import relationship as rel_repo
-    from provisa.core.repositories.integrity import column_dependents
-    from provisa.core.repositories.table import ColumnDropRefused
+    from provisa.core.repositories import table as table_repo
 
     column = apply_sql_name(via)
     table_id = (
@@ -553,14 +552,7 @@ async def _store_taking_its_column(
             )
         )
     ).scalar_one()
-    dependents = await column_dependents(conn, table_id, column)
-    if dependents:
-        raise ColumnDropRefused(source["sql_name"], {column: dependents})
-    await conn.execute_core(
-        table_columns.delete().where(
-            table_columns.c.table_id == table_id, table_columns.c.column_name == column
-        )
-    )
+    await table_repo.drop_column(conn, table_id, column, source["sql_name"])
     await rel_repo.upsert(
         conn,
         Relationship(

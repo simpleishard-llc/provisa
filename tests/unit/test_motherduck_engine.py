@@ -16,6 +16,7 @@ statements; its URL's token is a credential the settings surfaces never return."
 
 from __future__ import annotations
 
+import sqlglot
 from types import SimpleNamespace
 
 import duckdb
@@ -112,8 +113,8 @@ def test_the_store_is_attached_on_the_engine_connection_once_it_is_signed_in(run
 def test_a_motherduck_store_is_written_through_the_broker_and_read_in_place(runtime):
     runtime.ensure_materialize_attached()
     assert runtime._store_is_duckdb() and not runtime._store_is_file()  # noqa: SLF001
-    sql = 'SELECT * FROM mat_store."replicas"."orders"'
-    assert runtime._refresh_store_relations(sql) == sql  # noqa: SLF001
+    tree = sqlglot.parse_one('SELECT * FROM mat_store."replicas"."orders"', read="duckdb")
+    assert runtime._stored_reads(tree) is False  # noqa: SLF001
 
 
 def test_a_source_of_another_account_is_refused_on_a_motherduck_store_engine(runtime):

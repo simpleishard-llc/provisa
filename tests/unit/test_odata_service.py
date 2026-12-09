@@ -63,7 +63,8 @@ from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
 from tests.sql_text import entry_parts, lower_to_catalog_physical
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.core.limits import http_transport_for_path
 from provisa.fakes import digest as digest_mod
 from provisa.fakes.duckdb_functions import register

@@ -16,6 +16,7 @@ ignored, and a failed attach is an error -- never a detour through the row cache
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 from types import SimpleNamespace
 
@@ -174,7 +175,7 @@ def test_a_failed_attach_is_an_error_not_a_row_cache_detour(registry):
     with pytest.raises(duckdb.Error, match="Unable to open database"):
         rt.attach_source(src)
     with pytest.raises(duckdb.Error, match="Unable to open database"):
-        asyncio.run(rt.run("SELECT * FROM main.t"))
+        asyncio.run(rt.run(duck("SELECT * FROM main.t")))
 
 
 class _FailingProbe(_NoEngineCalls):

@@ -17,6 +17,7 @@ column rules are not exercised here."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 from typing import Any
 
 import sqlglot
@@ -277,7 +278,7 @@ class Plane:
         if self._runtime is None:
             self._runtime = DuckDBFederationRuntime()
         try:
-            answer = self._runtime.run_sync(transpile_to_duckdb(addressed, generated=False), None)
+            answer = self._runtime.run_sync(duck(transpile_to_duckdb(addressed, generated=False)))
         except Exception as exc:
             answered = from_engine(exc)
             if answered is not None:

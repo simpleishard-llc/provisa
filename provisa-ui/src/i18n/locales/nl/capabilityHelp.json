@@ -44,6 +44,7 @@
     "no_aggregations": "Deze rol geen aggregatiequery's laten uitvoeren.",
     "data_residency": "Instellen waar de gegevens van een tabel, bron of gematerialiseerde view staan, voor de vermelde regio's.",
     "notHeldByParent": "Geen enkele ouder van deze rol heeft dit recht.",
-    "domainNotHeldByParent": "Geen enkele ouder van deze rol bereikt dit domein."
+    "domainNotHeldByParent": "Geen enkele ouder van deze rol bereikt dit domein.",
+    "metric_owner": "Metrics bezitten: ze bewerken of buiten gebruik stellen, zolang ook het bewerkrecht geldt in elk domein dat ze lezen, en het eigendom overdragen."
   }
 }

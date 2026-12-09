@@ -17,12 +17,11 @@ that built it. Either way it ends with the image's reference and the compose ser
 (:func:`provisa.codesource.image_build.compose_snippet`).
 """
 
-# Requirements: REQ-2098
+# Requirements: REQ-2098, REQ-2323
 from __future__ import annotations
 
 import asyncio
 import socket
-import tempfile
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -193,7 +192,10 @@ async def _run(source: Any, config: Any, ctx: Any, arch: str, registry: Any, bui
     from provisa.codesource.source import _code_reference, _lockfile, prepare
     from provisa.core.demo_bundles import running_provisa
 
-    workdir = Path(tempfile.mkdtemp(prefix="provisa-image-", dir=_work_root(ctx)))
+    from provisa.core import org_files
+
+    # REQ-2323: the build's working files are the org's, in its folder's temporary directory.
+    workdir = Path(org_files.mkdtemp("provisa-image-", ctx.org_id))
     try:
         prepared = await prepare(source.id, source.type.value, source.mapping, ctx)
         plan = image_build.Plan(
@@ -226,8 +228,8 @@ async def _run(source: Any, config: Any, ctx: Any, arch: str, registry: Any, bui
                 digest=digest,
             )
         else:
-            out = _work_root(ctx) / "archives" / f"{build_id}.tar"
-            out.parent.mkdir(parents=True, exist_ok=True)
+            # Kept on this node for download (the row names it), in the org's own subtree.
+            out = org_files.node_path("image-archives", org_id=ctx.org_id) / f"{build_id}.tar"
             ref = f"{built.repository}:{built.tag}"
             await asyncio.to_thread(oci.docker_archive, built.image, ref, out)
             await _finish(
@@ -241,12 +243,6 @@ async def _run(source: Any, config: Any, ctx: Any, arch: str, registry: Any, bui
         await _finish(build_id, status=FAILED, error=f"{type(exc).__name__}: {exc}")
     finally:
         image_build.clean(workdir)
-
-
-def _work_root(ctx: Any) -> Path:
-    root = Path(ctx.cache_root) / "oci" / "work"
-    root.mkdir(parents=True, exist_ok=True)
-    return root
 
 
 def _ca_file(registry: Any, workdir: Path) -> str | bool:

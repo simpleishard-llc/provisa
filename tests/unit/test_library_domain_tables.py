@@ -36,7 +36,7 @@ from provisa.api.errors import ApiError
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.core.schema_org import domains, registered_tables, sources
-from provisa.compiler.view_expand import statement_tree
+from tests.sql_text import statement_tree
 from provisa.mv.view_read import statement_as_read
 from tests.sql_text import semantic_statement
 from provisa.reference_library import domain_tables, library
@@ -558,6 +558,7 @@ def registered(api, monkeypatch):
     from provisa.mv.registry import MVRegistry
 
     monkeypatch.setattr(app_rebuild, "compile_view_sql_to_physical", lambda sql, ctx: sql)
+    monkeypatch.setattr(app_rebuild, "lower_mv_to_physical", lambda mv, ctx: None)
 
     async def _register() -> Any:
         # The state the library calls set (``_rights``), given what a build reads and writes.

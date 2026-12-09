@@ -29,6 +29,8 @@
     "cypherOverHttp": "基于 HTTP 的 Cypher",
     "mvRefreshLoop": "物化视图刷新循环",
     "stopped": "已停止",
-    "copyUrl": "复制 URL"
+    "copyUrl": "复制 URL",
+    "singleAdminTitle": "仅有一名平台管理员",
+    "singleAdminBody": "如果该账户无法访问，只有拥有主机访问权限的运维人员才能恢复管理。请添加第二名：先邀请其加入根组织，再在其中为其分配 platform_admin。"
   }
 }

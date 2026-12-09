@@ -20,7 +20,8 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.core.db import SEEDED_ROLE_IDS, STANDARD_ROLE_RIGHTS, STANDARD_ROLES
 from provisa.core.models import Role, Table, WriteGrant

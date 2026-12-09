@@ -15,7 +15,7 @@ registry and checked against the lock, as for an install on the server; nothing 
 and no runtime, goes into the image. The front end runs on the Python every image without one of
 its own carries."""
 
-# Requirements: REQ-2098, REQ-2227
+# Requirements: REQ-2098, REQ-2227, REQ-2323
 from __future__ import annotations
 
 import tempfile
@@ -50,7 +50,8 @@ def layers(
     machine = static_target("", arch)
     toolchain = ensure_toolchain(plan.cache_root, [machine])
     binary = workdir / "rust-host" / "host"
-    with tempfile.TemporaryDirectory(prefix="provisa-image-rust-") as scratch:
+    # The build's own scratch, in its working directory (REQ-2323).
+    with tempfile.TemporaryDirectory(prefix="provisa-image-rust-", dir=workdir) as scratch:
         setup = registry_setup(plan.registries, Path(scratch))
         reader = ensure_reader(toolchain, plan.cache_root, setup.args, setup.env)
     install_host(

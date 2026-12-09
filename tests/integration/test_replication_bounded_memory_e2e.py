@@ -44,6 +44,8 @@ from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _SourceAndEngine,
 )
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _COLUMNS = [f"c{i:02d}" for i in range(25)]
@@ -78,8 +80,8 @@ def _config(pg: _SourceAndEngine) -> dict:
                 "host": "127.0.0.1",
                 "port": pg.source_port,
                 "database": "shop",
-                "username": "provisa",
-                "password": "provisa",
+                "username": source_login.USER,
+                "password": source_login.password(),
                 "replicate": 0,
                 "cache_ttl": 300,
             }

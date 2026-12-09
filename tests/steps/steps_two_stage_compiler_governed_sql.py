@@ -12,10 +12,8 @@ import pytest
 import sqlglot
 from pytest_bdd import given, when, then, scenarios
 
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-)
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 
 
