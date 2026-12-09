@@ -59,6 +59,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess  # nosec B404 - argv-list gh invocations only, never shell=True
 import sys
 from pathlib import Path
@@ -116,6 +117,8 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Each code commit of a release since its suites last ran, mapped to the targeted runs that
 #: proved it: ``{"commits": {<sha>: {"tested_sha": <sha>, "runs": [<id>...], "reason": <text>}}}``.
 ACCEPTS_PATH = ".github/release-gate-accepts.json"
+#: A requirement id: a published page never names one (test_no_requirement_ids_in_docs.py).
+_REQUIREMENT_ID = re.compile(r"REQ-\d+")
 #: The branches a release's suites may have run on (REQ-1989): its own and the release it was
 #: started from.
 RELEASE_PREFIX = "release/"
@@ -242,7 +245,17 @@ def release_branches(repo: Path) -> list[str]:
 
 
 def load_accepts(repo: Path) -> dict[str, dict]:
-    return json.loads((repo / ACCEPTS_PATH).read_text())["commits"]
+    """The accepts record's commits. Each reason is pasted into the published release notes, and a
+    published page never names a requirement id, so an entry whose reason names one is refused."""
+    commits = json.loads((repo / ACCEPTS_PATH).read_text())["commits"]
+    for commit, entry in commits.items():
+        found = _REQUIREMENT_ID.search(entry["reason"])
+        if found:
+            raise ValueError(
+                f"{ACCEPTS_PATH}: the reason of {commit} names {found.group(0)}; release notes"
+                " publish it, so say it in plain terms without a requirement id"
+            )
+    return commits
 
 
 def _is_doc(path: str) -> bool:
