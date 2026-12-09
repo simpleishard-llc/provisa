@@ -22,6 +22,9 @@ An argument is written as any value an equality on the parameter takes: a litera
 ``$N``, a column of another table the statement reads (one call for each distinct value). An
 argument given NULL is not given. A required one that is not given, and a value an equality
 cannot assign, are refused where the table form refuses them.
+
+A read with its table on (``has_table_form``) has no function form in SQL (REQ-1986, ONE FIELD):
+its one SQL form is its table, so a call of it is refused by name, pointing at the table.
 """
 
 # Requirements: REQ-1986
@@ -55,6 +58,13 @@ def has_table_form(command: dict) -> bool:
     ONE FIELD): a source operation returning rows with its table on. It has no command field of
     its own; the table's field is its field, listed as the command under the table's name."""
     return is_operation_function(command) and bool(command.get("exposed_as_table"))
+
+
+def offers_sql_form(command: dict, language: str) -> bool:
+    """Whether ``command`` is called in ``language`` by its command binding. A read with its table
+    on has no SQL function: its one SQL form is its table, each argument bound by equality
+    (REQ-1986, ONE FIELD), so SQL neither lists nor calls it as a function."""
+    return not (language == "sql" and has_table_form(command))
 
 
 def is_base_object_read(command: dict) -> bool:
@@ -132,6 +142,53 @@ def _assigned(name: str, command: dict, call: exp.Anonymous) -> dict[str, exp.Ex
     return given
 
 
+def _table_name(meta: Any) -> str:
+    """``meta``'s table as a statement names it: ``domain.table``."""
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return f"{domain_to_sql_name(meta.domain_id)}.{semantic_table_name(meta)}"
+
+
+def _refuse_table_form(name: str, command: dict, ctx: Any) -> None:
+    """Refuse a call in SQL of a read whose one SQL form is its table (REQ-1986, ONE FIELD),
+    naming the table to read instead and the equality that binds each argument."""
+    from provisa.core.parameters import canonical_name
+
+    meta = returned_table(command, ctx)
+    if meta is None:
+        raise OperationFunctionRefused(
+            f"function {name!r} returns the rows of a table this role does not read"
+        )
+    columns = {canonical_name(f.name): f.column for f in ctx.parameters.get(meta.table_id, ())}
+    bound = " AND ".join(
+        f'"{columns[canonical_name(a["name"])]}" = <{a["name"]}>'
+        for a in command.get("arguments") or []
+        if a.get("name") and canonical_name(a["name"]) in columns
+    )
+    table = _table_name(meta)
+    raise OperationFunctionRefused(
+        f"{name!r} is no SQL function: read its table {table}, each argument bound by equality "
+        f"(SELECT * FROM {table}" + (f" WHERE {bound})" if bound else ")")
+    )
+
+
+def table_read(command: dict, given: list[str], ctx: Any) -> str:
+    """``SELECT * FROM <table> WHERE <parameter> = $1 AND ...``: ``command``'s table, as ``ctx``
+    holds it, with each argument ``given`` bound by equality in order (REQ-1986, ONE FIELD)."""
+    call = exp.Anonymous(
+        this=command["name"],
+        expressions=[
+            exp.Kwarg(
+                this=exp.to_identifier(name, quoted=True),
+                expression=exp.Parameter(this=exp.Literal.number(i + 1)),
+            )
+            for i, name in enumerate(given)
+        ],
+    )
+    return _relation(command["name"], command, call, ctx).sql(dialect="postgres")
+
+
 def _relation(name: str, command: dict, call: exp.Anonymous, ctx: Any) -> exp.Select:
     """The relation a call of ``command`` is: its table, each given argument assigned to its
     parameter by equality."""
@@ -185,6 +242,12 @@ def expand(
 
     role = require_role(getattr(state, "roles"), role_id)
     usable = {n: functions[n] for n in named if command_reachable(functions[n], role)}
+    # REQ-1986, ONE FIELD: a read with its table on has no SQL function. A call of it anywhere in
+    # the statement is refused by name, pointing at the table; it is never rewritten.
+    for node in tree.find_all(exp.Anonymous):
+        command = usable.get(node.name.lower())
+        if command is not None and has_table_form(command):
+            _refuse_table_form(node.name, command, getattr(state, "contexts")[role_id])
     calls = [
         table
         for table in tree.find_all(exp.Table)

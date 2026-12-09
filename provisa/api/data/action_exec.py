@@ -202,6 +202,7 @@ def usable_commands(
     assigned to it, in a domain it reaches, and offered in the language. A surface that
     recognizes a command by its name in the statement (SQL, Cypher) recognizes only these, so a
     command the role may not use reads exactly like a name that was never registered."""
+    from provisa.compiler.operation_function import offers_sql_form
     from provisa.core.command_bindings import bound
     from provisa.security.mutation_authz import command_reachable
 
@@ -216,7 +217,7 @@ def usable_commands(
             command
             for pool in pools
             for command in pool.values()
-            if command_reachable(command, role)
+            if command_reachable(command, role) and offers_sql_form(command, language)
         ),
         language,
     )
@@ -255,6 +256,7 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
     Flight table catalog; a concrete role filters by ``visible_to`` (empty ``visible_to`` = no
     role), matching the REST/OpenAPI surface.
     """
+    from provisa.compiler.operation_function import offers_sql_form
     from provisa.core.command_bindings import binding_name
     from provisa.core.void_command import is_void
 
@@ -276,7 +278,8 @@ def list_visible_commands(state, role_id: str | None, language: str) -> list[dic
         # REQ-2168: listed by its command binding in the surface's language; one excluded from
         # the language is not listed there.
         called = binding_name(fn, language)
-        if called is None:
+        # REQ-1986, ONE FIELD: a read with its table on is no SQL function; SQL lists its table.
+        if called is None or not offers_sql_form(fn, language):
             continue
         out.append(
             {

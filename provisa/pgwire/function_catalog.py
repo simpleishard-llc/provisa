@@ -71,11 +71,13 @@ def populate_functions(db, state, role_id: str, database: str) -> None:  # REQ-8
         return
     oid = _FN_OID_BASE
     for fn in sorted(_dedupe_functions(fns), key=lambda f: f.get("name") or ""):
-        if not _fn_visible(fn, role_id):
+        from provisa.compiler.operation_function import is_operation_function, offers_sql_form
+
+        # REQ-1986, ONE FIELD: a read with its table on is no SQL function; its table is listed.
+        if not _fn_visible(fn, role_id) or not offers_sql_form(fn, "sql"):
             continue
         name = fn.get("name") or ""
         args = fn.get("arguments") or []
-        from provisa.compiler.operation_function import is_operation_function
 
         # REQ-1986: a source operation's function returns the rows of its table.
         returns_rows = is_operation_function(fn)
