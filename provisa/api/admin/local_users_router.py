@@ -33,7 +33,7 @@ from provisa.core.database import Database
 from provisa.core.schema_admin import local_users
 from provisa.core.org_membership import SELF_ROLE_CHANGE_MESSAGE, is_self_role_change
 from provisa.core.schema_org import user_role_assignments
-from provisa.security.rights import PLATFORM_ADMIN_ROLE, Capability
+from provisa.security.rights import Capability, is_control_plane_role
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
@@ -554,10 +554,14 @@ async def remove_assignment(user_id: str, assignment_id: int, request: Request):
         )
         held_row = held.fetchone()
         if held_row is not None:
-            if held_row[0] == PLATFORM_ADMIN_ROLE and is_root_org(
+            from provisa.api.app import state
+
+            # REQ-2291: revoking platform_admin from its last holder is refused by name. The role
+            # is recognised by the right that makes it platform administration (cross_org), never
+            # by its id (REQ-1337).
+            if is_control_plane_role(held_row[0], state.roles) and is_root_org(
                 getattr(request.state, "active_org_id", None)
             ):
-                # REQ-2291: revoking platform_admin from its last holder is refused by name.
                 await refuse_last_platform_admin(user_id)
             _refuse_platform_role(request, [held_row[0]])
         result = await conn.execute_core(
