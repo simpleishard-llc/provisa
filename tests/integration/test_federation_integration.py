@@ -43,6 +43,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "partner"
@@ -103,6 +105,10 @@ class _Postgres:
                     raise
             time.sleep(1)
         with psycopg.connect(self.url(), autocommit=True) as conn:
+            # REQ-2387: the source signs in as the source login, which this container (also the
+            # app's control plane) does not run db/source_login.sql to create.
+            for statement in source_login.create_statements("provisa", "public"):
+                conn.execute(statement)
             conn.execute(
                 "CREATE TABLE public.orders (id integer PRIMARY KEY, region varchar,"
                 " amount integer, customer varchar, internal_note varchar)"
@@ -155,8 +161,8 @@ def provisa(postgres, tmp_path_factory):
                 "host": "127.0.0.1",
                 "port": postgres.port,
                 "database": "provisa",
-                "username": "provisa",
-                "password": "${env:PG_PASSWORD}",
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         "tables": [
@@ -206,7 +212,6 @@ def provisa(postgres, tmp_path_factory):
         config=str(path),
         control_plane="postgres",
         env={
-            "PG_PASSWORD": "provisa",
             "PLATFORM_DATABASE_URL": control_plane,
             "TENANT_DATABASE_URL": control_plane,
             "PROVISA_MATERIALIZE_URL": postgres.url(),

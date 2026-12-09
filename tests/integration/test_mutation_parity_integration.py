@@ -298,7 +298,7 @@ class TestColumnPresets:
     where it is admitted, never supplied by the statement."""
 
     def test_a_now_preset_sets_the_time_of_the_write(self):
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
 
         governed = apply_governance(
             "INSERT INTO public.orders (id, amount) VALUES (1, 10)",
@@ -307,7 +307,7 @@ class TestColumnPresets:
         assert "updated_at" in governed and "CURRENT_TIMESTAMP" in governed
 
     def test_a_session_preset_reads_the_requests_session_variable(self):
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
 
         governed = apply_governance(
             "INSERT INTO public.orders (id, amount) VALUES (1, 10)",
@@ -317,7 +317,7 @@ class TestColumnPresets:
         assert "'alice'" in governed
 
     def test_a_literal_preset_is_typed_as_its_column(self):
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
 
         governed = apply_governance(
             "INSERT INTO public.orders (id, amount) VALUES (1, 10)",
@@ -328,7 +328,7 @@ class TestColumnPresets:
     def test_a_statement_may_not_supply_a_preset_column(self):
         import pytest as _pytest
 
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
         from provisa.compiler.write_admission import WriteNotAdmitted
 
         with _pytest.raises(WriteNotAdmitted, match="'created_by' is set by"):
@@ -341,7 +341,7 @@ class TestColumnPresets:
     def test_a_compiled_insert_carries_the_preset_once_admitted(self):
         from provisa.compiler.mutation_gen import compile_insert
         from provisa.compiler.sql_gen import CompilationContext
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
 
         field_node = _make_field_node("insertOrders", {"input": {"id": 1, "amount": 50}})
         compiled = compile_insert(field_node, _make_table_meta(), None, CompilationContext())  # type: ignore[arg-type]

@@ -347,30 +347,30 @@ def view_names(
 
 
 def views_read(
-    sql: "str | exp.Expr", view_sql_map: dict[str, str], names: ViewNames | None = None
+    tree: "exp.Expr", view_sql_map: dict[str, str], names: ViewNames | None = None
 ) -> dict[str, str]:
-    """Every view ``sql`` reads, directly or through another view, with its SQL; ``names``, each
-    view's other qualified names (:func:`view_names`). A column named like a view (a shared
-    dimension is named for its column, REQ-413) is not a read of it."""
-    return _views_read_here(sql, view_sql_map, set(), names)
+    """Every view the statement ``tree`` reads, directly or through another view, with its SQL;
+    ``names``, each view's other qualified names (:func:`view_names`). A column named like a view
+    (a shared dimension is named for its column, REQ-413) is not a read of it."""
+    return _views_read_here(tree, view_sql_map, set(), names)
 
 
 def _views_read_here(
-    sql: "str | exp.Expr",
+    tree: "exp.Expr",
     view_sql_map: dict[str, str],
     home_copies: set[str],
     names: ViewNames | None,
 ) -> dict[str, str]:
     """``views_read`` stopping at a view in ``home_copies`` (another region keeps it): what its
     SQL reads is read there."""
-    from provisa.compiler.view_expand import parsed_view, read_views, statement_tree  # noqa: PLC0415
+    from provisa.compiler.view_expand import parsed_view, read_views  # noqa: PLC0415
 
     read: dict[str, str] = {}
-    # A tree is read as it is, never changed here (REQ-913).
-    pending = [statement_tree(sql)]
+    # The statement is read as it is, never changed here (REQ-913).
+    pending = [tree]
     while pending:
-        tree = pending.pop()
-        for view in sorted(read_views(tree, view_sql_map, names=names) - read.keys()):
+        here = pending.pop()
+        for view in sorted(read_views(here, view_sql_map, names=names) - read.keys()):
             read[view] = view_sql_map[view]
             if view not in home_copies:
                 pending.append(parsed_view(view_sql_map[view]))
@@ -432,22 +432,20 @@ def semantic_trees(
     )
 
 
-def expanded_views(marked_sql: "str | exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
-    """The registered tables of the views ``marked_sql`` -- a statement :func:`semantic_trees`
+def expanded_views(marked: "exp.Expr", table_map: Mapping[str, int]) -> tuple[int, ...]:
+    """The registered tables of the views ``marked`` -- a statement :func:`semantic_trees`
     governs -- reads through their expansion, a view nested in another's body among them: each is
     read, though the statement no longer names it (REQ-2099: a relationship whose source is one
     feeds the code table the statement joins). ``table_map``: the reader's, by which governance
     reads the view's registered table. A view no registered table is stored under for the reader
     is no table a relationship names, and is not among them."""
-    from provisa.compiler.view_expand import VIEW_MARK, marked_view, statement_tree  # noqa: PLC0415
-
-    # REQ-913: walk-test -- text that holds no mark expands no view; a tree is walked.
-    if isinstance(marked_sql, str) and VIEW_MARK not in marked_sql:
-        return ()
     import sqlglot.expressions as exp  # noqa: PLC0415
 
+    from provisa.compiler.view_expand import marked_view  # noqa: PLC0415
+
     ids: list[int] = []
-    for sub in statement_tree(marked_sql).find_all(exp.Subquery):
+    # REQ-913: the statement is a tree, walked and never changed.
+    for sub in marked.find_all(exp.Subquery):
         view = marked_view(sub.alias)
         table_id = None if view is None else table_map.get(view)
         if table_id is not None and table_id not in ids:
@@ -485,15 +483,15 @@ def statement_as_read(
 
 
 def _class_bodies(
-    sql: "str | exp.Expr", definitions: dict[str, str], state: Any, gov: "GovernanceContext"
+    tree: "exp.Expr", definitions: dict[str, str], state: Any, gov: "GovernanceContext"
 ) -> dict[str, str]:
-    """``definitions`` with each Class table ``sql`` reads given the body made for this reader
+    """``definitions`` with each Class table ``tree`` reads given the body made for this reader
     (REQ-2163): a branch for each of its tables the reader is served a column of, each column it
     is not served there read as null (provisa.compiler.ontology_classes.reader_tree). Lowered to
     the physical plan as every view's entry is, once per reader's visibility of its tables."""
     classes = getattr(state, "class_tables", None) or {}
     names = view_names(definitions, gov.table_map)
-    read = [view for view in views_read(sql, definitions, names) if view in classes]
+    read = [view for view in views_read(tree, definitions, names) if view in classes]
     if not read:
         return definitions
     from provisa.compiler.ontology_classes import reader_tree  # noqa: PLC0415

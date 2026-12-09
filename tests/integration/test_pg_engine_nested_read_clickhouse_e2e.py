@@ -45,7 +45,8 @@ import sqlglot  # noqa: E402
 
 from provisa.compiler import sql_rewrite  # noqa: E402
 from tests.sql_text import rewrite_semantic_to_physical  # noqa: E402
-from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
+from provisa.compiler.stage2 import build_governance_context  # noqa: E402
+from tests.sql_text import apply_governance  # noqa: E402
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from provisa.transpiler.bind_style import DIALECT  # noqa: E402
 from provisa.transpiler.transpile import lowered_statement  # noqa: E402

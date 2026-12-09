@@ -307,7 +307,7 @@ class TestInsertMutation:
     async def test_mutation_respects_column_preset(self, mut_pool, tenant_db):
         """A write grant's literal preset (REQ-2074) is added to the INSERT where it is admitted,
         and the row lands with it."""
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
         from tests.write_governance import write_governance
 
         async with tenant_db.acquire() as conn:

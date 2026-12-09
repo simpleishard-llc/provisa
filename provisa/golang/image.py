@@ -15,7 +15,7 @@ checked against its go.sum, as for an install on the server; nothing else of the
 runtime, goes into the image. The binary reads the base's certificates; the front end runs on the
 Python every image without one of its own carries."""
 
-# Requirements: REQ-2098, REQ-2200
+# Requirements: REQ-2098, REQ-2200, REQ-2323
 from __future__ import annotations
 
 import tempfile
@@ -53,7 +53,8 @@ def layers(
     gocache = plan.cache_root / "code" / "go-build"
     gocache.mkdir(parents=True, exist_ok=True)
     binary = workdir / "go-host" / "host"
-    with tempfile.TemporaryDirectory(prefix="provisa-image-go-") as scratch:
+    # The build's own scratch, in its working directory (REQ-2323).
+    with tempfile.TemporaryDirectory(prefix="provisa-image-go-", dir=workdir) as scratch:
         env = install_environment(go, root, plan.registries, Path(scratch), gocache)
         env.update(GOOS="linux", GOARCH=arch)
         # Every module the package needs on the image's platform, each checked against go.sum.

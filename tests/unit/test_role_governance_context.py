@@ -37,7 +37,8 @@ from provisa.audit.provenance import enforced_for_request
 from provisa.compiler import stage2
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.fakes.measurement import MEASURING
 from provisa.federation import registry_view
 from provisa.pgwire import governed_plan

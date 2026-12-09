@@ -43734,6 +43734,7 @@
   - provisa-ui/src/components/admin/OrgsTab.tsx
   - provisa-ui/src/pages/TeamPage.tsx
   tests:
+  - tests/integration/test_org_deletion_e2e.py
   - tests/integration/test_org_lifecycle.py
   - provisa-ui/src/__tests__/TeamPageOffboarding.test.tsx
   scenario: 'Given an org with a provisioned schema and members
@@ -43927,6 +43928,7 @@
   - provisa/api/admin/roles_router.py
   - provisa/core/org_membership.py
   tests:
+  - tests/unit/test_platform_admin_recovery_grant.py
   - tests/integration/test_org_lifecycle.py
   scenario: 'Given an org whose only org_admin is unreachable
 
@@ -77102,6 +77104,9 @@
     And a query passing one is rejected by validation
 
     '
+  tests:
+  - tests/unit/test_object_relationship_no_collection_args.py
+
 - id: REQ-452
   status: superseded
   group: 10. UI & Admin Surfaces
@@ -101057,7 +101062,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
     translations, and the opening of docs/architecture.md and its translations. "Data fabric" stays out of the
     home page headline, which targets developers ("connect a, b and c, query in 5 minutes"). Category mapping: the
     closest analyst category is the AI context platform (enterprise context layer); data fabric is the
-    architecture under it; Provisa is not positioned as a converged data management platform.'
+    architecture under it; Provisa is not positioned as a converged data management platform. (Amended 2026-12-09, maintainer: "what''s most interesting is that you build hybrids") The definition is now: Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. This replaces "deployable on-prem or in the cloud" in every place listed above, meta descriptions included; "hybrid", like "data fabric", stays out of the home page headline. A /why/data-fabric page states the target state at a high level: it leads with sovereignty (data and compute stay in their jurisdiction: one model across clusters, a table''s home region builds its replica, readers elsewhere get only the rows their rules allow, a read the home region cannot serve is refused rather than routed elsewhere, every audit record names the region that answered; installs on the customer''s infrastructure with no call home; the org egress rule governs outbound connections; the model, not a vendor catalog or warehouse, holds the meaning, so leaving a provider is configuration); then hybrid placement: each workload placed where it serves best on performance, cost, security and sovereignty, one model keeping the rules the same everywhere; then cost levers (compute runs where the data is, raw data crosses a region once, the cheapest engine that serves each workload, caching and replicas keep repeat reads off the expensive engine, low switching cost). These are levers the customer sets, not an optimizer: the page says Provisa lets you optimize, never that it optimizes for you, and states no cost figure until one is measured on a named demo.'
 
 - id: REQ-2389
   status: proposed
@@ -101069,7 +101074,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Recorded 2026-12-09 (maintainer: "just record it for now", not queued). The reference library
     (REQ-2185) reads more places and keeps more of a document''s structure, borrowing from chonk
-    (github.com/kenstott/chonk, MIT, same author; copied code keeps its notice; chonk is not a dependency).
+    (github.com/kenstott/chonk; the maintainer owns both projects, so its code is borrowed freely into Provisa under Provisa''s licence; chonk is not a dependency: maintainer 2026-12-09 accepted the recommendation to borrow rather than depend, since Provisa''s files source crawler already reads these stores with per-source credentials and the org egress rule, which chonk''s synchronous, environment-credentialed transports bypass).
     Sources: (1) a folder document kind: a root and a glob read through the files source crawler (fsspec and the
     cloud drives, per-source credentials, the org egress rule), each matching file a library document, default
     excluded directories (.git, node_modules and the like); a rescan adds new files, re-indexes changed ones and

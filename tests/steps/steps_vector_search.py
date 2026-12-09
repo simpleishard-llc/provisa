@@ -521,7 +521,8 @@ def assert_native_vector_detection(shared_data):
 
 @given("a query using cosine_similarity(column, query_vector)")
 def cosine_similarity_query(shared_data):
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     gov = GovernanceContext()
     gov.role_id = "analyst"

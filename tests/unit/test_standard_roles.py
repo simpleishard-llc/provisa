@@ -194,6 +194,7 @@ class TestWhatEachHolds:
             "judgment_basis_owner",
             "lineage_report",
             "masking_config",
+            "metric_owner",
             "observability",
             "org_glossary_rw",
             "org_settings",
@@ -209,12 +210,14 @@ class TestWhatEachHolds:
             "write",
         }
 
-    def test_org_admin_holds_the_five_owner_capabilities(self):
+    def test_org_admin_holds_the_six_owner_capabilities(self):
         """REQ-2219 (amended 2026-11-19): with no list, so an org admin owns every object of
-        those kinds; other owners are granted on lists or by the creator's owner row."""
+        those kinds; other owners are granted on lists or by the creator's owner row. REQ-2342:
+        metric_owner among them."""
         owners = {
             "data_product_owner",
             "relationship_owner",
+            "metric_owner",
             "domain_steward",
             "term_owner",
             "judgment_basis_owner",

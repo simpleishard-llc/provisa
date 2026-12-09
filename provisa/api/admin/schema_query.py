@@ -796,12 +796,15 @@ class Query:  # REQ-021, REQ-042
         from provisa.core.repositories import metric as metric_repo
         from provisa.core.repositories import relationship as relationship_repo
         from provisa.core.repositories import table as table_repo
+        from provisa.entitlements.owners import METRICS, fields_of
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
             rows = await metric_repo.list_all(cast("Connection", conn))
             tables = await table_repo.list_all(cast("Connection", conn))
             relationships = await relationship_repo.list_all(cast("Connection", conn))
+            # REQ-2342: the people each metric's Owner field names.
+            owner_fields = await fields_of(cast("Connection", conn), METRICS)
         # REQ-1319: each metric's dimensions, from the model, against every registered metric
         # (a fact's sibling measures are never a dimension).
         models = {
@@ -833,6 +836,7 @@ class Query:  # REQ-021, REQ-042
                         r["name"], r["expression"], r["from_fact"], models, table_domains
                     )
                 ),
+                owners=list(owner_fields[r["name"]].people),
             )
             for r in rows
         ]
@@ -1167,7 +1171,7 @@ class Query:  # REQ-021, REQ-042
         it: the people and the roles with Provisa-held rows naming it (amended 2026-11-23). It is
         read with the right that reads the object's owners elsewhere: a product's on its page
         (data_product_read), a domain's or relationship's in the meta views (catalog_read).
-        ``kind``: data_product, domain or relationship."""
+        ``kind``: data_product, domain, relationship or metric (REQ-2342)."""
         from provisa.entitlements.owners import KINDS_BY_NAME, field_of
 
         _resolve_admin_context(info)
@@ -1311,22 +1315,35 @@ class Query:  # REQ-021, REQ-042
     async def technical_scope(self, info: StrawberryInfo) -> TechnicalScopeType:  # REQ-1375
         """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains, built in and
         tagged, and the tables of one a person took technical off. Pickers leave the domains out
-        of the ontology's pages, and a table's tags show technical through its domain."""
+        of the ontology's pages, and a table's tags show technical through its domain.
+
+        Answered by the domains the caller reaches, the rule tagAssignments reads the technical
+        tags by (REQ-2152): a domain tagged technical, and a removal on a table, only in a domain
+        the caller reaches; the built-in domains are a constant and always answered."""
         from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, technical_domains
 
         _resolve_admin_context(info)
+        scope = catalog_scope(info)
         pool = await _get_pool()
         async with pool.acquire() as conn:
             domains = await technical_domains(cast("Connection", conn))
             removed = (
                 await cast("Connection", conn).execute_core(
-                    select(registered_tables.c.id).where(registered_tables.c.technical_removed)
+                    select(registered_tables.c.id, registered_tables.c.domain_id).where(
+                        registered_tables.c.technical_removed
+                    )
                 )
             ).fetchall()
         return TechnicalScopeType(
-            domains=sorted(domains),
+            domains=sorted(
+                d
+                for d in domains
+                if d in BUILT_IN_TECHNICAL_DOMAINS or scope.lists_domain(d, with_listed_table=False)
+            ),
             built_in_domains=sorted(BUILT_IN_TECHNICAL_DOMAINS),
-            removed_table_ids=sorted(r.id for r in removed),
+            removed_table_ids=sorted(
+                r.id for r in removed if scope.lists_domain(r.domain_id, with_listed_table=False)
+            ),
         )
 
     @strawberry.field

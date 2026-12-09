@@ -27,7 +27,8 @@ import psycopg2
 import pytest
 
 from provisa.compiler import stage2
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.fakes import digest as digest_mod
 from provisa.fakes.digest import digest, fingerprint
 from provisa.fakes.duckdb_functions import fake_method

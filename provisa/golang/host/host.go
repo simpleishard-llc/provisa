@@ -11,13 +11,12 @@
 // The host a Go source's worker runs (REQ-2200): the protocol of every code source
 // (provisa/codesource/worker.py), in Go.
 //
-//	host <socket path | fd:N[,M...]>
+//	host fd:N[,M...]
 //
 // Unlike Node's and Python's hosts, which import the code when they start, this one is compiled
 // with the code's package linked in (provisa/golang/build.py): one static binary per code hash,
-// whose generated exports.go registers each tagged function. It connects to the socket
-// PROVISA_HOST_CONNECTIONS times (or takes the connections it inherited, already connected),
-// says on each which functions it has, and serves every connection's calls until one closes,
+// whose generated exports.go registers each tagged function. It takes the connections it
+// inherited, already connected (REQ-2323: no socket file anywhere), says on each which functions it has, and serves every connection's calls until one closes,
 // when it exits. Each call runs on a goroutine of its own, with a context cancelled when Provisa
 // cancels the call: a function that takes a context.Context first is given it.
 //
@@ -45,8 +44,7 @@ import (
 const protocol = 5
 
 const (
-	connectionsEnv = "PROVISA_HOST_CONNECTIONS"
-	codeHashEnv    = "PROVISA_CODE_HASH"
+	codeHashEnv = "PROVISA_CODE_HASH"
 	// A PEM bundle of the certificates TLS is verified with, where the system's own verifier is
 	// out of the sandbox's reach (macOS, whose trust service is not one the sandbox gives).
 	certificatesEnv = "PROVISA_CERTIFICATES"
@@ -163,33 +161,24 @@ func (c *connection) serve() error {
 func (r refused) Error() string { return r.message }
 
 func connections(address string) ([]net.Conn, error) {
-	if descriptors, ok := strings.CutPrefix(address, "fd:"); ok {
-		// The Linux sandbox refuses the host any new socket but TCP: Provisa hands it these.
-		var out []net.Conn
-		for _, fd := range strings.Split(descriptors, ",") {
-			n, err := strconv.Atoi(fd)
-			if err != nil {
-				return nil, fmt.Errorf("fd:%s is not a descriptor", fd)
-			}
-			file := os.NewFile(uintptr(n), "provisa-"+fd)
-			conn, err := net.FileConn(file)
-			if err != nil {
-				return nil, err
-			}
-			file.Close()
-			out = append(out, conn)
+	descriptors, ok := strings.CutPrefix(address, "fd:")
+	if !ok {
+		return nil, fmt.Errorf("its connections are given as fd:N,..., not %q", address)
+	}
+	// REQ-2323: sockets Provisa already connected and handed down; no socket file anywhere.
+	var out []net.Conn
+	for _, fd := range strings.Split(descriptors, ",") {
+		n, err := strconv.Atoi(fd)
+		if err != nil {
+			return nil, fmt.Errorf("fd:%s is not a descriptor", fd)
 		}
-		return out, nil
-	}
-	count, err := strconv.Atoi(os.Getenv(connectionsEnv))
-	if err != nil {
-		return nil, fmt.Errorf("%s is not a number of connections", connectionsEnv)
-	}
-	out := make([]net.Conn, count)
-	for i := range out {
-		if out[i], err = net.Dial("unix", address); err != nil {
+		file := os.NewFile(uintptr(n), "provisa-"+fd)
+		conn, err := net.FileConn(file)
+		if err != nil {
 			return nil, err
 		}
+		file.Close()
+		out = append(out, conn)
 	}
 	return out, nil
 }
@@ -232,7 +221,7 @@ func run(address string) error {
 
 func main() {
 	if len(os.Args) != 2 {
-		fmt.Fprintln(os.Stderr, "usage: host <socket path | fd:N[,M...]>")
+		fmt.Fprintln(os.Stderr, "usage: host fd:N[,M...]")
 		os.Exit(2)
 	}
 	// What the code prints goes to stderr; the protocol is the socket's alone.

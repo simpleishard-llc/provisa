@@ -134,6 +134,31 @@ async def test_direct_read_retries_on_connection_error():
     assert len(calls) == 3
 
 
+@pytest.mark.asyncio
+async def test_direct_retry_is_decided_from_the_tree_not_the_text():
+    """REQ-913: a statement whose tree inserts is not retried even when its text reads, and one
+    whose tree reads is retried even when its text inserts."""
+    import dataclasses
+
+    from provisa.executor.direct import execute_direct
+
+    select, insert = authored("SELECT 1"), authored("INSERT INTO t VALUES (1)")
+    pool = MagicMock()
+    pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
+    with pytest.raises(ConnectionError):
+        await execute_direct(pool, "src1", dataclasses.replace(insert, text=select.text))
+    assert pool.execute.call_count == 1
+
+    pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
+    with (
+        patch("provisa.executor.direct._retry_budget", return_value=0.05),
+        patch("provisa.executor.direct._backoff_secs", return_value=0.0),
+        pytest.raises(ConnectionError),
+    ):
+        await execute_direct(pool, "src1", dataclasses.replace(select, text=insert.text))
+    assert pool.execute.call_count > 1
+
+
 # ---------------------------------------------------------------------------
 # Tier 2 — watch_engine watcher
 # ---------------------------------------------------------------------------

@@ -13,7 +13,7 @@ not a saved dev-mode source or the architecture is not one an image is built for
 background, ending as a pushed image or a kept archive, with the compose service to run it, or as a
 failure that says why."""
 
-# Requirements: REQ-2098
+# Requirements: REQ-2098, REQ-2323
 
 from __future__ import annotations
 
@@ -88,7 +88,11 @@ def run_parts(tmp_path, monkeypatch):
     monkeypatch.setattr("provisa.core.demo_bundles.running_provisa", lambda: "0.1.0")
     monkeypatch.setattr(image_build, "assemble", lambda *a, **k: _built(tmp_path))
     config = source_module.config_of("python", _DEV)
-    ctx = SimpleNamespace(cache_root=tmp_path / "cache", registries=[])
+    from provisa.core.org_scope import current_org_segment
+
+    ctx = SimpleNamespace(
+        cache_root=tmp_path / "cache", registries=[], org_id=current_org_segment()
+    )
     return config, ctx
 
 
@@ -103,6 +107,37 @@ async def test_a_build_kept_for_download_ends_with_its_archive_and_compose(
     with tarfile.open(done["archive_path"]) as tar:
         manifest = json.loads(tar.extractfile("manifest.json").read())  # type: ignore[union-attr]
     assert manifest[0]["RepoTags"] == ["provisa-code-rates:hhhhhhhhhhhh-0.1.0"]
+
+
+async def test_a_builds_working_files_and_archive_are_its_orgs(
+    run_parts, finished, tmp_path, monkeypatch
+):
+    """REQ-2323: a build works in its org's folder and keeps its archive there, never in the
+    node's temporary directory or a cache every org shares; two orgs never share one."""
+    from provisa.core import org_files
+
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    config, ctx = run_parts
+    workdirs: list[str] = []
+    real = org_files.mkdtemp
+
+    def mkdtemp(prefix, org_id=None):
+        workdirs.append(made := real(prefix, org_id))
+        return made
+
+    monkeypatch.setattr(org_files, "mkdtemp", mkdtemp)
+    for n, org in enumerate(("acme", "globex")):
+        await org_files.prepare(org)
+        await builds._run(
+            _source(_DEV), config, SimpleNamespace(**{**vars(ctx), "org_id": org}), "amd64",
+            None, f"b{n}",
+        )  # fmt: skip
+    assert len(workdirs) == 2 and [d["status"] for d in finished] == ["done", "done"]
+    for org, work, done in zip(("acme", "globex"), workdirs, finished):
+        folder = org_files.folder(org)
+        assert Path(work).is_relative_to(folder) and Path(done["archive_path"]).is_relative_to(
+            folder
+        )
 
 
 async def test_a_build_pushed_to_a_registry_names_where_it_went(run_parts, finished, monkeypatch):

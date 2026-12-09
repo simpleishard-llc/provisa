@@ -1908,16 +1908,11 @@ def _judge_view_selects(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # 
                     col.replace(null)
 
 
-def unmark_views(sql: str | exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
-    """``sql`` -- a statement whose views were expanded marked (``view_read.semantic_statement``)
-    -- without the marks: the text every use other than governance reads, so the mark is never
-    logged, audited or keyed on. A tree (``view_read.semantic_trees``) is read, never changed:
-    its copy is unmarked; text is read once."""
-    from provisa.compiler.view_expand import statement_tree
-
-    if isinstance(sql, exp.Expr):
-        return unmarked_tree(sql).sql(dialect="postgres")
-    return _unmark_views(statement_tree(sql)).sql(dialect="postgres")
+def unmark_views(tree: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """``tree`` -- a statement whose views were expanded marked (``view_read.semantic_trees``) --
+    without the marks, as text: the text every use other than governance reads, so the mark is
+    never logged, audited or keyed on. ``tree`` is read, never changed: its copy is unmarked."""
+    return unmarked_tree(tree).sql(dialect="postgres")
 
 
 def unmarked_tree(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
@@ -3028,47 +3023,42 @@ def govern_fragment(tree: exp.Expr, gov_ctx: GovernanceContext) -> exp.Expr:  # 
 
 
 def apply_governance(
-    sql: str,
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     session_vars: dict[str, str] | None = None,
     params: list | None = None,
 ) -> str:  # REQ-002, REQ-038, REQ-263, REQ-264, REQ-266, REQ-267
-    """Apply governance (RLS, masking, visibility, LIMIT) to raw SQL — and, to a data write, its
-    admission (compiler/write_admission.py: the write right and the role's write grant for the
-    operation -- its columns, presets, rows and check, REQ-2074).
+    """Apply governance (RLS, masking, visibility, LIMIT) to the statement ``tree`` — and, to a
+    data write, its admission (compiler/write_admission.py: the write right and the role's write
+    grant for the operation -- its columns, presets, rows and check, REQ-2074).
 
     ``session_vars`` are the request's session variables and ``params`` its bound values; a
     write's row-filter check reads both. A read's are resolved by the pipeline after this stage.
 
-    Returns governed SQL string: the statement read once and written once (:func:`govern`).
+    Returns the governed SQL string: the statement governed as a tree and written once
+    (:func:`governed_tree`).
     """
     from provisa.observability.stage_trace import trace_stage
 
-    governed = governed_tree(sql, gov_ctx, session_vars, params).sql(dialect="postgres")
+    governed = governed_tree(tree, gov_ctx, session_vars, params).sql(dialect="postgres")
     trace_stage("govern.out", governed)
     return governed
 
 
 def governed_tree(
-    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     session_vars: dict[str, str] | None = None,
     params: list | None = None,
 ) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
-    """:func:`apply_governance` of a statement -- one whose views may be expanded in it, marked
-    (REQ-039) -- as a tree: the governed statement the pipeline carries on. A tree
-    (``view_read.semantic_trees``) is governed in place, its ``govern.in`` traced by its caller
-    as :func:`govern`'s callers trace theirs; text is traced and read once."""
-    from provisa.compiler.view_expand import marks_withheld, statement_tree
+    """:func:`apply_governance` of the statement ``tree`` -- one whose views may be expanded in
+    it, marked (REQ-039; ``view_read.semantic_trees``) -- as a tree: the governed statement the
+    pipeline carries on. ``tree`` is governed in place, its ``govern.in`` traced by its caller as
+    :func:`govern`'s callers trace theirs."""
+    from provisa.compiler.view_expand import marks_withheld
 
-    if isinstance(sql, str):
-        from provisa.observability.stage_trace import trace_stage
-
-        trace_stage("govern.in", sql)
     with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
-        # REQ-913: the statement as the client (or a compiler stage) wrote it, read once here
-        # when it is handed over as text.
-        return govern(statement_tree(sql), gov_ctx, session_vars, params)
+        return govern(tree, gov_ctx, session_vars, params)
 
 
 def govern(

@@ -28,7 +28,8 @@ from sqlalchemy import insert, select, update
 from provisa.auth.attributes import session_constant_problem
 from provisa.auth.derived_roles import principal_session_vars
 from provisa.compiler.rls import build_rls_context
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.core import model_row_rules
 from provisa.core.model_row_rules import ModelRowRefused, ModelRule

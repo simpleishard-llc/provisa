@@ -28,7 +28,8 @@ from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType, reader_masks
 from provisa.security.meta_role import meta_chain
 from tests.role_state import RoleState

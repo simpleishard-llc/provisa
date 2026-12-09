@@ -283,7 +283,6 @@ def _inheriting(runtime, cache, bundle, **env) -> w.Worker:
         argv=lambda address: [str(executable), str(HOST), address, str(entry)],
         env=w.private_environment(PROVISA_HOST_LIB=str(_host_lib(cache)), **env),
         cwd=bundle,
-        inherit_socket=True,
     )
     started = w.Worker(f"{runtime}-src", "h", command)
     started.start()

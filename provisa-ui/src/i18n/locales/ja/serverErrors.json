@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "ロジスティック回帰の目的変数は 2 値です。'{{target}}' は {{values}} 値あります",
       "too_few_groups": "compare には '{{value}}' の値を持つ '{{group}}' のグループが 2 つ以上必要です",
       "group_too_small": "各グループには 2 つ以上の値が必要です。{{groups}} は不足しています"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} は metric_owner 機能を持つロールを保持していないため、メトリクス {{metric}} のオーナーに指定できません。先にそのようなロールを付与してください。",
+      "owners_change_refused": "メトリクス {{metric}} のオーナーを変更できるのは、組織管理者または現在のオーナーだけです。",
+      "edit_refused": "メトリクス {{metric}} を編集または廃止できるのは、組織管理者またはそのオーナーだけです。"
     }
   }
 }
