@@ -29,7 +29,7 @@ import { WhatsNewModal } from "./WhatsNewModal";
 import { RELEASE_NOTES } from "../lib/releaseNotes";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { NavBarDomainList } from "./NavBarDomainList";
-import { isOntologyExcludedDomain } from "../lib/internalDomains";
+import { useTechnicalScope } from "../hooks/useTagQueries";
 import { useSubnavExtraSlot } from "../context/subnavExtraSlot";
 import { RoutePageHelp } from "./RoutePageHelp";
 import { useAuth } from "../context/AuthContext";
@@ -217,14 +217,18 @@ export function NavBar() {
   // products offered, those outside the role included, with their own selection; every other
   // page lists the domains the active roles reach.
   const onProductsPage = location.pathname === "/data-products";
-  // REQ-2141 (amended 2026-12-08): meta, ontology and ops are not part of the ontology, so the
-  // Context pages' picker offers none of them; every other page keeps the whole System group.
+  // REQ-1375, REQ-2141 (amended 2026-12-08): a technical domain (meta, ontology and ops built in,
+  // and any a person tagged technical) is not part of the ontology, so the Context pages' picker
+  // offers none of them, and none until the server has said which they are; every other page keeps
+  // the whole System group.
   const onContextPage = location.pathname.startsWith("/context/");
+  const { technicalScope, loaded: technicalLoaded } = useTechnicalScope(onContextPage);
+  const inOntology = (d: string) => technicalLoaded && !technicalScope.domains.includes(d);
   const offered = onProductsPage ? productDomains : roleDomains;
-  const domains = onContextPage ? offered.filter((d) => !isOntologyExcludedDomain(d)) : offered;
+  const domains = onContextPage ? offered.filter(inOntology) : offered;
   const offeredChecked = onProductsPage ? checkedProductDomains : checkedRoleDomains;
   const checkedDomains = onContextPage
-    ? new Set([...offeredChecked].filter((d) => !isOntologyExcludedDomain(d)))
+    ? new Set([...offeredChecked].filter(inOntology))
     : offeredChecked;
   const toggleDomain = onProductsPage ? toggleProductDomain : toggleRoleDomain;
 

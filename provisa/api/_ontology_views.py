@@ -20,7 +20,7 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
-from provisa.core.domain_policy import INTERNAL_DOMAIN_IDS
+from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, EXCLUDING_TAG
 from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
@@ -89,16 +89,26 @@ GROUNDING_EDGES_CTES = """in_service AS (
         ),
 """
 
-_EXCLUDED_DOMAINS_SQL = ", ".join(f"'{d}'" for d in sorted(INTERNAL_DOMAIN_IDS))
+_BUILT_IN_TECHNICAL_SQL = ", ".join(f"'{d}'" for d in sorted(BUILT_IN_TECHNICAL_DOMAINS))
+
+
+def _technical_domain_sql(domain_id: str) -> str:
+    """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain ``domain_id`` is technical --
+    provisa.core.ontology_exclusion.technical_domains in SQL: built in, or tagged technical."""
+    return f"""({domain_id} IN ({_BUILT_IN_TECHNICAL_SQL})
+                OR EXISTS (SELECT 1 FROM tag_assignments xt
+                           WHERE xt.object_type = 'domain'
+                             AND xt.base_tag_id = '{EXCLUDING_TAG}'
+                             AND xt.domain_id = {domain_id}))"""
 
 
 def _in_ontology_sql(term_id: str) -> str:
-    """REQ-2141 (amended 2026-12-08): the term ``term_id`` is not one the ontology leaves out --
-    provisa.core.glossary.term_excluded_from_ontology in SQL: it has no domain, or one that is not
-    excluded (_domains_ontology, the one rule for a term's domains)."""
+    """REQ-1375, REQ-2141 (amended 2026-12-08): the term ``term_id`` is not one the ontology leaves
+    out -- provisa.core.glossary.term_excluded_from_ontology in SQL: it has no domain, or one that
+    is not technical (_domains_ontology, the one rule for a term's domains)."""
     return f"""(NOT EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id})
                  OR EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id}
-                            AND xd.domain_id NOT IN ({_EXCLUDED_DOMAINS_SQL})))"""
+                            AND NOT {_technical_domain_sql("xd.domain_id")}))"""
 
 
 ONTOLOGY_TABLE_VIEWS: dict[str, str] = {

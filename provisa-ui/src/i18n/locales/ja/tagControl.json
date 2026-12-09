@@ -21,6 +21,7 @@
     "piiInherited": "この列は {{term}} を意味するため PII です。",
     "piiUnmarkTerm": "{{term}} の印を外す",
     "piiMoveColumn": "列を移動…",
-    "piiOpenTerm": "「{{term}}」を開く"
+    "piiOpenTerm": "「{{term}}」を開く",
+    "technicalViaDomain": "ドメイン {{domain}} により技術的"
   }
 }

@@ -325,6 +325,9 @@ registered_tables = Table(
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
     Column("class_term_derived", Boolean, nullable=False, server_default=false()),
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
+    # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
+    Column("technical_removed", Boolean, nullable=False, server_default=false()),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -801,6 +804,8 @@ tag_assignments = Table(
     Column("rls_rule_id", Integer, ForeignKey("rls_rules.id", ondelete="CASCADE")),
     Column("role_id", Text, ForeignKey("roles.id", ondelete="CASCADE")),
     Column("metric_name", Text, ForeignKey("metrics.name", ondelete="CASCADE", onupdate="CASCADE")),
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
+    Column("domain_id", Text, ForeignKey("domains.id", ondelete="CASCADE")),
     Column("object_key", Text, nullable=False),
     Column("reason", Text),  # required for 'deprecated' (enforced at the mutation layer)
     Column("expires_on", Text),  # ISO date; planned removal for 'deprecated', typed for reporting
@@ -820,8 +825,8 @@ tag_assignments = Table(
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
-        "object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', "
-        "'term', 'rls_rule', 'role', 'metric')",
+        "object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', "
+        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
         name="tag_assignments_object_type_check",
     ),
     CheckConstraint("tag_origin IN ('model', 'person')", name="tag_assignments_tag_origin_check"),

@@ -180,6 +180,7 @@ export interface UserSummary {
 // reference library document, and a section of one. Mirrors provisa.core.models.TAG_OBJECT_TYPES.
 export type TagObjectType =
   | "source"
+  | "domain" // REQ-1375 (amended 2026-12-08): a domain, technical for all its tables
   | "table"
   | "column"
   | "relationship"
@@ -266,6 +267,14 @@ export function tagParam(tagId: string): string | null {
 /** An object a tag may be put on, named as an assignment names it, without the tag. */
 export type TagTarget = Omit<TagAssignment, "tagId" | "reason" | "expiresOn">;
 
+/** REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): every technical domain, those carrying
+ *  technical built in, and the tables of one a person took technical off. */
+export interface TechnicalScope {
+  domains: string[];
+  builtInDomains: string[];
+  removedTableIds: number[];
+}
+
 /** An assignment a save of the tag's allowed domains left outside them; it stays. */
 export interface TagOutsideAssignment {
   tagId: string;
@@ -296,6 +305,8 @@ export interface TagAssignment {
   rlsRuleId?: number | null;
   roleId?: string | null;
   metricName?: string | null;
+  // REQ-1375 (amended 2026-12-08): the domain an objectType "domain" assignment is on.
+  domainId?: string | null;
   // REQ-2145: on a column, put the tag on the column's term instead.
   alsoTerm?: boolean;
   tableRef?: string | null;

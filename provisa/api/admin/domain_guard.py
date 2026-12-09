@@ -197,6 +197,15 @@ async def tag_target_domains(conn: "Connection", assignment: Any) -> set[str]:
     from provisa.core.schema_org import tracked_functions, tracked_webhooks
 
     kind = assignment.object_type
+    if kind == "domain":  # REQ-1375 (amended 2026-12-08): the domain itself
+        from provisa.core.schema_org import domains as domains_table
+
+        found = await conn.execute_core(
+            select(domains_table.c.id).where(domains_table.c.id == assignment.domain_id)
+        )
+        if found.fetchone() is None:
+            raise DomainLookupError(f"no domain {assignment.domain_id!r}")
+        return {assignment.domain_id}
     if kind in ("table", "column"):
         return {await table_domain(conn, assignment.table_id)}
     if kind == "relationship":

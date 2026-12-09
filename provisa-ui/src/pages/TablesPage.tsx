@@ -1647,7 +1647,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                       productId}
                                   </Badge>
                                 ))}
-                                <TagControl objectType="table" tableId={t.id} />
+                                <TagControl
+                                  objectType="table"
+                                  tableId={t.id}
+                                  domainId={t.domainId}
+                                />
                               </Group>
                             </Table.Td>
                             <Table.Td style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>

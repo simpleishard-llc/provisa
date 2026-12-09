@@ -79,17 +79,20 @@ async def _term(conn, name: str, **values) -> int:
 
 
 def test_the_excluded_set_is_the_internal_domains():
-    from provisa.core.glossary import table_excluded_from_ontology, term_excluded_from_ontology
+    from provisa.core.glossary import term_excluded_from_ontology
+    from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS
 
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the internal domains carry technical
+    # built in; Entities does not.
     assert set(domain_policy.INTERNAL_DOMAIN_IDS) == set(INTERNAL)
-    assert not table_excluded_from_ontology(domain_policy.ENTITIES_DOMAIN_ID)
-    assert all(table_excluded_from_ontology(d) for d in INTERNAL)
-    assert not table_excluded_from_ontology("d")
-    assert term_excluded_from_ontology({"ops"})
-    assert term_excluded_from_ontology({"ops", "meta"})
-    assert not term_excluded_from_ontology({"ops", "entities"})
-    assert not term_excluded_from_ontology({"ops", "d"})
-    assert not term_excluded_from_ontology(set())
+    assert BUILT_IN_TECHNICAL_DOMAINS == set(INTERNAL)
+    assert domain_policy.ENTITIES_DOMAIN_ID not in BUILT_IN_TECHNICAL_DOMAINS
+    technical = BUILT_IN_TECHNICAL_DOMAINS
+    assert term_excluded_from_ontology({"ops"}, technical)
+    assert term_excluded_from_ontology({"ops", "meta"}, technical)
+    assert not term_excluded_from_ontology({"ops", "entities"}, technical)
+    assert not term_excluded_from_ontology({"ops", "d"}, technical)
+    assert not term_excluded_from_ontology(set(), technical)
 
 
 @pytest.mark.asyncio

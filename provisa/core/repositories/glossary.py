@@ -29,7 +29,11 @@ both (``core.glossary.agent_view``).
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
 from provisa.core.class_identifiers import projected_keys, table_identifiers
-from provisa.core.ontology_exclusion import excluded_columns
+from provisa.core.ontology_exclusion import (
+    excluded_columns,
+    table_tagged,
+    technical_domains,
+)
 from collections.abc import Collection
 from typing import TYPE_CHECKING, Any
 
@@ -799,24 +803,38 @@ async def _table_domain(conn: "Connection", table_id: int) -> str:
 
 
 class TableExcludedFromOntology(ValueError):
-    """A term grounded in a table the ontology leaves out (REQ-2141, amended 2026-12-08)."""
+    """A term grounded in a table the ontology leaves out (REQ-1375, REQ-2141, amended
+    2026-12-08): a technical table, or a table of a technical domain."""
 
     code = "glossary.table_excluded_from_ontology"
 
     def __init__(self, table: str, domain: str) -> None:
         super().__init__(
-            f"table {table} is in domain {domain!r}, which is never part of the ontology: "
-            "no term is grounded in its tables or columns"
+            f"table {table} (domain {domain!r}) is technical, so it is never part of the "
+            "ontology: no term is grounded in it or its columns"
         )
         self.table = table
         self.domain = domain
 
 
 async def excluded_from_ontology(conn: "Connection", table_id: int) -> bool:
-    """Is ``table_id`` left out of the ontology? (REQ-2141, amended 2026-12-08) The one question
-    table sync, derivation and every grounding path ask of a table
+    """Is ``table_id`` left out of the ontology? (REQ-1375, REQ-2141, amended 2026-12-08) The one
+    question table sync, derivation and every grounding path ask of a table
     (:func:`provisa.core.glossary.table_excluded_from_ontology`)."""
-    return table_excluded_from_ontology(await _table_domain(conn, table_id))
+    row = (
+        await conn.execute_core(
+            select(registered_tables.c.domain_id, registered_tables.c.technical_removed).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    return table_excluded_from_ontology(
+        table_technical=await table_tagged(conn, table_id),
+        domain_technical=row.domain_id in await technical_domains(conn),
+        technical_removed=row.technical_removed,
+    )
 
 
 async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
@@ -831,7 +849,7 @@ async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
             )
         )
     ).fetchone()
-    assert table is not None  # _table_domain found it
+    assert table is not None  # excluded_from_ontology found it
     raise TableExcludedFromOntology(_address(table), table.domain_id)
 
 
@@ -1583,6 +1601,7 @@ async def list_terms(
 
     found = await _findings(conn)  # REQ-2146: counted on the row, so a list filters on it
     scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     # REQ-1387 (RELATED_TO HOLDS THE PLACE): the RELATED_TO edges each term is on, either end,
     # counted on the row so the list filters on the ones that want review.
     related_rows = (
@@ -1614,7 +1633,7 @@ async def list_terms(
         for r in rows
         if readable_term(domains, scope.get(r.id, set()))
         # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(r.id, set()))
+        and not term_excluded_from_ontology(scope.get(r.id, set()), technical)
     ]
 
 
@@ -3237,7 +3256,12 @@ async def export_graph(conn: "Connection") -> dict:
     # REQ-2141 (amended 2026-12-08): a term the ontology leaves out is not exported, nor anything
     # of it, nor an edge reaching it.
     scope = await term_domains(conn)
-    kept = {t["id"] for t in terms if not term_excluded_from_ontology(scope.get(t["id"], set()))}
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
+    kept = {
+        t["id"]
+        for t in terms
+        if not term_excluded_from_ontology(scope.get(t["id"], set()), technical)
+    }
     terms = [t for t in terms if t["id"] in kept]
     refs, table_refs, value_refs, experts = (
         [r for r in rows if r["term_id"] in kept]
@@ -4141,6 +4165,7 @@ async def search_terms(
     ).fetchall()
     grounded = term_grounding(graph.terms.values(), graph.edges, rooted)
     scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     addresses = await _binding_addresses(conn)
 
     def step(tid: int) -> dict:
@@ -4160,7 +4185,7 @@ async def search_terms(
         for tid in view.named
         if readable_term(domains, scope.get(tid, set()))
         # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(tid, set()))
+        and not term_excluded_from_ontology(scope.get(tid, set()), technical)
     }
     names = {tid: node["name"] for tid, node in graph.terms.items()}
     out = []
@@ -4391,6 +4416,7 @@ async def glossary_entries(conn: "Connection", domains: "frozenset[str] | None")
         )
     ).fetchall()
     scope = await term_domains(conn)
+    technical = await technical_domains(conn)  # REQ-1375 (amended 2026-12-08)
     terms = [
         {
             "id": r.id,
@@ -4403,7 +4429,7 @@ async def glossary_entries(conn: "Connection", domains: "frozenset[str] | None")
         if term_status(r._mapping) == "approved"
         and readable_term(domains, scope.get(r.id, set()))
         # REQ-2141 (amended 2026-12-08): nor a term the ontology leaves out.
-        and not term_excluded_from_ontology(scope.get(r.id, set()))
+        and not term_excluded_from_ontology(scope.get(r.id, set()), technical)
     ]
     shown = {t["id"] for t in terms}
     edges = [

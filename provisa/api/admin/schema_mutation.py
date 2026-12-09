@@ -1904,6 +1904,7 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
         "rls_rule": model.rls_rule_id,  # REQ-2208
         "role": model.role_id,
         "metric": model.metric_name,
+        "domain": model.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
     if model.object_type not in TAG_OBJECT_TYPES:
         return MutationResult(
@@ -1932,6 +1933,8 @@ _CURATING_RIGHT = {
     "section": "glossary_rw",
     "rls_rule": "masking_config",
     "role": "user_management",
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
+    "domain": "org_settings",
 }
 
 
@@ -1993,6 +1996,9 @@ async def _require_tag_assignment_right(  # REQ-1943, REQ-1944
         return
     if object_type == "role":
         require_capability(info, "user_management")
+        return
+    if object_type == "domain":  # REQ-1375 (amended 2026-12-08): the domain's editor
+        require_capability(info, "org_settings")
         return
     if object_type == "term":  # REQ-2145: what the term's columns are hidden by
         from provisa.core.repositories import glossary as glossary_repo
@@ -2061,6 +2067,7 @@ def _assignment_model(input: TagAssignmentInput) -> Any:
         rls_rule_id=input.rls_rule_id,
         role_id=input.role_id,
         metric_name=input.metric_name,
+        domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
     )
 
 
@@ -2505,6 +2512,8 @@ async def _store_with_citations(  # REQ-2208
                 await tag_repo.replace_assignment_citations(conn, model, places, _caller_id(info))
     except _AssignRefused as stopped:
         return stopped.result
+    except tag_repo.TechnicalBuiltIn as exc:  # REQ-1375 (amended 2026-12-08)
+        return MutationResult(success=False, message=str(exc), code=exc.code, params=exc.params)
     except library.LibraryRefused as exc:
         return MutationResult(
             success=False,
@@ -2558,6 +2567,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
             rls_rule=r["rls_rule"],
             role_id=r["role_id"],
             metric_name=r["metric_name"],
+            domain_id=r["domain_id"],  # REQ-1375 (amended 2026-12-08)
             reason=r["reason"],
             expires_on=r["expires_on"],
         )
@@ -4864,6 +4874,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
             reason=(input.reason or "").strip() or None,
             expires_on=(input.expires_on or "").strip() or None,
             why=input.why,  # REQ-2094
@@ -4985,6 +4996,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
         )
         problem = _assignment_target_problem(model)
         if problem is not None:
@@ -5039,9 +5051,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             "term": through["term"],
                         },
                     )
-            removed = await tag_repo.unassign(
-                cast("Connection", conn), input.tag_id, model.object_key(), model.object_type
-            )
+            try:
+                removed = await tag_repo.unassign(
+                    cast("Connection", conn), input.tag_id, model.object_key(), model.object_type
+                )
+            except tag_repo.TechnicalBuiltIn as exc:  # REQ-1375 (amended 2026-12-08)
+                return MutationResult(
+                    success=False, message=str(exc), code=exc.code, params=exc.params
+                )
         if not removed:
             return MutationResult(
                 success=False,

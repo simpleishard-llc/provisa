@@ -21,6 +21,7 @@
     "piiInherited": "Diese Spalte ist PII, weil sie {{term}} bedeutet.",
     "piiUnmarkTerm": "{{term}} entmarkieren",
     "piiMoveColumn": "Spalte verschieben…",
-    "piiOpenTerm": "„{{term}}“ öffnen"
+    "piiOpenTerm": "„{{term}}“ öffnen",
+    "technicalViaDomain": "Technisch über die Domäne {{domain}}"
   }
 }
