@@ -28,7 +28,8 @@ import pytest
 
 import sqlglot
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance, govern_fragment
+from provisa.compiler.stage2 import GovernanceContext, govern_fragment
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
 from tests.write_governance import grants_over

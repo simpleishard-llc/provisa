@@ -10,7 +10,7 @@
 
 // REQ-1319 (amended 2026-12-04): the Metrics page takes the navbar's Domains filter, and a metric's
 // detail states its domains, derived from the tables it reads; the page lays out at 1280 and 1900
-// wide, with nothing pushing it wider than the window.
+// wide, with nothing pushing it wider than the window. REQ-2342: the detail names its owners.
 
 import type { Route } from "@playwright/test";
 import { test, expect } from "./coverage";
@@ -29,6 +29,7 @@ const METRIC = {
   term: null,
   dimensions: ["customers.region"],
   domains: ["finance", "sales"],
+  owners: ["ana"],
 };
 
 for (const width of [1280, 1900]) {
@@ -45,7 +46,41 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId(`metric-domains-${METRIC.name}`)).toHaveText("finance, sales", {
       timeout: 90_000,
     });
+    // REQ-2342: and the people its Owner field names.
+    await expect(page.getByTestId(`metric-owners-${METRIC.name}`)).toHaveText("ana");
     await testInfo.attach(`metrics-domains-${width}.png`, {
+      body: await page.screenshot({ fullPage: true }),
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}
+
+// REQ-2342: the edit form carries the Owner field, holding the people the metric names. A metric
+// reading no table is in no domain, so every user reaches it and its Edit is offered.
+const OWNED = { ...METRIC, name: "owned_by_ana", domains: [] as string[] };
+
+for (const width of [1280, 1900]) {
+  test(`the metric form's Owner field lays out at ${width}px`, async ({ page }, testInfo) => {
+    await page.route("**/admin/graphql", async (route: Route) => {
+      const op = (route.request().postDataJSON() as { operationName?: string } | null)
+        ?.operationName;
+      if (op === "MetricsQuery") return route.fulfill({ json: { data: { metrics: [OWNED] } } });
+      return route.continue();
+    });
+    await page.setViewportSize({ width, height: 1100 });
+    await page.goto(`/metrics?metric=${OWNED.name}`);
+    await expect(page.getByTestId(`metric-owners-${OWNED.name}`)).toHaveText("ana", {
+      timeout: 90_000,
+    });
+    await page.getByTestId(`metric-detail-edit-${OWNED.name}`).click();
+    const owner = page.getByTestId("metric-owner-input");
+    await owner.scrollIntoViewIfNeeded();
+    await expect(owner).toBeVisible();
+    await testInfo.attach(`metrics-owner-form-${width}.png`, {
       body: await page.screenshot({ fullPage: true }),
       contentType: "image/png",
     });

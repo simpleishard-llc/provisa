@@ -27,7 +27,7 @@ from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_validator import ValidationViolation
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance
+from tests.sql_text import apply_governance
 from provisa.compiler.temp_tables import TempSession, TempTable, action_of
 from provisa.executor.result import QueryResult
 from provisa.pgwire import temp_exec

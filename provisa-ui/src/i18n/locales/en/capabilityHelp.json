@@ -44,6 +44,7 @@
     "no_aggregations": "Take aggregate queries away from this role.",
     "data_residency": "Set where the data of a table, a source or a materialized view lives, for the regions listed.",
     "notHeldByParent": "No parent of this role holds this capability.",
-    "domainNotHeldByParent": "No parent of this role reaches this domain."
+    "domainNotHeldByParent": "No parent of this role reaches this domain.",
+    "metric_owner": "Own metrics: edit or retire them while also holding the edit right in every domain they read, and hand ownership over."
   }
 }

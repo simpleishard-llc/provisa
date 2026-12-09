@@ -22,7 +22,9 @@ from pathlib import Path
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler import stage2
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.desktop_profile import (
     _COMPUTE_ONLY_TIER_ADDITIONS,
     load_profile,
@@ -227,11 +229,12 @@ class TestReq896EngineIndependentGovernance:
     def test_governance_takes_no_engine(self):
         # Structural proof: the governance transformer has NO engine parameter — it cannot depend on
         # the engine. Governance sits strictly above the engine seam (REQ-896 design consequence).
-        params = inspect.signature(apply_governance).parameters
+        params = inspect.signature(stage2.apply_governance).parameters
         assert "engine" not in params
-        # What it does take beside the statement and the role's governance: the request's session
-        # variables and bound values, which a data write's admission reads. Still no engine.
-        assert set(params) == {"sql", "gov_ctx", "session_vars", "params"}
+        # What it does take beside the statement tree (REQ-913) and the role's governance: the
+        # request's session variables and bound values, which a data write's admission reads.
+        # Still no engine.
+        assert set(params) == {"tree", "gov_ctx", "session_vars", "params"}
 
     def test_same_governed_ir_regardless_of_engine(self):
         # The governed IR (semantic layer output) is produced before engine lowering and is identical

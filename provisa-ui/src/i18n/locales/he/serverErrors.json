@@ -1038,6 +1038,11 @@
       "logistic_target_not_binary": "למטרה לוגיסטית יש שני ערכים; ל-'{{target}}' יש {{values}}",
       "too_few_groups": "compare דורש שתי קבוצות או יותר של '{{group}}' עם ערך של '{{value}}'",
       "group_too_small": "כל קבוצה דורשת 2 ערכים או יותר; ל-{{groups}} יש פחות"
+    },
+    "metric": {
+      "owner_not_eligible": "ל-{{owner}} אין תפקיד עם היכולת metric_owner, ולכן לא ניתן למנות אותו לבעלים של המדד {{metric}}. הקצו לו תפקיד כזה תחילה.",
+      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של המדד {{metric}} רשאים לשנות את בעליו.",
+      "edit_refused": "רק מנהל הארגון או בעלים של המדד {{metric}} רשאים לערוך אותו או להוציא אותו משימוש."
     }
   }
 }

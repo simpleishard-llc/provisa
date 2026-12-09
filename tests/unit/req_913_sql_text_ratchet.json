@@ -1,5 +1,4 @@
 [
-["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/federation/clickhouse_runtime.py", "_in_session_zone", "regex-read", 1, "ast-pipeline-builders"],
 ["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_source", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime._create_live_view", "fstring", 1, "ast-pipeline-builders"],

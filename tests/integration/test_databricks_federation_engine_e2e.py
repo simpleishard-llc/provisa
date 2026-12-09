@@ -41,7 +41,8 @@ from provisa.compiler.rls import RLSContext  # noqa: E402
 from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E402
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
 from tests.sql_text import rewrite_semantic_to_catalog_physical  # noqa: E402
-from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
+from provisa.compiler.stage2 import build_governance_context  # noqa: E402
+from tests.sql_text import apply_governance  # noqa: E402
 from provisa.core.catalog import _to_catalog_name  # noqa: E402
 from provisa.federation.databricks_runtime import DatabricksFederationRuntime  # noqa: E402
 from provisa.transpiler.transpile import transpile  # noqa: E402

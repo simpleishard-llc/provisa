@@ -27,7 +27,8 @@ import math
 import duckdb
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql

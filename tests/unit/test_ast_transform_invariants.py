@@ -107,7 +107,8 @@ def test_row_cap_ceiling_enforced_over_parameterized_limit():
     `_apply_limit_ceiling` returns the SQL unchanged when the LIMIT is `$1`, so a
     caller-supplied bound escapes the governance ceiling.
     """
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     gov = GovernanceContext(limit_ceiling=100)
     governed = apply_governance('SELECT "x" FROM "public"."t" LIMIT $1', gov)

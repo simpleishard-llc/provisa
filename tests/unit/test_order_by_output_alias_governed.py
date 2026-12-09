@@ -22,7 +22,8 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 
 
 def _gov() -> GovernanceContext:

@@ -20,7 +20,7 @@ from __future__ import annotations
 import sqlglot
 
 from provisa.compiler.view_expand import parsed_view, reads_view
-from tests.sql_text import expand_view_refs
+from tests.sql_text import expand_view_refs, statement_tree
 
 _BODY = "SELECT a FROM t WHERE b = 'x'"
 _VIEWS = {"city.view_x": _BODY}
@@ -43,7 +43,7 @@ def test_cte_named_like_view_is_not_expanded_in_its_scope_only():
 def test_cte_named_like_view_is_not_expanded():
     sql = "WITH view_x AS (SELECT 1 AS a) SELECT a FROM view_x"
     assert expand_view_refs(sql, _VIEWS) == sql
-    assert not reads_view(sql, "city.view_x", unqualified=True)
+    assert not reads_view(statement_tree(sql), "city.view_x", unqualified=True)
 
 
 def test_cte_named_like_view_folds_as_postgres_does():
@@ -55,7 +55,7 @@ def test_cte_named_like_view_folds_as_postgres_does():
 def test_derived_alias_named_like_view_is_not_expanded():
     sql = "SELECT view_x.a FROM (SELECT 1 AS a) AS view_x"
     assert expand_view_refs(sql, _VIEWS) == sql
-    assert not reads_view(sql, "city.view_x", unqualified=True)
+    assert not reads_view(statement_tree(sql), "city.view_x", unqualified=True)
 
 
 def test_string_literal_spelled_like_view_is_kept():

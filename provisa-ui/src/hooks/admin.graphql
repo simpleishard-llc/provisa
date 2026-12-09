@@ -768,6 +768,7 @@ query MetricsQuery {
     term
     dimensions
     domains
+    owners
   }
 }
 

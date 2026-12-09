@@ -32,7 +32,9 @@ from provisa.compiler.row_limit import (
     cut_warning,
     next_row_tree,
 )
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler import stage2
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.statement_warnings import collecting
 from provisa.executor.result import QueryResult
 from provisa.pgwire import _pipeline
@@ -733,9 +735,10 @@ def test_what_is_landed_is_the_governed_statement_bounded_at_the_role_limit():
     lands the plan's own governed SQL -- there is no second, unbounded form for a delivery."""
     import inspect
 
-    # Governance takes the statement, the role's context and its values: no delivery.
-    assert list(inspect.signature(apply_governance).parameters) == [
-        "sql",
+    # Governance takes the statement tree (REQ-913), the role's context and its values: no
+    # delivery.
+    assert list(inspect.signature(stage2.apply_governance).parameters) == [
+        "tree",
         "gov_ctx",
         "session_vars",
         "params",

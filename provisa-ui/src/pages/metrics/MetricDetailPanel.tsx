@@ -176,6 +176,15 @@ export function MetricDetailPanel({
               </Text>
             ),
           },
+          // REQ-2342: the people its Owner field names.
+          {
+            label: t("metricsPage.fieldOwner"),
+            value: (
+              <Text component="span" size="sm" data-testid={`metric-owners-${m.name}`}>
+                {m.owners.length ? m.owners.join(", ") : t("metricsPage.detail.noOwners")}
+              </Text>
+            ),
+          },
           // REQ-1319: what it can be grouped by, the server's list, before it is queried.
           {
             label: t("metricsPage.fieldDimensions"),
