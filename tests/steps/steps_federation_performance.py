@@ -53,7 +53,6 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from provisa.compiler.directives import translate_federation_hints
 from provisa.compiler.hints import extract_graphql_hints, extract_hints
-from provisa.executor.direct import _WRITE_RE
 from provisa.transpiler.router import Route, decide_route
 from tests.bound_statements import authored
 
@@ -198,7 +197,7 @@ def then_analyze_run_to_prime_optimizer(shared_data: dict) -> None:
         # ANALYZE is a read-side optimizer-priming op, not a data mutation:
         # the direct executor must not classify it as a write (so it stays
         # retry-eligible). This exercises real Provisa write-detection logic.
-        assert _WRITE_RE.match(stmt) is None, (
+        assert not authored(stmt).writes, (
             f"ANALYZE must not be treated as a write statement: {stmt}"
         )
 
@@ -262,7 +261,7 @@ def then_analyze_rerun_on_demand(shared_data: dict) -> None:
     for stmt in statements:
         assert stmt.upper().startswith("ANALYZE "), f"not an ANALYZE statement: {stmt}"
         # Re-running ANALYZE is an optimizer-priming read op, never a write.
-        assert _WRITE_RE.match(stmt) is None, (
+        assert not authored(stmt).writes, (
             f"ANALYZE must not be treated as a write statement: {stmt}"
         )
 
@@ -374,7 +373,7 @@ def then_session_properties_set_before_execution(shared_data: dict) -> None:
 
     # The session is configuration, not a data mutation: what ran is the read alone.
     for stmt in executed:
-        assert _WRITE_RE.match(stmt) is None, f"a read was treated as a write statement: {stmt}"
+        assert not authored(stmt).writes, f"a read was treated as a write statement: {stmt}"
 
 
 # ---------------------------------------------------------------------------
