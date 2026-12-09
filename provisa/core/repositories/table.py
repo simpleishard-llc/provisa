@@ -1425,7 +1425,7 @@ async def save_table_row(  # REQ-1919, REQ-2308
     table a boot seeds. Returns its id."""
     model_change.name(  # REQ-1524
         "upsert",
-        model_change.uri(model_uri.named_table_uri, values.get("domain_id"), values["table_name"]),
+        model_change.uri(model_uri.named_table_uri, values["domain_id"], values["table_name"]),
     )
     return await conn.upsert_returning(
         registered_tables,
