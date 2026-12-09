@@ -51,6 +51,9 @@ class _FakeConn:
         result.fetchall.return_value = []
         result.fetchone.return_value = None
         result.first.return_value = None  # the table holds no Class term
+        # the table is no view: it has no definition, so it projects no key of another table
+        # (class_identifiers.projected_keys)
+        result.one.return_value = SimpleNamespace(view_sql=None, domain_id="sales")
         text = str(stmt)
         if "registered_tables.alias" in text and "retired" not in text:
             # the saved table's own row: the key of a table is asked for once it is saved

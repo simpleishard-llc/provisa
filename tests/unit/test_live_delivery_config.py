@@ -174,8 +174,15 @@ async def _no_transaction():
 
 
 def _result_of(stmt, empty):
-    """``empty`` for a statement, except the read of the saved table's own row (its key is asked
-    for, so the row exists)."""
+    """``empty`` for a statement, except the reads of the saved table's own row (its key is asked
+    for, so the row exists). The table is no view: it has no definition (view_sql), so it
+    projects no key of another table (class_identifiers.projected_keys)."""
+    if "registered_tables.view_sql" in str(stmt) and str(stmt).lstrip().upper().startswith(
+        "SELECT"
+    ):
+        definition = MagicMock()
+        definition.one.return_value = SimpleNamespace(view_sql=None, domain_id="default")
+        return definition
     if (
         "registered_tables.alias" in str(stmt)
         and "retired" not in str(stmt)

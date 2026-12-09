@@ -121,23 +121,33 @@ async def _mark_referenced_key(
     otherwise an alternate key. A column already in the primary key stays there; a relationship
     never adds a column to an existing primary key. These keys are defaults (amended 2026-12-07):
     a column the operator or the config tagged identifier (a soft identifier, not unique) keeps
-    the tag and is made no key."""
+    the tag and is made no key. The identifier tag a table's first registration applied (origin
+    model) is derived, as this key is: the column becomes the key and the tag goes, since a key
+    is never a soft identifier (:mod:`provisa.core.registration_tags`)."""
     if table_id is None or not columns:
         return
     from provisa.core.class_identifiers import IDENTIFIER_TAG
+    from provisa.core.registration_tags import MODEL
 
+    identifier_tags = (
+        tag_assignments.c.table_id == table_id,
+        tag_assignments.c.object_type == "column",
+        tag_assignments.c.base_tag_id == IDENTIFIER_TAG,
+        tag_assignments.c.column_name.in_(columns),
+    )
     tagged = (
         await conn.execute_core(
-            select(tag_assignments.c.column_name).where(
-                tag_assignments.c.table_id == table_id,
-                tag_assignments.c.object_type == "column",
-                tag_assignments.c.base_tag_id == IDENTIFIER_TAG,
-                tag_assignments.c.column_name.in_(columns),
+            select(tag_assignments.c.object_key, tag_assignments.c.tag_origin).where(
+                *identifier_tags
             )
         )
     ).fetchall()
-    if tagged:
+    if any(row.tag_origin != MODEL for row in tagged):
         return
+    from provisa.core.repositories import tag as tag_repo
+
+    for row in tagged:
+        await tag_repo.unassign(conn, IDENTIFIER_TAG, row.object_key, "column")
     primary = {
         row[0]
         for row in (
