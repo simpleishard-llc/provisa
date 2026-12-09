@@ -25,11 +25,19 @@ def _read_once(table: dict, state: Any) -> bool:
     return read_in_worker(table, state)
 
 
+async def _supplied_tags(conn: Any, table: Any) -> Any:  # a SuppliedTags
+    from provisa.codesource.table import supplied_tags
+
+    return await supplied_tags(conn, table)
+
+
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (
     SourceDescriptor(
         "spark",
         "duckdb",
         read_once_per_statement=_read_once,
+        # REQ-1375 (amended 2026-12-08): the tags its @table metadata names (tags=a,b,c).
+        supplied_tags=_supplied_tags,
         adapter_fetch=True,
         materialize_only=True,
         path_columns="resolved",

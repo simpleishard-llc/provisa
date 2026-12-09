@@ -820,7 +820,8 @@ tag_assignments = Table(
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
     # REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
-    # registration (provisa.core.registration_tags), or 'person'.
+    # registration (provisa.core.registration_tags), 'source', the tag the table's source
+    # supplied at that registration (REQ-1375 SOURCE-SUPPLIED TAGS), or 'person'.
     Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
@@ -829,7 +830,9 @@ tag_assignments = Table(
         "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
         name="tag_assignments_object_type_check",
     ),
-    CheckConstraint("tag_origin IN ('model', 'person')", name="tag_assignments_tag_origin_check"),
+    CheckConstraint(
+        "tag_origin IN ('model', 'person', 'source')", name="tag_assignments_tag_origin_check"
+    ),
 )
 
 # REQ-1385/REQ-1389: vendor-side identity bindings captured at publish time — the catalog's
@@ -3181,7 +3184,8 @@ reference_document_tags = Table(
         name="reference_document_tags_object_type_check",
     ),
     CheckConstraint(
-        "tag_origin IN ('model', 'person')", name="reference_document_tags_tag_origin_check"
+        "tag_origin IN ('model', 'person', 'source')",
+        name="reference_document_tags_tag_origin_check",
     ),
 )
 

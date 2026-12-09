@@ -124,6 +124,23 @@ The row type gives the columns:
 - A field's own documentation becomes its column's description when you register the table: a Pydantic `Field(description=...)`, or a doc comment on a TypeScript property.
 - A loose row type (`Any` or a `dict` in Python, `any`, `unknown` or a `Record` in TypeScript) has no columns to read, so it is refused, naming the function. Declare a typed row whose fields are the columns. A single field of a typed row may be loose; it becomes a JSON column.
 
+### Tags on a table {: #table-tags }
+
+A `@table` line can carry the table's tags: `@table tags=a,b,c`. Provisa applies them when the table is first registered, as tags its source supplied. The syntax is the same in every language.
+
+```python
+def load_audit() -> list[AuditRow]:
+    """Each load the pipeline ran.
+
+    @table tags=technical
+    """
+```
+
+- Each name is a tag that already exists, built-in or one your organization made, and applies to a table. Registration refuses any other tag, naming the source and the tag.
+- They are applied once, at the table's first registration. A later sync of the code doesn't apply them again or remove them, so a tag someone removes stays removed.
+- Write `tags=` once per function, the names separated by commas with no spaces. A second `tags=`, an empty name, a name written twice, or other text after `@table` is refused, naming the function.
+- The tags are on the table. A column takes no tag this way.
+
 ### Parameters {: #parameters }
 
 A `@table` or `@stream` function takes up to two parameters, in this order:
@@ -1436,6 +1453,18 @@ The function returns a table's rows as any iterable: a list, a generator or an a
         return [Region(code="emea", name="Europe, Middle East and Africa")]
     ```
 
+**`@table tags=a,b,c`**
+
+A `@table` whose table is registered with the tags `a`, `b` and `c` (see [Tags on a table](#table-tags)).
+
+```python
+def load_audit() -> list[AuditRow]:
+    """Each load the pipeline ran.
+
+    @table tags=technical
+    """
+```
+
 **`@loader` / `@loader N`**
 
 Tags a `@table` function as a batch loader. Provisa calls it once per batch of join keys and passes the keys in the read context. With `@loader N`, each batch is at most `N` keys.
@@ -2516,6 +2545,19 @@ A `@table` function takes an optional `context.Context` first, then its inputs s
 
     var _ = provisa.Table[RiskInputs, Risk](ChurnRisk)
     ```
+
+**`@table tags=a,b,c`**
+
+A `@table` whose table is registered with the tags `a`, `b` and `c` (see [Tags on a table](#table-tags)).
+
+```go
+// LoadAudit is each load the pipeline ran.
+//
+// @table tags=technical
+func LoadAudit() []AuditRow {
+	return nil
+}
+```
 
 **`@loader` / `@loader N`**
 

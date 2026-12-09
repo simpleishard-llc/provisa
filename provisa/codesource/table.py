@@ -18,14 +18,17 @@ are ``query_arg`` columns, passed to the function in its declared order; one the
 value for is passed as absent, so the function's own default applies.
 """
 
-# Requirements: REQ-1984, REQ-1993
+# Requirements: REQ-1984, REQ-1993, REQ-1375
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.codesource.source import CODE_SOURCE_TYPES
+
+if TYPE_CHECKING:
+    from provisa.core.registration_tags import SuppliedTags
 
 QUERY_ARG = "query_arg"
 
@@ -62,6 +65,35 @@ def export_of(table: Any) -> str:  # a Table model or a state.tables row
     """The function a code table reads: its name is the table's (docs/arch/node-connector.md,
     section 2.2); a steward renames the table's field with its alias."""
     return _get(table, "table_name")
+
+
+def supplied_by(manifest: Any, table: Any) -> "SuppliedTags":  # a Manifest; a Table model
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s ``@table``
+    function names in its metadata (``@table tags=a,b,c``), as its source supplies them: the
+    table's own; a code table's columns are given none. A table no ``@table`` function of the
+    code reads is refused by name."""
+    from provisa.core.registration_tags import SuppliedTags
+
+    function = export_of(table)
+    export = next((e for e in manifest.exports if e.name == function and e.kind == "table"), None)
+    if export is None:
+        raise CodeTableRefused(
+            _get(table, "table_name"), f"its source's code has no @table function {function!r}"
+        )
+    return SuppliedTags(table=export.tags)
+
+
+async def supplied_tags(conn: Any, table: Any) -> "SuppliedTags":  # a Connection; a Table model
+    """The code source's ``supplied_tags`` hook (SourceDescriptor): its code read (prepared as
+    for a read, from the process's cache when it is there) and the table's tags taken from its
+    function's ``@table`` metadata."""
+    from provisa.api.app import state
+    from provisa.codesource.source import context_for, prepare
+    from provisa.federation.registry_view import registered_sources
+
+    (source,) = [s for s in await registered_sources(state, conn) if s.id == table.source_id]
+    prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
+    return supplied_by(prepared.manifest, table)
 
 
 def check_table(table: Any, manifest: Any = None) -> None:  # a Table model or a row; a Manifest

@@ -25,7 +25,12 @@ from provisa.core.ir_types import names_null_type
 from provisa.core.models import Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
 from provisa.core.glossary import table_business_name
-from provisa.core.registration_tags import RegisteredColumn, apply_first_registration
+from provisa.core.registration_tags import (
+    RegisteredColumn,
+    SuppliedTags,
+    apply_first_registration,
+    apply_supplied,
+)
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import retirement
@@ -41,6 +46,7 @@ from provisa.core.schema_org import (
     api_endpoints,
     registered_tables,
     roles,
+    sources,
     table_columns,
 )
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
@@ -336,6 +342,18 @@ class ViewLoopRefused(ValueError):
             f"View {loop[0]!r} would read itself: {' -> '.join(loop)}. A view cannot read "
             "itself through other views; change one of them."
         )
+
+
+async def _source_supplied(conn: "Connection", table: Table) -> SuppliedTags | None:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s source supplies
+    for it, asked of its type's descriptor (``supplied_tags``); None when the type supplies none."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    source_type = (
+        await conn.execute_core(select(sources.c.type).where(sources.c.id == table.source_id))
+    ).scalar_one()
+    hook = descriptor(source_type).supplied_tags
+    return None if hook is None else await hook(conn, table)
 
 
 async def upsert(
@@ -1050,7 +1068,19 @@ async def _upsert(
     if _first_registration:
         # REQ-2141 (FIRST REGISTRATION TAGS): before the glossary refs, so a column tagged
         # technical is excluded from them from the start (REQ-1387).
-        await apply_first_registration(conn, table_id, _registered)
+        # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
+        # once, as the model's are; a column the source tags technical takes no model tag.
+        _supplied = await _source_supplied(conn, table)
+        await apply_first_registration(
+            conn,
+            table_id,
+            _registered,
+            frozenset() if _supplied is None else _supplied.technical_columns(),
+        )
+        if _supplied is not None:
+            await apply_supplied(
+                conn, table_id, table.source_id, _supplied, [c.name for c in _registered]
+            )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns
