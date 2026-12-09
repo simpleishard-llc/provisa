@@ -129,6 +129,9 @@ _TOKENS = {
     "tok-viv": "viv",
     "tok-dana": "dana",
     "tok-uma": "uma",
+    # REQ-2291: rex administers root beside pat; quinn becomes a second platform_admin.
+    "tok-rex": "rex",
+    "tok-quinn": "quinn",
 }
 
 
@@ -1006,6 +1009,142 @@ def test_an_administrator_cannot_delete_the_last_platform_admin(planes):
     assert resp.status_code == 409, resp.text
     assert resp.json()["code"] == "users.last_platform_admin", resp.text
     assert _memberships(planes, "pat") == ["root"]
+
+
+# --- never zero platform admins (REQ-2291, the undelivered rules of REQ-1299) -------------------
+
+
+def _seat_in_root(planes, user_id: str, *role_ids: str) -> None:
+    with planes.sync.begin() as conn:
+        conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
+        conn.execute(insert(user_org_memberships).values(user_id=user_id, org_id="root"))
+        conn.execute(text(f"SET search_path TO {_ORG_SCHEMAS['root']}"))
+        for role_id in role_ids:
+            conn.execute(
+                insert(user_role_assignments).values(
+                    user_id=user_id, role_id=role_id, domain_id="*"
+                )
+            )
+
+
+def _in_root(token: str) -> dict[str, str]:
+    return {**_auth(token), "x-org-provisa": "root"}
+
+
+def _platform_admins(planes) -> set[str]:
+    return {
+        r[0]
+        for r in _rows(
+            planes.sync,
+            _ORG_SCHEMAS["root"],
+            select(user_role_assignments.c.user_id).where(
+                user_role_assignments.c.role_id == "platform_admin"
+            ),
+        )
+    }
+
+
+def _assert_refused_as_last_platform_admin(resp) -> None:
+    assert resp.status_code == 409, resp.text
+    body = resp.json()
+    assert body["code"] == "users.last_platform_admin", body
+    assert body["params"]["user"] == "pat", body
+    assert "pat is the last platform_admin" in body["detail"], body
+
+
+def test_removing_the_last_platform_admin_from_root_is_refused_by_name(planes):
+    """pat is root's only platform admin and rex a second org admin there. Removing pat from root
+    takes platform_admin with it, so it is refused by name on both removal routes."""
+    _seat_in_root(planes, "rex", "org_admin")
+    with TestClient(_make_app(planes)) as client:
+        member = client.delete("/admin/orgs/root/members/pat", headers=_in_root("tok-rex"))
+        user = client.delete("/admin/users/pat", headers=_in_root("tok-rex"))
+        left = client.post("/admin/orgs/root/leave", headers=_auth("tok-pat"))
+    for resp in (member, user, left):
+        _assert_refused_as_last_platform_admin(resp)
+    assert _platform_admins(planes) == {"pat"}
+    assert _memberships(planes, "pat") == ["root"]
+
+
+def test_revoking_platform_admin_from_its_last_holder_is_refused(planes):
+    _seat_in_root(planes, "rex", "org_admin")
+    held = _rows(
+        planes.sync,
+        _ORG_SCHEMAS["root"],
+        select(user_role_assignments.c.id).where(
+            user_role_assignments.c.user_id == "pat",
+            user_role_assignments.c.role_id == "platform_admin",
+        ),
+    )
+    with TestClient(_make_app(planes)) as client:
+        resp = client.delete(
+            f"/admin/users/pat/assignments/{held[0][0]}", headers=_in_root("tok-rex")
+        )
+    _assert_refused_as_last_platform_admin(resp)
+    assert _platform_admins(planes) == {"pat"}
+
+
+def test_with_a_second_platform_admin_the_revocation_goes_through(planes):
+    _seat_in_root(planes, "quinn", "platform_admin", "org_admin")
+    held = _rows(
+        planes.sync,
+        _ORG_SCHEMAS["root"],
+        select(user_role_assignments.c.id).where(
+            user_role_assignments.c.user_id == "pat",
+            user_role_assignments.c.role_id == "platform_admin",
+        ),
+    )
+    with TestClient(_make_app(planes)) as client:
+        resp = client.delete(
+            f"/admin/users/pat/assignments/{held[0][0]}", headers=_in_root("tok-quinn")
+        )
+    assert resp.status_code == 200, resp.text
+    assert _platform_admins(planes) == {"quinn"}
+
+
+def _local_account(planes, user_id: str) -> None:
+    from provisa.core.schema_admin import local_users
+
+    with planes.sync.begin() as conn:
+        conn.execute(text(f"SET search_path TO {_ADMIN_SCHEMA}"))
+        conn.execute(
+            insert(local_users).values(
+                id=user_id, username=user_id, password_hash="x", roles=[], attributes={}
+            )
+        )
+
+
+def _is_active(planes, user_id: str) -> bool:
+    from provisa.core.schema_admin import local_users
+
+    rows = _rows(
+        planes.sync,
+        _ADMIN_SCHEMA,
+        select(local_users.c.is_active).where(local_users.c.id == user_id),
+    )
+    return rows[0][0]
+
+
+def test_disabling_the_last_platform_admins_account_is_refused(planes):
+    _seat_in_root(planes, "rex", "org_admin")
+    _local_account(planes, "pat")
+    with TestClient(_make_app(planes)) as client:
+        resp = client.put(
+            "/admin/users/pat", json={"is_active": False}, headers=_in_root("tok-rex")
+        )
+    _assert_refused_as_last_platform_admin(resp)
+    assert _is_active(planes, "pat") is True
+
+
+def test_with_a_second_platform_admin_the_account_is_disabled(planes):
+    _seat_in_root(planes, "quinn", "platform_admin", "org_admin")
+    _local_account(planes, "pat")
+    with TestClient(_make_app(planes)) as client:
+        resp = client.put(
+            "/admin/users/pat", json={"is_active": False}, headers=_in_root("tok-quinn")
+        )
+    assert resp.status_code == 200, resp.text
+    assert _is_active(planes, "pat") is False
 
 
 def test_a_tenant_admins_delete_of_the_last_org_admin_is_refused(planes):

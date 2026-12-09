@@ -867,6 +867,12 @@ def build_parser() -> argparse.ArgumentParser:
 
     register_config(sub)
 
+    # REQ-1299/REQ-2291: the host-side grant that recovers a deployment whose only platform_admin
+    # is unreachable.
+    from provisa.cli_platform_admin import register as register_platform_admin
+
+    register_platform_admin(sub)
+
     # REQ-1466: the same on/off control the platform admin has in the UI, runnable from a deploy
     # script — the banner goes up before the engine-cluster switch (REQ-1465) and down after it,
     # and neither step should need a browser.
