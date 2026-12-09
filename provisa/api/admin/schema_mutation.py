@@ -42,7 +42,7 @@ from provisa.api.admin.odata_source_admin import (
 )
 from provisa.api.admin.sap_source_admin import SapServicesInput, SapServiceType
 import strawberry
-from sqlalchemy import select, update
+from sqlalchemy import select
 from strawberry.types.info import Info as StrawberryInfo
 
 from provisa.core.schema_org import (
@@ -63,6 +63,7 @@ from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
+from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
@@ -3170,7 +3171,6 @@ async def _set_table_withdrawn(
     declares regions, by the caller's data_residency grant -- withdrawing needs the region the
     table is in covered, putting back the region named. So a move between regions passes through
     withdrawn, by a holder for each region; nothing is held or read anywhere in between."""
-    from sqlalchemy import update as _update
 
     from provisa.api.admin.code_resolver import held_by_set
     from provisa.core import model_change, model_uri
@@ -3241,11 +3241,7 @@ async def _set_table_withdrawn(
                     await region_repo.set_table_region(conn, table_id, region)
                 except ValueError as refused_region:
                     return _region_refused(refused_region, {"table": table_id, "region": region})
-            await conn.execute_core(
-                _update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(withdrawn=withdrawn)
-            )
+            await table_repo.update_values(conn, table_id, {"withdrawn": withdrawn})
     await _rebuild_schemas()
     if not withdrawn and row.materialize:
         # Put back: a materialized view is built now, as a newly saved one is.
@@ -4232,10 +4228,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 )
             await source_repo.upsert(_conn, model)
             if input.allowed_domains is not None:
-                await conn.execute_core(
-                    update(sources)
-                    .where(sources.c.id == input.id)
-                    .values(allowed_domains=input.allowed_domains)
+                await source_repo.update_values(
+                    conn, input.id, {"allowed_domains": input.allowed_domains}
                 )
 
         if input.type == "quickbooks":
@@ -5849,13 +5843,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     if _oa_err is not None:
                         raise TableSaveRefused(_oa_err)
                     if table_id is not None:
-                        await _conn.execute_core(
-                            update(registered_tables)
-                            .where(registered_tables.c.id == table_id)
-                            .values(
-                                enable_aggregates=input.enable_aggregates,
-                                enable_group_by=input.enable_group_by,
-                            )
+                        await table_repo.update_values(
+                            _conn,
+                            table_id,
+                            {
+                                "enable_aggregates": input.enable_aggregates,
+                                "enable_group_by": input.enable_group_by,
+                            },
                         )
                     # REQ-020: a column change may invalidate a relationship's join field — flag
                     # any relationship whose join column on this table is no longer present.
@@ -6917,12 +6911,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 )
                 if _ttl_refusal is not None:
                     return _ttl_refusal
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(cache_enabled=cache_enabled, cache_ttl=cache_ttl)
+            changed = await source_repo.update_values(
+                conn, source_id, {"cache_enabled": cache_enabled, "cache_ttl": cache_ttl}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -7007,12 +6999,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             code="dq.scan_interval_required",
                             params={"table": _t_row.table_name},
                         )
-            result = await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(cache_ttl=cache_ttl)
-            )
-            if (result.rowcount or 0) == 0:
+            changed = await table_repo.update_values(conn, table_id, {"cache_ttl": cache_ttl})
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Table {table_id} not found",
@@ -7044,12 +7032,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             refusal = await role_ttl_refusal(conn, role_ttl)
             if refusal is not None:
                 return refusal
-            result = await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(role_ttl={e.role: e.ttl for e in role_ttl})
+            changed = await table_repo.update_values(
+                conn, table_id, {"role_ttl": {e.role: e.ttl for e in role_ttl}}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Table {table_id} not found",
@@ -7134,9 +7120,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _refusal is not None:
                 return _refusal
-            await conn.execute_core(
-                update(sources).where(sources.c.id == source_id).values(replicate=replicate)
-            )
+            await source_repo.update_values(conn, source_id, {"replicate": replicate})
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
         # the next read routes under the new setting instead of a cached decision.
         await _rebuild_schemas()
@@ -7199,11 +7183,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _refusal is not None:
                 return _refusal
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(replicate=replicate)
-            )
+            await table_repo.update_values(conn, table_id, {"replicate": replicate})
         # A saved value must route: the floored tables and the replica routes are published by
         # the schema build.
         await _rebuild_schemas()
@@ -7404,14 +7384,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _contradicted is not None:
                 return _contradicted
-            await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(
-                    load_protected=load_protected,
-                    off_peak_window=off_peak_window,
-                    off_peak_tz=off_peak_tz,
-                )
+            await source_repo.update_values(
+                conn,
+                source_id,
+                {
+                    "load_protected": load_protected,
+                    "off_peak_window": off_peak_window,
+                    "off_peak_tz": off_peak_tz,
+                },
             )
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
         # the next read routes under the new setting instead of a cached decision.
@@ -7513,14 +7493,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.replicate_contradicts_load_protected",
                     params={"table": str(table_id)},
                 )
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(
-                    load_protected=load_protected,
-                    off_peak_window=off_peak_window,
-                    off_peak_tz=off_peak_tz,
-                )
+            await table_repo.update_values(
+                conn,
+                table_id,
+                {
+                    "load_protected": load_protected,
+                    "off_peak_window": off_peak_window,
+                    "off_peak_tz": off_peak_tz,
+                },
             )
         # A saved value must route: the floored tables and the replica routes are published by
         # the schema build.
@@ -7583,12 +7563,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(gql_naming_convention=stored_convention(gql_naming_convention))
+            changed = await source_repo.update_values(
+                conn, source_id, {"gql_naming_convention": stored_convention(gql_naming_convention)}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -7625,12 +7603,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_reach_of_added_domains(
                     info, held["allowed_domains"] or [], allowed_domains, empty_is_all=True
                 )
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(allowed_domains=allowed_domains)
+            changed = await source_repo.update_values(
+                conn, source_id, {"allowed_domains": allowed_domains}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -7855,10 +7831,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
         pool = await _get_pool()
         async with pool.acquire() as conn:
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(mv_refresh_interval=refresh_interval, mv_allowed_lateness=allowed_lateness)
+            await table_repo.update_values(
+                conn,
+                table_id,
+                {"mv_refresh_interval": refresh_interval, "mv_allowed_lateness": allowed_lateness},
             )
         mv.refresh_interval = refresh_interval
         mv.allowed_lateness = allowed_lateness

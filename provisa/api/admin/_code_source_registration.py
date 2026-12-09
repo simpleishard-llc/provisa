@@ -190,10 +190,7 @@ async def pin_declared_code(
     import json
     import logging
 
-    from sqlalchemy import update
-
     from provisa.core import model_change
-    from provisa.core.schema_org import sources
 
     log = logging.getLogger(__name__)
     pinned = []
@@ -216,9 +213,9 @@ async def pin_declared_code(
             _refused.pop(key, None)
             async with model_change.scope(f"pin the code of source {source_id}"):
                 async with model_db.acquire() as conn:
-                    await conn.execute_core(
-                        update(sources).where(sources.c.id == source_id).values(mapping=mapping)
-                    )
+                    from provisa.core.repositories import source as source_repo
+
+                    await source_repo.update_values(conn, source_id, {"mapping": mapping})
             pinned.append(source_id)
         finally:
             _pinning.discard(key)
