@@ -17,12 +17,19 @@ locks, current_query(), the catalog's answers, parameter values -- is handed thi
 and reads its tree, so no step parses the statement again. Each step first tests the text for a
 mention (a walk test) where it can; the tree is read the first time one asks. It is read as
 written (``sql_validator.READ``); the steps read its PostgreSQL reading, and the pipeline entry is
-handed a copy of the tree as written (:meth:`ClientStatement.as_written`), so the statement is
-parsed once from arrival through governance and routing."""
+handed the reading of the tree as written (:meth:`ClientStatement.reading`), so the statement is
+parsed once from arrival through governance and routing, and not at all where the pipeline keeps
+the statement governed (a repeat, REQ-1877) and each step's answer is kept per text
+(:func:`kept_per_text`)."""
 
 # Requirements: REQ-913
 
 from __future__ import annotations
+
+import functools
+import threading
+from collections.abc import Callable
+from typing import TypeVar
 
 import sqlglot
 import sqlglot.expressions as exp
@@ -76,6 +83,11 @@ class ClientStatement:
             return None
         return self._as_written.copy()
 
+    def reading(self, text: str) -> Callable[[], exp.Expr | None]:
+        """:meth:`as_written` for ``text``, read only when the pipeline entry asks (REQ-913): a
+        statement the pipeline keeps governed (REQ-1877) is never read again."""
+        return functools.partial(self.as_written, text)
+
     def tree(self) -> exp.Expr | None:
         """The statement's tree; None for a text PostgreSQL's grammar (as sqlglot reads it) does
         not hold, or that holds no statement, which no step here reads by its tree (each says what
@@ -106,3 +118,36 @@ class ClientStatement:
         if tree == self._tree:
             return self
         return ClientStatement(tree.sql(dialect="postgres"), tree)
+
+
+_T = TypeVar("_T")
+
+#: How many statement texts each step keeps its answer for (the texts kept longest go first).
+_KEPT_MAX = 4096
+
+
+def kept_per_text(
+    read: Callable[[ClientStatement], _T],
+) -> Callable[[ClientStatement], _T]:
+    """``read``, a function of the statement's text alone, its answer kept per text: the
+    statement's tree is read only the first time a text is asked (REQ-913). A step asked on every
+    execution of a statement -- a repeat answered from the response cache included (REQ-1897) --
+    reads nothing again. What ``read`` raises is raised each time, never kept."""
+    kept: dict[str, _T] = {}
+    lock = threading.Lock()
+
+    @functools.wraps(read)
+    def answer(statement: ClientStatement) -> _T:
+        key = statement.text.strip()
+        try:
+            return kept[key]
+        except KeyError:
+            pass
+        answered = read(statement)
+        with lock:
+            if len(kept) >= _KEPT_MAX:
+                del kept[next(iter(kept))]  # the text kept longest
+            kept[key] = answered
+        return answered
+
+    return answer

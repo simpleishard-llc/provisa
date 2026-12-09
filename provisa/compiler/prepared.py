@@ -290,20 +290,22 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     return expanded, normalized_sql
 
 
-def _parse(raw_sql: str, parsed: Any) -> Any:
+def _parse(raw_sql: str, parsed: Callable[[], Any] | None) -> Any:
     """``raw_sql``'s tree, its clauses refused when out of the order PostgreSQL takes them in,
     which sqlglot's parser would otherwise put back in order unseen (REQ-264).
 
     Read as written (``sql_validator.READ``: a function by the name it is written with), the one
     reading validation judges; the pipeline reads it as PostgreSQL does after validation
-    (``sql_validator.as_postgres``), from this same parse (REQ-913). ``parsed``: that tree, read
-    where the statement arrived (see :func:`prepare_front_end`), taken in place of a parse."""
+    (``sql_validator.as_postgres``), from this same parse (REQ-913). ``parsed``: the reading of
+    that tree where the statement arrived (see :func:`prepare_front_end`), taken in place of a
+    parse; it answers None where it holds no tree of ``raw_sql``, which is parsed here."""
     from provisa.compiler.clause_order import refuse_out_of_order
     from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
-    if parsed is not None:
-        return parsed
+    arrived = None if parsed is None else parsed()
+    if arrived is not None:
+        return arrived
     # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
     return sqlglot.parse_one(raw_sql, read=READ)
 
@@ -316,7 +318,7 @@ async def prepare_front_end(
     # only ever duck-typed via getattr, never a concrete attribute access on `state` itself.
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
     *,
-    parsed: Any = None,
+    parsed: Callable[[], Any] | None = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
@@ -334,9 +336,11 @@ async def prepare_front_end(
     above this module, so this module cannot import it, only accept it as a parameter from a
     caller that already can.
 
-    ``parsed`` (REQ-913): `raw_sql`'s tree as written (``sql_validator.READ``), read where the
-    statement arrived, the caller's own copy: taken in place of this call's parse, so the
-    statement is parsed once. The caller hands it only with the text it was read from.
+    ``parsed`` (REQ-913): the reading of `raw_sql`'s tree as written (``sql_validator.READ``)
+    where the statement arrived (``ClientStatement.reading``), asked here and nowhere before, so a
+    statement the pipeline keeps governed is never read: it answers the caller's own copy of the
+    tree, taken in place of this call's parse, so the statement is parsed once; None where it holds
+    no tree of `raw_sql`, which is parsed here. The caller hands it only with the text it reads.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),

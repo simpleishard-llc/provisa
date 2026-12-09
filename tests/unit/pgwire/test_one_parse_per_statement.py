@@ -100,7 +100,8 @@ def _pipeline(governed: list[str], trees: list | None = None):
     ):
         governed.append(sql)
         if trees is not None:
-            trees.append(parsed)
+            # The pipeline asks the reading where it keeps the statement governed no longer.
+            trees.append(None if parsed is None else parsed())
         return EngineResult(rows=[("said", 7)], column_names=["q", "n"])
 
     async def describe(sql, role_id, *, as_of=None, parsed=None):
@@ -209,7 +210,7 @@ async def _govern(statement: ClientStatement, sql: str) -> str:
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
         with pytest.raises(_Routed) as routed:
             await _pipeline.govern_pgwire_plan(
-                sql, "r", deliver=None, parsed=statement.as_written(sql)
+                sql, "r", deliver=None, parsed=statement.reading(sql)
             )
     return routed.value.sql
 
@@ -246,7 +247,7 @@ async def test_one_parse_per_described_statement(reader, monkeypatch):  # noqa: 
         statement = ClientStatement(_READ)
         assert statement.tree() is not None
         described = await describe_pgwire_statement(
-            statement.text, "r", parsed=statement.as_written(statement.text)
+            statement.text, "r", parsed=statement.reading(statement.text)
         )
     assert [name for name, _type in described.shape] == ["id"]
     assert sum(counts.values()) == 1, dict(counts)

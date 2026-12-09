@@ -20,17 +20,16 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-import functools
 import logging
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from typing import Any
 
 from provisa.pgcatalog_core.statements import CATALOG_NAMES, CATALOG_SCHEMAS, reads_catalog
 from provisa.pgwire.catalog_route import RESOLVED_REGS, CatalogRequest, address, next_txid
 from provisa.pgwire.cast_types import record_text
-from provisa.pgwire.client_statement import ClientStatement
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.pgwire.catalog_data import (
     _KNOWN_SETTINGS,
     _TYPEINFO_COL_TYPES,
@@ -288,38 +287,10 @@ def _names_a_catalog_object(tree) -> bool:
     )
 
 
-#: Each statement text's disposition, as classify answered it: a function of the text alone.
-_CLASSIFIED: dict[str, str] = {}
-_CLASSIFIED_MAX = 4096
-_CLASSIFIED_LOCK = threading.Lock()
-
-
-def _kept_per_text(
-    classified: Callable[[ClientStatement], str],
-) -> Callable[[ClientStatement], str]:
-    """``classified``, its answer kept per statement text: the statement's tree is read only the
-    first time a text is asked."""
-
-    @functools.wraps(classified)
-    def kept(statement: ClientStatement) -> str:
-        key = statement.text.strip()
-        disposition = _CLASSIFIED.get(key)
-        if disposition is not None:
-            return disposition
-        disposition = classified(statement)
-        with _CLASSIFIED_LOCK:
-            if len(_CLASSIFIED) >= _CLASSIFIED_MAX:
-                del _CLASSIFIED[next(iter(_CLASSIFIED))]  # the text kept longest
-            _CLASSIFIED[key] = disposition
-        return disposition
-
-    return kept
-
-
-@_kept_per_text
+@kept_per_text
 def classify(statement: ClientStatement) -> str:  # REQ-127, REQ-128, REQ-363
     """Return 'INTERCEPT' or 'PASS_THROUGH'. A function of the statement text alone — asked on
-    every execution of a statement, so the answer is kept per text (_kept_per_text). The tree read
+    every execution of a statement, so the answer is kept per text (kept_per_text). The tree read
     is the statement's own, read where it arrived (REQ-913)."""
     stripped = statement.text.strip()
     if _SET_RE.match(stripped) or _SHOW_RE.match(stripped) or _TXN_RE.match(stripped):

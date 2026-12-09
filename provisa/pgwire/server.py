@@ -1309,19 +1309,13 @@ def _describe_casts(
     column the engine could not type (``served``, its own type names) has none to differ. A
     column of a row result the engine gave no type and whose first rows hold NULL alone
     (``valueless``) was typed by no value: it is described as declared, and a later value is the
-    engine's own. Read on the statement's one tree (REQ-913)."""
-    from sqlglot.errors import TokenError
-
-    from provisa.pgwire.cast_types import declared_casts, tree_casts
+    engine's own. Read on the statement's one tree, kept per text (REQ-913)."""
+    from provisa.pgwire.cast_types import declared_casts, statement_casts
 
     sql = statement.text
     if not sql:
         return
-    error = statement.error()
-    if isinstance(error, TokenError):
-        raise error  # a text sqlglot cannot tokenize, as cast_types reads it
-    tree = statement.tree()
-    casts = None if tree is None else tree_casts(tree, sql)
+    casts = statement_casts(statement)
     if casts is None or len(casts) != len(types):
         return
     declared = declared_casts(sql) if any(valueless) else casts
@@ -2425,8 +2419,9 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                             stripped,
                             self.role_id,
                             as_of=self.time_travel(),
-                            # REQ-913: the statement read where it arrived, not parsed again
-                            parsed=statement.as_written(stripped),
+                            # REQ-913: the statement read where it arrived, not parsed again,
+                            # and read only where the pipeline keeps it governed no longer
+                            parsed=statement.reading(stripped),
                         ),
                         statement=said,
                     ),
@@ -2837,8 +2832,9 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                 _formats,
                 deliver=delivery,
                 as_of=as_of,
-                # REQ-913: the statement read where it arrived, not parsed again
-                parsed=statement.as_written(stripped),
+                # REQ-913: the statement read where it arrived, not parsed again, and read only
+                # where the pipeline keeps it governed no longer
+                parsed=statement.reading(stripped),
             )
 
         # Govern on this connection's loop, then — for the ENGINE route — drain the engine's SYNC
