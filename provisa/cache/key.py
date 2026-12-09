@@ -27,6 +27,7 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+from collections.abc import Mapping
 
 # Session-resolved marker: an RLS predicate containing current_setting(...) is
 # evaluated per-session by the database, so its per-identity value is NOT present
@@ -78,6 +79,7 @@ def raw_sql_cache_key(  # REQ-1897
     *,
     wire_formats: list[int] | None,
     as_of: str | None = None,
+    travel: Mapping[str, str] | None = None,
     session: list[tuple[str, str]] | None = None,
     mask_hash: str = "",
     zone: str | None = None,
@@ -93,7 +95,10 @@ def raw_sql_cache_key(  # REQ-1897
     no separate rules dict); the bound ``params`` and the ``role_id`` partition it further, and the
     store prefixes the org (REQ-595). ``as_of`` is the request-level as-of time (REQ-1163): it
     is not in the governed text, yet a statement over a bitemporal view reads different rows at
-    each one, so a read at one as-of (or at none) never shares an entry with another. ``session``
+    each one, so a read at one as-of (or at none) never shares an entry with another. ``travel``
+    is the time each reference that says its own is read at, by its alias (``Travel.by_alias``):
+    the governed text keeps the reference, so these times are their own dimension as the as-of
+    is, and a statement read at other times never shares an entry. ``session``
     is the temporary-table session the statement read and its generation
     (``temp_tables.slot_key``, REQ-2176): none for a statement that read none. ``mask_hash`` is
     the reader's entitlement mask (REQ-2219), empty when it narrows nothing: no answer reaches a
@@ -107,6 +112,8 @@ def raw_sql_cache_key(  # REQ-1897
         "wire_formats": wire_formats,
         "as_of": as_of,
     }
+    if travel:
+        parts["travel"] = sorted(travel.items())
     if session:
         parts["session"] = session
     if mask_hash:

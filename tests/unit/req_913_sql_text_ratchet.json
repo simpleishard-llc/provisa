@@ -17,8 +17,6 @@
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.describe_sync", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.write_result_csv", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
-["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
-["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/catalog.py", "_keep_set_config", "regex-read", 1, "ast-913-comments"],
