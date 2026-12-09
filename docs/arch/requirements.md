@@ -27468,7 +27468,7 @@ Split 2026-11-27 from [REQ-1041](#REQ-1041) (Trino worker scale-out path and aut
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-1052](#REQ-1052) (Marketing site calls to action) after verification. These are the rules of [REQ-1052](#REQ-1052) not yet delivered, and [REQ-1052](#REQ-1052)'s text governs their detail. The site's Contact sales form sends the enquiry by email to the sales inbox through SES or SMTP.
+Split 2026-11-27 from [REQ-1052](#REQ-1052) (Marketing site calls to action) after verification. These are the rules of [REQ-1052](#REQ-1052) not yet delivered, and [REQ-1052](#REQ-1052)'s text governs their detail. The site's Contact sales form sends the enquiry by email to the sales inbox through SES or SMTP. (Amended 2026-12-09, lead, recommended option accepted) The enquiry is sent through the site's transactional provider (Resend, [REQ-1330](#REQ-1330)), from the site's own address with the visitor as Reply-To; the sales inbox address is a deployment secret.
 
 **Code:** —
 
