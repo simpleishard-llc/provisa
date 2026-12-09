@@ -7,8 +7,14 @@
 #   prebuilt ─┬─ macos ───┐
 #             ├─ windows ─┤
 #             └─ linux ───┼─ publish-pypi ─ publish-provisa-pypi ─┬─ publish
-#   packages ─────────────┘  publish-connector-image ───────────────┘
-#   prebuilt + packages ── install-host (a dry run only: install-host.sh, then the smoke checks)
+#   packages ─────────────┤  publish-connector-image ───────────────┘
+#   prebuilt + packages ── install-host (install-host.sh, then the smoke checks) ─┤
+#   full-set (a release: every run of its full set green on its commit) ──────────┘
+#
+# REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): PyPI versions cannot be replaced, so
+# every PyPI job needs full-set and install-host green, and uploads the very files the run built
+# and install-host installed: each downloaded beside its recorded SHA-256 (<artifact>-sha256) and
+# checked against it (scripts/ci/stage_local_registries.py collect) before the upload.
 #
 # Every job that builds a release asset attaches it to the draft release itself, once
 # (.github/actions/attach-release-assets); the publish leg copies nothing -- it checks the draft
@@ -139,8 +145,9 @@ jobs:
 
   # REQ-2269: the one-script Linux install, run on a clean Ubuntu host from this run's own assets
   # (the provisa wheel and provisa_notebook from packages, provisa_duckdb_ext and the Trino plugins
-  # from prebuilt), then the smoke checks against the installed host. A dry run's leg: a release
-  # is cut from a dry run that passed it, so the publishing jobs below do not wait for it.
+  # from prebuilt), then the smoke checks against the installed host. On a dry run and on a
+  # release: every PyPI job below needs it green (REQ-1989, amended 2026-12-08), and uploads the
+  # files it installed, checked against the same recorded SHA-256.
   install-host:
     name: Install on a Linux host
     needs: [prebuilt, packages]
@@ -150,32 +157,70 @@ jobs:
     uses: ./.github/workflows/release-install-host.yml
     with:
       version: ${{ inputs.version || github.ref_name }}
-      publish: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+
+  # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the release's full set, green on the
+  # tag's commit or accepted from the ancestor it ran on (scripts/release_gate.py, the cut's own
+  # gate). --strict: an alpha's failures may be listed on its release page, but nothing reaches PyPI
+  # while one run is not green. Only on a release; a dry run is gated by the cut instead.
+  full-set:
+    name: The release's full set, green on its commit
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      # The gate judges an earlier run by the commits since it: the whole history.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Every run of the full set green on this commit (an alpha's too)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: >-
+          python3 scripts/release_gate.py --strict --version "$VERSION"
+          --branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"
 
   # PyPI: the orchestrator's own jobs, never a reusable workflow's -- PyPI trusted publishing does
   # not accept a token issued to a reusable workflow (pypa/gh-action-pypi-publish#166; alpha.483's
   # invalid-publisher, run 38588660256). Each project's trusted publisher names build-dmg.yml. Only
   # after every leg has succeeded: nothing that cannot be taken back happens until every artifact
-  # exists. Not run on a dry run. skip-existing: a re-run after a partial upload, and the
-  # extension wheels whose version a release does not bump, upload only what PyPI lacks.
+  # exists, the full set is green and the install test has installed those very files. Not run on
+  # a dry run. skip-existing: a re-run after a partial upload, and the extension wheels whose
+  # version a release does not bump, upload only what PyPI lacks.
   publish-pypi:
     name: Publish client, notebook, SDK, PySpark and DuckDB extensions to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
-      - name: Download dist
+      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
-          pattern: "{python-client-dist,provisa-notebook-dist,sdk-python-dist,provisa-pyspark-dist,provisa-duckdb-ext-wheels}"
-          path: dist/
-          merge-multiple: true
+          pattern: "{python-client-dist,python-client-dist-sha256,provisa-notebook-dist,provisa-notebook-dist-sha256,sdk-python-dist,sdk-python-dist-sha256,provisa-pyspark-dist,provisa-pyspark-dist-sha256,provisa-duckdb-ext-wheels,provisa-duckdb-ext-wheels-sha256}"
+          path: staged/
+
+      # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
+      # the files it installed against), then copied into dist/: a missing, unrecorded or changed
+      # file fails here, before anything reaches PyPI.
+      - name: Check each file against its recorded SHA-256
+        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
@@ -190,19 +235,33 @@ jobs:
   publish-python-runtime-pypi:
     name: Publish Python runtime to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
     runs-on: ubuntu-latest
     environment: pypi-python-runtime
     permissions:
+      contents: read
       id-token: write
     steps:
+      # The pinned sums and their check only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            packaging/python-runtime
+            provisa/runtime_deps
+
       - name: Download dist
         uses: actions/download-artifact@v4
         with:
-          pattern: provisa-python-runtime-wheels
+          name: provisa-python-runtime-wheels
           path: dist/
-          merge-multiple: true
+
+      # The wheels are built reproducibly to the SHA-256 provisa/runtime_deps/python_runtime_wheels.py
+      # pins, the sums the connector block's index checked them against: a missing wheel, an
+      # unpinned file or a changed digest fails here, before anything reaches PyPI.
+      - name: Check each wheel against its pinned SHA-256
+        run: python3 packaging/python-runtime/build_wheels.py index dist "$RUNNER_TEMP/pinned-index"
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
@@ -217,19 +276,31 @@ jobs:
   publish-spacy-model-pypi:
     name: Publish spaCy model to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set]
     runs-on: ubuntu-latest
     environment: pypi-spacy-model
     permissions:
+      contents: read
       id-token: write
     steps:
-      - name: Download dist
+      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
-          pattern: provisa-spacy-model-dist
-          path: dist/
-          merge-multiple: true
+          pattern: "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256}"
+          path: staged/
+
+      # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
+      # the files it installed against), then copied into dist/: a missing, unrecorded or changed
+      # file fails here, before anything reaches PyPI.
+      - name: Check each file against its recorded SHA-256
+        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
@@ -243,21 +314,33 @@ jobs:
   publish-provisa-pypi:
     name: Publish provisa to PyPI
     # Publishes and does nothing else: not run on a dry run.
-    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi]
+    if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version && needs.full-set.result == 'success' && needs.install-host.result == 'success' }}
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-pypi]
     runs-on: ubuntu-latest
     # PyPI allows one pending trusted publisher per repo+workflow+environment; env `pypi` satisfies
     # provisa-sdk's (any env) and provisa-pyspark's (env pypi) and every active publisher (any env).
     environment: pypi
     permissions:
+      contents: read
       id-token: write
     steps:
-      - name: Download dist
+      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
-          pattern: provisa-wheel-*-dist
-          path: dist/
-          merge-multiple: true
+          pattern: "{provisa-wheel-*-dist,provisa-wheel-*-dist-sha256}"
+          path: staged/
+
+      # Each artifact checked against the SHA-256 its build recorded (the list install-host checked
+      # the files it installed against), then copied into dist/: a missing, unrecorded or changed
+      # file fails here, before anything reaches PyPI.
+      - name: Check each file against its recorded SHA-256
+        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1
@@ -347,10 +430,11 @@ jobs:
   # index on GitHub Pages, the image pushes. A failed or partial run publishes nothing. On a dry run
   # the publishing jobs are skipped, and a job is skipped with the jobs it needs unless it says
   # otherwise: this one still runs (its images build without a push), and never after a
-  # publication that failed or was cancelled.
+  # publication, the install test or the full-set gate that failed or was cancelled: a PyPI job
+  # skipped for a red gate leaves the release a draft.
   publish:
     name: Attach and publish
-    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
+    needs: [platform-connectors, prebuilt, packages, macos, windows, linux, install-host, full-set, publish-pypi, publish-python-runtime-pypi, publish-spacy-model-pypi, publish-provisa-pypi, publish-connector-image, publish-demo-image]
     if: ${{ !cancelled() && !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') }}
     # The union of what the leg's jobs ask for: undraft the release (contents), the Pages
     # deployment's token (id-token), the image pushes (packages), the wheel index's deployment

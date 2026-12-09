@@ -199,7 +199,9 @@ def joined(tmp_path_factory) -> Prepared:
     # Before the per-test binding: the deployment org is bound and its folder made ready here,
     # where the install's and reader's scratch go (REQ-2323).
     with deployment_org_on_this_node():
-        ctx = Context(cache, [], [], cast(Any, None), app_mod.state.org_id, cache / "code-bundles")
+        ctx = Context(
+            cache, [], [], cast(Any, None), app_mod.state.org_id, None, cache / "code-bundles"
+        )
         return LANGUAGES["rust"].prepare()(
             "scoring-src", config, DirectoryCode(str(code)), None, ctx
         )

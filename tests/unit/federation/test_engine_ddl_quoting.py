@@ -44,6 +44,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.duckdb_quoting import ado_dsn, ado_value, bigquery_dsn, firebird_url
 from provisa.federation.pg_quoting import pg_ident, pg_lit
 from provisa.federation.pg_runtime import PgFederationRuntime
+from provisa.federation.sql_nodes import select_all, table_function
 
 HOSTILE = [
     pytest.param("a'b", id="single-quote"),
@@ -233,7 +234,7 @@ def test_a_motherduck_synced_table_is_named_quoted(value):
 
     located = pg_motherduck._located(_Cur(), "ddb$shop", value)
     assert located is not None
-    _pg_one(f"SELECT * FROM {located}", value)
+    _pg_one(select_all(located).sql("postgres"), value)
 
 
 # -- PostgreSQL engine runtime (pg_runtime.py) ---------------------------------------------------
@@ -311,9 +312,9 @@ def test_a_file_fdw_foreign_table_and_its_columns_stay_names(value):
 @pytest.mark.parametrize("value", HOSTILE)
 def test_a_pg_duckdb_scan_column_stays_a_literal_and_a_name(value):
     relation = PgFederationRuntime._scan_relation(
-        "read_csv('/d/x.csv')", _source(columns=[(value, "text")])
+        table_function("read_csv", "/d/x.csv"), _source(columns=[(value, "text")])
     )
-    sql = f"SELECT * FROM {relation}"
+    sql = select_all(relation).sql("postgres")
     tokens = _tokens(sql, Postgres)
     assert not [t for t in tokens if t.token_type == TokenType.SEMICOLON]
     assert value in {t.text for t in tokens if t.token_type == TokenType.STRING}
@@ -776,22 +777,15 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("duckdb_extensions.py", "_load_extension_sql", "self.sql(repository)"),
         # connector_duckdb.py
         # duckdb_runtime.py
-        ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
         # connector_duckdb.py, PostgreSQL engine classes
         # pg_motherduck.py
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
         ("pg_motherduck.py", "_server", "f' OPTIONS ({clause})' if clause else ''"),  # the same
         # pg_runtime.py
-        ("pg_runtime.py", "_create_live_view", "remote"),  # a relation of pg_ident() / pg_lit()
         ("pg_runtime.py", "_create_table_ddl", "', '.join(col_defs)"),  # pg_ident() + to_physical
-        ("pg_runtime.py", "_scan_relation", "cols"),  # r[pg_lit()]::<column type> AS pg_ident()
-        ("pg_runtime.py", "_scan_relation", "scan"),  # the connector's scan: reader(pg_lit())
         ("pg_runtime.py", "attach_source", "cols"),  # pg_ident() <column type>
         ("pg_runtime.py", "attach_source", "ft"),  # pg_ident()
         ("pg_runtime.py", "attach_source", "details['table_options']"),  # file_fdw: pg_lit()
-        ("pg_runtime.py", "describe_sync", "sql"),  # the governed statement itself
-        ("pg_runtime.py", "write_result_csv", "query"),  # the governed statement itself
         # clickhouse_connectors.py
         # clickhouse_runtime.py
         ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
@@ -800,7 +794,6 @@ REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
         ("custom_connectors.py", "details", "_pg_options(self._table_options, fields)"),  # pg_lit
-        ("custom_connectors.py", "details", "scan"),  # _clause: lit() / ident() / int()
         # _clause: ch_lit() / ch_ident() / int()
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
         # materialize_broker.py: table name from duckdb_tables() introspection and renamed dict

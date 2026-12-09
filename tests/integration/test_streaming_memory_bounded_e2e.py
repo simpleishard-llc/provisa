@@ -28,6 +28,7 @@ import traceback
 from typing import Any
 
 import pytest
+from tests.bound_statements import pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -324,15 +325,15 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
         _trace(f"runtime-ready variant={variant}")
 
         if variant == "pg_row_stream":
-            res = rt.run_sync(_SQL)  # named server-side cursor
+            res = rt.run_sync(pg(_SQL))  # named server-side cursor
             _trace("portal-open")
             n = _count_rows(res.iter_rows(), "pg_row_stream")
         elif variant == "pg_arrow_stream":
-            gen = rt.run_arrow_stream(_SQL)[1]  # ADBC record-batch reader; [0] is the schema
+            gen = rt.run_arrow_stream(pg(_SQL))[1]  # ADBC record-batch reader; [0] is the schema
             _trace("adbc-reader-open")
             n = _count_batch_rows(gen, "pg_arrow_stream")
         elif variant == "pg_materialized":
-            res = asyncio.run(rt.run(_SQL))  # fetchall → full Python list (control)
+            res = asyncio.run(rt.run(pg(_SQL)))  # fetchall → full Python list (control)
             n = len(res.rows)
         elif variant == "sqla_row_stream":
             res = rt.run_sync(_SQL)  # unnamed psycopg2 cursor: buffers client-side on execute()

@@ -28,7 +28,7 @@ import pytest
 import sqlglot
 
 from provisa.core.pg_error import PostgresError, from_engine
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
 from provisa.pgwire.copy_handler import CopyHandler
 from provisa.pgwire.server import ProvisaSession, _sqlstate_of, startup_time_zone
 from provisa.pgwire.client_statement import ClientStatement
@@ -157,7 +157,7 @@ def test_a_call_keeps_the_name_of_its_column():
     "sql", [sql for sql, (oid, _) in RECORDED.items() if oid is not None and "ROW(" not in sql]
 )
 def test_the_wire_says_the_type_postgresql_says(sql: str):
-    casts = result_casts(sql)
+    casts = statement_casts(ClientStatement(sql))
     assert casts is not None and casts[0] is not None and casts[0].oid == RECORDED[sql][0]
 
 

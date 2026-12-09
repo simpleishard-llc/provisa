@@ -34,7 +34,8 @@ from chdb.session import Session
 from provisa.audit.context import current_audit_identity, with_audit_identity
 from provisa.core.pg_enum import SourceEnum, array_text
 from provisa.core.pg_error import PostgresError
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused, expand
@@ -201,7 +202,11 @@ def test_a_result_is_told_the_type_the_source_declares():
     value = with_source_enums(f"SELECT enum_first(NULL::{_NAME}) AS v", ENUMS)
     array = with_source_enums(f"SELECT enum_range(NULL::{_NAME}) AS v", ENUMS)
     aggregate = with_source_enums(f"SELECT max('b'::{_NAME}) AS v", ENUMS)
-    assert [result_casts(sql)[0].oid for sql in (value, array, aggregate)] == [16412, 16411, 16412]
+    assert [statement_casts(ClientStatement(sql))[0].oid for sql in (value, array, aggregate)] == [
+        16412,
+        16411,
+        16412,
+    ]
 
 
 @pytest.mark.parametrize(

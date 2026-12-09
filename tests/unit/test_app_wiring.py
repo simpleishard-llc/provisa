@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from types import SimpleNamespace
 
@@ -15,6 +16,7 @@ import pytest
 
 from provisa.events.app_wiring import wire_event_loop
 from provisa.federation.engine import build_duckdb_engine
+from provisa.mv.models import MVDefinition
 from tests.helpers import build_through_a_stand_in_pipeline, ran
 from tests.role_state import RoleState
 
@@ -280,8 +282,11 @@ def _state_with_mv(*, column_types, probed: list | None = None):
         persist_mv_table=_noop_land,
         replica_address=_replica_address,
     )
-    mv = SimpleNamespace(
+    # A real view definition: its readers read its SQL as its tree (REQ-913), which a stand-in
+    # without that property does not have.
+    mv = MVDefinition(
         id="daily",
+        source_tables=["orders"],
         target_catalog="store",
         target_schema="analytics",
         target_table="daily",
@@ -408,8 +413,9 @@ def _with_an_unresolved_view(st):
     """``st``'s view ``daily`` beside a view ``stale`` that reads a table the model no longer
     holds -- what a view left registered after its input was deleted looks like."""
     (daily,) = st.mv_registry.get_enabled()
-    stale = SimpleNamespace(**{**vars(daily), "id": "stale", "target_table": "stale"})
-    stale.sql = "SELECT d FROM gone"
+    stale = dataclasses.replace(
+        daily, id="stale", target_table="stale", source_tables=["gone"], sql="SELECT d FROM gone"
+    )
     st.mv_registry = SimpleNamespace(get_enabled=lambda: [daily, stale], get=lambda _id: None)
     failed: dict[str, str] = {}
     st.mv_registry.mark_refresh_failed = failed.__setitem__
@@ -509,9 +515,11 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
         replica_address=_replica_address,
     )
 
-    def _mv(name: str, sql: str) -> SimpleNamespace:
-        return SimpleNamespace(
+    def _mv(name: str, sql: str, reads: str) -> MVDefinition:
+        # A real view definition: its readers read its SQL as its tree (REQ-913).
+        return MVDefinition(
             id=f"view-view_{name}",
+            source_tables=[reads],
             target_catalog="store",
             target_schema="analytics",
             target_table=f"mv_view_{name}",
@@ -524,11 +532,10 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
             hold_on_failing_checks=False,  # REQ-2133
             table_id=None,  # REQ-2133
             region=None,
-            last_refresh_at=None,
         )
 
-    margins = _mv("margins", "SELECT day AS d, count(*) AS n FROM orders GROUP BY day")
-    close = _mv("close", "SELECT d, n FROM view_margins")
+    margins = _mv("margins", "SELECT day AS d, count(*) AS n FROM orders GROUP BY day", "orders")
+    close = _mv("close", "SELECT d, n FROM view_margins", "view_margins")
     views = {mv.id: mv for mv in (margins, close)}
     row = {"domain_id": "sales", "landing_filter": None, "read_wait": None, "alias": None}
     return RoleState(

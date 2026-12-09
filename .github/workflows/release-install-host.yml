@@ -12,10 +12,11 @@
 # healthy beside it). The smoke checks (tests/smoke/test_main_is_startable.py) then run against that installed host: one known
 # query through each front door, a read from each default source, a restricted role getting less.
 #
-# One leg of the release, called by build-dmg.yml after the legs that build those assets. A dry
-# run only: on a release the provisa wheel goes to the draft and not to the run, and the dry run
-# that comes before every release ("Release: cut") has already installed it. Dispatched on its
-# own, it installs the assets of the dry run `run_id` names (the run's artifacts last one day).
+# One leg of the release, called by build-dmg.yml after the legs that build those assets, on a dry
+# run and on a release alike. On a release every PyPI upload needs it green and uploads the very
+# files it installed, each checked against the same recorded SHA-256 (REQ-1989, amended
+# 2026-12-08, PUBLISH ONLY WHAT PASSED). Dispatched on its own, it installs the assets of the dry
+# run `run_id` names (the run's artifacts last one day).
 name: "Release: install on a Linux host"
 
 on:
@@ -24,10 +25,6 @@ on:
       version:
         description: The release tag (v0.1.0-alpha.477).
         type: string
-        required: true
-      publish:
-        description: True on a release, which this leg does not install (see above).
-        type: boolean
         required: true
   workflow_dispatch:
     inputs:
@@ -67,7 +64,6 @@ jobs:
   # install host stays clean of everything but install-host.sh's own work.
   local-pip-index:
     name: The run's own wheels as a local pip index
-    if: ${{ !inputs.publish }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -195,7 +191,6 @@ jobs:
 
   install-host:
     name: install-host.sh on a clean Ubuntu host, then the smoke checks
-    if: ${{ !inputs.publish }}
     needs: local-pip-index
     runs-on: ubuntu-latest
     # The install (a Python environment from the local index, the Trino image) and the smoke check

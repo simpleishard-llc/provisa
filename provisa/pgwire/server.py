@@ -1373,7 +1373,7 @@ def _describe_casts(
     casts = statement_casts(statement)
     if casts is None or len(casts) != len(types):
         return
-    declared = declared_casts(sql) if any(valueless) else casts
+    declared = declared_casts(statement) if any(valueless) else casts
     for i, cast_type in enumerate(casts):
         if i < len(valueless) and valueless[i]:
             described = declared[i] if declared is not None else None

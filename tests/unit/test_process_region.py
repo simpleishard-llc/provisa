@@ -97,7 +97,11 @@ def test_the_run_command_takes_the_mode_and_region(monkeypatch):
         return 0
 
     monkeypatch.setattr(cli, "_cmd_run", _run)
-    monkeypatch.delenv("PROVISA_MODE", raising=False)
-    monkeypatch.delenv("PROVISA_REGION", raising=False)
+    # cli.main writes both into os.environ. delenv of an absent name records no undo, so the
+    # names are first set (recording their prior state) and then removed: monkeypatch's teardown
+    # then takes away what cli.main wrote, and no later test in this worker inherits --region eu.
+    for name in ("PROVISA_MODE", "PROVISA_REGION"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     assert cli.main(["run", "--mode", "query", "--region", "eu"]) == 0
     assert seen == {"mode": "query", "region": "eu"}

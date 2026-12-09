@@ -1007,7 +1007,7 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     evidence        JSONB,
     -- REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
     -- registration, or 'person'.
-    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source')),
     -- REQ-1467: over the BASE id, so one column carries one entity type. A UNIQUE over the full
     -- tag_id would accept entity:customer and entity:employee on the same column, which is a
     -- contradiction — the column's values are entity names of ONE type.
@@ -1020,7 +1020,7 @@ ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_by TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS evidence JSONB;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL DEFAULT 'person'
-    CHECK (tag_origin IN ('model', 'person'));
+    CHECK (tag_origin IN ('model', 'person', 'source'));
 
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
@@ -1315,6 +1315,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEA
 -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
 -- table of a technical domain, bringing it back into the ontology; the removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375 (amended 2026-12-09): TRUE once the tags the table's source supplies are applied. A
+-- code table registered from config (seed, rebuild) waits for the first read of its code, which
+-- applies them and sets this; it is never applied twice, so a person's removal sticks.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
@@ -3430,12 +3434,12 @@ CREATE TABLE IF NOT EXISTS reference_document_tags (
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
     -- REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
-    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person')),
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source')),
     tenant_id       UUID,
     UNIQUE (base_tag_id, object_key)
 );
 ALTER TABLE reference_document_tags ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL
-    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person'));
+    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source'));
 
 -- REQ-2208: citations of reference library documents and their sections. One shape for whatever
 -- cites the library: a tag's definition (citer_kind 'tag', object_key ''), and each assignment of

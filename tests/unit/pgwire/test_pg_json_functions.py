@@ -25,7 +25,8 @@ import sqlglot
 from sqlglot import exp
 from psycopg import pq
 
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.pg_forms_json import REFUSED, jsonb_text
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
@@ -170,7 +171,7 @@ def test_a_step_of_no_stated_type_stays_duckdbs_own_operator():
 
 @pytest.mark.parametrize("dialect", _ENGINES)
 def test_a_read_of_a_column_is_not_typed_so_nothing_is_written_per_row_at_the_wire(dialect: str):
-    assert result_casts("SELECT a -> 'b', a ->> 'c' FROM t") == (None, None)
+    assert statement_casts(ClientStatement("SELECT a -> 'b', a ->> 'c' FROM t")) == (None, None)
 
 
 @pytest.mark.parametrize("dialect", _ENGINES)

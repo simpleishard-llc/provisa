@@ -26,7 +26,8 @@ from psycopg import pq
 
 from provisa.core.pg_error import from_engine
 from provisa.federation.duckdb_pg_functions import register
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.pgwire.pg17_json_matrix import SERVED, outcome, text_of
 
@@ -255,7 +256,7 @@ def _postgres(conn: psycopg.Connection, sql: str) -> tuple:
 
 def _on_duckdb(db: Any, sql: str) -> list[tuple] | str:
     """DuckDB's rows as PostgreSQL's text, or the SQLSTATE of its error."""
-    casts = result_casts(sql) or ()
+    casts = statement_casts(ClientStatement(sql)) or ()
 
     def cell(index: int, value: Any) -> str | None:
         cast = casts[index] if index < len(casts) else None

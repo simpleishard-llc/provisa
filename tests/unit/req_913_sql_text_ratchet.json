@@ -1,14 +1,2 @@
 [
-["provisa/federation/clickhouse_runtime.py", "_in_session_zone", "regex-read", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_source", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "PgFederationRuntime._create_live_view", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "PgFederationRuntime._point_databricks_view", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "PgFederationRuntime._scan_relation", "fstring", 2, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "PgFederationRuntime.describe_sync", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "PgFederationRuntime.write_result_csv", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
-["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/catalog_route.py", "_read", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/catalog_types.py", "result_types", "parse-text", 1, "ast-pipeline-builders"]
 ]

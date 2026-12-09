@@ -19,7 +19,7 @@ embedded PostgreSQL 16.11 under the functions measure's session (UTC, ISO, Inter
 postgres); the statements tests/unit/pgwire/pg17_type_io_answers.py also recorded on 17.11 agree.
 
 A value is read as pgwire reads it: where the statement's root says its type
-(provisa.pgwire.cast_types.result_casts), a text the engine serves for it must be one pgwire reads
+(provisa.pgwire.cast_types.statement_casts), a text the engine serves for it must be one pgwire reads
 back (``of_text``), and the engine's own value is brought to the type (``coerce``)."""
 
 # Requirements: REQ-2236, REQ-2167
@@ -33,7 +33,8 @@ from typing import Any
 import pytest
 
 from provisa.core.pg_error import from_engine
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill.notation import Refused
 from provisa.transpiler.transpile import transpile
@@ -603,7 +604,7 @@ def _outcome(client: Any, sql: str) -> str | None:
         return None if oid is None and said == want else f"raised {said}"
     if oid is None:
         return f"answered {got!r}, PostgreSQL raised {want}"
-    cast = (result_casts(sql) or (None,))[0]
+    cast = (statement_casts(ClientStatement(sql)) or (None,))[0]
     if cast is not None and isinstance(got, str) and cast.of_text is not None:
         try:
             cast.of_text(got)  # the text pgwire reads back as the value it is

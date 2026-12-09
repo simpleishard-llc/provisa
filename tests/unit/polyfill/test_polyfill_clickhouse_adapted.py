@@ -39,6 +39,7 @@ from provisa.pgwire.cast_types import clock_of_text
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 ANSWERED = [
     ("SELECT '1 hour'::interval + '12:30:45'::time AS v", datetime.time(13, 30, 45)),
@@ -478,10 +479,7 @@ OUTSIDE = (
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[object]:
-    return [
-        row[0]
-        for row in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    return [row[0] for row in runtime.run_sync(ch(sql)).iter_rows()]
 
 
 def _time(value: object) -> object:

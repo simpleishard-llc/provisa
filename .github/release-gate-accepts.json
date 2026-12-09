@@ -101,7 +101,7 @@
       "runs": [
         48241013572
       ],
-      "reason": "the release gate takes a green run from the release branch a release was started from (fix/gate-parent-release, REQ-1989): release gate, release lines and release cut tests"
+      "reason": "the release gate takes a green run from the release branch a release was started from (fix/gate-parent-release): release gate, release lines and release cut tests"
     }
   }
 }

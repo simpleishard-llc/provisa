@@ -30,6 +30,7 @@ import pytest
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 ANSWERED = [
     ('SELECT pg_catalog."array_to_json"(NULL::integer[]) AS v', [None]),
@@ -2291,10 +2292,7 @@ def runtime() -> ClickHouseFederationRuntime:
 
 
 def _answers(runtime: ClickHouseFederationRuntime, sql: str) -> list[object]:
-    return [
-        row[0]
-        for row in runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows()
-    ]
+    return [row[0] for row in runtime.run_sync(ch(sql)).iter_rows()]
 
 
 def _text(value: object) -> str | None:

@@ -28,10 +28,11 @@ from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import instants
 from provisa.transpiler.to_char import Token, plain_strftime, tokens
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
+from tests.bound_statements import ch  # noqa: E402
 
 
 def _on_clickhouse(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple]:
-    return list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    return list(runtime.run_sync(ch(sql)).iter_rows())
 
 
 def _on_duckdb(sql: str) -> list[tuple]:

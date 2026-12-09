@@ -23,7 +23,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.bound_statements import authored
+from tests.bound_statements import authored, ch_authored
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone, bind_zone, reset_zone
 from provisa.executor import trino as trino_exec
@@ -155,6 +155,14 @@ def test_clickhouse_reads_a_fixed_offset_in_cctzs_spelling(on_zone):
     )
 
 
+def _chdb_driven(sql: str) -> str:
+    """The text the ClickHouse runtime hands chdb for ``sql`` (ClickHouse's own SQL)."""
+    runtime = object.__new__(clickhouse_runtime.ClickHouseFederationRuntime)
+    runtime._backend = MagicMock(zone_in_statement=True)
+    text, _values = runtime._driven(ch_authored(sql))
+    return text
+
+
 @pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
 @pytest.mark.parametrize(
     "sql, want",
@@ -163,21 +171,48 @@ def test_clickhouse_reads_a_fixed_offset_in_cctzs_spelling(on_zone):
         ("SELECT 1;", "SELECT 1 SETTINGS session_timezone = 'Asia/Tokyo'"),
         ("SELECT 1 SETTINGS a = 1", "SELECT 1 SETTINGS a = 1, session_timezone = 'Asia/Tokyo'"),
         ("SELECT 'SETTINGS'", "SELECT 'SETTINGS' SETTINGS session_timezone = 'Asia/Tokyo'"),
+        (
+            "SELECT 1 UNION ALL SELECT 2",
+            "SELECT 1 UNION ALL SELECT 2 SETTINGS session_timezone = 'Asia/Tokyo'",
+        ),
+        (
+            "INSERT INTO t SELECT 1",
+            "INSERT INTO t SELECT 1 SETTINGS session_timezone = 'Asia/Tokyo'",
+        ),
+        (
+            "INSERT INTO t VALUES (1)",
+            "INSERT INTO t SETTINGS session_timezone = 'Asia/Tokyo' VALUES ((1))",
+        ),
+        (
+            "CREATE TABLE t (a Int32) ENGINE=Memory",
+            "CREATE TABLE t (a Int32) ENGINE=Memory SETTINGS session_timezone = 'Asia/Tokyo'",
+        ),
     ],
 )
 def test_chdb_carries_the_zone_in_the_statement(on_zone, sql, want):
-    assert clickhouse_runtime._in_session_zone(sql) == want
+    assert _chdb_driven(sql) == want
+
+
+def test_chdb_on_utc_runs_the_statement_as_written():
+    assert _chdb_driven("SELECT 1") == "SELECT 1"
+
+
+@pytest.mark.parametrize("on_zone", [_TOKYO], indirect=True)
+def test_a_server_takes_the_zone_among_its_settings_not_in_the_statement(on_zone):
+    runtime = object.__new__(clickhouse_runtime.ClickHouseFederationRuntime)
+    runtime._backend = MagicMock(zone_in_statement=False)
+    assert runtime._driven(ch_authored("SELECT 1")) == ("SELECT 1", None)
 
 
 @pytest.fixture(scope="module")
 def chdb() -> Iterator[Any]:
-    backend = clickhouse_runtime._EmbeddedBackend()
-    yield backend
-    backend.close()
+    runtime = clickhouse_runtime.ClickHouseFederationRuntime.embedded()
+    yield runtime
+    runtime.close()
 
 
-def _first(backend: Any, sql: str) -> Any:
-    table = backend.query_arrow(sql)
+def _first(runtime: Any, sql: str) -> Any:
+    table = runtime.run_arrow(ch_authored(sql))
     return table.column(0)[0].as_py()
 
 

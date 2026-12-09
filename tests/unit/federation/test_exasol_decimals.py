@@ -27,7 +27,8 @@ from exasol.driver.websocket._cursor import _pyexasol2dbapi
 from exasol.driver.websocket.dbapi2 import TypeCode
 
 from provisa.federation.sqlalchemy_runtime import SqlAlchemyFederationRuntime, exasol_decimals
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.server import BVType, _infer_row_bvtype
 
 #: Exasol's description of SELECT CAST(... AS DECIMAL(21, 4)) AS v, n, s: name, type_code,
@@ -57,8 +58,10 @@ def test_an_exasol_null_decimal_stays_null():
 def test_an_exasol_money_value_is_served_as_money_of_a_number():
     """pgwire describes cash_mul_flt8's column as money, and the money encoder formats a number
     ('$6.17') where it writes a text value as it is ('6.17'): the row's value is a number."""
-    casts = result_casts(
-        "SELECT pg_catalog.\"cash_mul_flt8\"('12.34'::money, 0.5::double precision) AS v"
+    casts = statement_casts(
+        ClientStatement(
+            "SELECT pg_catalog.\"cash_mul_flt8\"('12.34'::money, 0.5::double precision) AS v"
+        )
     )
     assert casts is not None
     (money,) = casts

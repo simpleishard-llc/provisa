@@ -75,6 +75,7 @@ def saving(tmp_path, monkeypatch):
         egress=[],
         admin_db=None,
         org_id="acme",
+        model_db=None,
         bundles=tmp_path / "cache" / "code-bundles",
     )
 

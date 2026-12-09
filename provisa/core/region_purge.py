@@ -265,7 +265,7 @@ def _require_reachable(plan: _Purge, org_id: str) -> None:
             if url in plan.clickhouse:
                 runtime = _clickhouse(url)
                 try:
-                    runtime.run_sync("SELECT 1")
+                    runtime.run_sync(_reach_probe())
                 finally:
                     runtime.close()
             elif url in plan.catalogs:
@@ -316,6 +316,16 @@ def _drop_attached(plan: _Purge) -> list[str]:
         finally:
             engine.dispose()
     return dropped
+
+
+def _reach_probe():
+    """``SELECT 1``, written for the ClickHouse runtime from its tree (REQ-913)."""
+    import sqlglot.expressions as exp
+
+    from provisa.federation.clickhouse_runtime import TYPED_PARAMETERS
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(exp.select("1"), "clickhouse").bound(TYPED_PARAMETERS, ())
 
 
 def _clickhouse(url: str):

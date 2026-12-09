@@ -40,7 +40,7 @@ _REQUEST = CatalogRequest(
 
 
 def _addressed(sql: str, request: CatalogRequest = _REQUEST) -> str:
-    return addressed_statement(sql, request)
+    return addressed_statement(ClientStatement(sql), request)
 
 
 def _tables(sql: str) -> set[str]:

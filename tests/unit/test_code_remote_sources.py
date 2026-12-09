@@ -204,9 +204,17 @@ def host(tmp_path):
 
 
 @pytest.fixture
-def wired(monkeypatch):
-    """A dev-mode source, the org's identity, and the mapping the connect saves."""
+def wired(monkeypatch, tmp_path):
+    """A dev-mode source, the org's identity, and the mapping the connect saves. The org's folder
+    is ready on this node, as its runtime's build makes it before any request of the org is
+    served (REQ-2323): the connect writes the client identity it dials with in the org's folder."""
+    import asyncio
+
     from provisa.codesource import source as source_module
+    from provisa.core import org_files
+
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    asyncio.run(org_files.prepare("acme"))
 
     held: dict = {"identity": remote.new_identity(), "saved": None}
 
@@ -348,7 +356,9 @@ async def test_a_built_source_is_prepared_from_its_kept_manifest(monkeypatch):
             "manifest": manifest_json(_MANIFEST),
         },
     }
-    ctx = SimpleNamespace(org_id="acme", cache_root=None, registries=[], egress=[], admin_db=None)
+    ctx = SimpleNamespace(
+        org_id="acme", cache_root=None, registries=[], egress=[], admin_db=None, model_db=None
+    )
     prepared = await source_module.prepare("shop", "python", mapping, ctx)
     assert prepared.manifest == _MANIFEST
     assert prepared.remote["host"] == "gpu" and prepared.identity is me

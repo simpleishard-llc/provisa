@@ -123,7 +123,9 @@ def test_each_orgs_code_bundle_is_installed_in_its_own_folder(two_orgs, bind_org
         return []
 
     monkeypatch.setattr(package_registries, "resolved", no_registries)
-    state = SimpleNamespace(admin_db=None, udf_egress_allowlist=[])
+    # The app state's fields context_for reads; model_db is the bound org's model store (REQ-1375,
+    # amended 2026-12-09), which only a prepare writes, and nothing here prepares.
+    state = SimpleNamespace(admin_db=None, udf_egress_allowlist=[], model_db=object())
 
     def fetch(dest: Path) -> Path:
         dest.mkdir(parents=True)

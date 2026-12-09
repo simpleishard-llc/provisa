@@ -31,10 +31,12 @@ from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import GRID, aggregates
 from provisa.transpiler.transpile import transpile
 from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import ch  # noqa: E402
+from tests.bound_statements import ch_type_of  # noqa: E402
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple[Any, ...]]:
-    return list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    return list(runtime.run_sync(ch(sql)).iter_rows())
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
@@ -170,9 +172,7 @@ def test_the_answer_is_described_as_numeric(runtime):
     from provisa.pgwire.server import _describe_casts, _sql_type_to_bvtype, _type_oid
 
     sql = _of("avg", [1, 2])
-    ((served,),) = runtime.run_sync(
-        f"SELECT toTypeName(v) FROM ({transpile(sql, 'clickhouse', generated=False)})"
-    ).iter_rows()
+    ((served,),) = runtime.run_sync(ch_type_of(sql)).iter_rows()
     assert served == "Nullable(String)"
     types: list[Any] = [_sql_type_to_bvtype("string")]
     oids: list[int | None] = [_type_oid("string")]

@@ -219,13 +219,14 @@ def test_a_freshness_gated_source_is_judged_by_its_own_predicate():
 class _Db:
     """The state store as these tests need it: each table's replica state by node
     (``{last_refresh_at, last_refresh_ok}``, None: never built), the builds a read has asked
-    for, and how many records were read."""
+    for, the builds a read waits on (REQ-2031, ``awaited``), and how many records were read."""
 
     def __init__(self, states):
         self.states = states
         self.reads = 0
         self.requested: set[str] = set()
         self.building: set[str] = set()
+        self.awaited: set[str] = set()
 
     def acquire(self):
         db = self
@@ -378,8 +379,14 @@ def wiring(monkeypatch):
         del org_id
         asyncio.get_running_loop().create_task(_build())
 
+    async def mark_awaited(conn, keys, *, at):
+        """As replica_state.mark_awaited (REQ-2031): a read waiting on a build marks it awaited."""
+        del at
+        conn.awaited.update(_node(key) for key in keys)
+
     monkeypatch.setattr(replica_state, "read", read)
     monkeypatch.setattr(replica_state, "request_build", request_build)
+    monkeypatch.setattr(replica_state, "mark_awaited", mark_awaited)
     monkeypatch.setattr("provisa.federation.replica_builds.kick", kick)
 
     async def _sources(state, conn=None):

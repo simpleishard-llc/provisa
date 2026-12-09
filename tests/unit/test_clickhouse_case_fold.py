@@ -14,6 +14,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler import clickhouse_case_fold
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 _SERVER = "clickhouse-server"
 _EMBEDDED = "clickhouse"
@@ -82,8 +83,7 @@ def test_chdb_mapping_is_two_equal_strings_of_the_bound() -> None:
 def test_chdb_answers_the_fold(statement: str, answer: str) -> None:
     runtime = ClickHouseFederationRuntime.embedded()
     try:
-        sql = transpile(statement, "clickhouse", generated=False, engine_kind=_EMBEDDED)
-        ((value,),) = list(runtime.run_sync(sql).iter_rows())
+        ((value,),) = list(runtime.run_sync(ch(statement, engine_kind=_EMBEDDED)).iter_rows())
     finally:
         runtime.close()
     assert value == answer

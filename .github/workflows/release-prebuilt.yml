@@ -823,10 +823,11 @@ jobs:
             core-assets-amd64 1073741824
           test -f "core-assets-amd64/${{ needs.metadata.outputs.core_images_amd64_manifest_name }}"
 
-      # A dry run keeps them in the run (their only home: nothing is attached); a release attaches
-      # them to the draft directly, never through an artifact.
+      # Kept in the run on a dry run (their only home: nothing is attached) and on a release: the
+      # install test (release-install-host.yml) loads Zaychik from them, and on a release the PyPI
+      # uploads wait for it (REQ-1989, amended 2026-12-08). A release attaches them to the draft
+      # directly, never through an artifact.
       - name: Upload amd64 core image assets
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: core-images-amd64-tarball
