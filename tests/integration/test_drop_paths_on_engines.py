@@ -25,6 +25,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from tests import source_login
+
 pytestmark = [
     pytest.mark.requires_trino,
     pytest.mark.integration,
@@ -54,6 +56,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.pets (id int PRIMARY KEY, name text)")
         await conn.execute(f"CREATE TABLE {_SCHEMA}.users (id int PRIMARY KEY, name text)")
         await conn.execute(

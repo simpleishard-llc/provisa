@@ -25,8 +25,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: ${env:PG_DATABASE}
-    username: ${env:PG_USER}
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
     load_protected: true
     cache_ttl: 86400
   - id: floor-materialized
@@ -34,8 +35,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: ${env:PG_DATABASE}
-    username: ${env:PG_USER}
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
     replicate: 0
     cache_ttl: 86400
   - id: floor-bare
@@ -43,8 +45,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: ${env:PG_DATABASE}
-    username: ${env:PG_USER}
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
     replicate: 0
     cache_ttl: 86400
   # REQ-826: no floor on the source. One of its tables is set to Always, the other is left at
@@ -54,8 +57,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: ${env:PG_DATABASE}
-    username: ${env:PG_USER}
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
 tables:
   - source_id: floor-protected
     table: lp_items

@@ -30,6 +30,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests import source_login
 from tests.integration.test_join_pattern_refresh_e2e import _pg
 from tests.integration.test_synthetic_dataset_e2e import _call, _generate_whole_model, _sql
 
@@ -48,6 +49,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.syn_orders (id int PRIMARY KEY, region text)")
         await conn.executemany(
             f"INSERT INTO {_SCHEMA}.syn_orders VALUES ($1, $2)",
