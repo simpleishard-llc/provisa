@@ -1,0 +1,13 @@
+{{- /*
+REQ-2387: the source login the chart's PostgreSQL sources (sales-pg, analytics-pg) sign in as,
+provisa_source, never the control plane's own. files/source_login.sql is a byte-for-byte copy of
+db/source_login.sql (a chart reads no file outside itself; tests/unit/test_helm_source_login.py
+holds the two equal). The provisa deployment's source-login init container applies it at every
+start.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-source-login
+data:
+  source_login.sql: {{ .Files.Get "files/source_login.sql" | toJson }}

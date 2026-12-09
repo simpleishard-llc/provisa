@@ -706,7 +706,7 @@ The bundled stores have no default credentials. The PostgreSQL model store, Redi
 
 - The launchers (`provisa start`, the desktop and server installers) generate them once and keep them in `~/.provisa/store-credentials.env` (mode 600). A value already in the environment is used as given, and a secondary node, which uses the primary's stores, refuses to start without the primary's.
 - The Terraform modules generate them with `random_password` and give the same values to every node. They are held in the Terraform state, so protect the state as you would the passwords.
-- The Helm chart sets none. It requires a Secret you create, named by `credentials.existingSecret`, holding `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` and `trino-shared-secret`.
+- The Helm chart sets none. It requires a Secret you create, named by `credentials.existingSecret`, holding `pg-password`, `source-pg-password` (the password of `provisa_source`, the login the chart's PostgreSQL sources sign in as), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` and `trino-shared-secret`.
 
 Redis requires its password, and the PostgreSQL role's password is set again at each start so a volume made earlier follows the deployment's current one. The stores, the federation engine and the telemetry services publish their ports on one address, `PROVISA_STORE_BIND_IP`: `127.0.0.1` on a node of its own, or the primary's private address when secondaries connect to it. Grafana's admin account takes the generated password; the compose stack lets anonymous visitors view dashboards, and the Helm chart admits no anonymous visitor.
 

@@ -558,7 +558,7 @@ Note: the Provisa AppImage can't run inside a Kubernetes pod. It needs FUSE and 
 3. Decide before installing:
    - **PostgreSQL.** In-cluster (`postgresql.enabled: true`) or external managed (`postgresql.host`)? External recommended for production.
    - **Redis.** In-cluster or external (`redis.host`)?
-   - **Store credentials.** Create the Secret `credentials.existingSecret` names, with keys `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` and `trino-shared-secret`. The chart sets no password of its own and does not render without it.
+   - **Store credentials.** Create the Secret `credentials.existingSecret` names, with keys `pg-password`, `source-pg-password` (the password of `provisa_source`, the login the chart's PostgreSQL sources sign in as), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` and `trino-shared-secret`. The chart sets no password of its own and does not render without it.
    - **TLS.** On by default (`tls.enabled: true`); create the `kubernetes.io/tls` Secret `tls.secretName` names, or set `tls.enabled: false`
    - **MinIO / S3.** In-cluster MinIO or native S3? For AWS, use S3 with an IAM role.
    - **Secrets.** Pass via `--set` for evaluation; use External Secrets or Vault Agent for production.

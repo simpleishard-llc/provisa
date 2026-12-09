@@ -445,6 +445,7 @@ def helm_install(request):
                 f"--from-literal={key}={os.urandom(24).hex()}"
                 for key in (
                     "pg-password",
+                    "source-pg-password",
                     "redis-password",
                     "minio-secret-key",
                     "grafana-admin-password",
