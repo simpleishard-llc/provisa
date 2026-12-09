@@ -416,6 +416,21 @@ jobs:
             sbom/provisa-pg-ext-sbom.cdx.json
             sbom/provisa-pg-ext-cve-report.json
 
+      # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the wheels' SHA-256, kept beside
+      # them as provisa-pg-ext-wheels-sha256. verify-published checks the wheel it installs against
+      # it, and publish-pypi each wheel it uploads: PyPI gets only the files the install proved.
+      - name: Record the wheels' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root dist-pg-ext
+          --sums sha256/SHA256SUMS dist-pg-ext/provisa_pg_ext-*.whl dist-pg-ext/provisa_pg_ext_pg*-*.whl
+
+      - name: Upload the wheels' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-pg-ext-wheels-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+
       # Kept in the run for the dry run's inspection, and what publish-pypi uploads: the same
       # per-major distributions the draft gets, nothing else from dist-pg-ext.
       - name: Upload wheels
@@ -451,6 +466,15 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - name: The wheels' recorded SHA-256
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-pg-ext-wheels-sha256
+          path: ${{ runner.temp }}/sha256
+
+      # REQ-1989 (amended 2026-12-08): the wheels downloaded from the draft are checked against the
+      # SHA-256 the wheel job recorded, so what is installed here is byte for byte what
+      # publish-pypi uploads.
       - name: Install the attached wheel into a clean venv
         env:
           GH_TOKEN: ${{ github.token }}
@@ -461,6 +485,7 @@ jobs:
           version=$(python -c "import tomllib; print(tomllib.load(open('packaging/pg-ext/pyproject.toml','rb'))['project']['version'])")
           mkdir "$RUNNER_TEMP/assets"
           gh release download "$TAG" --pattern "provisa_pg_ext-$version-*.whl" --dir "$RUNNER_TEMP/assets"
+          python scripts/ci/stage_local_registries.py check --sums "$RUNNER_TEMP/sha256/SHA256SUMS" "$RUNNER_TEMP"/assets/*.whl
           python -m venv "$RUNNER_TEMP/v"
           "$RUNNER_TEMP/v/bin/pip" install -q --no-cache-dir \
             pixeltable-pgserver==0.5.1 "psycopg[binary]" faker==40.41.0 pyyaml==6.0.3
@@ -470,24 +495,63 @@ jobs:
       - name: Stage it and read through every FDW
         run: env -i HOME="$HOME" PATH=/usr/bin:/bin "$RUNNER_TEMP/v/bin/python" scripts/ci/pg_ext_clean_staging.py ${{ matrix.platform }}
 
-  # PyPI: provisa-pg-ext's (and each provisa-pg-ext-pg<major>'s) trusted publisher names this
-  # workflow, which is never called as a reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
-  # proven on each platform; only on publish. skip-existing: the wheel's version is its own
-  # (packaging/pg-ext/pyproject.toml), not the release's, so a release that does not bump it
-  # uploads nothing.
-  publish-pypi:
-    name: Publish provisa-pg-ext to PyPI
-    needs: [wheel, verify-published]
+  # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the release's full set, green on the
+  # tag's commit or accepted from the ancestor it ran on (scripts/release_gate.py, the cut's own
+  # gate), an alpha's too. Only on publish.
+  full-set:
+    name: The release's full set, green on its commit
     if: inputs.publish
     runs-on: ubuntu-latest
     permissions:
+      contents: read
+      actions: read
+    steps:
+      # The gate judges an earlier run by the commits since it: the whole history.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Every run of the full set green on this commit (an alpha's too)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ github.ref_name }}
+        run: >-
+          python3 scripts/release_gate.py --strict --version "$VERSION"
+          --branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"
+
+  # PyPI: provisa-pg-ext's (and each provisa-pg-ext-pg<major>'s) trusted publisher names this
+  # workflow, which is never called as a reusable one (PyPI refuses a token issued to a reusable workflow). After the attached wheel is
+  # proven on each platform and the full set is green; only on publish. It uploads the very wheels
+  # verify-published installed, each checked against the SHA-256 the wheel job recorded.
+  # skip-existing: the wheel's version is its own (packaging/pg-ext/pyproject.toml), not the
+  # release's, so a release that does not bump it uploads nothing.
+  publish-pypi:
+    name: Publish provisa-pg-ext to PyPI
+    needs: [wheel, verify-published, full-set]
+    if: ${{ inputs.publish && needs.full-set.result == 'success' && needs.verify-published.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
       id-token: write
     steps:
-      - name: Download dist
+      # The digest check (scripts/ci) only: this job holds the OIDC token, and runs nothing else.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: scripts/ci
+
+      - name: Download the files and their recorded SHA-256
         uses: actions/download-artifact@v4
         with:
-          name: provisa-pg-ext-wheels
-          path: dist/
+          pattern: "{provisa-pg-ext-wheels,provisa-pg-ext-wheels-sha256}"
+          path: staged/
+
+      # Each wheel checked against the SHA-256 the wheel job recorded (the list verify-published
+      # checked the wheels it installed against), then copied into dist/: a missing, unrecorded or
+      # changed file fails here, before anything reaches PyPI.
+      - name: Check each file against its recorded SHA-256
+        run: python3 scripts/ci/stage_local_registries.py collect --staged staged --out dist
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@release/v1

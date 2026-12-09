@@ -40,6 +40,10 @@ release's notes.
   build is the exception: the tag is made only after packaging, so an alpha that did not package
   is refused like any other release.
 
+With ``--strict`` an alpha is judged as a beta: one run not green refuses, exiting 2. Every job that
+uploads to PyPI or Maven Central runs it on the tag's commit first (REQ-1989, amended 2026-12-08,
+PUBLISH ONLY WHAT PASSED): an alpha's listed failures may ship on its release page, never there.
+
 With ``--list`` it prints the workflows of the version, one a line: the nightly starts those.
 
 The nightly on main (REQ-1989, amended 2026-11-22) is gated here too. ``--nightly-dispatch``
@@ -447,6 +451,9 @@ def main(argv: list[str] | None = None) -> int:
         "--nightly-dispatch", action="store_true", help="start the nightly lanes on main's pin"
     )
     parser.add_argument("--ready", action="store_true", help="every nightly lane green on --sha")
+    parser.add_argument(
+        "--strict", action="store_true", help="an alpha too needs every run green (a publish)"
+    )
     args = parser.parse_args(argv)
     if args.ready:
         if not args.sha:
@@ -479,7 +486,8 @@ def main(argv: list[str] | None = None) -> int:
             args.out.write_text(accepted_text)
         return 0
     where = f"on {args.branch} at {args.sha}"
-    if is_alpha(args.version) and all(workflow != _PACKAGING for workflow, _ in failures):
+    lenient = is_alpha(args.version) and not args.strict
+    if lenient and all(workflow != _PACKAGING for workflow, _ in failures):
         for workflow, state in failures:
             print(f"::warning::{workflow} is not green {where}: {state}")
         args.out.write_text(accepted_text + _listing(failures, args.sha))

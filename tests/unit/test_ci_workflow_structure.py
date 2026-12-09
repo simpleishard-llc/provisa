@@ -1059,10 +1059,12 @@ _RELEASE_PYPI = (
 _RELEASE_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
 _RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
-#: REQ-2269: legs that run on a dry run alone, so no publishing job waits for them.
-_RELEASE_DRY_RUN_ONLY = {"install-host"}
+#: REQ-2269: the install test, a leg run on a dry run and on a release alike, given only the
+#: version. REQ-1989 (amended 2026-12-08): every PyPI job needs it and the full-set gate green.
+_RELEASE_INSTALL_TEST = {"install-host"}
+_RELEASE_FULL_SET = "full-set"
 #: Every orchestrator job that is not a leg.
-_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES)
+_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_FULL_SET)
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
 )
@@ -1085,6 +1087,11 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     pypi = {job: jobs.pop(job) for job in _RELEASE_PYPI}
     image_pushes = {job: jobs.pop(job) for job in _RELEASE_IMAGE_PUSHES}
+    full_set = jobs.pop(_RELEASE_FULL_SET)
+    assert full_set["if"] == _RELEASE_PUBLISH
+    # The install test runs on a release too: it takes the version alone.
+    for job in _RELEASE_INSTALL_TEST:
+        assert jobs.pop(job)["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
     given = {job: body["with"] for job, body in jobs.items()}
     first = next(iter(given.values()))
     assert set(first) == {"version", "publish"}
@@ -1097,22 +1104,38 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     assert trigger["workflow_dispatch"]["inputs"]["publish"]["default"] is False
     for body in jobs.values():
         assert "steps" not in body and body.get("secrets") != "inherit"
-    builds = set(jobs) - {"publish"} - _RELEASE_DRY_RUN_ONLY
-    # PyPI's jobs: a download of the run's dists and the upload, gated as the legs' publications
-    # are, holding only the OIDC token, after every build leg.
+    builds = set(jobs) - {"publish"}
+    gates = _RELEASE_INSTALL_TEST | {_RELEASE_FULL_SET}
+    # PyPI's jobs: the checkout of the digest check, a download of the run's dists, the check and
+    # the upload, gated as the legs' publications are and on the install test and the full set
+    # (REQ-1989, amended 2026-12-08), holding only the OIDC token and a read of the repository,
+    # after every build leg.
+    gated = (
+        _RELEASE_PUBLISH.removesuffix(" }}")
+        + " && "
+        + " && ".join(
+            f"needs.{gate}.result == 'success'"
+            for gate in (_RELEASE_FULL_SET, *_RELEASE_INSTALL_TEST)
+        )
+        + " }}"
+    )
     for job, body in pypi.items():
-        assert body["if"] == _RELEASE_PUBLISH, job
-        assert set(body["needs"]) == builds | _RELEASE_PYPI_AFTER.get(job, set()), job
-        assert body["permissions"] == {"id-token": "write"}, job
+        assert body["if"] == gated, job
+        assert set(body["needs"]) == builds | gates | _RELEASE_PYPI_AFTER.get(job, set()), job
+        assert body["permissions"] == {"contents": "read", "id-token": "write"}, job
         uses = [str(step.get("uses", "")) for step in body["steps"]]
-        assert uses == ["actions/download-artifact@v4", "pypa/gh-action-pypi-publish@release/v1"]
+        assert [u for u in uses if u] == [
+            "actions/checkout@v4",
+            "actions/download-artifact@v4",
+            "pypa/gh-action-pypi-publish@release/v1",
+        ], job
     # The connector and demo images' pushes: gated the same way, after every build leg, holding
     # only what a push to the registry needs.
     for job, image_push in image_pushes.items():
         assert image_push["if"] == _RELEASE_PUBLISH, job
         assert set(image_push["needs"]) == builds, job
         assert image_push["permissions"] == {"contents": "read", "packages": "write"}, job
-    assert set(jobs["publish"]["needs"]) == builds | set(pypi) | set(_RELEASE_IMAGE_PUSHES)
+    assert set(jobs["publish"]["needs"]) == builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES)
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1137,7 +1160,7 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
     # So is the connector image's push (REQ-2225).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
         if job in _RELEASE_PYPI:
-            assert body["if"] == _RELEASE_PUBLISH, job
+            assert body["if"].startswith(_RELEASE_PUBLISH.removesuffix(" }}") + " && "), job
             seen += sum("pypi-publish" in str(s.get("uses", "")) for s in body["steps"])
         if job in _RELEASE_IMAGE_PUSHES:
             assert body["if"] == _RELEASE_PUBLISH, job
@@ -2442,11 +2465,13 @@ def test_the_release_builds_both_sdks_and_attaches_them_to_the_draft():
         (ts, "sdk-typescript-dist", ("provisa-sdk-*.tgz",)),
     ):
         uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
-        assert [s["with"]["name"] for s in uploads] == [artifact]
         if artifact == "sdk-python-dist":
-            assert "if" not in uploads[0]
+            # Beside its recorded SHA-256, which publish-pypi checks it against (REQ-1989).
+            assert [s["with"]["name"] for s in uploads] == [f"{artifact}-sha256", artifact]
+            assert all("if" not in upload for upload in uploads)
             assert artifact in str(yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"])
         else:
+            assert [s["with"]["name"] for s in uploads] == [artifact]
             assert uploads[0]["if"] == "${{ !inputs.publish }}"
         assert not _LEAVES_THE_RUN.search("\n".join(str(s.get("run", "")) for s in job["steps"]))
         [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
@@ -2471,10 +2496,17 @@ def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb
     assert not _LEAVES_THE_RUN.search(runs)
     assert "pypi" not in runs.lower() and "twine" not in runs
     uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
-    assert [s["with"]["name"] for s in uploads] == ["provisa-pyspark-dist"]
-    assert "if" not in uploads[0]
+    # Beside its recorded SHA-256, which publish-pypi checks it against (REQ-1989).
+    assert [s["with"]["name"] for s in uploads] == [
+        "provisa-pyspark-dist-sha256",
+        "provisa-pyspark-dist",
+    ]
+    assert all("if" not in upload for upload in uploads)
     publish_pypi = yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"]
-    pattern = str(publish_pypi["steps"][0]["with"]["pattern"])
+    [download] = [
+        s for s in publish_pypi["steps"] if s.get("uses") == "actions/download-artifact@v4"
+    ]
+    pattern = str(download["with"]["pattern"])
     assert "provisa-pyspark-dist" in pattern and "provisa-duckdb-ext-wheels" in pattern
     [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
     assert attach["if"] == "inputs.publish"
@@ -2704,14 +2736,10 @@ def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build
     leg = jobs["install-host"]
     assert leg["uses"] == "./.github/workflows/release-install-host.yml"
     assert set(leg["needs"]) == {"prebuilt", "packages"}
-    assert leg["with"] == {
-        "version": "${{ inputs.version || github.ref_name }}",
-        "publish": _RELEASE_PUBLISH,
-    }
-    # A dry run's leg: no publishing job waits on it, so a release (where it is skipped) still
-    # publishes.
-    for job in (*_RELEASE_IMAGE_PUSHES, "publish"):
-        assert "install-host" not in jobs[job]["needs"], job
+    assert leg["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
+    # On a release too (REQ-1989, amended 2026-12-08): every PyPI job and the undraft wait on it.
+    for job in (*_RELEASE_PYPI, "publish"):
+        assert "install-host" in jobs[job]["needs"], job
 
 
 def test_the_install_artifacts_are_ones_the_dry_run_uploads():
@@ -2741,7 +2769,7 @@ def test_the_install_artifacts_are_ones_the_dry_run_uploads():
         if str(s.get("uses", "")).startswith("actions/download-artifact@")
     ]
     assert downloads == ["trino-plugins"]
-    # core-images-amd64-tarball: the amd64 core image assets a dry run keeps in the run.
+    # core-images-amd64-tarball: the amd64 core image assets kept in the run, on a release too.
     zipped = [
         s
         for s in prebuilt["package-core-images-amd64"]["steps"]
@@ -2749,7 +2777,7 @@ def test_the_install_artifacts_are_ones_the_dry_run_uploads():
     ]
     assert [s["with"]["name"] for s in zipped] == ["core-images-amd64-tarball"]
     assert zipped[0]["with"]["path"] == "core-assets-amd64/"
-    assert zipped[0]["if"] == "${{ !inputs.publish }}"
+    assert "if" not in zipped[0]
     for step in _install_job()["steps"]:
         if str(step.get("uses", "")).startswith("actions/download-artifact@"):
             assert step["with"].get("pattern", "{" + ",".join(_INSTALL_ARTIFACTS) + "}") == (
@@ -2765,7 +2793,7 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     workflow = yaml.safe_load(_INSTALL_LEG.read_text())
     job = _install_job()
     assert job["runs-on"] == "ubuntu-latest"
-    assert job["if"] == "${{ !inputs.publish }}"
+    assert "if" not in job
     assert "container" not in job and "services" not in job
     steps = job["steps"]
     runs = [str(s.get("run", "")) for s in steps]
@@ -2794,7 +2822,7 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     dispatch = workflow[True]["workflow_dispatch"]["inputs"]
     assert set(dispatch) == {"version", "run_id", "overlay_python"}
     assert dispatch["version"]["required"] and dispatch["run_id"]["required"]
-    assert set(workflow[True]["workflow_call"]["inputs"]) == {"version", "publish"}
+    assert set(workflow[True]["workflow_call"]["inputs"]) == {"version"}
 
 
 def test_a_dispatch_can_prove_a_python_fix_on_a_prior_runs_assets():
