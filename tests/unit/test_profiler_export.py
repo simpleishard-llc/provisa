@@ -134,19 +134,23 @@ def test_the_expectations_shape():
     ]
 
 
-async def test_adding_a_check_rewrites_the_contract_once():
-    class _Conn:
-        def __init__(self):
-            self.statements = []
+async def test_adding_a_check_rewrites_the_contract_once(monkeypatch):
+    from provisa.core.repositories import table as table_repo
 
-        async def execute_core(self, stmt):
-            self.statements.append(stmt)
+    writes: list[tuple[int, dict]] = []
 
-    conn = _Conn()
+    async def _update_values(conn, table_id, values):  # REQ-2308: the model store writes it
+        writes.append((table_id, values))
+        return 1
+
+    monkeypatch.setattr(table_repo, "update_values", _update_values)
+    conn = object()
     row = export.constraint_check(_CONSTRAINTS["unique"], "soda")
     assert await export.add_check(conn, _SODA, row) is True
-    written = conn.statements[0].compile().params["dq_contract"]
+    ((table_id, values),) = writes
+    assert table_id == _SODA.id and set(values) == {"dq_contract"}
+    written = values["dq_contract"]
     assert [c["check_type"] for c in contract_checks(written, "soda")] == ["duplicate"]
     again = export.CheckerTable(1, "orders_checks", "soda_src", "soda", _SODA.dataset, written)
     assert await export.add_check(conn, again, row) is False
-    assert len(conn.statements) == 1
+    assert len(writes) == 1
