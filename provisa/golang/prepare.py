@@ -56,12 +56,9 @@ def prepare(
         bundles=ctx.bundles,
         lockfile=lock,
     )
-    from provisa.core import org_files
-
-    # The reader's scratch, in the org's folder (REQ-2323).
-    with tempfile.TemporaryDirectory(
-        prefix="provisa-go-read-", dir=org_files.org_tmp(ctx.org_id)
-    ) as scratch:
+    # The reader's scratch, beside the bundle it reads: the org's folder for an org's bundle, the
+    # machine-wide bundle root for one of no org's (REQ-2323, amended 2026-12-09).
+    with tempfile.TemporaryDirectory(prefix="provisa-go-read-", dir=ctx.bundles) as scratch:
         manifest = read_code(
             reader=reader,
             go=go,

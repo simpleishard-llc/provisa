@@ -620,8 +620,15 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 self._load_extension("httpfs")
                 self._httpfs_loaded = True
             self._reach_location(details)
-            scan = details["view_ddl"].split(" AS ", 1)[1]
-            self._on_instance(f"CREATE OR REPLACE VIEW {phys} AS {scan}")
+            # The connector's view (a Create tree) exposed at the source's physical name.
+            declared: exp.Create = details["view_ddl"]
+            view = exp.Create(
+                this=self._phys_table(source),
+                kind="VIEW",
+                replace=True,
+                expression=declared.expression.copy(),
+            )
+            self._on_instance(_duck_sql(view))
         else:  # ATTACH postgres / sqlite / extension source once, then view the remote table
             raw_alias = self._attach_raw(source, details)
             remote_schema = details.get("remote_schema", source.schema_name)

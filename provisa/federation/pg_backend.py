@@ -20,7 +20,7 @@ import psycopg2
 import psycopg2.errors
 
 from provisa.core.read_refusal import ReadRefused
-from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
 
 if TYPE_CHECKING:
@@ -71,6 +71,10 @@ class PgBackend(NativeEngineBackend):
     # unrelated later query's attach pass (see duckdb_backend.py for the observed failure mode).
     _attach_errors = (psycopg2.Error, KeyError, *NativeEngineBackend._attach_errors)
 
+    #: REQ-913: the runtime takes each statement as written from its lowered tree, and writes
+    #: it again from the tree for psycopg2's binding and for its describe and COPY wrappers.
+    runtime_reads_tree = True
+
     #: REQ-1195: Postgres writes a result file in CSV (``COPY ... TO STDOUT``).
     local_result_formats = frozenset({"csv"})
 
@@ -96,8 +100,7 @@ class PgBackend(NativeEngineBackend):
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
-        physical_sql, params = runtime_args(statement)
-        return self._runtime_for(state).write_result_csv(physical_sql, params, path)
+        return self._runtime_for(state).write_result_csv(statement, path)
 
     def require_readable_store(self, store_dsn: str) -> None:
         """Every statement runs in the engine's one database and PostgreSQL has no cross-database
