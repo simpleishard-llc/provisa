@@ -36,6 +36,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import yaml
+from tests import source_login
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -135,8 +136,9 @@ def _config(spec_path: str, api: str) -> dict:
                 "host": os.environ.get("PG_HOST", "localhost"),
                 "port": int(os.environ.get("PG_PORT", "5432")),
                 "database": os.environ.get("PG_DATABASE", "provisa"),
-                "username": os.environ.get("PG_USER", "provisa"),
-                "password": os.environ.get("PG_PASSWORD", "provisa"),
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": source_login.password(),
             },
             {"id": "om", "type": "openapi", "path": spec_path, "base_url": f"{api}/api"},
         ],
@@ -197,6 +199,9 @@ async def _shop(create: bool) -> None:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         if create:
             await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+            # REQ-2387: its source signs in as the source login, which this schema is opened to.
+            for statement in source_login.grant_statements(_SCHEMA):
+                await conn.execute(statement)
             await conn.execute(
                 f"CREATE TABLE {_SCHEMA}.customers (id int PRIMARY KEY, email text, phone text)"
             )

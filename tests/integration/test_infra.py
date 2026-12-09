@@ -18,6 +18,7 @@ import trino.dbapi
 
 from provisa.core.catalog import create_catalog
 from provisa.core.models import Source, SourceType
+from tests import source_login
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -55,8 +56,9 @@ def _sales_pg_catalog(_wait_for_trino):
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        username=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        username=source_login.USER,
+        password=source_login.password(),
     )
     conn = trino.dbapi.connect(
         host=os.environ.get("TRINO_HOST", "localhost"),

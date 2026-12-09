@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 import pytest
 
 from provisa.executor.pool import SourcePool
+from tests import source_login
 from tests.bound_statements import authored, dialect_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
@@ -58,8 +59,9 @@ async def test_postgres_timestamptz():
         "postgresql",
         int(os.environ.get("PG_PORT", "5432")),
         "provisa",
-        "provisa",
-        os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        source_login.USER,
+        source_login.password(),
         "SELECT TIMESTAMPTZ '2024-01-02 03:04:05+02:00'",
     )
     assert rows == [(_INSTANT,)]

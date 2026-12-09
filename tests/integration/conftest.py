@@ -20,6 +20,7 @@ from unittest.mock import patch
 import pytest
 import pytest_asyncio
 
+from tests import source_login
 from tests._noauth_config import pin_no_auth_config
 
 # Ordered (first match wins) filename patterns splitting tests/integration into 5 logical,
@@ -517,8 +518,9 @@ def pgwire_pg_backend(docker_postgres):
             host=pg["host"],
             port=pg["port"],
             database=pg["database"],
-            user=pg["user"],
-            password=pg["password"],
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         ),
         loop,
     ).result(timeout=30)

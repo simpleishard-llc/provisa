@@ -32,6 +32,7 @@ import os
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.cross_worker_evidence import Worker
 from tests.integration.test_config_sync_workers import _stamps_agree, _until_every_worker
 from tests.integration.test_settings_catalog_workers import _one_connection_per_worker
@@ -76,7 +77,9 @@ def _create_source(author: Worker, source_id: str, database: str) -> None:
     res = author.admin(
         f'mutation {{ createSource(input: {{id: "{source_id}", type: "postgresql", '
         f'host: "{_PG_HOST}", port: {_PG_PORT}, database: "{database}", '
-        'username: "provisa", password: "provisa"}) { success message } }'
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        f'username: "{source_login.USER}", password: "{source_login.password()}"}}) '
+        "{ success message } }"
     )
     assert res["data"]["createSource"]["success"], res
 

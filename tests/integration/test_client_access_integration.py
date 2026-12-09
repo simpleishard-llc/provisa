@@ -44,6 +44,7 @@ import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 import pytest_asyncio
+from tests import source_login
 from tests.integration.conftest import no_replica_routes
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
@@ -460,8 +461,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -501,8 +503,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -545,8 +548,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)

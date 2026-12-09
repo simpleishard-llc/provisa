@@ -47,6 +47,7 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.cross_worker_evidence import Worker
 from tests.integration.test_settings_catalog_workers import _one_connection_per_worker
 from tests.integration.worker_boot_harness import WorkerBoot
@@ -192,8 +193,10 @@ def test_a_source_registered_through_one_worker_is_queryable_on_every_worker(wor
         'mutation { createSource(input: {id: "crm-pg", type: "postgresql", '
         f'host: "{_PG_HOST}", port: {_PG_PORT}, database: "{first.database}", '
         # A literal password: it goes into the org vault through this one worker, and every
-        # other worker decrypts it with the launch's one master key.
-        'username: "provisa", password: "provisa"}) { success message } }'
+        # other worker decrypts it with the launch's one master key. REQ-2387: the source signs
+        # in as the source login, not the control plane's.
+        f'username: "{source_login.USER}", password: "{source_login.password()}"}}) '
+        "{ success message } }"
     )
     assert res["data"]["createSource"]["success"], res
     res = author.admin(

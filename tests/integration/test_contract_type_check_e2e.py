@@ -30,6 +30,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 import yaml
+from tests import source_login
 
 pytestmark = [pytest.mark.integration]
 
@@ -81,8 +82,9 @@ def _config() -> dict:
                 "host": "${env:PG_HOST}",
                 "port": "${env:PG_PORT}",
                 "database": "${env:PG_DATABASE}",
-                "username": "${env:PG_USER}",
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         "tables": [
@@ -116,6 +118,8 @@ def server(tmp_path_factory):
     _source_sql(
         f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
         f"CREATE SCHEMA {_SCHEMA}",
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        *source_login.grant_statements(_SCHEMA),
         # placed_on is text at the source: it no longer fits the date the contract declares.
         f"CREATE TABLE {_SCHEMA}.orders (id bigint PRIMARY KEY, placed_on text)",
         f"INSERT INTO {_SCHEMA}.orders VALUES (1, '2026-11-27')",

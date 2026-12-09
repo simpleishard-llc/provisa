@@ -26,6 +26,7 @@ import pytest_asyncio
 import sqlalchemy as sa
 from httpx import ASGITransport, AsyncClient
 
+from tests import source_login
 from tests.helpers import registered_id
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
@@ -58,6 +59,9 @@ def source_db():
         for schema in (_SCHEMA_A, _SCHEMA_B):
             conn.execute(sa.text(f"DROP SCHEMA IF EXISTS {schema} CASCADE"))
             conn.execute(sa.text(f"CREATE SCHEMA {schema}"))
+            # REQ-2387: its source signs in as the source login, which this schema is opened to.
+            for statement in source_login.grant_statements(schema):
+                conn.execute(sa.text(statement))
         conn.execute(
             sa.text(f"CREATE TABLE {_SCHEMA_A}.orders (id integer PRIMARY KEY, amount integer)")
         )
@@ -113,13 +117,15 @@ async def model(client, source_db):
     ids = {}
     try:
         await _ok(client, "createDomain", f'input: {{ id: "{_DOMAIN}", description: "j108" }}')
-        password = os.environ.get("PG_PASSWORD", "provisa")
+        # REQ-2387: the sources sign in as the source login, not the control plane's.
+        login = source_login.credentials()
         for source_id in (_SRC_A, _SRC_B):
             await _ok(
                 client,
                 "createSource",
                 f'input: {{id: "{source_id}", type: "postgresql", host: "{_PG_HOST}", port: {_PG_PORT}, '
-                f'database: "{_PG_DB}", username: "provisa", password: "{password}"}}',
+                f'database: "{_PG_DB}", username: "{login["username"]}", '
+                f'password: "{login["password"]}"}}',
             )
         for source_id, schema, table, columns in (
             (_SRC_A, _SCHEMA_A, "orders", ("id", "amount")),

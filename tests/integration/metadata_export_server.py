@@ -38,6 +38,7 @@ import yaml
 
 from provisa.core.db import SEEDED_ROLE_IDS, STANDARD_ROLE_RIGHTS, STANDARD_ROLES
 from provisa.security.rights import ORG_ADMIN_ROLE
+from tests import source_login
 
 SCHEMA = "mdx_e2e"
 SOURCE = "mdx-wh"
@@ -117,6 +118,9 @@ async def seed_member_tables() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {SCHEMA}.customers (id int PRIMARY KEY, name text)")
         await conn.execute(
             f"CREATE TABLE {SCHEMA}.orders (id int PRIMARY KEY, customer_id int, "
@@ -181,8 +185,9 @@ def model_config(
                 "host": "${env:PG_HOST}",
                 "port": "${env:PG_PORT}",
                 "database": "${env:PG_DATABASE}",
-                "username": "${env:PG_USER}",
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         # REQ-2155: a standard role (analyst) is every org's already; a config declares only its own.

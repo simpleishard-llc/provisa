@@ -32,6 +32,7 @@ import yaml
 from dateutil.relativedelta import relativedelta
 
 from provisa.executor.pool import SourcePool
+from tests import source_login
 from tests.bound_statements import authored, dialect_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_oracle]
@@ -136,8 +137,9 @@ async def test_postgres_reads_its_intervals_with_their_months(seeded):
         "postgresql",
         _pg_port(),
         "provisa",
-        "provisa",
-        os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        source_login.USER,
+        source_login.password(),
         "SELECT ym, ds FROM public.durations",
     )
     assert rows == [(_YM, _DS)]
@@ -156,8 +158,9 @@ def _config() -> dict:
             "host": "localhost",
             "port": _pg_port(),
             "database": "provisa",
-            "username": "provisa",
-            "password": "${env:PG_PASSWORD}",
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            "username": source_login.USER,
+            "password": "${env:" + source_login.PASSWORD_ENV + "}",
             "cache_ttl": 300,
         },
         {

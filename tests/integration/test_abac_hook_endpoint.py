@@ -29,6 +29,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
+from tests import source_login
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows
 
 pytestmark = [pytest.mark.e2e, pytest.mark.asyncio(loop_scope="session")]
@@ -135,8 +136,9 @@ async def client_field():
         host=_PG_HOST,
         port=_PG_PORT,
         database=_PG_DB,
-        user=_PG_USER,
-        password=_PG_PASSWORD,
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        user=source_login.USER,
+        password=source_login.password(),
     )
 
     from provisa.core.request_context import reset_current_org, set_current_org

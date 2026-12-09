@@ -30,6 +30,7 @@ from pathlib import Path
 
 import asyncpg
 import pytest
+from tests import source_login
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VENV_DIR = Path.home() / ".cache" / "provisa-dq-checkers"
@@ -113,13 +114,16 @@ def scanned_table(docker_postgres) -> Iterator[dict]:
             [
                 f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE",
                 f"CREATE SCHEMA {SCHEMA}",
+                # REQ-2387: the scan signs in as the source login, which this schema is opened to.
+                *source_login.grant_statements(SCHEMA),
                 f"CREATE TABLE {SCHEMA}.{TABLE} "
                 f"(id int PRIMARY KEY, customer varchar, amount numeric)",
                 f"INSERT INTO {SCHEMA}.{TABLE} VALUES (1,'a',10),(2,NULL,20),(3,'c',NULL)",
             ],
         )
     )
-    yield connection
+    # REQ-2387: the source's connection is the source login, not the control plane's.
+    yield {**connection, "user": source_login.USER, "password": source_login.password()}
     asyncio.run(_seed(connection, [f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE"]))
 
 

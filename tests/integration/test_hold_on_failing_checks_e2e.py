@@ -43,6 +43,7 @@ import pytest
 import sqlalchemy as sa
 import yaml
 
+from tests import source_login
 from tests.integration.test_code_sources_e2e import _archive
 
 pytestmark = [pytest.mark.integration]
@@ -141,8 +142,9 @@ def _config() -> dict:
                 "host": "${env:PG_HOST}",
                 "port": "${env:PG_PORT}",
                 "database": "${env:PG_DATABASE}",
-                "username": "${env:PG_USER}",
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             },
             {
                 "id": "hold-gx",
@@ -215,6 +217,8 @@ def server(tmp_path_factory):
     _source_sql(
         f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
         f"CREATE SCHEMA {_SCHEMA}",
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        *source_login.grant_statements(_SCHEMA),
         f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, customer text)",
         f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'ann'), (2, 'bo')",
     )

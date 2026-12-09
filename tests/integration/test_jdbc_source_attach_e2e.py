@@ -25,6 +25,7 @@ from provisa.core.models import Source, SourceType
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.federation.strategy import Strategy, federate
 from provisa.jdbc_source.attach import attach_type, attach_view
+from tests import source_login
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -45,6 +46,9 @@ def remote():
     with conn.cursor() as cur:
         cur.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         cur.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            cur.execute(statement)
         cur.execute(f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)")
         cur.execute(f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'east'), (2, 'west'), (3, 'east')")
     yield conn
@@ -61,9 +65,10 @@ async def test_an_attached_jdbc_postgresql_source_reads_through_the_postgres_att
     source = Source(
         id="gsql",
         type=SourceType.jdbc,
-        password=_PASSWORD,
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        password=source_login.password(),
         federation_hints={
-            "url": f"postgresql+psycopg2://{_USER}@{_HOST}:{_PORT}/{_DB}",
+            "url": f"postgresql+psycopg2://{source_login.USER}@{_HOST}:{_PORT}/{_DB}",
             "sql_dialect": "postgres",
             f"capabilities.{engine.name}": "attach",
         },
