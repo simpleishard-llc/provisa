@@ -77,6 +77,18 @@ def authored(sql: str, dialect: str = "postgres", style: BindStyle | None = None
     return Lowered(tree, dialect).bound(DIALECT if style is None else style, ())
 
 
+def duck(sql: str, values: Sequence[Any] = ()) -> BoundStatement:
+    """``sql``, a statement written in DuckDB's own SQL with its values ``$1`` ... ``$N``, as the
+    DuckDB engine's runtime takes it (``NativeEngineBackend.runtime_reads_tree``, REQ-913): read
+    once, its tree kept, and written from it with ``values``."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(sqlglot.parse_one(sql, read="duckdb"), "duckdb").bound(DIALECT, values)
+
+
 def malformed(sql: str, dialect: str = "postgres") -> BoundStatement:
     """``sql``, text no parser reads (a test of the server's own syntax error), carried as the
     ``Command`` node SQLGlot keeps an unparsed statement in and written from it unchanged."""

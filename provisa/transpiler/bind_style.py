@@ -208,6 +208,12 @@ class BoundStatement:
     #: ``exp.Parameter`` ``$N`` node whose value is ``values[N-1]``. The copy is this statement's
     #: own, shared with no plan; None for every other style.
     tree: exp.Expr | None = field(default=None, compare=False, repr=False)
+    #: The lowered tree :attr:`text` is the render of (``transpile.Lowered.bound``), for an engine
+    #: runtime that reads the statement as a tree before it runs it (``NativeEngineBackend``,
+    #: REQ-913). Shared and read-only: a runtime that changes the statement changes a copy,
+    #: through :meth:`wrapped`, and runs that render instead. None for a statement a driver
+    #: composes itself.
+    lowered: exp.Expr | None = field(default=None, compare=False, repr=False)
 
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
         """The statement written again from its tree inside ``wrap`` (a tree wrapper of this
