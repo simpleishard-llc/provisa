@@ -12,7 +12,7 @@ control plane and the sandbox tier by compose profile (REQ-2006), so the sandbox
 demo stores can run on a VM of their own that reaches the control plane's database, redis and
 minio by address."""
 
-# Requirements: REQ-2006, REQ-1451
+# Requirements: REQ-2006, REQ-1451, REQ-2387
 
 from __future__ import annotations
 
@@ -90,6 +90,15 @@ def test_the_sandbox_tier_reaches_the_control_plane_by_address_when_it_runs_alon
     assert services["redis"]["ports"] == [
         "${PROVISA_MINIO_BIND_IP:?the node's VPC-internal address}:6379:6379"
     ]
+
+
+def test_the_control_plane_and_its_sandbox_tier_boot_from_the_control_plane_base(tmp_path):
+    """REQ-2387: without the demo the node loads the base with no PostgreSQL source (a demo
+    install's overlay overrides PROVISA_CONFIG with the demo config)."""
+    services = _compose(tmp_path)["services"]
+    for name in ("provisa", "provisa-sandbox"):
+        config = services[name]["environment"]["PROVISA_CONFIG"]
+        assert config == "/app/config/provisa-control-plane-base.yaml", name
 
 
 def test_a_control_plane_node_runs_both_unless_told_otherwise():

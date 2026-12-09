@@ -181,7 +181,8 @@ push_api() {
 # The set is the SAME explicit list the Dockerfile bakes (Dockerfile:31-34) — never the whole
 # config/ dir, which also holds the divergent dev-local config/provisa.yaml.
 CONFIG_FILES="capabilities.yaml pg_extension_catalog.yaml custom_connectors.yaml \
-provisa-install.yaml provisa-install-base.yaml provisa-sandbox-regions.yaml"
+provisa-install.yaml provisa-install-base.yaml provisa-control-plane-base.yaml \
+provisa-sandbox-regions.yaml"
 
 # The sample data provisa-install.yaml's SQLite sources resolve to, via ${env:PROVISA_DEMO_DIR},
 # which the demo overlay sets to /app/config/demo/files (Dockerfile:41-45). It ships WITH the config
