@@ -206,6 +206,24 @@ def configure_pool(catalog: str, max_connections: int) -> str:
     )
 
 
+def pool_settings(max_connections: int, idle_timeout_millis: int) -> list[str]:
+    """``SET SESSION pg_pool_max_connections = n``, ``pg_pool_acquire_mode = 'wait'`` and
+    ``pg_pool_idle_timeout_millis = ms``: the postgres extension's pool for the next ATTACH on the
+    same cursor, built with them -- its reaper's period is set from them when the pool is made, and
+    a later ``postgres_configure_pool`` does not wake it -- and for no other attach."""
+    import sqlglot.expressions as exp
+
+    def _set(name: str, value: exp.Expression) -> str:
+        item = exp.SetItem(this=exp.column(name).eq(value), kind="SESSION")
+        return exp.Set(expressions=[item]).sql("duckdb", normalize_functions=False)
+
+    return [
+        _set("pg_pool_max_connections", exp.Literal.number(int(max_connections))),
+        _set("pg_pool_acquire_mode", literal_node("wait")),
+        _set("pg_pool_idle_timeout_millis", exp.Literal.number(int(idle_timeout_millis))),
+    ]
+
+
 def create_schema(*parts: str) -> str:
     """``CREATE SCHEMA IF NOT EXISTS "catalog"."schema"``, written for DuckDB."""
     import sqlglot.expressions as exp

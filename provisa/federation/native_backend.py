@@ -473,6 +473,23 @@ class NativeEngineBackend(EngineBackend):
             self._walks.pop(current_org.get(), None)  # the bound org's walk no longer stands
         await self._attached_runtime(state)
 
+    def _attach_control_plane(self, tdb: Any) -> None:
+        """Attach the control plane ``tdb`` reaches as the runtime's ``provisa_admin`` catalog.
+        REQ-2006: in a sandbox child, the attach's pool opens at most the child's share and closes
+        what it is returned once idle (``CHILD_ATTACH_IDLE_MS``); any other process leaves the
+        pool as the extension builds it."""
+        from provisa.core.sandbox_pg_budget import CHILD_ATTACH_IDLE_MS, this_child_pool
+
+        pool = this_child_pool()
+        if pool is None:
+            self._runtime.attach_control_plane(libpq_dsn(tdb.engine.url))
+            return
+        self._runtime.attach_control_plane(
+            libpq_dsn(tdb.engine.url),
+            max_connections=pool,
+            idle_timeout_millis=CHILD_ATTACH_IDLE_MS,
+        )
+
     def _walk_registry(self, state: Any, config: Any) -> bool:
         """Attach every registered table not yet attached. True when the walk is complete for this
         registry state — every table attached, skipped by design, or refused for a declared reason;
@@ -744,11 +761,7 @@ class NativeEngineBackend(EngineBackend):
         # (an org's) resolves.
         tdb = getattr(state, "model_db", None)
         if tdb is not None and hasattr(self._runtime, "attach_control_plane"):
-            from provisa.core.sandbox_pg_budget import this_child_pool
-
-            self._runtime.attach_control_plane(
-                libpq_dsn(tdb.engine.url), max_connections=this_child_pool()
-            )
+            self._attach_control_plane(tdb)
             # REQ-1922: in a region, the ops views over its record and state, read where those
             # are kept (api.region_ops_views); a node of no region reads them from the model's.
             from provisa.api.region_ops_views import CATALOG, engine_attachment

@@ -50,6 +50,7 @@ from provisa.federation.duckdb_quoting import (
     lit,
     literal_node,
     name_node,
+    pool_settings,
     secret_ddl,
     table_node,
 )
@@ -1119,7 +1120,12 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
         finally:
             close_cursor(cur)
 
-    def attach_control_plane(self, dsn: str, max_connections: int | None = None) -> None:
+    def attach_control_plane(
+        self,
+        dsn: str,
+        max_connections: int | None = None,
+        idle_timeout_millis: int | None = None,
+    ) -> None:
         """Attach the org's control plane (REQ-2014: PostgreSQL) as the ``provisa_admin`` catalog,
         read-only and live, once: DuckDB's postgres extension maps every schema of it -- the org's
         ``org_<id>`` and the meta views it holds -- 1:1 under the catalog, so a row it commits is
@@ -1134,7 +1140,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
         ``max_connections``: the most connections the extension's pool may hold to it, waiting
         for a free one past that (REQ-2006: a sandbox process's share of the tier's connections,
-        sandbox_pg_budget); None leaves the pool as the extension builds it."""
+        sandbox_pg_budget); ``idle_timeout_millis``: how long a returned connection stays open
+        unused before the pool's reaper closes it. Both are set on the attaching cursor alone
+        (``pool_settings``), so the pool is built with them: its reaper's period is fixed when the
+        pool is made, and a ``postgres_configure_pool`` after the ATTACH leaves the first sweep
+        30 s away. None for both leaves the pool as the extension builds it."""
         catalog = self._CONTROL_PLANE
         cur = open_cursor(self._con)
         try:
@@ -1152,9 +1162,22 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
                 "plane: the control plane cannot be attached under its name"
             )
         self._ensure_postgres_loaded()
-        self._on_instance(attach(dsn, catalog, *_read_only_postgres()))
-        if max_connections is not None:
-            self._on_instance(configure_pool(catalog, int(max_connections)))
+        ddl = attach(dsn, catalog, *_read_only_postgres())
+        if max_connections is None and idle_timeout_millis is None:
+            self._on_instance(ddl)
+            return
+        if max_connections is None or idle_timeout_millis is None:
+            raise ValueError(
+                "the control plane's pool is given both its max_connections and its "
+                f"idle_timeout_millis or neither: got {max_connections!r}, {idle_timeout_millis!r}"
+            )
+        cur = open_cursor(self._con)
+        try:
+            for statement in pool_settings(max_connections, idle_timeout_millis):
+                cur.execute(statement)
+            cur.execute(ddl)
+        finally:
+            close_cursor(cur)
 
     def attach_region_ops(
         self, catalog: str, schema: str, stores: dict[str, str], views: dict[str, str]
