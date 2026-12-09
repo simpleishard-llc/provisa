@@ -74,15 +74,22 @@ class _Release:
     def __init__(self, tmp_path: Path, monkeypatch):
         self.repo = tmp_path / "repo"
         self.repo.mkdir()
+        self.origin = tmp_path / "origin.git"
+        _git(tmp_path, "init", "-q", "--bare", str(self.origin))
         _git(self.repo, "init", "-q", "-b", "release/v")
         _git(self.repo, "config", "user.email", "t@example.com")
         _git(self.repo, "config", "user.name", "t")
+        _git(self.repo, "remote", "add", "origin", str(self.origin))
         self.base = _commit(self.repo, "base", app__core_py="x = 1\n")
+        self.publish("release/v")
         self.gate = _gate()
         self.accepts: dict[str, dict] = {}
         self.views: dict[int, dict] = {}
         self.tip_red: set[str] = set()
         self.green_at: dict[str, list[str]] = {}
+        #: Green runs on branches other than the one being cut, by (workflow, branch).
+        self.green_on: dict[tuple[str, str], list[str]] = {}
+        self.listed_branches: list[str] = []
         self.viewed: list[int] = []
         gate = self.gate
         monkeypatch.setattr(gate, "ROOT", self.repo)
@@ -98,11 +105,21 @@ class _Release:
         return "completed success http://tip"
 
     def _successful_runs(self, workflow: str, branch: str) -> list[dict]:
-        assert branch == "release/v"
+        self.listed_branches.append(branch)
+        if branch == "release/v":
+            shas = self.green_at.get(workflow, [])
+            prefix = f"http://run/{workflow}"
+        else:
+            shas = self.green_on.get((workflow, branch), [])
+            prefix = f"http://run/{branch}/{workflow}"
         return [
-            {"databaseId": 100 + i, "headSha": sha, "url": f"http://run/{workflow}/{i}"}
-            for i, sha in enumerate(self.green_at.get(workflow, []))
+            {"databaseId": 100 + i, "headSha": sha, "url": f"{prefix}/{i}"}
+            for i, sha in enumerate(shas)
         ]
+
+    def publish(self, branch: str, sha: str = "HEAD") -> None:
+        """Push ``sha`` to the origin as ``branch``."""
+        _git(self.repo, "push", "-q", "-f", "origin", f"{sha}:refs/heads/{branch}")
 
     def _run_view(self, run_id: int) -> dict:
         self.viewed.append(run_id)
@@ -358,6 +375,85 @@ def test_a_targeted_run_is_looked_up_once_for_every_suite(release, tmp_path):
     code, _ = release.cut(_ALPHA, tmp_path)
     assert code == 0
     assert release.viewed == [7]
+
+
+def test_a_run_on_the_release_branch_it_was_started_from_is_accepted(release, tmp_path):
+    # REQ-1989: a release branch started from another release branch's commit inherits its proof.
+    release.tip_red.add("unit-tests.yml")
+    release.green_on[("unit-tests.yml", "release/p")] = [release.base]
+    release.publish("release/p")
+    record = json.dumps({"commits": {}})
+    _commit(release.repo, "record", **{".github__release-gate-accepts.json": record})
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 0
+    listing = out.read_text()
+    assert (
+        f"`unit-tests.yml`: http://run/release/p/unit-tests.yml/0 on `{release.base[:10]}`"
+        " of `release/p`"
+    ) in listing
+    assert "Known failures" not in listing
+
+
+def test_a_run_on_a_branch_that_is_not_a_release_branch_is_not_accepted(release, tmp_path):
+    release.tip_red.add("unit-tests.yml")
+    for branch in ("main", "feature/x", "nightly/main"):
+        release.green_on[("unit-tests.yml", branch)] = [release.base]
+        release.publish(branch)
+    _commit(release.repo, "docs", docs__a_md="a\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    listing = out.read_text()
+    assert "Runs accepted" not in listing
+    assert "no green run on an ancestor" in listing
+    assert set(release.listed_branches) == {"release/v"}
+
+
+def test_later_commits_after_a_parent_branch_run_are_judged_the_same_way(release, tmp_path):
+    release.tip_red.add("unit-tests.yml")
+    release.green_on[("unit-tests.yml", "release/p")] = [release.base]
+    release.publish("release/p")
+    code_commit = _commit(release.repo, "code", app__core_py="x = 3\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    listing = out.read_text()
+    assert "Runs accepted" not in listing
+    assert f"{code_commit[:10]} changes code and is not listed" in listing
+
+
+def test_a_listed_fix_after_a_parent_branch_run_is_accepted(release, tmp_path):
+    release.tip_red.add("unit-tests.yml")
+    release.green_on[("unit-tests.yml", "release/p")] = [release.base]
+    release.publish("release/p")
+    fix = _commit(release.repo, "fix", app__core_py="x = 2\n")
+    release.accepts = {fix: {"tested_sha": fix, "runs": [7], "reason": "the fix's own tests"}}
+    release.view(7, fix)
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert code == 0
+    assert f"`{fix[:10]}`: targeted runs 7 green on {fix[:10]}" in out.read_text()
+
+
+def test_the_nearest_ancestor_run_is_judged_across_release_branches(release, tmp_path):
+    # The cut branch ran on base; its parent ran on a later commit, which is the one judged.
+    release.suites_ran_on_base("unit-tests.yml")
+    _commit(release.repo, "code", app__core_py="x = 3\n")
+    later = _commit(release.repo, "docs", docs__a_md="a\n")
+    release.green_on[("unit-tests.yml", "release/p")] = [later]
+    release.publish("release/p")
+    _commit(release.repo, "more docs", docs__b_md="b\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    listing = out.read_text()
+    assert f"on `{later[:10]}` of `release/p`" in listing
+    assert "Known failures" not in listing
+
+
+def test_a_parent_branch_run_on_a_commit_outside_the_history_is_not_taken(release, tmp_path):
+    release.tip_red.add("unit-tests.yml")
+    _git(release.repo, "checkout", "-q", "-b", "elsewhere")
+    other = _commit(release.repo, "other", app__other_py="z = 1\n")
+    release.publish("release/p")
+    _git(release.repo, "checkout", "-q", "release/v")
+    release.green_on[("unit-tests.yml", "release/p")] = [other]
+    _commit(release.repo, "docs", docs__a_md="a\n")
+    code, out = release.cut(_ALPHA, tmp_path)
+    assert "no green run on an ancestor" in out.read_text()
 
 
 def test_the_committed_accepts_record_names_every_run_by_id():

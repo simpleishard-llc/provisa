@@ -13,9 +13,9 @@ run that is not green does to it.
 
 Run by "Release: cut" (.github/workflows/release-cut.yml). A run counts on this commit of this
 branch, whatever event started it (a push or a dispatch): failed, cancelled, running or never run is
-not green. A workflow with no green run on this commit takes the newest green run of it on this
-branch at an ancestor commit A, when every commit in A..this commit is one of (REQ-1989, amended
-2026-11-27: a documentation-only change needs no retest, a fix runs only its own targeted tests):
+not green. A workflow with no green run on this commit takes a green run of it at an ancestor commit
+A, when every commit in A..this commit is one of (REQ-1989, amended 2026-11-27: a
+documentation-only change needs no retest, a fix runs only its own targeted tests):
 
 - documentation only (docs/**, *.md, mkdocs.yml, and the release notes the UI bundles,
   provisa-ui/src/generated/releaseNotes.json, which the cut generates with them), or a change to ``ACCEPTS_PATH`` alone, which
@@ -25,8 +25,13 @@ branch at an ancestor commit A, when every commit in A..this commit is one of (R
   successfully on the commit the entry names (the commit itself, a release commit containing it,
   or the fix branch's own commit the release took in).
 
-Anything else leaves the workflow not green. Each accepted run is named in ``--out`` with its
-commit and why every later commit is covered; the cut appends that file to the release's notes.
+Anything else leaves the workflow not green. The run proves the commit, not the branch name
+(REQ-1989, amended 2026-12-09): a release branch started from another release branch's commit
+inherits its proof, so the run is looked for on this branch and on every other ``release/*`` branch
+of the origin, never on any other branch. Of the runs at a proper ancestor, the one at the nearest
+ancestor (fewest commits to this one) is judged. Each accepted run is named in ``--out`` with its
+branch, its commit and why every later commit is covered; the cut appends that file to the
+release's notes.
 
 - A beta or production release (any version without ``-alpha.``) ships at zero bugs: one run not
   green refuses the cut, by name, exiting 2.
@@ -107,6 +112,9 @@ ROOT = Path(__file__).resolve().parents[1]
 #: Each code commit of a release since its suites last ran, mapped to the targeted runs that
 #: proved it: ``{"commits": {<sha>: {"tested_sha": <sha>, "runs": [<id>...], "reason": <text>}}}``.
 ACCEPTS_PATH = ".github/release-gate-accepts.json"
+#: The branches a release's suites may have run on (REQ-1989): its own and the release it was
+#: started from.
+RELEASE_PREFIX = "release/"
 #: The cut's own notes commit writes releaseNotes.json beside CHANGELOG.md; a re-cut must not
 #: count the previous cut's notes as code (513 re-cut refused on 3fdfbc681b, 2026-11-27).
 _DOC_FILES = ("mkdocs.yml", "provisa-ui/src/generated/releaseNotes.json")
@@ -222,6 +230,13 @@ def _is_ancestor(repo: Path, ancestor: str, sha: str) -> bool:
     return done.returncode == 0
 
 
+def release_branches(repo: Path) -> list[str]:
+    """Every ``release/*`` branch of the origin: the branches whose runs may prove a release."""
+    heads = _git(repo, "ls-remote", "--heads", "origin", f"refs/heads/{RELEASE_PREFIX}*")
+    names = [line.split("\t", 1)[1].removeprefix("refs/heads/") for line in heads.splitlines()]
+    return [name for name in names if name.startswith(RELEASE_PREFIX)]
+
+
 def load_accepts(repo: Path) -> dict[str, dict]:
     return json.loads((repo / ACCEPTS_PATH).read_text())["commits"]
 
@@ -281,20 +296,39 @@ def ancestor_run(
     accepts: dict[str, dict],
     views: dict[int, dict],
 ) -> tuple[dict | None, str]:
-    """The newest green run of ``workflow`` on ``branch`` at a proper ancestor of ``sha`` whose
-    later commits all need no rerun, with each commit's reason; or None and why not."""
-    for run in successful_runs(workflow, branch):
-        base = run["headSha"]
-        if base == sha or not _is_ancestor(repo, base, sha):
-            continue
-        covered = []
-        for commit in _git(repo, "rev-list", "--reverse", f"{base}..{sha}").split():
-            ok, why = commit_cover(repo, commit, accepts, views)
-            if not ok:
-                return None, f"newest green run {run['url']} is on {base[:10]}; {commit[:10]} {why}"
-            covered.append((commit, why))
-        return {"url": run["url"], "sha": base, "commits": covered}, ""
-    return None, f"no green run on an ancestor of {sha[:10]} on {branch}"
+    """The green run of ``workflow`` at the nearest proper ancestor of ``sha``, on ``branch`` or
+    another release branch, whose later commits all need no rerun, with each commit's reason; or
+    None and why not. On a tie the cut branch's own, then the newest, run is taken."""
+    sources = [branch, *(b for b in release_branches(repo) if b != branch)]
+    best: tuple[int, dict, str] | None = None
+    distances: dict[str, int | None] = {}
+    for source in sources:
+        for run in successful_runs(workflow, source):
+            base = run["headSha"]
+            if base not in distances:
+                distances[base] = (
+                    None
+                    if base == sha or not _is_ancestor(repo, base, sha)
+                    else int(_git(repo, "rev-list", "--count", f"{base}..{sha}"))
+                )
+            distance = distances[base]
+            if distance is not None and (best is None or distance < best[0]):
+                best = (distance, run, source)
+    if best is None:
+        where = ", ".join(sources)
+        return None, f"no green run on an ancestor of {sha[:10]} on {where}"
+    _, run, source = best
+    base = run["headSha"]
+    covered = []
+    for commit in _git(repo, "rev-list", "--reverse", f"{base}..{sha}").split():
+        ok, why = commit_cover(repo, commit, accepts, views)
+        if not ok:
+            return (
+                None,
+                f"nearest green run {run['url']} is on {base[:10]} of {source}; {commit[:10]} {why}",
+            )
+        covered.append((commit, why))
+    return {"url": run["url"], "sha": base, "branch": source, "commits": covered}, ""
 
 
 def _dispatch_inputs(workflow: str, version: str) -> list[str]:
@@ -369,7 +403,7 @@ def _listing(failures: list[tuple[str, str]], sha: str) -> str:
 def _accepted_listing(accepted: list[tuple[str, dict]], sha: str) -> str:
     lines = ""
     for workflow, found in accepted:
-        lines += f"- `{workflow}`: {found['url']} on `{found['sha'][:10]}`\n"
+        lines += f"- `{workflow}`: {found['url']} on `{found['sha'][:10]}` of `{found['branch']}`\n"
         lines += "".join(f"  - `{c[:10]}`: {why}\n" for c, why in found["commits"])
     return (
         "\n## Runs accepted from an earlier commit\n\n"
@@ -433,7 +467,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"::error::{failed}")
         return 1
     for workflow, found in accepted:
-        print(f"::notice::{workflow} accepted from {found['url']} on {found['sha'][:10]}")
+        print(
+            f"::notice::{workflow} accepted from {found['url']} on {found['sha'][:10]}"
+            f" of {found['branch']}"
+        )
         for commit, why in found["commits"]:
             print(f"  {commit[:10]}: {why}")
     accepted_text = _accepted_listing(accepted, args.sha) if accepted else ""
