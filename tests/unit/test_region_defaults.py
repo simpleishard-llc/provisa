@@ -21,6 +21,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 import strawberry
 
 from provisa.core.models import Source, Table
@@ -49,13 +51,13 @@ def node():
     """Bind this process to a region (or none) for the test, and unbind it after."""
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
 
     def _bind(region: str | None) -> None:
         process_region.bind_launch(_PLATFORM if region else {}, requested=region)
 
     yield _bind
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.fixture

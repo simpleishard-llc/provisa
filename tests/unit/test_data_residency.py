@@ -22,6 +22,8 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from pydantic import ValidationError
 
 from provisa.core.models import ProvisaConfig
@@ -198,13 +200,13 @@ def test_a_grant_that_does_not_hold_together_is_refused_at_load(role, regions, s
 def node():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
 
     def _bind(region: str | None) -> None:
         process_region.bind_launch(_PLATFORM if region else {}, requested=region)
 
     yield _bind
-    process_region._region = was
+    restore_launch(was)
 
 
 def test_an_admin_change_is_judged_by_the_callers_grant(node, monkeypatch):
