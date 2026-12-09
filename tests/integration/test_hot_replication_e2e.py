@@ -38,6 +38,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from tests import source_login
 from tests.integration.isolated_server import audited_route_reason
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
@@ -80,6 +81,8 @@ def _seed() -> None:
     _upstream(
         f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
         f"CREATE SCHEMA {_SCHEMA}",
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        *source_login.grant_statements(_SCHEMA),
         *(
             statement
             for table in ("busy_items", "quiet_items")

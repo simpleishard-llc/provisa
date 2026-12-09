@@ -40,6 +40,7 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from tests import source_login
 from tests.integration.isolated_server import audited_route_reason
 
 pytestmark = [
@@ -77,6 +78,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         for table in (*_FLOORED, "mixed_live"):
             await conn.execute(f"CREATE TABLE {_SCHEMA}.{table} (id int PRIMARY KEY, name text)")
             await conn.executemany(f"INSERT INTO {_SCHEMA}.{table} VALUES ($1, $2)", _ROWS)

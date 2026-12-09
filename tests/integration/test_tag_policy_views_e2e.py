@@ -29,6 +29,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 pytest.importorskip("duckdb")
@@ -131,6 +133,9 @@ async def server():
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, email text)")
         await conn.execute(f"CREATE TABLE {_SCHEMA}.staff (id int PRIMARY KEY, name text)")
     finally:
