@@ -278,8 +278,10 @@ class Prepared:
 
 @dataclass(frozen=True)
 class Context:
-    """What preparing a source needs from the process: where caches live, the organisation's
-    package registries (resolved), its uploads, and the egress allow-list."""
+    """What preparing a source needs from the process: where the machine-wide runtimes and
+    dependency caches live, the organisation's package registries (resolved), its uploads, the
+    egress allow-list, and where its code bundles are installed (REQ-2323: the org's own,
+    :func:`provisa.codesource.install.org_bundles`)."""
 
     cache_root: Path
     registries: list["Resolved"]
@@ -290,6 +292,7 @@ class Context:
     #: tables waiting for their code's first read. None only for the standalone connector CLI
     #: (cli_connector), which has no control plane and so no registered table.
     model_db: "Database | None"
+    bundles: Path
 
 
 _prepared: dict[tuple[str, str, str], Prepared] = {}  # org, source, content hash
@@ -427,6 +430,7 @@ def forget(source_id: str) -> None:
 
 async def context_for(state: Any) -> Context:  # the app state
     """The process's context for preparing a source of the organisation bound to the request."""
+    from provisa.codesource.install import org_bundles
     from provisa.core.package_registries import resolved
     from provisa.core.request_context import require_current_org
     from provisa.runtime_deps.pgwire_bundles import default_cache_root
@@ -439,4 +443,5 @@ async def context_for(state: Any) -> Context:  # the app state
         admin_db=state.admin_db,
         org_id=org_id,
         model_db=state.model_db,
+        bundles=org_bundles(org_id),
     )

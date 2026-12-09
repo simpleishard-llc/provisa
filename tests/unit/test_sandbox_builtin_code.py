@@ -61,6 +61,7 @@ def _context(tmp_path, org_id: str) -> code_source.Context:
         admin_db=None,
         org_id=org_id,
         model_db=None,
+        bundles=tmp_path / "cache" / "code-bundles",
     )
 
 

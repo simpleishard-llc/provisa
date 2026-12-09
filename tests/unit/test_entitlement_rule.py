@@ -21,7 +21,8 @@ import sqlglot
 
 from provisa.cache.key import raw_sql_cache_key
 from provisa.compiler.entitlement_rule import entitlement_violations, narrow_governance
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.entitlements import runtime
 from provisa.entitlements.lists import HeldEntitlements, effective_lists
 from provisa.entitlements.mask import MaskCache, MemberInput, compute_mask

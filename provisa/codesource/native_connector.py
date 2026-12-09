@@ -248,7 +248,7 @@ def _built_project(hashed: str) -> Path:
 
 def install(hashed: str) -> Install:
     """The connector's project built and installed as a Python code source's is."""
-    from provisa.codesource.install import DirectoryCode
+    from provisa.codesource.install import DirectoryCode, install_root
     from provisa.codesource.manifest import manifest_json
     from provisa.python.install import ensure_installed, environment_python
     from provisa.python.source import code_path, entry_module, read_code
@@ -269,7 +269,7 @@ def install(hashed: str) -> Install:
             registries=[],
             python=runtime.executable,
             uv=uv_executable(),
-            cache_root=default_cache_root(),
+            bundles=install_root(default_cache_root()),  # Provisa's own, no org's
         )
         code = code_path(installed.path)
         entry = entry_module(code, "provisa_spark")

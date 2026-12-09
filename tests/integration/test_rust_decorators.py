@@ -15,7 +15,7 @@ joining set by hash as provisa/codesource/table.py does, and a read that is not 
 key's rows; a table and a stream are given their read context; the lifecycle functions run as
 calls."""
 
-# Requirements: REQ-2227, REQ-2100, REQ-2221
+# Requirements: REQ-2227, REQ-2100, REQ-2221, REQ-2323
 from __future__ import annotations
 
 import textwrap
@@ -193,8 +193,18 @@ def joined(tmp_path_factory) -> Prepared:
     (code / "src" / "lib.rs").write_text(textwrap.dedent(SOURCE))
     cache = tmp_path_factory.mktemp("cache")
     config = CodeConfig("rust", "rust", {"kind": "directory", "path": str(code)}, None, None, None)
-    ctx = Context(cache, [], [], cast(Any, None), "org", None)
-    return LANGUAGES["rust"].prepare()("scoring-src", config, DirectoryCode(str(code)), None, ctx)
+    import provisa.api.app as app_mod
+    from tests.conftest import deployment_org_on_this_node
+
+    # Before the per-test binding: the deployment org is bound and its folder made ready here,
+    # where the install's and reader's scratch go (REQ-2323).
+    with deployment_org_on_this_node():
+        ctx = Context(
+            cache, [], [], cast(Any, None), app_mod.state.org_id, None, cache / "code-bundles"
+        )
+        return LANGUAGES["rust"].prepare()(
+            "scoring-src", config, DirectoryCode(str(code)), None, ctx
+        )
 
 
 @pytest.fixture

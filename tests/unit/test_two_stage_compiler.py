@@ -22,10 +22,8 @@ from provisa.compiler.sql_gen import (
     TableMeta,
 )
 from provisa.compiler.stage1 import compile_graphql
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-)
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.compiler.rls import RLSContext
 from provisa.security.masking import MaskingRule, MaskType
 from tests.helpers import governed_for_role

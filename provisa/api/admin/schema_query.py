@@ -1315,22 +1315,35 @@ class Query:  # REQ-021, REQ-042
     async def technical_scope(self, info: StrawberryInfo) -> TechnicalScopeType:  # REQ-1375
         """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains, built in and
         tagged, and the tables of one a person took technical off. Pickers leave the domains out
-        of the ontology's pages, and a table's tags show technical through its domain."""
+        of the ontology's pages, and a table's tags show technical through its domain.
+
+        Answered by the domains the caller reaches, the rule tagAssignments reads the technical
+        tags by (REQ-2152): a domain tagged technical, and a removal on a table, only in a domain
+        the caller reaches; the built-in domains are a constant and always answered."""
         from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, technical_domains
 
         _resolve_admin_context(info)
+        scope = catalog_scope(info)
         pool = await _get_pool()
         async with pool.acquire() as conn:
             domains = await technical_domains(cast("Connection", conn))
             removed = (
                 await cast("Connection", conn).execute_core(
-                    select(registered_tables.c.id).where(registered_tables.c.technical_removed)
+                    select(registered_tables.c.id, registered_tables.c.domain_id).where(
+                        registered_tables.c.technical_removed
+                    )
                 )
             ).fetchall()
         return TechnicalScopeType(
-            domains=sorted(domains),
+            domains=sorted(
+                d
+                for d in domains
+                if d in BUILT_IN_TECHNICAL_DOMAINS or scope.lists_domain(d, with_listed_table=False)
+            ),
             built_in_domains=sorted(BUILT_IN_TECHNICAL_DOMAINS),
-            removed_table_ids=sorted(r.id for r in removed),
+            removed_table_ids=sorted(
+                r.id for r in removed if scope.lists_domain(r.domain_id, with_listed_table=False)
+            ),
         )
 
     @strawberry.field

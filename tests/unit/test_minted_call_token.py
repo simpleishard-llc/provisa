@@ -655,7 +655,6 @@ def test_the_macos_profile_allows_the_listeners_port_and_no_other():
     text = macos_sandbox.profile(
         executable=Path("/bin/python"),
         read=[],
-        socket_path=None,
         proxy_port=1111,
         connect_ports=(6543,),
     )
@@ -748,7 +747,6 @@ def test_a_python_workers_sandbox_opens_the_flight_block_and_never_the_main_flig
     text = macos_sandbox.profile(
         executable=Path("/bin/python"),
         read=[],
-        socket_path=None,
         proxy_port=1111,
         connect_ports=sandbox._minted_ports("flight"),
     )

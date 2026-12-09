@@ -40,13 +40,10 @@ _HOST = textwrap.dedent(
     import base64, json, socket, struct, sys, threading, time
     import pyarrow as pa
     import os
-    path, log = sys.argv[1], sys.argv[2]
-    # Protocol 4: the host connects PROVISA_HOST_CONNECTIONS times, each connection its own.
-    conns = []
-    for _ in range(int(os.environ["PROVISA_HOST_CONNECTIONS"])):
-        each = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        each.connect(path)
-        conns.append(each)
+    address, log = sys.argv[1], sys.argv[2]
+    # REQ-2323: its connections are inherited already connected, as fd:N,M,...
+    assert address.startswith("fd:"), address
+    conns = [socket.socket(fileno=int(fd)) for fd in address.removeprefix("fd:").split(",")]
     locks = {c: threading.Lock() for c in conns}
     local = threading.local()
     cancelled = set()
@@ -172,6 +169,37 @@ def worker(command):
     started.stop()
 
 
+def test_a_host_inherits_its_connections_and_no_socket_file_is_made(command, monkeypatch):
+    """REQ-2323: on every platform the host is handed its connections already connected, as
+    ``fd:N,...``; the worker binds no socket to a path, so no socket file is written anywhere."""
+    import socket as stdlib_socket
+
+    bound: list = []
+
+    class Spy(stdlib_socket.socket):
+        def bind(self, address):
+            bound.append(address)
+            super().bind(address)
+
+    monkeypatch.setattr(stdlib_socket, "socket", Spy)
+    base, _ = command
+    given: list[str] = []
+
+    def argv(address: str):
+        given.append(address)
+        return base.argv(address)
+
+    started = w.Worker("orders-src", "h1", w.HostCommand(argv=argv, env=base.env, cwd=base.cwd))
+    started.start()
+    try:
+        assert started.command("total", []) == Decimal("12.50")
+    finally:
+        started.stop()
+    (address,) = given
+    assert address.startswith("fd:") and len(address[3:].split(",")) == w.CONNECTIONS
+    assert bound == []
+
+
 def test_the_host_says_which_exports_it_has(worker):
     assert worker.exports == ["many", "echo", "total", "boom", "slow", "ticks", "die"]
     assert worker.ping()
@@ -291,9 +319,9 @@ def test_a_crash_fails_the_call_naming_the_source_the_export_and_what_the_host_s
     assert not worker.alive()
 
 
-def test_a_host_that_never_connects_is_named(tmp_path):
+def test_a_host_that_ends_before_its_hello_is_named(tmp_path):
     never = w.HostCommand(
-        argv=lambda _socket: [
+        argv=lambda _address: [
             sys.executable,
             "-c",
             "import sys; sys.stderr.write('no'); sys.exit(2)",
@@ -305,7 +333,7 @@ def test_a_host_that_never_connects_is_named(tmp_path):
     with pytest.raises(w.WorkerFailed) as failed:
         worker.start(timeout=2.0)
     assert str(failed.value).startswith(
-        "source 'broken-src': its host ended before it connected (exit 2)"
+        "source 'broken-src': its host ended before it was ready (exit 2)"
     )
 
 
@@ -395,16 +423,18 @@ def test_a_value_with_no_wire_form_is_refused():
         w.encode(object())
 
 
-def test_a_host_that_neither_connects_nor_exits_is_stopped_at_the_start_timeout(tmp_path):
+def test_a_host_that_neither_says_hello_nor_exits_is_stopped_at_the_start_timeout(tmp_path):
     silent = w.HostCommand(
-        argv=lambda _socket: [sys.executable, "-c", "import time; time.sleep(60)"],
+        argv=lambda _address: [sys.executable, "-c", "import time; time.sleep(60)"],
         env=w.private_environment(),
         cwd=tmp_path,
     )
     worker = w.Worker("silent-src", "h", silent)
     with pytest.raises(w.WorkerFailed) as failed:
         worker.start(timeout=0.5)
-    assert str(failed.value).startswith("source 'silent-src': its host did not connect within 0.5s")
+    assert str(failed.value).startswith(
+        "source 'silent-src': its host did not say it was ready within 0.5s"
+    )
     assert not worker.alive()
 
 

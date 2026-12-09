@@ -310,7 +310,9 @@ async def test_a_seeded_code_table_takes_its_tags_once_at_its_codes_first_read(c
 
 
 @pytest.mark.asyncio
-async def test_preparing_a_code_source_applies_its_waiting_tables_tags(control_plane, monkeypatch):
+async def test_preparing_a_code_source_applies_its_waiting_tables_tags(
+    control_plane, monkeypatch, tmp_path
+):
     """The real path: ``source.prepare`` (an attach or a read prepares the source this way), the
     language's install and read stood in for by the manifest they would give."""
     from provisa.codesource import source as code_source
@@ -329,7 +331,7 @@ async def test_preparing_a_code_source_applies_its_waiting_tables_tags(control_p
     db = control_plane.org()
     async with _conn(control_plane, "python") as conn:
         table_id = await table_repo.upsert(conn, _tbl())
-    ctx = code_source.Context(None, [], [], None, "default", db)  # type: ignore[arg-type]
+    ctx = code_source.Context(None, [], [], None, "default", db, tmp_path / "code-bundles")  # type: ignore[arg-type]
     mapping = {"code": {"kind": "upload", "upload": "u1"}}
     await code_source.prepare("src", "python", mapping, ctx)
     async with db.acquire() as conn:

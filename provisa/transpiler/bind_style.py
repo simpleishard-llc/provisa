@@ -215,6 +215,19 @@ class BoundStatement:
     #: composes itself.
     lowered: exp.Expr | None = field(default=None, compare=False, repr=False)
 
+    @property
+    def writes(self) -> bool:
+        """Whether the statement changes the database, read from its tree (:attr:`lowered`,
+        REQ-913): anything but a query, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
+        (the optimizer's statistics, no row). A statement a driver composed itself has no tree
+        and is refused: it never reaches a decision made from one."""
+        tree = self.lowered
+        if tree is None:
+            raise TypeError("a statement a driver composed itself has no tree to read")
+        if isinstance(tree, exp.Command):
+            return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
+        return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
+
     def wrapped(self, wrap: Callable[[exp.Expr], exp.Expr]) -> BoundStatement:
         """The statement written again from its tree inside ``wrap`` (a tree wrapper of this
         module), its values bound as before."""

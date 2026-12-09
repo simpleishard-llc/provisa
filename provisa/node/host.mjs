@@ -11,11 +11,10 @@
 // every code source's (provisa/codesource/worker.py), served by host-core.mjs. In a built image the
 // front end (provisa/codehost/front.py, REQ-2100) runs it, with a socket of its own.
 //
-//   <runtime> host.mjs <socket path | fd:N[,M...]> <bundle entry module>
+//   <runtime> host.mjs fd:N[,M...] <bundle entry module>
 //
-// It imports the bundle (the bundle imports nothing of Provisa's), connects to the socket
-// Provisa listens on PROVISA_HOST_CONNECTIONS times (or takes the connections it inherited), says
-// on each which exports it has, and serves every connection's calls until one closes, when it
+// It imports the bundle (the bundle imports nothing of Provisa's), takes the connections it
+// inherited already connected (REQ-2323: no socket file anywhere), says on each which exports it has, and serves every connection's calls until one closes, when it
 // exits: each of Provisa's concurrent calls has a connection of its own, and a connection's rows
 // wait for its reader, so one call's slow reader holds back no other. A frame is a 4-byte
 // big-endian length and that many bytes: a kind byte and its body. "J" is a control message,
@@ -42,16 +41,19 @@ import process from "node:process";
 import { once } from "node:events";
 import { Connection, loadBundle } from "./host-core.mjs";
 
-const [socketPath, entry] = process.argv.slice(2);
-// A path is connected to; fd:N,M,... are sockets Provisa already connected and handed down (the
-// Linux sandbox refuses the host any new socket but TCP). An inherited one is read and written as
-// a file descriptor: Bun's net.Socket does not take one, and node:fs does the same on every
-// runtime. Each of its reads and writes holds one of libuv's pool threads while it waits, so the
-// pool has two per connection beside its own four; set before the pool's first use.
-const inherited = socketPath.startsWith("fd:");
-const fds = inherited ? socketPath.slice(3).split(",").map(Number) : [];
-const count = inherited ? fds.length : Number(process.env.PROVISA_HOST_CONNECTIONS);
-process.env.UV_THREADPOOL_SIZE = String(4 + 2 * count);
+const [address, entry] = process.argv.slice(2);
+// fd:N,M,... are sockets Provisa already connected and handed down (REQ-2323). On Node and Bun one
+// is read and written as a file descriptor: Bun's net.Socket does not take one. Each of its reads
+// and writes holds one of libuv's pool threads while it waits, so the pool has two per connection
+// beside its own four; set before the pool's first use. Deno's node:fs knows no descriptor it did
+// not open itself, and its net.Socket takes one: a Deno host serves it as a socket.
+if (!address.startsWith("fd:")) {
+  process.stderr.write(`provisa host: its connections are given as fd:N,..., not ${address}\n`);
+  process.exit(2);
+}
+const fds = address.slice(3).split(",").map(Number);
+process.env.UV_THREADPOOL_SIZE = String(4 + 2 * fds.length);
+const onDeno = typeof process.versions.deno === "string";
 const loaded = await loadBundle(entry);
 
 function refused(message) {
@@ -75,23 +77,22 @@ function fdWriter(fd) {
   return (frame) => (tail = tail.then(() => writeAll(frame)));
 }
 
-for (let i = 0; i < count; i++) {
-  if (inherited) {
-    const fd = fds[i];
+for (const fd of fds) {
+  if (onDeno) {
+    const socket = new net.Socket({ fd, readable: true, writable: true });
+    // A frame the socket buffers past its mark is a promise of its drain: the call's next waits.
+    const write = (frame) => (socket.write(frame) ? undefined : once(socket, "drain"));
+    const connection = new Connection(loaded, write, refused);
+    socket.on("data", (chunk) => connection.data(chunk));
+    socket.on("close", () => process.exit(0));
+    socket.on("error", () => process.exit(1));
+    connection.hello();
+  } else {
     const connection = new Connection(loaded, fdWriter(fd), refused);
     const stream = fs.createReadStream(null, { fd, autoClose: false });
     stream.on("data", (chunk) => connection.data(chunk));
     stream.on("end", () => process.exit(0));
     stream.on("error", () => process.exit(1));
     connection.hello();
-  } else {
-    const socket = net.createConnection(socketPath);
-    // A frame the socket buffers past its mark is a promise of its drain: the call's next waits.
-    const write = (frame) => (socket.write(frame) ? undefined : once(socket, "drain"));
-    const connection = new Connection(loaded, write, refused);
-    socket.on("data", (chunk) => connection.data(chunk));
-    socket.on("connect", () => connection.hello());
-    socket.on("close", () => process.exit(0));
-    socket.on("error", () => process.exit(1));
   }
 }

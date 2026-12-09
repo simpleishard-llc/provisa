@@ -76,6 +76,7 @@ def saving(tmp_path, monkeypatch):
         admin_db=None,
         org_id="acme",
         model_db=None,
+        bundles=tmp_path / "cache" / "code-bundles",
     )
 
     async def _context(_state):

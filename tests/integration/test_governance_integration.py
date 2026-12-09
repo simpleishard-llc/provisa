@@ -54,11 +54,8 @@ from provisa.compiler.sql_gen import (
     CompiledQuery,
     TableMeta,
 )
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.executor.direct import execute_direct
 from provisa.executor.pool import SourcePool
 from provisa.security.masking import MaskType, MaskingRule

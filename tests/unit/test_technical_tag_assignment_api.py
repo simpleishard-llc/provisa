@@ -36,6 +36,8 @@ ROLES = {
         "capabilities": ["org_settings", "table_registration"],
         "domain_access": ["*"],
     },
+    # A table editor whose roles reach no domain holding the tagged domain or the removal.
+    "outsider": {"capabilities": ["table_registration"], "domain_access": ["elsewhere"]},
 }
 
 
@@ -59,6 +61,9 @@ async def governed(plane, monkeypatch):  # noqa: F811
         {k: {"id": k, **v, "own_domain_access": v["domain_access"]} for k, v in ROLES.items()},
         raising=False,
     )
+    # technicalScope is answered through the caller's catalog scope, read from the built state.
+    monkeypatch.setattr(appmod.state, "tables", [], raising=False)
+    monkeypatch.setattr(appmod.state, "role_build_inputs", {"withdrawn_tables": []}, raising=False)
     async with plane.acquire() as conn:
         for role_id in ROLES:
             await conn.execute_core(insert(roles).values(id=role_id, description=role_id))
@@ -166,3 +171,24 @@ async def test_taking_technical_off_a_table_of_a_technical_domain_is_recorded(go
     assert result.success, result.message
     scope = await Query().technical_scope(_info("steward"))
     assert scope.removed_table_ids == []
+
+
+async def test_a_caller_not_reaching_the_domain_is_refused_its_technical_scope(governed):
+    """technicalScope is answered by the domains the caller reaches: a caller whose roles do not
+    reach sales is told neither that sales is technical nor that a table of it had technical
+    taken off; the built-in domains are a constant and answered to every caller."""
+    _db, orders = governed
+    mutation = schema_mutation.Mutation()
+    result = await mutation.assign_tag(
+        _info("domain_admin"), _technical("domain", domain_id="sales")
+    )
+    assert result.success, result.message
+    result = await mutation.unassign_tag(_info("steward"), _technical("table", table_id=orders))
+    assert result.success, result.message
+    granted = await Query().technical_scope(_info("steward"))
+    assert granted.domains == ["meta", "ontology", "ops", "sales"]
+    assert granted.removed_table_ids == [orders]
+    refused = await Query().technical_scope(_info("outsider"))
+    assert refused.domains == ["meta", "ontology", "ops"]
+    assert refused.built_in_domains == ["meta", "ontology", "ops"]
+    assert refused.removed_table_ids == []

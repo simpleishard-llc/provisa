@@ -641,7 +641,8 @@ def _relation_wheres(governed: str) -> dict[str, exp.Expression]:
 )
 def test_a_scope_survives_governance_on_an_aliased_read(view, column):
     """The predicate reaches the statement a role sends, on the alias it reads the view by."""
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     ctx = _meta_context(view)
     gov = build_governance_context(
@@ -663,7 +664,8 @@ def test_a_scope_survives_governance_on_an_aliased_read(view, column):
 
 def test_a_scope_is_qualified_on_a_join_of_two_views():
     """Unqualified, ``oid`` would be ambiguous on the join every client writes."""
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     ctx = _meta_context("catalog_pg_class", "catalog_pg_namespace")
     gov = build_governance_context(

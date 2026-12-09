@@ -18,6 +18,8 @@ its other store credentials (tests/store_credentials.py). A test YAML names the 
 ``username: provisa_source`` and ``password: ${env:PROVISA_SOURCE_PG_PASSWORD}``; a source a test
 registers in code takes :func:`credentials` or :func:`dsn`. A schema a test makes for its source
 itself, as the control-plane login, is opened to the source login with :func:`grant_statements`.
+A test's own PostgreSQL container, which never runs db/source_login.sql, gains the login with
+:func:`create_statements`.
 """
 
 from __future__ import annotations
@@ -46,6 +48,27 @@ def credentials() -> dict[str, str]:
 def dsn(host: str, port: int | str, database: str = "provisa") -> str:
     """A libpq URL signing in as the source login."""
     return f"postgresql://{USER}:{password()}@{host}:{port}/{database}"
+
+
+def create_statements(database: str, *schemas: str) -> list[str]:
+    """What creates the source login in a test's own PostgreSQL server, which never runs
+    db/source_login.sql, and opens ``database`` and its ``schemas`` to it: run as that server's
+    superuser, connected to ``database``."""
+    quoted = password().replace("'", "''")
+    return [
+        f"CREATE ROLE {USER} LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS "
+        f"PASSWORD '{quoted}'",
+        *database_statements(database, *schemas),
+    ]
+
+
+def database_statements(database: str, *schemas: str) -> list[str]:
+    """What opens one more ``database`` of a server that has the login, and its ``schemas``, to the
+    source login: run as that server's superuser, connected to ``database``."""
+    return [
+        f'GRANT CONNECT ON DATABASE "{database}" TO {USER}',
+        *(statement for schema in schemas for statement in grant_statements(schema)),
+    ]
 
 
 def grant_statements(schema: str) -> list[str]:

@@ -25,7 +25,8 @@ import sqlalchemy as sa
 import trino
 
 from provisa.compiler import stage2
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.catalog import create_catalog
 from provisa.core.models import Source, SourceType
 from provisa.fakes import digest as digest_mod

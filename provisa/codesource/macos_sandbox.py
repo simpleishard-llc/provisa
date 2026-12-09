@@ -12,9 +12,10 @@
 
 The worker is started under ``sandbox-exec`` with a profile that denies everything, then allows:
 reading the directories named (the code, the runtime, the host program) and the system's own
-libraries; writing nothing but ``/dev/null``; running only its runtime; and connecting only to its
-worker socket, to the egress proxy on loopback, and to the minted-token listener (REQ-2226). A host without ``sandbox-exec`` refuses the
-worker by name (:class:`SandboxUnavailable`)."""
+libraries; writing nothing but ``/dev/null``; running only its runtime; and connecting only to the
+egress proxy on loopback and to the minted-token listener (REQ-2226). Its worker's connections are
+inherited already connected (REQ-2323), so it connects to no socket file. A host without
+``sandbox-exec`` refuses the worker by name (:class:`SandboxUnavailable`)."""
 
 # Requirements: REQ-1984, REQ-1993
 from __future__ import annotations
@@ -67,12 +68,10 @@ def profile(
     *,
     executable: Path,
     read: Sequence[Path],
-    socket_path: Path | None,
     proxy_port: int,
     connect_ports: Sequence[int] = (),
 ) -> str:
-    """The sandbox profile for one worker (or, with no ``socket_path``, one run of a reader). It
-    runs ``executable`` and, for a framework Python, the one program that stub re-executes."""
+    """The sandbox profile for one worker or one run of a reader. It runs ``executable`` and, for a framework Python, the one program that stub re-executes."""
     readable = [os.path.realpath(p) for p in (*read, executable.parent)]
     runs = [os.path.realpath(executable)]
     app = framework_app(executable)
@@ -98,11 +97,6 @@ def profile(
         "(allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata)",
         "(allow system-socket)",
         "(allow network-outbound",
-        *(
-            [f"  (remote unix-socket (path-literal {_quote(os.path.realpath(socket_path))}))"]
-            if socket_path is not None
-            else []
-        ),
         *(f'  (remote ip "localhost:{port}")' for port in connect_ports),
         f'  (remote ip "localhost:{proxy_port}"))',
     ]
@@ -114,7 +108,6 @@ def confined_argv(
     *,
     executable: Path,
     read: Sequence[Path],
-    socket_path: Path | None,
     proxy_port: int,
     connect_ports: Sequence[int] = (),
 ) -> list[str]:
@@ -124,7 +117,6 @@ def confined_argv(
     text = profile(
         executable=executable,
         read=read,
-        socket_path=socket_path,
         proxy_port=proxy_port,
         connect_ports=connect_ports,
     )
