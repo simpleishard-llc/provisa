@@ -12119,5 +12119,19 @@
   "fr/yourData.json::yourData.rest": "REST",
   "fr/yourData.json::yourData.sql": "SQL",
   "fr/yourData.json::yourData.title": "Your data",
-  "fr/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}"
+  "fr/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}",
+  "fr/contextHealth.json::contextHealth.coverageTitle": "Ontology coverage",
+  "fr/contextHealth.json::contextHealth.coveragePercent": "Columns covered",
+  "fr/contextHealth.json::contextHealth.coverageNone": "No columns to cover",
+  "fr/contextHealth.json::contextHealth.coverageTarget": "Target: {{target}}%",
+  "fr/contextHealth.json::contextHealth.coverageHelp": "More is better. A described uncovered column relies on its description alone; a not modeled column counts in neither part.",
+  "fr/contextHealth.json::contextHealth.coverageCovered": "Covered",
+  "fr/contextHealth.json::contextHealth.coverageProvisional": "Provisional (draft terms)",
+  "fr/contextHealth.json::contextHealth.coverageNotModeled": "Not modeled",
+  "fr/contextHealth.json::contextHealth.coverageUncoveredDescribed": "Uncovered, described",
+  "fr/contextHealth.json::contextHealth.coverageUncoveredUndescribed": "Uncovered, undescribed",
+  "fr/contextHealth.json::contextHealth.coverageDescribed": "described",
+  "fr/contextHealth.json::contextHealth.coverageUndescribed": "undescribed",
+  "fr/settings.json::settings.context_health.coverage_target.label": "Ontology coverage target",
+  "fr/settings.json::settings.context_health.coverage_target.help": "The share of non-technical columns, in percent, the ontology should cover. Unset unless you set it: Context Health shows the coverage either way and compares it with the target only when one is set."
 }

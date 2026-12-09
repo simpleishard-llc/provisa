@@ -17,13 +17,15 @@
   detected on (an accepted decision).
 * ``GET /admin/context/tags/lost`` -- the tag losses confirmed this period (REQ-2145), for Context
   Health's Tags lost card.
+* ``GET /admin/context/coverage`` -- the ontology coverage of the non-technical columns in four
+  states (REQ-1387, COVERAGE STATES), for Context Health's Coverage card.
 
 All are gated on ``glossary_read``. Only the tables and columns the caller reads are named
 (:func:`provisa.api.admin.read_rights.reader_for_request`, REQ-2152); one it does not is counted
 and never named. Editing stays where it is: the tags in Admin, the decisions in the table editor.
 """
 
-# Requirements: REQ-2259
+# Requirements: REQ-2259, REQ-1387
 
 from __future__ import annotations
 
@@ -414,5 +416,72 @@ async def tags_lost(request: Request, domains: Annotated[list[str] | None, Query
         "cutoff": cutoff.isoformat(),
         "count": len(named) + hidden,
         "losses": named,
+        "hidden": hidden,
+    }
+
+
+def uncovered_named(
+    rows: "Iterable[Any]", readable: ColumnReadable
+) -> tuple[list[dict], int]:  # REQ-1387
+    """The uncovered columns of ``rows`` (provisa.core.column_coverage.ColumnCoverage) the caller
+    reads, named, and the number it does not, counted."""
+    named: list[dict] = []
+    hidden = 0
+    for r in rows:
+        if r.state != "uncovered":
+            continue
+        if not readable(r.table_id, r.column):
+            hidden += 1
+            continue
+        named.append(
+            {
+                "tableId": r.table_id,
+                "tableRef": r.table_ref,
+                "column": r.column,
+                "described": r.described,
+            }
+        )
+    return named, hidden
+
+
+#: The operator's coverage target (provisa.core.settings_catalog).
+COVERAGE_TARGET = "context_health.coverage_target"
+
+
+@router.get("/coverage")
+async def column_coverage_in_context(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-1387 (amended 2026-12-07, COVERAGE STATES): the four coverage counts of the
+    non-technical columns of tables of the navbar's selected ``domains`` -- covered, provisional,
+    not modeled, and uncovered described and undescribed -- the coverage percentage (covered and
+    provisional over the columns that are not not-modeled; null when there is none), the
+    operator's target (null unless set), and the uncovered columns: named where the caller reads
+    them, the rest counted in ``hidden``."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core import settings_registry
+    from provisa.core.column_coverage import column_coverage, tally
+
+    reader = reader_for_request(request)
+    selected = selection(domains)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        rows = await column_coverage(cast("Connection", conn))
+    viewed = [r for r in rows if in_view(selected, {r.domain_id})]
+    counts = tally(viewed)
+    named, hidden = uncovered_named(viewed, reader.column)
+    return {
+        "counts": {
+            "covered": counts.covered,
+            "provisional": counts.provisional,
+            "notModeled": counts.not_modeled,
+            "uncoveredDescribed": counts.uncovered_described,
+            "uncoveredUndescribed": counts.uncovered_undescribed,
+        },
+        "percent": counts.percent,
+        "target": settings_registry.value(COVERAGE_TARGET),
+        "uncovered": named,
         "hidden": hidden,
     }

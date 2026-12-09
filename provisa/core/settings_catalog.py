@@ -285,6 +285,22 @@ DECLARED: list[Setting] = [
         min=1,
         unit="rows",
     ),
+    # REQ-1387 (amended, COVERAGE TARGET): the share of non-technical columns the ontology covers
+    # that the operator aims for. The operator's alone: Provisa states no healthy threshold, so it
+    # is unset unless set, and Context Health compares the coverage with it only when it is set.
+    Setting(
+        key="context_health.coverage_target",
+        card="limits",
+        type="int",
+        effect="live",  # read at each reading of Context Health
+        req="REQ-1387",
+        org_owned=True,
+        default=None,
+        nullable=True,
+        min=0,
+        max=100,
+        unit="percent",
+    ),
     Setting(
         key="relationships.auto_track_fk",
         card="engine",

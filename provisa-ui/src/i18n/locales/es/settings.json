@@ -908,6 +908,12 @@
         "label": "Tiempo de espera de consultas SPARQL",
         "help": "Cuánto puede durar una consulta SPARQL antes de abandonarla: una vista previa, una búsqueda de clases de Wikidata y cada carga de la réplica de una tabla SPARQL. Un endpoint público puede detener una consulta antes por su propio límite (el de Wikidata es de 60 segundos)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Objetivo de cobertura de la ontología",
+        "help": "El porcentaje de columnas no técnicas que la ontología debe cubrir. Sin definir hasta que usted lo defina: Context Health muestra la cobertura en cualquier caso y solo la compara con el objetivo cuando hay uno definido."
+      }
     }
   }
 }

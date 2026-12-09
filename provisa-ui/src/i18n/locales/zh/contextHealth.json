@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "计划检查尚未运行",
     "entitiesTitle": "实体",
     "entitiesResolved": "跨来源解析",
-    "entitiesKeyed": "由权威来源键控"
+    "entitiesKeyed": "由权威来源键控",
+    "coverageTitle": "本体覆盖率",
+    "coveragePercent": "已覆盖的列",
+    "coverageNone": "没有需要覆盖的列",
+    "coverageTarget": "目标：{{target}}%",
+    "coverageHelp": "越高越好。已描述但未覆盖的列仅依赖其描述；不建模的列不计入任何一部分。",
+    "coverageCovered": "已覆盖",
+    "coverageProvisional": "暂定（草稿术语）",
+    "coverageNotModeled": "不建模",
+    "coverageUncoveredDescribed": "未覆盖，已描述",
+    "coverageUncoveredUndescribed": "未覆盖，未描述",
+    "coverageDescribed": "已描述",
+    "coverageUndescribed": "未描述"
   }
 }
