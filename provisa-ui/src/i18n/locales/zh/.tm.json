@@ -12119,5 +12119,7 @@
   "zh/yourData.json::yourData.rest": "REST",
   "zh/yourData.json::yourData.sql": "SQL",
   "zh/yourData.json::yourData.title": "Your data",
-  "zh/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}"
+  "zh/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}",
+  "zh/systemHealth.json::systemHealth.singleAdminTitle": "Only one platform administrator",
+  "zh/systemHealth.json::systemHealth.singleAdminBody": "If that account becomes unreachable, only an operator with host access can restore administration. Add a second: invite them into the root org, then assign them platform_admin there."
 }

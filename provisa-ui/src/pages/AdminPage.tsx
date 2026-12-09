@@ -29,6 +29,7 @@ import { DomainsTab } from "../components/admin/DomainsTab";
 import { EnvironmentsTab } from "../components/admin/EnvironmentsTab";
 import { CacheManager } from "../components/admin/CacheManager";
 import { SystemHealth } from "../components/admin/SystemHealth";
+import { SinglePlatformAdminWarning } from "../components/admin/SinglePlatformAdminWarning"; // REQ-2291
 import { ScheduledTasks } from "../components/admin/ScheduledTasks";
 import { ObservabilityTab, PlatformObservabilityTab } from "../components/admin/ObservabilityTab";
 import { FederationEngineTab } from "../components/admin/FederationEngineTab";
@@ -201,6 +202,7 @@ export function AdminPage() {
       <Stack gap="lg" data-tour="admin-content">
         {activeTab === "Dashboard" && (
           <>
+            <SinglePlatformAdminWarning />
             <SimpleGrid cols={{ base: 2, sm: 4 }} spacing="md">
               {Object.entries(stats).map(([label, count]) => (
                 <Card key={label} withBorder padding="md" data-testid={`stat-card-${label}`}>

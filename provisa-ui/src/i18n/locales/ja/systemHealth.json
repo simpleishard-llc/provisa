@@ -29,6 +29,8 @@
     "cypherOverHttp": "HTTP 経由の Cypher",
     "mvRefreshLoop": "MVリフレッシュループ",
     "stopped": "停止",
-    "copyUrl": "URL をコピー"
+    "copyUrl": "URL をコピー",
+    "singleAdminTitle": "プラットフォーム管理者が 1 人だけです",
+    "singleAdminBody": "そのアカウントにアクセスできなくなると、管理を復旧できるのはホストにアクセスできるオペレーターだけです。2 人目を追加してください: ルート組織に招待し、そこで platform_admin を割り当てます。"
   }
 }

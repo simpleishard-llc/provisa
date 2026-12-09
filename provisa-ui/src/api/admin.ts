@@ -3301,6 +3301,22 @@ export interface SettingsCatalog {
 }
 
 /** platform_admin only: a 403 carries `status` so the page can show that state, not an empty one. */
+/** REQ-2291: a standing warning the deployment carries on `GET /health` — while exactly one
+ *  platform administrator exists, `single_platform_admin`. */
+export interface DeploymentWarning {
+  code: string;
+  message: string;
+}
+
+/** The deployment's standing warnings, as `GET /health` reports them. `null` when the report
+ *  could not read them (its control plane busy or unreachable): unknown, not "none". */
+export async function fetchDeploymentWarnings(): Promise<DeploymentWarning[] | null> {
+  const resp = await fetch(`${API_BASE_RAW}/health`);
+  if (!resp.ok) throw httpError("Health fetch", resp.status);
+  const report: { warnings: DeploymentWarning[] | null } = await resp.json();
+  return report.warnings;
+}
+
 export async function fetchSettingsCatalog(): Promise<SettingsCatalog> {
   const resp = await fetch(`${API_BASE_RAW}/admin/settings/catalog`);
   if (!resp.ok) {
