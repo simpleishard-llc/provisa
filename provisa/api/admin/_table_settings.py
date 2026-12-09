@@ -24,7 +24,7 @@ import re
 from typing import TYPE_CHECKING, Any
 
 import strawberry
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.api.admin.types import MutationResult
 from provisa.core.schema_org import registered_tables, roles, sources
@@ -195,12 +195,11 @@ async def save_naming(conn: "Connection", table_id: int, convention: str | None)
     the rows it changed."""
     from provisa.compiler.naming import stored_convention
 
-    result = await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == table_id)
-        .values(gql_naming_convention=stored_convention(convention))
+    from provisa.core.repositories import table as table_repo
+
+    return await table_repo.update_values(
+        conn, table_id, {"gql_naming_convention": stored_convention(convention)}
     )
-    return result.rowcount or 0
 
 
 def naming_refusal(convention: str | None) -> MutationResult | None:
@@ -510,7 +509,6 @@ async def save_carried_region(
     if not carried(inp.region) or inp.region == stored_region:
         return
     from provisa.api.admin._function_table import derived_region_refusal
-    from provisa.core.schema_org import registered_tables
 
     stored = (
         await conn.execute_core(select(registered_tables).where(registered_tables.c.id == table_id))

@@ -202,7 +202,9 @@ async def reaffirm(conn: Any, finding: dict, *, by: str | None, at: dt.datetime)
                 raise ResolveRefused(f"column {column} has no mask entry {i + 1} any more")
             masks[i]["why"] = _restamped(masks[i].get("why"), ev, by, at)
             values = {"masks": masks}
-        await conn.execute_core(update(tc).where(where).values(values))
+        from provisa.core.repositories import table as table_repo
+
+        await table_repo.update_column_values(conn, tid, column, values)
     elif kind in ("row_rule", "write_grant"):
         table = rls_rules if kind == "row_rule" else table_write_grants
         row = (
@@ -217,9 +219,17 @@ async def reaffirm(conn: Any, finding: dict, *, by: str | None, at: dt.datetime)
         else:
             await _name_rule(conn, f"{action} of a row filter on", int(key))
         ev = {} if row[0] is None else await evidence(conn, None, await _reg(conn, row[0]))
-        await conn.execute_core(
-            update(table).where(table.c.id == int(key)).values(why=_restamped(row[1], ev, by, at))
-        )
+        why = _restamped(row[1], ev, by, at)
+        if kind == "write_grant":
+            await conn.execute_core(
+                update(table_write_grants)
+                .where(table_write_grants.c.id == int(key))
+                .values(why=why)
+            )
+        else:
+            from provisa.core.repositories import rls as rls_repo
+
+            await rls_repo.set_why(conn, int(key), why)
     else:
         raise ResolveRefused(f"a {kind} finding cannot be reaffirmed")
     jf = fq.jf

@@ -13,7 +13,8 @@
 # Requirements: REQ-012, REQ-013, REQ-014, REQ-250, REQ-1695, REQ-2248
 
 from provisa.core import model_change, model_uri
-from typing import TYPE_CHECKING
+from collections.abc import Sequence
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import delete as _delete, insert, select, update
 
@@ -282,6 +283,42 @@ async def withdrawn_ids(conn: "Connection") -> frozenset[str]:  # REQ-1921
         select(sources.c.id).where(sources.c.retired.is_(False), sources.c.withdrawn.is_(True))
     )
     return frozenset(r.id for r in result.fetchall())
+
+
+async def save_row(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    values: dict[str, Any],
+    *,
+    update_columns: "Sequence[str]",
+    set_extra: dict[str, Any] | None = None,
+) -> None:
+    """Create the source the stored row ``values`` describes, or set ``update_columns`` (and the
+    expressions in ``set_extra``) on the one held at its id: a built-in source a boot seeds, a
+    remote source its router registers itself. An empty ``update_columns`` leaves a held source
+    as it is."""
+    model_change.name("upsert", model_change.uri(model_uri.source_uri, values["id"]))  # REQ-1524
+    await conn.upsert(
+        sources,
+        values,
+        index_elements=["id"],
+        update_columns=list(update_columns),
+        set_extra=set_extra,
+    )
+
+
+async def update_values(  # REQ-1919, REQ-2308
+    conn: "Connection", source_id: str, values: dict[str, Any]
+) -> int:
+    """Set ``values`` on the source at ``source_id``: a setting saved on its own (its cache, its
+    replication, its load window, its naming, the domains it allows, its mapping). Returns the row
+    count changed, 0 when there is no such source. Its id is changed only by :func:`rename`."""
+    if "id" in values:
+        raise ValueError(f"source {source_id!r}: its id is changed by rename, not update_values")
+    model_change.name("update", model_change.uri(model_uri.source_uri, source_id))  # REQ-1524
+    result = await conn.execute_core(
+        update(sources).where(sources.c.id == source_id).values(**values)
+    )
+    return int(result.rowcount or 0)
 
 
 async def set_withdrawn(conn: "Connection", source_id: str, withdrawn: bool) -> bool:  # REQ-1921
