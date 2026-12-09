@@ -59,12 +59,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # REQ-1989: the version names every artifact and every leg's publication, so a version that is
+  # not a release tag (the cut's shape, scripts/release_cut_check.py VERSION) is refused here, in
+  # seconds, before any leg starts: a dry run dispatched with "0.1.0-alpha.519" (no leading v)
+  # used to fail only at the end of the build. Every other job reaches this one through its needs.
+  version-check:
+    name: The version is a release tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions: {}
+    steps:
+      - name: Refuse a version not shaped v<major>.<minor>.<patch>[-alpha|-beta|-rc.<N>]
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-(alpha|beta|rc)\.[0-9]+)?$ ]]; then
+            echo "::error::version '$VERSION' is not a release tag: expected v<major>.<minor>.<patch>[-alpha|-beta|-rc.<N>], e.g. v0.1.0-alpha.519"
+            exit 1
+          fi
+          echo "version $VERSION is a release tag"
+
   # REQ-2225: the platform connector block, first: every package of the release carries it (each
   # leg job that packages provisa downloads it over its checkout). On every run, dry run included,
   # the connector's image is built here and kept in the run and the block is filled;
   # publish-connector-image pushes the image after every leg, on a release only.
   platform-connectors:
     name: Platform connector block
+    needs: version-check
     permissions:
       contents: read
     uses: ./.github/workflows/release-platform-connectors.yml
@@ -164,6 +185,7 @@ jobs:
   # while one run is not green. Only on a release; a dry run is gated by the cut instead.
   full-set:
     name: The release's full set, green on its commit
+    needs: version-check
     if: ${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}
     runs-on: ubuntu-latest
     permissions:
