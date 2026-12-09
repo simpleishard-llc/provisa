@@ -236,5 +236,15 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(editOverflow, "edit form wider than the window").toBeLessThanOrEqual(0);
+    // REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): typed entries and alias tables in one
+    // Aliases fold, with the typed entry's fields and the table pickers below the list.
+    const aliases = page.getByTestId("entity-edit-aliases");
+    await aliases.scrollIntoViewIfNeeded();
+    await expect(aliases.getByRole("listitem")).toHaveCount(3);
+    await page.getByTestId("entity-edit-alias-list-add").scrollIntoViewIfNeeded();
+    await testInfo.attach(`entities-edit-aliases-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
   });
 }
