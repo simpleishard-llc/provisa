@@ -127,10 +127,18 @@ class _Stack:
         """What a start does: postgres healthy, then postgres-source-login run to completion."""
         up = self.compose("up", "-d", "postgres-source-login")
         assert up.returncode == 0, up.stderr
-        # Its exit code, whether it is still running or has exited.
-        done = self.compose("wait", "postgres-source-login")
+        # Its exit code, whether it is still running or has exited. `docker compose wait` lists
+        # only running containers, so a psql run that has already finished reads as "no
+        # containers"; `docker wait` on the container's id reads an exited container's code too.
+        ids = self.compose("ps", "--all", "--quiet", "postgres-source-login")
+        assert ids.returncode == 0, ids.stderr
+        (container,) = ids.stdout.split()
+        done = subprocess.run(
+            ["docker", "wait", container], capture_output=True, text=True, check=False
+        )
         logs = self.compose("logs", "postgres-source-login").stdout
-        assert done.returncode == 0, logs + done.stderr
+        assert done.returncode == 0, done.stderr
+        assert done.stdout.strip() == "0", logs
 
     def connect(self, user: str, password: str) -> psycopg.Connection:
         return psycopg.connect(
