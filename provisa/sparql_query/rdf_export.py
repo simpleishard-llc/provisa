@@ -30,8 +30,11 @@ A property has one rdfs:domain (REQ-2163, amended 2026-12-07): the class that ha
 one, and an owl:unionOf class over the classes when there are several, since several rdfs:domain
 statements mean their intersection. Its classes are every class of the vocabulary that has it and
 every class the ontology states as its domain, so a scoped export states the same domain as a
-whole-graph one. The union is a blank node named from the property's IRI, so an export is the same
-document each time.
+whole-graph one. The same holds for its one rdfs:range (REQ-2163, amended 2026-12-07): its
+vocabulary ranges (a column's or lookup label's datatype, an edge's target class) and those the
+ontology states, the one range when there is one, else an owl:unionOf class over classes or an
+rdfs:Datatype owl:unionOf over datatypes. A union is a blank node named from the property's IRI,
+so an export is the same document each time.
 
 Scope is the whole graph, a domain, or one class. The triples are written as a Turtle file, as
 N-Triples streamed one query's triples at a time, or loaded into a running store over the SPARQL
@@ -51,21 +54,21 @@ from typing import Any, Literal
 from rdflib import BNode, Graph, URIRef
 
 from provisa.sparql_query.results import rdf_term
-from provisa.sparql_query.vocabulary import OWL, RDF, RDF_TYPE, RDFS, SKOS, Vocabulary
+from provisa.sparql_query.vocabulary import OWL, RDF, RDF_TYPE, RDFS, SKOS, XSD, Vocabulary
 
 Scope = Literal["graph", "domain", "class"]
 Triple = tuple[Any, Any, Any]
 
 _DOMAIN = f"{RDFS}domain"
+_RANGE = f"{RDFS}range"
 
 #: The ontology schema's predicates, each read from ontology._axioms in a query of its own: the
-#: compiler's axiom predicates (provisa.sparql_query.compiler._AXIOM_OBJECTS) but rdfs:domain,
-#: whose rows are each property's classes, read by the plan's ``domain_query`` and stated as one
-#: domain.
+#: compiler's axiom predicates (provisa.sparql_query.compiler._AXIOM_OBJECTS) but rdfs:domain and
+#: rdfs:range, whose rows are each property's members, read by the plan's ``domain_query`` and
+#: ``range_query`` and stated as one domain and one range.
 _AXIOM_PREDICATES = (
     f"{RDFS}subClassOf",
     f"{RDFS}subPropertyOf",
-    f"{RDFS}range",
     f"{SKOS}prefLabel",
     f"{SKOS}definition",
     f"{OWL}equivalentClass",
@@ -92,19 +95,22 @@ NTRIPLES = "application/n-triples"
 @dataclass(frozen=True)
 class ExportPlan:
     """The CONSTRUCT queries an export answers, and the vocabulary triples it declares:
-    ``declarations`` but domains, ``domains`` each declared property's classes in the vocabulary,
-    and ``domain_query`` the ontology's rdfs:domain rows, whose classes join the vocabulary's
-    (None in a plan that reads no ontology)."""
+    ``declarations`` but domains and ranges, ``domains`` and ``ranges`` each declared property's
+    classes and ranges in the vocabulary, and ``domain_query`` and ``range_query`` the ontology's
+    rdfs:domain and rdfs:range rows, whose members join the vocabulary's (None in a plan that
+    reads no ontology)."""
 
     queries: list[str]
     declarations: list[tuple[str, str, str]]
     domains: dict[str, list[str]]
     domain_query: str | None
+    ranges: dict[str, list[str]]
+    range_query: str | None
 
     def runs(self) -> list[str]:
-        """Every query :func:`batches` asks its runner to answer: ``queries`` and
-        ``domain_query``. A runner that lowers its queries ahead of the export lowers these."""
-        return self.queries + ([self.domain_query] if self.domain_query is not None else [])
+        """Every query :func:`batches` asks its runner to answer: ``queries``, ``domain_query``
+        and ``range_query``. A runner that lowers its queries ahead of the export lowers these."""
+        return self.queries + [q for q in (self.domain_query, self.range_query) if q is not None]
 
 
 class ScopeRefused(ValueError):
@@ -181,21 +187,40 @@ def _properties_of(vocab: Vocabulary, label: str) -> list[str]:
 
 def _declarations(vocab: Vocabulary, labels: list[str]) -> list[tuple[str, str, str]]:
     """Each table class in scope an owl:Class, its column predicates owl:DatatypeProperty and its
-    edges owl:ObjectProperty, with their ranges (their domains are :func:`_domains`)."""
+    edges owl:ObjectProperty (their domains are :func:`_domains`, their ranges :func:`_ranges`)."""
     out: set[tuple[str, str, str]] = set()
     for label in labels:
         out.add((vocab.classes_of[label][0], RDF_TYPE, f"{OWL}Class"))
-        for iri, cp in vocab.columns_of.get(label, []):
+        for iri, _cp in vocab.columns_of.get(label, []):
             out.add((iri, RDF_TYPE, f"{OWL}DatatypeProperty"))
-            out.add((iri, f"{RDFS}range", cp.datatype))
         for iri, ep in vocab.edges_of.get(label, []):
             out.add((iri, RDF_TYPE, f"{OWL}ObjectProperty"))
-            out.add((iri, f"{RDFS}range", vocab.classes_of[ep.target][0]))
             out.update((iri, p, o) for p, o in _KIND_AXIOMS.get(ep.relation_kind, ()))
         for ll in vocab.lookup_labels_of.get(label, []):
             out.add((ll.iri, RDF_TYPE, f"{OWL}DatatypeProperty"))
-            out.add((ll.iri, f"{RDFS}range", ll.datatype))
     return sorted(out)
+
+
+def _ranges_of(vocab: Vocabulary, label: str) -> list[tuple[str, str]]:
+    """Each predicate IRI ``label``'s nodes have, with its range there: a column's or lookup
+    label's datatype, an edge's target class."""
+    return (
+        [(iri, cp.datatype) for iri, cp in vocab.columns_of.get(label, [])]
+        + [(iri, vocab.classes_of[ep.target][0]) for iri, ep in vocab.edges_of.get(label, [])]
+        + [(ll.iri, ll.datatype) for ll in vocab.lookup_labels_of.get(label, [])]
+    )
+
+
+def _ranges(vocab: Vocabulary, labels: list[str]) -> dict[str, list[str]]:
+    """Each property declared for ``labels``, with its range on every class of the vocabulary
+    that has it -- of any label, in scope or not, so a scoped export states its whole range."""
+    in_scope = {iri for label in labels for iri, _r in _ranges_of(vocab, label)}
+    out: dict[str, set[str]] = {iri: set() for iri in in_scope}
+    for label in vocab.classes_of:
+        for iri, rng in _ranges_of(vocab, label):
+            if iri in out:
+                out[iri].add(rng)
+    return {iri: sorted(ranges) for iri, ranges in sorted(out.items())}
 
 
 def _domains(vocab: Vocabulary, labels: list[str]) -> dict[str, list[str]]:
@@ -210,25 +235,53 @@ def _domains(vocab: Vocabulary, labels: list[str]) -> dict[str, list[str]]:
     return {iri: sorted(classes) for iri, classes in sorted(out.items())}
 
 
-def domain_triples(prop: Any, classes: list[Any]) -> list[Triple]:
-    """``prop``'s one rdfs:domain over ``classes`` (REQ-2163, amended 2026-12-07): the class when
-    there is one, else an owl:unionOf class over them -- a blank node, with its list's cells,
-    named from ``prop``'s IRI so the export is the same document each time."""
-    if len(classes) == 1:
-        return [(prop, URIRef(_DOMAIN), classes[0])]
+def _union_triples(prop: Any, predicate: str, kind: str, members: list[Any]) -> list[Triple]:
+    """``prop``'s one ``predicate`` over ``members``: the member when there is one, else a blank
+    node of type ``kind`` that is the owl:unionOf them, with its list's cells, named from
+    ``prop``'s IRI and ``predicate`` so the export is the same document each time."""
+    if len(members) == 1:
+        return [(prop, URIRef(predicate), members[0])]
+    tag = predicate.rsplit("#", 1)[-1]
     name = hashlib.sha256(str(prop).encode()).hexdigest()[:16]
-    union = BNode(f"domain{name}")
-    cells = [BNode(f"domain{name}c{i}") for i in range(len(classes))]
+    union = BNode(f"{tag}{name}")
+    cells = [BNode(f"{tag}{name}c{i}") for i in range(len(members))]
     out: list[Triple] = [
-        (prop, URIRef(_DOMAIN), union),
-        (union, URIRef(RDF_TYPE), URIRef(f"{OWL}Class")),
+        (prop, URIRef(predicate), union),
+        (union, URIRef(RDF_TYPE), URIRef(kind)),
         (union, URIRef(f"{OWL}unionOf"), cells[0]),
     ]
-    for i, (cell, cls) in enumerate(zip(cells, classes)):
-        out.append((cell, URIRef(f"{RDF}first"), cls))
+    for i, (cell, member) in enumerate(zip(cells, members)):
+        out.append((cell, URIRef(f"{RDF}first"), member))
         rest = cells[i + 1] if i + 1 < len(cells) else URIRef(f"{RDF}nil")
         out.append((cell, URIRef(f"{RDF}rest"), rest))
     return out
+
+
+def domain_triples(prop: Any, classes: list[Any]) -> list[Triple]:
+    """``prop``'s one rdfs:domain over ``classes`` (REQ-2163, amended 2026-12-07): the class when
+    there is one, else an owl:unionOf class over them."""
+    return _union_triples(prop, _DOMAIN, f"{OWL}Class", classes)
+
+
+def _is_datatype(iri: Any) -> bool:
+    """A range is a datatype when it is an xsd one: the vocabulary's datatypes are
+    :func:`provisa.sparql_query.vocabulary.xsd_of`'s and the ontology's ``xsd_of_sql``'s."""
+    return str(iri).startswith(XSD)
+
+
+def range_triples(prop: Any, ranges: list[Any]) -> list[Triple]:
+    """``prop``'s one rdfs:range over ``ranges`` (REQ-2163, amended 2026-12-07): the range when
+    there is one, else the union of them -- an owl:unionOf class over classes, an rdfs:Datatype
+    owl:unionOf over datatypes (OWL 2 DataUnionOf). A property ranging over both classes and
+    datatypes is both an object and a datatype property, which no union states: it is refused."""
+    datatypes = [r for r in ranges if _is_datatype(r)]
+    if datatypes and len(datatypes) < len(ranges):
+        raise ValueError(
+            f"<{prop}> ranges over both classes and datatypes {sorted(map(str, ranges))}: "
+            "no one rdfs:range states it"
+        )
+    kind = f"{RDFS}Datatype" if datatypes else f"{OWL}Class"
+    return _union_triples(prop, _RANGE, kind, ranges)
 
 
 def plan_export(
@@ -251,6 +304,8 @@ def plan_export(
         _declarations(vocab, labels),
         _domains(vocab, labels),
         f"CONSTRUCT {{ ?s <{_DOMAIN}> ?o }} WHERE {{ ?s <{_DOMAIN}> ?o }}",
+        _ranges(vocab, labels),
+        f"CONSTRUCT {{ ?s <{_RANGE}> ?o }} WHERE {{ ?s <{_RANGE}> ?o }}",
     )
 
 
@@ -268,19 +323,31 @@ async def _triples(query: str, run: Runner, base: str) -> list[Triple]:
     return batch
 
 
+async def _members(
+    of_vocab: dict[str, list[str]], query: str | None, run: Runner, base: str
+) -> dict[Any, set[Any]]:
+    """Each property's members in the vocabulary (``of_vocab``) and in the ontology rows
+    ``query`` answers."""
+    out: dict[Any, set[Any]] = {
+        URIRef(iri): {URIRef(m) for m in members} for iri, members in of_vocab.items()
+    }
+    if query is not None:
+        for s, _p, o in await _triples(query, run, base):
+            out.setdefault(s, set()).add(o)
+    return out
+
+
 async def batches(plan: ExportPlan, run: Runner, base: str) -> AsyncIterator[list[Triple]]:
     """The export's triples, a batch at a time: the declarations with each property's one domain
-    (its vocabulary classes and those the ontology states, :func:`domain_triples`), then each
-    query's triples as ``run`` answers it."""
-    domains: dict[Any, set[Any]] = {
-        URIRef(iri): {URIRef(c) for c in classes} for iri, classes in plan.domains.items()
-    }
-    if plan.domain_query is not None:
-        for s, _p, o in await _triples(plan.domain_query, run, base):
-            domains.setdefault(s, set()).add(o)
+    and one range (its vocabulary members and those the ontology states, :func:`domain_triples`,
+    :func:`range_triples`), then each query's triples as ``run`` answers it."""
+    domains = await _members(plan.domains, plan.domain_query, run, base)
+    ranges = await _members(plan.ranges, plan.range_query, run, base)
     first: list[Triple] = [(URIRef(s), URIRef(p), URIRef(o)) for s, p, o in plan.declarations]
     for prop in sorted(domains):
         first += domain_triples(prop, sorted(domains[prop]))
+    for prop in sorted(ranges):
+        first += range_triples(prop, sorted(ranges[prop]))
     yield first
     for query in plan.queries:
         yield await _triples(query, run, base)
