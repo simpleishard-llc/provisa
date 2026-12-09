@@ -73,6 +73,13 @@
         46076543093
       ],
       "reason": "the release notes the UI bundles count as documentation (scripts/release_gate.py): tests/unit/test_release_gate_ancestor.py"
+    },
+    "0b1a0a550eec106f7dbe9e760529b773f5358246": {
+      "tested_sha": "0b1a0a550eec106f7dbe9e760529b773f5358246",
+      "runs": [
+        48185346663
+      ],
+      "reason": "cypher golden e2e#1 recaptured after the bare-node WHERE prune (fix/r517-fs6-cypher-golden, test fixture only): test_cypher_golden_sql, test_ephemeral_golden, test_cypher_unlabelled_node_value"
     }
   }
 }
