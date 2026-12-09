@@ -1130,9 +1130,16 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
 
     REQ-1312: billing/usage records and audit entries are not touched. Tenant rows die with the
     schema; membership, invite and auto-join opt-out rows cascade from the registry row.
+
+    REQ-2293: the deletion is recorded on the platform's administrative trail -- the deployment
+    org's -- because the org's own trail is dropped with its schema. The entry names the org, the
+    actor and (its created_at) the time, and is written only once the org is gone: a refused
+    delete leaves the org whole and records nothing.
     """
 
     from provisa.api.admin.invites_router import _require_org_admin_rights
+    from provisa.api.app import state as _app_state
+    from provisa.core.org_membership import record_admin_action
 
     await _require_org_admin_rights(request, org_id)  # REQ-1327
     if org_id == "root":
@@ -1140,7 +1147,7 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
         raise ApiError(400, "orgs.cannot_delete_root", "Cannot delete the root org")
     async with _admin_pool().acquire() as conn:
         found = await conn.execute_core(
-            select(orgs.c.id, orgs.c.provisioning_state).where(orgs.c.id == org_id)
+            select(orgs.c.id, orgs.c.provisioning_state, orgs.c.name).where(orgs.c.id == org_id)
         )
         row = found.fetchone()
         if row is None:
@@ -1156,7 +1163,22 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
                 ),
                 org=org_id,
             )
+    org_name = row[2]
     await destroy_org(org_id)
+    # REQ-2293: the platform trail is the deployment org's model store, where the platform grants
+    # live (state.platform_model_db); the deleted org's own trail no longer exists.
+    platform_db = _app_state.platform_model_db
+    assert platform_db is not None
+    await record_admin_action(
+        platform_db,
+        org_id=_app_state.org_id,
+        action="delete_org",
+        # Dev mode (no auth configured) has no signed-in caller; its actor is "anonymous", as
+        # every admin-trail entry records it (remove_member, and _require_org_admin_rights's pass).
+        actor_id=_caller_user_id(request) or "anonymous",
+        subject_id=org_id,
+        detail={"org_id": org_id, "org_name": org_name},
+    )
     return {"deleted": org_id}
 
 
