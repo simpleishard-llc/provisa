@@ -16,6 +16,7 @@ its rows are read live from the compose Postgres."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import os
 from types import SimpleNamespace
 
@@ -88,8 +89,8 @@ async def test_an_attached_jdbc_postgresql_source_reads_through_the_postgres_att
     )
     rt.attach_source(table)
     sql = f"SELECT id FROM {rt._phys_name(table)} WHERE region = 'east' ORDER BY id"
-    assert [tuple(r) for r in (await rt.run(sql)).rows] == [(1,), (3,)]
+    assert [tuple(r) for r in (await rt.run(duck(sql))).rows] == [(1,), (3,)]
     # Read live: a row written at the source is seen on the next read, nothing landed.
     with remote.cursor() as cur:
         cur.execute(f"INSERT INTO {_SCHEMA}.orders VALUES (4, 'east')")
-    assert [tuple(r) for r in (await rt.run(sql)).rows] == [(1,), (3,), (4,)]
+    assert [tuple(r) for r in (await rt.run(duck(sql))).rows] == [(1,), (3,), (4,)]

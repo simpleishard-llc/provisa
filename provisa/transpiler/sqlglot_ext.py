@@ -237,7 +237,18 @@ class ProvisaRisingWaveParser(RisingWaveParser):
 
 
 class ProvisaDuckDBParser(DuckDBParser):
-    """DuckDB's parser with its inet extension's ``<<=`` and ``>>=`` (REQ-2171)."""
+    """DuckDB's parser with its inet extension's ``<<=`` and ``>>=`` (REQ-2171), and an interval's
+    text read whole (REQ-2167, REQ-913): sqlglot keeps its first amount only ('3 days 04:05:06' as
+    3 days), and a DuckDB statement is run as written from its tree. DuckDB's interval input reads
+    the text as PostgreSQL's does (pg_syntax.interval_read_as)."""
+
+    def _parse_column_ops(self, this: exp.Expr | None) -> exp.Expr | None:
+        return super()._parse_column_ops(pg_syntax.intervals_read(this))
+
+    def _parse_interval_span(
+        self, this: exp.Expr, parse_function_unit: bool = True
+    ) -> exp.Interval:
+        return _interval_span(this, super()._parse_interval_span(this, parse_function_unit))
 
     def _parse_bitwise(self) -> exp.Expr | None:
         this = super()._parse_bitwise()
