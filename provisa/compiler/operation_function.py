@@ -50,6 +50,20 @@ def is_operation_function(command: dict) -> bool:
     )
 
 
+def has_table_form(command: dict) -> bool:
+    """Whether ``command`` is a read whose one GraphQL form is its parameterized table (REQ-1986,
+    ONE FIELD): a source operation returning rows with its table on. It has no command field of
+    its own; the table's field is its field, listed as the command under the table's name."""
+    return is_operation_function(command) and bool(command.get("exposed_as_table"))
+
+
+def is_base_object_read(command: dict) -> bool:
+    """Whether ``command`` is a source operation's read returning a base type a plain list
+    already serves (REQ-1986, BASE OBJECTS): a command in its own right, taking only its
+    arguments; the standard where, order_by and limit are not offered on it."""
+    return is_operation_function(command) and command.get("exposed_as_table") is False
+
+
 def _functions(state: object) -> dict[str, dict]:  # object-ok: AppState lives above compiler
     """The operation functions by their SQL name, read once per registry."""
     from provisa.core.command_bindings import binding_name

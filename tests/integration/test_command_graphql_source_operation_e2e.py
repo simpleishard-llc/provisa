@@ -108,7 +108,7 @@ async def client():
                 assert resp.status_code == 200, resp.text
                 yield c
                 # A derived table goes with its function (REQ-1986): the commands first.
-                for name in (f"keeper_{_RUN}", f"breed2_{_RUN}"):
+                for name in ("keeper", "animal_breed"):
                     gone = await c.delete(f"/admin/actions/functions/{name}")
                     assert gone.status_code == 200, gone.text
                 from tests.helpers import retire_tables_of_source
@@ -153,17 +153,15 @@ async def test_the_form_offers_the_read_it_saves(client):
 
 
 async def test_a_read_whose_plain_list_is_unregistered_is_refused_by_name(client):
-    resp = await client.post(
-        "/admin/actions/functions", json=_form(f"breed_{_RUN}", "animal_breed")
-    )
+    resp = await client.post("/admin/actions/functions", json=_form("animal_breed", "animal_breed"))
     assert resp.status_code == 422, resp.text
     assert resp.json()["code"] == "functions.plain_list_unregistered", resp.text
 
 
 async def test_a_read_with_no_plain_list_saves(client):
-    resp = await client.post("/admin/actions/functions", json=_form(f"keeper_{_RUN}", "keeper"))
+    resp = await client.post("/admin/actions/functions", json=_form("keeper", "keeper"))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": f"keeper_{_RUN}"}
+    assert resp.json() == {"success": True, "name": "keeper"}
 
 
 async def test_a_read_whose_plain_list_is_registered_saves(client):
@@ -181,8 +179,6 @@ async def test_a_read_whose_plain_list_is_registered_saves(client):
     assert reg.status_code == 200, reg.text
     assert "errors" not in reg.json(), reg.text
     assert reg.json()["data"]["registerTable"]["success"], reg.text
-    resp = await client.post(
-        "/admin/actions/functions", json=_form(f"breed2_{_RUN}", "animal_breed")
-    )
+    resp = await client.post("/admin/actions/functions", json=_form("animal_breed", "animal_breed"))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": f"breed2_{_RUN}"}
+    assert resp.json() == {"success": True, "name": "animal_breed"}

@@ -141,6 +141,45 @@ class CommandFieldTaken(ValueError):
         )
 
 
+def offers_command(si: SchemaInput, item: dict) -> bool:
+    """Whether the schema of ``si`` offers the command ``item``. REQ-1531: a command sits in a
+    domain, and a role is shown the commands of the domains it reaches. One that names no domain
+    — saving it is refused; a stored row can still carry none — is in no domain any role reaches,
+    so no role is shown it. REQ-870: the one rule admission reads, so the schema offers what a
+    call is admitted. A per-domain schema offers only the commands of the domains it was asked
+    for."""
+    domain_id = item.get("domain_id", "")
+    if not domain_id or not command_reachable(item, si.role):
+        return False
+    return offers_domain(si, domain_id)
+
+
+def mark_table_form_fields(  # REQ-1986
+    si: SchemaInput, tables: list["_TableInfo"], query_fields: dict[str, GraphQLField]
+) -> None:
+    """REQ-1986 (ONE FIELD): the field of each parameterized table whose read is a command is
+    that command's field: marked as the command's, so every surface that lists commands from the
+    schema (api/command_fields.py) lists it under the table's name, taking its arguments. A role
+    that is not offered the command, or does not read the table, has no such field."""
+    from provisa.compiler.operation_function import has_table_form
+
+    by_returns = {f"{t.schema_name}.{t.table_name}": t for t in tables}
+    for item in si.functions:
+        if not has_table_form(item) or not offers_command(si, item):
+            continue
+        table = by_returns.get(item["returns"])
+        if table is None or table.source_id != item["source_id"]:
+            continue
+        field = query_fields.get(table.field_name)
+        if field is None:
+            continue
+        field.extensions = {
+            **(field.extensions or {}),
+            "provisa_command": item["name"],
+            "provisa_command_def": item,
+        }
+
+
 def _build_action_fields(  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-209, REQ-210, REQ-304, REQ-305, REQ-360, REQ-361, REQ-362
     si: SchemaInput,
     obj_types: dict[int, GraphQLObjectType],
@@ -196,27 +235,27 @@ def _build_action_fields(  # REQ-205, REQ-206, REQ-207, REQ-208, REQ-209, REQ-21
             resolve_return_and_args: Callable(item) → (gql_return, args) that computes
                 the GraphQL return type and argument dict for one item.
         """
+        from provisa.compiler.operation_function import has_table_form, is_base_object_read
         from provisa.core.command_bindings import binding_name
 
         for item in items:
+            # REQ-1986 (ONE FIELD): a read with a parameterized table has no command field of
+            # its own; its table's field is its field (:func:`mark_table_form_fields`).
+            if has_table_form(item):
+                continue
             # REQ-2168: the field is the command's GraphQL command binding; none when excluded.
             called = binding_name(item, "graphql")
             if called is None:
                 continue
-            domain_id = item.get("domain_id", "")
-            # REQ-1531: a command sits in a domain, and a role is shown the commands of the
-            # domains it reaches. One that names no domain — saving it is refused; a stored row
-            # can still carry none — is in no domain any role reaches, so no role is shown it.
-            # REQ-870: the one rule admission reads, so the schema offers what a call is admitted.
-            if not domain_id or not command_reachable(item, si.role):
+            if not offers_command(si, item):
                 continue
-            # A per-domain schema offers only the commands of the domains it was asked for.
-            if not offers_domain(si, domain_id):
-                continue
+            domain_id = item["domain_id"]
 
             gql_return, args = resolve_return_and_args(item)
 
-            if item.get("kind", "mutation") == "query":
+            # REQ-1986 (BASE OBJECTS): a source operation's read returning a base type takes
+            # only its arguments.
+            if item.get("kind", "mutation") == "query" and not is_base_object_read(item):
                 args["limit"] = GraphQLArgument(GraphQLInt)
                 args["offset"] = GraphQLArgument(GraphQLInt)
                 args["where"] = GraphQLArgument(cast(GraphQLScalarType, JSONScalar))

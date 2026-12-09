@@ -37,7 +37,7 @@ from graphql import (
 from provisa.api._query_helpers import native_arguments
 from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
-from provisa.api.command_fields import CommandField, command_fields
+from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.compiler.type_map import BigInt, JSONScalar
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
@@ -190,20 +190,27 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
         "required": ["field"],
         "properties": {"field": column, "direction": {"$ref": "#/components/schemas/Direction"}},
     }
-    parameters: list[dict[str, Any]] = [
-        {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1}},
-        {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}},
-        {
-            "name": "filter",
-            "in": "query",
-            "content": {"application/json": {"schema": {"type": "array", "items": filter_item}}},
-        },
-        {
-            "name": "orderBy",
-            "in": "query",
-            "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
-        },
-    ]
+    # REQ-1986 (BASE OBJECTS): a read that offers no standard clauses lists only its arguments.
+    parameters: list[dict[str, Any]] = (
+        []
+        if not any(name in cf.field.args for name in FILTER_ARGS)
+        else [
+            {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+            {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}},
+            {
+                "name": "filter",
+                "in": "query",
+                "content": {
+                    "application/json": {"schema": {"type": "array", "items": filter_item}}
+                },
+            },
+            {
+                "name": "orderBy",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
+            },
+        ]
+    )
     for name, arg in cf.arguments.items():
         parameters.append(
             {

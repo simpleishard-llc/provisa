@@ -487,17 +487,18 @@ def _registered(server, name: str) -> dict:
 
 def test_a_function_no_plain_list_shares_a_type_with_derives_its_table(served):
     """Registered with nothing but its operation, getOwnerById is also a table (no plain list
-    returns Owner): the table is derived from the function, and answers as the function does."""
+    returns Owner): the table is derived from the function, and answers as the function does.
+    The read is named by its operation, listed under its table's name (REQ-1986, ONE FIELD)."""
     server, api = served
     created = _function(
-        server, {"name": "get_owner", "sourceId": "api", "functionName": "getOwnerById"}
+        server, {"name": "get_owner_by_id", "sourceId": "api", "functionName": "getOwnerById"}
     )
     assert created.status_code == 200, created.text
-    function = _registered(server, "get_owner")
+    function = _registered(server, "get_owner_by_id")
     assert function["exposedAsTable"] is True
     assert function["returns"] == "openapi.getOwnerById"
     api.by_id()
-    as_function = _rows(server, "SELECT id, name FROM get_owner(3)")
+    as_function = _rows(server, "SELECT id, name FROM get_owner_by_id(3)")
     assert api.by_id() == ["/owners/3"]
     as_table = _rows(server, 'SELECT id, name FROM pets.get_owner_by_id WHERE "_nf_ownerId" = 3')
     assert api.by_id() == ["/owners/3"]

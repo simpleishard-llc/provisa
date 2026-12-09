@@ -5215,6 +5215,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
+        from provisa.api.admin import _function_table as ft
+        from provisa.api.app import state as _state
+
+        # REQ-1986 (ONE FIELD): an operation's table that requires a parameter is registered as
+        # the operation's read, under the table's name; the table is the one derived from it.
+        operation = await ft.parameterized_operation(
+            _state, input.source_id, input.schema_name, input.table_name
+        )
+        if operation is not None:
+            return await ft.register_with_function(info, input, operation)
         return await _ops.register_table(info, input)
 
     @strawberry.mutation
