@@ -8,9 +8,9 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Compile .proto content to Python stubs using grpc_tools.protoc."""
+"""Compile .proto content to a descriptor set using grpc_tools.protoc."""
 
-# Requirements: REQ-045, REQ-051
+# Requirements: REQ-045, REQ-051, REQ-2323
 from __future__ import annotations
 
 import tempfile
@@ -19,11 +19,17 @@ from pathlib import Path
 from grpc_tools import protoc
 
 
-def compile_descriptor_set(proto_content: str) -> bytes:
+def compile_descriptor_set(proto_content: str, org_id: str | None = None) -> bytes:
     """``proto_content`` compiled to a serialized ``FileDescriptorSet``, its imports included
     (the well-known types a service names). No Python module is generated: the caller loads the
-    set into a descriptor pool of its own (grpc/descriptor.py)."""
-    with tempfile.TemporaryDirectory() as tmpdir:
+    set into a descriptor pool of its own (grpc/descriptor.py). protoc reads and writes files:
+    they are made in the temporary directory of ``org_id``'s folder (the bound org when None),
+    never the node's own (REQ-2323)."""
+    from provisa.core import org_files
+
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-proto-", dir=org_files.org_tmp(org_id)
+    ) as tmpdir:
         (Path(tmpdir) / "provisa_service.proto").write_text(proto_content)
         import grpc_tools
 

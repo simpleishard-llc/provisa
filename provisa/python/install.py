@@ -33,7 +33,7 @@ authority (REQ-2088) is trusted by the fetches through it and, through SSL_CERT_
 in the install's own temporary directory, by uv.
 """
 
-# Requirements: REQ-1993, REQ-2088
+# Requirements: REQ-1993, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -347,7 +347,12 @@ def _install(
     root: Path, uv: Path, python: Path, registries: Sequence[Resolved], run: Runner
 ) -> None:
     lock = lockfile(root)
-    with tempfile.TemporaryDirectory(prefix="provisa-python-install-") as scratch:
+    # The org's registry settings, in its folder's temporary directory (REQ-2323).
+    from provisa.core import org_files
+
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-python-install-", dir=org_files.org_tmp()
+    ) as scratch:
         home = Path(scratch)
         git = home / ".gitconfig"
         git.write_text(gitconfig(registries))

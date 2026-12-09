@@ -13,7 +13,7 @@ once per code hash -- its functions read, and how its host starts
 (provisa/codesource/languages.py). Its entry is the directory of the crate its tables are in, the
 code's root when the source names none."""
 
-# Requirements: REQ-2227
+# Requirements: REQ-2227, REQ-2323
 from __future__ import annotations
 
 import tempfile
@@ -40,7 +40,12 @@ def prepare(
 
     entry = config.entry or "."
     toolchain = ensure_toolchain(ctx.cache_root, [static_target(host_triple())])
-    with tempfile.TemporaryDirectory(prefix="provisa-rust-reader-") as scratch:
+    from provisa.core import org_files
+
+    # The reader's registry settings, in the org's folder (REQ-2323).
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-rust-reader-", dir=org_files.org_tmp(ctx.org_id)
+    ) as scratch:
         setup = registry_setup(ctx.registries, Path(scratch))
         reader = ensure_reader(toolchain, ctx.cache_root, setup.args, setup.env)
     installed = ensure_installed(

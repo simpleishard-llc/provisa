@@ -22,7 +22,7 @@ authority (REQ-2088) is trusted beside the publicly trusted ones, by the fetches
 registry and by the language's install, from a file in the install's own temporary directory.
 """
 
-# Requirements: REQ-1984, REQ-1993, REQ-2088
+# Requirements: REQ-1984, REQ-1993, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import os
@@ -281,7 +281,8 @@ def fetch_git(code: GitCode, registries: Sequence[Resolved], dest: Path) -> Path
     try:
         with (
             open(os.devnull, "wb") as quiet,
-            tempfile.TemporaryDirectory(prefix="provisa-git-fetch-") as scratch,
+            # Beside the clone, never the node's temporary directory (REQ-2323).
+            tempfile.TemporaryDirectory(prefix=".git-fetch-", dir=dest.parent) as scratch,
         ):
             options: dict = {}
             if host is not None:

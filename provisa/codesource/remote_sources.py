@@ -36,7 +36,7 @@ Provisa presents one identity -- a certificate and key, made once per organisati
 remote host of the organisation, kept encrypted in the organisation's own store.
 """
 
-# Requirements: REQ-2098, REQ-2221
+# Requirements: REQ-2098, REQ-2221, REQ-2323
 from __future__ import annotations
 
 import asyncio
@@ -468,7 +468,11 @@ async def _image_labels(state: Any, org_id: str, name: str, row: dict) -> dict[s
     from provisa.codesource.oci import ImageRefused
     from provisa.core.container_registries import ContainerRegistryRefused
 
-    with tempfile.TemporaryDirectory(prefix="provisa-connector-") as scratch:
+    from provisa.core import org_files
+
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-connector-", dir=org_files.org_tmp(org_id)
+    ) as scratch:
         workdir = Path(scratch)
         try:
             registry, repository = await _registry_for(

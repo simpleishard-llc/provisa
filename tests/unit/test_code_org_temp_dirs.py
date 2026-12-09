@@ -1,0 +1,194 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""REQ-2323: the files code sources, image builds and gRPC schema generation make go in the org's
+own folder, never the node's temporary directory; two orgs never share one."""
+
+# Requirements: REQ-2323
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import tempfile
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+import provisa
+from provisa.core import org_files
+
+pytestmark = pytest.mark.unit
+
+ORGS = ("acme", "globex")
+
+
+@pytest.fixture
+def two_orgs(tmp_path, monkeypatch):
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path))
+    for org in ORGS:
+        asyncio.run(org_files.prepare(org))
+    return {org: org_files.folder(org) for org in ORGS}
+
+
+@pytest.fixture
+def made_in(monkeypatch) -> list[Path]:
+    """Where each temporary directory is made, the call otherwise the real one."""
+    seen: list[Path] = []
+    real = tempfile.TemporaryDirectory
+
+    def spy(*args, **kwargs):
+        made = real(*args, **kwargs)
+        seen.append(Path(made.name))
+        return made
+
+    monkeypatch.setattr(tempfile, "TemporaryDirectory", spy)
+    return seen
+
+
+def _under(path: Path, folder: Path) -> bool:
+    return Path(path).resolve().is_relative_to(folder.resolve())
+
+
+def _each_in_its_own(paths: list[Path], folders: dict[str, Path]) -> None:
+    acme, globex = paths
+    assert _under(acme, folders["acme"]) and not _under(acme, folders["globex"])
+    assert _under(globex, folders["globex"]) and not _under(globex, folders["acme"])
+
+
+_PROTO = 'syntax = "proto3"; package provisa.v1; message Orders { optional int64 id = 1; }'
+
+
+def test_grpc_schema_generation_compiles_in_the_orgs_folder(two_orgs, made_in, bind_org):
+    from provisa.grpc.schema_gen import compile_descriptor_set
+
+    for org in ORGS:
+        bind_org(org)
+        assert compile_descriptor_set(_PROTO)
+    _each_in_its_own(made_in, two_orgs)
+
+
+def test_a_remote_hosts_client_identity_is_written_in_the_orgs_folder(two_orgs, made_in):
+    from provisa.codesource import remote
+
+    identity = remote.new_identity()
+    for org in ORGS:
+        remote._context(identity, org)
+    _each_in_its_own(made_in, two_orgs)
+
+
+def test_a_connector_images_labels_are_read_in_the_orgs_folder(two_orgs, monkeypatch):
+    from provisa.codesource import remote_sources
+
+    workdirs: list[Path] = []
+
+    async def registry_for(admin_db, org_id, image, workdir):
+        workdirs.append(workdir)
+        raise ValueError("no registry here")
+
+    monkeypatch.setattr(remote_sources, "_registry_for", registry_for)
+    row = {"image": "ghcr.io/acme/c", "digest": "sha256:" + "a" * 64}
+    for org in ORGS:
+        with pytest.raises(remote_sources.RemoteRefused):
+            asyncio.run(remote_sources._image_labels(SimpleNamespace(admin_db=None), org, "c", row))
+    _each_in_its_own(workdirs, two_orgs)
+
+
+def test_an_in_process_engines_identity_is_written_in_the_orgs_folder(two_orgs, monkeypatch):
+    from provisa.codesource import engine_identity, remote
+
+    monkeypatch.setattr(engine_identity, "_private", {})
+    identity = remote.new_identity()
+    for org in ORGS:
+        engine_identity.for_this_process(org, identity, {})
+    _each_in_its_own([engine_identity._private[org] for org in ORGS], two_orgs)
+
+
+# --- no module calls the system temporary directory ------------------------------------------
+
+#: The packages REQ-2323 names: code sources (worker, remote, installs, image builds), each
+#: language's install and image build (Python, Node, Go, Rust), and gRPC schema generation.
+_PACKAGES = ("codesource", "golang", "grpc", "node", "python", "rustlang")
+#: tempfile's makers, each given the directory it makes in (``dir=``).
+_MAKERS = {
+    "mkdtemp",
+    "mkstemp",
+    "TemporaryDirectory",
+    "TemporaryFile",
+    "NamedTemporaryFile",
+    "SpooledTemporaryFile",
+}
+#: Never called: they name the node's temporary directory itself.
+_NODE_TMP = {"gettempdir", "gettempdirb", "gettempprefix"}
+#: The Linux sandbox's self-check tries to write /tmp and passes only when the sandbox refuses
+#: it: the one place a /tmp path may be written, as what must never land.
+_REFUSAL_PROBE = ("codesource/linux_sandbox.py", "/tmp/provisa-probe")
+
+
+def _offences(path: Path, rel: str) -> list[str]:
+    tree = ast.parse(path.read_text(), filename=str(path))
+    found: list[str] = []
+    imported = {
+        alias.asname or alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "tempfile"
+        for alias in node.names
+    }
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            func = node.func
+            # tempfile's own functions: ``tempfile.x(...)``, or ``x(...)`` imported from it.
+            name = (
+                func.attr
+                if isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == "tempfile"
+                else func.id
+                if isinstance(func, ast.Name) and func.id in imported
+                else None
+            )
+            if name in _NODE_TMP:
+                found.append(f"{rel}:{node.lineno} calls {name}")
+            elif name in _MAKERS and not any(k.arg == "dir" for k in node.keywords):
+                found.append(f"{rel}:{node.lineno} calls {name} with no dir=")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if node.value == "/tmp" or node.value.startswith("/tmp/"):
+                if (rel, node.value) != _REFUSAL_PROBE:
+                    found.append(f"{rel}:{node.lineno} names {node.value}")
+    return found
+
+
+def test_no_code_source_or_grpc_module_uses_the_nodes_temporary_directory():
+    root = Path(provisa.__file__).parent
+    offences: list[str] = []
+    for package in _PACKAGES:
+        for path in sorted((root / package).rglob("*.py")):
+            offences += _offences(path, path.relative_to(root).as_posix())
+    assert offences == []
+
+
+def test_the_guard_sees_a_maker_with_no_directory(tmp_path):
+    sample = tmp_path / "m.py"
+    sample.write_text(
+        "import tempfile\n"
+        "tempfile.mkdtemp(prefix='x')\n"
+        "tempfile.mkdtemp(prefix='x', dir=here)\n"
+        "tempfile.gettempdir()\n"
+        "open('/tmp/x')\n"
+        "from tempfile import mkstemp\n"
+        "mkstemp()\n"
+        "org_files.mkdtemp('x-')\n"
+    )
+    assert set(_offences(sample, "m.py")) == {
+        "m.py:2 calls mkdtemp with no dir=",
+        "m.py:4 calls gettempdir",
+        "m.py:5 names /tmp/x",
+        "m.py:7 calls mkstemp with no dir=",
+    }

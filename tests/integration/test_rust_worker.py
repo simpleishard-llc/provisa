@@ -15,7 +15,7 @@ command's value, sandboxed. A second source of the same code reuses the compiled
 hash is the same, so nothing is compiled again. On Linux the host is one static binary, as it is
 in a source's image."""
 
-# Requirements: REQ-2227
+# Requirements: REQ-2227, REQ-2323
 from __future__ import annotations
 
 import platform
@@ -45,8 +45,16 @@ def _join(source_id: str, cache: Path) -> Prepared:
     config = CodeConfig(
         "rust", "rust", {"kind": "directory", "path": str(FIXTURE)}, None, None, None
     )
-    ctx = Context(cache, [], [], cast(Any, None), "org")
-    return LANGUAGES["rust"].prepare()(source_id, config, DirectoryCode(str(FIXTURE)), None, ctx)
+    import provisa.api.app as app_mod
+    from tests.conftest import deployment_org_on_this_node
+
+    # A module fixture joins it, before the per-test binding: the deployment org is bound and its
+    # folder made ready here, where the install's and reader's scratch go (REQ-2323).
+    with deployment_org_on_this_node():
+        ctx = Context(cache, [], [], cast(Any, None), app_mod.state.org_id)
+        return LANGUAGES["rust"].prepare()(
+            source_id, config, DirectoryCode(str(FIXTURE)), None, ctx
+        )
 
 
 @pytest.fixture(scope="module")

@@ -30,7 +30,7 @@ own way), never in the install; its certificate authority (REQ-2088) through ``C
 which registry stands in for crates.io in a config file in the install's own temporary directory.
 """
 
-# Requirements: REQ-2227, REQ-2088
+# Requirements: REQ-2227, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import json
@@ -234,7 +234,12 @@ def install_host(
     package = check_lockfile(crate, toolchain.version)["package"]["name"]
     document = read_document(reader_binary, crate, toolchain.version)
     manifest = read_manifest(document, RUST_RULES)
-    with tempfile.TemporaryDirectory(prefix="provisa-rust-install-") as scratch:
+    # The org's registry settings, in its folder's temporary directory (REQ-2323).
+    from provisa.core import org_files
+
+    with tempfile.TemporaryDirectory(
+        prefix="provisa-rust-install-", dir=org_files.org_tmp()
+    ) as scratch:
         setup = registry_setup(registries, Path(scratch))
         build.build_host(
             toolchain=toolchain,

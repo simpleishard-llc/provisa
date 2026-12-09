@@ -11,7 +11,7 @@
 """A Python source's part of its image (REQ-2098): the pinned Python and pyarrow for the image's
 platform, the code's wheels installed for it (wheels only), the host and the code."""
 
-# Requirements: REQ-2098, REQ-2267
+# Requirements: REQ-2098, REQ-2267, REQ-2323
 from __future__ import annotations
 
 import json
@@ -53,7 +53,8 @@ def layers(
     uv = uv_executable()
     site = workdir / "site-packages"
     site.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="provisa-image-python-") as scratch:
+    # The build's own scratch, in its working directory (REQ-2323).
+    with tempfile.TemporaryDirectory(prefix="provisa-image-python-", dir=workdir) as scratch:
         home = Path(scratch)
         env = uv_install_env(plan, home)
         install = [str(uv), *uv_install(arch, site)]
