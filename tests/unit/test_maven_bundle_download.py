@@ -11,12 +11,13 @@
 """A pgwire bundle read from the Maven repository is verified and installed whole (REQ-294, REQ-956).
 
 The only download of a bundle is ``maven_bundles.download_maven_bundle``. It is served here by a
-repository on localhost (``PROVISA_MAVEN_REPOSITORY``): each tarball is checked against the
-``.sha256`` published beside it before it is extracted, the tree moves into place only once it holds
-its launcher, a refused download leaves nothing in the cache, and several fetches of one bundle at
-once download it once and each finds it whole."""
+repository on localhost (``PROVISA_MAVEN_REPOSITORY``): each tarball is checked against the SHA-256
+pinned in the repo (``pgwire_bundle_digests``) before it is extracted, the repository's ``.sha256`` is
+never asked for (REQ-1989), the tree moves into place only once it holds its launcher, a refused
+download leaves nothing in the cache, and several fetches of one bundle at once download it once and
+each finds it whole."""
 
-# Requirements: REQ-294, REQ-956
+# Requirements: REQ-294, REQ-956, REQ-1989
 
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from provisa.runtime_deps import maven_bundles, pgwire_bundles
+from provisa.runtime_deps import maven_bundles, pgwire_bundle_digests, pgwire_bundles
 from provisa.runtime_deps.maven_bundles import artifact_url, download_maven_bundle
 from provisa.runtime_deps.pgwire_bundles import BundleResolver, BundleSpec, BundleUnavailable
 
@@ -71,7 +72,8 @@ def _connector(*, launcher: bool = True) -> bytes:
 class _Repository:
     """A Maven repository on localhost: path -> body, and the paths asked for."""
 
-    def __init__(self) -> None:
+    def __init__(self, monkeypatch) -> None:
+        self._monkeypatch = monkeypatch
         self.files: dict[str, bytes] = {}
         self.requested: list[str] = []
         repo = self
@@ -95,16 +97,17 @@ class _Repository:
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def publish(self, artifact: str, body: bytes, *, checksum: bytes | None | str = "") -> None:
-        """Publish ``artifact`` at the spec's version; its ``.sha256`` is that of ``body`` unless
-        ``checksum`` is given (None publishes none)."""
-        path = artifact_url(artifact, _VERSION, "").removeprefix("/")
-        path = "/" + path
-        self.files[path] = body
-        if checksum is None:
+    def publish(self, artifact: str, body: bytes, *, pin: str | None = "") -> None:
+        """Publish ``artifact`` at the spec's version, and pin its SHA-256 in the repo: that of
+        ``body`` unless ``pin`` is given (None pins none). No ``.sha256`` is served beside it."""
+        self.files[artifact_url(artifact, _VERSION, "")] = body
+        if pin is None:
             return
-        digest = hashlib.sha256(body).hexdigest().encode() if checksum == "" else checksum
-        self.files[f"{path}.sha256"] = digest if isinstance(digest, bytes) else digest.encode()
+        self._monkeypatch.setitem(
+            pgwire_bundle_digests.BUNDLE_SHA256,
+            pgwire_bundles.maven_filename(artifact, _VERSION),
+            hashlib.sha256(body).hexdigest() if pin == "" else pin,
+        )
 
     def close(self) -> None:
         self.server.shutdown()
@@ -113,7 +116,7 @@ class _Repository:
 
 @pytest.fixture
 def repo(monkeypatch):
-    served = _Repository()
+    served = _Repository(monkeypatch)
     monkeypatch.setenv(maven_bundles.REPOSITORY_ENV, served.url)
     monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
     served.publish("pgwire-shared-linux-x86_64", _shared())
@@ -145,9 +148,11 @@ def test_good_bundle_installs_whole(tmp_path, repo):
     assert (root / "bin" / _SPEC.artifact_name).read_bytes() == b"#!/bin/sh\n"
     assert (root / "jars" / "govdata.jar").stat().st_size == len(_JAR)
     assert (root / "model" / "model.json").read_bytes() == _MODEL
-    # Each tarball is checked against the digest published beside it, and only the bundle is left.
-    assert any(
-        r.endswith("pgwire-govdata-linux-x86_64-9.9.9.tar.gz.sha256") for r in repo.requested
+    # Each tarball is checked against its pinned digest: the repository is asked for the two
+    # tarballs and nothing else, no .sha256 (REQ-1989), and only the bundle is left.
+    assert sorted(repo.requested) == sorted(
+        artifact_url(a, _VERSION, "")
+        for a in ("pgwire-govdata-linux-x86_64", "pgwire-shared-linux-x86_64")
     )
     assert _left_beside(tmp_path) == [_SPEC.artifact_name]
 
@@ -155,7 +160,7 @@ def test_good_bundle_installs_whole(tmp_path, repo):
 def test_checksum_mismatch_is_refused(tmp_path, repo):
     body = _connector()
     tampered = _connector(launcher=False)
-    repo.publish("pgwire-govdata-linux-x86_64", tampered, checksum=hashlib.sha256(body).hexdigest())
+    repo.publish("pgwire-govdata-linux-x86_64", tampered, pin=hashlib.sha256(body).hexdigest())
     with pytest.raises(BundleUnavailable) as err:
         _resolver(tmp_path).resolve(_SPEC)
     assert hashlib.sha256(tampered).hexdigest() in str(err.value)
@@ -163,19 +168,21 @@ def test_checksum_mismatch_is_refused(tmp_path, repo):
     assert _left_beside(tmp_path) == []
 
 
-def test_missing_checksum_is_refused_before_the_tarball_is_read(tmp_path, repo):
-    repo.publish("pgwire-govdata-linux-x86_64", _connector(), checksum=None)
-    with pytest.raises(BundleUnavailable, match=r"\.tar\.gz\.sha256: HTTP 404"):
+def test_an_unpinned_tarball_is_refused_before_it_is_requested(tmp_path, repo):
+    repo.publish("pgwire-govdata-linux-x86_64", _connector(), pin=None)
+    with pytest.raises(BundleUnavailable, match="no SHA-256 is pinned for") as err:
         _resolver(tmp_path).resolve(_SPEC)
+    assert "pgwire-govdata-linux-x86_64-9.9.9.tar.gz" in str(err.value)
     assert not [r for r in repo.requested if r.endswith("govdata-linux-x86_64-9.9.9.tar.gz")]
     assert _left_beside(tmp_path) == []
 
 
-def test_malformed_checksum_is_refused(tmp_path, repo):
-    repo.publish("pgwire-govdata-linux-x86_64", _connector(), checksum="<html>rate limited</html>")
-    with pytest.raises(BundleUnavailable, match="does not hold a SHA-256 digest"):
+def test_a_mismatched_tarball_is_removed_and_never_extracted(tmp_path, repo):
+    repo.publish("pgwire-govdata-linux-x86_64", _connector(), pin="0" * 64)
+    with pytest.raises(BundleUnavailable, match="not the pinned 0{64}"):
         _resolver(tmp_path).resolve(_SPEC)
     assert _left_beside(tmp_path) == []
+    assert not list(tmp_path.rglob("bundle.tar.gz"))
 
 
 def test_bundle_without_launcher_is_refused_and_not_moved_into_place(tmp_path, repo):
@@ -229,18 +236,15 @@ class _Limiter:
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802 -- the http.server hook
-                if self.path.endswith(".sha256"):
-                    body = hashlib.sha256(limiter.body).hexdigest().encode()
-                else:
-                    limiter.hits += 1
-                    if limiter.hits <= limiter.refusals:
-                        self.send_response(limiter.status)
-                        if limiter.retry_after is not None:
-                            self.send_header("Retry-After", limiter.retry_after)
-                        self.send_header("Content-Length", "0")
-                        self.end_headers()
-                        return
-                    body = limiter.body
+                limiter.hits += 1  # every request, so a .sha256 asked for would count
+                if limiter.hits <= limiter.refusals:
+                    self.send_response(limiter.status)
+                    if limiter.retry_after is not None:
+                        self.send_header("Retry-After", limiter.retry_after)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
+                body = limiter.body
                 self.send_response(200)
                 self.send_header("Content-Length", str(len(body)))
                 self.end_headers()
@@ -267,6 +271,9 @@ def slept(monkeypatch):
     return seconds
 
 
+_PAYLOAD_SHA = hashlib.sha256(b"payload").hexdigest()
+
+
 def _limited(**kwargs):
     limiter = _Limiter(**kwargs)
     return limiter
@@ -276,7 +283,7 @@ def test_429_then_200_waits_the_retry_after_and_installs(tmp_path, slept):
     limiter = _limited(refusals=2, retry_after="7")
     try:
         out = tmp_path / "a.tar.gz"
-        maven_bundles._download(limiter.url, out)
+        maven_bundles._download(limiter.url, out, _PAYLOAD_SHA)
         assert out.read_bytes() == b"payload"
         assert slept == [7, 7]
         assert limiter.hits == 3
@@ -287,7 +294,7 @@ def test_429_then_200_waits_the_retry_after_and_installs(tmp_path, slept):
 def test_503_is_waited_out_too(tmp_path, slept):
     limiter = _limited(refusals=1, retry_after="3", status=503)
     try:
-        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         assert slept == [3]
     finally:
         limiter.close()
@@ -300,7 +307,7 @@ def test_retry_after_http_date_is_honoured(tmp_path, slept):
     when = datetime.now(timezone.utc) + timedelta(seconds=30)
     limiter = _limited(refusals=1, retry_after=format_datetime(when, usegmt=True))
     try:
-        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         assert len(slept) == 1 and 27 <= slept[0] <= 30
     finally:
         limiter.close()
@@ -310,7 +317,7 @@ def test_exhausted_retries_name_the_url_status_and_rate_limiting(tmp_path, slept
     limiter = _limited(refusals=100, retry_after="1")
     try:
         with pytest.raises(BundleUnavailable) as err:
-            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         text = str(err.value)
         assert limiter.url in text and "HTTP 429" in text and "Maven is rate-limiting" in text
         assert len(slept) == 4
@@ -322,7 +329,7 @@ def test_retry_after_beyond_the_total_wait_is_refused_without_waiting(tmp_path, 
     limiter = _limited(refusals=100, retry_after="3600")
     try:
         with pytest.raises(BundleUnavailable, match="Maven is rate-limiting"):
-            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         assert slept == []
     finally:
         limiter.close()
@@ -337,7 +344,7 @@ def test_429_without_retry_after_backs_off_then_installs(tmp_path, slept, monkey
     limiter = _limited(refusals=2, retry_after=None)
     try:
         out = tmp_path / "a.tar.gz"
-        maven_bundles._download(limiter.url, out)
+        maven_bundles._download(limiter.url, out, _PAYLOAD_SHA)
         assert out.read_bytes() == b"payload"
         assert slept == [rate_limit.BACKOFF_BASE, rate_limit.BACKOFF_BASE * 2]
         assert limiter.hits == 3
@@ -357,7 +364,7 @@ def test_backoff_is_jittered_within_its_upper_half(tmp_path, slept, monkeypatch)
     monkeypatch.setattr(rate_limit.random, "uniform", _low)
     limiter = _limited(refusals=1, retry_after=None)
     try:
-        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+        maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         assert bounds == [(0.0, rate_limit.BACKOFF_BASE / 2)]
         assert slept == [rate_limit.BACKOFF_BASE / 2]
     finally:
@@ -370,7 +377,7 @@ def test_429_without_retry_after_that_never_clears_fails_by_name_within_the_boun
     limiter = _limited(refusals=100, retry_after=None)
     try:
         with pytest.raises(BundleUnavailable) as err:
-            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz")
+            maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         text = str(err.value)
         assert limiter.url in text and "HTTP 429" in text and "Maven is rate-limiting" in text
         assert "no Retry-After" in text

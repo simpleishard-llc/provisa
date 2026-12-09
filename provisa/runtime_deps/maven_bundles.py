@@ -37,7 +37,7 @@ from provisa.runtime_deps.pgwire_bundles import (
     BundleSpec,
     BundleUnavailable,
     bundle_variant,
-    sha256_digest,
+    pinned_sha256,
 )
 
 GROUP_PATH = "io/simpleishard"
@@ -95,15 +95,13 @@ def _get_ok(url: str, consume) -> None:
             return
 
 
-def _download(url: str, out: Path) -> None:
-    """Fetch ``url`` into ``out`` and check it against the ``.sha256`` published beside it."""
+def _download(url: str, out: Path, expected: str) -> None:
+    """Fetch ``url`` into ``out`` and check it against ``expected``, the SHA-256 pinned in the repo
+    (``pinned_sha256``). The repository's ``.sha256`` is never read: one request per artifact, and
+    Maven Central rate-limits (REQ-1989). A mismatch removes ``out`` and fails."""
     import httpx
 
-    digest: list[str] = []
     sha = hashlib.sha256()
-
-    def _read_digest(resp) -> None:
-        digest.append(resp.read().decode(resp.encoding or "utf-8"))
 
     def _write_bundle(resp) -> None:
         with out.open("wb") as sink:
@@ -112,15 +110,20 @@ def _download(url: str, out: Path) -> None:
                 sink.write(chunk)
 
     try:
-        _get_ok(f"{url}.sha256", _read_digest)
-        expected = sha256_digest(digest[0], f"{url}.sha256")
         _get_ok(url, _write_bundle)
     except httpx.HTTPError as exc:
         raise BundleUnavailable(f"could not fetch {url}: {exc}") from exc
     if sha.hexdigest() != expected:
+        out.unlink()
         raise BundleUnavailable(
-            f"{url} has SHA-256 {sha.hexdigest()}, not the {expected} published in {url}.sha256"
+            f"{url} has SHA-256 {sha.hexdigest()}, not the pinned {expected} "
+            "(provisa/runtime_deps/pgwire_bundle_digests.py)"
         )
+
+
+def _fetch_artifact(artifact: str, version: str, repo: str, out: Path) -> None:
+    """Fetch ``artifact`` at ``version`` into ``out``, verified against its pinned SHA-256."""
+    _download(artifact_url(artifact, version, repo), out, pinned_sha256(artifact, version))
 
 
 def _extract(archive: Path, into: Path) -> None:
@@ -142,7 +145,7 @@ def _shared_store(spec: BundleSpec, dest: Path, repo: str) -> Path:
             return store
         with tempfile.TemporaryDirectory(dir=dest.parent, prefix=f"{store.name}.") as work:
             archive = Path(work) / "shared.tar.gz"
-            _download(artifact_url(f"{SHARED_ARTIFACT}-{variant}", version, repo), archive)
+            _fetch_artifact(f"{SHARED_ARTIFACT}-{variant}", version, repo, archive)
             unpacked = Path(work) / "store"
             unpacked.mkdir()
             _extract(archive, unpacked)
@@ -180,7 +183,7 @@ def download_maven_bundle(spec: BundleSpec, dest: Path) -> None:
     try:
         store = _shared_store(spec, dest, repo)
         archive = staging / "bundle.tar.gz"
-        _download(artifact_url(f"{spec.artifact_name}-{variant}", version, repo), archive)
+        _fetch_artifact(f"{spec.artifact_name}-{variant}", version, repo, archive)
         _extract(archive, staging)
         root = staging / spec.asset_stem
         if not root.is_dir():

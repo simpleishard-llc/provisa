@@ -13,7 +13,7 @@ Exit code is non-zero if a bundle could not be staged.
 
 A seed (``PROVISA_PGWIRE_BUNDLE_SEED``) is another runtime-deps cache root that already holds
 bundles, as a CI runner's ``.github/actions/pgwire-bundles`` leaves it (each tarball checked against
-its ``.sha256`` when that job staged it). A bundle the seed holds is copied from it, its hard links
+its pinned SHA-256, ``pgwire_bundle_digests``, when that job staged it). A bundle the seed holds is copied from it, its hard links
 into the shared store kept, and nothing is fetched for it: an image build is given the run's primed
 bundles as its ``pgwire-bundles`` context, so it asks Maven Central nothing (REQ-1989, amended
 2026-11-24: Docker Image run 48075348789 was refused with HTTP 429). A bundle the seed does not

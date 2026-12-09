@@ -18,7 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from provisa.runtime_deps import maven_bundles, pgwire_bundles, stage_assets, stage_pgwire_bundles
+from provisa.runtime_deps import (
+    maven_bundles,
+    pgwire_bundle_digests,
+    pgwire_bundles,
+    stage_assets,
+    stage_pgwire_bundles,
+)
 from provisa.runtime_deps.pgwire_bundles import BundleResolver, BundleSpec, BundleUnavailable
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -306,9 +312,6 @@ def _published(tmp_path: Path, version: str) -> Path:
         base.mkdir(parents=True)
         out = base / f"{artifact}-{version}.tar.gz"
         built.rename(out)
-        (base / f"{out.name}.sha256").write_text(
-            hashlib.sha256(out.read_bytes()).hexdigest() + "\n"
-        )
 
     shared = tmp_path / "shared.tar.gz"
     with tarfile.open(shared, "w:gz") as tar:
@@ -334,11 +337,22 @@ def _published(tmp_path: Path, version: str) -> Path:
 
 
 def _serve(monkeypatch, repo: Path) -> None:
-    def download(url: str, out: Path) -> None:
+    """Serve ``repo`` as the Maven repository, each tarball in it pinned by its SHA-256 as
+    ``bump_engine_release`` pins the published ones; the download checks the pin it is given."""
+    for tarball in repo.rglob("*.tar.gz"):
+        monkeypatch.setitem(
+            pgwire_bundle_digests.BUNDLE_SHA256,
+            tarball.name,
+            hashlib.sha256(tarball.read_bytes()).hexdigest(),
+        )
+
+    def download(url: str, out: Path, expected: str) -> None:
         local = repo / url.removeprefix("https://maven.test/")
         if not local.is_file():
             raise BundleUnavailable(f"{url}: HTTP 404")
-        out.write_bytes(local.read_bytes())
+        body = local.read_bytes()
+        assert hashlib.sha256(body).hexdigest() == expected, url
+        out.write_bytes(body)
 
     monkeypatch.setenv(maven_bundles.REPOSITORY_ENV, "https://maven.test")
     monkeypatch.setattr(maven_bundles, "_download", download)
@@ -366,6 +380,12 @@ def test_a_bundle_fetched_from_maven_is_whole_and_shares_its_files_on_disk(tmp_p
 
 def test_a_bundle_absent_from_the_repository_fails_naming_it(tmp_path, monkeypatch):
     _serve(monkeypatch, tmp_path / "empty")
+    for artifact in ("pgwire-shared-linux-x86_64", "pgwire-file-linux-x86_64"):
+        monkeypatch.setitem(
+            pgwire_bundle_digests.BUNDLE_SHA256,
+            pgwire_bundles.maven_filename(artifact, "0.1.0"),
+            "0" * 64,
+        )
     with pytest.raises(BundleUnavailable, match="HTTP 404"):
         maven_bundles.download_maven_bundle(
             BundleSpec("file", "engine-v0.1.0", variant="linux-x86_64"),
@@ -384,9 +404,9 @@ def test_a_manifest_escaping_the_bundle_is_refused(tmp_path):
         maven_bundles._link_shared(root, tmp_path)
 
 
-def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
-    """httpx.stream serving the ``.sha256`` file (status, text) and, if given, the bundle bytes; a
-    request for the bundle when ``bundle`` is None fails the test."""
+def _stream_fake(monkeypatch, bundle=None):
+    """httpx.stream serving ``bundle`` for any URL and recording each URL asked for; any request
+    when ``bundle`` is None fails the test."""
     import httpx
 
     requested = []
@@ -396,7 +416,7 @@ def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
             self.url = url
             self.encoding = "utf-8"
             self.headers = {}
-            self.status_code = digest_status if url.endswith(".sha256") else 200
+            self.status_code = 200
 
         def __enter__(self):
             return self
@@ -404,41 +424,38 @@ def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
         def __exit__(self, *_exc):
             return False
 
-        def read(self):
-            return digest_text.encode()
-
         def iter_bytes(self):
             yield bundle
 
     def stream(_method, url, **_k):
         requested.append(url)
-        if not url.endswith(".sha256"):
-            assert bundle is not None, "nothing is downloaded that cannot be verified"
+        assert bundle is not None, "nothing is downloaded that cannot be verified"
         return _Stream(url)
 
     monkeypatch.setattr(httpx, "stream", stream)
     return requested
 
 
-def test_a_download_is_refused_when_it_does_not_match_its_sha256(tmp_path, monkeypatch):
-    published = hashlib.sha256(b"what was published").hexdigest()
+def test_a_download_is_refused_when_it_does_not_match_its_pinned_sha256(tmp_path, monkeypatch):
+    pinned = hashlib.sha256(b"what was published").hexdigest()
     arrived = hashlib.sha256(b"not what was published").hexdigest()
-    _stream_fake(monkeypatch, 200, f"{published}  x.tar.gz", bundle=b"not what was published")
+    requested = _stream_fake(monkeypatch, bundle=b"not what was published")
     with pytest.raises(BundleUnavailable, match="has SHA-256") as err:
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
-    assert published in str(err.value) and arrived in str(err.value)
+        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x", pinned)
+    assert pinned in str(err.value) and arrived in str(err.value)
+    assert requested == ["https://m/x.tar.gz"]  # no .sha256 (REQ-1989)
+    assert not (tmp_path / "x").exists()
 
 
-def test_a_malformed_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    _stream_fake(monkeypatch, 200, "<html>rate limited</html>")
-    with pytest.raises(BundleUnavailable, match="does not hold a SHA-256 digest"):
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
-
-
-def test_a_missing_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    _stream_fake(monkeypatch, 404, "Not Found")
-    with pytest.raises(BundleUnavailable, match=r"x\.tar\.gz\.sha256: HTTP 404"):
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
+def test_a_tarball_with_no_pinned_sha256_is_refused_before_any_request(tmp_path, monkeypatch):
+    requested = _stream_fake(monkeypatch)
+    monkeypatch.setenv(maven_bundles.REPOSITORY_ENV, "https://m")
+    with pytest.raises(BundleUnavailable, match="no SHA-256 is pinned for"):
+        maven_bundles.download_maven_bundle(
+            BundleSpec("file", "engine-v0.0.1", variant="linux-x86_64"),
+            tmp_path / "out" / "pgwire-file",
+        )
+    assert requested == []
 
 
 def test_a_bundle_without_its_launcher_is_refused_and_not_moved_into_place(tmp_path, monkeypatch):
@@ -493,7 +510,7 @@ def test_the_coordinates_are_per_connector_and_platform():
 
 def _runner_cache(tmp_path: Path, monkeypatch, connectors=("file", "jira")) -> Path:
     """A runtime-deps cache as a CI runner's pgwire-bundles action leaves it: staged from Maven
-    (each tarball checked against its .sha256), connectors hard-linked into the shared store."""
+    (each tarball checked against its pinned SHA-256), connectors hard-linked into the shared store."""
     version = pgwire_bundles.RELEASE_TAG.removeprefix("engine-v")
     _serve(monkeypatch, _published(tmp_path / "published", version))
     cache = tmp_path / "runner-cache"
