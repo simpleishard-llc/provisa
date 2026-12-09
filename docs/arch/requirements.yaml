@@ -99411,7 +99411,7 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   type: behavioral
   description: 'Split 2026-11-27 from REQ-1312 (Deletion scrubs personal data, keeps the record) after
     verification. These are the rules of REQ-1312 not yet delivered, and REQ-1312''s text governs their detail.
-    Deleting an org writes and retains a platform audit entry recording the deletion.'
+    Deleting an org writes and retains a platform audit entry recording the deletion. (Amended 2026-12-09, lead, recommended option accepted) The entry is written when a person deletes an org. The demo sandbox reaper''s expiry of idle visitor orgs is system housekeeping and writes no entry.'
   scenario: 'Given an org, when it is deleted, then a platform audit entry naming the org, the actor and the
     time exists afterwards and survives the scrub of personal data.'
   related_reqs:

@@ -27546,7 +27546,7 @@ Split 2026-11-27 from [REQ-1304](#REQ-1304) (Org config downloaded before deleti
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-1312](#REQ-1312) (Deletion scrubs personal data, keeps the record) after verification. These are the rules of [REQ-1312](#REQ-1312) not yet delivered, and [REQ-1312](#REQ-1312)'s text governs their detail. Deleting an org writes and retains a platform audit entry recording the deletion.
+Split 2026-11-27 from [REQ-1312](#REQ-1312) (Deletion scrubs personal data, keeps the record) after verification. These are the rules of [REQ-1312](#REQ-1312) not yet delivered, and [REQ-1312](#REQ-1312)'s text governs their detail. Deleting an org writes and retains a platform audit entry recording the deletion. (Amended 2026-12-09, lead, recommended option accepted) The entry is written when a person deletes an org. The demo sandbox reaper's expiry of idle visitor orgs is system housekeeping and writes no entry.
 
 **Code:** —
 
