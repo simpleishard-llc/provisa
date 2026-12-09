@@ -29,7 +29,7 @@ from provisa.core.ontology_exclusion import (
     excludes,
     technical_domains,
 )
-from provisa.core.registration_tags import MODEL, PERSON
+from provisa.core.registration_tags import MODEL, PERSON, SOURCE
 from typing import TYPE_CHECKING
 
 from sqlalchemy import delete as _delete, func, select, update
@@ -285,6 +285,13 @@ async def assign_at_first_registration(conn: "Connection", assignment: TagAssign
     configuration or a person reaches (REQ-1919): the origin is who applied the tag, Provisa or a
     person, never where a write came from."""
     await _put(conn, assignment, MODEL)
+
+
+async def assign_supplied_by_source(conn: "Connection", assignment: TagAssignment) -> None:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): put a tag the table's source supplied
+    at its first registration, of origin source (:func:`provisa.core.registration_tags.
+    apply_supplied`, its only caller). A person's later save of it makes it theirs."""
+    await _put(conn, assignment, SOURCE)
 
 
 async def _put(conn: "Connection", assignment: TagAssignment, tag_origin: str) -> None:

@@ -27,13 +27,22 @@ is not tagged.
 
 A column suggested technical is not also tagged an identifier: the technical tag excludes it from
 the ontology (REQ-1387), so it identifies no class's instances.
+
+REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): a source connector may supply tags for the
+table and the columns it registers, through its descriptor's ``supplied_tags`` hook
+(:class:`provisa.core.source_type_descriptor.SourceDescriptor`). The first registration applies
+them too, each of origin ``source``, under the same rule: a later sync neither re-applies nor
+removes them, and a person's removal stays removed. Which tags a source supplies is its
+connector's knowledge; Provisa holds no list of them. A tag that does not exist, or does not apply
+to the object it is supplied for, is refused, naming the source and the tag.
 """
 
 # Requirements: REQ-2141, REQ-1387, REQ-1375
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from collections.abc import Mapping
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.compiler.sql_types import is_integer_type
@@ -50,6 +59,8 @@ if TYPE_CHECKING:
 #: The origin of an assignment Provisa made by itself; a person's is ``person``.
 MODEL = "model"
 PERSON = "person"
+#: REQ-1375 (SOURCE-SUPPLIED TAGS): the origin of a tag the table's source supplied.
+SOURCE = "source"
 
 #: Name prefixes loaders put on the columns they add (lower case, compared to the raw name).
 TECHNICAL_PREFIXES: tuple[str, ...] = (
@@ -124,10 +135,16 @@ def soft_identifier(column: RegisteredColumn) -> bool:
     return found is not None and key_role(found.rank, integer=integer) == "identifier"
 
 
-def registration_tags(columns: "Iterable[RegisteredColumn]") -> list[tuple[str, str]]:
-    """Each (column, tag) a table's first registration applies, in column order."""
+def registration_tags(
+    columns: "Iterable[RegisteredColumn]", source_technical: "frozenset[str]" = frozenset()
+) -> list[tuple[str, str]]:
+    """Each (column, tag) a table's first registration applies, in column order. A column in
+    ``source_technical`` (the source supplied technical for it) takes none: the source's tag is
+    applied, and a technical column identifies nothing."""
     out: list[tuple[str, str]] = []
     for column in columns:
+        if column.name in source_technical:
+            continue
         if suggested_technical(column.name, column.data_type):
             out.append((column.name, EXCLUDING_TAG))
         elif soft_identifier(column):
@@ -136,16 +153,107 @@ def registration_tags(columns: "Iterable[RegisteredColumn]") -> list[tuple[str, 
 
 
 async def apply_first_registration(
-    conn: "Connection", table_id: int, columns: "Iterable[RegisteredColumn]"
+    conn: "Connection",
+    table_id: int,
+    columns: "Iterable[RegisteredColumn]",
+    source_technical: "frozenset[str]" = frozenset(),
 ) -> None:
     """Apply the first registration's tags to ``table_id``, each of origin model. Called once, by
-    the registration that creates the table (``table_repo.upsert``); never by a sync."""
+    the registration that creates the table (``table_repo.upsert``); never by a sync.
+    ``source_technical``: the columns the table's source supplies technical for
+    (:func:`registration_tags`)."""
     from provisa.core.repositories import tag as tag_repo
 
-    for column, tag_id in registration_tags(columns):
+    for column, tag_id in registration_tags(columns, source_technical):
         await tag_repo.assign_at_first_registration(
             conn,
             TagAssignment(
                 tag_id=tag_id, object_type="column", table_id=table_id, column_name=column
             ),
         )
+
+
+@dataclass(frozen=True)
+class SuppliedTags:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags a source supplies for one
+    table it registers: the table's own, and each column's by its physical name."""
+
+    table: tuple[str, ...] = ()
+    columns: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+
+    def technical_columns(self) -> frozenset[str]:
+        """The columns supplied the technical tag."""
+        return frozenset(c for c, tags in self.columns.items() if EXCLUDING_TAG in tags)
+
+
+def on_table_and_columns(table: object, tag_id: str) -> SuppliedTags:
+    """``tag_id`` on ``table`` (a Table being registered) and on each of its columns but its
+    native-filter parameters, which are query machinery and take no tag (REQ-1387)."""
+    columns = [
+        c.name
+        for c in getattr(table, "columns", [])
+        if getattr(c, "native_filter_type", None) is None and not c.name.startswith("_nf_")
+    ]
+    return SuppliedTags(table=(tag_id,), columns={name: (tag_id,) for name in columns})
+
+
+class SuppliedTagRefused(ValueError):
+    """A tag a source supplied that does not exist, or that does not apply to what it was
+    supplied for: the registration is refused, naming the source and the tag."""
+
+    code = "tag.source_supplied_refused"
+
+    def __init__(self, source_id: str, tag_id: str, reason: str) -> None:
+        super().__init__(f"source {source_id!r} supplies the tag {tag_id!r}, which {reason}")
+        self.source_id = source_id
+        self.tag_id = tag_id
+        self.params = {"source": source_id, "tag": tag_id}
+
+
+async def _checked(conn: "Connection", source_id: str, tag_id: str, object_type: str) -> None:
+    from provisa.core.repositories import tag as tag_repo
+
+    row = await tag_repo.get(conn, tag_id)
+    if row is None:
+        raise SuppliedTagRefused(source_id, tag_id, "does not exist")
+    if object_type not in list(row["applies_to"] or []):
+        raise SuppliedTagRefused(source_id, tag_id, f"does not apply to a {object_type}")
+
+
+async def apply_supplied(
+    conn: "Connection",
+    table_id: int,
+    source_id: str,
+    supplied: SuppliedTags,
+    registered: "Iterable[str]",
+) -> None:
+    """Apply the tags ``source_id`` supplied for the table ``table_id``, each of origin source.
+    Called once, by the registration that creates the table (``table_repo.upsert``), after the
+    model's; never by a sync. ``registered`` names the table's registered columns: a column the
+    source names that is not one of them is refused. Every tag is checked before any is put."""
+    from provisa.core.repositories import tag as tag_repo
+
+    columns = set(registered)
+    unregistered = sorted(set(supplied.columns) - columns)
+    if unregistered:
+        raise ValueError(
+            f"source {source_id!r} supplies tags for columns {unregistered}, which the table "
+            "does not register"
+        )
+    for tag_id in supplied.table:
+        await _checked(conn, source_id, tag_id, "table")
+    for tag_ids in supplied.columns.values():
+        for tag_id in tag_ids:
+            await _checked(conn, source_id, tag_id, "column")
+    for tag_id in supplied.table:
+        await tag_repo.assign_supplied_by_source(
+            conn, TagAssignment(tag_id=tag_id, object_type="table", table_id=table_id)
+        )
+    for column, tag_ids in supplied.columns.items():
+        for tag_id in tag_ids:
+            await tag_repo.assign_supplied_by_source(
+                conn,
+                TagAssignment(
+                    tag_id=tag_id, object_type="column", table_id=table_id, column_name=column
+                ),
+            )

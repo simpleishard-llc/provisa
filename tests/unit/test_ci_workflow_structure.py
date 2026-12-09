@@ -1785,6 +1785,51 @@ def test_focused_tests_passes_files_that_need_no_stack():
     assert done.returncode == 0 and done.stdout == ""
 
 
+def _missing_step():
+    job = yaml.safe_load((REPO / ".github/workflows/focused-tests.yml").read_text())["jobs"][
+        "python"
+    ]
+    steps = job["steps"]
+    step = next(s for s in steps if s.get("name") == "Refuse missing files")
+    names = [s.get("name") or s.get("uses") for s in steps]
+    # After the checkout it reads, before any setup or the run.
+    assert names.index("actions/checkout@v4") < steps.index(step) < names.index("Set up Python")
+    assert step["env"] == {"TESTS": "${{ inputs.python }}"}
+    return step["run"]
+
+
+def _missing(tests: str, cwd: Path):
+    import subprocess
+
+    return subprocess.run(
+        ["bash", "-c", _missing_step()],
+        env={"TESTS": tests, "PATH": "/usr/bin:/bin"},
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_focused_tests_refuses_a_missing_file_by_name(tmp_path):
+    """A named file missing on the branch fails the run by name: under xdist it otherwise empties
+    the whole collection into "no tests ran" (runs 48352683291, 48357918272)."""
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_a.py").write_text("")
+    done = _missing("tests/unit/test_a.py tests/unit/test_gone.py::test_one", tmp_path)
+    assert done.returncode == 1
+    assert "::error::tests/unit/test_gone.py does not exist on this branch" in done.stdout
+    assert "test_a.py" not in done.stdout
+
+
+def test_focused_tests_passes_files_that_exist(tmp_path):
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_a.py").write_text("")
+    (tmp_path / "tests/unit/test_b.py").write_text("")
+    done = _missing("tests/unit/test_a.py tests/unit/test_b.py::test_c", tmp_path)
+    assert done.returncode == 0 and done.stdout == ""
+
+
 def test_the_microsoft_365_lane_reads_its_secrets_from_the_live_environment_and_checks_them():
     """The repository is at GitHub's 100-secret cap: the live lanes' secrets move to the `live`
     environment (maintainer 2026-11-10). The microsoft_365 job names that environment, reads the
