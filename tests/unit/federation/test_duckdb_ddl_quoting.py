@@ -205,7 +205,9 @@ def test_a_snowflake_attach_is_its_secret_and_its_attach(field, value):
 def test_a_google_sheet_id_and_its_key_file_are_literals(value):
     source = _source(database=value, mapping={"credentials_json": value})
     details = cd.DuckDBGsheetsConnector().details(source)
-    assert _one_statement(details["view_ddl"], value) == [value]
+    assert _one_statement(details["view_ddl"].sql("duckdb", normalize_functions=False), value) == [
+        value
+    ]
     assert _one_statement(details["secret_ddl"], value) == [value]
 
 
@@ -215,7 +217,9 @@ def test_a_lake_table_location_and_its_s3_secret_are_literals(connector, value):
     hints = {"access_key_id": value, "secret_access_key": value, "endpoint": "https://" + value}
     source = _source(path="s3://bucket/" + value, federation_hints=hints)
     details = connector().details(source)
-    assert _one_statement(details["view_ddl"], value) == ["s3://bucket/" + value]
+    assert _one_statement(details["view_ddl"].sql("duckdb", normalize_functions=False), value) == [
+        "s3://bucket/" + value
+    ]
     assert _one_statement(details["secret_ddl"], value) == [value, value, value, "path"]
 
 
@@ -246,7 +250,8 @@ def test_a_remote_looking_path_is_a_literal(value):
     it safe is that it is only ever a literal."""
     path = "https://example.com/a.csv" + value
     for connector in (cd.DuckDBCsvConnector(), cd.DuckDBParquetConnector()):
-        assert _one_statement(connector.details(_source(path=path))["view_ddl"], value) == [path]
+        view = connector.details(_source(path=path))["view_ddl"]
+        assert _one_statement(view.sql("duckdb", normalize_functions=False), value) == [path]
     for connector in (cd.DuckDBSqliteConnector(), cd.DuckDBDuckdbConnector()):
         assert _one_statement(connector.details(_source(path=path))["attach"], value) == [path]
 
@@ -266,8 +271,8 @@ def test_a_file_at_a_hostile_path_is_read_and_nothing_else_runs(tmp_path, fmt, v
     try:
         con.execute(f"COPY (SELECT 42 AS n) TO {lit(str(path))} (FORMAT {fmt})")
         connector = cd.DuckDBCsvConnector() if fmt == "csv" else cd.DuckDBParquetConnector()
-        ddl = connector.details(_source(path=str(path)))["view_ddl"]
-        scan = ddl.split(" AS ", 1)[1]
+        declared = connector.details(_source(path=str(path)))["view_ddl"]
+        scan = declared.expression.sql("duckdb", normalize_functions=False)
         con.execute(f"CREATE VIEW v AS {scan}")
         assert con.execute("SELECT n FROM v").fetchall() == [(42,)]
         assert "pwned" not in _databases(con)

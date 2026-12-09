@@ -22,6 +22,7 @@ import psycopg2
 import pytest
 
 from provisa.federation.pg_runtime import PgFederationRuntime, _POOL_MAXCONN, _POOL_MINCONN
+from tests.bound_statements import pg
 
 
 class _FakeCursor:
@@ -126,9 +127,9 @@ def test_run_sync_reuses_pooled_connection_across_calls(fake_psycopg2) -> None:
     # __init__ opens: 1 direct self._con + _POOL_MINCONN pooled connections.
     made_after_init = len(fake_psycopg2)
 
-    res1 = rt.run_sync("SELECT id FROM t")
+    res1 = rt.run_sync(pg("SELECT id FROM t"))
     _ = res1.rows  # drain to trigger on_close -> putconn
-    res2 = rt.run_sync("SELECT id FROM t")
+    res2 = rt.run_sync(pg("SELECT id FROM t"))
     _ = res2.rows
 
     # No NEW connections were opened for either run_sync call: the pool's already-created
@@ -150,7 +151,7 @@ def test_run_sync_never_calls_psycopg2_connect_directly(fake_psycopg2, monkeypat
 
     monkeypatch.setattr(pg_runtime_mod.psycopg2, "connect", _tracking_connect)
 
-    res = rt.run_sync("SELECT id FROM t")
+    res = rt.run_sync(pg("SELECT id FROM t"))
     _ = res.rows
 
     assert calls == []  # run_sync borrowed from the pool, never called psycopg2.connect itself
@@ -166,13 +167,13 @@ def test_run_sync_discards_connection_on_setup_failure(fake_psycopg2) -> None:
     rt._read_pool.putconn(borrowed)
 
     with pytest.raises(RuntimeError, match="boom"):
-        rt.run_sync("SELECT id FROM t")
+        rt.run_sync(pg("SELECT id FROM t"))
 
     # The broken connection was discarded (closed), not returned for reuse.
     assert borrowed.closed
 
     # Pool replenishes with a fresh connection on the next successful borrow.
-    res = rt.run_sync("SELECT id FROM t")
+    res = rt.run_sync(pg("SELECT id FROM t"))
     _ = res.rows
     assert len(fake_psycopg2) == made_after_init + 1
 
@@ -195,7 +196,7 @@ def test_run_borrows_from_pool_not_self_con(fake_psycopg2) -> None:
     self_con: _FakeConnection = rt._con  # type: ignore[assignment]
     at_init = list(self_con.executed)  # the engine's own setup (the fake functions, REQ-1494)
 
-    res = asyncio.run(rt.run("SELECT id FROM t"))
+    res = asyncio.run(rt.run(pg("SELECT id FROM t")))
 
     assert res.rows == [(1,), (2,)]
     assert self_con.executed == at_init  # nothing ran on the shared attach connection
@@ -205,8 +206,8 @@ def test_run_reuses_pooled_connection_across_calls(fake_psycopg2) -> None:
     rt = _runtime(fake_psycopg2)
     made_after_init = len(fake_psycopg2)
 
-    asyncio.run(rt.run("SELECT id FROM t"))
-    asyncio.run(rt.run("SELECT id FROM t"))
+    asyncio.run(rt.run(pg("SELECT id FROM t")))
+    asyncio.run(rt.run(pg("SELECT id FROM t")))
 
     # No NEW connections were opened for either run() call: the pool's already-created
     # connection was borrowed and returned both times.
@@ -268,29 +269,59 @@ def test_run_discards_connection_on_failure(fake_psycopg2) -> None:
     rt._read_pool.putconn(borrowed)
 
     with pytest.raises(RuntimeError, match="boom"):
-        asyncio.run(rt.run("SELECT id FROM t"))
+        asyncio.run(rt.run(pg("SELECT id FROM t")))
 
     assert borrowed.closed  # the broken connection was discarded, not returned for reuse
 
-    res = asyncio.run(rt.run("SELECT id FROM t"))
+    res = asyncio.run(rt.run(pg("SELECT id FROM t")))
     assert res.rows == [(1,), (2,)]
     assert len(fake_psycopg2) == made_after_init + 1
 
 
-def test_exec_args_escapes_literal_percent_when_params_are_bound() -> None:
-    from provisa.federation.pg_runtime import _psycopg2_exec_args
+def test_bound_values_are_written_for_psycopg2_from_the_tree() -> None:
+    """REQ-913: a statement with values is written again from its lowered tree in psycopg2's
+    pyformat style: each ``$N`` a named ``%(pN)s`` however often it appears, a literal ``%``
+    (a LIKE pattern, the modulo operator) doubled by the generator."""
+    from provisa.federation.pg_runtime import _psycopg2_args
 
-    sql, params = _psycopg2_exec_args("SELECT * FROM t WHERE a LIKE 'x%' AND b = $1", [7])
-    assert sql == "SELECT * FROM t WHERE a LIKE 'x%%' AND b = %(p1)s"
+    statement = pg("SELECT * FROM t WHERE a LIKE 'x%' AND b = $1 AND c = $1 AND d % 2 = 0", [7])
+    sql, params = _psycopg2_args(statement)
+    assert sql == (
+        "SELECT * FROM t WHERE a LIKE 'x%%' AND b = %(p1)s AND c = %(p1)s AND d %% 2 = 0"
+    )
     assert params == {"p1": 7}
-    # psycopg2 renders it back to the original literal.
-    assert sql % {"p1": "7"} == "SELECT * FROM t WHERE a LIKE 'x%' AND b = 7"
+    # psycopg2 formats it back to the statement's own literal.
+    assert (
+        sql % {"p1": "7"} == "SELECT * FROM t WHERE a LIKE 'x%' AND b = 7 AND c = 7 AND d % 2 = 0"
+    )
 
 
-def test_exec_args_leaves_sql_untouched_without_params() -> None:
-    from provisa.federation.pg_runtime import _psycopg2_exec_args
+def test_a_statement_with_no_values_runs_as_written() -> None:
+    from provisa.federation.pg_runtime import _psycopg2_args
 
-    assert _psycopg2_exec_args("SELECT 'x%'", None) == ("SELECT 'x%'", None)
+    assert _psycopg2_args(pg("SELECT 'x%'")) == ("SELECT 'x%'",)
+
+
+def test_describe_reads_the_statement_behind_a_false_filter(fake_psycopg2) -> None:
+    """REQ-589, REQ-913: describe wraps the statement's tree, its values bound as any read's."""
+    rt = _runtime(fake_psycopg2)
+    stream = rt.describe_sync(pg("SELECT id FROM t WHERE a = $1", [3]))
+    _ = stream.rows
+    assert any(
+        "SELECT * FROM (SELECT id FROM t WHERE a = %(p1)s) AS _provisa_describe WHERE FALSE"
+        in c.executed
+        for c in fake_psycopg2
+    )
+
+
+def test_a_driver_composed_statement_is_refused_by_name(fake_psycopg2) -> None:
+    """A statement with no lowered tree has nothing to write psycopg2's binding from."""
+    from provisa.transpiler.bind_style import DIALECT, BoundStatement
+
+    rt = _runtime(fake_psycopg2)
+    composed = BoundStatement("SELECT $1", (1,), DIALECT)
+    with pytest.raises(TypeError, match="lowered tree"):
+        rt.run_sync(composed)
 
 
 # -- REQ-1905: a pool slot is never lost to the deadline's raise ----------------------------------
@@ -313,7 +344,7 @@ def test_a_raise_that_is_not_an_exception_during_a_read_still_gives_the_slot_bac
     fake_psycopg2,
 ) -> None:
     rt = _runtime(fake_psycopg2)
-    for call in (rt.run_sync, lambda sql: asyncio.run(rt.run(sql))):
+    for call in (lambda sql: rt.run_sync(pg(sql)), lambda sql: asyncio.run(rt.run(pg(sql)))):
         borrowed = rt._read_pool.getconn()
         borrowed.raise_on_execute = _KeyboardStop()  # type: ignore[assignment]
         rt._read_pool.putconn(borrowed)
@@ -325,7 +356,7 @@ def test_a_raise_that_is_not_an_exception_during_a_read_still_gives_the_slot_bac
 
 def test_a_stream_closed_after_a_failed_commit_discards_its_connection(fake_psycopg2) -> None:
     rt = _runtime(fake_psycopg2)
-    stream = rt.run_sync("SELECT id FROM t")
+    stream = rt.run_sync(pg("SELECT id FROM t"))
     con = next(c for c in fake_psycopg2 if "SELECT id FROM t" in c.executed)
 
     def _fail() -> None:
@@ -489,7 +520,7 @@ def test_an_arrow_read_gives_back_no_connection_inside_a_transaction(
     monkeypatch.setattr(adbc_pg, "connect", _connect)
     rt = _runtime(fake_psycopg2)
     monkeypatch.setattr(rt, "refresh_live_relations", lambda sql: None)
-    assert rt.run_arrow("SELECT id FROM t").num_rows == 1
-    schema, batches = rt.run_arrow_stream("SELECT id FROM t")
+    assert rt.run_arrow(pg("SELECT id FROM t")).num_rows == 1
+    schema, batches = rt.run_arrow_stream(pg("SELECT id FROM t"))
     assert sum(b.num_rows for b in batches) == 1 and schema.names == ["id"]
     assert made and not any(con.in_transaction for con in made)

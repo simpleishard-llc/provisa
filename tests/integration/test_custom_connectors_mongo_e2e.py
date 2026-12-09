@@ -35,6 +35,7 @@ import psycopg  # noqa: E402
 
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from tests.embedded_pg import start_local_postgres  # noqa: E402
+from tests.bound_statements import pg  # noqa: E402
 
 _DESCRIPTOR = """
 connectors:
@@ -103,8 +104,10 @@ async def test_config_driven_mongo_fdw_federates_live_mongodb(
         # REQ-1730: exposed under the folded "{catalog}_{schema}" schema the ENGINE route targets
         # (source_to_catalog("reviews") == "reviews").
         res = rt.run_sync(
-            'SELECT "product_id", "reviewer", "rating" FROM "reviews_mongo"."product_reviews" '
-            'ORDER BY "product_id", "reviewer"'
+            pg(
+                'SELECT "product_id", "reviewer", "rating" FROM "reviews_mongo"."product_reviews" '
+                'ORDER BY "product_id", "reviewer"'
+            )
         )
         assert res.column_names == ["product_id", "reviewer", "rating"]
         assert len(res.rows) == 10  # db/mongo-init.js seeds 10 product_reviews docs

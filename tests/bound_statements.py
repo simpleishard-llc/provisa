@@ -89,6 +89,18 @@ def duck(sql: str, values: Sequence[Any] = ()) -> BoundStatement:
     return Lowered(sqlglot.parse_one(sql, read="duckdb"), "duckdb").bound(DIALECT, values)
 
 
+def pg(sql: str, values: Sequence[Any] = ()) -> BoundStatement:
+    """``sql``, a statement written in PostgreSQL with its values ``$1`` ... ``$N``, as the
+    PostgreSQL engine's runtime takes it (``NativeEngineBackend.runtime_reads_tree``, REQ-913):
+    read once, its tree kept, and written from it with ``values``."""
+    import sqlglot
+
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(sqlglot.parse_one(sql, read="postgres"), "postgres").bound(DIALECT, values)
+
+
 def malformed(sql: str, dialect: str = "postgres") -> BoundStatement:
     """``sql``, text no parser reads (a test of the server's own syntax error), carried as the
     ``Command`` node SQLGlot keeps an unparsed statement in and written from it unchanged."""

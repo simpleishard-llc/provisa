@@ -170,7 +170,10 @@ def test_duckdb_scan_excel_view_ddl():
     }
     c = GenericDuckDbScanConnector(d)
     det = c.details(_src(id="sales", path="/sales.xlsx"))
-    assert det["view_ddl"] == "CREATE VIEW \"sales\" AS SELECT * FROM read_xlsx('/sales.xlsx')"
+    assert (
+        det["view_ddl"].sql("duckdb", normalize_functions=False)
+        == "CREATE VIEW \"sales\" AS SELECT * FROM read_xlsx('/sales.xlsx')"
+    )
     assert c.mechanism is Mechanism.SCAN
 
 
@@ -379,8 +382,9 @@ def test_duckdb_scan_placeholders_and_view_name_are_quoted(value):
     det = GenericDuckDbScanConnector(d).details(
         _src(id=value, path=value, federation_hints={"sheet": value})
     )
-    _assert_contained("duckdb", det["view_ddl"], value, "lit")
-    _assert_contained("duckdb", det["view_ddl"], value, "ident")
+    view = det["view_ddl"].sql("duckdb", normalize_functions=False)
+    _assert_contained("duckdb", view, value, "lit")
+    _assert_contained("duckdb", view, value, "ident")
 
 
 def test_duckdb_scan_view_runs_over_a_file_whose_name_holds_a_quote(tmp_path):
@@ -398,7 +402,7 @@ def test_duckdb_scan_view_runs_over_a_file_whose_name_holds_a_quote(tmp_path):
     }
     det = GenericDuckDbScanConnector(d).details(_src(id='v"1', path=str(csv)))
     con = duckdb.connect()
-    con.execute(det["view_ddl"])
+    con.execute(det["view_ddl"].sql("duckdb", normalize_functions=False))
     assert con.execute('SELECT a FROM "v""1"').fetchall() == [(1,)]
 
 

@@ -106,9 +106,8 @@ _DETAILS = {"database": "sample_data", "token": "s3cr3t-value", "server_options"
 
 def test_the_engine_is_signed_in_and_the_synced_table_is_read(clock):
     cur = _Cursor(synced_after=3)
-    assert (
-        md.attach(cur, _DETAILS, "md", "nyc", "taxi", 60, set()) == '"ddb$sample_data$nyc"."taxi"'
-    )
+    read = md.attach(cur, _DETAILS, "md", "nyc", "taxi", 60, set())
+    assert read.sql("postgres") == '"ddb$sample_data$nyc"."taxi"'
     created = [s for s, _ in cur.statements if s.startswith("CREATE")]
     assert (
         created[0] == "CREATE SERVER \"motherduck\" TYPE 'motherduck' FOREIGN DATA WRAPPER duckdb"

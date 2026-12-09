@@ -27,6 +27,7 @@ from provisa.core.models import Source, SourceType
 from provisa.federation.connector import Mechanism
 from provisa.federation.databricks_iceberg_resolver import DatabricksIcebergTable, StorageCredential
 from provisa.federation.engine import UnreachableSource, build_engine
+from provisa.federation.sql_nodes import table_function
 from provisa.federation.strategy import Strategy, federate
 
 pytestmark = pytest.mark.unit
@@ -293,10 +294,11 @@ def _pg_source(hints=None):
 
 def test_pg_a_scan_reader_becomes_a_named_column_live_view(monkeypatch):
     rt, log = _pg_runtime(monkeypatch)
-    relation = rt._scan_relation("read_parquet('s3://b/x.parquet')", _pg_source())
-    assert relation == (
-        "(SELECT r['id']::integer AS \"id\", r['name']::text AS \"name\" FROM "
-        "read_parquet('s3://b/x.parquet') r) AS _scan"
+    scan = table_function("read_parquet", "s3://b/x.parquet")
+    relation = rt._scan_relation(scan, _pg_source())
+    assert relation.sql("postgres") == (
+        "(SELECT CAST(r['id'] AS INT) AS \"id\", CAST(r['name'] AS TEXT) AS \"name\" FROM "
+        "READ_PARQUET('s3://b/x.parquet') AS r) AS _scan"
     )
 
 
@@ -305,13 +307,13 @@ def test_pg_a_scan_needs_the_tables_registered_columns(monkeypatch):
     source = _pg_source()
     source.columns = []
     with pytest.raises(ValueError, match="needs the table's registered columns"):
-        rt._scan_relation("read_csv('x.csv')", source)
+        rt._scan_relation(table_function("read_csv", "x.csv"), source)
 
 
 def test_pg_databricks_stores_the_vended_secret_and_points_the_view(monkeypatch, stub_resolver):
     rt, log = _pg_runtime(monkeypatch)
     source = _pg_source({"reach": "scan"})
-    rt._point_databricks_view(source, ", allow_moved_paths := true")
+    rt._point_databricks_view(source, {"allow_moved_paths": True})
     assert "CREATE SERVER IF NOT EXISTS \"_dbx_dbx_0\" TYPE 's3' FOREIGN DATA WRAPPER duckdb" in log
     assert (
         'ALTER SERVER "_dbx_dbx_0"',
@@ -324,15 +326,15 @@ def test_pg_databricks_stores_the_vended_secret_and_points_the_view(monkeypatch,
     view = next(s for s in log if isinstance(s, str) and s.startswith("CREATE OR REPLACE VIEW"))
     assert view.startswith('CREATE OR REPLACE VIEW "dbx_itest"."people" AS SELECT * FROM (SELECT')
     assert (
-        "FROM iceberg_scan('s3://bucket/uc/ext/itest/people/metadata/00002-a''b.metadata.json', "
-        "allow_moved_paths := true) r) AS _scan"
+        "FROM ICEBERG_SCAN('s3://bucket/uc/ext/itest/people/metadata/00002-a''b.metadata.json', "
+        "allow_moved_paths := TRUE) AS r) AS _scan"
     ) in view
 
 
 def test_pg_re_points_before_each_statement_that_names_the_view(monkeypatch, stub_resolver):
     rt, _ = _pg_runtime(monkeypatch)
     source = _pg_source({"reach": "scan"})
-    rt._dbx_relations[rt._live_view_name(source)] = (source, "")
+    rt._dbx_relations[rt._live_view_name(source)] = (source, {})
     rt.refresh_live_relations('SELECT * FROM "dbx_itest"."people" WHERE id = 1')
     rt.refresh_live_relations('SELECT * FROM "dbx_itest"."other"')
     assert stub_resolver == ["dbx"]

@@ -27,6 +27,7 @@ import pytest
 
 from provisa.compiler.naming import live_view_schema, org_prefixed_catalog, source_to_catalog
 from tests.integration.test_pg_engine_landing_never_writes_source_e2e import _SourceAndEngine
+from tests.bound_statements import pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -51,7 +52,9 @@ def _source(stack: _SourceAndEngine, database: str, org: str, env: str | None) -
 
 def _ids(runtime, source: SimpleNamespace) -> list[int]:
     schema = live_view_schema(source.catalog, source.schema_name)
-    return [r[0] for r in runtime.run_sync(f'SELECT id FROM "{schema}"."orders" ORDER BY id').rows]
+    return [
+        r[0] for r in runtime.run_sync(pg(f'SELECT id FROM "{schema}"."orders" ORDER BY id')).rows
+    ]
 
 
 @pytest.fixture

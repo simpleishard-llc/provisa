@@ -87,11 +87,11 @@ def test_details_resolve_live_metadata_location_and_emit_iceberg_scan(monkeypatc
             },
         )
     )
-    scan = details["scan"]
+    scan = details["scan"].sql("postgres", normalize_functions=False)
     assert scan.startswith(
         "iceberg_scan('gs://bucket/warehouse/ns/tbl/metadata/00042-abc.metadata.json'"
     )
-    assert "allow_moved_paths := true" in scan
+    assert "allow_moved_paths := TRUE" in scan
     assert details["requires_preload"] == "pg_duckdb"
     assert details["reader"] == "iceberg_scan"
 

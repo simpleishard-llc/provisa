@@ -47,7 +47,8 @@ from provisa.compiler import sql_rewrite  # noqa: E402
 from tests.sql_text import rewrite_semantic_to_physical  # noqa: E402
 from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
-from provisa.transpiler.transpile import transpile  # noqa: E402
+from provisa.transpiler.bind_style import DIALECT  # noqa: E402
+from provisa.transpiler.transpile import lowered_statement  # noqa: E402
 
 
 def propagate_literal_join_predicates(
@@ -255,10 +256,11 @@ def _run(
         if propagate
         else sql
     )
-    physical = transpile(bound, "postgres", generated=False)
+    statement = lowered_statement(bound, "postgres", generated=False).bound(DIALECT, params)
+    physical = statement.text
     mark = client.command("SELECT now64(6)")
     started = time.perf_counter()
-    rows = runtime.run_sync(physical, params).rows
+    rows = runtime.run_sync(statement).rows
     elapsed = (time.perf_counter() - started) * 1000
     client.command("SYSTEM FLUSH LOGS")
     reads, returned = client.query(

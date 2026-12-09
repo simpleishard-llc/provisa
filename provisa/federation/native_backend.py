@@ -201,9 +201,9 @@ class NativeEngineBackend(EngineBackend):
     #: text and values (``run(sql, params)``, :func:`runtime_args`). A runtime that takes the
     #: statement reads its tree (:attr:`BoundStatement.lowered`) to decide what it prepares,
     #: changes a copy of it through :meth:`BoundStatement.wrapped` when it must, and runs the one
-    #: render at its driver call; it never edits the text. DuckDB's runtime takes the statement;
-    #: PostgreSQL's and ClickHouse's follow with the same ``run(statement)`` shape, and when every
-    #: runtime takes it this flag and :func:`runtime_args` go.
+    #: render at its driver call; it never edits the text. DuckDB's and PostgreSQL's runtimes
+    #: take the statement; ClickHouse's follows with the same ``run(statement)`` shape, and when
+    #: every runtime takes it this flag and :func:`runtime_args` go.
     runtime_reads_tree: bool = False
 
     def _runtime_call(

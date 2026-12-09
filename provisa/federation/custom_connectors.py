@@ -44,6 +44,7 @@ from provisa.federation.connector_base import probe_pg_extension
 from provisa.federation.clickhouse_quoting import TABLE_PLACEHOLDER, ch_ident, ch_lit
 from provisa.federation.connector_duckdb import _DuckDBExtensionConnector
 from provisa.federation.duckdb_quoting import ident, lit
+from provisa.transpiler.semantic_dialect import DialectForm
 from provisa.federation.pg_quoting import (
     fdw_server_ddl,
     fdw_user_mapping_ddl,
@@ -162,6 +163,39 @@ def _clause(template: str, engine: str, fields: dict[str, str]) -> str:
     return _ClauseFormatter(engine).vformat(template, (), fields)
 
 
+def _held(text: str, format_spec: str) -> exp.Expr:
+    """A clause placeholder's value as the node its spec writes: a string literal, an identifier
+    or an integer (a value that is not one is refused)."""
+    if format_spec == "":
+        return exp.Literal.string(text)
+    if format_spec == "ident":
+        return exp.to_identifier(text, quoted=True)
+    if format_spec == "int":
+        return exp.Literal.number(int(text))
+    raise ValueError(
+        f"template placeholder spec {format_spec!r}: expected none (a literal), 'ident' or 'int'"
+    )
+
+
+def _clause_form(template: str, engine: str, fields: dict[str, str]) -> DialectForm:
+    """A clause template as a dialect form (REQ-913): each placeholder's value an argument node
+    (:func:`_held`) in a hole of its own, written by ``engine``'s generator where the statement
+    is written. A template naming an unknown field fails LOUD (KeyError)."""
+    pieces: list[str] = []
+    held: list[exp.Expr] = []
+    for literal_text, field, format_spec, conversion in string.Formatter().parse(template):
+        # REQ-913: template, the descriptor's clause text kept with its braces as written.
+        pieces.append(literal_text.replace("{", "{{").replace("}", "}}"))
+        if field is None:
+            continue
+        if conversion is not None:
+            raise ValueError(f"a template placeholder takes no conversion (!{conversion})")
+        hole = f"h{len(held)}"
+        held.append(exp.alias_(_held(str(fields[field]), format_spec or ""), hole))
+        pieces.append("{" + hole + "}")
+    return DialectForm(this="".join(pieces), expressions=held, dialect=engine, identify=False)
+
+
 def _value(template: str, fields: dict[str, str]) -> str:
     """A value template with ``{field}`` replaced by the raw value: text, quoted by the caller as one
     literal or identifier. An unknown field fails LOUD (KeyError)."""
@@ -274,10 +308,10 @@ class GenericDuckDbScanConnector(_DuckDBExtensionConnector):  # REQ-1177
         return Capability(predicate_pushdown=True)
 
     def details(self, source: Source) -> dict:
-        fields = _source_fields(source)
-        scan = _clause(self._scan_template, "duckdb", fields)
-        # REQ-913: writer, the descriptor's scan clause is a template its values are quoted into.
-        return {"view_ddl": f"CREATE VIEW {ident(source.id)} AS SELECT * FROM {scan}"}
+        scan = _clause_form(self._scan_template, "duckdb", _source_fields(source))
+        query = exp.select(exp.Star()).from_(exp.Table(this=scan), copy=False)
+        named = exp.Table(this=exp.to_identifier(source.id, quoted=True))
+        return {"view_ddl": exp.Create(this=named, kind="VIEW", expression=query)}
 
 
 async def _probe_clickhouse_engine(fetch, ch_engine: str) -> ProbeResult:  # REQ-1178
