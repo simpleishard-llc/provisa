@@ -27896,7 +27896,7 @@ Split 2026-11-27 from [REQ-1979](#REQ-1979) (Deprecated tag on every model objec
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
 
-Split 2026-11-27 from [REQ-1992](#REQ-1992) (Per-org file folder with vault-keyed encryption) after verification. These are the rules of [REQ-1992](#REQ-1992) not yet delivered, and [REQ-1992](#REQ-1992)'s text governs their detail. No generated file is written outside an org's directory, the code-source worker, remote and upload paths, the Python, Node and Go installs, image builds and gRPC schema generation included. The govdata offline ETL stages in a required GOVDATA_TMPDIR and refuses to run without it.
+Split 2026-11-27 from [REQ-1992](#REQ-1992) (Per-org file folder with vault-keyed encryption) after verification. These are the rules of [REQ-1992](#REQ-1992) not yet delivered, and [REQ-1992](#REQ-1992)'s text governs their detail. No generated file is written outside an org's directory, the code-source worker, remote and upload paths, the Python, Node and Go installs, image builds and gRPC schema generation included. (Amended 2026-12-09, lead, recommended options accepted) A code worker's host reaches it by an inherited socket on every platform, macOS included, so no socket file is written anywhere (a socket path in an org's directory exceeds the macOS 104-byte limit). An org's own installed code bundle is the org's and is kept in its directory; third-party runtimes and dependency packages stay machine-wide shared runtimes per [REQ-1992](#REQ-1992). The govdata offline ETL stages in a required GOVDATA_TMPDIR and refuses to run without it.
 
 **Code:** —
 
