@@ -5689,9 +5689,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model = model.model_copy(update={"root_fields": _carried_root_fields})
                         from provisa.api.admin._declared_keys import registration_keys
 
-                        # REQ-2170: the keys its source declares are recorded with the input's.
+                        from provisa.api.admin._query_api_registration import registration_manifest
+
+                        # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
+                        # (amended 2026-12-09): a code table's tags with the code it was checked against.
                         table_id = await table_repo.upsert(
-                            _conn, model, declared=await registration_keys(model)
+                            _conn,
+                            model,
+                            declared=await registration_keys(model),
+                            manifest=await registration_manifest(_conn, model),
                         )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (

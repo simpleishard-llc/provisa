@@ -55,6 +55,7 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
     from provisa.core.database import Connection
 
@@ -344,16 +345,24 @@ class ViewLoopRefused(ValueError):
         )
 
 
-async def _source_supplied(conn: "Connection", table: Table) -> SuppliedTags | None:
+async def _source_supplied(
+    conn: "Connection", table: Table, manifest: "Manifest | None"
+) -> tuple[SuppliedTags | None, bool]:
     """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s source supplies
-    for it, asked of its type's descriptor (``supplied_tags``); None when the type supplies none."""
+    for it, asked of its type's descriptor (``supplied_tags``) with the code ``manifest`` this
+    registration read, and whether they are settled. (None, True): the type supplies none.
+    (None, False), amended 2026-12-09: a code table registered without its code read (the seed, a
+    rebuild); the first read of its code applies them (``provisa.codesource.table``)."""
     from provisa.core.source_type_descriptor import descriptor
 
     source_type = (
         await conn.execute_core(select(sources.c.type).where(sources.c.id == table.source_id))
     ).scalar_one()
     hook = descriptor(source_type).supplied_tags
-    return None if hook is None else await hook(conn, table)
+    if hook is None:
+        return None, True
+    supplied = hook(table, manifest)
+    return supplied, supplied is not None
 
 
 async def upsert(
@@ -363,6 +372,7 @@ async def upsert(
     declared: "DeclaredKeys | None" = None,
     withdrawn: bool | None = None,
     config_foreign_keys: "frozenset[str]" = frozenset(),
+    manifest: "Manifest | None" = None,
 ) -> int | None:  # REQ-013, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
     """Upsert a registered table and its columns. Returns the table row id.
 
@@ -390,7 +400,12 @@ async def upsert(
     columns a relationship of the configuration being registered makes foreign keys of this table.
     That configuration's relationships are saved after its tables, so a first registration reads
     them here and tags none of them: a foreign key is mechanical and never tagged. A registration
-    that is not a configuration's has no such relationships."""
+    that is not a configuration's has no such relationships.
+
+    REQ-1375 (amended 2026-12-09): ``manifest`` is a code source's code as this registration read
+    it (admin registration prepares it); its table's ``@table tags=`` are applied at the first
+    registration. None: this registration read no code (the seed and a rebuild never prepare
+    code), and a code table's tags wait for the first read of its code."""
     model_change.name("upsert", model_change.uri(model_uri.table_uri, table))  # REQ-1524
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
@@ -398,7 +413,7 @@ async def upsert(
             loop = await view_loop(conn, table.table_name, view_sql)
             if loop:
                 raise ViewLoopRefused(loop)
-        table_id = await _upsert(conn, table, declared, withdrawn, config_foreign_keys)
+        table_id = await _upsert(conn, table, declared, withdrawn, config_foreign_keys, manifest)
         if table_id is not None:
             from provisa.dq.regulation import uncite_removed
 
@@ -551,6 +566,7 @@ async def _upsert(
     declared: "DeclaredKeys | None",
     withdrawn: bool | None,
     config_foreign_keys: "frozenset[str]",
+    manifest: "Manifest | None",
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
@@ -1070,7 +1086,7 @@ async def _upsert(
         # technical is excluded from them from the start (REQ-1387).
         # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
         # once, as the model's are; a column the source tags technical takes no model tag.
-        _supplied = await _source_supplied(conn, table)
+        _supplied, _settled = await _source_supplied(conn, table, manifest)
         await apply_first_registration(
             conn,
             table_id,
@@ -1081,6 +1097,11 @@ async def _upsert(
             await apply_supplied(
                 conn, table_id, table.source_id, _supplied, [c.name for c in _registered]
             )
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == table_id)
+            .values(source_tags_applied=_settled)
+        )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns

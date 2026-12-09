@@ -20,7 +20,7 @@ from provisa.core.registration_tags import SuppliedTags, on_table_and_columns
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 
-async def _supplied_tags(conn: Any, table: Any) -> SuppliedTags:
+def _supplied_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
     """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): a checker table holds check outcomes,
     a scan log and no business record (REQ-1443), so it and each of its columns is technical."""
     return on_table_and_columns(table, EXCLUDING_TAG)

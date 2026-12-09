@@ -25,10 +25,10 @@ def _read_once(table: dict, state: Any) -> bool:
     return read_in_worker(table, state)
 
 
-async def _supplied_tags(conn: Any, table: Any) -> Any:  # a SuppliedTags
+def _supplied_tags(table: Any, manifest: Any) -> Any:  # a SuppliedTags or None
     from provisa.codesource.table import supplied_tags
 
-    return await supplied_tags(conn, table)
+    return supplied_tags(table, manifest)
 
 
 DESCRIPTORS: tuple[SourceDescriptor, ...] = (

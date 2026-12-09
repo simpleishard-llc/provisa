@@ -698,9 +698,15 @@ async def register_table(
 
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
-                    # REQ-2170: the keys its source declares are recorded with the input's.
+                    from provisa.api.admin._query_api_registration import registration_manifest
+
+                    # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
+                    # (amended 2026-12-09): a code table's tags with the code it was checked against.
                     table_id = await table_repo.upsert(
-                        _conn, model, declared=await registration_keys(model)
+                        _conn,
+                        model,
+                        declared=await registration_keys(model),
+                        manifest=await registration_manifest(_conn, model),
                     )
                 except glossary_repo.TermIsClass as _class:
                     # REQ-2141: a column named for a class term is not claimed by it; REQ-2152: only

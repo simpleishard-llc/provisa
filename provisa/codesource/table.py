@@ -83,17 +83,65 @@ def supplied_by(manifest: Any, table: Any) -> "SuppliedTags":  # a Manifest; a T
     return SuppliedTags(table=export.tags)
 
 
-async def supplied_tags(conn: Any, table: Any) -> "SuppliedTags":  # a Connection; a Table model
-    """The code source's ``supplied_tags`` hook (SourceDescriptor): its code read (prepared as
-    for a read, from the process's cache when it is there) and the table's tags taken from its
-    function's ``@table`` metadata."""
-    from provisa.api.app import state
-    from provisa.codesource.source import context_for, prepare
-    from provisa.federation.registry_view import registered_sources
+def supplied_tags(table: Any, manifest: Any) -> "SuppliedTags | None":  # a Table; a Manifest
+    """The code source's ``supplied_tags`` hook (SourceDescriptor), REQ-1375 (amended 2026-12-09):
+    the table's tags from its function's ``@table`` metadata in ``manifest``, the code as the
+    registration read it. None: the registration read no code (the seed and a rebuild never
+    prepare code); the source's next prepare applies them (:func:`apply_at_first_read`)."""
+    if manifest is None:
+        _settled.difference_update({k for k in _settled if k[1] == _get(table, "source_id")})
+        return None
+    return supplied_by(manifest, table)
 
-    (source,) = [s for s in await registered_sources(state, conn) if s.id == table.source_id]
-    prepared = await prepare(source.id, source.type.value, source.mapping, await context_for(state))
-    return supplied_by(prepared.manifest, table)
+
+#: (org, source) whose tables' supplied tags this process has applied, or found applied, since
+#: the source was last prepared or a table of it registered without its code read.
+_settled: set[tuple[str, str]] = set()
+
+
+def forget_settled(source_id: str) -> None:
+    """The source was edited or deleted: its next prepare looks for tables waiting for tags."""
+    _settled.difference_update({k for k in _settled if k[1] == source_id})
+
+
+async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manifest: Any) -> None:
+    """REQ-1375 (amended 2026-12-09): the first time a code source is prepared (an attach or a
+    read), each table of it registered without its code read (by the seed or a rebuild) is given
+    the tags its function's ``@table`` metadata names, of origin source, and marked
+    (``registered_tables.source_tags_applied``) so they are never applied again: a person's
+    removal of one sticks. Each table is claimed by its mark in the transaction that tags it."""
+    from sqlalchemy import select, update
+
+    from provisa.core.registration_tags import apply_supplied
+    from provisa.core.schema_org import registered_tables
+
+    if (org_id, source_id) in _settled:
+        return
+    async with model_db.acquire() as conn:
+        waiting = (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.table_name).where(
+                    registered_tables.c.source_id == source_id,
+                    registered_tables.c.source_tags_applied.is_(False),
+                )
+            )
+        ).fetchall()
+        for row in waiting:
+            async with conn.transaction():
+                claimed = (
+                    await conn.execute_core(
+                        update(registered_tables)
+                        .where(
+                            registered_tables.c.id == row.id,
+                            registered_tables.c.source_tags_applied.is_(False),
+                        )
+                        .values(source_tags_applied=True)
+                    )
+                ).rowcount
+                if claimed:
+                    table = {"source_id": source_id, "table_name": row.table_name}
+                    await apply_supplied(conn, row.id, source_id, supplied_by(manifest, table), ())
+    _settled.add((org_id, source_id))
 
 
 def check_table(table: Any, manifest: Any = None) -> None:  # a Table model or a row; a Manifest

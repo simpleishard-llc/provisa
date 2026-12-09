@@ -29,7 +29,7 @@ name.
 from __future__ import annotations
 
 import importlib
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, fields
 from functools import cache
 from pathlib import Path
@@ -160,10 +160,13 @@ class SourceDescriptor:
     serves_as_table: Callable[[Any, str, str], bool] | None = None
     #: REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags its connector supplies for a
     #: table it registers and that table's columns, applied at the table's first registration
-    #: with origin source: ``async (conn, table) -> SuppliedTags`` for the Table being registered,
-    #: on the registration's connection (:class:`provisa.core.registration_tags.SuppliedTags`).
-    #: None: it supplies none.
-    supplied_tags: Callable[[Any, Any], Awaitable[Any]] | None = None
+    #: with origin source: ``(table, manifest) -> SuppliedTags | None`` for the Table being
+    #: registered (:class:`provisa.core.registration_tags.SuppliedTags`). ``manifest`` is a code
+    #: source's code as the registration read it, None when it read none (amended 2026-12-09: the
+    #: seed and a rebuild never prepare code); a code type then answers None, and its table's
+    #: tags wait for the first read of its code (``provisa.codesource.table``). None: it supplies
+    #: none.
+    supplied_tags: Callable[[Any, Any], Any] | None = None
 
 
 def _declaring_modules() -> list[str]:

@@ -27,7 +27,7 @@ import textwrap
 from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from provisa.codesource.manifest import (
     PYTHON_RULES,
@@ -49,7 +49,7 @@ from provisa.core.registration_tags import (
 )
 from provisa.core.repositories import table as table_repo
 from provisa.core.repositories import tag as tag_repo
-from provisa.core.schema_org import domains, sources, tag_assignments
+from provisa.core.schema_org import domains, registered_tables, sources, tag_assignments
 
 pytestmark = pytest.mark.unit
 
@@ -159,7 +159,7 @@ def _supplying(monkeypatch, supplied: SuppliedTags) -> None:
     """The postgresql type's descriptor, its hook supplying ``supplied``."""
     real = std.descriptor
 
-    async def hook(conn, table):
+    def hook(table, manifest):
         return supplied
 
     def patched(source_type: str):
@@ -195,25 +195,146 @@ async def test_a_supplied_tag_for_another_object_kind_is_refused(control_plane, 
     assert refused.value.params == {"source": "src", "tag": IDENTIFIER_TAG}
 
 
+_CODE = Manifest(
+    exports=(Export("scan_results", "table", "", (), None, tags=("deprecated",)),),
+    types={},
+)
+
+
+async def _applied(conn, table_id: int) -> bool:
+    return (
+        await conn.execute_core(
+            select(registered_tables.c.source_tags_applied).where(
+                registered_tables.c.id == table_id
+            )
+        )
+    ).scalar_one()
+
+
+def _no_prepare(monkeypatch) -> None:
+    """Preparing code (installing and reading it) refused: the seed and a rebuild never do."""
+    from provisa.codesource import source as code_source
+
+    async def refused(*args, **kwargs):
+        raise AssertionError("code was prepared")
+
+    monkeypatch.setattr(code_source, "prepare", refused)
+    monkeypatch.setattr(code_source, "_prepare", refused)
+
+
 @pytest.mark.asyncio
-async def test_a_code_sources_table_tags_are_applied_at_first_registration(
+async def test_admin_registration_applies_a_code_tables_tags_with_the_code_it_read(
     control_plane, monkeypatch
 ):
-    """The code source's hook reads its code; here the read code is given."""
-    from provisa.codesource import table as code_table
+    """Admin registration prepares the code to check the table; the manifest it read is the
+    tags' source, applied at the first registration with origin source."""
+    _no_prepare(monkeypatch)
+    async with _conn(control_plane, "python") as conn:
+        table_id = await table_repo.upsert(conn, _tbl(), manifest=_CODE)
+        assert await _tags(conn, table_id) == {("table", None, "deprecated"): SOURCE}
+        assert await _applied(conn, table_id)
 
-    manifest = Manifest(
-        exports=(Export("scan_results", "table", "", (), None, tags=("deprecated",)),),
+
+@pytest.mark.asyncio
+async def test_admin_registration_refuses_an_unknown_code_tag(control_plane, monkeypatch):
+    _no_prepare(monkeypatch)
+    code = Manifest(
+        exports=(Export("scan_results", "table", "", (), None, tags=("no_such_tag",)),),
         types={},
     )
+    async with _conn(control_plane, "python") as conn:
+        with pytest.raises(SuppliedTagRefused) as refused:
+            await table_repo.upsert(conn, _tbl(), manifest=code)
+    assert refused.value.params == {"source": "src", "tag": "no_such_tag"}
 
-    async def read(conn, table):
-        return supplied_by(manifest, table)
 
-    monkeypatch.setattr(code_table, "supplied_tags", read)
+@pytest.mark.asyncio
+async def test_admin_registration_reads_the_code_it_checked_the_table_against(
+    control_plane, monkeypatch
+):
+    """registration_manifest: the code source's prepared manifest; None for any other type."""
+    from types import SimpleNamespace
+
+    from provisa.api.admin import _query_api_registration as registration
+    from provisa.codesource import source as code_source
+    from provisa.core.models import Source
+
+    async def registered(state, conn=None):
+        return [Source(id="src", type="python", mapping={})]
+
+    async def prepare(source_id, source_type, mapping, ctx):
+        return SimpleNamespace(manifest=_CODE)
+
+    async def context(state):
+        return None
+
+    monkeypatch.setattr("provisa.federation.registry_view.registered_sources", registered)
+    monkeypatch.setattr(code_source, "prepare", prepare)
+    monkeypatch.setattr(code_source, "context_for", context)
+    async with _conn(control_plane, "python") as conn:
+        assert await registration.registration_manifest(conn, _tbl()) is _CODE
+        await conn.execute_core(update(sources).values(type="postgresql"))
+        assert await registration.registration_manifest(conn, _tbl()) is None
+
+
+@pytest.mark.asyncio
+async def test_a_seeded_code_table_prepares_no_code_and_waits_for_its_first_read(
+    control_plane, monkeypatch
+):
+    """The seed and a rebuild register a code table with no code read: no tags, not marked."""
+    _no_prepare(monkeypatch)
     async with _conn(control_plane, "python") as conn:
         table_id = await table_repo.upsert(conn, _tbl())
+        assert await _tags(conn, table_id) == {}
+        assert not await _applied(conn, table_id)
+
+
+@pytest.mark.asyncio
+async def test_a_seeded_code_table_takes_its_tags_once_at_its_codes_first_read(control_plane):
+    from provisa.codesource.table import apply_at_first_read, forget_settled
+
+    db = control_plane.org()
+    async with _conn(control_plane, "python") as conn:
+        table_id = await table_repo.upsert(conn, _tbl())
+    await apply_at_first_read(db, "default", "src", _CODE)
+    async with db.acquire() as conn:
         assert await _tags(conn, table_id) == {("table", None, "deprecated"): SOURCE}
+        assert await _applied(conn, table_id)
+        key = TagAssignment(tag_id="deprecated", object_type="table", table_id=table_id)
+        assert await tag_repo.unassign(conn, "deprecated", key.object_key(), "table")
+    # A later prepare (the process restarted, the source edited) applies nothing again.
+    forget_settled("src")
+    await apply_at_first_read(db, "default", "src", _CODE)
+    async with db.acquire() as conn:
+        assert await _tags(conn, table_id) == {}
+
+
+@pytest.mark.asyncio
+async def test_preparing_a_code_source_applies_its_waiting_tables_tags(control_plane, monkeypatch):
+    """The real path: ``source.prepare`` (an attach or a read prepares the source this way), the
+    language's install and read stood in for by the manifest they would give."""
+    from provisa.codesource import source as code_source
+    from provisa.codesource.table import forget_settled
+    from provisa.python import prepare as python_prepare
+
+    def build(source_id, config, code, lock, ctx):
+        return code_source.Prepared(source_id, "hash-1", _CODE, None, ctx.org_id)
+
+    async def no_code(config, ctx):
+        return None
+
+    monkeypatch.setattr(python_prepare, "prepare", build)
+    monkeypatch.setattr(code_source, "_code_reference", no_code)
+    forget_settled("src")
+    db = control_plane.org()
+    async with _conn(control_plane, "python") as conn:
+        table_id = await table_repo.upsert(conn, _tbl())
+    ctx = code_source.Context(None, [], [], None, "default", db)  # type: ignore[arg-type]
+    mapping = {"code": {"kind": "upload", "upload": "u1"}}
+    await code_source.prepare("src", "python", mapping, ctx)
+    async with db.acquire() as conn:
+        assert await _tags(conn, table_id) == {("table", None, "deprecated"): SOURCE}
+        assert await _applied(conn, table_id)
 
 
 def test_the_code_sources_supply_through_their_descriptors():

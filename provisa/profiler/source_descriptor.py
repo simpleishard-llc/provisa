@@ -20,7 +20,7 @@ from provisa.core.registration_tags import SuppliedTags, on_table_and_columns
 from provisa.core.source_type_descriptor import SourceDescriptor
 
 
-async def _supplied_tags(conn: Any, table: Any) -> SuppliedTags:
+def _supplied_tags(table: Any, manifest: Any) -> SuppliedTags:  # no code: manifest is None
     """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): a profile result table holds measures
     of another table's columns (REQ-1934), no business record, so it and each of its columns is
     technical."""

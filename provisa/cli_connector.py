@@ -376,8 +376,9 @@ def _build_and_push(
 
     code = DirectoryCode(str(root))
     runtime = _runtime(language, root)
-    # admin_db and org_id serve a source's uploads and service grant; a project has neither here.
-    ctx = Context(default_cache_root(), package_registries, [], cast(Any, None), "")
+    # admin_db and org_id serve a source's uploads and service grant, model_db its registered
+    # tables; a project has none of them here.
+    ctx = Context(default_cache_root(), package_registries, [], cast(Any, None), "", None)
     config = CodeConfig(
         language, runtime, {"kind": "directory", "path": str(root)}, None, None, None
     )

@@ -45,7 +45,7 @@ def _join(source_id: str, cache: Path) -> Prepared:
     config = CodeConfig(
         "rust", "rust", {"kind": "directory", "path": str(FIXTURE)}, None, None, None
     )
-    ctx = Context(cache, [], [], cast(Any, None), "org")
+    ctx = Context(cache, [], [], cast(Any, None), "org", None)
     return LANGUAGES["rust"].prepare()(source_id, config, DirectoryCode(str(FIXTURE)), None, ctx)
 
 

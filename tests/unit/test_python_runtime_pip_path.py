@@ -113,7 +113,7 @@ def test_preparing_a_source_builds_no_url_and_installs_from_the_running_interpre
     monkeypatch.setattr(code_runtimes, "fetch_https", _record)
     monkeypatch.setattr(install, "ensure_installed", _ensure)
     config = CodeConfig("python", "python", {"kind": "upload"}, None, None, None)
-    ctx = Context(tmp_path, [], [], None, "org-1")  # type: ignore[arg-type]
+    ctx = Context(tmp_path, [], [], None, "org-1", None)  # type: ignore[arg-type]
     with pytest.raises(_Stop):
         python_prepare.prepare("rates-src", config, object(), None, ctx)
     assert fetched == []

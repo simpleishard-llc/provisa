@@ -328,6 +328,9 @@ registered_tables = Table(
     # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
     # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
     Column("technical_removed", Boolean, nullable=False, server_default=false()),
+    # REQ-1375 (amended 2026-12-09): the tags the table's source supplies are applied; a code
+    # table registered from config waits for its code's first read (schema.sql).
+    Column("source_tags_applied", Boolean, nullable=False, server_default=false()),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since

@@ -193,7 +193,7 @@ def joined(tmp_path_factory) -> Prepared:
     (code / "src" / "lib.rs").write_text(textwrap.dedent(SOURCE))
     cache = tmp_path_factory.mktemp("cache")
     config = CodeConfig("rust", "rust", {"kind": "directory", "path": str(code)}, None, None, None)
-    ctx = Context(cache, [], [], cast(Any, None), "org")
+    ctx = Context(cache, [], [], cast(Any, None), "org", None)
     return LANGUAGES["rust"].prepare()("scoring-src", config, DirectoryCode(str(code)), None, ctx)
 
 

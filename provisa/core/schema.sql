@@ -1315,6 +1315,10 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEA
 -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
 -- table of a technical domain, bringing it back into the ontology; the removal sticks.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375 (amended 2026-12-09): TRUE once the tags the table's source supplies are applied. A
+-- code table registered from config (seed, rebuild) waits for the first read of its code, which
+-- applies them and sets this; it is never applied twice, so a person's removal sticks.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
