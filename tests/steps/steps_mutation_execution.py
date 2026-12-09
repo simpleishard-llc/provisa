@@ -33,7 +33,8 @@ from provisa.compiler.mutation_gen import compile_mutation
 from tests.write_governance import admitted, grants_over, write_governance
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.context import build_context
-from tests.bound_statements import authored
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import bound
 from tests.helpers import ALL_DATA_CAPABILITIES
 
 
@@ -139,7 +140,9 @@ def then_bypass_trino_enforce_write_authority(shared_data):
     # Write authority is required: the statement is a write by its tree (REQ-913), as the
     # direct executor decides it (which disables read-retry and routes to the single source,
     # bypassing Trino federation).
-    assert authored(compiled.sql).writes, "mutation SQL must be classified as a write"
+    assert bound(compiled.sql, compiled.params, style=DOLLAR).writes, (
+        "mutation SQL must be classified as a write"
+    )
 
     # No registry approval / routing decision: compile_mutation produces SQL bound to
     # the source with no Trino catalog routing or multi-source federation involved.
@@ -487,10 +490,10 @@ def then_rls_injected_into_sql(shared_data):
     )
 
     # The RLS injection must not break the write-statement classification
-    assert authored(update_with_rls.sql).writes, (
+    assert bound(update_with_rls.sql, update_with_rls.params, style=DOLLAR).writes, (
         "RLS-injected UPDATE SQL is no longer classified as a write statement"
     )
-    assert authored(delete_with_rls.sql).writes, (
+    assert bound(delete_with_rls.sql, delete_with_rls.params, style=DOLLAR).writes, (
         "RLS-injected DELETE SQL is no longer classified as a write statement"
     )
 
