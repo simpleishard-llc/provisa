@@ -54,9 +54,10 @@ class _CountingStore(FakeCacheStore):
 @pytest.fixture
 def pipe(monkeypatch, bind_org):
     """The one pipeline over a stand-in state: a counting cache store, a control plane that fails
-    on any statement, and every route-stage function counted. The work is org-a's, the org the
-    stand-in serves, bound as every surface binds its org (REQ-1266)."""
-    bind_org("org-a")
+    on any statement, and every route-stage function counted. The work is org_a's, the org the
+    stand-in serves, bound as every surface binds its org (REQ-1266). An org id is letters, digits
+    and underscores (provisa.core.db._validate_org_id): it names the org's schema, role and folder."""
+    bind_org("org_a")
     import sqlglot.parser
 
     import provisa.api.app as app_mod
@@ -83,7 +84,7 @@ def pipe(monkeypatch, bind_org):
     state.table_cache = {}
     state.settings_overrides = {}
     state.config = None  # as a first start reads it: no config declares a derived role (REQ-2057)
-    state.org_id = "org-a"
+    state.org_id = "org_a"
     state.model_stamp = 1
     state.tenant_db = None
     state.model_db = state.tenant_db
