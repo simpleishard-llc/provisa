@@ -2343,10 +2343,10 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
         continues from it instead of governing again); ``shape`` is the result shape that Describe
         told the client, which the rows are encoded to. Both are None for a statement that was
         never described (the simple protocol, or a Bind with no Describe(Statement))."""
-        if self.call_scope is not None:  # REQ-2226
-            self.call_scope.admit(sql)
-        self.queries += 1
         statement = self._arrived(sql)
+        if self.call_scope is not None:  # REQ-2226
+            self.call_scope.admit(statement)
+        self.queries += 1
         # REQ-2171: what runs the statement runs it in the session's zone. A SET in the statement
         # itself changes nothing an engine answers.
         zone = bind_zone(self.zone.statement_zone())
@@ -2373,9 +2373,9 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
 
         A catalog statement (INTERCEPT) is answered in-process from the catalog emulation, as its
         Execute is."""
-        if self.call_scope is not None:  # REQ-2226
-            self.call_scope.admit(sql)
         statement = self._arrived(sql)
+        if self.call_scope is not None:  # REQ-2226
+            self.call_scope.admit(statement)
         return self._with_org(lambda: self._describe_bound(statement, params))
 
     def _with_source_enums(self, statement: ClientStatement) -> ClientStatement:
@@ -2469,12 +2469,11 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
                         self.user_id,
                         "pgwire",
                         describe_pgwire_statement(
-                            stripped,
-                            self.role_id,
-                            as_of=self.time_travel(),
                             # REQ-913: the statement read where it arrived, not parsed again,
                             # and read only where the pipeline keeps it governed no longer
-                            parsed=statement.reading(stripped),
+                            statement,
+                            self.role_id,
+                            as_of=self.time_travel(),
                         ),
                         statement=said,
                     ),
@@ -2763,9 +2762,9 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
 
             # REQ-2167: lastval() is the session's own; a statement its Describe governed with
             # the call in it is governed again with the value held now.
-            answered = answered_lastval(statement.text, self.last_generated)
+            answered = answered_lastval(statement, self.last_generated)
             if answered is not None:
-                statement, prepared = ClientStatement(answered.strip()), None
+                statement, prepared = answered, None
         stripped = statement.text
         if xml_mapping.calls_one(stripped):
             # REQ-2167: each read the call makes is a statement of this session, governed here,
@@ -2879,15 +2878,14 @@ class ProvisaSession(Session):  # REQ-001, REQ-002, REQ-266
             to_plan = plan_pgwire_statement(prepared, bound, _formats, deliver=delivery)
         else:
             to_plan = govern_pgwire_plan(
-                stripped,
+                # REQ-913: the statement read where it arrived, not parsed again, and read only
+                # where the pipeline keeps it governed no longer
+                statement,
                 self.role_id,
                 bound,
                 _formats,
                 deliver=delivery,
                 as_of=as_of,
-                # REQ-913: the statement read where it arrived, not parsed again, and read only
-                # where the pipeline keeps it governed no longer
-                parsed=statement.reading(stripped),
             )
 
         # Govern on this connection's loop, then — for the ENGINE route — drain the engine's SYNC

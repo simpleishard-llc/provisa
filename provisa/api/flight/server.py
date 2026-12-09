@@ -452,8 +452,12 @@ async def _affected(sql: str, role_id: str, state: Any) -> int:  # REQ-2175
     pgwire's command tag reads it (``server._write_tag``)."""
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline
+    from provisa.pgwire.client_statement import ClientStatement
 
-    result = await _pipeline.govern_batch_final_plan_with_fn(sql, role_id, state, deliver=None)
+    # REQ-913: the statement read once where it arrives, handed on as read
+    result = await _pipeline.govern_batch_final_plan_with_fn(
+        ClientStatement(sql), role_id, state, deliver=None
+    )
     if not isinstance(result, QueryResult):
         _pipeline.require_governed_plan(result)  # REQ-1176: verified before the engine executes
         result = await _pipeline._execute_plan(result, state)
@@ -1140,10 +1144,10 @@ class ProvisaFlightServer(
             # REQ-913: the statement read once where it arrived; the pipeline is handed the
             # reading of its tree as written, not the text to parse again, and asks it only where
             # it keeps the statement governed no longer.
-            arrived = ClientStatement(query).reading(query)
+            arrived = ClientStatement(query)
             try:
                 described = self._run_on_loop(
-                    describe_pgwire_statement(query, str(request["role"]), parsed=arrived)
+                    describe_pgwire_statement(arrived, str(request["role"]))
                 )
             except UnderivableColumn:
                 return None
@@ -1646,6 +1650,7 @@ class ProvisaFlightServer(
         only while the call is live. On return ``request["role"]`` is the role ``body`` ran as."""
         from provisa.audit.context import audit_identity_scope
         from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.pgwire.client_statement import ClientStatement
         from provisa.pgwire.minted import CallTokenRefused
 
         call_id = request.get("call")
@@ -1672,7 +1677,8 @@ class ProvisaFlightServer(
         try:
             request["role"] = self._minted_role(call)
             try:
-                scope.check(str(query))
+                # REQ-913: the ticket's statement, read where it arrives
+                scope.check(ClientStatement(str(query)))
             except CallTokenRefused as exc:
                 raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             with scope.bound(), audit_identity_scope(call.user_id, "flight"):
@@ -2411,7 +2417,7 @@ class ProvisaFlightServer(
         # REQ-913: the statement read once where it arrived; the pipeline is handed the reading
         # of its tree as written, not the text to parse again, and asks it only where it keeps
         # the statement governed no longer (read off the loop, prepared.prepare_front_end).
-        arrived = ClientStatement(sql).reading(sql)
+        arrived = ClientStatement(sql)
 
         # REQ-1156: a `SELECT fn(...)` naming a registered command invokes it through the single
         # governed executor, matching pgwire/MCP — otherwise commands are dark over Flight SQL.
@@ -2423,13 +2429,12 @@ class ProvisaFlightServer(
             # looked up in the response cache before it is routed.
             result = self._run_on_loop(
                 govern_batch_final_plan_with_fn(
-                    sql,
+                    arrived,
                     role_id,
                     self._state,
                     serve_cached=True,
                     deliver=delivery,
                     as_of=_ticket_as_of(request),  # REQ-1163
-                    parsed=arrived,
                 )
             )
         except PermissionError as exc:
