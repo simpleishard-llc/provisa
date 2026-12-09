@@ -35,6 +35,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
+from provisa.runtime_deps.pgwire_bundle_digests import BUNDLE_SHA256
+
 # The pinned upstream release the whole bundle set is staged from (REQ-956). One version knob — a
 # bundle path is always namespaced by this tag, so a version bump caches side by side, never in place.
 RELEASE_TAG = "engine-v0.131.1"
@@ -217,6 +219,26 @@ def prune_releases(cache_root: Path | None = None) -> list[str]:
 # Fetch a bundle and lay it out under ``dest``. Injected at the resolver so tests never touch the
 # network; the staging step injects ``maven_bundles.download_maven_bundle``.
 Downloader = Callable[[BundleSpec, Path], None]
+
+
+def maven_filename(artifact: str, version: str) -> str:
+    """The Maven tarball of ``artifact`` (``pgwire-file-linux-x86_64``) at ``version`` (no
+    ``engine-v`` prefix): ``pgwire-file-linux-x86_64-0.131.1.tar.gz``."""
+    return f"{artifact}-{version}.tar.gz"
+
+
+def pinned_sha256(artifact: str, version: str) -> str:
+    """The SHA-256 pinned for ``artifact`` at ``version`` (``pgwire_bundle_digests``), which a
+    fetched tarball must match. A tarball with no pin is refused: nothing is fetched that cannot be
+    verified, and the repository's own ``.sha256`` is never asked for (REQ-1989)."""
+    name = maven_filename(artifact, version)
+    digest = BUNDLE_SHA256.get(name)
+    if digest is None:
+        raise BundleUnavailable(
+            f"no SHA-256 is pinned for {name} in provisa/runtime_deps/pgwire_bundle_digests.py; "
+            "run scripts/bump_engine_release.py for its release"
+        )
+    return digest
 
 
 def sha256_digest(text: str, where: str) -> str:

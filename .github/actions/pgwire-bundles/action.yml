@@ -6,8 +6,9 @@ description: >-
   of BUNDLE_CONNECTOR) and Maven Central is asked for them once per pin, by one job.
 
   `phase: prime` is that job's: it restores the cache, and on a miss stages every connector's
-  bundle (`python -m provisa.runtime_deps.stage_pgwire_bundles`, each checked against its
-  .sha256) and saves them at once, then uploads them as the run's artifact. It needs the project's
+  bundle (`python -m provisa.runtime_deps.stage_pgwire_bundles`, each checked against the SHA-256
+  pinned in provisa/runtime_deps/pgwire_bundle_digests.py, so no .sha256 is asked of Maven) and
+  saves them at once, then uploads them as the run's artifact. It needs the project's
   Python environment (setup-python) first. `phase: restore` is every parallel job's, in a job that
   `needs:` the priming one: a cache miss takes the bundles from that artifact, and each launcher
   is verified before the job goes on. A parallel job never downloads: Demo bundles run
