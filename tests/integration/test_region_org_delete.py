@@ -34,6 +34,7 @@ from provisa.compiler.naming import org_prefixed_catalog
 from provisa.core.environments import SCHEMA_SUFFIXES, org_schema
 from provisa.core.regions import OrgRegion, StoreConfig
 from tests.helpers import create_pgvector
+from tests.region_launch import kept_launch, launch_state, restore_launch
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -91,12 +92,9 @@ def _ddl(conn, statement: str) -> None:
 
 @pytest.fixture
 def node_in_eu():
-    from provisa.core import process_region
-
-    was = process_region._region
-    process_region.bind_launch(_PLATFORM, requested="eu")
-    yield
-    process_region._region = was
+    with kept_launch() as bind:
+        bind(_PLATFORM, requested="eu")
+        yield
 
 
 class _Estate:
@@ -474,7 +472,7 @@ def no_regions_on_trino(docker_postgres, monkeypatch):
     from provisa.core import process_region
     from provisa.core.regions import DEFAULT_REGION
 
-    was = process_region._region
+    was = launch_state()
     process_region._region = DEFAULT_REGION
     monkeypatch.setenv("PROVISA_ENGINE", "trino")
     estate = _Estate(docker_postgres, shared=True)
@@ -491,7 +489,7 @@ def no_regions_on_trino(docker_postgres, monkeypatch):
     finally:
         conn.close()
     yield estate
-    process_region._region = was
+    restore_launch(was)
     conn = estate.trino()
     try:
         for org in (estate.org, estate.bystander):
