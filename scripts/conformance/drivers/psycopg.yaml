@@ -27,8 +27,6 @@ reasons:
     defect: assert [N, N, N, N, N, N, ...] == [N, N, N, N, N, N, ...]
   psycopg-errors-insufficientprivilege-v006-table:
     defect: 'psycopg.errors.InsufficientPrivilege: [V006] Table function ''…'' is not a governed relation'
-  psycopg-errors-internalerror:
-    defect: 'psycopg.errors.InternalError_: ''…'''
   assertionerror-assert-2:
     defect: 'AssertionError: assert (''…'',) == (''…'',)'
   assertionerror-b-error-portal-does-not-exist:
@@ -141,8 +139,6 @@ reasons:
     defect: 'Failed: DID NOT RAISE UnicodeEncodeError'
   failed-did-not-raise-databaseerror:
     defect: 'Failed: DID NOT RAISE DatabaseError'
-  pytest-pytestunhandledthreadexceptionwarning-exc:
-    defect: 'pytest.PytestUnhandledThreadExceptionWarning: Exception in thread Thread-N (do_execmany)'
   psycopg-errors-undefinedcolumn-binder-error-no-f:
     defect: 'psycopg.errors.UndefinedColumn: Binder Error: No function matches the given name and argument
       types ''…''. You might need '
@@ -397,7 +393,6 @@ expected:
   tests.pool.test_pool::test_grow[0-want_times1]: exceptiongroup-multiple-thread-exception-warning
   tests.pool.test_pool::test_grow[2-want_times0]: exceptiongroup-multiple-thread-exception-warning
   tests.pool.test_pool::test_intrans_rollback: psycopg-errors-featurenotsupported-create-table
-  tests.pool.test_pool::test_resize: assert-n-n-n-n-n-n-n-n-n-n-n-n
   tests.pool.test_pool::test_stats_check: psycopg-errors-internalerror-invalid-input-error
   tests.pool.test_pool_async::test_configure[asyncio]: assertionerror-assert
   tests.pool.test_pool_async::test_connect_check[asyncio-False]: psycopg-errors-internalerror-invalid-input-error
@@ -409,7 +404,6 @@ expected:
   tests.pool.test_pool_async::test_grow[asyncio-0-want_times1]: psycopg-errors-insufficientprivilege-v006-table
   tests.pool.test_pool_async::test_grow[asyncio-2-want_times0]: psycopg-errors-insufficientprivilege-v006-table
   tests.pool.test_pool_async::test_intrans_rollback[asyncio]: psycopg-errors-featurenotsupported-create-table
-  tests.pool.test_pool_async::test_resize[asyncio]: psycopg-errors-internalerror
   tests.pool.test_pool_async::test_stats_check[asyncio]: psycopg-errors-internalerror-invalid-input-error
   tests.pool.test_pool_common::test_check_connection[ConnectionPool-False]: psycopg-errors-internalerror-invalid-input-error
   tests.pool.test_pool_common::test_check_connection[ConnectionPool-True]: psycopg-errors-internalerror-invalid-input-error
@@ -948,8 +942,6 @@ expected:
   tests.test_cursor_common::test_executemany_badquery[asyncio-ClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common::test_executemany_badquery[asyncio-Cursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common::test_executemany_badquery[asyncio-RawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common::test_executemany_lock[asyncio-Cursor]: pytest-pytestunhandledthreadexceptionwarning-exc
-  tests.test_cursor_common::test_executemany_lock[asyncio-RawCursor]: pytest-pytestunhandledthreadexceptionwarning-exc
   tests.test_cursor_common::test_executemany_name[asyncio-ClientCursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-Cursor]: failed-on-setup-with
   tests.test_cursor_common::test_executemany_name[asyncio-RawCursor]: failed-on-setup-with
@@ -1032,8 +1024,6 @@ expected:
   tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncClientCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
   tests.test_cursor_common_async::test_executemany_badquery[asyncio-AsyncRawCursor-copy (select %s, %s) to stdout]: failed-did-not-raise-databaseerror
-  tests.test_cursor_common_async::test_executemany_lock[asyncio-AsyncCursor]: psycopg-errors-internalerror
-  tests.test_cursor_common_async::test_executemany_lock[asyncio-AsyncRawCursor]: psycopg-errors-internalerror
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncClientCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncCursor]: failed-on-setup-with
   tests.test_cursor_common_async::test_executemany_name[asyncio-AsyncRawCursor]: failed-on-setup-with
@@ -1425,7 +1415,6 @@ expected:
   tests.test_free_threading::test_concurrent_connection_update: failed-on-setup-with
   tests.test_free_threading::test_connection_finish_while_executing: failed-on-setup-with
   tests.test_free_threading::test_error_in_one_cursor_affects_all_cursors: failed-on-setup-with
-  tests.test_generators::test_cancel: assertionerror-assert-b-b
   tests.test_generators::test_pipeline_communicate_abort: failed-on-setup-with-assertionerror-b-error-drop
   tests.test_generators::test_pipeline_communicate_uniqviol: failed-on-setup-with-assertionerror-b-error-drop
   tests.test_notify::test_first_notify_not_lost[False]: psycopg-errors-featurenotsupported-listen-is-ref

@@ -337,10 +337,11 @@ def test_a_described_money_expression_is_sent_as_it_was_described():
 
 
 def test_a_dollar_amount_in_a_literal_is_no_placeholder():
+    from provisa.pgwire.client_statement import ClientStatement
     from provisa.pgwire.parameters import placeholder_oids
 
-    assert placeholder_oids("SELECT '$10'::money / 3") == []
-    assert placeholder_oids("SELECT $1::text, 'a''$2'") == [25]
+    assert placeholder_oids(ClientStatement("SELECT '$10'::money / 3")) == []
+    assert placeholder_oids(ClientStatement("SELECT $1::text, 'a''$2'")) == [25]
 
 
 @pytest.mark.parametrize(

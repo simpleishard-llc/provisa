@@ -39,6 +39,7 @@ from provisa.core.session_time_zone import (
 )
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 from provisa.pgwire import _pipeline
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.server import ProvisaConnection, ProvisaServer
 from provisa.pgwire.session_zone import SessionZone
 from provisa.transpiler.transpile import transpile_to_duckdb
@@ -248,7 +249,7 @@ def test_a_session_on_utc_tells_nothing(word):
 
 def test_a_zone_no_statement_names_can_be_told_to_nothing():
     zone = SessionZone()
-    zone.note("SELECT set_config('TimeZone', current_user, false)", False, False)
+    zone.note(ClientStatement("SELECT set_config('TimeZone', current_user, false)"), False, False)
     told = zone.statement_zone()
     assert told is not None and (told.name, told.offset, told.posix) == (None, None, None)
 

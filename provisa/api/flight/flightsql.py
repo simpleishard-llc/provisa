@@ -382,12 +382,13 @@ _PARAMETER_ARROW = {
 def parameter_schema(query: str) -> pa.Schema:
     """``query``'s parameters: one per ``$N`` placeholder, named for it and typed as pgwire's
     ParameterDescription types it."""
+    from provisa.pgwire.client_statement import ClientStatement
     from provisa.pgwire.parameters import placeholder_oids
 
     return pa.schema(
         [
             pa.field(f"${i}", _PARAMETER_ARROW[oid])
-            for i, oid in enumerate(placeholder_oids(query), 1)
+            for i, oid in enumerate(placeholder_oids(ClientStatement(query)), 1)
         ]
     )
 

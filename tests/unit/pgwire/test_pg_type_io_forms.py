@@ -276,7 +276,7 @@ def _zone_after(*statements: str, started: str | None = None) -> str | None:
         word = sql.split()[0].upper()
         opens = word == "BEGIN" or (in_block and word not in ("COMMIT", "ROLLBACK", "ABORT"))
         to_savepoint = sql.upper().startswith("ROLLBACK TO")
-        zone.note(sql, in_block, opens or to_savepoint)
+        zone.note(ClientStatement(sql), in_block, opens or to_savepoint)
         in_block = opens or to_savepoint
     return zone.current
 
@@ -334,22 +334,26 @@ def test_the_session_knows_its_zone(statements: list[str], want: str | None):
 )
 def test_a_bound_value_of_set_config_is_read_as_the_literal_would_be(sql, params, want):
     zone = SessionZone()
-    zone.note(sql, False, False, params)
+    zone.note(ClientStatement(sql), False, False, params)
     assert zone.current == want
 
 
 def test_set_local_of_a_bound_zone_ends_with_the_block():
     zone = SessionZone()
-    zone.note("BEGIN", False, True)
-    zone.note("SELECT set_config('TimeZone', $1, $2)", True, True, ["Asia/Tokyo", True])
+    zone.note(ClientStatement("BEGIN"), False, True)
+    zone.note(
+        ClientStatement("SELECT set_config('TimeZone', $1, $2)"), True, True, ["Asia/Tokyo", True]
+    )
     assert zone.current == "Asia/Tokyo"
-    zone.note("COMMIT", True, False)
+    zone.note(ClientStatement("COMMIT"), True, False)
     assert zone.current is None
 
 
 def test_a_bound_zone_postgresql_does_not_know_is_refused():
     with pytest.raises(PostgresError, match='invalid value for parameter "TimeZone"'):
-        SessionZone().note("SELECT set_config('TimeZone', $1, false)", False, False, ["Bad/One"])
+        SessionZone().note(
+            ClientStatement("SELECT set_config('TimeZone', $1, false)"), False, False, ["Bad/One"]
+        )
 
 
 def test_copy_of_such_a_form_is_refused_in_another_zone():
