@@ -3155,6 +3155,9 @@ CREATE TABLE IF NOT EXISTS replica_state (
         CHECK (build_state IN ('idle','requested','building','failed')),
     requested_at     TIMESTAMPTZ,
     requested_reason TEXT,          -- model | definition | hot | refresh | operator | read
+    -- REQ-2031: when a read first waited on this replica's coming build; awaited builds run
+    -- first, oldest wait first. Cleared when the build ends. NULL: no read waits on it.
+    awaited_at       TIMESTAMPTZ,
     build_started_at TIMESTAMPTZ,
     build_holder     TEXT,          -- host:pid of the process building it
     build_method     TEXT,          -- engine_statement | stream_batches
@@ -3196,6 +3199,7 @@ CREATE TABLE IF NOT EXISTS replica_state (
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_state TEXT NOT NULL DEFAULT 'idle' CONSTRAINT replica_state_build_state_check CHECK (build_state IN ('idle','requested','building','failed'));
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS requested_reason TEXT;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS awaited_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_started_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_holder TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_method TEXT;
