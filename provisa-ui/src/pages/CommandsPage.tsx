@@ -80,6 +80,7 @@ import {
   CODE_ENTERED,
   returnShapeOf,
   returnShapeText,
+  isSourceRead,
 } from "./commands/types";
 import { enteredCommandInput, enteredFieldsOf, enteredSourceInput } from "./commands/enteredCode";
 import { CommandFormFields } from "./commands/CommandFormFields";
@@ -652,6 +653,9 @@ export function CommandsPage() {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder={t("commandsPage.namePlaceholder")}
+                  // REQ-1986: a source read's name is its operation's, filled in when it is chosen.
+                  readOnly={isSourceRead(availableFunctions, form.functionName)}
+                  data-testid="command-name-input"
                 />
               </FormField>
             </FormIdentifiers>

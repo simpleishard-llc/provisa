@@ -29,6 +29,8 @@
     "cypherOverHttp": "Cypher via HTTP",
     "mvRefreshLoop": "MV-verversingslus",
     "stopped": "Gestopt",
-    "copyUrl": "URL kopiëren"
+    "copyUrl": "URL kopiëren",
+    "singleAdminTitle": "Slechts één platformbeheerder",
+    "singleAdminBody": "Als dat account onbereikbaar wordt, kan alleen een operator met toegang tot de host het beheer herstellen. Voeg een tweede toe: nodig die uit in de root-organisatie en wijs daar platform_admin toe."
   }
 }

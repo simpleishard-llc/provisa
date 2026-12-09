@@ -29,7 +29,6 @@ import os
 from provisa.federation.execution_auth import system_auth
 
 
-from provisa.core.schema_org import sources as _sources_t
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
 from provisa.core.config_location import config_path_str
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
@@ -1141,8 +1140,10 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
             _demo_pool = state.model_db
             if _demo_pool is not None:
                 async with _demo_pool.acquire() as _conn:
-                    await _conn.upsert(
-                        _sources_t,
+                    from provisa.core.repositories import source as _source_repo
+
+                    await _source_repo.save_row(
+                        _conn,
                         {
                             "id": "graphql-demo",
                             "type": "graphql_remote",
@@ -1157,7 +1158,6 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                                 "and animal assignment records managed by shelter operations"
                             ),
                         },
-                        index_elements=["id"],
                         update_columns=["path", "description"],
                     )
                     from provisa.core.repositories import domain as domain_repo

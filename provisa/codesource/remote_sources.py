@@ -155,19 +155,17 @@ def is_native(mapping: dict) -> bool:
 
 async def _save_mapping(source_id: str, mapping: dict) -> None:
     """Keep ``mapping`` as the source's, and rebuild what serves it."""
-    from sqlalchemy import update
 
     from provisa.api.admin.schema_helpers import _rebuild_schemas
     from provisa.api.admin.schema_mutation import _get_pool
     from provisa.codesource.source import forget
-    from provisa.core.schema_org import sources
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
-        result = await conn.execute_core(
-            update(sources).where(sources.c.id == source_id).values(mapping=mapping)
-        )
-    if (result.rowcount or 0) == 0:
+        from provisa.core.repositories import source as source_repo
+
+        changed = await source_repo.update_values(conn, source_id, {"mapping": mapping})
+    if changed == 0:
         raise RemoteRefused("not_found", f"There is no source {source_id!r}", source=source_id)
     forget(source_id)  # its workers and what was prepared for it go
     await _rebuild_schemas()

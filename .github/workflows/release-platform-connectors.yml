@@ -13,8 +13,10 @@
 #
 # One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
 # manual dry run of it. `version` is the release's tag; nothing here reads the pushed ref.
-# `publish` is false on a dry run: the connector's image is not built and the checkout's empty
-# block is uploaded as it is, so a dry run's packages carry the empty block.
+# Nothing here leaves the run, so no step waits on `publish`: a dry run builds the connector and
+# fills the block exactly as a release does (REQ-1989: the packaging dry run is the whole release
+# build, publishing nothing; 518's tag build 48242331380 failed in the block step a dry run had
+# skipped). The image's push is build-dmg.yml's publish-connector-image, gated on `publish`.
 #
 # The connector's image takes its CPython from the provisa-python-runtime wheel (REQ-2098), which
 # this same release publishes to PyPI only after every leg has passed (build-dmg.yml
@@ -87,21 +89,17 @@ jobs:
 
       # The connector's image carries provisa._encoders from the Linux wheel of this very version.
       - name: Stamp the version
-        if: inputs.publish
         run: |
           sed -i 's/^version = .*/version = "${{ steps.meta.outputs.py_version }}"/' pyproject.toml
           sed -i 's/"provisa-notebook==[^"]*"/"provisa-notebook==${{ steps.meta.outputs.py_version }}"/' pyproject.toml
 
       - name: Set up Python
-        if: inputs.publish
         uses: ./.github/actions/setup-python
 
       - name: Build the Linux wheel the image's encoders come from
-        if: inputs.publish
         run: docker build --platform linux/amd64 --target provisa-wheel --output type=local,dest=wheelhouse .
 
-      # The image's CPython: this run's provisa-python-runtime wheels, never PyPI's. Staged on a
-      # dry run too, so a dry run proves the artifact is there and every wheel is the pinned one.
+      # The image's CPython: this run's provisa-python-runtime wheels, never PyPI's.
       - name: Download this run's provisa-python-runtime wheels
         uses: actions/download-artifact@v4
         with:
@@ -114,11 +112,10 @@ jobs:
         run: python3 packaging/python-runtime/build_wheels.py index ${{ runner.temp }}/python-runtime-wheels ${{ runner.temp }}/python-runtime-index
 
       # Builds the connector's image to an OCI image layout and pushes nothing: the block names
-      # the digest its push will give (publish-connector-image pushes it). Only on publish.
+      # the digest its push will give (publish-connector-image pushes it, on publish only).
       # PIP_INDEX_URL is the only index pip is given here (pip_download_wheel names none): uv,
       # which installs the image's packages, reads its own settings, not pip's.
       - name: Build the Spark connector and fill the block
-        if: inputs.publish
         env:
           VERSION: ${{ inputs.version }}
           PROVISA_WHEELHOUSE: ${{ github.workspace }}/wheelhouse
@@ -133,7 +130,6 @@ jobs:
           uv run python scripts/fill_platform_connectors.py block.yaml
 
       - name: Keep the image for its push
-        if: inputs.publish
         uses: actions/upload-artifact@v4
         with:
           name: spark-connector-image

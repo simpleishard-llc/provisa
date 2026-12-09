@@ -137,8 +137,10 @@ class Capability(str, Enum):  # REQ-042, REQ-060
     # REQ-2219, OWNER KINDS: owning is a capability of its own, each scoped by the kind it owns
     # (provisa.entitlements.index.capability_scopes): a data product, a relationship, a domain (its
     # steward), a glossary term (named domain.term) and a judgment basis (named by its id).
+    # REQ-2342: and a metric (named metrics.<name>, its SQL address).
     DATA_PRODUCT_OWNER = "data_product_owner"
     RELATIONSHIP_OWNER = "relationship_owner"
+    METRIC_OWNER = "metric_owner"
     DOMAIN_STEWARD = "domain_steward"
     TERM_OWNER = "term_owner"
     JUDGMENT_BASIS_OWNER = "judgment_basis_owner"

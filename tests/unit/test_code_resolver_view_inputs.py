@@ -23,11 +23,12 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.mv.models import MVDefinition, MVStatus, TableIdentity
 from provisa.mv.readable_inputs import read_table_names
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_inputs import call_table_refs, read_tables, resolve_view_inputs
+from provisa.mv.view_inputs import call_table_refs, read_tables, resolve_view_inputs, view_refs
 
 _MATCH = {
     "name": "match_stores",
@@ -111,3 +112,12 @@ def test_a_table_argument_that_is_not_a_written_table_name_is_refused_naming_the
     sql = "SELECT * FROM match_stores(t.name, 5.0, 'geo.regions') AS m, retail.stores t"
     with pytest.raises(ValueError, match="match_stores: its table argument 'stores'"):
         call_table_refs(sql, _COMMANDS)
+
+
+def test_a_view_is_read_from_the_tree_schema_rebuild_lowered_it_to():
+    """REQ-913: what a view reads is taken from the tree it keeps, never from its SQL's text again."""
+    view = _view()
+    lowered = sqlglot.parse_one("SELECT s.id FROM retail.stores AS s", read="postgres")
+    view.lower(lowered)
+    assert view.tree is lowered
+    assert view_refs(view, _COMMANDS) == [("retail", "stores")]

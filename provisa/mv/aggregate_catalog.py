@@ -45,14 +45,11 @@ view's dimension values as over the table's.
 from __future__ import annotations
 
 import logging
+import weakref
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
-
-from provisa.compiler.view_expand import parsed_view
 
 if TYPE_CHECKING:
     from provisa.mv.models import MVDefinition
@@ -109,14 +106,22 @@ def _single_table_select(tree: Any) -> exp.Table | None:
     return tables[0]
 
 
-@lru_cache(maxsize=1024)
-def derive_shape(sql: str) -> AggregateShape | None:
-    """What the view defined by ``sql`` (its catalog-physical SQL) pre-aggregates, or None when
-    it is not a single-table ``GROUP BY`` of storable measures."""
-    try:
-        tree = parsed_view(sql)
-    except (SqlglotError, RecursionError):
-        return None
+#: Each view tree's shape, kept while the tree is (a view keeps its tree until its SQL changes).
+_SHAPES: weakref.WeakKeyDictionary[exp.Expr, AggregateShape | None] = weakref.WeakKeyDictionary()
+
+
+def shape_of(mv: MVDefinition) -> AggregateShape | None:  # REQ-882, REQ-913
+    """What ``mv`` pre-aggregates (:func:`derive_shape`), read from its tree, worked out once per
+    tree."""
+    tree = mv.tree
+    if tree not in _SHAPES:
+        _SHAPES[tree] = derive_shape(tree)
+    return _SHAPES[tree]
+
+
+def derive_shape(tree: exp.Expr) -> AggregateShape | None:
+    """What the view whose catalog-physical plan is ``tree`` pre-aggregates, or None when it is
+    not a single-table ``GROUP BY`` of storable measures. ``tree`` is read and never changed."""
     table = _single_table_select(tree)
     if table is None or not table.catalog:
         return None
@@ -241,7 +246,7 @@ def rewrite_aggregate_query(
     for mv in fresh_mvs:
         if not mv.sql or mv.join_pattern is not None:
             continue
-        shape = derive_shape(mv.sql)
+        shape = shape_of(mv)
         if shape is None or shape.relation != relation:
             continue
         rewritten = rewrite_over(statement, relation, shape, mv.stored_table())

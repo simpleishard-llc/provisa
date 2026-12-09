@@ -42,6 +42,7 @@ const METRICS: Metric[] = [
     term: null,
     dimensions: ["customers.region"],
     domains: ["sales"],
+    owners: [],
   },
 ];
 

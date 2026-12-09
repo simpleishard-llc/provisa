@@ -68,6 +68,18 @@
     "relationshipsScheduledNone": "As verificações agendadas ainda não foram executadas",
     "entitiesTitle": "Entidades",
     "entitiesResolved": "Resolvidas entre fontes",
-    "entitiesKeyed": "Com chave de uma fonte autoritativa"
+    "entitiesKeyed": "Com chave de uma fonte autoritativa",
+    "coverageTitle": "Cobertura da ontologia",
+    "coveragePercent": "Colunas cobertas",
+    "coverageNone": "Não há colunas a cobrir",
+    "coverageTarget": "Meta: {{target}}%",
+    "coverageHelp": "Mais é melhor. Uma coluna descrita não coberta depende apenas da sua descrição; uma coluna não modelada não conta em nenhuma das partes.",
+    "coverageCovered": "Cobertas",
+    "coverageProvisional": "Provisórias (termos em rascunho)",
+    "coverageNotModeled": "Não modeladas",
+    "coverageUncoveredDescribed": "Não cobertas, descritas",
+    "coverageUncoveredUndescribed": "Não cobertas, sem descrição",
+    "coverageDescribed": "descrita",
+    "coverageUndescribed": "sem descrição"
   }
 }

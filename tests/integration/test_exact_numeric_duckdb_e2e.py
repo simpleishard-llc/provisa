@@ -19,6 +19,7 @@ Postgres; no docker.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import tempfile
 from decimal import Decimal
 from types import SimpleNamespace
@@ -98,7 +99,7 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     sql = f'SELECT "e"."amount" FROM "{catalog}"."{schema}"."{table}" AS "e" WHERE "e"."id" = 1'
 
     # The attached scan alone: the value a double holds, not the one PostgreSQL holds.
-    (scanned,) = (await rt.run(sql)).rows
+    (scanned,) = (await rt.run(duck(sql))).rows
     assert Decimal(str(scanned[0])) != _VALUE
 
     wide = {(catalog, schema, table): WideTable(("id", "amount"), {"amount": typing.data_type})}
@@ -106,7 +107,7 @@ async def test_an_unsized_numeric_reads_back_exactly_on_duckdb(pg, tmp_path):
     exact_sql = written(
         exact_numeric_reads(sqlglot.parse_one(sql, read="duckdb"), wide, rt.remote_table), "duckdb"
     )
-    (exact,) = (await rt.run(exact_sql)).rows
+    (exact,) = (await rt.run(duck(exact_sql))).rows
     assert exact[0] == _VALUE
-    (exact_sync,) = rt.run_sync(exact_sql).rows
+    (exact_sync,) = rt.run_sync(duck(exact_sql)).rows
     assert exact_sync[0] == _VALUE

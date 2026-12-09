@@ -13,7 +13,7 @@
 
 import { useTranslation } from "react-i18next";
 import { Badge, Group } from "@mantine/core";
-import { Box, Eye, Lightbulb, PencilLine, Tag, type LucideIcon } from "lucide-react";
+import { Box, Eye, Lightbulb, Tag, type LucideIcon } from "lucide-react";
 import {
   termRole,
   type GlossaryTermSummary,
@@ -71,7 +71,6 @@ function IconChip({
 export function TermStatusBadge({
   status,
   testId,
-  iconOnly = false,
   draftHelp,
 }: {
   status: TermStatus;
@@ -79,21 +78,8 @@ export function TermStatusBadge({
   /** What a draft's tip says in place of the general draft help (the term's panel: which test it
    * still fails). */
   draftHelp?: string;
-  /** A draft as its icon alone (the term list); other statuses keep their word. */
-  iconOnly?: boolean;
 }) {
   const { t } = useTranslation();
-  if (iconOnly && status === "draft")
-    return (
-      <IconChip
-        icon={PencilLine}
-        colour="gray"
-        word={t("glossaryTab.status_draft")}
-        help={t("glossaryTab.draftHelp")}
-        testId={testId}
-        data={{ "data-status": status }}
-      />
-    );
   return (
     <StatusBadge
       status={status}
@@ -189,8 +175,9 @@ export function TermRoleBadge({
   );
 }
 
-/** A term's badges in the term list: its role, then its status (an approved term is the ordinary
- * case, so the list marks the others), its grounding (a Concept only), then its column count. */
+/** A term's badges in the term list: its role, then its status when deprecated or retired (approved
+ * is the ordinary case and draft is shown only where sought), its grounding (a Concept only), then
+ * its column count. */
 export function TermListBadges({ term }: { term: GlossaryTermSummary }) {
   const { t } = useTranslation();
   return (
@@ -210,8 +197,11 @@ export function TermListBadges({ term }: { term: GlossaryTermSummary }) {
           testId={`glossary-review-${term.id}`}
         />
       )}
-      {term.status !== "approved" && (
-        <TermStatusBadge status={term.status} testId={`glossary-status-${term.id}`} iconOnly />
+      {/* REQ-1387 (amended 2026-12-07, COVERAGE STATES): draft status is shown only where it is
+          sought -- the counts, the To review filter and the term's own Status line -- so a list
+          row carries no Draft badge; a deprecated or retired term keeps its word. */}
+      {(term.status === "deprecated" || term.status === "retired") && (
+        <TermStatusBadge status={term.status} testId={`glossary-status-${term.id}`} />
       )}
       {/* A Class or Property is bound to a table or column, so it is always grounded and the symbol
           would repeat its role: only a Concept shows it. */}

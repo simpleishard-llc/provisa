@@ -857,6 +857,8 @@ export interface Metric {
   // REQ-1319 (amended 2026-12-04): its domains, derived by the server from the tables it reads and
   // through the metrics it references, theirs; never declared.
   domains: string[];
+  // REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
+  owners: string[];
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).

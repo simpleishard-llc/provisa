@@ -29,6 +29,7 @@ both (``core.glossary.agent_view``).
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
 from provisa.core.class_identifiers import projected_keys, table_identifiers
+from provisa.core.column_lineage import traced_columns
 from provisa.core.ontology_exclusion import (
     excluded_columns,
     table_tagged,
@@ -76,6 +77,7 @@ from provisa.core.models import Cardinality
 from provisa.core.repositories import identity
 from provisa.core.repositories.integrity import Dependent, ObjectRef, guard, remove_parts
 from provisa.core.schema_org import (
+    entities,
     glossary_term_domains,
     glossary_term_edges,
     glossary_term_experts,
@@ -853,6 +855,33 @@ async def refuse_excluded_table(conn: "Connection", table_id: int) -> None:
     raise TableExcludedFromOntology(_address(table), table.domain_id)
 
 
+async def lineage_terms(conn: "Connection", table_id: int) -> dict[str, int]:
+    """REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): each column of ``table_id`` that traces
+    by lineage (:func:`provisa.core.column_lineage.traced_columns`) to a column already grounded
+    elsewhere, with the term that column grounds: a registered column's ref, or, for a column
+    reading an entity's hub, the entity's term. Non-empty means the table proposes no new term."""
+    out: dict[str, int] = {}
+    for column, trace in (await traced_columns(conn, table_id)).items():
+        if trace.hub_of is not None:
+            term_id = (
+                await conn.execute_core(
+                    select(entities.c.term_id).where(entities.c.name == trace.hub_of)
+                )
+            ).scalar_one()
+        else:
+            term_id = (
+                await conn.execute_core(
+                    select(glossary_term_refs.c.term_id).where(
+                        glossary_term_refs.c.table_id == trace.table_id,
+                        glossary_term_refs.c.column_name == trace.column,
+                    )
+                )
+            ).scalar_one_or_none()
+        if term_id is not None:
+            out[column] = term_id
+    return out
+
+
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
     """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
     concept's draft Class on its own sync (REQ-2141)."""
@@ -893,6 +922,11 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     if await excluded_from_ontology(conn, table_id):
         return None
     held = await _derivation_target(conn, concept, domain)
+    # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
+    # already grounded proposes no new term: it joins its concept's Class when there is one
+    # (dim_pet the "pet" of pets), and is left with none otherwise.
+    if held is None and await lineage_terms(conn, table_id):
+        return None
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)
     elif await _non_key_refs(
@@ -970,7 +1004,11 @@ async def rehome_keys(
     graph = await _load_graph(conn)
     left: set[int] = set()
     for table_id in sorted(tables):
-        targets = await _class_targets(conn, table_id)
+        # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a traced column's ref is its source's.
+        targets = {
+            **await _class_targets(conn, table_id),
+            **await lineage_terms(conn, table_id),
+        }
         soft = await _soft_identifiers(conn, table_id)
         rows = (
             await conn.execute_core(
@@ -1083,6 +1121,13 @@ async def sync_table_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
+    # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table whose columns trace by lineage
+    # to columns already grounded proposes no new term. Each traced column's ref is on the term its
+    # source column grounds; a column that traces to nothing holds no ref. Only a table with no
+    # traceable source derives terms below.
+    lineage = await lineage_terms(conn, table_id) if columns else {}
+    if lineage:
+        columns = [c for c in columns if c[0] in lineage]
     current = {physical for physical, _ in columns}
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1098,7 +1143,7 @@ async def sync_table_refs(
     if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
-    targets = await _class_targets(conn, table_id)
+    targets = {**await _class_targets(conn, table_id), **lineage}
     soft = await _soft_identifiers(conn, table_id)
     graph = await _load_graph(conn) if existing else None
     for physical, business in columns:
@@ -4252,6 +4297,55 @@ async def vocabulary_refs(  # REQ-2135, REQ-2141
         if r.term_id in names:
             column_terms.setdefault((r.table_id, r.column_name), []).append(names[r.term_id])
     return table_terms, {k: sorted(v) for k, v in column_terms.items()}
+
+
+async def object_key_targets(  # REQ-2163
+    conn: "Connection",
+) -> tuple[set[str], dict[tuple[int, str], list[int]]]:
+    """The terms the ontology states an owl:ObjectProperty, by name, and each (table id, column)
+    one binds, with the tables it is a many-to-one key to whose rows a Class types: the tables
+    whose instances its values name (REQ-2163, amended 2026-12-09: such a term is an object
+    property everywhere). Read from ontology._axioms, so SPARQL's vocabulary and the axioms keep
+    the one rule that makes a term an object property."""
+    from sqlalchemy import text
+
+    from provisa.sparql_query.vocabulary import OWL, RDF_TYPE
+
+    found = await conn.execute_core(
+        text(
+            "SELECT DISTINCT subject_term_id, subject FROM _axioms_ontology "
+            "WHERE predicate = :predicate AND object_iri = :kind"
+        ).bindparams(predicate=RDF_TYPE, kind=f"{OWL}ObjectProperty")
+    )
+    names = {r.subject_term_id: r.subject for r in found.fetchall()}
+    target = registered_tables.alias("target")
+    rows = (
+        await conn.execute_core(
+            select(
+                glossary_term_refs.c.table_id,
+                glossary_term_refs.c.column_name,
+                relationships.c.target_table_id,
+            )
+            .join(
+                relationships,
+                and_(
+                    relationships.c.source_table_id == glossary_term_refs.c.table_id,
+                    relationships.c.source_column == glossary_term_refs.c.column_name,
+                ),
+            )
+            .join(target, target.c.id == relationships.c.target_table_id)
+            .where(
+                glossary_term_refs.c.term_id.in_(list(names)),
+                relationships.c.cardinality == "many-to-one",
+                relationships.c.via_table_id.is_(None),
+                target.c.class_term_id.is_not(None),
+            )
+        )
+    ).fetchall()
+    targets: dict[tuple[int, str], set[int]] = {}
+    for r in rows:
+        targets.setdefault((r.table_id, r.column_name), set()).add(r.target_table_id)
+    return set(names.values()), {k: sorted(v) for k, v in targets.items()}
 
 
 # ---------------------------------------------------------------------------

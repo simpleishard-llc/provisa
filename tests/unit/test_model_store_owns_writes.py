@@ -27,7 +27,7 @@ How a write is found, in every ``.py`` under ``provisa/`` outside the model stor
   schema prefix — a docstring excepted.
 """
 
-# Requirements: REQ-1919, REQ-2248
+# Requirements: REQ-1919, REQ-2248, REQ-2308
 
 from __future__ import annotations
 
@@ -45,11 +45,14 @@ _ALL = {"delete", "insert", "update"}
 # model table -> the operations only the model store may perform on it.
 CONVERTED: dict[str, set[str]] = {
     "roles": _ALL,
-    # update: the ops steward write in api/startup_seed.py is still outside (steward writes are
-    # another job's).
-    "domains": {"delete", "insert"},
-    "registered_tables": {"delete"},
-    "sources": {"delete"},
+    "domains": _ALL,
+    # REQ-2308: tables and sources insert and update, columns (their masks included), row rules
+    # and column rules.
+    "registered_tables": _ALL,
+    "sources": _ALL,
+    "table_columns": _ALL,
+    "rls_rules": _ALL,
+    "column_rules": _ALL,
     "relationships": _ALL,
     "metrics": _ALL,
     "tracked_functions": _ALL,
@@ -113,7 +116,35 @@ def _names_bound_to(tree: ast.AST, table: str) -> set[str]:
                     imported = imported or a.asname is None
     if imported or not _binds_locally(tree, table):
         names.add(table)
-    return names
+    # A local alias: ``rt = registered_tables``, ``t = rls_rules if row else write_grants``.
+    while True:
+        aliases = {
+            target.id
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Assign)
+            and any(_refers_to(value, names, table) for value in _alternatives(node.value))
+            for target in node.targets
+            if isinstance(target, ast.Name)
+        } - names
+        if not aliases:
+            return names
+        names |= aliases
+
+
+def _alternatives(node: ast.AST) -> list[ast.AST]:
+    """What an assigned value can be: each branch of a conditional expression."""
+    if isinstance(node, ast.IfExp):
+        return [*_alternatives(node.body), *_alternatives(node.orelse)]
+    return [node]
+
+
+def _refers_to(node: ast.AST, names: set[str], table: str) -> bool:
+    return (isinstance(node, ast.Name) and node.id in names) or (
+        isinstance(node, ast.Attribute)
+        and node.attr == table
+        and isinstance(node.value, ast.Name)
+        and node.value.id in _SCHEMA_MODULES
+    )
 
 
 _SCHEMA_MODULES = {"schema_org", "schema_admin"}
@@ -212,6 +243,10 @@ def writes_in(source: str, table: str) -> list[tuple[int, str]]:
         ("await conn.bulk_copy(roles, rows)", [(1, "insert")]),
         ("q = 'UPDATE roles SET capabilities = 1'", [(1, "update")]),
         ("q = 'UPDATE roles t SET capabilities = 1'", [(1, "update")]),
+        # through a local alias
+        ("r = roles\nawait conn.execute_core(update(r).values(x=1))", [(2, "update")]),
+        ("t = roles if a else other\nawait conn.execute_core(_delete(t))", [(2, "delete")]),
+        ("t = schema_org.roles\nawait conn.execute_core_many(_insert(t), rows)", [(2, "insert")]),
         # not writes to the table
         ("rows = await conn.execute_core(select(roles))", []),
         ("x = debug_trace_hint_roles.delete()", []),

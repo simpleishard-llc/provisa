@@ -53,14 +53,21 @@ def test_a_healthy_report_reads_config_stamps_bound_to_the_deployment_org(monkey
     async def _no_nodes(_db):
         return []
 
+    async def _warnings(_state):
+        # REQ-2291: the deployment's standing warnings are read bound to the deployment org too.
+        seen.append(current_org.get(None))
+        return []
+
     monkeypatch.setattr("provisa.api.model_reload.health", _config_health)
     monkeypatch.setattr("provisa.core.platform_state.nodes.live", _no_nodes)
+    monkeypatch.setattr(health_report_mod, "deployment_warnings", _warnings)
     state = SimpleNamespace(org_id="deploy", tenant_db=_Db(), platform_state_db=object())
 
     report = asyncio.run(health_report_mod.health_report(state))
 
     assert report["dependencies"]["postgres"] == "ok"
-    assert seen == ["deploy"]
+    assert report["warnings"] == []
+    assert seen == ["deploy", "deploy"]
     assert current_org.get(None) is None
 
 

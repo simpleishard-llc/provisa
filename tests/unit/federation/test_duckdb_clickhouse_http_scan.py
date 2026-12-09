@@ -19,6 +19,7 @@ port on purpose.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -29,9 +30,9 @@ import pytest
 from provisa.federation.clickhouse_http_scan import (
     ClickHouseRelation,
     ClickHouseScanError,
-    rewrite,
     secret_ddl,
 )
+from tests.sql_text import clickhouse_rewrite as rewrite
 
 _KEY = ("bench_clickhouse", "default", "order_events")
 _REL = ClickHouseRelation(
@@ -298,9 +299,9 @@ async def test_failed_live_read_raises():
     rt = _runtime_with_relation("http://127.0.0.1:1")  # closed port
     try:
         with pytest.raises(duckdb.Error):
-            await rt.run(f"SELECT e.order_id FROM {_PHYS} AS e WHERE e.order_id = $1", [1])
+            await rt.run(duck(f"SELECT e.order_id FROM {_PHYS} AS e WHERE e.order_id = $1", [1]))
         with pytest.raises(duckdb.Error):
-            rt.run_arrow(f"SELECT e.order_id FROM {_PHYS} AS e")
+            rt.run_arrow(duck(f"SELECT e.order_id FROM {_PHYS} AS e"))
     finally:
         rt.close()
 

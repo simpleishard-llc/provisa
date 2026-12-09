@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "निर्धारित जाँचें अभी तक नहीं चली हैं",
     "entitiesTitle": "इकाइयाँ",
     "entitiesResolved": "स्रोतों में हल की गईं",
-    "entitiesKeyed": "एक प्रामाणिक स्रोत द्वारा कुंजीबद्ध"
+    "entitiesKeyed": "एक प्रामाणिक स्रोत द्वारा कुंजीबद्ध",
+    "coverageTitle": "ऑन्टोलॉजी कवरेज",
+    "coveragePercent": "कवर किए गए कॉलम",
+    "coverageNone": "कवर करने के लिए कोई कॉलम नहीं",
+    "coverageTarget": "लक्ष्य: {{target}}%",
+    "coverageHelp": "अधिक बेहतर है। बिना कवर का वर्णित कॉलम केवल अपने विवरण पर निर्भर करता है; मॉडल न किया गया कॉलम किसी भी भाग में नहीं गिना जाता।",
+    "coverageCovered": "कवर किए गए",
+    "coverageProvisional": "अस्थायी (ड्राफ़्ट शब्द)",
+    "coverageNotModeled": "मॉडल नहीं किए गए",
+    "coverageUncoveredDescribed": "कवर नहीं, वर्णित",
+    "coverageUncoveredUndescribed": "कवर नहीं, अवर्णित",
+    "coverageDescribed": "वर्णित",
+    "coverageUndescribed": "अवर्णित"
   }
 }

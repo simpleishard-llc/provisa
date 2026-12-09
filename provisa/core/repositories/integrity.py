@@ -215,6 +215,8 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("domains", "parent_domain_id", "domain", "domain", "id"),
     # REQ-2189: a domain's place in a saved ERD layout goes with it.
     _part("erd_layout_domains", "domain_id", "domain"),
+    # REQ-1375: a domain's tags (technical among them) go with it.
+    _part("tag_assignments", "domain_id", "domain"),
     # --- to a source ---------------------------------------------------------------------------
     _dep("registered_tables", "source_id", "source", "table", "id"),
     # REQ-1934: a table's Data Profiler membership.

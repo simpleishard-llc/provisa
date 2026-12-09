@@ -390,7 +390,11 @@ def test_grounding_and_column_types_come_from_the_model_s_own_references():
     lm = _model()
     person_id = lm.nodes["Person"].table_id
     grounding = grounding_from_refs(
-        lm, {person_id: "Employee", 99999: "Ghost"}, {(person_id, "name"): ["Legal name"]}
+        lm,
+        {person_id: "Employee", 99999: "Ghost"},
+        {(person_id, "name"): ["Legal name"]},
+        set(),
+        {},
     )
     assert grounding.class_terms == {"Person": "Employee"}
     assert grounding.property_terms == {("Person", "name"): ("Legal name",)}
