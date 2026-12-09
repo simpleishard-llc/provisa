@@ -49,16 +49,26 @@ def compile_view_sql_to_physical(sql: str, ctx) -> str:
 
 
 def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
-    """Rewrite every custom-SQL MV's semantic SQL to a physical plan in place.
+    """Lower every custom-SQL MV's semantic SQL to a physical plan in place, keeping the plan's
+    tree on the view (``MVDefinition.lower``) as its readers' form of it (REQ-913).
 
     Materialized user-view MVs carry semantic SQL (set in _register_user_views_in_state);
     their refresh executes mv.sql straight at the federation engine, which only knows
     physical catalogs. Without this compile the refresh fails with "schema <domain> does
     not exist". Join-pattern MVs (sql is None) are untouched — they build SQL at refresh.
+    The lowering is idempotent on an already-physical plan.
     """
     for mv in mv_registry.all():
         if mv.sql:
-            mv.sql = compile_view_sql_to_physical(mv.sql, ctx)
+            lower_mv_to_physical(mv, ctx)
+
+
+def lower_mv_to_physical(mv, ctx) -> None:
+    """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
+    (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again."""
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+
+    mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
 
 
 async def _reconcile_live_engine(conn: "Connection") -> None:  # REQ-565, REQ-813
@@ -378,9 +388,10 @@ async def _register_user_views_in_state(
                             f"view {_mv_id} is registered but no model-wide view context exists to "
                             "lower its SQL against"
                         )
-                    _existing.sql = compile_view_sql_to_physical(_semantic_sql, state.view_context)
-                    _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
+                    _existing.sql = _semantic_sql
+                    lower_mv_to_physical(_existing, state.view_context)
+                    _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.region = _vr.get("region")  # REQ-1921
                     _existing.read_tables = read_table_names(_semantic_sql, state.tracked_functions)
                     _existing.preprocess = _vr.get("mv_preprocess")  # REQ-957

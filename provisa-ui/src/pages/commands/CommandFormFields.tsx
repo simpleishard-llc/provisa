@@ -36,6 +36,7 @@ import {
   isSnowflakeOperation,
   CODE_ENTERED,
   argumentsText,
+  isSourceRead,
 } from "./types";
 import type { FormState } from "./types";
 import { ColumnGovernanceFields } from "./ColumnGovernanceFields";
@@ -288,7 +289,14 @@ export function CommandFormFields({
                             label: f.comment ? `${f.name} — ${f.comment}` : f.name,
                           }))}
                           value={form.functionName || null}
-                          onChange={(val) => setForm({ ...form, functionName: val ?? "" })}
+                          onChange={(val) =>
+                            setForm({
+                              ...form,
+                              functionName: val ?? "",
+                              // REQ-1986: a source read is named as its operation.
+                              ...(isSourceRead(availableFunctions, val) ? { name: val ?? "" } : {}),
+                            })
+                          }
                           disabled={loadingFunctions}
                           placeholder={
                             loadingFunctions

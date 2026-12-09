@@ -490,7 +490,8 @@ def test_the_connector_block_takes_the_runtime_from_this_runs_wheels_never_pypi(
     assert "if" not in steps[index]
     assert wheels in steps[index]["run"]
     [connector] = [i for i, s in enumerate(steps) if "provisa connector build" in str(s.get("run"))]
-    assert steps[connector]["if"] == "inputs.publish"
+    # REQ-1989: built on a dry run too, exactly as on a release (518's tag build 48242331380).
+    assert "if" not in steps[connector]
     assert download < index < connector
     env = steps[connector]["env"]
     # `build_wheels.py index <wheels> <served>`: the paths are the runner's temp directory's.

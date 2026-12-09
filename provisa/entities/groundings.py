@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import select
 
+from provisa.core.column_lineage import hubs_read
 from provisa.core.schema_org import (
     entities,
     entity_groundings,
@@ -318,11 +319,31 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is left out of
     # entity analysis entirely: its columns are no grounding any entity reads or lists.
     needing = await tables_needing_parameters(conn, sorted({r.table_id for r in rows}))
+    own_hub = await _own_hub_terms(conn, {r.table_id for r in rows})
     return [
         _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
         for r in rows
-        if r.table_id not in needing
+        if r.table_id not in needing and r.term_id not in own_hub.get(r.table_id, set())
     ]
+
+
+async def _own_hub_terms(conn: "Connection", table_ids: "set[int]") -> dict[int, set[int]]:
+    """REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): for each of ``table_ids`` whose columns
+    trace by lineage to an entity's hub (:func:`provisa.core.column_lineage.hubs_read`), the terms
+    of those entities. A hub is built from its entity's groundings, so a ref it carries is never
+    evidence for its own entity."""
+    out: dict[int, set[int]] = {}
+    for table_id in sorted(table_ids):
+        names = await hubs_read(conn, table_id)
+        if names:
+            out[table_id] = set(
+                (
+                    await conn.execute_core(
+                        select(entities.c.term_id).where(entities.c.name.in_(sorted(names)))
+                    )
+                ).scalars()
+            )
+    return out
 
 
 def _withdrawn_unconfirmed(row: dict) -> dict:
