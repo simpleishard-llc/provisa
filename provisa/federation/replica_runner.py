@@ -389,14 +389,15 @@ class ReplicaRunner:
         """Claim one build: the engine's slot, a replica's lock and row, its source's permit."""
         now = datetime.now(UTC)
         async with self._db.acquire() as conn:
-            keys = await build_state.candidates(
+            awaited, rest = await build_state.awaited_first(
                 conn, now=now, limit=_CANDIDATES_PER_PASS, retry=self._retry()
             )
-        if not keys:
+        if not awaited and not rest:
             return None
-        # Every runner sees the same oldest candidates; a shuffle keeps them from all trying
-        # the same one first.
-        random.shuffle(keys)
+        # REQ-2031: a build a read waits on is tried first, oldest wait first. Every runner sees
+        # the same oldest of the rest; a shuffle keeps them from all trying the same one first.
+        random.shuffle(rest)
+        keys = awaited + rest
         claim = self._locks.claim()
         job: _Job | None = None
         try:
