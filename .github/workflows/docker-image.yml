@@ -11,6 +11,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      # REQ-2006: a dispatch with publish pushes its commit's demo image as provisa-demo:<sha>, as a
+      # main push does, so a patch branch (a release plus carried fixes) can be deployed to
+      # cloud.provisa.dev, whose deploy pulls the image of the commit it deploys. Off by default:
+      # a dispatch on a release branch builds and opens the image without a push.
+      publish:
+        description: Push this commit's demo image to GHCR as provisa-demo:<sha>.
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -129,10 +138,10 @@ jobs:
 
       # REQ-2006: the demo image of each commit built on main, published beside the release's
       # images as provisa-demo:<commit sha>; a deploy of that commit to cloud.provisa.dev pulls it
-      # onto the sandbox VM (scripts/deploy-cloud.sh push_demo_image). A dispatch on a release
-      # branch builds and opens it without a push.
+      # onto the sandbox VM (scripts/deploy-cloud.sh push_demo_image). A dispatch builds and opens
+      # it without a push unless its publish input is set.
       - name: Log in to GHCR
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -140,7 +149,7 @@ jobs:
           password: ${{ secrets.GHCR }}
 
       - name: Publish this commit's demo image
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: (github.event_name == 'push' && github.ref == 'refs/heads/main') || (github.event_name == 'workflow_dispatch' && inputs.publish)
         run: |
           set -euo pipefail
           docker tag provisa/provisa-demo:ci "ghcr.io/simpleishard-llc/provisa-demo:$GITHUB_SHA"
