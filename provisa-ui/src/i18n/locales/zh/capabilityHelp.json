@@ -44,6 +44,7 @@
     "no_aggregations": "取消此角色的聚合查询。",
     "data_residency": "针对所列区域，设置表、来源或物化视图的数据所在位置。",
     "notHeldByParent": "此角色的任何父角色都不持有此能力。",
-    "domainNotHeldByParent": "此角色的任何父角色都无法访问此域。"
+    "domainNotHeldByParent": "此角色的任何父角色都无法访问此域。",
+    "metric_owner": "拥有指标：在同时拥有其读取的每个域的编辑权限时，编辑或停用它们，并移交所有权。"
   }
 }

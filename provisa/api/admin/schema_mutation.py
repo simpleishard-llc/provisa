@@ -617,6 +617,15 @@ def _owner_refusal(refused: Any, kind: str, object_id: str) -> MutationResult:
     return MutationResult(success=False, message=str(refused), code=refused.code, params=params)
 
 
+def _metric_edit_refusal(refused: Any) -> MutationResult:
+    """An edit or retirement of a metric refused by name, nothing written: the caller is neither
+    an org admin nor one of its owners (REQ-2342, ``entitlements.owners.MetricEditRefused``)."""
+    params = {"metric": refused.name}
+    if refused.user_id is not None:
+        params["user"] = refused.user_id
+    return MutationResult(success=False, message=str(refused), code=refused.code, params=params)
+
+
 def _changer(info: StrawberryInfo) -> Any:
     """Who saves an Owner or Steward field, as REQ-2219 (amended 2026-11-23) reads them: the
     person, and whether they are an org admin (org_settings; dev mode holds it, as every gate
@@ -1288,7 +1297,16 @@ async def _save_metric(
         metric_domains,
         require_domains,
     )
+    from provisa.entitlements.owners import (
+        MetricEditRefused,
+        OwnerChangeRefused,
+        OwnerRefused,
+        require_may_edit_metric,
+        save_metric_owners,
+    )
 
+    changer = _changer(info)
+    owners_changed: set[str] = set()
     pool = await _get_pool()
     try:
         async with pool.acquire() as conn:
@@ -1313,8 +1331,13 @@ async def _save_metric(
                     code="schema.metric_not_found",
                     params={"metric": input.name},
                 )
-            require_domains(info, reads | (replaced or set()))
+            # REQ-2342: an org admin edits any metric; anyone else needs the edit right in every
+            # domain it reads and, to change one that exists, to be one of its owners: ownership
+            # adds to the domain right, never bypasses it.
+            if not (changer.org_admin and not creating):
+                require_domains(info, reads | (replaced or set()))
             if not creating:
+                await require_may_edit_metric(cast("Connection", conn), input.name, changer)
                 stored = await metric_repo.get(cast("Connection", conn), input.name)
                 assert stored is not None  # replaced is not None: the metric exists
                 # REQ-1320: from_fact is server-owned -- only a fact's registration sets it, and
@@ -1324,7 +1347,19 @@ async def _save_metric(
                 if named is None:
                     kept["visible_to"] = list(stored["visible_to"])
                 model = model.model_copy(update=kept)
-            await metric_repo.upsert(cast("Connection", conn), model)
+            async with cast("Connection", conn).transaction():
+                await metric_repo.upsert(cast("Connection", conn), model)
+                # REQ-2342: the Owner field names people; saving writes or ends their
+                # metric_owner rows naming it. Only an org admin or a current owner changes it.
+                owners_changed = await save_metric_owners(
+                    cast("Connection", conn),
+                    input.name,
+                    input.owners,
+                    changer=changer,
+                    set_by=changer.user_id,
+                )
+            if owners_changed:
+                await _reload_owner_rows(cast("Connection", conn), owners_changed)
             # REQ-1318: every registered view whose view_metrics spec references this
             # metric regenerates its stored view_sql against the UPDATED definition.
             # Free-hand view_sql born from inline metric() calls carries no stored
@@ -1332,6 +1367,10 @@ async def _save_metric(
             from provisa.api.admin._metric_views import regenerate_metric_views
 
             regenerated = await regenerate_metric_views(cast("Connection", conn), input.name)
+    except MetricEditRefused as refused:  # REQ-2342
+        return _metric_edit_refusal(refused)
+    except (OwnerRefused, OwnerChangeRefused) as refused:  # REQ-2342
+        return _owner_refusal(refused, "metric", input.name)
     except RetiredNameTaken as taken:  # REQ-2248
         return retired_name_result(taken)
     except ValueError as e:  # REQ-1317/1318: invalid expression / spec no longer compiles
@@ -5337,13 +5376,22 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         # REQ-1327 (amended 2026-11-14, item 2): authoring a metric asks create_view.
         require_capability(info, "create_view")
         from provisa.api.admin.domain_guard import metric_domains, require_domains
+        from provisa.entitlements.owners import MetricEditRefused, require_may_edit_metric
 
+        changer = _changer(info)
         pool = await _get_pool()
         async with pool.acquire() as conn:
             # REQ-1531: a metric is an object of every domain its expression reads from.
             domains = await metric_domains(cast("Connection", conn), name)
             if domains is not None:
-                require_domains(info, domains)
+                # REQ-2342: an org admin retires any metric; anyone else needs the edit right in
+                # every domain it reads and to be one of its owners.
+                if not changer.org_admin:
+                    require_domains(info, domains)
+                try:
+                    await require_may_edit_metric(cast("Connection", conn), name, changer)
+                except MetricEditRefused as refused:
+                    return _metric_edit_refusal(refused)
             try:
                 deleted = await metric_repo.delete(cast("Connection", conn), name)
             except metric_repo.MetricDeleteRefused as refused:

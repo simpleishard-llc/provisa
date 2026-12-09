@@ -23,7 +23,8 @@
         "dependentViews": "相依的指標檢視"
       },
       "noDimensions": "無",
-      "noDomains": "無"
+      "noDomains": "無",
+      "noOwners": "無"
     },
     "createTitle": "新增指標",
     "editTitle": "編輯指標",
@@ -57,7 +58,9 @@
     "queryGrain": "分組依據（可選）",
     "queryGrainHint": "不選則返回一行總計",
     "fieldDomains": "網域",
-    "needsEveryDomain": "編輯它需要在其每個網域中都擁有編輯權限；您缺少 {{domains}}"
+    "needsEveryDomain": "編輯它需要在其每個網域中都擁有編輯權限；您缺少 {{domains}}",
+    "fieldOwner": "擁有者",
+    "fieldOwnerHint": "只有組織管理員或現任擁有者可以更改"
   },
   "sqlJoinCanvas": {
     "removeMetric": "移除指標 {{metricName}}",

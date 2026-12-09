@@ -270,6 +270,7 @@ export interface MetricInput {
   aiContext?: string | null;
   visibleTo?: string[];
   term?: string | null; // REQ-2243
+  owners?: string[]; // REQ-2342: the people its Owner field names; omitted keeps them
 }
 
 // REQ-2243: the governed metrics a dataset uses, as the caller's role may see them.

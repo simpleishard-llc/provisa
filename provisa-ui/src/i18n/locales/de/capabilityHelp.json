@@ -44,6 +44,7 @@
     "no_aggregations": "Dieser Rolle Aggregatabfragen entziehen.",
     "data_residency": "Für die aufgeführten Regionen festlegen, wo die Daten einer Tabelle, einer Quelle oder einer materialisierten View liegen.",
     "notHeldByParent": "Kein übergeordnetes Element dieser Rolle hat dieses Recht.",
-    "domainNotHeldByParent": "Kein übergeordnetes Element dieser Rolle erreicht diese Domäne."
+    "domainNotHeldByParent": "Kein übergeordnetes Element dieser Rolle erreicht diese Domäne.",
+    "metric_owner": "Metriken besitzen: sie bearbeiten oder stilllegen, sofern zugleich das Bearbeitungsrecht in jeder Domäne vorliegt, die sie lesen, und den Besitz übergeben."
   }
 }

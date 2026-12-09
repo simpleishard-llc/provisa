@@ -12121,5 +12121,12 @@
   "he/yourData.json::yourData.rest": "REST",
   "he/yourData.json::yourData.sql": "SQL",
   "he/yourData.json::yourData.title": "Your data",
-  "he/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}"
+  "he/tagControl.json::tagControl.technicalViaDomain": "Technical through its domain {{domain}}",
+  "he/metricsPage.json::metricsPage.fieldOwner": "Owner",
+  "he/metricsPage.json::metricsPage.fieldOwnerHint": "Only an org admin or a current owner changes it",
+  "he/metricsPage.json::metricsPage.detail.noOwners": "None",
+  "he/capabilityHelp.json::capabilityHelp.metric_owner": "Own metrics: edit or retire them while also holding the edit right in every domain they read, and hand ownership over.",
+  "he/serverErrors.json::serverErrors.metric.owner_not_eligible": "{{owner}} holds no role with the metric_owner capability, so cannot be named an owner of metric {{metric}}. Grant them such a role first.",
+  "he/serverErrors.json::serverErrors.metric.owners_change_refused": "Only an org admin or a current owner of metric {{metric}} may change its owners.",
+  "he/serverErrors.json::serverErrors.metric.edit_refused": "Only an org admin or an owner of metric {{metric}} may edit or retire it."
 }
