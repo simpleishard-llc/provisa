@@ -28114,7 +28114,7 @@ Split 2026-11-27 from [REQ-2185](#REQ-2185) (Reference library with graph retrie
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-Split 2026-11-27 from [REQ-2188](#REQ-2188) (Row rules with R/U/D rights; product ownership via rules) after verification. These are the rules of [REQ-2188](#REQ-2188) not yet delivered, and [REQ-2188](#REQ-2188)'s text governs their detail. A metric belongs to a domain and names an owner role; the org admin or the owner edits it.
+Split 2026-11-27 from [REQ-2188](#REQ-2188) (Row rules with R/U/D rights; product ownership via rules) after verification. These are the rules of [REQ-2188](#REQ-2188) not yet delivered, and [REQ-2188](#REQ-2188)'s text governs their detail. A metric belongs to a domain and names an owner role; the org admin or the owner edits it. (Amended 2026-12-09, lead, recommended option accepted, after the build found this text contradicting [REQ-1319](#REQ-1319) and [REQ-2219](#REQ-2219)) A metric's domains are derived from what it reads, as [REQ-1319](#REQ-1319) says; it declares none. Its owner is named the [REQ-2219](#REQ-2219) way: an Owner field naming people, held as entitlement rows of a metric_owner capability, as relationships are owned; there is no owner_role column. An org admin edits or retires any metric; an owner may do so only while also holding the edit right in every one of the metric's derived domains: ownership adds to the domain right, it never bypasses it.
 
 **Code:** —
 
