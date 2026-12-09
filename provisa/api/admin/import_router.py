@@ -33,11 +33,12 @@ import yaml
 from fastapi import APIRouter, Request
 from pydantic import BaseModel
 
+from provisa.api.admin._platform_guard import is_anonymous, platform_rights
 from provisa.api.admin.capabilities import has_capability_request
 from provisa.api.admin.roles_router import require_roles_definable
 from provisa.api.errors import ApiError
 from provisa.core.models import ProvisaConfig
-from provisa.security.rights import Capability
+from provisa.security.rights import PLATFORM_RIGHTS, Capability
 from provisa.import_shared.refused import ImportRefused
 from provisa.import_shared.upload import DDN, HASURA_V2, UploadError, staged_upload
 from provisa.import_shared.warnings import WarningCollector, in_report_order
@@ -135,9 +136,33 @@ def _require_section_rights_as_written(request: Request, raw: dict) -> None:
     )
 
 
+def _has_import_right(
+    request: Request, right: str, held_platform: set[str]
+) -> bool:  # REQ-1327, REQ-1337
+    """Whether the caller holds ``right`` for an import check.
+
+    Platform rights (``platform_settings``, ``cross_org``) are read from the DEPLOYMENT org's role
+    definitions via :func:`platform_rights` — never from the bound org's (``state.roles``), which
+    would 500 when no org is bound (a platform administrator importing stores or regions acts on
+    the platform plane, not an org's). Org-scoped rights use the standard
+    :func:`has_capability_request` path. Anonymous callers (dev mode) hold every right.
+    """
+    if is_anonymous(request):
+        return True
+    if right in PLATFORM_RIGHTS:
+        return right in held_platform
+    return has_capability_request(request, right)
+
+
 def _require_rights_of(request: Request, declared: list[str]) -> None:
+    held_platform = platform_rights(request.state.identity) if not is_anonymous(request) else set()
     missing = sorted(
-        {r for s in declared for r in SECTION_RIGHTS[s] if not has_capability_request(request, r)}
+        {
+            r
+            for s in declared
+            for r in SECTION_RIGHTS[s]
+            if not _has_import_right(request, r, held_platform)
+        }
     )
     if not missing:
         return
