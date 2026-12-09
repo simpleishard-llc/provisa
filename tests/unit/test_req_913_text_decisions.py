@@ -23,6 +23,7 @@ import pytest
 import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.node_names import pg_call_name, pg_type_name
 from tests.write_governance import grants_over
 
@@ -168,7 +169,7 @@ _STATE = SimpleNamespace(tracked_functions={}, tracked_webhooks={})
 def test_a_minted_session_takes_a_setting_that_only_mentions_a_role(sql):
     from provisa.pgwire import minted
 
-    minted.refuse_outside_call(sql, (_ORDERS,), _STATE)
+    minted.refuse_outside_call(ClientStatement(sql), (_ORDERS,), _STATE)
 
 
 @pytest.mark.parametrize(
@@ -193,4 +194,4 @@ def test_a_minted_session_refuses_a_setting_naming_a_principal(sql):
     from provisa.pgwire.minted import CallTokenRefused
 
     with pytest.raises(CallTokenRefused):
-        minted.refuse_outside_call(sql, (_ORDERS,), _STATE)
+        minted.refuse_outside_call(ClientStatement(sql), (_ORDERS,), _STATE)

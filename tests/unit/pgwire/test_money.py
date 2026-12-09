@@ -194,7 +194,7 @@ def money_table(request: Any, pgwire: int):
         columns = {_TABLE_ID: _COLUMN_TYPES}
         shape = derive_result_shape(physical, _MAP, ctx, columns)
         parameters = parameter_types(physical, _MAP, ctx, columns)
-        return _Described(shape, ("governed", text), parameters)  # type: ignore[arg-type]
+        return _Described(shape, ("governed", statement), parameters)  # type: ignore[arg-type]
 
     async def _plan(held, params, wire_formats=None, *, deliver):
         plan = await _govern(held[1], ROLE, params, deliver=deliver)
