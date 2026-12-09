@@ -509,6 +509,22 @@ jobs:
             sbom/provisa-duckdb-ext-sbom.cdx.json
             sbom/provisa-duckdb-ext-cve-report.json
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
+      # each file against it before installing; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python scripts/ci/stage_local_registries.py record --root dist-ext
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-duckdb-ext-wheels-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run for the dry run's inspection.
       - name: Upload wheels
         uses: actions/upload-artifact@v4

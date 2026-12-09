@@ -253,6 +253,24 @@ jobs:
           "$PY" -m pip wheel --quiet --no-deps --wheel-dir sdist-check dist/provisa-*.tar.gz
           "$PY" scripts/check-provisa-wheel.py sdist-check/provisa-*.whl --import
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
+      # each file against it before installing; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        env:
+          PY: ${{ steps.python.outputs.python-path }}
+        run: >-
+          "$PY" scripts/ci/stage_local_registries.py record --root dist
+          --sums sha256/SHA256SUMS dist/provisa-*
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-wheel-${{ matrix.label }}-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run: a dry run's only home for it (nothing is attached), and on a release the
       # orchestrator's publish-provisa-pypi uploads it to PyPI from here.
       - name: Upload dist
@@ -399,6 +417,22 @@ jobs:
         with:
           tag: ${{ inputs.version }}
           files: provisa-notebook/dist/provisa_notebook-*.whl
+
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
+      # each file against it before installing; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python scripts/ci/stage_local_registries.py record --root provisa-notebook/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-notebook-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
 
       # Kept in the run for the dry run's inspection.
       - name: Upload dist

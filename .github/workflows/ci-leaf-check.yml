@@ -362,6 +362,51 @@ jobs:
           print(f"{len(names)} files kept, none downloaded")
           EOF
 
+  # REQ-1989 (amended 2026-12-08): an install test's only index. A first-party file and one
+  # third-party wheel laid out by stage_local_registries.py pip-index, served: pip takes the wheel
+  # from it with no other index, a project the index lacks is refused (PyPI is never asked), and a
+  # file changed after the layout fails the action before it serves anything.
+  local-pip-index:
+    name: action / local-pip-index (served, the only index, a changed file refused)
+    needs: scope
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lay out an index
+        run: |
+          mkdir first-party closure
+          printf 'built by this run' > first-party/provisa_leaf-1.0-py3-none-any.whl
+          python3 scripts/ci/stage_local_registries.py record --root first-party --sums first-party/SHA256SUMS
+          python3 -m pip download --no-deps --only-binary=:all: --dest closure "six==1.17.0"
+          python3 scripts/ci/stage_local_registries.py pip-index --first-party first-party --closure closure --out index
+          cp -r index tampered
+          printf 'changed' > tampered/simple/six/six-1.17.0-py2.py3-none-any.whl
+      - name: Local pip index
+        id: index
+        uses: ./.github/actions/local-pip-index
+        with:
+          dir: index
+      - name: A changed file is refused
+        id: tampered
+        continue-on-error: true
+        uses: ./.github/actions/local-pip-index
+        with:
+          dir: tampered
+      - name: pip takes the wheel from the index alone, and the index alone
+        env:
+          URL: ${{ steps.index.outputs.url }}
+          TAMPERED: ${{ steps.tampered.outcome }}
+        run: |
+          [ "$TAMPERED" = failure ]
+          case "$URL" in http://127.0.0.1:*/simple/) ;; *) echo "url=$URL"; exit 1 ;; esac
+          [ -z "${PIP_INDEX_URL:-}" ]
+          PIP_INDEX_URL="$URL" python3 -m pip download --no-deps --dest got "six==1.17.0"
+          cmp got/six-1.17.0-py2.py3-none-any.whl index/simple/six/six-1.17.0-py2.py3-none-any.whl
+          if PIP_INDEX_URL="$URL" python3 -m pip download --no-deps --dest got "idna"; then
+            echo "a project the index lacks was found elsewhere"; exit 1
+          fi
+
   # The real key: a miss builds every pinned wheel with the release's own builder and saves it, a
   # hit builds nothing. Either way pip then finds the pinned wheel through PIP_FIND_LINKS alone
   # (no index at all), by its pinned hash: what a code source's image build asks for in a lane.
@@ -595,6 +640,7 @@ jobs:
       - duckdb-ext-wheels
       - pyodide-downloads
       - python-runtime-wheels
+      - local-pip-index
       - pgwire-bundles
       - release-metadata
       - ensure-release-off
@@ -818,6 +864,7 @@ jobs:
       - duckdb-ext-wheels
       - pyodide-downloads
       - python-runtime-wheels
+      - local-pip-index
       - pgwire-bundles
       - release-metadata
       - ensure-release-off
