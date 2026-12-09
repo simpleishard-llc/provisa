@@ -850,7 +850,11 @@ class DuckDBFederationRuntime:  # REQ-825, REQ-840, REQ-844
 
         def changed(copy: exp.Expr) -> exp.Expr:
             for table in _store_reads(copy):
-                table.replace(_local_store_table(table.db, table.name))
+                # Renamed in place: the read keeps its alias (``... AS d``) and every other part.
+                local = _local_store_table(table.db, table.name)
+                table.set("catalog", None)
+                table.set("db", local.args["db"])
+                table.set("this", local.this)
             for data_type in _schema_types(copy):
                 catalog = types.get(_type_parts(data_type))
                 if catalog is not None:
