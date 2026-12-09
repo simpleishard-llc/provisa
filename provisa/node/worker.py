@@ -28,7 +28,6 @@ from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.sandbox import sandboxed
 from provisa.codesource.worker import (
     CODE_HASH_ENV,
-    CONNECTIONS_ENV,
     HostCommand,
     private_environment,
 )
@@ -119,11 +118,10 @@ def host_command(
                 "--no-prompt",
                 f"--allow-read={readable}",
                 # The hello names its code; the Arrow library is found by its path (REQ-2098);
-                # the services' address and the proxy its fetch goes through (REQ-2106); how
-                # many connections it makes, and the pool its descriptors' reads wait in.
+                # the services' address and the proxy its fetch goes through (REQ-2106); and the
+                # pool its descriptors' reads wait in.
                 f"--allow-env={CODE_HASH_ENV},PROVISA_HOST_LIB,{SERVICES_ENV},"
-                f"{CONNECTIONS_ENV},UV_THREADPOOL_SIZE,"
-                "HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy",
+                "UV_THREADPOOL_SIZE,HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy",
                 f"--import-map={SERVICES_IMPORT_MAP}",
             ]
             # Its connections are inherited, already connected (REQ-2323); the proxy, the

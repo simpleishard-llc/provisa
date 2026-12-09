@@ -11,12 +11,12 @@
 //! The host a Rust source's worker runs (REQ-2227): the protocol of every code source
 //! (provisa/codesource/worker.py), in Rust.
 //!
-//!     host <socket path | fd:N[,M...]>
+//!     host fd:N[,M...]
 //!
 //! Like a Go source's host, it is compiled with the code linked in (provisa/rustlang/build.py):
 //! one static binary per code hash, whose generated exports.rs calls each tagged function. It
-//! connects to the socket PROVISA_HOST_CONNECTIONS times (or takes the connections it inherited,
-//! already connected), says on each which functions it has, and serves every connection's calls
+//! takes the connections it inherited, already connected (REQ-2323: no socket file anywhere),
+//! says on each which functions it has, and serves every connection's calls
 //! until one closes, when it exits. Each call runs on a thread of its own; a cancelled call sends
 //! nothing more, and stops at its next row.
 //!
@@ -46,7 +46,6 @@ use glue::{Answer, Args, Export};
 
 /// The protocol this host speaks (provisa/codesource/worker.py PROTOCOL).
 const PROTOCOL: u64 = 5;
-const CONNECTIONS_ENV: &str = "PROVISA_HOST_CONNECTIONS";
 const CODE_HASH_ENV: &str = "PROVISA_CODE_HASH";
 const JSON_FRAME: u8 = b'J';
 const ARROW_FRAME: u8 = b'A';
@@ -406,28 +405,24 @@ fn send_rows(
 }
 
 fn connections(address: &str) -> Result<Vec<UnixStream>, String> {
-    if let Some(descriptors) = address.strip_prefix("fd:") {
-        // The Linux sandbox refuses the host any new socket but TCP: Provisa hands it these.
-        return descriptors
-            .split(',')
-            .map(|fd| {
-                let n: i32 = fd.parse().map_err(|_| format!("fd:{fd} is not a descriptor"))?;
-                // SAFETY: the descriptor is a connected socket Provisa handed this process.
-                Ok(unsafe { UnixStream::from_raw_fd(n) })
-            })
-            .collect();
-    }
-    let count: usize = std::env::var(CONNECTIONS_ENV)
-        .ok()
-        .and_then(|n| n.parse().ok())
-        .ok_or_else(|| format!("{CONNECTIONS_ENV} is not a number of connections"))?;
-    (0..count).map(|_| UnixStream::connect(address).map_err(|e| e.to_string())).collect()
+    let descriptors = address
+        .strip_prefix("fd:")
+        .ok_or_else(|| format!("its connections are given as fd:N,..., not {address:?}"))?;
+    // REQ-2323: sockets Provisa already connected and handed down; no socket file anywhere.
+    descriptors
+        .split(',')
+        .map(|fd| {
+            let n: i32 = fd.parse().map_err(|_| format!("fd:{fd} is not a descriptor"))?;
+            // SAFETY: the descriptor is a connected socket Provisa handed this process.
+            Ok(unsafe { UnixStream::from_raw_fd(n) })
+        })
+        .collect()
 }
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != 2 {
-        eprintln!("usage: host <socket path | fd:N[,M...]>");
+        eprintln!("usage: host fd:N[,M...]");
         std::process::exit(2);
     }
     // What the code prints goes to stderr; the protocol is the socket's alone.

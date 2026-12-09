@@ -115,8 +115,6 @@ PROTOCOL = 5
 
 #: REQ-2100: how many connections a worker has, each serving one call at a time.
 CONNECTIONS = 8
-#: The variable that tells a host how many connections it has.
-CONNECTIONS_ENV = "PROVISA_HOST_CONNECTIONS"
 #: The variable Node's and Bun's thread pools take their size from. A host on its inherited
 #: descriptors holds a pool thread per read and per write while it waits, so its pool has two per
 #: connection beside the runtime's own four. Bun sizes its pool once, as it starts, and otherwise from the
@@ -536,7 +534,6 @@ class Worker:
         env = {
             **self._command.env,
             CODE_HASH_ENV: self.content_hash,
-            CONNECTIONS_ENV: str(CONNECTIONS),
             DISCOVERED_ENV: json.dumps(self._command.discovered),
         }
         env[THREADPOOL_ENV] = str(_THREADPOOL)
