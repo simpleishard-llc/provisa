@@ -28,7 +28,6 @@ from datetime import datetime
 import dataclasses
 import functools
 import logging
-import re
 import secrets as _secrets
 import threading
 import time as _time
@@ -1776,10 +1775,8 @@ async def _govern_and_route_planned(
 ) -> _Plan:  # REQ-262, REQ-263, REQ-264, REQ-266, REQ-267, REQ-272, REQ-1120, REQ-1159, REQ-1163
     """Govern, then route: the two stages of the one pipeline, run back to back. ``parsed``: see
     :func:`govern_statement`."""
-    if explain is not None and opening_write_verb(sql) is not None:
-        # A write is never explained — EXPLAIN ANALYZE would perform it — whatever the role may
-        # write: said before the statement is admitted, so the answer does not depend on rights.
-        raise ValueError("EXPLAIN is only supported for read statements")
+    if explain is not None:
+        parsed = _refuse_explained_write(sql, parsed)
     from provisa.compiler import temp_tables
 
     # REQ-615, REQ-1926: a session's own temporary tables are the one exception to "nothing is
@@ -3414,7 +3411,7 @@ async def route_governed(
     # number.
     _row_level = _RowLevelBounds.of(
         functools.partial(
-            _kept_pk_bounds, governed.memo, governed_semantic, state, embedded_params or None
+            _kept_pk_bounds, governed.memo, governed.tree, state, embedded_params or None
         )
     )
     _cache_missed: tuple[tuple[int, ...] | None, ...] = ()
@@ -4007,7 +4004,7 @@ async def route_governed(
 
 
 async def _resolve_pk_bounds(
-    semantic_sql: str, state: Any, params: list[Any] | None = None
+    semantic: Any, state: Any, params: list[Any] | None = None
 ) -> tuple[Any, ...]:
     """REQ-1865 / REQ-1915: the key or filter bound(s) this statement resolves against the
     row-level tables it reads — and the refusal of a statement that reads one with no filter
@@ -4017,11 +4014,12 @@ async def _resolve_pk_bounds(
     ``params`` is the statement's own bind-parameter values, in bind order: a Bolt/Cypher
     statement's predicate values are never inlined as literals, so without them ``WHERE pk = $1``
     resolves no bound."""
-    return _pk_bounds(_pk_bounds_inputs(semantic_sql, state), params)
+    return _pk_bounds(_pk_bounds_inputs(semantic, state), params)
 
 
-def _pk_bounds_inputs(semantic_sql: str, state: Any) -> tuple[tuple[Any, ...], ...]:
-    """What ``_pk_bounds`` derives from the statement and the registry, before any bound value is
+def _pk_bounds_inputs(semantic: Any, state: Any) -> tuple[tuple[Any, ...], ...]:
+    """What ``_pk_bounds`` derives from the statement (``semantic``, its governed tree: read,
+    never changed, REQ-913) and the registry, before any bound value is
     looked at: one entry per reference the statement makes to a row-level table
     (``_row_materialize_tables_in_memory``) that a key must bind — ``(table, name as written, the
     reference alone, the predicates of the SELECT that names it)``. Omitted, because no key need
@@ -4037,14 +4035,13 @@ def _pk_bounds_inputs(semantic_sql: str, state: Any) -> tuple[tuple[Any, ...], .
     row_tables = _row_materialize_tables_in_memory(state)
     if not row_tables:
         return ()
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.compiler.governed_relation import base_table, relation_of
     from provisa.compiler.pk_bounds import scope_predicates
     from provisa.federation.query_residency import join_key_column
 
-    ast = sqlglot.parse_one(semantic_sql, read="postgres")
+    ast: exp.Expr = semantic
     written = None
     from provisa.compiler.write_admission import is_write, target_table
 
@@ -4185,15 +4182,15 @@ def _row_level_bounds(route: Any, taken: _RowLevelBounds) -> tuple[Any, ...]:
 
 
 def _kept_pk_bounds(
-    memo: dict[str, Any], semantic_sql: str, state: Any, params: list[Any] | None
+    memo: dict[str, Any], semantic: Any, state: Any, params: list[Any] | None
 ) -> tuple[Any, ...]:
-    """``_resolve_pk_bounds`` for a governed statement. The row_materialize tables are a function
-    of the registry and the bound engine and the parsed statement of its text, so both are kept in
-    the statement's ``memo``; only the bound values differ between executions. extract_pk_bounds
-    reads the tree and never rewrites it."""
+    """``_resolve_pk_bounds`` for a governed statement (``semantic``, its tree). The
+    row_materialize tables are a function of the registry and the bound engine and the statement,
+    so what is derived from them is kept in the statement's ``memo``; only the bound values differ
+    between executions. extract_pk_bounds reads the tree and never rewrites it."""
     kept = memo.get("pk_bounds_inputs")
     if kept is None or kept[0] is not state.tables or kept[1] is not state.federation_engine:
-        kept = (state.tables, state.federation_engine, _pk_bounds_inputs(semantic_sql, state))
+        kept = (state.tables, state.federation_engine, _pk_bounds_inputs(semantic, state))
         memo["pk_bounds_inputs"] = kept
     return _pk_bounds(kept[2], params)
 
@@ -6288,7 +6285,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
     # REQ-1915: the row-level bounds, taken before the cache; the route decides whether they
     # apply (see route_governed).
     _row_level = _RowLevelBounds.of(
-        functools.partial(_kept_pk_bounds, _memo, governed_sql, state, exec_params)
+        functools.partial(_kept_pk_bounds, _memo, _governed_tree, state, exec_params)
     )
     _cache_missed: tuple[tuple[int, ...] | None, ...] = ()
     if serve_cached and deliver is None and _row_level.unbound is None:
@@ -6896,7 +6893,7 @@ async def _route_compiled(
                 cache_params=list(values or []),
                 cache_missed=(),
                 row_level=_RowLevelBounds.of(
-                    functools.partial(_kept_pk_bounds, {}, governed_step, state, values)
+                    functools.partial(_kept_pk_bounds, {}, statement, state, values)
                 ),
                 travel=travel,
                 as_of=as_of,
@@ -7350,21 +7347,28 @@ async def _route_compiled(
         )
 
 
-# The leading whitespace and comments are skipped in one atomic group: once skipped they are never
-# re-split. Nested inside the repeat, ``\s+`` and ``--[^\n]*`` could split each comment line many
-# ways, and a statement that is not a write (the verb never follows) tried every split -- an
-# exponential search that held a worker on two commented-out statements (SQL-REGEX-BACKTRACK).
-# Atomic, a word inside a comment is never read as the statement's verb either.
-_OPENING_WRITE_RE = re.compile(
-    r"(?>(?:\s+|--[^\n]*|/\*.*?\*/)*)(?P<verb>INSERT|UPDATE|DELETE|MERGE)\b",
-    re.IGNORECASE | re.DOTALL,
-)
+def _refuse_explained_write(sql: str, parsed: Callable[[], Any] | None) -> Callable[[], Any]:
+    """REQ-1519: a write is never explained -- EXPLAIN ANALYZE would perform it -- whatever the
+    role may write: refused on the statement's tree before the statement is admitted, so the
+    answer does not depend on rights. A write anywhere in it counts, a WITH's included
+    (``write_admission.is_write``); a word in a comment is no verb.
 
+    ``parsed``: the reading of ``sql`` where it arrived (:func:`govern_statement`); None for an
+    EXPLAIN that arrives as text (``/data/sql/explain``, the dev analyze), which is read here
+    once. Answers the reading governance takes in place of its own, the tree read here, so the
+    statement is read once. A text that does not read is not refused here: governance refuses
+    it as it refuses any."""
+    from provisa.compiler.write_admission import is_write
+    from provisa.pgwire.client_statement import ClientStatement
 
-def opening_write_verb(sql: str) -> str | None:
-    """The verb ``sql`` opens with when it opens as a data write, else None."""
-    m = _OPENING_WRITE_RE.match(sql)
-    return m.group("verb").upper() if m else None
+    tree = (parsed if parsed is not None else ClientStatement(sql).reading(sql))()
+    if tree is not None and is_write(tree):  # pyright: ignore[reportArgumentType]  # stub: Expr
+        raise ValueError("EXPLAIN is only supported for read statements")
+
+    def _read() -> Any:
+        return tree
+
+    return _read
 
 
 async def plan_pgwire_sql(  # REQ-267
