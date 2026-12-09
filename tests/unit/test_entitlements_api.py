@@ -69,6 +69,8 @@ def _state(model_db):
     return SimpleNamespace(
         model_db=model_db,
         roles=roles,
+        # One org here, the deployment's: its definitions are where platform rights are read.
+        platform_roles=roles,
         role_chains=chains,
         held_entitlements={},
         role_owner_rows={},

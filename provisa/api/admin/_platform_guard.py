@@ -27,6 +27,7 @@ from provisa.api.errors import ApiError
 from provisa.security.inheritance import right_not_in_parents
 from provisa.security.rights import (
     DEPLOYMENT_GRANTER,
+    PLATFORM_RIGHTS,
     Capability,
     OrgAdminGrantError,
     PlatformRoleGrantError,
@@ -37,6 +38,32 @@ from provisa.security.rights import (
 )
 
 _ANONYMOUS = "anonymous"
+
+
+class _DeploymentRoleDefinitions:
+    """The role definitions platform rights are read from, in the shape ``_resolved_capabilities``
+    reads (``.roles``): the DEPLOYMENT org's (``state.platform_roles``), never the bound org's."""
+
+    @property
+    def roles(self) -> dict[str, dict]:
+        from provisa.api.app import state
+
+        return state.platform_roles
+
+
+def platform_rights(identity) -> set[str]:  # REQ-1327, REQ-1337
+    """The PLATFORM rights (``platform_settings``, ``cross_org``) ``identity`` acts with, read from
+    the DEPLOYMENT org's role definitions, where the platform grants live.
+
+    A platform right is the deployment's, never an org's: the platform plane names no org, so a
+    platform administrator's request may be bound to none, and the bound org's definitions
+    (``state.roles``) are never where these rights are read. Reading them there failed "No active
+    org bound" and answered 500 where the gate owed a decision. Resolved as every other right is
+    (the roles the request acts as, ``_resolved_capabilities``), against those definitions.
+    """
+    from provisa.api.admin.capabilities import _resolved_capabilities
+
+    return platform_rights_in(_resolved_capabilities(identity, _DeploymentRoleDefinitions()))
 
 
 def require_platform_settings(request: Request) -> None:  # REQ-1337
@@ -50,14 +77,7 @@ def require_platform_settings(request: Request) -> None:  # REQ-1337
 
     Dev mode (no auth configured — anonymous identity) is allowed, matching every other admin gate.
     """
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state
-
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
-        return  # dev mode — no auth configured
-    caps = _resolved_capabilities(identity, state)
-    if Capability.PLATFORM_SETTINGS.value in caps:
+    if has_platform_settings(request):
         return
     raise ApiError(
         403, "platform.settings_capability_required", "platform_settings capability required"
@@ -71,14 +91,9 @@ def has_platform_settings(request: Request) -> bool:  # REQ-1349
     pages (the domain filter, the tables and sources views), so it cannot carry a blanket gate.
     It omits the deployment-wide blocks for a caller without the right instead of refusing.
     """
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state
-
-    identity = getattr(request.state, "identity", None)
-    if identity is None or getattr(identity, "user_id", _ANONYMOUS) == _ANONYMOUS:
+    if is_anonymous(request):
         return True  # dev mode — no auth configured
-    caps = _resolved_capabilities(identity, state)
-    return Capability.PLATFORM_SETTINGS.value in caps
+    return Capability.PLATFORM_SETTINGS.value in platform_rights(request.state.identity)
 
 
 def _require_right(request: Request, right: str) -> None:
@@ -139,26 +154,34 @@ def is_anonymous(request: Request) -> bool:  # REQ-1913
 def granter_capabilities(request: Request) -> frozenset[str]:  # REQ-1337
     """The capability set a caller GRANTS WITH — what ``rights.check_role_grant`` compares a role's
     platform rights against. The anonymous identity of a deployment with no auth provider grants
-    as the deployment itself, matching every other admin gate's dev-mode answer."""
+    as the deployment itself, matching every other admin gate's dev-mode answer.
+
+    Platform rights are the deployment's (:func:`platform_rights`); the org's own rights are the
+    bound org's. On the platform plane no org is bound, and the caller grants with its platform
+    rights alone (REQ-1327: the platform appoints an org's admins from there) -- its org rights are
+    those of an org it acts in, and it acts in none.
+    """
     from provisa.api.admin.capabilities import _resolved_capabilities
     from provisa.api.app import state
+    from provisa.core.request_context import current_org
 
     if is_anonymous(request):
         return DEPLOYMENT_GRANTER  # dev mode — no auth configured
-    return frozenset(_resolved_capabilities(request.state.identity, state))
+    identity = request.state.identity
+    held = platform_rights(identity)
+    if current_org.get() is not None:
+        held |= _resolved_capabilities(identity, state) - PLATFORM_RIGHTS
+    return frozenset(held)
 
 
 def has_deployment_settings(request: Request) -> bool:  # REQ-1913
     """Whether the caller may read and edit deployment settings — the non-raising form of
     :func:`require_deployment_settings`, for ``GET /admin/settings``, which omits the
     deployment-wide blocks rather than refusing the request (ordinary pages read it)."""
-    from provisa.api.admin.capabilities import _resolved_capabilities
-    from provisa.api.app import state
-
     if is_anonymous(request):
         return True  # dev mode — no auth configured
-    caps = _resolved_capabilities(request.state.identity, state)
-    return Capability.PLATFORM_SETTINGS.value in caps and Capability.CROSS_ORG.value in caps
+    held = platform_rights(request.state.identity)
+    return Capability.PLATFORM_SETTINGS.value in held and Capability.CROSS_ORG.value in held
 
 
 def require_deployment_settings(request: Request) -> None:  # REQ-1913, REQ-1337
