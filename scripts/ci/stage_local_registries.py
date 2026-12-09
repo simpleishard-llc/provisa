@@ -24,6 +24,16 @@ tests install those exact files from a pip index on the runner (PIP_INDEX_URL), 
       each link carrying its ``#sha256=`` so pip and uv check it again on download, and record
       ``<out>/SHA256SUMS``. A ``provisa`` distribution in the closure that is not byte for byte one
       of the run's own files fails: the index never holds a first-party file from anywhere else.
+  check --sums <file> <file>...
+      Check each named file against the digest ``<sums>`` records for its name: a file installed
+      from elsewhere (a release asset) is proven the one its build recorded. A name the list does
+      not hold, or a digest that differs, fails.
+  collect --staged <dir> --out <dir>
+      What a publishing job uploads: ``<staged>`` holds the artifacts it downloaded, each
+      ``<name>/`` beside its ``<name>-sha256/SHA256SUMS``. Every artifact is checked against its
+      list (as ``verify``), then its files are copied flat into ``<out>``. An artifact without its
+      list, a list without its artifact, or two files of one name and different digests fails, and
+      nothing is copied: PyPI and Maven Central get only the files the run built and recorded.
 """
 
 from __future__ import annotations
@@ -157,6 +167,64 @@ def pip_index(first_party: Path, closure: Path, out: Path) -> dict[str, list[str
     return {name: sorted(files) for name, files in sorted(by_project.items())}
 
 
+def check(sums: Path, files: list[Path]) -> dict[str, str]:
+    """Check each of ``files`` against the digest ``sums`` records for its name."""
+    if not files:
+        raise StageError("no file to check")
+    expected = {Path(name).name: digest for name, digest in recorded(sums).items()}
+    problems = []
+    for path in files:
+        if path.name not in expected:
+            problems.append(f"{path} is not recorded in {sums}")
+        elif not path.is_file():
+            problems.append(f"{path} is not a file")
+        elif (actual := sha256(path)) != expected[path.name]:
+            problems.append(f"{path} has SHA-256 {actual}, recorded {expected[path.name]}")
+    if problems:
+        raise StageError("\n".join(problems))
+    return {path.name: expected[path.name] for path in files}
+
+
+def collect(staged: Path, out: Path) -> dict[str, str]:
+    """Check each artifact under ``staged`` against its ``-sha256`` list; copy its files to ``out``.
+
+    Return {file name: digest} of what ``out`` holds."""
+    dirs = {p.name for p in staged.iterdir() if p.is_dir()} if staged.is_dir() else set()
+    lists = {name for name in dirs if name.endswith("-sha256")}
+    artifacts = dirs - lists
+    if not artifacts:
+        raise StageError(f"{staged} holds no artifact to publish")
+    problems = [
+        f"{staged}/{name} has no recorded digests ({name}-sha256)"
+        for name in sorted(artifacts)
+        if f"{name}-sha256" not in lists
+    ]
+    problems += [
+        f"{staged}/{name} has no artifact it records"
+        for name in sorted(lists)
+        if name.removesuffix("-sha256") not in artifacts
+    ]
+    if problems:
+        raise StageError("\n".join(problems))
+    chosen: dict[str, tuple[Path, str]] = {}
+    for name in sorted(artifacts):
+        root = staged / name
+        for relative, digest in verify(root, staged / f"{name}-sha256" / SUMS).items():
+            path = root / relative
+            held = chosen.get(path.name)
+            if held is not None and held[1] != digest:
+                problems.append(f"{path.name} is in {held[0].parent} and {path.parent}, differing")
+            chosen[path.name] = (path, digest)
+    if problems:
+        raise StageError("\n".join(problems))
+    out.mkdir(parents=True, exist_ok=True)
+    if any(out.iterdir()):
+        raise StageError(f"{out} is not empty: it would publish files nobody recorded")
+    for file_name, (path, _) in chosen.items():
+        shutil.copy2(path, out / file_name)
+    return {file_name: digest for file_name, (_, digest) in sorted(chosen.items())}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -173,6 +241,12 @@ def main(argv: list[str] | None = None) -> int:
     index.add_argument("--first-party", type=Path, required=True)
     index.add_argument("--closure", type=Path, required=True)
     index.add_argument("--out", type=Path, required=True)
+    checked = sub.add_parser("check")
+    checked.add_argument("--sums", type=Path, required=True)
+    checked.add_argument("files", type=Path, nargs="+")
+    gather = sub.add_parser("collect")
+    gather.add_argument("--staged", type=Path, required=True)
+    gather.add_argument("--out", type=Path, required=True)
     args = parser.parse_args(argv)
     try:
         if args.command == "record":
@@ -180,6 +254,12 @@ def main(argv: list[str] | None = None) -> int:
         elif args.command == "verify":
             checked = verify(args.root, args.sums)
             print(f"verified {len(checked)} file(s) in {args.root} against their recorded SHA-256")
+        elif args.command == "check":
+            for name, digest in check(args.sums, args.files).items():
+                print(f"{digest}  {name}: as recorded")
+        elif args.command == "collect":
+            for name, digest in collect(args.staged, args.out).items():
+                print(f"{digest}  {name}")
         else:
             for name, files in pip_index(args.first_party, args.closure, args.out).items():
                 print(f"{name}: {', '.join(files)}")

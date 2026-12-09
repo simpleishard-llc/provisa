@@ -102,6 +102,22 @@ jobs:
             sbom/provisa-client-sbom.cdx.json
             sbom/provisa-client-cve-report.json
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-client/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-client-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run for the dry run's inspection.
       - name: Upload dist
         uses: actions/upload-artifact@v4
@@ -482,6 +498,22 @@ jobs:
               print("missing:", missing); sys.exit(1)
           PY
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-sdk/python/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-python-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
@@ -542,6 +574,22 @@ jobs:
               print("sdist lacks provisa_pyspark/__init__.py"); sys.exit(1)
           PY
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-pyspark/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-pyspark-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
@@ -580,6 +628,22 @@ jobs:
 
       - name: Repack the pinned upstream wheel
         run: uv run --frozen python packaging/spacy-model/repack.py packaging/spacy-model/dist/
+
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root packaging/spacy-model/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-spacy-model-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
 
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.

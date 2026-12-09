@@ -214,7 +214,8 @@ def test_each_wheel_build_uploads_its_recorded_sha256_beside_it(artifact):
 
 def test_the_index_job_checks_every_wheel_against_its_recorded_sha256_before_using_it():
     job = _jobs(INSTALL_LEG)["local-pip-index"]
-    assert job["if"] == "${{ !inputs.publish }}"
+    # On a release too: every PyPI upload needs the install green (REQ-1989, amended 2026-12-08).
+    assert "if" not in job
     steps = job["steps"]
     runs = _runs(steps)
     (check,) = [i for i, r in enumerate(runs) if f"{SCRIPT} verify" in r]
