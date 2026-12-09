@@ -346,7 +346,11 @@ views:
 # page shows them as Draft: raw (a log record's own line) and query (which joins the access log's
 # query string and the database log's query id -- two meanings for a curator to split). A log
 # record's key (file, line offset, entry) is its log table's Class, not terms of its own, and a
-# keyed view's Class is named for the view (slowest page). The abstract terms below the derived ones are the shop's
+# keyed view's Class is named for the view (slowest page). A view that carries columns of the
+# tables it reads proposes no term of its own (REQ-2141, DERIVED BY LINEAGE): each carried column
+# (view_slowest_pages.page_status, view_requests_with_db_errors.error) is a ref of the term its
+# source column grounds (access log status, db log message), and a column it computes (page_ms,
+# duration_ms) grounds no term. The abstract terms below the derived ones are the shop's
 # ontology, grounded in the derived terms by their edges: down from a broader term to the narrower
 # terms that are a kind, a part or a valid value of it, and across a synonym, never across RELATED_TO
 # or DERIVED_FROM (REQ-1387). A server error, a slow page and an abandoned interest are each a row a
@@ -434,6 +438,11 @@ glossary_terms:
     what went wrong.'
   domains:
   - shop
+  edges:
+  - to: database statement
+    rel_type: PART_OF
+  - to: database error
+    rel_type: PART_OF
 - name: db log timestamp
   approve: true
   definition: When the database wrote a log record.
@@ -449,22 +458,6 @@ glossary_terms:
   definition: The database's further explanation of an error, such as the key value that broke a constraint.
   domains:
   - shop
-- name: duration ms
-  approve: true
-  definition: How long, in milliseconds, the database took to run one statement.
-  domains:
-  - shop
-  edges:
-  - to: database statement
-    rel_type: PART_OF
-- name: error
-  approve: true
-  definition: The database's message for a statement that failed.
-  domains:
-  - shop
-  edges:
-  - to: database error
-    rel_type: PART_OF
 - name: error severity
   approve: true
   definition: 'How serious a database log record is: LOG for a statement the database ran, ERROR for one
@@ -502,11 +495,6 @@ glossary_terms:
 - name: line number
   approve: true
   definition: The position of a log record among those its database session wrote.
-  domains:
-  - shop
-- name: logged at
-  approve: true
-  definition: When the database logged a statement.
   domains:
   - shop
 - name: max ms
@@ -555,19 +543,6 @@ glossary_terms:
   definition: The duration, in milliseconds, that 95 percent of the statements in a group finish within.
   domains:
   - shop
-- name: page ms
-  approve: true
-  definition: How long, in milliseconds, the shop took to answer a page request, as nginx measured it.
-  domains:
-  - shop
-- name: page status
-  approve: true
-  definition: The HTTP status code a page request was answered with.
-  domains:
-  - shop
-  edges:
-  - to: web request
-    rel_type: PART_OF
 - name: parse error
   approve: true
   definition: Why a log record, or a value in it, could not be read; empty when it was read.
@@ -643,11 +618,6 @@ glossary_terms:
   edges:
   - to: web request
     rel_type: PART_OF
-- name: requested at
-  approve: true
-  definition: When a request that failed in the database was served.
-  domains:
-  - shop
 - name: server errors
   approve: true
   definition: How many server errors (HTTP 5xx) a customer was served.
@@ -672,24 +642,6 @@ glossary_terms:
     statements it ran.
   domains:
   - shop
-- name: slowest sql ms
-  approve: true
-  definition: How long, in milliseconds, the slowest statement of a request ran.
-  domains:
-  - shop
-- name: sql ms
-  approve: true
-  definition: How long, in milliseconds, all the statements of a request ran in total.
-  domains:
-  - shop
-- name: state
-  approve: true
-  definition: The SQLSTATE code of a database error, such as 23503 for a broken foreign key.
-  domains:
-  - shop
-  edges:
-  - to: database error
-    rel_type: PART_OF
 - name: statement
   approve: true
   definition: A SQL statement the shop sent its database.
@@ -811,10 +763,6 @@ glossary_terms:
   domains:
   - shop
   edges:
-  - to: page ms
-    rel_type: SYNONYM_OF
-  - to: duration ms
-    rel_type: RELATED_TO
   - to: request time
     rel_type: SYNONYM_OF
 - name: slow page
