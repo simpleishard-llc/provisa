@@ -29,6 +29,7 @@ import pytest
 
 from provisa.core.request_context import current_org, reset_current_org, set_current_org
 from tests.helpers import config_write_grants
+from tests import source_login
 
 _CONFIG = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "fixtures", "per_org_triggers_config.yaml")
@@ -101,6 +102,9 @@ async def two_orgs():
             async with state.tenant_db.acquire() as conn:
                 for schema in _ORGS.values():
                     await conn.execute(f"CREATE SCHEMA {schema}")
+                    # REQ-2387: its source signs in as the source login, which this schema is opened to.
+                    for statement in source_login.grant_statements(schema):
+                        await conn.execute(statement)
                     await conn.execute(
                         f"CREATE TABLE {schema}.marks (id integer PRIMARY KEY, note varchar)"
                     )

@@ -16,7 +16,7 @@ terraform {
 # shared secret: generated for this deployment, the same on every node, since the secondaries dial
 # the primary's stores and join its coordinator with them.
 resource "random_password" "store" {
-  for_each = toset(["pg", "redis", "minio", "grafana", "trino"])
+  for_each = toset(["pg", "source_pg", "redis", "minio", "grafana", "trino"])
   length   = 32
   special  = false
 }
@@ -325,6 +325,7 @@ locals {
     "PROVISA_MULTITENANCY='false'",
     # The bundled stores' credentials (random_password.store); first-launch persists them.
     "PROVISA_PG_PASSWORD='${random_password.store["pg"].result}'",
+    "PROVISA_SOURCE_PG_PASSWORD='${random_password.store["source_pg"].result}'",
     "PROVISA_REDIS_PASSWORD='${random_password.store["redis"].result}'",
     "PROVISA_MINIO_ROOT_PASSWORD='${random_password.store["minio"].result}'",
     "PROVISA_GRAFANA_ADMIN_PASSWORD='${random_password.store["grafana"].result}'",

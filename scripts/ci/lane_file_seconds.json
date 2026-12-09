@@ -454,6 +454,7 @@
   "tests/integration/test_pg_ext_install.py": 9.3,
   "tests/integration/test_pg_logical_feed_source_e2e.py": 108.1,
   "tests/integration/test_pg_idle_txn_timeout.py": 10.0,
+  "tests/integration/test_source_login_compose.py": 60.0,
   "tests/integration/test_pg_notify_payload_limit.py": 0.1,
   "tests/integration/test_pg_passthrough_stale_statement.py": 197.0,
   "tests/integration/test_pg_replica_one_database_e2e.py": 22.5,

@@ -475,11 +475,12 @@ EOF
 }
 
 render_postgres_env() {
-  # $1 pg password. The postgres container's --env-file.
+  # $1 pg password, $2 the source login's password (REQ-2387). The postgres container's --env-file.
   cat <<EOF
 POSTGRES_DB=provisa
 POSTGRES_USER=provisa
 POSTGRES_PASSWORD=$1
+PROVISA_SOURCE_PG_PASSWORD=$2
 EOF
 }
 
@@ -517,7 +518,8 @@ ensure_secret() {
 }
 
 ensure_core_secrets() {
-  # $1 config dir. Sets IH_PG_PASSWORD and IH_MINIO_PASSWORD from $1/secrets.env (root-only).
+  # $1 config dir. Sets IH_PG_PASSWORD, IH_SOURCE_PG_PASSWORD and IH_MINIO_PASSWORD from
+  # $1/secrets.env (root-only).
   local file="$1/secrets.env"
   (
     umask 077
@@ -526,6 +528,8 @@ ensure_core_secrets() {
   chmod 0600 "$file"
   ensure_secret "$file" PROVISA_PG_PASSWORD
   IH_PG_PASSWORD="$IH_SECRET"
+  ensure_secret "$file" PROVISA_SOURCE_PG_PASSWORD
+  IH_SOURCE_PG_PASSWORD="$IH_SECRET"
   ensure_secret "$file" PROVISA_MINIO_ROOT_PASSWORD
   IH_MINIO_PASSWORD="$IH_SECRET"
 }
@@ -861,7 +865,7 @@ write_files() {
   org_id="$(existing_org_id "$cfg/provisa.env")"
   (
     umask 077
-    render_postgres_env "$IH_PG_PASSWORD" >"$cfg/core/postgres.env"
+    render_postgres_env "$IH_PG_PASSWORD" "$IH_SOURCE_PG_PASSWORD" >"$cfg/core/postgres.env"
     render_minio_env "$IH_MINIO_PASSWORD" >"$cfg/core/minio.env"
     render_env_file "$cfg" "$data" "$IH_TRINO_PORT" "$IH_PG_PORT" "$IH_PG_PASSWORD" \
       "$IH_MINIO_PORT" "$IH_MINIO_PASSWORD" "$IH_ZAYCHIK_PORT" "$org_id" \

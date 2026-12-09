@@ -314,10 +314,11 @@ sources:
     \ pricing, species, and breed assignments managed by the inventory department"
   host: ${env:POSTGRES_HOST:-postgres}
   id: pet-store-pg
-  password: ${env:PG_PASSWORD:-provisa}
+  password: ${env:PROVISA_SOURCE_PG_PASSWORD}
   port: 5432
   type: postgresql
-  username: provisa
+  # REQ-2387: the source login db/source_login.sql creates, never the control plane's own.
+  username: provisa_source
 - auth_config:
     type: none
   base_url: ${env:PETSTORE_BASE_URL:-http://petstore-mock:8080/api/v3}

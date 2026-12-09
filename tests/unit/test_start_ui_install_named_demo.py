@@ -348,3 +348,19 @@ def test_faulthandler_flag_sets_the_env_only_when_given() -> None:
     assert _parse("--demo", "--faulthandler")["FAULTHANDLER"] == "true"
     assert "PYTHONFAULTHANDLER=1 PROVISA_FAULTHANDLER=1" in TEXT
     assert '[ "$FAULTHANDLER" = true ]' in TEXT
+
+
+def test_the_docker_path_waits_on_the_source_login_service_before_the_app_starts() -> None:
+    """REQ-2387: `wait postgres-source-login` follows the plain `up -d` and the postgres/redis
+    health wait, and precedes everything that starts the app."""
+    up = TEXT.index("docker compose $COMPOSE_FILES up -d || true")
+    healthy = TEXT.index('echo -n "Waiting for infrastructure services"')
+    wait = TEXT.index("docker compose $COMPOSE_FILES wait postgres-source-login")
+    backend = TEXT.index('wait "$BACKEND_PID"')
+    assert up < healthy < wait < backend
+
+
+def test_a_failed_source_login_service_prints_its_logs_and_stops_the_start() -> None:
+    block = TEXT.split("wait postgres-source-login; then", 1)[1].split("\nfi\n", 1)[0]
+    assert "logs postgres-source-login" in block
+    assert "exit 1" in block

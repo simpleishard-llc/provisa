@@ -324,6 +324,9 @@ def _in_image(
             f"{work.resolve()}:/work",
             "-v",
             f"{(_REPO / 'db' / 'init.sql').resolve()}:/init.sql:ro",
+            # REQ-2387: the source login control_plane_pg start applies from beside the init file.
+            "-v",
+            f"{(_REPO / 'db' / 'source_login.sql').resolve()}:/source_login.sql:ro",
             "-v",
             f"{code_bundles.resolve()}:{IMAGE_CODE_BUNDLES}",
             image,

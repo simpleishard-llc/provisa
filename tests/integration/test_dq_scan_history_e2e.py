@@ -34,6 +34,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import sqlalchemy as sa
+from tests import source_login
 
 pytestmark = [
     pytest.mark.requires_trino,
@@ -67,6 +68,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.orders (id int PRIMARY KEY, customer text)")
         await conn.execute(f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'ann'), (2, NULL)")
     finally:
