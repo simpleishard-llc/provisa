@@ -179,15 +179,26 @@ def _steps(workflow: str, job: str) -> list[dict]:
     return data["jobs"][job]["steps"]
 
 
-def test_main_publishes_each_commits_demo_image_and_a_release_branch_does_not():
+def test_main_and_a_publish_dispatch_publish_the_commits_demo_image_and_a_plain_dispatch_does_not():
     steps = _steps("docker-image.yml", "image")
     names = [s.get("name", "") for s in steps]
     opened = names.index("Every demo opens in the demo image")
     publish = names.index("Publish this commit's demo image")
     assert opened < names.index("Log in to GHCR") < publish
-    main_only = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
-    assert steps[publish]["if"] == main_only
-    assert steps[names.index("Log in to GHCR")]["if"] == main_only
+    publishes = (
+        "(github.event_name == 'push' && github.ref == 'refs/heads/main')"
+        " || (github.event_name == 'workflow_dispatch' && inputs.publish)"
+    )
+    assert steps[publish]["if"] == publishes
+    assert steps[names.index("Log in to GHCR")]["if"] == publishes
+    dispatch = yaml.safe_load((_WORKFLOWS / "docker-image.yml").read_text())[True][
+        "workflow_dispatch"
+    ]
+    assert dispatch["inputs"]["publish"] == {
+        "description": "Push this commit's demo image to GHCR as provisa-demo:<sha>.",
+        "type": "boolean",
+        "default": False,
+    }
     assert f'docker push "{_REGISTRY}:$GITHUB_SHA"' in steps[publish]["run"]
 
 

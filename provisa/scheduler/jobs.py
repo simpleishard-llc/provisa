@@ -1191,6 +1191,15 @@ async def register_org_triggers(  # REQ-1003, REQ-1266
 
     if env is not None and env != PROD:
         return 0
+    from provisa.core.org_ids import is_template_org
+
+    if is_template_org(org_id):
+        # REQ-2006 (amended 2026-12-08): a demo template runs no scheduled job of its own -- not a
+        # profiler source's cron, a trigger, nor a check -- so the template is the same whatever
+        # time of day it is prepared. Its profiles and scans are the ones its preparation loads
+        # (demo_templates.profile_template, scan_template); each sandbox copied from it is an org
+        # of its own and schedules its own.
+        return 0
     from provisa.core.models import ScheduledTrigger
     from provisa.core.repositories import scheduled_trigger as trigger_repo
     from provisa.core.request_context import (
