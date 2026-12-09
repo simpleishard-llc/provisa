@@ -25,6 +25,7 @@ from buenavista.postgres import TYPE_OIDS
 
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.pgwire._pipeline import describe_pgwire_statement
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.parameters import placeholder_oids, resolved_oids, spaced_placeholders
 from provisa.pgwire.server import _described_oid
 from tests.pgwire_describe_parity import registered_parameters
@@ -44,7 +45,10 @@ _REGISTRY = {
 
 def _oids(sql: str) -> list[int]:
     return resolved_oids(
-        placeholder_oids(sql), registered_parameters(sql, _REGISTRY), _described_oid, TYPE_OIDS
+        placeholder_oids(ClientStatement(sql)),
+        registered_parameters(sql, _REGISTRY),
+        _described_oid,
+        TYPE_OIDS,
     )
 
 

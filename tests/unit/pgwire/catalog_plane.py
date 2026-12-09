@@ -228,7 +228,7 @@ class Plane:
         if self._written != written:
             write_model(self.engine, role_id, state)
             self._written = written
-        request = catalog._catalog_request(sql, role_id, state, session)
+        request = catalog._catalog_request(statement, role_id, state, session)
         try:
             addressed = addressed_statement(_bare(sql), request)
         except MetadataFunctionRefused as exc:
