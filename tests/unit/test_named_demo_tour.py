@@ -253,6 +253,7 @@ def entity_schema_rows(
                     "owned": g.term is not None and g.term.strip().lower() not in kinds_of[name],
                 }
             )
+        sources += _identity_sources(config, name, sources, by_name, types, kinds_of[name])
     # A term's id stands for it in its hub's and values table's ids; any distinct ids serve.
     term_ids = _term_ids(config)
     entities = [{"name": name, "term_id": term_ids[name]} for name in declared]
@@ -290,6 +291,63 @@ def entity_schema_rows(
         for t in tables
     }
     return tables, rels, added_types
+
+
+def _identity_sources(
+    config: dict,
+    name: str,
+    sources: list[dict],
+    by_name: dict[str, dict],
+    types: dict[tuple[int, str], str],
+    closure: set[str],
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM), as
+    ``groundings._identity_sources`` derives them: each table outside entity ``name``'s source
+    tables whose column an identity relationship joins to a column of one of them, where that
+    column holds a term of the entity's kind-of ``closure``, as a source row of role ``locator``.
+    A column's term is the Class of the table it identifies (REQ-2141): a relationship's source
+    column is a foreign identifier of its target table's Class, its target column an identifier of
+    its own table's."""
+    from provisa.core.config_loader import views_as_tables
+    from provisa.entities.model import LOCATOR_ROLE
+
+    classes = {
+        config_table_name(t): (t.get("class_term") or "").strip().lower()
+        for t in views_as_tables(json.loads(json.dumps(config)))["tables"]
+    }
+    rels = [r for r in config.get("relationships") or [] if r.get("relation_kind") == "identity"]
+    held = {s["table_id"] for s in sources if s["entity"] == name}
+    out: list[dict] = []
+    grew = True
+    while grew:
+        grew = False
+        for r in rels:
+            target_class = classes[r["target_table_id"]]
+            for table, column, other in (
+                (r["source_table_id"], r["source_column"], r["target_table_id"]),
+                (r["target_table_id"], r["target_column"], r["source_table_id"]),
+            ):
+                row = by_name[table]
+                if by_name[other]["id"] not in held or row["id"] in held:
+                    continue
+                if target_class not in closure:
+                    continue
+                out.append(
+                    {
+                        "entity": name,
+                        "table_id": row["id"],
+                        "domain_id": row["domain_id"],
+                        "table_name": row["table_name"],
+                        "column_name": column,
+                        "role": LOCATOR_ROLE,
+                        "key_space": None,
+                        "data_type": types[(row["id"], column)],
+                        "owned": False,
+                    }
+                )
+                held.add(row["id"])
+                grew = True
+    return out
 
 
 def _kinds_of(config: dict) -> dict[str, set[str]]:
