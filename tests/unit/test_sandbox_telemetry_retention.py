@@ -132,6 +132,7 @@ async def test_each_housekeeping_pass_prunes_with_the_retention_read_at_that_pas
         _supervisor(tmp_path),
         idle_s=lambda: 3600.0,
         busy=lambda: False,
+        prepared=set,
         housekeep=_never,
         telemetry_days=lambda: days["now"],
         today=lambda: TODAY,

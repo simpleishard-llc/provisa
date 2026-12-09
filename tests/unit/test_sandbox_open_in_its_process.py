@@ -163,7 +163,8 @@ def tier(monkeypatch, tmp_path):
         events.append(("file written", own_org()))
         return [{"mv_id": "mv_standings", "row_count": 32}]
 
-    async def _start(org_id):
+    async def _start(org_id, demo):
+        assert demo == DEMO_NAME
         # The supervisor starts the sandbox's process at the first ask, and answers its port at
         # every later one (the warm-up's).
         if "started" not in seen:

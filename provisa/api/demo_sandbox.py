@@ -483,7 +483,7 @@ async def _build_in_its_process(
     built = await _prepare(demo, org_id, person, environments_rows=True)
     try:
         async with _stage(org_id, demo.name, "its own process"):
-            port = await sandbox_process.start(org_id)
+            port = await sandbox_process.start(org_id, demo.name)
         async with _stage(org_id, demo.name, "its open, in its own process"):
             answer = await sandbox_process.call(
                 port,
@@ -706,7 +706,7 @@ async def warm(app: Any, opened: OpenedSandbox, headers: dict[str, str]) -> None
     if not supervised():
         demo_warmup.warm_tour(app, opened.org_id, opened.demo, headers)
         return
-    port = await sandbox_process.start(opened.org_id)
+    port = await sandbox_process.start(opened.org_id, opened.demo)
     await sandbox_process.call(
         port,
         sandbox_process.WARM_PATH,

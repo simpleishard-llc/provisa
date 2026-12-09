@@ -110,11 +110,13 @@ def _supervisor_client() -> httpx.AsyncClient:
     )
 
 
-async def start(org_id: str) -> int:
-    """Ask the supervisor for ``org_id``'s own process, started when it has none and answered once
-    it is ready; its port."""
+async def start(org_id: str, demo: str) -> int:
+    """Ask the supervisor for sandbox ``org_id``'s own process, started when it has none and
+    answered once it is ready; its port. ``demo``: the demo it is opened from, so the supervisor
+    keeps that demo's template's process while the sandbox is open (REQ-2006, amended
+    2026-12-08)."""
     async with _supervisor_client() as client:
-        answer = await client.put(f"/children/{org_id}")
+        answer = await client.put(f"/children/{org_id}", params={"demo": demo})
     if answer.status_code != 200:
         raise _refusal(f"the sandbox supervisor, starting {org_id}'s process,", answer)
     return int(answer.json()["port"])
