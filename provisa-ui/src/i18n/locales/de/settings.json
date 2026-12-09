@@ -908,6 +908,12 @@
         "label": "SPARQL-Abfrage-Timeout",
         "help": "Wie lange eine SPARQL-Abfrage laufen darf, bevor sie aufgegeben wird: eine Vorschau, eine Wikidata-Klassensuche und jedes Laden des Replikats einer SPARQL-Tabelle. Ein öffentlicher Endpunkt kann eine Abfrage durch sein eigenes Limit früher beenden (bei Wikidata 60 Sekunden)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Ziel für die Ontologie-Abdeckung",
+        "help": "Der Anteil der nicht technischen Spalten in Prozent, den die Ontologie abdecken soll. Nicht gesetzt, solange Sie ihn nicht setzen: Context Health zeigt die Abdeckung in jedem Fall und vergleicht sie nur mit dem Ziel, wenn eines gesetzt ist."
+      }
     }
   }
 }

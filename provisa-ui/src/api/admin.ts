@@ -617,6 +617,9 @@ export interface TableMetadata {
   // REQ-1986: the parameters a read of it must give, by the name a caller gives each; a table
   // with any is a lookup, listed apart in the picker.
   requiredParameters?: string[];
+  // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
+  // is registered only under its own name, which the Commands page fills in and locks.
+  sourceRead?: boolean;
 }
 
 export interface ColumnMetadata {
@@ -3301,6 +3304,22 @@ export interface SettingsCatalog {
 }
 
 /** platform_admin only: a 403 carries `status` so the page can show that state, not an empty one. */
+/** REQ-2291: a standing warning the deployment carries on `GET /health` — while exactly one
+ *  platform administrator exists, `single_platform_admin`. */
+export interface DeploymentWarning {
+  code: string;
+  message: string;
+}
+
+/** The deployment's standing warnings, as `GET /health` reports them. `null` when the report
+ *  could not read them (its control plane busy or unreachable): unknown, not "none". */
+export async function fetchDeploymentWarnings(): Promise<DeploymentWarning[] | null> {
+  const resp = await fetch(`${API_BASE_RAW}/health`);
+  if (!resp.ok) throw httpError("Health fetch", resp.status);
+  const report: { warnings: DeploymentWarning[] | null } = await resp.json();
+  return report.warnings;
+}
+
 export async function fetchSettingsCatalog(): Promise<SettingsCatalog> {
   const resp = await fetch(`${API_BASE_RAW}/admin/settings/catalog`);
   if (!resp.ok) {

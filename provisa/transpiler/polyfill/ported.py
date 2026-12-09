@@ -155,12 +155,11 @@ def duckdb_form(call: exp.Expr, *, generated: bool) -> exp.Expr | None:
     ClickHouse can be given. ``generated``: the origin of the statement ``call`` is of
     (``transpiler.transpile``)."""
     from provisa.transpiler.function_macros import FunctionRefused
-    from provisa.transpiler.transpile import transpile
+    from provisa.transpiler.transpile import lowered
 
     try:
-        written = transpile(exp.select(exp.alias_(call.copy(), "v")), "duckdb", generated=generated)
-        # DuckDB's own reading of what it is sent: its typed nodes, which ClickHouse's are written from.
-        tree = sqlglot.parse_one(written, read="duckdb")
+        # REQ-913: DuckDB's lowering of the call, as the tree it would be written from.
+        tree = lowered(exp.select(exp.alias_(call.copy(), "v")), "duckdb", generated=generated)
     except (FunctionRefused, SqlglotError, ValueError):
         return None
     if not isinstance(tree, exp.Select) or len(tree.selects) != 1:

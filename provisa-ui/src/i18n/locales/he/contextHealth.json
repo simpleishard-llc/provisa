@@ -68,6 +68,18 @@
     "relationshipsScheduledNone": "הבדיקות המתוזמנות עדיין לא רצו",
     "entitiesTitle": "ישויות",
     "entitiesResolved": "נפתרו בין מקורות",
-    "entitiesKeyed": "מפותחות לפי מקור סמכותי"
+    "entitiesKeyed": "מפותחות לפי מקור סמכותי",
+    "coverageTitle": "כיסוי האונטולוגיה",
+    "coveragePercent": "עמודות מכוסות",
+    "coverageNone": "אין עמודות לכיסוי",
+    "coverageTarget": "יעד: {{target}}%",
+    "coverageHelp": "יותר זה טוב יותר. עמודה מתוארת שאינה מכוסה נשענת על התיאור שלה בלבד; עמודה שאינה ממודלת אינה נספרת באף חלק.",
+    "coverageCovered": "מכוסות",
+    "coverageProvisional": "זמניות (מונחי טיוטה)",
+    "coverageNotModeled": "לא ממודלות",
+    "coverageUncoveredDescribed": "לא מכוסות, מתוארות",
+    "coverageUncoveredUndescribed": "לא מכוסות, ללא תיאור",
+    "coverageDescribed": "מתוארת",
+    "coverageUndescribed": "ללא תיאור"
   }
 }

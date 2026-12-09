@@ -175,3 +175,34 @@ export const fetchRelationshipConsistency = (domains: ReadonlySet<string> | null
     "fetchRelationshipConsistency",
     `/admin/relationships/consistency${selectedDomainsQuery(domains)}`,
   );
+
+/** REQ-1387 (amended 2026-12-07, COVERAGE STATES): the four coverage counts of the non-technical
+ * columns, the uncovered split into described and undescribed. */
+export interface CoverageCounts {
+  covered: number;
+  provisional: number;
+  notModeled: number;
+  uncoveredDescribed: number;
+  uncoveredUndescribed: number;
+}
+
+/** An uncovered column the caller reads, and whether it has a description. */
+export interface UncoveredColumn {
+  tableId: number;
+  tableRef: string;
+  column: string;
+  described: boolean;
+}
+
+/** REQ-1387 (Context Health): the coverage counts of the domains in view, the coverage percentage
+ * (covered and provisional over the columns that are not not-modeled; null when there is none),
+ * the operator's target (null unless set), and the uncovered columns the caller reads; the rest
+ * are counted in ``hidden``. */
+export const fetchColumnCoverage = (domains: ReadonlySet<string> | null) =>
+  get<{
+    counts: CoverageCounts;
+    percent: number | null;
+    target: number | null;
+    uncovered: UncoveredColumn[];
+    hidden: number;
+  }>("fetchColumnCoverage", `/admin/context/coverage${selectedDomainsQuery(domains)}`);

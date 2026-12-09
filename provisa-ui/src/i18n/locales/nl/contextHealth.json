@@ -63,6 +63,18 @@
     "relationshipsScheduledNone": "De geplande controles zijn nog niet uitgevoerd",
     "entitiesTitle": "Entiteiten",
     "entitiesResolved": "Over bronnen heen opgelost",
-    "entitiesKeyed": "Gesleuteld door een gezaghebbende bron"
+    "entitiesKeyed": "Gesleuteld door een gezaghebbende bron",
+    "coverageTitle": "Dekking van de ontologie",
+    "coveragePercent": "Gedekte kolommen",
+    "coverageNone": "Geen kolommen om te dekken",
+    "coverageTarget": "Doel: {{target}}%",
+    "coverageHelp": "Meer is beter. Een beschreven, niet-gedekte kolom steunt alleen op haar beschrijving; een niet-gemodelleerde kolom telt in geen van beide delen mee.",
+    "coverageCovered": "Gedekt",
+    "coverageProvisional": "Voorlopig (conceptbegrippen)",
+    "coverageNotModeled": "Niet gemodelleerd",
+    "coverageUncoveredDescribed": "Niet gedekt, beschreven",
+    "coverageUncoveredUndescribed": "Niet gedekt, onbeschreven",
+    "coverageDescribed": "beschreven",
+    "coverageUndescribed": "onbeschreven"
   }
 }

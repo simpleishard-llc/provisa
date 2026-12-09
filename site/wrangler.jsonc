@@ -29,4 +29,8 @@
   // reuses RESEND_API_KEY, which then needs full access (contacts, not just sending), plus:
   //   RESEND_RELEASES_SEGMENT_ID      — the Resend segment confirmed signups join; release
   //                                     Broadcasts are sent to it.
+  //
+  // REQ-2286 (Contact sales, functions/api/contact.js) reuses RESEND_API_KEY, plus:
+  //   SALES_INBOX                     — the address enquiries are mailed to. Unset, the form
+  //                                     refuses every enquiry rather than dropping it.
 }

@@ -908,6 +908,12 @@
         "label": "SPARQL query timeout",
         "help": "How long one SPARQL query may run before it is given up: a preview, a Wikidata class lookup, and each replica load of a SPARQL table. A public endpoint may stop a query sooner by its own limit (Wikidata's is 60 seconds)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Ontology coverage target",
+        "help": "The share of non-technical columns, in percent, the ontology should cover. Unset unless you set it: Context Health shows the coverage either way and compares it with the target only when one is set."
+      }
     }
   }
 }

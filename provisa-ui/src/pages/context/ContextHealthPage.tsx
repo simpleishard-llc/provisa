@@ -17,6 +17,7 @@ import { StewardshipSummary } from "../../components/admin/StewardshipSummary";
 import { useCapability } from "../../hooks/useCapability";
 import {
   ClassificationCard,
+  CoverageCard,
   DocumentsCard,
   DriftCard,
   EntitiesCard,
@@ -34,7 +35,8 @@ import {
  * Context Sync card is drawn only for a holder of that page's right, which every read behind it
  * asks; the entities card (REQ-2281, keyed entities counted as keyed), the identifier conflicts
  * card (REQ-2373) and the oversized blocks card (REQ-2374) only for an entity steward, and the suspicious relationships card (REQ-2371) for the holder of
- * table_registration, the right a relationship's kind is changed with. Metrics has no card until a
+ * table_registration, the right a relationship's kind is changed with. The coverage card
+ * (REQ-1387, COVERAGE STATES) is drawn for every reader, as the terms card is. Metrics has no card until a
  * health signal is defined. */
 export function ContextHealthPage() {
   const { t } = useTranslation();
@@ -53,6 +55,7 @@ export function ContextHealthPage() {
         <StewardshipSummary canEdit={canApprove} onApproved={() => setApprovals((n) => n + 1)} />
         <SimpleGrid cols={{ base: 1, sm: 2, xl: 3 }} spacing="md">
           <TermsCard seq={approvals} />
+          <CoverageCard />
           <DriftCard />
           <TagsLostCard />
           <ClassificationCard />

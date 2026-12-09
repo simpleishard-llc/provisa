@@ -29,6 +29,8 @@
     "cypherOverHttp": "Cypher über HTTP",
     "mvRefreshLoop": "MV-Aktualisierungsschleife",
     "stopped": "Gestoppt",
-    "copyUrl": "URL kopieren"
+    "copyUrl": "URL kopieren",
+    "singleAdminTitle": "Nur ein Plattformadministrator",
+    "singleAdminBody": "Wenn dieses Konto nicht mehr erreichbar ist, kann nur ein Betreiber mit Zugriff auf den Host die Administration wiederherstellen. Fügen Sie einen zweiten hinzu: Laden Sie ihn in die Root-Organisation ein und weisen Sie ihm dort platform_admin zu."
   }
 }

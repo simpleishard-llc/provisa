@@ -968,6 +968,10 @@ class AvailableTableType:  # REQ-533
     # REQ-1986: the parameters a read of it must give (path parameters, required arguments), by
     # the name a caller gives each; the picker lists a table with any apart, as a lookup.
     required_parameters: list[str] = strawberry.field(default_factory=list)
+    # REQ-1986 (amended 2026-12-08): an operation offered as a command that is a read of its
+    # source, registered only under the source's name for it; the Commands page fills that name
+    # in and it cannot be edited.
+    source_read: bool = False
 
 
 @strawberry.type

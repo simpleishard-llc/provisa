@@ -888,6 +888,22 @@ def test_a_stewards_alias_overrides_a_listed_alias(con):
     assert _column_aliases(con, "ref") == []
 
 
+def test_a_typed_alias_wins_where_an_alias_table_names_another_canonical(con):
+    """REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): the table says IBM is International
+    Business Machines, the typed entry says IBM is Acme Labs. The typed entry wins in matching and
+    in what the text scanner's vocabulary reads; the table's row is not listed."""
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    entity = Entity(name="party", aliases={"ibm": "acme labs"})
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(con, "crm", "companies", "Acme Labs")
+    assert _column_aliases(con, "ref") == []
+    column = [
+        {"alias": a, "canonical": n, "conflict": x}
+        for a, n, _c, _r, x in _column_aliases(con, "ref")
+    ]
+    assert vocabulary_aliases(entity, column) == {"ibm": "acme labs"}
+
+
 def test_a_negative_alias_is_never_a_listed_alias(con):
     _ibm(con, ("International Business Machines", "IBM"), scored=False)
     entity = Entity(name="party", negative_aliases=frozenset({"ibm"}))

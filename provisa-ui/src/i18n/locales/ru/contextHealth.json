@@ -73,6 +73,18 @@
     "relationshipsScheduledNone": "Плановые проверки ещё не выполнялись",
     "entitiesTitle": "Сущности",
     "entitiesResolved": "Разрешённые между источниками",
-    "entitiesKeyed": "С ключом авторитетного источника"
+    "entitiesKeyed": "С ключом авторитетного источника",
+    "coverageTitle": "Покрытие онтологии",
+    "coveragePercent": "Покрытые столбцы",
+    "coverageNone": "Нет столбцов для покрытия",
+    "coverageTarget": "Цель: {{target}}%",
+    "coverageHelp": "Чем больше, тем лучше. Описанный непокрытый столбец опирается только на своё описание; немоделируемый столбец не учитывается ни в одной из частей.",
+    "coverageCovered": "Покрыты",
+    "coverageProvisional": "Предварительно (черновые термины)",
+    "coverageNotModeled": "Не моделируются",
+    "coverageUncoveredDescribed": "Не покрыты, с описанием",
+    "coverageUncoveredUndescribed": "Не покрыты, без описания",
+    "coverageDescribed": "с описанием",
+    "coverageUndescribed": "без описания"
   }
 }
