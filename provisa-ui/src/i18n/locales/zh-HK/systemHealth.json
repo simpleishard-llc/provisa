@@ -29,6 +29,8 @@
     "cypherOverHttp": "基於 HTTP 的 Cypher",
     "mvRefreshLoop": "具體化檢視重新整理迴圈",
     "stopped": "已停止",
-    "copyUrl": "複製 URL"
+    "copyUrl": "複製 URL",
+    "singleAdminTitle": "只有一名平台管理員",
+    "singleAdminBody": "如果該帳戶無法存取，只有擁有主機存取權限的營運人員才能恢復管理。請新增第二名：先邀請其加入根組織，再在其中為其指派 platform_admin。"
   }
 }

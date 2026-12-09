@@ -60,9 +60,9 @@ concurrency:
 
 jobs:
   # REQ-2225: the platform connector block, first: every package of the release carries it (each
-  # leg job that packages provisa downloads it over its checkout). On a release the connector's
-  # image is built here and kept in the run; publish-connector-image pushes it after every leg.
-  # A dry run builds no image and ships the empty block.
+  # leg job that packages provisa downloads it over its checkout). On every run, dry run included,
+  # the connector's image is built here and kept in the run and the block is filled;
+  # publish-connector-image pushes the image after every leg, on a release only.
   platform-connectors:
     name: Platform connector block
     permissions:

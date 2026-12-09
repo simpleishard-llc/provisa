@@ -562,13 +562,15 @@ code:not(pre code) {
 .signup-row { display: flex; gap: 10px; }
 @media (max-width: 560px) { .signup-row { flex-direction: column; } }
 .signup input[type="text"]:not(.hp),
-.signup input[type="email"] {
+.signup input[type="email"],
+.signup textarea {
   flex: 1 1 0; min-width: 0; padding: 12px 14px; border-radius: 11px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text);
   font: inherit; font-size: .95rem;
 }
-.signup input::placeholder { color: var(--text-muted); }
-.signup input:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(99,102,241,.25); }
+.signup textarea { flex: 0 0 auto; min-height: 9rem; resize: vertical; }
+.signup input::placeholder, .signup textarea::placeholder { color: var(--text-muted); }
+.signup input:focus, .signup textarea:focus { outline: none; border-color: var(--primary); box-shadow: 0 0 0 3px rgba(99,102,241,.25); }
 .signup .btn { flex: 0 0 auto; }
 .hp { position: absolute; left: -9999px; width: 1px; height: 1px; opacity: 0; }
 .signup-status { margin: 12px 0 0; min-height: 1.2em; font-size: .92rem; }

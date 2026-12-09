@@ -8,14 +8,13 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-913: the view stages read a statement handed over as text once, and one handed over as a
-tree never.
+"""REQ-913: the view stages take the statement as a tree and parse none.
 
-The semantic stage (``view_read.semantic_statement``) reads the statement for every step it
-takes -- the views it reads, the Class bodies, the governed and validated expansions -- from one
-parse; its tree form (``semantic_trees``) and the stages after it (``expanded_views``,
-``stage2.unmark_views``, ``stage2.governed_tree``) parse no statement text at all, and leave the
-tree they are handed as it was.
+A test stating its statement as text reads it once (``tests.sql_text.semantic_statement``) for
+every step the semantic stage takes -- the views it reads, the Class bodies, the governed and
+validated expansions. The stage (``semantic_trees``) and the stages after it
+(``expanded_views``, ``stage2.unmark_views``, ``stage2.governed_tree``) take only trees, parse no
+statement text at all, and leave the tree they are handed as it was.
 """
 
 # Requirements: REQ-913
@@ -30,7 +29,8 @@ import pytest
 import sqlglot.expressions as exp
 from sqlglot.dialects.dialect import Dialect
 
-from provisa.compiler.view_expand import VIEW_MARK, statement_tree
+from provisa.compiler.view_expand import VIEW_MARK
+from tests.sql_text import statement_tree
 from tests.unit.test_view_inputs_in_service import _OVER_A_SERVED_TABLE, _build, _view
 
 pytestmark = pytest.mark.unit
@@ -107,8 +107,8 @@ def test_the_view_stages_parse_no_statement_handed_over_as_a_tree(reader):
     assert sum(counts.values()) == 0, dict(counts)
     # The same statements the text forms give, and the tree handed over left as it was.
     assert (marked_text, validated.sql(dialect="postgres")) == as_text
-    assert read == expanded_views(as_text[0], gov.table_map)
-    assert unmarked == unmark_views(as_text[0])
+    assert read == expanded_views(statement_tree(as_text[0]), gov.table_map)
+    assert unmarked == unmark_views(statement_tree(as_text[0]))
     assert VIEW_MARK not in unmarked
     assert '"orders"' in governed.sql(dialect="postgres")
     assert tree.sql(dialect="postgres") == written

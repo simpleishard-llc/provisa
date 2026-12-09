@@ -121,8 +121,8 @@ def _state(ctx, *names: str) -> SimpleNamespace:
 
 
 def _decide(ctx, names: tuple[str, ...], text: str = _FEDERATED_JOIN) -> tuple:
-    sql = _semantic(ctx, _compiled(ctx, text))
-    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(sql, _state(ctx, *names)), None)
+    tree = sqlglot.parse_one(_semantic(ctx, _compiled(ctx, text)), read="postgres")
+    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(tree, _state(ctx, *names)), None)
 
 
 def test_the_bench_s_federated_join_is_bound_by_its_join():
@@ -176,7 +176,8 @@ def test_a_to_many_field_into_a_row_level_table_stays_refused():
 
 
 def test_the_row_level_table_is_still_scoped_by_its_row_rule():
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     ctx = _row_level("order_docs")
     docs = _table_id(ctx, "order_docs")

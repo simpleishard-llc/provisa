@@ -8,8 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
-// SCORE): the edit form's alias lists. The canonical picker offers the readable, published columns
+// REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): the edit form's aliases, typed entries and
+// alias tables in one list; a negative entry is typed only, and an edit's typed changes are what it
+// removes and adds. Amended 2026-12-08 (ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY
+// A SCORE): the edit form's alias lists. The canonical picker offers the readable, published columns
 // of business domains; the alias and score pickers only the canonical column's table, the score
 // only its numeric columns, and a cutoff only with a score. A held list is sent back as stored, an
 // added one by its addresses; one in a domain the editor cannot read is kept, unnamed.
@@ -19,8 +21,9 @@ import userEvent from "@testing-library/user-event";
 import { screen, within } from "@testing-library/react";
 import { renderInForm as render } from "../../../test-utils/render";
 import { FormLayout } from "../../form/FormLayout";
-import { AliasListsFields } from "../AliasListsFields";
-import { aliasListInput, type AliasListDraft } from "../aliasLists";
+import { AliasesFields } from "../AliasesFields";
+import type { EntityAlias } from "../../../api/entities";
+import { aliasListInput, typedAliasChanges, type AliasListDraft } from "../aliasLists";
 
 const column = (columnName: string, dataType: string) => ({ columnName, dataType });
 
@@ -81,14 +84,26 @@ const HIDDEN: AliasListDraft = {
   hidden: true,
 };
 
-function renderFields(lists: AliasListDraft[], onChange = vi.fn()) {
+function renderFields(
+  lists: AliasListDraft[],
+  onChange = vi.fn(),
+  aliases: EntityAlias[] = [],
+  onAliasesChange = vi.fn(),
+) {
   render(
     <FormLayout>
-      <AliasListsFields lists={lists} onChange={onChange} />
+      <AliasesFields
+        aliases={aliases}
+        onAliasesChange={onAliasesChange}
+        lists={lists}
+        onChange={onChange}
+      />
     </FormLayout>,
   );
   return onChange;
 }
+
+const TYPED: EntityAlias = { alias: "IBM", canonical: "Acme Labs", negative: false, reason: null };
 
 type User = ReturnType<typeof userEvent.setup>;
 
@@ -107,7 +122,44 @@ async function choose(user: User, testId: string, name: string) {
   await user.click((await listbox(user, testId)).getByRole("option", { name, hidden: true }));
 }
 
-describe("AliasListsFields", () => {
+describe("AliasesFields", () => {
+  it("lists typed entries and tables in one list, and says so when there are none", () => {
+    renderFields([HELD], vi.fn(), [TYPED]);
+    const items = within(screen.getByTestId("entity-edit-aliases")).getAllByRole("listitem");
+    expect(items).toHaveLength(2);
+    expect(items[0].textContent).toBe("IBM matches as Acme Labs");
+    expect(items[1].textContent).toContain("crm.nicknames.nick");
+  });
+
+  it("says there are no aliases when there are neither entries nor tables", () => {
+    renderFields([]);
+    expect(screen.getByText("No aliases.")).toBeInTheDocument();
+    expect(screen.queryByTestId("entity-edit-aliases")).toBeNull();
+  });
+
+  it("adds a negative entry with its reason, typed only, and replaces an alias typed again", async () => {
+    const user = userEvent.setup();
+    const onAliasesChange = vi.fn();
+    renderFields([], vi.fn(), [TYPED], onAliasesChange);
+    await user.type(screen.getByTestId("entity-edit-alias-name"), "IBM");
+    await choose(user, "entity-edit-alias-kind", "Never matches");
+    expect(screen.getByLabelText("Reason")).toBe(screen.getByTestId("entity-edit-alias-other"));
+    expect(screen.getByTestId("entity-edit-alias-add")).toBeDisabled();
+    await user.type(screen.getByTestId("entity-edit-alias-other"), "a ticker, not a party");
+    await user.click(screen.getByTestId("entity-edit-alias-add"));
+    expect(onAliasesChange).toHaveBeenCalledWith([
+      { alias: "IBM", canonical: null, negative: true, reason: "a ticker, not a party" },
+    ]);
+  });
+
+  it("removes a typed entry", async () => {
+    const user = userEvent.setup();
+    const onAliasesChange = vi.fn();
+    renderFields([], vi.fn(), [TYPED], onAliasesChange);
+    await user.click(screen.getByTestId("entity-edit-alias-remove-IBM"));
+    expect(onAliasesChange).toHaveBeenCalledWith([]);
+  });
+
   it("shows each held list, a list it cannot read unnamed, and removes one", async () => {
     const user = userEvent.setup();
     const onChange = renderFields([HELD, HIDDEN]);
@@ -175,6 +227,22 @@ describe("AliasListsFields", () => {
         cutoff: null,
       },
     ]);
+  });
+});
+
+describe("typedAliasChanges", () => {
+  it("removes what is no longer held as it was and adds what is new", () => {
+    const never: EntityAlias = { alias: "x", canonical: null, negative: true, reason: "r" };
+    const changed: EntityAlias = { ...TYPED, canonical: "IBM Corporation" };
+    expect(typedAliasChanges([TYPED, never], [never, changed])).toEqual({
+      removed: ["IBM"],
+      added: [{ alias: "IBM", canonical: "IBM Corporation" }],
+    });
+    expect(typedAliasChanges([TYPED], [TYPED])).toEqual({ removed: [], added: [] });
+    expect(typedAliasChanges([], [never])).toEqual({
+      removed: [],
+      added: [{ alias: "x", negative: true, reason: "r" }],
+    });
   });
 });
 

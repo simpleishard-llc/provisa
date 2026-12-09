@@ -908,6 +908,12 @@
         "label": "SPARQL 查詢逾時",
         "help": "單一 SPARQL 查詢在放棄前可執行的時間：預覽、Wikidata 類別查找，以及 SPARQL 表格複本的每次載入。公開端點可能按其自身限制更早停止查詢（Wikidata 為 60 秒）。"
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "本體覆蓋率目標",
+        "help": "本體應覆蓋的非技術欄所佔的百分比。在您設定之前保持未設定：Context Health 始終顯示覆蓋率，僅在設定了目標時才與目標比較。"
+      }
     }
   }
 }

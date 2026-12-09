@@ -30,6 +30,8 @@
     "cypherOverHttp": "Cypher sur HTTP",
     "mvRefreshLoop": "Boucle de rafraîchissement des MV",
     "stopped": "Arrêté",
-    "copyUrl": "Copier l'URL"
+    "copyUrl": "Copier l'URL",
+    "singleAdminTitle": "Un seul administrateur de la plateforme",
+    "singleAdminBody": "Si ce compte devient injoignable, seul un opérateur ayant accès à l'hôte peut rétablir l'administration. Ajoutez-en un second : invitez-le dans l'organisation racine, puis attribuez-lui platform_admin dans celle-ci."
   }
 }

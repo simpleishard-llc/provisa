@@ -908,6 +908,12 @@
         "label": "Time-out voor SPARQL-query's",
         "help": "Hoe lang één SPARQL-query mag lopen voordat ze wordt opgegeven: een voorbeeld, een Wikidata-klassezoekopdracht en elke keer dat de replica van een SPARQL-tabel wordt geladen. Een openbaar endpoint kan een query eerder stoppen door zijn eigen limiet (bij Wikidata 60 seconden)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Doel voor de dekking van de ontologie",
+        "help": "Het aandeel niet-technische kolommen, in procenten, dat de ontologie moet dekken. Niet ingesteld totdat u het instelt: Context Health toont de dekking altijd en vergelijkt die alleen met het doel als er een is ingesteld."
+      }
     }
   }
 }

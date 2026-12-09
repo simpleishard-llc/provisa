@@ -15,6 +15,7 @@ attached table's view exposes each such column under its registered name beside 
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 from types import SimpleNamespace
 
 import psycopg
@@ -89,10 +90,10 @@ def test_the_attached_view_reads_each_renamed_column_by_its_name():
             fields = [("_id", "product_id"), ("specs_battery_hours", "battery_hours")]
             runtime.attach_source(SimpleNamespace(**source, column_fields=fields))
             read = 'SELECT product_id, battery_hours FROM "catalog"."public"."products"'
-            assert runtime.run_sync(read).rows == [(6, 5)]
+            assert runtime.run_sync(duck(read)).rows == [(6, 5)]
             # Attached again from no table model (introspection): the view keeps its names.
             runtime.attach_source(SimpleNamespace(**source))
-            assert runtime.run_sync(read).rows == [(6, 5)]
+            assert runtime.run_sync(duck(read)).rows == [(6, 5)]
         finally:
             runtime.close()
     finally:

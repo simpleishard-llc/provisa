@@ -27,7 +27,11 @@ vocabulary under ``/vocab/``:
   columns it grounds, in place of their own (REQ-2163, A TERM-BOUND COLUMN'S PROPERTY IS THE
   TERM'S): one IRI shared by every class that has it, as a Cypher property key is. Its
   rdfs:domain is the class when one has it, and an owl:unionOf class over them when several do
-  (REQ-2163, amended 2026-12-07: several rdfs:domain statements mean their intersection);
+  (REQ-2163, amended 2026-12-07: several rdfs:domain statements mean their intersection). A term
+  the ontology states an owl:ObjectProperty (every column it binds a many-to-one key to a table a
+  Class types, ontology._axioms) is an edge predicate instead, over the relationships of those
+  keys: its values are the referenced instances' IRIs, not literals (REQ-2163, amended
+  2026-12-09);
 - an edge type, ``{base}/vocab/rel/{relationship type}``;
 - a lookup's label on the referencing class (REQ-2371, amended 2026-12-03: the ontology and SPARQL
   serve the referenced label as a datatype property of the referencing class),
@@ -148,6 +152,10 @@ class Grounding:
 
     class_terms: dict[str, str] = field(default_factory=dict)  # label → term name
     property_terms: dict[tuple[str, str], tuple[str, ...]] = field(default_factory=dict)
+    #: REQ-2163 (amended 2026-12-09): (label, property, term) for each property bound to a term
+    #: the ontology states an owl:ObjectProperty → the labels of the tables the property is a
+    #: many-to-one key to (none when the role reads none of them).
+    object_terms: dict[tuple[str, str, str], tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -250,7 +258,8 @@ def build_vocabulary(
             cp = ColumnPredicate(label, prop, datatype)
             terms = grounding.property_terms.get((label, prop), ())
             iris = (
-                [term_iri(base, t) for t in terms]
+                # An object property's term is an edge predicate (_term_edges), no column's.
+                [term_iri(base, t) for t in terms if (label, prop, t) not in grounding.object_terms]
                 if terms
                 else [column_iri(base, nm.domain_id, nm.model_name, nm.property_model_name(prop))]
             )
@@ -279,6 +288,10 @@ def build_vocabulary(
         if ep not in edges[iri]:
             edges[iri].append(ep)
             edges_of[rel.source_label].append((iri, ep))
+    for iri, ep in _term_edges(lm, base, all_rels, classes_of, grounding):
+        if ep not in edges[iri]:
+            edges[iri].append(ep)
+            edges_of[ep.source].append((iri, ep))
     prefixes.setdefault("rel", f"{base}/vocab/rel/")
     prefixes.setdefault("term", f"{base}/vocab/term/")
     lookup_labels_of = _lookup_labels(lm, base, all_rels, classes_of, columns_of)
@@ -296,6 +309,41 @@ def build_vocabulary(
         ),
         lookup_labels_of=lookup_labels_of,
     )
+
+
+def _term_edges(
+    lm: CypherLabelMap,
+    base: str,
+    rels: list[Any],
+    classes_of: Mapping[str, list[str]],
+    grounding: Grounding,
+) -> list[tuple[str, EdgePredicate]]:
+    """REQ-2163 (amended 2026-12-09): each term the ontology states an owl:ObjectProperty as an
+    edge predicate of the relationships its key columns join on: a relationship of the column's
+    label, many-to-one onto a table the key references, joined on that column alone. Its object is
+    the referenced instance, named by its IRI, as the relationship's own edge predicate names it.
+    The edge states no relationship kind: the term spans relationships of any kind."""
+    out: list[tuple[str, EdgePredicate]] = []
+    for (label, prop, term), targets in grounding.object_terms.items():
+        if label not in classes_of:
+            continue
+        nm = lm.nodes[label]
+        columns = {nm.properties.get(prop), nm.physical_properties.get(prop)} - {None}
+        for rel in rels:
+            if (
+                rel.source_label == label
+                and rel.target_label in targets
+                and rel.target_label in classes_of
+                and not rel.many
+                and rel.via is None
+                and rel.source_expr is None
+                and rel.target_expr is None
+                and rel.source_constant is None
+                and rel.join_source_column in columns
+            ):
+                ep = EdgePredicate(rel.rel_type, label, rel.target_label, rel.join, None)
+                out.append((term_iri(base, term), ep))
+    return out
 
 
 def _lookup_labels(
@@ -356,21 +404,38 @@ def grounding_from_refs(
     lm: CypherLabelMap,
     table_terms: dict[int, str],
     column_terms: dict[tuple[int, str], list[str]],
+    object_terms: set[str],
+    key_targets: dict[tuple[int, str], list[int]],
 ) -> Grounding:
     """The grounding of ``lm`` from the glossary's references: ``table_terms`` the class term of
     each registered table by its id, ``column_terms`` the terms of each (table id, column) a term
-    reference names. A reference to what ``lm`` does not hold (a table the role cannot read)
-    grounds nothing here."""
+    reference names, ``object_terms`` the terms the ontology states an owl:ObjectProperty and
+    ``key_targets`` the tables each column they bind is a many-to-one key to
+    (glossary.object_key_targets). A reference to what ``lm`` does not hold (a table the role
+    cannot read) grounds nothing here."""
     class_terms: dict[str, str] = {}
     property_terms: dict[tuple[str, str], tuple[str, ...]] = {}
+    objects: dict[tuple[str, str, str], tuple[str, ...]] = {}
+    labels_of_table: dict[int, list[str]] = defaultdict(list)
+    for label, nm in lm.nodes.items():
+        labels_of_table[nm.table_id].append(label)
     for label, nm in lm.nodes.items():
         if nm.table_id in table_terms:
             class_terms[label] = table_terms[nm.table_id]
         by_column = _props_by_column(nm)
         for (table_id, column), terms in column_terms.items():
             if table_id == nm.table_id and column in by_column:
-                property_terms[(label, by_column[column])] = tuple(terms)
-    return Grounding(class_terms, property_terms)
+                prop = by_column[column]
+                property_terms[(label, prop)] = tuple(terms)
+                for term in terms:
+                    if term in object_terms:
+                        # An object property's every bound column is such a key (_axioms).
+                        objects[(label, prop, term)] = tuple(
+                            t
+                            for tid in key_targets[(table_id, column)]
+                            for t in labels_of_table[tid]
+                        )
+    return Grounding(class_terms, property_terms, objects)
 
 
 def column_types_of(lm: CypherLabelMap, ctx: Any) -> dict[tuple[str, str], str]:

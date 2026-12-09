@@ -938,8 +938,9 @@ class DuckDBDatabricksIcebergConnector(_DuckDBExtensionConnector):  # REQ-1867
     opt_in_reach = True
 
     def details(self, source: Source) -> dict:
-        # resolved per query by the runtime (metadata pointer + vended credentials), never here
-        return {"databricks_iceberg": ", allow_moved_paths := true"}
+        # resolved per query by the runtime (metadata pointer + vended credentials), never here;
+        # iceberg_scan's named arguments, each written as ``name := value`` (REQ-913)
+        return {"databricks_iceberg": {"allow_moved_paths": True}}
 
 
 class DuckDBClickHouseConnector(_DuckDBExtensionConnector):  # REQ-899

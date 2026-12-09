@@ -47,6 +47,7 @@ const ALL_CAPABILITIES: Capability[] = [
   "data_product_rw",
   "data_product_owner",
   "relationship_owner",
+  "metric_owner",
   "domain_steward",
   "term_owner",
   "judgment_basis_owner",

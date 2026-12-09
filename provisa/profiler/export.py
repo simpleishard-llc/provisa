@@ -34,7 +34,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.compiler.sql_literals import sql_literal
 from provisa.dq.catalog import build_check_definition
@@ -255,14 +255,15 @@ def expectation_check(checker: CheckerTable, expectations: str) -> dict:
 async def add_check(conn: Any, checker: CheckerTable, check: dict) -> bool:
     """Add ``check`` to the checker table's contract, rebuilt by the one contract builder. False
     when the contract already holds that check."""
-    from provisa.core.schema_org import registered_tables as rt
 
     checks = contract_checks(checker.contract, checker.checker)
     key = (check["column_name"], check["check_type"], check["definition"])
     if any((c["column_name"], c["check_type"], c["definition"]) == key for c in checks):
         return False
     text = build_contract(checker.checker, checker.dataset, [*checks, check])
-    await conn.execute_core(update(rt).where(rt.c.id == checker.id).values(dq_contract=text))
+    from provisa.core.repositories import table as table_repo
+
+    await table_repo.update_values(conn, checker.id, {"dq_contract": text})
     return True
 
 

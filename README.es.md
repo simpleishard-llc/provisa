@@ -6,7 +6,7 @@ Gobernado desde la primera consulta.
 
 ---
 
-Provisa es un compilador y un entorno de ejecución para construir su plano de control de datos. Usted declara un pequeño conjunto de primitivas semánticas y toda la API gobernada se sigue de ellas.
+Provisa es un plano de control de datos: un compilador y un entorno de ejecución que convierten los componentes que ya tiene en un data fabric neutral respecto a proveedores, on-premise o en la nube. Usted declara un pequeño conjunto de primitivas semánticas y toda la API gobernada se sigue de ellas.
 
 Está construido como se construye un sistema operativo. Los controladores de fuentes, de motores y de secretos se enchufan y se cambian sin reinstalar, los enlaces de comandos responden a las llamadas de otras herramientas y los clientes se conectan por protocolos estándar.
 

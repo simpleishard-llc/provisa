@@ -129,14 +129,22 @@ def ran(statement, dialect: str) -> str:
     """The text an engine of ``dialect`` runs for ``statement`` (``EngineRuntime._statement``): a
     statement written from its tree as given, a physical tree written for a native engine's
     driver with no values; a str is refused, as the terminal refuses it."""
+    return engine_statement(statement, dialect).text
+
+
+def engine_statement(statement, dialect: str):
+    """What an engine terminal of ``dialect`` runs ``statement`` as (``EngineRuntime._statement``):
+    a statement written from its tree as given, a physical tree written for a native engine's
+    driver with no values; a str is refused, as the terminal refuses it. A runtime that reads
+    the tree (``NativeEngineBackend.runtime_reads_tree``) is handed this."""
     from provisa.transpiler.bind_style import DIALECT, BoundStatement
     from provisa.transpiler.transpile import Lowered
 
     if isinstance(statement, str):
         raise TypeError("an engine terminal was handed a str")
     if isinstance(statement, BoundStatement):
-        return statement.text
-    return Lowered(statement, dialect).bound(DIALECT, ()).text
+        return statement
+    return Lowered(statement, dialect).bound(DIALECT, ())
 
 
 class RegisteredNames(RendersTrees):
@@ -389,7 +397,7 @@ def governed_for_role(
 ) -> str:
     """``sql`` as the one governed pipeline serves it to ``role_id``: ``apply_governance`` with
     the role's :func:`governance_for_role` context."""
-    from provisa.compiler.stage2 import apply_governance
+    from tests.sql_text import apply_governance
 
     if column_types is None:
         column_types = _columns_read(sql, ctx, rls, masking_rules)

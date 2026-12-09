@@ -24,11 +24,8 @@ import pytest
 
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.security.meta_role import ensure_meta_role
 from tests.role_state import RoleState
 

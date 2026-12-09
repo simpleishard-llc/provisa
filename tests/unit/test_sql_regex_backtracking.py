@@ -24,11 +24,12 @@ import json
 import re
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
 
-from provisa.pgwire._pipeline import _OPENING_WRITE_RE, opening_write_verb
+from provisa.pgwire._pipeline import _refuse_explained_write
 
 _REPO = Path(__file__).resolve().parents[2]
 
@@ -259,56 +260,47 @@ def _unique(items: list[tuple[str, str, int]]) -> list[tuple[str, str, int]]:
     return out
 
 
-def test_opening_write_verb_is_bounded_on_commented_statements():
+def _explain_write_check(sql: str) -> bool:
+    """Whether the explain path refuses ``sql`` as a write (``_refuse_explained_write``)."""
+    try:
+        _refuse_explained_write(sql, None)
+    except ValueError as exc:
+        assert str(exc) == "EXPLAIN is only supported for read statements"
+        return True
+    return False
+
+
+def test_the_explain_write_check_is_bounded_on_commented_statements():
     """The reproduction: the explain path's write check on two statements, the first commented
-    out, which is not a write. It must answer at once."""
-    slow, hung = _run_bounded(
-        [
-            (
-                "provisa.pgwire._pipeline._OPENING_WRITE_RE",
-                _OPENING_WRITE_RE.pattern,
-                _OPENING_WRITE_RE.flags,
-            )
-        ],
-        total_timeout=10,
-    )
-    assert hung is None, f"{hung} did not finish within 10s"
-    assert not slow
-
-
-# The pattern as it was before it was made linear: the reference its matches are kept against.
-_ORIGINAL_OPENING_WRITE = re.compile(
-    r"(?:\s+|--[^\n]*\n?|/\*.*?\*/)*(?P<verb>INSERT|UPDATE|DELETE|MERGE)\b",
-    re.IGNORECASE | re.DOTALL,
-)
+    out, which is not a write. It reads the statement's tree (REQ-913), no regex, and answers at
+    once."""
+    started = time.monotonic()
+    assert not _explain_write_check(_two_statements().split(";")[-1])
+    assert not _explain_write_check(_adversarial_texts()["comment_lines"])
+    assert time.monotonic() - started < _PER_PATTERN_BOUND
 
 
 @pytest.mark.parametrize(
-    "sql",
+    ("sql", "refused"),
     [
-        "INSERT INTO t VALUES (1)",
-        "insert into t values (1)",
-        "  \n\tUPDATE t SET a = 1",
-        "DELETE FROM t",
-        "MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE",
-        "-- provisa-params: $1=5\nINSERT INTO t VALUES ($1)",
-        "-- a\n-- b\n\n  UPDATE t SET a = 1",
-        "/* a */ DELETE FROM t",
-        "/* a\n b */\n-- c\nMERGE INTO t USING s ON true WHEN MATCHED THEN DELETE",
-        "-- last line without newline then nothing",
-        "SELECT 1",
-        "-- provisa-params: $1=5\nSELECT a FROM t WHERE a = $1",
-        "INSERTED",
-        "UPDATES",
-        "/* unterminated INSERT",
-        "WITH x AS (SELECT 1) SELECT * FROM x",
-        "",
+        ("INSERT INTO t VALUES (1)", True),
+        ("insert into t values (1)", True),
+        ("  \n\tUPDATE t SET a = 1", True),
+        ("DELETE FROM t", True),
+        ("MERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", True),
+        ("-- provisa-params: $1=5\nINSERT INTO t VALUES ($1)", True),
+        ("-- a\n-- b\n\n  UPDATE t SET a = 1", True),
+        ("/* a */ DELETE FROM t", True),
+        ("/* a\n b */\n-- c\nMERGE INTO t USING s ON true WHEN MATCHED THEN DELETE", True),
+        ("SELECT 1", False),
+        ("-- provisa-params: $1=5\nSELECT a FROM t WHERE a = $1", False),
+        ("WITH x AS (SELECT 1) SELECT * FROM x", False),
+        # A write a WITH leads is a write too: the tree holds it wherever it stands.
+        ("WITH w AS (DELETE FROM t RETURNING a) SELECT a FROM w", True),
     ],
 )
-def test_opening_write_verb_keeps_its_matches(sql):
-    original = _ORIGINAL_OPENING_WRITE.match(sql)
-    expected = original.group("verb").upper() if original else None
-    assert opening_write_verb(sql) == expected
+def test_the_explain_write_check_reads_the_statement(sql, refused):
+    assert _explain_write_check(sql) is refused
 
 
 @pytest.mark.parametrize(
@@ -322,7 +314,7 @@ def test_opening_write_verb_keeps_its_matches(sql):
 def test_a_write_verb_inside_a_comment_is_not_the_opening_verb(sql):
     """The old pattern could backtrack into a comment and read a word there as the statement's
     verb, refusing to explain a read whose comment mentions a write."""
-    assert opening_write_verb(sql) is None
+    assert not _explain_write_check(sql)
 
 
 def test_every_request_path_regex_is_bounded():

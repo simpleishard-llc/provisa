@@ -21,8 +21,6 @@ from dataclasses import dataclass
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.dialects.dialect import DialectType
-from sqlglot.errors import ParseError, SqlglotError
 from sqlglot.optimizer.scope import traverse_scope
 
 from provisa.compiler.definitions import NotAvailableHere
@@ -47,21 +45,6 @@ def without_marks(text: str) -> str:
     """``text`` with every view mark taken out: a marked alias ``"<mark>v"`` reads ``"v"``. The
     mark is this process's secret (REQ-039): no text that leaves the server carries it."""
     return text.replace(VIEW_MARK, "")
-
-
-def parse_marked(sql: str, read: DialectType = "postgres") -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
-    """``sqlglot.parse_one`` of a statement whose views may be expanded marked. An error parsing
-    it is the error the statement raises read without its marks -- the same tokens, a mark only
-    lengthening a quoted identifier -- so the context sqlglot quotes never holds a mark, whole or
-    cut at its window's edge (REQ-039)."""
-    try:
-        return sqlglot.parse_one(sql, read=read)
-    except SqlglotError:
-        if VIEW_MARK not in sql:
-            raise
-    sqlglot.parse_one(without_marks(sql), read=read)
-    # Read without its marks it parses: what failed is the marks' own text, which no client wrote.
-    raise ParseError("a statement whose views were expanded could not be read") from None
 
 
 @contextmanager
@@ -470,43 +453,34 @@ class _Expansion:
         return tree
 
 
-def statement_tree(
-    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
-    read: DialectType = "postgres",
-) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-913
-    """The statement a caller hands over as text, read once here (:func:`parse_marked`); an
-    expression is taken as it is. The one place a view stage reads a statement given as text: a
-    stage handed a tree reads none."""
-    return sql if isinstance(sql, exp.Expr) else parse_marked(sql, read=read)
-
-
 def read_views(
-    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     view_sql_map: Collection[str],
     *,
     views: Collection[str] | None = None,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
 ) -> frozenset[str]:
-    """The keys of the views among ``view_sql_map`` that ``sql`` reads as a table directly -- what
-    :func:`expanded_statement` replaces. ``views``, ``names`` and ``view_catalog`` as there."""
+    """The keys of the views among ``view_sql_map`` that the statement ``tree`` -- read, never
+    changed (REQ-913) -- reads as a table directly: what :func:`expanded_statement` replaces.
+    ``views``, ``names`` and ``view_catalog`` as there."""
     every = view_sql_map if views is None else views
     resolver = _Resolver.of(view_sql_map, every, names, view_catalog)
-    return frozenset(view for _tbl, view in resolver.reads(statement_tree(sql)))
+    return frozenset(view for _tbl, view in resolver.reads(tree))
 
 
 def reads_view(  # REQ-135
-    sql: str | exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     key: str,
     *,
     unqualified: bool,
     names: ViewNames | None = None,
     view_catalog: str = VIEW_CATALOG,
 ) -> bool:
-    """Whether ``sql`` reads the view keyed ``key`` as a table: what :func:`expanded_statement`
-    replaces; ``unqualified``, its name alone too (:func:`unqualified_keys`); ``names``, the
-    reader's (:data:`ViewNames`): under its other qualified names too. A column sharing the view's
-    name is not a read of it."""
+    """Whether the statement ``tree`` reads the view keyed ``key`` as a table: what
+    :func:`expanded_statement` replaces; ``unqualified``, its name alone too
+    (:func:`unqualified_keys`); ``names``, the reader's (:data:`ViewNames`): under its other
+    qualified names too. A column sharing the view's name is not a read of it."""
     resolver = _Resolver(
         (key,),
         {view_table(key).lower(): key} if unqualified else {},
@@ -514,7 +488,7 @@ def reads_view(  # REQ-135
         _unquoted_names((key,), names),
         view_catalog,
     )
-    return any(True for _ in resolver.reads(statement_tree(sql)))
+    return any(True for _ in resolver.reads(tree))
 
 
 def expand_view_tree(  # REQ-135

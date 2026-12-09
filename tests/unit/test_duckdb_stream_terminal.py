@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import duckdb
 import pytest
 
@@ -52,7 +53,7 @@ def runtime():
 
 
 def test_run_sync_returns_streaming_result(runtime):
-    res = runtime.run_sync("select * from range(3) t(x)")
+    res = runtime.run_sync(duck("select * from range(3) t(x)"))
     assert isinstance(res, StreamingQueryResult)
     assert res.column_names == ["x"]
     assert res.rows == [(0,), (1,), (2,)]
@@ -60,7 +61,7 @@ def test_run_sync_returns_streaming_result(runtime):
 
 def test_run_sync_ddl_yields_empty(runtime):
     # DuckDB DDL reports a 'Count' column with zero rows → an empty stream that drains cleanly.
-    res = runtime.run_sync("create table t(x int)")
+    res = runtime.run_sync(duck("create table t(x int)"))
     assert list(res.batches()) == []
     assert res.stats.done
 
@@ -68,7 +69,7 @@ def test_run_sync_ddl_yields_empty(runtime):
 def test_run_sync_streams_lazily_not_fully_materialized(runtime):
     # More rows than one fetch batch: draining the first batch must not pull them all.
     n = _STREAM_BATCH_ROWS * 2 + 5
-    res = runtime.run_sync(f"select * from range({n}) t(x)")
+    res = runtime.run_sync(duck(f"select * from range({n}) t(x)"))
     assert isinstance(res, StreamingQueryResult)
     it = res.batches()
     first = next(it)
@@ -82,10 +83,10 @@ def test_run_sync_streams_lazily_not_fully_materialized(runtime):
 
 def test_run_sync_closes_private_cursor_on_drain(runtime):
     # After the stream drains, its private cursor is closed; the shared connection stays usable.
-    res = runtime.run_sync("select * from range(2) t(x)")
+    res = runtime.run_sync(duck("select * from range(2) t(x)"))
     assert res.rows == [(0,), (1,)]
     # A subsequent query on the same runtime still works (private cursors are independent).
-    again = runtime.run_sync("select 42 as y")
+    again = runtime.run_sync(duck("select 42 as y"))
     assert again.rows == [(42,)]
 
 
@@ -112,7 +113,7 @@ def test_run_sync_reads_an_interval_with_its_months(runtime):
     from dateutil.relativedelta import relativedelta
 
     res = runtime.run_sync(
-        "select interval '1 year 2 months' as ym, interval '3 days 04:05:06' as ds, 1 as n"
+        duck("select interval '1 year 2 months' as ym, interval '3 days 04:05:06' as ds, 1 as n")
     )
     assert res.column_names == ["ym", "ds", "n"]
     assert res.column_types == ["INTERVAL", "INTERVAL", "INTEGER"]
@@ -126,7 +127,7 @@ def test_run_sync_reads_an_infinite_date_or_timestamp_as_infinite(runtime):
     from provisa.core.ir_types import infinity_of
 
     res = runtime.run_sync(
-        "select 'infinity'::date as d, '-infinity'::timestamp as t, date '9999-12-31' as m"
+        duck("select 'infinity'::date as d, '-infinity'::timestamp as t, date '9999-12-31' as m")
     )
     [row] = res.rows
     assert [infinity_of(v) for v in row] == [1, -1, 0]
@@ -140,7 +141,7 @@ def test_run_sync_hands_on_duckdbs_arrow_batches(runtime):
     from provisa.executor.result import ArrowStreamResult
 
     n = _ARROW_STREAM_BATCH_ROWS + 3
-    res = runtime.run_sync(f"select x, x::varchar as s from range({n}) t(x)")
+    res = runtime.run_sync(duck(f"select x, x::varchar as s from range({n}) t(x)"))
     assert isinstance(res, ArrowStreamResult)
     assert res.column_names == ["x", "s"]
     assert res.column_types == ["BIGINT", "VARCHAR"]
@@ -152,7 +153,7 @@ def test_run_sync_hands_on_duckdbs_arrow_batches(runtime):
 
 
 def test_run_sync_arrow_reader_keeps_a_zero_row_results_columns(runtime):
-    res = runtime.run_sync("select 1::integer as a, 'x' as b where false")
+    res = runtime.run_sync(duck("select 1::integer as a, 'x' as b where false"))
     assert res.column_names == ["a", "b"]
     assert res.column_types == ["INTEGER", "VARCHAR"]
     assert res.rows == []
@@ -165,8 +166,10 @@ def test_run_sync_reads_values_duckdbs_rows_hold(runtime):
     from datetime import time, timedelta, timezone
 
     res = runtime.run_sync(
-        "select '7d9f1c2e-1111-2222-3333-444455556666'::uuid as u, map {'k': 1} as m, "
-        "170141183460469231731687303715884105727::hugeint as h, '01:02:03+05'::timetz as t"
+        duck(
+            "select '7d9f1c2e-1111-2222-3333-444455556666'::uuid as u, map {'k': 1} as m, "
+            "170141183460469231731687303715884105727::hugeint as h, '01:02:03+05'::timetz as t"
+        )
     )
     assert res.rows == [
         (
@@ -183,8 +186,8 @@ def test_run_sync_keeps_duckdbs_default_export_for_the_flight_transport(runtime)
     DuckDB's default export (a HUGEINT is a decimal128 there, not DuckDB's opaque bytes)."""
     import pyarrow as pa
 
-    runtime.run_sync("select 1::hugeint as h").rows
-    schema, batches = runtime.run_arrow_stream("select 1::hugeint as h")
+    runtime.run_sync(duck("select 1::hugeint as h")).rows
+    schema, batches = runtime.run_arrow_stream(duck("select 1::hugeint as h"))
     list(batches)
     assert schema.field("h").type == pa.decimal128(38, 0)
 
@@ -196,7 +199,7 @@ async def test_run_returns_the_engines_arrow_table(runtime):
 
     from provisa.executor.result import ArrowResult
 
-    res = await runtime.run("select x, x * 2 as y from range(4) t(x)")
+    res = await runtime.run(duck("select x, x * 2 as y from range(4) t(x)"))
     assert isinstance(res, ArrowResult)
     assert isinstance(res.table, pa.Table)
     assert res.column_names == ["x", "y"]
@@ -207,7 +210,7 @@ async def test_run_returns_the_engines_arrow_table(runtime):
 
 async def test_run_of_a_statement_that_returns_no_rows_has_none(runtime):
     # DuckDB reports a SET as one 'Success' column with no rows, as its cursor always did.
-    res = await runtime.run("set threads = 2")
+    res = await runtime.run(duck("set threads = 2"))
     assert res.rows == [] and res.column_names == ["Success"]
 
 
@@ -228,7 +231,7 @@ async def test_run_builds_its_rows_off_the_event_loop(runtime, monkeypatch):
 
     monkeypatch.setattr(duckdb_runtime, "arrow_rows", recording)
     loop_thread = threading.get_ident()
-    res = await runtime.run("select x, x::varchar as s from range(1000) t(x)")
+    res = await runtime.run(duck("select x, x::varchar as s from range(1000) t(x)"))
     assert built_on and loop_thread not in built_on
     built = len(built_on)
     assert len(res.rows) == 1000  # read on the loop
@@ -251,7 +254,7 @@ _LATE_ERROR = (
 def test_run_sync_raises_postgresqls_error_met_in_a_later_batch(runtime, face):
     """DuckDB's reader meets the engine's error only as it produces the batch that holds it, as
     an OSError carrying its message: it is raised as PostgreSQL's own error, on either face."""
-    res = runtime.run_sync(_LATE_ERROR)
+    res = runtime.run_sync(duck(_LATE_ERROR))
     assert isinstance(res, ArrowStreamResult)
     read = res.batches() if face == "rows" else res.arrow_batches()
     first = next(read)
@@ -262,13 +265,15 @@ def test_run_sync_raises_postgresqls_error_met_in_a_later_batch(runtime, face):
     # The stream that failed is released (its cursor and the catalogue read it held); the runtime
     # answers the next statement.
     assert res.stats.done
-    assert runtime.run_sync("select 42 as y").rows == [(42,)]
+    assert runtime.run_sync(duck("select 42 as y")).rows == [(42,)]
 
 
 def test_run_sync_raises_any_other_engine_error_as_duckdb_raises_it(runtime):
     """As the exception DuckDB raises for the same error met as the statement is run, so its
     SQLSTATE is known (pgwire.server._sqlstate_of)."""
-    res = runtime.run_sync(_LATE_ERROR.replace("postgresql-error 22012: division by zero", "no"))
+    res = runtime.run_sync(
+        duck(_LATE_ERROR.replace("postgresql-error 22012: division by zero", "no"))
+    )
     read = res.batches()
     assert next(read)
     with pytest.raises(duckdb.InvalidInputException, match="Invalid Input Error: no$"):
@@ -279,7 +284,7 @@ def test_run_arrow_stream_reads_its_batches_lazily(runtime):
     """REQ-986: the Arrow transport's stream is pulled batch by batch, so opening it computes no
     more than DuckDB runs to start the statement: an engine error in a later batch is met only as
     that batch is read, after the first full batch has been handed over."""
-    schema, batches = runtime.run_arrow_stream(_LATE_ERROR)
+    schema, batches = runtime.run_arrow_stream(duck(_LATE_ERROR))
     assert schema.names == ["v"]
     assert next(batches).num_rows == _ARROW_STREAM_BATCH_ROWS
     with pytest.raises(OSError, match="postgresql-error 22012: division by zero"):

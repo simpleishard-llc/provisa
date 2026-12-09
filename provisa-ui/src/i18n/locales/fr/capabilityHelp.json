@@ -44,6 +44,7 @@
     "no_aggregations": "Retirer à ce rôle les requêtes d'agrégation.",
     "data_residency": "Définir où résident les données d'une table, d'une source ou d'une vue matérialisée, pour les régions indiquées.",
     "notHeldByParent": "Aucun parent de ce rôle ne détient cette capacité.",
-    "domainNotHeldByParent": "Aucun parent de ce rôle n'atteint ce domaine."
+    "domainNotHeldByParent": "Aucun parent de ce rôle n'atteint ce domaine.",
+    "metric_owner": "Posséder des métriques : les modifier ou les retirer, tout en détenant le droit de modification dans chaque domaine qu'elles lisent, et transférer la propriété."
   }
 }

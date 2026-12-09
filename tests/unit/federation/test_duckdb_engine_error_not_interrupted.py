@@ -20,6 +20,7 @@ cancelled anything. The statement is run many times so a race of that rate canno
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import pytest
 
 from provisa.core.pg_error import PostgresError
@@ -45,7 +46,7 @@ def runtime():
 def test_the_late_error_is_the_statements_own_on_every_run(runtime: DuckDBFederationRuntime):
     answered: list[str] = []
     for _ in range(_RUNS):
-        stream = runtime.run_sync(_LATE_ZERO_DIVISOR)
+        stream = runtime.run_sync(duck(_LATE_ZERO_DIVISOR))
         assert isinstance(stream, ArrowStreamResult)
         try:
             for _ in stream.arrow_batches():

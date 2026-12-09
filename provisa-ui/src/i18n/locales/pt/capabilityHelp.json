@@ -44,6 +44,7 @@
     "no_aggregations": "Retirar deste papel as consultas de agregação.",
     "data_residency": "Definir onde ficam os dados de uma tabela, fonte ou view materializada, para as regiões listadas.",
     "notHeldByParent": "Nenhum pai deste papel detém esta capacidade.",
-    "domainNotHeldByParent": "Nenhum pai deste papel alcança este domínio."
+    "domainNotHeldByParent": "Nenhum pai deste papel alcança este domínio.",
+    "metric_owner": "Possuir métricas: editá-las ou retirá-las, desde que também tenha o direito de edição em cada domínio que elas leem, e transferir a propriedade."
   }
 }

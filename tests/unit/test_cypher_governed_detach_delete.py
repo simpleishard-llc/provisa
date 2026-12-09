@@ -25,7 +25,8 @@ import asyncio
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.cypher.parser import CypherParseError
 from provisa.cypher.write_translator import CypherWriteParseError, parse_cypher_write

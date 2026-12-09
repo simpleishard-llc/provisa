@@ -34,7 +34,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.api.metadata_export import sync_values as sv
@@ -249,7 +249,8 @@ async def write_into_provisa(
     """Write each catalog value into Provisa's model: a table's or column's description, or a
     term's definition (:data:`IMPORTABLE`)."""
     from provisa.core.repositories import glossary
-    from provisa.core.schema_org import registered_tables, table_columns
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import registered_tables
 
     terms = {t.name: t.term_id for t in snapshot.glossary_terms}
     tables = {t.ref.fqn(): t for t in snapshot.tables}
@@ -262,24 +263,25 @@ async def write_into_provisa(
             await glossary.set_definition(conn, terms[diff.ours.object], value or None)
             continue
         source_id, schema_name, table_name = tables[diff.ours.group].ref.parts
-        table_id = (
+        address = (
             select(registered_tables.c.id)
             .where(registered_tables.c.source_id == source_id)
             .where(registered_tables.c.schema_name == schema_name)
             .where(registered_tables.c.table_name == table_name)
-            .scalar_subquery()
         )
         if diff.ours.kind == sv.DESCRIPTION:
-            stmt = update(registered_tables).where(registered_tables.c.id == table_id)
+            table_id = (await conn.execute_core(address)).scalar()
+            changed = (
+                0  # the table is gone: refused below, as a column that is gone is
+                if table_id is None
+                else await table_repo.update_values(conn, table_id, {"description": value})
+            )
         else:
             column = diff.ours.object.rsplit(".", 1)[-1]
-            stmt = (
-                update(table_columns)
-                .where(table_columns.c.table_id == table_id)
-                .where(table_columns.c.column_name == column)
+            changed = await table_repo.update_column_values(
+                conn, address.scalar_subquery(), column, {"description": value}
             )
-        result = await conn.execute_core(stmt.values(description=value))
-        if (result.rowcount or 0) != 1:
+        if changed != 1:
             raise ApiError(
                 409,
                 "syncing.object_gone",

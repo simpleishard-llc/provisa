@@ -44,6 +44,7 @@
     "no_aggregations": "Togliere a questo ruolo le query di aggregazione.",
     "data_residency": "Impostare dove risiedono i dati di una tabella, un'origine o una vista materializzata, per le regioni elencate.",
     "notHeldByParent": "Nessun genitore di questo ruolo detiene questa capacità.",
-    "domainNotHeldByParent": "Nessun genitore di questo ruolo raggiunge questo dominio."
+    "domainNotHeldByParent": "Nessun genitore di questo ruolo raggiunge questo dominio.",
+    "metric_owner": "Possedere metriche: modificarle o ritirarle, purché si abbia anche il diritto di modifica in ogni dominio che leggono, e trasferirne la proprietà."
   }
 }

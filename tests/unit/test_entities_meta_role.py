@@ -28,7 +28,8 @@ import sqlglot
 
 from provisa.compiler.rls import build_rls_context
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.stage2 import GovernanceContext, apply_governance, build_governance_context
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.entities.governance import LinkInput, with_link_masks, with_link_rules
 from provisa.entities.served import link_table_id
 from provisa.security.masking import reader_masks

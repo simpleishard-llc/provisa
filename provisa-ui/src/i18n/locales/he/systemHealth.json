@@ -30,6 +30,8 @@
     "cypherOverHttp": "Cypher על גבי HTTP",
     "mvRefreshLoop": "לולאת רענון MV",
     "stopped": "מופסק",
-    "copyUrl": "העתקת כתובת URL"
+    "copyUrl": "העתקת כתובת URL",
+    "singleAdminTitle": "מנהל פלטפורמה יחיד בלבד",
+    "singleAdminBody": "אם החשבון הזה לא יהיה זמין, רק מפעיל עם גישה לשרת המארח יוכל לשחזר את הניהול. הוסיפו מנהל שני: הזמינו אותו לארגון השורש, ואז הקצו לו שם את platform_admin."
   }
 }

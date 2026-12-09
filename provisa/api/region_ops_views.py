@@ -214,10 +214,12 @@ def view_trees(model_schema: str, record: "Database", held: "Database") -> dict[
     return views
 
 
-def engine_attachment(state: object) -> tuple[str, dict[str, str], dict[str, str]] | None:
+def engine_attachment(
+    state: object,
+) -> tuple[str, dict[str, str], dict[str, exp.Query]] | None:
     """What DuckDB attaches and defines to read these views for the bound org, on a node of a
     region: the model's schema they are read under, the region's record and state stores by the
-    catalog each is attached under (catalog -> libpq DSN), and every view's SELECT by name."""
+    catalog each is attached under (catalog -> libpq DSN), and every view's SELECT tree by name."""
     from provisa.federation.native_backend import libpq_dsn
 
     bound = region_stores(state)
@@ -228,8 +230,7 @@ def engine_attachment(state: object) -> tuple[str, dict[str, str], dict[str, str
         store_catalog(RECORD, record): libpq_dsn(record.engine.url),
         store_catalog(STATE, held): libpq_dsn(held.engine.url),
     }
-    views = view_trees(model_schema, record, held)
-    return model_schema, stores, {name: tree.sql(dialect="duckdb") for name, tree in views.items()}
+    return model_schema, stores, view_trees(model_schema, record, held)
 
 
 def reads_region_views(ctx: "CompilationContext", table_ids: "Iterable[int]") -> bool:

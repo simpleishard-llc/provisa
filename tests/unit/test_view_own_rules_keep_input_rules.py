@@ -29,7 +29,7 @@ from sqlglot import exp
 
 from provisa.compiler.sql_validator import READ
 from provisa.compiler.stage2 import GovernanceContext, governed_tree
-from provisa.compiler.view_expand import statement_tree
+from tests.sql_text import statement_tree
 from provisa.mv import view_read
 from provisa.security.masking import MaskingRule, MaskType
 

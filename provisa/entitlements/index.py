@@ -95,12 +95,13 @@ DATA_PLANE_CAPABILITIES: dict[str, tuple[str, frozenset[str]]] = {
 
 #: Capabilities scoped by a semantic kind through a Provisa-held row of their own: a product's
 #: creator holds data_product_rw on it (``provisa.entitlements.store.record_product_creator``);
-#: the owners of products and relationships, and a domain's steward, hold a row of their
-#: capability on what they own (REQ-2219, OWNER KINDS).
+#: the owners of products, relationships and metrics, and a domain's steward, hold a row of their
+#: capability on what they own (REQ-2219, OWNER KINDS; REQ-2342).
 _SCOPED_BY_ROW: dict[str, str] = {
     Capability.DATA_PRODUCT_RW.value: LIST_OF[DATA_PRODUCT],
     Capability.DATA_PRODUCT_OWNER.value: LIST_OF[DATA_PRODUCT],
     Capability.RELATIONSHIP_OWNER.value: LIST_OF[RELATIONSHIP],
+    Capability.METRIC_OWNER.value: LIST_OF[METRIC],  # REQ-2342
     Capability.DOMAIN_STEWARD.value: "domains",
 }
 

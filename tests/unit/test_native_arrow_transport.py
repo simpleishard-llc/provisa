@@ -12,6 +12,7 @@ engines share the same runtime contract, exercised live in integration."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import pyarrow as pa
 import pytest
 
@@ -21,7 +22,7 @@ def test_duckdb_run_arrow_returns_table():
 
     rt = DuckDBFederationRuntime()
     try:
-        table = rt.run_arrow("SELECT 1 AS id, 'a' AS s UNION ALL SELECT 2, 'b'")
+        table = rt.run_arrow(duck("SELECT 1 AS id, 'a' AS s UNION ALL SELECT 2, 'b'"))
         assert isinstance(table, pa.Table)
         assert table.num_rows == 2
         assert table.column_names == ["id", "s"]
@@ -34,7 +35,7 @@ def test_duckdb_run_arrow_stream_yields_batches():
 
     rt = DuckDBFederationRuntime()
     try:
-        schema, batches = rt.run_arrow_stream("SELECT n FROM range(5) t(n)")
+        schema, batches = rt.run_arrow_stream(duck("SELECT n FROM range(5) t(n)"))
         assert isinstance(schema, pa.Schema)
         assert schema.names == ["n"]
         rows = sum(b.num_rows for b in batches)

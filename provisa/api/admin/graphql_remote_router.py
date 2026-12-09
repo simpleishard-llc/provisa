@@ -147,13 +147,16 @@ async def _persist_source(  # REQ-307, REQ-1923
     *,
     cache_ttl: int | None,
     setup: dict[str, str] | None = None,
+    mapping: dict | None = None,
 ) -> None:
     """Write the ``sources`` row. The credential is kept as entered (a value, or a reference the
     operator typed) and resolved where it is used; the namespace, the auth scheme and the brand ride in
     ``federation_hints``. ``cache_ttl`` is the source's cache TTL when the caller declared one: the
     clock its landed tables refresh on (REQ-1907); None leaves the row's as it is. ``setup``:
     the values a brand's setup was given, kept in ``brand_setup`` (Source.brand_setup) so the
-    source's form shows them again."""
+    source's form shows them again. ``mapping``: the source's mapping with its built-in code
+    recorded (:func:`_recorded_mapping`); None leaves the row's as it is."""
+    from provisa.core.repositories import source as source_repo
     from provisa.core.repositories.source import owned_if_reconnected
     from provisa.graphql_remote.brands import BRAND_HINT, NAMESPACE_HINT
 
@@ -177,15 +180,40 @@ async def _persist_source(  # REQ-307, REQ-1923
     }
     if cache_ttl is not None:
         row["cache_ttl"] = cache_ttl
+    if mapping is not None:
+        row["mapping"] = mapping
     values = await owned_if_reconnected(conn, row)
-    await conn.upsert(
-        sources,
+    await source_repo.save_row(
+        conn,
         values,
-        index_elements=["id"],
         update_columns=[
             c for c in values if c not in ("id", "type", "host", "port", "database", "dialect")
         ],
     )
+
+
+async def _recorded_mapping(model_db: Any, source_id: str, url: str) -> dict:
+    """REQ-2267, REQ-1914: the source's mapping -- its stored one, {} for a new source -- with its
+    built-in code written and recorded, as every save of a built-in source records it
+    (``record_code``). Recorded here, the save stores it: the schema build that follows finds the
+    code recorded and writes nothing to the model, so the ``model`` stamp it loads at is the one
+    the control plane holds. Refused by name (422) when the code cannot be written."""
+    from provisa.api.admin._code_source_registration import record_code
+
+    async with model_db.acquire() as conn:
+        row = (
+            await conn.execute_core(select(sources.c.mapping).where(sources.c.id == source_id))
+        ).fetchone()
+    mapping = dict(row.mapping or {}) if row is not None else {}
+    refusal = await record_code(source_id, "graphql_remote", mapping, url, base_url=None)
+    if refusal is not None:
+        raise ApiError(
+            422,
+            refusal.code or "graphql_remote.code_refused",
+            refusal.message,
+            source=source_id,
+        )
+    return mapping
 
 
 async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceRequest") -> dict:
@@ -633,6 +661,8 @@ async def register_graphql_remote_source(
 
     if state.model_db is None:
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")
+    # The row keeps the endpoint as written, and the code is written from it as the build reads it.
+    mapping = await _recorded_mapping(state.model_db, body.source_id, body.url)
     async with state.model_db.acquire() as _conn:
         await _persist_source(
             request,
@@ -644,6 +674,7 @@ async def register_graphql_remote_source(
             None,
             _conn,
             cache_ttl=_declared_cache_ttl(body),
+            mapping=mapping,
         )
         if body.domain_id:
             from provisa.core.repositories import domain as domain_repo

@@ -25,7 +25,7 @@ import duckdb
 from provisa.core import engine_memory
 
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime, ReservedCatalog
-from provisa.federation.native_backend import NativeEngineBackend, runtime_args
+from provisa.federation.native_backend import NativeEngineBackend
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -54,6 +54,9 @@ class DuckDBBackend(NativeEngineBackend):
 
     # The runtime connection is a duckdb connection: values bind at ``?``.
     _cache_bind_placeholder = "?"
+
+    # REQ-913: the runtime reads each statement's lowered tree and runs its one render.
+    runtime_reads_tree = True
 
     computes_fakes = True  # REQ-1494: provisa.fakes.duckdb_functions, registered in-process
 
@@ -148,11 +151,11 @@ class DuckDBBackend(NativeEngineBackend):
         config = redirect.RedirectConfig.from_env()
         redirect.ensure_results_bucket_sync(config)
         target = result_sink.new_target(config)
-        copy_sql, params = runtime_args(
-            self.bound_physical(physical, values, wrap=lambda t: result_sink.duckdb_copy(t, target))
+        copy = self.bound_physical(
+            physical, values, wrap=lambda t: result_sink.duckdb_copy(t, target)
         )
         rows = self._runtime_for(state).write_result(
-            copy_sql, params, secret_sql=result_sink.duckdb_secret(config)
+            copy, secret_sql=result_sink.duckdb_secret(config)
         )
         return {"s3_prefix": target.s3_prefix, "row_count": rows}
 
@@ -168,10 +171,8 @@ class DuckDBBackend(NativeEngineBackend):
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
         fmt = output_format.lower()
-        copy_sql, params = runtime_args(
-            statement.wrapped(lambda t: result_sink.duckdb_copy_file(t, path, fmt))
-        )
-        return self._runtime_for(state).write_result(copy_sql, params, secret_sql=None)
+        copy = statement.wrapped(lambda t: result_sink.duckdb_copy_file(t, path, fmt))
+        return self._runtime_for(state).write_result(copy, secret_sql=None)
 
     def statement(self, pg_sql: str) -> exp.Expr:
         """``pg_sql`` as DuckDB's lowering reads it (``transpile.DuckDBInput``)."""

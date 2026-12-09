@@ -242,7 +242,8 @@ class TestSQLGovernanceApplied:
     async def test_sql_governance_applied_rls_injected(self, pg):
         """When an RLS rule exists for the table, build_governance_context + apply_governance
         produce SQL with the RLS filter injected. Tested end-to-end via stage2 directly."""
-        from provisa.compiler.stage2 import apply_governance, build_governance_context
+        from provisa.compiler.stage2 import build_governance_context
+        from tests.sql_text import apply_governance
         from provisa.compiler.rls import RLSContext
 
         ctx = _make_ctx("orders", table_id=1)
@@ -303,7 +304,8 @@ class TestSQLGovernanceApplied:
 
     async def test_apply_governance_with_rls_directly(self, pg):
         """Direct test: apply_governance injects RLS into raw SQL for the matching table."""
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext(
             rls_rules={1: "status = 'active'"},
@@ -317,7 +319,8 @@ class TestSQLGovernanceApplied:
 
     async def test_apply_governance_no_rls_unchanged_tables(self, pg):
         """apply_governance does not inject WHERE if no matching RLS rule exists."""
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext(
             rls_rules={99: "region = 'us'"},  # table_id 99 not in table_map

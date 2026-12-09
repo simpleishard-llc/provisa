@@ -768,6 +768,7 @@ query MetricsQuery {
     term
     dimensions
     domains
+    owners
   }
 }
 
@@ -971,6 +972,7 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name
     comment
+    sourceRead
   }
 }
 

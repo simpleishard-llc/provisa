@@ -33,7 +33,8 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.sql_gen import compile_query
 from tests.sql_text import lower_to_catalog_physical
 from tests.sql_text import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.fakes import digest as digest_mod
 from provisa.fakes.duckdb_functions import register
 from provisa.security.masking import MaskingRule, MaskType

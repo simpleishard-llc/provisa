@@ -57,7 +57,6 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.governed_relation import ReadThrough, keep_read_outputs, relation_of
@@ -539,28 +538,42 @@ def _replacement(url: str, casts: list[tuple[str, str | None]], alias: str) -> e
     return exp.Subquery(this=exp.select(*cols).from_(scan), alias=named)
 
 
+def _hits(
+    tree: exp.Expr, relations: Mapping[tuple[str, str, str], ClickHouseRelation]
+) -> list[tuple[exp.Table, ClickHouseRelation]]:
+    """Each table node of ``tree`` naming a registered ClickHouse relation, with it."""
+    if not relations:
+        return []
+    return [
+        (tbl, relations[key])
+        for tbl in list(tree.find_all(exp.Table))
+        if (key := (tbl.catalog.lower(), tbl.db.lower(), tbl.name.lower())) in relations
+    ]
+
+
+def reads_relation(
+    tree: exp.Expr, relations: Mapping[tuple[str, str, str], ClickHouseRelation]
+) -> bool:
+    """Whether ``tree`` (DuckDB dialect) reads a registered ClickHouse relation, which
+    :func:`rewrite` replaces by its live HTTP read."""
+    return bool(_hits(tree, relations))
+
+
 def rewrite(
-    sql: str,
+    tree: exp.Expr,
     params: list | None,
     relations: Mapping[tuple[str, str, str], ClickHouseRelation],
     *,
     deadline_s: float | None,
     describe: bool = False,
-) -> str | None:
-    """``sql`` (DuckDB dialect) with every registered ClickHouse relation replaced by its live
-    HTTP read, or None when the statement names none. ``relations`` is keyed by the lowercased
-    (catalog, schema, table) physical name. ``describe`` reads only the shape (``LIMIT 0``)."""
-    lowered = sql.lower()
-    if not any(rel.table.lower() in lowered for rel in relations.values()):
-        return None
-    tree = sqlglot.parse_one(sql, read="duckdb")
-    hits = [
-        (tbl, relations[key])
-        for tbl in list(tree.find_all(exp.Table))
-        if (key := (tbl.catalog.lower(), tbl.db.lower(), tbl.name.lower())) in relations
-    ]
+) -> bool:
+    """``tree`` (DuckDB dialect, changed in place) with every registered ClickHouse relation
+    replaced by its live HTTP read; whether it named any. ``relations`` is keyed by the
+    lowercased (catalog, schema, table) physical name. ``params`` are the statement's bound
+    values, ``$1`` first. ``describe`` reads only the shape (``LIMIT 0``)."""
+    hits = _hits(tree, relations)
     if not hits:
-        return None
+        return False
     for tbl, rel in hits:
         if _is_write_target(tbl):
             raise ClickHouseScanError(
@@ -592,4 +605,4 @@ def rewrite(
                     col.set("db", None)
                     col.set("catalog", None)
         tbl.replace(_replacement(url, casts, alias))
-    return tree.sql(dialect="duckdb")
+    return True

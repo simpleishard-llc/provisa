@@ -352,7 +352,8 @@ class TestSessionTermCast:  # REQ-1686
         assert "CAST" not in sql
 
     def test_governance_stage_applies_the_cast(self):
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext()
         gov.table_map["albums"] = 7

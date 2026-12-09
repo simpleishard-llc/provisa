@@ -1014,6 +1014,31 @@ async def _refuse_metric_outside_selection(conn: Any, name: str, expression: str
     refuse_object(f"Metric {name!r}", stored | saved)
 
 
+async def _require_may_edit_stored_metric(
+    request: Any, conn: Any, name: str, expression: str | None
+) -> None:
+    """REQ-2342: replacing or retiring a stored metric is an org admin's, or an owner's who also
+    holds the edit right (create_view) in every domain it reads -- as stored, and as
+    ``expression`` would save it. A metric not stored is no edit: the save creates it, the
+    delete is its not-found."""
+    from provisa.api.admin.capabilities import (
+        has_capability_request,
+        require_right_in_domains_request,
+    )
+    from provisa.api.admin.domain_guard import expression_domains, metric_domains
+    from provisa.api.admin.glossary_router import _caller_id
+    from provisa.entitlements.owners import Changer, require_may_edit_metric
+
+    stored = await metric_domains(conn, name)
+    if stored is None:
+        return
+    changer = Changer(_caller_id(request), has_capability_request(request, "org_settings"))
+    if not changer.org_admin:
+        saved = set() if expression is None else await expression_domains(conn, name, expression)
+        require_right_in_domains_request(request, "create_view", stored | saved)
+    await require_may_edit_metric(conn, name, changer)
+
+
 async def upsert_metric(  # REQ-1856
     state: Any,
     role: str,
@@ -1031,7 +1056,9 @@ async def upsert_metric(  # REQ-1856
     contain at least one aggregate function, or this raises. `ai_context` is definition text
     written for AI consumers (yourself and other agents) — fill it in with what the metric means
     and when to use it, not just a repeat of the expression. `visible_to` defaults to the acting
-    role and the org's default read roles (Viewer unless the org set others) if omitted."""
+    role and the org's default read roles (Viewer unless the org set others) if omitted.
+    Replacing an existing metric is an org admin's, or one of its owners' who can edit every
+    domain it reads."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.core.models import Metric as MetricModel
@@ -1054,6 +1081,7 @@ async def upsert_metric(  # REQ-1856
     assert pool is not None
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, expression)
+        await _require_may_edit_stored_metric(request, conn, name, expression)
         await metric_repo.upsert(conn, model)
         from provisa.api.admin._metric_views import regenerate_metric_views
 
@@ -1066,7 +1094,8 @@ async def upsert_metric(  # REQ-1856
 
 async def delete_metric(state: Any, role: str, request: Any, name: str) -> dict:  # REQ-1856
     """Delete a governed metric by name. Irreversible — always confirm with the user first
-    (present_choice, mode='yes_no')."""
+    (present_choice, mode='yes_no'). Only an org admin, or one of its owners who can edit every
+    domain it reads, deletes one."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.core.repositories import metric as metric_repo
@@ -1076,6 +1105,7 @@ async def delete_metric(state: Any, role: str, request: Any, name: str) -> dict:
     assert pool is not None
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, None)
+        await _require_may_edit_stored_metric(request, conn, name, None)
         deleted = await metric_repo.delete(conn, name)
     if not deleted:
         raise ValueError(f"Metric not found: {name}")

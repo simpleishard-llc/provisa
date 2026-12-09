@@ -1,15 +1,7 @@
 [
-["provisa/compiler/view_expand.py", "parse_marked", "parse-text", 2, "ast-one-expression"],
 ["provisa/executor/direct.py", "execute_direct", "regex-read", 1, "ast-text-decisions"],
 ["provisa/executor/drivers/sqlalchemy_driver.py", "_writes", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/federation/clickhouse_http_scan.py", "rewrite", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/federation/clickhouse_runtime.py", "_in_session_zone", "regex-read", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime._point_databricks_view", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime._refresh_store_relations", "regex-edit", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime._refresh_store_relations", "regex-read", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime._source_types_qualified", "regex-edit", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime._source_types_qualified.qualified", "fstring", 1, "ast-pipeline-builders"],
-["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_region_ops", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/duckdb_runtime.py", "DuckDBFederationRuntime.attach_source", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime._create_live_view", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime._point_databricks_view", "fstring", 1, "ast-pipeline-builders"],
@@ -17,10 +9,6 @@
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.describe_sync", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "PgFederationRuntime.write_result_csv", "fstring", 1, "ast-pipeline-builders"],
 ["provisa/federation/pg_runtime.py", "_psycopg2_exec_args", "str-replace", 1, "ast-pipeline-builders"],
-["provisa/mv/time_travel.py", "Travel.cache_sql", "fstring", 1, "ast-pipeline-builders"],
-["provisa/mv/time_travel.py", "bind_travel_params", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/_pipeline.py", "_pk_bounds_inputs", "parse-text", 1, "ast-one-expression"],
-["provisa/pgwire/_pipeline.py", "opening_write_verb", "regex-read", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "declared_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/cast_types.py", "result_casts", "parse-text", 1, "ast-pipeline-builders"],
 ["provisa/pgwire/catalog.py", "_keep_set_config", "regex-read", 1, "ast-913-comments"],
@@ -49,8 +37,5 @@
 ["provisa/pgwire/server.py", "_tag_from_sql", "regex-read", 1, "ast-913-comments"],
 ["provisa/pgwire/server.py", "_transaction_open", "regex-read", 2, "ast-913-comments"],
 ["provisa/pgwire/session_zone.py", "SessionZone._set_config", "regex-read", 2, "ast-913-comments"],
-["provisa/pgwire/session_zone.py", "SessionZone.note", "regex-read", 2, "ast-913-comments"],
-["provisa/transpiler/pg_ranges.py", "_Rewrite._subdiff", "concat", 3, "ast-forms-templates"],
-["provisa/transpiler/pg_ranges.py", "_Writer.any", "concat", 1, "ast-forms-templates"],
-["provisa/transpiler/polyfill/ported.py", "duckdb_form", "parse-text", 1, "ast-forms-templates"]
+["provisa/pgwire/session_zone.py", "SessionZone.note", "regex-read", 2, "ast-913-comments"]
 ]

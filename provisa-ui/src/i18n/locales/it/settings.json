@@ -908,6 +908,12 @@
         "label": "Timeout delle query SPARQL",
         "help": "Per quanto tempo una query SPARQL può essere eseguita prima di essere abbandonata: un'anteprima, una ricerca di classi Wikidata e ogni caricamento della replica di una tabella SPARQL. Un endpoint pubblico può interrompere una query prima per un proprio limite (quello di Wikidata è 60 secondi)."
       }
+    },
+    "context_health": {
+      "coverage_target": {
+        "label": "Obiettivo di copertura dell'ontologia",
+        "help": "La quota di colonne non tecniche, in percentuale, che l'ontologia deve coprire. Non impostato finché non lo imposti: Context Health mostra comunque la copertura e la confronta con l'obiettivo solo quando ne è impostato uno."
+      }
     }
   }
 }

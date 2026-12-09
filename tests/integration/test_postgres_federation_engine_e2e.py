@@ -34,7 +34,8 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema  # noqa: E4
 from provisa.compiler.sql_gen import compile_query  # noqa: E402
 from provisa.compiler.context import build_context  # noqa: E402
 from tests.sql_text import rewrite_semantic_to_physical  # noqa: E402
-from provisa.compiler.stage2 import apply_governance, build_governance_context  # noqa: E402
+from provisa.compiler.stage2 import build_governance_context  # noqa: E402
+from tests.sql_text import apply_governance  # noqa: E402
 from provisa.transpiler.transpile import transpile  # noqa: E402
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows  # noqa: E402
 

@@ -117,9 +117,11 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
     # valid SourceType; the backend registering itself sidesteps that mismatch entirely, matching
     # graphql_remote's own working design rather than requiring the frontend to reconcile two
     # different vocabularies.
+    from provisa.core.repositories import source as source_repo
+
     async with state.model_db.acquire() as conn:
-        await conn.upsert(
-            sources,
+        await source_repo.save_row(
+            conn,
             {
                 "id": source_id,
                 "type": "grpc_remote",
@@ -146,7 +148,6 @@ async def _load_and_register(  # REQ-322, REQ-323, REQ-324, REQ-325, REQ-326, RE
                 },
                 "description": "",
             },
-            index_elements=["id"],
             update_columns=["host", "description", "path", "federation_hints"],
         )
         if domain_id:
@@ -317,9 +318,9 @@ async def remember_key_fetches(
     specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
     specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: by_keys}
     mapping[TABLE_SPECS_KEY] = specs
-    await conn.execute_core(
-        sources.update().where(sources.c.id == source_id).values(mapping=mapping)
-    )
+    from provisa.core.repositories import source as source_repo
+
+    await source_repo.update_values(conn, source_id, {"mapping": mapping})
 
 
 def held_key_fetches(state, source_id: str, table_name: str) -> dict[str, dict]:  # REQ-2100

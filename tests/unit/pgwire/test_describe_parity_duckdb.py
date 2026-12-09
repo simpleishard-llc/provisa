@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import datetime
 import json
 from decimal import Decimal
@@ -89,7 +90,7 @@ def test_a_zero_row_statement_still_describes(runtime):
 
 
 def test_describe_keeps_duplicate_column_names(runtime):
-    shape = runtime.describe_sync("SELECT i, i FROM parity")
+    shape = runtime.describe_sync(duck("SELECT i, i FROM parity"))
     assert shape.column_names == ["i", "i"]
 
 

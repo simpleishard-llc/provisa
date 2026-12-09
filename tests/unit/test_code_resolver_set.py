@@ -141,10 +141,15 @@ def model(monkeypatch) -> _Model:
     async def _discard(conn, table_id):
         m.calls.append(("discard_bridge", table_id))
 
+    async def _update_values(conn, table_id, values):  # REQ-2308: the store sets the mark
+        m.calls.append(("mark", f"{table_id}: {values}"))
+        return 1
+
     monkeypatch.setattr(schema_helpers, "_get_pool", _pool)
     monkeypatch.setattr(table_repo, "find_by_table_name", _find)
     monkeypatch.setattr(table_repo, "get", _get)
     monkeypatch.setattr(table_repo, "discard", _discard)
+    monkeypatch.setattr(table_repo, "update_values", _update_values)
     monkeypatch.setattr(rel_repo, "remove_where", _remove_where)
     monkeypatch.setattr(ops, "register_table", _register)
     monkeypatch.setattr(schema_mutation, "_save_relationship_as_caller", _save_edge)

@@ -132,7 +132,8 @@ describe("glossary status and grounding filters", () => {
     expect(screen.queryByTestId("glossary-status-1")).toBeNull();
     // A Property (bound to a column) is always grounded: no ground symbol on its row.
     expect(screen.queryByTestId("glossary-grounding-1")).toBeNull();
-    expect(screen.getByTestId("glossary-status-2")).toHaveAccessibleName("Draft");
+    // REQ-1387 (amended 2026-12-07, COVERAGE STATES): a draft row carries no Draft badge.
+    expect(screen.queryByTestId("glossary-status-2")).toBeNull();
     // Pending: the same symbol, muted, saying its path awaits approval.
     const pending = screen.getByTestId("glossary-grounding-2");
     expect(pending).toHaveAttribute("data-grounding", "grounded_pending");
