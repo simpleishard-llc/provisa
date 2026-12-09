@@ -19,6 +19,7 @@ no docker."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import tempfile
 
 import pytest
@@ -45,7 +46,7 @@ async def test_a_table_landed_in_a_new_schema_is_read_through_the_engine(store_u
     columns = [("id", "integer"), ("amount", "integer")]
     # The engine has read the store's catalog: an existing schema's table.
     await rt.land_table(schema="public", table="seen", columns=columns, rows=[])
-    assert (await rt.run(f'SELECT COUNT(*) FROM "{store}"."public"."seen"')).rows[0][0] == 0
+    assert (await rt.run(duck(f'SELECT COUNT(*) FROM "{store}"."public"."seen"'))).rows[0][0] == 0
 
     await rt.land_table(
         schema="org_new_mv_cache",
@@ -54,6 +55,6 @@ async def test_a_table_landed_in_a_new_schema_is_read_through_the_engine(store_u
         rows=[{"id": 1, "amount": 10}],
     )
     read = await rt.run(
-        f'SELECT id, amount FROM "{store}"."org_new_mv_cache"."mv_constants__direct"'
+        duck(f'SELECT id, amount FROM "{store}"."org_new_mv_cache"."mv_constants__direct"')
     )
     assert [tuple(r) for r in read.rows] == [(1, 10)]

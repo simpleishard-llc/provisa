@@ -404,6 +404,11 @@ def replica_served_table_on_duckdb(shared_data):
     # The embedded store file, read through a per-statement copy (REQ-1999), as
     # tests/unit/test_vector_replica_index.py's runtime says.
     runtime._attached_store_dsn = "duckdb:///store.duckdb"
+    runtime._unreachable = {}  # no source set aside as unreachable
+    runtime._dbx_relations = {}  # no in-place Databricks table
+    runtime._dbx_lock = threading.Lock()
+    runtime._ch_relations = {}  # no ClickHouse table read over HTTP
+    runtime._ch_lock = threading.Lock()
     runtime._store_broker = _ReplicaBroker(200)
     shared_data["runtime"] = runtime
 
@@ -411,7 +416,10 @@ def replica_served_table_on_duckdb(shared_data):
 @when("a top-k cosine_similarity search is executed")
 def top_k_search_executed(shared_data):
     import sqlglot
+    import sqlglot.expressions as exp
 
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
     from provisa.vector.similarity import index_top_k, lower
 
     governed = (
@@ -427,12 +435,15 @@ def top_k_search_executed(shared_data):
     duck_tree = sqlglot.parse_one(
         sqlglot.transpile(searched, read="postgres", write="duckdb")[0], read="duckdb"
     )
-    duck = lower(duck_tree, "duckdb").sql(dialect="duckdb")
+    tree = lower(duck_tree, "duckdb")
+    for table in tree.find_all(exp.Table):
+        if table.db == "org_acme_replicas":
+            table.set("catalog", exp.to_identifier("mat_store", quoted=True))
     runtime = shared_data["runtime"]
-    duck = runtime._refresh_store_relations(
-        duck.replace('"org_acme_replicas"', '"mat_store"."org_acme_replicas"').replace("$1", "?")
-    )
-    params = ["[1, 2, 0]"] * duck.count("?")
+    # The text and values the engine's runtime runs it as, its store reads renamed to their
+    # local copies (DuckDBFederationRuntime._prepared).
+    statement = Lowered(tree, "duckdb").bound(DIALECT, ["[1, 2, 0]"])
+    duck, params, _ = runtime._prepared(statement, deadline_s=None)
     shared_data["plan"] = runtime._con.execute("EXPLAIN " + duck, params).fetchall()[0][1]
     shared_data["rows"] = runtime._con.execute(duck, params).fetchall()
 

@@ -32,6 +32,7 @@ class _SqlAlchemyBackend:
 
     refresh_live_relations = NativeEngineBackend.refresh_live_relations
     borrow_raw_pg_connection = NativeEngineBackend.borrow_raw_pg_connection
+    _passthrough_runtime = NativeEngineBackend._passthrough_runtime
 
     def __init__(self, runtime: SqlAlchemyFederationRuntime) -> None:
         self.engine = SimpleNamespace(name="cockroachdb")

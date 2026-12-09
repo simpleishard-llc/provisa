@@ -129,14 +129,22 @@ def ran(statement, dialect: str) -> str:
     """The text an engine of ``dialect`` runs for ``statement`` (``EngineRuntime._statement``): a
     statement written from its tree as given, a physical tree written for a native engine's
     driver with no values; a str is refused, as the terminal refuses it."""
+    return engine_statement(statement, dialect).text
+
+
+def engine_statement(statement, dialect: str):
+    """What an engine terminal of ``dialect`` runs ``statement`` as (``EngineRuntime._statement``):
+    a statement written from its tree as given, a physical tree written for a native engine's
+    driver with no values; a str is refused, as the terminal refuses it. A runtime that reads
+    the tree (``NativeEngineBackend.runtime_reads_tree``) is handed this."""
     from provisa.transpiler.bind_style import DIALECT, BoundStatement
     from provisa.transpiler.transpile import Lowered
 
     if isinstance(statement, str):
         raise TypeError("an engine terminal was handed a str")
     if isinstance(statement, BoundStatement):
-        return statement.text
-    return Lowered(statement, dialect).bound(DIALECT, ()).text
+        return statement
+    return Lowered(statement, dialect).bound(DIALECT, ())
 
 
 class RegisteredNames(RendersTrees):

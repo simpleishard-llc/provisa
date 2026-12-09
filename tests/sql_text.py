@@ -391,3 +391,12 @@ def semantic_statement(sql: str, view_sql_map: Any, state: Any, gov: Any) -> tup
         return sql, sql
     marked, validated = trees
     return _written(marked), _written(validated)
+
+
+def clickhouse_rewrite(sql: str, *args: Any, **kwargs: Any) -> str | None:
+    """``clickhouse_http_scan.rewrite`` over DuckDB text: ``sql`` with each registered
+    ClickHouse relation replaced by its live HTTP read, written again; None when it names none."""
+    from provisa.federation.clickhouse_http_scan import rewrite
+
+    tree = sqlglot.parse_one(sql, read="duckdb")
+    return tree.sql(dialect="duckdb") if rewrite(tree, *args, **kwargs) else None

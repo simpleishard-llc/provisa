@@ -76,15 +76,6 @@ class Travel:
             return next(iter(said))
         return None
 
-    def cache_sql(self, sql: str) -> str:
-        """``sql`` as the response cache keys it: a governed statement keeps a bitemporal view's
-        or a logged table's reference and is read at its time after, so the times its references
-        said are part of what it answers (the request's own time is keyed beside it)."""
-        if not self.by_alias:
-            return sql
-        said = ", ".join(f"{alias}={at}" for alias, at in sorted(self.by_alias.items()))
-        return f"{sql} /* provisa travel: {said} */"
-
 
 def plain(default: str | None) -> Travel:
     """A statement's travel when no reference carries arguments."""
@@ -311,18 +302,18 @@ def relation_kinds(state: Any, tables: list[dict]) -> dict[int, str]:
     return kinds
 
 
-def bind_travel_params(sql: str, params: list | None) -> tuple[str, list | None]:
-    """``sql`` with each time-travel argument given as a ``$n`` placeholder written as the time
-    ``params`` binds to it, and ``params`` without those values (the rest renumbered). A relation's
-    time decides which rows the statement reads before it is governed -- a bitemporal table's
-    versions are picked in the governed statement -- so it is part of the statement, not a value
-    bound after; it is still only ever a time, validated by :func:`lift` as a written one is."""
-    if not params or "=>" not in sql:
-        return sql, params
-    import sqlglot  # noqa: PLC0415
+def bind_travel_params(tree: "exp.Expr", params: list | None) -> list | None:
+    """``tree`` (the statement as read, still in its call form) with each time-travel argument
+    given as a ``$n`` placeholder replaced, in place, by the time ``params`` binds to it, the rest
+    renumbered; answers ``params`` without those values. A relation's time decides which rows the
+    statement reads before it is governed -- a bitemporal table's versions are picked in the
+    governed statement -- so it is part of the statement, not a value bound after; it is still only
+    ever a time, validated by :func:`lift` as a written one is. ``params`` itself is answered when
+    no argument takes a bound value, and ``tree`` is then unchanged."""
+    if not params:
+        return params
     from sqlglot import exp  # noqa: PLC0415
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     taken: set[int] = set()
     for kwarg in tree.find_all(exp.Kwarg):
         value = kwarg.expression
@@ -337,7 +328,7 @@ def bind_travel_params(sql: str, params: list | None) -> tuple[str, list | None]
         value.replace(exp.Literal.string(bound))
         taken.add(n)
     if not taken:
-        return sql, params
+        return params
     renumbered = {
         old: new
         for new, old in enumerate((n for n in range(1, len(params) + 1) if n not in taken), 1)
@@ -346,6 +337,4 @@ def bind_travel_params(sql: str, params: list | None) -> tuple[str, list | None]
         n = int(param.this.this)
         param.set("this", exp.Literal.number(renumbered[n]))
     rest = [v for i, v in enumerate(params, 1) if i not in taken]
-    # The relation is still in its call form, a function to the parser: its name is kept as
-    # written, or a quoted lower-case name would be written upper-case.
-    return tree.sql(dialect="postgres", normalize_functions=False), rest or None
+    return rest or None

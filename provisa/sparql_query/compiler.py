@@ -806,7 +806,10 @@ def _negated_member(arg: Any) -> tuple[Any, bool]:
 
 def _path_expr(path: Any, vocab: Vocabulary) -> PathExpr:
     if isinstance(path, URIRef):
-        return EdgeStep(_edge_type(str(path), vocab))
+        # REQ-2163 (amended 2026-12-09): an object property's term is the edge of every
+        # relationship its key columns join on, any one of them a step.
+        steps = tuple(EdgeStep(t) for t in _edge_types(str(path), vocab))
+        return steps[0] if len(steps) == 1 else AltPath(steps)
     if isinstance(path, InvPath):
         return _inverse(_path_expr(path.arg, vocab))
     if isinstance(path, SequencePath):
@@ -822,18 +825,22 @@ def _path_expr(path: Any, vocab: Vocabulary) -> PathExpr:
         for inverse in (False, True):
             iris = [str(iri) for iri, inv in members if inv == inverse]
             if iris:
-                names = tuple(_edge_type(iri, vocab) for iri in iris if iri in vocab.edges)
+                names = tuple(
+                    t for iri in iris if iri in vocab.edges for t in _edge_types(iri, vocab)
+                )
                 sets.append(NegatedEdges(names, inverse=inverse))
         # !(a|^b) is either: an edge forward that is not a, or one backward that is not b.
         return sets[0] if len(sets) == 1 else AltPath(tuple(sets))
     raise SparqlRefused(f"The property path {path} is not supported")
 
 
-def _edge_type(iri: str, vocab: Vocabulary) -> str:
+def _edge_types(iri: str, vocab: Vocabulary) -> list[str]:
+    """The relationship types the edge predicate ``iri`` reads: one for a relationship's own,
+    one per relationship for an object property's term (REQ-2163, amended 2026-12-09)."""
     edges = vocab.edges.get(iri)
     if not edges:
         raise SparqlRefused(f"<{iri}> is no edge predicate, and a property path walks edges")
-    return edges[0].rel_type
+    return list(dict.fromkeys(ep.rel_type for ep in edges))
 
 
 def _inverse(path: PathExpr) -> PathExpr:
@@ -1147,8 +1154,15 @@ class _Lowering:
                         conditions.append(Literal(False, "boolean"))  # it did not match
                 continue
             if iri in self.vocab.edges:
-                rel_type = self.vocab.edges[iri][0].rel_type
-                edges.append((sv, RelPattern(None, [rel_type], None, None, "right"), node(o)))
+                ov = node(o)
+                # The relationship joining the two labels as assigned (_holds): an object
+                # property's term is the edge of several (REQ-2163, amended 2026-12-09).
+                rel_type = next(
+                    ep.rel_type
+                    for ep in self.vocab.edges[iri]
+                    if ep.source == labels[sv] and ep.target == labels[ov]
+                )
+                edges.append((sv, RelPattern(None, [rel_type], None, None, "right"), ov))
                 continue
             cp = self._column(iri, labels[sv])
             value = self._value_of(sv, labels[sv], cp.prop, iri, unwinds)

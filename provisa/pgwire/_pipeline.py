@@ -158,6 +158,10 @@ class _Plan:
     # REQ-1163: the request-level as-of this plan was built for — part of the entry's identity
     # (a statement over a bitemporal view reads different rows at each as-of).
     cache_as_of: str | None = field(default=None)
+    # REQ-1163: when the plan's statement reads each relation (provisa.mv.time_travel.Travel): the
+    # request's time and each reference's own, the entry's identity beside its text (the governed
+    # text keeps a traveling reference). None on a plan the planner did not build.
+    cache_travel: Any = field(default=None)
     # REQ-2171: the TimeZone the plan answers in, None on UTC: part of its cache entry's identity.
     cache_zone: str | None = field(default=None)
     # The entry the planner read before routing, on a Route.CACHE plan: the client's pgwire
@@ -1796,12 +1800,8 @@ async def _govern_and_route_planned(
         plan.temp = _temp
         return plan
     # REQ-1163: a relation's time given as a bound value is part of the statement it governs.
-    from provisa.mv.time_travel import bind_travel_params
-
-    bound_sql, params = bind_travel_params(sql, params)
-    if bound_sql != sql:
-        # REQ-913: the tree was read from the text before its times were bound.
-        sql, parsed = bound_sql, None
+    if params and "=>" in sql:  # REQ-913: walk-test, only a named argument takes a bound time
+        sql, params, parsed = _bind_travel_params(sql, params, parsed)
     # REQ-2092: what governing costs a request (a kept plan's lookup included), beside the others
     with _stage(_tracer, "pipeline.governance", name="governance", request_only=True):
         governed = await govern_statement(
@@ -1825,6 +1825,32 @@ async def _govern_and_route_planned(
         route_hint=route_hint,
         building=building,
     )
+
+
+def _bind_travel_params(
+    sql: str, params: list, parsed: Callable[[], Any] | None
+) -> tuple[str, list | None, Callable[[], Any] | None]:  # REQ-1163, REQ-913
+    """``sql`` with the times its bound values give its relations written in
+    (:func:`provisa.mv.time_travel.bind_travel_params`), the values left and the reading of the
+    statement's tree governance takes: the client's tree (``parsed``; None: ``sql`` is read here),
+    bound in place, so the statement is read once. ``sql`` and ``params`` are unchanged when no
+    relation's time is bound."""
+    import sqlglot
+
+    from provisa.compiler.sql_validator import READ
+    from provisa.mv.time_travel import bind_travel_params
+
+    tree = None if parsed is None else parsed()
+    if tree is None:
+        # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
+        tree = sqlglot.parse_one(sql, read=READ)
+    rest = bind_travel_params(tree, params)
+    if rest is params:
+        return sql, params, tree.copy
+    # The relation is still in its call form, a function to the parser: its name is kept as
+    # written, or a quoted lower-case name would be written upper-case. The text is the governed
+    # statement's identity (its kept plan's key); the tree is what governance reads.
+    return tree.sql(dialect="postgres", normalize_functions=False), rest, tree.copy
 
 
 class _KeptResultShape:
@@ -3423,12 +3449,12 @@ async def route_governed(
         )
         _hit, _cache_missed = await _cached_before_routing(
             state,
-            sql=_travel.cache_sql(governed_semantic),
+            sql=governed_semantic,
             params=_cache_params,
             role_id=role_id,
             cache_hint=_cache_hint,
             wire_formats=wire_formats,
-            as_of=as_of,
+            travel=_travel,
             pre_keyed=_pre_key_recorder(
                 request_prekey.take(),
                 audit_text=sql,
@@ -3436,20 +3462,20 @@ async def route_governed(
                 gov_ctx=gov_ctx,
                 memo=governed.memo,
                 span_sql=governed_semantic,
-                governed_sql=_travel.cache_sql(governed_semantic),
+                governed_sql=governed_semantic,
                 params=embedded_params or None,
                 table_ids=_table_ids,
                 cache_hint=_cache_hint,
                 sources=governed.memo.get("sources", frozenset()),
                 semantic_sql=_metric_semantic_sql,
-                as_of=as_of,
+                travel=_travel,
                 result_shape=_result_shape,
                 asks_approval=False,
             ),
         )
         if _hit is not None:
             return _cached_plan(
-                governed_sql=_travel.cache_sql(governed_semantic),
+                governed_sql=governed_semantic,
                 params=embedded_params or None,
                 role_id=role_id,
                 table_ids=_table_ids,
@@ -3459,7 +3485,7 @@ async def route_governed(
                 span_attrs=_kept_span_attrs(governed.memo, governed.tree, role_id, sql, _audit),
                 sources=governed.memo.get("sources", frozenset()),
                 semantic_sql=_metric_semantic_sql,
-                as_of=as_of,
+                travel=_travel,
                 result_shape=_result_shape,
             )
 
@@ -3852,9 +3878,10 @@ async def route_governed(
             optimizations=_opts,
             pk_bounds=_row_level_bounds(Route.ENGINE, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
-            cache_sql=_travel.cache_sql(governed_semantic),
+            cache_sql=governed_semantic,
             cache_params=_cache_params,
             cache_as_of=_travel.single(),
+            cache_travel=_travel,
             cache_zone=zone_cache_key(),  # REQ-2171: held, as the entry is written after the drain
             cache_missed=_cache_missed,
             writes_tables=_is_mutation,  # REQ-1897
@@ -3989,9 +4016,10 @@ async def route_governed(
             optimizations=_opts,
             pk_bounds=_row_level_bounds(decision.route, _row_level),  # REQ-1865, REQ-1915
             response_cacheable=_raw_cacheable,  # REQ-1897
-            cache_sql=_travel.cache_sql(governed_semantic),
+            cache_sql=governed_semantic,
             cache_params=_cache_params,
             cache_as_of=_travel.single(),
+            cache_travel=_travel,
             cache_zone=zone_cache_key(),  # REQ-2171: held, as the entry is written after the drain
             cache_missed=_cache_missed,
             writes_tables=_is_mutation,  # REQ-1897
@@ -4939,8 +4967,13 @@ def _response_cache_key(plan: _Plan, *, wire_formats: list[int] | None) -> str |
         sql, params = plan.cache_sql, plan.cache_params or []
     else:
         sql, params = plan.sql, plan.exec_params or []
+    travel = plan.cache_travel
+    if travel is None:
+        return _raw_cache_key(
+            sql, params, plan.role_id, wire_formats, plan.cache_as_of, plan.cache_zone
+        )
     return _raw_cache_key(
-        sql, params, plan.role_id, wire_formats, plan.cache_as_of, plan.cache_zone
+        sql, params, plan.role_id, wire_formats, travel.default, plan.cache_zone, travel.by_alias
     )
 
 
@@ -4951,10 +4984,12 @@ def _raw_cache_key(
     wire_formats: list[int] | None,
     as_of: str | None = None,
     zone: str | None = None,
+    travel: Mapping[str, str] | None = None,
 ) -> str | None:
     """The raw-SQL namespace key for governed ``sql``, its bound values, the request's as-of, the
-    reader's entitlement mask (REQ-2219) and the zone it is answered in (REQ-2171), or None when
-    the text depends on unresolved session state (REQ-866)."""
+    times its references say their own at (``travel``, REQ-1163), the reader's entitlement mask
+    (REQ-2219) and the zone it is answered in (REQ-2171), or None when the text depends on
+    unresolved session state (REQ-866)."""
     from provisa.api.app import state
     from provisa.cache.key import is_cacheable, raw_sql_cache_key
     from provisa.entitlements.runtime import current_mask_hash
@@ -4973,6 +5008,7 @@ def _raw_cache_key(
         role_id,
         wire_formats=wire_formats,
         as_of=as_of,
+        travel=travel,
         session=temp_tables.slot_key(),
         mask_hash=current_mask_hash(state, role_id),  # REQ-2219
         zone=zone,
@@ -4991,11 +5027,12 @@ async def _cached_before_routing(
     role_id: str,
     cache_hint: CacheHint,
     wire_formats: list[int] | None,
-    as_of: str | None,
+    travel: Any,
     pre_keyed: Callable[[tuple], None] | None = None,
 ) -> tuple[tuple[list[int] | None, Any] | None, tuple[tuple[int, ...] | None, ...]]:
     """The response-cache read made BEFORE routing (REQ-1897, amended 2026-10-01): the entry for
-    governed ``sql`` + ``params`` + role, and the kinds looked for and not found.
+    governed ``sql`` + ``params`` + role, read at ``travel``'s times (REQ-1163), and the kinds
+    looked for and not found.
 
     The key needs nothing routing produces, so an opted-in request is answered here and never
     lowered, optimized, routed or prepared for residency. ``wire_formats`` — pgwire's result
@@ -5010,7 +5047,15 @@ async def _cached_before_routing(
     org_id = _response_cache_org_id(state)
     keys: list[tuple[list[int] | None, str]] = []
     for formats in [wire_formats, None] if wire_formats is not None else [None]:
-        key = _raw_cache_key(sql, params or [], role_id, formats, as_of, zone_cache_key())
+        key = _raw_cache_key(
+            sql,
+            params or [],
+            role_id,
+            formats,
+            travel.default,
+            zone_cache_key(),
+            travel.by_alias,
+        )
         if key is None:
             return None, ()
         keys.append((formats, key))
@@ -5046,7 +5091,7 @@ class _PreKeyed:  # REQ-1897 (amended 2026-11-23, REQUEST PRE-KEY)
     cache_hint: CacheHint
     sources: frozenset[str]
     semantic_sql: str | None
-    as_of: str | None
+    travel: Any
     result_shape: _KeptResultShape
     # The compiled path asks the approval hook per call (REQ-203): its pre-key is kept, and
     # answers, only while no hook is set.
@@ -5098,7 +5143,7 @@ async def _pre_keyed_plan(pending: Any, state: Any, role_id: str) -> _Plan | Non
             span_attrs=_kept_span_attrs(kept.memo, kept.span_sql, role_id, kept.audit_text, audit),
             sources=kept.sources,
             semantic_sql=kept.semantic_sql,
-            as_of=kept.as_of,
+            travel=kept.travel,
             result_shape=kept.result_shape,
         )
     return None
@@ -5116,7 +5161,7 @@ def _cached_plan(
     span_attrs: dict[str, str] | None,
     sources: frozenset[str],
     semantic_sql: str | None,
-    as_of: str | None,
+    travel: Any,
     result_shape: _KeptResultShape,
 ) -> _Plan:
     """The plan of a request answered from the response cache before routing: it names no source
@@ -5145,7 +5190,8 @@ def _cached_plan(
         cache_ttl=cache_hint.ttl,
         cache_sql=governed_sql,
         cache_params=list(params or []),
-        cache_as_of=as_of,
+        cache_as_of=travel.single(),
+        cache_travel=travel,
         cache_zone=zone_cache_key(),  # REQ-2171: held, as the entry is written after the drain
         cache_hit=hit,
     )
@@ -6300,12 +6346,12 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
             _pending = None
         _hit, _cache_missed = await _cached_before_routing(
             state,
-            sql=_travel.cache_sql(governed_sql),
+            sql=governed_sql,
             params=_cache_params,
             role_id=role_id,
             cache_hint=cache_hint,
             wire_formats=None,
-            as_of=as_of,
+            travel=_travel,
             pre_keyed=_pre_key_recorder(
                 _pending,
                 audit_text=sql,
@@ -6313,20 +6359,20 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 gov_ctx=gov_ctx,
                 memo=_memo,
                 span_sql=governed_sql,
-                governed_sql=_travel.cache_sql(governed_sql),
+                governed_sql=governed_sql,
                 params=exec_params,
                 table_ids=_table_ids,
                 cache_hint=cache_hint,
                 sources=_memo.get("sources", frozenset()),
                 semantic_sql=None,
-                as_of=as_of,
+                travel=_travel,
                 result_shape=_result_shape,
                 asks_approval=True,
             ),
         )
         if _hit is not None:
             return _cached_plan(
-                governed_sql=_travel.cache_sql(governed_sql),
+                governed_sql=governed_sql,
                 params=exec_params,
                 role_id=role_id,
                 table_ids=_table_ids,
@@ -6336,7 +6382,7 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
                 span_attrs=_kept_span_attrs(_memo, governed_sql, role_id, sql, _audit),
                 sources=_memo.get("sources", frozenset()),
                 semantic_sql=None,
-                as_of=as_of,
+                travel=_travel,
                 result_shape=_result_shape,
             )
 
@@ -7224,8 +7270,9 @@ async def _route_compiled(
             response_cacheable=deliver is None and not _is_write and explain is None,
             writes_tables=_is_write,
             written_table_id=_written_table_id,
-            cache_sql=travel.cache_sql(governed_sql),
+            cache_sql=governed_sql,
             cache_params=cache_params,
+            cache_travel=travel,
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897
@@ -7337,8 +7384,9 @@ async def _route_compiled(
             response_cacheable=deliver is None and not _is_write and explain is None,
             writes_tables=_is_write,
             written_table_id=_written_table_id,
-            cache_sql=travel.cache_sql(governed_sql),
+            cache_sql=governed_sql,
             cache_params=cache_params,
+            cache_travel=travel,
             cache_missed=cache_missed,
             role_id=role_id,  # REQ-1897
             table_ids=_table_ids,  # REQ-1897

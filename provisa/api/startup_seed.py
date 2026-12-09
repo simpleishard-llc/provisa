@@ -25,20 +25,14 @@ import logging
 import re
 import time
 import zlib
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 from sqlalchemy import (
-    String,
-    bindparam,
-    delete as _delete,
     func as _sa_func,
-    insert as _insert,
     literal as _sa_literal,
     or_ as _sa_or,
     select,
-    update,
 )
 from sqlalchemy.exc import DBAPIError
 
@@ -70,6 +64,11 @@ from provisa.transpiler.metadata_settings import CLIENT_ROLE
 from provisa.core.environments import org_schema
 from provisa.core.repositories import source as _source_repo
 from provisa.core.repositories import table as _table_repo
+from provisa.core.repositories.table import (
+    SeededColumn as _SeededColumn,
+    SeededTable as _SeededTable,
+    register_seeded_tables as _register_seeded_tables,
+)
 from provisa.core.schema_org import (
     registered_tables as _registered_tables_t,
     relationships as _relationships_t,
@@ -316,27 +315,6 @@ async def _seed_catalog_client(conn: Any, schema_name: str) -> None:
         await conn.execute(statement)
 
 
-@dataclass(frozen=True)
-class _SeededColumn:
-    """One column of a built-in table the seed registers."""
-
-    name: str
-    data_type: str
-    is_primary_key: bool
-    description: str | None
-
-
-@dataclass(frozen=True)
-class _SeededTable:
-    """One built-in table the seed registers (meta, ontology, ops), with its columns."""
-
-    domain_id: str
-    table_name: str
-    description: str | None
-    visible_to: tuple[str, ...]
-    columns: tuple[_SeededColumn, ...]
-
-
 def _seeded_table(
     domain_id: str,
     tbl: str,
@@ -382,139 +360,6 @@ def _admin_view_table(
     )
     # REQ-2154: the grant to Viewer the catalog hangs on (inheritance.expand_meta_grants).
     return _seeded_table(domain_id, tbl, reflected[view_name], pk_cols, (VIEWER_ROLE,))
-
-
-def _filled_description(column: Any, seeded: Any) -> Any:
-    """A blank description filled with the seeded text, an edited one left (as
-    :func:`_keep_edited_description`), as an expression over a bound ``seeded`` that may be NULL:
-    then the description is left as it is."""
-    return _sa_func.coalesce(_sa_func.nullif(column, ""), seeded, column)
-
-
-async def _register_seeded_tables(
-    conn: "Connection",
-    source_id: str,
-    schema_name: str,
-    tables: list[_SeededTable],
-    *,
-    prune_columns: bool,
-) -> None:
-    """REQ-2006: register ``tables`` under ``source_id``/``schema_name`` as a set, in a fixed number
-    of statements whatever their number: each table's row and each column's, inserted when absent;
-    a held row keeps what it holds but its domain and a blank description, filled with the seeded
-    text (an edited one is kept, :func:`_keep_edited_description`); with ``prune_columns``, a held
-    column a table no longer has is removed.
-
-    Written a row at a time, the meta domain's few hundred views and their thousands of columns
-    were an UPDATE, a SAVEPOINT and an INSERT each: on cloud, 42 s of a demo template's cold boot,
-    every template booting at once after a reset. The seed holds its schema's lock
-    (:func:`_seed_lock_key`), so no other writer races these rows."""
-    if not tables:
-        return
-    rt = _registered_tables_t
-    tc = _table_columns_t
-    names = [t.table_name for t in tables]
-
-    async def _held_tables() -> dict[str, Any]:
-        rows = await conn.execute_core(
-            select(rt.c.id, rt.c.table_name, rt.c.domain_id, rt.c.description).where(
-                rt.c.source_id == source_id,
-                rt.c.schema_name == schema_name,
-                rt.c.table_name.in_(names),
-            )
-        )
-        return {row.table_name: row for row in rows.all()}
-
-    async with conn.transaction():  # one commit for the whole set
-        held = await _held_tables()
-        await conn.execute_core_many(
-            _insert(rt),
-            [
-                {
-                    "source_id": source_id,
-                    "domain_id": t.domain_id,
-                    "schema_name": schema_name,
-                    "table_name": t.table_name,
-                    "description": t.description,
-                }
-                for t in tables
-                if t.table_name not in held
-            ],
-        )
-        await conn.execute_core_many(
-            update(rt)
-            .where(rt.c.id == bindparam("b_id"))
-            .values(
-                domain_id=bindparam("b_domain"),
-                description=_filled_description(
-                    rt.c.description, bindparam("b_desc", type_=String)
-                ),
-            ),
-            [
-                {"b_id": row.id, "b_domain": t.domain_id, "b_desc": t.description}
-                for t in tables
-                if (row := held.get(t.table_name)) is not None
-                and (row.domain_id != t.domain_id or _blank_filled(row.description, t.description))
-            ],
-        )
-        ids = {name: row.id for name, row in (await _held_tables()).items()}
-        missing = sorted(set(names) - set(ids))
-        if missing:
-            raise RuntimeError(f"{schema_name}: {', '.join(missing)} not registered by the seed")
-        held_columns: dict[tuple[int, str], str | None] = {
-            (row.table_id, row.column_name): row.description
-            for row in (
-                await conn.execute_core(
-                    select(tc.c.table_id, tc.c.column_name, tc.c.description).where(
-                        tc.c.table_id.in_(list(ids.values()))
-                    )
-                )
-            ).all()
-        }
-        wanted = {(ids[t.table_name], c.name): (t, c) for t in tables for c in t.columns}
-        if prune_columns:
-            await conn.execute_core_many(
-                _delete(tc).where(
-                    tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column")
-                ),
-                [
-                    {"b_table": table_id, "b_column": column}
-                    for table_id, column in held_columns
-                    if (table_id, column) not in wanted
-                ],
-            )
-        await conn.execute_core_many(
-            _insert(tc),
-            [
-                {
-                    "table_id": table_id,
-                    "domain_id": t.domain_id,
-                    "column_name": c.name,
-                    "visible_to": list(t.visible_to),
-                    "data_type": c.data_type,
-                    "is_primary_key": c.is_primary_key,
-                    "description": c.description,
-                }
-                for (table_id, _), (t, c) in wanted.items()
-                if (table_id, c.name) not in held_columns
-            ],
-        )
-        await conn.execute_core_many(
-            update(tc)
-            .where(tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column"))
-            .values(description=bindparam("b_desc")),
-            [
-                {"b_table": table_id, "b_column": c.name, "b_desc": c.description}
-                for (table_id, _), (_t, c) in wanted.items()
-                if (table_id, c.name) in held_columns
-                and _blank_filled(held_columns[(table_id, c.name)], c.description)
-            ],
-        )
-
-
-def _blank_filled(held: str | None, seeded: str | None) -> bool:
-    """Whether a held description is blank and the seed has text for it."""
-    return seeded is not None and not held
 
 
 async def _reflect_admin_views(
@@ -770,18 +615,16 @@ async def _ensure_ops_steward_grant(conn: "Connection") -> None:  # REQ-1386, RE
         )
     ).all()
     # REQ-2006: one statement for every column, however many lack the grant.
-    await conn.execute_core_many(
-        update(_table_columns_t)
-        .where(_table_columns_t.c.id == bindparam("b_id"))
-        .values(visible_to=bindparam("b_visible_to", type_=_table_columns_t.c.visible_to.type)),
-        [
+    await _table_repo.set_column_readers(
+        conn,
+        {
             # List membership, not a role-id comparison: this constructs the grant the ops
             # stewards must hold (REQ-1337 forbids a role id in a GATE, not in a grant being
             # written). A list, not a set, keeps the appended order deterministic across runs.
-            {"b_id": col_id, "b_visible_to": [*visible_to, *missing]}
+            col_id: [*visible_to, *missing]
             for col_id, visible_to in rows
             if (missing := [s for s in ("org_admin", "sandbox") if s not in visible_to])
-        ],
+        },
     )
 
 
@@ -904,17 +747,7 @@ async def _compute_and_store_clusters(conn: "Connection") -> int:  # REQ-510
 
     clusters = compute_clusters(table_ids, edges)
 
-    for tid, (l1, l2, l3) in clusters.items():
-        await conn.execute_core(
-            update(_registered_tables_t)
-            .where(_registered_tables_t.c.id == tid)
-            .values(
-                l1_cluster=l1,
-                l2_cluster=l2,
-                l3_cluster=l3,
-                clusters_computed_at=_sa_func.now(),
-            )
-        )
+    await _table_repo.set_clusters(conn, clusters)
     return len(clusters)
 
 
@@ -1119,9 +952,7 @@ async def record_engine_endpoint() -> None:
     host, port = configured_engine_endpoint()
     assert state.model_db is not None
     async with state.model_db.acquire() as conn:
-        await conn.execute_core(
-            update(_sources_t).where(_sources_t.c.id == "provisa-otel").values(host=host, port=port)
-        )
+        await _source_repo.update_values(conn, "provisa-otel", {"host": host, "port": port})
 
 
 async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
@@ -1185,8 +1016,8 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
             "Provisa internal administration database — stores source registrations, table "
             "metadata, relationships, roles, and governance configuration"
         )
-        await _conn.upsert(
-            _sources_t,
+        await _source_repo.save_row(
+            _conn,
             {
                 "id": "provisa-admin",
                 "type": cp_dialect,
@@ -1198,7 +1029,6 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
                 "description": _admin_desc,
                 "is_system": True,
             },
-            index_elements=["id"],
             update_columns=[*_DERIVED_FROM_DEPLOYMENT, "is_system"],
             set_extra={
                 "description": _sa_func.coalesce(
@@ -1225,10 +1055,9 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
         # REQ-1619: an address the boot does not have is not a column it can update — naming it in
         # update_columns without supplying it is an update of a value this statement never wrote.
         _otel_update = [*(c for c in _DERIVED_FROM_DEPLOYMENT if c in _otel_row), "is_system"]
-        await _conn.upsert(
-            _sources_t,
+        await _source_repo.save_row(
+            _conn,
             _otel_row,
-            index_elements=["id"],
             update_columns=_otel_update,
             set_extra={
                 "description": _sa_func.coalesce(
@@ -1236,8 +1065,8 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
                 )
             },
         )
-        await _conn.upsert(
-            _sources_t,
+        await _source_repo.save_row(
+            _conn,
             {
                 "id": DERIVED_SOURCE_ID,
                 # REQ-2251: typed as a source type with a descriptor, never by the engine's name.
@@ -1248,7 +1077,6 @@ async def _seed_built_in_sources(  # REQ-012, REQ-016, REQ-510
                 ),
                 "is_system": True,
             },
-            index_elements=["id"],
             # `type` alone: the sentinel has no address of its own, so the rest of
             # _DERIVED_FROM_DEPLOYMENT is not in the inserted row and naming it here would be
             # an update of a value this statement never supplies.
@@ -1380,8 +1208,8 @@ async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ
         # the view and its grant with it.
         await conn.execute(f'GRANT USAGE ON SCHEMA "{schema_name}" TO {CLIENT_ROLE}')
         await conn.execute(f'GRANT SELECT ON "{schema_name}".{VIEW_NAME} TO {CLIENT_ROLE}')
-        table_id = await conn.upsert_returning(
-            _registered_tables_t,
+        table_id = await _table_repo.save_table_row(
+            conn,
             {
                 "source_id": "provisa-admin",
                 "domain_id": "meta",
@@ -1389,8 +1217,6 @@ async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ
                 "table_name": VIEW_NAME,
                 "description": _TBL_DESC[VIEW_NAME],
             },
-            index_elements=["source_id", "schema_name", "table_name"],
-            returning="id",
             update_columns=["domain_id"],
             set_extra=_keep_edited_description(
                 _registered_tables_t.c.description, _TBL_DESC[VIEW_NAME]
@@ -1399,8 +1225,8 @@ async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ
         cols = await conn.reflect_columns(VIEW_NAME, schema=schema_name)
         async with conn.transaction():  # one commit, not one a column
             for col in cols:
-                await conn.upsert(
-                    _table_columns_t,
+                await _table_repo.save_column_row(
+                    conn,
                     {
                         "table_id": table_id,
                         "domain_id": "meta",
@@ -1413,7 +1239,6 @@ async def seed_org_registry_view(*, dropping: str | None = None) -> bool:  # REQ
                         "is_primary_key": False,
                         "description": _COL_DESC[VIEW_NAME][col["column_name"]],
                     },
-                    index_elements=["table_id", "column_name"],
                     update_columns=["data_type"],
                     set_extra=_keep_edited_description(
                         _table_columns_t.c.description, _COL_DESC[VIEW_NAME][col["column_name"]]
@@ -1545,11 +1370,6 @@ async def _resolve_pk_from_sources() -> None:
                 primary, alternate = list(declared.primary_key), declared.alternate_columns
             for _mark, _columns in (("is_primary_key", primary), ("is_alternate_key", alternate)):
                 if _columns:
-                    await _pk_conn.execute_core(
-                        update(_table_columns_t)
-                        .where(
-                            _table_columns_t.c.table_id == _pk_t["id"],
-                            _table_columns_t.c.column_name.in_(list(_columns)),
-                        )
-                        .values({_mark: True})
+                    await _table_repo.update_column_values(
+                        _pk_conn, _pk_t["id"], list(_columns), {_mark: True}
                     )

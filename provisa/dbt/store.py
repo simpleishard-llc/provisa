@@ -23,10 +23,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.api.errors import ApiError
 from provisa.compiler.naming import domain_to_sql_name
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     dbt_manifests,
     dbt_node_runs,
@@ -141,11 +142,7 @@ async def _update_table_description(
         )
     ).scalar()
     if _unchanged(current, previous.description):
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == row.id)
-            .values(description=model.description)
-        )
+        await table_repo.update_values(conn, row.id, {"description": model.description})
 
 
 async def _update_column_descriptions(
@@ -168,13 +165,8 @@ async def _update_column_descriptions(
         if column.description is None or column.name not in held:
             continue
         if _unchanged(held[column.name], said.get(column.name)):
-            await conn.execute_core(
-                update(table_columns)
-                .where(
-                    table_columns.c.table_id == row.id,
-                    table_columns.c.column_name == column.name,
-                )
-                .values(description=column.description)
+            await table_repo.update_column_values(
+                conn, row.id, column.name, {"description": column.description}
             )
 
 

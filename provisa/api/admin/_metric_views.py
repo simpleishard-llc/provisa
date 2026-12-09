@@ -23,9 +23,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.core.models import Metric, ViewMetricsSpec
+from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import registered_tables
 
 if TYPE_CHECKING:
@@ -108,11 +109,7 @@ async def regenerate_metric_views(conn: "Connection", metric_name: str) -> list[
     regenerated: list[str] = []
     for row, spec in dependents:
         new_sql = generate_view_metrics_sql(spec, metrics, tables, relationships)
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == row["id"])
-            .values(view_sql=new_sql)
-        )
+        await table_repo.update_values(conn, row["id"], {"view_sql": new_sql})
         regenerated.append(row["table_name"])
     return regenerated
 

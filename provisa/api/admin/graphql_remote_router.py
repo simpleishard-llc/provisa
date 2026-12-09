@@ -156,6 +156,7 @@ async def _persist_source(  # REQ-307, REQ-1923
     the values a brand's setup was given, kept in ``brand_setup`` (Source.brand_setup) so the
     source's form shows them again. ``mapping``: the source's mapping with its built-in code
     recorded (:func:`_recorded_mapping`); None leaves the row's as it is."""
+    from provisa.core.repositories import source as source_repo
     from provisa.core.repositories.source import owned_if_reconnected
     from provisa.graphql_remote.brands import BRAND_HINT, NAMESPACE_HINT
 
@@ -182,10 +183,9 @@ async def _persist_source(  # REQ-307, REQ-1923
     if mapping is not None:
         row["mapping"] = mapping
     values = await owned_if_reconnected(conn, row)
-    await conn.upsert(
-        sources,
+    await source_repo.save_row(
+        conn,
         values,
-        index_elements=["id"],
         update_columns=[
             c for c in values if c not in ("id", "type", "host", "port", "database", "dialect")
         ],

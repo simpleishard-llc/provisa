@@ -161,6 +161,13 @@ def stub_resolver(monkeypatch):
     return calls
 
 
+def _duck(sql: str):
+    """``sql`` as the DuckDB runtime reads a statement: its tree."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read="duckdb")
+
+
 def _duckdb_runtime():
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
@@ -178,7 +185,7 @@ def _duckdb_runtime():
 def test_duckdb_attach_loads_iceberg_issues_the_vended_secret_and_points_the_view(stub_resolver):
     rt = _duckdb_runtime()
     phys = '"dbx"."itest"."people"'
-    rt._attach_databricks(_pg_source({"reach": "scan"}), ", allow_moved_paths := true", phys)
+    rt._attach_databricks(_pg_source({"reach": "scan"}), {"allow_moved_paths": True})
     sql = rt._con.sql
     assert "INSTALL" not in sql and "LOAD iceberg" in sql and "LOAD httpfs" in sql  # REQ-294
     secret = next(s for s in sql if s.startswith("CREATE OR REPLACE SECRET"))
@@ -189,7 +196,7 @@ def test_duckdb_attach_loads_iceberg_issues_the_vended_secret_and_points_the_vie
     assert sql[-1] == (
         f"CREATE OR REPLACE VIEW {phys} AS SELECT * FROM iceberg_scan("
         "'s3://bucket/uc/ext/itest/people/metadata/00002-a''b.metadata.json', "
-        "allow_moved_paths := true)"
+        "allow_moved_paths := TRUE)"
     )
     assert stub_resolver == ["dbx"]
 
@@ -197,10 +204,10 @@ def test_duckdb_attach_loads_iceberg_issues_the_vended_secret_and_points_the_vie
 def test_duckdb_re_points_the_view_before_each_statement_that_names_it(stub_resolver):
     rt = _duckdb_runtime()
     phys = '"dbx"."itest"."people"'
-    rt._attach_databricks(_pg_source({"reach": "scan"}), ", allow_moved_paths := true", phys)
-    rt._refresh_databricks_relations(f"SELECT count(*) FROM {phys.upper()}")
-    rt._refresh_databricks_relations('SELECT 1 FROM "other"."t"')
-    rt._refresh_databricks_relations(f"SELECT * FROM {phys}")
+    rt._attach_databricks(_pg_source({"reach": "scan"}), {"allow_moved_paths": True})
+    rt._refresh_databricks_relations(_duck(f"SELECT count(*) FROM {phys.upper()}"))
+    rt._refresh_databricks_relations(_duck('SELECT 1 FROM "other"."t"'))
+    rt._refresh_databricks_relations(_duck(f"SELECT * FROM {phys}"))
     # once at attach, once per statement naming it; never for a statement that does not
     assert stub_resolver == ["dbx", "dbx", "dbx"]
 
@@ -212,9 +219,9 @@ def test_duckdb_detach_stops_the_re_pointing(stub_resolver):
     phys = '"dbx"."itest"."people"'
     source = SimpleNamespace(**_src({"reach": "scan"}).model_dump(), schema_name="itest")
     source.table_name = "people"
-    rt._attach_databricks(source, "", phys)
+    rt._attach_databricks(source, {})
     rt.detach_source(source)
-    rt._refresh_databricks_relations(f"SELECT * FROM {phys}")
+    rt._refresh_databricks_relations(_duck(f"SELECT * FROM {phys}"))
     assert stub_resolver == ["dbx"]
 
 
