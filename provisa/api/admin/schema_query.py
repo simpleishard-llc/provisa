@@ -1904,7 +1904,11 @@ class Query:  # REQ-021, REQ-042
         if source_type == "openapi":
             await _ensure_openapi_spec(source_id)
         offered = await offered_operations(state, source_id)
-        return [AvailableTableType(name=op.name, comment=op.comment) for op in offered or []]
+        return [
+            # REQ-1986: a read of the source (one with a table) is named as its operation.
+            AvailableTableType(name=op.name, comment=op.comment, source_read=op.table is not None)
+            for op in offered or []
+        ]
 
     @strawberry.field
     async def available_columns(

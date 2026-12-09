@@ -617,6 +617,9 @@ export interface TableMetadata {
   // REQ-1986: the parameters a read of it must give, by the name a caller gives each; a table
   // with any is a lookup, listed apart in the picker.
   requiredParameters?: string[];
+  // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
+  // is registered only under its own name, which the Commands page fills in and locks.
+  sourceRead?: boolean;
 }
 
 export interface ColumnMetadata {
