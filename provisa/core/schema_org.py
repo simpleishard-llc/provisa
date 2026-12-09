@@ -2830,6 +2830,10 @@ replica_state = Table(
     Column("build_state", Text, nullable=False, server_default="idle"),
     Column("requested_at", DateTime(timezone=True)),
     Column("requested_reason", Text),  # model | definition | hot | refresh | operator | read
+    # REQ-2031: when a read first waited on this replica's coming build. A runner takes awaited
+    # builds first, oldest wait first, ahead of those nobody waits on. Cleared when the build
+    # ends. NULL: no read waits on it.
+    Column("awaited_at", DateTime(timezone=True)),
     Column("build_started_at", DateTime(timezone=True)),
     Column("build_holder", Text),  # host:pid of the process building it
     Column("build_method", Text),  # data_replicator.Method

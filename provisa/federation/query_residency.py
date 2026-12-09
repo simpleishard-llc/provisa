@@ -354,6 +354,9 @@ async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) ->
                     await replica_state.unretire(conn, key)
                 await replica_state.request_build(conn, key, replica_state.REASON_READ, retry=retry)
                 record = await replica_state.read(conn, key)
+            if not _home_answers(record):
+                # REQ-2031: the read waits on this build; the home region's runner takes it first.
+                await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
     except (SQLAlchemyError, OSError) as exc:
         raise HomeRegionUnavailable(table.table_name, home, "cannot be reached") from exc
     if record is not None and record.build_state == replica_state.FAILED:
@@ -872,6 +875,12 @@ async def ensure_resident(
                 own_wait[key] = float(t.read_wait)
             waiting.append((source, t, key))
     no_rows = NoRows(engine.dialect, empty) if empty else None
+    if waiting:
+        # REQ-2031: the builds this read waits on are taken ahead of builds nobody awaits.
+        async with db.acquire() as conn:
+            await replica_state.mark_awaited(
+                conn, [key for _s, _t, key in waiting], at=datetime.now(UTC)
+            )
     if waiting or refreshing or no_rows is not None:
         replica_builds.kick(org_id)
     if not waiting and no_rows is None:
@@ -904,6 +913,7 @@ async def ensure_resident(
                             await replica_state.request_build(
                                 conn, key, replica_state.REASON_READ, retry=retry
                             )
+                            await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
                             asked_again = True
                         still.append((source, t, key))
                     else:

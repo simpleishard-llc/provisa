@@ -724,3 +724,128 @@ async def test_a_failed_build_says_it_ended_failed_and_how_long_it_held_the_slot
     started, ended = _builds(caplog)
     assert started == f"replica build of {name} started (org {ORG})"
     assert re.fullmatch(rf"replica build of {re.escape(name)} failed in \d+\.\d s", ended)
+
+
+# -- REQ-2031: a build a read waits on is taken before builds nobody awaits ---------------------
+
+
+async def _request_at(db, key, at):
+    async with db.acquire() as conn:
+        assert await build_state.request_build(conn, key, build_state.REASON_MODEL, now=at)
+
+
+async def _await(db, key, at):
+    async with db.acquire() as conn:
+        await build_state.mark_awaited(conn, [key], at=at)
+
+
+async def _awaited_keys(db) -> set:
+    async with db.acquire() as conn:
+        rows = await conn.fetch(
+            "SELECT source_id, schema_name, table_name FROM replica_state "
+            "WHERE awaited_at IS NOT NULL"
+        )
+    return {(r["source_id"], r["schema_name"], r["table_name"]) for r in rows}
+
+
+def _in_order(monkeypatch):
+    """The runner's shuffle of unawaited candidates made the identity: the order a build is
+    taken in is then the order the runner was given, and a test of it is deterministic."""
+    monkeypatch.setattr(replica_runner.random, "shuffle", lambda _keys: None)
+
+
+async def test_an_awaited_build_is_taken_next_without_interrupting_the_running_one(
+    plane, tmp_path, monkeypatch
+):
+    """REQ-2031: with one build slot and several requested builds nobody awaits, a build a read
+    waits on is the next one taken -- after the build already running ends, never instead of
+    it -- although every other request is older than its own."""
+    _in_order(monkeypatch)
+    url, connect = plane
+    db = connect()
+    base = datetime.now(UTC) - timedelta(minutes=10)
+    queued = [_key(n) for n in range(6)]
+    for n, key in enumerate(queued):
+        await _request_at(db, key, base + timedelta(seconds=n))
+    awaited = _key(99)
+
+    started: list[tuple] = []
+    release = asyncio.Event()
+
+    async def build(key, progress):
+        started.append(key)
+        if len(started) == 1:
+            await asyncio.wait_for(release.wait(), 5)
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    node = _Node("a", url, db, tmp_path, build=build, permits=_Permits(), per_node=1)
+    assert await node.runner.run_pass() == 1  # an unawaited build holds the one slot
+    await asyncio.sleep(0)
+    running = started[0]
+    assert running != awaited
+
+    await _request_at(db, awaited, base + timedelta(minutes=5))  # the newest request
+    await _await(db, awaited, base + timedelta(minutes=5))
+    assert await node.runner.run_pass() == 0  # the running build is not interrupted
+    assert started == [running]
+
+    release.set()
+    await node.drain()  # each ending build chains into the next pass
+    assert started[1] == awaited
+    assert sorted(started[2:]) == sorted(k for k in queued if k != running)
+    assert awaited not in await _awaited_keys(db)  # its landing ends the wait
+
+
+async def test_awaited_builds_are_taken_in_the_order_their_reads_began_waiting(
+    plane, tmp_path, monkeypatch
+):
+    """REQ-2031: among builds reads wait on, the one waited on longest is taken first, whatever
+    order the builds were requested in; the builds nobody awaits come after them all."""
+    _in_order(monkeypatch)
+    url, connect = plane
+    db = connect()
+    base = datetime.now(UTC) - timedelta(minutes=10)
+    queued = [_key(n) for n in range(4)]
+    for n, key in enumerate(queued):
+        await _request_at(db, key, base + timedelta(seconds=n))
+    first, second, third = _key(10), _key(11), _key(12)
+    # Requested newest-awaited first: a request's age does not order the awaited.
+    await _request_at(db, third, base + timedelta(minutes=1))
+    await _request_at(db, second, base + timedelta(minutes=2))
+    await _request_at(db, first, base + timedelta(minutes=3))
+    await _await(db, first, base + timedelta(minutes=4))
+    await _await(db, second, base + timedelta(minutes=5))
+    await _await(db, third, base + timedelta(minutes=6))
+    await _await(db, first, base + timedelta(minutes=7))  # a second wait keeps the first's time
+
+    built: list[tuple] = []
+
+    async def build(key, progress):
+        built.append(key)
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    node = _Node("a", url, db, tmp_path, build=build, permits=_Permits(), per_node=1)
+    while await node.runner.run_pass():
+        await node.drain()
+
+    assert built[:3] == [first, second, third]
+    assert sorted(built[3:]) == sorted(queued)
+    assert await _awaited_keys(db) == set()
+
+
+async def test_a_build_nobody_waits_on_is_not_marked_awaited_when_idle(plane, tmp_path):
+    """REQ-2031: only a requested or running build is marked awaited; a replica with no build
+    coming carries no mark that would later put its refresh ahead of others."""
+    _url, connect = plane
+    db = connect()
+    key = _key(0)
+
+    async def build(key, progress):
+        return BuildOutcome(rows_copied=1, method="stream_batches")
+
+    node = _Node("a", _url, db, tmp_path, build=build, permits=_Permits())
+    await _request(db, key)
+    assert await node.runner.run_pass() == 1
+    await node.drain()
+    await _await(db, key, datetime.now(UTC))  # idle now: nothing to wait on
+    assert await _awaited_keys(db) == set()
