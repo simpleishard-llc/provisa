@@ -34,7 +34,7 @@ from provisa.compiler.naming import org_prefixed_catalog
 from provisa.core.environments import SCHEMA_SUFFIXES, org_schema
 from provisa.core.regions import OrgRegion, StoreConfig
 from tests.helpers import create_pgvector
-from tests.region_launch import kept_launch, launch_state, restore_launch
+from tests.region_launch import kept_launch
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -469,27 +469,23 @@ async def test_an_unreachable_region_store_refuses_the_delete_and_nothing_is_rem
 def no_regions_on_trino(docker_postgres, monkeypatch):
     """A deployment with no platform regions, running on the test stack's Trino; an org and a
     bystander with catalogs on it."""
-    from provisa.core import process_region
-    from provisa.core.regions import DEFAULT_REGION
-
-    was = launch_state()
-    process_region._region = DEFAULT_REGION
-    monkeypatch.setenv("PROVISA_ENGINE", "trino")
-    estate = _Estate(docker_postgres, shared=True)
-    conn = estate.trino()
-    try:
-        for org in (estate.org, estate.bystander):
-            for name in (f"org_{org}__sales", f"org_{org}_env_dev__sales"):
-                _ddl(
-                    conn,
-                    f'CREATE CATALOG "{name}" USING postgresql WITH ('
-                    f"\"connection-url\" = 'jdbc:postgresql://postgres:5432/provisa', "
-                    "\"connection-user\" = 'provisa', \"connection-password\" = 'provisa')",
-                )
-    finally:
-        conn.close()
-    yield estate
-    restore_launch(was)
+    with kept_launch() as bind:
+        bind({}, requested=None)
+        monkeypatch.setenv("PROVISA_ENGINE", "trino")
+        estate = _Estate(docker_postgres, shared=True)
+        conn = estate.trino()
+        try:
+            for org in (estate.org, estate.bystander):
+                for name in (f"org_{org}__sales", f"org_{org}_env_dev__sales"):
+                    _ddl(
+                        conn,
+                        f'CREATE CATALOG "{name}" USING postgresql WITH ('
+                        f"\"connection-url\" = 'jdbc:postgresql://postgres:5432/provisa', "
+                        "\"connection-user\" = 'provisa', \"connection-password\" = 'provisa')",
+                    )
+        finally:
+            conn.close()
+        yield estate
     conn = estate.trino()
     try:
         for org in (estate.org, estate.bystander):

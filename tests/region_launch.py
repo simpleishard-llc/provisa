@@ -13,7 +13,8 @@
 ``process_region`` holds the launch as process state: the node's region and the regions the
 platform declares. A test that binds a launch of its own does it inside ``kept_launch`` (or the
 ``region_launch`` fixture), which puts the whole launch back as it was, so no later test runs in
-it. tests/unit/conftest.py fails any test that leaves the launch changed.
+it. tests/unit/conftest.py and tests/integration/conftest.py fail any test that leaves the launch
+changed (the integration lane through ``_no_test_leaves_the_launch_changed`` below).
 """
 
 # Requirements: REQ-1916, REQ-1922
@@ -54,6 +55,25 @@ def region_launch() -> Iterator[Bind]:
     """``process_region.bind_launch`` for the test; the launch is put back after it."""
     with kept_launch() as bind:
         yield bind
+
+
+@pytest.fixture(autouse=True)
+def _no_test_leaves_the_launch_changed() -> Iterator[None]:
+    """Autouse in a conftest that imports it. The process's launch (``process_region``: its region
+    and the platform's regions) is process state every later test reads. A test that binds one
+    does it through ``kept_launch`` / ``region_launch``, which put it back; a test that leaves it
+    changed fails here, by name, and the launch is put back so the next test is not judged by it."""
+    before = launch_state()
+    yield
+    after = launch_state()
+    if after != before:
+        restore_launch(before)
+        pytest.fail(
+            f"the test left the process launch changed: (region, platform regions) was {before}, "
+            f"is {after}; bind a launch only through tests.region_launch (kept_launch / "
+            "region_launch)",
+            pytrace=False,
+        )
 
 
 #: A platform declaring the two regions most tests launch in.
