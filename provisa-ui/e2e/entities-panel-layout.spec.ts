@@ -89,6 +89,21 @@ const DETAIL = {
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },
     { alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null },
   ],
+  alias_lists: [
+    {
+      table_id: 4,
+      canonical_column: "canon",
+      alias_column: "nick",
+      score_column: null,
+      cutoff: null,
+      hidden: false,
+      domain_id: "ref",
+      table_name: "nicknames",
+      canonical: "ref.nicknames.canon",
+      alias: "ref.nicknames.nick",
+      score: null,
+    },
+  ],
   exclusions: [
     {
       id: 3,
@@ -181,7 +196,7 @@ for (const width of [1280, 1900]) {
     const TABS: [string, number, string][] = [
       ["overview", 1, "entity-read-party"],
       ["sources", 3, "entity-attribute-tier"],
-      ["matching", 3, "entity-alias-form"],
+      ["matching", 3, "entity-aliases-section"],
       ["references", 2, "entity-edge-rel-9"],
     ];
     for (const [tab, sections, shown] of TABS) {
@@ -221,5 +236,15 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(editOverflow, "edit form wider than the window").toBeLessThanOrEqual(0);
+    // REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): typed entries and alias tables in one
+    // Aliases fold, with the typed entry's fields and the table pickers below the list.
+    const aliases = page.getByTestId("entity-edit-aliases");
+    await aliases.scrollIntoViewIfNeeded();
+    await expect(aliases.getByRole("listitem")).toHaveCount(3);
+    await page.getByTestId("entity-edit-alias-list-add").scrollIntoViewIfNeeded();
+    await testInfo.attach(`entities-edit-aliases-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
   });
 }

@@ -8,22 +8,26 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-// REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY A
-// SCORE): an entity's alias lists in its edit form. Each list is two columns of one table, a
-// canonical column and an alias column, with an optional numeric score column and cutoff. The
-// pickers offer the readable, published columns of business domains; once the canonical column is
-// picked, the others offer only its table's columns, and the score only its numeric ones. A list
-// in a domain the editor cannot read is kept in its place, unnamed, and may be removed.
+// REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): an entity's aliases in its edit form, one
+// list of its typed entries and its alias tables. A typed entry is an alias and the name it matches
+// as, or a name that never matches with its reason (negative entries are typed only); it wins
+// over a table that disagrees about the name. Amended 2026-12-08 (ALIAS LISTS FROM A PAIR OF
+// COLUMNS; AN ALIAS LIST MAY CARRY A SCORE): each table is two columns of one table, a canonical
+// column and an alias column, with an optional numeric score column and cutoff. The pickers offer
+// the readable, published columns of business domains; once the canonical column is picked, the
+// others offer only its table's columns, and the score only its numeric ones. A table in a domain
+// the editor cannot read is kept in its place, unnamed, and may be removed.
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { ActionIcon, Button, Code, Group, List, NumberInput, Text } from "@mantine/core";
+import { ActionIcon, Button, Code, Group, List, NumberInput, Text, TextInput } from "@mantine/core";
 import { X } from "lucide-react";
+import type { EntityAlias } from "../../api/entities";
 import { useTables } from "../../hooks/useAdminQueries";
 import { isInternalDomain } from "../../lib/internalDomains";
 import { catalogTableName } from "../../naming";
 import { Select } from "../Select";
-import { FieldGroup, FormField } from "../form/FormLayout";
+import { FieldGroup, FormField, LabelWithHelp } from "../form/FormLayout";
 import { isAdded, type AliasListDraft } from "./aliasLists";
 
 /** Column types a score may have: integers, decimals and floating point. The server decides. */
@@ -46,10 +50,39 @@ function placeOf(
   return { canonical: d.canonical, alias: d.alias, score: d.score };
 }
 
-export function AliasListsFields({
+/** The section's title, its explanation behind the (?) beside it. */
+export function AliasesTitle() {
+  const { t } = useTranslation();
+  return (
+    <LabelWithHelp
+      label={t("entitiesPage.aliasesTitle")}
+      help={t("entitiesPage.aliasesHelp")}
+      docs="ontology/#alias-columns"
+    />
+  );
+}
+
+/** One typed entry: the alias and the name it matches as, or never matches and why. */
+export function TypedAliasLabel({ entry }: { entry: EntityAlias }) {
+  const { t } = useTranslation();
+  return (
+    <Text fz="sm" component="span">
+      <Code>{entry.alias}</Code>{" "}
+      {entry.negative
+        ? t("entitiesPage.negativeAlias", { reason: entry.reason })
+        : t("entitiesPage.aliasOf", { canonical: entry.canonical })}
+    </Text>
+  );
+}
+
+export function AliasesFields({
+  aliases,
+  onAliasesChange,
   lists,
   onChange,
 }: {
+  aliases: EntityAlias[];
+  onAliasesChange: (next: EntityAlias[]) => void;
   lists: AliasListDraft[];
   onChange: (next: AliasListDraft[]) => void;
 }) {
@@ -100,16 +133,32 @@ export function AliasListsFields({
   };
   return (
     <>
-      {lists.length === 0 ? (
+      {aliases.length === 0 && lists.length === 0 ? (
         <Text c="dimmed" fz="sm">
-          {t("entitiesPage.noAliasLists")}
+          {t("entitiesPage.noAliases")}
         </Text>
       ) : (
-        <List size="sm" data-testid="entity-edit-alias-lists">
+        <List size="sm" data-testid="entity-edit-aliases">
+          {aliases.map((a) => (
+            <List.Item key={`typed:${a.alias}`} data-testid={`entity-edit-alias-${a.alias}`}>
+              <Group gap="xs" wrap="nowrap">
+                <TypedAliasLabel entry={a} />
+                <ActionIcon
+                  variant="subtle"
+                  size="sm"
+                  aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
+                  data-testid={`entity-edit-alias-remove-${a.alias}`}
+                  onClick={() => onAliasesChange(aliases.filter((x) => x.alias !== a.alias))}
+                >
+                  <X size={12} />
+                </ActionIcon>
+              </Group>
+            </List.Item>
+          ))}
           {lists.map((d, i) => {
             const place = placeOf(d);
             return (
-              <List.Item key={i} data-testid={`entity-edit-alias-list-${i}`}>
+              <List.Item key={`table:${i}`} data-testid={`entity-edit-alias-list-${i}`}>
                 <Group gap="xs" wrap="nowrap">
                   {place === null ? (
                     <Text fz="sm" c="dimmed">
@@ -133,6 +182,7 @@ export function AliasListsFields({
           })}
         </List>
       )}
+      <TypedAliasAdder aliases={aliases} onChange={onAliasesChange} />
       <FieldGroup row>
         <FormField size="medium">
           <Select
@@ -196,6 +246,79 @@ export function AliasListsFields({
           data-testid="entity-edit-alias-list-add"
         >
           {t("entitiesPage.addAliasList")}
+        </Button>
+      </Group>
+    </>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): a typed entry added to the draft. An alias
+ *  already typed is replaced by the new entry. */
+function TypedAliasAdder({
+  aliases,
+  onChange,
+}: {
+  aliases: EntityAlias[];
+  onChange: (next: EntityAlias[]) => void;
+}) {
+  const { t } = useTranslation();
+  const [alias, setAlias] = useState("");
+  const [kind, setKind] = useState<"same" | "never">("same");
+  const [other, setOther] = useState("");
+  const negative = kind === "never";
+  const add = () => {
+    const name = alias.trim();
+    const value = other.trim();
+    onChange([
+      ...aliases.filter((a) => a.alias !== name),
+      negative
+        ? { alias: name, canonical: null, negative: true, reason: value }
+        : { alias: name, canonical: value, negative: false, reason: null },
+    ]);
+    setAlias("");
+    setOther("");
+  };
+  return (
+    <>
+      <FieldGroup row>
+        <FormField size="medium">
+          <TextInput
+            label={t("entitiesPage.aliasLabel")}
+            value={alias}
+            onChange={(e) => setAlias(e.currentTarget.value)}
+            data-testid="entity-edit-alias-name"
+          />
+        </FormField>
+        <FormField size="medium">
+          <Select
+            label={t("entitiesPage.aliasKindLabel")}
+            data={[
+              { value: "same", label: t("entitiesPage.aliasKind.same") },
+              { value: "never", label: t("entitiesPage.aliasKind.never") },
+            ]}
+            value={kind}
+            allowDeselect={false}
+            onChange={(v) => v !== null && setKind(v as "same" | "never")}
+            data-testid="entity-edit-alias-kind"
+          />
+        </FormField>
+        <FormField size="medium">
+          <TextInput
+            label={t(negative ? "entitiesPage.aliasReasonLabel" : "entitiesPage.canonicalLabel")}
+            value={other}
+            onChange={(e) => setOther(e.currentTarget.value)}
+            data-testid="entity-edit-alias-other"
+          />
+        </FormField>
+      </FieldGroup>
+      <Group>
+        <Button
+          variant="default"
+          disabled={alias.trim() === "" || other.trim() === ""}
+          onClick={add}
+          data-testid="entity-edit-alias-add"
+        >
+          {t("entitiesPage.addAlias")}
         </Button>
       </Group>
     </>
