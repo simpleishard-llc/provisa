@@ -84,6 +84,14 @@ CHILD_POOL_FLOOR = sum(CHILD_POOL_USERS.values())
 #: templates held 1,116 of the control plane's connections).
 CHILD_POOL_STEADY = 2
 
+#: How long the engine's live attach of the control plane keeps a returned connection open unused.
+#: DuckDB's postgres pool keeps no steady few: it holds every connection a burst opened, up to its
+#: cap, until its reaper closes the idle ones (measured: a burst of 10 reads left 10 connections
+#: open, closed only 60-90 s later at the extension's defaults). The analogue of the other handles'
+#: overflow, closed when returned, is the shortest idle the reaper honours: it sweeps at most once
+#: a second, so an idle child's attach holds none of its share within about two seconds.
+CHILD_ATTACH_IDLE_MS = 1000
+
 
 def least_budget(children: int) -> int:
     """The least :data:`BUDGET_ENV` that gives each of ``children`` children the floor's pools."""

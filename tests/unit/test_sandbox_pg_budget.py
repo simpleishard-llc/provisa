@@ -276,7 +276,8 @@ def test_a_child_started_without_its_share_is_refused(tmp_path, monkeypatch):
 
 def test_a_childs_engine_attach_of_the_control_plane_is_capped_to_its_share(monkeypatch):
     """The engine's live attach (``provisa_admin``) is the child's third pool: DuckDB's postgres
-    extension keeps up to 18 connections unless configured."""
+    extension keeps up to 18 connections unless configured. Its cap and idle timeout are set on
+    the attaching cursor, before the ATTACH that builds the pool."""
     from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
     statements: list[str] = []
@@ -285,7 +286,8 @@ def test_a_childs_engine_attach_of_the_control_plane_is_capped_to_its_share(monk
     monkeypatch.setattr(runtime, "_ensure_postgres_loaded", lambda: None, raising=False)
 
     class _Cursor:
-        def execute(self, *_args):
+        def execute(self, sql, *_args):
+            statements.append(sql)
             return self
 
         def fetchall(self):
@@ -296,14 +298,18 @@ def test_a_childs_engine_attach_of_the_control_plane_is_capped_to_its_share(monk
     monkeypatch.setattr(duckdb_runtime, "open_cursor", lambda _con: _Cursor())
     monkeypatch.setattr(duckdb_runtime, "close_cursor", lambda _cur: None)
     runtime._con = None
-    runtime.attach_control_plane("host=cp.invalid dbname=provisa", max_connections=2)
-    assert statements[-1] == (
-        "SELECT * FROM postgres_configure_pool(catalog_name := 'provisa_admin', "
-        "max_connections := 2, acquire_mode := 'wait')"
+    runtime.attach_control_plane(
+        "host=cp.invalid dbname=provisa", max_connections=2, idle_timeout_millis=1000
     )
+    assert statements[1:4] == [
+        "SET SESSION pg_pool_max_connections = 2",
+        "SET SESSION pg_pool_acquire_mode = 'wait'",
+        "SET SESSION pg_pool_idle_timeout_millis = 1000",
+    ]
+    assert statements[4].startswith("ATTACH ")
     statements.clear()
     runtime.attach_control_plane("host=cp.invalid dbname=provisa")
-    assert not any("postgres_configure_pool" in s for s in statements)
+    assert not any("pg_pool" in s for s in statements)
 
 
 def test_the_restart_wait_doubles_and_is_capped():
