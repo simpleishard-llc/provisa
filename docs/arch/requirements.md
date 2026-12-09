@@ -14994,7 +14994,7 @@ System tags are predefined and immutable: exactly three system tags with fixed s
 
 **Status:** ✅ complete · **Priority:** MUST · **Type:** constraint
 
-Tag assignment is human-only, never automatic. UI may suggest likely-technical columns, but suggestion requires explicit steward acceptance before recorded. No silent behavior.
+Tag assignment is human-only, never automatic. UI may suggest likely-technical columns, but suggestion requires explicit steward acceptance before recorded. No silent behavior. (Amended 2026-12-09, maintainer, DIRECTED BY A PERSON:) Human-only means a person directs the assignment, not that a person types it. Polly, or an agent over MCP, may assign or unassign a tag at a person's direction, under that person's roles and capabilities, carrying the reason, expiry and citations the tag requires; it can never do what the person could not. What stays ruled out is a tag nobody asked for: no assignment made by a background job, a scan or a model acting on its own.
 
 **Use case:** Keeps governance decisions explicit and auditable; prevents silent mis-tagging that could incorrectly exclude data or mis-classify sensitive information.
 
