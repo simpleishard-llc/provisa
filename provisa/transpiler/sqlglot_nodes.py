@@ -106,9 +106,10 @@ class ExecuteImmediate(exp.Expression):
 
 class Explained(exp.Expression):
     """A statement run as the engine's EXPLAIN of it: ``prefix`` is the dialect's EXPLAIN text
-    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`)."""
+    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`), ``analyze`` whether
+    the EXPLAIN runs it (EXPLAIN ANALYZE)."""
 
-    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True}
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True, "analyze": True}
 
 
 # provisa.transpiler.catalog_writers

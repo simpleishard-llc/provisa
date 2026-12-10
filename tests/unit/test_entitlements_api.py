@@ -67,6 +67,8 @@ def _state(model_db):
     chains = {r: [r] for r in roles}
     chains["analyst"] = ["analyst", "viewer"]
     return SimpleNamespace(
+        # AppState.org_id: the deployment's own org, the one the requests here act in.
+        org_id=ORG,
         model_db=model_db,
         roles=roles,
         # One org here, the deployment's: its definitions are where platform rights are read.

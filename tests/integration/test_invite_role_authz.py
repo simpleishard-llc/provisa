@@ -197,8 +197,11 @@ def _q(sync_engine, schema, stmt):
 _HOME_ORG = {"tok-alice": "acme", "tok-bob": _ROOT_ORG, "tok-dana": _ROOT_ORG}
 
 
-def _create(client, token: str, body: dict):
+def _create(client, token: str, body: dict, *, role: str | None = None):
     headers = {"Authorization": f"Bearer {token}", "x-org-provisa": _HOME_ORG[token]}
+    if role is not None:
+        # REQ-2060: a held control-plane role acts only when the request names it.
+        headers["X-Provisa-Role"] = role
     return client.post("/admin/invites/", json=body, headers=headers)
 
 
@@ -268,7 +271,12 @@ def test_platform_admin_may_be_conferred_by_an_invitation_into_root(planes):
     # rights the role carries (REQ-1337).
     admin_db, tenant_db, sync_engine = planes
     with TestClient(_make_app(admin_db, tenant_db), raise_server_exceptions=True) as client:
-        resp = _create(client, "tok-dana", {"org_id": _ROOT_ORG, "role_id": "platform_admin"})
+        resp = _create(
+            client,
+            "tok-dana",
+            {"org_id": _ROOT_ORG, "role_id": "platform_admin"},
+            role="platform_admin",
+        )
     assert resp.status_code == 200, resp.text
     assert resp.json()["role_id"] == "platform_admin"
     assert [r[1] for r in _invite_rows(sync_engine)] == ["platform_admin"]
