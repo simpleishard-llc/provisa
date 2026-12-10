@@ -7,7 +7,7 @@
 
 import https from "https";
 import { spawnSync } from "child_process";
-import { test, expect, UI_URL, TRINO_BACKEND_URL } from "./coverage";
+import { test, expect, TRINO_BACKEND_URL, routeUiToTrinoBackend } from "./coverage";
 import { retireSourceTables, testSourceId } from "./retire-source-tables";
 import { isAssignableDomain } from "../src/lib/internalDomains";
 import { addSourceOfType, listedTableNames } from "./source-to-query-helpers";
@@ -217,11 +217,7 @@ test("splunk connector: add source and query internal_server", async ({ page }) 
   // registered against a backend whose register_source() is a no-op for this connector, so the
   // schema dropdown this test waits on could never populate. `**` compiles to `(.*)` and matches
   // the full path.
-  for (const prefix of ["/admin", "/data", "/query", "/health"]) {
-    await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
-    });
-  }
+  await routeUiToTrinoBackend(page);
 
   // ── 1. Add Splunk source via UI ───────────────────────────────────────────
   await page.goto("/sources");
