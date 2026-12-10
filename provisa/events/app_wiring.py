@@ -935,6 +935,17 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         processors = build_processors(
             specs, db=db, dependents_of=dependents_of, on_event=node_event_triggers(state)
         )
+        # A node the loop wired before and wires no more (its table deleted, its view retired)
+        # keeps no poll job: register_runtime replaces the jobs of the nodes it wires, and only them.
+        from provisa.core.request_context import require_current_org
+        from provisa.events.processor import poll_job_id
+
+        _wired_now = {p.node for p in processors}
+        # None: this is the runtime's first wiring, with no nodes before it.
+        for _old in getattr(state, "event_loop_processors", None) or []:
+            _job = poll_job_id(_old.node, require_current_org())
+            if _old.node not in _wired_now and scheduler.get_job(_job) is not None:
+                scheduler.remove_job(_job)
         # REQ-<NEW>: publish the live processors list AND which nodes already have a poll job so a
         # later, per-node-scoped rewire (wire_new_poll_jobs, called from _rebuild_schemas_impl on an
         # already-running runtime this function itself is never called from) can top up a NEWLY
@@ -948,7 +959,6 @@ async def wire_event_loop(scheduler: Any, *, state: Any, log: Any, seed: bool = 
         # REQ-1266: wired under the org bound by the boot or build_org_runtime — its job ids carry
         # the org and each fire binds it. db/processors already carry this org's tenant plane.
         from provisa.core.change_signal import is_push
-        from provisa.core.request_context import require_current_org
 
         register_runtime(
             scheduler,
@@ -1181,3 +1191,43 @@ async def wire_new_poll_jobs(*, state: Any, log: Any) -> int:
     except Exception:
         log.exception("poll-job wiring failed — a new poll-only node may be missing its cadence")
         return 0
+
+
+async def retire_unwired_nodes(*, state: Any, log: Any) -> list[str]:
+    """The counterpart of :func:`wire_new_poll_jobs`: each node of the running event loop whose
+    table or view the model no longer holds -- a table deleted, a view retired or no longer
+    materialized (``app_rebuild`` unregisters its build) -- is taken off the loop: its poll job is
+    removed and its processor leaves the list the tick drains. Left on, a retired view's poll job
+    kept firing its build against the model it was wired from, and a ``@change``-kept view called
+    its function with a table that is gone (REQ-2249). Returns the nodes taken off.
+
+    A withdrawn view keeps its registered (disabled) build and so its node; a node put back is
+    wired again by the next rebuild, as it is no longer in ``state.poll_jobs_registered``."""
+    processors = getattr(state, "event_loop_processors", None)
+    scheduler = getattr(state, "_scheduler", None)
+    if processors is None or scheduler is None:
+        # The event loop has never wired for this runtime: nothing runs to take off.
+        return []
+    from provisa.core.request_context import require_current_org
+    from provisa.events.nodes import source_node, view_node
+    from provisa.events.processor import poll_job_id
+    from provisa.federation.registry_view import registered_tables
+
+    held = {view_node(mv) for mv in state.mv_registry.all()} | {
+        source_node(t.source_id, t.schema_name, t.table_name)
+        for t in await registered_tables(state)
+    }
+    gone = [p.node for p in processors if p.node not in held]
+    if not gone:
+        return []
+    org_id = require_current_org()
+    for node in gone:
+        job_id = poll_job_id(node, org_id)
+        # A push node, or one with no cadence, was given no poll job.
+        if scheduler.get_job(job_id) is not None:
+            scheduler.remove_job(job_id)
+        state.poll_jobs_registered.discard(node)
+    # The SAME list the tick job closed over (wire_event_loop): it drains the nodes kept.
+    processors[:] = [p for p in processors if p.node in held]
+    log.info("event loop: %s taken off, no longer in the model", ", ".join(gone))
+    return gone

@@ -44,6 +44,7 @@ async def _deadlocked(*args, **kwargs):
 _STEPS = {
     "push listeners": (push_wiring, "wire_push_listeners"),
     "ingest engines": (app, "_init_ingest_engines"),
+    "retired nodes": (app_wiring, "retire_unwired_nodes"),
     "poll jobs": (app_wiring, "wire_new_poll_jobs"),
     "row materialize": (row_materialize_lifecycle, "wire_row_materialize_background"),
 }
