@@ -18,11 +18,11 @@ Ein Personal Access Token wird überall akzeptiert, wo ein Bearer-Token akzeptie
 
 | Route | Wirkung |
 | ------- | -------- |
-| `POST /auth/tokens` | Stellt ein Token für den Aufrufer aus. Body: `name`, optional `role_id`, `scopes`, `expires_in_days` (1–366). Die Antwort ist die einzige Stelle, an der das Geheimnis jemals erscheint |
-| `GET /auth/tokens` | Die aktiven Tokens des Aufrufers in dieser Organisation — Anzeigepräfix, Name, Lebenszyklus-Zeitstempel und der Hash, der ein Token für den Widerruf identifiziert. Niemals ein funktionierendes Credential |
+| `POST /auth/tokens` | Stellt ein Token für den Aufrufer aus. Body: `name`, `scopes` (die Rollen, als die das Token handeln darf, mindestens eine), optional `expires_in_days` (1–366). Die Antwort ist die einzige Stelle, an der das Geheimnis jemals erscheint |
+| `GET /auth/tokens` | Die aktiven Tokens des Aufrufers in dieser Organisation: Anzeigepräfix, Name, Lebenszyklus-Zeitstempel und der Hash, der ein Token für den Widerruf identifiziert. Niemals ein funktionierendes Credential |
 | `DELETE /auth/tokens/{token_hash}` | Widerruft eines der Tokens des Aufrufers. 404, wenn es ihm nicht gehört oder bereits widerrufen wurde |
 
-Wird `role_id` weggelassen, löst das Token auf die Rolle auf, die sein Eigentümer innehat; wird eine benannt, engt sie das Token unter seinen Eigentümer ein. Der Widerruf geschieht auch implizit: Wird die Organisationsmitgliedschaft eines Benutzers entfernt, werden seine Tokens für diese Organisation widerrufen. Zum Credential selbst siehe [Sicherheitsmodell](security.md#personal-access-tokens).
+Die `scopes` eines Tokens sind Rollennamen. Jeder muss eine Rolle sein, die Sie beim Ausstellen halten; ein Scope, den Sie nicht halten, wird abgelehnt und als Sicherheitsereignis festgehalten, und ein Token ohne Scopes wird nicht ausgestellt. Das Token handelt auf jedem Protokoll nur als ein Scope, den Sie noch halten: Es erreicht nie eine andere Ihrer Rollen, und ein Scope, dessen Rolle Sie verlieren, funktioniert nicht mehr. Der Widerruf geschieht auch implizit. Wird die Organisationsmitgliedschaft eines Benutzers entfernt, werden seine Tokens für diese Organisation widerrufen. Zum Credential selbst siehe [Sicherheitsmodell](security.md#personal-access-tokens).
 
 ## Capabilities
 
@@ -53,7 +53,7 @@ PUT  /admin/settings
 
 Die Einstellungsoberfläche umfasst die Umleitung großer Ergebnisse, Standard-Sampling und Zeilenlimit, Response-Cache-TTL, Namenskonvention, automatische FK-Erkennung für Relationships, Materialisierungsspeicher-DSN, Föderations-Engine-Speicher (`jvm_heap_gb`, `query_max_memory`, `query_max_memory_per_node`, `query_max_total_memory`, `fault_tolerant_execution`, `fault_tolerant_task_memory`, `exchange_spool_dir`) sowie die gesamte Tuning-Oberfläche der OpenTelemetry-Tracing-Pipeline. Remote-GraphQL-Traversierungslimits sowie Warm-Tier-/Read-Cache-Einstellungen werden ebenfalls exponiert.
 
-Die Karte **Connector-Server** benennt für jeden Connector mit einem mitgelieferten Server (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica) einen Ordner mit einem für diesen Host erstellten Server-Bundle (`connectors.<connector>.bundle_dir`, Umgebungsvariable `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Ist er leer, wird der Server des Connectors aus dem gepinnten `simpleishard-llc/calcite`-Release abgerufen. Ist er gesetzt, wird der Ordner so verwendet, wie er ist: Sein Launcher muss unter `bin/pgwire-<connector>` liegen; fehlt er, wird der Start des Connector-Servers mit einem Fehler abgebrochen, der die Einstellung nennt — das Release wird nie an seiner Stelle abgerufen. Die Einstellung wird bei jedem Start eines Connector-Servers gelesen.
+Die Karte **Connector-Server** benennt für jeden Connector mit einem mitgelieferten Server (File Crawler, SharePoint, Salesforce, ServiceNow, Cloud Inventory, Splunk, AskAmerica) einen Ordner mit einem für diesen Host erstellten Server-Bundle (`connectors.<connector>.bundle_dir`, Umgebungsvariable `PROVISA_PGWIRE_BUNDLE_<CONNECTOR>`). Ist er leer, wird der Server des Connectors aus dem gepinnten `simpleishard-llc/calcite`-Release abgerufen. Ist er gesetzt, wird der Ordner so verwendet, wie er ist: Sein Launcher muss unter `bin/pgwire-<connector>` liegen, und ein Ordner ohne ihn verhindert den Start des Servers dieses Connectors mit einem Fehler, der die Einstellung nennt; das Release wird nie an seiner Stelle abgerufen. Die Einstellung wird bei jedem Start eines Connector-Servers gelesen.
 
 Die Sicherheitsstufe `security.mode` (`standard` | `high`) wird beim Neustart angewendet:
 
@@ -68,6 +68,23 @@ KI-Modellzuweisungen, die Registry der Embedding- und Vektormodelle und das NL-R
 GET  /admin/ai-models
 PUT  /admin/ai-models
 ```
+
+**Adresse des Hugging-Face-Hubs.** `embedding.hub_endpoint` benennt den Hugging-Face-Hub, von dem ein lokales Embedding-Modell heruntergeladen wird. Der Standard ist `https://huggingface.co`. Hinter einer Firewall setzen Sie ihn auf einen Mirror innerhalb Ihres Netzes. Er steht auf der Karte Netzwerk und TLS unter Admin → Einstellungen, und Sie können ihn auch mit der Umgebungsvariable `HF_ENDPOINT` oder unter `embedding.hub_endpoint` in der Konfigurationsdatei setzen:
+
+```yaml
+embedding:
+  hub_endpoint: https://hf-mirror.internal.example.com
+```
+
+Ein unter Admin → Einstellungen gespeicherter Wert hat Vorrang vor `HF_ENDPOINT`, das Vorrang vor der Konfigurationsdatei hat. Die Einstellung wird bei jedem Modell-Download gelesen, sodass eine Änderung beim nächsten ohne Neustart gilt. Ein bereits heruntergeladenes und geladenes Modell wird nicht erneut abgerufen, solange der Server läuft.
+
+**Ein Modell, dessen Bibliothek fehlt, verhindert den Start.** Jede Installation enthält sentence-transformers, die Bibliothek, auf der ein `huggingface`-Embedding-Modell läuft. Ohne sie verhindert eine Konfigurationsdatei, die in `vector_models` ein `huggingface`-Modell registriert, den Start, und der Fehler nennt das Modell:
+
+```text
+The embedding model sentence-transformers/all-MiniLM-L6-v2 uses the huggingface provider, which needs the vector extra (module sentence_transformers is not installed): pip install 'provisa[vector]'.
+```
+
+Installieren Sie das Extra, das er nennt, und fügen Sie unter Linux `--extra-index-url https://download.pytorch.org/whl/cpu` hinzu, oder entfernen Sie das Modell aus `vector_models`. Die Prüfung läuft unabhängig davon, ob das Modell aktiviert ist.
 
 Der Admin-Tab für Verschlüsselung leitet seine Anbieterliste live aus der Verschlüsselungs-Registry ab; nicht verfügbare Anbieter erscheinen, sind aber nicht auswählbar.
 
@@ -146,17 +163,51 @@ Eine Assoziationstabelle deklarieren Sie als Kante; Provisa entdeckt nie eine. `
 
 `viaLabelSource` legt fest, woher der exponierte Name kommt, und Cypher erhält jede Form in Großbuchstaben mit Unterstrichen. `column` nutzt `viaTypeValue` (`BONDED_PAIR`), `table` den eigenen Namen der Verknüpfungstabelle (`PET_COMPANIONS`) und `fixed` den deklarierten `alias`. Eine so deklarierte Verknüpfungstabelle ist eine Kante. Provisa nimmt sie aus den Knotenlabels, sodass sie in der Graph-UI nie als Knoten-Pill erscheint.
 
-### KI-gestützte Relationship-Erkennung {: #ai-relationship-discovery }
+Verknüpfen Sie zwei Tabellen mit einem Code-Resolver. Eine Code-`@query` entscheidet, welche Zeilen zusammenpassen (siehe [Code-Resolver](code-sources.md#code-resolvers)). Provisa hält eine materialisierte Sicht der Treffer, eine Junction-Beziehung darüber (die Kante in Cypher) und zwei einfache Beziehungen zu ihr hin und von ihr weg (die Ebenen in GraphQL), gespeichert, geändert und stillgelegt als eine Einheit:
 
-Claude über REST nach FK-Kandidaten fragen:
+```graphql
+mutation {
+  createCodeResolver(input: {
+    id: "store_regions"
+    resolver: "stores_in_regions"
+    sourceTable: "stores"
+    sourceColumn: "id"
+    sourceMatch: "store_id"
+    targetTable: "regions"
+    targetColumn: "id"
+    targetMatch: "region_id"
+  }) {
+    success
+    message
+  }
+}
+```
+
+`updateCodeResolver` nimmt dieselbe Eingabe und ändert die Menge. `retireCodeResolver(id: "store_regions")` legt die Sicht und ihre drei Beziehungen still. `codeResolvers` listet die Mengen im Einsatz. Jede Beziehung einer Menge trägt ihre ID in `codeResolver`, und `updateRelationship`, `deleteRelationship`, `updateTable`, `deleteTable` und `setTableDraft` lehnen ein Objekt einer Menge ab und nennen sie.
+
+### Relationship-Erkennung {: #relationship-discovery }
+
+Der Erkennungsdialog auf der Seite Beziehungen findet strukturelle Join-Kandidaten aus den Spaltennamen und Fremdschlüssel-Deklarationen Ihrer Tabellen und ordnet sie nach der Stärke der Evidenz. Führen Sie ihn über eine Domäne, eine Tabelle oder die ganze Datenlandschaft aus.
+
+Ein Lauf arbeitet jedes Paar von Spalten ab, das er in den gewählten Domänen findet. Jedes Paar wird beantwortet und bewertet. Ausgelassen werden nur Paare, die bereits als Beziehung registriert sind, und solche, die ein früherer Lauf als nicht wieder zu empfehlen markiert hat. Keine andere Regel nimmt ein Paar aus den Ergebnissen.
+
+Jede Zeile zeigt vier Zahlen. Key match ist die Überlappung der Schlüsselwerte: der Anteil der eindeutigen Werte einer Spalte, der in der anderen gefunden wird. Dieses Maß läuft als eine regulierte Abfrage pro Paar durch die Zugriffspipeline von Provisa. Die Zeilenregeln, Masken und Schwärzung Ihrer Rolle gelten. Nur die Prüfung, dass ein Join einer genehmigten Beziehung folgt, entfällt für diese Kandidatenabfragen, da das Kandidatenpaar noch keine Beziehung hat. Ein Paar, dessen Tabellen Ihre Rolle nicht lesen kann, bleibt unbewertet und nennt den Grund; es hält den Rest des Laufs nicht an.
+
+Confidence ist die eigene Einstufung des Modells, leer dort, wo das Modell das Paar nicht benannt hat. Jev ist die Neubewertung durch Jev, leer dort, wo kein Jev-Schlüssel konfiguriert ist. Score ist das geometrische Mittel der Zahlen, die ein Paar hat, sodass ein deutliches Nein vom Modell oder von Jev einen starken Key match nach unten zieht. Allein der Score ordnet die Liste und entscheidet, welche Zeilen zum Annehmen vorangekreuzt sind. Zwei Arten von Zeilen sind nie vorangekreuzt: eine, die allein nach ihrem Key match bewertet wurde, und ein wahrscheinlicher Zufall, bei dem beide Spalten die ganzzahligen IDs ihrer eigenen Tabellen sind (`id` oder `<table>_id`), jeder gelesene Wert eindeutig ist und das Modell das Paar nicht benannt hat. Zwei Tabellen, deren IDs beide ab 1 hochzählen, überlappen auf diese Weise ohne jede Beziehung zwischen ihnen.
+
+Das Ergebnis ist eine Standardliste. Standardmäßig zeigt sie Paare mit einem Score ab 10 %, und jede Spalte (Score, Kardinalität, Quelltabelle, Zieltabelle und die passenden Spaltennamen) hat einen eigenen Filter. Ändern Sie die Score-Schwelle oder einen anderen Filter, um die Ansicht zu verfeinern. Jede Zeile zeigt, was die Evidenz ergab; ein Steward nimmt einen Kandidaten an, um ihn als Beziehung zu registrieren, oder lehnt ihn ab, um ihn aus künftigen Läufen herauszuhalten.
+
+**Eingrenzung.** Die Erkennung arbeitet innerhalb der Domänen, die im Domänenfilter gerade gewählt sind. Was sie prüft und was sie vorschlägt, ist auf diese Domänen beschränkt.
+
+**API.** Starten Sie einen Lauf:
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/relationships \
   -H "Content-Type: application/json" \
-  -d '{"scope": "domain", "domain_id": "sales"}'
+  -d '{"scope": "domain", "domain_id": "sales", "kinds": ["foreign_keys", "semantics"]}'
 ```
 
-Liefert FK-Kandidaten, nach Konfidenz sortiert. Einen Kandidaten annehmen:
+Einen Kandidaten annehmen:
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/candidates/{id}/accept \
@@ -312,14 +363,22 @@ POST /admin/ossie/import
 
 ### Objektspeicher {: #object-storage }
 
-Lesen oder konfigurieren Sie den Materialisierungsspeicher der Org:
+Ein Org-Administrator liest den Speicherbedarf der Org:
 
 ```http
 GET  /admin/org-storage
-PUT  /admin/org-storage
 ```
 
-`GET` meldet, wie viel des Plattform-Speicherkontingents die Org nutzt. `PUT` registriert die eigene Speicher-DSN der Org (im Ruhezustand verschlüsselt; nie von GET zurückgegeben). Einmal gesetzt, landen die Materialisierungen der Org in ihrem eigenen Bucket und werden nicht mehr auf das Plattformkontingent angerechnet. `storage_url: null` zu senden löscht sie und bewegt die Org zurück zum Plattformspeicher.
+`GET` meldet, wie viel des Plattform-Speicherkontingents die Org nutzt.
+
+Ein Plattform-Administrator weist der Organisation einen eigenen Speicher zu:
+
+```http
+GET  /admin/platform/orgs/{org_id}/storage
+PUT  /admin/platform/orgs/{org_id}/storage
+```
+
+`PUT` registriert die eigene Speicher-DSN der Org (im Ruhezustand verschlüsselt; nie von GET zurückgegeben). Einmal gesetzt, landen die Materialisierungen der Org in ihrem eigenen Bucket und werden nicht mehr auf das Plattformkontingent angerechnet. `storage_url: null` zu senden löscht sie und bewegt die Org zurück zum Plattformspeicher.
 
 ### Org-Verschlüsselung {: #org-encryption }
 
@@ -345,13 +404,13 @@ Jede Installation legt acht SQL-Views in der eingebauten Domäne `ops` an. Sie s
 | View | Was sie beantwortet |
 | --- | --- |
 | `usage_ranking` | Abfrageanzahl und eindeutige Nutzer pro registrierter Tabelle; Tabellen ohne Treffer erscheinen als Kandidaten für die Entfernung |
-| `deprecated_usage` | Jeder Zugriff auf eine Tabelle oder Spalte mit dem Tag `deprecated` — die aktiven Konsumenten, die eine gefahrlose Entfernung verhindern |
+| `deprecated_usage` | Jeder Zugriff auf eine Tabelle oder Spalte mit dem Tag `deprecated`, der die aktiven Konsumenten zeigt, die eine gefahrlose Entfernung verhindern |
 | `pii_access` | Jeder Zugriff auf eine Tabelle oder Spalte mit dem Tag `pii`: wer hat abgefragt, unter welcher Rolle, über welche Oberfläche |
 | `policy_denials` | Alle Zugriffsversuche, die die Governance abgelehnt hat (HTTP 401/403) |
 | `surface_mix` | Tägliche Abfrageanzahl und eindeutige Nutzer pro Protokolloberfläche (SQL, GraphQL, Cypher, gRPC usw.) |
 | `query_health` | Tägliche Fehleranzahl und durchschnittliche/maximale Latenz pro Oberfläche |
 | `stale_metadata` | Tabellen und Spalten ohne Beschreibung; Domänen ohne Steward |
-| `join_hotspots` | Am häufigsten gemeinsam abgefragte Tabellenpaare — Kandidaten für Materialisierung oder Caching |
+| `join_hotspots` | Am häufigsten gemeinsam abgefragte Tabellenpaare, als Kandidaten für Materialisierung oder Caching |
 
 Die Granularität endet bei der Tabelle. Das Audit-Log zeichnet `table_ids` auf, die einzelnen gelesenen Spalten nicht. Abfragetext ist verschlüsselt und in keiner dieser Views enthalten; nur der autorisierte Admin-Entschlüsselungsweg kann ihn lesen.
 
@@ -387,9 +446,98 @@ Das linke Panel listet jede registrierte Tabelle in der `ops`-Domäne, sortiert 
 
 **Löschen.** Das Papierkorb-Symbol erscheint nur bei benutzerdefinierten Reports. Eingebrachte Verwaltungsviews können über diese Oberfläche nicht gelöscht werden.
 
+### Wofür Tags da sind {: #what-tags-are-for }
+
+Ein Tag ist ein benanntes Label, das Sie auf eine Tabelle, Spalte, Quelle, Rolle, Zeilenregel oder ein anderes Objekt anwenden. Es hält fest, welche Verpflichtung das Objekt trägt, wer dafür verantwortlich ist und in welchem Zustand es ist. Jede Zuweisung kann eine Begründung, einen zitierten Richtlinienabschnitt, ein Ablaufdatum und einen Parameter tragen.
+
+**Ad-hoc-Workflows.** Ein Workflow-Tag ist eine geordnete Menge von Schritten, jeder mit einem Bearbeiter. Das Zuweisen des Tags an ein Objekt setzt das Objekt auf den ersten Schritt. Der Bearbeiter schließt ihn ab, und das Objekt rückt zum nächsten vor. Schritte halten fest, wer gehandelt hat, wann und mit welcher Notiz, sodass die Historie der Audit-Trail des Workflows ist. Beispiel: ein Workflow `pending-steward-review` mit zwei Schritten, `open` und dann `reviewed`. Wenden Sie ihn auf jede Tabelle ohne Domänen-Eigentümer an. Der Tags-Bericht zeigt jede Tabelle bei ihrem aktuellen Schritt und markiert die überfälligen.
+
+**Richtlinien-Rückverfolgbarkeit.** Die Definition eines Tags kann den Abschnitt eines Bibliotheksdokuments zitieren, der die Existenz des Tags begründet, und jede Zuweisung kann zitieren, warum dieses Tag auf ein bestimmtes Objekt gehört. Ändert sich der Text des zitierten Abschnitts nach dem Zitat, wird das Zitat zur Prüfung markiert. Beispiel: ein Governance-Tag `customer-data`, dessen Definition Abschnitt 2.1 Ihrer Datenklassifizierungsrichtlinie zitiert. Weisen Sie es `customers.email` zu. Wird Abschnitt 2.1 überarbeitet, markiert `meta.tag_citations` dieses Zitat als `drifted`, und `meta.policy_coverage` listet jede Spalte und Tabelle auf, die unter diese Richtlinienklausel fällt.
+
+**Entwicklungsstand.** Tags sind abfragbare Daten. Ein Lifecycle-Tag `needs-docs` auf einer Spalte, deren Glossarbegriff fehlt, erscheint in `tags_report` neben jeder anderen Tag-Zuweisung. Fragen Sie ihn in SQL ab, fragen Sie Polly oder gehen Sie im Cypher-Explorer von einer Tabelle aus dorthin.
+
+### Tags-Bericht {: #tags-report }
+
+Verwenden Sie `tags_report`, um den Workflow-Fortschritt zu überwachen, den Entwicklungsstand zu verfolgen und Objekte zu finden, auf denen erforderliche Tags fehlen oder Zitate abgedriftet sind.
+
+`tags_report` hat eine Zeile für jedes Tag auf jedem Objekt. Außerdem hat es eine Zeile für jedes erforderliche Tag, das einem Objekt einer Art fehlt, auf die das Tag zutrifft. Polly und MCP-Clients lesen dieselben Zeilen aus der Meta-Tabelle `meta.tag_instances`. Der Bericht deckt Tags ab, die jemand zugewiesen hat, Tags, die eine Spalte von ihrem Glossarbegriff erbt, Tags, die Provisa aus dem registrierten Zustand eines Objekts ableitet, und die Bibliotheksabschnitte, die jedes davon zitiert. Er zeigt noch keine Bestätigungen, Gates oder die Personen hinter jedem Tag, und er zeigt nur den gegenwärtigen Zustand.
+
+Jede Zeile trägt Art, ID, Domäne und Eigentümer des Objekts. Ihr Name stammt aus der Namenstabelle des letzten Modell-Builds und ist leer für Arten, die diese Tabelle nicht benennt, etwa Rollen. Die Zeile trägt außerdem die Definition des Tags, ob das Tag erforderlich ist und ob seine Zuweisungen einen Bibliotheksabschnitt zitieren müssen. Eine zugewiesene Zeile fügt Parameter, Begründung, Ablauf, Zweck, Prüfdatum sowie hinzu, wer sie wann zugewiesen hat.
+
+Die Spalte `via` sagt, wie das Tag auf das Objekt kam. `assigned` bedeutet, jemand hat es dort angebracht. `inherited` bedeutet, der Glossarbegriff der Spalte trägt es. `derived` bedeutet, Provisa berechnet es aus dem registrierten Zustand des Objekts, wie bei `fact`. `missing` markiert ein erforderliches Tag, das dem Objekt fehlt.
+
+Provisa berechnet die Zitatspalten und den Status bei jedem Lesen des Berichts und speichert keine davon. `citations_broken` zählt zitierte Abschnitte, die nicht mehr existieren. `citations_drifted` zählt Abschnitte, deren Text sich nach dem Zitat geändert hat. `citation_missing` ist wahr, wenn das Tag ein Zitat verlangt und die Zuweisung keines hat. `expired` ist wahr, sobald das Ablaufdatum verstrichen ist. Eine Zeile mit einem davon, eine `missing`-Zeile oder eine, deren Tag-Definition einen geänderten Abschnitt zitiert, hat den Status `needs attention`, und `status_reason` listet die Gründe. Jede andere Zeile ist `clean`.
+
+Sie sehen eine Zeile genau dann, wenn die Tag-Administration Ihnen diese Zuweisung zeigen würde. Ein Tag auf einer Tabelle, Spalte, Beziehung, einem Command, Datenprodukt oder einer Zeilenregel braucht jede Domäne, die das Objekt berührt. Ein Tag auf einer Quelle braucht eine der erlaubten Domänen der Quelle, falls sie welche nennt. Ein Tag auf einem Glossarbegriff oder einem Bibliotheksdokument wird so gelesen wie der Begriff oder das Dokument. Ein Tag auf einer Zeilenregel braucht außerdem das Recht `access_config`. Ein Tag auf einer Rolle braucht `user_management`, es sei denn, die Rolle ist Ihre eigene. Ein Tag auf einer Metrik braucht, dass die Rollenliste der Metrik Ihre Rolle nennt.
+
+Gruppieren Sie nach `base_tag_id`, um die Qualität jedes Tags zu sehen, oder nach `domain_id` oder `object_key`, um zu sehen, was dort Aufmerksamkeit braucht.
+
+### Leser eines Bibliotheksdokuments {: #readers-of-a-library-document }
+
+Die Leser eines Dokuments sind die Domänen, in denen es gelesen wird. Rollen, die eine dieser Domänen lesen, lesen das Dokument und greifen darauf zurück. Ganze Organisation steht allein in der Liste.
+
+Auf der Detailseite des Dokuments bietet die Leserauswahl nur die Domänen an, in denen Sie das Recht zum Registrieren von Tabellen halten. Ändern Sie dort die Menge und speichern Sie, und die Änderung gilt sofort.
+
+Brauchen Sie eine Domäne außerhalb dieser Menge? Wählen Sie **Änderung der Leser anfordern** und wählen Sie die vollständige Menge, die das Dokument haben soll. Die Anfrage geht an die Org-Admins und erscheint auf der Seite Anfragen. Genehmigt ein Admin sie, gilt die neue Menge für dasselbe Dokument, das seine ID behält.
+
+### Tags, Bibliotheksabschnitte und Objekte {: #tags-library-sections-and-objects }
+
+Fragen Sie diese vier Sichten ab, um nachzuvollziehen, welche Richtlinienabschnitte welche Objekte regeln, und um zu finden, welche Zitate nach der Überarbeitung eines Dokuments Aufmerksamkeit brauchen.
+
+Vier Meta-Tabellen verbinden die Referenzbibliothek mit dem Modell. Sie fragen sie wie jede andere Meta-Tabelle über SQL, GraphQL oder Cypher ab, und Polly und MCP-Clients lesen sie genauso.
+
+`meta.library_documents` hat eine Zeile pro Bibliotheksdokument: Titel, Quelle, Status und die Domänen, in denen es gelesen wird.
+
+`meta.tag_citations` hat eine Zeile pro Zitat eines Bibliotheksdokuments oder -abschnitts. `citer` ist `definition`, wenn die Definition eines Tags die Stelle zitiert, und `assignment`, wenn die Zuweisung des Tags an ein Objekt sie zitiert. Die Zeile einer Zuweisung benennt das Objekt wie `tag_instances`. `state` ist `current`, `drifted`, wenn sich der Text des Abschnitts nach dem Zitat geändert hat, oder `broken`, wenn der Abschnitt oder das Dokument weg ist. `needs_review` ist wahr für jeden anderen Zustand als `current`.
+
+`meta.section_tags` hat eine Zeile pro Tag auf einem Dokument oder auf einem Abschnitt davon. `section_heading` und `section_page` sind leer, wenn das Tag auf dem ganzen Dokument liegt. Die Zeile trägt Begründung, Ablauf, Zweck und Prüfdatum der Zuweisung.
+
+`meta.policy_coverage` hat eine Zeile pro Pfad von einem Dokument oder Abschnitt zu einem Objekt. Die Spalte `link` sagt, wie der Pfad verläuft:
+
+| `link` | Der Pfad |
+|---|---|
+| `shared tag` | Der Abschnitt trägt ein Tag, das auch das Objekt trägt. |
+| `tag cites it` | Die Definition eines Tags, das das Objekt trägt, zitiert den Abschnitt. |
+| `assignment cites it` | Die Zuweisung des Tags am Objekt zitiert den Abschnitt. |
+
+Jede Coverage-Zeile benennt das Objekt nach Art, Schlüssel, ID, Name, Domäne und Tabelle, wie `tag_instances`, wobei `via` sagt, wie das Tag auf das Objekt kam. Der Pfad eines Zitats trägt außerdem den Zustand des Zitats in `citation_state`.
+
+Sie sehen ein Dokument und jede Zeile darüber nur dort, wo Sie dieses Dokument lesen. Eine Zeile, die ein Objekt benennt, verlangt außerdem, dass Sie das Tag auf diesem Objekt lesen, nach der Regel, die der Tags-Bericht verwendet. Ein Zitat der Definition eines Tags braucht nur das Dokument.
+
+So finden Sie die Spalten, die für Dokument 12 relevant sind:
+
+```sql
+SELECT DISTINCT object_name, column_key, link, section_heading
+FROM meta.policy_coverage
+WHERE document_id = 12 AND object_kind = 'column'
+ORDER BY object_name, column_key;
+```
+
+So finden Sie die Tags, deren Definition einen geänderten Abschnitt zitiert:
+
+```sql
+SELECT tag_id, document_title, section_heading, section_page, state
+FROM meta.tag_citations
+WHERE citer = 'definition' AND state <> 'current';
+```
+
+In GraphQL und Cypher erreicht ein Dokument seine Coverage-Zeilen, Abschnitts-Tags und Zitate, und jedes davon erreicht das Dokument zurück. Eine Coverage-Zeile und ein Zitat erreichen außerdem ihre `tag_instances`-Zeile, ihr Tag und die registrierte Tabelle und Spalte, die das Objekt ist oder zu der es gehört. So können Sie von einem Dokument zu seiner Coverage und weiter zu jeder Spalte gehen. Ein getaggter Abschnitt erreicht die Objekte, die von ihm abgedeckt werden. Eine Tabelle, eine Spalte und eine Tag-Instanz erreichen die Pfade, die sie abdecken.
+
+Derselbe Weg in SQL:
+
+```sql
+SELECT DISTINCT c.column_key, p.link
+FROM meta.library_documents d
+JOIN meta.policy_coverage p ON p.document_id = d.id
+JOIN meta.table_columns c ON c.column_key = p.column_key
+WHERE d.title = 'Privacy policy';
+```
+
 ## Tabellenvorschau {: #table-preview }
 
-Klappen Sie auf der Tables-Seite eine beliebige Tabellenzeile auf. Die Schaltfläche **Preview** öffnet ein Modal mit 90 % Breite und den live governten Daten der Tabelle.
+Klappen Sie auf der Tables-Seite eine beliebige Tabellenzeile auf. Der Abschnitt **Identity** zeigt einen Link pro Abfrageoberfläche, auf der die Tabelle bereitgestellt wird, mit denselben Icons und derselben Komponente, die der Abschnitt Access des Datenprodukts und das Detailpanel der Beziehung verwenden. Jeder Link öffnet den Explore-Editor dieser Oberfläche mit einer fertig ausführbaren Abfrage gegen die Tabelle, mit einem Zeilenlimit, unter Verwendung der Namen, die die Rolle sieht. Eine Oberfläche, auf der die Tabelle nicht bereitgestellt wird, zeigt keinen Link.
+
+Die Schaltfläche **Preview** öffnet ein Modal mit 90 % Breite und den live governten Daten der Tabelle.
 
 Tabellen, die auf APIs mit erforderlichen Pfadparametern basieren, blockieren die Vorschau, bis diese Werte angegeben werden. Ein Inline-Formular sammelt jeden erforderlichen Parameter, bevor die erste Abfrage läuft; optionale Query-Parameter erscheinen im selben Formular.
 

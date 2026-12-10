@@ -32,6 +32,16 @@ Une clé étrangère fonctionne de la même manière. Chaque colonne du côté m
 
 Provisa place les références de clés par dérivation seule, chaque fois qu'une table se synchronise, qu'une relation change ou que la classe d'une table change. Vous ne pouvez pas déplacer une colonne de clé à la main, et le refus nomme la colonne, sa table et sa classe. Ancrez une table sur un autre terme et ses clés suivent aussitôt.
 
+### Colonnes d'identifiant qu'une classe revendique {: #identifier-columns-a-class-claims }
+
+Une colonne portant l'étiquette d'identifiant désigne une instance sans être une clé déclarée. `pets.name` en est une : le nom d'un animal identifie un animal, même si deux animaux peuvent le partager. Lorsqu'une colonne étiquetée n'est ni une clé ni une clé étrangère, n'importe quelle classe peut la revendiquer, depuis n'importe quelle table.
+
+L'endroit où elle atterrit détermine ce qu'elle est. Dans l'une des propres tables de la classe, la colonne revendiquée est un identifiant de la classe. Dans toute autre table, c'est une réf. vers la classe : `visits.pet_name`, revendiquée par `pet`, indique de quel animal une visite parle. Le formulaire de modification libelle chacune **Identifiant** ou **Réf. d'identifiant**.
+
+Pour en revendiquer une, ouvrez la classe dans le formulaire de modification et choisissez-la sous **Revendiquer des colonnes d'identifiant**, qui ne propose que les colonnes étiquetées comme identifiant. **Déplacer vers un terme** à côté d'une colonne d'identifiant ne propose que des classes. Déplacer sur une classe une colonne de valeur non étiquetée est refusé, avec le nom de la classe et de ses tables.
+
+Retirez l'étiquette d'identifiant et la colonne quitte la classe. Une propriété peut alors la porter.
+
 ### La même entité dans plusieurs tables {: #the-same-entity-in-several-tables }
 
 Les instances de tables différentes sont distinctes par défaut. Provisa dérive automatiquement la même entité pour toute relation qui est un-à-un, directe, de type identité, ancrée sur la même classe à ses deux extrémités et jointe sur une clé de chaque table. Vous confirmez le type ; le fait de même entité en découle.
@@ -51,6 +61,13 @@ Une entité est **ouverte** par défaut : les lignes de n'importe quelle source 
 Un ancrage prend un rôle : nom, identifiant, substitut ou attribut. Un ancrage d'identifiant prend aussi un type, comme `lei` ou `email_address`. Les valeurs d'un même type correspondent exactement d'une source à l'autre. Choisissez un type connu, ou saisissez-en un nouveau pour le créer. Une colonne entière n'accepte qu'un type de code numérique.
 
 Une colonne qui est une clé étrangère vers la propre ligne du hub de l'entité ne prend aucun rôle. La page de l'entité la liste comme référence, par la relation qui porte la clé.
+
+### Colonnes d'alias {: #alias-columns }
+
+Un ancrage d'alias contient d'autres noms du nom présent sur la même ligne. Chaque alias est normalisé par les règles de nom de l'entité et mis en correspondance comme un nom.
+
+- Une colonne de tableaux de texte est lue comme une liste : chaque élément est un alias.
+- Une colonne de texte accepte un séparateur facultatif. Chaque valeur est découpée sur ce texte exact, chaque morceau est rogné et les morceaux vides sont ignorés. Sans séparateur, chaque valeur est un alias.
 
 ### Paramètres d'entité {: #entity-settings }
 
@@ -407,7 +424,7 @@ Les arêtes de relation ne sont publiées que si les deux termes d'extrémité l
 
 ### Exclure un terme de l'export {: #excluding-a-term-from-export }
 
-Certaines colonnes portent de la plomberie, comme des identifiants de lot ETL, des versions de ligne et des horodatages d'ingestion. Un terme dérivé d'une telle colonne peut avoir une définition exacte sans être pour autant du vocabulaire métier. Le contrôle **Exclure de l'export de métadonnées** retient le terme, ainsi que toute arête de relation qui aboutit sur lui, des catalogues vers lesquels Provisa publie. Les colonnes elles-mêmes s'exportent toujours comme actifs.
+Certaines colonnes portent de l'intendance du pipeline, comme des identifiants de lot ETL, des versions de ligne et des horodatages d'ingestion. Un terme dérivé d'une telle colonne peut avoir une définition exacte sans être pour autant du vocabulaire métier. Le contrôle **Exclure de l'export de métadonnées** retient le terme, ainsi que toute arête de relation qui aboutit sur lui, des catalogues vers lesquels Provisa publie. Les colonnes elles-mêmes s'exportent toujours comme actifs.
 
 Ce qui compte, c'est si le métier emploie le mot. Un identifiant de lot ETL a un sens clair qui a sa place dans l'ontologie pour les ingénieurs, mais pas dans un catalogue métier à côté de `customer` et `revenue`.
 
@@ -429,7 +446,7 @@ Approuver, retirer et lier un terme changent chacun ce qui atteint les données.
 
 - **Renommez** le terme pour changer sa formulation sans déplacer ses colonnes. Le nom d'un terme doit être unique dans chacun de ses domaines ; créer ou renommer un terme n'est refusé que si un autre terme du même nom appartient déjà à l'un de ses domaines. Deux termes peuvent porter le même nom quand ils appartiennent à des domaines différents.
 - **Ajoutez une définition** en la saisissant, ou cliquez sur le bouton de brouillon IA pour générer un point de départ. L'assistant reçoit la description et le type de chaque colonne liée, le nom et la description de sa table, et quelques valeurs d'exemple lues en votre nom par le chemin gouverné (masques et expurgation appliqués, aucune pour une colonne sensible). Il reçoit aussi les définitions des termes liés qui en ont une. Le brouillon définit le concept métier, et non la colonne, et il n'est enregistré que lorsque vous enregistrez le formulaire. Lorsque la table d'une colonne liée ne peut pas être lue pour les exemples (sa source est injoignable, ou votre rôle ne peut pas la lire), l'assistant rédige sans les exemples de cette table et nomme les tables qui n'en ont fourni aucun.
-- **Revendiquez des colonnes** pour déplacer des colonnes d'autres termes vers celui-ci, ou choisissez **Déplacer vers un terme** à côté de l'une de ses propres colonnes. Chaque colonne appartient à un terme. Les colonnes de clé suivent leur classe et ne peuvent pas être déplacées.
+- **Revendiquez des colonnes** pour déplacer des colonnes d'autres termes vers celui-ci, ou choisissez **Déplacer vers un terme** à côté de l'une de ses propres colonnes. Chaque colonne appartient à un terme. Les colonnes de clé suivent leur classe et ne peuvent pas être déplacées. Une classe revendique plutôt les colonnes étiquetées comme identifiant, sous **Revendiquer des colonnes d'identifiant**, comme le décrit [Colonnes d'identifiant qu'une classe revendique](#identifier-columns-a-class-claims).
 - **Ancrez des tables** sur une classe, ou retirez-les.
 - **Marquez les PII** sur une propriété.
 - **Ajoutez une relation**, en choisissant son type. Changez le type d'une arête existante sur place au lieu de la supprimer et de la rajouter.

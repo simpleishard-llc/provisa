@@ -32,6 +32,16 @@ Una clave foránea funciona igual. Cada columna del lado múltiple de una relaci
 
 Provisa coloca las referencias de clave solo por derivación, cada vez que una tabla se sincroniza, cambia una relación o cambia la clase de una tabla. No puede mover una columna de clave a mano, y el rechazo nombra la columna, su tabla y su clase. Ancle una tabla en otro término y sus claves la siguen de inmediato.
 
+### Columnas identificadoras que reclama una clase {: #identifier-columns-a-class-claims }
+
+Una columna con la etiqueta de identificador nombra una instancia sin ser una clave declarada. `pets.name` es una: el nombre de una mascota identifica a una mascota, aunque dos mascotas puedan compartirlo. Cuando una columna etiquetada no es ni una clave ni una clave foránea, cualquier clase puede reclamarla, desde cualquier tabla.
+
+Dónde cae determina lo que es. En una de las tablas propias de la clase, la columna reclamada es un identificador de la clase. En cualquier otra tabla es una referencia a la clase: `visits.pet_name`, reclamada por `pet`, indica de qué mascota trata una visita. El formulario de edición etiqueta cada una como **Identificador** o **Referencia de identificador**.
+
+Para reclamar una, abra la clase en el formulario de edición y elíjala en **Reclamar columnas identificadoras**, que ofrece solo columnas con la etiqueta de identificador. **Mover a término**, junto a una columna identificadora, ofrece solo clases. Mover a una clase una columna de valor sin etiqueta se rechaza, y el rechazo nombra la clase y sus tablas.
+
+Quite la etiqueta de identificador y la columna deja la clase. Entonces una propiedad puede contenerla.
+
 ### La misma entidad en varias tablas {: #the-same-entity-in-several-tables }
 
 Las instancias de tablas distintas son distintas de forma predeterminada. Provisa deriva automáticamente la misma entidad para cualquier relación que sea uno a uno, directa, de tipo identidad, anclada en la misma clase en ambos extremos y unida sobre una clave de cada tabla. Usted confirma el tipo; el hecho de misma entidad se deriva de él.
@@ -51,6 +61,13 @@ Una entidad es **abierta** de forma predeterminada: las filas de cualquier fuent
 Un anclaje toma un rol: nombre, identificador, subrogado o atributo. Un anclaje de identificador toma además un tipo, como `lei` o `email_address`. Los valores de un mismo tipo coinciden exactamente entre fuentes. Elija un tipo conocido o escriba uno nuevo para crearlo. Una columna entera solo admite un tipo de código numérico.
 
 Una columna que es una clave foránea hacia la propia fila del hub de la entidad no toma ningún rol. La página de la entidad la lista como referencia, a través de la relación que lleva la clave.
+
+### Columnas de alias {: #alias-columns }
+
+Un anclaje de alias contiene otros nombres del nombre en la misma fila. Cada alias se normaliza con las reglas de nombre de la entidad y se compara como un nombre.
+
+- Una columna de matrices de texto se lee como lista: cada elemento es un alias.
+- Una columna de texto admite un separador opcional. Cada valor se divide en ese texto exacto, cada fragmento se recorta y se descartan los fragmentos vacíos. Sin separador, cada valor es un alias.
 
 ### Configuración de entidad {: #entity-settings }
 
@@ -407,7 +424,7 @@ Las aristas de relación se publican solo cuando se publican sus dos términos e
 
 ### Excluir un término de la exportación {: #excluding-a-term-from-export }
 
-Algunas columnas llevan fontanería, como identificadores de lote ETL, versiones de fila y marcas de tiempo de ingesta. Un término derivado de una columna así puede tener una definición exacta y aun así no ser vocabulario de negocio. El control **Excluir de la exportación de metadatos** retiene el término, y cualquier arista de relación que termine en él, de los catálogos en los que publica Provisa. Las columnas siguen exportándose como activos.
+Algunas columnas llevan datos auxiliares de la canalización, como identificadores de lote ETL, versiones de fila y marcas de tiempo de ingesta. Un término derivado de una columna así puede tener una definición exacta y aun así no ser vocabulario de negocio. El control **Excluir de la exportación de metadatos** retiene el término, y cualquier arista de relación que termine en él, de los catálogos en los que publica Provisa. Las columnas siguen exportándose como activos.
 
 Lo que cuenta es si el negocio usa la palabra. Un identificador de lote ETL tiene un significado claro que pertenece a la ontología para los ingenieros, pero no a un catálogo de negocio junto a `customer` y `revenue`.
 
@@ -429,7 +446,7 @@ Aprobar, retirar y vincular un término cambian cada uno lo que alcanza datos. A
 
 - **Cambie el nombre** del término para cambiar su redacción sin mover sus columnas. El nombre de un término debe ser único dentro de cada uno de sus dominios; crear o renombrar un término se rechaza solo cuando otro término con el mismo nombre ya pertenece a uno de sus dominios. Dos términos pueden llevar el mismo nombre cuando pertenecen a dominios distintos.
 - **Añada una definición** escribiéndola, o haga clic en el botón de borrador de IA para generar un punto de partida. Al asistente se le dan la descripción y el tipo de cada columna vinculada, el nombre y la descripción de su tabla, y unos pocos valores de muestra leídos como usted a través de la vía gobernada (con máscaras y ocultación aplicadas, y ninguno para una columna sensible). También se le dan las definiciones de los términos relacionados que tienen una. El borrador define el concepto de negocio, no la columna, y no se guarda hasta que guarde el formulario. Cuando no se puede leer la tabla de una columna vinculada para obtener muestras (su origen no es accesible, o su rol no puede leerla), el asistente redacta sin las muestras de esa tabla y nombra las tablas que no dieron ninguna.
-- **Reclame columnas** para mover columnas de otros términos a este, o elija **Mover a término** junto a una de sus propias columnas. Cada columna pertenece a un término. Las columnas de clave siguen a su clase y no pueden moverse.
+- **Reclame columnas** para mover columnas de otros términos a este, o elija **Mover a término** junto a una de sus propias columnas. Cada columna pertenece a un término. Las columnas de clave siguen a su clase y no pueden moverse. Una clase reclama en su lugar las columnas con etiqueta de identificador, en **Reclamar columnas identificadoras**, como describe [Columnas identificadoras que reclama una clase](#identifier-columns-a-class-claims).
 - **Ancle tablas** en una clase, o quítelas.
 - **Marque PII** en una propiedad.
 - **Añada una relación**, eligiendo su tipo. Cambie el tipo de una arista existente en el sitio en lugar de eliminarla y volver a añadirla.

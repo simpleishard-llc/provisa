@@ -12,6 +12,7 @@
 - **Python 3.12+**
 - **Node.js 24.12+**
 - **Git**
+- **Rust**（`cargo`，來自 [rustup](https://rustup.rs)，或使用 `brew install rust`）。當 `provisa/_encoders.so` 不存在，或比 `rust/` 下的原始碼舊時，`start-ui.sh` 和 `start-ui-install.sh` 會以 `rust/build-local.sh` 建置 `provisa._encoders`（pgwire、gRPC 和 JSON 使用的 Rust 編碼器）；如果缺少 `cargo` 或建置失敗，則會停止。
 
 ---
 
@@ -33,7 +34,16 @@ cd provisa
 ./start-ui.sh
 ```
 
-啟動完成後，您會看到：
+在 Docker 服務啟動之前，指令碼會檢查 `.venv` 是否與 `uv.lock` 同步。如果不同步（例如在 `git pull` 帶來新增或變更的依賴項之後），它會立即結束，並印出修復指令：
+
+```
+.venv is out of step with uv.lock. Run:
+  UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --inexact
+```
+
+執行該指令，然後重新執行 `./start-ui.sh`。
+
+啟動完成後，你會看到：
 
 ```yaml
 Provisa running:

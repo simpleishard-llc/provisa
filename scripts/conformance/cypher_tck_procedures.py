@@ -34,7 +34,7 @@ A procedure with no outputs (VOID) is a VOID command (REQ-2001, amended 2026-10-
 no output columns, so a call runs it and answers an empty result with no columns; its statement
 reads each of its arguments and nothing else."""
 
-# Requirements: REQ-2167, REQ-2001
+# Requirements: REQ-2167, REQ-2001, REQ-2060
 
 from __future__ import annotations
 
@@ -207,7 +207,13 @@ def _put(body: str) -> dict:
     req = urllib.request.Request(
         f"{_MODEL['base']}/admin/config",
         data=body.encode(),
-        headers={"Content-Type": "application/yaml", "Authorization": _MODEL["authorization"]},
+        # REQ-2060: putting the model is the platform's edit, and a held platform_admin acts only
+        # when the request names it.
+        headers={
+            "Content-Type": "application/yaml",
+            "Authorization": _MODEL["authorization"],
+            "X-Provisa-Role": "platform_admin",
+        },
         method="PUT",
     )
     with urllib.request.urlopen(req, timeout=120) as resp:

@@ -47,6 +47,8 @@ Executa uma consulta ou mutação GraphQL.
 }
 ```
 
+**Filtros.** O `where` de um campo recebe uma condição por coluna, cada uma com seus operadores: `eq`, `neq`, `in`, `is_null`, e em tipos ordenados `gt`, `gte`, `lt`, `lte`, e em texto `like` e `ilike` (`like` ignorando maiúsculas e minúsculas). Todas as condições de um mesmo objeto devem valer. `_and` e `_or` recebem uma lista de objetos where, dos quais todos ou algum devem valer; `_not` recebe um objeto where e mantém as linhas para as quais ele não vale. `_not` é o NOT do SQL: uma comparação com valor nulo não é verdadeira nem falsa, então `{_not: {name: {eq: "x"}}}` não mantém uma linha cujo `name` é nulo. O nome de um relacionamento recebe um objeto where para as linhas relacionadas. Uma coluna mascarada não pode ser filtrada, nem dentro de `_not` nem em qualquer outro lugar.
+
 A requisição é executada com sua função atuante: a função do usuário autenticado ou, no modo de desenvolvimento (sem autenticação), o cabeçalho `X-Provisa-Role`, `org_admin` quando o cabeçalho está ausente. O campo `role` no corpo não seleciona uma função. Se estiver presente, deve ser igual à função atuante; um valor diferente retorna `400` com o código `data.role_mismatch`, nomeando as duas funções. A mesma regra vale para `POST /data/sql`, `POST /data/query` e `POST /query/nl`.
 
 **GraphQL sobre HTTP.** O endpoint segue a especificação GraphQL-over-HTTP. Ele também responde a `GET /data/graphql`, com `query`, `operationName`, `variables` e `extensions` codificados na URL (`variables` e `extensions` como strings JSON); uma mutação enviada com `GET` retorna `405`. Uma requisição cujo `Accept` lista `application/graphql-response+json` antes de `application/json` é respondida com esse tipo de mídia; qualquer outra requisição é respondida com `application/json`. Uma requisição que não é uma requisição GraphQL retorna `400`: sem corpo, um corpo que não é um objeto JSON, ou um parâmetro do tipo JSON errado (`query` e `operationName` são strings, `variables` e `extensions` são objetos). Um documento que não é analisado ou validado, ou cujas variáveis não podem ser convertidas, é respondido com seus `errors` e sem `data`: status `200` com `application/json`, e `400` com `application/graphql-response+json` ou quando `Accept` pede um formato de arquivo como CSV.
@@ -68,7 +70,7 @@ O campo `extensions` suporta o protocolo Automatic Persisted Query (APQ):
 - `X-Provisa-Redirect-Threshold` — contagem de linhas acima da qual o redirecionamento é acionado
 - `X-Provisa-Redirect` — `true` para forçar o redirecionamento incondicionalmente
 
-**Cache de respostas:** adesão por requisição com a diretiva de operação `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` opcional); a mesma diretiva vale para GraphQL enviado por Arrow Flight. Cypher adere com uma linha `// @provisa cache=true` ou `// @provisa cache_ttl=N`, gRPC com os metadados de chamada `x-provisa-cache: true` ou `x-provisa-cache-ttl: N`. Sem ela, a requisição não lê nem grava o cache de respostas. O cabeçalho de resposta `X-Provisa-Cache` informa `HIT` ou `MISS`. Veja [Cache](configuration.md#per-request-opt-in).
+**Cache de respostas:** adesão por requisição com a diretiva de operação `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` opcional); a mesma diretiva vale para GraphQL enviado por Arrow Flight. Cypher adere com uma linha `// @provisa cache=true` ou `// @provisa cache_ttl=N`, SPARQL (`/data/sparql`) com uma linha `# @provisa cache=true` ou `# @provisa cache_ttl=N`, gRPC com os metadados de chamada `x-provisa-cache: true` ou `x-provisa-cache-ttl: N`. Sem ela, a requisição não lê nem grava o cache de respostas. O cabeçalho de resposta `X-Provisa-Cache` informa `HIT` ou `MISS`. Veja [Cache](configuration.md#per-request-opt-in).
 
 #### Cabeçalhos de requisição do cache de respostas {: #response-cache-request-headers }
 
@@ -340,9 +342,29 @@ Endpoint compatível com [JSON:API](https://jsonapi.org), auto-gerado para cada 
 
 - `include` — nomes de relacionamento separados por vírgula, na grafia física, p. ex. `?include=order_items,shipment`: cada recurso relacionado é retornado uma vez em `included`, e cada recurso primário liga o que inclui em `relationships.<name>.data` (uma lista de identificadores de recurso para um relacionamento para-muitos, um identificador ou `null` para um para-um).
 
-As respostas são objetos de recurso com `type`/`id`/`attributes`. O `id` de um recurso é a chave primária da sua tabela: o valor da coluna-chave ou, para uma chave composta, os valores das suas colunas na ordem da chave unidos por `:` (a linha 2 do pedido 7 de uma tabela com chave `(order_id, line)` é `7:2`). Um `:` ou `\` dentro de um valor é escapado com `\`. Uma tabela sem chave primária declarada usa sua coluna `id`; uma tabela sem nenhuma das duas retorna `400`, assim como um `include` que alcança uma. Os erros seguem o formato do objeto de erro JSON:API.
+As respostas são objetos de recurso com `type`/`id`/`attributes`. Nenhuma tabela é recusada por não declarar chave primária. O `id` de um recurso é escolhido nesta ordem:
+
+1. Sua chave primária declarada. Para uma chave composta, os valores são unidos por `:` na ordem da chave (`7:2` para a linha 2 do pedido 7). Um `:` ou `\` dentro de um valor é escapado com `\`.
+2. A coluna para a qual um relacionamento aprovado aponta.
+3. Uma coluna chamada `id`.
+4. A posição do recurso na resposta.
+
+Uma consulta de recurso único (`GET /{type}/{id}`) só é oferecida quando o id é um identificador real, um dos três primeiros, e não uma posição. Uma tabela identificada apenas pela posição responde a requisições de lista e a includes, mas não a consultas de recurso único.
+
+Para `include`, um recurso alcançado por um relacionamento muitos-para-um é identificado pela coluna para a qual esse relacionamento aponta. Um recurso alcançado por um relacionamento um-para-muitos é identificado pela sua chave primária quando uma é declarada, e caso contrário pela sua posição entre os recursos incluídos do seu pai. Cada linha filha continua sendo um recurso próprio.
+
+Os erros seguem o formato do objeto de erro JSON:API.
 
 **Cache de respostas:** adesão com um cabeçalho de requisição, `Cache-Control: max-age=N` ou `x-provisa-cache: true` (veja [Cabeçalhos de requisição do cache de respostas](#response-cache-request-headers)). Toda resposta traz `X-Provisa-Cache: HIT|MISS`, e `X-Provisa-Cache-Age` em um acerto. Duas formas divergentes retornam `400` como objeto de erro do JSON:API.
+
+#### Comandos JSON:API {: #jsonapi-commands }
+
+Os comandos atribuídos a uma função são servidos em `/data/jsonapi/<domain>/commands/<name>`.
+
+- Um comando do tipo consulta: `GET /data/jsonapi/<domain>/commands/<name>` com os mesmos parâmetros `filter`, `sort`, `page[number]`, `page[size]` e de argumentos declarados que as leituras de tabela recebem. As linhas são devolvidas em `meta.rows`; uma linha de comando não é um recurso, então não há envelope `data`.
+- Um comando do tipo mutação: `POST /data/jsonapi/<domain>/commands/<name>`. O corpo é um objeto JSON cujo campo `meta` contém os argumentos do comando. A resposta traz o valor de retorno em `meta`.
+
+O nome `commands` é reservado: uma tabela chamada `commands` é recusada no registro, de modo que o caminho dos comandos nunca encobre uma tabela.
 
 #### Explorador JSON:API {: #jsonapi-explorer }
 
@@ -639,16 +661,23 @@ Retorna as atribuições de modelo de IA da organização atuante, o registro de
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-As chaves de API nunca são devolvidas: `api_keys_set` só diz se cada fornecedor tem uma chave configurada. As mudanças valem a partir da próxima requisição, sem reiniciar.
+`ai_models` tem uma entrada por função: `table_description`, `column_description`, `relationship_inference`, `sql_generation`, `table_selection`, `mcp_chat` e `glossary_term_finding`. Cada entrada é um nome de modelo, ou um objeto com `vendor`, `model` e um `fallback` opcional. O id de modelo do exemplo é ilustrativo.
+
+As chaves de API nunca são devolvidas. `api_keys_set` diz apenas se a organização armazenou uma chave para cada fornecedor e para o Jev. Uma chave fornecida pelo ambiente do deployment não é contada. `deployment_keys` é `true` em uma instalação de uma única organização, onde um fornecedor sem chave definida recorre à variável de ambiente do deployment. Em um servidor de várias organizações, é `false`. Veja [De onde vem uma chave de IA](secrets.md#where-an-ai-key-comes-from). As mudanças valem a partir da próxima requisição, sem reiniciar.
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ Atualiza as atribuições de modelo de IA da organização, o registro de modelo
 
 Retorna os nomes de modelo que um fornecedor serve no momento, para o seletor de modelos.
 
-A lista é lida ao vivo da própria API de listagem de modelos do fornecedor, com a chave configurada da organização, ou com a credencial do deployment quando a organização não tem chave. Um modelo lançado depois desta build pode ser escolhido no mesmo dia em que o fornecedor começa a servi-lo.
+A lista é lida ao vivo da própria API de listagem de modelos do fornecedor, com a mesma chave que as chamadas da organização a esse fornecedor usam ([De onde vem uma chave de IA](secrets.md#where-an-ai-key-comes-from)). Um modelo lançado depois desta build pode ser escolhido no mesmo dia em que o fornecedor começa a servi-lo.
 
-Retorna `400` quando o fornecedor não publica uma API de listagem de modelos (nesse caso, digite o nome do modelo diretamente) ou quando nenhuma chave está disponível.
+`{vendor}` também pode ser o id de um dos seus endpoints de IA habilitados. Seus modelos são então lidos do endereço do próprio endpoint, com a chave do endpoint.
+
+| Status | Código | Quando |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | O fornecedor não publica uma API de listagem de modelos e nenhum endpoint habilitado tem esse id. Digite o nome do modelo diretamente |
+| `409` | `ai.key_required` | Não há chave a usar para o fornecedor |
+| `409` | `ai.endpoint_key_unset` | A chave do endpoint resolve para nada |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | Em um servidor de várias organizações, a chave ou o endereço do endpoint vem do ambiente do servidor |
+| `502` | `ai_models.vendor_list_failed` | O fornecedor rejeitou a listagem com um erro HTTP |
+| `502` | `ai_models.vendor_unreachable` | Não foi possível alcançar o fornecedor |
 
 ---
 
@@ -755,20 +793,38 @@ Reinicia o container do motor de federação (apenas desenvolvimento de nó úni
 
 #### `POST /admin/discover/relationships`
 
-Aciona a descoberta de relacionamentos. Sempre executa introspecção de FK a partir do motor de federação. Executa inferência LLM se `ANTHROPIC_API_KEY` estiver definida.
+Executa a descoberta de relacionamentos enquanto você espera. A execução é armazenada como uma iniciada pelo diálogo de descoberta, e suas propostas são mantidas como candidatos.
 
 **Corpo da requisição:**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` deve ser um de `"table"`, `"domain"`, `"cross-domain"`. Para escopo `"table"`, `table_id` (inteiro) é obrigatório. Para escopo `"domain"`, `domain_id` é obrigatório.
+`scope` é um de `"table"`, `"domain"` ou `"cross-domain"`. Um escopo `"table"` compara as tabelas do domínio dessa tabela e exige `table_id` (inteiro). Um escopo `"domain"` exige `domain_id`. Um escopo `"cross-domain"` compara as tabelas de todos os domínios. Para comparar domínios ou tabelas escolhidos, inicie uma execução com `POST /admin/discover/runs`.
 
-**Resposta:** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+O chamador precisa da capacidade `create_relationship`.
+
+| Status | Código | Quando |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` é `"table"` e falta `table_id` |
+| `400` | `discovery.domain_id_required` | `scope` é `"domain"` e falta `domain_id` |
+| `404` | `discovery.table_not_found` | `table_id` não nomeia nenhuma tabela registrada |
+| `422` | — | O corpo tem um campo não citado aqui, ou `kinds` está vazio |
+
+`kinds` nomeia pelo menos um entre `"foreign_keys"` e `"semantics"`. O tipo `semantics` consulta o modelo que a sua organização atribui à inferência de relacionamentos. Quando o fornecedor desse modelo não tem chave a usar, a requisição é recusada com `409` e o código `discovery.semantics_unavailable`.
+
+**Resposta.** A execução, o número de candidatos encontrados, seus ids e um relatório de cada tipo executado:
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+Uma execução que falha responde `502` com o código `discovery.run_failed`.
 
 #### `GET /admin/discover/candidates`
 
@@ -836,9 +892,13 @@ Informa o consumo de armazenamento da organização atuante frente à sua cota d
 
 Quando a organização registrou seu próprio DSN, as materializações dela vão para lá e deixam de contar contra a cota. O DSN em si nunca é devolvido.
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage`
 
-Registra (ou limpa) o armazenamento de materialização da própria organização.
+O mesmo relatório para uma organização indicada. Exige um administrador de plataforma.
+
+#### `PUT /admin/platform/orgs/{org_id}/storage`
+
+Registra (ou limpa) o armazenamento de materialização próprio de uma organização indicada. Exige um administrador de plataforma; uma organização que não existe resulta em 404.
 
 **Corpo da requisição:**
 

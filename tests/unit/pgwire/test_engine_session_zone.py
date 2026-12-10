@@ -88,9 +88,8 @@ def served(engine: DuckDBFederationRuntime) -> Iterator[None]:
     state.multitenancy = False
     state.admin_db = None
 
-    async def pipeline(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def pipeline(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         return await engine.run(duck(transpile_to_duckdb(sql, generated=False)))
 
     with (

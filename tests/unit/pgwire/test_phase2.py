@@ -177,8 +177,9 @@ class TestWireParamBinding:
         captured = {}
 
         async def _mock_pipeline(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+            statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
         ):
+            sql = statement.text
             captured["sql"] = sql
             captured["params"] = params
             from provisa.executor.result import QueryResult

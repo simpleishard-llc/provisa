@@ -132,6 +132,10 @@ OpenAPI 数据源的非 GET 操作（POST、PUT、PATCH、DELETE）。对于非 
 
 待处理的别名重命名或列删除将破坏的构件。仅供参考：管理 UI 会在保存前显示此信息，由管理员决定。必须在*保存之前*调用，因为依赖项是针对该列当前所持有的暴露名称编写的。
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!` {: #tableaccesstableid-int-role-string-tableaccesstype }
+
+`role` 访问已注册表的各种方式，每种都可直接复制：`graphql`（读取其前几行的查询）、`sql`（SQL 客户端运行的语句）、`pgwire`（该客户端的连接字符串）、`rest`（REST 读取）和 `mcp`（`run_sql` 工具调用），以及 `draft`，当该表是草稿时为 true。每个名称都来自该角色已编译的架构。pgwire 监听器未启动时 `pgwire` 为 null，REST 接口未挂载时 `rest` 为 null。当部署没有指定公共来源（`mail.base_url`）时，两者都为 null。调用者必须持有 `role`，或持有 `access_config`。以逗号分隔的角色集合会被当作它们的元角色读取，与 `compileQuery` 的读取方式相同。该角色架构不提供的表会被拒绝。草稿只提供给在该草稿所在域持有表注册权限的角色（由角色本身持有，或由其继承的角色、元角色的成员持有，与权利的持有方式相同）；org_admin 在每个域中都持有它。对于任何其他角色，草稿会像它不提供的任何表一样被拒绝。
+
 ---
 
 ### 关系 {: #relationships }
@@ -320,13 +324,18 @@ query {
 
 ### AI 助手 {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!` {: #generatetabledescriptiontableid-string-sourceid-string-schemaname-string-tablename-string-columns-string-string }
 
-使用配置的 LLM 为一张已注册的表生成一到两句话的描述。请先保存该表；对未保存的表调用此接口会返回一条说明性消息。
+使用配置的 LLM 为一张表生成一到两句话的描述。以两种方式之一指定该表：
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- 仅 `tableId`，用于已注册的表。
+- `sourceId`、`schemaName`、`tableName` 和 `columns` 一起，用于尚未注册的表。注册表单和表编辑器在创建表的过程中会发送这些参数。
 
-使用配置的 LLM 为单个列生成一句话的描述。
+任何其他参数组合都会被拒绝，并附带一条指明所给出或缺失参数的消息。调用者需要 `table_registration`，并且必须能够读取该数据源：对指定域开放的数据源，由能触及其中某个域的调用者读取。与任何已注册表都不匹配的 `tableId` 会返回一条说明性消息。
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!` {: #generatecolumndescriptioncolumnname-string-tableid-string-sourceid-string-schemaname-string-tablename-string-columns-string-string }
+
+使用配置的 LLM 为单个列生成一句话的描述。表的指定方式与 `generateTableDescription` 相同，适用同样的权利。提示词会从 `columns` 列出该表的其他列；给出 `tableId` 时，则从已注册表的列列出。
 
 ---
 
@@ -397,6 +406,10 @@ query {
 #### `registerTable(input: TableInput!) → MutationResult`
 
 将一张新表（或视图）注册到某个 domain，并在一个事务中应用输入携带的每项设置，其中包括 `gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules` 和 `draft`：任何一项被拒绝，就不注册任何内容。需要 `table_registration` 能力和目标 domain 的成员身份；携带 `writeGrants` 还需要该 domain 的 `masking_config`。缺少 `create_relationship` 而提交视图的调用者，会作为创建请求排队，等待权限持有者批准。
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!` {: #registertablesinputs-tableinput-tableregistrationoutcome }
+
+一次操作注册多张表。每个输入都由 `registerTable` 注册，权利和检查与单独注册相同。每个结果会指明它的表（`tableName`），并携带该表注册的应答（`result`）。被某项检查拒绝的表，其拒绝信息会作为它的结果，`registerTables` 仍会注册其他的表。
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
@@ -753,7 +766,7 @@ mutation {
 | `gqlNamingConvention` | 表的 GraphQL 命名约定；`null` 表示继承。省略时，新表继承，更新保留已存储的值 |
 | `roleTtl` | 完整的角色到 TTL 列表，`[{ role, ttl }]` |
 | `replicate` | 表何时由其副本提供；`null` 继承数据源的值 |
-| `writeGrants` | 表的完整写入授权集合；需要 `masking_config` |
+| `writeGrants` | 表的完整写入限制集合；需要 `masking_config` |
 | `draft` | `false` 发布该表；否则注册后为草稿 |
 | `cacheTtl` | 表自身的 Cache TTL；`null` 表示没有自身的 |
 | `pagination` | 表声明的分页；`null` 表示不声明 |

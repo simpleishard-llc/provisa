@@ -154,16 +154,21 @@ def call(
     token: str | None = None,
     body: dict | None = None,
     org: str | None = None,
+    role: str | None = None,
 ) -> tuple[int, Any]:
     """One HTTP call. ``org`` names the org the caller acts in (the ``X-Org-Provisa`` header):
     in a multi-tenant deployment an org nobody named is refused, never chosen (REQ-1235), for
     the break-glass account as for everyone (REQ-1935). Sign-in, the caller's own identity and
-    the org-administration paths act on the platform plane and need none."""
+    the org-administration paths act on the platform plane and need none. ``role`` names the
+    role the caller acts as (``X-Provisa-Role``): a held control-plane role acts only when named
+    (REQ-2060)."""
     headers = {"Content-Type": "application/json"}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     if org is not None:
         headers["X-Org-Provisa"] = org
+    if role is not None:
+        headers["X-Provisa-Role"] = role
     request = urllib.request.Request(
         f"http://127.0.0.1:{boot.ports['http']}{path}",
         data=None if body is None else json.dumps(body).encode(),
@@ -264,7 +269,12 @@ def let_matching_emails_join(boot: WorkerBoot, admin: str, org_id: str, domain: 
 def grant_org_admin(boot: WorkerBoot, platform_admin: str, org_id: str, user_id: str) -> None:
     """The platform administrator grants ``user_id`` org_admin of ``org_id`` (REQ-1303)."""
     status, body = call(
-        boot, "POST", f"/admin/orgs/{org_id}/admins/{user_id}", token=platform_admin, org=org_id
+        boot,
+        "POST",
+        f"/admin/orgs/{org_id}/admins/{user_id}",
+        token=platform_admin,
+        org=org_id,
+        role="platform_admin",
     )
     assert status == 200, said(boot, "grant org_admin", status, body)
 

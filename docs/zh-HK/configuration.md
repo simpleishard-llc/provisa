@@ -58,7 +58,7 @@ sources:
 | `pool_min` / `pool_max` | `1` / `5` | 連線集區上下限 |
 | `cache_enabled` | `true` | 切換此數據來源所有表的快取 |
 | `cache_ttl` | `null` | 秒；`null` 沿用全域預設；`-1` 永不過期 |
-| `federation_hints` | `{}` | 各連接器的延伸參數（dict[str,str]）；見下方類型參考。 |
+| `federation_hints` | `{}` | 各連接器的延伸參數（dict[str,str]）；見下方類型參考。也包含引擎提示 `join`、`reorder` 和 `broadcast_size`，這是唯一送往引擎工作階段的鍵。其他每個鍵都是數據來源驅動程式或連接器的設定，所以在這裡放原始的引擎工作階段屬性沒有作用。 |
 | `mapping` | `{}` | redis、elasticsearch、prometheus 的對應 DSL。 |
 | `allowed_domains` | `[]` | 將此數據來源限制於特定網域 ID；空值 = 不限制 |
 | `description` | `""` | |
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`federation_hints` 中的 `secure` 會在 HTTP 介面上啟用 TLS。連接埠預設為 `8123`（純文字）或 `8443`（當 `secure: "true"`）。`federation_hints` 中的 `schema` 會覆寫遠端結構描述。
+`federation_hints` 中的 `secure` 會在 HTTP 介面上啟用 TLS。連接埠預設為 `8123`（純文字）或 `8443`（當 `secure: "true"`）。在 `pg` 引擎上，ClickHouse 數據來源經由 `pg_clickhouse` FDW 即時附加；附加使用數據來源宣告的連接埠作為 HTTP 介面連接埠（預設 8123，設定 `secure` 時為 8443）。`federation_hints` 中的 `schema` 會覆寫遠端結構描述。
 
 ```yaml
 sources:
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### 逐組織覆寫 {: #per-org-override }
+
+上方的  區塊設定部署範圍的預設值。每個組織可以在 Admin > Settings 中分別覆寫 、  和 。組織的值疊加在部署預設值之上：為某一個組織設定  時，所有其他組織原樣繼承部署的值。
+
 ### 網域前置詞 {: #domain-prefix }
 
 當 `domain_prefix: true` 時，所有 GraphQL 欄位與類型名稱都會以網域 ID 加上雙底線分隔符作為前置詞：
@@ -645,9 +649,30 @@ tables:
 
 這可避免不同網域中同名的表發生名稱衝突，也讓查詢本身具備說明性。
 
+### 詞形變化 {: #inflection }
+
+整個命名權威（關係欄位、別名、詞彙表術語）中的單複數形式，來自英文字典查詢。字典認識的詞採用字典中的形式（`person` 到 `people`，`loss` 到 `losses`）。字典中沒有的詞採用規則形式。
+
+名詞有多個可接受的複數時，規則形成的那個勝出（`schema` 到 `schemas`，`index` 到 `indexes`，`maximum` 到 `maximums`）。只有在沒有可接受的規則形式時，詞頻才會在不規則形式之間決定勝負。零複數和規則複數都可接受時，零複數勝出（`fish` 保持 `fish`，`salmon` 保持 `salmon`）。
+
+該字典是隨 Provisa 在相容授權下附帶的通用英文名詞形式字典。不會查詢專業詞典。
+
 ### 命名規則 {: #naming-rules }
 
 產生 GraphQL 欄位名稱時套用於表名稱的正規表示式規則。在唯一性解析之前依序套用。
+
+### 名稱表 {: #names-table }
+
+每次模型建構之後，Provisa 都會具體化一張  meta 資料表：每個模型物件在每個介面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 約束名稱）上面向用戶端的名稱，連同命名慣例產生的任何命名問題（衝突、保留字、截斷）。像任何其他 meta 資料表一樣查詢它：
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+該資料表只涵蓋最近一次建構。可用它在切出發佈版本之前稽核命名，或確認命名慣例的變更達到了預期效果。
 
 ## 表 {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-資料表預設沒有任何寫入授權，因此任何角色都不能寫入它。一條授權賦予某個角色資料表上的一種操作（`insert`、`update` 或 `delete`）。一張資料表對每個角色和操作最多保存一條授權。
+### 欄位限制 {: #column-restrictions }
+
+欄位的 `visible_to` 是一份允許清單：其中指名的角色讀取該欄位，建立在它們之上的每個角色也一樣。空清單不接納任何角色。註冊時沒有清單的欄位，起始內容是註冊它的角色，加上你組織的預設讀取角色。
+
+預設讀取角色是組織設定。預設是 Viewer，所以每個建立在 Viewer 之上的角色都會讀取新欄位，直到你把 Viewer 從它的清單中移除。要更改此設定，請開啟 **Admin → Domains → Settings → Default read roles** 並選擇你組織的角色；不存在的角色會被按名稱拒絕。該設定適用於你儲存之後註冊的欄位。已註冊的欄位保留其清單。
+
+寫入清單一開始是空的。資料表預設不持有任何寫入限制，所以任何角色都不能寫入它。一條授權給予一個角色資料表上的一種操作（`insert`、`update` 或 `delete`）。一張資料表對每個角色和操作最多持有一條授權。
 
 | 授權欄位 | 含義 |
 | ----------- | ------- |
@@ -796,41 +824,67 @@ relationships:
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-具有 `parent_role_id` 的角色會從父角色繼承能力、網域存取權、欄位與物件授權，以及 RLS 規則，其中子角色本身對某資料表的 RLS 規則優先。 繼承鏈在啟動時被攤平。
+帶有 `parents` 的角色持有的，是它所列出的內容中父角色所持有的那一部分：它的能力、`domain_access` 和 `residency_values`，各自與其父角色所持內容的聯集取交集。所以請列出角色應該持有的全部內容，而不只是它額外加上的。沒有任何父角色持有的權利會令載入失敗，並指名角色和該權利，就像在角色表單中儲存它一樣。指名了父角色的欄位限制和物件角色清單仍然接納子角色。見[繼承式角色](#inherited-roles)。
+
+沒有能力的角色什麼也做不了，讀取也不行，也不能運行任何命令。它可以攜帶供資料列規則使用的名稱或工作階段值，或作為只有角色清單才會指名的父角色。
 
 ### 能力 {: #capabilities }
 
-| 能力 | 描述 |
+| 能力 | 它允許甚麼 |
 | ----------- | ------------- |
-| `source_registration` | 註冊數據來源 |
-| `table_registration` | 註冊表 |
-| `relationship_registration` | 定義關係 |
-| `security_config` | 組態 RLS、遮罩 |
-| `query_development` | 執行查詢 |
-| `full_results` | 略過抽樣限制 |
-| `admin` | 所有能力 |
+| `catalog_read` | 讀取 meta 網域。Viewer 不持有它，所以角色要在持有它的父角色（`developer`、`source_admin`、`security_admin` 或 `org_operator`，以及建立在它們之上的角色）之下指名它才能持有。沒有它，角色只能看到它能讀取、寫入或列出的資料表的核心元數據，而且只經由 SQL。 |
+| `glossary_read` | 讀取業務詞彙表。 |
+| `data_product_read` | 查看數據產品。 |
+| `usage` | 對受治理的數據執行查詢。 |
+| `query_development` | 使用查詢開發功能。讀取數據不需要它。 |
+| `full_results` | 取得完整結果而不是樣本。 |
+| `write` | 寫入數據，限於角色有寫入限制之處。 |
+| `command_execution` | 在角色所列的網域中，運行指派給該角色的命令。單獨持有時不能讀取任何數據。meta 網域的唯讀目錄命令改為需要 `catalog_read`。 |
+| `no_aggregations` | 取消角色的聚合查詢。 |
+| `create_view` | 建立檢視。 |
+| `approve_view` | 批准檢視。 |
+| `create_relationship` | 定義資料表之間的關係。 |
+| `approve_relationship` | 批准關係。 |
+| `ignore_relationships` | 聯結沒有任何已批准關係涵蓋的資料表。 |
+| `source_registration` | 註冊數據來源，並更改或移除它們。 |
+| `table_registration` | 從數據來源註冊資料表，並更改或移除它們。 |
+| `access_config` | 設定資料列規則和其他存取設定。 |
+| `column_grant` | 設定欄位限制。 |
+| `masking_config` | 設定欄位遮罩。 |
+| `sensitive_data` | 在每個環境中把欄位標記為敏感，並更改它們的隱藏方式。 |
+| `view_governance` | 查看目錄的治理欄位：誰可以讀取某欄位、它的遮罩和檢視 SQL。 |
+| `user_management` | 管理組織的使用者及其角色。 |
+| `assign_entitlements` | 在 `user_management` 所賦予的範圍內，設定成員的權益清單。 |
+| `glossary_rw` | 在角色的網域內編輯詞彙表。 |
+| `org_glossary_rw` | 編輯組織中的任何詞彙表術語。 |
+| `data_product_rw` | 建立、編輯和刪除數據產品。 |
+| `dq_read` | 讀取數據品質檢查及其結果。 |
+| `dq_rw` | 管理數據品質檢查、期望和承諾。 |
+| `org_settings` | 讀取和更改組織的設定。 |
+| `observability` | 查看效能、健康狀況和追蹤，並讀取 ops 網域。 |
+| `environment_switch` | 在生產以外的環境中工作。 |
+| `environment_owned_management` | 建立環境，並刪除角色擁有的環境。 |
+| `environment_management` | 建立和刪除任何環境。 |
+| `environment_data` | 更改環境的數據選擇，例如它的數據模式和數據來源綁定。 |
+| `data_residency` | 為 `residency_values` 中的區域，設定資料表、數據來源或具體化檢視的數據所在位置。 |
+| `platform_settings` | 讀取和更改整個部署的設定。 |
+| `cross_org` | 在使用者不是成員的組織中行事。 |
 
 ## RLS 規則 {: #rls-rules }
 
@@ -932,46 +986,46 @@ views:
 
 | 欄位 | 說明 |
 | ------- | ------------- |
-| `business_key` | 喺各個版本之間標識同一事物嘅欄，例如 `transaction_id`。一條記錄嘅每個版本都共用呢個鍵。 |
-| `valid_time` | 儲存業務賦予該記錄嘅日期嘅欄：佢幾時議定、入帳或生效。 |
-| `recorded_time` | 儲存該記錄呢個版本幾時輸入或修改嘅欄，例如 `updated_at`。 |
+| `business_key` | 在各版本之間識別同一事物的欄位，例如 `transaction_id`。記錄的每個版本共用這個鍵。 |
+| `valid_time` | 存放你的業務給予該記錄的日期的欄位：它被同意、入帳或生效的時間。 |
+| `recorded_time` | 存放此版本的記錄被輸入或更改的時間的欄位，例如 `updated_at`。 |
 
-每一項都指向資料表或檢視已有嘅欄。宣告佢哋嘅檢視須設定 `materialize: true`，由 Provisa 決定點樣儲存各個版本。`tables:` 下嘅項目接受同樣嘅三個鍵。
+每一個都指名資料表或檢視所具有的一個欄位。宣告它們的檢視要設定 `materialize: true`，由 Provisa 選擇如何儲存各版本。`tables:` 之下的項目接受同樣三個鍵。
 
-呢兩種時間喺其他地方另有名稱：記錄時間（recorded time），喺時態資料庫文獻中稱為交易時間，喺 SQL:2011 中稱為系統時間；有效時間（valid time），喺 SQL:2011 中稱為應用時間，亦叫生效日期。
+這兩個時間在別處有其他名稱。記錄時間在時態資料庫文獻中稱為交易時間，在 SQL:2011 中稱為系統時間。有效時間在 SQL:2011 中稱為應用程式時間，或生效日期。
 
-同一個版本嘅兩種時間可以唔同：
+同一個版本的兩者可以不同：
 
-| 示例 | `valid_time` | `recorded_time` |
+| 例子 | `valid_time` | `recorded_time` |
 | ------- | ------------ | --------------- |
-| 一筆 10月3日 嘅 100 元付款喺 10月5日 更正為 120。 | 更正保留 10月3日。 | 更正得到 10月5日。 |
-| 10月3日 14:10 採集嘅現場量度值喺 10月6日 輸入。其中一處筆誤喺 10月7日 修正。 | 10月3日 14:10，修正後保留。 | 10月6日。修正得到 10月7日。 |
-| 一筆交易喺執行時入帳，交易日期為 10月3日。10月4日 發現數量有誤並作修改。 | 交易日期 10月3日，修改後保留。 | 10月3日 10:02。修改得到 10月4日。 |
+| 10 月 3 日的一筆 100 的付款，在 10 月 5 日更正為 120。 | 更正保留 10 月 3 日。 | 更正取得 10 月 5 日。 |
+| 10 月 3 日 14:10 取得的現場量測，在 10 月 6 日輸入。其中的筆誤在 10 月 7 日修正。 | 10 月 3 日 14:10，由修正保留。 | 10 月 6 日。修正取得 10 月 7 日。 |
+| 一宗交易在執行時入帳，交易日為 10 月 3 日。10 月 4 日發現其數量有誤並修訂。 | 交易日 10 月 3 日，由修訂保留。 | 10 月 3 日 10:02。修訂取得 10 月 4 日。 |
 
-按 10月3日 記錄嘅狀態讀取，呢筆交易顯示錯誤嘅數量；按而家所知讀取，顯示更正後嘅數量。
+以 10 月 3 日的記錄來讀取，該交易顯示錯誤的數量。以現在所知來讀取，它顯示更正後的數量。
 
-一個版本由佢嘅時間起生效，直到下一個版本嘅時間。刪除喺 Provisa 記錄佢時生效。
+一個版本從它的時間起生效，直到下一個版本的時間。刪除在 Provisa 記錄它時生效。
 
-**讀取。** 普通讀取返回每個鍵現時有效的版本。要讀取另一個時間，請在語句提到該關係的地方給它自己的 `as_of` 參數，可以是一個時間點，也可以是以 ISO 8601 區間 `start/end` 給出的範圍：
+**讀取。** 普通讀取回答每個鍵目前生效的版本。要讀取其他時間，在語句指名該關聯之處，給它自己的 `as_of` 引數，即時間點或以 ISO 8601 區間 `start/end` 給出的範圍：
 
 ```sql
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-03-01T00:00:00') AS e
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-01-01T00:00:00/2026-04-01T00:00:00') AS e
 ```
 
-時間點返回每個鍵在當時有效的版本。範圍返回其中任一時間有效的每個版本，每個版本一行。
+時間點回答每個鍵在那時生效的版本。範圍回答在其中任何時間生效的每個版本，每個版本一列。
 
-**按記錄時。** 之後記錄的更正會改變視圖對過去的說法：一旦更正被記錄，9 月 30 日有效的版本就是更正後的版本。要按 Provisa 在某個時間的記錄讀取視圖，即在任何之後的更正之前，請加上 `as_recorded`，一個 ISO 8601 時間點：
+**按記錄時間。** 稍後記錄的更正會改變檢視對過去的說法。9 月 30 日生效的版本，在更正記錄之後就是更正後的那個。要按 Provisa 在某個時間點、任何後續更正之前所記錄的樣子來讀取檢視，請加入 `as_recorded`，一個 ISO 8601 時間：
 
 ```sql
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
 ```
 
-在該時間之後記錄的每個版本都被排除，然後 as-of 選出在它自己的時間有效的版本。只有 `as_recorded` 時，讀取返回按當時記錄有效的每個鍵的版本。它接受一個時間點，不接受範圍。
+在該時間之後記錄的每個版本都被排除在外，然後 as-of 在它自己的時間挑出生效的版本。單獨使用 `as_recorded` 時，讀取回答每個鍵按當時記錄的生效版本。它接受一個時間，而不是範圍。
 
-**參數寫在哪裡。** 每個引用攜帶自己的時間，因此一條語句可以透過兩個引用在兩個時間讀取同一視圖，沒有參數的引用讀取現時狀態。時間也可以是綁定值 `(as_recorded => $1)`，其值隨請求的 `params` 發送。只有保留其版本的關係才接受這些參數：有歷史的表或視圖，以及 Iceberg 或 Delta 表，後者按其快照回溯，因此只接受 `as_recorded`（當時有效的快照）。任何其他關係、格式錯誤的時間、給 `as_recorded` 的範圍，或 Iceberg、Delta 表上的 `as_of`，都會以 HTTP 400 拒絕，並指明該關係。
+**引數放在哪裏。** 每個參照帶有自己的時間，所以一條語句可以經由兩個參照在兩個時間讀取一個檢視，沒有引數的參照則讀取當前狀態。時間也可以是繫結值 `(as_recorded => $1)`，值在請求的 `params` 中送出。只有保留其版本的關聯才接受這些引數：有歷史的資料表或檢視，以及 Iceberg 或 Delta 資料表（它依快照運作，所以只接受 `as_recorded`，即該時間的當前快照）。任何其他關聯、格式錯誤的時間、給 `as_recorded` 的範圍，或 Iceberg 或 Delta 資料表上的 `as_of`，都會以 HTTP 400 被拒絕，並指名該關聯。
 
-同樣的兩個名稱也是該關係在 GraphQL 中欄位的參數，在根欄位上，也在目標保留其版本的關係欄位上，因此兩個別名可以在兩個時間讀取同一視圖：
+相同的兩個名稱是該關聯在 GraphQL 中欄位的引數，位於根欄位上，以及目標保留其版本的關係欄位上，所以兩個別名可以在兩個時間讀取一個檢視：
 
 ```graphql
 {
@@ -980,26 +1034,26 @@ SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_rec
 }
 ```
 
-REST 以表端點的查詢參數 `as_of` 和 `as_recorded` 接收它們，MCP 工具 `describe_table` 說明一張表接受哪些參數。`meta` 域的 `resolve` 欄位（GraphQL、REST 和 MCP）也接受 `as_of` 和 `as_recorded`，傳給它的範圍會返回該行的 `versions` 而不是它的 `row`；gRPC 調用 `Resolve` 也是如此。Arrow Flight 票據以其 `as_of` 和 `as_recorded` 選項接收它們，pgwire 會話用 `SET provisa.as_of` 和 `SET provisa.as_recorded` 為其執行的語句設定預設值，引用自身的參數會覆蓋該預設值。SQL 瀏覽器的「As of」和「As recorded at」選擇器會把參數寫入語句。每條語句的審計記錄在語句只在一個時間讀取時保存該時間，`as_of` 和 `as_recorded`。權限、遮罩和行規則與任何讀取一樣適用。
+REST 把它們當作資料表端點的 `as_of` 和 `as_recorded` 查詢參數，MCP 的 `describe_table` 工具會說明資料表接受哪些引數。`meta` 網域的 `resolve` 欄位（GraphQL、REST 和 MCP）也接受 `as_of` 和 `as_recorded`，給它的範圍會回答資料列的 `versions` 以取代它的 `row`；gRPC 的 `Resolve` 呼叫也一樣。Arrow Flight ticket 把它們當作其 `as_of` 和 `as_recorded` 選項，pgwire 工作階段以 `SET provisa.as_of` 和 `SET provisa.as_recorded` 為它所執行的語句設定預設值，參照自己的引數會覆寫它。SQL 探索器的「As of」和「As recorded at」選擇器把引數寫入語句。每條語句的稽核記錄在它按某一時間讀取時，保存它讀取的時間、`as_of` 和 `as_recorded`。權利、遮罩和資料列規則的套用與任何讀取相同。
 
-每個帶歷史的檢視還會傳回三個欄位，其授權方式與其數據來源時間欄位相同（沒有時則與第一個鍵欄位相同）：
+每個有歷史的檢視都多回答三個欄位，其授權方式與它的來源時間欄位（否則是它的第一個鍵欄位）相同：
 
-| 欄位 | 含義 |
+| 欄位 | 意義 |
 | ------- | ------- |
-| `source_from` | 此版本何時生效：其數據來源時間，沒有時為載入時間 |
-| `source_to` | 下一個版本何時生效；此版本仍然生效時為空 |
-| `recorded_at` | Provisa 何時記錄此版本 |
+| `source_from` | 此版本生效的時間：它的來源時間，沒有來源時間則為它的載入時間 |
+| `source_to` | 下一個版本生效的時間；此版本生效期間為空 |
+| `recorded_at` | Provisa 記錄此版本的時間 |
 
-**來自變更數據擷取的數據來源時間。** 由變更數據擷取載入的資料表以 `source_committed_at` 攜帶其提交時間，讓帶歷史的檢視可以把它指定為數據來源時間：
+**來自變更數據擷取的來源時間。** 由變更數據擷取落地的資料表，把它的提交時間帶作 `source_committed_at`，供有歷史的檢視指名為它的來源時間：
 
-- Debezium：每個變更事件攜帶的資料庫提交時間（`source.ts_ms`）。由副本的完整建構複製過來的資料列沒有變更事件，因此其 `source_committed_at` 為空，直至該資料列再次變化，除非數據來源是啟用了提交時間戳記的 PostgreSQL（下一項）。
-- 變更訊號為 `native` 的 PostgreSQL：PostgreSQL 為每個資料列保存的提交時間（`pg_xact_commit_timestamp(xmin)`），由數據來源本身的驅動程式在建構副本時讀取。PostgreSQL 只在 `track_commit_timestamp = on` 時保存它。啟用它便可在原生訊號下取得數據來源時間；沒有它時 `source_committed_at` 為空。開啟或關閉該設定會重建副本。
+- Debezium：每個變更事件所攜帶的資料庫提交時間（`source.ts_ms`）。由副本的完整建構複製的資料列沒有變更事件，所以它的 `source_committed_at` 為空，直到該資料列下次變更，除非數據來源是開啟了提交時間戳的 PostgreSQL（見下一項）。
+- 使用 `native` 變更訊號的 PostgreSQL：PostgreSQL 為每個資料列保存的提交時間（`pg_xact_commit_timestamp(xmin)`），在副本建構時由數據來源自己的驅動程式讀取。PostgreSQL 只有在 `track_commit_timestamp = on` 時才保存它。請開啟它以在 native 訊號上取得來源時間；沒有它，`source_committed_at` 為空。開啟或關閉該設定會重建副本。
 
-沒有 Debezium 封裝的 Kafka 主題不攜帶提交時間。
+沒有 Debezium 信封的 Kafka 主題不帶提交時間。
 
-### 按行事曆建置嘅檢視 {: #views-on-a-calendar }
+### 依日曆的檢視 {: #views-on-a-calendar }
 
-具體化檢視可以由行事曆攞到佢嘅排程：佢喺行事曆畀佢嘅每個窗口（一個營業日、一星期、一個月、一季或一年）結束時建置，保留歷史嘅檢視會用嗰個結束時間為每個版本加上時間戳記。設定檔喺 `calendars:` 下宣告佢嘅行事曆：
+具體化檢視可以從日曆取得其排程：它在日曆給它的每個視窗結束時建構（營業日、週、月、季或年），而保留歷史的檢視會以該結束時間標記每個版本。設定在 `calendars:` 之下宣告其日曆：
 
 ```yaml
 calendars:
@@ -1111,8 +1165,9 @@ tables:
 | GraphQL (`/data/graphql`, Arrow Flight) | 在操作上使用 `@cached`，可選 `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | 在語句中加入註解行 `-- @provisa cache=true` 或 `-- @provisa cache_ttl=60` |
 | Cypher（`/data/cypher`、Neo4j Query API、Bolt、Arrow Flight） | 在查詢中加入註解行 `// @provisa cache=true` 或 `// @provisa cache_ttl=60` |
+| SPARQL（`/data/sparql`） | 在查詢中加入註解行 `# @provisa cache=true` 或 `# @provisa cache_ttl=60` |
 | gRPC（以及 HTTP gRPC 代理） | 呼叫元數據（代理上為請求標頭）`x-provisa-cache: true` 或 `x-provisa-cache-ttl: 60` |
-| REST、JSON:API，以及作為文字中提示的替代方式：HTTP 上的 GraphQL、`/data/cypher`、Neo4j Query API | 請求標頭 `Cache-Control: max-age=60`（或 `max-stale=60`），或 `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST、JSON:API，以及作為文字中提示的替代方式：HTTP 上的 GraphQL、`/data/cypher`、`/data/sparql`、Neo4j Query API | 請求標頭 `Cache-Control: max-age=60`（或 `max-stale=60`），或 `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 非整數的 `ttl` 會令請求失敗。在文字中和請求標頭中，或在兩個請求標頭中兩次聲明選擇啟用且值不同的請求，會以 `400` 失敗；不會偏向任何一個。`Cache-Control: no-cache` 或 `no-store` 表示不快取，與沒有請求標頭相同。
 
@@ -1338,11 +1393,11 @@ mutation {
 }
 ```
 
-在 PostgreSQL 中編譯成 `SELECT DISTINCT ON (region) ...`。 對非 PG 方言則使用視窗函式的替代做法。
+在 PostgreSQL 中編譯成 `SELECT DISTINCT ON (region) ...`。在沒有 `DISTINCT ON` 的方言上，Provisa 以視窗函式寫出相同的結果，這是 PostgreSQL 行為的 polyfill。[Polyfill 頁面](conformance/polyfill/index.md)列出每個引擎的 polyfill。
 
 ## 寫入授權的預設 {: #write-grant-presets }
 
-寫入授權在插入和更新時自行設定欄位。預設在授權的 `presets` 清單中宣告，按角色和操作區分。
+寫入限制在插入和更新時自行設定欄位。預設在授權的 `presets` 清單中宣告，按角色和操作區分。
 
 ```yaml
 tables:
@@ -1375,31 +1430,44 @@ tables:
 
 ## 繼承角色 {: #inherited-roles }
 
-角色可透過 `parent_role_id` 從一個父角色繼承。 繼承鏈在啟動時被攤平。 子角色持有其祖先的能力與網域存取權的聯集；授予祖先的欄位、指標、函數或 webhook 亦授予子角色；祖先的 RLS 規則按資料表套用於子角色，最近的角色優先，子角色本身對某資料表的規則會取代父角色的規則。
+權利與角色清單的繼承方式不同。
+
+| | 子角色得到 |
+|---|---|
+| **權利**（能力、網域、區域） | 子角色被賦予的內容，收窄到其父角色所持有的範圍 |
+| **角色清單**（欄位限制，以及指標、函式或 webhook 所指名的角色） | 每個指名了父角色的清單，除了指名子角色的清單之外，也都接納該子角色 |
+
+角色在 `parents` 中依序指名它所繼承的角色。角色所持有的，是它被賦予的內容，收窄到其父角色所持內容的聯集。沒有父角色的角色，恰好持有賦予它的內容。父角色的收窄會到達它之下的每個子角色和孫角色。`"*"` 代表每個數據網域：持有 `"*"` 的父角色接受子角色所列的任何網域，而列出 `"*"` 的子角色到達其父角色所到達的範圍。列出某個網域的父角色，也持有網域樹中它之下的網域。
+
+子角色只讀取其父角色可以讀取的資料列。子角色的資料列述詞是子角色自己的規則，AND 上各父角色規則的 OR。沒有資料列規則的父角色允許每一列。當子角色沒有自己的資料列規則時，子角色在其父角色合併的規則下讀取。結果是每個角色、權利和資料表各一個簡單述詞。
+
+Provisa 附帶標準角色（`viewer`、`analyst`、`data_writer`、`developer`、`modeler`、`data_product_owner`、`data_steward`、`security_admin`、`dq_steward`、`source_admin`、`member_admin`、`org_operator`、`org_admin`、`platform_admin`，以及供 Try it Out 訪客使用的 `sandbox`）。[存取模型](access-model.md#capabilities)列出每一個所新增的內容。它們屬於 Provisa，不能被編輯或在設定檔中宣告；請用你自己的角色來擴充，在 `parents` 中指名它。
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-支援多層繼承。 子角色明確設定的 capabilities 與 domain_access 會與父角色的合併。 父角色必須是已存在的角色，不能是角色本身，也不能構成循環；每一種情況都會在儲存時被拒絕。
+每個父角色都必須是已存在的角色，只能指名一次，不能是角色本身，也不能構成循環；每一種情況都在儲存時被拒絕。
 
 ## 排程觸發器 {: #scheduled-triggers }
 
@@ -1523,6 +1591,39 @@ db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 
 Provisa 從端點 URL 的配置選擇 OTLP/HTTP 或 OTLP/gRPC。 以 `http://` 或 `https://` 開頭的 URL 使用 OTLP/HTTP，並自動附加 `/v1/traces`、`/v1/metrics` 與 `/v1/logs`。 其他任何配置皆使用 OTLP/gRPC 並帶 `insecure=True`。
 
+### 把遙測送到你自己的提供者 {: #sending-telemetry-to-your-own-provider }
+
+你可以把 Provisa 的遙測送到 Datadog、Honeycomb、Grafana Cloud 或任何其他支援 OTLP 的提供者，同時保留 Provisa 自己的追蹤資料表。哪種設定可行，取決於你的聯邦引擎如何取得它的追蹤資料列。
+
+每個 span 也會進入一個不依賴任何匯出器的行程內緩衝區。Admin > Observability 上的近期追蹤清單讀取該緩衝區，所以無論 `endpoint` 是甚麼，甚至沒有，它都能運作。
+
+ops 的 `traces` 資料表是 `queries` 報表按 `trace_id` 聯結以取得階段計時、路由、引擎和快取結果的記錄。有兩條路徑填入它：
+
+- **帶有 `otel` 目錄的引擎（Trino）。** 資料列只經由 Provisa 的 OpenTelemetry collector 到達。它的 `otlphttp/parquet` 匯出器寫出 Parquet，壓實作業再把它載入 Iceberg。請把 `observability.endpoint` 保持在該 collector 上，並把你的提供者作為另一個匯出器加到 collector 的管線中。如果你把 `endpoint` 直接指向提供者，collector 就看不到這些 span。`traces` 資料表停止被填入，`queries` 報表也失去它的追蹤聯結。
+- **原生引擎（DuckDB）。** 無論 `endpoint` 是甚麼，Provisa 都自行寫入 `traces` 資料列。你可以把 `endpoint` 指向你的提供者。如果你改為運行 `otlp2sql` 接收器（見[部署](deployment.md#telemetry-backend-otlp2sql)），`endpoint` 必須保持在該接收器上。
+
+要把提供者加到 collector，請在 `observability/otel-collector-config.yaml` 中再定義一個匯出器，並把它列入 `traces` 管線中 `otlphttp/parquet` 的旁邊：
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+在 collector 的環境中設定 `YOUR_PROVIDER_API_KEY` 並重新啟動 collector。`traces` 管線運行 `filter/parquet_traces` 處理器，所以你的提供者收到與 `traces` 資料表相同的 span：Provisa 自己的，不含控制平面的資料庫語句 span。若要送出 collector 收到的一切，請加入第二條管線，例如 `traces/provider`，它有 `otlp` 接收器、`batch` 處理器，以及只有提供者匯出器。
+
+當設定了端點而 `traces` 資料表十分鐘沒有收到任何資料列時，Admin > Observability 會發出警告。如果 Provisa 一直閒置，這是預期的。否則，請檢查端點是否是 Provisa 的 collector。
+
 ## 聯邦引擎 {: #federation-engine }
 
 設定聯邦引擎是可選的。預設是 `duckdb`：零設定、程序內執行、毋須外部服務。需要 MPP 規模，或想重用現有數據倉庫時，再選擇其他引擎。
@@ -1605,7 +1706,7 @@ PROVISA_ENGINE=duckdb   # or omit — this is the default
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 具體化儲存區預設為 `TENANT_DATABASE_URL`。
@@ -1668,13 +1769,28 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+這些資料庫中，有些需要基礎安裝所沒有的 SQLAlchemy 方言和驅動程式。每個都以以其引擎鍵命名的 pip extra 提供，`all-drivers` 安裝全部：
+
+| 引擎鍵 | 安裝 | `PROVISA_ENGINE_URL` 範例 |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+Firebird 還需要主機上有 Firebird 用戶端程式庫。如果所選鍵的 extra 缺失，建構引擎會失敗，錯誤指出要運行的命令，例如 `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`。管理 UI 中的聯邦引擎清單把該鍵顯示為不可用，並附上同樣的提示。
+
 具體化儲存區預設為 `TENANT_DATABASE_URL`。
 
 ### 具體化儲存區 {: #materialization-store }
 
 當某個數據來源無法即時附加（所選引擎沒有對應的 ATTACH 連接器）時，它會落地到該引擎的具體化儲存區。解析順序：明確的 `PROVISA_MATERIALIZE_URL` → 引擎宣告的預設值 → 直接報錯（不會悄悄退回）。
 
-DuckDB 宣告其內嵌檔案（`~/.provisa/materialize.duckdb`）為預設值。其他所有引擎皆預設為 `TENANT_DATABASE_URL`（PostgreSQL）。任一引擎都可用 `PROVISA_MATERIALIZE_URL` 覆寫。
+`pg` 引擎的儲存區就是它所在運行的資料庫。其他引擎宣告各自的預設值，最常見的是 `TENANT_DATABASE_URL`（PostgreSQL）。除 `pg` 之外的任何引擎都可以用 `PROVISA_MATERIALIZE_URL` 覆寫。在 `pg` 上，指名任何其他資料庫的儲存區會令伺服器在啟動時停止。
 
 儲存區決定複本的索引對聯結起什麼作用：PostgreSQL 儲存區會為複本建立索引，在其中執行 SQL 的引擎會讀取這些索引；而 DuckDB 則在每條語句的複本拷貝之上聯結其內嵌檔案中的複本。請參閱 [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it)。
 
@@ -1766,8 +1882,10 @@ sources:
 | `PROVISA_MTLS_BIND_PRINCIPAL` | `false` | 要求憑證的一般名稱等於進行驗證的使用者名稱 |
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | 以逗號分隔、獲准從瀏覽器開啟 Bolt WebSocket 的站台；未設定則拒絕每一個瀏覽器來源 |
 | `PROVISA_EXTRAS` | `firebase,vector` | 烘焙進應用程式映像的 pyproject extras；`scripts/provisa` 由 `~/.provisa/config.yaml` 中的 `dq_checker` 推導 |
+| `HF_ENDPOINT` | `https://huggingface.co` | 本機嵌入模型下載所用的 Hugging Face hub；在沒有儲存值時設定 `embedding.hub_endpoint`。見[執行階段設定](admin.md#runtime-settings) |
 | `PROVISA_DQ_CHECKER` | `none` | 僅供安裝程式使用：`none`/`soda`/`gx`，由 `first-launch.sh` 在非互動模式下讀取，並以 `dq_checker` 寫入 `config.yaml` |
-| `ANTHROPIC_API_KEY` | — | Claude API 金鑰（探索） |
+| `ANTHROPIC_API_KEY` | — | Anthropic 金鑰，僅在單一組織的安裝上、組織沒有儲存金鑰時使用。其他供應商的變數：[AI 金鑰從哪裏來](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`、`OPENAI_CUSTOM_HEADERS` | — | 在 `multitenancy: true` 時請保持未設定。供應商的 SDK 在每次呼叫時都會送出這些標頭，所以只要設定了其中任何一個，經由該 SDK 的每次呼叫都會以 `ai.server_environment_sets` 被拒絕 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | 覆寫 `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | 覆寫 `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | 覆寫 `observability.log_level` |

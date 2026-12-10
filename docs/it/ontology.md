@@ -32,6 +32,16 @@ Una chiave esterna funziona allo stesso modo. Ogni colonna del lato «molti» di
 
 Provisa colloca i riferimenti di chiave solo per derivazione, ogni volta che una tabella si sincronizza, una relazione cambia o cambia la classe di una tabella. Non potete spostare una colonna di chiave a mano, e il rifiuto nomina la colonna, la sua tabella e la sua classe. Ancorate una tabella su un altro termine e le sue chiavi seguono subito.
 
+### Colonne identificatore che una classe rivendica {: #identifier-columns-a-class-claims }
+
+Una colonna con il tag identificatore designa un'istanza senza essere una chiave dichiarata. `pets.name` ne è un esempio: il nome di un animale identifica un animale, anche se due animali possono condividerlo. Quando una colonna con tag non è né una chiave né una chiave esterna, qualsiasi classe può rivendicarla, da qualsiasi tabella.
+
+Dove finisce, determina che cosa è. In una delle tabelle della classe stessa, la colonna rivendicata è un identificatore della classe. In qualsiasi altra tabella è un riferimento alla classe: `visits.pet_name`, rivendicata da `pet`, dice a quale animale si riferisce una visita. Il modulo di modifica etichetta ciascuna come **Identificatore** o **Riferimento identificatore**.
+
+Per rivendicarne una, aprite la classe nel modulo di modifica e sceglietela sotto **Rivendica colonne identificatore**, che offre solo colonne con il tag identificatore. **Sposta su termine** accanto a una colonna identificatore offre solo classi. Spostare su una classe una colonna di valore senza tag viene rifiutato, indicando la classe e le sue tabelle.
+
+Rimuovete il tag identificatore e la colonna lascia la classe. Una proprietà può allora contenerla.
+
 ### La stessa entità in più tabelle {: #the-same-entity-in-several-tables }
 
 Le istanze di tabelle diverse sono distinte per impostazione predefinita. Provisa deriva automaticamente la stessa entità per qualsiasi relazione che sia uno a uno, diretta, di tipo identità, ancorata alla stessa classe a entrambe le estremità e unita su una chiave di ciascuna tabella. Voi confermate il tipo; il fatto di stessa entità ne consegue.
@@ -51,6 +61,13 @@ Un'entità è **aperta** per impostazione predefinita: le righe di qualsiasi fon
 Un ancoraggio assume un ruolo: nome, identificatore, surrogato o attributo. Un ancoraggio di identificatore assume anche un tipo, come `lei` o `email_address`. I valori di uno stesso tipo corrispondono esattamente tra le fonti. Scelga un tipo noto, oppure ne digiti uno nuovo per crearlo. Una colonna intera accetta solo un tipo di codice numerico.
 
 Una colonna che è una chiave esterna verso la riga dell'hub della stessa entità non assume alcun ruolo. La pagina dell'entità la elenca come riferimento, tramite la relazione che porta la chiave.
+
+### Colonne alias {: #alias-columns }
+
+Un ancoraggio alias contiene altri nomi del nome nella stessa riga. Ogni alias viene normalizzato dalle regole di nome dell'entità e confrontato come un nome.
+
+- Una colonna di array di testo viene letta come elenco: ogni elemento è un alias.
+- Una colonna di testo accetta un separatore facoltativo. Ogni valore viene diviso su quel testo esatto, ogni parte viene ripulita dagli spazi e le parti vuote vengono scartate. Senza separatore, ogni valore è un alias.
 
 ### Impostazioni dell'entità {: #entity-settings }
 
@@ -407,7 +424,7 @@ Gli archi di relazione si pubblicano solo quando si pubblicano entrambi i termin
 
 ### Escludere un termine dall'esportazione {: #excluding-a-term-from-export }
 
-Alcune colonne portano infrastruttura, come identificativi di batch ETL, versioni di riga e timestamp di ingestione. Un termine ricavato da una colonna del genere può avere una definizione esatta e tuttavia non essere vocabolario di business. Il controllo **Escludi dall'esportazione dei metadati** trattiene il termine, e ogni arco di relazione che termina su di esso, dai cataloghi in cui Provisa pubblica. Le colonne stesse si esportano comunque come asset.
+Alcune colonne portano dati di servizio della pipeline, come identificativi di batch ETL, versioni di riga e timestamp di ingestione. Un termine ricavato da una colonna del genere può avere una definizione esatta e tuttavia non essere vocabolario di business. Il controllo **Escludi dall'esportazione dei metadati** trattiene il termine, e ogni arco di relazione che termina su di esso, dai cataloghi in cui Provisa pubblica. Le colonne stesse si esportano comunque come asset.
 
 Ciò che conta è se il business usa la parola. Un identificativo di batch ETL ha un significato chiaro che appartiene all'ontologia per gli ingegneri, ma non a un catalogo di business accanto a `customer` e `revenue`.
 
@@ -429,7 +446,7 @@ Approvare, ritirare e legare un termine cambiano ciascuno ciò che raggiunge i d
 
 - **Rinominate** il termine per cambiarne la formulazione senza spostarne le colonne. Il nome di un termine deve essere univoco all'interno di ciascuno dei suoi domini; creare o rinominare un termine viene rifiutato solo quando un altro termine con lo stesso nome appartiene già a uno dei suoi domini. Due termini possono portare lo stesso nome quando appartengono a domini diversi.
 - **Aggiungete una definizione** scrivendola, oppure fate clic sul pulsante della bozza IA per generare un punto di partenza. All'assistente vengono date la descrizione e il tipo di ogni colonna legata, il nome e la descrizione della sua tabella, e alcuni valori di esempio letti come voi attraverso il percorso governato, con maschere e oscuramento applicati e nessuno per una colonna sensibile. Gli vengono date anche le definizioni dei termini correlati che ne hanno una. La bozza definisce il concetto di business, non la colonna, e non viene salvata finché non salvate il modulo. Dove la tabella di una colonna legata non può essere letta per i campioni, perché la sua origine non è raggiungibile o il vostro ruolo non può leggerla, l'assistente scrive la bozza senza i campioni di quella tabella e nomina le tabelle che non ne hanno dati.
-- **Rivendicate colonne** per spostare colonne da altri termini su questo, oppure scegliete **Sposta su termine** accanto a una delle sue colonne. Ogni colonna appartiene a un termine. Le colonne di chiave seguono la loro classe e non possono essere spostate.
+- **Rivendicate colonne** per spostare colonne da altri termini su questo, oppure scegliete **Sposta su termine** accanto a una delle sue colonne. Ogni colonna appartiene a un termine. Le colonne di chiave seguono la loro classe e non possono essere spostate. Una classe rivendica invece le colonne con tag identificatore, sotto **Rivendica colonne identificatore**, come descrive [Colonne identificatore che una classe rivendica](#identifier-columns-a-class-claims).
 - **Ancorate tabelle** su una classe, oppure rimuovetele.
 - **Marcate la PII** su una proprietà.
 - **Aggiungete una relazione**, scegliendone il tipo. Cambiate sul posto il tipo di un arco esistente invece di eliminarlo e aggiungerlo di nuovo.

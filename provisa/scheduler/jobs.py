@@ -102,10 +102,14 @@ async def _execute_sql(  # REQ-1003, REQ-1004
             # The node's own work: the trigger's role with the node's region derived role.
             role = service_acting_role(state, role)
             if call is not None:
+                from provisa.pgwire.client_statement import ClientStatement
                 from provisa.pgwire.function_call import maybe_invoke_registered_function
 
-                # One registered command, through the command executor as the trigger's role.
-                result = await maybe_invoke_registered_function(rendered, role, state)
+                # One registered command, through the command executor as the trigger's role
+                # (REQ-913: the trigger's statement, read once here).
+                result = await maybe_invoke_registered_function(
+                    ClientStatement(rendered), role, state
+                )
                 if result is None:
                     raise TriggerSqlRefused(
                         f"trigger {trigger_id!r}: {call.name!r} is no command role {role!r} "

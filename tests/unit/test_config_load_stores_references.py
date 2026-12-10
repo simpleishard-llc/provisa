@@ -13,6 +13,7 @@ control plane is copied between environments, exported, and read by the admin AP
 from __future__ import annotations
 
 import contextlib
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -65,6 +66,19 @@ _SPEC = {
         }
     },
 }
+
+
+@pytest.fixture(autouse=True)
+def launched(monkeypatch, control_plane):
+    """The process state a launch holds before it loads a configuration (``startup_seed`` binds
+    the platform database, ``app._load_and_build`` the deployment's settings): a load writes each
+    declared built-in source's code in this organisation's context (REQ-2267), which reads the
+    organisation's package registries from the platform database."""
+    from provisa.api.app import state
+    from provisa.core.models import GraphQLRemoteConfig
+
+    monkeypatch.setattr(state, "admin_db", control_plane.platform)
+    monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
 
 
 @pytest.fixture

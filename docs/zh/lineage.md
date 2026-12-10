@@ -168,8 +168,7 @@ GET /admin/lineage/federation?focus=orders.id&direction=downstream&depth=3
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | 从 `focus` 出发的遍历方向 |
 | `depth` | 整数 | 无上限 | 距 `focus` 的最大跳数 |
 
-响应结构与语句图相同，另加一个 `cycles` 字段
-：
+响应结构与语句图相同，另加一个 `cycles` 字段：
 
 ```json
 {
@@ -211,7 +210,7 @@ ORDER BY refreshed_at
 
 ## 视图当时的样子，以及当时记录的样子 {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-普通读取返回当前状态。视图的两个参数写在语句提到它的地方，用于读取它的过去：
+如果视图把其数据源的列映射为 `business_key`、`valid_time` 和 `recorded_time`，它会保留其持有的每个版本：每次刷新都只追加，任何版本都不会被改写，无论使用哪种存储。普通读取返回当前状态。视图的两个参数写在语句提到它的地方，用于读取它的过去：
 
 - `as_of` 在某个时间或某个范围内读取视图：`"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`。
 - `as_recorded` 按 Provisa 在某个时间的记录读取它。在该时间之后记录的版本被排除，因此之后记录的更正不会改变对过去的重放。

@@ -11,7 +11,7 @@
 """The Cypher conformance job's scripts (REQ-2167): the openCypher TCK's features read and run
 against a Cypher endpoint, the report, and a conformance page filled from an artifact."""
 
-# Requirements: REQ-2167
+# Requirements: REQ-2167, REQ-2060
 
 from __future__ import annotations
 
@@ -1433,3 +1433,33 @@ def test_the_tck_session_user_holds_the_role_its_bolt_sessions_act_as(monkeypatc
         held_module.sign_in_roles(SimpleNamespace(auth_config=auth), identity, None)
     )
     assert (acts_as, may_name) == (bolt.EMPTY_ROLE, [bolt.EMPTY_ROLE])
+
+
+def test_the_fixture_model_is_put_acting_as_platform_admin(monkeypatch):
+    # REQ-2060: a held control-plane role acts only when the request names it, and PUT
+    # /admin/config is a deployment-settings edit; the instance's administrator names it.
+    sent = []
+
+    class _Answer:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+        def read(self):
+            return b"{}"
+
+    def urlopen(request, timeout):
+        sent.append(request)
+        return _Answer()
+
+    monkeypatch.setattr(procedures.urllib.request, "urlopen", urlopen)
+    monkeypatch.setitem(procedures._MODEL, "base", "http://api")
+    monkeypatch.setitem(procedures._MODEL, "authorization", "Basic x")
+    procedures._put("x: 1")
+    (request,) = sent
+    assert request.get_method() == "PUT"
+    assert request.full_url == "http://api/admin/config"
+    assert request.get_header("X-provisa-role") == "platform_admin"
+    assert request.get_header("Authorization") == "Basic x"

@@ -26,6 +26,7 @@ import pytest
 
 from provisa.api.mcp import tool_commands
 from provisa.executor.result import QueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 
 #: The data-change tools and the command each calls (docs/arch/mcp-tool-commands.md, job 4).
@@ -185,7 +186,7 @@ def state():
 async def _sql(sql: str, role: str, state) -> list[dict] | None:
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
-    result = await maybe_invoke_registered_function(sql, role, state)
+    result = await maybe_invoke_registered_function(ClientStatement(sql), role, state)
     if result is None:
         return None
     return [dict(zip(result.column_names, row)) for row in result.rows]
