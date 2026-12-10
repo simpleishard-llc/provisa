@@ -252,6 +252,10 @@ class _Conn:
     async def upsert(self, table, values, **_):
         self.rows.append(values)
 
+    async def execute_core(self, _statement):
+        # The source's stored mapping: a new source has none.
+        return SimpleNamespace(fetchone=lambda: None)
+
 
 @pytest.fixture
 def plane(monkeypatch):
@@ -271,13 +275,26 @@ def plane(monkeypatch):
     async def as_given(_conn, values):
         return values
 
+    vault: dict[str, str] = {}
+    recorded: list[dict] = []
+
+    async def put_in_request_org(name, value, *, description, actor=None):
+        vault[name] = value
+        return f"${{secret:{name}}}"
+
+    async def record_code(source_id, source_type, mapping, path=None, *, base_url):
+        recorded.append({"source_id": source_id, "mapping": dict(mapping), "path": path})
+        return None
+
     state = SimpleNamespace(
         model_db=SimpleNamespace(acquire=acquire), graphql_remote_sources={}, multitenancy=False
     )
     monkeypatch.setattr(app, "state", state)
     monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
     monkeypatch.setattr(source_repo, "owned_if_reconnected", as_given)
-    return SimpleNamespace(state=state, conn=conn)
+    monkeypatch.setattr("provisa.core.secrets_store.put_in_request_org", put_in_request_org)
+    monkeypatch.setattr("provisa.api.admin._code_source_registration.record_code", record_code)
+    return SimpleNamespace(state=state, conn=conn, vault=vault, recorded=recorded)
 
 
 def _add_request(**over):
@@ -312,7 +329,16 @@ async def test_adding_a_shopify_source_checks_the_token_at_the_store_and_registe
     assert reg["setup"] == {"store": "acme", "api_version": SHOPIFY_API_VERSION}
     assert reg["error_policy"] is SHOPIFY.error_policy
     (row,) = plane.conn.rows
-    assert row["path"] == STORE_URL and row["password_ref"] == "shpat_x"
+    # REQ-2267 (amended 2026-12-09): the token entered goes to the org's vault; the source
+    # holds its reference, and its code is recorded at save from the brand's shipped schema.
+    reference = "${secret:SOURCE_MY_SHOP_CREDENTIAL}"
+    assert plane.vault == {"SOURCE_MY_SHOP_CREDENTIAL": "shpat_x"}
+    assert row["path"] == STORE_URL and row["password_ref"] == reference
+    (code,) = plane.recorded
+    assert code["source_id"] == "my-shop" and code["path"] == STORE_URL
+    assert code["mapping"]["brand"] == "shopify"
+    assert code["mapping"]["auth"]["token"] == reference
+    assert row["mapping"] == code["mapping"]
     assert row["federation_hints"] == {
         "namespace": "shopify",
         "auth_type": "header",
@@ -350,6 +376,7 @@ async def test_a_token_the_store_rejects_is_not_added(plane):
         await _register_branded_source(None, _add_request())  # type: ignore[arg-type]
     assert refused.value.code == "graphql_remote.credential_rejected"
     assert not plane.conn.rows and "my-shop" not in plane.state.graphql_remote_sources
+    assert not plane.vault and not plane.recorded
 
 
 async def test_the_token_comes_back_in_shopifys_header_after_a_restart(monkeypatch):
