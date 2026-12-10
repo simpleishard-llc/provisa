@@ -17,7 +17,8 @@ import type { Page } from "@playwright/test";
  * Nothing is stubbed. The e2e config registers the PetStore/Shelter tables, and
  * table registration derives glossary terms from column names via normalize_term
  * (provisa/core/glossary.py): employee_id → "employee", species → "species",
- * breed_name → "breed" (a thing's name folds onto the thing, REQ-1387 amended 2026-12-01). Those
+ * breed_name → "animal breed" (a thing's name folds onto the thing, REQ-1387 amended 2026-12-01:
+ * breed_name refers to the animal breeds table, whose Class the config grounds as "animal breed"). Those
  * rooted terms are guaranteed present before any
  * test runs, because global-setup waits for the schema rebuild.
  *
@@ -35,7 +36,7 @@ import type { Page } from "@playwright/test";
 // Rooted terms derived from the seeded model's columns.
 const DERIVED_EMPLOYEE = "employee"; // employee_id
 const DERIVED_SPECIES = "species"; // species
-const DERIVED_BREED_NAME = "breed"; // breed_name
+const DERIVED_BREED_NAME = "animal breed"; // breed_name, a name of the animal breed it refers to
 
 const RENAMED_EMPLOYEE = "workforce member";
 const EMPLOYEE_DEFINITION = "A person employed by the shelter to care for animals.";
@@ -101,9 +102,9 @@ test.describe("REQ-1387 glossary curation", () => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");
-    // species (Breeds.species) and breed (EmployeeAssignments.breed_name) are
+    // species (Breeds.species) and animal breed (EmployeeAssignments.breed_name) are
     // stable across this spec; employee may carry the renamed name on a retry.
-    await searchTerms(page, `${DERIVED_SPECIES} or ${DERIVED_BREED_NAME}`);
+    await searchTerms(page, `${DERIVED_SPECIES} or "${DERIVED_BREED_NAME}"`);
     await expect(list.getByText(DERIVED_SPECIES, { exact: true })).toBeVisible();
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();
 
@@ -116,7 +117,7 @@ test.describe("REQ-1387 glossary curation", () => {
     await openGlossary(page);
 
     const list = page.getByTestId("glossary-list");
-    await searchTerms(page, `${DERIVED_SPECIES} or ${DERIVED_BREED_NAME}`);
+    await searchTerms(page, `${DERIVED_SPECIES} or "${DERIVED_BREED_NAME}"`);
     await expect(list.getByText(DERIVED_BREED_NAME, { exact: true })).toBeVisible();
 
     await searchTerms(page, DERIVED_SPECIES);

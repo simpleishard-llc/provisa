@@ -21,15 +21,42 @@
     "domains": {
       "type": "IN_DOMAIN",
       "label": "Meta:Domains"
+    },
+    "properties": {
+      "Ontology:Terms": ["id", "name", "term_domains"],
+      "Meta:TableColumns": ["column_key", "table_id", "column_name"],
+      "Meta:RegisteredTables": ["id", "table_name", "domain_id", "class_term_id"],
+      "Meta:DataProducts": ["id", "name", "domain_id"],
+      "Meta:Domains": ["id"]
     }
   },
   "graphSchema": {
     "node_labels": [
-      { "label": "Meta:TableColumns", "table_id": 9 },
-      { "label": "Meta:RegisteredTables", "table_id": 8 },
-      { "label": "Meta:DataProducts", "table_id": 7 },
-      { "label": "Meta:Domains", "table_id": 6 },
-      { "label": "Ontology:Terms", "table_id": 41 }
+      {
+        "label": "Meta:TableColumns",
+        "table_id": 9,
+        "properties": ["column_key", "table_id", "column_name"]
+      },
+      {
+        "label": "Meta:RegisteredTables",
+        "table_id": 8,
+        "properties": ["id", "table_name", "domain_id", "class_term_id"]
+      },
+      {
+        "label": "Meta:DataProducts",
+        "table_id": 7,
+        "properties": ["id", "name", "domain_id"]
+      },
+      {
+        "label": "Meta:Domains",
+        "table_id": 6,
+        "properties": ["id"]
+      },
+      {
+        "label": "Ontology:Terms",
+        "table_id": 41,
+        "properties": ["id", "name", "term_domains"]
+      }
     ],
     "relationship_types": [
       {
