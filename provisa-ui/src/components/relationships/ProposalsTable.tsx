@@ -126,6 +126,13 @@ const UNMEASURED_RULE_KEY: Record<DiscoveryKind, string> = {
   semantics: "proposalsTable.measure.modelScore",
 };
 
+/** REQ-1586: the rule that found both legs of a junction suggestion. */
+const JUNCTION_RULE_KEY: Record<DiscoveryKind, string> = {
+  foreign_keys: "proposalsTable.measure.junction.foreign_keys",
+  key_names: "proposalsTable.measure.junction.key_names",
+  semantics: "proposalsTable.measure.junction.semantics",
+};
+
 export function ProposalsTable({
   state,
   tableDomainById,
@@ -192,8 +199,6 @@ export function ProposalsTable({
   // dimension's name must be among them.
   const note = (p: RunProposal) =>
     [
-      // REQ-1586: a junction suggestion names the junction its two ends are joined through.
-      p.via ? t("proposalsTable.through", { table: tableNameById[p.via.table_id] }) : "",
       p.dimension
         ? t(
             p.dimension.reused ? "proposalsTable.dimensionJoined" : "proposalsTable.dimensionMade",
@@ -215,11 +220,31 @@ export function ProposalsTable({
     ]
       .filter(Boolean)
       .join(" ");
+  // REQ-1586: a junction suggestion is two legs, each a junction column joining one end; its
+  // Measured names both and the rule that found them, and reads its stored cardinality
+  // (VIA_CARDINALITY) as each source row reaching many targets through the junction.
+  const junctionLines = (p: RunProposal) => {
+    if (!p.via || p.source_table_id === null || p.target_table_id === null) return [];
+    const via = tableNameById[p.via.table_id];
+    const source = tableNameById[p.source_table_id];
+    const target = tableNameById[p.target_table_id];
+    return [
+      t(JUNCTION_RULE_KEY[p.kind], {
+        table: via,
+        sourceLeg: `${p.via.source_column} -> ${source}.${p.source_column}`,
+        targetLeg: `${p.via.target_column} -> ${target}.${p.target_column}`,
+      }),
+      t("proposalsTable.measure.junction.reach", { source, target, table: via }),
+    ];
+  };
   const measured = (p: RunProposal) =>
-    [
-      ...(p.measure ? measureLines(p.measure, t) : []),
-      p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
-    ]
+    (p.via
+      ? junctionLines(p)
+      : [
+          ...(p.measure ? measureLines(p.measure, t) : []),
+          p.source_table_id !== null && !p.measured ? t(UNMEASURED_RULE_KEY[p.kind]) : "",
+        ]
+    )
       .filter(Boolean)
       .join(" ");
   const reasoning = (p: RunProposal) =>
@@ -533,10 +558,17 @@ export function ProposalsTable({
                       {state.edits.get(p.id)?.cardinality ?? p.cardinality ?? ""}
                     </Table.Td>
                     <Table.Td data-testid={`proposal-rel-type-${p.id}`}>
-                      <RelShapeBadge
-                        shape={shapeOf(p)}
-                        table={p.via ? tableNameById[p.via.table_id] : (p.dimension?.name ?? null)}
-                      />
+                      {/* REQ-1586: a junction row names its junction in the cell, not only in
+                          the badge's tip. */}
+                      <Group gap={4} wrap="nowrap">
+                        <RelShapeBadge
+                          shape={shapeOf(p)}
+                          table={
+                            p.via ? tableNameById[p.via.table_id] : (p.dimension?.name ?? null)
+                          }
+                        />
+                        {p.via && <BreakableName name={tableNameById[p.via.table_id]} />}
+                      </Group>
                     </Table.Td>
                     <Table.Td data-testid={`proposal-measure-${p.id}`}>{measured(p)}</Table.Td>
                     <Table.Td>{t(`proposalsTable.kind.${p.kind}`)}</Table.Td>

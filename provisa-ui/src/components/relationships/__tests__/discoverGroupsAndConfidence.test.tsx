@@ -119,29 +119,66 @@ describe("proposals table", () => {
 
 describe("a junction suggestion", () => {
   // REQ-1586: a discovery run that finds both legs of a junction proposes the combined
-  // relationship as one suggestion; its row names the junction its two ends are joined through.
+  // relationship as one suggestion. Its row says what it is: the Rel type cell names the junction
+  // without hovering, and Measured names the two legs and the rule that found them, and reads the
+  // stored one-to-many (VIA_CARDINALITY) as each source row reaching many targets through it.
+  const junction: RunProposal = {
+    ...proposal,
+    kind: "key_names",
+    source_column: "id",
+    target_column: "name",
+    cardinality: "one-to-many",
+    score: null,
+    confidence: 1,
+    reasoning: null,
+    via: { table_id: 30, source_column: "employee_id", target_column: "breed_name" },
+  };
   const render = (p: RunProposal) =>
     renderWithProviders(
       <ProposalsTable
         state={{ ...state, proposals: [p], shown: [p] }}
-        tableDomainById={{ 10: "sales", 20: "sales", 30: "sales" }}
-        tableNameById={{ 10: "orders", 20: "customers", 30: "order_customers" }}
-        tableColumnsById={{ 10: ["id"], 20: ["id"], 30: ["order_id", "customer_id"] }}
+        tableDomainById={{ 10: "shelter", 20: "shelter", 30: "shelter" }}
+        tableNameById={{ 10: "employees", 20: "animal_breeds", 30: "assignments" }}
+        tableColumnsById={{ 10: ["id"], 20: ["name"], 30: ["employee_id", "breed_name"] }}
         newRun={null}
       />,
     );
 
-  it("names the junction it joins through", () => {
-    render({
-      ...proposal,
-      via: { table_id: 30, source_column: "order_id", target_column: "customer_id" },
-    });
-    expect(screen.getByText(/Through order_customers\./)).toBeInTheDocument();
+  it("names the junction in its Rel type cell, visible without hovering", () => {
+    render(junction);
+    expect(screen.getByTestId("proposal-rel-type-1")).toHaveTextContent(/^jct\s*assignments$/);
   });
 
-  it("names none on an ordinary suggestion", () => {
+  it("names its two legs and their rule in Measured, not the single-pair rule", () => {
+    render(junction);
+    const measured = screen.getByTestId("proposal-measure-1");
+    expect(measured).toHaveTextContent(
+      "Two name matches through assignments: employee_id -> employees.id, " +
+        "breed_name -> animal_breeds.name.",
+    );
+    expect(measured).not.toHaveTextContent("Produced by a matching key name and type");
+  });
+
+  it("names the rule of junctions found from declared foreign keys", () => {
+    render({ ...junction, kind: "foreign_keys" });
+    expect(screen.getByTestId("proposal-measure-1")).toHaveTextContent(
+      "Two declared foreign keys through assignments: employee_id -> employees.id, " +
+        "breed_name -> animal_breeds.name.",
+    );
+  });
+
+  it("keeps its stored cardinality, read as each source row reaching many targets", () => {
+    render(junction);
+    expect(screen.getByTestId("proposal-cardinality-1")).toHaveTextContent(/^one-to-many$/);
+    expect(screen.getByTestId("proposal-measure-1")).toHaveTextContent(
+      "Each employees row reaches many animal_breeds rows through assignments.",
+    );
+  });
+
+  it("names no junction on an ordinary suggestion", () => {
     render(proposal);
-    expect(screen.queryByText(/Through /)).toBeNull();
+    expect(screen.getByTestId("proposal-rel-type-1")).toHaveTextContent(/^fk$/);
+    expect(screen.getByTestId("proposal-measure-1")).not.toHaveTextContent(/through/i);
   });
 });
 
@@ -184,7 +221,7 @@ describe("the Rel type column", () => {
   it("names each row fk, jct or dim, the tip spelling it out", async () => {
     show();
     expect(screen.getByTestId("proposal-rel-type-1")).toHaveTextContent(/^fk$/);
-    expect(screen.getByTestId("proposal-rel-type-2")).toHaveTextContent(/^jct$/);
+    expect(screen.getByTestId("proposal-rel-type-2")).toHaveTextContent(/^jct\s*order_customers$/);
     expect(screen.getByTestId("proposal-rel-type-3")).toHaveTextContent(/^dim$/);
     fireEvent.mouseEnter(within(screen.getByTestId("proposal-rel-type-2")).getByText("jct"));
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
