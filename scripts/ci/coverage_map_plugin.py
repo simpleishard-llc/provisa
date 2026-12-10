@@ -23,12 +23,18 @@ held, so it is atomic without the lock; the lock only matters to the pure-Python
 plugin makes the lock calls no-ops at import, before pytest-cov starts coverage in the
 controller or any xdist worker. It refuses a run that could get another core: the C
 extension missing (the import below fails) or COVERAGE_CORE naming one.
+
+Tracing slows every test, so a pytest-timeout limit that names a hang in the plain run (the
+``--timeout`` option, a ``@pytest.mark.timeout`` mark) is crossed by a healthy test here
+(test_join_guard's 5 s mark, test_role_surface's 300 s). This run multiplies every limit by
+``TIMEOUT_FACTOR``, so a timeout still names a hang. The plain unit run keeps its limits.
 """
 
 from __future__ import annotations
 
 import os
 
+import pytest
 from coverage.collector import Collector
 from coverage.tracer import CTracer  # noqa: F401  without the C tracer coverage would use the Python one
 
@@ -45,3 +51,31 @@ def _no_lock(self: Collector) -> None:
 
 Collector.lock_data = _no_lock  # type: ignore[method-assign]
 Collector.unlock_data = _no_lock  # type: ignore[method-assign]
+
+
+TIMEOUT_FACTOR = 4
+
+
+def _limit(marker: pytest.Mark) -> float | None:
+    """The marker's timeout seconds, None when the marker states none."""
+    if marker.args:
+        return marker.args[0]
+    return marker.kwargs.get("timeout")
+
+
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    """Scale each test's limit by TIMEOUT_FACTOR: its mark's, else the --timeout option's, else the ini's.
+
+    Done per item, not by rewriting the option, because xdist hands the controller's option values
+    to every worker and a rewrite would be scaled again there.
+    """
+    option = config.getoption("timeout")
+    default = option if option is not None else float(config.getini("timeout") or 0)
+    for item in items:
+        marker = item.get_closest_marker("timeout")
+        limit = _limit(marker) if marker is not None else default
+        if not limit:  # no limit, or 0 / None: pytest-timeout's "disabled" stays disabled
+            continue
+        kwargs = {k: v for k, v in marker.kwargs.items() if k != "timeout"} if marker else {}
+        # append=False puts it ahead of the test's own mark, which get_closest_marker reads first.
+        item.add_marker(pytest.mark.timeout(limit * TIMEOUT_FACTOR, **kwargs), append=False)
