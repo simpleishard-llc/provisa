@@ -742,25 +742,60 @@ async def row_locators(
     return {t: tuple(sorted(cs)) for t, cs in out.items()}
 
 
+def _junction_references(rel: dict) -> list[tuple[tuple[int, str], tuple[int, str]]]:
+    """REQ-2281 (amended 2026-12-10): the columns of the junction table ``rel`` routes through, each
+    with the column it references: ``via_source_column`` the relationship's source column, and
+    ``via_target_column`` its target column. Each side is an ordered column list (REQ-1586), its
+    columns paired positionally. Nothing for a relationship with no junction."""
+    if rel["via_table_id"] is None:
+        return []
+    out: list[tuple[tuple[int, str], tuple[int, str]]] = []
+    for via, table_id, columns in (
+        (rel["via_source_column"], rel["source_table_id"], rel["source_column"]),
+        (rel["via_target_column"], rel["target_table_id"], rel["target_column"]),
+    ):
+        if table_id is None or columns is None:
+            # A side with no table column (a function target, REQ-2099) references no table.
+            continue
+        for v, c in zip(via.split(","), columns.split(","), strict=True):
+            out.append(((rel["via_table_id"], v.strip()), (table_id, c.strip())))
+    return out
+
+
 async def foreign_keys(conn: "Connection", rows: list[dict]) -> dict[tuple[int, str], dict]:
     """The groundings of ``rows`` (one entity's groundings) whose column references, through a
     hierarchical or related relationship, a table another of them grounds -- its key (declared or
     inferred) or a grounded column: a foreign key, which references the entity's hub row through that
-    relationship rather than being a source (REQ-2281 amended 2026-12-02). Each with the
+    relationship rather than being a source (REQ-2281 amended 2026-12-02). REQ-2281 (amended
+    2026-12-10): a column of a junction table a relationship routes through (``via_source_column``
+    or ``via_target_column``) is a foreign key to the table on its side. Each with the
     relationship and the column it references."""
+    from provisa.core.repositories.relationship_kind import relationships_of_kind
+
     grounded = {(r["table_id"], r["column_name"]): r for r in rows}
     names = {r["table_id"]: r["table_name"] for r in rows}
     keys = await table_keys(conn, sorted(names))
+    references: list[tuple[str, tuple[int, str], tuple[int, str]]] = [
+        (
+            rel["id"],
+            (rel["source_table_id"], rel["source_column"]),
+            (rel["target_table_id"], rel["target_column"]),
+        )
+        for rel in await _column_relationships(conn, *EDGE_KINDS)
+    ]
+    references.extend(
+        (rel["id"], column, referenced)
+        for rel in await relationships_of_kind(conn, *RelationKind)
+        for column, referenced in _junction_references(rel)
+    )
     out: dict[tuple[int, str], dict] = {}
-    for rel in await _column_relationships(conn, *EDGE_KINDS):
-        source = (rel["source_table_id"], rel["source_column"])
-        target = (rel["target_table_id"], rel["target_column"])
+    for rel_id, source, target in references:
         if source == target or source in out or source not in grounded:
             continue
         if target not in grounded and target[1] not in keys.get(target[0], ()):
             continue
         out[source] = {
-            "relationship": rel["id"],
+            "relationship": rel_id,
             "table_name": names[target[0]],
             "column_name": target[1],
         }

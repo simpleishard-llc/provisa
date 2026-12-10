@@ -57,6 +57,8 @@
     "edit": "編集",
     "definitionLabel": "定義",
     "referencesTitle": "参照",
+    "referencedByTitle": "参照元",
+    "referencedVia": "{{relationship}} を介して ({{table_name}}.{{column_name}})",
     "noReferences": "参照はまだありません。",
     "aliasesTitle": "別名",
     "noAliases": "別名はありません。",

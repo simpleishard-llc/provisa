@@ -57,6 +57,8 @@
     "edit": "संपादित करें",
     "definitionLabel": "परिभाषा",
     "referencesTitle": "संदर्भ",
+    "referencedByTitle": "इसके द्वारा संदर्भित",
+    "referencedVia": "{{relationship}} के माध्यम से ({{table_name}}.{{column_name}})",
     "noReferences": "अभी कोई संदर्भ नहीं।",
     "aliasesTitle": "उपनाम",
     "noAliases": "कोई उपनाम नहीं।",

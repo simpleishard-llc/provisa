@@ -12154,5 +12154,7 @@
   "zh/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "zh/yourData.json::yourData.rest": "REST",
   "zh/yourData.json::yourData.sql": "SQL",
-  "zh/yourData.json::yourData.title": "Your data"
+  "zh/yourData.json::yourData.title": "Your data",
+  "zh/entitiesPage.json::entitiesPage.referencedByTitle": "Referenced by",
+  "zh/entitiesPage.json::entitiesPage.referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})"
 }

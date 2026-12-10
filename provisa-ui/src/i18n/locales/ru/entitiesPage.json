@@ -57,6 +57,8 @@
     "edit": "Изменить",
     "definitionLabel": "Определение",
     "referencesTitle": "Ссылки",
+    "referencedByTitle": "Ссылаются",
+    "referencedVia": "через {{relationship}} ({{table_name}}.{{column_name}})",
     "noReferences": "Ссылок пока нет.",
     "aliasesTitle": "Псевдонимы",
     "noAliases": "Псевдонимов нет.",

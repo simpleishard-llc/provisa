@@ -89,6 +89,7 @@ const EMAIL: TermGrounding = {
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  text: true,
   value_kind: false,
   key: false,
   role: "identifier",
@@ -193,6 +194,45 @@ describe("EntityPanel Sources tab", () => {
     const { panel } = await sourcesTab({ ...PARTY, canonical: [] });
     expect(within(panel).getByTestId("entity-groundings")).toBeInTheDocument();
     expect(within(panel).queryByTestId("entity-canonical")).toBeNull();
+  });
+
+  it("shows a foreign key under Referenced by with its relationship, not among the groundings", async () => {
+    // REQ-2281 (amended 2026-12-10): playgroup_members.pet_id references pets through
+    // pets-in-playgroups; it takes no role, so it is listed under Referenced by.
+    const FK: TermGrounding = {
+      ...EMAIL,
+      table_id: 3,
+      table_name: "playgroup_members",
+      column_name: "pet_id",
+      data_type: "integer",
+      integer: true,
+      text: false,
+      role: null,
+      key_space: null,
+      suggested: null,
+      source: false,
+      not_a_source: "foreign_key",
+      references: {
+        entity: "party",
+        relationship: "pets-in-playgroups",
+        table_name: "pets",
+        column_name: "id",
+      },
+    };
+    const { panel } = await sourcesTab({ ...PARTY, groundings: [EMAIL, FK] });
+    const section = within(panel).getByTestId("entity-referenced-by");
+    expect(within(section).getByText("Referenced by", { exact: true })).toBeInTheDocument();
+    const item = within(section).getByTestId("entity-referenced-by-3.pet_id");
+    expect(item.textContent).toContain("crm.playgroup_members.pet_id");
+    expect(item.textContent).toContain("via pets-in-playgroups (pets.id)");
+    const groundingsSection = within(panel).getByTestId("entity-groundings");
+    expect(within(groundingsSection).queryByTestId("entity-grounding-3.pet_id")).toBeNull();
+    expect(within(panel).queryByTestId("entity-not-a-source-toggle")).toBeNull();
+  });
+
+  it("draws no Referenced by section when no foreign key references the entity", async () => {
+    const { panel } = await sourcesTab(PARTY);
+    expect(within(panel).queryByTestId("entity-referenced-by")).toBeNull();
   });
 
   it("keeps Canonical sources in the edit form when none are set", async () => {

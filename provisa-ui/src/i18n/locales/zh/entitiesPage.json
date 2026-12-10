@@ -57,6 +57,8 @@
     "edit": "编辑",
     "definitionLabel": "定义",
     "referencesTitle": "引用",
+    "referencedByTitle": "被引用于",
+    "referencedVia": "通过 {{relationship}}（{{table_name}}.{{column_name}}）",
     "noReferences": "暂无引用。",
     "aliasesTitle": "别名",
     "noAliases": "没有别名。",

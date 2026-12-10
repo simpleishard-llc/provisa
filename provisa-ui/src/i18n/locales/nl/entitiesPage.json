@@ -57,6 +57,8 @@
     "edit": "Bewerken",
     "definitionLabel": "Definitie",
     "referencesTitle": "Verwijzingen",
+    "referencedByTitle": "Verwezen door",
+    "referencedVia": "via {{relationship}} ({{table_name}}.{{column_name}})",
     "noReferences": "Nog geen verwijzingen.",
     "aliasesTitle": "Aliassen",
     "noAliases": "Geen aliassen.",

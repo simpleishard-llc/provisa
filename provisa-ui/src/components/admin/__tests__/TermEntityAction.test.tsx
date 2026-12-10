@@ -57,6 +57,7 @@ const grounding = (over: Partial<TermGrounding>): TermGrounding => ({
   column_name: "email",
   data_type: "varchar",
   integer: false,
+  text: true,
   value_kind: false,
   key: false,
   role: null,
@@ -75,6 +76,7 @@ const ID = grounding({
   column_name: "id",
   data_type: "integer",
   integer: true,
+  text: false,
   key: true,
   suggested: null,
 });
@@ -82,6 +84,7 @@ const HEADCOUNT = grounding({
   column_name: "headcount",
   data_type: "integer",
   integer: true,
+  text: false,
   suggested: null,
 });
 const NAME = grounding({
@@ -302,14 +305,54 @@ describe("TermEntityAction", () => {
     ]);
   });
 
-  it("offers another integer column no name, and an identifier only with a numeric code kind", async () => {
-    api.fetchTermGroundings.mockResolvedValue(listing([HEADCOUNT]));
+  it("does not list another integer column while no numeric code kind exists", async () => {
+    // REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): with no numeric code kind an
+    // integer column can take no role, so Make an entity does not list it.
+    api.fetchTermGroundings.mockResolvedValue(listing([NAME, HEADCOUNT]));
     const user = userEvent.setup();
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
-    const role = await screen.findByTestId("term-entity-role-1.headcount");
-    // REQ-2281 (amended 2026-12-07): no grounding is an attribute.
-    expect((await options(user, role)).map((o) => o.textContent)).toEqual([
+    expect(await screen.findByTestId("term-entity-role-1.full_name")).toBeInTheDocument();
+    expect(screen.queryByTestId("term-entity-grounding-1.headcount")).toBeNull();
+  });
+
+  it("lists only the columns that can take a role: no number, date, time, timestamp or boolean column", async () => {
+    // REQ-2281 (amended 2026-12-10): such a column reaches the entity as an attribute through its
+    // term, so it is not listed and never offered Identifier; its table's key still is listed.
+    const typed = (column_name: string, data_type: string, over: Partial<TermGrounding> = {}) =>
+      grounding({
+        column_name,
+        data_type,
+        text: false,
+        value_kind: data_type !== "boolean",
+        suggested: null,
+        ...over,
+      });
+    api.fetchTermGroundings.mockResolvedValue(
+      listing(
+        [
+          NAME,
+          typed("born", "date"),
+          typed("balance", "numeric(10,2)"),
+          typed("opened", "time"),
+          typed("seen_at", "timestamp"),
+          typed("active", "boolean"),
+          typed("as_of", "date", { key: true }),
+        ],
+        [...TEXT_KINDS, SSN],
+      ),
+    );
+    const user = userEvent.setup();
+    render(<TermEntityAction term={TERM} />);
+    await user.click(screen.getByTestId("term-make-entity"));
+    const form = await screen.findByTestId("term-entity-form");
+    await screen.findByTestId("term-entity-role-1.full_name");
+    for (const column of ["born", "balance", "opened", "seen_at", "active"]) {
+      expect(within(form).queryByTestId(`term-entity-grounding-1.${column}`)).toBeNull();
+    }
+    const key = within(form).getByTestId("term-entity-role-1.as_of");
+    expect((await options(user, key)).map((o) => o.textContent)).toEqual([
+      "Authoritative key",
       "Undecided",
       "Not a source",
     ]);
@@ -368,7 +411,8 @@ describe("TermEntityAction", () => {
     });
   });
 
-  it("shows a foreign key as referencing the entity through its relationship", async () => {
+  it("does not list a foreign key: the entity's page shows it under Referenced by", async () => {
+    // REQ-2281 (amended 2026-12-10): a foreign-key column takes no role, so it is not listed.
     api.createEntity.mockResolvedValue({ name: "party" });
     const FK = grounding({
       table_id: 2,
@@ -376,6 +420,7 @@ describe("TermEntityAction", () => {
       column_name: "customer_id",
       data_type: "integer",
       integer: true,
+      text: false,
       suggested: null,
       not_a_source: "foreign_key",
       references: {
@@ -389,10 +434,9 @@ describe("TermEntityAction", () => {
     const user = userEvent.setup();
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
-    const shown = await screen.findByTestId("term-entity-references-2.customer_id");
-    expect(shown).toHaveValue("References party via orders-customers (customers.id)");
-    expect(shown).toHaveAttribute("readonly");
-    expect(screen.queryByTestId("term-entity-role-2.customer_id")).toBeNull();
+    await screen.findByTestId("term-entity-role-1.full_name");
+    expect(screen.queryByTestId("term-entity-grounding-2.customer_id")).toBeNull();
+    expect(screen.queryByTestId("term-entity-references-2.customer_id")).toBeNull();
     await user.click(screen.getByTestId("term-entity-submit"));
     expect(api.createEntity).toHaveBeenCalledWith({
       term_id: 7,

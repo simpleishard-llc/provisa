@@ -58,25 +58,38 @@ export function roleChoice(c: GroundingChoice): GroundingRoleChoice | null {
   return c === UNDECIDED ? null : c;
 }
 
-/** REQ-2281 (amended 2026-12-02, 2026-12-05): the roles grounding ``g`` is offered. An integer
- * key column (its table's key, declared or inferred) is offered only the authoritative key
- * (amended 2026-12-03): otherwise it locates its table's rows. A text key column is also offered
- * the authoritative key, and any other column never is. Another integer column is an identifier
- * only when the org declares a numeric code kind; never a name, nor an alias (amended 2026-12-03:
- * an alias column holds text or arrays of text). A value-kind column (typed or named as a date,
- * time, timestamp, number, etc., amended 2026-12-05) is offered no Name or Alias, and Identifier
- * only when the org declares an identifier kind. No column is offered an attribute (amended
- * 2026-12-07): an entity's attributes come from its term. */
+/** REQ-2281 (amended 2026-12-02, 2026-12-05, 2026-12-10): the roles grounding ``g`` is offered.
+ * An integer key column (its table's key, declared or inferred) is offered only the authoritative
+ * key (amended 2026-12-03): otherwise it locates its table's rows. A text key column is also
+ * offered the authoritative key, and any other column never is. Another integer column is an
+ * identifier only when the org declares a numeric code kind; never a name, nor an alias (amended
+ * 2026-12-03: an alias column holds text or arrays of text). Any other column that does not hold
+ * text -- a number, date, time, timestamp or boolean column (amended 2026-12-10) -- takes no role
+ * but the authoritative key of its table, and is never offered Identifier. A text column named as
+ * a value (amended 2026-12-05) is offered no Name or Alias, and Identifier only when the org
+ * declares an identifier kind. No column is offered an attribute (amended 2026-12-07): an
+ * entity's attributes come from its term. */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
   const key: GroundingRole[] = g.key ? ["key"] : [];
   if (g.integer) {
     if (g.key) return key;
     return kinds.some((k) => k.numeric) ? ["identifier"] : [];
   }
+  if (!g.text) return key;
   if (g.value_kind) {
     return [...(kinds.length > 0 ? (["identifier"] as GroundingRole[]) : []), ...key];
   }
   return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
+}
+
+/** REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): the groundings Make an entity
+ * lists -- those that can take a role (:func:`rolesFor`). A foreign key is not listed: the
+ * entity's page shows it under Referenced by. */
+export function listedGroundings(
+  groundings: TermGrounding[],
+  kinds: IdentifierKind[],
+): TermGrounding[] {
+  return groundings.filter((g) => g.references === null && rolesFor(g, kinds).length > 0);
 }
 
 /** REQ-2281 (amended 2026-12-03): the kind of entity a set of choices makes -- keyed when one of
