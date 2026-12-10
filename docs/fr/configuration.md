@@ -636,7 +636,7 @@ tables:
 
 ### Surcharge par organisation {: #per-org-override }
 
-Le bloc  ci-dessus définit des valeurs par défaut pour tout le déploiement. Chaque organisation peut surcharger ,  et  individuellement dans Admin > Settings. La valeur de l'organisation se superpose à celle du déploiement : définissez  pour une organisation et toutes les autres héritent sans changement de la valeur du déploiement.
+Le bloc `naming` ci-dessus définit des valeurs par défaut pour tout le déploiement. Chaque organisation peut surcharger `convention`, `domain_prefix` et `rules` individuellement dans Admin > Settings. La valeur de l'organisation se superpose à celle du déploiement : définissez `convention` pour une organisation et toutes les autres héritent sans changement de la valeur du déploiement.
 
 ### Préfixe de domaine {: #domain-prefix }
 
@@ -663,7 +663,7 @@ Règles regex appliquées aux noms de table lors de la génération des noms de 
 
 ### Table des noms {: #names-table }
 
-Après chaque construction du modèle, Provisa matérialise une table meta  : le nom que voit le client pour chaque objet du modèle sur chaque surface (SQL, GraphQL, Cypher, proto et noms de contraintes PostgreSQL), accompagné des problèmes de nommage que la convention a produits (collisions, mots réservés, troncatures). Interrogez-la comme n'importe quelle autre table meta :
+Après chaque construction du modèle, Provisa matérialise une table meta `model_names` : le nom que voit le client pour chaque objet du modèle sur chaque surface (SQL, GraphQL, Cypher, proto et noms de contraintes PostgreSQL), accompagné des problèmes de nommage que la convention a produits (collisions, mots réservés, troncatures). Interrogez-la comme n'importe quelle autre table meta :
 
 ```sql
 SELECT object_kind, object_id, surface, name, problem
