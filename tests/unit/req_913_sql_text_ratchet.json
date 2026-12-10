@@ -1,8 +1,2 @@
 [
-["provisa/pgwire/ext_surfaces.py", "rewrite_surface_operators", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/function_call.py", "detect_sql_function_call", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/generated_keys.py", "answered_lastval", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/kept_mutations.py", "keep", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/minted.py", "_parsed", "parse-text", 1, "ast-pipeline-builders"],
-["provisa/pgwire/minted.py", "_reference", "parse-text", 1, "ast-pipeline-builders"]
 ]

@@ -27,12 +27,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import ParseError
 
 from provisa.executor.drivers.base import GeneratedColumn
 from provisa.executor.result import QueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 #: The ways a driver reports a generated value (``DirectDriver.generated_keys``).
 RETURNING, LAST_INSERT_ID = "returning", "last_insert_id"
@@ -191,17 +190,18 @@ def returning_added(insert: exp.Expr, columns: tuple[GeneratedColumn, ...]) -> G
     )
 
 
-def answered_lastval(sql: str, value: int) -> str | None:
-    """``sql`` with each lastval() call answered by ``value``, the session's last generated
-    value; None when it calls none. A call that is a whole select item keeps the column name
+def answered_lastval(statement: ClientStatement, value: int) -> ClientStatement | None:
+    """``statement`` written with each lastval() call answered by ``value``, the session's last
+    generated value, read and written on its tree, read where it arrived (REQ-913): never parsed
+    here. None when it calls none. A call that is a whole select item keeps the column name
     PostgreSQL gives it."""
-    # REQ-913: walk-test, decides only whether the statement is parsed and walked for lastval()
-    if _LASTVAL.search(sql) is None:
+    # REQ-913: walk-test, decides only whether the statement's tree is walked for lastval()
+    if _LASTVAL.search(statement.text) is None:
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return None
+    read = statement.tree()
+    if read is None:
+        return None  # the pipeline's own reading refuses it, as it refuses any
+    tree = read.copy()  # the statement's tree is shared by every step that reads it
     calls = [
         n for n in tree.find_all(exp.Anonymous) if n.name.lower() == "lastval" and not n.expressions
     ]
@@ -213,4 +213,4 @@ def answered_lastval(sql: str, value: int) -> str | None:
         if isinstance(node.parent, exp.Select) and node.arg_key == "expressions":
             answer = exp.alias_(answer, "lastval", quoted=True)
         node.replace(answer)
-    return tree.sql(dialect="postgres")
+    return statement.written(tree)

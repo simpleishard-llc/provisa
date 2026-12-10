@@ -88,7 +88,9 @@ def _graphql_manifest(directory: Path, monkeypatch):
     monkeypatch.setattr("provisa.graphql_remote.introspect.introspect_schema", _introspect)
     monkeypatch.setattr("provisa.core.secrets_store.resolved_credential", _credential)
     config = asyncio.run(
-        builtin._graphql_config("http://graphql-demo:4000/graphql", {}, GraphQLRemoteConfig())
+        builtin._graphql_config(
+            "graphql-demo", "http://graphql-demo:4000/graphql", {}, GraphQLRemoteConfig()
+        )
     )
     builtin.module_of("graphql_remote").write_code(directory, config)
     return builtin.read_code(directory, builtin.module_of("graphql_remote").ENTRY)

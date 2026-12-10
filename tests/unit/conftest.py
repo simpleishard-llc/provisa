@@ -31,33 +31,15 @@ from tests.deadline_clock import deadline_clock  # noqa: F401
 # The one way a test launches the process in a region (tests/region_launch.py).
 from tests.region_launch import region_launch  # noqa: F401
 
+# The one launch guard and the one process-mode guard, shared with the integration lane
+# (tests/region_launch.py). The launch guard is imported first so it is torn down last.
+from tests.region_launch import _no_test_leaves_the_launch_changed  # noqa: F401
+from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
+
 
 import sys  # noqa: E402
 
 import pytest  # noqa: E402
-
-
-@pytest.fixture(autouse=True)
-def _no_test_leaves_the_launch_changed():
-    """The process's launch (``process_region``: its region and the platform's regions) is
-    process state every later test reads. A test that binds one does it through
-    ``tests.region_launch`` (``kept_launch`` / ``region_launch``), which puts it back; a test that
-    leaves it changed fails here, and the launch is put back so the next test is not judged by
-    it. Defined first among this lane's autouse fixtures, so it is torn down after them and after
-    ``monkeypatch``."""
-    from tests.region_launch import launch_state, restore_launch
-
-    before = launch_state()
-    yield
-    after = launch_state()
-    if after != before:
-        restore_launch(before)
-        pytest.fail(
-            f"the test left the process launch changed: (region, platform regions) was {before}, "
-            f"is {after}; bind a launch only through tests.region_launch (kept_launch / "
-            "region_launch)",
-            pytrace=False,
-        )
 
 
 @pytest.fixture(scope="session")

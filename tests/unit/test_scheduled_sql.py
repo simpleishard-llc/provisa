@@ -173,8 +173,8 @@ async def test_a_command_call_runs_through_the_command_executor_as_the_role_audi
 
     seen: dict = {}
 
-    async def _invoke(sql, role_id, state):
-        seen.update(sql=sql, role=role_id, identity=current_audit_identity())
+    async def _invoke(statement, role_id, state):
+        seen.update(sql=statement.text, role=role_id, identity=current_audit_identity())
         return SimpleNamespace(rows=[{"rows_affected": 2}])
 
     async def _never(*_a, **_k):

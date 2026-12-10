@@ -99,7 +99,7 @@ default:
 | **admin 角色** | 原样带过来 | `org_admin` | 持有覆盖所有列和行的每项授权，并在每个导入的列上被指名。 |
 | **Object relationship** | 原样带过来 | `relationships[]`，`cardinality: many-to-one` | 已批准。GraphQL 字段是 Hasura relationship 的名称。 |
 | **Array relationship** | 原样带过来 | `relationships[]`，`cardinality: one-to-many` | 已批准。GraphQL 字段是 Hasura relationship 的名称。 |
-| **继承角色**（一个角色） | 原样带过来 | `roles[].parent_role_id` | 该角色成为父角色。 |
+| **继承角色**（一个角色） | 原样带过来 | `roles[].parents` | 该角色成为父角色，并持有授予子角色的内容。其他每个导入的角色都没有父角色，只持有授予它的内容，因此它读取的是 Hasura 授予它的内容，而不是任何标准角色的授权。 |
 | **继承角色**（多个角色） | 映射 | 持有它们授权并集的角色 | Provisa 角色只有一个父角色，因此并集被明确写在该角色上。 |
 | **Computed field** | 重做 | 视图列 | 导出指明函数，但不含其函数体。报告给出需要添加的 `SELECT`。 |
 | **已跟踪的函数** | 原样带过来，否则重做 | `functions[]` 命令 | 预览从数据库读取签名。读不到时，在 Commands 页面添加该函数。 |
@@ -117,7 +117,7 @@ default:
 - 在多个列对上连接的 relationship 会被警告且不会创建，因为 Provisa 关系只在一个列对上连接。穿过它的行规则仍会转换。
 - 仅由外键列声明的 object relationship 通过反向的 array relationship 解析；没有时会被警告。
 
-### 写入授权 {: #write-grants }
+### 写入限制 {: #write-restrictions }
 
 一条授权声明某个角色通过一种操作可以向某张表写入什么。空的 `filter` 或 `check` 表示所有行（`TRUE`）。`set` 值 `X-Hasura-User-Id` 成为 `hasura_user_id` 的 `session` 预设；其他任何值成为 `literal` 预设。预设列不会同时出现在授权的列中。
 

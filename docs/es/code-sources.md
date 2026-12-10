@@ -1,10 +1,4 @@
-=== "Docstring"
-
-    
-
-=== "SDK"
-
-    # Resolvers de código
+# Resolvers de código
 
 Lógica de negocio en Python, Node, Go o Rust.
 
@@ -123,6 +117,55 @@ El tipo de fila da las columnas:
 - Una columna decimal admite hasta 29 dígitos enteros y 9 decimales. Un valor con más se rechaza por su nombre y nunca se redondea.
 - La documentación propia de un campo se convierte en la descripción de su columna cuando registra la tabla: un `Field(description=...)` de Pydantic, o un comentario de documentación en una propiedad de TypeScript.
 - Un tipo de fila laxo (`Any` o un `dict` en Python, `any`, `unknown` o un `Record` en TypeScript) no tiene columnas que leer, así que se rechaza, nombrando la función. Declare una fila tipada cuyos campos sean las columnas. Un solo campo de una fila tipada puede ser laxo; se convierte en una columna JSON.
+
+### Etiquetas de una tabla {: #table-tags }
+
+Una línea `@table` puede llevar las etiquetas de la tabla: `@table tags=a,b,c`. Provisa las aplica cuando la tabla se registra por primera vez, como etiquetas suministradas por su origen. La sintaxis es la misma en todos los lenguajes. Cada SDK escribe la misma línea a partir de una lista de nombres: `@table(tags=["a", "b"])` en Python, `table(fn, { tags: ["a", "b"] })` en TypeScript, `provisa.Tags("a", "b")` dado a `provisa.Table` en Go y `table!(f, tags = ["a", "b"])` en Rust.
+
+=== "Docstring"
+
+    ```python
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran.
+
+        @table tags=technical
+        """
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
+=== "SDK"
+
+    ```python
+    from dataclasses import dataclass
+
+    from provisa_sdk import table
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    @table(tags=["technical"])
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran."""
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
+- Cada nombre es una etiqueta que ya existe, integrada o creada por su organización, y que se aplica a una tabla. El registro rechaza cualquier otra etiqueta, nombrando el origen y la etiqueta.
+- Se aplican una sola vez, en el primer registro de la tabla. Una sincronización posterior del código no las vuelve a aplicar ni las quita, de modo que una etiqueta que alguien quita sigue quitada.
+- Escriba `tags=` una vez por función, con los nombres separados por comas y sin espacios. Un segundo `tags=`, un nombre vacío, un nombre escrito dos veces u otro texto después de `@table` se rechaza, nombrando la función.
+- Las etiquetas son de la tabla. Una columna no recibe ninguna etiqueta de este modo.
 
 ### Parámetros {: #parameters }
 
@@ -1436,6 +1479,50 @@ La función devuelve las filas de una tabla como cualquier iterable: una lista, 
         return [Region(code="emea", name="Europe, Middle East and Africa")]
     ```
 
+**`@table tags=a,b,c`**
+
+Un `@table` cuya tabla se registra con las etiquetas `a`, `b` y `c` (vea [Etiquetas de una tabla](#table-tags)).
+
+=== "Docstring"
+
+    ```python
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran.
+
+        @table tags=technical
+        """
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
+=== "SDK"
+
+    ```python
+    from dataclasses import dataclass
+
+    from provisa_sdk import table
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    @table(tags=["technical"])
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran."""
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
 **`@loader` / `@loader N`**
 
 Marca una función `@table` como cargador por lotes. Provisa la llama una vez por lote de claves de join y pasa las claves en el contexto de lectura. Con `@loader N`, cada lote tiene como mucho `N` claves.
@@ -2515,6 +2602,48 @@ Una función `@table` recibe primero un `context.Context` opcional, después su 
     }
 
     var _ = provisa.Table[RiskInputs, Risk](ChurnRisk)
+    ```
+
+**`@table tags=a,b,c`**
+
+Un `@table` cuya tabla se registra con las etiquetas `a`, `b` y `c` (vea [Etiquetas de una tabla](#table-tags)).
+
+=== "Comentario de documentación"
+
+    ```go
+    package audit
+
+    type AuditRow struct {
+    	LoadID string `json:"load_id"`
+    	Rows   int64  `json:"rows"`
+    }
+
+    // LoadAudit is each load the pipeline ran.
+    //
+    // @table tags=technical
+    func LoadAudit() []AuditRow {
+    	return []AuditRow{{LoadID: "2026-12-01", Rows: 1200}}
+    }
+    ```
+
+=== "SDK"
+
+    ```go
+    package audit
+
+    import provisa "provisa.dev/sdk/go"
+
+    type AuditRow struct {
+    	LoadID string `json:"load_id"`
+    	Rows   int64  `json:"rows"`
+    }
+
+    // LoadAudit is each load the pipeline ran.
+    func LoadAudit() []AuditRow {
+    	return []AuditRow{{LoadID: "2026-12-01", Rows: 1200}}
+    }
+
+    var _ = provisa.Table[provisa.NoInputs, AuditRow](LoadAudit, provisa.Tags("technical"))
     ```
 
 **`@loader` / `@loader N`**

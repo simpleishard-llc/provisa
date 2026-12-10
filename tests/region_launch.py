@@ -11,10 +11,12 @@
 """The one way a test launches the process in a region (REQ-1916, REQ-1922).
 
 ``process_region`` holds the launch as process state: the node's region and the regions the
-platform declares. A test that binds a launch of its own does it inside ``kept_launch`` (or the
-``region_launch`` fixture), which puts the whole launch back as it was, so no later test runs in
-it. tests/unit/conftest.py and tests/integration/conftest.py fail any test that leaves the launch
-changed (the integration lane through ``_no_test_leaves_the_launch_changed`` below).
+platform declares; ``process_mode`` holds the mode it was launched in. A test that binds a launch
+of its own does it inside ``kept_launch`` (or the ``region_launch`` fixture), which puts the whole
+launch back as it was, mode included, so no later test runs in it. tests/unit/conftest.py and
+tests/integration/conftest.py fail any test that leaves the launch or the mode changed (the
+integration lane through ``_no_test_leaves_the_launch_changed`` and
+``_no_test_leaves_the_process_mode_changed`` below).
 """
 
 # Requirements: REQ-1916, REQ-1922
@@ -26,7 +28,7 @@ from contextlib import contextmanager
 
 import pytest
 
-from provisa.core import process_region
+from provisa.core import process_mode, process_region
 
 Bind = Callable[..., str]
 
@@ -42,17 +44,21 @@ def restore_launch(state: tuple[str | None, tuple[str, ...]]) -> None:
 
 @contextmanager
 def kept_launch() -> Iterator[Bind]:
-    """Yields ``process_region.bind_launch``; the launch is put back as it was on exit."""
+    """Yields ``process_region.bind_launch``; the launch (region, platform regions and process
+    mode) is put back as it was on exit."""
     was = launch_state()
+    was_mode = process_mode.mode()
     try:
         yield process_region.bind_launch
     finally:
         restore_launch(was)
+        process_mode.set_mode(was_mode)
 
 
 @pytest.fixture
 def region_launch() -> Iterator[Bind]:
-    """``process_region.bind_launch`` for the test; the launch is put back after it."""
+    """``process_region.bind_launch`` for the test; the launch, mode included, is put back after
+    it."""
     with kept_launch() as bind:
         yield bind
 
@@ -72,6 +78,28 @@ def _no_test_leaves_the_launch_changed() -> Iterator[None]:
             f"the test left the process launch changed: (region, platform regions) was {before}, "
             f"is {after}; bind a launch only through tests.region_launch (kept_launch / "
             "region_launch)",
+            pytrace=False,
+        )
+
+
+@pytest.fixture(autouse=True)
+def _no_test_leaves_the_process_mode_changed() -> Iterator[None]:
+    """Autouse in a conftest that imports it, right after ``_no_test_leaves_the_launch_changed``.
+    The process's mode (``process_mode``: every, query or coordinator, REQ-1916) is process state
+    every later test reads: a coordinator answers data requests 503 and a query node answers the UI
+    503. A test that sets a mode does it inside ``kept_launch`` / ``region_launch`` or puts the one
+    it found back; a test that leaves it changed fails here, by name, and the mode is put back so
+    the next test is not judged by it."""
+    before = process_mode.mode()
+    yield
+    after = process_mode.mode()
+    if after != before:
+        process_mode.set_mode(before)
+        pytest.fail(
+            f"the test left the process mode changed: it was {before!r}, is {after!r}; a test "
+            "that sets a mode (process_mode.set_mode, PROVISA_MODE through "
+            "process_region.bind_from_environment) does it inside tests.region_launch "
+            "(kept_launch / region_launch) or puts the one it found back",
             pytrace=False,
         )
 

@@ -1,21 +1,27 @@
 # Provisa
 
-**连接您的数据库。5 分钟内即可用 GraphQL、gRPC、SQL 或 MCP 查询它们，通过任意 API 或协议。**
+**连接 Postgres、Snowflake 和 Salesforce。用 SQL、GraphQL 或您的 AI 智能体查询。只需 5 分钟。**
 
-Provisa 在您的全部数据之上提供一个 API。把它指向您的数据库和业务应用，描述它们如何相互关联，然后通过 REST、GraphQL、SQL、gRPC、MCP、JSON:API、Arrow Flight、pgwire 或 Bolt 查询连接后的结果。
+从第一次查询起就受到治理。
 
-这之所以可行，是因为一切都来自同一个模型：您的域、表之间的关系，以及作用在它们之上的策略，覆盖所有数据源。Provisa 依据这个模型运行，也依据它实施治理，所以没有任何需要同步的东西。注册过的关系是查询唯一可以进行的连接，访问策略会编译进每一个查询计划。由这一个模型带来四件事：
+---
 
-- **联邦。** 76 个连接器可以连到 200 种以上的数据源，其中包括 Salesforce、ServiceNow 和 Stripe。支撑您业务运行的 SaaS 系统会作为表出现在您的数据库旁边，就地读取，不需要先建管道把数据送进数仓。用 SQL、GraphQL 或 Cypher 查询它们，可经由九种协议。
+Provisa 是一个数据控制平面：一个编译器和运行时，把您已有的组件变成一个厂商中立的数据编织（data fabric），可部署在本地、云端，或在同一模型下横跨两者。声明一小组语义原语，整个受治理的 API 便随之而来。
+
+它的构建方式就像构建操作系统一样。数据源驱动、引擎驱动和密钥驱动即插即用，无需重新安装即可更换；命令绑定应答其他工具的调用；客户端通过标准协议连接。
+
+这些原语是[数据源](docs/sources.md)、[表](docs/configuration.md#tables)、[关系](docs/configuration.md#relationships)、[术语](docs/ontology.md)、[角色](docs/access-model.md)、[能力](docs/access-model.md#capabilities)、[授权](docs/access-model.md#grants)、[范围](docs/access-model.md#scope)、[产品](docs/data-products.md)和契约。
+
+每种语言都编译为同一种 IR。治理在那里施加，并下推到您的引擎所运行的原生查询中。
+
+Provisa 编译每个请求并把它交给您的引擎。结果以流的形式返回。它可以水平和垂直扩展以支撑您的工作负载，繁重的计算则卸载给您的引擎。
+
+由这一个模型带来四件事：
+
+- **跨数据源查询。** 76 个数据源驱动可以连到 200 多种数据源，其中包括 Salesforce、ServiceNow 和 Stripe。支撑您业务运行的 SaaS 系统会作为表出现在您的数据库旁边，就地读取，不需要先建管道把数据送进数仓。联邦在模型中声明；由您选择的引擎来运行它。
 - **指标。** 指标是有名称、受治理的聚合。只需定义一次，任何工具、任何语言来问，得到的都是同一个定义。
-- **本体。** 业务术语表是一张由概念、概念定义以及概念之间关系构成的图。Provisa 把它映射到保存这些值的表和列上，因此能够回答关于您数据的问题。一个概念在直接或经由其他概念连到数据之前，始终是草稿。术语表说明一个概念是什么；指标说明一个数字怎么算。
-- **治理。** 六层检查会编译进每个查询计划，覆盖每种语言、每种协议；每个请求都以同样的方式记录：谁查询了什么、以什么角色、依据什么策略。追踪、指标和日志也作为可查询的表，注册在您的业务数据旁边。
-
-您可以用 **GraphQL、Cypher 或 SQL** 提问，通过 **pgwire、Bolt、gRPC、REST、Arrow Flight 或 JDBC** 连接。每种查询语言都会先降为同一种中间表示，治理就在那里施加，只施加一次，因此策略不会在不同语言之间出现偏差。输出时，这种形式会被翻译成各数据源自己的方言。新增一种查询语言，就是在同一个内核上新增一个前端。
-
-读和写都经过它。跨数据源的查询通过联邦层分发。写入，以及只涉及单一数据源的读取，会直接交给该数据源的驱动，治理方式相同，通常在 100 毫秒内返回。内置 Arrow Flight 列式流传输。
-
-模型的词汇很少：域、关系、角色和策略。这让它易读、易审计，读一遍策略集，就知道它做什么。Provisa 本身是一个轻量的查询编译器。它从不作为运行时挡在您的数据路径中间。它把请求转成原生查询，路由出去，然后让开，所以整套数据始终保持高速。
+- **本体。** 业务术语表是一张由概念、概念定义以及概念之间关系构成的图。Provisa 把它映射到保存这些值的表和列上。一个概念在到达数据之前始终是草稿。术语表说明一个概念是什么；指标说明一个数字怎么算。
+- **治理。** 六层检查会编译进每个查询计划，覆盖每种语言、每种协议。每个请求都以同样的方式记录：谁查询了什么、以什么角色、依据什么策略。追踪、指标和日志也作为可查询的表，注册在您的业务数据旁边。
 
 它有两种用法，可以并用：
 
@@ -33,9 +39,9 @@ Provisa 在您的全部数据之上提供一个 API。把它指向您的数据�
 ./start-ui-install.sh --demo weblogs   # start one, with its tour
 ```
 
-已发布的演示以现成的包拉取；其他演示从 `demo/named/<name>/` 运行。所有选项见 [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md)。
+已发布的演示以现成的包拉取；其他演示从 `demo/named/<name>/` 运行。从检出副本运行需要 Rust（`cargo`）：在 API 启动之前，启动脚本会构建 `provisa._encoders`，即 pgwire、gRPC 和 JSON 使用的 Rust 编码器；当 `provisa/_encoders.so` 缺失或比 `rust/` 下的源码旧时，它使用 `rust/build-local.sh`，并在缺少 `cargo` 或构建失败时停止。所有选项见 [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md)。
 
-## 联邦模型 {: #the-federation-model }
+## 模型 {: #the-model }
 
 整个设计靠四个想法支撑。每个数据源都归结为表。每个查询都归结为一种类似 SQL 的形式。可达性决定哪些内容实时查询、哪些先复制。新鲜度策略则让每份副本和每个派生数据集保持在需要的新鲜程度。
 
@@ -118,8 +124,8 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ### 数据源 {: #data-sources }
 
-- **76 个连接器，200 种以上数据源** —— 较大的数字把托管的 PostgreSQL 服务（RDS、Aurora、Cloud SQL、AlloyDB、Azure、Supabase、Neon）和 File Crawler 的各种文件格式逐一计算在内。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
-- **智能路由** —— 单源查询会跳过联邦（低于 100ms）。多源查询经由联邦层执行，可以用您自己的集群，也可以用内置的工作节点。
+- **85 个连接器，200 多种数据源。** 通用连接器（代码解析器、GraphQL、OpenAPI 和 JDBC）远远超出那些有名称的连接器，托管的 PostgreSQL 服务和 File Crawler 的文件格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元组存储、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位于同一个 API 之后。图和 RDF 数据源与关系型数据源地位相同。
+- **智能路由。** 单源查询直接路由到驱动（低于 100ms）。多源查询经由引擎执行，可以用您自己的集群，也可以用内置的工作节点。
 - **API 数据源** —— 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端点注册为可查询的表，并附带 SPARQL 辅助工具。API 数据源与关系型数据源之间的联邦连接无需额外设置。
 - **远程 schema 内省** —— 指向任意 GraphQL、OpenAPI 或 gRPC 端点；已记录的操作会自动暴露为可查询的表、图节点和边，并在其上完整应用治理
 - **文件数据源** —— CSV、Parquet 和 SQLite 文件作为可查询的表；支持本地路径和远程对象存储（`s3://`、`ftp://`、`sftp://`）
@@ -166,7 +172,7 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 - **Hasura v2 / DDN 导入** —— 将 Hasura v2 元数据或 DDN supergraph YAML 转换为 Provisa 配置
 - **Apollo Federation** —— 将 Provisa 暴露为一个 Apollo Federation v2 子图
 
-按角色划定范围的 schema 被可视化为实体关系图（GraphQL Voyager）：
+GraphQL Voyager 把角色的模式绘制为实体关系图：
 
 ![Schema Voyager](docs/images/schema-voyager.png)
 
@@ -176,7 +182,7 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ## 安全模型 {: #security-model }
 
-“就在每个查询本来就要走的路径上”这句话，要在这里经受检验。Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式（REST、gRPC、Arrow Flight、JDBC、pgwire、Bolt、WebSocket）应用同一套分层安全模型，没有任何查询路径能绕过它。覆盖来自设计本身，所以没人需要记住什么：添加一个数据源、一列或一个关系，每一层都会立刻作用于它，不需要额外注册。
+Provisa 对每种查询语言（GraphQL、SQL、Cypher）和每种传输方式（REST、gRPC、Arrow Flight、JDBC、pgwire、Bolt、WebSocket）应用同一套分层安全模型，没有任何查询路径能绕过它。没人需要记住什么：添加一个数据源、一列或一个关系，每一层都会立刻作用于它，不需要额外注册。
 
 各层按顺序应用，请求必须通过一层，才会检查下一层。
 
@@ -186,7 +192,7 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ### 第 1 层 —— 公开访问 {: #layer-1-public-access }
 
-没有 `domain_access` 限制的域中的表，对所有已认证身份可见，无需任何额外配置。真正公开的数据不费任何功夫。
+没有 `domain_access` 限制的域中的表，对所有已认证身份可见，无需任何额外配置。
 
 ### 第 2 层 —— 域访问 {: #layer-2-domain-access }
 
@@ -212,9 +218,24 @@ Provisa 用这种方式管理系统时间，也就是它记录一个版本的时
 
 ---
 
-这些层可以叠加。一个拥有域访问、RLS 和脱敏列的角色，所有层同时生效，因为每一层都单独配置，并作用于任何触及受治理对象的查询。
+一个拥有域访问、RLS 和脱敏列的角色，所有层同时生效，因为每一层都单独配置，并作用于任何触及受治理对象的查询。
 
 ## 快速开始 {: #quick-start }
+
+### pip（任何操作系统） {: #pip-any-os }
+
+```bash
+pip install provisa
+provisa run --demo
+```
+
+在 Linux 上，安装时加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，以获得仅 CPU 的 torch。`provisa run --demo` 会在 8000 端口启动 API、在 3000 端口启动 UI，部署内置的 pet-store 演示并打开您的浏览器。对它运行第一次查询：
+
+```bash
+curl -X POST http://localhost:8000/data/sql \
+  -H "Content-Type: application/json" \
+  -d '{"sql": "SELECT * FROM pet_store.inquiries LIMIT 5"}'
+```
 
 ### macOS
 
@@ -256,12 +277,12 @@ provisa start
 
 ```bash
 # Local dev — no auth required, role defaults to admin
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ orders { id amount region } }"}'
 
 # Ad-hoc SQL works the same way
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "SELECT id, amount, region FROM orders"}'
 
@@ -339,7 +360,7 @@ pip install "provisa-client[adbc]"               # + ADBC over Arrow Flight
 from provisa_client import ProvisaClient, connect
 
 # GraphQL → DataFrame
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8000", username="alice", password="secret")
 df = client.query_df("{ orders { id amount region } }")
 
 # SQL → DataFrame
@@ -349,7 +370,7 @@ df = client.query_df("SELECT id, amount, region FROM orders WHERE region = 'west
 table = client.flight("{ orders { id amount region } }")
 
 # DB-API 2.0 (PEP 249) — GraphQL or SQL, detected automatically
-with connect("http://localhost:8001", username="alice", password="secret") as conn:
+with connect("http://localhost:8000", username="alice", password="secret") as conn:
     cur = conn.cursor()
 
     # GraphQL
@@ -364,7 +385,7 @@ with connect("http://localhost:8001", username="alice", password="secret") as co
 from sqlalchemy import create_engine, text
 import pandas as pd
 
-engine = create_engine("provisa+http://alice:secret@localhost:8001")
+engine = create_engine("provisa+http://alice:secret@localhost:8000")
 
 # pandas read_sql — GraphQL or SQL
 df = pd.read_sql("{ orders { id amount region } }", engine)
@@ -376,12 +397,12 @@ with engine.connect() as conn:
 
 # role URL parameter
 engine = create_engine(
-    "provisa+http://alice:secret@localhost:8001?role=analyst"
+    "provisa+http://alice:secret@localhost:8000?role=analyst"
 )
 
 # ADBC — Arrow-native streaming via Flight
 from provisa_client.adbc import adbc_connect
-with adbc_connect("http://localhost:8001", user="alice", password="secret") as conn:
+with adbc_connect("http://localhost:8000", user="alice", password="secret") as conn:
     with conn.cursor() as cur:
         cur.execute("{ orders { id amount } }")
         table = cur.fetch_arrow_table()
@@ -411,11 +432,12 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
 | 管理 API | [docs/admin.md](docs/admin.md) |
 | 部署（Docker Compose、Kubernetes、macOS） | [docs/deployment.md](docs/deployment.md) |
 | Hasura v2 / DDN 导入 | [docs/import.md](docs/import.md) |
+| 一次变更如何成为发布版本 | [docs/release-process.md](docs/release-process.md) |
 | 发布流程（alpha/beta/stable 标签） | [docs/releasing.md](docs/releasing.md) |
 
 ## 规模规划 {: #sizing }
 
-Provisa 内置一个用于多源查询的联邦引擎。首次启动时你会选择一个内存预算；Provisa 会自动推导本地联邦 worker 的数量。
+Provisa 内置嵌入式查询 worker，用于多源查询。首次启动时你会选择一个内存预算；Provisa 会自动推导 worker 的数量。
 
 | 主机内存 | Worker 数量 | 典型负载 |
 | --- | --- | --- |
@@ -432,7 +454,23 @@ Provisa 内置一个用于多源查询的联邦引擎。首次启动时你会选
 
 **共享 Redis** —— 在每个实例上设置 `REDIS_URL` 指向一个外部 Redis。共享 Redis 意味着某一个实例产生的缓存条目对所有实例可用，从而提升整个集群的命中率。
 
-**自带联邦集群** —— 让 Provisa 指向一个已有的外部联邦集群，而不是使用内置的 worker。推荐用于大规模或云端部署；配置方式参见 [docs/deployment.md](docs/deployment.md)。
+**自带引擎集群。** 让 Provisa 指向一个已有的外部引擎集群，而不是使用内置的 worker。推荐用于大规模或云端部署；配置方式参见 [docs/deployment.md](docs/deployment.md)。
+
+## 参与贡献 {: #contributing }
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/simpleishard-llc/provisa?quickstart=1)
+
+在开发容器中打开该仓库，您无需任何其他设置即可运行测试。在 VS Code 中，安装 Dev Containers 扩展并运行 **Dev Containers: Reopen in Container**。在 GitHub 中，选择 **Code → Codespaces → Create codespace**。容器带有固定版本的 Python、Rust、Go 和 Node 工具链，以及供那些自行启动容器的测试使用的 Docker。它是一个容器：单元测试从 pgserver wheel 运行嵌入式 PostgreSQL（带 pgvector）。该 wheel 没有 Linux aarch64 构建（[docs/cli.md](docs/cli.md)），因此在 Apple silicon 上的本地容器中，需要 PostgreSQL 的测试无法启动它；Codespaces 运行在 x86_64 上，可以启动。第一次构建会同步 Python 依赖、编译 Rust 编码器并安装 UI 的软件包。
+
+完成后，此命令运行单元测试套件：
+
+```bash
+pytest tests/unit -n auto
+```
+
+对于 UI 单元测试，请在 `provisa-ui` 中运行 `npm run test:unit`。
+
+要参与 Provisa 的开发，请克隆 `main`。要运行它，请安装一个发布版本。功能或修复从 `main` 开始并合入 `main`，[docs/release-process.md](docs/release-process.md) 说明了如何从它切出发布版本。简要说明见 [CONTRIBUTING.md](https://github.com/simpleishard-llc/provisa/blob/main/CONTRIBUTING.md)。
 
 ## 许可证 {: #license }
 

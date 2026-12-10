@@ -133,8 +133,8 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # grant's rows and the role's U or D rule in its WHERE) as the role wrote it, before what it
     # reads was moved over the governed relation; None for a read. A Reversible environment keeps
     # a write by reading its rows as a governed read of its own (pgwire/kept_mutations), which
-    # this form gives it.
-    admitted_write: str | None = None
+    # this form gives it, as its tree (REQ-913: read on its tree, never its text parsed again).
+    admitted_write: exp.Expr | None = None  # pyright: ignore[reportPrivateImportUsage]
 
     def __setattr__(self, name: str, value: Any) -> None:
         from provisa.compiler.rls import GrantMap, RuleMap, rule_maps
@@ -2924,7 +2924,7 @@ def _govern_write(
         if kept.args.get("where") is not None:
             terms.append(kept.args["where"].this)
         kept.set("where", exp.Where(this=exp.and_(*terms)))
-    gov_ctx.admitted_write = kept.sql(dialect="postgres")
+    gov_ctx.admitted_write = kept
     if admitted is not write:
         if write is tree:
             tree = admitted

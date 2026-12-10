@@ -57,11 +57,16 @@
       "noValues": "De bron bevat geen waarden.",
       "modelScore": "Score van het model: er zijn geen waarden vergeleken.",
       "ruleForeignKeys": "Voortgekomen uit een gedeclareerde foreign key: er zijn geen waarden vergeleken.",
-      "ruleKeyNames": "Voortgekomen uit een overeenkomende sleutelnaam en overeenkomend type: er zijn geen waarden vergeleken."
+      "ruleKeyNames": "Voortgekomen uit een overeenkomende sleutelnaam en overeenkomend type: er zijn geen waarden vergeleken.",
+      "junction": {
+        "key_names": "Twee naamovereenkomsten via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Twee gedeclareerde foreign keys via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Twee voorstellen van het model via {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Elke rij van {{source}} bereikt via {{table}} veel rijen van {{target}}."
+      }
     },
     "dimensionMade": "Accepteren maakt de gedeelde dimensie {{name}}, waaraan beide kolommen worden gekoppeld.",
     "dimensionJoined": "Accepteren koppelt beide kolommen aan de gedeelde dimensie {{name}}.",
-    "through": "Via {{table}}.",
     "twoDimensions": "De kolommen zijn al gekoppeld aan twee verschillende gedeelde dimensies, dus deze kan niet worden geaccepteerd.",
     "admittedOnKeyValues": "Toegelaten omdat de sleutelwaarden in de gegevens overeenkomen; de meting staat naast de betrouwbaarheid van het model.",
     "likelyCoincidence": "Waarschijnlijk toeval: beide kolommen zijn de surrogaat-id's van hun eigen tabellen en het model stelde het paar niet voor, dus begint het niet aangevinkt.",

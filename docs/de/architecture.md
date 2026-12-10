@@ -2,9 +2,9 @@
 
 ## Überblick {: #overview }
 
-Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Quellen, Engines und Werkzeuge, die Sie bereits haben, in eine governte, herstellerneutrale Data Fabric verwandeln, on-premises oder in der Cloud. Föderation, Metriken, Ontologie und Governance aus einem einzigen Modell, für kleine Teams und große Unternehmen. Sie bietet eine einheitliche API über heterogene Datenquellen mit Governance, Sicherheit und Performance-Optimierung. Clients fragen über SQL, GraphQL oder Cypher ab; für alle drei gilt dieselbe Governance.
+Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Quellen, Engines und Werkzeuge, die Sie bereits haben, in eine governte, herstellerneutrale Data Fabric verwandeln, on-premises, in der Cloud oder über beide hinweg unter einem Modell. Kleine Teams und große Unternehmen erhalten gleichermaßen Föderation, Metriken, Ontologie und Governance aus einem einzigen Modell. Sie legt eine einzige API über heterogene Datenquellen, mit Governance, Sicherheit und Performance-Optimierung. Clients fragen über SQL, GraphQL oder Cypher ab, und für alle drei gilt dieselbe Governance.
 
-Das Modell ist der einzige Ort, an dem Bedeutung hinzukommt. Um es zu erweitern, registrieren Sie neue Datenquellen oder Aggregate in der Datenvirtualisierungsschicht. Das hält eine saubere Trennung aufrecht, weil nichts außerhalb der Plattform Semantik hinzufügen kann, und erst das macht echte Data Governance möglich. Der Compiler setzt es durch: Der Katalog genehmigter Beziehungen ist die maßgebliche Quelle, gleich in welcher Abfragesprache.
+Das Modell ist der einzige Ort, an dem Bedeutung hinzukommt. Um es zu erweitern, registrieren Sie neue Datenquellen oder Aggregate in der Datenvirtualisierungsschicht. Nichts außerhalb der Plattform kann Semantik hinzufügen, und diese Trennung macht Data Governance erst möglich. Der Compiler setzt sie durch, wobei der Katalog genehmigter Beziehungen die maßgebliche Quelle ist, gleich in welcher Abfragesprache.
 
 Eine Plattform bedient operative und analytische Lesezugriffe. Eine Abfrage auf eine einzige Quelle geht über deren nativen Treiber direkt zu dieser Quelle und ist meist in unter 100 ms zurück, und eine Abfrage, die Quellen verknüpft, läuft in der Federation-Engine, die Sie für analytische Last gewählt haben.
 
@@ -49,7 +49,7 @@ Mehrere Endpunkte unter demselben Port, unterschieden nach Pfad:
 | Pfad | Sprache | Hinweise |
 | ------ | ---------- | ------- |
 | `POST /data/graphql` | GraphQL | Reads und Mutations; APQ-Hash wird über `extensions.persistedQuery` akzeptiert |
-| `POST /data/sql` | SQL | Nur lesend; kein Capability-Gate — geregelt durch Objektsichtbarkeit + RLS + Maskierung |
+| `POST /data/sql` | SQL | Nur lesend; kein Capability-Gate, geregelt durch Objektsichtbarkeit + RLS + Maskierung |
 | `POST /data/query` | Cypher | Nur lesend; Standardrolle |
 | `GET /data/nl` | Natürliche Sprache | Übersetzt basierend auf dem Quelltyp in SQL/GraphQL/Cypher |
 | `GET /data/subscribe/{table}` | GraphQL | SSE-Subscription-Stream |
@@ -72,15 +72,15 @@ und empfangen Arrow-RecordBatches als Lazy-Stream. Wenn der Zaychik-Flight-SQL-P
 Client ←(Arrow batches)← Provisa Flight Server ←(Arrow batches)← Zaychik ←(JDBC)← Federation Engine
 ```
 
-Das vollständige Ergebnis wird nie im Speicher von Provisa gehalten: Batches werden weitergereicht, sobald sie ankommen. Damit ist Arrow Flight ein unbegrenzter Weg, geeignet für Ergebnisse beliebiger Größe.
+Das vollständige Ergebnis wird nie im Speicher von Provisa gehalten, weil Batches weitergereicht werden, sobald sie ankommen. Damit ist Arrow Flight ein unbegrenzter Weg, geeignet für Ergebnisse beliebiger Größe.
 
 ### Protobuf gRPC (Port 50051)
 
-Automatisch generierte `.proto`-Datei aus dem Datenschema, pro Rolle generiert. Streaming-Abfragen (eine Nachricht pro Zeile), unäre Mutations. Server Reflection aktiviert. Rolle über den Metadaten-Key `x-provisa-role`. Reflection beschreibt jedem Aufrufer den Service seiner eigenen Rolle.
+Provisa generiert aus dem Datenschema für jede Rolle eine `.proto`-Datei. Abfragen streamen eine Nachricht pro Zeile, Mutationen sind unär. Server Reflection ist aktiviert und beschreibt jedem Aufrufer den Service seiner eigenen Rolle. Die Rolle kommt aus dem Metadaten-Key `x-provisa-role`.
 
 ### PostgreSQL-Wire-Protokoll / pgwire (konfigurierbarer Port) {: #postgresql-wire-protocol-pgwire-configurable-port }
 
-Implementiert das PostgreSQL-Frontend-/Backend-Wire-Protokoll über die `buenavista`-Bibliothek. Jeder PostgreSQL-kompatible Client (`psql`, DBeaver, SQLAlchemy mit `psycopg2`, JDBC) kann sich ohne Änderung verbinden. Akzeptiert nur SQL. Die vollständige Governance-Pipeline (RLS, Maskierung, Domänenberechtigungen) gilt identisch für pgwire-Verbindungen. Aktiviert durch Setzen von `PROVISA_PGWIRE_PORT` auf einen Port ungleich null.
+Provisa implementiert das PostgreSQL-Frontend-/Backend-Wire-Protokoll über die `buenavista`-Bibliothek. Jeder PostgreSQL-kompatible Client (`psql`, DBeaver, SQLAlchemy mit `psycopg2`, JDBC) kann sich ohne Änderung verbinden. Es akzeptiert nur SQL. Die vollständige Governance-Pipeline (RLS, Maskierung, Domänenberechtigungen) gilt identisch für pgwire-Verbindungen. Aktiviert durch Setzen von `PROVISA_PGWIRE_PORT` auf einen Port ungleich null.
 
 ## Anfrage-Pipeline {: #request-pipeline }
 
@@ -88,9 +88,9 @@ Drei Abfragesprachen werden angenommen, und alle drei treffen nach ihren eigenen
 
 | Schnittstelle | Reads | Writes | Abfrage-Gate |
 | --- | --- | --- | --- |
-| GraphQL (`/data/graphql`) | Ja | Ja (Mutations) | Keines — nur Governance auf Datenebene |
-| SQL (`/data/sql`) | Ja | Nein | Keines — nur Governance auf Datenebene |
-| Cypher (`/data/query`) | Ja | Nein | Keines — nur Governance auf Datenebene |
+| GraphQL (`/data/graphql`) | Ja | Ja (Mutations) | Keines; nur Governance auf Datenebene |
+| SQL (`/data/sql`) | Ja | Nein | Keines; nur Governance auf Datenebene |
+| Cypher (`/data/query`) | Ja | Nein | Keines; nur Governance auf Datenebene |
 
 ```mermaid
 flowchart TD
@@ -129,11 +129,11 @@ flowchart TD
 
 | Route | Wann |
 | --- | --- |
-| **Cache** | Result-Cache-Treffer — wird zuerst ausgewertet, liefert das gespeicherte Ergebnis ohne Ausführung |
-| **Cheap-Count** | `count(*)`-förmige Abfrage über einer nicht materialisierten Quelle, die einen exakten nativen Zähler anbietet — wird zum nativen Count-Aufruf geroutet, statt zum Zählen zu materialisieren |
+| **Cache** | Result-Cache-Treffer; wird zuerst ausgewertet, liefert das gespeicherte Ergebnis ohne Ausführung |
+| **Cheap-Count** | `count(*)`-förmige Abfrage über einer nicht materialisierten Quelle, die einen exakten nativen Zähler anbietet; wird zum nativen Count-Aufruf geroutet, statt zum Zählen zu materialisieren |
 | **Direct** | Einzelne Quelle + hat nativen Treiber + hat Federation-Connector |
 | **Federation** | Mehrquellen-Federation, oder Quelle hat Connector, aber keinen Treiber |
-| **Materialize** | Quelle hat keinen Federation-Connector — zuerst nach S3/PG abrufen und cachen |
+| **Materialize** | Quelle hat keinen Federation-Connector; zuerst nach S3/PG abrufen und cachen |
 | **Mutation** | Ein Schreibvorgang: der eigene Treiber der Quelle, wenn sie einen hat; sonst die Engine, über einen Connector, der die Quelle schreibt |
 
 Das Routing verbraucht die Ausgabe der Post-Governance-Optimierungsstufe, nie das vor der Optimierung geregelte SQL. Governance kann Quellen HINZUFÜGEN (RLS-Subquery-Prädikate); die Optimierungsstufe kann sie ENTFERNEN (Hot-Table-VALUES-CTE-Inlining, API-Cache-Rewrites, Union-Branch-Pruning). Eine föderierte Abfrage, die nach dem Inlining zu einer einzigen Live-Quelle kollabiert, wird daher als direkt neu geroutet.
@@ -148,7 +148,7 @@ GraphQL-Abfragen mit mehreren Root-Feldern (z. B. `{ orders { id } customers { n
 
 ## Abfrage-Pipeline {: #query-pipeline }
 
-Jeder Lesezugriff durchläuft fünf Stufen. GraphQL, Cypher, SPARQL, gRPC und SQL sind Einstiegspunkte, keine Stufen — jeder kompiliert oder wird in semantisches SQL übersetzt, bevor die Pipeline beginnt.
+Jeder Lesezugriff durchläuft fünf Stufen. GraphQL, Cypher, SPARQL, gRPC und SQL sind Einstiegspunkte außerhalb dieser Stufen, und jeder kompiliert oder wird in semantisches SQL übersetzt, bevor die Pipeline beginnt.
 
 ```mermaid
 flowchart TD
@@ -284,17 +284,19 @@ Das semantische SQL jedes GraphQL-Lesezugriffs sehen Sie im Provisa-Panel der Gr
 
 | Pfad | Transport | Über | Wann verwendet |
 | ------ | ----------- | ----- | ----------- |
-| REST | Federation-Engine-Client (HTTP :8080) | Direkte Abfrage | Standard, immer verfügbar |
-| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik-Proxy → JDBC | Wenn Zaychik läuft |
+| REST | Federation-Engine-Client (HTTP :8080) | Direkte Anweisung | Katalog-Bereitstellung und Schreibzugriffe |
+| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik-Proxy → Trino-Client-Protokoll | Jeder Lesezugriff |
 | CTAS | Federation-Engine-Client (HTTP :8080) | Direktes Schreiben, Iceberg nach S3 | Parquet-/ORC-Redirect |
 
 ### Zaychik-Arrow-Flight-SQL-Proxy
 
-Die Federation-Engine unterstützt das Arrow-Flight-SQL-Protokoll nicht nativ. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) ist ein Java-Proxy, der die Arrow-Flight-SQL-gRPC-Schnittstelle implementiert, Anfragen in JDBC-Abfragen übersetzt und Ergebnisse als Arrow-Record-Batches zurückstreamt.
+Die Federation-Engine unterstützt das Arrow-Flight-SQL-Protokoll nicht nativ. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) ist ein Java-Proxy, der die Arrow-Flight-SQL-gRPC-Schnittstelle implementiert. Das Image von Provisa patcht ihn so, dass er jede Anweisung über das Client-Protokoll von Trino ausführt und die Ergebnisse als Arrow-Record-Batches zurückstreamt.
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
+
+Trino liefert Ergebnisse nur als JSON, seitenweise oder gespoolt. Zaychik wandelt sie einmal in Java in Arrow um, sodass kein Python die Zeilen berührt; diese Dekodierung sind die verbleibenden Kosten eines Trino-Lesezugriffs. Jeder Trino-Lesezugriff in Provisa, ob zeilenweise oder als Arrow, läuft über diesen Weg.
 
 Der Provisa-Flight-Server (Port 8815) verbindet sich als ADBC-Client mit Zaychik sodass Arrow durchgehend gestreamt und kein Ergebnis materialisiert wird.
 
@@ -349,11 +351,11 @@ Attach stellt alle Voraussetzungen zur Attach-Zeit automatisch bereit:
 
 | Engine | Objekt-/Lake-Formate | Mechanismus | Auto-Provisioning |
 | -------- | ------------------- | ---------- | ---------------------------------- |
-| Databricks | parquet, csv, iceberg, delta_lake | UC External Table (`ATTACH_R`) | REST installiert Unity-Catalog-Storage-Credential + External Location, dann `CREATE TABLE … USING <format> LOCATION …` — live-verifiziert über Cloudflare R2 |
-| BigQuery | parquet, csv, json, iceberg, delta_lake | BigQuery External / BigLake Table (`ATTACH_R`) | `CREATE OR REPLACE EXTERNAL TABLE … OPTIONS(format=…, uris=[…])` — live-verifiziert |
-| ClickHouse | csv, parquet, iceberg, delta_lake | S3-/IcebergS3-/DeltaLake-Table-Engine (`ATTACH_R`) | Validierungssonde bei der Attach-Zeit ausgeführt — live-verifiziert über Cloudflare R2 |
-| Fabric | parquet, csv, iceberg, delta_lake | OneLake-Shortcut → OPENROWSET (`ATTACH_R`) | REST erstellt eine `AmazonS3Compatible`-Verbindung + Lakehouse + Shortcut; gibt den OneLake-`BULK`-Pfad zurück — live-verifiziert beim Lesen von R2 über Fabric |
-| Snowflake | parquet, csv, json, iceberg, delta_lake | External Stage + External Table (`ATTACH_R`) | `CREATE STAGE … URL=… CREDENTIALS=…`, dann `CREATE OR REPLACE EXTERNAL TABLE … LOCATION=@stage FILE_FORMAT=(TYPE=…)` — implementiert; nicht live getestet (kein Konto verfügbar) |
+| Databricks | parquet, csv, iceberg, delta_lake | UC External Table (`ATTACH_R`) | REST installiert Unity-Catalog-Storage-Credential + External Location, dann `CREATE TABLE … USING <format> LOCATION …`. Live-verifiziert über Cloudflare R2 |
+| BigQuery | parquet, csv, json, iceberg, delta_lake | BigQuery External / BigLake Table (`ATTACH_R`) | `CREATE OR REPLACE EXTERNAL TABLE … OPTIONS(format=…, uris=[…])`. Live-verifiziert |
+| ClickHouse | csv, parquet, iceberg, delta_lake | S3-/IcebergS3-/DeltaLake-Table-Engine (`ATTACH_R`) | Validierungssonde bei der Attach-Zeit ausgeführt. Live-verifiziert über Cloudflare R2 |
+| Fabric | parquet, csv, iceberg, delta_lake | OneLake-Shortcut → OPENROWSET (`ATTACH_R`) | REST erstellt eine `AmazonS3Compatible`-Verbindung + Lakehouse + Shortcut; gibt den OneLake-`BULK`-Pfad zurück. Live-verifiziert beim Lesen von R2 über Fabric |
+| Snowflake | parquet, csv, json, iceberg, delta_lake | External Stage + External Table (`ATTACH_R`) | `CREATE STAGE … URL=… CREDENTIALS=…`, dann `CREATE OR REPLACE EXTERNAL TABLE … LOCATION=@stage FILE_FORMAT=(TYPE=…)`. Implementiert; nicht live getestet (kein Konto verfügbar) |
 
 Zugangsdaten für Cloud-Storage reisen in den `federation_hints` der Quelle (siehe [Sources](sources.md#warehouses-as-named-sources)). Jeder Quelltyp, der nicht ATTACH kann, landet zuerst im Materialisierungs-Store der Engine.
 
@@ -372,7 +374,7 @@ Ergebnisse, die einen Zeilenschwellenwert überschreiten, werden statt inline zu
 | **CTAS** (Parquet, ORC) | Federation-Engine schreibt direkt über `CREATE TABLE AS SELECT` nach S3 | Nein |
 | **Provisa-Upload** (JSON, NDJSON, CSV, Arrow IPC) | Provisa serialisiert und lädt via boto3 hoch | Ja |
 
-Bei CTAS-nativen Formaten berührt Provisa die Daten nie: Die Federation-Engine schreibt Dateien direkt nach MinIO/S3. Das ist der bevorzugte Weg für große analytische Exporte.
+Bei CTAS-nativen Formaten berührt Provisa die Daten nie, weil die Federation-Engine Dateien direkt nach MinIO/S3 schreibt. Das ist der bevorzugte Weg für große analytische Exporte.
 
 ### Ohne Objektspeicher {: #with-no-object-store }
 
@@ -449,9 +451,9 @@ Bei der Quellenregistrierung führt Provisa für jede veröffentlichte Tabelle `
 
 Der Optimizer nutzt diese, um die Selektivität für gefilterte Abfragen zu schätzen. Ohne Statistiken greift er auf feste Standardwerte zurück (z. B. 10 % Selektivität für Gleichheitsprädikate), was bei schiefen oder hochkardinalen Daten schlechte Join-Pläne erzeugt. Mit Statistiken sind die Schätzungen genau genug, um für die meisten Workloads korrekte Broadcast- vs. Partitioned-Join-Entscheidungen zu treffen.
 
-**Abdeckung**: Die Unterstützung für Statistiken hängt vom Connector ab. PostgreSQL, MySQL, Hive, Iceberg und Delta Lake unterstützen `ANALYZE` vollständig; MongoDB und Cassandra teilweise oder gar nicht. Ein Katalog, dessen Connector keine Statistiken sammelt, wird übersprungen, und ein fehlschlagendes `ANALYZE` wird protokolliert und übergangen, sodass die Registrierung nie blockiert wird.
+**Abdeckung.** Die Unterstützung für Statistiken hängt vom Connector ab. PostgreSQL, MySQL, Hive, Iceberg und Delta Lake unterstützen `ANALYZE` vollständig; MongoDB und Cassandra teilweise oder gar nicht. Ein Katalog, dessen Connector keine Statistiken sammelt, wird übersprungen, und ein fehlschlagendes `ANALYZE` wird protokolliert und übergangen, sodass die Registrierung nie blockiert wird.
 
-**Selektivitätsgrenzen**: Statistiken liefern Schätzungen pro Spalte. Bei korrelierten Prädikaten (`WHERE region = 'US' AND city = 'Seattle'`) nimmt der Optimizer Spaltenunabhängigkeit an, was Zeilenanzahlen unterschätzen kann. Das ist eine bekannte Einschränkung spaltenbasierter Statistiken in allen kostenbasierten Optimizern.
+**Selektivitätsgrenzen.** Statistiken liefern Schätzungen pro Spalte. Bei korrelierten Prädikaten (`WHERE region = 'US' AND city = 'Seattle'`) nimmt der Optimizer Spaltenunabhängigkeit an, was Zeilenanzahlen unterschätzen kann. Das ist eine bekannte Einschränkung spaltenbasierter Statistiken in allen kostenbasierten Optimizern.
 
 **API-Quellen**: `api_cache_{table_name}`-Tabellen in PostgreSQL werden nach jedem Cache-Refresh-Zyklus automatisch analysiert, sodass der Optimizer aktuelle Zeilenschätzungen hat, wenn API-gestützte Quellen mit relationalen Quellen gejoint werden.
 
@@ -468,7 +470,7 @@ mutation {
 }
 ```
 
-Nützlich, wenn eine Quelle seit der Registrierung erhebliche neue Daten erhalten hat.
+Nutzen Sie es, wenn eine Quelle seit der Registrierung erhebliche neue Daten erhalten hat.
 
 ## Materialisierte Sichten {: #materialized-views }
 
@@ -482,7 +484,7 @@ Bei **quellenübergreifenden Beziehungen** geschieht das automatisch beim Start:
 
 Eine **Junction-Beziehung** materialisiert ihre ganze Traversierung. Die assoziative Tabelle ist ein drittes Bein, daher trägt das Muster den Quell-Hop, den Junction-Hop und den Diskriminator, der die Zeilen auf einen Kantentyp festlegt, wobei die eigenen Spalten der Junction neben denen des Ziels in der Sicht landen. Weil die Junction als Bein zählt, ist eine Kante, deren Junction in einer anderen Quelle liegt als die beiden verbundenen Tabellen, quellenübergreifend, auch wenn diese beiden in derselben Quelle liegen. Der Rewriter erkennt die beiden Hops als Kette, bei der der zweite vom Alias ausgehen muss, den der erste eingeführt hat. Eine Abfrage, die dieselben beiden Tabellen ohne die Junction erreicht, liest also die Basistabellen, und eine Sicht für einen Diskriminatorwert beantwortet nie eine Traversierung, die auf einen anderen gefiltert ist.
 
-Die praktische Konsequenz: Stewards, die eine Beziehung genehmigen, entscheiden implizit auch, ob der Join ein guter Kandidat für die Materialisierung ist. Der Governance-Akt und der Optimierungshinweis sind dieselbe Deklaration.
+In der Praxis entscheiden Stewards, die eine Beziehung genehmigen, damit auch, ob der Join ein guter Kandidat für die Materialisierung ist.
 
 ### Modi {: #modes }
 
@@ -527,14 +529,14 @@ Die Refresh-Schleife läuft alle 30 Sekunden, prüft `get_due_for_refresh()` und
 | -------- | --------- |
 | `api/` | FastAPI-App, Router, Middleware, Lifespan-Management |
 | `api/flight/` | Arrow-Flight-Server (gRPC, Port 8815) |
-| `api/admin/` | Strawberry-GraphQL-Admin-API — Konfiguration, Discovery, Views |
+| `api/admin/` | Strawberry-GraphQL-Admin-API: Konfiguration, Discovery, Views |
 | `api/rest/` | Automatisch generierte REST-Endpunkte aus registrierten Tabellen |
 | `api/jsonapi/` | Automatisch generierte JSON:API-Endpunkte mit Paginierung und Fehlerbehandlung |
-| `api/data/subscribe.py` | SSE-Subscriptions — LISTEN/NOTIFY, Polling, Debezium-CDC |
+| `api/data/subscribe.py` | SSE-Subscriptions: LISTEN/NOTIFY, Polling, Debezium-CDC |
 | `compiler/` | GraphQL-/SQL-Parser, Semantic-SQL-Generator, RLS, Maskierung, Sampling, zweistufige Governance (`stage2.py`) |
 | `cypher/` | Cypher-→-SQL-Übersetzer, Parser, Label-Map, Write-Übersetzer für Cypher-Mutations |
 | `pgwire/` | PostgreSQL-Wire-Protokoll-Server; `catalog.py` fängt pg_catalog/information_schema für die Objektsichtbarkeit pro Rolle ab |
-| `vector/` | Vektorsuche — Modellregistry, Embedding-Provider (openai/ollama/huggingface), `cosine_similarity()`-Übersetzung, HNSW-Index auf der Embedding-Spalte eines Replikats, deklarative Embedding-Generierung |
+| `vector/` | Vektorsuche: Modellregistry, Embedding-Provider (openai/ollama/huggingface), `cosine_similarity()`-Übersetzung, HNSW-Index auf der Embedding-Spalte eines Replikats, deklarative Embedding-Generierung |
 | `compiler/federation.py` | Unterstützung für Apollo-Federation-v2-Subgraph |
 | `transpiler/` | Dialekt-Transpilation, Routing-Logik |
 | `executor/` | Föderierte/direkte Ausführung, Serialisierung, Ausgabeformate |
@@ -543,7 +545,7 @@ Die Refresh-Schleife läuft alle 30 Sekunden, prüft `get_due_for_refresh()` und
 | `executor/ctas_write.py` | CTAS-basierter Redirect (Federation-Engine schreibt nach S3) |
 | `executor/redirect.py` | S3-Redirect-Logik, Provisa-seitiger Upload |
 | `federation/engine.py` | `FederationEngine`, `DriverClass`, `_ENGINE_BUILDERS`, `ENGINE_REGISTRY`, `build_engine` |
-| `federation/connector.py` | Connector-Abstraktionen — Trino, ClickHouse; `Mechanism`, `WarehouseNativeConnector` |
+| `federation/connector.py` | Connector-Abstraktionen: Trino, ClickHouse; `Mechanism`, `WarehouseNativeConnector` |
 | `federation/connector_duckdb.py` | DuckDB- und PostgreSQL-FDW-Connector-Definitionen |
 | `federation/snowflake_connectors.py` | Snowflake-External-Stage-+-External-Table-ATTACH-Connectors |
 | `federation/databricks_connectors.py` | Databricks-UC-External-Table-ATTACH-Connectors |
@@ -565,14 +567,14 @@ Die Refresh-Schleife läuft alle 30 Sekunden, prüft `get_due_for_refresh()` und
 | `mv/` | Registry, Refresh und SQL-Rewriter für materialisierte Sichten |
 | `events/` | Dataset-Change-Events und Trigger-Dispatch |
 | `webhooks/` | Ausgehende Webhook-Ausführung für Mutations und Events |
-| `scheduler/` | APScheduler-basiertes Hintergrund-Job-Management — Cron- und Intervall-Trigger, die Webhooks und Mutations auslösen, und die Abfragen der Live-Kafka-Ausgaben |
-| `apq/` | Apollo-APQ-Wire-Protokoll — Redis-gestützter Query-Hash-Cache; getrennt vom Result-Caching |
-| `compiler/cursor.py` | Relay-artige Cursor-Paginierung — `first`/`after`/`last`/`before`-Argumente und `pageInfo`-Generierung für alle Listenabfragen |
+| `scheduler/` | APScheduler-basiertes Hintergrund-Job-Management: Cron- und Intervall-Trigger, die Webhooks und Mutations auslösen, und die Abfragen der Live-Kafka-Ausgaben |
+| `apq/` | Apollo-APQ-Wire-Protokoll: Redis-gestützter Query-Hash-Cache; getrennt vom Result-Caching |
+| `compiler/cursor.py` | Relay-artige Cursor-Paginierung: `first`/`after`/`last`/`before`-Argumente und `pageInfo`-Generierung für alle Listenabfragen |
 | `compiler/aggregate_gen.py` | Automatisch generierte `{table}_aggregate`-Query-Typen mit `count`, `sum`, `avg`, `min`, `max`-Unterfeldern und gefiltertem `nodes`-Zugriff |
-| `compiler/enum_detect.py` | Automatische Enum-Typ-Erkennung — native PostgreSQL-Enum-Typen (`pg_enum`) als GraphQL-Enum-Typen statt String-Skalare offengelegt |
-| `compiler/hints.py` | Federation-Performance-Hinweise — abfrageweite Routing-Direktiven, als SQL-Kommentare eingebettet (`-- @provisa route=federated`), die automatisches Routing überschreiben |
-| `compiler/mutation_gen.py` | Mutation-Compiler; Column Presets — serverseitig statische oder Session-Variable-Werte, angewendet bei Insert/Update, nicht im Mutation-Input-Typ offengelegt |
-| `auth/approval_hook.py` | ABAC-Genehmigungs-Hook — pluggable externe Autorisierung, vor der Abfrageausführung aufgerufen; Webhook-, gRPC- und unix_socket-Transporte; Scope pro Tabelle/Quelle/global; konfigurierbare Fallback-Richtlinie |
+| `compiler/enum_detect.py` | Automatische Enum-Typ-Erkennung: native PostgreSQL-Enum-Typen (`pg_enum`) als GraphQL-Enum-Typen statt String-Skalare offengelegt |
+| `compiler/hints.py` | Federation-Performance-Hinweise: abfrageweite Routing-Direktiven, als SQL-Kommentare eingebettet (`-- @provisa route=federated`), die automatisches Routing überschreiben |
+| `compiler/mutation_gen.py` | Mutation-Compiler; Column Presets: serverseitig statische oder Session-Variable-Werte, angewendet bei Insert/Update, nicht im Mutation-Input-Typ offengelegt |
+| `auth/approval_hook.py` | ABAC-Genehmigungs-Hook: pluggable externe Autorisierung, vor der Abfrageausführung aufgerufen; Webhook-, gRPC- und unix_socket-Transporte; Scope pro Tabelle/Quelle/global; konfigurierbare Fallback-Richtlinie |
 | `subscriptions/` | SSE-Subscription-Zustand und -Zustellung |
 | `discovery/` | LLM-Beziehungserkennung (Claude-API) |
 | `grpc/` | Proto-Generierung, gRPC-Server, Reflection |
@@ -606,7 +608,7 @@ Die Admin-Strawberry-GraphQL-API ist unter `/admin/graphql` (HTTP-Port 8001) ein
 
 Die Einstellungen gelten **pro Organisation**: Die Wahl jeder Organisation liegt über der Deployment-Konfiguration und gilt ab der nächsten Anfrage, ohne Neustart.
 
-**Modellzuweisungen pro Operation.** Sechs Operationen haben jeweils einen konfigurierbaren Vendor und Model-String:
+**Modellzuweisungen pro Operation.** Sieben Operationen haben jeweils einen konfigurierbaren Vendor und Model-String:
 
 | Operation | Was sie antreibt |
 | --------- | -------------- |
@@ -616,6 +618,7 @@ Die Einstellungen gelten **pro Organisation**: Die Wahl jeder Organisation liegt
 | `sql_generation` | NL-→-SQL-Generierung |
 | `table_selection` | Auswahl der Tabellen für den NL-Prompt |
 | `mcp_chat` | Die Tool-Use-Schleife des Chat-Assistenten-Panels |
+| `glossary_term_finding` | Begriffe finden. Es hat keinen Standard: Ein Scan wird abgelehnt, bis eines gewählt ist |
 
 Das Vendor-Feld akzeptiert jeden `aisuite`-kompatiblen Vendor (`anthropic`, `openai`, `groq`, `mistral`, `cohere` und andere) oder einen lokalen Endpunkt (`ollama`, `lmstudio`). Ein leerer Model-String entfernt den Override der Organisation und kehrt zum Deployment-Standard zurück.
 
@@ -623,7 +626,7 @@ Das Vendor-Feld akzeptiert jeden `aisuite`-kompatiblen Vendor (`anthropic`, `ope
 
 **Vektormodell-Registry.** Eine Liste von Embedding-Modellen (Felder: `id`, `provider`, `dimensions`, optional `api_key_env` und `base_url`, Flag `enabled`). Vollständiger Listenersatz: Jeder Eintrag muss `id`, `provider` und `dimensions` haben, sonst wird der Schreibvorgang mit `400` abgelehnt.
 
-**API-Schlüssel.** Der LLM-API-Schlüssel jedes Anbieters wird verschlüsselt über `provisa.core.org_secrets` gespeichert (siehe unten). Die Antwort auf `GET` sagt nur, ob für jeden Anbieter ein Schlüssel gesetzt ist, und gibt den Wert nie zurück. Ein leerer String für einen Anbieter löscht seinen Schlüssel, sodass LLM-Aufrufe für diesen Anbieter wieder die Anmeldung aus der Umgebungsvariablen des Deployments nutzen.
+**API-Schlüssel.** Der LLM-API-Schlüssel jedes Anbieters wird verschlüsselt über `provisa.core.org_secrets` gespeichert (siehe unten). Die Antwort auf `GET` sagt nur, ob für jeden Anbieter ein Schlüssel gesetzt ist, und gibt den Wert nie zurück. Ein leerer String für einen Anbieter löscht seinen Schlüssel. Bei einer Installation mit einer Organisation nutzen Aufrufe dieses Anbieters dann die Umgebungsvariable des Deployments. Auf einem Server mit vielen Organisationen hat der Anbieter keinen Schlüssel, und seine Aufrufe werden abgelehnt. Siehe [Woher ein KI-Schlüssel kommt](secrets.md#where-an-ai-key-comes-from).
 
 ## Verschlüsselte Secrets pro Organisation {: #per-org-encrypted-secrets }
 
@@ -642,7 +645,7 @@ Registrierte Tabellen werden neben der GraphQL-Schnittstelle als REST- und JSON:
 | Schnittstelle | Mount-Pfad | Spezifikation |
 | ----------- | ----------- | ------ |
 | REST | `/rest/<table-id>` | Einfaches GET/POST mit Query-Parametern |
-| JSON:API | `/jsonapi/<table-id>` | konform mit [jsonapi.org](https://jsonapi.org) — Paginierung, Beziehungen, Fehlerobjekte |
+| JSON:API | `/jsonapi/<table-id>` | konform mit [jsonapi.org](https://jsonapi.org): Paginierung, Beziehungen, Fehlerobjekte |
 
 Diese Endpunkte wenden dieselbe Sicherheits-Pipeline (RLS, Maskierung, Rollenprüfungen) an wie der GraphQL-Endpunkt.
 
@@ -719,7 +722,7 @@ Alle Listenabfragen unterstützen Relay-artige Cursor-Paginierung über `compile
 
 ## Aggregatabfragen {: #aggregate-queries }
 
-Jede registrierte Tabelle erhält ein automatisch generiertes `{table}_aggregate`-Root-Feld (`compiler/aggregate_gen.py`). Der Aggregat-Typ legt `count`, `sum`, `avg`, `min`, `max` pro numerischer Spalte offen sowie `nodes` für gefilterten Zeilenzugriff mit voller Feldauswahl (dieselbe RLS/Maskierung wie die Basisabfrage). Ein Aggregat über eine Tabelle, von jeder Oberfläche (SQL oder kompiliert), wird ohne jede Deklaration aus einer frischen materialisierten Sicht beantwortet, die es vorab aggregiert: Eine Sicht, deren SQL ein `GROUP BY` über eine Tabelle mit benannten `SUM`, `COUNT`, `MIN` und `MAX` ist, bedient die Aggregate, die nach einer Teilmenge ihrer Gruppierungsspalten gruppieren und nur auf ihnen filtern. Jedes Aggregat wird über die gespeicherten neu aggregiert (`COUNT` als Summe der gespeicherten Zählungen, `AVG` aus einer gespeicherten Summe und Zählung derselben Spalte); was die Sicht nicht exakt beantworten kann, bleibt der Tabelle überlassen. Die Umschreibung läuft nach der Governance, sodass ein Zeilenfilter auf einer der Gruppierungsspalten der Sicht auf die Sicht übertragen wird, und ein Zeilenfilter auf einer anderen Spalte oder eine Maske über einer summierten Spalte überlässt das Lesen der Tabelle.
+Jede registrierte Tabelle erhält ein automatisch generiertes `{table}_aggregate`-Root-Feld (`compiler/aggregate_gen.py`). Der Aggregat-Typ legt `count`, `sum`, `avg`, `min`, `max` pro numerischer Spalte offen sowie `nodes` für gefilterten Zeilenzugriff mit voller Feldauswahl (dieselbe RLS/Maskierung wie die Basisabfrage). Ein Aggregat über eine Tabelle, von jeder Oberfläche (SQL oder kompiliert), wird ohne jede Deklaration aus einer frischen materialisierten Sicht beantwortet, die es vorab aggregiert. Eine Sicht, deren SQL ein `GROUP BY` über eine Tabelle mit benannten `SUM`, `COUNT`, `MIN` und `MAX` ist, bedient die Aggregate, die nach einer Teilmenge ihrer Gruppierungsspalten gruppieren und nur auf ihnen filtern. Jedes Aggregat wird über die gespeicherten neu aggregiert (`COUNT` als Summe der gespeicherten Zählungen, `AVG` aus einer gespeicherten Summe und Zählung derselben Spalte); was die Sicht nicht exakt beantworten kann, bleibt der Tabelle überlassen. Die Umschreibung läuft nach der Governance, sodass ein Zeilenfilter auf einer der Gruppierungsspalten der Sicht auf die Sicht übertragen wird, und ein Zeilenfilter auf einer anderen Spalte oder eine Maske über einer summierten Spalte überlässt das Lesen der Tabelle.
 
 ## Automatic Persisted Queries (APQ)
 
@@ -727,7 +730,21 @@ Jede registrierte Tabelle erhält ein automatisch generiertes `{table}_aggregate
 
 ## Vererbte Rollen {: #inherited-roles }
 
-Eine Rolle benennt über `parent_role_id` höchstens eine übergeordnete Rolle. Beim Runtime-Build durchläuft `security/inheritance.py` die Kette jeder Rolle vom Kind aufwärts und faltet sie in die eigenen Kopien der geladenen Daten des Builds, sodass jeder spätere Lookup weiterhin nach der handelnden Rollen-ID indiziert bleibt. Capabilities und Domänenzugriff sind die Vereinigung der Kette. Das `visible_to` einer Spalte, jeder Eintrag ihrer Maskenliste sowie das `visible_to` einer Metrik, Funktion oder eines Webhooks gelten für eine Rolle, wenn sie diese oder einen Vorfahren nennen. Die Schreibberechtigungen einer Tabelle werden je Operation auf dieselbe Weise aufgelöst: Eine Rolle ohne Berechtigung für eine Operation übernimmt die des nächstgelegenen Vorfahren, ihre eigene zuerst. RLS wird pro Tabelle aufgelöst, wobei das Kind Vorrang hat: die nächstgelegene Rolle in der Kette, die eine Regel für die Tabelle hat, ihre eigene Tabellenregel vor ihrer Domänenregel, liefert das eine Prädikat, das läuft; die Regel eines Vorfahren wird nie damit kombiniert. Eine Rolle erbt das Rate-Limit ihrer übergeordneten Rolle, wenn sie keines setzt. Eine übergeordnete Rolle muss existieren, darf nicht die Rolle selbst sein und darf keinen Zyklus schließen; eine Rolle, von der andere Rollen erben, kann nicht gelöscht werden, bis sie umgehängt wurden.
+Rechte und Berechtigungen werden zur Laufzeit unterschiedlich aufgelöst.
+
+Eine Rolle benennt die Rollen, von denen sie erbt, der Reihe nach in `parents`. Beim Runtime-Build durchläuft `security/inheritance.py` die Vorfahren jeder Rolle in dieser Reihenfolge per Tiefensuche, jeden einmal, und faltet sie in die eigenen Kopien der geladenen Daten des Builds, sodass jeder spätere Lookup weiterhin nach der handelnden Rollen-ID indiziert bleibt.
+
+**Rechte.** Eine Rolle hält, was ihr gegeben wird, geschnitten mit der Vereinigung dessen, was ihre übergeordneten Rollen halten, für Capabilities, Domänen und Regionen gleichermaßen, über `effective_rights`. Die Capabilities einer Standardrolle kommen zu denen ihrer Vorfahren hinzu, statt sie zu schneiden.
+
+**Berechtigungen.** Das `visible_to` einer Spalte, einer Metrik, einer Funktion oder eines Webhooks gilt für eine Kindrolle, wenn ein Eintrag diese Kindrolle oder eine Vorfahrenrolle in der Kette des Kindes nennt. `expand_grants` hängt die Kindrolle an jede Berechtigungsliste an, die einen Vorfahren nennt. Die Auflösung der Maskeneinträge übernimmt separat `security/masking.resolve`, das dieselbe Kette durchläuft.
+
+**Zeilenfilter.** RLS wird pro Tabelle aufgelöst: die eigene Regel der Kindrolle (ihre Tabellenregel vor ihrer Domänenregel) UND die Regeln, die ihre übergeordneten Rollen auflösen, mit OR kombiniert. Eine übergeordnete Rolle ohne Regel steht für jede Zeile. Schreibeinschränkungen werden je Operation auf dieselbe Weise aufgelöst: Ihre Spalten werden vereinigt, ihre Zeilen- und Prüfbedingungen mit OR kombiniert.
+
+**Eigenschaften.** Eine Eigenschaft (Rate-Limit, `max_rows`, ein Sitzungswert) stammt von der Rolle selbst, sonst vom ersten Vorfahren, der sie setzt, gesucht per Tiefensuche in der deklarierten Reihenfolge der übergeordneten Rollen.
+
+Eine übergeordnete Rolle muss existieren, darf nur einmal benannt werden, nicht die Rolle selbst sein und keinen Zyklus schließen. Eine Rolle, von der andere Rollen erben, kann nicht gelöscht werden, bis alle Kindrollen umgehängt wurden.
+
+Die Standardrollen sind in `core/standard_roles.yaml` definiert, werden bei jedem `init_schema` in jedes Modellschema geschrieben (`db.assert_standard_roles`) und von den Admin-Oberflächen und dem Config-Loader abgelehnt. Jede ist eine Aufgabe: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` und `platform_admin`. Eine Anfrage handelt mit den Rollen, die sie nennt, jede geprüft als in der Umgebung zugewiesen, in der sie bedient wird; mehrere Rollen handeln als eine Meta-Rolle, die Vereinigung ihrer Rechte (`security/meta_role.py`). Weil Rollen und Zuweisungen Zeilen im Schema jeder Umgebung sind, ergibt sich, was eine Person in einer Umgebung darf, nur aus dem, was dort zugewiesen ist, und keine Umgebung überschreibt ein Recht. Die Sandbox-Rolle, die ein „Try it Out"-Besucher hält, ist eine Vereinigung von Standardrollen; der Besucher liest die Spalten einer kopierten Demo über die Berechtigungen, die `viewer` oder `data_steward` nennen, die die Sandbox erbt.
 
 ## ABAC-Genehmigungs-Hook {: #abac-approval-hook }
 
@@ -775,7 +792,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 Der Antwort-Cache ist pro Anfrage opt-in: GraphQL nutzt die Direktive `@cached(ttl: Int)`, SQL und Cypher den Kommentar `cache`/`cache_ttl`, gRPC die Aufruf-Metadaten `x-provisa-cache` / `x-provisa-cache-ttl`. Der Hinweis gilt auf jedem Transport, der die Sprache trägt (Cypher über HTTP, Bolt und Arrow Flight; GraphQL über HTTP und Arrow Flight). Eine Anfrage ohne Hinweis liest und schreibt den Cache nie, und keine Form liest aktuellere Daten, als die Quellen- und Tabelleneinstellungen des Betreibers erlauben. Siehe [Cache](configuration.md#per-request-opt-in).
 
-## Schreibberechtigungen und Presets in Mutationen {: #write-grants-and-presets-in-mutations }
+## Schreibeinschränkungen und Presets in Mutationen {: #write-restrictions-and-presets-in-mutations }
 
 Die `write_grants` einer Tabelle legen je Rolle und Operation fest, welche Spalten ein Schreibvorgang nennen darf, welche Zeilen er berühren darf und welche Werte die Berechtigung selbst setzt. `compiler/write_admission.py` lässt jeden Schreibvorgang in der Governance-Stufe zu, sodass GraphQL, SQL, Cypher und die übrigen Oberflächen dieselbe Antwort erhalten: das Recht `write`, die Berechtigung der Rolle für die Operation, die Spalten, die der Anweisung hinzugefügten Presets, das per AND in das `WHERE` aufgenommene Prädikat `rows` und das auf die neuen Zeilen ausgewertete `check`, bevor etwas eine Quelle erreicht. Presets stammen aus einer Sitzungsvariable, einem Literal oder dem Zeitpunkt des Schreibvorgangs. Die Anweisung darf eine Preset-Spalte nicht liefern, daher stehen Presets nicht im generierten GraphQL-Mutations-Eingabetyp.
 
@@ -802,10 +819,10 @@ Provisa ist eine dünne Schicht zum Kompilieren und Routen und fügt der Abfrage
 | Pfad | Speicherbegrenzt? | Geeignet für |
 | ------ | -------------- | ------------- |
 | JSON inline (HTTP) | Ja | Kleine bis mittlere Ergebnisse |
-| **Arrow-Flight-Streaming (gRPC :8815)** | **Nein** | **Unbegrenzt — Streaming über Zaychik oder Warehouse-Arrow-API** |
+| **Arrow-Flight-Streaming (gRPC :8815)** | **Nein** | **Unbegrenzt; Streaming über Zaychik oder Warehouse-Arrow-API** |
 | Protobuf gRPC inline (:50051) | Ja | Mittlere Ergebnisse, Service-zu-Service |
 | Redirect: Provisa-Upload (JSON, CSV, NDJSON, Arrow IPC) | Ja | Mittlere Ergebnisse, Datei-Download |
-| **Redirect: CTAS (Parquet, ORC)** | **Nein** | **Unbegrenzt — Federation-Engine schreibt nach S3** |
+| **Redirect: CTAS (Parquet, ORC)** | **Nein** | **Unbegrenzt; Federation-Engine schreibt nach S3** |
 
 ### Schwellenwert-Sondierung {: #threshold-probing }
 
@@ -823,7 +840,7 @@ Für große analytische Workloads verwenden Sie entweder:
 | Provisa API | (Host-Prozess) | 8001 | HTTP-/REST-Endpunkt |
 | Provisa Flight | (Host-Prozess) | 8815 | Arrow-Flight-gRPC-Server |
 | Provisa gRPC | (Host-Prozess) | 50051 | Protobuf-gRPC-Server |
-| Federation Engine | `trinodb/trino` (Standard) oder externes Warehouse | 8080 / variiert | Query-Federation-Engine — Trino für den eingebetteten Stack; Snowflake/Databricks/BigQuery/Fabric/Synapse/DuckDB für Warehouse-Ziele |
+| Federation Engine | `trinodb/trino` (Standard) oder externes Warehouse | 8080 / variiert | Query-Federation-Engine: Trino für den eingebetteten Stack; Snowflake/Databricks/BigQuery/Fabric/Synapse/DuckDB für Warehouse-Ziele |
 | Zaychik | `provisa-zaychik` (aus dem Quellcode gebaut) | 8480 | Arrow-Flight-SQL-Proxy für Trino; für Warehouse-Engines nicht erforderlich |
 | PostgreSQL | `pgvector/pgvector:pg16-trixie` | 5432 | Konfigurationsmetadaten + Iceberg-Katalog |
 | MongoDB | `mongo:7` | 27017 | Demo-NoSQL-Datenquelle |

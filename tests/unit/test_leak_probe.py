@@ -139,3 +139,36 @@ def test_with_stacks_it_answers_what_each_thread_is_waiting_on(monkeypatch):
         waiting.join()
     mine = [t for t in answer["stacks"] if t["name"] == "probe-stack-test"]
     assert len(mine) == 1 and "wait" in mine[0]["stack"][-1]
+
+
+def test_a_held_reading_compares_with_the_last_reading_not_held(monkeypatch):
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    kept: list[bytes] = []
+    tracemalloc.start(1)
+    try:
+        client.get("/debug/leak-probe")  # the baseline
+        kept.append(b"x" * 400_000)
+        client.get("/debug/leak-probe", params={"hold": "true"})
+        kept.append(b"y" * 400_000)
+        after = client.get("/debug/leak-probe", params={"hold": "true", "top": 50}).json()
+    finally:
+        tracemalloc.stop()
+    here = [g for g in after["grew"] if g["site"].startswith(__file__)]
+    # Both blocks, not only the one since the held reading before it.
+    assert sum(g["size_diff"] for g in here) >= 800_000, after["grew"]
+
+
+def test_what_grew_lists_only_growth_when_more_shrank_than_grew(monkeypatch):
+    monkeypatch.setenv(leak_probe.ENV, "1")
+    client = TestClient(_app())
+    tracemalloc.start(1)
+    try:
+        freed = [bytes(200_000 + i) for i in range(5)]
+        client.get("/debug/leak-probe")
+        del freed[:]  # a shrink larger than the growth below, so first by size
+        kept = b"z" * 50_000
+        after = client.get("/debug/leak-probe", params={"top": 1}).json()
+    finally:
+        tracemalloc.stop()
+    assert kept and after["grew"] and all(g["size_diff"] > 0 for g in after["grew"])

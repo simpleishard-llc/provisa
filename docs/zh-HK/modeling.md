@@ -143,10 +143,17 @@ GROUP BY "order_id", "customer_id"
 
 ## Model 表格（管理介面） {: #the-model-form-admin-ui }
 
-**+ Model** 按鈕出現喺 **Tables** 頁面（提示文字："Model an entity or fact (star schema /
-Data Vault)"）。
+**+ Model** 按鈕出現喺 **Tables** 頁面（提示文字："Model an entity or fact (star schema / Data Vault)"）。㩒佢可以打開 entity/fact 表單。旁邊嘅箭咀會打開一個有三個選項嘅選單：
 
-彈出視窗頂部嘅分段控制項可以喺 **Entity (dimension)** 同 **Fact** 之間切換。
+| 選單項目 | 打開 |
+| --- | --- |
+| **Entity/Fact** | entity/fact 表單，與㩒 **+ Model** 一樣 |
+| **Star Schema** | [星型模型精靈](#the-modeling-wizards) |
+| **Data Vault** | [Data Vault 精靈](#the-modeling-wizards) |
+
+每個選項都會喺表列表旁邊嘅詳情面板中打開。
+
+entity/fact 表單頂部嘅分段控制項可以喺 **Entity (dimension)** 同 **Fact** 之間切換。
 
 ### Entity 欄位 {: #entity-fields }
 
@@ -173,6 +180,61 @@ Data Vault)"）。
 | Dimensions | 否 | 以逗號分隔嘅 `Entity:fk_column` 對，例如 `Customer:customer_id` |
 
 若度量中省略咗 `agg`（例如寫 `amount` 而唔係 `amount:sum`），預設為 `sum`。
+
+## 建模精靈 {: #the-modeling-wizards }
+
+如果你習慣用星型模型或 Data Vault 思考，就毋須自己將設計轉換成 entity 同 fact。**+ Model** 選單中嘅 **Star Schema** 同 **Data Vault** 各自打開一個精靈，用嗰種方法嘅術語提問，然後按答案建立所需嘅 entity、fact 同關係。精靈經由同表單一樣嘅 `registerEntity` 同 `registerFact` 降階建立資料表，所以佢哋建立嘅就係普通嘅 entity 同 fact。
+
+未完成嘅步驟會說明仲欠啲咩。喺第一步揀 domain。精靈建立嘅每張資料表都會登記喺呢個 domain 之中。
+
+### 星型模型精靈 {: #star-schema-wizard }
+
+| 步驟 | 詢問內容 |
+| --- | --- |
+| Business process | fact 記錄嘅流程（用佢為 fact 表命名）、記錄其事件嘅已登記資料表，以及 fact 類型：transaction、periodic snapshot 或 accumulating snapshot |
+| Grain | fact 嘅一列代表咩，以文字說明，同埋標識它嘅欄位 |
+| Dimensions | 每個維度：名稱、指向它嘅 fact 欄位，以及一個可共用嘅現有維度（conformed dimension），或者它自己嘅資料表、鍵同屬性。還有佢點樣處理變更：type 1（覆寫）、type 2（保留每個版本）或 snapshot。type 2 同 snapshot 需要一個有效時間欄同一個記錄時間欄 |
+| Measures | 數值欄位，每個都有其匯總方式，以及佢係 additive、semi-additive 定 non-additive |
+
+每個新維度都會成為以業務鍵為鍵嘅 entity；type 2 或 snapshot 會分別帶 `scd2` 或 `snapshot` 歷史。fact 會成為所宣告粒度嘅 fact，並帶有指向每個維度嘅維度連結。
+
+### Data Vault 精靈 {: #data-vault-wizard }
+
+| 步驟 | 詢問內容 |
+| --- | --- |
+| Hubs and business keys | 每個核心業務概念：名稱、載入它嘅記錄來源、業務鍵，以及一個可選嘅 same-as 表（將主鍵同重複鍵配對） |
+| Links | 每個工作單元：link 表、它關聯嘅兩個或以上 hub 連同每個 hub 嘅鍵欄位，以及該關係係咪可以終止 |
+| Satellites | 每個 satellite：它描述嘅 hub 或 link、它嘅資料表、存放該 hub 或 link 鍵嘅欄位、它嘅屬性、將佢哋分組嘅原因（來源、變更速率或敏感度），以及一個可選嘅 multi-active 鍵。歷史深度（每個版本，或只係當前值）適用於所有 satellite |
+| Business vault | 可選嘅規則，由 raw vault 推導出數值，例如 `lifetime value = sum of order totals` |
+
+每個答案會變成咩：
+
+| Data Vault 構件 | 建立為 |
+| --- | --- |
+| Hub | 以業務鍵為鍵、冇歷史嘅 entity |
+| Same-as link | 冇度量嘅 fact，將 hub 同自己關聯 |
+| Link | 冇度量、粒度為參與鍵嘅 fact，與每個 hub 相關聯 |
+| Effectivity satellite（可以終止嘅 link） | 以 link 嘅鍵為鍵、帶有效時間同記錄時間嘅 entity，與其 link 相關聯 |
+| Satellite | 以其 hub 嘅業務鍵（加上 multi-active 鍵，如有）為鍵嘅 entity，與其 hub 相關聯 |
+| Link satellite | 以 link 嘅鍵為鍵嘅 entity，與其 link 相關聯 |
+| Business vault 規則 | 唔會建立。佢會寫入所推導自嘅資料表嘅描述，由你建成檢視 |
+
+每個 satellite 同 effectivity satellite 都以 many-to-one 關聯到佢嘅 hub 或 link，所以查詢可以由 hub 行到佢嘅描述性歷史。揀咗 **Every version** 時，satellite 會保留 `scd2` 歷史，並需要有效時間同記錄時間欄。
+
+### 檢視並建立 {: #review-and-create }
+
+喺建立任何嘢之前，最後一步會顯示每個答案喺 Provisa 中會變成咩。每張資料表都列為 entity 或 fact，連同佢嘅鍵或粒度、歷史、度量、關係同一份描述草稿。名稱已按該方法嘅慣例預先填好，你可以喺嗰度編輯。
+
+| 方法 | 前綴 |
+| --- | --- |
+| 星型模型 | `dim_`、`fact_` |
+| Data Vault | `hub_`、`lnk_`、`sat_` |
+
+例如，概念 "Customer" 嘅 hub 會建議為 `hub_customer`，link "places order" 嘅 effectivity satellite 會建議為 `sat_places_order_effectivity`。如果查詢資料表嘅人唔應該見到前綴，請清除它。
+
+**Create** 會先登記 entity，再登記 fact，最後登記關係。第一個被拒絕嘅項目會令流程停止。已建立嘅資料表保持已建立，結果會將每張資料表列為已建立、被拒絕（連同原因）或未建立。
+
+精靈只負責建立。佢從不編輯或重新產生自己建立嘅內容。請喺 **Registered Tables** 或 entity/fact 表單中更改呢啲資料表，並喺嗰度修訂佢哋嘅描述草稿。
 
 ## GraphQL API {: #the-graphql-api }
 
@@ -239,6 +301,8 @@ mutation RegisterFact($input: FactInput!) {
 
 呢兩種模式都唔需要獨立嘅工具。同一組基元可以組合成兩者。
 
+[建模精靈](#the-modeling-wizards)會按該方法本身嘅術語提問，建立其中任何一種。下面嘅演練展示底層嘅基元，以人手編寫。
+
 ### Kimball 星型結構 {: #kimball-star-schema }
 
 呢個示範會建立一個三維度嘅星型結構。有兩張新嘅源表：
@@ -265,7 +329,7 @@ mutation RegisterFact($input: FactInput!) {
 
 #### 登記維度 {: #register-the-dimensions }
 
-**Customer**（SCD Type 2 —— tier 變更必須保留）：
+**Customer**（SCD Type 2，因為 tier 變更必須保留）：
 
 ```graphql
 mutation {
@@ -289,7 +353,7 @@ SELECT "id", "name", "region", "tier", "effective_date", "updated_at" FROM "raw"
 -- bitemporal MV: business_key ["id"], valid_time effective_date, recorded_time updated_at
 ```
 
-**Product**（SCD Type 1 —— 當前目錄，唔需要版本歷史）：
+**Product**（SCD Type 1，因為只需要當前目錄）：
 
 ```graphql
 mutation {
@@ -310,7 +374,7 @@ mutation {
 SELECT "product_id", "name", "category", "list_price" FROM "raw"."products"
 ```
 
-**DateDim**（冇歷史 —— 日期係不可變嘅）：
+**DateDim**（冇歷史，因為日期係不可變嘅）：
 
 ```graphql
 mutation {
@@ -355,9 +419,7 @@ mutation {
 }
 ```
 
-Provisa 會計算 `group_cols = dedup([grain] + [dim FKs])`
-= `["order_id", "customer_id", "product_id", "order_date"]`，並生成
-：
+Provisa 會計算 `group_cols = dedup([grain] + [dim FKs])` = `["order_id", "customer_id", "product_id", "order_date"]`，並生成：
 
 ```sql
 SELECT "order_id", "customer_id", "product_id", "order_date",
@@ -514,9 +576,7 @@ mutation {
 SELECT "order_id", "customer_id" FROM "raw"."orders"
 ```
 
-系統會登記兩個關係：`OrderCustomerLink.customer_id → CustomerHub` 同
-`OrderCustomerLink.order_id → OrderHub`，兩者都係 many-to-one
-。
+系統會登記兩個關係：`OrderCustomerLink.customer_id → CustomerHub` 同 `OrderCustomerLink.order_id → OrderHub`，兩者都係 many-to-one。
 
 #### Bridge / 匯總 link {: #bridge-aggregate-link }
 
@@ -539,9 +599,7 @@ mutation {
 }
 ```
 
-`group_cols = dedup(["order_id"] + ["customer_id", "order_id"])` = `["order_id", "customer_id"]`
-（維度列表入面重複嘅 `order_id` 會被 `_dedup` 剔除）。生成
-：
+`group_cols = dedup(["order_id"] + ["customer_id", "order_id"])` = `["order_id", "customer_id"]`（維度列表入面重複嘅 `order_id` 會被 `_dedup` 剔除）。生成：
 
 ```sql
 SELECT "order_id", "customer_id", SUM("amount") AS "amount"
@@ -664,6 +722,6 @@ GROUP BY orders.region, orders.month
 `MAX`）。datatype 會自動推導：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（度量欄位本身嘅類型）。
 表達式文字區依然係任意表達式嘅逃生出口。
 
-## IR 帶嚟嘅好處 {: #the-ir-payoff }
+## 引擎之間遷移 {: #moving-between-engines }
 
 每次註冊呼叫都與人手編寫的 MV 走同一條路徑。entity 及 fact 規格是一種中間表示，不是範本，亦不是巨集。它面向哪個數據倉庫是部署的屬性，模型本身不指定。更換目標引擎後，同樣的 `entity` / `fact` 宣告會在那裏具體化，因為產生的 SQL 及雙時態歷史在設計上就與引擎無關。

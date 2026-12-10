@@ -14,7 +14,7 @@
 // provisa/federation/trino_connectors.py). register_source() is a no-op on the native/DuckDB
 // engine for these types (EngineBackend.register_source, provisa/federation/backend.py), so the
 // schema dropdown never populates against it — every test here routes at the network layer to the
-// Trino-backed webServer via routeToTrinoBackend(), the same technique splunk-connector.spec.ts
+// Trino-backed webServer via routeUiToTrinoBackend(), the same technique splunk-connector.spec.ts
 // and sharepoint-connector.spec.ts use for the identical reason.
 //
 // REQ-1763 amendment (2026-09-15): this file WAS source-to-query-olap-lake.spec.ts's second half.
@@ -50,9 +50,8 @@
 import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import type { Page } from "playwright/test";
 
-import { test, expect, UI_URL, TRINO_BACKEND_URL } from "./coverage";
+import { test, expect, TRINO_BACKEND_URL, routeUiToTrinoBackend } from "./coverage";
 import {
   expectDiscoveredColumns,
   openRegisterForm,
@@ -99,19 +98,6 @@ function provision(cmd: "up" | "down", names: string[], env: Record<string, stri
   } catch (e) {
     if (cmd === "down") return; // a project that was never started removes nothing
     throw e;
-  }
-}
-
-/** Redirect the UI's API calls from the default DuckDB backend to the Trino-backed one, so
- * register_source() creates a real Trino catalog and schema enumeration succeeds — the same
- * technique splunk-connector.spec.ts uses, for the identical reason (these connectors have no
- * DuckDB-reachable path at all). `**` (not `*`) is required: Playwright compiles a single star to
- * a pattern that stops at the first `/`, which never matches `/admin/graphql`. */
-async function routeToTrinoBackend(page: Page): Promise<void> {
-  for (const prefix of ["/admin", "/data", "/query", "/health"]) {
-    await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
-    });
   }
 }
 
@@ -247,7 +233,7 @@ test.describe("source to query through the UI: pinot (REQ-1740)", () => {
     test.setTimeout(300000);
     const stamp = Date.now();
     const sourceId = `e2e_pinot_${stamp}`;
-    await routeToTrinoBackend(page);
+    await routeUiToTrinoBackend(page);
 
     // demo/sources/pinot's QuickStart batch container is single-homed onto the Trino lane's own
     // network from container creation (see that compose.yml's comment for why a post-hoc network
@@ -342,7 +328,7 @@ test.describe("source to query through the UI: hive_s3 (REQ-229)", () => {
     test.setTimeout(300000);
     const stamp = Date.now();
     const sourceId = `e2e_hive_s3_${stamp}`;
-    await routeToTrinoBackend(page);
+    await routeUiToTrinoBackend(page);
 
     // Registered under the seed schema `wh` this fixture family (hive/hiveserver2 sibling tests)
     // seeds through Trino itself — WRITE-then-read, the same pattern
@@ -468,7 +454,7 @@ test.describe("source to query through the UI: hive (REQ-1763)", () => {
     test.setTimeout(300000);
     const stamp = Date.now();
     const sourceId = `e2e_hive_${stamp}`;
-    await routeToTrinoBackend(page);
+    await routeUiToTrinoBackend(page);
 
     // Registered under the seed schema `wh`, same as the hive_s3/hiveserver2 siblings — seeds
     // THROUGH Trino itself (write-then-read, the same pattern test_hive_source_e2e.py and the
@@ -601,7 +587,7 @@ test.describe("source to query through the UI: druid (REQ-1763)", () => {
     test.setTimeout(300000);
     const stamp = Date.now();
     const sourceId = `e2e_druid_${stamp}`;
-    await routeToTrinoBackend(page);
+    await routeUiToTrinoBackend(page);
 
     // Named "druid" in compose.yml so provision.py's --network join aliases the broker "druid" on
     // Trino's own network too — Trino reaches it at its real container port (8082), not the

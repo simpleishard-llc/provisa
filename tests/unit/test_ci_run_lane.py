@@ -584,7 +584,7 @@ def test_the_live_salesforce_test_is_in_no_lane_but_its_own():
     assert marker == (
         "requires_warehouse and not requires_salesforce and not requires_athena and not requires_servicenow "
         "and not requires_microsoft_365 and not requires_google_workspace and not requires_quickbooks "
-        "and not requires_shopify and not requires_polly_bakeoff"
+        "and not requires_shopify and not requires_polly_bakeoff and not requires_purview"
     )
     assert run_lane.LANES["salesforce"].marker == "requires_salesforce"
     # Every other lane excludes the live tests through the base exclusion or its own marker.
@@ -1292,6 +1292,7 @@ _NO_CI_LANE = {
     "requires_google_workspace",
     "requires_quickbooks",
     "requires_shopify",
+    "requires_purview",
 }
 
 
@@ -1392,7 +1393,9 @@ def test_a_variant_no_lane_selects_is_named_though_its_test_has_a_lane(runner, m
     ]
 
 
-@pytest.mark.parametrize("exempt", ["packaging", "requires_quickbooks", "requires_shopify"])
+@pytest.mark.parametrize(
+    "exempt", ["packaging", "requires_quickbooks", "requires_shopify", "requires_purview"]
+)
 def test_a_test_no_lane_selects_is_refused_unless_it_carries_a_no_ci_lane_marker(
     runner, monkeypatch, exempt
 ):

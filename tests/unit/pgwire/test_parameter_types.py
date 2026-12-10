@@ -26,7 +26,7 @@ from buenavista.postgres import TYPE_OIDS
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.pgwire._pipeline import describe_pgwire_statement
 from provisa.pgwire.client_statement import ClientStatement
-from provisa.pgwire.parameters import placeholder_oids, resolved_oids, spaced_placeholders
+from provisa.pgwire.parameters import placeholder_oids, resolved_oids
 from provisa.pgwire.server import _described_oid
 from tests.pgwire_describe_parity import registered_parameters
 from tests.role_state import with_surfaces
@@ -85,27 +85,6 @@ def test_an_uncast_parameter_is_the_type_it_meets(sql: str, oids: list[int]):
     assert _oids(sql) == oids
 
 
-@pytest.mark.parametrize(
-    ("sql", "spaced"),
-    [
-        ("SELECT $1,$2", "SELECT $1, $2"),
-        ("f($1,$2,$3)", "f($1, $2, $3)"),
-        ("SELECT $1, $2", "SELECT $1, $2"),
-        ("SELECT $1::int,$2::text", "SELECT $1::int, $2::text"),
-        ("SELECT a=$1", "SELECT a= $1"),
-        ("SELECT ($1)", "SELECT ($1)"),
-        ("SELECT $10", "SELECT $10"),
-        ("SELECT '$1,$2', a", "SELECT '$1,$2', a"),
-        ("SELECT 'it''s $1,$2'", "SELECT 'it''s $1,$2'"),
-        ('SELECT "$1,$2"', 'SELECT "$1,$2"'),
-        ("SELECT $$ $1,$2 $$", "SELECT $$ $1,$2 $$"),
-        ("SELECT $q$ $1,$2 $q$, $3", "SELECT $q$ $1,$2 $q$, $3"),
-    ],
-)
-def test_only_a_placeholder_is_spaced(sql: str, spaced: str):
-    assert spaced_placeholders(sql) == spaced
-
-
 def test_a_statement_with_no_placeholder_is_not_read():
     # A table the registry does not know: typed, it would be refused; with no placeholder it is
     # not typed at all.
@@ -148,5 +127,5 @@ async def test_describe_derives_the_parameters_of_the_governed_statement():
         patch("provisa.pgwire._pipeline.govern_statement", AsyncMock(return_value=governed)),
         patch("provisa.pgwire._pipeline._wake_before_governing", AsyncMock()),
     ):
-        described = await describe_pgwire_statement(sql, "alice")
+        described = await describe_pgwire_statement(ClientStatement(sql), "alice")
     assert described.parameters == {1: "TEXT"}

@@ -2,7 +2,7 @@
 
 ## Visión general {: #overview }
 
-Provisa es un plano de control de datos: un compilador y un entorno de ejecución que convierten los orígenes, motores y herramientas que ya tiene en un data fabric gobernado y neutral respecto a proveedores, on-premise o en la nube. Federación, métricas, ontología y gobierno desde un único modelo, para equipos pequeños y grandes empresas. Proporciona una API unificada sobre orígenes de datos heterogéneos con gobierno, seguridad y optimización de rendimiento. Los clientes consultan mediante SQL, GraphQL o Cypher; las tres reciben el mismo gobierno.
+Provisa es un plano de control de datos: un compilador y un entorno de ejecución que convierten los orígenes, motores y herramientas que ya tiene en un data fabric gobernado y neutral respecto a proveedores, on-premise, en la nube o abarcando ambos bajo un único modelo. Federación, métricas, ontología y gobierno desde un único modelo, para equipos pequeños y grandes empresas. Proporciona una API unificada sobre orígenes de datos heterogéneos con gobierno, seguridad y optimización de rendimiento. Los clientes consultan mediante SQL, GraphQL o Cypher; las tres reciben el mismo gobierno.
 
 El modelo es el único lugar donde se añade significado. Para ampliarlo, registre nuevos orígenes de datos o agregados en la capa de virtualización de datos. Eso mantiene una separación limpia, porque nada puede añadir semántica fuera de la plataforma, y es lo que hace posible una gobernanza de datos real. Lo impone el compilador: el catálogo de relaciones aprobadas es la fuente de verdad, sea cual sea el lenguaje de consulta.
 

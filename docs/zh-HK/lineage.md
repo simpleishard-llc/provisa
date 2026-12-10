@@ -168,8 +168,7 @@ GET /admin/lineage/federation?focus=orders.id&direction=downstream&depth=3
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | 從 `focus` 出發往哪個方向走訪 |
 | `depth` | 整數 | 無上限 | 距 `focus` 的最大跳躍距離 |
 
-回應形狀與陳述式圖相同，另加一個 `cycles` 欄位
-：
+回應形狀與陳述式圖相同，另加一個 `cycles` 欄位：
 
 ```json
 {
@@ -211,12 +210,12 @@ ORDER BY refreshed_at
 
 ## 檢視當時的樣子，以及當時記錄的樣子 {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-普通讀取返回現時狀態。視圖的兩個參數寫在語句提到它的地方，用於讀取它的過去：
+把來源欄位對應為 `business_key`、`valid_time` 和 `recorded_time` 的檢視，會保留它曾持有的每一個版本。每次刷新都是追加，沒有任何版本會被改寫，在任何儲存區上皆然。普通讀取返回現時狀態。檢視的兩個參數寫在語句提到它的地方，用於讀取它的過去：
 
 - `as_of` 在某個時間或某個範圍內讀取視圖：`"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`。
 - `as_recorded` 按 Provisa 在某個時間的記錄讀取它。在該時間之後記錄的版本被排除，因此之後記錄的更正不會改變對過去的重播。
 
-截至 9 月 30 日、按 10 月 1 日的記錄讀取得到原始數字；按 10 月 5 日的記錄讀取得到更正後的數字。每條陳述式的稽核記錄都保存這兩個時間（`as_of`、`as_recorded`），因此報表可以按其首次產生時的樣子重現。[帶歷史的檢視](configuration.md#views-with-history-time-travel)說明呢三項宣告（附示例），以及接受這兩個值的每個介面。
+截至 9 月 30 日、按 10 月 1 日的記錄讀取得到原始數字；按 10 月 5 日的記錄讀取得到更正後的數字。每條陳述式的稽核記錄都保存它所讀取的時間（`as_of`、`as_recorded`），因此報表可以按其首次產生時的樣子重現。[帶歷史的檢視](configuration.md#views-with-history-time-travel)說明呢三項宣告（附示例），以及接受這兩個值的每個介面。
 
 ## 改名或刪除一個欄位會弄壞什麼 {: #what-a-column-rename-or-drop-would-break }
 

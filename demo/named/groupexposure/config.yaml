@@ -155,7 +155,7 @@ tables:
 - source_id: wikidata
   domain_id: groupexposure
   schema: wikidata
-  class_term: owner group
+  class_term: group
   table: owner_group
   description: The group each owner belongs to -- the company at the top of its chain of parent
     organizations on Wikidata, or the owner itself when nothing owns it

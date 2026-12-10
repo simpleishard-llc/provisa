@@ -33,13 +33,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 
 @dataclass(frozen=True)
 class KeptMutation:
-    statement: str  # the governed, admitted mutation, in the governed dialect
+    # The governed, admitted mutation as its tree (REQ-913): read here, never changed (a governed
+    # statement kept for its repeats serves many).
+    statement: exp.Expr
     table_id: int
     role_id: str
     params: list | None
@@ -183,7 +184,7 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             f"{table['table_name']!r} declares no primary key, and a mutation kept in a "
             f"Reversible environment is applied by it"
         )
-    tree = sqlglot.parse_one(mutation.statement, read="postgres")
+    tree = mutation.statement
     steps = (
         _merge_steps(tree, columns, key)
         if isinstance(tree, exp.Merge)

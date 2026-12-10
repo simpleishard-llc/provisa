@@ -78,6 +78,19 @@ _REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
+def launched(monkeypatch, control_plane):
+    """The process state a launch holds before it loads a configuration (``startup_seed`` binds
+    the platform database, ``app._load_and_build`` the deployment's settings): a load writes each
+    declared built-in source's code in this organisation's context (REQ-2267), which reads the
+    organisation's package registries from the platform database."""
+    from provisa.api.app import state
+    from provisa.core.models import GraphQLRemoteConfig
+
+    monkeypatch.setattr(state, "admin_db", control_plane.platform)
+    monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
+
+
+@pytest.fixture(autouse=True)
 def no_vault(monkeypatch):
     """The scenarios' sources carry no secret reference, so the seed needs no org vault bound."""
 

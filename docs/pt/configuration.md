@@ -58,7 +58,7 @@ Todas as fontes compartilham um conjunto comum de campos.
 | `pool_min` / `pool_max` | `1` / `5` | Limites do pool de conexão |
 | `cache_enabled` | `true` | Alterna o cache para todas as tabelas desta fonte |
 | `cache_ttl` | `null` | Segundos; `null` herda o padrão global; `-1` nunca expira |
-| `federation_hints` | `{}` | Parâmetros estendidos por conector (dict[str,str]); ver referência de tipos abaixo. |
+| `federation_hints` | `{}` | Parâmetros estendidos por conector (dict[str,str]); ver referência de tipos abaixo. Também guarda os hints de motor `join`, `reorder` e `broadcast_size`, as únicas chaves enviadas à sessão do motor. Toda outra chave é uma configuração do driver ou do conector da fonte, então uma propriedade de sessão bruta do motor aqui não tem efeito. |
 | `mapping` | `{}` | DSL de mapeamento para redis, elasticsearch, prometheus. |
 | `allowed_domains` | `[]` | Restringe esta fonte a IDs de domínio específicos; vazio = irrestrito |
 | `description` | `""` | |
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`secure` em `federation_hints` habilita TLS na interface HTTP. A porta padrão é `8123` (simples) ou `8443` (quando `secure: "true"`). `schema` em `federation_hints` sobrepõe o esquema remoto.
+`secure` em `federation_hints` habilita TLS na interface HTTP. A porta padrão é `8123` (simples) ou `8443` (quando `secure: "true"`). `schema` em `federation_hints` sobrepõe o esquema remoto. No motor `pg`, as fontes ClickHouse são conectadas ao vivo pelo FDW `pg_clickhouse`; a conexão usa a porta declarada da fonte como porta da interface HTTP (8123 por padrão, 8443 quando `secure` está definido).
 
 ```yaml
 sources:
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### Sobreposição por organização {: #per-org-override }
+
+O bloco acima define padrões para toda a implantação. Cada organização pode sobrepor ,  e  individualmente em Admin > Settings. O valor da organização se sobrepõe ao padrão da implantação: defina  para uma organização e todas as outras herdam o valor da implantação sem alteração.
+
 ### Prefixo de domínio {: #domain-prefix }
 
 Quando `domain_prefix: true`, todos os nomes de campo e tipo GraphQL recebem o prefixo do ID de domínio usando um separador de sublinhado duplo:
@@ -645,9 +649,30 @@ Quando `domain_prefix: true`, todos os nomes de campo e tipo GraphQL recebem o p
 
 Isso evita colisões de nome quando domínios diferentes têm tabelas com o mesmo nome, e torna as consultas autoexplicativas.
 
+### Flexão {: #inflection }
+
+As formas singular e plural em toda a autoridade de nomenclatura (campos de relacionamento, aliases, termos do glossário) vêm de uma consulta a um dicionário de inglês. Uma palavra que o dicionário conhece recebe a forma do dicionário (`person` para `people`, `loss` para `losses`). Uma palavra que não está no dicionário recebe uma forma baseada em regras.
+
+Quando um substantivo tem mais de um plural aceito, vence o formado regularmente (`schema` para `schemas`, `index` para `indexes`, `maximum` para `maximums`). A frequência da palavra desempata apenas entre formas irregulares quando nenhuma forma regular é aceita. Quando o plural zero e um plural regular são ambos aceitos, vence o plural zero (`fish` continua `fish`, `salmon` continua `salmon`).
+
+O dicionário é um dicionário geral de formas de substantivos do inglês, incluído no Provisa sob uma licença compatível. Léxicos especializados não são consultados.
+
 ### Regras de nomenclatura {: #naming-rules }
 
 Regras de regex aplicadas a nomes de tabela ao gerar nomes de campo GraphQL. Aplicadas em ordem antes da resolução de unicidade.
+
+### Tabela de nomes {: #names-table }
+
+Após cada construção do modelo, o Provisa materializa uma tabela meta : o nome voltado ao cliente de cada objeto do modelo em cada superfície (SQL, GraphQL, Cypher, proto e nomes de restrições do PostgreSQL), junto com quaisquer problemas de nomenclatura que a convenção produziu (colisões, palavras reservadas, truncamentos). Consulte-a como qualquer outra tabela meta:
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+A tabela cobre apenas a última construção. Use-a para auditar a nomenclatura antes de cortar uma versão, ou para confirmar que uma mudança de convenção teve o efeito esperado.
 
 ## Tabelas {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-Por padrão, uma tabela não tem nenhuma permissão de escrita, então nenhuma função pode escrever nela. Uma permissão dá a uma função uma operação (`insert`, `update` ou `delete`) sobre a tabela. Uma tabela contém no máximo uma permissão por função e operação.
+### Restrições de coluna {: #column-restrictions }
+
+O `visible_to` de uma coluna é uma lista de permissão: as funções nomeadas nela leem a coluna, e também toda função construída sobre uma delas. Uma lista vazia não admite nenhuma função. Uma coluna registrada sem lista começa com a função que a registra e as funções de leitura padrão da sua organização.
+
+As funções de leitura padrão são uma configuração da organização. Viewer é o padrão, então toda função construída sobre Viewer lê uma coluna nova até que você tire Viewer da sua lista. Para mudar a configuração, abra **Admin → Domains → Settings → Default read roles** e escolha funções da sua organização; uma função que não existe é recusada pelo nome. A configuração vale para as colunas registradas depois que você a salva. As colunas já registradas mantêm suas listas.
+
+As listas de escrita começam vazias. Por padrão, uma tabela não tem nenhuma restrição de escrita, então nenhuma função pode escrever nela. Uma permissão dá a uma função uma operação (`insert`, `update` ou `delete`) sobre a tabela. Uma tabela contém no máximo uma permissão por função e operação.
 
 | Campo da permissão | Significado |
 | ----------- | ------- |
@@ -708,7 +736,7 @@ Por padrão, uma tabela não tem nenhuma permissão de escrita, então nenhuma f
 | `check` | O que toda linha escrita por um `INSERT`, ou deixada por um `UPDATE`, deve satisfazer: um predicado SQL. Uma permissão `delete` não tem. |
 | `presets` | Colunas que a própria permissão define. A instrução não pode fornecê-las, então uma coluna com preset não está também em `columns`. |
 
-Se você omitir `rows` ou `check`, a permissão assume o filtro de linhas de leitura da função sobre a tabela: uma função escreve as linhas que lê, a menos que a permissão diga outra coisa. `"TRUE"` significa todas as linhas. As chaves antigas `writable_by` da coluna e `column_presets` da tabela são recusadas pelo nome; a configuração não carrega até que sejam substituídas por `write_grants`.
+Se você omitir `rows` ou `check`, a permissão assume o filtro de linhas de leitura da função sobre a tabela, então uma função escreve as linhas que lê, a menos que a permissão diga outra coisa. `"TRUE"` significa todas as linhas. As chaves antigas `writable_by` da coluna e `column_presets` da tabela são recusadas pelo nome; a configuração não carrega até que sejam substituídas por `write_grants`.
 
 Toda escrita em toda superfície é admitida nesta ordem: a função tem o direito `write`; a função tem uma permissão para a operação sobre a tabela; cada coluna que a instrução escreve está na permissão; os presets da permissão são adicionados à instrução; o predicado `rows` é combinado com AND no `WHERE` de um `UPDATE` ou `DELETE`; e `check` é avaliado sobre as novas linhas antes de qualquer coisa ser enviada à fonte. Uma instrução que `check` não consegue decidir é recusada. As colunas da permissão também decidem quais campos de mutação o GraphQL oferece a uma função: um campo por operação para a qual ela tem uma permissão, com exatamente essas colunas.
 
@@ -720,7 +748,7 @@ Na interface de administração, a seção **Gravações** de uma tabela lista a
 
 ### Aliases
 
-Aliases de tabela e coluna sobrepõem o nome GraphQL padrão. Úteis para:
+Aliases de tabela e coluna sobrepõem o nome GraphQL padrão. Use-os para:
 
 - Renomear nomes de banco de dados crípticos (ex.: `tbl_cust_seg` → `customer_segments`)
 - Evitar abreviações na camada de API
@@ -796,41 +824,67 @@ Defina `materialize: true` em um relacionamento para gerar automaticamente uma v
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-Funções com `parent_role_id` herdam capacidades, acesso a domínio, concessões de coluna e objeto, e regras de RLS do pai, com a própria regra de RLS da filha para uma tabela tendo precedência. A cadeia é achatada na inicialização.
+Uma função com `parents` detém o que lista do que eles detêm: suas capacidades, seu `domain_access` e seus `residency_values` são, cada um, intersectados com a união do que seus pais detêm. Portanto, liste tudo o que a função deve deter, não apenas o que ela acrescenta. Um direito que nenhum pai detém faz o carregamento falhar, nomeando a função e o direito, como acontece ao salvá-lo no formulário de função. As restrições de coluna e as listas de funções de objetos que nomeiam um pai continuam admitindo a filha. Veja [Funções Herdadas](#inherited-roles).
+
+Uma função sem capacidades não pode fazer nada, nem mesmo ler, e não executa nenhum comando. Ela pode carregar um nome ou valores de sessão para regras de linha, ou ser um pai que apenas listas de funções nomeiam.
 
 ### Capacidades {: #capabilities }
 
-| Capacidade | Descrição |
+| Capacidade | O que permite |
 | ----------- | ------------- |
-| `source_registration` | Registrar fontes de dados |
-| `table_registration` | Registrar tabelas |
-| `relationship_registration` | Definir relacionamentos |
-| `security_config` | Configurar RLS, mascaramento |
-| `query_development` | Executar consultas |
-| `full_results` | Ignorar limites de amostragem |
-| `admin` | Todas as capacidades |
+| `catalog_read` | Ler o domínio meta. Viewer não a detém, então uma função a detém ao nomear um pai que a detenha (`developer`, `source_admin`, `security_admin` ou `org_operator`, e as funções construídas sobre eles). Sem ela, uma função vê metadados centrais apenas das tabelas que pode ler, escrever ou listar, e somente por SQL. |
+| `glossary_read` | Ler o glossário de negócio. |
+| `data_product_read` | Ver produtos de dados. |
+| `usage` | Executar consultas sobre dados governados. |
+| `query_development` | Usar os recursos de desenvolvimento de consultas. Ler dados não a exige. |
+| `full_results` | Obter resultados completos em vez de uma amostra. |
+| `write` | Escrever dados, onde a função tem uma restrição de escrita. |
+| `command_execution` | Executar os comandos atribuídos à função, nos domínios que ela lista. Sozinha, não lê nenhum dado. Os comandos de catálogo somente leitura do domínio meta exigem `catalog_read`. |
+| `no_aggregations` | Retirar da função as consultas de agregação. |
+| `create_view` | Criar views. |
+| `approve_view` | Aprovar views. |
+| `create_relationship` | Definir relacionamentos entre tabelas. |
+| `approve_relationship` | Aprovar relacionamentos. |
+| `ignore_relationships` | Unir tabelas que nenhum relacionamento aprovado cobre. |
+| `source_registration` | Registrar fontes de dados, e alterá-las ou removê-las. |
+| `table_registration` | Registrar tabelas de uma fonte, e alterá-las ou removê-las. |
+| `access_config` | Configurar regras de linha e outras configurações de acesso. |
+| `column_grant` | Definir restrições de coluna. |
+| `masking_config` | Configurar máscaras de coluna. |
+| `sensitive_data` | Marcar colunas como sensíveis e mudar como são ocultadas, em todos os ambientes. |
+| `view_governance` | Ver as colunas de governança do catálogo: quem pode ler uma coluna, suas máscaras e o SQL das views. |
+| `user_management` | Gerenciar os usuários da organização e suas funções. |
+| `assign_entitlements` | Definir as listas de direitos de um membro, dentro do que `user_management` confere. |
+| `glossary_rw` | Editar o glossário dentro dos domínios da função. |
+| `org_glossary_rw` | Editar qualquer termo do glossário na organização. |
+| `data_product_rw` | Criar, editar e excluir produtos de dados. |
+| `dq_read` | Ler as verificações de qualidade de dados e seus resultados. |
+| `dq_rw` | Gerenciar verificações, expectativas e promessas de qualidade de dados. |
+| `org_settings` | Ler e alterar as configurações da organização. |
+| `observability` | Ver desempenho, saúde e traces, e ler o domínio ops. |
+| `environment_switch` | Trabalhar em ambientes diferentes de produção. |
+| `environment_owned_management` | Criar ambientes e excluir os que a função possui. |
+| `environment_management` | Criar e excluir qualquer ambiente. |
+| `environment_data` | Alterar as escolhas de dados de um ambiente, como seu modo de dados e vínculos de fontes. |
+| `data_residency` | Definir onde vivem os dados de uma tabela, de uma fonte ou de uma view materializada, para as regiões em `residency_values`. |
+| `platform_settings` | Ler e alterar configurações de toda a implantação. |
+| `cross_org` | Atuar em organizações das quais o usuário não é membro. |
 
 ## Regras de RLS {: #rls-rules }
 
@@ -1111,8 +1165,9 @@ O cache de respostas fica desligado para toda requisição que não o pede. Uma 
 | GraphQL (`/data/graphql`, Arrow Flight) | `@cached` na operação, opcionalmente `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | uma linha de comentário `-- @provisa cache=true` ou `-- @provisa cache_ttl=60` na instrução |
 | Cypher (`/data/cypher`, a Neo4j Query API, Bolt, Arrow Flight) | uma linha de comentário `// @provisa cache=true` ou `// @provisa cache_ttl=60` na consulta |
+| SPARQL (`/data/sparql`) | uma linha de comentário `# @provisa cache=true` ou `# @provisa cache_ttl=60` na consulta |
 | gRPC (e o proxy gRPC HTTP) | metadados da chamada (cabeçalhos no proxy) `x-provisa-cache: true` ou `x-provisa-cache-ttl: 60` |
-| REST, JSON:API e, como alternativa à indicação no texto: GraphQL sobre HTTP, `/data/cypher`, a Neo4j Query API | o cabeçalho de requisição `Cache-Control: max-age=60` (ou `max-stale=60`), ou `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST, JSON:API e, como alternativa à indicação no texto: GraphQL sobre HTTP, `/data/cypher`, `/data/sparql`, a Neo4j Query API | o cabeçalho de requisição `Cache-Control: max-age=60` (ou `max-stale=60`), ou `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 Um `ttl` que não seja inteiro faz a requisição falhar. Uma requisição que indica a adesão duas vezes (no texto e em um cabeçalho, ou em dois cabeçalhos) com valores diferentes falha com `400`; nenhum é preferido. `Cache-Control: no-cache` ou `no-store` significa sem cache, o mesmo que sem cabeçalho.
 
@@ -1338,11 +1393,11 @@ O argumento `distinct_on` seleciona a primeira linha para cada valor distinto da
 }
 ```
 
-Compila para `SELECT DISTINCT ON (region) ...` no PostgreSQL. Para dialetos não-PG, um fallback com função de janela é usado.
+Compila para `SELECT DISTINCT ON (region) ...` no PostgreSQL. Em um dialeto sem `DISTINCT ON`, o Provisa escreve o mesmo resultado com uma função de janela, um polyfill do comportamento do PostgreSQL. As [páginas de polyfill](conformance/polyfill/index.md) listam os polyfills de cada motor.
 
-## Presets das permissões de escrita {: #write-grant-presets }
+## Presets das restrições de escrita {: #write-grant-presets }
 
-Uma permissão de escrita define colunas por conta própria em insert e update. Os presets são declarados na lista `presets` da permissão, por função e operação.
+Uma restrição de escrita define colunas por conta própria em insert e update. Os presets são declarados na lista `presets` da permissão, por função e operação.
 
 ```yaml
 tables:
@@ -1375,31 +1430,44 @@ Os presets são adicionados à instrução durante a compilação, antes da gera
 
 ## Funções Herdadas {: #inherited-roles }
 
-Funções podem herdar de uma função pai via `parent_role_id`. A cadeia é achatada na inicialização. Uma função filha detém a união das capacidades e do acesso a domínio de seus ancestrais; uma coluna, métrica, função ou webhook concedido a um ancestral é concedido à filha; e as regras de RLS de um ancestral se aplicam à filha por tabela, função mais próxima primeiro, com a própria regra da filha para uma tabela substituindo a do pai.
+Direitos e listas de funções são herdados de maneiras diferentes.
+
+| | A função filha recebe |
+|---|---|
+| **Direitos** (capacidades, domínios, regiões) | O que é dado à filha, restringido ao que suas funções pai detêm |
+| **Listas de funções** (restrições de coluna, e as funções que uma métrica, função ou webhook nomeia) | Toda lista que nomeia uma função pai admite também a filha, ao lado das listas que nomeiam a filha |
+
+Uma função nomeia, em `parents`, as funções das quais herda, em ordem. O que a função detém é o que lhe é dado, restringido à união do que suas funções pai detêm. Uma função sem pais detém exatamente o que lhe é dado. A restrição de uma função pai alcança toda filha e neta abaixo dela. `"*"` representa todo domínio de dados: uma função pai que detém `"*"` aceita qualquer domínio que uma função filha liste, e uma função filha que lista `"*"` alcança o que suas funções pai alcançam. Uma função pai que lista um domínio detém também os domínios abaixo dele na árvore de domínios.
+
+Uma função filha lê apenas as linhas que suas funções pai poderiam ler. O predicado de linha da função filha é a regra da própria filha AND o OR das regras de cada pai. Uma função pai sem regra de linha permite todas as linhas. Quando uma função filha não tem regra de linha própria, ela lê sob as regras combinadas de suas funções pai. O resultado é um predicado simples por função, direito e tabela.
+
+O Provisa fornece funções padrão (`viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin`, `platform_admin` e `sandbox` para os visitantes do Try it Out). O [Modelo de Acesso](access-model.md#capabilities) lista o que cada uma acrescenta. Elas pertencem ao Provisa e não podem ser editadas nem declaradas em um arquivo de configuração; estenda uma com uma função sua que a nomeie em `parents`.
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-Herança em múltiplos níveis é suportada. As capacidades e domain_access explícitos da função filha são mesclados com os da função pai. Um pai precisa ser uma função existente, não pode ser a própria função e não pode fechar um ciclo; cada caso é recusado ao salvar.
+Cada pai precisa ser uma função existente, nomeada uma só vez, não pode ser a própria função e não pode fechar um ciclo; cada caso é recusado ao salvar.
 
 ## Gatilhos Programados {: #scheduled-triggers }
 
@@ -1523,9 +1591,42 @@ db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 
 O Provisa seleciona OTLP/HTTP ou OTLP/gRPC a partir do esquema da URL do endpoint. URLs que começam com `http://` ou `https://` usam OTLP/HTTP, com `/v1/traces`, `/v1/metrics` e `/v1/logs` anexados automaticamente. Qualquer outro esquema usa OTLP/gRPC com `insecure=True`.
 
+### Enviando a Telemetria ao Seu Próprio Provedor {: #sending-telemetry-to-your-own-provider }
+
+Você pode enviar a telemetria do Provisa ao Datadog, Honeycomb, Grafana Cloud ou qualquer outro provedor compatível com OTLP e manter as tabelas de trace do próprio Provisa. A configuração que funciona depende de como o seu motor de federação obtém suas linhas de trace.
+
+Todo span também vai para um buffer em processo que não depende de nenhum exportador. A lista de traces recentes em Admin > Observability lê esse buffer, então funciona com qualquer `endpoint`, ou nenhum.
+
+A tabela ops `traces` é o registro em que o relatório `queries` se junta por `trace_id` para obter tempos de estágio, rota, motor e resultado do cache. Dois caminhos a preenchem:
+
+- **Motores com o catálogo `otel` (Trino).** As linhas chegam apenas pelo coletor OpenTelemetry do Provisa. Seu exportador `otlphttp/parquet` grava Parquet, e o job de compactação o carrega no Iceberg. Mantenha `observability.endpoint` nesse coletor e acrescente seu provedor como outro exportador nos pipelines do coletor. Se você apontar `endpoint` direto para o provedor, o coletor nunca vê os spans. A tabela `traces` deixa de ser preenchida e o relatório `queries` perde a junção com o trace.
+- **Motores nativos (DuckDB).** O Provisa grava as linhas de `traces` por conta própria, seja qual for o `endpoint`. Você pode apontar `endpoint` para o seu provedor. Se você executa o receptor `otlp2sql` (veja [Implantação](deployment.md#telemetry-backend-otlp2sql)), `endpoint` deve continuar nesse receptor.
+
+Para acrescentar um provedor ao coletor, defina mais um exportador em `observability/otel-collector-config.yaml` e liste-o no pipeline `traces` ao lado de `otlphttp/parquet`:
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+Defina `YOUR_PROVIDER_API_KEY` no ambiente do coletor e reinicie o coletor. O pipeline `traces` executa o processador `filter/parquet_traces`, então seu provedor recebe os mesmos spans que a tabela `traces`: os do próprio Provisa, sem os spans de instruções de banco de dados do plano de controle. Para enviar tudo o que o coletor recebe, acrescente um segundo pipeline, por exemplo `traces/provider`, que tenha o receptor `otlp`, o processador `batch` e apenas o exportador do provedor.
+
+Admin > Observability avisa quando um endpoint está definido e a tabela `traces` não recebeu nenhuma linha em dez minutos. Se o Provisa esteve ocioso, isso é esperado. Caso contrário, verifique se o endpoint é o coletor do Provisa.
+
 ## Motor de Federação {: #federation-engine }
 
-Configurar um motor de federação é opcional. O padrão é `duckdb`: sem configuração, no próprio processo, sem serviço externo. Escolha outro motor quando precisar de escala MPP ou quiser reaproveitar um warehouse que já tem.
+Configurar um motor de federação é opcional. O padrão é `duckdb`, que não precisa de configuração e roda no próprio processo, sem serviço externo. Escolha outro motor quando precisar de escala MPP ou quiser reaproveitar um warehouse que já tem.
 
 Precedência: variável de ambiente `PROVISA_ENGINE` → campo de configuração `federation_engine` persistido na UI de administração → `duckdb`. As mudanças têm efeito na reinicialização do serviço.
 
@@ -1579,7 +1680,7 @@ O armazenamento de materialização usa `TENANT_DATABASE_URL` (PostgreSQL) como 
 
 #### pg
 
-Federa via extensões postgres_fdw (SQL/MED) e pg_duckdb. Nó único; sem MPP. Melhor quando seus dados já vivem no PostgreSQL e você quer unir algumas fontes remotas.
+Este motor federa via as extensões postgres_fdw (SQL/MED) e pg_duckdb. Roda em um único nó, sem MPP. Funciona melhor quando seus dados já vivem no PostgreSQL e você quer unir algumas fontes remotas.
 
 ```bash
 PROVISA_ENGINE=pg
@@ -1605,7 +1706,7 @@ O armazenamento de materialização padrão é `~/.provisa/materialize.duckdb`. 
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 O armazenamento de materialização usa `TENANT_DATABASE_URL` como padrão.
@@ -1634,7 +1735,7 @@ O armazenamento de materialização usa `TENANT_DATABASE_URL` como padrão.
 
 #### bigquery
 
-Tabelas externas e BigLake do BigQuery. O projeto vem da URL ou de `GOOGLE_CLOUD_PROJECT`; autenticação via chave de service account.
+O Provisa usa tabelas externas e BigLake do BigQuery. O projeto vem da URL ou de `GOOGLE_CLOUD_PROJECT`, e a autenticação é por chave de service account.
 
 ```bash
 PROVISA_ENGINE=bigquery
@@ -1668,15 +1769,30 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+Alguns desses bancos de dados precisam de um dialeto SQLAlchemy e de um driver que a instalação base deixa de fora. Cada um é distribuído como um extra do pip com o nome da sua chave de motor, e `all-drivers` instala todos:
+
+| Chave do motor | Instalação | Exemplo de `PROVISA_ENGINE_URL` |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+O Firebird também precisa da biblioteca cliente do Firebird no host. Se o extra da chave selecionada estiver ausente, a construção do motor falha com um erro que nomeia o comando a executar, por exemplo `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`. A lista de motores de federação na UI de administração mostra essa chave como indisponível, com a mesma dica.
+
 O armazenamento de materialização usa `TENANT_DATABASE_URL` como padrão.
 
 ### Armazenamento de materialização {: #materialization-store }
 
 Quando uma fonte não pode conectar (attach) ao vivo (sem conector ATTACH para o motor selecionado), ela pousa no armazenamento de materialização do motor. Ordem de resolução: `PROVISA_MATERIALIZE_URL` explícito → padrão declarado do motor → erro explícito (sem fallback silencioso).
 
-O DuckDB declara seu arquivo embutido (`~/.provisa/materialize.duckdb`) como padrão. Todos os outros motores usam `TENANT_DATABASE_URL` (PostgreSQL) como padrão. Sobreponha qualquer motor com `PROVISA_MATERIALIZE_URL`.
+O armazenamento do motor `pg` é o banco de dados em que ele roda. Os outros motores declaram o seu próprio padrão, na maioria das vezes `TENANT_DATABASE_URL` (PostgreSQL). Sobreponha qualquer motor, exceto `pg`, com `PROVISA_MATERIALIZE_URL`. No `pg`, um armazenamento que nomeie qualquer outro banco de dados interrompe o servidor na inicialização.
 
-O armazenamento decide o que os índices de uma réplica fazem pelas junções: um armazenamento PostgreSQL indexa as réplicas e um motor que executa SQL nele lê esses índices, enquanto o DuckDB faz junções das réplicas do seu arquivo embutido sobre uma cópia por instrução. Veja [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
+O armazenamento decide o que os índices de uma réplica fazem pelas junções. Um armazenamento PostgreSQL indexa as réplicas e um motor que executa SQL nele lê esses índices, enquanto o DuckDB faz junções das réplicas do seu arquivo embutido sobre uma cópia por instrução. Veja [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
 
 ### Hints de federação por fonte {: #per-source-federation-hints }
 
@@ -1726,7 +1842,7 @@ Para fontes do Google Cloud, defina `GOOGLE_APPLICATION_CREDENTIALS` com o camin
 | `PROVISA_CONFIG` | `config/provisa.yaml` | Caminho do arquivo de configuração |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | URI do armazenamento do plano de controle (SQLAlchemy async); aceita `sqlite+pysqlite://…` / `duckdb://…` para o armazenamento desktop embutido |
 | `PLATFORM_DATABASE_URL` | — | URI do registro de plataforma (diretório de tenants, registro de motores); obrigatório na inicialização, sem fallback |
-| `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` usa fakeredis embutido em vez de um servidor Redis — sem Docker |
+| `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` usa fakeredis embutido em vez de um servidor Redis, sem Docker |
 | `PG_HOST` | `localhost` | Host PostgreSQL |
 | `PG_PORT` | `5432` | Porta PostgreSQL |
 | `PG_DATABASE` | `provisa` | Banco de dados PostgreSQL |
@@ -1766,8 +1882,10 @@ Para fontes do Google Cloud, defina `GOOGLE_APPLICATION_CREDENTIALS` com o camin
 | `PROVISA_MTLS_BIND_PRINCIPAL` | `false` | Exige que o common name do certificado seja igual ao nome de usuário que se autentica |
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | Sites separados por vírgula autorizados a abrir um WebSocket Bolt a partir de um navegador; não definida recusa toda origem de navegador |
 | `PROVISA_EXTRAS` | `firebase,vector` | Extras do pyproject embutidos na imagem da aplicação; `scripts/provisa` os deriva de `dq_checker` em `~/.provisa/config.yaml` |
+| `HF_ENDPOINT` | `https://huggingface.co` | Hub do Hugging Face de onde um modelo de embedding local é baixado; define `embedding.hub_endpoint` quando nenhum valor está armazenado. Veja [Configurações de Runtime](admin.md#runtime-settings) |
 | `PROVISA_DQ_CHECKER` | `none` | Somente instalador: `none`/`soda`/`gx`, lido pelo `first-launch.sh` em modo não interativo e gravado em `config.yaml` como `dq_checker` |
-| `ANTHROPIC_API_KEY` | — | Chave de API Claude (descoberta) |
+| `ANTHROPIC_API_KEY` | — | Chave Anthropic usada quando a organização não armazenou nenhuma, em uma instalação de uma única organização. Variáveis de outros fornecedores: [De onde vem uma chave de IA](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | Deixe sem definir com `multitenancy: true`. O SDK do fornecedor envia esses cabeçalhos em toda chamada, então, enquanto qualquer um estiver definido, toda chamada por esse SDK é recusada com `ai.server_environment_sets` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Sobrepõe `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | Sobrepõe `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | Sobrepõe `observability.log_level` |

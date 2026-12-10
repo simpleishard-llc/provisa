@@ -220,10 +220,16 @@ class BoundStatement:
         """Whether the statement changes the database, read from its tree (:attr:`lowered`,
         REQ-913): anything but a query, an EXPLAIN, a PRAGMA, a DESCRIBE, a SHOW or an ANALYZE
         (the optimizer's statistics, no row). A statement a driver composed itself has no tree
-        and is refused: it never reaches a decision made from one."""
+        and is refused: it never reaches a decision made from one. An EXPLAIN written around a
+        statement (:class:`Explained`) reads, unless it runs the statement (EXPLAIN ANALYZE): then
+        it writes what the statement writes."""
         tree = self.lowered
         if tree is None:
             raise TypeError("a statement a driver composed itself has no tree to read")
+        while isinstance(tree, Explained):
+            if not tree.args["analyze"]:
+                return False
+            tree = tree.this.this  # the explained Statement's own tree
         if isinstance(tree, exp.Command):
             return tree.name.upper() not in ("EXPLAIN", "ANALYZE")
         return not isinstance(tree, (exp.Query, exp.Pragma, exp.Describe, exp.Show, exp.Analyze))
@@ -341,10 +347,11 @@ def trino_ctas(tree: exp.Expr, table: exp.Table, file_format: str, location: str
     )
 
 
-def explained(tree: exp.Expr, prefix: str) -> Explained:
+def explained(tree: exp.Expr, prefix: str, *, analyze: bool) -> Explained:
     """``tree`` run as the engine's EXPLAIN of it, ``prefix`` the dialect's EXPLAIN
-    (``explain.explain_prefix``): the EXPLAIN ``explain.wrap_explain`` writes."""
-    return Explained(this=Statement(this=tree), prefix=prefix)
+    (``explain.explain_prefix``) and ``analyze`` whether that EXPLAIN runs the statement: the
+    EXPLAIN ``explain.wrap_explain`` writes."""
+    return Explained(this=Statement(this=tree), prefix=prefix, analyze=analyze)
 
 
 def execute_immediate(tree: exp.Expr) -> ExecuteImmediate:

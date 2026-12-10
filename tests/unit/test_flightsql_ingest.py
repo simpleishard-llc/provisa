@@ -60,8 +60,8 @@ def served(monkeypatch):
         request.setdefault("role", "anonymous")
         return body()
 
-    async def _govern(sql, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
-        return types.SimpleNamespace(sql=sql, role=role_id)
+    async def _govern(statement, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
+        return types.SimpleNamespace(sql=statement.text, role=role_id)
 
     async def _execute(plan, state):  # noqa: ARG001  # the pipeline's signature
         ran.append((plan.sql, plan.role))

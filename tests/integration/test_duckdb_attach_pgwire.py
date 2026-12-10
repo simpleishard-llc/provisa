@@ -165,8 +165,9 @@ def pgwire_port():
         return _pl._Plan(route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres")
 
     async def _fake_govern(
-        sql: str, role_id: str, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, role_id: str, params=None, wire_formats=None, *, deliver, as_of=None
     ):
+        sql = statement.text
         return _pl._Plan(route=Route.DIRECT, sql=sql, source_id="sales-pg", dialect="postgres")
 
     async def _fake_execute_plan(plan, _state=None):

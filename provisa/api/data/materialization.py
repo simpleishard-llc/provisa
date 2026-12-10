@@ -288,15 +288,20 @@ def _given_in_statement(exec_tree: exp.Expr, table: dict) -> dict[str, object]:
     return dict.fromkeys(binding.assigned, "$bound")
 
 
+def _registered_reads(state, table_ids: Iterable[int]) -> list[dict]:
+    """The registered tables among those the statement reads. A table the build serves of no
+    registration -- a Class table (REQ-2141), an entity's hub or link table (REQ-2281), all of
+    negative id -- is none of them: keyed by its sql name, a Class named for its table (``animal
+    breed`` over ``animal_breed``) would stand in for the registered table of that name, its
+    columns no remote selection and no parameter of it."""
+    ids = set(table_ids)
+    return [t for t in (getattr(state, "tables", None) or []) if t.get("id") in ids and t["id"] > 0]
+
+
 def _registrations(state, table_ids: Iterable[int]) -> dict[str, dict]:
     """The registered tables the statement reads, by their sql names: what ``landing_ttl`` reads
     a table's own TTL and parameters from (REQ-1986)."""
-    ids = set(table_ids)
-    return {
-        _sql_name(t["table_name"]): t
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids
-    }
+    return {_sql_name(t["table_name"]): t for t in _registered_reads(state, table_ids)}
 
 
 def frozen_parameter_filters(state, table_ids: Iterable[int]) -> dict[str, str | None]:
@@ -853,13 +858,11 @@ def _parameter_tables(state, table_ids: Iterable[int]) -> dict[str, list]:
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
-    ids = set(table_ids)
     types = getattr(state, "source_types", None) or {}
     return {
         apply_sql_name(t["table_name"]): [c for c in t["columns"] if is_parameter(c)]
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids
-        and not (
+        for t in _registered_reads(state, table_ids)
+        if not (
             (is_native_read(t, types, state) and _kept_for_good(state, t))
             or _kept_api_table(state, t)
         )

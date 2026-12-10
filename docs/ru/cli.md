@@ -60,9 +60,15 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-Подкоманды, принимающие эти флаги: `metadata export`, каждая подкоманда `env` (`list`, `show`,
+Подкоманды, принимающие эти флаги: `api`, `query`, `explain`, `metadata export`, каждая подкоманда `env` (`list`, `show`,
 `create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`),
 `maintenance on`, `maintenance off`, `maintenance status`.
+
+---
+
+## start-ui-install.sh --faulthandler {: #start-ui-installsh-faulthandler }
+
+`./start-ui-install.sh --faulthandler` запускает бэкенд с `PYTHONFAULTHANDLER=1` и регистрирует `SIGUSR1` в процессе бэкенда и его дочерних процессах перезагрузки. Пока бэкенд завис, `kill -USR1 <pid>` записывает стек каждого потока в журнал бэкенда (`backend.log` в каталоге журналов), а процесс продолжает работать. При запуске скрипт печатает pid бэкенда и команду. Дочерний процесс перезагрузки печатает свой pid в журнал при старте. Без флага ничего не меняется. Он сочетается с другими флагами, например `--demo --faulthandler`.
 
 ---
 
@@ -85,6 +91,8 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `--ui-port` | `3000` | Порт статического/прокси-сервера интерфейса |
 | `--no-browser` | выкл | Пропустить открытие браузера при готовности интерфейса; URL всё равно выводится |
 | `--reset` | выкл | Удалить и пересоздать хранилище встроенной плоскости управления перед запуском; используйте после обновления Provisa, если запуск сообщает о несоответствии схемы |
+| `--mode` | `every` | Режим процесса: `every` обслуживает запросы и выполняет фоновую работу; `query` только обслуживает запросы; `coordinator` только выполняет фоновую работу. См. [How to Scale](how-to-scale.md) |
+| `--region` | _(нет)_ | Регион платформы, который обслуживает этот узел. Обязателен, когда платформа объявляет регионы; отклоняется, когда не объявляет ни одного. Задаётся через `PROVISA_REGION` |
 | `--data-dir` | `~/.provisa/native` | Каталог, содержащий встроенный кластер PostgreSQL и кеш расширений DuckDB |
 
 ### Переменные окружения {: #environment-variables }
@@ -99,7 +107,9 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `PROVISA_CONFIG` | Файл конфигурации для загрузки; `--demo` устанавливает его во встроенную демонстрационную конфигурацию |
 | `PROVISA_DEMO` | Устанавливается в `1` флагом `--demo`; помечает сессию как демонстрационный запуск |
 | `PROVISA_DEMO_DIR` | Путь к каталогу примеров данных для демонстрации; устанавливается флагом `--demo` |
-| `PROVISA_DUCKDB_EXT_DIR` | Заранее подготовленный каталог расширений DuckDB; устанавливается автоматически из пакета `provisa-duckdb-ext`, если он присутствует; отсутствие означает, что DuckDB загрузится из сети при первом использовании |
+| `PROVISA_DUCKDB_EXT_DIR` | Заранее подготовленный каталог расширений DuckDB; заполняется один раз командой `python -m provisa.runtime_deps.stage_assets` при первом запуске; в исходном репозитории отсутствие означает собственный каталог пользователя DuckDB, заполняемый `scripts/stage_duckdb_extensions.py`. Во время работы ничего не скачивается |
+| `PROVISA_MODE` | Режим процесса для этого узла: `every`, `query` или `coordinator`. Устанавливается автоматически через `--mode`; задавайте напрямую для запусков контейнера или ВМ, обходящих CLI |
+| `PROVISA_REGION` | Регион платформы для этого узла. Устанавливается автоматически через `--region`; действуют те же правила |
 
 ### Последовательность запуска {: #startup-sequence }
 
@@ -129,11 +139,20 @@ provisa run --demo
 # Start on non-default ports, no browser
 provisa run --api-port 8080 --ui-port 4000 --no-browser
 
-# Upgrade: reset the control plane first, then start
+# Upgrade: reset the model store first, then start
 provisa run --reset
 
 # Point at an external Trino cluster instead of the embedded DuckDB engine
 TRINO_HOST=trino.internal TRINO_PORT=8080 provisa run
+
+# Run as a query node in a scaled deployment
+provisa run --mode query
+
+# Run as a coordinator node
+provisa run --mode coordinator
+
+# Query node in a regional deployment
+provisa run --mode query --region us-east-1
 ```
 
 ---
@@ -209,6 +228,156 @@ provisa metadata export \
 ```
 
 Полный справочник по конфигурации, включая провайдеров, учётные данные, `reconcile_cron` и содержимое снимка, находится в разделе [Экспорт метаданных](metadata-export.md#from-the-command-line).
+
+---
+
+## provisa api {: #provisa-api }
+
+Вызовите любую конечную точку работающего экземпляра. Одна универсальная команда покрывает каждый маршрут API без отдельного кода на каждую возможность. Проверки сервера действуют так же, как для любого другого вызывающего.
+
+```
+provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SECONDS]
+```
+
+| Аргумент / флаг | Примечания |
+| --- | --- |
+| `METHOD` | Один из `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| `PATH` | Путь на экземпляре, включая любую строку запроса; базовый URL экземпляра добавляется спереди |
+| `--data` | Тело запроса в JSON. Передайте текст напрямую, `@file` чтобы прочитать файл или `@-` чтобы читать stdin |
+| `--api` | См. [Общие параметры](#shared-options) |
+| `--token` | Токен Bearer; по умолчанию `$PROVISA_API_TOKEN` |
+| `--timeout` | По умолчанию 30 с |
+
+Stdout — тело ответа байт в байт, и при успехе, и при отказе, так что код ошибки отказа можно прочитать. Статус HTTP не выводится, если это не ошибка: тогда в stderr печатается `HTTP <status>`.
+
+| Код выхода | Значение |
+| --- | --- |
+| 0 | Экземпляр ответил статусом успеха |
+| 1 | Экземпляр ответил статусом ошибки или недоступен |
+| 2 | Ошибка использования; вызов не выполнялся |
+
+```bash
+# Read the acting org's settings
+provisa api GET /admin/settings \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Apply a config update from a file
+provisa api PUT /admin/config \
+  --data @./config/provisa.yaml \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Trigger a metadata publish and pipe the JSON response through jq
+provisa api POST /admin/syncing/publish \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN" | jq .
+```
+
+---
+
+## provisa query {: #provisa-query }
+
+Отправьте инструкцию на любом языке работающему экземпляру и прочитайте ответ. Она проходит через ту же парадную дверь, что и клиент, поэтому права роли, правила строк, маски и отказы — это решения сервера.
+
+Интерактивного режима нет. Используйте psql через pgwire для SQL и cypher-shell через Bolt для Cypher.
+
+```
+provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+              --role ROLE [--org ORG] [--expect-refused CODE]
+              [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+| Аргумент / флаг | Примечания |
+| --- | --- |
+| `LANGUAGE` | Один из `sql`, `graphql`, `cypher`, `sparql`, `grpc`, `rest`, `mcp` |
+| `STATEMENT` | Текст инструкции (`sql`, `graphql`, `cypher`, `sparql`), имя типа gRPC (`grpc`), путь и строка запроса (`rest`) или имя инструмента (`mcp`). Передайте `-`, чтобы читать из stdin |
+| `--file` | Прочитать инструкцию из этого файла |
+| `--arguments` | Объект JSON: переменные GraphQL, параметры Cypher, тело запроса gRPC или аргументы инструмента MCP |
+| `--role` | Обязателен. Роль, от имени которой выполняется инструкция; задаёт `X-Provisa-Role` |
+| `--org` | Организация; задаёт `X-Org-Provisa` |
+| `--expect-refused CODE` | Выход 0 только когда инструкция отклонена с именно этим кодом ошибки |
+| `--api` | См. [Общие параметры](#shared-options) |
+| `--token` | Токен Bearer; по умолчанию `$PROVISA_API_TOKEN` |
+| `--mcp-url` | Конечная точка MCP; по умолчанию `$PROVISA_MCP_URL` |
+| `--timeout` | По умолчанию 300 с |
+
+Stdout — один документ JSON с отсортированными ключами. Stderr несёт строку статуса (`refused: <code>: <detail>` или `failed: <code>: <detail>`).
+
+| Код выхода | Значение |
+| --- | --- |
+| 0 | Ответ получен или отказ с кодом, названным в `--expect-refused` |
+| 1 | Отказ: экземпляр отклонил инструкцию (HTTP 4xx) |
+| 2 | Ошибка использования |
+| 3 | `--expect-refused` не выполнено: инструкция получила ответ или отклонена с другим кодом |
+| 4 | Сбой: экземпляр недоступен или ответил 5xx |
+
+Передавайте `--expect-refused` с полным кодом ошибки, никогда не голым. Инструкция с опечаткой тоже отклоняется, и голое утверждение на ней прошло бы.
+
+```bash
+# Run a SQL query as the analyst role
+provisa query sql "SELECT id, name FROM customers LIMIT 5" \
+  --role analyst --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# GraphQL query with variables
+provisa query graphql 'query GetOrders($limit: Int) { orders(limit: {value: $limit}) { id } }' \
+  --arguments '{"limit": 10}' \
+  --role analyst
+
+# Cypher query from a file
+provisa query cypher --file queries/find_account.cypher \
+  --arguments '{"id": "acct_42"}' \
+  --role analyst
+
+# Assert that a restricted role is refused on a column it cannot see
+provisa query sql "SELECT ssn FROM customers LIMIT 1" \
+  --role viewer \
+  --expect-refused governance.column_not_visible
+
+# MCP tool call
+provisa query mcp list_tables \
+  --role analyst --mcp-url "$PROVISA_MCP_URL"
+```
+
+---
+
+## provisa explain {: #provisa-explain }
+
+Покажите SQL, который порождает инструкция на любом языке. Применимы все те же флаги, что и у `query`; сервер выполняет каждый шаг компиляции и управления доступом, а затем возвращает план вместо выполнения.
+
+```
+provisa explain LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+                --role ROLE [--org ORG]
+                [--analyze] [--expect-refused CODE]
+                [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+Флаг `--analyze` выполняет инструкцию и сообщает реальные тайминги рядом с планом. Без него ничего не выполняется.
+
+Stdout — один документ JSON с ключами:
+
+| Ключ | Содержимое |
+| --- | --- |
+| `semantic` | Инструкция в том виде, как её разобрал компилятор, с раскрытыми представлениями |
+| `governed` | Инструкция после применения правил управления доступом |
+| `optimized` | Инструкция после оптимизатора, с сработавшими правилами |
+| `route` | Какой движок её выполнит и почему |
+| `native` | Инструкция на диалекте SQL целевого движка |
+| `engine_plan` | Собственный план запроса движка (когда доступен) |
+| `timings` | Реальные тайминги выполнения (только `--analyze`) |
+
+Инструкция, которую роли не разрешено выполнять, печатает отказ и завершается с кодом 1.
+
+Коды выхода те же, что у `provisa query`.
+
+```bash
+# See the SQL an analyst's GraphQL query becomes
+provisa explain graphql \
+  'query { orders { id customer { name } } }' \
+  --role analyst
+
+# Check what SQL a Cypher path produces, then run it and time it
+provisa explain cypher \
+  "MATCH (c:Customer)-[:PLACED]->(o:Order) RETURN c.name, count(o)" \
+  --role analyst --analyze
+```
 
 ---
 
@@ -500,10 +669,17 @@ Maintenance notice: ON
 |---|---|
 | `provisa run` | Запустить встроенные API + интерфейс |
 | `provisa run --demo` | Запустить с примерами данных pet-store / shelter |
-| `provisa run --reset` | Пересобрать плоскость управления перед запуском |
+| `provisa run --reset` | Пересобрать хранилище модели перед запуском |
+| `provisa run --mode query` | Запустить как узел только для запросов (масштабируемое развёртывание) |
+| `provisa run --mode coordinator` | Запустить как узел только для фоновой работы (масштабируемое развёртывание) |
+| `provisa run --mode query --region REGION` | Запустить как узел запросов в названном регионе |
 | `provisa license apply <file>` | Установить файл лицензии офлайн |
 | `provisa license status` | Показать идентификатор машины и состояние пробного периода / лицензии |
 | `provisa metadata export` | Опубликовать снимок метаданных по требованию |
+| `provisa api METHOD PATH` | Вызвать любую конечную точку работающего экземпляра |
+| `provisa query LANG STATEMENT --role ROLE` | Выполнить инструкцию так, как это сделал бы клиент |
+| `provisa explain LANG STATEMENT --role ROLE` | Показать SQL, который порождает инструкция |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | Показать план и замерить его |
 | `provisa env list --org ORG` | Перечисляет окружения организации и их сборки |
 | `provisa env show --org ORG --env ENV` | Показывает одно окружение |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | Создаёт окружение из другого |
@@ -525,3 +701,4 @@ Maintenance notice: ON
 - [Окружения](environments.md) — модель окружений, защищённые окружения, жизненный цикл утверждения развёртывания
 - [Экспорт метаданных](metadata-export.md) — провайдеры каталога, конфигурация и содержимое снимка
 - [Развёртывание](deployment.md) — контейнерный уровень и облачное развёртывание
+- [How to Scale](how-to-scale.md) — режимы процесса, узлы запросов, координаторы и регионы

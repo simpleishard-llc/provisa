@@ -925,11 +925,17 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
-    # (dim_pet the "pet" of pets), and is left with none otherwise. A term of the concept's name
-    # that grounds no other table is no Class to join (amended 2026-12-09: a view registered
-    # before its source proposed "customer region" for its own id column).
+    # (dim_pet the "pet" of pets), and is left with none otherwise. A draft term of the concept's
+    # name that grounds no other table is no Class to join (amended 2026-12-09: a view registered
+    # before its source proposed "customer region" for its own id column); a curated one is not
+    # proposed by the table (TABLE PROPOSALS: a proposal is a grounding on a term no one has
+    # curated), so the table joins it (the weblogs config's "slowest page").
     if await lineage_terms(conn, table_id) and (
-        held is None or not await _term_table_ids(conn, held) - {table_id}
+        held is None
+        or (
+            not await _term_table_ids(conn, held) - {table_id}
+            and not await _term_curated(conn, held)
+        )
     ):
         return None
     if held is None:
@@ -1143,21 +1149,40 @@ async def _sync_refs(
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
     lineage = await lineage_terms(conn, table_id) if columns else {}
+    placed: set[str] = set()
     if lineage:
+        # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
+        # resync, a column that traces to nothing included. A person's term is a curated one (a
+        # draft made from the column's description carries it as its definition); a ref sync
+        # derived itself, on a blank term, still departs.
+        untraced_held = [c for c, _ in columns if c not in lineage and c in existing]
+        if untraced_held:
+            held_graph = await _load_graph(conn)
+            placed = {
+                c
+                for c in untraced_held
+                if existing[c] in held_graph.terms
+                and _is_curated(held_graph, held_graph.terms[existing[c]])
+            }
         columns = [c for c in columns if c[0] in lineage]
         # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
         # proposed its own draft Class then; traced now, it proposes nothing new, so a draft only
         # it grounds is withdrawn and settles with the refs it leaves. A Class another table
-        # grounds too (its concept's, which it joined) stays.
+        # grounds too (its concept's, which it joined) stays, and so does a curated term it
+        # joined (TABLE PROPOSALS: a grounding on a curated term is no proposal).
         held_class = await _class_term_of(conn, table_id)
-        if held_class is not None and await _derived_here_only(conn, table_id, held_class):
+        if (
+            held_class is not None
+            and await _derived_here_only(conn, table_id, held_class)
+            and not await _term_curated(conn, held_class)
+        ):
             await conn.execute_core(
                 update(registered_tables)
                 .where(registered_tables.c.id == table_id)
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
-    current = {physical for physical, _ in columns}
+    current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
         await conn.execute_core(
@@ -1593,6 +1618,12 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
     )
 
 
+async def _term_curated(conn: "Connection", term_id: int) -> bool:
+    """Whether ``term_id`` carries curator work (:func:`_is_curated`)."""
+    graph = await _load_graph(conn)
+    return _is_curated(graph, graph.terms[term_id])
+
+
 def _dangling_grows(graph: _TermGraph, term_id: int) -> bool:
     """True when removing ``term_id`` would newly disconnect an abstract term from all roots."""
     kept = graph.dangling(extra_roots=frozenset({term_id}))
@@ -1605,7 +1636,7 @@ def _dangling_grows(graph: _TermGraph, term_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-_SEARCH_TOKEN = re.compile(r'(-?)"([^"]*)"|(\S+)')
+_SEARCH_TOKEN = re.compile(r'(-?)"([^"]*)"|(-?)(\()|(\))|([^\s()]+)')
 
 
 @dataclass(frozen=True)
@@ -1616,49 +1647,106 @@ class SearchItem:
     excluded: bool = False
 
 
-def search_items(q: str) -> list[list[SearchItem]]:
-    """REQ-2143 (PAGE SEARCH USES THE WEB-SEARCH SYNTAX): a page search as it is read, the same
-    rule as the page filters and the Ontology View's graph (searchItems.ts). Every group must hold,
-    and a group holds when any of its items does. Items separated by spaces are each a group; the
-    word or (unquoted, any case) joins the items either side of it into one; an item with a leading
-    - must not be found; a phrase in double quotes is one item, spaces and all. A leading, trailing
-    or doubled or, a lone -, and stray quote marks are dropped."""
-    groups: list[list[SearchItem]] = []
-    either = False
-    for sign, phrase, word in _SEARCH_TOKEN.findall(q):
+@dataclass(frozen=True)
+class SearchGroup:
+    """REQ-2143 (PARENTHESES GROUP ITEMS): a parenthesised group of a page search: the search
+    inside it, and whether it must not hold."""
+
+    groups: "list[list[SearchItem | SearchGroup]]"
+    excluded: bool = False
+
+
+SearchGroups = list[list[SearchItem | SearchGroup]]
+
+
+def _search_tokens(q: str) -> list[SearchItem | str]:
+    """The search's tokens (items, "or", "(", "-(", ")"), an unmatched parenthesis dropped."""
+    out: list[SearchItem | str] = []
+    open_at: list[int] = []
+    matched: set[int] = set()
+    for sign, phrase, paren_sign, opening, closing, word in _SEARCH_TOKEN.findall(q):
+        if opening:
+            open_at.append(len(out))
+            out.append("-(" if paren_sign else "(")
+            continue
+        if closing:
+            if open_at:
+                matched.update((open_at.pop(), len(out)))
+                out.append(")")
+            continue
         if word:
             word = word.replace('"', "")
             if word.lower() == "or":
-                either = bool(groups)
+                out.append("or")
                 continue
             excluded = word.startswith("-")
             text = word[1:] if excluded else word
         else:
             excluded, text = sign == "-", phrase
         text = text.strip().lower()
-        if not text:
-            continue
-        item = SearchItem(text, excluded)
-        if either:
-            groups[-1].append(item)
-        else:
-            groups.append([item])
+        if text:
+            out.append(SearchItem(text, excluded))
+    return [t for i, t in enumerate(out) if t not in ("(", "-(", ")") or i in matched]
+
+
+def search_items(q: str) -> SearchGroups:
+    """REQ-2143 (PAGE SEARCH USES THE WEB-SEARCH SYNTAX): a page search as it is read, the same
+    rule as the page filters and the Ontology View's graph (searchItems.ts). Every group must hold,
+    and a group holds when any of its terms does. Items separated by spaces are each a group; the
+    word or (unquoted, any case) joins the items either side of it into one; an item with a leading
+    - must not be found; a phrase in double quotes is one item, spaces and all. A leading, trailing
+    or doubled or, a lone -, and stray quote marks are dropped. (Amended 2026-12-10, PARENTHESES
+    GROUP ITEMS:) parentheses group items, read by the same rules inside, and a group stands where
+    an item does; groups nest; a - before a group excludes it; a parenthesis inside quotes is text;
+    an unmatched parenthesis is dropped."""
+    toks = _search_tokens(q)
+    at = 0
+
+    def level() -> SearchGroups:
+        nonlocal at
+        groups: SearchGroups = []
         either = False
-    return groups
+        while at < len(toks):
+            t = toks[at]
+            at += 1
+            if t == ")":
+                break
+            if t == "or":
+                either = bool(groups)
+                continue
+            term: SearchItem | SearchGroup
+            if isinstance(t, SearchItem):
+                term = t
+            else:
+                inner = level()
+                if not inner:
+                    continue
+                term = SearchGroup(inner, t == "-(")
+            if either:
+                groups[-1].append(term)
+            else:
+                groups.append([term])
+            either = False
+        return groups
+
+    return level()
 
 
-def _search_where(groups: list[list[SearchItem]]) -> Any:
+def _search_where(groups: SearchGroups) -> Any:
     """The terms holding ``groups``: an item is found in the name or the definition, whatever its
-    case, its own % _ and \\ taken literally."""
+    case, its own % _ and \\ taken literally; a group holds when all its groups do."""
 
-    def found(i: SearchItem) -> Any:
-        pattern = "%" + re.sub(r"([\\%_])", r"\\\1", i.text) + "%"
-        held = glossary_terms.c.name.ilike(pattern, escape="\\") | func.coalesce(
-            glossary_terms.c.definition, ""
-        ).ilike(pattern, escape="\\")
-        return ~held if i.excluded else held
+    def found(t: SearchItem | SearchGroup) -> Any:
+        if isinstance(t, SearchGroup):
+            held = _search_where(t.groups)
+        else:
+            pattern = "%" + re.sub(r"([\\%_])", r"\\\1", t.text) + "%"
+            held = glossary_terms.c.name.ilike(pattern, escape="\\") | func.coalesce(
+                glossary_terms.c.definition, ""
+            ).ilike(pattern, escape="\\")
+        return ~held if t.excluded else held
 
-    return and_(*(or_(*(found(i) for i in g)) for g in groups))
+    return and_(*(or_(*(found(t) for t in g)) for g in groups))
 
 
 async def list_terms(
@@ -2906,7 +2994,7 @@ async def column_value_refs(conn: "Connection", table_id: int, column_name: str)
 
 async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
     """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, table}``, the
-    table by its address."""
+    table by its logical name (:func:`table_label`)."""
     refs = glossary_term_refs
     rows = (
         await conn.execute_core(
@@ -2917,7 +3005,12 @@ async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
         )
     ).fetchall()
     return [
-        {"table_id": r.table_id, "column_name": r.column_name, "table": _address(r)} for r in rows
+        {
+            "table_id": r.table_id,
+            "column_name": r.column_name,
+            "table": table_label(r.domain_id, r.table_name),
+        }
+        for r in rows
     ]
 
 
@@ -3000,8 +3093,8 @@ async def two_valued_column(
 async def orphaned_value_refs(conn: "Connection") -> list[dict]:
     """The value refs whose column ref was dropped or moved (REQ-2385): the column is no longer
     bound whole, or is bound whole to a term the value's term is not a confirmed VALID_VALUE_OF.
-    Each ``{term_id, table_id, column_name, value, table, column_term_id}``; ``column_term_id``
-    is None for a dropped column ref."""
+    Each ``{term_id, table_id, column_name, value, table, column_term_id}``, the table by its
+    logical name (:func:`table_label`); ``column_term_id`` is None for a dropped column ref."""
     refs = glossary_term_value_refs
     whole = glossary_term_refs
     rows = (
@@ -3038,7 +3131,7 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
             "table_id": r.table_id,
             "column_name": r.column_name,
             "value": r.value,
-            "table": _address(r),
+            "table": table_label(r.domain_id, r.table_name),
             "column_term_id": r.column_term_id,
         }
         for r in rows
@@ -3575,6 +3668,39 @@ def _address(row: Any) -> str:
     return f"{row.source_id}.{row.schema_name}.{row.table_name}"
 
 
+def table_label(domain_id: str, table_name: str) -> str:
+    """A table as the logical model names it, as the entity form and Relationships show it:
+    domain.table. Findings name tables this way, never by their physical address."""
+    return f"{domain_id}.{table_name}"
+
+
+async def _table_labels(conn: "Connection", table_ids: "Iterable[int]") -> dict[int, str]:
+    """:func:`table_label` of each of ``table_ids``."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, *_TABLE_ADDRESS).where(
+                registered_tables.c.id.in_(sorted(set(table_ids)))
+            )
+        )
+    ).fetchall()
+    return {r.id: table_label(r.domain_id, r.table_name) for r in rows}
+
+
+async def _labelled_columns(
+    conn: "Connection", columns: "list[tuple[int, str, str]]"
+) -> list[dict]:
+    """``columns`` (table id, column, address) as ``{table_id, name}``, the name
+    domain.table.column (:func:`table_label`), in name order."""
+    labels = await _table_labels(conn, (table_id for table_id, _, _ in columns))
+    return sorted(
+        (
+            {"table_id": table_id, "name": f"{labels[table_id]}.{column}"}
+            for table_id, column, _ in columns
+        ),
+        key=lambda c: c["name"],
+    )
+
+
 async def term_name(conn: "Connection", term_id: int) -> str:
     row = (
         await conn.execute_core(select(glossary_terms.c.name).where(glossary_terms.c.id == term_id))
@@ -3717,6 +3843,19 @@ async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
     return [_address(r) for r in rows]
 
 
+async def _term_table_labels(conn: "Connection", term_id: int) -> list[dict]:
+    """The tables ``term_id`` grounds, each ``{table_id, name}`` by :func:`table_label`, in name
+    order."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, *_TABLE_ADDRESS)
+            .where(registered_tables.c.class_term_id == term_id)
+            .order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
+        )
+    ).fetchall()
+    return [{"table_id": r.id, "name": table_label(r.domain_id, r.table_name)} for r in rows]
+
+
 async def refuse_class_on_property_held(conn: "Connection", term_id: int) -> None:
     """TermIsProperty when ``term_id``, as grounded now, holds non-key column refs (REQ-2141)."""
     columns = await _non_key_refs(conn, term_id)
@@ -3795,7 +3934,10 @@ async def role_conflicts(conn: "Connection") -> dict:
     - ``terms``: each Class holding column refs a Class may not -- refs other than its tables'
       primary keys and the key columns landing on it by name -- with its tables and those columns;
     - ``tables``: each keyed table with no Class term because its concept is already a Property
-      holding non-key refs, with that term and its columns."""
+      holding non-key refs, with that term and its columns.
+
+    Tables and columns are named as the logical model names them (:func:`table_label`): each
+    table ``{table_id, name}``, each column ``{table_id, name}`` named domain.table.column."""
     classes = (
         await conn.execute_core(
             select(glossary_terms.c.id, glossary_terms.c.name)
@@ -3805,14 +3947,14 @@ async def role_conflicts(conn: "Connection") -> dict:
     ).fetchall()
     terms = []
     for r in classes:
-        columns = await _non_key_refs(conn, r.id)
+        columns = await _non_key_columns(conn, r.id)
         if columns:
             terms.append(
                 {
                     "term_id": r.id,
                     "term": r.name,
-                    "tables": await _term_table_addresses(conn, r.id),
-                    "columns": columns,
+                    "tables": await _term_table_labels(conn, r.id),
+                    "columns": await _labelled_columns(conn, columns),
                 }
             )
     keyed = select(table_columns.c.table_id).where(table_columns.c.is_primary_key)
@@ -3841,16 +3983,16 @@ async def role_conflicts(conn: "Connection") -> dict:
         term_id = by_name.get(concept)
         if term_id is None:
             continue
-        columns = await _non_key_refs(conn, term_id, also_grounding=(t.id,))
+        columns = await _non_key_columns(conn, term_id, also_grounding=(t.id,))
         if columns:
             tables.append(
                 {
                     "table_id": t.id,
-                    "table": _address(t),
+                    "table": table_label(t.domain_id, t.table_name),
                     "domain_id": t.domain_id,
                     "concept": concept,
                     "term_id": term_id,
-                    "columns": columns,
+                    "columns": await _labelled_columns(conn, columns),
                 }
             )
     # REQ-2145: a tag that flows to columns stays on a term that has stopped being a Property, and

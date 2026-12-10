@@ -47,11 +47,13 @@ GET /auth/provider-type
 }
 ```
 
-請求以其執行角色運作：已驗證使用者的角色，或在開發模式（沒有身分驗證）下取 `X-Provisa-Role` 標頭，沒有時為 `org_admin`。主體中的 `role` 欄位並不選擇角色。若存在，它必須與執行角色一致；不同的值會傳回 `400`，代碼為 `data.role_mismatch`，並指名兩個角色。同一規則適用於 `POST /data/sql`、`POST /data/query` 及 `POST /query/nl`。
+**篩選。** 欄位的 `where` 對每個欄位接受一個條件，每個條件各有其運算子：`eq`、`neq`、`in`、`is_null`，有序類型上還有 `gt`、`gte`、`lt`、`lte`，文字上有 `like` 和 `ilike`（忽略大小寫的 `like`）。同一物件中的條件必須全部成立。`_and` 和 `_or` 接受 where 物件的清單，分別要求全部或任一成立；`_not` 接受一個 where 物件，保留不符合它的資料列。`_not` 是 SQL 的 NOT：與 null 值的比較既不是真也不是假，所以 `{_not: {name: {eq: "x"}}}` 不會保留 `name` 為 null 的資料列。關係的名稱接受一個 where 物件，用於相關的資料列。被遮罩的欄位不能被篩選，在 `_not` 之內也和任何其他地方一樣。
 
-**基於 HTTP 的 GraphQL。** 該端點遵循 GraphQL-over-HTTP 規範。它亦回應 `GET /data/graphql`,其 `query`、`operationName`、`variables` 和 `extensions` 以 URL 編碼傳遞(`variables` 和 `extensions` 為 JSON 字串);以 `GET` 發送的變更返回 `405`。`Accept` 中 `application/graphql-response+json` 列於 `application/json` 之前的請求,以該媒體類型回應;其他所有請求以 `application/json` 回應。不是 GraphQL 請求的請求返回 `400`:沒有正文、正文不是 JSON 物件,或參數的 JSON 類型錯誤(`query` 和 `operationName` 為字串,`variables` 和 `extensions` 為物件)。無法解析或驗證、或變數無法強制轉換的文件,回應其 `errors` 且不含 `data`:在 `application/json` 下狀態為 `200`,在 `application/graphql-response+json` 下或 `Accept` 要求 CSV 等檔案格式時為 `400`。
+請求以它所執行的角色運行：已驗證使用者的角色，或在開發模式（無驗證）下為 `X-Provisa-Role` 標頭，標頭不存在時為 `org_admin`。主體中的 `role` 欄位不會選擇角色。如果它存在，必須等於執行角色；不同的值會傳回 `400`，代碼為 `data.role_mismatch`，並指名兩個角色。同樣的規則適用於 `POST /data/sql`、`POST /data/query` 和 `POST /query/nl`。
 
-`extensions` 欄位支援自動持續化查詢（APQ）通訊協定：
+**經由 HTTP 的 GraphQL。** 該端點遵循 GraphQL-over-HTTP 規格。它也回應 `GET /data/graphql`，其中 `query`、`operationName`、`variables` 和 `extensions` 經 URL 編碼（`variables` 和 `extensions` 為 JSON 字串）；以 `GET` 送出的變更會傳回 `405`。`Accept` 中 `application/graphql-response+json` 排在 `application/json` 之前的請求，以該媒體類型回應；其他每個請求都以 `application/json` 回應。不是 GraphQL 請求的請求會傳回 `400`：沒有主體、主體不是 JSON 物件，或參數的 JSON 類型錯誤（`query` 和 `operationName` 是字串，`variables` 和 `extensions` 是物件）。無法解析或驗證的文件，或其變數無法強制轉換的文件，會以其 `errors` 回應且沒有 `data`：在 `application/json` 下狀態為 `200`，在 `application/graphql-response+json` 下或 `Accept` 要求 CSV 這類檔案格式時為 `400`。
+
+`extensions` 欄位支援自動持久化查詢（APQ）協定：
 
 ```json
 {
@@ -68,7 +70,7 @@ GET /auth/provider-type
 - `X-Provisa-Redirect-Threshold` — 觸發重新導向的資料列數門檻
 - `X-Provisa-Redirect` — 設為 `true` 可無條件強制重新導向
 
-**回應快取：** 透過操作層級指令 `@cached` 按請求選擇啟用（`query @cached(ttl: 60) { ... }`，`ttl` 可選）；同一指令亦適用於經 Arrow Flight 發送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行選擇啟用，gRPC 以呼叫元數據 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 選擇啟用。沒有該指令時，請求既不讀取也不寫入回應快取。回應標頭 `X-Provisa-Cache` 報告 `HIT` 或 `MISS`。請參閱[快取](configuration.md#per-request-opt-in)。
+**回應快取：** 透過操作層級指令 `@cached` 按請求選擇啟用（`query @cached(ttl: 60) { ... }`，`ttl` 可選）；同一指令亦適用於經 Arrow Flight 發送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行選擇啟用，SPARQL（`/data/sparql`）以 `# @provisa cache=true` 或 `# @provisa cache_ttl=N` 行選擇啟用，gRPC 以呼叫元數據 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 選擇啟用。沒有該指令時，請求既不讀取也不寫入回應快取。回應標頭 `X-Provisa-Cache` 報告 `HIT` 或 `MISS`。請參閱[快取](configuration.md#per-request-opt-in)。
 
 #### 回應快取請求標頭 {: #response-cache-request-headers }
 
@@ -340,9 +342,29 @@ OpenAPI 瀏覽器頁面（`/app/openapi`）在沙盒化的 iframe 中嵌入 Swag
 
 - `include` — 以逗號分隔的關係名稱，使用實體拼寫，例如 `?include=order_items,shipment`：每個相關資源在 `included` 中只傳回一次，每個主要資源在 `relationships.<name>.data` 下連結它包含的內容（一對多關係為資源識別碼清單，一對一關係為一個識別碼或 `null`）。
 
-回應是帶有 `type`/`id`/`attributes` 的資源物件。資源的 `id` 是其資料表的主鍵：鍵欄位的值；對於複合鍵，則是按鍵順序以 `:` 連接的各欄位值（主鍵為 `(order_id, line)` 的資料表中，訂單 7 的第 2 行是 `7:2`）。值中的 `:` 或 `\` 用 `\` 跳脫。沒有宣告主鍵的資料表使用其 `id` 欄位；兩者都沒有的資料表傳回 `400`，到達這種資料表的 `include` 也是如此。 錯誤遵循 JSON:API 錯誤物件的格式。
+回應是帶有 `type`/`id`/`attributes` 的資源物件。沒有資料表因為未宣告主鍵而被拒絕。資源的 `id` 按以下順序選擇：
+
+1. 它宣告的主鍵。對於複合鍵，各值按鍵順序以 `:` 連接（訂單 7 的第 2 行是 `7:2`）。值中的 `:` 或 `\` 用 `\` 跳脫。
+2. 已批准的關係所指向的欄位。
+3. 名為 `id` 的欄位。
+4. 資源在回應中的位置。
+
+只有當 id 是真正的識別碼（前三者之一）而不是位置時，才提供單一資源查找（`GET /{type}/{id}`）。只靠位置識別的資料表回應列表請求和 include，但不回應單一資源查找。
+
+對於 `include`，經由多對一關係到達的資源，以該關係所指向的欄位識別。經由一對多關係到達的資源，宣告了主鍵時以其主鍵識別，否則以它在其父項所包含的資源中的位置識別。每個子資料列仍是它自己的資源。
+
+錯誤遵循 JSON:API 錯誤物件的格式。
 
 **回應快取：** 透過請求標頭選擇啟用，`Cache-Control: max-age=N` 或 `x-provisa-cache: true`（參見[回應快取請求標頭](#response-cache-request-headers)）。每個回應都帶有 `X-Provisa-Cache: HIT|MISS`，命中時還帶有 `X-Provisa-Cache-Age`。兩種形式不一致時，以 JSON:API 錯誤物件傳回 `400`。
+
+#### JSON:API 命令 {: #jsonapi-commands }
+
+指派給角色的命令在 `/data/jsonapi/<domain>/commands/<name>` 提供服務。
+
+- 查詢類命令：`GET /data/jsonapi/<domain>/commands/<name>`，接受資料表讀取所接受的同樣的 `filter`、`sort`、`page[number]`、`page[size]` 和已宣告引數的參數。資料行在 `meta.rows` 之下傳回；命令資料列不是資源，所以沒有 `data` 信封。
+- 變更類命令：`POST /data/jsonapi/<domain>/commands/<name>`。主體是 JSON 物件，其 `meta` 欄位存放命令的引數。回應在 `meta` 之下帶有傳回值。
+
+名稱 `commands` 是保留的：名為 `commands` 的資料表在註冊時會被拒絕，所以命令路徑永遠不會遮蓋資料表。
 
 #### JSON:API 探索工具 {: #jsonapi-explorer }
 
@@ -639,16 +661,23 @@ JSON:API 探索工具頁面（`/app/jsonapi`）是這些端點之上的瀏覽器
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-API 金鑰永遠不會傳回：`api_keys_set` 只說明每個供應商是否已設定金鑰。變更由下一個請求起生效，毋須重新啟動。
+`ai_models` 每個角色一個項目：`table_description`、`column_description`、`relationship_inference`、`sql_generation`、`table_selection`、`mcp_chat` 和 `glossary_term_finding`。每個項目是一個模型名稱，或帶有 `vendor`、`model` 和可選 `fallback` 的物件。範例中的模型 id 僅作說明。
+
+API 金鑰永遠不會傳回。`api_keys_set` 只說明組織是否為每個供應商以及 Jev 儲存了金鑰。由部署環境提供的金鑰不計算在內。在單一組織的安裝上 `deployment_keys` 為 `true`，沒有設定金鑰的供應商會改用部署的環境變數。在多組織的伺服器上它是 `false`。見 [AI 金鑰從哪裏來](secrets.md#where-an-ai-key-comes-from)。變更由下一個請求起生效，毋須重新啟動。
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ API 金鑰永遠不會傳回：`api_keys_set` 只說明每個供應商是否已�
 
 傳回某供應商目前提供的模型名稱，供模型挑選器使用。
 
-該清單即時從供應商自己的模型清單 API 讀取，使用機構設定的金鑰；機構沒有金鑰時使用部署的憑證。在此版本發佈之後才推出的模型，在供應商開始提供它的當天就能選用。
+該清單即時從供應商自己的模型清單 API 讀取，使用與組織對該供應商的呼叫相同的金鑰（[AI 金鑰從哪裏來](secrets.md#where-an-ai-key-comes-from)）。在此版本發佈之後才推出的模型，在供應商開始提供它的當天就能選用。
 
-當供應商未發佈 list-models API（此時請直接輸入模型名稱），或沒有可用密鑰時，傳回 `400`。
+`{vendor}` 也可以是你已啟用的 AI 端點之一的 id。此時它的模型從端點自己的位址讀取，使用端點的金鑰。
+
+| 狀態 | 代碼 | 何時 |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | 供應商沒有發佈 list-models API，也沒有已啟用的端點具有該 id。請直接輸入模型名稱 |
+| `409` | `ai.key_required` | 沒有可用於該供應商的金鑰 |
+| `409` | `ai.endpoint_key_unset` | 端點的金鑰解析不到任何東西 |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | 在多組織伺服器上，端點的金鑰或位址來自伺服器的環境 |
+| `502` | `ai_models.vendor_list_failed` | 供應商以 HTTP 錯誤拒絕了清單 |
+| `502` | `ai_models.vendor_unreachable` | 無法連到供應商 |
 
 ---
 
@@ -755,20 +793,38 @@ API 金鑰永遠不會傳回：`api_keys_set` 只說明每個供應商是否已�
 
 #### `POST /admin/discover/relationships`
 
-觸發關聯探索。一律從聯邦引擎執行外部索引鍵自省。 若已設定 `ANTHROPIC_API_KEY`，則執行 LLM 推論。
+在你等待的同時執行關聯探索。該次執行與從探索對話框啟動的一樣被儲存，它的提議保留為候選。
 
 **請求主體：**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` 必須為 `"table"`、`"domain"` 或 `"cross-domain"` 之一。`"table"` 範圍需要 `table_id`（整數）。`"domain"` 範圍需要 `domain_id`。
+`scope` 為 `"table"`、`"domain"` 或 `"cross-domain"` 之一。`"table"` 範圍比較該資料表所屬網域的資料表，需要 `table_id`（整數）。`"domain"` 範圍需要 `domain_id`。`"cross-domain"` 範圍比較每個網域的資料表。若要比較選定的網域或資料表，請以 `POST /admin/discover/runs` 啟動一次執行。
 
-**回應：** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+呼叫者需要 `create_relationship` 能力。
+
+| 狀態 | 代碼 | 何時 |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` 為 `"table"` 而缺少 `table_id` |
+| `400` | `discovery.domain_id_required` | `scope` 為 `"domain"` 而缺少 `domain_id` |
+| `404` | `discovery.table_not_found` | `table_id` 沒有指向任何已註冊的資料表 |
+| `422` | — | 主體有此處未列名的欄位，或 `kinds` 為空 |
+
+`kinds` 至少指名 `"foreign_keys"` 和 `"semantics"` 之一。`semantics` 類型會詢問你的組織指派給關聯推斷的模型。當該模型的供應商沒有可用的金鑰時，請求會以 `409` 和代碼 `discovery.semantics_unavailable` 被拒絕。
+
+**回應。** 該次執行、找到的候選數目、它們的 id，以及每個已執行類型的報告：
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+失敗的執行以代碼 `discovery.run_failed` 回應 `502`。
 
 #### `GET /admin/discover/candidates`
 
@@ -836,9 +892,13 @@ API 金鑰永遠不會傳回：`api_keys_set` 只說明每個供應商是否已�
 
 當組織已註冊自己的 DSN 時，其具體化資料會存入該處，不再計入配額。DSN 本身從不傳回。
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage`
 
-註冊（或清除）組織自有的具體化儲存區。
+指定組織的同一份報告。需要平台管理員。
+
+#### `PUT /admin/platform/orgs/{org_id}/storage`
+
+註冊（或清除）指定組織自己的具體化儲存區。需要平台管理員；不存在的組織為 404。
 
 **請求主體：**
 
@@ -1374,16 +1434,21 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 
 | 方法 | 路徑 | 描述 |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | 列出術語，每個術語帶有其 `status` 和 `findings` 數量。查詢參數：`q`（名稱／定義搜尋）、`include_deprecated`（預設 `true`） |
-| `GET` | `/admin/glossary/terms/{term_id}` | 取得術語明細：定義、狀態、實體參照、具型別的邊、專家、標籤 |
+| `GET` | `/admin/glossary/terms` | 列出術語，每個術語帶有其 `status`、`grounding`、`agent_visible` 和 `findings` 數量。查詢參數：`q`（名稱／定義搜尋）、`include_deprecated`（預設 `true`） |
+| `GET` | `/admin/glossary/terms/{term_id}` | 取得術語明細：定義、狀態、接地、實體參照、具型別的邊、專家、標籤，對 `grounded_pending` 術語還有批准後會使它接地的草稿（`pending_on`） |
 | `POST` | `/admin/glossary/terms` | 建立概念，即沒有欄位或資料表的術語 |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | 重新命名、設定定義、設定概念的網域，或切換匯出排除 |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | 刪除不持有任何欄位的術語 |
 | `POST` | `/admin/glossary/refs/move` | 將一個欄位的參照移到另一個術語 |
-| `GET` | `/admin/glossary/terms/{term_id}/tables` | 列出類所錨定的資料表 |
-| `POST` | `/admin/glossary/terms/{term_id}/tables` | 把一張資料表錨定到該術語上，使其成為該資料表的類 |
-| `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | 解除資料表的錨定；它的鍵回到它提議的類 |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 棄用一個生效的術語 |
+| `GET` | `/admin/glossary/terms/{term_id}/tables` | 列出類所接地的資料表 |
+| `POST` | `/admin/glossary/terms/{term_id}/tables` | 把一張資料表接地到該術語上，使其成為該資料表的類 |
+| `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | 解除資料表的接地；它的鍵回到它提議的類 |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | 批准草稿術語；它需要定義 |
+| `GET` | `/admin/glossary/approvable` | 你可以一起批准的、已定義且已接地的草稿 |
+| `POST` | `/admin/glossary/approve` | 一起批准幾個這樣的草稿：`{"term_ids": [...]}`。其中有不是這種草稿的，整批會被拒絕 |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | `action`（`approve`、帶 `successor` 的 `retire`，或帶 `table_id` 和可選 `column_name` 的 `bind`）會改變甚麼，不會改變任何東西 |
+| `GET` | `/admin/glossary/stewardship` | 智能體能看到的術語、各自等待一次批准的 `grounded_pending` 術語，以及到不了任何數據的已批准術語 |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 棄用已批准的術語 |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | 停用術語，把它的欄位或資料表移到繼任術語上 |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | 撤銷停用或整理人所作的棄用 |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | 已停用術語在停用前那次提交時的欄位和資料表 |
@@ -1392,8 +1457,9 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | 移除一條邊（查詢參數：`to_term_id`、`rel_type`） |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | 將使用者標記為某術語的專家或作者 |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | 移除使用者的專家／作者身分 |
-| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | 使用組織的 AI 模型為單一術語草擬定義 — 只傳回文字，未儲存前不會保存任何內容 |
-| `POST` | `/admin/glossary/definitions/generate` | 為每個尚無定義的術語產生並保存定義 — 永不覆寫人工撰寫的文字 |
+| `GET` | `/admin/glossary/people` | 術語可以指名為專家或作者的組織成員：`user_id`、`email`、`display_name`。需要 `glossary_rw`，而不是 `user_management` |
+| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | 使用組織的 AI 模型為單一術語草擬定義；只傳回文字，未儲存前不會保存任何內容 |
+| `POST` | `/admin/glossary/definitions/generate` | 為每個尚無定義的術語產生並保存定義；永不覆寫人工撰寫的文字 |
 | `POST` | `/admin/glossary/relationships/generate` | 使用組織的 AI 模型，為整個詞彙表建議並保存具型別的邊 |
 
 術語的角色由它所錨定的對象推導而來，從不設定。設定 `is_abstract` 的 `PATCH` 或建立請求會被拒絕（`glossary.abstract_is_derived`）。
@@ -1519,7 +1585,7 @@ SSE 訂閱位於 `GET /data/subscribe/{table}`。 通知傳遞採用依數據來
 search_terms(query, role=None, limit=25)
 ```
 
-以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果。每筆結果都是完整的術語明細：`name`、`definition`、`is_abstract`、`deprecated`、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、具型別的邊，以及專家指派。
+以不區分大小寫的子字串比對搜尋術語名稱與定義，最多傳回 `limit` 筆結果，範圍是智能體可以看到的術語：位於通往數據的路徑上的已批准術語，以及位於持有已批准術語之路徑上的已定義草稿。每筆結果帶有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、實體參照（帶有 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每條路徑從該術語向下走到第一個持有繫結的術語。一個步驟是一個具名術語 `{term_id, name, status}`，或是一個未定義的術語，以匿名的 `{hop}` 表示，每個術語各不相同；數據端也列出它的 `bindings`。
 
 在撰寫 SQL 之前使用 `search_terms`，可依名稱找出代表某個概念的每一個實體欄位。例如搜尋 `"order date"` 會傳回該術語，以及每個已註冊資料表中所有的 `order_dt`、`orderDate`、`ORDER_DATE` 欄位。
 
@@ -1553,11 +1619,11 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 
 匯出套用與快照其餘部分相同的篩選：
 
-- 只有生效的術語會發佈：在用、已定義，並且連接到一個其欄位或資料表會發佈的術語。
-- 欄位同時通過**數據產品**篩選（資料表的 `data_product` 旗標必須為 `true`）與**技術性**欄位篩選（標記為 `technical` 的欄位不匯出）時才會發佈。所有參照都以這種方式被攔下的術語，在匯出時不算已錨定。
-- 概念透過關係圖觸及一個已發佈的術語時才會發佈。
+- 只有已批准的術語會發佈，每個都帶有它的接地狀態（`grounded`、`grounded_pending` 或 `not_grounded`），依會發佈的欄位和資料表判定。
+- 欄位同時通過**數據產品**篩選（資料表的 `data_product` 旗標必須為 `true`）與**技術性**欄位篩選（標記為 `technical` 的欄位不匯出）時才會發佈。所有參照都以這種方式被攔下的術語，也隨之被保留不匯出。
+- 已批准的概念連同它的接地狀態一併發佈，當它觸及不到任何已發佈的術語時為 `not_grounded`。
 - 標記 `export_excluded` 的術語會被整個保留不匯出。
-- 已棄用的術語發佈時會帶上它的 `status`、`status_reason` 和 `retire_on`，以便每個目錄把它對應到自己的棄用標記上。
+- 策展人其後棄用的已批准術語發佈時會帶上它的 `status`、`status_reason` 和 `retire_on`，以便每個目錄把它對應到自己的棄用標記上。
 - 兩個術語之間的邊，只有在兩端術語都發佈時才會發佈。
 
 每個供應商配接器都以原生方式發佈術語圖，寫入一個歸 Provisa 所有、以冪等方式建立的詞彙表容器，從不寫入已有的目錄詞彙表：

@@ -47,9 +47,11 @@ Führt eine GraphQL-Abfrage oder -Mutation aus.
 }
 ```
 
+**Filter.** Das `where` eines Felds nimmt eine Bedingung pro Spalte, jede mit ihren Operatoren: `eq`, `neq`, `in`, `is_null`, auf geordneten Typen `gt`, `gte`, `lt`, `lte` und auf Text `like` und `ilike` (`like` ohne Beachtung der Groß-/Kleinschreibung). Bedingungen in einem Objekt müssen alle gelten. `_and` und `_or` nehmen eine Liste von Where-Objekten, von denen alle beziehungsweise irgendeines gelten müssen; `_not` nimmt ein Where-Objekt und behält die Zeilen, für die es nicht gilt. `_not` ist das NOT von SQL: Ein Vergleich mit einem Nullwert ist weder wahr noch falsch, sodass `{_not: {name: {eq: "x"}}}` keine Zeile behält, deren `name` null ist. Der Name einer Beziehung nimmt ein Where-Objekt für die verbundenen Zeilen. Auf einer maskierten Spalte kann nicht gefiltert werden, innerhalb von `_not` ebenso wenig wie anderswo.
+
 Die Anfrage läuft als ihre handelnde Rolle: die Rolle des authentifizierten Benutzers, im Dev-Modus (ohne Authentifizierung) der Header `X-Provisa-Role`, `org_admin`, wenn der Header fehlt. Das Feld `role` im Body wählt keine Rolle. Ist es vorhanden, muss es der handelnden Rolle entsprechen; ein anderer Wert liefert `400` mit Code `data.role_mismatch` und nennt beide Rollen. Dieselbe Regel gilt für `POST /data/sql`, `POST /data/query` und `POST /query/nl`.
 
-**GraphQL over HTTP.** Der Endpunkt folgt der GraphQL-over-HTTP-Spezifikation. Er beantwortet auch `GET /data/graphql`, mit `query`, `operationName`, `variables` und `extensions` URL-kodiert (`variables` und `extensions` als JSON-Strings); eine mit `GET` gesendete Mutation liefert `405`. Eine Anfrage, deren `Accept` `application/graphql-response+json` vor `application/json` nennt, wird mit diesem Medientyp beantwortet; jede andere Anfrage mit `application/json`. Eine Anfrage, die keine GraphQL-Anfrage ist, liefert `400`: kein Body, ein Body, der kein JSON-Objekt ist, oder ein Parameter vom falschen JSON-Typ (`query` und `operationName` sind Strings, `variables` und `extensions` Objekte). Ein Dokument, das sich nicht parsen oder validieren lässt oder dessen Variablen sich nicht umwandeln lassen, wird mit seinen `errors` und ohne `data` beantwortet: Status `200` unter `application/json`, und `400` unter `application/graphql-response+json` oder wenn `Accept` ein Dateiformat wie CSV verlangt.
+**GraphQL über HTTP.** Der Endpunkt folgt der Spezifikation GraphQL-over-HTTP. Er beantwortet auch `GET /data/graphql`, mit URL-kodierten `query`, `operationName`, `variables` und `extensions` (`variables` und `extensions` als JSON-Strings); eine mit `GET` gesendete Mutation liefert `405`. Eine Anfrage, deren `Accept` `application/graphql-response+json` vor `application/json` nennt, wird mit diesem Medientyp beantwortet; jede andere Anfrage wird mit `application/json` beantwortet. Eine Anfrage, die keine GraphQL-Anfrage ist, liefert `400`: kein Body, ein Body, der kein JSON-Objekt ist, oder ein Parameter des falschen JSON-Typs (`query` und `operationName` sind Strings, `variables` und `extensions` sind Objekte). Ein Dokument, das sich nicht parsen oder validieren lässt oder dessen Variablen sich nicht umwandeln lassen, wird mit seinen `errors` und ohne `data` beantwortet: Status `200` unter `application/json` und `400` unter `application/graphql-response+json` oder wenn `Accept` ein Dateiformat wie CSV verlangt.
 
 Das Feld `extensions` unterstützt das Automatic-Persisted-Query-(APQ)-Protokoll:
 
@@ -61,14 +63,14 @@ Das Feld `extensions` unterstützt das Automatic-Persisted-Query-(APQ)-Protokoll
 
 **Headers:**
 
-- `X-Provisa-Role` — die Rolle, als die die Anfrage läuft (Dev-Modus); mit Authentifizierung eine Rollenanfrage, die nur berücksichtigt wird, wenn die Rolle dem Benutzer zugewiesen ist
-- `Accept` — Antwortformat (siehe Content Negotiation)
-- `Authorization` — `Bearer <token>`, wenn Authentifizierung aktiviert ist
-- `X-Provisa-Redirect-Format` — MIME-Typ für die S3-Redirect-Ausgabe
-- `X-Provisa-Redirect-Threshold` — Zeilenanzahl, oberhalb derer der Redirect ausgelöst wird
-- `X-Provisa-Redirect` — `true`, um den Redirect bedingungslos zu erzwingen
+- `X-Provisa-Role`: die Rolle, als die die Anfrage läuft (Dev-Modus); mit Authentifizierung eine Rollenanfrage, die nur berücksichtigt wird, wenn die Rolle dem Benutzer zugewiesen ist
+- `Accept`: Antwortformat (siehe Content Negotiation)
+- `Authorization`: `Bearer <token>`, wenn Authentifizierung aktiviert ist
+- `X-Provisa-Redirect-Format`: MIME-Typ für die S3-Redirect-Ausgabe
+- `X-Provisa-Redirect-Threshold`: Zeilenanzahl, oberhalb derer der Redirect ausgelöst wird
+- `X-Provisa-Redirect`: `true`, um den Redirect bedingungslos zu erzwingen
 
-**Antwort-Cache:** opt-in pro Anfrage mit der Operationsdirektive `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` optional); dieselbe Direktive gilt für GraphQL über Arrow Flight. Cypher meldet sich mit einer Zeile `// @provisa cache=true` oder `// @provisa cache_ttl=N` an, gRPC mit den Aufruf-Metadaten `x-provisa-cache: true` oder `x-provisa-cache-ttl: N`. Ohne sie liest und schreibt die Anfrage den Antwort-Cache nicht. Der Antwort-Header `X-Provisa-Cache` meldet `HIT` oder `MISS`. Siehe [Cache](configuration.md#per-request-opt-in).
+**Antwort-Cache:** opt-in pro Anfrage mit der Operationsdirektive `@cached` (`query @cached(ttl: 60) { ... }`, `ttl` optional); dieselbe Direktive gilt für GraphQL über Arrow Flight. Cypher meldet sich mit einer Zeile `// @provisa cache=true` oder `// @provisa cache_ttl=N` an, SPARQL (`/data/sparql`) mit einer Zeile `# @provisa cache=true` oder `# @provisa cache_ttl=N`, gRPC mit den Aufruf-Metadaten `x-provisa-cache: true` oder `x-provisa-cache-ttl: N`. Ohne sie liest und schreibt die Anfrage den Antwort-Cache nicht. Der Antwort-Header `X-Provisa-Cache` meldet `HIT` oder `MISS`. Siehe [Cache](configuration.md#per-request-opt-in).
 
 #### Request-Header für den Antwort-Cache {: #response-cache-request-headers }
 
@@ -143,7 +145,7 @@ Multi-Root-Abfragen führen jedes Root-Feld unabhängig aus. Felder unterhalb de
 - `X-Provisa-Cache: HIT|MISS`
 - `X-Provisa-Cache-Age: <seconds>` (bei HIT)
 
-**Erforderliche Capabilities:** `QUERY_DEVELOPMENT` für alle Anfragen einschließlich Introspektion.
+**Erforderliche Capabilities.** `QUERY_DEVELOPMENT` für alle Anfragen einschließlich Introspektion.
 
 ---
 
@@ -165,8 +167,8 @@ Ergebnisse oberhalb eines konfigurierten Zeilenschwellenwerts (oder wenn `X-Prov
 
 | Redirect-Format | Geschrieben von | Speicher |
 | --- | --- | --- |
-| `application/vnd.apache.parquet` | föderiertes CTAS | Keiner — Daten laufen nie durch Provisa |
-| `application/x-orc` | föderiertes CTAS | Keiner — Daten laufen nie durch Provisa |
+| `application/vnd.apache.parquet` | föderiertes CTAS | Keiner; Daten laufen nie durch Provisa |
+| `application/x-orc` | föderiertes CTAS | Keiner; Daten laufen nie durch Provisa |
 | `application/json` | Provisa | Speicherbegrenzt |
 | `application/x-ndjson` | Provisa | Speicherbegrenzt |
 | `text/csv` | Provisa | Speicherbegrenzt |
@@ -209,7 +211,7 @@ Die Werte werden beim Ausführen der Anweisung gebunden, von der Engine oder vom
 
 Governance-Verstöße bei `POST /data/sql` geben HTTP 403 zurück.
 
-**Antwort:** Gleiches Format wie `/data/graphql` (standardmäßig JSON-Zeilen, contentverhandelt über `Accept`).
+**Antwort.** Gleiches Format wie `/data/graphql` (standardmäßig JSON-Zeilen, contentverhandelt über `Accept`).
 
 ---
 
@@ -238,7 +240,7 @@ Gibt `{"data": ...}` für GraphQL und `{"columns": [...], "rows": [...]}` für S
 
 Erklärt oder analysiert eine SQL-Anweisung durch die governte Pipeline.
 
-Der Endpunkt hüllt das **gesteuerte** SQL in die EXPLAIN-Syntax des Dialekts: die Anweisung, die unter der Rolle des Aufrufers tatsächlich läuft, nach RLS und Maskierung. Der Plan, den Sie sehen, gilt also für die autorisierte Fassung der Abfrage, nicht für die Roheingabe.
+Der Endpunkt hüllt das **gesteuerte** SQL in die EXPLAIN-Syntax des Dialekts, also die Anweisung, die unter der Rolle des Aufrufers nach RLS und Maskierung läuft. Der Plan, den Sie sehen, gilt für die autorisierte Fassung der Abfrage. Es ist nicht der Plan der Roheingabe.
 
 **Request-Body:**
 
@@ -252,7 +254,7 @@ Der Endpunkt hüllt das **gesteuerte** SQL in die EXPLAIN-Syntax des Dialekts: d
 
 Setzen Sie `analyze: true`, um EXPLAIN ANALYZE auszuführen. Die Abfrage wird ausgeführt, und der Plan trägt reale Zeilenzahlen und Zeitwerte. Nicht jeder Dialekt unterstützt ANALYZE; siehe die Tabelle in [Query plans and statistics](engines.md#query-plans-and-statistics).
 
-**Antwort:** `{"plan": "<plan text or JSON>", "dialect": "trino", "analyzed": false}`
+**Antwort.** `{"plan": "<plan text or JSON>", "dialect": "trino", "analyzed": false}`
 
 `400`, wenn der Dialekt keine EXPLAIN-Unterstützung hat oder `analyze: true` für einen Dialekt angefordert wird, der dies nicht unterstützt (z. B. SQLite).
 
@@ -274,7 +276,7 @@ Mögliche Werte:
 
 | Zustand | Bedeutung |
 | --- | --- |
-| `always-on` | Desktop, self-hosted oder BYO-Coordinator — kein Lifecycle-Management |
+| `always-on` | Desktop, self-hosted oder BYO-Coordinator; kein Lifecycle-Management |
 | `ready` | Shard ist hochgefahren und nimmt Abfragen an |
 | `starting` | Kaltstart läuft |
 | `stopped` | Shard ist auf null skaliert |
@@ -287,7 +289,7 @@ Löst ein Aufwecken der Engine aus, ohne eine Abfrage auszuführen.
 
 Gibt sofort `202 Accepted` zurück, und das Wecken läuft im Hintergrund. Nutzen Sie das, wenn die Engine vor der ersten Abfrage bereit sein soll, etwa aus einem Scheduler, der ein paar Minuten später Abfragen ausführt.
 
-**Antwort:** `202 Accepted`, Body `{"started": true}`
+**Antwort.** `202 Accepted`, Body `{"started": true}`
 
 ---
 
@@ -297,12 +299,12 @@ Automatisch generierter reiner REST-Endpunkt für jede registrierte Tabelle. Der
 
 **Query-Parameter:**
 
-- `limit` — maximale Zeilenanzahl (≥ 1)
-- `offset` — zu überspringende Zeilen (≥ 0)
-- `fields` — kommagetrennte Feldnamen in der Schreibweise des GraphQL-Schemas, unter der Standard-Namenskonvention camelCase, z. B. `?fields=orderId,amount` (Standard: alle skalaren Felder). Feldnamen in `filter` und `orderBy` folgen derselben Schreibweise. JSON:API nimmt stattdessen den physischen Spaltennamen (`fields[orders]=order_id`).
-- `filter` — JSON-Array von `{"field", "comparator", "value"}`-Filterobjekten. Ein Wert wird als Typ seiner Spalte gelesen, `"100"` auf einer Zahlenspalte vergleicht also als 100; ein Wert, den der Spaltentyp nicht fassen kann, liefert `400`.
-- `orderBy` — JSON-Array von `{"field", "direction"}`-Sortierobjekten
-- `params` — die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`. Eine über eine API registrierte Tabelle oder eine Abfragetabelle hat für jede Eingabe ihrer Quelle einen Parameter. Fehlt ein Pflichtparameter, liefert die Abfrage `400` mit seinem Namen, ebenso bei einem Namen, für den die Tabelle keinen Parameter hat. Jeder Wert wird gegen den Typ seines Parameters geprüft.
+- `limit`: maximale Zeilenanzahl (≥ 1)
+- `offset`: zu überspringende Zeilen (≥ 0)
+- `fields`: kommagetrennte Feldnamen in der Schreibweise des GraphQL-Schemas, unter der Standard-Namenskonvention camelCase, z. B. `?fields=orderId,amount` (Standard: alle skalaren Felder). Feldnamen in `filter` und `orderBy` folgen derselben Schreibweise. JSON:API nimmt stattdessen den physischen Spaltennamen (`fields[orders]=order_id`).
+- `filter`: JSON-Array von `{"field", "comparator", "value"}`-Filterobjekten. Ein Wert wird als Typ seiner Spalte gelesen, `"100"` auf einer Zahlenspalte vergleicht also als 100; ein Wert, den der Spaltentyp nicht fassen kann, liefert `400`.
+- `orderBy`: JSON-Array von `{"field", "direction"}`-Sortierobjekten
+- `params`: die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`. Eine über eine API registrierte Tabelle oder eine Abfragetabelle hat für jede Eingabe ihrer Quelle einen Parameter. Fehlt einem Lesevorgang ein Pflichtparameter, liefert er `400` mit seinem Namen, ebenso bei einem Namen, für den die Tabelle keinen Parameter hat. Jeder Wert wird gegen den Typ seines Parameters geprüft.
 
 Filter- und Parameterwerte reisen als Variablen neben dem GraphQL-Text, den der Endpunkt baut; ein Wert mit Anführungszeichen wird daher so verglichen, wie er geschrieben ist.
 
@@ -328,32 +330,52 @@ Automatisch generierter, [JSON:API](https://jsonapi.org)-konformer Endpunkt für
 
 **Query-Parameter:**
 
-- `fields[<type>]` — Sparse Fieldsets, z. B. `?fields[orders]=amount`. Die Namen sind die physischen Spaltennamen, z. B. `fields[orders]=order_id`, ebenso bei `filter[...]`, `sort` und den ausgegebenen Attributschlüsseln. REST nimmt stattdessen die GraphQL-Schreibweise (`fields=orderId`).
-- `filter[<col>]` / `filter[<col>][<op>]` — z. B. `?filter[region]=US`, `?filter[amount][gt]=100`. Ein Wert wird als Typ seiner Spalte gelesen; ein Wert, den der Typ nicht fassen kann, liefert `400`.
-- `params` — die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`, wie beim REST-Endpunkt. Ein fehlender Pflichtparameter liefert `400` mit seinem Namen; ein unbekannter Name oder ein Wert falschen Typs liefert `400` mit `source.parameter` gleich `params`. Paginierungslinks behalten den Parameter.
-- `sort` — kommagetrennt, `-`-Präfix für absteigend, z. B. `?sort=-created_at,amount`
-- `page[number]` / `page[size]` — Paginierung
-- `page[total]` — `true` zählt die Zeilen, die der Filter trifft, und liefert `meta.total` und `links.last`. Ohne ihn trägt die Antwort nur `links.self`, `links.first`, `links.prev` und `links.next`, und die Datenbank führt keine Zählung aus. Jeder Wert außer `true` oder `false` liefert `400`. Links in einer Antwort behalten den Parameter.
-- `aggregate` — kommagetrennte Aggregatfunktionen, die anstelle des Zeilenabrufs ausgeführt werden: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Verwenden Sie `?aggregate=count,sum`, um eine Teilmenge anzufordern. Aggregat-Antworten geben `data: null` mit Ergebnissen in `meta.aggregate` zurück.
-- `groupBy` — kommagetrennte Spaltennamen; wird zusammen mit `?aggregate=` verwendet, um Ergebnisse zu gruppieren. Nur Spalten im `DistinctOnColumn`-Enum der Tabelle sind gültig; der Server gibt `400` für jede Spalte zurück, die die Rolle nicht sehen kann.
-- `includeNodes` — `true`, um skalare Spalten der Basistabelle (und über `include=` verbundene skalare Dimensionsspalten) im `nodes`-Array jeder Gruppenzeile einzuschließen. Erforderlich, wenn eine NL-Group-by-Abfrage auch Dimensionsdetails anfordert.
+- `fields[<type>]`: Sparse Fieldsets, z. B. `?fields[orders]=amount`. Die Namen sind die physischen Spaltennamen, z. B. `fields[orders]=order_id`, ebenso bei `filter[...]`, `sort` und den ausgegebenen Attributschlüsseln. REST nimmt stattdessen die GraphQL-Schreibweise (`fields=orderId`).
+- `filter[<col>]` / `filter[<col>][<op>]`: z. B. `?filter[region]=US`, `?filter[amount][gt]=100`. Ein Wert wird als Typ seiner Spalte gelesen; ein Wert, den der Typ nicht fassen kann, liefert `400`.
+- `params`: die Parameter der Tabelle als ein JSON-Objekt, nach Parametername, z. B. `?params={"region":"EU"}`, wie beim REST-Endpunkt. Ein fehlender Pflichtparameter liefert `400` mit seinem Namen; ein unbekannter Name oder ein Wert falschen Typs liefert `400` mit `source.parameter` gleich `params`. Paginierungslinks behalten den Parameter.
+- `sort`: kommagetrennt, `-`-Präfix für absteigend, z. B. `?sort=-created_at,amount`
+- `page[number]` / `page[size]`: Paginierung
+- `page[total]`: `true` zählt die Zeilen, die der Filter trifft, und liefert `meta.total` und `links.last`. Ohne ihn trägt die Antwort nur `links.self`, `links.first`, `links.prev` und `links.next`, und die Datenbank führt keine Zählung aus. Jeder Wert außer `true` oder `false` liefert `400`. Links in einer Antwort behalten den Parameter.
+- `aggregate`: kommagetrennte Aggregatfunktionen, die anstelle des Zeilenabrufs ausgeführt werden: `count`, `sum`, `avg`, `stddev`, `variance`, `min`, `max`. Verwenden Sie `?aggregate=count,sum`, um eine Teilmenge anzufordern. Aggregat-Antworten geben `data: null` mit Ergebnissen in `meta.aggregate` zurück.
+- `groupBy`: kommagetrennte Spaltennamen; wird zusammen mit `?aggregate=` verwendet, um Ergebnisse zu gruppieren. Nur Spalten im `DistinctOnColumn`-Enum der Tabelle sind gültig; der Server gibt `400` für jede Spalte zurück, die die Rolle nicht sehen kann.
+- `includeNodes`: `true`, um skalare Spalten der Basistabelle (und über `include=` verbundene skalare Dimensionsspalten) im `nodes`-Array jeder Gruppenzeile einzuschließen. Erforderlich, wenn eine NL-Group-by-Abfrage auch Dimensionsdetails anfordert.
 
-- `include` — kommagetrennte Beziehungsnamen in physischer Schreibweise, z. B. `?include=order_items,shipment`: Jede verknüpfte Ressource wird einmal in `included` zurückgegeben, und jede primäre Ressource verlinkt, was sie einschließt, unter `relationships.<name>.data` (eine Liste von Ressourcen-Identifikatoren für eine To-many-Beziehung, ein Identifikator oder `null` für eine To-one-Beziehung).
+- `include`: kommagetrennte Beziehungsnamen in physischer Schreibweise, z. B. `?include=order_items,shipment`. Jede verknüpfte Ressource wird einmal in `included` zurückgegeben, und jede primäre Ressource verlinkt, was sie einschließt, unter `relationships.<name>.data` (eine Liste von Ressourcen-Identifikatoren für eine To-many-Beziehung, ein Identifikator oder `null` für eine To-one-Beziehung).
 
-Antworten sind Ressourcenobjekte mit `type`/`id`/`attributes`. Die `id` einer Ressource ist der Primärschlüssel ihrer Tabelle: der Wert der Schlüsselspalte oder, bei einem zusammengesetzten Schlüssel, die Werte seiner Spalten in Schlüsselreihenfolge, verbunden durch `:` (Position 2 der Bestellung 7 einer Tabelle mit dem Schlüssel `(order_id, line)` ist `7:2`). Ein `:` oder `\` in einem Wert wird mit `\` maskiert. Eine Tabelle ohne deklarierten Primärschlüssel verwendet ihre Spalte `id`; eine Tabelle mit keinem von beiden liefert `400`, ebenso ein `include`, das eine solche erreicht. Fehler folgen der JSON:API-Fehlerobjekt-Form.
+Antworten sind Ressourcenobjekte mit `type`/`id`/`attributes`. Keine Tabelle wird abgelehnt, weil sie keinen Primärschlüssel deklariert. Die `id` einer Ressource wird in dieser Reihenfolge gewählt:
+
+1. Ihr deklarierter Primärschlüssel. Bei einem zusammengesetzten Schlüssel werden die Werte in Schlüsselreihenfolge durch `:` verbunden (`7:2` für Bestellung 7, Position 2). Ein `:` oder `\` in einem Wert wird mit `\` maskiert.
+2. Die Spalte, auf die eine genehmigte Beziehung zeigt.
+3. Eine Spalte namens `id`.
+4. Die Position der Ressource in der Antwort.
+
+Ein Einzelressourcen-Abruf (`GET /{type}/{id}`) wird nur angeboten, wenn die id ein echter Identifikator ist, einer der ersten drei, und nicht, wenn sie eine Position ist. Eine nur über die Position identifizierte Tabelle beantwortet Listenanfragen und Includes, aber keine Einzelressourcen-Abrufe.
+
+Bei `include` wird eine Ressource, die über eine Many-to-one-Beziehung erreicht wird, durch die Spalte identifiziert, auf die diese Beziehung zeigt. Eine Ressource, die über eine One-to-many-Beziehung erreicht wird, wird durch ihren Primärschlüssel identifiziert, wenn einer deklariert ist, andernfalls durch ihre Position unter den eingeschlossenen Ressourcen ihres Elternteils. Jede Kindzeile bleibt eine eigene Ressource.
+
+Fehler folgen der JSON:API-Fehlerobjekt-Form.
 
 **Antwort-Cache:** Opt-in per Request-Header, `Cache-Control: max-age=N` oder `x-provisa-cache: true` (siehe [Request-Header für den Antwort-Cache](#response-cache-request-headers)). Jede Antwort trägt `X-Provisa-Cache: HIT|MISS` und bei einem Treffer `X-Provisa-Cache-Age`. Zwei Formen, die sich widersprechen, liefern `400` als JSON:API-Fehlerobjekt.
+
+#### JSON:API-Commands {: #jsonapi-commands }
+
+Einer Rolle zugewiesene Commands werden unter `/data/jsonapi/<domain>/commands/<name>` bereitgestellt.
+
+- Ein Command der Art Query: `GET /data/jsonapi/<domain>/commands/<name>` mit denselben Parametern `filter`, `sort`, `page[number]`, `page[size]` und deklarierten Argumenten, die Tabellenlesungen nehmen. Zeilen werden unter `meta.rows` zurückgegeben; eine Command-Zeile ist keine Ressource, daher gibt es keine `data`-Hülle.
+- Ein Command der Art Mutation: `POST /data/jsonapi/<domain>/commands/<name>`. Der Body ist ein JSON-Objekt, dessen Feld `meta` die Argumente des Commands enthält. Die Antwort trägt den Rückgabewert unter `meta`.
+
+Der Name `commands` ist reserviert: Eine Tabelle namens `commands` wird bei der Registrierung abgelehnt, sodass der Command-Pfad nie eine Tabelle überdeckt.
 
 #### JSON:API-Explorer
 
 Die JSON:API-Explorer-Seite (`/app/jsonapi`) ist eine Browser-UI über diesen Endpunkten. Wählen Sie eine Tabelle aus der nach Domäne gruppierten Liste und konfigurieren Sie dann:
 
-- **Fields** — wählen Sie, welche Spalten einbezogen werden (Sparse Fieldset); lassen Sie alle abgewählt, um jede Spalte anzufordern
-- **Relationships** — wählen Sie FK-abgeleitete Beziehungsnamen zum Sideloading über `?include=`
-- **Filter** — Feld, Operator (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`) und Wert
-- **Sort** — ein Feld, aufsteigend oder absteigend
-- **Aggregate** — wählen Sie Group-by-Spalten aus der serverseitig validierten Liste und markieren Sie dann eine oder mehrere Aggregatfunktionen; wenn Group-by-Spalten ausgewählt sind, fügt ein Kontrollkästchen "Include nodes" skalare Spalten der Basistabelle zu jeder Zeile hinzu
-- **Page size** — Ressourcen pro Seite, mit Navigation first/prev/next/last
+- **Fields.** Wählen Sie, welche Spalten einbezogen werden (Sparse Fieldset); lassen Sie alle abgewählt, um jede Spalte anzufordern.
+- **Relationships.** Wählen Sie FK-abgeleitete Beziehungsnamen zum Sideloading über `?include=`
+- **Filter.** Feld, Operator (`eq`, `neq`, `gt`, `gte`, `lt`, `lte`, `like`) und Wert.
+- **Sort.** Ein Feld, aufsteigend oder absteigend.
+- **Aggregate.** Wählen Sie Group-by-Spalten aus der serverseitig validierten Liste und markieren Sie dann eine oder mehrere Aggregatfunktionen; wenn Group-by-Spalten ausgewählt sind, fügt ein Kontrollkästchen "Include nodes" skalare Spalten der Basistabelle zu jeder Zeile hinzu.
+- **Page size.** Ressourcen pro Seite, mit Navigation first/prev/next/last.
 
 Ergebnisse werden in einer formatierten Zusammenfassungsansicht (Ressourcenkarten mit anklickbaren Beziehungsankern) oder einem rohen JSON-Tab dargestellt. Die Live-Request-URL wird angezeigt und kann kopiert werden. Tabellenauswahl und Seitengröße bleiben sitzungsübergreifend im `localStorage` erhalten.
 
@@ -375,8 +397,8 @@ Gibt `{"job_id": "<id>"}` zurück. Das Überschreiten des NL-Ratenlimits pro Rol
 
 **Ergebnis abrufen:**
 
-- `GET /query/nl/{job_id}` — Polling. Gibt das Job-Dokument zurück.
-- `GET /query/nl/{job_id}/stream` — SSE. Ein `branch`-Ereignis pro Generierungsziel bei dessen Abschluss, dann ein `done`-Ereignis.
+- `GET /query/nl/{job_id}`: Polling. Gibt das Job-Dokument zurück.
+- `GET /query/nl/{job_id}/stream`: SSE. Ein `branch`-Ereignis pro Generierungsziel bei dessen Abschluss, dann ein `done`-Ereignis.
 
 Drei Generierungsschleifen (Cypher, GraphQL, SQL) laufen parallel, jede über den Compiler validiert und bei Fehlern verfeinert. Der Prompt ist auf das sichtbare Schema der Rolle beschränkt. Das Ergebnisdokument schlüsselt jeden Branch nach Ziel:
 
@@ -410,7 +432,7 @@ Gibt das GraphQL-SDL für das Schema einer Rolle zurück.
 
 **Query-Parameter:**
 
-- `domain` — kommagetrennte Domänen-IDs. Wenn gesetzt, wird die Antwort auf die genannte(n) Domäne(n) und von ihnen erreichbare Tabellen gefiltert.
+- `domain`: kommagetrennte Domänen-IDs. Wenn gesetzt, wird die Antwort auf die genannte(n) Domäne(n) und von ihnen erreichbare Tabellen gefiltert.
 
 **Antwort:** `text/plain` GraphQL-SDL.
 
@@ -422,7 +444,7 @@ Gibt GraphQL-Introspektions-JSON zurück, optional domänengefiltert.
 
 **Headers:** `X-Provisa-Role: <role_id>` (erforderlich)
 
-**Query-Parameter:** `domain` — kommagetrennte Domänen-IDs.
+**Query-Parameter.** `domain` nimmt kommagetrennte Domänen-IDs.
 
 **Antwort:** `application/json`-Introspektionsergebnis.
 
@@ -432,7 +454,7 @@ Gibt GraphQL-Introspektions-JSON zurück, optional domänengefiltert.
 
 Gibt die Graphansicht des Schemas der Rolle zurück: Knoten-Labels und ihre Beziehungstypen, für Cypher-/Graph-Clients. Enthält `pk_columns` pro Knoten-Label, sodass Aufrufer Primärschlüsselspalten bestimmen können.
 
-**Antwort:** `application/json` mit `node_labels` (jeweils mit `pk`/`pk_columns`) und `relationship_types`.
+**Antwort.** `application/json` mit `node_labels` (jeweils mit `pk`/`pk_columns`) und `relationship_types`.
 
 Jeder Beziehungstyp trägt außerdem `junction_table_name` und `properties`. Bei einer Junction-Kante nennt das erste die assoziative Tabelle, die sie traversiert, und das zweite listet deren Spalten, lesbar als `r.attr` und filterbar in `WHERE`. Bei einer Fremdschlüssel-Kante ist der Name `null` und die Liste leer; daran unterscheidet ein Client die beiden. Die Junction-Tabelle selbst ist nie eine Knotenbezeichnung. Sie ist die Kante, hat also in einem Graph-Client kein Etikett und keine Zeile in `node_labels`.
 
@@ -460,7 +482,7 @@ Gibt die aktuelle Schemaversions-Zeichenkette zurück. Kombiniert eine Boot-Nonc
 
 Liefert den Katalog der Rolle, als die die Anfrage läuft: die Tabellen, die dieser Rolle bereitgestellt werden, so wie das Arrow-Flight-Listing sie liefert.
 
-**Antwort:** `{"tables": [{"path": ["<domain>", "<table>"], "schema": "<base64>"}]}`. `schema` ist das Arrow-Schema der Tabelle in der Arrow-IPC-Kodierung: jede Spalte unter dem Namen, mit dem SQL sie liest, mit ihrem registrierten Typ, ihrer Beschreibung und ihren Schlüsselmetadaten (`primary_key`, `references`) in den Feldmetadaten. Commands und Metriken werden nicht gelistet.
+**Antwort.** `{"tables": [{"path": ["<domain>", "<table>"], "schema": "<base64>"}]}`. `schema` ist das Arrow-Schema der Tabelle in der Arrow-IPC-Kodierung: jede Spalte unter dem Namen, mit dem SQL sie liest, mit ihrem registrierten Typ, ihrer Beschreibung und ihren Schlüsselmetadaten (`primary_key`, `references`) in den Feldmetadaten. Commands und Metriken werden nicht gelistet.
 
 Die Rolle ist die, die die Auth-Schicht festgestellt hat (`X-Provisa-Role` kann eine gehaltene Rolle oder eine kommagetrennte Menge anfordern). Ein Deployment ohne Auth-Provider listet den ganzen Katalog, wie das Flight-Listing. Der JDBC-Treiber liest diese Route, wenn der Flight-Port nicht erreichbar ist.
 
@@ -488,7 +510,7 @@ Server-Sent-Events-Stream für Echtzeit-Änderungsbenachrichtigungen aus einer T
 
 Die Benachrichtigungszustellung verwendet einen pluggable Provider, der je nach Quelltyp ausgewählt wird: PostgreSQL-Quellen verwenden `LISTEN/NOTIFY` (über asyncpg), MongoDB-Quellen verwenden Change Streams (`collection.watch()`), und Kafka-Quellen verwenden Consumer-Groups. Jeder Provider implementiert eine gemeinsame asynchrone Watch-Schnittstelle. RLS-Filterung und Schema-Validierung gelten unabhängig vom Provider. WebSocket- und RSS-Quellen werden ebenfalls unterstützt.
 
-**Header — `X-Provisa-Sink`:** Auf ein Kafka-Ziel setzen (z. B. `kafka://broker:9092/topic`), um Änderungsereignisse an eine Kafka-Sink umzuleiten, statt an die SSE-Antwort. Der Server startet einen Sink-Consumer und gibt `202 Accepted` statt eines offenen Streams zurück.
+**Header `X-Provisa-Sink`.** Auf ein Kafka-Ziel setzen (z. B. `kafka://broker:9092/topic`), um Änderungsereignisse an eine Kafka-Sink umzuleiten, statt an die SSE-Antwort. Der Server startet einen Sink-Consumer und gibt `202 Accepted` zurück, sodass kein Stream offen bleibt.
 
 ### `POST /data/sources/{source_id}/signal`
 
@@ -530,7 +552,7 @@ Bei Reload-Fehler: `{"success": false, "message": "<error>"}`.
 
 Lädt das Modell im aktuellen Zustand als Konfigurationsdatei herunter. Sie enthält die Einstellungen der Deployment-Datei, wobei jeder Modellabschnitt aus dem Model Store gelesen wird: Stores, Regionen, Quellen, Domänen, Rollen, Datenprodukte, Glossarbegriffe, Tabellen und ihre Spalten, Beziehungen, Metriken, Tags und ihre Zuordnungen, Zeilenfilter, Commands, Webhooks, geplante Trigger und Benennungsregeln. Auf einen leeren Model Store angewendet, baut die Datei dasselbe Modell. Was das Deployment in jeden Store einspielt (die eingebauten Quellen und ihre Tabellen, die Systemdomänen, `org_admin` und `platform_admin`), bleibt weg.
 
-**Query-Parameter:** `sections` (optional) — eine kommagetrennte Liste von Modellabschnitten, z. B. `sources,tables`. Nur diese Abschnitte werden geschrieben; ein unbekannter Name antwortet mit 400 `settings.export_unknown_section`.
+**Query-Parameter.** `sections` (optional) ist eine kommagetrennte Liste von Modellabschnitten, z. B. `sources,tables`. Nur diese Abschnitte werden geschrieben; ein unbekannter Name antwortet mit 400 `settings.export_unknown_section`.
 
 Der Endpunkt steht in jedem Deployment einem Aufrufer mit dem Recht für Deployment-Einstellungen offen; der Abschnitt Konfigurationsdatei der Admin-Seite bietet ihn als **Modell exportieren** an.
 
@@ -616,8 +638,8 @@ Aktualisierbare Felder je Abschnitt:
 - `redirect`: `enabled`, `threshold`, `default_format`, `ttl`
 - `sampling`: `default_sample_size`
 - `cache`: `default_ttl`
-- `naming`: `domain_prefix`, `convention` — schreibt in die Config-Datei und löst einen Schema-Reload aus
-- `relationships`: `auto_track_fk` — regelt ausschließlich die Fremdschlüssel-Verfolgung. Eine über eine Junction realisierte Beziehung wird bei der Tabellenregistrierung deklariert und nie inferiert, daher betrifft diese Einstellung sie nicht.
+- `naming`: `domain_prefix`, `convention`. Schreibt in die Config-Datei und löst einen Schema-Reload aus.
+- `relationships`: `auto_track_fk`. Regelt ausschließlich die Fremdschlüssel-Verfolgung. Eine über eine Junction realisierte Beziehung wird bei der Tabellenregistrierung deklariert und nie inferiert, daher betrifft diese Einstellung sie nicht.
 - `otel`: `endpoint`, `service_name`, `sample_rate`, `support_endpoint`, `support_redact_sql_literals`, `support_redact_attributes`
 
 **Antwort:**
@@ -639,16 +661,23 @@ Gibt die KI-Modell-Zuweisungen, die Vektor-Modell-Registry und das NL-Ratenlimit
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-API-Schlüssel werden nie zurückgegeben: `api_keys_set` sagt nur, ob für jeden Anbieter ein Schlüssel eingerichtet ist. Änderungen gelten ab der nächsten Anfrage, ohne Neustart.
+`ai_models` hat einen Eintrag pro Rolle: `table_description`, `column_description`, `relationship_inference`, `sql_generation`, `table_selection`, `mcp_chat` und `glossary_term_finding`. Jeder Eintrag ist ein Modellname oder ein Objekt mit `vendor`, `model` und einem optionalen `fallback`. Die Modell-ID im Beispiel dient nur der Veranschaulichung.
+
+API-Schlüssel werden nie zurückgegeben. `api_keys_set` sagt nur, ob die Org für jeden Anbieter und für Jev einen Schlüssel gespeichert hat. Ein Schlüssel, den die Umgebung des Deployments liefert, wird nicht mitgezählt. `deployment_keys` ist `true` bei einer Installation mit einer Organisation, wo ein Anbieter ohne gesetzten Schlüssel auf die Umgebungsvariable des Deployments zurückfällt. Auf einem Server mit vielen Organisationen ist es `false`. Siehe [Woher ein KI-Schlüssel kommt](secrets.md#where-an-ai-key-comes-from). Änderungen gelten ab der nächsten Anfrage, ohne Neustart.
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ Aktualisiert die KI-Modell-Zuweisungen, die Vektor-Modell-Registry oder das NL-R
 
 Gibt die Modellnamen zurück, die ein Anbieter derzeit bereitstellt, für den Modell-Picker.
 
-Die Liste wird live aus der eigenen List-Models-API des Anbieters gelesen, mit dem Schlüssel der Organisation oder, wenn sie keinen hat, mit der Anmeldung des Deployments. Ein Modell, das nach Auslieferung dieses Builds erscheint, ist am selben Tag auswählbar, an dem der Anbieter es bereitstellt.
+Die Liste wird live aus der eigenen List-Models-API des Anbieters gelesen, mit demselben Schlüssel, den die Aufrufe der Org an diesen Anbieter verwenden ([Woher ein KI-Schlüssel kommt](secrets.md#where-an-ai-key-comes-from)). Ein Modell, das nach Auslieferung dieses Builds erscheint, ist am selben Tag auswählbar, an dem der Anbieter es bereitstellt.
 
-Gibt `400` zurück, wenn der Anbieter keine List-Models-API veröffentlicht (in diesem Fall den Modellnamen direkt eingeben) oder wenn kein Schlüssel verfügbar ist.
+`{vendor}` kann auch die ID eines Ihrer aktivierten KI-Endpunkte sein. Seine Modelle werden dann von der eigenen Adresse des Endpunkts gelesen, mit dem Schlüssel des Endpunkts.
+
+| Status | Code | Wann |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | Der Anbieter veröffentlicht keine List-Models-API, und kein aktivierter Endpunkt hat diese ID. Geben Sie den Modellnamen direkt ein |
+| `409` | `ai.key_required` | Für den Anbieter steht kein Schlüssel zur Verfügung |
+| `409` | `ai.endpoint_key_unset` | Der Schlüssel des Endpunkts löst zu nichts auf |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | Auf einem Server mit vielen Organisationen stammt der Schlüssel oder die Adresse des Endpunkts aus der Umgebung des Servers |
+| `502` | `ai_models.vendor_list_failed` | Der Anbieter lehnte die Auflistung mit einem HTTP-Fehler ab |
+| `502` | `ai_models.vendor_unreachable` | Der Anbieter war nicht erreichbar |
 
 ---
 
@@ -727,7 +765,7 @@ Die Umstellung entfernt nichts. Sie wird mit `409` und Code `settings.domain_pol
 
 Gibt bis zu N aktuelle abgeschlossene Spans aus dem In-Memory-Span-Puffer zurück.
 
-**Query-Parameter:** `limit` (Standard 50, max. 200)
+**Query-Parameter.** `limit` (Standard 50, max. 200)
 
 **Antwort:** `{"traces": [...]}`
 
@@ -747,7 +785,7 @@ Lädt einen benannten Katalog in der Koordinator-Instanz der Föderations-Engine
 
 Startet den Föderations-Engine-Container neu (nur Single-Node-Dev).
 
-**Query-Parameter:** `container` (Standard: die Umgebungsvariable `QUERY_ENGINE_CONTAINER`, dann `"trino"`)
+**Query-Parameter.** `container` (Standard: die Umgebungsvariable `QUERY_ENGINE_CONTAINER`, dann `"trino"`)
 
 ---
 
@@ -755,20 +793,38 @@ Startet den Föderations-Engine-Container neu (nur Single-Node-Dev).
 
 #### `POST /admin/discover/relationships`
 
-Löst die Beziehungs-Discovery aus. Führt immer die FK-Introspektion aus der Föderations-Engine durch. Führt LLM-Inferenz aus, wenn `ANTHROPIC_API_KEY` gesetzt ist.
+Führt die Beziehungs-Discovery aus, während Sie warten. Der Lauf wird gespeichert wie einer, der aus dem Discovery-Dialog gestartet wurde, und seine Vorschläge bleiben als Kandidaten erhalten.
 
 **Request-Body:**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` muss `"table"`, `"domain"` oder `"cross-domain"` sein. Für den Scope `"table"` ist `table_id` (integer) erforderlich. Für den Scope `"domain"` ist `domain_id` erforderlich.
+`scope` ist `"table"`, `"domain"` oder `"cross-domain"`. Ein Scope `"table"` vergleicht die Tabellen der Domäne dieser Tabelle und braucht `table_id` (integer). Ein Scope `"domain"` braucht `domain_id`. Ein Scope `"cross-domain"` vergleicht die Tabellen jeder Domäne. Um gewählte Domänen oder Tabellen zu vergleichen, starten Sie einen Lauf mit `POST /admin/discover/runs`.
 
-**Antwort:** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+Der Aufrufer braucht die Capability `create_relationship`.
+
+| Status | Code | Wann |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` ist `"table"` und `table_id` fehlt |
+| `400` | `discovery.domain_id_required` | `scope` ist `"domain"` und `domain_id` fehlt |
+| `404` | `discovery.table_not_found` | `table_id` nennt keine registrierte Tabelle |
+| `422` | — | Der Body hat ein Feld, das hier nicht genannt ist, oder `kinds` ist leer |
+
+`kinds` nennt mindestens eines von `"foreign_keys"` und `"semantics"`. Die Art `semantics` fragt das Modell, das Ihre Organisation der Beziehungsinferenz zuweist. Hat der Anbieter dieses Modells keinen Schlüssel, den er verwenden kann, wird die Anfrage mit `409` und dem Code `discovery.semantics_unavailable` abgelehnt.
+
+**Antwort.** Der Lauf, die Anzahl der gefundenen Kandidaten, ihre IDs und ein Bericht für jede Art, die gelaufen ist:
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+Ein Lauf, der fehlschlägt, antwortet mit `502` und dem Code `discovery.run_failed`.
 
 #### `GET /admin/discover/candidates`
 
@@ -784,7 +840,7 @@ Akzeptiert einen Kandidaten und registriert ihn als Beziehung.
 
 Weist einen Kandidaten zurück.
 
-**Request-Body:** `{"reason": "Not a real join"}`
+**Request-Body.** `{"reason": "Not a real join"}`
 
 #### `GET /admin/discover/candidates/rejected/count`
 
@@ -836,9 +892,13 @@ Meldet den Speicherfußabdruck der handelnden Org gegenüber ihrer Plattform-Zut
 
 Wenn die Org ihren eigenen DSN registriert hat, gehen ihre Materialisierungen dorthin und werden nicht mehr gegen die Zuteilung angerechnet. Der DSN selbst wird nie zurückgegeben.
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage`
 
-Registriert (oder löscht) den eigenen Materialisierungsspeicher der Org.
+Derselbe Bericht für eine benannte Organisation. Erfordert einen Plattform-Administrator.
+
+#### `PUT /admin/platform/orgs/{org_id}/storage`
+
+Registriert (oder löscht) den eigenen Materialisierungsspeicher einer benannten Organisation. Erfordert einen Plattform-Administrator; eine Organisation, die nicht existiert, ergibt 404.
 
 **Request-Body:**
 
@@ -872,7 +932,7 @@ Setzt oder rotiert den At-Rest-Verschlüsselungsschlüssel der Org.
 
 Lassen Sie `key_b64` weg, damit Provisa einen Schlüssel erzeugt. Das ist die sicherste Wahl, weil der Schlüssel nie in einer Zwischenablage oder einem Anfrageprotokoll auftaucht. Mit `key_b64` bringen Sie Ihren eigenen Schlüssel mit.
 
-Die Rotation fügt dem Key Ring einen neuen aktiven Eintrag hinzu und behält den alten bei, sodass unter dem vorherigen Schlüssel geschriebene Daten weiterhin lesbar bleiben. Rotation ist keine Neuverschlüsselung. Es gibt keinen Delete-Endpunkt: Das Entfernen des letzten Schlüssels würde jede gewrappte Payload unlesbar machen.
+Die Rotation fügt dem Key Ring einen neuen aktiven Eintrag hinzu und behält den alten bei, sodass unter dem vorherigen Schlüssel geschriebene Daten weiterhin lesbar bleiben. Rotation ist keine Neuverschlüsselung. Es gibt keinen Delete-Endpunkt, denn das Entfernen des letzten Schlüssels würde jede gewrappte Payload unlesbar machen.
 
 Der Live-Ring wird im selben Aufruf neu gebunden, sodass der nächste verschlüsselte Schreibvorgang sofort den neuen Schlüssel verwendet.
 
@@ -925,7 +985,7 @@ Lädt eine zuvor vorgeschaute Konfiguration in die handelnde Org.
 
 Ein Import ist ein ausdrückliches, einmaliges Seed des Model Store der handelnden Org, dieselbe Anwendung wie bei `PUT /admin/config`: Er fügt über den Model Store hinzu und aktualisiert, was die importierte Konfiguration deklariert, mit Schutzprüfungen und Versionen, und entfernt nichts, was er nicht erwähnt. Es gibt kein Feld `replace`. Die Engine-Kataloge der deklarierten Quellen, die Pools der Org und ihre Schemas werden neu aufgebaut, bevor die Antwort zurückkommt.
 
-**Antwort:** `{"summary": {...}}` — die Zahlen dessen, was die importierte Konfiguration deklariert.
+**Antwort.** `{"summary": {...}}` enthält die Zahlen dessen, was die importierte Konfiguration deklariert.
 
 ---
 
@@ -943,7 +1003,7 @@ Gibt `text/yaml` mit `Content-Disposition: attachment; filename=provisa.ossie.ya
 
 Lädt den regulierten Katalog als dbt-`sources.yml` herunter, so wie er einer Rolle bereitgestellt wird.
 
-**Query-Parameter:** `role` — eine Rolle, die der Aufrufer hält, oder jede Rolle für den Inhaber von `access_config`.
+**Query-Parameter.** `role` ist eine Rolle, die der Aufrufer hält, oder jede Rolle für den Inhaber von `access_config`.
 
 Gibt `text/yaml` mit `Content-Disposition: attachment; filename=provisa.sources.yml` zurück. Eine unbekannte Rolle ist ein `404` mit Code `dbt_sources.unknown_role`. Was die Datei enthält, steht unter [Integrationen](integrations.md#dbt-sources-file).
 
@@ -951,7 +1011,7 @@ Gibt `text/yaml` mit `Content-Disposition: attachment; filename=provisa.sources.
 
 Parst ein Ossie-YAML- oder -JSON-Dokument und gibt vorgeschlagene Tabellen- und Beziehungsregistrierungen zurück.
 
-**Request-Body:** Rohes Ossie-YAML oder -JSON. Das Format wird automatisch erkannt.
+**Request-Body.** Rohes Ossie-YAML oder -JSON. Das Format wird automatisch erkannt.
 
 **Antwort:**
 
@@ -1023,9 +1083,9 @@ Registriert eine nachverfolgte Funktion (Command).
 | --- | --- | --- |
 | `name` | Ja | Eindeutiger Command-Name |
 | `kind` | Ja | `"query"` → GraphQL-Query-Feld; `"mutation"` → Mutation-Feld |
-| `implKind` | Nein | Wie der Command läuft — siehe Tabelle unten (Standard `source_procedure`) |
+| `implKind` | Nein | Wie der Command läuft (siehe Tabelle unten; Standard `source_procedure`) |
 | `binding` | Nein | `implKind`-spezifische Verbindungsdetails (JSON-Objekt) |
-| `returnSchema` | Nein | JSON Schema `{type:"array", items:{type:"object", properties:{...}}}` — macht den Command auf jeder Oberfläche set-returning |
+| `returnSchema` | Nein | JSON Schema `{type:"array", items:{type:"object", properties:{...}}}`; macht den Command auf jeder Oberfläche set-returning |
 | `arguments` | Nein | `[{name, type}]`-Argumentdefinitionen; die positionale Reihenfolge zählt für SQL- und Bolt-Aufrufer |
 | `visibleTo` | Nein | Rollen-IDs, denen der Befehl zugewiesen ist (leer: jede Rolle). Eine `mutation` braucht zusätzlich das Recht `write` |
 | `domainId` | Nein | Domäne für GraphQL-Platzierung und Zugriffskontrolle |
@@ -1281,8 +1341,8 @@ Der gRPC-Server startet, wenn das beim Start geladene Modell einen gRPC-Service 
 
 Wenn für eine Tabelle `enable_aggregates` gesetzt ist, enthält das generierte Proto zwei zusätzliche RPCs neben `Query{TypeName}`:
 
-- **`Query{TypeName}Aggregate`** — gibt Aggregat-Skalare für die Tabelle zurück (`count`; `sum`, `avg`, `stddev`, `variance` pro numerischer Spalte; `min`, `max` pro vergleichbarer Spalte)
-- **`Query{TypeName}GroupBy`** — gibt eine Zeile pro Gruppenschlüssel mit Aggregat-Unterfeldern und optional Skalaren der Basistabelle sowie verbundenen Dimensionszeilen in einem `nodes`-Feld zurück
+- **`Query{TypeName}Aggregate`.** Gibt Aggregat-Skalare für die Tabelle zurück (`count`; `sum`, `avg`, `stddev`, `variance` pro numerischer Spalte; `min`, `max` pro vergleichbarer Spalte)
+- **`Query{TypeName}GroupBy`.** Gibt eine Zeile pro Gruppenschlüssel mit Aggregat-Unterfeldern und optional Skalaren der Basistabelle sowie verbundenen Dimensionszeilen in einem `nodes`-Feld zurück.
 
 Beide laufen durch dieselbe Aggregat-Pipeline des Compilers wie die GraphQL-Root-Felder `{field}_aggregate` und `{field}_group_by`; eine eigene Aggregat-Implementierung gibt es nicht.
 
@@ -1300,7 +1360,7 @@ Der Provisa-JDBC-Treiber (`provisa-jdbc-<release>.jar`) stellt den semantischen 
 
 Domänen werden auf JDBC-Schemas abgebildet. Tabellen verwenden ihre registrierten Aliase. Spalten verwenden Aliase und stellen Beschreibungen als `REMARKS` bereit. Standard-Metadatenmethoden (`getPrimaryKeys`, `getImportedKeys`, `getExportedKeys`) exponieren semantische Beziehungen als PK-/FK-Metadaten.
 
-**SQL-Unterstützung:** `SELECT * FROM <alias> [WHERE col = 'value']`.
+**SQL-Unterstützung.** `SELECT * FROM <alias> [WHERE col = 'value']`.
 
 Der Treiber fordert standardmäßig einen Arrow-IPC-Redirect an. Ergebnisse werden batchweise über `ArrowStreamReader` gestreamt, begrenzt auf einen Record-Batch im Speicher.
 
@@ -1362,7 +1422,7 @@ Schlüsselspalten erhalten keinen normalisierten Begriff. Jede Spalte eines Prim
 
 Begriffe werden **aus der Zugehörigkeit zur semantischen Schicht abgeleitet**. Das Tabellen-Repository ist der einzige Schreibweg: Es gleicht bei jedem Speichern die Spalten einer Tabelle ab und erledigt die Begriffe, die eine Löschung ohne Referenzen zurücklässt.
 
-**Wenn eine Spalte hinzugefügt wird:** Provisa sucht ihren Begriff nach Name. Existiert der Begriff, erhält die Spalte eine Referenz darauf, und ein Begriff, der durch den Verlust seiner letzten Spalte veraltet war, wird wiederbelebt. Existiert noch kein Begriff, wird einer im Entwurf erstellt.
+**Wenn eine Spalte hinzugefügt wird.** Provisa sucht ihren Begriff nach Name. Existiert der Begriff, erhält die Spalte eine Referenz darauf, und ein Begriff, der durch den Verlust seiner letzten Spalte veraltet war, wird wiederbelebt. Existiert noch kein Begriff, wird einer im Entwurf erstellt.
 
 **Wenn eine Spalte wegfällt** (Schemaänderung oder Entfernen einer Tabelle), wird ihre Referenz gelöscht und der Begriff **erledigt**. Ein nicht kuratierter Begriff ohne verbleibende Referenzen wird samt seinen Kanten entfernt. Ein kuratierter Begriff (einer mit Definition, Kante, Experte, Tag oder Außerdienststellung) wird als veraltet markiert und behalten, ebenso jeder Begriff, dessen Entfernen ein Konzept ohne Pfad zu Daten zurückließe.
 
@@ -1374,8 +1434,8 @@ Alle Endpunkte liegen unter `/admin/glossary` und brauchen eine konfigurierte Or
 
 | Methode | Pfad | Beschreibung |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | Begriffe auflisten, jeder mit seinem `status` und der Anzahl `findings`. Query-Parameter: `q` (Name-/Definitionssuche), `include_deprecated` (Standard `true`) |
-| `GET` | `/admin/glossary/terms/{term_id}` | Begriffsdetail abrufen: Definition, Status, physische Referenzen, typisierte Kanten, Experten, Tags |
+| `GET` | `/admin/glossary/terms` | Begriffe auflisten, jeder mit seinem `status`, seinem `grounding`, `agent_visible` und der Anzahl `findings`. Query-Parameter: `q` (Name-/Definitionssuche), `include_deprecated` (Standard `true`) |
+| `GET` | `/admin/glossary/terms/{term_id}` | Begriffsdetail abrufen: Definition, Status, Verankerung, physische Referenzen, typisierte Kanten, Experten, Tags und, bei einem Begriff `grounded_pending`, die Entwürfe, deren Genehmigung ihn verankert (`pending_on`) |
 | `POST` | `/admin/glossary/terms` | Ein Konzept erstellen, einen Begriff ohne Spalten oder Tabellen |
 | `PATCH` | `/admin/glossary/terms/{term_id}` | Umbenennen, die Definition setzen, die Domänen eines Konzepts setzen oder den Exportausschluss umschalten |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | Einen Begriff löschen, der keine Spalten hält |
@@ -1383,7 +1443,12 @@ Alle Endpunkte liegen unter `/admin/glossary` und brauchen eine konfigurierte Or
 | `GET` | `/admin/glossary/terms/{term_id}/tables` | Die Tabellen auflisten, in denen eine Klasse verankert ist |
 | `POST` | `/admin/glossary/terms/{term_id}/tables` | Eine Tabelle im Begriff verankern, der damit zur Klasse der Tabelle wird |
 | `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | Die Verankerung einer Tabelle lösen; ihre Schlüssel kehren zu ihrer vorgeschlagenen Klasse zurück |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Einen aktiven Begriff als veraltet markieren |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | Einen Entwurfsbegriff freigeben; er braucht eine Definition |
+| `GET` | `/admin/glossary/approvable` | Die definierten, verankerten Entwürfe, die Sie gemeinsam freigeben dürfen |
+| `POST` | `/admin/glossary/approve` | Mehrere solche Entwürfe gemeinsam freigeben: `{"term_ids": [...]}`. Ein Eintrag, der kein solcher Entwurf ist, lehnt den Batch ab |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | Was `action` (`approve`, `retire` mit `successor` oder `bind` mit `table_id` und optionalem `column_name`) ändern würde, ohne etwas zu ändern |
+| `GET` | `/admin/glossary/stewardship` | Die Begriffe, die Agenten sehen können, die Begriffe `grounded_pending`, die je auf eine Freigabe warten, und die freigegebenen Begriffe, die keine Daten erreichen |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | Einen freigegebenen Begriff als veraltet markieren |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | Einen Begriff außer Dienst stellen und seine Spalten oder Tabellen auf einen Nachfolger verschieben |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | Eine Außerdienststellung oder die Veraltet-Markierung eines Kurators aufheben |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | Die Spalten und Tabellen eines außer Dienst gestellten Begriffs zum Stand des Commits vor seiner Außerdienststellung |
@@ -1392,8 +1457,9 @@ Alle Endpunkte liegen unter `/admin/glossary` und brauchen eine konfigurierte Or
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | Eine Kante entfernen (Query-Parameter: `to_term_id`, `rel_type`) |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | Einen Benutzer als Experte oder Autor für einen Begriff kennzeichnen |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | Die Experten-/Autoren-Kennzeichnung eines Benutzers entfernen |
-| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | Einen Definitionsentwurf für einen Begriff mit dem KI-Modell der Org erstellen — gibt nur Text zurück, nichts wird persistiert, bis gespeichert wird |
-| `POST` | `/admin/glossary/definitions/generate` | Definitionen für jeden Begriff ohne eine solche generieren und persistieren — überschreibt nie von Menschen verfassten Text |
+| `GET` | `/admin/glossary/people` | Die Mitglieder der Org, die ein Begriff als Experte oder Autor nennen kann: `user_id`, `email`, `display_name`. Nimmt `glossary_rw`, nicht `user_management` |
+| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | Einen Definitionsentwurf für einen Begriff mit dem KI-Modell der Org erstellen; gibt nur Text zurück, nichts wird persistiert, bis gespeichert wird |
+| `POST` | `/admin/glossary/definitions/generate` | Definitionen für jeden Begriff ohne eine solche generieren und persistieren; überschreibt nie von Menschen verfassten Text |
 | `POST` | `/admin/glossary/relationships/generate` | Typisierte Kanten über das gesamte Glossar hinweg mit dem KI-Modell der Org vorschlagen und persistieren |
 
 Die Rolle eines Begriffs wird daraus abgeleitet, worin er verankert ist, und nie gesetzt. Ein `PATCH` oder Erstellen, das `is_abstract` setzt, wird abgelehnt (`glossary.abstract_is_derived`).
@@ -1446,7 +1512,7 @@ Das Löschen eines Begriffs, der noch Spalten hält, gibt `400 glossary.invalid`
 {"reason": "Superseded by net revenue", "retire_on": "2026-12-31"}
 ```
 
-`reason` ist Pflicht. `retire_on` ist optional und darf nicht in der Vergangenheit liegen; an diesem Datum stellt der Scheduler der Org den Begriff außer Dienst. Nur ein aktiver Begriff kann als veraltet markiert werden.
+`reason` ist Pflicht. `retire_on` ist optional und darf nicht in der Vergangenheit liegen; an diesem Datum stellt der Scheduler der Org den Begriff außer Dienst. Nur ein freigegebener Begriff kann als veraltet markiert werden.
 
 **`POST /admin/glossary/terms/{term_id}/retire`-Body:**
 
@@ -1477,7 +1543,7 @@ Das Löschen eines Begriffs, der noch Spalten hält, gibt `400 glossary.invalid`
 
 Die Arten sind `unlinked_tables`, `class_and_attribute`, `tag_wrong_kind`, `retirement_blocked` und `no_data`. Ein Begriff ohne Befunde wird ausgelassen, und ein gewöhnlicher Entwurf ist kein Befund. Der Endpunkt meldet nur und ändert nichts.
 
-**`PATCH /admin/glossary/terms/{term_id}` — Feld `export_excluded`:**
+**`PATCH /admin/glossary/terms/{term_id}`, Feld `export_excluded`:**
 
 ```json
 {"export_excluded": true}
@@ -1503,7 +1569,7 @@ Antwort:
 
 **`POST /admin/glossary/relationships/generate`**
 
-Sendet die vollständige Begriffsliste an das KI-Modell der Org mit einem Prompt, der die zehn erlaubten Kantentypen (`KIND_OF`, `PART_OF`, `SYNONYM_OF`, `RELATED_TO`, `VALID_VALUE_OF`, `DERIVED_FROM`, `REPLACES`, `PREFERRED_TERM_FOR`, `TRANSLATION_OF`, `ANTONYM_OF`) spezifiziert und nur um sichere Vorschläge bittet. Das Modell antwortet mit einem JSON-Array; jeder Eintrag wird vor jedem Schreibvorgang validiert: unbekannte Begriffsnamen, Selbstkanten und Kantentypen außerhalb des geschlossenen Enums werden stillschweigend verworfen. Gültige Vorschläge werden idempotent upserted. Ein erneuter Aufruf der Aktion dupliziert keine Kanten. Eine einzige Veröffentlichungsbenachrichtigung deckt den Batch ab. Der Endpunkt gibt sofort `{"added": 0}` zurück, wenn das Glossar weniger als zwei nicht veraltete Begriffe enthält.
+Sendet die vollständige Begriffsliste an das KI-Modell der Org mit einem Prompt, der die zehn erlaubten Kantentypen (`KIND_OF`, `PART_OF`, `SYNONYM_OF`, `RELATED_TO`, `VALID_VALUE_OF`, `DERIVED_FROM`, `REPLACES`, `PREFERRED_TERM_FOR`, `TRANSLATION_OF`, `ANTONYM_OF`) spezifiziert und nur um sichere Vorschläge bittet. Das Modell antwortet mit einem JSON-Array; jeder Eintrag wird vor jedem Schreibvorgang validiert. Unbekannte Begriffsnamen, Selbstkanten und Kantentypen außerhalb des geschlossenen Enums werden stillschweigend verworfen. Gültige Vorschläge werden idempotent upserted. Ein erneuter Aufruf der Aktion dupliziert keine Kanten. Eine einzige Veröffentlichungsbenachrichtigung deckt den Batch ab. Der Endpunkt gibt sofort `{"added": 0}` zurück, wenn das Glossar weniger als zwei nicht veraltete Begriffe enthält.
 
 Antwort:
 
@@ -1511,7 +1577,7 @@ Antwort:
 {"added": 5}
 ```
 
-`added` ist die Zahl der geschriebenen Kanten. Eine bereits vorhandene Kante zählt mit: Das Upsert gelingt, aber die Daten der Kante ändern sich nicht.
+`added` ist die Zahl der geschriebenen Kanten. Eine bereits vorhandene Kante zählt mit. Das Upsert gelingt, aber die Daten der Kante ändern sich nicht.
 
 ### MCP-Tool `search_terms` {: #mcp-search_terms-tool }
 
@@ -1519,7 +1585,7 @@ Antwort:
 search_terms(query, role=None, limit=25)
 ```
 
-Durchsucht Begriffsnamen und Definitionen mit einer Groß-/Kleinschreibung ignorierenden Teilstring-Suche, bis zu `limit` Ergebnisse. Jedes Ergebnis ist das vollständige Begriffsdetail: `name`, `definition`, `is_abstract`, `deprecated`, physische Referenzen (mit `source_id`, `schema_name`, `table_name`, `column_name`), typisierte Kanten und Expertenzuweisungen.
+Durchsucht Begriffsnamen und Definitionen mit einer Groß-/Kleinschreibung ignorierenden Teilstring-Suche, bis zu `limit` Ergebnisse, unter den Begriffen, die ein Agent sehen darf: freigegebene Begriffe auf einem Pfad zu Daten und definierte Entwürfe auf einem Pfad, der einen freigegebenen Begriff enthält. Jedes Ergebnis hat `name`, `definition`, `status` (`approved` oder `draft`), `grounding` (`grounded` oder `grounded_pending`), physische Referenzen (mit `source_id`, `schema_name`, `table_name`, `column_name`), `bindings`, `experts`, `domains` und `paths`. Jeder Pfad läuft vom Begriff hinunter zum ersten Begriff, der eine Bindung hält. Ein Schritt ist ein benannter Begriff, `{term_id, name, status}`, oder ein undefinierter Begriff als anonymes `{hop}`, je Begriff verschieden; das Datenende listet außerdem seine `bindings`.
 
 Verwenden Sie `search_terms` vor dem Schreiben von SQL, um jedes physische Feld zu finden, das ein Konzept namentlich repräsentiert. Zum Beispiel gibt die Suche nach `"order date"` den Begriff und alle Spalten `order_dt`, `orderDate`, `ORDER_DATE` über jede registrierte Tabelle hinweg zurück.
 
@@ -1545,7 +1611,7 @@ Jedes Tool nimmt einen durch `sql` definierten Datensatz und führt ihn durch di
 
 Die Engine berechnet, was sie kann, über jede Zeile, die die Rolle liest: die Anzahlen, distinkten Anzahlen, Mittelwerte, Standardabweichungen, Minima und Maxima von `describe` sowie `n`, Mittelwert und Varianz jeder Gruppe für `compare`. Ein angepasstes Modell sowie die Quantile und häufigsten Werte von `describe` lesen höchstens `mcp.stats_max_rows` Zeilen (Admin → Settings → Limits; standardmäßig 100.000). Jede Antwort, die Zeilen liest, nennt `rows_read`, `row_cap` und `truncated`, und das eigene Zeilenlimit einer Rolle wird wie bei `run_sql` unter `warnings` gemeldet.
 
-Statistik-Tools geben nur Ergebnisse zurück, sodass die Zeilen hinter einer Analyse nie in den Kontext des Modells gelangen: Datenminimierung standardmäßig. Die Zugriffskontrolle begrenzt, was ein Agent erfahren kann. Um Identitäten außer Reichweite eines Agenten zu halten, erteilen Sie seiner Rolle nur die Spalten, die niemanden identifizieren; eine Rolle, die eine Spalte lesen kann, kann sie aggregieren, und Aggregate über kleine Gruppen können dennoch Einzelpersonen identifizieren. Siehe [Sicherheit](security.md#statistics-over-mcp).
+Statistik-Tools geben nur Ergebnisse zurück, sodass die Zeilen hinter einer Analyse nie in den Kontext des Modells gelangen. Das ist Datenminimierung standardmäßig. Die Zugriffskontrolle begrenzt, was ein Agent erfahren kann. Um Identitäten außer Reichweite eines Agenten zu halten, erteilen Sie seiner Rolle nur die Spalten, die niemanden identifizieren; eine Rolle, die eine Spalte lesen kann, kann sie aggregieren, und Aggregate über kleine Gruppen können dennoch Einzelpersonen identifizieren. Siehe [Sicherheit](security.md#statistics-over-mcp).
 
 ### Metadaten-Export {: #metadata-export }
 
@@ -1553,11 +1619,11 @@ Der Begriffsgraph des Glossars ist in jedem von `build_snapshot` erstellten `Met
 
 Der Export wendet dieselben Filter wie der Rest des Snapshots an:
 
-- Nur aktive Begriffe werden veröffentlicht: in Gebrauch, definiert und mit einem Begriff verbunden, dessen Spalte oder Tabelle veröffentlicht wird.
-- Eine Spalte wird veröffentlicht, wenn sie sowohl den **Data-Product**-Filter (das `data_product`-Flag der Tabelle muss `true` sein) als auch den **technischen** Spaltenfilter (Spalten mit dem Tag `technical` werden zurückgehalten) besteht. Ein Begriff, dessen Referenzen alle so zurückgehalten werden, gilt für den Export nicht als verankert.
-- Ein Konzept wird veröffentlicht, wenn es über den Beziehungsgraphen einen veröffentlichten Begriff erreicht.
+- Nur freigegebene Begriffe werden veröffentlicht, jeder mit seiner Verankerung (`grounded`, `grounded_pending` oder `not_grounded`), beurteilt an den Spalten und Tabellen, die veröffentlicht werden.
+- Eine Spalte wird veröffentlicht, wenn sie sowohl den **Data-Product**-Filter (das `data_product`-Flag der Tabelle muss `true` sein) als auch den **technischen** Spaltenfilter (Spalten mit dem Tag `technical` werden zurückgehalten) besteht. Ein Begriff, dessen Referenzen alle so zurückgehalten werden, wird mit ihnen zurückgehalten.
+- Ein freigegebenes Konzept wird mit seiner Verankerung veröffentlicht, `not_grounded`, wenn es keinen veröffentlichten Begriff erreicht.
 - Ein als `export_excluded` markierter Begriff wird vollständig zurückgehalten.
-- Ein veralteter Begriff wird mit seinem `status`, `status_reason` und `retire_on` veröffentlicht, damit jeder Katalog ihn seiner eigenen Veraltet-Markierung zuordnen kann.
+- Ein Begriff, den ein Kurator seither als veraltet markiert hat und der freigegeben war, wird mit seinem `status`, `status_reason` und `retire_on` veröffentlicht, damit jeder Katalog ihn seiner eigenen Veraltet-Markierung zuordnen kann.
 - Eine Kante zwischen zwei Begriffen wird nur veröffentlicht, wenn beide Endpunkt-Begriffe veröffentlicht werden.
 
 Jeder Anbieter-Adapter veröffentlicht den Begriffsgraphen nativ, in einen Glossar-Container, der Provisa gehört und den es idempotent anlegt, nie in ein bestehendes Katalogglossar:
@@ -1570,7 +1636,7 @@ Jeder Anbieter-Adapter veröffentlicht den Begriffsgraphen nativ, in einen Gloss
 | OpenMetadata | Provisa-Glossar über `/v1/glossaries` | fqn-keyed PUT, Umbenennungen PATCH-rebind nach gespeicherter UUID | KIND_OF → native Elternhierarchie, SYNONYM_OF → `synonyms`, andere → `relatedTerms` | `entityStatus` |
 | Collibra | Glossary-Typ-Domäne "Provisa Glossary" | Business-Term-Assets über die Import-API | native Business-Term-Beziehungstypen | Asset-Status |
 
-Entscheidend ist die Bindung, nicht der Name. Die Anbieter-ID jedes veröffentlichten Begriffs wird in `catalog_bindings` unter der URN des Begriffs (`provisa://<org>/terms/<name>`) festgehalten, und Provisa ändert oder löscht einen Glossareintrag auf Anbieterseite nur, wenn es diese Bindung hält oder der Eintrag in dem Container liegt, den Provisa angelegt hat. Ein Glossareintrag ohne Provisa-Bindung stammt aus dem externen System und wird nie angefasst. Aktualisierungen lesen und führen zusammen, sodass Felder, die ein Steward an Provisas eigenen Begriffen ergänzt hat, erhalten bleiben, und nichts wird gelöscht, wenn ein Begriff den Snapshot verlässt. Jeder Begriff trägt seine Rolle (Klasse, Eigenschaft oder Konzept) als Eigenschaft des Begriffs: `provisaRole` in den benutzerdefinierten Eigenschaften von DataHub, eine benutzerdefinierte Eigenschaft in OpenMetadata, die zusätzlichen Attribute des Begriffs in Atlas, Purview und Atlan und das Attribut `Provisa Role` in Collibra. In DataHub hat der Provisa-Knoten der Organisation für jede Rolle einen Unterknoten namens Classes, Properties und Concepts. OpenMetadata kennt keinen Glossarknoten außer einem Begriff, daher ist jede Rolle ein Gruppenbegriff, der die Begriffe der obersten Ebene dieser Rolle enthält, und ein Begriff mit einem `KIND_OF`-Elternbegriff bleibt unter diesem. Provisa ordnet außerdem jeden Begriff den Daten zu, die er bedeutet. Ein Klassenbegriff wird den veröffentlichten Tabellen zugeordnet, die er verankert, ein Eigenschaftsbegriff seinen veröffentlichten Spalten und ein Konzept nichts. Jede Zuordnung wird als die eigene automatische Zuordnung des Katalogs geschrieben und Provisa zugeschrieben: ein `Automated`-Label in OpenMetadata, eine dem Akteur von Provisa zugeschriebene Begriffsverknüpfung in DataHub, eine semantische Zuordnung mit Provisa als Quelle in Atlas und Atlan und eine von Provisas Benutzer angelegte Relation in Collibra. Provisa fügt nur diese hinzu und zieht nur diese zurück, sodass eine Zuordnung eines Stewards nie entfernt oder verdoppelt wird. Eine Zuordnung wird nicht zurückgezogen, weil eine Anfrage fehlgeschlagen ist. Bei Collibra laufen die Zuordnungen über die Relations-API statt über die Import-API, weil der Import die Relationen desselben Typs eines Stewards ersetzen würde. Bei Collibra ersetzt die Import-API, was sie erhält, und die Sicherheit beruht auf Eingrenzung: Die Nutzlast nennt nur Assets innerhalb der Provisa-Glossardomäne und Relationen nur zwischen Provisa-Begriffen, sodass Steward-Glossare und ihre Relationen außer Reichweite sind.
+Entscheidend ist die Bindung. Ein übereinstimmender Name bedeutet nichts. Die Anbieter-ID jedes veröffentlichten Begriffs wird in `catalog_bindings` unter der URN des Begriffs (`provisa://<org>/terms/<name>`) festgehalten, und Provisa ändert oder löscht einen Glossareintrag auf Anbieterseite nur, wenn es diese Bindung hält oder der Eintrag in dem Container liegt, den Provisa angelegt hat. Ein Glossareintrag ohne Provisa-Bindung stammt aus dem externen System und wird nie angefasst. Aktualisierungen lesen und führen zusammen, sodass Felder, die ein Steward an Provisas eigenen Begriffen ergänzt hat, erhalten bleiben, und nichts wird gelöscht, wenn ein Begriff den Snapshot verlässt. Jeder Begriff trägt seine Rolle (Klasse, Eigenschaft oder Konzept) als Eigenschaft des Begriffs: `provisaRole` in den benutzerdefinierten Eigenschaften von DataHub, eine benutzerdefinierte Eigenschaft in OpenMetadata, die zusätzlichen Attribute des Begriffs in Atlas, Purview und Atlan und das Attribut `Provisa Role` in Collibra. In DataHub hat der Provisa-Knoten der Organisation für jede Rolle einen Unterknoten namens Classes, Properties und Concepts. OpenMetadata kennt keinen Glossarknoten außer einem Begriff, daher ist jede Rolle ein Gruppenbegriff, der die Begriffe der obersten Ebene dieser Rolle enthält, und ein Begriff mit einem `KIND_OF`-Elternbegriff bleibt unter diesem. Provisa ordnet außerdem jeden Begriff den Daten zu, die er bedeutet. Ein Klassenbegriff wird den veröffentlichten Tabellen zugeordnet, die er verankert, ein Eigenschaftsbegriff seinen veröffentlichten Spalten und ein Konzept nichts. Jede Zuordnung wird als die eigene automatische Zuordnung des Katalogs geschrieben und Provisa zugeschrieben: ein `Automated`-Label in OpenMetadata, eine dem Akteur von Provisa zugeschriebene Begriffsverknüpfung in DataHub, eine semantische Zuordnung mit Provisa als Quelle in Atlas und Atlan und eine von Provisas Benutzer angelegte Relation in Collibra. Provisa fügt nur diese hinzu und zieht nur diese zurück, sodass eine Zuordnung eines Stewards nie entfernt oder verdoppelt wird. Eine Zuordnung wird nicht zurückgezogen, weil eine Anfrage fehlgeschlagen ist. Bei Collibra laufen die Zuordnungen über die Relations-API statt über die Import-API, weil der Import die Relationen desselben Typs eines Stewards ersetzen würde. Bei Collibra ersetzt die Import-API, was sie erhält, und die Sicherheit beruht auf Eingrenzung. Die Nutzlast nennt nur Assets innerhalb der Provisa-Glossardomäne und Relationen nur zwischen Provisa-Begriffen, sodass Steward-Glossare und ihre Relationen außer Reichweite sind.
 
 ---
 
@@ -1653,7 +1719,7 @@ Das Löschen eines Produkts entfernt `product_id` von jeder Mitgliedstabelle und
 | Feld | Typ | Erforderlich | Anmerkungen |
 | --- | --- | --- | --- |
 | `id` | `String` | Ja | Maschinenlesbarer stabiler Bezeichner, z. B. `customer_360` |
-| `domain_id` | `String` | Ja | Besitzende Domäne. Mitgliedstabellen müssen diese `domain_id` teilen — Abweichungen werden beim Speichern zurückgewiesen |
+| `domain_id` | `String` | Ja | Besitzende Domäne. Mitgliedstabellen müssen diese `domain_id` teilen; Abweichungen werden beim Speichern zurückgewiesen |
 | `name` | `String` | Ja | Anzeigename |
 | `owner_role` | `String` | Nein | Rolle, die für dieses Produkt rechenschaftspflichtig ist; unterscheidet sich vom Domänen-Steward |
 | `team_role` | `String` | Nein | Rolle, deren Inhaber dieses Produkt im Tagesgeschäft pflegen; löst sich zu einzelnen Personen auf |
@@ -1662,7 +1728,7 @@ Das Löschen eines Produkts entfernt `product_id` von jeder Mitgliedstabelle und
 | `usage` | `String` | Nein | Wie dieses Produkt zu konsumieren ist |
 | `version` | `String` | Nein | z. B. `1.2.0` |
 | `status` | `String` | Nein | z. B. `proposed`, `active`, `deprecated`, `retired` |
-| `sla` | `String` | Nein | Service-Level-Zusagen; Fließtext — ein Produkt umfasst mehrere Tabellen, und ein strukturiertes SLA kann nicht eindeutig benennen, welches Mitglied es beschreibt |
+| `sla` | `String` | Nein | Service-Level-Zusagen als Fließtext, weil ein Produkt mehrere Tabellen umfasst und ein strukturiertes SLA nicht eindeutig benennen kann, welches Mitglied es beschreibt |
 | `support` | `String` | Nein | Freitext-Support-Hinweise |
 | `custom_properties` | `JSON` | Nein | Beliebige Schlüssel-Wert-Metadaten, die nicht von den Standardfeldern abgedeckt werden |
 
@@ -1691,11 +1757,11 @@ Ein Produkt ohne exportierte Mitglieder bekommt keinen Snapshot-Eintrag, weil ei
 
 | Ziel | Datenprodukt-Repräsentation |
 | --- | --- |
-| Snowflake Horizon | Jedes Produkt wird zu einer `SHARE` über die physischen Adressen seiner Mitgliedstabellen, eingebettet in ein internes `CREATE ORGANIZATION LISTING` — ein natives Horizon-Catalog-Datenprodukt. `publish=true` schaltet das Listing sofort live; andernfalls landet es als DRAFT. |
+| Snowflake Horizon | Jedes Produkt wird zu einer `SHARE` über die physischen Adressen seiner Mitgliedstabellen, eingebettet in ein internes `CREATE ORGANIZATION LISTING`, ein natives Horizon-Catalog-Datenprodukt. `publish=true` schaltet das Listing sofort live; andernfalls landet es als DRAFT. |
 | BigQuery Dataplex | Jedes Produkt wird zu einem Analytics-Hub-Listing über `/v1/dataProducts`. |
 | OpenMetadata | Jedes Produkt wird zu einer nativen `DataProduct`-Entität (`/api/v1/dataProducts`), mit domänenabgeleiteter Ownership. |
 | DataHub | Jedes Produkt wird zu einer nativen `dataProduct`-Entität (`urn:li:dataProduct:...`) mit eigenen `dataProductProperties`-/Ownership-Aspekten. |
 | Collibra | Jedes Produkt wird zu einem Asset eines `Data Product`-Community-Typs, verknüpft mit seinen Mitgliedstabellen über eine Beziehung `Data Product groups Table`. |
-| Atlan | Veröffentlicht als benutzerdefinierte `DataProduct`-Typedef-Vermutung — Atlan hat keinen dokumentierten stabilen Typnamen für dieses Konzept, daher ist die Abbildung Best-effort. |
-| Apache Atlas | Veröffentlicht als benutzerdefiniertes `provisa_data_product`-Typedef mit einer `provisa_data_product_members`-Beziehung — Atlas hat keinen nativen Datenprodukt-Entitätstyp. |
+| Atlan | Veröffentlicht als benutzerdefinierte `DataProduct`-Typedef-Vermutung. Atlan hat keinen dokumentierten stabilen Typnamen für dieses Konzept, daher ist die Abbildung Best-effort. |
+| Apache Atlas | Veröffentlicht als benutzerdefiniertes `provisa_data_product`-Typedef mit einer `provisa_data_product_members`-Beziehung, weil Atlas keinen nativen Datenprodukt-Entitätstyp hat. |
 | OpenLineage | Keine eigene Entität; Mitgliedstabellen tragen eine benutzerdefinierte `provisa_data_product`-Facette, die das besitzende Produkt benennt. |

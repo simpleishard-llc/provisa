@@ -76,7 +76,11 @@ async def test_unlinked_tables(control_plane, monkeypatch):
         await _ground(ids["party"], ids["accounts"])
         [finding] = (await _found("unlinked_tables"))[ids["party"]]
         assert finding["code"] == "glossary.finding.unlinked_tables"
-        assert finding["params"] == {"tables": "__derived__.s.accounts, __derived__.s.customers"}
+        # named as the UI names tables (domain.table), the ids beside them in the same order
+        assert finding["params"] == {
+            "tables": "sales.accounts, sales.customers",
+            "table_ids": f"{ids['accounts']}, {ids['customers']}",
+        }
 
 
 @pytest.mark.asyncio

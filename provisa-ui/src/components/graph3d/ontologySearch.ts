@@ -13,23 +13,39 @@
 // (lib/searchItems.ts; tests/fixtures/page_search_cases.json).
 
 import type { Where } from "../../api/metaGraph";
-import type { SearchGroups, SearchItem } from "../../lib/searchItems";
+import type { SearchGroups, SearchItem, SearchTerm } from "../../lib/searchItems";
 
 /** A search item as an ILIKE pattern: anywhere in the text, its own % _ and \\ taken literally. */
 const anywhere = (item: string) => `%${item.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 /** REQ-2143: the terms the page's search matches, searchItems' rule -- every group, each by any
- * of its items, an item in the name or the definition whatever its case. */
+ * of its terms, an item in the name or the definition whatever its case. */
 export function searchWhere(groups: SearchGroups): Where | undefined {
-  const each = groups.map((g): Where => ({ _or: g.flatMap(itemWhere) }));
+  const each = groupsWhere(groups, false);
   return each.length === 0 ? undefined : each.length === 1 ? each[0] : { _and: each };
+}
+
+/** Each group as one condition. ``nested`` (inside parentheses) states every item so that a term
+ * with no definition is plainly not found in it, which a group's _not needs. */
+function groupsWhere(groups: SearchGroups, nested: boolean): Where[] {
+  return groups.map((g): Where => ({ _or: g.flatMap((t) => termWhere(t, nested)) }));
+}
+
+/** REQ-2143 (PARENTHESES GROUP ITEMS): a parenthesised group holds when all its groups do; a
+ * group with a leading - is its _not. */
+function termWhere(t: SearchTerm, nested: boolean): Where[] {
+  if ("text" in t) return itemWhere(t, nested);
+  const each = groupsWhere(t.groups, true);
+  const all: Where = each.length === 1 ? each[0] : { _and: each };
+  return [t.excluded ? { _not: all } : all];
 }
 
 /** An item found, or for an excluded one not found: a term with no definition is not found in
  * it, which SQL's NOT alone would not say of a null. */
-function itemWhere(i: SearchItem): Where[] {
+function itemWhere(i: SearchItem, nested: boolean): Where[] {
   const name = { name: { ilike: anywhere(i.text) } };
   const definition = { definition: { ilike: anywhere(i.text) } };
-  if (!i.excluded) return [name, definition];
-  return [{ _not: { _or: [name, { _and: [{ definition: { is_null: false } }, definition] }] } }];
+  const inDefinition = { _and: [{ definition: { is_null: false } }, definition] };
+  if (i.excluded) return [{ _not: { _or: [name, inDefinition] } }];
+  return nested ? [name, inDefinition] : [name, definition];
 }

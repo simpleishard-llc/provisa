@@ -173,6 +173,80 @@ vendor key field → ${secret:OPENAI_KEY}
 
 ---
 
+## AI 密钥从何而来 {: #where-an-ai-key-comes-from }
+
+AI 调用所使用的密钥取决于您的服务器容纳多少个组织。
+
+### 在多组织服务器上 {: #on-a-server-of-many-organizations }
+
+当 `multitenancy: true` 时，组织的 AI 只使用该组织存储在 **Admin → AI Models** 下的密钥。每个模型厂商的密钥和 Jev 密钥都是如此。每种用途也是如此，从模型选择器的列表到关系发现、聊天助手、表搜索和 MCP 工具。对于此服务器上的组织，Provisa 从不从服务器的环境中读取 AI 密钥。
+
+没有为某个厂商存储密钥的组织，无法使用该厂商的 AI。AI Models 页面会显示该厂商没有密钥。在发送任何内容之前，调用会以 HTTP 409 被拒绝：
+
+```json
+{
+  "detail": "anthropic has no API key. Add one under Admin, AI Models.",
+  "code": "ai.key_required",
+  "params": {"vendor": "anthropic"}
+}
+```
+
+表搜索会返回同样的拒绝。
+
+地址和本地模型服务器遵循同样的规则。下面的每个拒绝都是一个 409，它会指明终结点或模型，并说明在哪里修复。
+
+| 组织配置的内容 | 应答 | 修复 |
+|---|---|---|
+| 密钥为裸变量名或 `${env:NAME}` 的 AI 终结点 | `ai.endpoint_key_from_server` | 为该终结点提供来自您组织保管库的 `${secret:NAME}` 密钥 |
+| 地址为 `${env:NAME}` 的 AI 终结点 | `ai.endpoint_address_from_server` | 写入该终结点自己的地址 |
+| 密钥为裸变量名或 `${env:NAME}` 的嵌入模型 | `ai.vector_model_key_from_server` | 为该模型提供 `${secret:NAME}` 密钥 |
+| 地址为 `${env:NAME}` 的嵌入模型 | `ai.vector_model_address_from_server` | 写入该模型自己的 `base_url` |
+| 没有 `base_url` 的 Ollama 嵌入模型 | `ai.vector_model_local_server` | 为该模型提供您自己的 Ollama 的地址 |
+| 以 Ollama 或 LM Studio 作为厂商 | `ai.local_server_from_environment` | 在您自己的模型服务器地址上声明一个 AI 终结点 |
+| 通过服务器自身云凭据访问的厂商，例如 Vertex AI 或 Bedrock | `ai.vendor_uses_server_credentials` | 选择一个使用密钥的厂商，或一个 AI 终结点 |
+
+沙箱层的终结点是唯一的例外。它由运维人员分配，其密钥是部署组织保管库中的一个密钥，由 `sandbox.ai_api_key` 设置命名；参见[沙箱中的 AI](hosted-sandbox.md#ai-in-the-sandbox)。任何其他密钥为环境变量的终结点都会以 `ai.endpoint_key_from_server` 被拒绝。这包括在部署配置中声明的终结点。
+
+有两个厂商 SDK 在未被提供设置时会从环境中读取设置：Anthropic 和 OpenAI 的 SDK。Provisa 基于这些 SDK 构建的每个客户端都会显式给出每个值。这涵盖 Anthropic、OpenAI，以及与 OpenAI 兼容的厂商 DeepSeek、Nebius、SambaNova 和 Inception。每个客户端都会得到密钥、厂商自己的地址，对于 OpenAI 客户端则不带组织或项目标头。它们的 SDK 不会从服务器的环境中读取其中任何一项。本地 Hugging Face 模型的下载不使用服务器的 `HF_TOKEN`。
+
+**对于运维人员。** 在多组织服务器上，请不要设置 `ANTHROPIC_CUSTOM_HEADERS` 和 `OPENAI_CUSTOM_HEADERS`。无论给它什么，厂商的 SDK 都会发送这些标头，因此只要其中任何一个被设置，通过该 SDK 的每次调用都会以 `ai.server_environment_sets` 被拒绝。
+
+### 在单组织安装上 {: #on-an-install-of-one-organization }
+
+默认为 `multitenancy: false`。组织存储的密钥仍然优先。当它没有存储任何密钥时，Provisa 会读取部署中该厂商的环境变量：
+
+| 厂商 | 变量 |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Cohere | `CO_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Together | `TOGETHER_API_KEY` |
+| Fireworks | `FIREWORKS_API_KEY` |
+| Nebius | `NEBIUS_API_KEY` |
+| SambaNova | `SAMBANOVA_API_KEY` |
+| Inception | `INCEPTION_API_KEY` |
+| Jev | `TYPESAFEAI_API_KEY` |
+
+把该变量放入部署的 `.env`，在管理员存储密钥之前，每次 Anthropic 调用都会使用它：
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+既没有存储的密钥也没有该变量时，调用会得到同样的 `ai.key_required` 拒绝。
+
+Ollama 和 LM Studio 不需要密钥。Provisa 通过 `OLLAMA_API_URL` 或 `LMSTUDIO_API_URL` 中的地址，或服务器自己的 localhost 访问它们。
+
+AI 终结点的 `api_key_env` 按所写内容读取。裸名称或 `${env:NAME}` 来自服务器的环境；`${secret:NAME}` 来自您组织的保管库。
+
+在这两种模式下，密钥解析为空的终结点或嵌入模型都会以 `409` 被拒绝：终结点为 `ai.endpoint_key_unset`，嵌入模型为 `ai.vector_model_key_unset`。消息会指明未设置的字段。
+
+---
+
 ## 部署自身的存储凭据 {: #the-deployments-own-store-credentials }
 
 Provisa 运行的各存储的密码（PostgreSQL、Redis、MinIO、Grafana 管理员账户和 Trino 集群的共享密钥）在两个保管库中都不算密钥。它们按部署生成并由部署保管：保存在 `~/.provisa/store-credentials.env`（权限 600）、Terraform 状态，或 Helm chart 的 `credentials.existingSecret` 指定的 Kubernetes Secret 中。参见[部署加固](security.md#deployment-hardening)。

@@ -14,11 +14,14 @@ own reader and manifest. The two give the same manifest, or the refusal the case
 passes each SDK spelling or rejects it, as the case states, and always passes the doc-comment
 spelling."""
 
-# Requirements: REQ-1984
+# Requirements: REQ-1984, REQ-1375
 from __future__ import annotations
 
 import pytest
 
+from provisa.codesource.manifest import manifest_from_json
+from provisa.codesource.table import supplied_by
+from provisa.core.registration_tags import SuppliedTags
 from tests.fixtures.code_sdk_spellings.collector import cases
 from tests.fixtures.code_sdk_spellings.go_module import GoToolchain, go_mod
 
@@ -89,3 +92,13 @@ def test_each_spelling_gives_what_its_case_states(read, name, spelling):
 @pytest.mark.parametrize("name", TWINNED)
 def test_the_sdk_spelling_gives_its_twins_manifest(read, name):
     assert read(name, "sdk") == read(name, "doc")
+
+
+@pytest.mark.parametrize("spelling", ["doc", "sdk"])
+def test_table_tags_are_the_tables_supplied_tags_in_either_spelling(read, spelling):
+    """REQ-1375 (amended 2026-12-08): ``provisa.Tags(...)`` on ``provisa.Table`` and
+    ``@table tags=a,b`` give the table the same source-supplied tags."""
+    manifest = manifest_from_json(read("table-tags", spelling))
+    (table,) = [e.name for e in manifest.exports if e.kind == "table"]
+    supplied = supplied_by(manifest, {"source_id": "src", "table_name": table})
+    assert supplied == SuppliedTags(table=("technical", "deprecated"))
