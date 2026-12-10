@@ -505,6 +505,7 @@ _CREATE_ONLY = {
     ),
     "glossary_term_sources": "id term_id catalog catalog_ref sourced_at tenant_id",
     "glossary_term_statements": "id term_id ordinal kind statement tenant_id",
+    "glossary_term_value_refs": "id term_id table_id column_name value tenant_id",
     "glossary_term_vectors": "term_id embedding_model digest vector tenant_id",
     "glossary_terms": "id name definition deprecated tenant_id",
     "graph_sessions": "user_id generation stored tables graph roles assigned rights used_at",
