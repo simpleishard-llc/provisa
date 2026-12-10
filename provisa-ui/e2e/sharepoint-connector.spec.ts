@@ -5,7 +5,7 @@
 // This source code is licensed under the Business Source License 1.1
 // found in the LICENSE file in the root directory of this source tree.
 
-import { test, expect, UI_URL, TRINO_BACKEND_URL } from "./coverage";
+import { test, expect, TRINO_BACKEND_URL, routeUiToTrinoBackend } from "./coverage";
 import { retireSourceTables, testSourceId } from "./retire-source-tables";
 import { isAssignableDomain } from "../src/lib/internalDomains";
 import { addSourceOfType, listedTableNames } from "./source-to-query-helpers";
@@ -108,11 +108,7 @@ test("sharepoint connector: add source and verify calendar list is available", a
   // registered against a backend whose register_source() is a no-op for this connector, so the
   // schema dropdown this test waits on could never populate. `**` compiles to `(.*)` and matches
   // the full path.
-  for (const prefix of ["/admin", "/data", "/query", "/health"]) {
-    await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
-    });
-  }
+  await routeUiToTrinoBackend(page);
 
   // ── 1. Add SharePoint source via UI ──────────────────────────────────────
   await page.goto("/sources");

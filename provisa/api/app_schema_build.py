@@ -72,21 +72,18 @@ def _assert_domain_table_unique(tables: list[dict]) -> None:
 
 
 def _resolve_naming_config(raw_config: dict | None) -> tuple[bool, dict | None]:
-    """Load naming config from raw_config or disk. Returns (domain_prefix, resolved_raw_config)."""
+    """The naming the org being built is built with, and the deployment's configuration.
+
+    Returns (domain_prefix, resolved_raw_config). The deployment's configuration file is this
+    node's: its naming is the naming of the node's own org only. An org a node builds for another
+    (a request bound to it reached this node) takes its naming from that org's own settings and
+    never from the node's file, so every node that builds an org builds the same schema for it.
+    """
     from provisa.api.app import state
     from provisa.compiler import naming as _naming
-    from provisa.core.request_context import acting_org_overrides
+    from provisa.core.request_context import acting_org_overrides, current_org
 
-    domain_prefix = False
-    if raw_config:
-        domain_prefix = raw_config.get("naming", {}).get("domain_prefix", False)
-        if raw_config.get("naming", {}).get("convention"):
-            state.global_gql_naming_convention = _naming.preset_convention(
-                raw_config["naming"]["convention"]
-            )
-        if raw_config.get("naming", {}).get("sql_convention"):
-            state.global_sql_naming_convention = raw_config["naming"]["sql_convention"]
-    else:
+    if not raw_config:
         config_path = config_path_str()
         path = Path(config_path)
         if path.exists():
@@ -95,21 +92,22 @@ def _resolve_naming_config(raw_config: dict | None) -> tuple[bool, dict | None]:
             # yaml.safe_load saw only ``includes:`` and silently turned domain_prefix off.
             from provisa.core.config_loader import read_config_with_includes
 
-            raw_config = read_config_with_includes(path)
-            if isinstance(raw_config, dict):
-                domain_prefix = raw_config.get("naming", {}).get("domain_prefix", False)
-                if raw_config.get("naming", {}).get("convention"):
-                    state.global_gql_naming_convention = _naming.preset_convention(
-                        raw_config["naming"]["convention"]
-                    )
-                if raw_config.get("naming", {}).get("sql_convention"):
-                    state.global_sql_naming_convention = raw_config["naming"]["sql_convention"]
+            loaded = read_config_with_includes(path)
+            raw_config = loaded if isinstance(loaded, dict) else None
+    building = current_org.get()
+    nodes_own_org = building is None or building == state.org_id
+    file_naming = (raw_config or {}).get("naming", {}) if nodes_own_org else {}
+    domain_prefix = bool(file_naming.get("domain_prefix", False))
+    if file_naming.get("convention"):
+        state.global_gql_naming_convention = _naming.preset_convention(file_naming["convention"])
+    if file_naming.get("sql_convention"):
+        state.global_sql_naming_convention = file_naming["sql_convention"]
     # REQ-1327: the org's own domain prefix, where it set one, over the deployment's.
     own = acting_org_overrides().get("naming") or {}
     if own.get("domain_prefix") is not None:
         domain_prefix = bool(own["domain_prefix"])
     # Single-domain mode: domain prefixing is meaningless with one domain — force it off.
-    if raw_config and raw_config.get("naming", {}).get("use_domains") is False:
+    if file_naming.get("use_domains") is False:
         domain_prefix = False
     if own.get("use_domains") is False:
         domain_prefix = False
