@@ -386,10 +386,15 @@ _COLON_LEAVES = (exp.Literal, exp.Identifier, exp.RawString, exp.National)
 class _Binding:
     """One render's binding: the style, the values, and the positional writes so far."""
 
-    def __init__(self, style: BindStyle, values: Sequence[object], dialect: str) -> None:
+    def __init__(
+        self, style: BindStyle, values: Sequence[object], dialect: str, *, owned: bool
+    ) -> None:
         self.style = style
         self.values = tuple(values)
         self.dialect = dialect
+        #: Whether the tree written is the render's own (a root, written in place by
+        #: :func:`bound_text`): a statement wrapped in it is then written in place too.
+        self.owned = owned
         self.written: list[object] = []  # positional: each write's value, by write
         self.numbered = False
         self.bare = 0
@@ -512,7 +517,17 @@ def _statement_text(self: Any, node: exp.Expr, copy: bool) -> str:  # noqa: ANN4
 
 
 def _statement_sql(self: Any, node: Statement) -> str:  # noqa: ANN401
-    return _statement_text(self, node.this, copy=True)
+    binding: _Binding = self.binding
+    if not binding.owned:
+        return _statement_text(self, node.this, copy=True)
+    # The wrapped statement is the render's own, as its wrapper is: written in place, as a root
+    # (SQLGlot writes a statement with a parent differently), then put back in its wrapper, with
+    # no copy taken and thrown away (docs/perf/ast-copy-profile.md, finding 4).
+    inner = node.this.pop()
+    try:
+        return _statement_text(self, inner, copy=False)
+    finally:
+        node.set("this", inner)
 
 
 def _form_sql(self: Any, node: Form) -> str:  # noqa: ANN401
@@ -648,9 +663,10 @@ def bound_text(
     still has a parent."""
     # A tree-reading driver's copy, taken before the render writes the tree in place.
     copy = tree.copy() if style.tree else None
-    binding = _Binding(style, values, dialect)
+    owned = tree.parent is None
+    binding = _Binding(style, values, dialect, owned=owned)
     holder = _generator(binding, identify, tree)
-    text = _statement_text(holder, tree, copy=tree.parent is not None)
+    text = _statement_text(holder, tree, copy=not owned)
     if style.positional:
         text, ordered = binding.resolved(text, 0)
         if values and not ordered and style.literal is None:
