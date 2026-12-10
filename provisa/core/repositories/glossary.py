@@ -29,7 +29,7 @@ both (``core.glossary.agent_view``).
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
 from provisa.core.class_identifiers import projected_keys, table_identifiers
-from provisa.core.column_lineage import traced_columns
+from provisa.core.column_lineage import reading_tables, traced_columns
 from provisa.core.ontology_exclusion import (
     excluded_columns,
     table_tagged,
@@ -42,6 +42,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
@@ -1066,6 +1067,21 @@ async def sync_table_refs(
     domain: str,
     table_context: str | None = None,
 ) -> None:
+    """Reconcile one table's refs with its current column set (:func:`_sync_refs`), then resync
+    every table whose definition reads it (:func:`_resync_readers`), in the caller's
+    transaction."""
+    await _sync_refs(conn, table_id, columns, domain=domain, table_context=table_context)
+    await _resync_readers(conn, table_id)
+
+
+async def _sync_refs(
+    conn: "Connection",
+    table_id: int,
+    columns: "list[tuple[str, str]]",
+    *,
+    domain: str,
+    table_context: str | None = None,
+) -> None:
     """Reconcile one table's refs with its current column set, in the caller's transaction.
 
     ``columns`` pairs each column's physical name -- the ref's identity, which is what a query
@@ -1123,8 +1139,22 @@ async def sync_table_refs(
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
     lineage = await lineage_terms(conn, table_id) if columns else {}
+    proposed_class = False
     if lineage:
         columns = [c for c in columns if c[0] in lineage]
+        # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
+        # proposed its own draft Class then; traced now, it proposes nothing new, so a draft only
+        # it grounds is withdrawn and settles with the refs it leaves. A Class another table
+        # grounds too (its concept's, which it joined) stays.
+        held_class = await _class_term_of(conn, table_id)
+        if held_class is not None and await _derived_here_only(conn, table_id, held_class):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
+            proposed_class = True
     current = {physical for physical, _ in columns}
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1137,7 +1167,11 @@ async def sync_table_refs(
     orphaned = {existing[c] for c in departed} | withdrawn
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
-    if await _class_term_of(conn, table_id) is None and table_context is not None:
+    if (
+        not proposed_class
+        and await _class_term_of(conn, table_id) is None
+        and table_context is not None
+    ):
         if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = {**await _class_targets(conn, table_id), **lineage}
@@ -1186,7 +1220,36 @@ async def sync_table_refs(
 
 async def resync_table_refs(conn: "Connection", table_id: int) -> None:
     """Reconcile the table's refs from its stored columns, as its registration does -- for a
-    change to the table's ontology exclusion (REQ-1387), which moves no column."""
+    change to the table's ontology exclusion (REQ-1387), which moves no column -- then resync
+    every table whose definition reads it (:func:`_resync_readers`)."""
+    await _resync_refs(conn, table_id)
+    await _resync_readers(conn, table_id)
+
+
+async def _resync_readers(conn: "Connection", table_id: int) -> None:
+    """REQ-2141 (amended 2026-12-09, DERIVED BY LINEAGE: "a view or copy registered before its
+    source was grounded is resynced after the source syncs, so its refs move onto the source's
+    terms"): resync each table whose definition reads ``table_id``, and each reading one of those
+    (:func:`provisa.core.column_lineage.reading_tables`), once each, every table after the tables
+    it reads -- a view of a view takes its refs from the view's refs as they now stand."""
+    reads: dict[int, set[int]] = {}
+    pending = [table_id]
+    while pending:
+        read = pending.pop()
+        for reader in await reading_tables(conn, read):
+            if reader == table_id:
+                continue
+            if reader not in reads:
+                reads[reader] = set()
+                pending.append(reader)
+            reads[reader].add(read)
+    order = TopologicalSorter({t: r - {table_id} for t, r in reads.items()})
+    for reader in order.static_order():
+        await _resync_refs(conn, reader)
+
+
+async def _resync_refs(conn: "Connection", table_id: int) -> None:
+    """Reconcile the table's refs from its stored columns (:func:`_sync_refs`)."""
     row = (
         await conn.execute_core(
             select(
@@ -1210,7 +1273,7 @@ async def resync_table_refs(conn: "Connection", table_id: int) -> None:
             .order_by(table_columns.c.id)
         )
     ).fetchall()
-    await sync_table_refs(
+    await _sync_refs(
         conn,
         table_id,
         [(c.column_name, c.alias or c.column_name) for c in stored],
@@ -3443,6 +3506,29 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
         )
     ).fetchall()
     return {r.id for r in rows}
+
+
+async def _derived_here_only(conn: "Connection", table_id: int, term_id: int) -> bool:
+    """Whether ``term_id`` is a draft Class the sync derived for ``table_id`` from its own columns:
+    it grounds no other table and holds refs of this table's only (the key refs it derived them
+    for). The table's own proposal (REQ-2141), not a Class it joined -- a traced table's refs are
+    on its source's terms, so one it joined holds none of them -- nor one a person declared."""
+    derived = (
+        await conn.execute_core(
+            select(registered_tables.c.class_term_derived).where(registered_tables.c.id == table_id)
+        )
+    ).scalar_one()
+    if not derived or await _term_table_ids(conn, term_id) != {table_id}:
+        return False
+    holders = {
+        r.table_id
+        for r in (
+            await conn.execute_core(
+                select(glossary_term_refs.c.table_id).where(glossary_term_refs.c.term_id == term_id)
+            )
+        ).fetchall()
+    }
+    return holders == {table_id}
 
 
 async def _non_key_refs(
