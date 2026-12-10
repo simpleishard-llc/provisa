@@ -10,8 +10,8 @@
 
 """REQ-413 (amended 2026-11-30): the key value overlap measure reads a whole-number parent whose
 values are unique and fill nearly all of their range as a serial key. Any column of small whole
-numbers is found among a serial parent's 1..N, so for a serial parent a high share found does not
-admit a band pair on overlap alone; a low share still rules a pair out, serial parent or not. The
+numbers is found among a serial parent's 1..N. A low share rules a pair out, serial parent or not
+(REQ-413, amended 2026-12-10, which supersedes the serial-parent cap on admission). The
 measure also counts the child's distinct values beyond the parent's greatest and the child's
 distinct values among its rows read, and Jev's informed re-score is shown all of it (REQ-1789)."""
 
@@ -24,7 +24,7 @@ from dataclasses import replace
 
 from provisa.discovery import rescoring
 from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, type_groups
-from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring
+from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring, hybrid
 from provisa.discovery.direction import Proposal, from_answer, turned
 from provisa.discovery.measure import SERIAL_DENSITY, Measurer
 from provisa.discovery.proposals import BELOW_THRESHOLD
@@ -85,7 +85,9 @@ def _measurer(child: list[int], parent: list[int]) -> Measurer:
 async def _judged(child: list[int], parent: list[int], confidence: float = 0.45):
     measurer = _measurer(child, parent)
     tally = Tally(total=1, threshold=THRESHOLD)
-    out = await judged([_band(confidence)], [], KeyValues(measurer.all, CUTOFF), None, tally)
+    out = await judged(
+        [_band(confidence)], [], KeyValues(measurer.all, CUTOFF, only=False), None, tally
+    )
     return out, tally
 
 
@@ -96,14 +98,14 @@ def _left(tally: Tally) -> list[str | None]:
 async def test_a_serial_parent_is_read_as_one():
     got = await _measurer(CODES, SERIAL).measured(_band())
     assert got.measure is not None
-    assert got.measure.target.serial is True and got.measure.parent_serial is True
+    assert got.measure.target.serial is True
     assert got.measure.source.serial is False
 
 
 async def test_a_unique_parent_that_does_not_fill_its_range_is_not_serial():
     got = await _measurer(CODES, SPARSE).measured(_band())
     assert got.measure is not None and got.measure.target.distinct is True
-    assert got.measure.target.serial is False and got.measure.parent_serial is False
+    assert got.measure.target.serial is False
 
 
 async def test_a_parent_with_gaps_is_serial_down_to_the_density_bound():
@@ -111,11 +113,11 @@ async def test_a_parent_with_gaps_is_serial_down_to_the_density_bound():
     gapped = [v for v in SERIAL if v % 10]
     assert len(gapped) / 500 >= SERIAL_DENSITY
     got = await _measurer(CODES, gapped).measured(_band())
-    assert got.measure is not None and got.measure.parent_serial is True
+    assert got.measure is not None and got.measure.target.serial is True
     # Every fifth deleted fills 0.8: not serial.
     thinner = [v for v in SERIAL if v % 5]
     got = await _measurer(CODES, thinner).measured(_band())
-    assert got.measure is not None and got.measure.parent_serial is False
+    assert got.measure is not None and got.measure.target.serial is False
 
 
 async def test_a_text_parent_is_never_serial():
@@ -128,27 +130,26 @@ async def test_a_text_parent_is_never_serial():
     )
     measurer = Measurer(reader, tables, decided=frozenset(), bound=10_000, scoring=SCORING)
     got = await measurer.measured(_band())
-    assert got.measure is not None and got.measure.parent_serial is False
+    assert got.measure is not None and got.measure.target.serial is False
     assert got.measure.source_beyond_target is None
 
 
-async def test_a_coincidental_small_integer_child_of_a_serial_parent_is_not_admitted_on_overlap():
+async def test_a_small_integer_child_of_a_serial_parent_is_kept_on_its_score_unticked():
+    # REQ-413 (amended 2026-12-10; supersedes the serial-parent cap of 2026-11-30): the key match
+    # enters the Score with the model's confidence, which keeps the pair under the threshold.
     out, tally = await _judged(CODES, SERIAL)
-    assert out == []
-    assert _left(tally) == [BELOW_THRESHOLD]
+    [p] = out
+    assert p.score == KEY_SCORE and p.rank == hybrid(KEY_SCORE, 0.45, None) < THRESHOLD
     [band] = tally.band
-    # Every code is found among the ids: the key match is full, yet admission stays at the
-    # model's confidence.
-    left = tally.left_out[0].proposal
-    assert left is not None and left.score == KEY_SCORE
-    assert (band["decided_by"], band["score"], band["admitted"]) == (BY_MEASURE, 0.45, False)
+    assert (band["decided_by"], band["score"], band["admitted"]) == (BY_MEASURE, p.rank, True)
 
 
 async def test_a_contained_child_of_a_non_serial_key_is_still_admitted():
     child = [SPARSE[i % 50] for i in range(400)]
     out, tally = await _judged(child, SPARSE)
     assert [p.edge for p in out] == [(1, "ref", 2, "id")]
-    assert tally.band[0]["score"] == KEY_SCORE and tally.band[0]["admitted"] is True
+    assert out[0].score == KEY_SCORE and tally.band[0]["score"] == hybrid(KEY_SCORE, 0.45, None)
+    assert tally.band[0]["admitted"] is True
 
 
 async def test_a_low_share_rules_the_pair_out_whatever_the_parent():

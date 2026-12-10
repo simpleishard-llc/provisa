@@ -1,7 +1,7 @@
 {
   "discoverResult": {
     "scopeKinds": "Recherché : {{kinds}}.",
-    "keyValues": "Recouvrement des valeurs de clé : les paires que le modèle a notées de {{cutoff}} % à moins de {{threshold}} % ont été mesurées sur au plus {{size}} valeurs distinctes par colonne. {{measured}} mesurées, {{admitted}} admises sur des valeurs de clé concordantes.",
+    "keyValues": "Recouvrement des valeurs de clé : les paires notées {{cutoff}} % ou plus ont été mesurées sur au plus {{size}} valeurs distinctes par colonne. {{measured}} mesurées, {{admitted}} conservées avec un score qui compte leur correspondance de clés.",
     "scopeSource": "Source : {{count}} table de {{domains}}.",
     "scopeSource_many": "Source : {{count}} de tables de {{domains}}.",
     "scopeSource_other": "Source : {{count}} tables de {{domains}}.",

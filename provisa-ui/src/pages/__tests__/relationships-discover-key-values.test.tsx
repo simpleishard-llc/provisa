@@ -162,7 +162,7 @@ describe("Discovery dialog: Key value overlap", () => {
     expect(sampleSize()?.value).toBe("10,000");
   });
 
-  it("a suggestion admitted on its measure says it was admitted on matching key values", async () => {
+  it("a suggestion kept on its measure says its key match counts in its Score", async () => {
     runMock.mockResolvedValue(runOf({ status: "done", report: REPORT }));
     proposalsMock.mockResolvedValue({
       proposals: [proposal({ confidence: 0.45, score: 0.95, admitted_on_key_values: true })],
@@ -174,7 +174,7 @@ describe("Discovery dialog: Key value overlap", () => {
     fireEvent.click(runButton());
     const row = await screen.findByTestId("proposal-501", {}, SLOW);
     expect(row).toHaveTextContent(
-      "Admitted on key values matching in the data; the measure is shown beside the model's confidence.",
+      "Measured on its data: its key match counts in its Score beside the model's confidence.",
     );
   });
 });

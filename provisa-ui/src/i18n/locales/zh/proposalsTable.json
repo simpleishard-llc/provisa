@@ -63,7 +63,7 @@
     "dimensionJoined": "接受后，两列都会关联到共享维度 {{name}}。",
     "through": "经由 {{table}}。",
     "twoDimensions": "其列已关联到两个不同的共享维度，因此无法接受。",
-    "admittedOnKeyValues": "因数据中键值匹配而采纳；测量结果显示在模型置信度旁边。",
+    "admittedOnKeyValues": "已基于其数据测量：其键匹配与模型置信度一起计入评分。",
     "likelyCoincidence": "可能只是巧合：两列都是各自表的代理 ID，且模型未提出这对列，因此默认不勾选。",
     "keyMatchOnly": "仅凭键匹配得分，因此默认不勾选。",
     "hiddenByFilter_one": "筛选器隐藏了 {{count}} 行。",

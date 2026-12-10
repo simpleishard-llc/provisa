@@ -64,7 +64,7 @@
     "dimensionJoined": "Al aceptarla, ambas columnas se unen a la dimensión compartida {{name}}.",
     "through": "A través de {{table}}.",
     "twoDimensions": "Sus columnas ya se unen a dos dimensiones compartidas distintas, así que no se puede aceptar.",
-    "admittedOnKeyValues": "Admitido porque los valores clave coinciden en los datos; la medida se muestra junto a la confianza del modelo.",
+    "admittedOnKeyValues": "Medido con sus datos: su coincidencia de claves cuenta en su puntuación junto a la confianza del modelo.",
     "likelyCoincidence": "Probablemente una coincidencia casual: ambas columnas son los identificadores sustitutos de sus propias tablas y el modelo no propuso el par, así que no empieza marcada.",
     "keyMatchOnly": "Puntuada solo por su coincidencia de claves, así que no empieza marcada.",
     "hiddenByFilter_one": "El filtro oculta {{count}} fila.",

@@ -63,7 +63,7 @@
     "dimensionJoined": "Accepteren koppelt beide kolommen aan de gedeelde dimensie {{name}}.",
     "through": "Via {{table}}.",
     "twoDimensions": "De kolommen zijn al gekoppeld aan twee verschillende gedeelde dimensies, dus deze kan niet worden geaccepteerd.",
-    "admittedOnKeyValues": "Toegelaten omdat de sleutelwaarden in de gegevens overeenkomen; de meting staat naast de betrouwbaarheid van het model.",
+    "admittedOnKeyValues": "Op zijn gegevens gemeten: de sleutelovereenkomst telt mee in de score naast de betrouwbaarheid van het model.",
     "likelyCoincidence": "Waarschijnlijk toeval: beide kolommen zijn de surrogaat-id's van hun eigen tabellen en het model stelde het paar niet voor, dus begint het niet aangevinkt.",
     "keyMatchOnly": "Alleen op de sleutelovereenkomst gescoord, dus begint het niet aangevinkt.",
     "hiddenByFilter_one": "{{count}} rij wordt verborgen door het filter.",
