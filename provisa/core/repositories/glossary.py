@@ -925,8 +925,12 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
-    # (dim_pet the "pet" of pets), and is left with none otherwise.
-    if held is None and await lineage_terms(conn, table_id):
+    # (dim_pet the "pet" of pets), and is left with none otherwise. A term of the concept's name
+    # that grounds no other table is no Class to join (amended 2026-12-09: a view registered
+    # before its source proposed "customer region" for its own id column).
+    if await lineage_terms(conn, table_id) and (
+        held is None or not await _term_table_ids(conn, held) - {table_id}
+    ):
         return None
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)
@@ -1139,7 +1143,6 @@ async def _sync_refs(
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
     lineage = await lineage_terms(conn, table_id) if columns else {}
-    proposed_class = False
     if lineage:
         columns = [c for c in columns if c[0] in lineage]
         # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
@@ -1154,7 +1157,6 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
-            proposed_class = True
     current = {physical for physical, _ in columns}
     departed = [c for c in existing if c not in current]
     if departed:
@@ -1167,11 +1169,7 @@ async def _sync_refs(
     orphaned = {existing[c] for c in departed} | withdrawn
     # REQ-2141 (TABLE PROPOSALS, KEYS ON THE CLASS): the table's Class term -- its grounding, or a
     # draft derived now from its concept -- and the key columns whose refs belong on a Class.
-    if (
-        not proposed_class
-        and await _class_term_of(conn, table_id) is None
-        and table_context is not None
-    ):
+    if await _class_term_of(conn, table_id) is None and table_context is not None:
         if await table_key(conn, table_id):
             await _derive_class(conn, table_id, table_concept(table_context), domain)
     targets = {**await _class_targets(conn, table_id), **lineage}
@@ -3509,10 +3507,10 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
 
 
 async def _derived_here_only(conn: "Connection", table_id: int, term_id: int) -> bool:
-    """Whether ``term_id`` is a draft Class the sync derived for ``table_id`` from its own columns:
-    it grounds no other table and holds refs of this table's only (the key refs it derived them
-    for). The table's own proposal (REQ-2141), not a Class it joined -- a traced table's refs are
-    on its source's terms, so one it joined holds none of them -- nor one a person declared."""
+    """Whether ``term_id`` is a draft Class the sync derived for ``table_id`` alone: it grounds no
+    other table and holds no other table's ref. The table's own proposal (REQ-2141), not one a
+    person declared nor its concept's Class it joined (:func:`_derive_class` joins only a Class
+    grounding another table)."""
     derived = (
         await conn.execute_core(
             select(registered_tables.c.class_term_derived).where(registered_tables.c.id == table_id)
@@ -3528,7 +3526,7 @@ async def _derived_here_only(conn: "Connection", table_id: int, term_id: int) ->
             )
         ).fetchall()
     }
-    return holders == {table_id}
+    return holders <= {table_id}
 
 
 async def _non_key_refs(
