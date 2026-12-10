@@ -4,7 +4,7 @@ Provisa 可以將現有的 Hasura 中繼資料轉換為 Provisa 的 `config.yaml
 
 ## 互動式匯入（管理介面 → Import Hasura Config） {: #interactive-import-admin-import-hasura-config }
 
-管理介面運行相同的轉換器，因此匯入不需要 shell 存取權限，也不需要往返設定檔。此操作需要 `org_settings` 權限；匯入結果會套用至目前工作階段所處理的組織。
+管理介面運行相同的轉換器，因此匯入不需要 shell 存取權限，也不需要往返設定檔。此操作需要 `org_settings` 權限，而匯入結果會套用至目前工作階段所處理的組織。
 
 1. **上載。** 選擇一個 zip 壓縮的 Hasura v2 中繼資料目錄、一個 zip 壓縮的 DDN 專案、一份整合的中繼資料匯出檔（`.yaml`/`.json`，包括中繼資料 API 傳回的 `{resource_version, metadata}` 封裝格式），或單一 `.hml` 檔案。除非上載內容含糊不清，否則請保留 *Detect automatically*（自動偵測）設定。
 2. **對應網域**（可選）。每一組對應會將一個 v2 結構描述或一個 DDN 子圖 (subgraph) 對應到一個 Provisa 網域；未對應的項目會保留其原有名稱。
@@ -92,11 +92,11 @@ python -m provisa.hasura_v2 ./metadata -o config.yaml
 | 自訂欄位名（`column_config`，或較舊的 `custom_column_names`） | 原樣帶過來 | 欄位的 `alias`。 |
 | `select` 之外的根欄位名（`select_by_pk`、`select_aggregate`、`insert` 等） | 對應 | 按名稱報告。Provisa 把一張資料表作為一個欄位提供：按鍵讀取是對它的篩選，聚合是它的 `_aggregate` 欄位，寫入是它的變更。請確認應用程式的查詢採用這種形態。 |
 | Object 和 array relationship | 原樣帶過來 | 一個已批准的關係（object 對應 `many-to-one`，array 對應 `one-to-many`），其 GraphQL 欄位是 Hasura relationship 的名稱。不同的情形見下文。 |
-| select 權限 | 原樣帶過來 | 欄位權限（`visible_to`）和一條行規則。帶工作階段變數的項（`X-Hasura-User-Id`）變為 `current_setting('provisa.hasura_user_id')`，請求在查詢時根據身分的 claims 或成員的屬性綁定它。Hasura 工作階段變數保留自己的名稱；`provisa.user_id` 仍是已登入的身分。 |
+| select 權限 | 原樣帶過來 | 欄位限制（`visible_to`）和一條行規則。帶工作階段變數的項（`X-Hasura-User-Id`）變為 `current_setting('provisa.hasura_user_id')`，請求在查詢時根據身分的 claims 或成員的屬性綁定它。Hasura 工作階段變數保留自己的名稱；`provisa.user_id` 仍是已登入的身分。 |
 | 穿過 relationship 的行規則 | 原樣帶過來 | 對關聯資料表的 `EXISTS` 子查詢。 |
-| insert、update 和 delete 權限 | 原樣帶過來 | 資料表上的寫入授權：每個角色和操作一條。`columns` 成為授權的欄位，`filter` 成為其 `rows`，`check` 成為其 `check`，`set` 成為其預設。 |
-| 繼承自一個角色的角色 | 原樣帶過來 | 該角色作為 `parent_role_id`。 |
-| 繼承自多個角色的角色 | 對應 | 持有它們授權聯集的角色，聯集被明確寫出：Provisa 角色只有一個父角色。 |
+| insert、update 和 delete 權限 | 原樣帶過來 | 資料表上的寫入限制，每個角色和操作一條。`columns` 成為授權的欄位，`filter` 成為其 `rows`，`check` 成為其 `check`，`set` 成為其預設。 |
+| 繼承自一個角色的角色 | 原樣帶過來 | 該角色在 `parents` 中。 |
+| 繼承自多個角色的角色 | 對應 | 持有它們授權聯集的角色，聯集被明確寫出，因為 Provisa 角色只有一個父角色。 |
 | Computed field | 重做 | 基於該資料表的檢視中的一個欄位。 |
 | 已追蹤的函式 | 原樣帶過來 | 一個指令；見下文。否則重做。 |
 | Action | 對應 | 呼叫 action 處理程式的指令。 |
@@ -111,7 +111,7 @@ relationship 的情形：
 - **多個欄位對。** Provisa 關係只在一個欄位對上連接。在多個欄位對上連接的 relationship 會被警告且不會建立，但穿過它的行規則會被帶過來。
 - **僅外鍵欄位。** 以 `foreign_key_constraint_on: artist_id` 宣告的 object relationship 在匯出中不指明目標。轉換器透過反向的 array relationship 解析它，沒有時發出警告。
 
-寫入授權詳情：
+寫入限制詳情：
 
 - 空的 `filter` 或 `check` 表示所有行，寫作 `TRUE`。
 - 屬於工作階段變數的 `set` 值（`X-Hasura-User-Id`）成為對應工作階段變數的 `session` 預設（`X-Hasura-User-Id` 成為 `hasura_user_id`）。其他任何值成為 `literal` 預設。預設欄位不會同時出現在授權的欄位中。
@@ -121,15 +121,15 @@ relationship 的情形：
 指令詳情：
 
 - **已追蹤的函式。** 匯出指明函式及呼叫它的角色，但不包含它的參數和返回內容。預覽從資料庫的目錄讀取這兩者，並註冊一個帶有所發現簽章的指令。數據來源無法到達、不是 PostgreSQL，或函式缺失、被多載，或返回匯入未註冊的資料表的行時，該函式轉入重做。命令列轉換器從不連接資料庫，因此它發現的每個已追蹤函式都轉入重做。
-- **Action。** 指令以 `POST` 呼叫 action 的處理程式。處理程式 URL 中的 `{{VAR}}` 寫作 `${env:VAR}`，在指令被呼叫時解析。指令對 action 權限所指名的角色可見；未指名任何角色時只對 `org_admin` 可見。非同步 action 會被警告：其指令等待處理程式的回應。匯出不含其欄位的返回類型會被警告。
-- **Event 觸發器。** 觸發器在資料表的每次變更時觸發，每批變更一次，並發送資料表和已變更的行。它不會按行帶著舊值和新值觸發。監聽少於全部三種操作的 Hasura 觸發器會被警告，因為 Provisa 觸發器對所有操作觸發。重試不會被帶過來：帶 `num_retries` 的 Hasura 觸發器會被警告，因為 Provisa 觸發器只呼叫一次。如果漏掉一次呼叫會有影響，請在處理程式中重試。
+- **Action。** 指令以 `POST` 呼叫 action 的處理程式。處理程式 URL 中的 `{{VAR}}` 寫作 `${env:VAR}`，在指令被呼叫時解析。指令對 action 權限所指名的角色可見；未指名任何角色時只對 `org_admin` 可見。非同步 action 會被警告，因為其指令等待處理程式的回應。匯出不含其欄位的返回類型會被警告。
+- **Event 觸發器。** 觸發器在資料表的每次變更時觸發，每批變更一次，並發送資料表和已變更的行。它不會按行帶著舊值和新值觸發。監聽少於全部三種操作的 Hasura 觸發器會被警告，因為 Provisa 觸發器對所有操作觸發。重試不會被帶過來。帶 `num_retries` 的 Hasura 觸發器會被警告，因為 Provisa 觸發器只呼叫一次。如果漏掉一次呼叫會有影響，請在處理程式中重試。
 - **Cron 觸發器。** cron 表達式、URL、payload 和 enabled 旗標會被帶過來。重試不會被帶過來，並以同樣方式警告。
 
 合併後的文件還包含轉換器沒有目標的部分：`query_collections`、`allowlist`、`rest_endpoints`、`network` 和 `opentelemetry`。出現其中任何一項時，報告會把它列在需重做的內容中。目錄讀取器從不開啟它們的檔案。
 
 ### 匯入分頁上的連線與網域 {: #connections-and-domains-on-the-import-tab }
 
-匯出明文寫出的連線按原樣轉換。當匯出從環境變數讀取資料庫 URL（`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`）時，變數的值不在匯出中，因此轉換不會猜測任何值。該數據來源會以空的連線欄位註冊，報告會要求重做：在匯入的數據來源設定中輸入該數據來源的 host、port、資料庫、使用者和密碼，然後再次轉換。只有你修改過的欄位會隨之傳遞，作為數據來源覆寫。網域行涵蓋上傳內容攜帶的每個 schema、subgraph 和 remote schema；每一行是對組織現有網域的選擇器，也接受鍵入的名稱，不匹配任何現有網域時標記為「新網域」。套用會合併到組織已有的內容中。
+匯出明文寫出的連線按原樣轉換。當匯出從環境變數讀取資料庫 URL（`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`）時，變數的值不在匯出中，因此轉換不會猜測任何值。該數據來源會以空的連線欄位註冊，報告會要求重做。在匯入的數據來源設定中輸入該數據來源的 host、port、資料庫、使用者和密碼，然後再次轉換。只有你修改過的欄位會隨之傳遞，作為數據來源覆寫。網域行涵蓋上傳內容攜帶的每個 schema、subgraph 和 remote schema；每一行是對組織現有網域的選擇器，也接受鍵入的名稱，不匹配任何現有網域時標記為「新網域」。套用會合併到組織已有的內容中。
 
 ### 類型在預覽時來自數據來源 {: #types-come-from-the-source-at-preview }
 
@@ -137,7 +137,7 @@ Hasura 匯出為欄位命名但不附類型，而沒有權限的已追蹤資料�
 
 ### 限制 {: #limitations }
 
-- **Computed field** 需手動重做：匯出指明了資料庫函式但沒有定義它。把它新增為基於該資料表的檢視中的一個欄位，或在應用程式中計算。
+- **Computed field** 需手動重做，因為匯出指明了資料庫函式但沒有定義它。把它新增為基於該資料表的檢視中的一個欄位，或在應用程式中計算。
 - **Remote schema** 根據角色權限 SDL 落地為資料表。沒有權限的 remote schema 不會落地任何內容，因為匯出沒有其他關於其形態的陳述。
 - **已追蹤的函式** 需要在預覽時存取資料庫來讀取其簽章；離線時，在 Commands 頁面重做。
 - **event 和 cron 觸發器的重試** 不會被帶過來。

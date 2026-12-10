@@ -18,11 +18,11 @@ Authorization: Bearer <token>
 
 | 路由 | 作用 |
 | ------- | -------- |
-| `POST /auth/tokens` | 為呼叫者鑄造一個權杖。主體：`name`，選填 `role_id`、`scopes`、`expires_in_days`（1–366）。回應是該密鑰唯一現身之處 |
+| `POST /auth/tokens` | 為呼叫者鑄造一個權杖。主體：`name`、`scopes`（權杖可以代為行事的角色，至少一個），選填 `expires_in_days`（1–366）。回應是該密鑰唯一現身之處 |
 | `GET /auth/tokens` | 呼叫者在此組織中的有效權杖——顯示前綴、名稱、生命週期時間戳記，以及撤銷時用來指認權杖的雜湊值。絕不是可用的憑證 |
 | `DELETE /auth/tokens/{token_hash}` | 撤銷呼叫者的一個權杖。權杖不屬於他或已撤銷時回 404 |
 
-省略 `role_id` 會讓權杖解析到其擁有者所持有的任何角色；指名一個則把權杖收窄到低於其擁有者。撤銷也會隱含發生：移除某使用者的組織成員資格，即撤銷他在該組織的各個權杖。憑證本身見 [安全模型](security.md#personal-access-tokens)。
+權杖的 `scopes` 是角色名稱。每一個都必須是簽發時你所持有的角色；你不持有的 scope 會被拒絕並記錄為安全事件，沒有 scope 的權杖不會被簽發。權杖在每個協定上都只以你仍然持有的 scope 行事：它絕不會到達你的其他角色，而你失去其角色的 scope 會停止運作。撤銷也會隱含發生。移除某使用者的組織成員資格，即撤銷他在該組織的各個權杖。憑證本身見[安全模型](security.md#personal-access-tokens)。
 
 ## 各項能力 {: #capabilities }
 
@@ -68,6 +68,23 @@ AI 模型分配、嵌入與向量模型登錄表以及 NL 速率限制從下一�
 GET  /admin/ai-models
 PUT  /admin/ai-models
 ```
+
+**Hugging Face hub 位址。** `embedding.hub_endpoint` 指定本機嵌入模型下載所用的 Hugging Face hub。預設為 `https://huggingface.co`。在防火牆之後，請把它設為你網絡內的鏡像。它位於 Admin → Settings 的 Network and TLS 卡片上，你也可以用 `HF_ENDPOINT` 環境變數，或設定檔中的 `embedding.hub_endpoint` 來設定它：
+
+```yaml
+embedding:
+  hub_endpoint: https://hf-mirror.internal.example.com
+```
+
+在 Admin → Settings 中儲存的值優先於 `HF_ENDPOINT`，而 `HF_ENDPOINT` 又優先於設定檔。該設定在每次模型下載時讀取，所以更改會套用到下一次下載，無需重新啟動。已經下載並載入的模型，在伺服器運行期間不會再次擷取。
+
+**缺少程式庫的模型會令啟動停止。** 每個安裝都附帶 sentence-transformers，即 `huggingface` 嵌入模型所運行的程式庫。沒有它時，在 `vector_models` 中註冊 `huggingface` 模型的設定檔會令啟動停止，錯誤會指出該模型：
+
+```text
+The embedding model sentence-transformers/all-MiniLM-L6-v2 uses the huggingface provider, which needs the vector extra (module sentence_transformers is not installed): pip install 'provisa[vector]'.
+```
+
+請安裝它所指出的 extra，在 Linux 上加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，或從 `vector_models` 中移除該模型。無論模型是否啟用，這項檢查都會執行。
 
 管理介面的加密分頁會即時從加密註冊表推導出提供者清單；不可用的提供者會顯示出來，但無法選取。
 
@@ -146,17 +163,51 @@ mutation {
 
 `viaLabelSource` 指定對外名稱從哪裏來，Cypher 拿到的每種形式都是大寫加底線。`column` 使用 `viaTypeValue`（`BONDED_PAIR`），`table` 使用連接表自己的名稱（`PET_COMPANIONS`），`fixed` 使用宣告的 `alias`。這樣宣告的連接表是一條邊。Provisa 會把它從節點標籤中去掉，所以它永遠不會以節點標籤塊出現在圖介面中。
 
-### AI 關係探索 {: #ai-relationship-discovery }
+以代碼解析器關聯兩張表。代碼 `@query` 決定哪些資料列相符（參見[代碼解析器](code-sources.md#code-resolvers)）。Provisa 會保留相符結果的具體化檢視、經由它的一個聯結資料表關係（Cypher 的邊），以及往返於它的兩個普通關係（GraphQL 的層級），並把它們作為一個整體儲存、更改和停用：
 
-經 REST 請 Claude 提出外部索引鍵候選：
+```graphql
+mutation {
+  createCodeResolver(input: {
+    id: "store_regions"
+    resolver: "stores_in_regions"
+    sourceTable: "stores"
+    sourceColumn: "id"
+    sourceMatch: "store_id"
+    targetTable: "regions"
+    targetColumn: "id"
+    targetMatch: "region_id"
+  }) {
+    success
+    message
+  }
+}
+```
+
+`updateCodeResolver` 接受相同的輸入並更改該組。`retireCodeResolver(id: "store_regions")` 會停用該檢視及其三個關係。`codeResolvers` 列出服務中的各組。一組中的每個關係都在 `codeResolver` 中帶有其 id，而 `updateRelationship`、`deleteRelationship`、`updateTable`、`deleteTable` 和 `setTableDraft` 會拒絕屬於某一組的物件，並指出該組。
+
+### 關係探索 {: #relationship-discovery }
+
+關係頁面上的探索對話框會根據你的資料表欄位名稱和外部索引鍵宣告，找出結構性的聯結候選，然後按證據強度排序。可以對一個網域、一張資料表或整個範圍執行。
+
+一次執行會處理它在所選網域內找到的每一對欄位。每一對都會得到回答並評分。唯一被排除的，是已登記為關係的欄位對，以及先前執行中被標記為不要再推薦的欄位對。沒有其他規則會把某一對從結果中剔除。
+
+每一行顯示四個數字。Key match 是鍵值重疊度：一個欄位的相異值中，在另一個欄位中找到的比例。這個量度對每一對經由 Provisa 的存取管線執行一次受治理的查詢。你的角色的資料列規則、遮罩和塗銷都適用。只有「聯結須遵循已批准關係」這項檢查，對這些候選查詢被豁免，因為候選欄位對尚無關係。角色無法讀取其資料表的欄位對不會被評分並會說明原因；它不會中止其餘的執行。
+
+Confidence 是模型自己的評級，模型沒有指名該欄位對時為空。Jev 是 Jev 的重新評分，沒有設定 Jev 金鑰時為空。Score 是一對欄位所擁有的數字的幾何平均，因此模型或 Jev 給出的強烈否定會拉低很強的 key match。只有 Score 決定清單的排序，以及哪些行一開始就被勾選為接受。有兩類行一開始絕不會被勾選：僅憑 key match 評分的行，以及可能純屬巧合的行，即兩個欄位都是各自資料表的整數 id（`id` 或 `<table>_id`）、讀到的每個值都不重複，且模型沒有指名該欄位對。兩張 id 都從 1 開始遞增的資料表會以這種方式重疊，但它們之間並沒有任何關係。
+
+結果是一個標準清單。預設顯示 Score 為 10% 或以上的欄位對，每一欄（分數、基數、來源資料表、目標資料表和對應的欄位名稱）都有自己的篩選器。更改 Score 門檻或任何其他篩選器可以調整檢視。每一行顯示證據的發現；數據管家接受候選即可把它登記為關係，或拒絕它，使它不再出現在以後的執行中。
+
+**範圍。** 探索只在網域篩選器中目前選取的網域內進行。它檢查甚麼、提出甚麼，都限於這些網域。
+
+**API。** 開始一次執行：
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/relationships \
   -H "Content-Type: application/json" \
-  -d '{"scope": "domain", "domain_id": "sales"}'
+  -d '{"scope": "domain", "domain_id": "sales", "kinds": ["foreign_keys", "semantics"]}'
 ```
 
-傳回按信心度排序的外部索引鍵候選。接受某個候選：
+接受候選：
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/candidates/{id}/accept \
@@ -311,14 +362,22 @@ POST /admin/ossie/import
 
 ### 物件儲存 {: #object-storage }
 
-讀取或設定該組織的具體化儲存：
+組織管理員讀取組織的儲存用量：
 
 ```http
 GET  /admin/org-storage
-PUT  /admin/org-storage
 ```
 
-`GET` 回報該組織用掉了平台儲存配額的多少。`PUT` 註冊該組織自己的儲存 DSN（靜態加密；GET 絕不回傳）。一經設定，該組織的具體化便落在它自己的貯體中，不再計入平台配額。送出 `storage_url: null` 會清除設定，把該組織移回平台儲存區。
+`GET` 回報該組織用掉了平台儲存配額的多少。
+
+平台管理員為組織指派它自己的儲存：
+
+```http
+GET  /admin/platform/orgs/{org_id}/storage
+PUT  /admin/platform/orgs/{org_id}/storage
+```
+
+`PUT` 註冊該組織自己的儲存 DSN（靜態加密；GET 絕不回傳）。一經設定，該組織的具體化便落在它自己的貯體中，不再計入平台配額。送出 `storage_url: null` 會清除設定，把該組織移回平台儲存區。
 
 ### 組織加密 {: #org-encryption }
 
@@ -386,9 +445,98 @@ ORDER BY day DESC, query_count DESC;
 
 **刪除。** 垃圾桶圖示只對自訂報表出現。播種的管理檢視無法從此介面刪除。
 
+### 標籤的用途 {: #what-tags-are-for }
+
+標籤是你套用於資料表、欄位、數據來源、角色、列規則或其他物件的具名標記。它記錄該物件承擔甚麼義務、誰對它負責，以及它處於甚麼狀態。每個指派都可以帶有理由、引用的政策章節、到期日和參數。
+
+**臨時工作流程。** 工作流程標籤是一組有序的步驟，每個步驟帶有一名受派人。把標籤指派給物件，物件就停在第一步。受派人完成它，物件就移到下一步。各步驟記錄誰在何時採取了行動並附上備註，因此歷史就是該工作流程的審計軌跡。例如：一個 `pending-steward-review` 工作流程有兩個步驟，先 `open` 後 `reviewed`。把它套用於每張沒有網域擁有者的資料表。標籤報表顯示每張資料表目前所處的步驟，並標出逾期的資料表。
+
+**政策可追溯性。** 標籤的定義可以引用證明該標籤存在理由的資料庫文件章節，每個指派也可以引用該標籤為何屬於某個特定物件。當被引用章節的文字在引用之後改變時，該引用會被標記待覆核。例如：一個 `customer-data` 治理標籤，其定義引用你資料分類政策的第 2.1 節。把它指派給 `customers.email`。當第 2.1 節被修訂時，`meta.tag_citations` 會把該引用標記為 `drifted`，而 `meta.policy_coverage` 會列出屬於該政策條款的每個欄位和資料表。
+
+**開發狀態。** 標籤是可查詢的數據。詞彙表術語缺失的欄位上的 `needs-docs` 生命週期標籤，會與其他每個標籤指派一起顯示在 `tags_report` 中。你可以用 SQL 查詢它，向 Polly 詢問，或從 Cypher 瀏覽器中的資料表走到它。
+
+### 標籤報表 {: #tags-report }
+
+使用 `tags_report` 來監控工作流程進度、追蹤開發狀態，並找出缺少必需標籤或引用已偏移的物件。
+
+`tags_report` 為每個物件上的每個標籤各有一行。對於標籤所適用的種類的物件，每個缺少的必需標籤也各有一行。Polly 和 MCP 用戶端從元資料表 `meta.tag_instances` 讀取相同的資料列。該報表涵蓋有人指派的標籤、欄位從其詞彙表術語繼承的標籤、Provisa 從物件已註冊狀態推導出的標籤，以及其中每一個所引用的資料庫章節。它目前尚未顯示證明、關卡或每個標籤背後的人員，並且只顯示當前狀態。
+
+每一行帶有物件的種類、id、網域和擁有者。它的名稱來自上次模型建構的名稱表，對於該表沒有命名的種類（例如角色）則為空。這一行還帶有標籤的定義、該標籤是否為必需，以及其指派是否必須引用資料庫章節。被指派的行還有參數、理由、到期日、目的、覆核日期，以及誰在何時指派的。
+
+`via` 欄說明標籤是如何到達物件上的。`assigned` 表示有人放上去的。`inherited` 表示欄位的詞彙表術語帶有它。`derived` 表示 Provisa 從物件已註冊的狀態計算出它，如對 `fact` 所做的那樣。`missing` 標示物件缺少的必需標籤。
+
+Provisa 在每次你讀取報表時計算引用欄位和狀態，且不儲存其中任何一項。`citations_broken` 計算已不存在的被引用章節。`citations_drifted` 計算在被引用之後文字已改變的章節。標籤要求引用而指派沒有引用時，`citation_missing` 為 true。一旦到期日已過，`expired` 即為 true。帶有其中任何一項的行、`missing` 行，或其標籤定義引用了已改變章節的行，狀態為 `needs attention`，`status_reason` 會列出原因。其他每一行都是 `clean`。
+
+只有在標籤管理介面會向你顯示該指派時，你才會看到一行。資料表、欄位、關係、命令、數據產品或列規則上的標籤，需要物件所涉及的每個網域。數據來源上的標籤，如果數據來源指明了允許的網域，則需要其中一個。詞彙表術語或資料庫文件上的標籤，按該術語或文件的讀取方式來讀取。列規則上的標籤還需要 `access_config` 權利。角色上的標籤需要 `user_management`，除非該角色是你自己的。指標上的標籤需要該指標的角色清單指名你的角色。
+
+按 `base_tag_id` 分組可以看到每個標籤的品質，按 `domain_id` 或 `object_key` 分組則可以看到那裏有甚麼需要處理。
+
+### 資料庫文件的讀者 {: #readers-of-a-library-document }
+
+文件的讀者是閱讀它的網域。讀取其中某個網域的角色可以讀取該文件並加以運用。「整個組織」在清單中單獨成項。
+
+在文件的詳情頁上，讀者選擇器只提供你持有註冊資料表權利的網域。在那裏更改該集合並儲存，編輯會立即生效。
+
+需要該集合之外的網域？請選擇 **Request a change of readers**，並選出該文件應有的完整集合。請求會送到組織管理員，並出現在 Requests 頁面上。管理員批准後，新的集合會套用到同一份文件，文件保持原來的 id。
+
+### 標籤、資料庫章節與物件 {: #tags-library-sections-and-objects }
+
+查詢這四個檢視，可以追蹤哪些政策章節管轄哪些物件，並在文件被修訂之後找出哪些引用需要處理。
+
+四個 meta 資料表把參考資料庫連到模型。你可以像查詢任何其他 meta 資料表一樣，透過 SQL、GraphQL 或 Cypher 查詢它們，Polly 和 MCP 用戶端也以同樣方式讀取它們。
+
+`meta.library_documents` 每份資料庫文件有一行：它的標題、來源、狀態，以及閱讀它的網域。
+
+`meta.tag_citations` 對資料庫文件或章節的每次引用有一行。標籤的定義引用該處時，`citer` 為 `definition`；標籤對物件的指派引用該處時，`citer` 為 `assignment`。指派的行會像 `tag_instances` 一樣指名物件。`state` 為 `current`；章節文字在被引用之後改變時為 `drifted`；章節或文件已不存在時為 `broken`。對 `current` 以外的任何狀態，`needs_review` 都為 true。
+
+`meta.section_tags` 對文件或文件章節上的每個標籤有一行。標籤位於整份文件上時，`section_heading` 和 `section_page` 為空。這一行帶有該指派的理由、到期日、目的和覆核日期。
+
+`meta.policy_coverage` 對從文件或章節到物件的每條路徑有一行。`link` 欄說明路徑如何延伸：
+
+| `link` | 路徑 |
+|---|---|
+| `shared tag` | 該章節帶有物件也帶有的標籤。 |
+| `tag cites it` | 物件所帶標籤的定義引用該章節。 |
+| `assignment cites it` | 物件對標籤的指派引用該章節。 |
+
+每個覆蓋行都像 `tag_instances` 一樣，按種類、鍵、id、名稱、網域和資料表指名物件，`via` 說明標籤是如何到達物件上的。引用的路徑還在 `citation_state` 中帶有該引用的狀態。
+
+只有在你可以讀取某份文件的地方，你才會看到它以及有關它的任何行。指名物件的行，還需要你按標籤報表所用的規則讀取該物件上的標籤。對標籤定義的引用，只需要文件本身。
+
+找出與文件 12 相關的欄位：
+
+```sql
+SELECT DISTINCT object_name, column_key, link, section_heading
+FROM meta.policy_coverage
+WHERE document_id = 12 AND object_kind = 'column'
+ORDER BY object_name, column_key;
+```
+
+找出定義引用了已改變章節的標籤：
+
+```sql
+SELECT tag_id, document_title, section_heading, section_page, state
+FROM meta.tag_citations
+WHERE citer = 'definition' AND state <> 'current';
+```
+
+在 GraphQL 和 Cypher 中，文件可以到達其覆蓋行、章節標籤和引用，其中每一個又可以回到該文件。覆蓋行和引用還可以到達其 `tag_instances` 行、其標籤，以及該物件是或所屬的已註冊資料表和欄位。因此你可以從文件走到它的覆蓋範圍，再走到每個欄位。帶標籤的章節可以到達從它覆蓋的物件。資料表、欄位和標籤實例可以到達覆蓋它們的路徑。
+
+SQL 中的同一走法：
+
+```sql
+SELECT DISTINCT c.column_key, p.link
+FROM meta.library_documents d
+JOIN meta.policy_coverage p ON p.document_id = d.id
+JOIN meta.table_columns c ON c.column_key = p.column_key
+WHERE d.title = 'Privacy policy';
+```
+
 ## 表預覽 {: #table-preview }
 
-在表頁面展開任一表的資料行。**預覽**按鈕會開啟一個佔寬 90% 的強制回應視窗，顯示該表當下受治理的數據。
+在 Tables 頁面展開任一資料表的資料列。**Identity** 部分會為資料表所開放的每個查詢介面顯示一個連結，使用與數據產品的 Access 部分和關係詳情面板相同的圖示和元件。每個連結都會打開該介面的 Explore 編輯器，附帶一條針對該資料表、帶有列數上限、使用角色所見名稱、可直接執行的查詢。資料表未開放的介面不顯示連結。
+
+**Preview** 按鈕會打開一個 90% 寬度的強制回應視窗，顯示該資料表當下受治理的數據。
 
 以帶有必填路徑參數的 API 為底的表，在那些值填妥之前不允許預覽。首次查詢執行之前，會有一份行內表單收集每個必填參數；選填的查詢參數也出現在同一份表單中。
 

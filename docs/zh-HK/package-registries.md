@@ -1,6 +1,6 @@
 # 套件登錄庫
 
-Node 和 Python 資料來源會安裝自己的程式碼及其相依套件。**Admin → 套件登錄庫**決定它們從哪裏安裝：機構的 npm 登錄庫、PyPI 索引和 Git 主機。機構管理員只需填寫一次，機構內每次 Node 和 Python 安裝都會使用它們。公開 npm 登錄庫和公開 PyPI 毋須填寫。
+程式碼資料來源會安裝自己的程式碼及其相依套件。**Admin → 套件登錄庫**決定它們從哪裏安裝：機構的 npm 登錄庫、PyPI 索引、Go 模組代理伺服器和 Git 主機。機構管理員只需填寫一次，機構內每次 Node、Python 和 Go 安裝都會使用它們。公開 npm 登錄庫、公開 PyPI 和公開 Go 模組代理伺服器毋須填寫。
 
 每個欄位保存所輸入的內容：一個值，或 `${secret:npm_token}`、`${env:NPM_TOKEN}` 這類參照，每次安裝時在機構自己的保管庫中解析。解析不出任何內容的參照會中止安裝，並指出登錄庫和欄位。Provisa 從不寫入保管庫，也從不自擬機密名稱。參見[機密](secrets.md)。
 
@@ -28,6 +28,17 @@ Node 和 Python 資料來源會安裝自己的程式碼及其相依套件。**Ad
 | 憑證授權單位 (PEM) | 參見[私有憑證授權單位](#a-private-certificate-authority) |
 
 索引及其憑證只經安裝自己的環境傳給 uv，從不寫入檔案。
+
+## Go 模組代理伺服器 {: #go-module-proxies }
+
+| 欄位 | 內容 |
+|---|---|
+| 代理伺服器 URL | 代理伺服器的 GOPROXY 位址，例如 `https://artifactory.example.com/artifactory/api/go/go` |
+| 使用者：密碼 | go 指令登入時使用的使用者和密碼。沒有使用者的值會被拒絕 |
+| 每次安裝的預設代理伺服器 | 每個 Go 模組都透過這個代理伺服器擷取，而不是公開的 `proxy.golang.org`。每個機構一個 |
+| 憑證授權單位（PEM） | 參見[私有憑證授權單位](#a-private-certificate-authority) |
+
+每個模組都會對照程式碼的 `go.sum` 檢查，未被它涵蓋的模組會被拒絕；不會查詢任何校驗和資料庫。登入資料透過安裝自己的暫存目錄中的 `.netrc` 交給 go 指令，絕不會留在安裝內容之中。
 
 ## Git 主機 {: #git-hosts }
 
