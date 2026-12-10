@@ -79,7 +79,11 @@ function KindSelect({
   ];
   const labels = new Map(kinds.map((k) => [k.id, k.label]));
   return (
-    <FormField size="medium" help={t("groundingRoles.kindHelp")} docs="ontology/#identifier-kinds-and-foreign-keys">
+    <FormField
+      size="medium"
+      help={t("groundingRoles.kindHelp")}
+      docs="ontology/#identifier-kinds-and-foreign-keys"
+    >
       <Select
         label={t("groundingRoles.kindLabel")}
         placeholder={t("groundingRoles.kindPlaceholder")}
@@ -144,7 +148,11 @@ export function GroundingRolesFields({
         if (g.references !== null) {
           return (
             <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
-              <FormField size="long" help={t("groundingRoles.referencesHelp")} docs="ontology/#identifier-kinds-and-foreign-keys">
+              <FormField
+                size="long"
+                help={t("groundingRoles.referencesHelp")}
+                docs="ontology/#identifier-kinds-and-foreign-keys"
+              >
                 <TextInput
                   label={place}
                   value={t("groundingRoles.references", { ...g.references })}
@@ -157,6 +165,7 @@ export function GroundingRolesFields({
           );
         }
         const held = choices[key] ?? null;
+        const keyed = g.integer && g.key;
         const choice: GroundingRoleChoice | null = held === UNDECIDED ? null : held;
         const roleOptions = [
           ...rolesFor(g, kinds).map((r) => ({ value: r, label: t(`groundingRoles.role.${r}`) })),
@@ -165,11 +174,15 @@ export function GroundingRolesFields({
         ];
         return (
           <FieldGroup row key={key} data-testid={`${testPrefix}-grounding-${key}`}>
+            {/* Maintainer 2026-12-09 (REQ-2281): an explanation is behind the (?); what the column
+                is (its term, type and suggested role) stays under it. */}
             <FormField
               size="medium"
+              help={keyed ? t("groundingRoles.keyLocates") : undefined}
+              docs="ontology/#resolved-and-keyed-entities"
               hint={
-                g.integer && g.key
-                  ? t("groundingRoles.keyLocates")
+                keyed
+                  ? undefined
                   : t("groundingRoles.columnOf", {
                       term: g.term_name,
                       type: g.data_type ?? t("groundingRoles.typeUnknown"),
@@ -189,7 +202,11 @@ export function GroundingRolesFields({
                   v !== null &&
                   onChange(
                     key,
-                    v === NONE ? null : v === UNDECIDED ? UNDECIDED : choiceFor(g, v as GroundingRole),
+                    v === NONE
+                      ? null
+                      : v === UNDECIDED
+                        ? UNDECIDED
+                        : choiceFor(g, v as GroundingRole),
                   )
                 }
                 data-testid={`${testPrefix}-role-${key}`}
@@ -204,7 +221,11 @@ export function GroundingRolesFields({
               />
             )}
             {choice !== null && choice.role === "alias" && g.text_array && (
-              <FormField size="medium" help={t("groundingRoles.aliasListHelp")} docs="ontology/#alias-columns">
+              <FormField
+                size="medium"
+                help={t("groundingRoles.aliasListHelp")}
+                docs="ontology/#alias-columns"
+              >
                 <TextInput
                   label={t("groundingRoles.aliasReadAs")}
                   value={t("groundingRoles.aliasList")}
@@ -215,7 +236,11 @@ export function GroundingRolesFields({
               </FormField>
             )}
             {choice !== null && choice.role === "alias" && !g.text_array && (
-              <FormField size="short" help={t("groundingRoles.separatorHelp")} docs="ontology/#alias-columns">
+              <FormField
+                size="short"
+                help={t("groundingRoles.separatorHelp")}
+                docs="ontology/#alias-columns"
+              >
                 <TextInput
                   label={t("groundingRoles.separatorLabel")}
                   placeholder={t("groundingRoles.separatorPlaceholder")}

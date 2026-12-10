@@ -223,9 +223,6 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
 
   return (
     <>
-      <Text size="sm" c="dimmed" mt="md" mb="sm" data-testid="entities-intro">
-        {t("entitiesPage.intro")}
-      </Text>
       {error && <Alert color="red">{error}</Alert>}
       <SplitPane
         outOfList={detail.outOfList}

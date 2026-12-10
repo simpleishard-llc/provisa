@@ -81,8 +81,23 @@ describe("TextScanSettingsForm", () => {
     expect(screen.getByTestId("text-scan-resolve-person")).toHaveValue("");
     // An ignored type resolves against nothing.
     expect(screen.getByTestId("text-scan-resolve-law")).toBeDisabled();
-    expect(screen.getByText(/statistical model \(spaCy\)/)).toBeInTheDocument();
-    expect(screen.getByText(/Each type it detects is an entity of its own/)).toBeInTheDocument();
+    // Maintainer 2026-12-09 (REQ-2281): the section's explanation is behind the (?) beside its
+    // title, and each field's behind its own (?); none is prose on the page.
+    const intro = screen.getByRole("img", { name: /statistical model \(spaCy\)/ });
+    expect(intro.getAttribute("aria-label")).toMatch(
+      /Each type it detects is an entity of its own/,
+    );
+    expect(intro.closest(".panel-section__title")).toHaveTextContent("Entity types");
+    expect(screen.queryByText(/statistical model \(spaCy\)/)).toBeNull();
+    for (const help of [
+      "Add each name found, send new names to review, or ignore this type.",
+      "A mention matching one of this entity's rows links to it.",
+      "Where the statistical model runs.",
+      "Texts scanned afresh per cycle.",
+    ]) {
+      expect(screen.getAllByRole("img", { name: help }).length).toBeGreaterThan(0);
+      expect(screen.queryByText(help)).toBeNull();
+    }
     // Every handling is offered.
     const options = await optionsOf(org);
     expect(options.getAllByRole("option", { hidden: true }).map((o) => o.textContent)).toEqual([

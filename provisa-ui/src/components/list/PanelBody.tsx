@@ -16,6 +16,8 @@
 // FormLayout's, whose row gap is the same group token.
 
 import type { HTMLAttributes, ReactNode } from "react";
+import type { DocsTarget } from "../docsTarget";
+import { LabelWithHelp } from "../form/FormLayout";
 
 function classes(...names: (string | undefined)[]): string {
   return names.filter(Boolean).join(" ");
@@ -45,21 +47,33 @@ export function PanelStrip({ className, children, ...rest }: HTMLAttributes<HTML
 /**
  * A titled part of a body: its title, what it is about under it, then its content, each at the
  * rhythm's spacing. A section's content is laid out as a body's own (fields, groups, lists).
+ *
+ * `help` puts the section's explanation behind a (?) beside its title (FieldHelp), linked to the
+ * docs section that explains it, instead of as prose under the title (maintainer 2026-12-09,
+ * REQ-2281: the Entities page's explanations live in its helpers).
  */
 export function PanelSection({
   title,
   description,
+  help,
   className,
   children,
   ...rest
 }: Omit<HTMLAttributes<HTMLElement>, "title"> & {
   title: ReactNode;
   description?: ReactNode;
+  help?: { text: string; docs: DocsTarget };
 }) {
   return (
     <section {...rest} className={classes("panel-body", "panel-section", className)}>
       <div className="panel-section__head">
-        <div className="panel-section__title">{title}</div>
+        <div className="panel-section__title">
+          {help === undefined ? (
+            title
+          ) : (
+            <LabelWithHelp label={title} help={help.text} docs={help.docs} />
+          )}
+        </div>
         {description != null && <div className="panel-section__description">{description}</div>}
       </div>
       {children}
