@@ -1,9 +1,9 @@
 # CLI 参考 {: #cli-reference }
 
-`provisa` 命令是通过 pip 安装的嵌入式层级的唯一入口。它启动运行时、管理许可证、触发元数据发布、部署模型并控制维护横幅。你不需要 Docker、Node 或任何外部服务。
+`provisa` 命令是通过 pip 安装的嵌入式层级的唯一入口。它启动运行时、管理许可证、触发元数据发布、部署模型、查询任何入口并控制维护横幅。你不需要 Docker、Node 或任何外部服务。
 
 Provisa 已发布在 PyPI 上。使用 `embedded` extra 安装它，该 extra 还会引入离线 DuckDB 扩展
-和嵌入式 PostgreSQL 控制平面：
+和嵌入式 PostgreSQL 模型存储：
 
 ```bash
 pip install 'provisa[embedded]'
@@ -60,9 +60,13 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-接受这些标志的子命令：`metadata export`、每个 `env` 子命令（`list`、`show`、
-`create`、`delete`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、
-`maintenance on`、`maintenance off`、`maintenance status`。
+接受这些标志的子命令：`api`、`query`、`explain`、`metadata export`、每个 `env` 子命令（`list`、`show`、`create`、`delete`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、`maintenance on`、`maintenance off`、`maintenance status`。
+
+---
+
+## start-ui-install.sh --faulthandler {: #start-ui-installsh-faulthandler }
+
+`./start-ui-install.sh --faulthandler` 会以 `PYTHONFAULTHANDLER=1` 运行后端，并在后端进程及其重载子进程中注册 `SIGUSR1`。当后端挂起时，`kill -USR1 <pid>` 会把每个线程的堆栈写入后端日志（日志目录中的 `backend.log`），而进程继续运行。启动时，脚本会打印后端 pid 和该命令。重载子进程启动时会把自己的 pid 打印到日志中。不带该标志时没有任何变化。它可与其他标志组合，例如 `--demo --faulthandler`。
 
 ---
 
@@ -79,13 +83,15 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 
 | 标志 | 默认值 | 说明 |
 | --- | --- | --- |
-| `--demo` | 关闭 | 加载内置演示——通过嵌入式 SQLite 提供的 pet-store 和 shelter 示例域 |
+| `--demo` | 关闭 | 加载内置演示，带有通过嵌入式 SQLite 提供的 pet-store 和 shelter 示例域 |
 | `--host` | `127.0.0.1` | 两个服务器的绑定地址 |
 | `--api-port` | `8000` | API 服务器端口 |
 | `--ui-port` | `3000` | UI 静态/代理服务器端口 |
 | `--no-browser` | 关闭 | UI 就绪时跳过打开浏览器；仍会打印 URL |
-| `--reset` | 关闭 | 在启动前删除并重建嵌入式控制平面存储；在 Provisa 升级后如果启动报告架构不匹配，请使用此选项 |
+| `--reset` | 关闭 | 在启动前删除并重建嵌入式模型存储；在 Provisa 升级后如果启动报告架构不匹配，请使用此选项 |
 | `--data-dir` | `~/.provisa/native` | 保存嵌入式 PostgreSQL 集群和 DuckDB 扩展缓存的目录 |
+| `--mode` | `every` | 进程模式：`every` 处理请求并运行后台工作；`query` 只处理请求；`coordinator` 只运行后台工作。参见[如何扩展](how-to-scale.md) |
+| `--region` | _（无）_ | 该节点所服务的平台区域。平台声明了区域时必填；未声明任何区域时会被拒绝。通过 `PROVISA_REGION` 设置 |
 
 ### 环境变量 {: #environment-variables }
 
@@ -99,16 +105,18 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `PROVISA_CONFIG` | 要加载的配置文件；`--demo` 会将其设置为内置演示配置 |
 | `PROVISA_DEMO` | 由 `--demo` 设置为 `1`；将会话标记为演示运行 |
 | `PROVISA_DEMO_DIR` | 演示示例数据目录的路径；由 `--demo` 设置 |
-| `PROVISA_DUCKDB_EXT_DIR` | 预先准备好的 DuckDB 扩展目录；如果存在 `provisa-duckdb-ext` 包，会自动从中设置；不存在则 DuckDB 会在首次使用时从网络下载 |
+| `PROVISA_DUCKDB_EXT_DIR` | 预先准备好的 DuckDB 扩展目录；首次启动时由 `python -m provisa.runtime_deps.stage_assets` 填充；在源码检出中，缺失则表示使用 DuckDB 的每用户目录，由 `scripts/stage_duckdb_extensions.py` 填充。运行时不下载任何内容 |
+| `PROVISA_MODE` | 该节点的进程模式：`every`、`query` 或 `coordinator`。由 `--mode` 自动设置；对于绕过 CLI 的容器或虚拟机启动，请直接设置它 |
+| `PROVISA_REGION` | 该节点的平台区域。由 `--region` 自动设置；规则相同 |
 
 ### 启动顺序 {: #startup-sequence }
 
 1. 平台检查——如果 Python 不受支持或缺少 pgserver，则以明确的信息中止。
 2. `--reset`（如果请求）——删除嵌入式 PostgreSQL 集群；它会在下一步重建。
 3. 演示配置（如果指定 `--demo`）——设置 `PROVISA_CONFIG` 和 `PROVISA_DEMO_DIR`。
-4. 嵌入式环境——启动 PostgreSQL 控制平面，解析其套接字 URL，并在安装了
+4. 嵌入式环境——启动 PostgreSQL 模型存储，解析其套接字 URL，并在安装了
    `provisa-duckdb-ext` 时预先准备离线 DuckDB 扩展。
-5. 架构漂移检查——扫描实时控制平面以查找缺失的列。如果发现任何缺失，
+5. 架构漂移检查——扫描实时模型存储以查找缺失的列。如果发现任何缺失，
    会打印 `--reset` 提示并以退出码 1 退出。V1 没有迁移；较新版本中新增的列
    需要重置。
 6. 两个服务器并发启动。就绪通知器轮询 `GET /ready`（而不是 `/health`，因为 `/ready` 终结点确认存储已连接且引擎已预热），并在其返回 200 时打开浏览器。
@@ -129,11 +137,20 @@ provisa run --demo
 # Start on non-default ports, no browser
 provisa run --api-port 8080 --ui-port 4000 --no-browser
 
-# Upgrade: reset the control plane first, then start
+# Upgrade: reset the model store first, then start
 provisa run --reset
 
 # Point at an external Trino cluster instead of the embedded DuckDB engine
 TRINO_HOST=trino.internal TRINO_PORT=8080 provisa run
+
+# Run as a query node in a scaled deployment
+provisa run --mode query
+
+# Run as a coordinator node
+provisa run --mode coordinator
+
+# Query node in a regional deployment
+provisa run --mode query --region us-east-1
 ```
 
 ---
@@ -182,7 +199,7 @@ Licensed:     no (no license installed)
 
 ## provisa metadata export
 
-触发正在运行的服务器按需发布元数据。该命令向 `POST /admin/syncing/publish` 发送请求，也就是 Admin 选项卡中 **立即发布** 按钮调用的端点，所以两条路径发送的是同一份完整快照。
+触发正在运行的服务器按需发布元数据。该命令向 `POST /admin/syncing/publish` 发送请求，也就是 Context 同步页面上 **Publish now** 所运行的发布，面向其方向包含导出的每个条目，所以两条路径发送的是同一份完整快照。
 
 ```
 provisa metadata export [--api URL] [--token TOKEN] [--timeout SECONDS]
@@ -209,6 +226,155 @@ provisa metadata export \
 ```
 
 完整的配置参考见 [元数据导出](metadata-export.md#from-the-command-line)，涵盖提供方、凭据、`reconcile_cron` 以及快照内容。
+
+---
+
+## provisa api {: #provisa-api }
+
+调用正在运行的实例上的任何端点。一个通用命令涵盖 API 提供的每条路由，无需为每个功能编写代码。服务器的检查对它的适用方式与对任何其他调用者相同。
+
+```
+provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SECONDS]
+```
+
+| 参数 / 标志 | 说明 |
+| --- | --- |
+| `METHOD` | `GET`、`POST`、`PUT`、`PATCH`、`DELETE` 之一 |
+| `PATH` | 实例上的路径，包括任何查询字符串；实例的基础 URL 会被添加在前面 |
+| `--data` | JSON 请求体。直接传入文本，`@file` 表示读取文件，`@-` 表示读取 stdin |
+| `--api` | 参见[共享选项](#shared-options) |
+| `--token` | Bearer 令牌；默认为 `$PROVISA_API_TOKEN` |
+| `--timeout` | 默认 30 秒 |
+
+标准输出就是响应体，逐字节一致，成功和被拒绝时都是如此，因此可以读到拒绝的错误代码。HTTP 状态不会回显，除非是错误，此时会向 stderr 打印 `HTTP <status>`。
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 实例以成功状态应答 |
+| 1 | 实例以错误状态应答，或无法连接 |
+| 2 | 用法错误；没有发出任何调用 |
+
+```bash
+# Read the acting org's settings
+provisa api GET /admin/settings \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Apply a config update from a file
+provisa api PUT /admin/config \
+  --data @./config/provisa.yaml \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Trigger a metadata publish and pipe the JSON response through jq
+provisa api POST /admin/syncing/publish \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN" | jq .
+```
+
+---
+
+## provisa query {: #provisa-query }
+
+向正在运行的实例发送任何语言的语句并读取应答。它经过客户端使用的同一个入口，因此角色的权利、行规则、脱敏和拒绝都由服务器决定。
+
+没有交互模式。SQL 请用 psql 通过 pgwire，Cypher 请用 cypher-shell 通过 Bolt。
+
+```
+provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+              --role ROLE [--org ORG] [--expect-refused CODE]
+              [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+| 参数 / 标志 | 说明 |
+| --- | --- |
+| `LANGUAGE` | `sql`、`graphql`、`cypher`、`sparql`、`grpc`、`rest`、`mcp` 之一 |
+| `STATEMENT` | 语句文本（`sql`、`graphql`、`cypher`、`sparql`）、gRPC 类型名（`grpc`）、路径和查询字符串（`rest`）或工具名称（`mcp`）。传入 `-` 表示从 stdin 读取 |
+| `--file` | 改为从此文件读取语句 |
+| `--arguments` | 一个 JSON 对象：GraphQL 变量、Cypher 参数、gRPC 请求体或 MCP 工具参数 |
+| `--role` | 必填。语句所用的角色；设置 `X-Provisa-Role` |
+| `--org` | 组织；设置 `X-Org-Provisa` |
+| `--expect-refused CODE` | 仅当语句被此精确错误代码拒绝时才以 0 退出 |
+| `--api` | 参见[共享选项](#shared-options) |
+| `--token` | Bearer 令牌；默认为 `$PROVISA_API_TOKEN` |
+| `--mcp-url` | MCP 终结点；默认为 `$PROVISA_MCP_URL` |
+| `--timeout` | 默认 300 秒 |
+
+标准输出是一个 JSON 文档，键已排序。stderr 带有状态行（`refused: <code>: <detail>` 或 `failed: <code>: <detail>`）。
+
+| 退出码 | 含义 |
+| --- | --- |
+| 0 | 已应答，或被 `--expect-refused` 所指名的代码拒绝 |
+| 1 | 被拒绝：实例拒绝了该语句（HTTP 4xx） |
+| 2 | 用法错误 |
+| 3 | 未满足 `--expect-refused`：语句被应答，或因另一个代码被拒绝 |
+
+`--expect-refused` 请传入完整的错误代码，不要只传一部分。写错的语句同样会被拒绝，而只传一部分的断言会在它上面通过。
+
+```bash
+# Run a SQL query as the analyst role
+provisa query sql "SELECT id, name FROM customers LIMIT 5" \
+  --role analyst --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# GraphQL query with variables
+provisa query graphql 'query GetOrders($limit: Int) { orders(limit: {value: $limit}) { id } }' \
+  --arguments '{"limit": 10}' \
+  --role analyst
+
+# Cypher query from a file
+provisa query cypher --file queries/find_account.cypher \
+  --arguments '{"id": "acct_42"}' \
+  --role analyst
+
+# Assert that a restricted role is refused on a column it cannot see
+provisa query sql "SELECT ssn FROM customers LIMIT 1" \
+  --role viewer \
+  --expect-refused governance.column_not_visible
+
+# MCP tool call
+provisa query mcp list_tables \
+  --role analyst --mcp-url "$PROVISA_MCP_URL"
+```
+
+---
+
+## provisa explain {: #provisa-explain }
+
+显示任何语言的语句所生成的 SQL。`query` 的所有标志同样适用；服务器会执行每个编译和治理步骤，然后返回计划，而不是执行它。
+
+```
+provisa explain LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+                --role ROLE [--org ORG]
+                [--analyze] [--expect-refused CODE]
+                [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+`--analyze` 标志会运行该语句，并在计划之外报告真实耗时。不带它时，不会执行任何内容。
+
+标准输出是一个 JSON 文档，包含：
+
+| 键 | 内容 |
+| --- | --- |
+| `semantic` | 编译器解析出的语句，视图已展开 |
+| `governed` | 应用治理规则之后的语句 |
+| `optimized` | 优化器之后的语句，以及触发的规则 |
+| `route` | 由哪个引擎执行它，以及原因 |
+| `native` | 以目标引擎的 SQL 方言表示的语句 |
+| `engine_plan` | 引擎自己的查询计划（可用时） |
+| `timings` | 真实的执行耗时（仅 `--analyze`） |
+
+角色无权运行的语句会打印拒绝信息并以 1 退出。
+
+退出码与 `provisa query` 相同。
+
+```bash
+# See the SQL an analyst's GraphQL query becomes
+provisa explain graphql \
+  'query { orders { id customer { name } } }' \
+  --role analyst
+
+# Check what SQL a Cypher path produces, then run it and time it
+provisa explain cypher \
+  "MATCH (c:Customer)-[:PLACED]->(o:Order) RETURN c.name, count(o)" \
+  --role analyst --analyze
+```
 
 ---
 
@@ -499,10 +665,17 @@ Maintenance notice: ON
 |---|---|
 | `provisa run` | 启动嵌入式 API + UI |
 | `provisa run --demo` | 使用 pet-store / shelter 示例数据启动 |
-| `provisa run --reset` | 在启动前重建控制平面 |
+| `provisa run --reset` | 在启动前重建模型存储 |
+| `provisa run --mode query` | 作为仅查询节点启动（扩展部署） |
+| `provisa run --mode coordinator` | 作为仅后台工作节点启动（扩展部署） |
+| `provisa run --mode query --region REGION` | 作为指定区域中的查询节点启动 |
 | `provisa license apply <file>` | 离线安装许可证文件 |
 | `provisa license status` | 显示机器 ID 及试用/许可证状态 |
 | `provisa metadata export` | 按需发布元数据快照 |
+| `provisa api METHOD PATH` | 调用正在运行的实例上的任何端点 |
+| `provisa query LANG STATEMENT --role ROLE` | 像客户端一样运行一条语句 |
+| `provisa explain LANG STATEMENT --role ROLE` | 显示语句所生成的 SQL |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | 显示计划并计时 |
 | `provisa env list --org ORG` | 列出组织的环境及其构建 |
 | `provisa env show --org ORG --env ENV` | 显示一个环境 |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | 从另一个环境创建环境 |
@@ -521,6 +694,7 @@ Maintenance notice: ON
 
 ## 另请参阅 {: #see-also }
 
-- [环境](environments.md) —— 环境模型、受保护环境、部署审批生命周期
-- [元数据导出](metadata-export.md) —— 目录提供程序、配置，以及快照包含的内容
-- [部署](deployment.md) —— 容器层级和云端部署
+- [环境](environments.md)：环境模型、受保护环境、部署审批生命周期
+- [元数据导出](metadata-export.md)：目录提供程序、配置，以及快照包含的内容
+- [部署](deployment.md)：容器层级和云端部署
+- [如何扩展](how-to-scale.md)：进程模式、查询节点、协调器和区域
