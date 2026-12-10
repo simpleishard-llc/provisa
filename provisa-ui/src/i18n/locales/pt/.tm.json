@@ -8405,6 +8405,7 @@
   "pt/serverErrors.json::serverErrors.users.attribute_not_found": "User '{{user}}' has no attribute '{{name}}'",
   "pt/serverErrors.json::serverErrors.users.last_org_admin": "{{user}} is the last org admin of: {{orgs}}. Promote another org admin in each, or delete the organization, first.",
   "pt/serverErrors.json::serverErrors.users.last_platform_admin": "{{user}} is the last platform admin of this deployment. Grant the platform admin role to another user first.",
+  "pt/serverErrors.json::serverErrors.users.last_platform_admin_expiry": "An expiry on {{user}}'s platform admin grant could leave this deployment with no platform admin. Grant the platform admin role without an expiry to another user first.",
   "pt/serverErrors.json::serverErrors.users.no_active_org": "No organization is bound to this request. Sign in to an organization first.",
   "pt/serverErrors.json::serverErrors.users.no_fields_to_update": "No fields to update",
   "pt/serverErrors.json::serverErrors.users.self_role_change": "A user cannot change their own role. Ask another administrator.",

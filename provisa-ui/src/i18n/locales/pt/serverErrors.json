@@ -665,6 +665,7 @@
       "attribute_not_found": "O usuário '{{user}}' não tem o atributo '{{name}}'",
       "last_org_admin": "{{user}} é o último administrador de organização de: {{orgs}}. Promova primeiro outro administrador em cada uma, ou exclua a organização.",
       "last_platform_admin": "{{user}} é o último administrador de plataforma desta implantação. Conceda primeiro o papel a outro usuário.",
+      "last_platform_admin_expiry": "Uma expiração na concessão de administrador de plataforma de {{user}} pode deixar esta implantação sem administrador de plataforma. Conceda primeiro o papel sem expiração a outro usuário.",
       "no_active_org": "Nenhuma organização está vinculada a esta solicitação. Entre primeiro em uma organização.",
       "no_fields_to_update": "Nenhum campo para atualizar",
       "self_role_change": "Um usuário não pode alterar a própria função. Peça a outro administrador.",

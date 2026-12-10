@@ -665,6 +665,7 @@
       "attribute_not_found": "L'utente '{{user}}' non ha l'attributo '{{name}}'",
       "last_org_admin": "{{user}} è l'ultimo amministratore dell'organizzazione di: {{orgs}}. Promuovi prima un altro amministratore in ciascuna, oppure elimina l'organizzazione.",
       "last_platform_admin": "{{user}} è l'ultimo amministratore della piattaforma di questa installazione. Assegna prima il ruolo a un altro utente.",
+      "last_platform_admin_expiry": "Una scadenza sull'assegnazione di amministratore della piattaforma di {{user}} potrebbe lasciare questa installazione senza amministratori della piattaforma. Assegna prima il ruolo senza scadenza a un altro utente.",
       "no_active_org": "Nessuna organizzazione è associata a questa richiesta. Accedi prima a un'organizzazione.",
       "no_fields_to_update": "Nessun campo da aggiornare",
       "self_role_change": "Un utente non può modificare il proprio ruolo. Chiedere a un altro amministratore.",

@@ -25,7 +25,11 @@ from sqlalchemy import delete as _delete, func, insert, select, update
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import require_held_roles_removable, require_roles_removable
 from provisa.api.admin.capabilities import require_capability_request
-from provisa.api.admin.last_platform_admin import is_root_org, refuse_last_platform_admin
+from provisa.api.admin.last_platform_admin import (
+    is_root_org,
+    refuse_expiring_platform_admin,
+    refuse_last_platform_admin,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.role_grants import regrant
 from provisa.auth.scram_store import write_verifier
@@ -442,6 +446,10 @@ async def add_assignment(user_id: str, body: AssignmentBody, request: Request): 
     _require_user_management(request)
     _reject_self_role_change(request, user_id)  # REQ-1308
     _refuse_platform_role(request, [body.role_id])
+    # REQ-2291: an expiry on the last platform_admin's grant would lapse the deployment to zero.
+    await refuse_expiring_platform_admin(
+        getattr(request.state, "active_org_id", None), user_id, [body.role_id], body.expires_at
+    )
     pool = _pool(request)
     t = user_role_assignments
     async with pool.acquire() as conn:
@@ -482,6 +490,10 @@ async def grant_access(user_id: str, body: AccessBody, request: Request):  # REQ
     if not role_ids:
         raise ApiError(422, "users.roles_required", "Choose at least one role")
     _refuse_platform_role(request, role_ids)
+    # REQ-2291: an expiry on the last platform_admin's grant would lapse the deployment to zero.
+    await refuse_expiring_platform_admin(
+        getattr(request.state, "active_org_id", None), user_id, role_ids, body.expires_at
+    )
     for entry in body.entitlements:
         if entry.role_id not in role_ids:
             raise ApiError(
