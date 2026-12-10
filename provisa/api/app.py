@@ -474,6 +474,17 @@ class AppState:
         return require_current_org()
 
     @property
+    def active_org_tier(self) -> str | None:
+        """REQ-2284: the active org's tier (None: no tier set), which names its Trino resource
+        group. Refused for a runtime whose tier was never read from the platform registry."""
+        rt = self._active_runtime()
+        if not rt.tier_read:
+            raise RuntimeError(
+                f"the tier of org {rt.org_id!r} was not read when its runtime was built"
+            )
+        return rt.tier
+
+    @property
     def active_isolated_org(self) -> str | None:
         """The active org's id IF that org runs a dedicated federation engine, else ``None`` —
         the seam engine lifecycle code (trino_lifecycle.provision) uses to resolve the dedicated
@@ -1675,6 +1686,13 @@ async def _load_and_build(
     from provisa.core import org_files
 
     await org_files.prepare(state.org_id, state.admin_db, _stop_org_servers)
+    # REQ-2284: the deployment org's tier, which names its Trino resource group, read before any
+    # of its statements runs (its runtime is built at AppState's creation, before the registry).
+    from provisa.core.org_tier import read_org_tier
+
+    _boot_rt = state._default_runtime()
+    _boot_rt.tier = await read_org_tier(state.org_id)
+    _boot_rt.tier_read = True
     state.shared_federation_engine.engine.temp_org = state.org_id
 
     _mark("pg-pool")
@@ -2804,12 +2822,17 @@ async def _build_org_runtime(
         else:
             forget(org_id)
 
+    from provisa.core.org_tier import read_org_tier
+
     rt = OrgRuntime(
         org_id=org_id,
         env=env,
         ephemeral=ephemeral,
         data_mode=data_mode,
         mutation_handling=mutation_handling,
+        # REQ-2284: names the Trino resource group the org's statements run in.
+        tier=await read_org_tier(org_id),
+        tier_read=True,
     )
     if carried_views:
         # REQ-2006: registered fresh as the schema build registers them (app_rebuild): the
