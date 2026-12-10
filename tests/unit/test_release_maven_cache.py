@@ -1,0 +1,130 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Every packaging job that runs Maven caches the Maven repository, keyed on the poms it builds.
+
+Packaging dry run 48420799558 failed in "Packages / Build JDBC driver": Maven Central answered
+HTTP 429 for maven-failsafe-plugin, because the job resolved every plugin and dependency afresh
+(REQ-1989: a packaging defect is a fix job on main). These guards walk the release workflow
+(build-dmg.yml) through every reusable workflow and local composite action it calls, find each
+job that runs Maven, and require that job to restore and save ~/.m2/repository under a key that
+hashes the pom files that job builds."""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+import yaml
+
+REPO = Path(__file__).resolve().parents[2]
+ENTRY = REPO / ".github" / "workflows" / "build-dmg.yml"
+_MVN = re.compile(r"(^|[\s;&|(])(mvn|\./mvnw)\s")
+_POM_ARG = re.compile(r"-f\s+(\S*pom\.xml)")
+_SCRIPT = re.compile(r"(scripts/[\w./-]+\.sh)")
+
+
+def _load(path: Path) -> dict:
+    return yaml.safe_load(path.read_text())
+
+
+def _called_workflows(entry: Path) -> list[Path]:
+    """The entry workflow and every local reusable workflow reached from it."""
+    seen: list[Path] = []
+    todo = [entry]
+    while todo:
+        path = todo.pop()
+        if path in seen:
+            continue
+        seen.append(path)
+        for job in (_load(path).get("jobs") or {}).values():
+            uses = job.get("uses", "")
+            if uses.startswith("./.github/workflows/"):
+                todo.append(REPO / uses[2:])
+    return seen
+
+
+def _maven_poms(text: str) -> set[str] | None:
+    """The poms a run text builds with Maven, or None when it runs no Maven.
+
+    A Maven run through a repository script counts; a script names its project by mount or
+    working directory rather than -f, so its pom is the one beside the sources it mounts."""
+    if _MVN.search(text):
+        return set(_POM_ARG.findall(text))
+    for script in _SCRIPT.findall(text):
+        body = (REPO / script).read_text()
+        if _MVN.search(body):
+            poms = set(_POM_ARG.findall(body))
+            for mount in re.findall(r"\$root/([\w-]+):/src", body):
+                poms.add(f"{mount}/pom.xml")
+            return poms
+    return None
+
+
+def _step_maven_poms(step: dict) -> set[str] | None:
+    """The poms a step builds, following a local composite action into its own steps."""
+    found: set[str] | None = None
+    if "run" in step:
+        found = _maven_poms(step["run"])
+    uses = step.get("uses", "")
+    if uses.startswith("./.github/actions/"):
+        action = _load(REPO / uses[2:] / "action.yml")
+        for inner in action.get("runs", {}).get("steps", []):
+            poms = _step_maven_poms(inner)
+            if poms is not None:
+                found = (found or set()) | poms
+    return found
+
+
+def _maven_jobs() -> list[tuple[str, str, dict, set[str]]]:
+    jobs = []
+    for path in _called_workflows(ENTRY):
+        for name, job in (_load(path).get("jobs") or {}).items():
+            poms: set[str] | None = None
+            for step in job.get("steps", []):
+                found = _step_maven_poms(step)
+                if found is not None:
+                    poms = (poms or set()) | found
+            if poms is not None:
+                jobs.append((path.name, name, job, poms))
+    return jobs
+
+
+def _cache_keys(job: dict) -> list[str]:
+    """The cache key text of every step in the job that restores and saves ~/.m2/repository."""
+    keys = []
+    for step in job.get("steps", []):
+        uses = step.get("uses", "")
+        with_ = step.get("with") or {}
+        if uses.startswith("actions/setup-java@") and with_.get("cache") == "maven":
+            keys.append(str(with_.get("cache-dependency-path", "")))
+        elif re.match(r"actions/cache@", uses) and "~/.m2/repository" in str(with_.get("path", "")):
+            keys.append(str(with_.get("key", "")))
+    return keys
+
+
+def test_the_release_workflow_has_maven_jobs():
+    names = {(wf, job) for wf, job, _, _ in _maven_jobs()}
+    assert ("release-packages.yml", "build-jdbc") in names
+    assert ("release-prebuilt.yml", "download-plugins") in names
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "spec", "poms"),
+    [pytest.param(*entry, id=f"{entry[0]}:{entry[1]}") for entry in _maven_jobs()],
+)
+def test_every_maven_job_caches_the_repository_on_its_poms(workflow, job, spec, poms):
+    keys = _cache_keys(spec)
+    assert keys, f"{workflow}:{job} runs Maven without caching ~/.m2/repository"
+    assert poms, f"{workflow}:{job} runs Maven on no pom the guard can name"
+    for pom in poms:
+        assert any(pom in key for key in keys), (
+            f"{workflow}:{job} builds {pom} but its Maven cache key does not hash it: {keys}"
+        )
