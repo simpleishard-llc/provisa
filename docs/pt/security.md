@@ -640,7 +640,7 @@ Os stores incluídos não têm credenciais padrão. O control plane PostgreSQL, 
 
 - Os launchers (`provisa start`, os instaladores de desktop e de servidor) os geram uma vez e os mantêm em `~/.provisa/store-credentials.env` (modo 600). Um valor já presente no ambiente é usado como está, e um nó secundário, que usa os stores do primário, se recusa a iniciar sem os do primário.
 - Os módulos Terraform os geram com `random_password` e dão os mesmos valores a cada nó. Eles ficam no estado do Terraform, então proteja o estado como protegeria as senhas.
-- O chart Helm não define nenhum. Ele exige um Secret que você cria, nomeado por `credentials.existingSecret`, contendo `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`.
+- O chart Helm não define nenhum. Ele exige um Secret que você cria, nomeado por `credentials.existingSecret`, contendo `pg-password`, `source-pg-password` (a senha de `provisa_source`, o login com que as fontes PostgreSQL do chart entram), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`.
 
 O Redis exige a sua senha, e a senha do papel PostgreSQL é definida de novo a cada início, de modo que um volume criado antes acompanhe a senha atual da implantação. Os stores, o motor de federação e os serviços de telemetria publicam suas portas em um só endereço, `PROVISA_STORE_BIND_IP`: `127.0.0.1` em um nó isolado, ou o endereço privado do primário quando secundários se conectam a ele. A conta de administrador do Grafana usa a senha gerada; a stack compose deixa visitantes anônimos verem os painéis, e o chart Helm não admite visitante anônimo.
 

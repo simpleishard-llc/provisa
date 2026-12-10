@@ -256,6 +256,15 @@ function brandTags(name, brand) {
           tagArguments.push({ tag: "requires", text });
         }
       }
+    } else if (key === "tags" && kind === "table") {
+      // REQ-1375: `{ tags: ["a", "b"] }` is read as its JSDoc twin's `@table tags=a,b`.
+      const items = checker.isTupleType(value) ? checker.getTypeArguments(value) : null;
+      const names = (items ?? [value]).map((item) => (items ? literal(item) : null));
+      const loose = (items ?? [value]).filter((_, at) => names[at] === null);
+      for (const item of loose) {
+        problems.push(`${name}: a @table tag is a literal string, and this one is ${checker.typeToString(item)}`);
+      }
+      if (loose.length === 0) tagArguments.push({ tag: "table", text: `tags=${names.join(",")}` });
     } else if (key === "insert" || key === "update" || key === "delete") {
       const table = literal(value);
       if (table === null) {

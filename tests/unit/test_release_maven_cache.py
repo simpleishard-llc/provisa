@@ -129,3 +129,57 @@ def test_every_maven_job_caches_the_repository_on_its_poms(workflow, job, spec, 
         assert any(pom in key for key in keys), (
             f"{workflow}:{job} builds {pom} but its Maven cache key does not hash it: {keys}"
         )
+
+
+def _dockerfile_runs_maven(path: Path) -> bool:
+    return any(
+        _MVN.search(line.removeprefix("RUN "))
+        for line in path.read_text().splitlines()
+        if line.startswith("RUN ")
+    )
+
+
+def _docker_maven_steps() -> list[tuple[str, str, dict, dict]]:
+    """Every release docker/build-push-action step whose Dockerfile runs Maven."""
+    found = []
+    for path in _called_workflows(ENTRY):
+        for name, job in (_load(path).get("jobs") or {}).items():
+            for step in job.get("steps", []):
+                if not step.get("uses", "").startswith("docker/build-push-action@"):
+                    continue
+                with_ = step.get("with") or {}
+                dockerfile = (
+                    REPO / with_["file"]
+                    if "file" in with_
+                    else REPO / with_.get("context", ".") / "Dockerfile"
+                )
+                if _dockerfile_runs_maven(dockerfile):
+                    found.append((path.name, name, job, with_))
+    return found
+
+
+def test_the_release_workflow_has_docker_maven_builds():
+    assert ("release-publish.yml", "publish-zaychik-image") in {
+        (w, j) for w, j, _, _ in _docker_maven_steps()
+    }
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job", "spec", "with_"),
+    [pytest.param(*entry, id=f"{entry[0]}:{entry[1]}") for entry in _docker_maven_steps()],
+)
+def test_every_docker_maven_build_has_a_persistent_cache(workflow, job, spec, with_):
+    where = f"{workflow}:{job}"
+    assert str(with_.get("cache-from", "")).startswith("type=gha"), (
+        f"{where}: lacks cache-from type=gha"
+    )
+    assert str(with_.get("cache-to", "")).startswith("type=gha"), (
+        f"{where}: lacks cache-to type=gha"
+    )
+    assert "mode=max" in str(with_["cache-to"]), (
+        f"{where}: cache-to must be mode=max to keep Maven layers"
+    )
+    assert any(
+        str(step.get("uses", "")).startswith("docker/setup-buildx-action@")
+        for step in spec["steps"]
+    ), f"{where}: the gha cache needs a buildx builder"

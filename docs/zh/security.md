@@ -640,7 +640,7 @@ HTTP API 之所以例外，是因为浏览器出示的 bearer 令牌与 API 客�
 
 - 启动器（`provisa start`、桌面版与服务器安装程序）生成一次并保存在 `~/.provisa/store-credentials.env`（权限 600）。环境中已有的值按原样使用；使用主节点存储的从节点，在没有主节点的值时拒绝启动。
 - Terraform 模块用 `random_password` 生成它们，并把相同的值交给每个节点。它们保存在 Terraform 状态中，因此应像保护密码本身一样保护该状态。
-- Helm chart 不设置任何值。它需要你创建一个 Secret，由 `credentials.existingSecret` 指定，包含 `pg-password`、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。
+- Helm chart 不设置任何值。它需要你创建一个 Secret，由 `credentials.existingSecret` 指定，包含 `pg-password`、`source-pg-password`（`provisa_source` 的密码，chart 的 PostgreSQL 数据源以该登录身份登录）、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。
 
 Redis 要求提供密码，PostgreSQL 角色的密码在每次启动时重新设置，使此前创建的卷跟随部署当前的密码。存储、联邦查询引擎和遥测服务在同一个地址 `PROVISA_STORE_BIND_IP` 上发布端口：单独节点上为 `127.0.0.1`，从节点连接主节点时为主节点的私有地址。Grafana 管理员账户使用生成的密码；compose 堆栈允许匿名访问者查看仪表板，而 Helm chart 不接纳匿名访问者。
 

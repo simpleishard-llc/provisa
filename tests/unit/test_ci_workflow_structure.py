@@ -1063,11 +1063,121 @@ _RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-py
 #: version. REQ-1989 (amended 2026-12-08): every PyPI job needs it and the full-set gate green.
 _RELEASE_INSTALL_TEST = {"install-host"}
 _RELEASE_FULL_SET = "full-set"
+#: REQ-1989: the orchestrator's first job refuses a version that is not a release tag, in seconds,
+#: so a bad dispatch does not fail at the end of the two-hour build.
+_RELEASE_VERSION_CHECK = "version-check"
 #: Every orchestrator job that is not a leg.
-_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_FULL_SET)
+_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_FULL_SET, _RELEASE_VERSION_CHECK)
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
 )
+
+
+def _version_check_step() -> dict:
+    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    assert _RELEASE_VERSION_CHECK in jobs, f"build-dmg.yml has no {_RELEASE_VERSION_CHECK} job"
+    steps = jobs[_RELEASE_VERSION_CHECK]["steps"]
+    assert len(steps) == 1, steps
+    return steps[0]
+
+
+def _run_version_check(version: str) -> subprocess.CompletedProcess:
+    step = _version_check_step()
+    assert step["env"] == {"VERSION": "${{ inputs.version }}"}
+    return subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
+        ["bash", "-e", "-c", step["run"]],
+        env={"PATH": os.environ["PATH"], "VERSION": version},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_release_checks_its_version_first_and_every_job_waits_for_it():
+    """REQ-1989: a dry run dispatched with "0.1.0-alpha.519" (no leading v) failed only at the end
+    of the build. The version check is the orchestrator's first job, needs nothing, checks out
+    nothing, and every other job reaches it through its needs."""
+    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    assert next(iter(jobs)) == _RELEASE_VERSION_CHECK
+    check = jobs[_RELEASE_VERSION_CHECK]
+    assert "needs" not in check and "if" not in check and "uses" not in check
+    assert check["permissions"] == {}
+    assert check["timeout-minutes"] <= 2
+
+    def needs(job: str) -> set[str]:
+        given = jobs[job].get("needs", [])
+        return {given} if isinstance(given, str) else set(given)
+
+    def reaches(job: str) -> set[str]:
+        seen: set[str] = set()
+        todo = list(needs(job))
+        while todo:
+            name = todo.pop()
+            if name not in seen:
+                seen.add(name)
+                todo.extend(needs(name))
+        return seen
+
+    for job in jobs:
+        if job == _RELEASE_VERSION_CHECK:
+            continue
+        assert _RELEASE_VERSION_CHECK in reaches(job), f"{job} does not wait for the version check"
+    # The jobs that need nothing else name it directly.
+    roots = {
+        job
+        for job in jobs
+        if job != _RELEASE_VERSION_CHECK and needs(job) <= {_RELEASE_VERSION_CHECK}
+    }
+    assert roots == {"platform-connectors", _RELEASE_FULL_SET}
+    for job in roots:
+        assert needs(job) == {_RELEASE_VERSION_CHECK}, job
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["v0.1.0-alpha.519", "v0.1.0-beta.2", "v1.12.3-rc.10", "v2.0.0"],
+)
+def test_the_version_check_accepts_a_release_tag(version):
+    result = _run_version_check(version)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::error::" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "0.1.0-alpha.519",
+        "",
+        "v0.1.0-alpha",
+        "v0.1-alpha.1",
+        "v0.1.0-gamma.1",
+        "v0.1.0-alpha.519 ",
+        "release/v0.1.0-alpha.519",
+        "main",
+    ],
+)
+def test_the_version_check_refuses_anything_else_naming_the_value(version):
+    result = _run_version_check(version)
+    assert result.returncode != 0
+    assert result.stdout.startswith("::error::"), result.stdout
+    assert f"'{version}'" in result.stdout
+
+
+def test_the_version_check_agrees_with_the_cut():
+    """The cut (scripts/release_cut_check.py) and the build accept the same tags."""
+    cut = _script("release_cut_check").VERSION
+    for version in (
+        "v0.1.0-alpha.519",
+        "v0.1.0-beta.2",
+        "v0.1.0-rc.1",
+        "v3.4.5",
+        "0.1.0-alpha.519",
+        "v0.1.0-alpha",
+        "v0.1.0-gamma.1",
+        "v0.1.0.1",
+    ):
+        accepted = _run_version_check(version).returncode == 0
+        assert accepted == bool(cut.match(version)), version
 
 
 def _release_legs() -> dict[str, tuple[str, dict]]:
@@ -1088,6 +1198,7 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     pypi = {job: jobs.pop(job) for job in _RELEASE_PYPI}
     image_pushes = {job: jobs.pop(job) for job in _RELEASE_IMAGE_PUSHES}
     full_set = jobs.pop(_RELEASE_FULL_SET)
+    jobs.pop(_RELEASE_VERSION_CHECK)
     assert full_set["if"] == _RELEASE_PUBLISH
     # The install test runs on a release too: it takes the version alone.
     for job in _RELEASE_INSTALL_TEST:

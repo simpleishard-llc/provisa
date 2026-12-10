@@ -63,6 +63,11 @@ def loader_text(context: ReadContext) -> list[Row]:
     return []
 
 
+@table(tags="technical")  # error: tags that are not a list of names
+def tags_text(inputs: Inputs) -> list[Row]:
+    return []
+
+
 @stream  # error: a stream returning the loader's union
 def keyed_stream(inputs: Inputs) -> list[Row] | dict[str, list[Row]]:
     return []

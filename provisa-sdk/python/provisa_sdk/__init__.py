@@ -165,14 +165,25 @@ def _mark(fn: _AnyF, *lines: str) -> _AnyF:
 @overload
 def table(fn: _F, /) -> _F: ...
 @overload
-def table(*, loader: None = None) -> Callable[[_F], _F]: ...
+def table(
+    *, loader: None = None, tags: list[str] | tuple[str, ...] | None = None
+) -> Callable[[_F], _F]: ...
 @overload
-def table(*, loader: Literal[True] | int) -> Callable[[_LF], _LF]: ...
-def table(fn: Any = None, /, *, loader: Literal[True] | int | None = None) -> Any:
+def table(
+    *, loader: Literal[True] | int, tags: list[str] | tuple[str, ...] | None = None
+) -> Callable[[_LF], _LF]: ...
+def table(
+    fn: Any = None,
+    /,
+    *,
+    loader: Literal[True] | int | None = None,
+    tags: list[str] | tuple[str, ...] | None = None,
+) -> Any:
     """``@table``: a table whose rows the function returns. ``loader=True`` adds ``@loader`` and
     ``loader=N`` adds ``@loader N``: a table given a join's keys in its read context, ``N`` at a
-    time."""
-    lines = ["@table"]
+    time. ``tags=["a", "b"]`` writes ``@table tags=a,b`` (REQ-1375): the tags its source supplies
+    for the table at its first registration."""
+    lines = ["@table" if tags is None else f"@table tags={','.join(tags)}"]
     if loader is True:
         lines.append("@loader")
     elif loader is not None:

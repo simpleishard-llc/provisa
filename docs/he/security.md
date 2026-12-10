@@ -700,7 +700,7 @@ SCRAM צריך מאמת RFC 5802, שאי אפשר לגזור מגיבוב bcrypt
 
 - המפעילים (`provisa start`, מתקיני שולחן העבודה והשרת) מייצרים אותם פעם אחת ושומרים אותם ב-`~/.provisa/store-credentials.env` (מצב 600). ערך שכבר קיים בסביבה משמש כפי שהוא, ו-node משני, המשתמש במאגרי ה-primary, מסרב לעלות בלי הערכים של ה-primary.
 - מודולי Terraform מייצרים אותם באמצעות `random_password` ומוסרים את אותם ערכים לכל node. הם נשמרים ב-state של Terraform, ולכן הגנו על ה-state כפי שהייתם מגינים על הסיסמאות.
-- ה-Helm chart אינו קובע דבר. הוא דורש Secret שאתם יוצרים, בשם שמציין `credentials.existingSecret`, ובו `pg-password`, ‏`redis-password`, ‏`minio-access-key`, ‏`minio-secret-key`, ‏`grafana-admin-password` ו-`trino-shared-secret`.
+- ה-Helm chart אינו קובע דבר. הוא דורש Secret שאתם יוצרים, בשם שמציין `credentials.existingSecret`, ובו `pg-password`, ‏`source-pg-password` (הסיסמה של `provisa_source`, ה-login שמקורות ה-PostgreSQL של ה-chart נכנסים איתו), ‏`redis-password`, ‏`minio-access-key`, ‏`minio-secret-key`, ‏`grafana-admin-password` ו-`trino-shared-secret`.
 
 Redis דורש את הסיסמה שלו, וסיסמת תפקיד ה-PostgreSQL נקבעת מחדש בכל הפעלה, כך שנפח שנוצר קודם עוקב אחר הסיסמה הנוכחית של הפריסה. המאגרים, מנוע הפדרציה ושירותי הטלמטריה מפרסמים את הפורטים שלהם על כתובת אחת, `PROVISA_STORE_BIND_IP`: ‏`127.0.0.1` ב-node העומד בפני עצמו, או הכתובת הפרטית של ה-primary כאשר secondaries מתחברים אליו. חשבון המנהל של Grafana מקבל את הסיסמה שנוצרה; מחסנית ה-compose מאפשרת למבקרים אנונימיים לצפות ב-dashboards, וה-Helm chart אינו מאפשר מבקר אנונימי.
 
