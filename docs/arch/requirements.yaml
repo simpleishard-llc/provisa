@@ -89416,7 +89416,7 @@ Then the form offers Open in VS Code as a vscode://file link to it"
     separate object on a separate screen: its settings are on the catalog''s entry, and each entry has its
     own schedules. (Amended 2026-11-19, IMPORTED GLOSSARY LINKS RESOLVE TO CATALOG-SOURCED TERMS:)
     Maintainer 2026-11-19. Imported glossary links resolve to the terms created from catalog glossaries
-    (REQ-2247) once they exist; the syncing page lives in the Context group as Context Sync (REQ-2259). (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2331.)'
+    (REQ-2247) once they exist; the syncing page lives in the Context group as Context Sync (REQ-2259). (Split 2026-11-27 after verification: the rules not yet delivered moved to REQ-2331.) (Amended 2026-12-10, PURVIEW IS NOT TESTED AGAINST THE REAL SERVICE:) Maintainer 2026-12-10: testing Purview against the real service is too costly, and Microsoft is retiring Purview in about a year. Provisa keeps the Purview target as a feature until Microsoft no longer offers Purview, but it is exempt from this requirement''s end-to-end test against the real service: no run creates or uses a Purview account, its end-to-end test is not run in any lane, and its standing cleanup workflow stops. Its unit tests and its tests against a local stand-in keep running. Every other target keeps the real-service end-to-end test.'
   use_case: A team that has curated descriptions in Collibra for years connects it once, picks the matching asset for each registered table, and keeps those descriptions in Provisa; Provisa's export then updates the same assets.
   scenario: "Given a Collibra catalog connected in the Catalogs panel holding an asset for the physical table behind sales.orders
 
