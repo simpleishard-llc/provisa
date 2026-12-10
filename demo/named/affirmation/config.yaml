@@ -421,10 +421,10 @@ relationships:
 - {id: allocation-fills, relation_kind: related, alias: FILLED_BY, cardinality: one-to-many, source_table_id: allocations, source_column: order_id, target_table_id: executions, target_column: order_id}
 - {id: allocation-ssi-fund, relation_kind: related, alias: FUND_SSI, graphql_alias: fund_ssi, cardinality: one-to-many, source_table_id: allocations, source_column: fund_account, target_table_id: ssi, target_column: fund_account}
 - {id: allocation-ssi-market, relation_kind: related, alias: MARKET_SSI, graphql_alias: market_ssi, cardinality: one-to-many, source_table_id: allocations, source_column: market, target_table_id: ssi, target_column: market}
-- {id: status-rule, relation_kind: related, alias: SETTLES_UNDER, cardinality: many-to-one, source_table_id: view_trade_status, source_column: market, target_table_id: settlement_rules, target_column: market}
+- {id: status-rule, relation_kind: lookup, alias: SETTLES_UNDER, cardinality: many-to-one, source_table_id: view_trade_status, source_column: market, target_table_id: settlement_rules, target_column: market}
 - {id: execution-order, relation_kind: related, alias: FILLS, cardinality: many-to-one, source_table_id: executions, source_column: order_id, target_table_id: orders, target_column: order_id}
 - {id: confirmation-allocation, relation_kind: identity, alias: CONFIRMS, cardinality: one-to-one, source_table_id: confirmations, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
 - {id: instruction-allocation, relation_kind: identity, alias: SETTLES, cardinality: one-to-one, source_table_id: instructions, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
 - {id: affirmation-allocation, relation_kind: identity, alias: AFFIRMS, cardinality: one-to-one, source_table_id: affirmation_log, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
 - {id: queue-allocation, relation_kind: related, alias: HOLDS_UP, cardinality: many-to-one, source_table_id: view_break_queue, source_column: trade_ref, target_table_id: allocations, target_column: trade_ref}
-- {id: queue-rule, relation_kind: related, alias: CUT_OFF_BY, cardinality: many-to-one, source_table_id: view_break_queue, source_column: market, target_table_id: settlement_rules, target_column: market}
+- {id: queue-rule, relation_kind: lookup, alias: CUT_OFF_BY, cardinality: many-to-one, source_table_id: view_break_queue, source_column: market, target_table_id: settlement_rules, target_column: market}

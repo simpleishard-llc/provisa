@@ -257,8 +257,8 @@ relationships:
 - {id: entity-relationship-records, relation_kind: related, alias: REPORTS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: relationship_records, target_column: start_node_id}
 - {id: entity-ancestry, relation_kind: related, alias: HAS_ANCESTRY, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: ownership_ancestry, target_column: lei}
 - {id: entity-organisation, relation_kind: related, alias: KNOWN_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: organisation_parents, target_column: lei}
-- {id: entity-sec-filer, relation_kind: related, alias: FILES_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
-- {id: family-to-parent, relation_kind: related, alias: FAMILY_OF, cardinality: many-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
+- {id: entity-sec-filer, relation_kind: identity, alias: FILES_AS, cardinality: one-to-one, source_table_id: legal_entities, source_column: lei, target_table_id: sec_filers, target_column: lei}
+- {id: family-to-parent, relation_kind: identity, alias: FAMILY_OF, cardinality: one-to-one, source_table_id: view_families, source_column: parent_lei, target_table_id: legal_entities, target_column: lei}
 # The aliases: GLEIF is the canonical source, and each source's spelling of an organisation is an
 # alias of its LEI, rolled up to the ultimate parent through organisation_parents.
 - {id: entity-aliases, relation_kind: related, alias: SPELLED_AS, cardinality: one-to-many, source_table_id: legal_entities, source_column: lei, target_table_id: name_aliases, target_column: lei}
