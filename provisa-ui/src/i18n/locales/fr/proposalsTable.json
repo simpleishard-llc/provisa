@@ -69,7 +69,7 @@
     "dimensionMade": "L'accepter crée la dimension partagée {{name}}, à laquelle les deux colonnes sont jointes.",
     "dimensionJoined": "L'accepter joint les deux colonnes à la dimension partagée {{name}}.",
     "twoDimensions": "Ses colonnes sont déjà jointes à deux dimensions partagées différentes, elle ne peut donc pas être acceptée.",
-    "admittedOnKeyValues": "Admise parce que les valeurs de clé concordent dans les données ; la mesure est affichée à côté de la confiance du modèle.",
+    "admittedOnKeyValues": "Mesurée sur ses données : sa correspondance de clés compte dans son score à côté de la confiance du modèle.",
     "likelyCoincidence": "Probablement une coïncidence : les deux colonnes sont les identifiants de substitution de leurs propres tables et le modèle n’a pas proposé la paire, elle n’est donc pas cochée au départ.",
     "keyMatchOnly": "Noté sur sa seule correspondance de clés, il n’est donc pas coché au départ.",
     "hiddenByFilter_one": "{{count}} ligne est masquée par le filtre.",

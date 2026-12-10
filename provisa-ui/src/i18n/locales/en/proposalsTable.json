@@ -68,7 +68,7 @@
     "dimensionMade": "Accepting makes the shared dimension {{name}}, which both columns join.",
     "dimensionJoined": "Accepting joins both columns to the shared dimension {{name}}.",
     "twoDimensions": "Its columns already join two different shared dimensions, so it cannot be accepted.",
-    "admittedOnKeyValues": "Admitted on key values matching in the data; the measure is shown beside the model's confidence.",
+    "admittedOnKeyValues": "Measured on its data: its key match counts in its Score beside the model's confidence.",
     "likelyCoincidence": "Likely a coincidence: both columns are their own tables' surrogate ids and the model did not propose the pair, so it does not start ticked.",
     "keyMatchOnly": "Scored by its key match alone, so it does not start ticked.",
     "hiddenByFilter_one": "{{count}} row is hidden by the filter.",

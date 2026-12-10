@@ -64,8 +64,9 @@ describe("discoveryResultLines", () => {
     );
     expect(lines[0]).toBe("Looked for: Semantics, Key value overlap.");
     expect(lines[1]).toBe(
-      "Key value overlap: pairs the model rated from 20% to under 70% were measured on at most " +
-        "10,000 distinct values of each column. 4 measured, 1 admitted on matching key values.",
+      // REQ-413 (amended 2026-12-10): pairs past the cutoff are measured, with no upper bound.
+      "Key value overlap: pairs scored 20% or more were measured on at most 10,000 distinct " +
+        "values of each column. 4 measured, 1 kept on a Score that counts their key match.",
     );
   });
 

@@ -1,7 +1,7 @@
 {
   "discoverResult": {
     "scopeKinds": "Looked for: {{kinds}}.",
-    "keyValues": "Key value overlap: pairs the model rated from {{cutoff}}% to under {{threshold}}% were measured on at most {{size}} distinct values of each column. {{measured}} measured, {{admitted}} admitted on matching key values.",
+    "keyValues": "Key value overlap: pairs scored {{cutoff}}% or more were measured on at most {{size}} distinct values of each column. {{measured}} measured, {{admitted}} kept on a Score that counts their key match.",
     "scopeSource": "Source: {{count}} table of {{domains}}.",
     "scopeSource_other": "Source: {{count}} tables of {{domains}}.",
     "scopeTargetSame": "Target: the same as the source.",
