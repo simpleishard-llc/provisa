@@ -69895,7 +69895,14 @@
     -infinity, dates before year 1 and after 9999, daylight-saving boundaries, and the session time zone set
     differently from UTC. Arrays include empty arrays, NULL elements, arrays of timestamps, of jsonb, of numeric, of
     enum and of text with commas, quotes and braces, and non-default lower bounds. (Amended 2026-12-10 by the
-    maintainer: timestamps and arrays in depth.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
+    maintainer: timestamps and arrays in depth.) The fidelity test covers every built-in PostgreSQL type the bench
+    PostgreSQL version ships (every base type in pg_type that is not internal or a pseudo-type, plus range and
+    multirange, tsvector and tsquery, geometric, bit and varbit, xml, composite and domain types), not only the
+    types named above. For each type it also queries with the type''s own operators where the product can express
+    them: jsonb containment, key and path tests, array contains and overlap, range overlap and containment,
+    full-text match, inet and cidr containment, interval and timestamp arithmetic in filters. Each such query is
+    graded exact, wrong rows, or not expressible. (Amended 2026-12-10 by the maintainer: every PostgreSQL type,
+    represented faithfully, and special types queried correctly.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
     permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
     client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
     split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
