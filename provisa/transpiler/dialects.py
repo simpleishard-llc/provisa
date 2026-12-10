@@ -53,6 +53,7 @@ class ProvisaPostgresGenerator(_Postgres.Generator):  # type: ignore[name-define
 
 
 class Postgres(_Postgres):
+    Tokenizer = sqlglot_ext.ProvisaPostgresTokenizer
     Parser = sqlglot_ext.ProvisaPostgresParser
     Generator = ProvisaPostgresGenerator
 

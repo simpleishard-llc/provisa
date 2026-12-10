@@ -16,7 +16,6 @@ else a bigint. Flight SQL's prepared statements answer the same (REQ-2175)."""
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Container
 
 import sqlglot.expressions as exp
@@ -37,24 +36,6 @@ _CAST_OID = {
 _UNCAST_OID = 20
 _TEXT_OID = 25
 _VARCHAR_OID = 1043
-
-#: What ``spaced_placeholders`` reads past, then a ``$N`` with a character straight before it.
-_JOINED_PLACEHOLDER = re.compile(
-    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(?P<tag>[A-Za-z_]\w*)?\$.*?\$(?P=tag)?\$|(?<=[^\s(])\$\d+""",
-    re.DOTALL,
-)
-
-
-def spaced_placeholders(sql: str) -> str:
-    """``sql`` with a space before each ``$N`` a character is joined to. sqlglot reads ``$1,$`` as
-    the start of a dollar quote, whose tag PostgreSQL does not let start with a digit. A string, a
-    quoted name and a dollar quote are left as written."""
-    # REQ-913: client-statement -- the client's bytes, spaced before their one read: sqlglot's
-    # tokenizer reads ``$1,$`` as a dollar quote's start, so nothing can be read before this step
-    return _JOINED_PLACEHOLDER.sub(
-        lambda m: f" {m[0]}" if m[0][1:].isdigit() else m[0],
-        sql,
-    )
 
 
 def placeholder_indices(tree: exp.Expr | None) -> set[int]:
