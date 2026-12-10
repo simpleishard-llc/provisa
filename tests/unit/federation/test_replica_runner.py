@@ -52,6 +52,16 @@ def _key(n: int):
 
 
 @pytest.fixture
+def found_mode():
+    """Puts back the process mode the test found (REQ-1916) through ``set_mode``. ``monkeypatch``
+    cannot: an autouse fixture of tests/conftest.py requests it first, so its undo runs after the
+    lane's process-mode check."""
+    mode = process_mode.mode()
+    yield
+    process_mode.set_mode(mode)
+
+
+@pytest.fixture
 def plane(control_plane):
     """A control plane, and a factory of independent connections to it."""
     yield control_plane.url, control_plane.org
@@ -471,11 +481,11 @@ async def test_a_refresh_that_is_due_is_claimed_like_a_request(plane, tmp_path):
     assert (await _records(db))[_key(0)].next_refresh_at is None
 
 
-async def test_a_query_process_builds_nothing(plane, tmp_path, monkeypatch):
+async def test_a_query_process_builds_nothing(plane, tmp_path, found_mode):
     url, connect = plane
     db = connect()
     await _request(db, _key(0))
-    monkeypatch.setattr(process_mode, "_mode", process_mode.QUERY)
+    process_mode.set_mode(process_mode.QUERY)
 
     async def build(key, progress):
         raise AssertionError("a query process runs no build")
@@ -485,9 +495,8 @@ async def test_a_query_process_builds_nothing(plane, tmp_path, monkeypatch):
     assert (await _records(db))[_key(0)].build_state == build_state.REQUESTED
 
 
-def test_a_process_is_every_until_its_launch_says_otherwise(monkeypatch):
+def test_a_process_is_every_until_its_launch_says_otherwise(found_mode):
     assert process_mode.mode() == process_mode.EVERY and process_mode.runs_background_work()
-    monkeypatch.setattr(process_mode, "_mode", process_mode.EVERY)
     process_mode.set_mode(process_mode.COORDINATOR)
     assert process_mode.runs_background_work()
     process_mode.set_mode(process_mode.QUERY)

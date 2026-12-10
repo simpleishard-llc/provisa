@@ -61,6 +61,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # On a provisa-functions miss the action below runs Maven (scripts/build_trino_functions.sh,
+      # which mounts ~/.m2). Its repository is restored and saved under the pom's hash and the
+      # script's (the script names the Maven image, whose release fixes the default plugin
+      # versions), so the build does not resolve every plugin from Maven Central afresh: the
+      # JDBC build that did got HTTP 429 (packaging dry run 48420799558).
+      - name: Maven repository cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-trino-functions-${{ hashFiles('trino-functions/pom.xml', 'scripts/build_trino_functions.sh') }}
+
       # The pinned jars (tests/trino_plugins.py: versions and sha256s), the same ones every test
       # lane mounts: this job primes their cache, a hit or one checksum-verified fetch from Maven
       # Central (.github/actions/trino-plugins). Each jar is shaded and carries its own

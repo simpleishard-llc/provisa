@@ -1,6 +1,6 @@
 # Python 用戶端（`provisa-client`） {: #python-client-provisa-client }
 
-Provisa 的 Python 用戶端。提供四種介面：
+Provisa 的 Python 用戶端提供四種介面：
 
 | 介面 | 使用場景 |
 | ----------- | ---------- |
@@ -123,7 +123,7 @@ tables_df = client.list_tables()
 
 筆記本會把儲存格輸出儲存到 `.ipynb` 檔案中。在儲存格裡輸入的權杖會和你的程式碼一起寫入磁碟。不要這樣做。
 
-`ProvisaClient` 不讀取環境：請明確傳入憑證，取自環境變數。（下文的 `provisa_client.query()` 會替你讀取。）
+`ProvisaClient` 不讀取環境，所以請明確傳入憑證，取自環境變數。（下文的 `provisa_client.query()` 會替你讀取。）
 
 ```python
 import os
@@ -256,7 +256,7 @@ df = pd.read_sql("SELECT id, amount FROM orders", engine)
 
 ## DB-API 2.0
 
-標準 [PEP 249](https://peps.python.org/pep-0249/) 介面。 適用於任何接受 DB-API 連線的工具。
+標準 [PEP 249](https://peps.python.org/pep-0249/) 介面，因此適用於任何接受 DB-API 連線的工具。
 
 ```python
 from provisa_client import connect

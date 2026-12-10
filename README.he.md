@@ -222,6 +222,21 @@ Data Vault נכנס באותו אופן, שכבה אחת קודם. Hubs הם מ�
 
 ## התחלה מהירה {: #quick-start }
 
+### pip (כל מערכת הפעלה)
+
+```bash
+pip install provisa
+provisa run --demo
+```
+
+ב-Linux, הוסיפו להתקנה את `--extra-index-url https://download.pytorch.org/whl/cpu` כדי לקבל את torch ל-CPU בלבד. `provisa run --demo` מפעיל את ה-API בפורט 8000 ואת הממשק בפורט 3000, פורס את דמו חנות חיות המחמד המצורף ופותח את הדפדפן. הריצו מולו שאילתה ראשונה:
+
+```bash
+curl -X POST http://localhost:8000/data/sql \
+  -H "Content-Type: application/json" \
+  -d '{"sql": "SELECT * FROM pet_store.inquiries LIMIT 5"}'
+```
+
 ### macOS
 
 1. הורידו את [Provisa-macOS.dmg](https://provisa.dev/dl/macos) (תמיד הגרסה העדכנית ביותר)
@@ -262,12 +277,12 @@ provisa start
 
 ```bash
 # Local dev — no auth required, role defaults to admin
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ orders { id amount region } }"}'
 
 # Ad-hoc SQL works the same way
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "SELECT id, amount, region FROM orders"}'
 
@@ -345,7 +360,7 @@ pip install "provisa-client[adbc]"               # + ADBC over Arrow Flight
 from provisa_client import ProvisaClient, connect
 
 # GraphQL → DataFrame
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8000", username="alice", password="secret")
 df = client.query_df("{ orders { id amount region } }")
 
 # SQL → DataFrame
@@ -355,7 +370,7 @@ df = client.query_df("SELECT id, amount, region FROM orders WHERE region = 'west
 table = client.flight("{ orders { id amount region } }")
 
 # DB-API 2.0 (PEP 249) — GraphQL or SQL, detected automatically
-with connect("http://localhost:8001", username="alice", password="secret") as conn:
+with connect("http://localhost:8000", username="alice", password="secret") as conn:
     cur = conn.cursor()
 
     # GraphQL
@@ -370,7 +385,7 @@ with connect("http://localhost:8001", username="alice", password="secret") as co
 from sqlalchemy import create_engine, text
 import pandas as pd
 
-engine = create_engine("provisa+http://alice:secret@localhost:8001")
+engine = create_engine("provisa+http://alice:secret@localhost:8000")
 
 # pandas read_sql — GraphQL or SQL
 df = pd.read_sql("{ orders { id amount region } }", engine)
@@ -382,12 +397,12 @@ with engine.connect() as conn:
 
 # role URL parameter
 engine = create_engine(
-    "provisa+http://alice:secret@localhost:8001?role=analyst"
+    "provisa+http://alice:secret@localhost:8000?role=analyst"
 )
 
 # ADBC — Arrow-native streaming via Flight
 from provisa_client.adbc import adbc_connect
-with adbc_connect("http://localhost:8001", user="alice", password="secret") as conn:
+with adbc_connect("http://localhost:8000", user="alice", password="secret") as conn:
     with conn.cursor() as cur:
         cur.execute("{ orders { id amount } }")
         table = cur.fetch_arrow_table()

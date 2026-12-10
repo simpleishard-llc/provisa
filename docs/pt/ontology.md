@@ -32,6 +32,16 @@ Uma chave estrangeira funciona do mesmo jeito. Cada coluna do lado "muitos" de u
 
 O Provisa posiciona referências de chave apenas por derivação, sempre que uma tabela é sincronizada, um relacionamento muda ou a classe de uma tabela muda. Você não pode mover uma coluna de chave à mão, e a recusa nomeia a coluna, sua tabela e sua classe. Ancore uma tabela em outro termo e as chaves a acompanham na hora.
 
+### Colunas identificadoras que uma classe reivindica {: #identifier-columns-a-class-claims }
+
+Uma coluna com a tag de identificador nomeia uma instância sem ser uma chave declarada. `pets.name` é um exemplo: o nome de um pet identifica um pet, embora dois pets possam ter o mesmo nome. Quando uma coluna marcada não é nem chave nem chave estrangeira, qualquer classe pode reivindicá-la, a partir de qualquer tabela.
+
+Onde ela cai define o que ela é. Em uma das tabelas da própria classe, a coluna reivindicada é um identificador da classe. Em qualquer outra tabela, é uma referência à classe: `visits.pet_name`, reivindicada por `pet`, diz de qual pet trata uma visita. O formulário de edição rotula cada uma como **Identificador** ou **Referência de identificador**.
+
+Para reivindicar uma, abra a classe no formulário de edição e escolha-a em **Reivindicar colunas identificadoras**, que oferece apenas colunas com a tag de identificador. **Mover para termo**, ao lado de uma coluna identificadora, oferece apenas classes. Mover para uma classe uma coluna de valor sem tag é recusado, nomeando a classe e suas tabelas.
+
+Remova a tag de identificador e a coluna deixa a classe. Uma propriedade pode então assumi-la.
+
 ### A mesma entidade em várias tabelas {: #the-same-entity-in-several-tables }
 
 Instâncias de tabelas diferentes são distintas por padrão. O Provisa deriva automaticamente a mesma entidade para qualquer relacionamento que seja um para um, direto, do tipo identidade, ancorado na mesma classe nas duas pontas e unido por uma chave de cada tabela. Você confirma o tipo; o fato de mesma entidade decorre dele.
@@ -51,6 +61,13 @@ Uma entidade é **aberta** por padrão: as linhas de qualquer fonte podem criar 
 Um ancoramento assume uma função: nome, identificador, substituto ou atributo. Um ancoramento de identificador assume também um tipo, como `lei` ou `email_address`. Valores de um mesmo tipo correspondem exatamente entre fontes. Escolha um tipo conhecido ou digite um novo para criá-lo. Uma coluna inteira aceita apenas um tipo de código numérico.
 
 Uma coluna que é uma chave estrangeira para a própria linha do hub da entidade não assume função. A página da entidade a lista como referência, pelo relacionamento que carrega a chave.
+
+### Colunas de alias {: #alias-columns }
+
+Um ancoramento de alias guarda outros nomes do nome na mesma linha. Cada alias é normalizado pelas regras de nome da entidade e comparado como um nome.
+
+- Uma coluna de arrays de texto é lida como uma lista: cada elemento é um alias.
+- Uma coluna de texto aceita um separador opcional. Cada valor é dividido nesse texto exato, cada trecho é aparado e os trechos vazios são descartados. Sem separador, cada valor é um alias.
 
 ### Configurações da entidade {: #entity-settings }
 
@@ -407,7 +424,7 @@ Arestas de relacionamento só são publicadas quando os dois termos das pontas s
 
 ### Excluir um termo da exportação {: #excluding-a-term-from-export }
 
-Algumas colunas carregam encanamento, como identificadores de lote de ETL, versões de linha e carimbos de data e hora de ingestão. Um termo derivado de uma coluna assim pode ter uma definição exata e ainda assim não ser vocabulário de negócio. O controle **Excluir da exportação de metadados** retém o termo, e qualquer aresta de relacionamento que termine nele, dos catálogos em que o Provisa publica. As colunas em si continuam sendo exportadas como ativos.
+Algumas colunas carregam controles internos do pipeline, como identificadores de lote de ETL, versões de linha e carimbos de data e hora de ingestão. Um termo derivado de uma coluna assim pode ter uma definição exata e ainda assim não ser vocabulário de negócio. O controle **Excluir da exportação de metadados** retém o termo, e qualquer aresta de relacionamento que termine nele, dos catálogos em que o Provisa publica. As colunas em si continuam sendo exportadas como ativos.
 
 O que conta é se o negócio usa a palavra. Um identificador de lote de ETL tem um significado claro que pertence à ontologia para os engenheiros, mas não a um catálogo de negócio ao lado de `customer` e `revenue`.
 
@@ -429,7 +446,7 @@ Aprovar, retirar e vincular um termo mudam, cada um, o que alcança dados. Antes
 
 - **Renomeie** o termo para mudar a redação sem mover as colunas. O nome de um termo deve ser único dentro de cada um dos seus domínios; criar ou renomear um termo só é recusado quando outro termo com o mesmo nome já pertence a um dos seus domínios. Dois termos podem ter o mesmo nome quando pertencem a domínios diferentes.
 - **Adicione uma definição** digitando-a, ou clique no botão de rascunho de IA para gerar um ponto de partida. O assistente recebe a descrição e o tipo de cada coluna vinculada, o nome e a descrição da sua tabela e alguns valores de amostra lidos como você pelo caminho governado (máscaras e redação aplicadas, nenhum para uma coluna sensível). Ele recebe também as definições dos termos relacionados que têm uma. O rascunho define o conceito de negócio, não a coluna, e só é salvo quando você salva o formulário. Onde a tabela de uma coluna vinculada não pode ser lida para amostras (a fonte está inalcançável, ou o seu papel não pode lê-la), o assistente redige sem as amostras dessa tabela e nomeia as tabelas que não deram nenhuma.
-- **Reivindique colunas** para mover colunas de outros termos para este, ou escolha **Mover para termo** ao lado de uma das suas próprias colunas. Cada coluna pertence a um termo. Colunas de chave seguem a sua classe e não podem ser movidas.
+- **Reivindique colunas** para mover colunas de outros termos para este, ou escolha **Mover para termo** ao lado de uma das suas próprias colunas. Cada coluna pertence a um termo. Colunas de chave seguem a sua classe e não podem ser movidas. Uma classe reivindica, em vez disso, as colunas com a tag de identificador, em **Reivindicar colunas identificadoras**, como descreve [Colunas identificadoras que uma classe reivindica](#identifier-columns-a-class-claims).
 - **Ancore tabelas** em uma classe, ou remova-as.
 - **Marque PII** em uma propriedade.
 - **Adicione um relacionamento**, escolhendo o tipo. Mude o tipo de uma aresta existente no lugar, em vez de excluí-la e adicioná-la de novo.

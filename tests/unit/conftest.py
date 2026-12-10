@@ -31,6 +31,9 @@ from tests.deadline_clock import deadline_clock  # noqa: F401
 # The one way a test launches the process in a region (tests/region_launch.py).
 from tests.region_launch import region_launch  # noqa: F401
 
+# The one process-mode guard, shared with the integration lane (tests/region_launch.py).
+from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
+
 
 import sys  # noqa: E402
 

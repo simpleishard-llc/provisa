@@ -63,7 +63,7 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 ### 限制 {: #limitations }
 
 - 僅支援 SQL。pgwire 不接受 GraphQL 及 Cypher。
-- 並非唯讀。已註冊資料表的資料列透過 `INSERT`、`UPDATE`、`DELETE`、`MERGE`、`TRUNCATE` 及 `COPY ... FROM STDIN` 寫入，每一種都由角色的 `write` 權利、其欄位授權及其資料列過濾放行；請參閱[數據寫入](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin)。
+- 並非唯讀。已註冊資料表的資料列透過 `INSERT`、`UPDATE`、`DELETE`、`MERGE`、`TRUNCATE` 及 `COPY ... FROM STDIN` 寫入，每一種都由角色的 `write` 權利、其寫入限制及其資料列過濾放行；請參閱[數據寫入](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin)。
 - 不支援定義：`CREATE`、`ALTER` 及 `DROP` 會以 SQLSTATE 0A000 被拒絕，工作階段自己的暫存資料表除外；請參閱[定義](pgwire.md#definitions-create-alter-drop)。`COPY ... TO STDOUT` 以 `text`、`csv` 及 `binary` 匯出；`COPY ... FROM STDIN` 讀取 `text` 及 `csv`。
 - `information_schema` 及 `pg_catalog` 的查詢會被攔截，並由 DuckDB 目錄墊片 (shim) 回應，因此結構描述探索工具可正常運作。
 
@@ -208,7 +208,7 @@ spark = SparkSession.builder \
 
 ## Protobuf gRPC（連接埠 50051） {: #protobuf-grpc-port-50051 }
 
-服務到服務方式。Provisa 按角色產生 `.proto`，並在模型或角色變更時重新產生，每個角色只能看到其有權存取的資料表及欄。服務為角色結構描述根部的每張資料表提供一個 RPC；關聯資料表與 GraphQL 中一樣，透過其關聯存取。
+這是服務到服務的方式。Provisa 按角色產生 `.proto`，並在模型或角色變更時重新產生，每個角色只能看到其有權存取的資料表及欄。服務為角色結構描述根部的每張資料表提供一個 RPC；關聯資料表與 GraphQL 中一樣，透過其關聯存取。
 
 下載你所屬角色的 proto：
 
@@ -251,7 +251,7 @@ grpcurl -plaintext -H 'x-provisa-role: analyst' localhost:50051 list
 | GraphQL | `kind=query` → Query 欄位；`kind=mutation` → Mutation 欄位；當 `domain_prefix: true` 時附加網域前綴 | `{ ps__random_grpc_set { id region amount } }` |
 | pgwire / Arrow Flight / MCP `run_sql` | `SELECT * FROM fn(args)` 或 `SELECT fn(args)` | `SELECT * FROM random_grpc_set()` |
 | Cypher HTTP（`POST /data/cypher`） | `CALL fn(args) YIELD cols` | `CALL random_grpc_set() YIELD id, region, amount` |
-| Bolt（Neo4j Browser／驅動程式） | `CALL fn(args)`——位置參數對應至已聲明的引數名稱 | `CALL random_grpc_set()` |
+| Bolt（Neo4j Browser／驅動程式） | `CALL fn(args)`；位置參數對應至已聲明的引數名稱 | `CALL random_grpc_set()` |
 | Provisa gRPC（連接埠 50051） | 單一呼叫 `CallCommand(CommandRequest{name, args_json})` → `CommandResponse{rows_json}` | `grpcurl -d '{"name":"random_grpc_set","args_json":"{}"}' ... ProvisaService/CallCommand` |
 
 `kind` 欄位只控制其在 GraphQL 中的位置。SQL、Cypher、Bolt 及 gRPC 介面對 `query` 與 `mutation` 兩種 command 的接受方式完全相同。
@@ -264,13 +264,16 @@ Provisa 可作為 Federation v2 子圖，將其已發佈的結構描述公開給
 
 ### 設定 {: #setup }
 
-在 `config.yaml` 中啟用 federation：
+在 `config.yaml` 中啟用 federation，或在 **Admin → Domains → Settings** 中按機構啟用：
 
 ```yaml
 federation:
   enabled: true
   subgraph_name: provisa-data
+  role: partner
 ```
+
+超圖無法把呼叫者的身分傳給子圖，因此子圖以一個已宣告的角色提供服務。`role` 指名該角色，當 `enabled` 為 true 時必填。路由器以普通用戶端的身分連線並以該角色行事，`_service` 與 `_entities` 只在該角色的結構描述上提供。路由器擷取的每個實體，都經由與該角色任何其他查詢相同的受治理路徑讀取，因此其列規則、遮罩和欄位可見性都會生效。
 
 Provisa 會自動在主索引鍵欄上產生 `@key` 指令，並在跨子圖關聯上產生 `@external`／`@provides` 指令。
 
@@ -286,11 +289,23 @@ subgraphs:
       subgraph_url: http://provisa:8001/data/graphql
 ```
 
+路由器發給 Provisa 的請求帶有所宣告角色的憑證。停用身分驗證時，由 `X-Provisa-Role` 標頭選定該角色；在路由器的 `router.yaml` 中：
+
+```yaml
+headers:
+  subgraphs:
+    provisa-data:
+      request:
+        - insert:
+            name: x-provisa-role
+            value: partner
+```
+
 執行 `rover supergraph compose --config supergraph.yaml` 以產生 supergraph 結構描述。
 
 ### 實體 {: #entities }
 
-Provisa 會回應 `_entities` 查詢以進行跨子圖 join。任何具有主索引鍵的資料表，都會自動可被解析為一個 Federation 實體。
+Provisa 會回應 `_entities` 查詢以進行跨子圖 join。任何具有指定主索引鍵、且所宣告的角色能看到其鍵欄位的資料表，都會自動可被解析為一個 Federation 實體。該角色無法讀取其資料列的表示會解析為 `null`。
 
 ---
 
@@ -363,8 +378,7 @@ GET /admin/ossie
 | `Metric` | `metric` | `name`、`expression`（ANSI_SQL）、`datatype`（按欄位的方式對映）、`description`、`ai_context` |
 | `modeling_role` / `modeling_history` | `custom_extensions[].vendor_name="provisa"` | 僅供往返；其他工具可以忽略 |
 
-跨多個欄位的關係會在 `from_columns` 及 `to_columns` 中列出每個欄位。
-沒有資料表的模型會以 `422` 被拒絕：Ossie 文件至少有一個 dataset。
+跨多個欄位的關係會在 `from_columns` 及 `to_columns` 中列出每個欄位。沒有資料表的模型會以 `422` 被拒絕，因為 Ossie 文件至少有一個 dataset。
 
 治理、行層級安全、血緣及圖語義不會匯出。為了往返的保真度，它們可以放在可選的
 `provisa` custom_extensions 槽位中傳遞，但交換從不依賴其他工具是否讀取它。
@@ -509,7 +523,7 @@ dbt-duckdb 1.11.0 剖析：兩個 source、五個測試，沒有警告。dbt-cor
 
 ## 跨通訊協定的指標 {: #metrics-across-protocols }
 
-一個受治理指標的定義——其運算式、描述及 `ai_context`——會透過單一編譯器展開，隨著其值一同傳遞至每一個查詢介面。不存在任何副本。編譯器為 SQL 存取保留了 `metrics` 結構描述；每個通訊協定再各自加上自己的中繼資料通道。
+一個受治理指標的定義，即其運算式、描述及 `ai_context`，會透過單一編譯器展開，隨著其值一同傳遞至每一個查詢介面。不存在任何副本。編譯器為 SQL 存取保留了 `metrics` 結構描述；每個通訊協定再各自加上自己的中繼資料通道。
 
 ### SQL / pgwire
 
