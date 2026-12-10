@@ -6373,7 +6373,6 @@
   "it/proposalsTable.json::proposalsTable.reason.unknown_column": "Names a table or column the request did not compare",
   "it/proposalsTable.json::proposalsTable.threshold": "Tick from",
   "it/proposalsTable.json::proposalsTable.thresholdHint": "Your own threshold, kept for your next runs.",
-  "it/proposalsTable.json::proposalsTable.through": "Through {{table}}.",
   "it/proposalsTable.json::proposalsTable.twoDimensions": "Its columns already join two different shared dimensions, so it cannot be accepted.",
   "it/provisaGraph.json::provisaGraph.hint": "Drag to pan · scroll to move · Ctrl/⌘-scroll to zoom",
   "it/provisaGraph.json::provisaGraph.includeParameterized": "Include parameterized tables",
@@ -12150,5 +12149,9 @@
   "it/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "it/yourData.json::yourData.rest": "REST",
   "it/yourData.json::yourData.sql": "SQL",
-  "it/yourData.json::yourData.title": "Your data"
+  "it/yourData.json::yourData.title": "Your data",
+  "it/proposalsTable.json::proposalsTable.measure.junction.key_names": "Two name matches through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+  "it/proposalsTable.json::proposalsTable.measure.junction.foreign_keys": "Two declared foreign keys through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+  "it/proposalsTable.json::proposalsTable.measure.junction.semantics": "Two model suggestions through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+  "it/proposalsTable.json::proposalsTable.measure.junction.reach": "Each {{source}} row reaches many {{target}} rows through {{table}}."
 }
