@@ -140,10 +140,10 @@ SELECT c.name, b.n FROM sales.customers c JOIN busy b ON b.customer_id = c.id;
 DROP TABLE busy;
 ```
 
-- **建立**——`CREATE TEMP TABLE name (column type, ...)` 或 `CREATE TEMP TABLE name AS SELECT ...`。名稱不接受結構描述。它所根據的 `SELECT` 與任何其他讀取一樣：角色的資料列規則、遮罩、偽造數據及資料列上限都適用於它所取得的資料列。
-- **欄位類型**：`smallint`、`integer`、`bigint`、`real`、`double precision`、`boolean`、`date`、`timestamp`、`text`、`varchar` 及 `DECIMAL(precision, scale)`。小數保留其精度及小數位數。任何其他類型都會被拒絕，並指出欄位及類型：值絕不會以並非其本身的類型儲存。由 `SELECT` 建立的欄位採用其值的類型；沒有可推斷類型之值的欄位會被拒絕，因此請在 `SELECT` 中使用 `CAST`。
+- **建立**——`CREATE TEMP TABLE name (column type, ...)` 或 `CREATE TEMP TABLE name AS SELECT ...`。名稱不接受結構描述。它所根據的 `SELECT` 與任何其他讀取一樣，所以角色的資料列規則、遮罩、偽造數據及資料列上限都適用於它所取得的資料列。
+- **欄位類型**：`smallint`、`integer`、`bigint`、`real`、`double precision`、`boolean`、`date`、`timestamp`、`text`、`varchar` 及 `DECIMAL(precision, scale)`。小數保留其精度及小數位數。任何其他類型都會被拒絕，並指出欄位及類型，因為值絕不會以並非其本身的類型儲存。由 `SELECT` 建立的欄位採用其值的類型；沒有可推斷類型之值的欄位會被拒絕，因此請在 `SELECT` 中使用 `CAST`。
 - **資料列上限。** `CREATE ... AS SELECT` 或 `INSERT ... SELECT` 所取得的資料列，按角色讀取任何內容的方式讀取，因此角色的資料列上限適用。由被上限截斷的讀取填入的暫存資料表，會帶有與任何被截斷讀取相同的陳述式警告（`statement.rows_cut`），並指出上限。
-- **寫入**——`INSERT ... VALUES`、`INSERT ... SELECT`、`UPDATE` 及 `DELETE`，不帶 `RETURNING`，也不帶 `FROM`。寫入暫存資料表並不是變更：它既不觸及數據來源，也不觸及環境的數據，因此在環境任何的變更處理方式下都可使用，亦不需要寫入權。
+- **寫入**——`INSERT ... VALUES`、`INSERT ... SELECT`、`UPDATE` 及 `DELETE`，不帶 `RETURNING`，也不帶 `FROM`。寫入暫存資料表並不是變更。它既不觸及數據來源，也不觸及環境的數據，因此在環境任何的變更處理方式下都可使用，亦不需要寫入權。
 - **讀取**——按其名稱，單獨讀取或與模型資料表聯結。讀取由引擎計算。
 - **生命週期。** 暫存資料表不是模型物件，其他工作階段看不到它，它隨工作階段結束。在 pgwire 中，工作階段就是連線。在沒有自己連線的介面上（HTTP 上的 SQL、Flight、MCP），工作階段就是請求，因此暫存資料表只在該請求中一併傳送的陳述式之間存續。
 - **儲存。** 資料列存放於引擎儲存中工作階段自己的結構描述，並在工作階段結束時移除。`INSERT`、`UPDATE` 或 `DELETE` 會經由引擎重寫整張資料表，因此暫存資料表適合工作數據，而不適合逐列寫入的大型資料表。沒有結束其工作階段便停止的程序會在儲存中留下這些工作階段的結構描述；它們會在環境停用時被移除。
@@ -155,7 +155,7 @@ DROP TABLE busy;
 現有已註冊資料表的資料列經由 pgwire 寫入，方式與任何其他 SQL 介面相同，經由同一個寫入准入（`provisa/compiler/write_admission.py`）：
 
 1. **權利。** 角色持有 `write`。
-2. **授權。** 角色持有資料表上該操作的寫入授權：`INSERT` 需要 `insert` 授權，`UPDATE` 需要 `update` 授權，`DELETE` 需要 `delete` 授權。`MERGE` 需要涵蓋所有行的 `insert` 和 `update` 授權，`INSERT ... ON CONFLICT DO UPDATE` 需要涵蓋所有行的 `update` 授權。
+2. **授權。** 角色持有資料表上該操作的寫入限制：`INSERT` 需要 `insert` 授權，`UPDATE` 需要 `update` 授權，`DELETE` 需要 `delete` 授權。`MERGE` 需要涵蓋所有行的 `insert` 和 `update` 授權，`INSERT ... ON CONFLICT DO UPDATE` 需要涵蓋所有行的 `update` 授權。
 3. **欄位。** 陳述式寫入的每個欄位都是授權指定的欄位。授權預設的欄位歸授權所有：陳述式不得提供它，授權的值（工作階段變數、字面值或寫入時間）會被加入。
 4. **可觸及的行。** 授權的 `rows` 謂詞會加入 `UPDATE` 或 `DELETE` 的 `WHERE` 中。未聲明 `rows` 的授權採用角色的行篩選器，即其讀取所攜帶的同一謂詞。
 5. **留下的行。** `INSERT` 寫入的行，以及設定了授權 `check` 所讀取欄位的 `UPDATE` 的新值，會在向數據來源發送任何內容之前對照 `check` 進行檢查。未聲明 `check` 的授權採用角色的行篩選器。
@@ -163,6 +163,22 @@ DROP TABLE busy;
 `TRUNCATE` 同樣是數據寫入，按其自身運行，絕不會被改寫為 `DELETE`。它需要 `write` 權利、涵蓋該資料表所有行的 `delete` 授權，以及支援刪除的數據來源。它一次清空一張資料表，授權限制了行的角色（`rows` 謂詞，或授權未聲明時採用的角色行篩選器）會被拒絕，因為 `TRUNCATE` 無法套用該謂詞：請改用能套用它的 `DELETE`。
 
 無法判定的內容會被點名拒絕，而不是在有疑問時放行（`INSERT … SELECT`、既非字面值也非綁定參數的值、讀取陳述式沒有提供的欄位的過濾）。
+
+### lastval() 與序列函式 {: #lastval-and-sequence-functions }
+
+`lastval()` 回答**這個 pgwire 工作階段**的 `INSERT` 最後令其數據來源產生的識別值或序列值。由 Provisa 而不是數據來源來回答：數據來源連線是池化的，所以數據來源自己的 `lastval` 會屬於最後使用該連線的任何工作階段。在工作階段中尚無任何這類插入之前，`lastval()` 會拋出 PostgreSQL 自己的錯誤，SQLSTATE 55000 `lastval is not yet defined in this session`。該值在 `ROLLBACK` 之後仍然存在，與 PostgreSQL 相同。
+
+產生的欄位在插入執行時，從數據來源自己的目錄讀取：在 PostgreSQL 上是識別欄位、序列欄位（`pg_get_serial_sequence`），或其預設值呼叫 `nextval` 的欄位；在 MySQL 上是標記為 `AUTO_INCREMENT` 的欄位。插入隨後會被寫成回報該值，而用戶端的資料列和命令標籤不受影響：
+
+| 數據來源類型 | 如何回報該值 | 哪個值 |
+| --- | --- | --- |
+| PostgreSQL（以及 CockroachDB、YugabyteDB、Greenplum：PostgreSQL 驅動程式） | 在用戶端自己的 `RETURNING` 之後加上所產生欄位的 `RETURNING`，並從送回的資料列中去除 | 最後一列的最後一個產生欄位，與 PostgreSQL 的 `lastval()` 相同 |
+| MySQL（以及 MariaDB、TiDB、SingleStore：MySQL 驅動程式） | 在寫入自己的連線上讀取 `LAST_INSERT_ID()`，並在此之前先設為 0，因此絕不會讀到其他陳述式留下的值 | MySQL 自己的：對於插入多列，是**第一**列的值 |
+| 任何其他數據來源，以及透過其自己的 pgwire 伺服器寫入的數據來源 | 無 | 在其插入之後 `lastval()` 仍未定義（55000） |
+
+為產生的欄位提供了自己的值的資料列，不會產生任何值，工作階段保留它原有的值。在 PostgreSQL 上，`INSERT … ON CONFLICT` 不會被改寫：數據來源為其後跳過或更新的資料列取得一個值，而它傳回的內容沒有任何東西顯示這一點，所以工作階段保留它原有的值。
+
+`nextval`、`currval` 和 `setval` 在每個數據來源上都會按名稱被拒絕（Provisa 不為數據來源的序列建模）。
 
 ### COPY
 
@@ -188,6 +204,23 @@ SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 及 DEAL
 
 ---
 
+## Polyfill {: #polyfills }
+
+PostgreSQL 用戶端期望得到 PostgreSQL 的答案，而 pgwire 背後的大多數引擎並不是 PostgreSQL。引擎缺少某項 PostgreSQL 功能，或以不同方式處理它時，由 Provisa 提供它：這就是 polyfill。你的用戶端看到的是 PostgreSQL 的行為，無需撰寫特定於引擎的 SQL。
+
+一項功能有讀取 polyfill、寫入 polyfill，或兩者皆有。
+
+- **讀取 polyfill。** Provisa 如何在引擎上計算該功能的值和運算並傳回它們。例如 DuckDB 上的 `array_length`，以 DuckDB 自己的清單函式執行。
+- **寫入 polyfill。** 該功能的值如何到達引擎：在字面值、參數、述詞中，以及在 `INSERT` 和 `UPDATE` 中。
+
+polyfill 可以有限制，每項都是與 PostgreSQL 的一項明確差異。Provisa 無法在某個引擎上 polyfill 的功能，會按名稱被拒絕，你的用戶端會收到對照表為它所列的 SQLSTATE 和訊息。
+
+[polyfill 頁面](conformance/polyfill/index.md)載有這張對照表，每個引擎一頁。每頁列出該引擎上每項帶有 polyfill 或限制的功能，以及其讀取 polyfill、寫入 polyfill 及其限制。引擎原生支援、沒有任何差異的功能會被省略，並在頁面頂部計數。這些頁面由轉譯器所讀取的同一張對照表產生，所以它們印出的內容就是實際運行的內容。
+
+引擎下推到數據來源的述詞，以及直接送出的單一數據來源讀取，由該數據來源以其自己的語義求值。來自數據來源的差異不算 polyfill 的缺口。
+
+---
+
 ## 目錄攔截 {: #catalog-intercept }
 
 對 `information_schema` 及 `pg_catalog` 的查詢會在本地解答，無需往返 Trino。攔截層會按每個請求建構一個記憶體內的 DuckDB 數據庫，並以該角色的編譯上下文填充數據。
@@ -203,6 +236,22 @@ SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 及 DEAL
 經由關聯表的關係不會產生外鍵列。它是一條穿過關聯表的邊，而 `pg_constraint` 無法表達兩跳，所以領域模型不會把它放進 `joins`，關聯表以一般資料表的形式出現，帶有指向兩端的外鍵。SQL 用戶端經聯結這個資料表來存取它；Cypher 用戶端把它作為一個關係來遍歷。
 
 `pg_index` 會就每個主索引鍵及 UNIQUE 約束填充一行（`indrelid` = 資料表 oid，`indkey` = 已排序的鍵值 attnum，`indisprimary`/`indisunique` 已設定）。透過 `pg_index.indkey` 而非 `pg_constraint` 解析鍵值欄位的客戶端——例如 DataGrip——會透過標準的 `pg_index` → `pg_attribute` 連接找出正確的欄位。
+
+**函式及其描述。** `pg_proc` 列出 PostgreSQL 17 在 `pg_catalog` 和 `information_schema` 中附帶的每個函式，`pg_description` 則保存 PostgreSQL 對每個函式自己的描述。瀏覽函式或查詢某個函式簽章的用戶端，會得到 PostgreSQL 的答案。`pg_get_function_arguments`、`pg_get_function_identity_arguments`、`pg_get_function_result`、`pg_get_function_arg_default`、`pg_get_function_sqlbody` 和 `pg_get_functiondef` 會像 PostgreSQL 17 那樣寫出附帶的函式，`to_regproc`、`to_regprocedure` 和 `obj_description` 則會找到它：
+
+```sql
+SELECT pg_get_function_arguments('pg_catalog.lpad(text,integer,text)'::regprocedure),
+       obj_description('pg_catalog.lpad(text,integer,text)'::regprocedure, 'pg_proc');
+```
+
+**數據來源的列舉類型。** 在 PostgreSQL 數據來源中宣告的列舉類型是目錄的一種類型。它以類別 `E` 列於 `pg_type`，其標籤是 `pg_enum` 中按宣告順序排列的資料列，其結構描述在 `pg_namespace` 中。按 oid 解析欄位類型的用戶端會依名稱找到該列舉。`'mood'::regtype` 會解析它，`enum_in` 會像 PostgreSQL 那樣讀取它的某個標籤。列舉在模型載入時，從每個 PostgreSQL 數據來源讀取：
+
+```sql
+SELECT t.typname, e.enumlabel
+FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+WHERE t.typcategory = 'E'
+ORDER BY t.typname, e.enumsortorder;
+```
 
 以下純量表達式亦會被攔截：
 
@@ -261,7 +310,7 @@ jdbc:postgresql://<host>:<PROVISA_PGWIRE_PORT>/provisa?user=<role_id>&password=<
 
 ## 注意事項與限制 {: #caveats-and-constraints }
 
-**只限 SQL。** pgwire 監聽器只剖析及執行 SQL，不接受 GraphQL 或 Cypher 字串。向現有資料表寫入數據時，由角色的權限、資料行授權及資料列篩選器決定是否准入；參見[數據寫入](#data-writes-insert-update-delete-merge-copy-from-stdin)。
+**只限 SQL。** pgwire 監聽器只剖析及執行 SQL，不接受 GraphQL 或 Cypher 字串。向現有資料表寫入數據時，由角色的權限、寫入限制及資料列篩選器決定是否准入；參見[數據寫入](#data-writes-insert-update-delete-merge-copy-from-stdin)。
 
 **不支援定義。** 不論角色持有甚麼，`CREATE`、`ALTER` 及 `DROP` 都會以 SQLSTATE 0A000 被拒絕，工作階段自己的暫存資料表除外；請參閱[暫存資料表](#temporary-tables)。`TRUNCATE` 是數據寫入。
 
@@ -275,4 +324,4 @@ jdbc:postgresql://<host>:<PROVISA_PGWIRE_PORT>/provisa?user=<role_id>&password=<
 
 **DECLARE SCROLL 會緩衝整個結果。** `SCROLL` 游標會把它從引擎拉取的每一個資料列累積到 Python 堆積中，以便按需提供 `FETCH BACKWARD`、`ABSOLUTE`、`FIRST` 及 `LAST`。面對大型結果，這表示只要游標仍然開啟，整個結果便會留在記憶體中。只需向前的串流請使用預設的 `NO SCROLL`。
 
-**`pg_stat_activity`、`pg_stat_user_tables`、`pg_extension`、`pg_enum`、`pg_attrdef`、`pg_proc`。** 這些資料表存在於目錄層中，但屬於空的存根 (stub)。查詢它們的監控工具將收到零行結果，而非錯誤。（`pg_index` 已有數據填充；請參閱「目錄攔截」一節。）
+**`pg_stat_user_tables`、`pg_extension`。** 這些資料表存在於目錄層中，但屬於空的存根 (stub)。查詢它們的監控工具將收到零行結果，而非錯誤。（`pg_index`、`pg_proc`、`pg_enum`、`pg_attrdef` 和 `pg_stat_activity` 已有數據填充；請參閱「目錄攔截」一節。）
