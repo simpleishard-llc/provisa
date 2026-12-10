@@ -154,9 +154,14 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     assert _count(database, admin, "org_invites") == 1
 
     # The platform admin deletes it, repeating its id; the org-administration path acts on the
-    # platform plane and names no org.
+    # platform plane and names no org. It names the platform role: a held control-plane role
+    # acts only when the request names it (REQ-2060).
     status, deleted = tenancy.call(
-        server, "DELETE", f"/admin/orgs/{_ORG}?confirm={_ORG}", token=founder
+        server,
+        "DELETE",
+        f"/admin/orgs/{_ORG}?confirm={_ORG}",
+        token=founder,
+        role="platform_admin",
     )
     assert (status, deleted) == (200, {"deleted": _ORG}), tenancy.said(
         server, "delete the org", status, deleted
@@ -175,9 +180,13 @@ def test_the_platform_admin_deletes_an_org_and_nothing_of_it_remains(server, dat
     assert _ORG not in tenancy.member_of(tenancy.me(server, dave))
     status, body = tenancy.call(server, "GET", "/auth/me", token=carol, org=_ORG)
     assert status == 403, tenancy.said(server, "carol names the deleted org", status, body)
-    status, body = tenancy.call(server, "GET", f"/admin/orgs/{_ORG}/status", token=founder)
+    status, body = tenancy.call(
+        server, "GET", f"/admin/orgs/{_ORG}/status", token=founder, role="platform_admin"
+    )
     assert status == 404, tenancy.said(server, "status of the deleted org", status, body)
-    status, listed = tenancy.call(server, "GET", "/admin/orgs/", token=founder)
+    status, listed = tenancy.call(
+        server, "GET", "/admin/orgs/", token=founder, role="platform_admin"
+    )
     assert status == 200, tenancy.said(server, "list orgs", status, listed)
     assert _ORG not in {o["id"] for o in listed}, listed
 

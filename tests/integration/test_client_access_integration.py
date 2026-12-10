@@ -151,6 +151,10 @@ def _make_app_state_with_orders():
         }
     }
     state.masking_rules = {}
+    # The org registers no commands: a bare MagicMock lookup would answer every root field as a
+    # tracked command (REQ-205), and a query field would be read as a command call.
+    state.tracked_functions = {}
+    state.tracked_webhooks = {}
     state.source_types = {"test-pg": "postgresql"}
     state.source_dialects = {"test-pg": "postgres"}
     from provisa.executor.result import QueryResult
@@ -267,7 +271,7 @@ class TestGraphQLEndpoint:
                         json={"query": "{ orders { id region amount } }", "role": "admin"},
                     )
         # GraphQL always returns 200 unless parse failure
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.text
 
     async def test_graphql_introspection_returns_schema(self):
         """REQ-043: introspection query lists registered types."""
