@@ -46,12 +46,15 @@ def _finding(kind: str, message: str, *, case: str | None = None, **params: Any)
 
 async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
     """A Class grounded in several tables that same-entity relationships do not all join
-    (REQ-2141)."""
+    (REQ-2141). A parameterized table is not listed: it is never joined as the same entity."""
     out: dict[int, list[Finding]] = {}
     for term_id in await identity.identity_gap_ids(conn):
+        grounded = await glossary_repo.term_tables(conn, term_id)
+        parameterized = await identity.parameterized_ids(conn, [t["table_id"] for t in grounded])
         tables = [
             f"{t['source_id']}.{t['schema_name']}.{t['table_name']}"
-            for t in await glossary_repo.term_tables(conn, term_id)
+            for t in grounded
+            if t["table_id"] not in parameterized
         ]
         out[term_id] = [
             _finding(

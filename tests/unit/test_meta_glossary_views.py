@@ -222,6 +222,23 @@ class TestGlossaryMetaViews:
         db.execute("INSERT INTO relationships VALUES ('r98', 9, 8, 1, 'org1', 0)")
         assert gap()["t-party"] == 0
 
+    def test_a_parameterized_table_is_no_identity_gap(self, db: sqlite3.Connection) -> None:
+        """REQ-2130/2141, identity.identity_gap_ids restated: table 9 is a source operation
+        exposed as a table (REQ-1986, a parameter column), never joined one row to one row as
+        the same entity, so 7 and 8 joined close t-party's gap."""
+        db.execute("UPDATE registered_tables SET class_term_id = 't-party' WHERE id = 7")
+        db.executemany(
+            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, 'sales', 'org1', ?, 0, 0)",
+            [(8, "accounts", "t-party"), (9, "find_parties", "t-party")],
+        )
+        db.execute(
+            "INSERT INTO table_columns (id, table_id, column_name, native_filter_type,"
+            " native_filter_required, tenant_id) VALUES (20, 9, '_nf_status', 'query_param', 0, 'org1')"
+        )
+        db.execute("INSERT INTO relationships VALUES ('r78', 7, 8, 1, 'org1', 0)")
+        row = db.execute("SELECT identity_gap FROM _terms_ontology WHERE id = 't-party'").fetchone()
+        assert row["identity_gap"] == 0
+
     def test_a_retired_or_excluded_term_is_returned_with_its_flag_not_withheld(
         self, db: sqlite3.Connection
     ) -> None:

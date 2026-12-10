@@ -23,7 +23,7 @@ from contextlib import asynccontextmanager
 from typing import Any, cast
 
 import pytest
-from sqlalchemy import insert, select
+from sqlalchemy import insert, select, update
 
 from provisa.api.admin import glossary_router
 from provisa.api.admin.schema_mutation import _same_entity_refusal
@@ -319,3 +319,64 @@ async def test_a_relationships_table_that_predates_the_flag_gains_it_at_startup(
                 f"SELECT same_entity FROM \"{SCHEMA}\".relationships WHERE id = 'older'"
             ).one()
             assert row.same_entity is False
+
+
+async def _parameterized(conn, ids, name: str = "pet_ops") -> None:
+    """``name``, a source operation exposed as a table (REQ-1986: a ``status`` parameter, the
+    column ``_nf_status``), grounded in ``patron`` beside customers and crm_customers -- the
+    demo's petstore-api operations beside pet-store-sqlite.pets and dim_pet."""
+    await table_repo.upsert(
+        conn,
+        Table(
+            source_id="__derived__",
+            domain_id="sales",
+            schema_name="s",
+            table_name=name,
+            columns=[
+                Column(name="id", data_type="integer", visible_to=[], is_primary_key=True),
+                Column(
+                    name="_nf_status",
+                    data_type="text",
+                    visible_to=[],
+                    native_filter_type="query_param",
+                    native_filter_required=False,
+                ),
+            ],
+            view_sql="SELECT 1",
+        ),
+    )
+    ids[name] = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+        )
+    ).scalar_one()
+    await conn.execute_core(
+        update(registered_tables)
+        .where(registered_tables.c.id == ids[name])
+        .values(class_term_id=ids["patron"])
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_parameterized_table_is_no_identity_gap(control_plane, monkeypatch):
+    """REQ-2130/2141: a parameterized table can never be joined one row to one row as the same
+    entity, so the class's tables that close its gap are its other tables only."""
+    async with _surface(control_plane, monkeypatch) as (db, ids), db.acquire() as conn:
+        await _parameterized(conn, ids)
+        await _mark(conn)
+        assert await identity.identity_gap_ids(conn) == set()
+        assert (await glossary_repo.get_term(conn, ids["patron"]))["identity_gap"] is False
+
+
+@pytest.mark.asyncio
+async def test_the_unlinked_tables_finding_leaves_a_parameterized_table_out(
+    control_plane, monkeypatch
+):
+    from provisa.core import glossary_findings
+
+    async with _surface(control_plane, monkeypatch) as (db, ids), db.acquire() as conn:
+        await _parameterized(conn, ids)
+        [finding] = (await glossary_findings.unlinked_tables(conn))[ids["patron"]]
+        assert finding["params"] == {
+            "tables": "__derived__.s.crm_customers, __derived__.s.customers"
+        }
