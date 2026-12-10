@@ -22510,7 +22510,7 @@ When an admin mints an org invite, a templated email is sent via EmailProvider c
 
 **Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
 
-When a creation or approval request is raised, admin approvers for the org are notified by email with approve/deny links, [SUPERSEDED by [REQ-1330](#REQ-1330), 2026-10-03 -- Mail is sent through the EmailSender port; no EmailProvider or [REQ-942](#REQ-942) outbox path exists for it. Kept here for history; do not implement against it.] delivered via the same EmailProvider + outbox path [END SUPERSEDED BLOCK].
+When a creation or approval request is raised, admin approvers for the org are notified by email with approve/deny links, [SUPERSEDED by [REQ-1330](#REQ-1330), 2026-10-03 -- Mail is sent through the EmailSender port; no EmailProvider or [REQ-942](#REQ-942) outbox path exists for it. Kept here for history; do not implement against it.] delivered via the same EmailProvider + outbox path [END SUPERSEDED BLOCK]. (Amended 2026-12-10, A LINK OPENS THE DECISION:) The Approve and Deny links in a request notice open the request on the org's own host (Approve focused, or the rejection asking its reason); a link decides nothing by itself, since mail scanners follow links and a rejection needs a reason. The approver's right is checked when the button is pressed.
 
 **Use case:** Alerts approvers to pending org-governance decisions. Provides direct approve/deny action links to avoid portal navigation.
 
