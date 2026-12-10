@@ -2070,7 +2070,7 @@ def test_the_trino_and_swap_ui_lanes_install_plain_chromium(name):
     (job,) = [j for j in body["jobs"].values() if j.get("uses") == _LANE_WORKFLOW]
     assert job["with"]["ui"] == "chromium"
     # The lane mounts the plugin jars a job of the same run primed; its stack script fetches none.
-    assert job["with"]["trino-plugins"] is True and job["needs"] == ["trino-plugins"]
+    assert job["with"]["trino-plugins"] is True and "trino-plugins" in job["needs"]
 
 
 _MSSQL_ODBC = REPO / ".github" / "actions" / "mssql-odbc" / "action.yml"
@@ -3566,10 +3566,14 @@ def test_the_nixos_lanes_have_what_an_app_image_build_takes():
         s.get("uses") == "./.github/actions/duckdb-ext-wheels" and s["with"] == {"phase": "prime"}
         for s in prime
     )
-    copy = names.index("Pyodide downloads and duckdb-ext wheels into the guest")
+    copy = names.index("Pyodide downloads, duckdb-ext wheels and pgwire bundles into the guest")
     assert boot < copy < names.index("Run lane")
     copied = steps[copy]["run"]
     assert '"$PROVISA_NOTEBOOK_DOWNLOADS"' in copied and '"$PROVISA_DUCKDB_EXT_WHEELS"' in copied
+    # The restored pgwire bundles go to the guest's runtime-deps cache (default_cache_root), where
+    # its stager finds them staged and asks Maven Central nothing.
+    assert '"$PROVISA_PGWIRE_BUNDLES"' in copied
+    assert "tar -C ~/.cache/provisa/runtime_deps -xf -" in copied
     run = steps[names.index("Run lane")]["run"]
     assert 'export PROVISA_NOTEBOOK_DOWNLOADS="$HOME/.cache/provisa-notebook-downloads"' in run
     assert 'export PROVISA_DUCKDB_EXT_WHEELS="$HOME/duckdb-ext-wheels"' in run
@@ -3783,6 +3787,19 @@ def test_ensure_release_defaults_keep_every_existing_callers_behaviour():
 _PGWIRE_BUNDLES = "./.github/actions/pgwire-bundles"
 # The lane prepare scripts that stage a pgwire bundle (stage_pgwire_bundles) on the runner.
 _STAGING_PREPARES = ("scripts/ci/lanes/suite-prepare.sh", "scripts/ci/lanes/ui-core-prepare.sh")
+# trino-stack-prepare.sh stages the sharepoint bundle with the sharepoint-cert argument and the
+# splunk bundle with pull-splunk; with placeholder-cert alone (the swap lane) it stages none.
+_TRINO_STACK_PREPARE = "scripts/ci/lanes/trino-stack-prepare.sh"
+_TRINO_STACK_STAGING_ARGS = ("sharepoint-cert", "pull-splunk")
+
+
+def _prepare_stages_a_bundle(prepare: str) -> bool:
+    if any(p in prepare for p in _STAGING_PREPARES):
+        return True
+    if _TRINO_STACK_PREPARE not in prepare:
+        return False
+    args = prepare.split(_TRINO_STACK_PREPARE, 1)[1].split()
+    return any(a in _TRINO_STACK_STAGING_ARGS for a in args)
 
 
 def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
@@ -3795,20 +3812,66 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    return "stage_pgwire_bundles" in text or any(p in text for p in _STAGING_PREPARES)
+    return "stage_pgwire_bundles" in text or _prepare_stages_a_bundle(text)
 
 
-@pytest.mark.parametrize(
-    "workflow", ["demo-bundles.yml", "integration-suite-lanes.yml", "ui-e2e-core.yml"]
+def _job_stages_a_bundle(job: dict) -> bool:
+    prepare = (job.get("with") or {}).get("prepare") or ""
+    if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
+        return True
+    return any(_stages_a_bundle(s) for s in job.get("steps") or [])
+
+
+# Every workflow with a job that stages a pgwire bundle, found from the workflows themselves: a
+# hand-kept list left ui-e2e-trino.yml and nixos.yml out, and each of their runs asked Maven
+# Central for the bundles (release 516 run 48560232545: HTTP 429). demo-bundles.yml stages through
+# its demo-bundle action and is named.
+_BUNDLE_STAGING_WORKFLOWS = sorted(
+    {
+        path.name
+        for path in (REPO / ".github" / "workflows").glob("*.yml")
+        if any(
+            _job_stages_a_bundle(job)
+            for job in (yaml.safe_load(path.read_text()).get("jobs") or {}).values()
+        )
+    }
+    | {"demo-bundles.yml"}
 )
+
+
+def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runner():
+    assert {
+        "demo-bundles.yml",
+        "integration-suite-lanes.yml",
+        "nixos.yml",
+        "ui-e2e-core.yml",
+        "ui-e2e-trino.yml",
+    } <= set(_BUNDLE_STAGING_WORKFLOWS)
+    assert "ui-e2e-swap-amd64.yml" not in _BUNDLE_STAGING_WORKFLOWS
+
+
+@pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)
 def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
-    """REQ-294: Maven Central is asked for each pgwire bundle once per run, by one priming job
-    (.github/actions/pgwire-bundles, after the project's Python environment). Every job of the
-    workflow that stages a bundle (stage_pgwire_bundles, or a prepare script that runs it) needs
-    that job and restores its cache first, so the stager finds every bundle staged and fetches
-    none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with HTTP 429
-    (Demo bundles run 46896937727)."""
+    """REQ-294: Maven Central is asked for each pgwire bundle once per pin, by one priming job
+    (.github/actions/pgwire-bundles, after the project's Python environment), whose cache is keyed
+    by the pinned versions. Every job of the workflow that stages a bundle (stage_pgwire_bundles,
+    or a prepare script that runs it) needs that job and restores its cache first, so the stager
+    finds every bundle staged and fetches none: parallel jobs that each fetched
+    pgwire-shared-linux-x86_64 were refused with HTTP 429 (Demo bundles run 46896937727, release
+    516 run 48560232545)."""
     jobs = _workflow_jobs(workflow)
+    if "pgwire-bundles" not in jobs:
+        # A workflow with one staging job primes in that job, before it stages: there is no
+        # parallel job to share the bundles with (as polly-bakeoff.yml primes its Trino plugins).
+        [(name, job)] = [(n, j) for n, j in jobs.items() if _job_stages_a_bundle(j)]
+        steps = job["steps"]
+        [primed] = _pgwire_step(steps, "prime")
+        [setup] = [
+            i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/setup-python"
+        ]
+        stages = [i for i, s in enumerate(steps) if _stages_a_bundle(s)]
+        assert setup < primed < min(stages), name
+        return
     prime = jobs["pgwire-bundles"]["steps"]
     [primed] = _pgwire_step(prime, "prime")
     [setup] = [i for i, s in enumerate(prime) if s.get("uses") == "./.github/actions/setup-python"]
@@ -3818,7 +3881,7 @@ def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
         if name == "pgwire-bundles":
             continue
         prepare = (job.get("with") or {}).get("prepare") or ""
-        if job.get("uses") == LANE and any(p in prepare for p in _STAGING_PREPARES):
+        if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
             staging.append(name)
             assert job["with"]["pgwire-bundles"] is True, name
             assert "pgwire-bundles" in job["needs"], name

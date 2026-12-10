@@ -73,13 +73,32 @@ jobs:
         with:
           phase: prime
 
+  # The pgwire-sharepoint and pgwire-splunk bundles trino-stack-prepare.sh stages (REQ-294) are
+  # asked of Maven Central once per pin, here, and cached by their pins
+  # (.github/actions/pgwire-bundles): the lane restores them and its stager fetches none. Staged by
+  # the lane itself, each run asked repo1.maven.org for pgwire-shared-linux-x86_64 and was refused
+  # with HTTP 429 (release 516 run 48560232545).
+  pgwire-bundles:
+    name: pgwire bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   playwright:
     name: Playwright Trino lane
-    needs: [trino-plugins]
+    needs: [trino-plugins, pgwire-bundles]
     uses: ./.github/workflows/lane.yml
     with:
       name: ui-trino
       trino-plugins: true
+      pgwire-bundles: true
       zaychik-image: true
       # Trino's healthcheck start_period alone is 120s, and the Trino-engine backend's
       # register_system_catalogs() gets a 300s webServer timeout on a cold JVM;

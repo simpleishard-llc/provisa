@@ -95,4 +95,4 @@ def test_exhausted_retries_fail_naming_url_status_and_rate_limiting(tmp_path, se
     assert module.main(str(tmp_path / "govdata.jar")) == 1
     err = capsys.readouterr().err
     assert "govdata-0.131.1.jar" in err and "HTTP 429" in err and "Maven is rate-limiting" in err
-    assert len(slept) == 4
+    assert len(slept) == rate_limit.MAX_RETRIES
