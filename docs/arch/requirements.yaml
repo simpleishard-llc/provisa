@@ -90868,7 +90868,7 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
     ''the query reads each hop as a nested level of the terms an edge reaches''. (Amended 2026-11-27 after verification. The hop-at-a-time read above is superseded by REQ-2174''s 2026-11-27 amendment, one root field with a reach filter.) (Amended 2026-12-07 by the maintainer, NO INTERNAL DOMAINS:) The Ontology View never draws the internal
     domains (meta, ops, ontology, entities) or their tables, columns and products, at any layer or preset and with
     the rest of the model shown. The domain filter holds for everything drawn, the rest of the model included:
-    a table outside the chosen domains is not drawn.'
+    a table outside the chosen domains is not drawn. (Amended 2026-12-10, PARENTHESES GROUP ITEMS:) Maintainer 2026-12-10: in every page search (the one syntax the page filters, the term list and the Ontology View share, client and server alike), parentheses group items and override the precedence of or: (shelter breed pets) or vet keeps a row that holds all of shelter, breed and pets, or that holds vet. Inside a group the same rules hold (spaces require, or joins alternatives, a leading - excludes, quotes make one item); groups nest; a - before a group excludes the whole group. A parenthesis inside quotes is text. An unmatched parenthesis is dropped, as stray quote marks are. The shared cases (tests/fixtures/page_search_cases.json) gain the grouped forms, and both sides answer them alike.'
   use_case: >-
     An ontology of thousands of terms opens at once, and a search shows the terms it matches and
     what they touch, read by the server and exportable as the same query, rather than reading the
