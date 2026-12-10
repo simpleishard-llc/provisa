@@ -79,6 +79,21 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
     from provisa.api.app import _load_and_build, create_app
     from provisa.core import model_change
 
+    # DIAG (temporary): every DuckDB database the app opens, by where it was opened.
+    import traceback
+    import weakref
+    import gc
+    from provisa.core import engine_memory as _em
+
+    _opened = []
+    _real = _em.connect
+
+    def _spy(*a, **k):
+        c = _real(*a, **k)
+        _opened.append((weakref.ref(c), "".join(traceback.format_stack(limit=14)[:-1])))
+        return c
+
+    _em.connect = _spy
     server = _server()
     with server.connect() as conn:
         started = conn.execute(sa.text("SELECT now()")).scalar()
@@ -91,4 +106,35 @@ async def test_a_lifespan_with_a_reapplied_config_leaves_no_backend_open():
             await _load_and_build()
     left = _left_after_exit(server, started)
     server.dispose()
+    _em.connect = _real
+    gc.collect()
+    _live = []
+    for ref, stack in _opened:
+        c = ref()
+        if c is None:
+            continue
+        try:
+            dbs = c.execute("SELECT database_name, type, path FROM duckdb_databases()").fetchall()
+        except Exception as e:  # closed
+            if "closed" in str(e).lower():
+                continue
+            dbs = repr(e)
+        _live.append(f"LIVE DUCKDB {dbs}\n{stack}")
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime as _R
+
+    for obj in gc.get_objects():
+        if isinstance(obj, _R) and not obj._closed:
+            try:
+                dbs = obj._con.execute(
+                    "SELECT database_name, type FROM duckdb_databases()"
+                ).fetchall()
+            except Exception as e:
+                dbs = repr(e)
+            refs = [type(r).__name__ for r in gc.get_referrers(obj)][:8]
+            _live.append(f"OPEN RUNTIME {id(obj)} {dbs} referrers={refs}")
+    print(f"DIAG opened={len(_opened)} live={len(_live)}")
+    for item in _live:
+        print(item)
+    if left:
+        left = [left, *_live]
     assert left == [], f"backends still connected after shutdown: {left}"
