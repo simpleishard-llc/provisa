@@ -40,6 +40,14 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
     tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
     products: { type: "PRODUCT", label: "Meta:DataProducts" },
     domains: { type: "IN_DOMAIN", label: "Meta:Domains" },
+    // Each label's properties as the server serves them (snake_case here).
+    properties: {
+      "Ontology:Terms": ["id", "name", "term_domains"],
+      "Meta:TableColumns": ["column_key", "domain_id"],
+      "Meta:RegisteredTables": ["id", "domain_id", "table_name"],
+      "Meta:DataProducts": ["id", "domain_id", "name"],
+      "Meta:Domains": ["id"],
+    },
   }),
 }));
 

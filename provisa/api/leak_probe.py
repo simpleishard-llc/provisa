@@ -38,10 +38,13 @@ def enabled() -> bool:
     return os.environ.get(ENV) == "1"
 
 
-def _grew(last: list[tracemalloc.Snapshot], top: int) -> tuple[int, list[dict[str, Any]]]:
+def _grew(
+    last: list[tracemalloc.Snapshot], top: int, hold: bool = False
+) -> tuple[int, list[dict[str, Any]]]:
     """What the program's allocations hold now, and the ``top`` allocation sites that grew since
     ``last`` (none on the first call) -- in any module, a library's included: growth a library
-    holds for Provisa is Provisa's to find -- with ``last`` replaced by this snapshot. Both leave
+    holds for Provisa is Provisa's to find -- with ``last`` replaced by this snapshot unless
+    ``hold`` keeps it, so every held reading compares with the last one not held. Both leave
     out tracemalloc's own blocks: the snapshot kept for the next call is as large as the number
     of blocks traced, and counted it read as growth of the program."""
     gc.collect()
@@ -49,18 +52,20 @@ def _grew(last: list[tracemalloc.Snapshot], top: int) -> tuple[int, list[dict[st
         [tracemalloc.Filter(False, tracemalloc.__file__), tracemalloc.Filter(False, "<unknown>")]
     )
     held = sum(stat.size for stat in snapshot.statistics("filename"))
-    grew = []
+    grew: list[dict[str, Any]] = []
     if last:
-        for stat in snapshot.compare_to(last[0], "lineno")[:top]:
-            if stat.size_diff > 0:
-                grew.append(
-                    {
-                        "site": str(stat.traceback[0]),
-                        "size_diff": stat.size_diff,
-                        "count_diff": stat.count_diff,
-                    }
-                )
-    last[:] = [snapshot]
+        # Growth only, then the top: the largest changes were often shrinks, which left none.
+        growing = [stat for stat in snapshot.compare_to(last[0], "lineno") if stat.size_diff > 0]
+        grew = [
+            {
+                "site": str(stat.traceback[0]),
+                "size_diff": stat.size_diff,
+                "count_diff": stat.count_diff,
+            }
+            for stat in growing[:top]
+        ]
+    if not (hold and last):
+        last[:] = [snapshot]
     return held, grew
 
 
@@ -103,7 +108,7 @@ def mount(app: Any) -> None:
     worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="leak-probe")
 
     @app.get("/debug/leak-probe")
-    async def leak_probe(top: int = 15, stacks: bool = False) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
+    async def leak_probe(top: int = 15, stacks: bool = False, hold: bool = False) -> dict[str, Any]:  # pyright: ignore[reportUnusedFunction]
         if stacks:
             # What each thread is doing, without a snapshot: the next growth reading still
             # compares against the last one.
@@ -113,7 +118,7 @@ def mount(app: Any) -> None:
         # The snapshot walks every traced block: off the loop, which goes on serving.
         running = asyncio.get_running_loop()
         if tracemalloc.is_tracing():
-            held, grew = await running.run_in_executor(worker, _grew, last, top)
+            held, grew = await running.run_in_executor(worker, _grew, last, top, hold)
         else:
             await running.run_in_executor(worker, gc.collect)
             held, grew = 0, []

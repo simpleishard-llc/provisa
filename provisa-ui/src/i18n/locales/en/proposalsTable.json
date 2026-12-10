@@ -57,11 +57,16 @@
       "noValues": "The source holds no values.",
       "modelScore": "Scored by the model: no values were compared.",
       "ruleForeignKeys": "Produced by a declared foreign key: no values were compared.",
-      "ruleKeyNames": "Produced by a matching key name and type: no values were compared."
+      "ruleKeyNames": "Produced by a matching key name and type: no values were compared.",
+      "junction": {
+        "key_names": "Two name matches through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Two declared foreign keys through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Two model suggestions through {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Each {{source}} row reaches many {{target}} rows through {{table}}."
+      }
     },
     "dimensionMade": "Accepting makes the shared dimension {{name}}, which both columns join.",
     "dimensionJoined": "Accepting joins both columns to the shared dimension {{name}}.",
-    "through": "Through {{table}}.",
     "twoDimensions": "Its columns already join two different shared dimensions, so it cannot be accepted.",
     "admittedOnKeyValues": "Measured on its data: its key match counts in its Score beside the model's confidence.",
     "likelyCoincidence": "Likely a coincidence: both columns are their own tables' surrogate ids and the model did not propose the pair, so it does not start ticked.",

@@ -6,7 +6,7 @@ Governado desde a primeira consulta.
 
 ---
 
-O Provisa é um plano de controle de dados: um compilador e um runtime que transformam os componentes que você já tem em um data fabric neutro em relação a fornecedores, on-premises ou na nuvem. Declare um pequeno conjunto de primitivas semânticas e toda a API governada decorre delas.
+O Provisa é um plano de controle de dados: um compilador e um runtime que transformam os componentes que você já tem em um data fabric neutro em relação a fornecedores, on-premises, na nuvem ou abrangendo ambos sob um único modelo. Declare um pequeno conjunto de primitivas semânticas e toda a API governada decorre delas.
 
 Ele é construído do jeito que um sistema operacional é construído. Drivers de fonte, drivers de motor e drivers de segredos se encaixam e se trocam sem reinstalar, as vinculações de commands atendem às chamadas de outras ferramentas, e os clientes se conectam por protocolos padrão.
 

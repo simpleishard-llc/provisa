@@ -58,11 +58,16 @@
       "noValues": "El origen no contiene valores.",
       "modelScore": "Puntuado por el modelo: no se compararon valores.",
       "ruleForeignKeys": "Generada por una clave externa declarada: no se compararon valores.",
-      "ruleKeyNames": "Generada por un nombre y tipo de clave coincidentes: no se compararon valores."
+      "ruleKeyNames": "Generada por un nombre y tipo de clave coincidentes: no se compararon valores.",
+      "junction": {
+        "key_names": "Dos coincidencias de nombre a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Dos claves externas declaradas a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Dos sugerencias del modelo a través de {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Cada fila de {{source}} alcanza muchas filas de {{target}} a través de {{table}}."
+      }
     },
     "dimensionMade": "Al aceptarla se crea la dimensión compartida {{name}}, a la que se unen ambas columnas.",
     "dimensionJoined": "Al aceptarla, ambas columnas se unen a la dimensión compartida {{name}}.",
-    "through": "A través de {{table}}.",
     "twoDimensions": "Sus columnas ya se unen a dos dimensiones compartidas distintas, así que no se puede aceptar.",
     "admittedOnKeyValues": "Medido con sus datos: su coincidencia de claves cuenta en su puntuación junto a la confianza del modelo.",
     "likelyCoincidence": "Probablemente una coincidencia casual: ambas columnas son los identificadores sustitutos de sus propias tablas y el modelo no propuso el par, así que no empieza marcada.",

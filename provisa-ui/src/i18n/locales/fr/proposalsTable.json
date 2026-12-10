@@ -58,11 +58,16 @@
       "noValues": "La source ne contient aucune valeur.",
       "modelScore": "Score du modèle : aucune valeur n'a été comparée.",
       "ruleForeignKeys": "Produite par une clé étrangère déclarée : aucune valeur n'a été comparée.",
-      "ruleKeyNames": "Produite par un nom et un type de clé correspondants : aucune valeur n'a été comparée."
+      "ruleKeyNames": "Produite par un nom et un type de clé correspondants : aucune valeur n'a été comparée.",
+      "junction": {
+        "key_names": "Deux correspondances de nom via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Deux clés étrangères déclarées via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Deux suggestions du modèle via {{table}} : {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Chaque ligne de {{source}} atteint de nombreuses lignes de {{target}} via {{table}}."
+      }
     },
     "dimensionMade": "L'accepter crée la dimension partagée {{name}}, à laquelle les deux colonnes sont jointes.",
     "dimensionJoined": "L'accepter joint les deux colonnes à la dimension partagée {{name}}.",
-    "through": "Via {{table}}.",
     "twoDimensions": "Ses colonnes sont déjà jointes à deux dimensions partagées différentes, elle ne peut donc pas être acceptée.",
     "admittedOnKeyValues": "Mesurée sur ses données : sa correspondance de clés compte dans son score à côté de la confiance du modèle.",
     "likelyCoincidence": "Probablement une coïncidence : les deux colonnes sont les identifiants de substitution de leurs propres tables et le modèle n’a pas proposé la paire, elle n’est donc pas cochée au départ.",

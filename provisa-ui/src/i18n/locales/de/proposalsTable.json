@@ -57,11 +57,16 @@
       "noValues": "Die Quelle enthält keine Werte.",
       "modelScore": "Vom Modell bewertet: Es wurden keine Werte verglichen.",
       "ruleForeignKeys": "Aus einem deklarierten Fremdschlüssel erzeugt: Es wurden keine Werte verglichen.",
-      "ruleKeyNames": "Aus übereinstimmendem Schlüsselnamen und Typ erzeugt: Es wurden keine Werte verglichen."
+      "ruleKeyNames": "Aus übereinstimmendem Schlüsselnamen und Typ erzeugt: Es wurden keine Werte verglichen.",
+      "junction": {
+        "key_names": "Zwei Namensübereinstimmungen über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Zwei deklarierte Fremdschlüssel über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Zwei Vorschläge des Modells über {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Jede Zeile von {{source}} erreicht über {{table}} viele Zeilen von {{target}}."
+      }
     },
     "dimensionMade": "Beim Akzeptieren entsteht die gemeinsame Dimension {{name}}, mit der beide Spalten verknüpft werden.",
     "dimensionJoined": "Beim Akzeptieren werden beide Spalten mit der gemeinsamen Dimension {{name}} verknüpft.",
-    "through": "Über {{table}}.",
     "twoDimensions": "Ihre Spalten sind bereits mit zwei verschiedenen gemeinsamen Dimensionen verknüpft, daher kann sie nicht akzeptiert werden.",
     "admittedOnKeyValues": "An seinen Daten gemessen: Die Schlüsselübereinstimmung zählt neben der Konfidenz des Modells in seiner Bewertung.",
     "likelyCoincidence": "Wahrscheinlich ein Zufall: Beide Spalten sind die Surrogatschlüssel-IDs ihrer eigenen Tabellen, und das Modell hat das Paar nicht vorgeschlagen, daher ist es anfangs nicht markiert.",

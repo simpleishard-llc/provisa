@@ -57,11 +57,16 @@
       "noValues": "ソースに値がありません。",
       "modelScore": "モデルによるスコア: 値は比較されていません。",
       "ruleForeignKeys": "宣言された外部キーから生成: 値は比較されていません。",
-      "ruleKeyNames": "キー名と型の一致から生成: 値は比較されていません。"
+      "ruleKeyNames": "キー名と型の一致から生成: 値は比較されていません。",
+      "junction": {
+        "key_names": "{{table}} を経由する 2 つの名前の一致: {{sourceLeg}}、{{targetLeg}}。",
+        "foreign_keys": "{{table}} を経由する 2 つの宣言された外部キー: {{sourceLeg}}、{{targetLeg}}。",
+        "semantics": "{{table}} を経由する 2 つのモデルの提案: {{sourceLeg}}、{{targetLeg}}。",
+        "reach": "{{source}} の各行は {{table}} を経由して {{target}} の多数の行に到達します。"
+      }
     },
     "dimensionMade": "承認すると共有ディメンション {{name}} が作成され、両方の列がそれに結合します。",
     "dimensionJoined": "承認すると、両方の列が共有ディメンション {{name}} に結合します。",
-    "through": "{{table}} を経由。",
     "twoDimensions": "列がすでに異なる 2 つの共有ディメンションに結合しているため、承認できません。",
     "admittedOnKeyValues": "データで測定済み: キー一致がモデルの信頼度とともにスコアに含まれます。",
     "likelyCoincidence": "偶然の一致と思われます: 両方の列がそれぞれのテーブル自身のサロゲートIDで、モデルはこのペアを提案していないため、最初はチェックされません。",

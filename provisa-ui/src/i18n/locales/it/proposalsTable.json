@@ -58,11 +58,16 @@
       "noValues": "L'origine non contiene valori.",
       "modelScore": "Punteggio del modello: nessun valore è stato confrontato.",
       "ruleForeignKeys": "Prodotta da una chiave esterna dichiarata: nessun valore è stato confrontato.",
-      "ruleKeyNames": "Prodotta da un nome e un tipo di chiave corrispondenti: nessun valore è stato confrontato."
+      "ruleKeyNames": "Prodotta da un nome e un tipo di chiave corrispondenti: nessun valore è stato confrontato.",
+      "junction": {
+        "key_names": "Due corrispondenze del nome tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "foreign_keys": "Due chiavi esterne dichiarate tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "semantics": "Due suggerimenti del modello tramite {{table}}: {{sourceLeg}}, {{targetLeg}}.",
+        "reach": "Ogni riga di {{source}} raggiunge molte righe di {{target}} tramite {{table}}."
+      }
     },
     "dimensionMade": "Accettandola si crea la dimensione condivisa {{name}}, a cui si uniscono entrambe le colonne.",
     "dimensionJoined": "Accettandola, entrambe le colonne si uniscono alla dimensione condivisa {{name}}.",
-    "through": "Tramite {{table}}.",
     "twoDimensions": "Le sue colonne si uniscono già a due dimensioni condivise diverse, quindi non può essere accettata.",
     "admittedOnKeyValues": "Misurata sui suoi dati: la sua corrispondenza di chiavi conta nel punteggio accanto alla confidenza del modello.",
     "likelyCoincidence": "Probabilmente una coincidenza: entrambe le colonne sono gli ID surrogati delle proprie tabelle e il modello non ha proposto la coppia, quindi non parte selezionata.",

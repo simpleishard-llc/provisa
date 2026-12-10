@@ -510,6 +510,23 @@ def test_a_search_is_its_groups_of_items():
     ]
 
 
+def test_a_search_groups_items_in_parentheses():
+    """REQ-2143 (PARENTHESES GROUP ITEMS), as searchItems.test.ts reads them."""
+    item, group = glossary_repo.SearchItem, glossary_repo.SearchGroup
+    assert glossary_repo.search_items("(shelter breed pets) or vet") == [
+        [group([[item("shelter")], [item("breed")], [item("pets")]]), item("vet")],
+    ]
+    assert glossary_repo.search_items("((a b) or c) -(d or -e)") == [
+        [group([[group([[item("a")], [item("b")]]), item("c")]])],
+        [group([[item("d"), item("e", True)]], True)],
+    ]
+    # A quoted parenthesis is text; an unmatched one, or an empty group, is dropped.
+    assert glossary_repo.search_items('"(a)" "b (c"') == [[item("(a)")], [item("b (c")]]
+    assert glossary_repo.search_items("((a)") == [[group([[item("a")]])]]
+    assert glossary_repo.search_items("a) -(b") == [[item("a")], [item("b")]]
+    assert glossary_repo.search_items("() a -()") == [[item("a")]]
+
+
 _PAGE_SEARCH_CASES = json.loads(
     (Path(__file__).resolve().parents[1] / "fixtures" / "page_search_cases.json").read_text()
 )["cases"]
