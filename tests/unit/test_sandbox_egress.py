@@ -476,7 +476,7 @@ def test_a_config_apply_of_a_platform_private_source_is_refused(acme_on_a_shared
         }
     )
     with pytest.raises(egress.PrivateDestinationRefused):
-        asyncio.run(_upsert_sources(_UntouchedConn(), config))
+        asyncio.run(_upsert_sources(_UntouchedConn(), config, {}))
 
 
 def test_an_admin_api_source_at_a_platform_private_address_is_refused(acme_on_a_shared_deployment):
@@ -553,7 +553,7 @@ def test_the_deployments_own_config_applies_its_private_sources_on_a_shared_depl
                 "roles": [],
             }
         )
-        asyncio.run(_upsert_sources(conn, config))
+        asyncio.run(_upsert_sources(conn, config, {}))
     finally:
         reset_current_org(token)
     assert [row["id"] for row in conn.written] == ["graphql-demo"]

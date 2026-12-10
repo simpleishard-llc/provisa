@@ -484,10 +484,69 @@ def _as_written(resolved: Any, raw: Any) -> Any:
     return resolved
 
 
-async def _upsert_sources(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-012, REQ-250
+async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ-2267, REQ-1914
+    """The mapping of each built-in source (OpenAPI, remote GraphQL, OData) the config declares,
+    by source id, with its code written and recorded as a save of it records it
+    (``codesource.builtin.write``). Recorded at the apply, the store holds it: the schema build
+    after the source's first table registration finds the code recorded and writes nothing to
+    the model, so the ``model`` stamp it loads at is the one the control plane holds. A built
+    source's code runs on its remote host and is not written here (REQ-2098).
+
+    A source whose code cannot be written now (its spec or endpoint unreachable) is logged by
+    name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
+    and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
+    from provisa.codesource.attach import seed_config_declared_builtin
+    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.remote_sources import BUILT, mode_of
+
+    declared = [
+        src
+        for src in config.written.sources
+        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+    ]
+    if not declared:
+        return {}
+    from provisa.api.app import state
+    from provisa.codesource.source import context_for, forget
+
+    ctx = await context_for(state)
+    recorded: dict[str, dict] = {}
+    for src in declared:
+        mapping = dict(src.mapping)
+        forget(src.id)  # whatever was prepared for the code an earlier apply or save wrote
+        try:
+            await seed_config_declared_builtin(
+                src.id,
+                src.type.value,
+                mapping,
+                src.path,
+                ctx,
+                state.config.graphql_remote,
+                base_url=src.base_url,
+            )
+        except BundleRefused as refused:
+            log.warning(
+                "source %r: its built-in code could not be written at the apply: %s; "
+                "the schema build writes it once it can",
+                src.id,
+                refused,
+            )
+            continue
+        recorded[src.id] = mapping
+    return recorded
+
+
+async def _upsert_sources(  # REQ-012, REQ-250, REQ-2267
+    conn: "Connection", config: ProvisaConfig, recorded: dict[str, dict]
+) -> None:
     """Add each source the config declares to the store, or replace its definition. Stored as
-    written: a credential's reference, never its value."""
+    written: a credential's reference, never its value. ``recorded``: the mappings of the
+    built-in sources whose code the apply recorded (:func:`_record_builtin_code`), stored in
+    place of the mapping as declared."""
     for src in config.written.sources:
+        if src.id in recorded:
+            src = src.model_copy(update={"mapping": recorded[src.id]})
         # REQ-1921: a configuration carries a withdrawn source as withdrawn; REQ-2262: and its
         # setup outcomes as the store held them.
         await source_repo.upsert(
@@ -1812,11 +1871,15 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     *,
     defer_unregistered: bool,
     replace: bool = False,
+    recorded: dict[str, dict],
 ) -> list[str]:
     """Add and update, through the model store, everything the config declares, within the
     caller's transaction. Nothing the config does not declare is removed; ``replace`` (a demo
     rebuild) takes each declared table's columns as declared (:func:`_upsert_tables`). ``engine`` decides only the names tables are
     registered under (REQ-471); no catalog is issued here (:func:`register_sources`).
+
+    ``recorded``: the built-in sources' mappings with their code recorded
+    (:func:`_record_builtin_code`), stored in place of their mappings as declared.
 
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
@@ -1834,7 +1897,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
         await region_repo.upsert_region(conn, selected)
 
     # 1. Sources, and the Kafka sources with their topics (REQ-147)
-    await _upsert_sources(conn, config)
+    await _upsert_sources(conn, config, recorded)
     from provisa.core.repositories import kafka_source as kafka_repo
 
     for spec in config.written.kafka_sources:
@@ -2793,6 +2856,9 @@ async def _apply(
     # REQ-1524: an apply is one model change, committed once its transaction has committed.
     # REQ-2188: a config load has no acting person, even when an admin's request starts it: what
     # it writes is the configuration's, and no role's U or D row rule holds it.
+    # REQ-2267: the built-in sources' code is written before the transaction, which no fetch of
+    # a spec or schema holds open.
+    recorded = await _record_builtin_code(config)
     async with model_change.scope(label):
         model_change.label(label)
         with unnarrowed():
@@ -2803,7 +2869,12 @@ async def _apply(
                 if reset:
                     await reset_model(conn)
                 failed = await _apply_in_txn(
-                    config, conn, engine, defer_unregistered=defer_unregistered, replace=replace
+                    config,
+                    conn,
+                    engine,
+                    defer_unregistered=defer_unregistered,
+                    replace=replace,
+                    recorded=recorded,
                 )
                 if carried_runs is not None:
                     from provisa.profiler.carry import load_runs  # noqa: PLC0415
@@ -2886,7 +2957,11 @@ async def dry_run_config(  # REQ-2222
                     await conn.advisory_xact_lock(7261748190)
                     before = await store_model(conn)
                     domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
-                    failed = await _apply_in_txn(config, conn, engine, defer_unregistered=False)
+                    # A dry run writes no code (it leaves no trace outside its transaction):
+                    # each built-in source is stored as declared.
+                    failed = await _apply_in_txn(
+                        config, conn, engine, defer_unregistered=False, recorded={}
+                    )
                     await check_build(conn)
                     raise _RollBack(DryRun(model_changes(before, await store_model(conn)), failed))
             except _RollBack as rolled_back:
