@@ -137,5 +137,16 @@ def test_a_flat_path_keeps_only_schema_paths_at_least_its_lower_bound():
 
 def test_a_flat_path_with_no_schema_path_that_long_is_no_rows():
     # REQ-347: a pattern no relationship can match answers no rows, never an error.
+    # REQ-603 (amended 2026-12-07, A WALK THAT REACHES NOTHING ANSWERS): the end is read where no
+    # row comes out, not joined to the start on nothing (a product V002 refuses).
     sql = _sql("MATCH (o:Order)-[:SHIPS_TO*2..3]->(c:City) RETURN o.name, c.name", _orders())
-    assert "ON FALSE" in sql
+    assert '"ship_city_id"' not in sql
+    assert "ON FALSE" not in sql
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS pg")
+    con.execute("CREATE SCHEMA pg.public")
+    con.execute("CREATE TABLE pg.public.orders (id INTEGER, name VARCHAR, ship_city_id INTEGER)")
+    con.execute("CREATE TABLE pg.public.cities (id INTEGER, name VARCHAR)")
+    con.execute("INSERT INTO pg.public.orders VALUES (1, 'o1', 1)")
+    con.execute("INSERT INTO pg.public.cities VALUES (1, 'c1')")
+    assert con.execute(sql).fetchall() == []

@@ -179,7 +179,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         ),
         -- A class term grounded in several tables is a curation gap until same-entity
         -- relationships join them all -- every one reached from one of them (identity.py's
-        -- identity_gap_ids is the same rule). A parameterized table (REQ-1986, a parameter
+        -- identity_gap_ids is the same rule). A parameterized table (one with a parameter
         -- column) is never joined one row to one row, so it is no part of the gap.
         identity_tables AS (
             SELECT id, class_term_id FROM registered_tables

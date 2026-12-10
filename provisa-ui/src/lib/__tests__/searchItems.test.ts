@@ -76,6 +76,24 @@ describe("a search's items", () => {
     expect(searchItems('"or" "-x" +red')).toEqual([[item("or")], [item("-x")], [item("+red")]]);
   });
 
+  it("groups items in parentheses, nested and excluded as a whole", () => {
+    const group = (groups: unknown[][], excluded = false) => ({ groups, excluded });
+    expect(searchItems("(shelter breed pets) or vet")).toEqual([
+      [group([[item("shelter")], [item("breed")], [item("pets")]]), item("vet")],
+    ]);
+    expect(searchItems("((a b) or c) -(d or -e)")).toEqual([
+      [group([[group([[item("a")], [item("b")]]), item("c")]])],
+      [group([[item("d"), item("e", true)]], true)],
+    ]);
+  });
+
+  it("reads a quoted parenthesis as text and drops an unmatched one or an empty group", () => {
+    expect(searchItems('"(a)" "b (c"')).toEqual([[item("(a)")], [item("b (c")]]);
+    expect(searchItems("((a)")).toEqual([[{ groups: [[item("a")]], excluded: false }]]);
+    expect(searchItems("a) -(b")).toEqual([[item("a")], [item("b")]]);
+    expect(searchItems("() a -()")).toEqual([[item("a")]]);
+  });
+
   it("matches a text that is absent as holding nothing", () => {
     expect(matchesSearch([undefined, null, "a clinic visit"], searchItems("clinic"))).toBe(true);
     expect(matchesSearch([null, undefined], searchItems("x"))).toBe(false);

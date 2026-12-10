@@ -378,5 +378,6 @@ async def test_the_unlinked_tables_finding_leaves_a_parameterized_table_out(
         await _parameterized(conn, ids)
         [finding] = (await glossary_findings.unlinked_tables(conn))[ids["patron"]]
         assert finding["params"] == {
-            "tables": "__derived__.s.crm_customers, __derived__.s.customers"
+            "tables": "sales.crm_customers, sales.customers",
+            "table_ids": f"{ids['crm_customers']}, {ids['customers']}",
         }

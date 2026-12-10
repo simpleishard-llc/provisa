@@ -10,9 +10,12 @@
 
 """What a curator should look at in the ontology (REQ-2146): findings, by term, each
 ``{kind, message, params}``. One function per kind, in :data:`FINDERS`; a kind is added by adding
-one. A plain draft -- a term not yet approved -- is not a finding: drafts are the ontology's
-ordinary state, and the term list already says which they are. A term reaching data only through
-drafts is (path_pending), naming the approval that grounds it."""
+one. Findings speak the logical model: a table is named domain.table and a column
+domain.table.column (:func:`glossary_repo.table_label`), as the entity form and Relationships name
+them, the table ids beside the names in params. A plain draft -- a term not yet approved -- is not
+a finding: drafts are the ontology's ordinary state, and the term list already says which they
+are. A term reaching data only through drafts is (path_pending), naming the approval that grounds
+it."""
 
 # Requirements: REQ-2146, REQ-2385
 
@@ -44,6 +47,15 @@ def _finding(kind: str, message: str, *, case: str | None = None, **params: Any)
     return {"kind": kind, "code": code, "message": message, "params": params}
 
 
+def _named(key: str, items: list[dict], ids_key: str | None = None) -> dict[str, str]:
+    """Params naming ``items`` (each ``{name, table_id}``): ``key`` their names and ``ids_key``
+    (``table_ids`` by default) their table ids, in the same order."""
+    return {
+        key: ", ".join(i["name"] for i in items),
+        ids_key or "table_ids": ", ".join(str(i["table_id"]) for i in items),
+    }
+
+
 async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
     """A Class grounded in several tables that same-entity relationships do not all join
     (REQ-2141). A parameterized table is not listed: it is never joined as the same entity."""
@@ -51,16 +63,22 @@ async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
     for term_id in await identity.identity_gap_ids(conn):
         grounded = await glossary_repo.term_tables(conn, term_id)
         parameterized = await identity.parameterized_ids(conn, [t["table_id"] for t in grounded])
-        tables = [
-            f"{t['source_id']}.{t['schema_name']}.{t['table_name']}"
-            for t in grounded
-            if t["table_id"] not in parameterized
-        ]
+        tables = sorted(
+            (
+                {
+                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"]),
+                    "table_id": t["table_id"],
+                }
+                for t in grounded
+                if t["table_id"] not in parameterized
+            ),
+            key=lambda t: t["name"],
+        )
         out[term_id] = [
             _finding(
                 "unlinked_tables",
                 "the class is grounded in tables that same-entity relationships do not all join",
-                tables=", ".join(tables),
+                **_named("tables", tables),
             )
         ]
     return out
@@ -76,8 +94,8 @@ async def class_and_attribute(conn: "Connection") -> dict[int, list[Finding]]:
             _finding(
                 "class_and_attribute",
                 "the class also holds columns that are not its keys",
-                tables=", ".join(t["tables"]),
-                columns=", ".join(t["columns"]),
+                **_named("tables", t["tables"]),
+                **_named("columns", t["columns"], "column_table_ids"),
             )
         )
     for t in conflicts["tables"]:
@@ -88,7 +106,8 @@ async def class_and_attribute(conn: "Connection") -> dict[int, list[Finding]]:
                 "table has no class",
                 case="table",
                 table=t["table"],
-                columns=", ".join(t["columns"]),
+                table_id=str(t["table_id"]),
+                **_named("columns", t["columns"], "column_table_ids"),
             )
         )
     return out

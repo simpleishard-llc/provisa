@@ -57,11 +57,16 @@
       "noValues": "源中没有值。",
       "modelScore": "模型评分：未比较任何值。",
       "ruleForeignKeys": "由已声明的外键生成：未比较任何值。",
-      "ruleKeyNames": "由匹配的键名称和类型生成：未比较任何值。"
+      "ruleKeyNames": "由匹配的键名称和类型生成：未比较任何值。",
+      "junction": {
+        "key_names": "经由 {{table}} 的两个名称匹配：{{sourceLeg}}，{{targetLeg}}。",
+        "foreign_keys": "经由 {{table}} 的两个已声明外键：{{sourceLeg}}，{{targetLeg}}。",
+        "semantics": "经由 {{table}} 的两个模型建议：{{sourceLeg}}，{{targetLeg}}。",
+        "reach": "{{source}} 的每一行经由 {{table}} 关联到 {{target}} 的多行。"
+      }
     },
     "dimensionMade": "接受后会创建共享维度 {{name}}，两列都与其关联。",
     "dimensionJoined": "接受后，两列都会关联到共享维度 {{name}}。",
-    "through": "经由 {{table}}。",
     "twoDimensions": "其列已关联到两个不同的共享维度，因此无法接受。",
     "admittedOnKeyValues": "因数据中键值匹配而采纳；测量结果显示在模型置信度旁边。",
     "likelyCoincidence": "可能只是巧合：两列都是各自表的代理 ID，且模型未提出这对列，因此默认不勾选。",
