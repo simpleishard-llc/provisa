@@ -32,7 +32,7 @@ relationships:
 
 落地从不等待索引。副本从换入的那一刻起就可读取；随后副本运行器在单独的一轮中，在每个副本的索引锁之下，逐个构建它的索引。 落地之后最初的几次查询会在没有这些索引的情况下运行。
 
-每次落地都会按名称记录它所请求的索引、已构建的索引和失败的索引，记录在控制平面中该副本的记录上（`replica_state.index_state`）。
+每次落地都会按名称记录它所请求的索引、已构建的索引和失败的索引，记录在模型存储中该副本的记录上（`replica_state.index_state`）。
 
 - **索引失败绝不会使落地失败。** 它会连同原因写入日志，并在下一次落地时再次请求。日志行形如 `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`。
 - **与已声明的键重复的行是独立的失败**，代码为 `replica.index_duplicate_key`，并指明键的列。数据源中存在模型声明为唯一的列集合的重复值。重试无法修复：请在数据源中更正数据，或更正声明的键。
@@ -54,7 +54,7 @@ relationships:
 索引只对在索引所在之处运行的联接有帮助。有两种引擎读取其存储时不会使用存储的索引来做联接：
 
 - **使用嵌入式文件的 DuckDB。** 引擎从不挂载该文件。每条语句会读取它所涉及的每张存储表的本地拷贝，存储每次发生变化后都会重新生成该拷贝。联接在该拷贝上以哈希联接运行，因此联接索引不会加速它们；文件的索引负责强制执行键，并为就地读取该文件的任何操作提供服务。
-- **使用 PostgreSQL 存储的 DuckDB。** DuckDB 通过其 `postgres` 扩展读取存储，并关闭了过滤下推（上游缺陷 duckdb/duckdb-postgres#564），因此它会扫描副本，并在 DuckDB 中过滤和联接。存储的索引已构建，但这些读取不使用它们。
+- **使用 PostgreSQL 存储的 DuckDB。** DuckDB 通过其 `postgres` 扩展读取存储，该扩展会把读取的过滤条件下推到 PostgreSQL，因此存储的索引可为其提供服务；联接在 DuckDB 中运行。
 
 MotherDuck 存储是挂载并就地读取的。
 
@@ -66,7 +66,7 @@ MotherDuck 存储是挂载并就地读取的。
 - **关系型引擎**（`mysql`、`oracle`、`mssql`、兜底的 `sqlalchemy` 等）。每个数据源都落地到该数据库中，并在那里查询。
 - **使用其 PostgreSQL 存储的 Trino。** PostgreSQL 是 Trino 支持的唯一存储；Trino 通过其 PostgreSQL 连接器读取副本。 Trino 下推到 PostgreSQL 的过滤或联接会使用这些索引；Trino 自己完成的工作则不会。
 
-用 `PROVISA_MATERIALIZE_URL` 或 `materialize_store_url` 将引擎指向某个存储；组织自己注册的存储优先于这两者。
+用 `PROVISA_MATERIALIZE_URL` 或 `materialize_store_url` 将引擎指向某个存储；组织自己注册的存储优先于这两者。`pg` 引擎是例外：它的存储就是它自己的数据库，指定其他任何存储都会被拒绝。
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"

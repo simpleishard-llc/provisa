@@ -108,8 +108,9 @@ graphql_remote:
 
 - **页面过重。** 当远程服务返回 502 或 504 时，会以一半大小重新请求同一页，最小降至一行。
 - **带等待时间的速率限制。** 当远程服务返回 403 或 429，且 `Retry-After` 不超过 120 秒时，执行器会等待相应时间后重新发送请求，最多三次。没有 `Retry-After`，或要求更长等待时间的拒绝，会作为错误抛出。此规则适用于每一次读取，无论是否为连接。
+- **按查询成本节流。** 来源类型可以声明其远程服务在速率限制所剩不足以支付某个查询时返回的错误代码（Shopify 的 `THROTTLED`，见下文）。此时执行器会等待，直到限制恢复到足以支付该查询的成本，成本以应答的 `extensions.cost` 所述为准：请求的成本减去可用额度，再除以恢复速率。同样适用 120 秒和三次尝试的上限；应答未给出成本，或在最后一次尝试后仍被节流，则读取会按名称失败。
 
-响应中的任何其他错误都会使读取失败，除非来源类型另有规定（见下文 GitHub）。父级返回 null 的连接没有任何行。
+错误的代码取自其 `type`（GitHub）或 `extensions.code`（GraphQL 规范放置它的位置，Shopify）。响应中的任何其他错误都会使读取失败，除非来源类型另有规定（见下文 GitHub）。父级返回 null 的连接没有任何行。
 
 ---
 
@@ -155,6 +156,30 @@ GitLab 是一种普通的来源类型，其添加与注册方式与 GitHub 相�
 - 页面大小是价格的一部分。它即 `graphql_remote.max_list_items`。
 
 **令牌检查。** GitLab 对无法识别的令牌返回空结果，而不是报错。Provisa 会把这视为令牌被拒绝，不添加该数据源。
+
+---
+
+### Shopify {: #shopify }
+
+Shopify 是基于商店 Admin GraphQL API 的普通来源类型，其添加和注册方式与 GitHub 相同：添加一个 **Shopify** 类型的数据源，然后从架构 `graphql` 注册您想要的表。默认的表名前缀是 `shopify`。
+
+**添加数据源。**
+
+1. 打开 Sources，添加一个 **Shopify** 类型的数据源。
+2. 输入商店名称：商店管理地址中 `.myshopify.com` 之前的部分，例如 `my-store`。只接受小写字母、数字和连字符；其他任何字符都会在 Provisa 发送任何内容之前被拒绝。
+3. 保留 API 版本，或以 `YYYY-MM` 的格式输入另一个版本。它预填为 `2026-10`，即获取 Provisa 的架构副本时最新的稳定版本。无论您输入哪个版本，提供的表都来自该副本。
+4. 输入商店的 Admin API 访问令牌（自定义应用的令牌，`shpat_…`）。它以裸值放在 `X-Shopify-Access-Token` 标头中发送，而不是作为 bearer 令牌。
+5. 保存。Provisa 会向 `https://<store>.myshopify.com/admin/api/<version>/graphql.json` 发送一个查询商店名称的请求。商店拒绝的令牌会使添加失败，并附上 Shopify 的消息。
+
+添加数据源不会注册任何表。它的表是 Relay 连接，例如 `shopify__products` 和 `shopify__orders`，按游标一次读取一页。
+
+**查询成本。** Shopify 为每个查询定价，并拒绝定价超过 1,000 点的查询。当您注册一张表时，Provisa 会用您选择的列，按读取所用的页面大小（`graphql_remote.max_list_items`，默认 100）向商店发送一次其查询。如果 Shopify 的定价超过限制，该表不会被注册，结果会带有 Shopify 的数字：`Table 'shopify__orders' was not registered with the columns selected: Query cost is 1850, which exceeds the single query max cost limit (1000). Choose fewer columns.` 嵌套对象列的成本最高。在读取期间 Shopify 仍定价超过限制的页面，会以一半大小重新请求。
+
+**访问范围。** 超出应用访问范围的字段（`ACCESS_DENIED`，例如没有 `read_customers` 时订单的客户）会在注册表时被排除在表之外，结果会指明它。
+
+**节流。** 每个商店都有一个查询点数桶，以固定速率补充。当桶中所剩不足时，Shopify 会返回 `THROTTLED`，并给出查询的成本和桶的补充速度；Provisa 会等待那么久再请求，如上文执行器的重试所述。商店持续对其节流的注册会被拒绝，错误为 `schema.remote_throttled`；请稍后再试。
+
+**工作原理（运维人员）。** 架构随 Provisa 一起提供。它由 `scripts/bake_graphql_brand_schema.py shopify` 从 shopify.dev 上针对固定版本的 Admin API 公开副本中获取，无需商店或令牌；迁移到较新的版本需要重新烘焙，并更改 `provisa/graphql_remote/brands.py` 中的 `SHOPIFY_API_VERSION`。
 
 ---
 

@@ -92,11 +92,11 @@ python -m provisa.hasura_v2 ./metadata -o config.yaml
 | 自定义列名（`column_config`，或较旧的 `custom_column_names`） | 原样带过来 | 列的 `alias`。 |
 | `select` 之外的根字段名（`select_by_pk`、`select_aggregate`、`insert` 等） | 映射 | 按名称报告。Provisa 把一张表作为一个字段提供：按键读取是对它的过滤，聚合是它的 `_aggregate` 字段，写入是它的变更。请确认应用的查询采用这种形态。 |
 | Object 和 array relationship | 原样带过来 | 一个已批准的关系（object 对应 `many-to-one`，array 对应 `one-to-many`），其 GraphQL 字段是 Hasura relationship 的名称。不同的情形见下文。 |
-| select 权限 | 原样带过来 | 列权限（`visible_to`）和一条行规则。带会话变量的项（`X-Hasura-User-Id`）变为 `current_setting('provisa.hasura_user_id')`，请求在查询时根据身份的 claims 或成员的属性绑定它。Hasura 会话变量保留自己的名称；`provisa.user_id` 仍是已登录的身份。 |
+| select 权限 | 原样带过来 | 列限制（`visible_to`）和一条行规则。带会话变量的项（`X-Hasura-User-Id`）变为 `current_setting('provisa.hasura_user_id')`，请求在查询时根据身份的 claims 或成员的属性绑定它。Hasura 会话变量保留自己的名称；`provisa.user_id` 仍是已登录的身份。 |
 | 穿过 relationship 的行规则 | 原样带过来 | 对关联表的 `EXISTS` 子查询。 |
-| insert、update 和 delete 权限 | 原样带过来 | 表上的写入授权：每个角色和操作一条。`columns` 成为授权的列，`filter` 成为其 `rows`，`check` 成为其 `check`，`set` 成为其预设。 |
-| 继承自一个角色的角色 | 原样带过来 | 该角色作为 `parent_role_id`。 |
-| 继承自多个角色的角色 | 映射 | 持有它们授权并集的角色，并集被明确写出：Provisa 角色只有一个父角色。 |
+| insert、update 和 delete 权限 | 原样带过来 | 表上的写入限制：每个角色和操作一条。`columns` 成为授权的列，`filter` 成为其 `rows`，`check` 成为其 `check`，`set` 成为其预设。 |
+| 继承自一个角色的角色 | 原样带过来 | 该角色在 `parents` 中。 |
+| 继承自多个角色的角色 | 映射 | 持有它们授权并集的角色，并集被明确写出，因为 Provisa 角色只有一个父角色。 |
 | Computed field | 重做 | 基于该表的视图中的一列。 |
 | 已跟踪的函数 | 原样带过来 | 一个命令；见下文。否则重做。 |
 | Action | 映射 | 调用 action 处理程序的命令。 |
@@ -111,7 +111,7 @@ relationship 的情形：
 - **多个列对。** Provisa 关系只在一个列对上连接。在多个列对上连接的 relationship 会被警告且不会创建，但穿过它的行规则会被带过来。
 - **仅外键列。** 以 `foreign_key_constraint_on: artist_id` 声明的 object relationship 在导出中不指明目标。转换器通过反向的 array relationship 解析它，没有时发出警告。
 
-写入授权详情：
+写入限制详情：
 
 - 空的 `filter` 或 `check` 表示所有行，写作 `TRUE`。
 - 属于会话变量的 `set` 值（`X-Hasura-User-Id`）成为对应会话变量的 `session` 预设（`X-Hasura-User-Id` 成为 `hasura_user_id`）。其他任何值成为 `literal` 预设。预设列不会同时出现在授权的列中。

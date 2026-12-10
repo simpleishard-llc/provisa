@@ -47,6 +47,8 @@ GET /auth/provider-type
 }
 ```
 
+**过滤器。** 字段的 `where` 对每一列接受一个条件，每个条件带有它的运算符：`eq`、`neq`、`in`、`is_null`；在有序类型上还有 `gt`、`gte`、`lt`、`lte`；在文本上有 `like` 和 `ilike`（忽略大小写的 `like`）。同一个对象中的条件必须全部成立。`_and` 和 `_or` 接受 where 对象的列表，要求全部或任一成立；`_not` 接受一个 where 对象，保留它不成立的行。`_not` 是 SQL 的 NOT：与空值的比较既不为真也不为假，因此 `{_not: {name: {eq: "x"}}}` 不会保留 `name` 为空的行。关系的名称接受一个 where 对象，用于相关的行。被脱敏的列不能被过滤，在 `_not` 之内与别处一样。
+
 请求以其执行角色运行：已验证用户的角色，或在开发模式（无身份验证）下取 `X-Provisa-Role` 标头，缺省时为 `org_admin`。正文中的 `role` 字段不选择角色。若存在，它必须与执行角色一致；不同的值返回 `400`，代码为 `data.role_mismatch`，并指明两个角色。同一规则适用于 `POST /data/sql`、`POST /data/query` 和 `POST /query/nl`。
 
 **基于 HTTP 的 GraphQL。** 该端点遵循 GraphQL-over-HTTP 规范。它也响应 `GET /data/graphql`,其 `query`、`operationName`、`variables` 和 `extensions` 以 URL 编码传递(`variables` 和 `extensions` 为 JSON 字符串);用 `GET` 发送的变更返回 `405`。`Accept` 中 `application/graphql-response+json` 列在 `application/json` 之前的请求,以该媒体类型应答;其他所有请求以 `application/json` 应答。不是 GraphQL 请求的请求返回 `400`:没有正文、正文不是 JSON 对象,或参数的 JSON 类型错误(`query` 和 `operationName` 为字符串,`variables` 和 `extensions` 为对象)。无法解析或验证、或变量无法强制转换的文档,应答其 `errors` 且不含 `data`:在 `application/json` 下状态为 `200`,在 `application/graphql-response+json` 下或 `Accept` 要求 CSV 等文件格式时为 `400`。
@@ -68,7 +70,7 @@ GET /auth/provider-type
 - `X-Provisa-Redirect-Threshold` — 触发重定向的行数阈值
 - `X-Provisa-Redirect` — `true` 表示无条件强制重定向
 
-**响应缓存：** 通过操作级指令 `@cached` 按请求选择启用（`query @cached(ttl: 60) { ... }`，`ttl` 可选）；同一指令也适用于经 Arrow Flight 发送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行选择启用，gRPC 以调用元数据 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 选择启用。没有该指令时，请求既不读取也不写入响应缓存。响应头 `X-Provisa-Cache` 报告 `HIT` 或 `MISS`。请参阅[缓存](configuration.md#per-request-opt-in)。
+**响应缓存：** 通过操作级指令 `@cached` 按请求选择启用（`query @cached(ttl: 60) { ... }`，`ttl` 可选）；同一指令也适用于经 Arrow Flight 发送的 GraphQL。Cypher 以 `// @provisa cache=true` 或 `// @provisa cache_ttl=N` 行选择启用，SPARQL（`/data/sparql`）以 `# @provisa cache=true` 或 `# @provisa cache_ttl=N` 行选择启用，gRPC 以调用元数据 `x-provisa-cache: true` 或 `x-provisa-cache-ttl: N` 选择启用。没有该指令时，请求既不读取也不写入响应缓存。响应头 `X-Provisa-Cache` 报告 `HIT` 或 `MISS`。请参阅[缓存](configuration.md#per-request-opt-in)。
 
 #### 响应缓存请求头 {: #response-cache-request-headers }
 
@@ -340,9 +342,29 @@ OpenAPI 浏览器页面（`/app/openapi`）在沙箱化的 iframe 中嵌入 Swag
 
 - `include` — 以逗号分隔的关系名称，使用物理拼写，例如 `?include=order_items,shipment`：每个相关资源在 `included` 中只返回一次，每个主资源在 `relationships.<name>.data` 下链接它包含的内容（一对多关系为资源标识符列表，一对一关系为一个标识符或 `null`）。
 
-响应是带有 `type`/`id`/`attributes` 的资源对象。资源的 `id` 是其表的主键：键列的值；对于复合键，则是按键顺序以 `:` 连接的各列值（主键为 `(order_id, line)` 的表中，订单 7 的第 2 行是 `7:2`）。值中的 `:` 或 `\` 用 `\` 转义。没有声明主键的表使用其 `id` 列；两者都没有的表返回 `400`，到达这种表的 `include` 也是如此。 错误遵循 JSON:API 错误对象的格式。
+响应是带有 `type`/`id`/`attributes` 的资源对象。没有任何表会因为未声明主键而被拒绝。资源的 `id` 按以下顺序选取：
+
+1. 它声明的主键。对于复合键，各值按键的顺序以 `:` 连接（订单 7 的第 2 行为 `7:2`）。值内的 `:` 或 `\` 以 `\` 转义。
+2. 已批准关系所指向的列。
+3. 名为 `id` 的列。
+4. 该资源在响应中的位置。
+
+只有当 id 是真正的标识符（前三项之一）而不是位置时，才提供单资源查找（`GET /{type}/{id}`）。仅靠位置标识的表会应答列表请求和 include，但不应答单资源查找。
+
+对于 `include`，通过多对一关系到达的资源由该关系所指向的列标识。通过一对多关系到达的资源在声明了主键时由其主键标识，否则由它在其父资源所包含资源中的位置标识。每个子行仍是各自独立的资源。
+
+错误遵循 JSON:API 错误对象的形状。
 
 **响应缓存：** 通过请求头选择启用，`Cache-Control: max-age=N` 或 `x-provisa-cache: true`（参见[响应缓存请求头](#response-cache-request-headers)）。每个响应都带有 `X-Provisa-Cache: HIT|MISS`，命中时还带有 `X-Provisa-Cache-Age`。两种形式不一致时，以 JSON:API 错误对象返回 `400`。
+
+#### JSON:API 命令 {: #jsonapi-commands }
+
+分配给角色的命令在 `/data/jsonapi/<domain>/commands/<name>` 提供。
+
+- 查询类命令：`GET /data/jsonapi/<domain>/commands/<name>`，使用表读取所接受的同样的 `filter`、`sort`、`page[number]`、`page[size]` 和已声明的参数。行在 `meta.rows` 下返回；命令行不是资源，因此没有 `data` 信封。
+- 变更类命令：`POST /data/jsonapi/<domain>/commands/<name>`。请求体是一个 JSON 对象，其 `meta` 字段保存命令的参数。响应把返回值放在 `meta` 下。
+
+名称 `commands` 是保留的：名为 `commands` 的表在注册时会被拒绝，因此命令路径永远不会遮蔽某张表。
 
 #### JSON:API 浏览器 {: #jsonapi-explorer }
 
@@ -639,16 +661,23 @@ JSON:API 浏览器页面（`/app/jsonapi`）是这些端点之上的浏览器 UI
 ```json
 {
   "ai_models": {
-    "nl": "claude-3-5-sonnet-20241022",
-    "embedding": "text-embedding-3-small"
+    "relationship_inference": {"vendor": "anthropic", "model": "claude-sonnet-4-5"},
+    "sql_generation": "...",
+    "...": "..."
   },
+  "model_limits": {"anthropic": {"claude-sonnet-4-5": {...}}},
   "vector_models": [...],
+  "ai_endpoints": [...],
   "nl": {"rate_limit": 20},
-  "api_keys_set": {"anthropic": true, "openai": false}
+  "api_keys_set": {"anthropic": true, "openai": false, "jev": false},
+  "deployment_keys": true,
+  "restart_required_note": "AI model settings apply to this org and take effect on the next query."
 }
 ```
 
-API 密钥永远不会回传：`api_keys_set` 只说明每个供应商是否已配置密钥。更改从下一个请求起生效，无需重启。
+`ai_models` 每个角色有一个条目：`table_description`、`column_description`、`relationship_inference`、`sql_generation`、`table_selection`、`mcp_chat` 和 `glossary_term_finding`。每个条目是一个模型名称，或是带有 `vendor`、`model` 和可选 `fallback` 的对象。示例中的模型 id 仅为示意。
+
+API 密钥从不回传。`api_keys_set` 只说明组织是否为每个供应商和 Jev 存储了密钥。由部署环境提供的密钥不计入。在单组织安装上 `deployment_keys` 为 `true`，此时没有设置密钥的供应商会回退到部署的环境变量；在多组织服务器上它为 `false`。参见[AI 密钥从何而来](secrets.md#where-an-ai-key-comes-from)。更改从下一次请求起生效，无需重启。
 
 #### `PUT /admin/ai-models`
 
@@ -658,9 +687,18 @@ API 密钥永远不会回传：`api_keys_set` 只说明每个供应商是否已�
 
 返回某个厂商当前提供的模型名称，用于模型选择器。
 
-该列表实时从供应商自己的模型列表 API 读取，使用组织配置的密钥；组织没有密钥时使用部署的凭据。在此版本发布之后才推出的模型，在供应商开始提供它的当天就能选用。
+该列表是从供应商自己的列出模型 API 实时读取的，使用与组织对该供应商的调用相同的密钥（[AI 密钥从何而来](secrets.md#where-an-ai-key-comes-from)）。在本版本发布之后推出的模型，可以在供应商开始提供服务的当天就被选用。
 
-当厂商未发布模型列表 API 时（此时请直接输入模型名称）或没有可用密钥时，返回 `400`。
+`{vendor}` 也可以是您已启用的某个 AI 终结点的 id。此时它的模型从该终结点自己的地址读取，使用该终结点的密钥。
+
+| 状态 | 代码 | 何时 |
+|---|---|---|
+| `400` | `ai_models.vendor_has_no_model_api` | 供应商没有发布列出模型的 API，且没有已启用的终结点使用该 id。请直接输入模型名称 |
+| `409` | `ai.key_required` | 该供应商没有可用的密钥 |
+| `409` | `ai.endpoint_key_unset` | 终结点的密钥解析为空 |
+| `409` | `ai.endpoint_key_from_server`, `ai.endpoint_address_from_server` | 在多组织服务器上，终结点的密钥或地址来自服务器的环境 |
+| `502` | `ai_models.vendor_list_failed` | 供应商以 HTTP 错误拒绝了该列表请求 |
+| `502` | `ai_models.vendor_unreachable` | 无法连接到该供应商 |
 
 ---
 
@@ -755,20 +793,38 @@ API 密钥永远不会回传：`api_keys_set` 只说明每个供应商是否已�
 
 #### `POST /admin/discover/relationships`
 
-触发关系发现。始终从联邦引擎运行外键自省。 若设置了 `ANTHROPIC_API_KEY`，则运行 LLM 推断。
+在您等待时运行关系发现。该运行与从发现对话框启动的运行一样被存储，其提议作为候选项保留。
 
 **请求体：**
 
 ```json
 {
   "scope": "domain",
-  "domain_id": "sales"
+  "domain_id": "sales",
+  "kinds": ["foreign_keys", "semantics"]
 }
 ```
 
-`scope` 必须是 `"table"`、`"domain"`、`"cross-domain"` 之一。对于 `"table"` 范围，需要提供 `table_id`（整数）。对于 `"domain"` 范围，需要提供 `domain_id`。
+`scope` 取 `"table"`、`"domain"` 或 `"cross-domain"` 之一。`"table"` 范围比较该表所在域的各张表，需要 `table_id`（整数）。`"domain"` 范围需要 `domain_id`。`"cross-domain"` 范围比较每个域的各张表。要比较选定的域或表，请用 `POST /admin/discover/runs` 启动一次运行。
 
-**响应：** `{"candidates_found": 12, "stored_ids": [1, 2, 3, ...]}`
+调用方需要 `create_relationship` 能力。
+
+| 状态 | 代码 | 何时 |
+|---|---|---|
+| `400` | `discovery.table_id_required` | `scope` 为 `"table"` 且缺少 `table_id` |
+| `400` | `discovery.domain_id_required` | `scope` 为 `"domain"` 且缺少 `domain_id` |
+| `404` | `discovery.table_not_found` | `table_id` 指名的表未注册 |
+| `422` | — | 请求体有此处未列出的字段，或 `kinds` 为空 |
+
+`kinds` 至少指名 `"foreign_keys"` 和 `"semantics"` 之一。`semantics` 类型会请求您的组织分配给关系推断的模型。当该模型的供应商没有可用的密钥时，请求会被以 `409` 和代码 `discovery.semantics_unavailable` 拒绝。
+
+**响应。** 该运行、找到的候选项数量、它们的 id，以及每种已运行类型的报告：
+
+```json
+{"run": {...}, "candidates_found": 12, "stored_ids": [1, 2, 3], "foreign_keys": {...}, "semantics": {...}}
+```
+
+失败的运行应答 `502`，代码为 `discovery.run_failed`。
 
 #### `GET /admin/discover/candidates`
 
@@ -836,9 +892,13 @@ API 密钥永远不会回传：`api_keys_set` 只说明每个供应商是否已�
 
 当组织注册了自己的 DSN 时，其物化结果会写入那里，不再计入配额。DSN 本身从不返回。
 
-#### `PUT /admin/org-storage`
+#### `GET /admin/platform/orgs/{org_id}/storage` {: #get-adminplatformorgsorg_idstorage }
 
-注册（或清除）组织自己的物化存储。
+指定组织的同一份报告。需要平台管理员。
+
+#### `PUT /admin/platform/orgs/{org_id}/storage` {: #put-adminplatformorgsorg_idstorage }
+
+注册（或清除）指定组织自己的物化存储。需要平台管理员；组织不存在时返回 404。
 
 **请求体：**
 
@@ -1374,16 +1434,21 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| `GET` | `/admin/glossary/terms` | 列出术语，每个术语带有其 `status` 和 `findings` 数量。查询参数：`q`（名称/定义搜索）、`include_deprecated`（默认 `true`） |
-| `GET` | `/admin/glossary/terms/{term_id}` | 获取术语详情：定义、状态、物理引用、类型化边、专家、标签 |
+| `GET` | `/admin/glossary/terms` | 列出术语，每个术语带有其 `status`、`grounding`、`agent_visible` 和 `findings` 数量。查询参数：`q`（名称/定义搜索）、`include_deprecated`（默认 `true`） |
+| `GET` | `/admin/glossary/terms/{term_id}` | 获取术语详情：定义、状态、锚定、物理引用、类型化边、专家、标签，以及对 `grounded_pending` 术语，批准后会使其锚定的草稿（`pending_on`） |
 | `POST` | `/admin/glossary/terms` | 创建一个概念，即没有列或表的术语 |
-| `PATCH` | `/admin/glossary/terms/{term_id}` | 重命名、设置定义、设置概念的网域，或切换导出排除状态 |
+| `PATCH` | `/admin/glossary/terms/{term_id}` | 重命名、设置定义、设置概念的域，或切换导出排除状态 |
 | `DELETE` | `/admin/glossary/terms/{term_id}` | 删除一个不持有任何列的术语 |
 | `POST` | `/admin/glossary/refs/move` | 将一列的引用移动到另一个术语 |
 | `GET` | `/admin/glossary/terms/{term_id}/tables` | 列出类所锚定的表 |
 | `POST` | `/admin/glossary/terms/{term_id}/tables` | 把一张表锚定到该术语上，使其成为该表的类 |
 | `DELETE` | `/admin/glossary/terms/{term_id}/tables/{table_id}` | 解除一张表的锚定；它的键回到它提议的类 |
-| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 弃用一个生效的术语 |
+| `POST` | `/admin/glossary/terms/{term_id}/approve` | 批准一个草稿术语；它需要有定义 |
+| `GET` | `/admin/glossary/approvable` | 你可以一起批准的、已定义且已锚定的草稿 |
+| `POST` | `/admin/glossary/approve` | 一起批准多个这样的草稿：`{"term_ids": [...]}`。只要有一个不是这样的草稿，整批都会被拒绝 |
+| `GET` | `/admin/glossary/terms/{term_id}/impact` | `action`（`approve`、带 `successor` 的 `retire`，或带 `table_id` 和可选 `column_name` 的 `bind`）会改变什么，不做任何更改 |
+| `GET` | `/admin/glossary/stewardship` | 智能体能看到的术语、各自等待一次批准的 `grounded_pending` 术语，以及到达不了数据的已批准术语 |
+| `POST` | `/admin/glossary/terms/{term_id}/deprecate` | 弃用一个已批准的术语 |
 | `POST` | `/admin/glossary/terms/{term_id}/retire` | 停用一个术语，把它的列或表移到继任术语上 |
 | `POST` | `/admin/glossary/terms/{term_id}/restore` | 撤销停用或整理人所作的弃用 |
 | `GET` | `/admin/glossary/terms/{term_id}/applied-history` | 已停用术语在停用前那次提交时的列和表 |
@@ -1392,8 +1457,9 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 | `DELETE` | `/admin/glossary/terms/{term_id}/edges` | 移除一条边（查询参数：`to_term_id`、`rel_type`） |
 | `POST` | `/admin/glossary/terms/{term_id}/experts` | 将某用户标记为某术语的专家或作者 |
 | `DELETE` | `/admin/glossary/terms/{term_id}/experts/{user_id}` | 移除某用户的专家/作者标记 |
-| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | 使用组织的 AI 模型为单个术语起草定义——仅返回文本，保存前不会持久化 |
-| `POST` | `/admin/glossary/definitions/generate` | 为每个尚无定义的术语生成并持久化定义——从不覆盖人工撰写的文本 |
+| `GET` | `/admin/glossary/people` | 术语可以指名为专家或作者的组织成员：`user_id`、`email`、`display_name`。需要 `glossary_rw`，而不是 `user_management` |
+| `POST` | `/admin/glossary/terms/{term_id}/definition/generate` | 使用组织的 AI 模型为单个术语起草定义；仅返回文本，保存前不会持久化 |
+| `POST` | `/admin/glossary/definitions/generate` | 为每个尚无定义的术语生成并持久化定义；从不覆盖人工撰写的文本 |
 | `POST` | `/admin/glossary/relationships/generate` | 使用组织的 AI 模型为整个术语表提出并持久化类型化边 |
 
 术语的角色由它所锚定的对象推导而来，从不设置。设置 `is_abstract` 的 `PATCH` 或创建请求会被拒绝（`glossary.abstract_is_derived`）。
@@ -1446,7 +1512,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 {"reason": "Superseded by net revenue", "retire_on": "2026-12-31"}
 ```
 
-`reason` 为必填。`retire_on` 为可选，且不能早于今天；到了那一天，组织的调度器会停用该术语。只有生效的术语可以被弃用。
+`reason` 为必填。`retire_on` 为可选，且不能早于今天；到了那一天，组织的调度器会停用该术语。只有已批准的术语可以被弃用。
 
 **`POST /admin/glossary/terms/{term_id}/retire` 请求体：**
 
@@ -1519,7 +1585,7 @@ SSE 订阅在 `GET /data/subscribe/{table}` 处提供。 通知投递使用按�
 search_terms(query, role=None, limit=25)
 ```
 
-以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果。每条结果都是完整的术语详情：`name`、`definition`、`is_abstract`、`deprecated`、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、类型化边和专家指派。
+以不区分大小写的子串匹配搜索术语名称和定义，最多返回 `limit` 条结果，范围是智能体可以看到的术语：位于通往数据的路径上的已批准术语，以及位于通往已批准术语的路径上的已定义草稿。每条结果都有 `name`、`definition`、`status`（`approved` 或 `draft`）、`grounding`（`grounded` 或 `grounded_pending`）、物理引用（含 `source_id`、`schema_name`、`table_name`、`column_name`）、`bindings`、`experts`、`domains` 和 `paths`。每条路径从该术语向下到第一个持有绑定的术语。一个步骤要么是有名称的术语 `{term_id, name, status}`，要么是以匿名 `{hop}` 表示的未定义术语，每个术语各不相同；数据端还会列出它的 `bindings`。
 
 在编写 SQL 之前使用 `search_terms`，按名称查找代表某个概念的每一个物理字段。例如，搜索 `"order date"` 会返回该术语以及所有已注册表中的 `order_dt`、`orderDate`、`ORDER_DATE` 等列。
 
@@ -1553,11 +1619,11 @@ forecast(sql, time, value, horizon, seasonal_periods=None, role=None)
 
 导出应用与快照其余部分相同的过滤规则：
 
-- 只有生效的术语会发布：在用、已定义，并且连接到一个其列或表会发布的术语。
-- 一列同时通过**数据产品**过滤（表的 `data_product` 标志必须为 `true`）和**技术**列过滤（标记为 `technical` 的列被排除）时才会发布。所有引用都以这种方式被排除的术语，在导出时不算已锚定。
-- 概念通过关系图触达一个已发布的术语时才会发布。
+- 只有已批准的术语会发布，每个都带有它的锚定（`grounded`、`grounded_pending` 或 `not_grounded`），依据是会发布的列和表来判断。
+- 一列同时通过**数据产品**过滤（表的 `data_product` 标志必须为 `true`）和**技术**列过滤（标记为 `technical` 的列被排除）时才会发布。所有引用都以这种方式被排除的术语，会随它们一起被排除。
+- 已批准的概念连同它的锚定一起发布；当它到达不了任何已发布的术语时为 `not_grounded`。
 - 标记为 `export_excluded` 的术语会被彻底排除。
-- 已弃用的术语发布时会带上它的 `status`、`status_reason` 和 `retire_on`，以便每个目录把它对应到自己的弃用标记上。
+- 整理人此后弃用的已批准术语发布时会带上它的 `status`、`status_reason` 和 `retire_on`，以便每个目录把它对应到自己的弃用标记上。
 - 两个术语之间的边只有在两端术语都发布时才会发布。
 
 每个供应商适配器都以原生方式发布术语图，写入一个归 Provisa 所有、以幂等方式创建的术语表容器，从不写入已有的目录术语表：
