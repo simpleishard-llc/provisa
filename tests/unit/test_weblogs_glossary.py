@@ -112,8 +112,9 @@ async def test_the_derived_terms_are_approved_but_two_left_proposed(loaded):
     # (REQ-1387 amended 2026-12-01); nor does products.description (REQ-1387 amended 2026-12-02,
     # "description-like columns fold onto the class term as attributes"); a view carrying its
     # source's columns proposes none of its own (REQ-2141 amended 2026-12-08, DERIVED BY LINEAGE):
-    # its carried columns are refs of their sources' terms and its computed ones ground none
-    assert len(derived) == 60
+    # its carried columns are refs of their sources' terms and its computed ones ground none, a
+    # grouped view's measures (customers_with_5xx.server_errors, viewed_not_bought.views) included
+    assert len(derived) == 55
 
 
 async def test_the_views_name_their_columns_so_they_derive_the_shops_own_terms(loaded):
@@ -157,7 +158,6 @@ async def test_the_ontology_is_grounded_in_the_derived_terms(loaded):
         ("statement", "PART_OF", "database statement"),
         ("db log message", "PART_OF", "database statement"),
         ("table", "PART_OF", "database statement"),
-        ("views", "PART_OF", "customer journey"),
         ("order", "PART_OF", "customer journey"),
         ("region", "PART_OF", "customer journey"),
         ("server error", "KIND_OF", "web request"),

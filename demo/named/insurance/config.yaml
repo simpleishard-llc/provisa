@@ -197,7 +197,8 @@ relationships:
 - {id: county-to-storm-damage, relation_kind: related, alias: STORMS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: storm_damage, target_column: county_fips}
 # The insurer's vocabulary: abstract terms. Grounding runs down from a broader term to a narrower one
 # (KIND_OF, PART_OF, VALID_VALUE_OF, read from the narrower term) and across a synonym, never across
-# RELATED_TO (REQ-1387). Total insured value is the policies' insured value (tiv, summed), and a
+# RELATED_TO (REQ-1387). Total insured value is the policies' insured value (exposure_by_county
+# sums it as tiv, a computed column that grounds no term, REQ-2141 DERIVED BY LINEAGE), and a
 # policy's TIV is part of the exposure and the accumulation where it sits; line of business is the
 # policies' line. Probable maximum loss, expected annual loss and catastrophe peril have no column
 # that is one of them -- FEMA's eal and risk ratings rate a county, they are not its loss or its
@@ -210,8 +211,6 @@ glossary_terms:
   - insurance
   edges:
   - to: insured value
-    rel_type: SYNONYM_OF
-  - to: tiv
     rel_type: SYNONYM_OF
   - to: exposure
     rel_type: PART_OF
