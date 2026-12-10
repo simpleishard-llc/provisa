@@ -4599,9 +4599,11 @@ async def _rewire_lifecycle() -> None:
     # idempotency via state.poll_jobs_registered — it registers a poll job ONLY for a node that
     # doesn't already have one, appending its processor into the SAME list object the running tick
     # job's closure already holds, rather than re-deriving/re-walking every other source's spec.
-    from provisa.events.app_wiring import wire_new_poll_jobs
+    from provisa.events.app_wiring import retire_unwired_nodes, wire_new_poll_jobs
 
     try:
+        # A table deleted or a view retired leaves the loop before the new nodes join it.
+        await retire_unwired_nodes(state=state, log=logging.getLogger(__name__))
         await wire_new_poll_jobs(state=state, log=logging.getLogger(__name__))
     except RuntimeNotBuilt as gone:
         # The runtime this rebuild is for was dropped while it ran (a change of the
