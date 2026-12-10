@@ -1636,7 +1636,7 @@ def _dangling_grows(graph: _TermGraph, term_id: int) -> bool:
 # ---------------------------------------------------------------------------
 
 
-_SEARCH_TOKEN = re.compile(r'(-?)"([^"]*)"|(\S+)')
+_SEARCH_TOKEN = re.compile(r'(-?)"([^"]*)"|(-?)(\()|(\))|([^\s()]+)')
 
 
 @dataclass(frozen=True)
@@ -1647,49 +1647,106 @@ class SearchItem:
     excluded: bool = False
 
 
-def search_items(q: str) -> list[list[SearchItem]]:
-    """REQ-2143 (PAGE SEARCH USES THE WEB-SEARCH SYNTAX): a page search as it is read, the same
-    rule as the page filters and the Ontology View's graph (searchItems.ts). Every group must hold,
-    and a group holds when any of its items does. Items separated by spaces are each a group; the
-    word or (unquoted, any case) joins the items either side of it into one; an item with a leading
-    - must not be found; a phrase in double quotes is one item, spaces and all. A leading, trailing
-    or doubled or, a lone -, and stray quote marks are dropped."""
-    groups: list[list[SearchItem]] = []
-    either = False
-    for sign, phrase, word in _SEARCH_TOKEN.findall(q):
+@dataclass(frozen=True)
+class SearchGroup:
+    """REQ-2143 (PARENTHESES GROUP ITEMS): a parenthesised group of a page search: the search
+    inside it, and whether it must not hold."""
+
+    groups: "list[list[SearchItem | SearchGroup]]"
+    excluded: bool = False
+
+
+SearchGroups = list[list[SearchItem | SearchGroup]]
+
+
+def _search_tokens(q: str) -> list[SearchItem | str]:
+    """The search's tokens (items, "or", "(", "-(", ")"), an unmatched parenthesis dropped."""
+    out: list[SearchItem | str] = []
+    open_at: list[int] = []
+    matched: set[int] = set()
+    for sign, phrase, paren_sign, opening, closing, word in _SEARCH_TOKEN.findall(q):
+        if opening:
+            open_at.append(len(out))
+            out.append("-(" if paren_sign else "(")
+            continue
+        if closing:
+            if open_at:
+                matched.update((open_at.pop(), len(out)))
+                out.append(")")
+            continue
         if word:
             word = word.replace('"', "")
             if word.lower() == "or":
-                either = bool(groups)
+                out.append("or")
                 continue
             excluded = word.startswith("-")
             text = word[1:] if excluded else word
         else:
             excluded, text = sign == "-", phrase
         text = text.strip().lower()
-        if not text:
-            continue
-        item = SearchItem(text, excluded)
-        if either:
-            groups[-1].append(item)
-        else:
-            groups.append([item])
+        if text:
+            out.append(SearchItem(text, excluded))
+    return [t for i, t in enumerate(out) if t not in ("(", "-(", ")") or i in matched]
+
+
+def search_items(q: str) -> SearchGroups:
+    """REQ-2143 (PAGE SEARCH USES THE WEB-SEARCH SYNTAX): a page search as it is read, the same
+    rule as the page filters and the Ontology View's graph (searchItems.ts). Every group must hold,
+    and a group holds when any of its terms does. Items separated by spaces are each a group; the
+    word or (unquoted, any case) joins the items either side of it into one; an item with a leading
+    - must not be found; a phrase in double quotes is one item, spaces and all. A leading, trailing
+    or doubled or, a lone -, and stray quote marks are dropped. (Amended 2026-12-10, PARENTHESES
+    GROUP ITEMS:) parentheses group items, read by the same rules inside, and a group stands where
+    an item does; groups nest; a - before a group excludes it; a parenthesis inside quotes is text;
+    an unmatched parenthesis is dropped."""
+    toks = _search_tokens(q)
+    at = 0
+
+    def level() -> SearchGroups:
+        nonlocal at
+        groups: SearchGroups = []
         either = False
-    return groups
+        while at < len(toks):
+            t = toks[at]
+            at += 1
+            if t == ")":
+                break
+            if t == "or":
+                either = bool(groups)
+                continue
+            term: SearchItem | SearchGroup
+            if isinstance(t, SearchItem):
+                term = t
+            else:
+                inner = level()
+                if not inner:
+                    continue
+                term = SearchGroup(inner, t == "-(")
+            if either:
+                groups[-1].append(term)
+            else:
+                groups.append([term])
+            either = False
+        return groups
+
+    return level()
 
 
-def _search_where(groups: list[list[SearchItem]]) -> Any:
+def _search_where(groups: SearchGroups) -> Any:
     """The terms holding ``groups``: an item is found in the name or the definition, whatever its
-    case, its own % _ and \\ taken literally."""
+    case, its own % _ and \\ taken literally; a group holds when all its groups do."""
 
-    def found(i: SearchItem) -> Any:
-        pattern = "%" + re.sub(r"([\\%_])", r"\\\1", i.text) + "%"
-        held = glossary_terms.c.name.ilike(pattern, escape="\\") | func.coalesce(
-            glossary_terms.c.definition, ""
-        ).ilike(pattern, escape="\\")
-        return ~held if i.excluded else held
+    def found(t: SearchItem | SearchGroup) -> Any:
+        if isinstance(t, SearchGroup):
+            held = _search_where(t.groups)
+        else:
+            pattern = "%" + re.sub(r"([\\%_])", r"\\\1", t.text) + "%"
+            held = glossary_terms.c.name.ilike(pattern, escape="\\") | func.coalesce(
+                glossary_terms.c.definition, ""
+            ).ilike(pattern, escape="\\")
+        return ~held if t.excluded else held
 
-    return and_(*(or_(*(found(i) for i in g)) for g in groups))
+    return and_(*(or_(*(found(t) for t in g)) for g in groups))
 
 
 async def list_terms(
