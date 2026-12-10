@@ -3056,7 +3056,7 @@
   "fr/federationRegions.json::federationRegions.urlHelp": "The engine's connection URL, or a reference such as ${env:NAME}. It is kept exactly as entered. A password in it is never shown again; leave the URL unchanged to keep it.",
   "fr/filterInput.json::filterInput.clear": "Clear",
   "fr/filterInput.json::filterInput.filter": "Filter",
-  "fr/filterInput.json::filterInput.syntaxHint": "Uses Google search syntax: every word must match; put or between alternatives; -word excludes; \"quotes\" keep a phrase together.",
+  "fr/filterInput.json::filterInput.syntaxHint": "Uses Google search syntax: every word must match; put or between alternatives; -word excludes; (…) groups items, and -(…) excludes a group; \"quotes\" keep a phrase together.",
   "fr/findTerms.json::findTerms.accept": "Accept",
   "fr/findTerms.json::findTerms.acceptDone": "{{name}} added to the ontology.",
   "fr/findTerms.json::findTerms.acceptSelected": "Accept selected",
