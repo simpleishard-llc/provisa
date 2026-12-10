@@ -665,6 +665,7 @@
       "attribute_not_found": "Benutzer '{{user}}' hat kein Attribut '{{name}}'",
       "last_org_admin": "{{user}} ist der letzte Organisationsadministrator von: {{orgs}}. Befördern Sie dort jeweils einen weiteren Organisationsadministrator oder löschen Sie die Organisation zuerst.",
       "last_platform_admin": "{{user}} ist der letzte Plattformadministrator dieser Bereitstellung. Weisen Sie die Rolle zuerst einem anderen Benutzer zu.",
+      "last_platform_admin_expiry": "Ein Ablaufdatum für die Plattformadministrator-Zuweisung von {{user}} könnte diese Bereitstellung ohne Plattformadministrator lassen. Weisen Sie die Rolle zuerst ohne Ablaufdatum einem anderen Benutzer zu.",
       "no_active_org": "An diese Anfrage ist keine Organisation gebunden. Melden Sie sich zuerst bei einer Organisation an.",
       "no_fields_to_update": "Keine Felder zu aktualisieren",
       "self_role_change": "Ein Benutzer kann seine eigene Rolle nicht ändern. Bitten Sie einen anderen Administrator.",

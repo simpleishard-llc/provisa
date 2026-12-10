@@ -665,6 +665,7 @@
       "attribute_not_found": "L'utilisateur '{{user}}' n'a pas d'attribut '{{name}}'",
       "last_org_admin": "{{user}} est le dernier administrateur d'organisation de : {{orgs}}. Promouvez d'abord un autre administrateur dans chacune, ou supprimez l'organisation.",
       "last_platform_admin": "{{user}} est le dernier administrateur de plateforme de ce déploiement. Accordez d'abord ce rôle à un autre utilisateur.",
+      "last_platform_admin_expiry": "Une expiration sur l'attribution d'administrateur de plateforme de {{user}} pourrait laisser ce déploiement sans administrateur de plateforme. Accordez d'abord ce rôle sans expiration à un autre utilisateur.",
       "no_active_org": "Aucune organisation n'est liée à cette requête. Connectez-vous d'abord à une organisation.",
       "no_fields_to_update": "Aucun champ à mettre à jour",
       "self_role_change": "Un utilisateur ne peut pas changer son propre rôle. Demandez à un autre administrateur.",

@@ -665,6 +665,7 @@
       "attribute_not_found": "El usuario '{{user}}' no tiene el atributo '{{name}}'",
       "last_org_admin": "{{user}} es el último administrador de organización de: {{orgs}}. Promueva a otro administrador en cada una, o elimine la organización, primero.",
       "last_platform_admin": "{{user}} es el último administrador de plataforma de este despliegue. Otorgue primero el rol a otro usuario.",
+      "last_platform_admin_expiry": "Una caducidad en la concesión de administrador de plataforma de {{user}} podría dejar este despliegue sin administrador de plataforma. Otorgue primero el rol sin caducidad a otro usuario.",
       "no_active_org": "No hay ninguna organización vinculada a esta solicitud. Inicie sesión primero en una organización.",
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
