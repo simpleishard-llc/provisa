@@ -450,7 +450,8 @@ async def column_field_refusal(pool, input, columns: list) -> "MutationResult | 
                 select(sources.c.gql_naming_convention).where(sources.c.id == input.source_id)
             )
         ).scalar()
-    convention = table_conv or source_conv or None  # None: the deployment's (naming.configure)
+    # None: the org's (its naming settings, REQ-1327)
+    convention = table_conv or source_conv or None
     by_alias: dict[str, list[str]] = {}
     by_field: dict[str, list[str]] = {}
     for column in columns:
