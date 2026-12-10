@@ -69891,7 +69891,11 @@
     including multidimensional, uuid, bytea, enum, money, inet and cidr, and NULL in each. Every value is compared
     with PostgreSQL''s own text form of it and graded exact, changed (with the returned value), or refused (with the
     error). Filters on these types are graded the same way. (Amended 2026-12-10 by the maintainer: type
-    faithfulness, dates and jsonb among them.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
+    faithfulness, dates and jsonb among them.) Timestamps include microsecond precision, infinity and
+    -infinity, dates before year 1 and after 9999, daylight-saving boundaries, and the session time zone set
+    differently from UTC. Arrays include empty arrays, NULL elements, arrays of timestamps, of jsonb, of numeric, of
+    enum and of text with commas, quotes and braces, and non-default lower bounds. (Amended 2026-12-10 by the
+    maintainer: timestamps and arrays in depth.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
     permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
     client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
     split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
