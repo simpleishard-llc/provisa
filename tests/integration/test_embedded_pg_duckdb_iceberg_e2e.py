@@ -37,6 +37,7 @@ pytest.importorskip("pyarrow")
 import psycopg  # noqa: E402
 
 from provisa.federation.connector_duckdb import PgDuckdbIcebergConnector  # noqa: E402
+from provisa.transpiler.transpile import written  # noqa: E402
 from tests.embedded_pg import start_local_postgres  # noqa: E402
 
 
@@ -82,8 +83,12 @@ def _view_ddl(scan: str, schema: str, table: str, cols: list[tuple[str, str]]) -
 async def test_pg_duckdb_iceberg_connector_reads_in_place(embedded_pg_duckdb_iceberg, tmp_path):
     """The REAL PgDuckdbIcebergConnector's iceberg_scan reads an Iceberg table in place; RLS filters it."""
     root = _make_iceberg_table(tmp_path)
-    scan = PgDuckdbIcebergConnector().details(SimpleNamespace(id="ord", path=root))["scan"]
-    assert "iceberg_scan(" in scan and "allow_moved_paths" in scan  # the connector emits the reader
+    # the reader is a table function node; the pg runtime writes it in PostgreSQL (REQ-913)
+    scan = written(
+        PgDuckdbIcebergConnector().details(SimpleNamespace(id="ord", path=root))["scan"], "postgres"
+    )
+    # the connector emits the reader
+    assert "iceberg_scan(" in scan.lower() and "allow_moved_paths" in scan
 
     conn = await asyncpg.connect(dsn=embedded_pg_duckdb_iceberg.dsn())
     try:
