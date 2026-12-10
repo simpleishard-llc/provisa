@@ -29,7 +29,7 @@ both (``core.glossary.agent_view``).
 from provisa.core import model_change, model_uri
 from provisa.core.model_row_rules import as_delete
 from provisa.core.class_identifiers import projected_keys, table_identifiers
-from provisa.core.column_lineage import traced_columns
+from provisa.core.column_lineage import reading_tables, traced_columns
 from provisa.core.ontology_exclusion import (
     excluded_columns,
     table_tagged,
@@ -42,6 +42,7 @@ import json
 import logging
 import re
 from dataclasses import dataclass
+from graphlib import TopologicalSorter
 from datetime import UTC, date, datetime
 
 from sqlalchemy import and_, delete as _delete, func, insert, or_, select, update
@@ -924,8 +925,12 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
-    # (dim_pet the "pet" of pets), and is left with none otherwise.
-    if held is None and await lineage_terms(conn, table_id):
+    # (dim_pet the "pet" of pets), and is left with none otherwise. A term of the concept's name
+    # that grounds no other table is no Class to join (amended 2026-12-09: a view registered
+    # before its source proposed "customer region" for its own id column).
+    if await lineage_terms(conn, table_id) and (
+        held is None or not await _term_table_ids(conn, held) - {table_id}
+    ):
         return None
     if held is None:
         term_id = await _find_or_create_term(conn, concept, domain)
@@ -1066,6 +1071,21 @@ async def sync_table_refs(
     domain: str,
     table_context: str | None = None,
 ) -> None:
+    """Reconcile one table's refs with its current column set (:func:`_sync_refs`), then resync
+    every table whose definition reads it (:func:`_resync_readers`), in the caller's
+    transaction."""
+    await _sync_refs(conn, table_id, columns, domain=domain, table_context=table_context)
+    await _resync_readers(conn, table_id)
+
+
+async def _sync_refs(
+    conn: "Connection",
+    table_id: int,
+    columns: "list[tuple[str, str]]",
+    *,
+    domain: str,
+    table_context: str | None = None,
+) -> None:
     """Reconcile one table's refs with its current column set, in the caller's transaction.
 
     ``columns`` pairs each column's physical name -- the ref's identity, which is what a query
@@ -1123,9 +1143,35 @@ async def sync_table_refs(
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
     lineage = await lineage_terms(conn, table_id) if columns else {}
+    placed: set[str] = set()
     if lineage:
+        # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
+        # resync, a column that traces to nothing included. A person's term is a curated one (a
+        # draft made from the column's description carries it as its definition); a ref sync
+        # derived itself, on a blank term, still departs.
+        untraced_held = [c for c, _ in columns if c not in lineage and c in existing]
+        if untraced_held:
+            held_graph = await _load_graph(conn)
+            placed = {
+                c
+                for c in untraced_held
+                if existing[c] in held_graph.terms
+                and _is_curated(held_graph, held_graph.terms[existing[c]])
+            }
         columns = [c for c in columns if c[0] in lineage]
-    current = {physical for physical, _ in columns}
+        # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
+        # proposed its own draft Class then; traced now, it proposes nothing new, so a draft only
+        # it grounds is withdrawn and settles with the refs it leaves. A Class another table
+        # grounds too (its concept's, which it joined) stays.
+        held_class = await _class_term_of(conn, table_id)
+        if held_class is not None and await _derived_here_only(conn, table_id, held_class):
+            await conn.execute_core(
+                update(registered_tables)
+                .where(registered_tables.c.id == table_id)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            withdrawn.add(held_class)
+    current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
         await conn.execute_core(
@@ -1186,7 +1232,36 @@ async def sync_table_refs(
 
 async def resync_table_refs(conn: "Connection", table_id: int) -> None:
     """Reconcile the table's refs from its stored columns, as its registration does -- for a
-    change to the table's ontology exclusion (REQ-1387), which moves no column."""
+    change to the table's ontology exclusion (REQ-1387), which moves no column -- then resync
+    every table whose definition reads it (:func:`_resync_readers`)."""
+    await _resync_refs(conn, table_id)
+    await _resync_readers(conn, table_id)
+
+
+async def _resync_readers(conn: "Connection", table_id: int) -> None:
+    """REQ-2141 (amended 2026-12-09, DERIVED BY LINEAGE: "a view or copy registered before its
+    source was grounded is resynced after the source syncs, so its refs move onto the source's
+    terms"): resync each table whose definition reads ``table_id``, and each reading one of those
+    (:func:`provisa.core.column_lineage.reading_tables`), once each, every table after the tables
+    it reads -- a view of a view takes its refs from the view's refs as they now stand."""
+    reads: dict[int, set[int]] = {}
+    pending = [table_id]
+    while pending:
+        read = pending.pop()
+        for reader in await reading_tables(conn, read):
+            if reader == table_id:
+                continue
+            if reader not in reads:
+                reads[reader] = set()
+                pending.append(reader)
+            reads[reader].add(read)
+    order = TopologicalSorter({t: r - {table_id} for t, r in reads.items()})
+    for reader in order.static_order():
+        await _resync_refs(conn, reader)
+
+
+async def _resync_refs(conn: "Connection", table_id: int) -> None:
+    """Reconcile the table's refs from its stored columns (:func:`_sync_refs`)."""
     row = (
         await conn.execute_core(
             select(
@@ -1210,7 +1285,7 @@ async def resync_table_refs(conn: "Connection", table_id: int) -> None:
             .order_by(table_columns.c.id)
         )
     ).fetchall()
-    await sync_table_refs(
+    await _sync_refs(
         conn,
         table_id,
         [(c.column_name, c.alias or c.column_name) for c in stored],
@@ -2447,6 +2522,93 @@ async def set_export_excluded(conn: "Connection", term_id: int, excluded: bool) 
     return (result.rowcount or 0) > 0
 
 
+class ColumnNotDraftable(ValueError):
+    """A draft from a column's description refused (REQ-1387, amended 2026-12-07): only a
+    described, uncovered column is offered one. ``code`` says why: the column already grounds a
+    term, is left out of the ontology, or has no description."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+async def draft_term_from_description(conn: "Connection", table_id: int, column_name: str) -> dict:
+    """REQ-1387 (amended 2026-12-07, COVERAGE STATES): ground a described, uncovered column in a
+    new draft Property term whose definition is the column's description, for a steward to
+    confirm. The term is named as the column's derived term is (:func:`_property_term`): its
+    normalized business name, qualified with its table's concept when another term in the column's
+    domain holds that name. A qualified name held too is refused (:class:`TermNameTaken`): the
+    description is this column's, so it never becomes another term's definition. Returns
+    ``{id, name}``."""
+    column = (
+        await conn.execute_core(
+            select(table_columns.c.alias, table_columns.c.description).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+                & table_columns.c.retired.is_(False)
+            )
+        )
+    ).fetchone()
+    if column is None:
+        raise LookupError(f"column {column_name!r} of table {table_id} not found")
+    table = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    assert table is not None  # table_columns.table_id references it
+    await refuse_excluded_table(conn, table_id)
+    if column_name in await excluded_columns(conn, table_id):
+        raise ColumnNotDraftable(
+            "glossary.column_excluded",
+            f"column {column_name!r} is tagged technical or not modeled, so it holds no term",
+        )
+    held = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    if held is not None:
+        raise ColumnNotDraftable(
+            "glossary.column_covered", f"column {column_name!r} already grounds a term"
+        )
+    # An undescribed column (no description, or only blanks) is what column_coverage counts so.
+    if column.description is None or not column.description.strip():
+        raise ColumnNotDraftable(
+            "glossary.column_undescribed",
+            f"column {column_name!r} has no description to draft a term from",
+        )
+    description = column.description.strip()
+    context = _business(table)
+    name = normalize_term(column.alias or column_name, table_context=context)
+    if await name_taken(conn, name, {table.domain_id}) is not None:
+        # The phrase is another term's: qualified with the table's concept, as a derived column
+        # phrase naming a Class is (_property_term).
+        concept = table_concept(context)
+        name = name if name.startswith(f"{concept} ") else f"{concept} {name}"
+    await refuse_name_taken(conn, name, {table.domain_id})  # REQ-1591
+    model_change.name("create", model_change.uri(model_uri.term_uri, name))  # REQ-1524
+    term_id = await conn.insert_returning(
+        glossary_terms,
+        {"name": name, "definition": description, "deprecated": False, "changed_at": _now()},
+        returning="id",
+    )
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=term_id, table_id=table_id, column_name=column_name
+        )
+    )
+    return {"id": term_id, "name": name}
+
+
 class TermDeleteRefused(ValueError):
     """A term that may not be deleted because it has physical refs; ``dependents`` lists the
     tables whose columns it is rooted in."""
@@ -3443,6 +3605,29 @@ async def _term_table_ids(conn: "Connection", term_id: int) -> set[int]:
         )
     ).fetchall()
     return {r.id for r in rows}
+
+
+async def _derived_here_only(conn: "Connection", table_id: int, term_id: int) -> bool:
+    """Whether ``term_id`` is a draft Class the sync derived for ``table_id`` alone: it grounds no
+    other table and holds no other table's ref. The table's own proposal (REQ-2141), not one a
+    person declared nor its concept's Class it joined (:func:`_derive_class` joins only a Class
+    grounding another table)."""
+    derived = (
+        await conn.execute_core(
+            select(registered_tables.c.class_term_derived).where(registered_tables.c.id == table_id)
+        )
+    ).scalar_one()
+    if not derived or await _term_table_ids(conn, term_id) != {table_id}:
+        return False
+    holders = {
+        r.table_id
+        for r in (
+            await conn.execute_core(
+                select(glossary_term_refs.c.table_id).where(glossary_term_refs.c.term_id == term_id)
+            )
+        ).fetchall()
+    }
+    return holders <= {table_id}
 
 
 async def _non_key_refs(

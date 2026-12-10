@@ -306,8 +306,8 @@ def test_a_tid_literal_a_tid_function_reads_is_kept() -> None:
 def test_pgvector_negative_inner_product_is_the_engine_s_function(monkeypatch) -> None:
     monkeypatch.setenv(_ENV_VAR, "pgvector")
     assert rewrite_surface_operators(
-        "SELECT a <#> b, c <#> '[1,2]'::vector FROM t ORDER BY (a + 1) <#> $1"
-    ) == (
+        ClientStatement("SELECT a <#> b, c <#> '[1,2]'::vector FROM t ORDER BY (a + 1) <#> $1")
+    ).text == (
         "SELECT ARRAY_NEGATIVE_INNER_PRODUCT(a, b), "
         "ARRAY_NEGATIVE_INNER_PRODUCT(c, CAST('[1,2]' AS VECTOR)) FROM t "
         "ORDER BY ARRAY_NEGATIVE_INNER_PRODUCT((a + 1), $1)"

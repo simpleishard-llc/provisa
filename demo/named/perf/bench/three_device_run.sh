@@ -49,7 +49,10 @@
 #   PERF_CONTRACT                the setup contract, a path on device 2 relative to the bench dir
 #                                (default setups/three-device.yaml: its endpoints name device 1
 #                                through PROVISA_BENCH_SERVER_HOST, set here to PERF_SERVER_IP)
+#   PROVISA_SOURCE_PG_PASSWORD   the source login's password (REQ-2387): set on provisa_source in
+#                                the control plane (device 3) and given to the server (device 1)
 set -euo pipefail
+: "${PROVISA_SOURCE_PG_PASSWORD:?the source login password: the control plane creates provisa_source with it and the server signs its sources in with it, REQ-2387}"
 
 REPS=5
 ENGINE=pg
@@ -173,6 +176,7 @@ _profiles="--profile three-device"
 # asked of the agent itself: a process match would find the remote shell running this command,
 # whose own command line names the agent, and never start it.
 on "$BACKENDS" "cd $PERF_REPO/demo/named/perf && export PROVISA_BENCH_BIND=$PERF_BACKENDS_IP \
+    PROVISA_SOURCE_PG_PASSWORD=$PROVISA_SOURCE_PG_PASSWORD \
   && { test -f data/.seeded || { echo 'data/.seeded is absent: this device is not seeded'; exit 1; }; } \
   && sudo -E docker compose $_profiles up -d --build $(three_device_services) \
   && { sudo -E docker compose $_profiles stop engine-postgresql || true; } \
@@ -207,6 +211,7 @@ fi
 start_server() {  # start_server <group> <telemetry>
   echo "=== server for $1 (engine $ENGINE) ==="
   on "$SERVER" "export PROVISA_BENCH_BACKENDS_HOST=$PERF_BACKENDS_IP \
+    PROVISA_SOURCE_PG_PASSWORD=$PROVISA_SOURCE_PG_PASSWORD \
     PROVISA_BENCH_AGENT_LISTEN=$PERF_SERVER_IP:$AGENT_PORT \
     PROVISA_BENCH_ENGINE_HOST=$PERF_SERVER_IP; \
     nohup setsid env --default-signal=INT \

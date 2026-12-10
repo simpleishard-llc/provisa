@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "कवर नहीं, वर्णित",
     "coverageUncoveredUndescribed": "कवर नहीं, अवर्णित",
     "coverageDescribed": "वर्णित",
-    "coverageUndescribed": "अवर्णित"
+    "coverageUndescribed": "अवर्णित",
+    "coverageDraftTerm": "शब्द का ड्राफ़्ट बनाएँ",
+    "coverageDrafted": "कॉलम के विवरण से '{{name}}' का ड्राफ़्ट बनाया गया। इसे ऑन्टोलॉजी पेज पर पुष्टि करें।"
   }
 }

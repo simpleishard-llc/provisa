@@ -254,6 +254,16 @@ def test_telemetry_on_exports_to_the_collector_at_the_configured_rate() -> None:
     assert config["observability"]["sample_rate"] == base
 
 
+_SOURCE_LOGIN_ENV = "PROVISA_SOURCE_PG_PASSWORD"
+_SOURCE_LOGIN_PASSWORD = "test-source-login"
+
+
+@pytest.fixture(autouse=True)
+def _operator_source_login(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The operator's source login password (REQ-2387), which a bench run refuses to start without."""
+    monkeypatch.setenv(_SOURCE_LOGIN_ENV, _SOURCE_LOGIN_PASSWORD)
+
+
 def _env(**kw: Any) -> dict[str, str]:
     args: dict[str, Any] = {
         "engine": "pg",
@@ -965,6 +975,7 @@ def _lifecycle(tmp_path: Path, *args: str, script: Path | None = None) -> Any:
             "PATH": f"{tmp_path / 'bin'}:{Path(shutil.which('python3')).parent}:/usr/bin:/bin",
             "HOME": str(tmp_path),
             "PROVISA_BENCH_RUNS": str(tmp_path / "runs"),
+            _SOURCE_LOGIN_ENV: _SOURCE_LOGIN_PASSWORD,
         },
         capture_output=True,
         text=True,

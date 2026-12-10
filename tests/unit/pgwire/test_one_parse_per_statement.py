@@ -95,16 +95,16 @@ def parses(monkeypatch) -> _Parses:
 
 
 def _pipeline(governed: list[str], trees: list | None = None):
-    async def govern(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
+        parsed = statement.reading(statement.text)
         governed.append(sql)
         if trees is not None:
             # The pipeline asks the reading where it keeps the statement governed no longer.
             trees.append(None if parsed is None else parsed())
         return EngineResult(rows=[("said", 7)], column_names=["q", "n"])
 
-    async def describe(sql, role_id, *, as_of=None, parsed=None):
+    async def describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("q", "TEXT"), ("n", "INTEGER")], None)
@@ -199,9 +199,9 @@ async def test_the_pipeline_is_handed_the_tree_read_where_the_statement_arrived(
 _READ = 'SELECT id FROM "sales"."orders" LIMIT 5'
 
 
-async def _govern(statement: ClientStatement, sql: str) -> str:
-    """``sql`` governed through pgwire's entry to the point routing reads it, handed the tree
-    ``statement`` holds for that text."""
+async def _govern(statement: ClientStatement) -> str:
+    """``statement`` governed through pgwire's entry to the point routing reads it, the tree it
+    holds handed on."""
     from provisa.pgwire import _pipeline
 
     async def _route(*args, **kwargs):
@@ -209,20 +209,18 @@ async def _govern(statement: ClientStatement, sql: str) -> str:
 
     with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
         with pytest.raises(_Routed) as routed:
-            await _pipeline.govern_pgwire_plan(
-                sql, "r", deliver=None, parsed=statement.reading(sql)
-            )
+            await _pipeline.govern_pgwire_plan(statement, "r", deliver=None)
     return routed.value.sql
 
 
 @pytest.mark.asyncio
 async def test_one_parse_per_statement(reader):  # noqa: F811
     """The protocol steps and the pipeline, governing to routing: one parse of the statement."""
-    await _govern(ClientStatement(_READ), _READ)  # the modules' templates, read
+    await _govern(ClientStatement(_READ))  # the modules' templates, read
     with _statement_parses() as counts:
         statement = ClientStatement(_READ)
         assert statement.tree() is not None  # a protocol step reads the statement
-        governed = await _govern(statement, statement.text)
+        governed = await _govern(statement)
     assert '"orders"' in governed
     assert counts[_READ] == 1, dict(counts)
     assert sum(counts.values()) == 1, dict(counts)
@@ -242,13 +240,11 @@ async def test_one_parse_per_described_statement(reader, monkeypatch):  # noqa: 
         {**reader.schema_build_cache, "column_types": {tid: [column] for tid in DOMAIN_OF}},
         raising=False,
     )
-    await describe_pgwire_statement(_READ, "r")
+    await describe_pgwire_statement(ClientStatement(_READ), "r")
     with _statement_parses() as counts:
         statement = ClientStatement(_READ)
         assert statement.tree() is not None
-        described = await describe_pgwire_statement(
-            statement.text, "r", parsed=statement.reading(statement.text)
-        )
+        described = await describe_pgwire_statement(statement, "r")
     assert [name for name, _type in described.shape] == ["id"]
     assert sum(counts.values()) == 1, dict(counts)
 
@@ -259,7 +255,7 @@ async def test_a_changed_text_is_parsed_as_itself(reader):  # noqa: F811
     statement = ClientStatement(_READ)
     changed = f"{_READ} -- @provisa no-cache"
     assert statement.as_written(changed) is None
-    governed = await _govern(statement, changed)
+    governed = await _govern(ClientStatement(changed))
     assert '"orders"' in governed
 
 

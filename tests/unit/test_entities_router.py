@@ -1733,8 +1733,9 @@ async def test_confirming_a_parameterized_tables_column_as_a_source_is_refused_b
 async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, required):
     """REQ-2281 (amended 2026-12-08): a role held on a parameterized table's column (one written
     before the refusal, or by a loaded config) feeds no build, and none of its columns is an
-    attribute: the entity's sources, which the build scans whole, never name the table. The same
-    table with an optional parameter is read like any other."""
+    attribute: the entity's sources, which the build scans whole, never name the table.
+    (Amended 2026-12-09) A parameterized table is one with a parameter column (REQ-1986), its
+    parameter required or not: the same table with an optional parameter is left out alike."""
     term_id, _ids = plane
     table_id = await _parameterized_table(term_id, required=required)
     await _create(term_id, "crm_steward")
@@ -1754,8 +1755,66 @@ async def test_the_build_never_reads_a_table_that_needs_a_parameter(plane, requi
         sources = await groundings.entity_sources(c, "party")
         attributes = await groundings.entity_attributes(c, term_id)
     read = {s["table_name"] for s in sources} | {a["table_name"] for a in attributes}
-    assert ("get_user_by_name" in read) is not required
+    assert "get_user_by_name" not in read
     assert {s["table_name"] for s in sources} >= {"customers", "accounts"}
+
+
+# -- REQ-2281 (amended 2026-12-09): creating or editing an entity never offers a parameterized
+# table (a parameter column, required or not) or any of its columns, and a save naming one is
+# refused, naming the table.
+
+
+async def test_make_an_entity_lists_no_column_of_a_table_with_an_optional_parameter(plane):
+    term_id, _ids = plane
+    await _parameterized_table(term_id, required=False)
+    out = await entities_router.term_groundings(_request("entity_steward"), term_id)  # type: ignore[arg-type]
+    assert "get_user_by_name" not in {g["table_name"] for g in out["groundings"]}
+    assert out["hidden_groundings"] == 1
+
+
+async def test_an_entity_offers_no_attribute_of_a_table_with_an_optional_parameter(plane):
+    term_id, _ids = plane
+    await _parameterized_table(term_id, required=False)
+    async with appmod.state.model_db.acquire() as conn:
+        attributes = await groundings.entity_attributes(cast("Connection", conn), term_id)
+    assert "get_user_by_name" not in {a["table_name"] for a in attributes}
+
+
+async def test_creating_an_entity_naming_a_parameterized_column_is_refused_naming_the_table(plane):
+    from provisa.core.schema_org import entities as entities_t
+
+    term_id, _ids = plane
+    table_id = await _parameterized_table(term_id, required=False)
+    body = {
+        "term_id": term_id,
+        "sources": [{"table_id": table_id, "column_name": "email", "role": "name"}],
+    }
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    assert refused.value.code == "entity.table_requires_parameters"
+    assert refused.value.params["table"] == "get_user_by_name"
+    assert "get_user_by_name" in refused.value.detail and "username" in refused.value.detail
+    async with appmod.state.model_db.acquire() as conn:
+        made = (await conn.execute_core(select(entities_t.c.name))).fetchall()
+        held = (
+            await conn.execute_core(
+                select(entity_groundings.c.role).where(entity_groundings.c.table_id == table_id)
+            )
+        ).fetchall()
+    assert made == [] and held == []
+
+
+async def test_editing_an_entity_to_alias_a_table_with_an_optional_parameter_is_refused(plane):
+    term_id, _ids = plane
+    await _create(term_id)
+    await _parameterized_table(term_id, required=False)
+    with pytest.raises(ApiError) as refused:
+        await _set_lists(
+            [{"canonical": "crm.get_user_by_name.email", "alias": "crm.get_user_by_name.nickname"}]
+        )
+    assert refused.value.code == "entity.alias_list_requires_parameters"
+    assert refused.value.params["table"] == "get_user_by_name"
+    assert "username" in refused.value.detail
 
 
 # -- REQ-2281 (amended 2026-12-08): alias lists from a pair of columns, with a score and a cutoff ---

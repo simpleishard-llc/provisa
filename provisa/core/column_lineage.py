@@ -251,3 +251,42 @@ async def traced_columns(conn: "Connection", table_id: int) -> dict[str, Trace]:
 async def hubs_read(conn: "Connection", table_id: int) -> set[str]:
     """The entities whose hub a column of ``table_id`` traces to (:func:`traced_columns`)."""
     return {t.hub_of for t in (await traced_columns(conn, table_id)).values() if t.hub_of}
+
+
+async def reading_tables(conn: "Connection", table_id: int) -> set[int]:
+    """The registered tables with a column tracing to a column of ``table_id``
+    (:func:`traced_columns`): the views and native definitions that read it. A definition names
+    the tables it reads, so only one whose text holds ``table_id``'s name (as registered or as SQL
+    names it) is traced; a native definition reads only its own source's tables
+    (:func:`_native_view`)."""
+    t = registered_tables
+    row = (
+        await conn.execute_core(
+            select(t.c.table_name, t.c.alias, t.c.source_id).where(t.c.id == table_id)
+        )
+    ).fetchone()
+    if row is None:
+        raise ValueError(f"table {table_id} is not registered")
+    names = {row.table_name.lower(), apply_sql_name(row.alias or row.table_name).lower()}
+    candidates = (
+        await conn.execute_core(
+            select(t.c.id, t.c.view_sql, t.c.source_definition, t.c.source_id).where(
+                (t.c.id != table_id)
+                & t.c.retired.is_(False)
+                & (t.c.view_sql.is_not(None) | t.c.source_definition.is_not(None))
+            )
+        )
+    ).fetchall()
+    out: set[int] = set()
+    for c in candidates:
+        if c.view_sql:
+            text = c.view_sql
+        elif c.source_id == row.source_id:
+            text = c.source_definition
+        else:
+            continue
+        if not any(name in text.lower() for name in names):
+            continue
+        if any(trace.table_id == table_id for trace in (await traced_columns(conn, c.id)).values()):
+            out.add(c.id)
+    return out

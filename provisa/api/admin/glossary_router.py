@@ -1232,6 +1232,50 @@ async def move_ref(request: Request) -> dict:
     return {"ok": True, **moved, "tag_changes": changes}  # REQ-2145
 
 
+@router.post("/refs/draft-from-description")
+async def draft_term_from_description(request: Request) -> dict:
+    """REQ-1387 (amended 2026-12-07, COVERAGE STATES): Context Health's one action on a described,
+    uncovered column: {table_id, column_name} grounds it in a new draft Property term whose
+    definition is the column's description, left a draft for a steward to confirm. Returns the
+    term's ``id`` and ``name``."""
+    _require_glossary_rw(request)
+    org_id = require_active_org_id(request)
+    body = await request.json()
+    table_id = int(body["table_id"])
+    column_name = str(body["column_name"])
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        _conn = cast("Connection", conn)
+        from provisa.api.admin.domain_guard import table_domain
+        from provisa.api.admin.read_rights import reader_for_request
+
+        # REQ-1591: the column's table's domain decides whether the caller may ground it.
+        _require_domain(request, await table_domain(_conn, table_id))
+        # REQ-2152: a column the caller is not served is answered as missing.
+        if not reader_for_request(request).column(table_id, column_name):
+            raise ApiError(404, "glossary.column_not_found", "column not found")
+        try:
+            async with _conn.transaction():
+                drafted = await glossary_repo.draft_term_from_description(
+                    _conn, table_id, column_name
+                )
+                # REQ-1592: the new term is curated in the column's domain; refused, it is undone.
+                await _require_term_curatable(_conn, drafted["id"], request)
+        except LookupError as exc:
+            raise ApiError(404, "glossary.column_not_found", str(exc)) from exc
+        except glossary_repo.TermNameTaken as exc:  # REQ-1591
+            raise _name_taken(exc) from exc
+        except glossary_repo.TableExcludedFromOntology as exc:  # REQ-2141 (amended 2026-12-08)
+            raise ApiError(400, exc.code, str(exc), table=exc.table, domain=exc.domain) from exc
+        except glossary_repo.ColumnNotDraftable as exc:
+            raise ApiError(409, exc.code, str(exc), column=column_name) from exc
+        ruled = await term_ref_ruled(_conn)  # REQ-2278
+    await rebuild_if(ruled)
+    await _notify(org_id, "ontology term drafted from a column description")
+    await embed_terms(org_id)
+    return drafted
+
+
 async def _entity_grounding_gate(
     conn: "Connection", request: Request, body: dict, domain: str, losing_term_id: int
 ) -> "set[str] | int":

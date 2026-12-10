@@ -14,22 +14,27 @@ The last platform_admin is refused by name (revoking the role, leaving the root 
 the account all ask this); while exactly one exists a standing single-administrator warning names
 the risk and the invite-into-root-then-assign fix, on /health as on the admin overview; and the
 host-side ``provisa platform-admin grant`` command makes a named user a platform_admin directly in
-the control plane. Run against a control plane of the test's own (tests/pg_control_plane.py).
+the control plane. An expiry on a platform_admin grant is refused like a revoke unless another
+holder's hold runs without end (amended 2026-12-09), so an expiring grant never lapses to zero. Run against a control plane of the test's own (tests/pg_control_plane.py).
 """
 
 # Requirements: REQ-2291, REQ-1299
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 
 import pytest
 import yaml
 from sqlalchemy import insert, select
 
+from provisa.api.errors import ApiError
 from provisa.core.platform_admins import (
     SINGLE_PLATFORM_ADMIN,
     LastPlatformAdminError,
+    LastPlatformAdminExpiryError,
+    assert_expiry_keeps_a_platform_admin,
     assert_not_last_platform_admin,
     grant_platform_admin,
     single_platform_admin_warning,
@@ -42,13 +47,16 @@ from tests.pg_control_plane import ORG
 pytestmark = pytest.mark.unit
 
 
-async def _grant(model_db, user_id: str) -> None:
+async def _grant(model_db, user_id: str, expires_at: datetime | None = None) -> None:
     async with model_db.acquire() as conn:
         await conn.execute_core(
             insert(user_role_assignments).values(
-                user_id=user_id, role_id=PLATFORM_ADMIN_ROLE, domain_id="*"
+                user_id=user_id, role_id=PLATFORM_ADMIN_ROLE, domain_id="*", expires_at=expires_at
             )
         )
+
+
+_NEXT_WEEK = datetime.now(UTC) + timedelta(days=7)
 
 
 async def _platform_admins(model_db) -> set[str]:
@@ -190,3 +198,100 @@ def test_the_cli_grants_platform_admin_in_the_configured_control_plane(control_p
     model_db = control_plane.org()
     assert asyncio.run(_platform_admins(model_db)) == {"rescuer"}
     assert "rescuer" in asyncio.run(_members_of_root(control_plane.platform))
+
+
+async def test_an_expiry_on_the_only_platform_admin_grant_is_refused_by_name(control_plane):
+    admin_db, model_db = control_plane.platform, control_plane.org()
+    await _grant(model_db, "ada")
+
+    with pytest.raises(LastPlatformAdminExpiryError) as refused:
+        await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "ada")
+
+    assert refused.value.user_id == "ada"
+    assert "could leave this deployment with no platform_admin" in str(refused.value)
+
+
+async def test_a_holder_whose_own_grant_expires_does_not_keep_the_deployment(control_plane):
+    """bea holds platform_admin until next week: on that date she is gone, so she is no reason to
+    let ada's grant end too."""
+    admin_db, model_db = control_plane.platform, control_plane.org()
+    await _grant(model_db, "ada")
+    await _grant(model_db, "bea", expires_at=_NEXT_WEEK)
+
+    with pytest.raises(LastPlatformAdminExpiryError):
+        await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "ada")
+
+
+async def test_an_expiring_grant_is_accepted_beside_a_lasting_platform_admin(control_plane):
+    admin_db, model_db = control_plane.platform, control_plane.org()
+    await _grant(model_db, "ada")
+
+    # A second, expiring platform_admin: ada's hold has no end.
+    await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "bea")
+
+    await _grant(model_db, "bea")
+
+    # With two lasting holders either one's grant may be given an end.
+    await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "ada")
+    await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "bea")
+
+
+async def test_the_bootstrap_claim_is_a_lasting_hold(control_plane):
+    admin_db, model_db = control_plane.platform, control_plane.org()
+    async with admin_db.acquire() as conn:
+        await conn.execute_core(insert(superadmin_bootstrap).values(id=1, user_id="founder"))
+
+    # The claim alone: an expiring grant to the founder would be the only grant, and refused.
+    with pytest.raises(LastPlatformAdminExpiryError):
+        await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "founder")
+    # Beside the claim, which has no end, another admin's grant may expire.
+    await assert_expiry_keeps_a_platform_admin(admin_db, model_db, "ada")
+
+
+@pytest.fixture
+def grant_routes(control_plane, monkeypatch):
+    """The app state the grant routes read: the root org (``ORG``) whose model store holds the
+    platform grants, and the roles, platform_admin recognised by its cross_org right."""
+    model_db = control_plane.org()
+    state = SimpleNamespace(
+        admin_db=control_plane.platform,
+        platform_model_db=model_db,
+        org_id=ORG,
+        roles={
+            PLATFORM_ADMIN_ROLE: {"capabilities": ["cross_org"]},
+            "viewer": {"capabilities": []},
+        },
+    )
+    monkeypatch.setattr("provisa.api.app.state", state, raising=False)
+    return model_db
+
+
+async def test_a_grant_route_refuses_an_expiry_on_the_last_platform_admin(grant_routes):
+    from provisa.api.admin.last_platform_admin import refuse_expiring_platform_admin
+
+    await _grant(grant_routes, "ada")
+
+    with pytest.raises(ApiError) as refused:
+        await refuse_expiring_platform_admin(ORG, "ada", [PLATFORM_ADMIN_ROLE], _NEXT_WEEK)
+
+    assert refused.value.status_code == 409
+    assert refused.value.code == "users.last_platform_admin_expiry"
+    assert refused.value.params == {"user": "ada"}
+
+
+async def test_a_grant_route_asks_only_of_an_expiry_on_platform_admin_in_root(grant_routes):
+    from provisa.api.admin.last_platform_admin import refuse_expiring_platform_admin
+
+    await _grant(grant_routes, "ada")
+
+    await refuse_expiring_platform_admin(ORG, "ada", [PLATFORM_ADMIN_ROLE], None)
+    await refuse_expiring_platform_admin(ORG, "ada", ["viewer"], _NEXT_WEEK)
+    await refuse_expiring_platform_admin("tenant-org", "ada", [PLATFORM_ADMIN_ROLE], _NEXT_WEEK)
+
+
+async def test_a_grant_route_accepts_an_expiring_platform_admin_beside_a_lasting_one(grant_routes):
+    from provisa.api.admin.last_platform_admin import refuse_expiring_platform_admin
+
+    await _grant(grant_routes, "ada")
+
+    await refuse_expiring_platform_admin(ORG, "bea", [PLATFORM_ADMIN_ROLE], _NEXT_WEEK)

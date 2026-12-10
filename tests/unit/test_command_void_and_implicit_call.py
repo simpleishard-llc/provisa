@@ -24,6 +24,7 @@ import pytest
 import sqlglot
 
 from provisa.api.errors import ApiError
+from provisa.pgwire.client_statement import ClientStatement
 
 pytestmark = [pytest.mark.unit]
 
@@ -303,7 +304,7 @@ async def test_a_sql_call_of_a_void_command_answers_no_columns(state, monkeypatc
         lambda _s, _r, **_k: {"tck_do_nothing": _DO_NOTHING},
     )
     result = await maybe_invoke_registered_function(
-        "SELECT * FROM tck_do_nothing()", "reader", state
+        ClientStatement("SELECT * FROM tck_do_nothing()"), "reader", state
     )
     assert (result.column_names, result.rows) == ([], [])
 

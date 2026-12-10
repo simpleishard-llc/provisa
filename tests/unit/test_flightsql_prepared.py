@@ -57,8 +57,8 @@ def served(monkeypatch):
         asked.append(dict(request))
         return flight.RecordBatchStream(pa.table({"statement": [request["query"]]}))
 
-    async def _describe(sql, role_id, *, as_of=None, parsed=None):  # noqa: ARG001  # pgwire's signature
-        described.append((sql, role_id))
+    async def _describe(statement, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
+        described.append((statement.text, role_id))
         return types.SimpleNamespace(shape=_SHAPE, governed=None)
 
     monkeypatch.setattr(ProvisaFlightServer, "_as_ticket_caller", _as_caller)

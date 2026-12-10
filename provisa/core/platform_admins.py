@@ -12,9 +12,9 @@
 
 platform_admin is held by a role assignment in the deployment org's model store (the platform
 plane, where every platform grant lives) or by the bootstrap claimant. Who holds it is read here
-once, for the three uses of the count: refusing an act that would take it from its last holder,
-the standing warning while exactly one holds it, and the host-side grant that recovers a
-deployment whose only holder is unreachable.
+once, for the uses of the count: refusing an act that would take it from its last holder,
+refusing an expiry that could lapse it to no holder, the standing warning while exactly one holds
+it, and the host-side grant that recovers a deployment whose only holder is unreachable.
 """
 
 # Requirements: REQ-1299, REQ-2291, REQ-1298
@@ -46,15 +46,19 @@ SINGLE_PLATFORM_ADMIN_MESSAGE = (
 HOST_ACTOR = "host"
 
 
-async def platform_admin_user_ids(admin_db: "Database", platform_db: "Database") -> set[str]:
+async def platform_admin_user_ids(
+    admin_db: "Database", platform_db: "Database", *, lasting: bool = False
+) -> set[str]:
     """Every holder of platform_admin: an assignment in force in ``platform_db`` (the deployment
-    org's model store) or the bootstrap claimant recorded in ``admin_db``."""
+    org's model store) or the bootstrap claimant recorded in ``admin_db``. ``lasting``: only the
+    holders whose hold has no end, an assignment without an expiry or the bootstrap claim."""
     from provisa.core.schema_admin import superadmin_bootstrap
 
+    held = user_role_assignments.c.expires_at.is_(None) if lasting else grant_in_force()
     async with platform_db.acquire() as conn:
         result = await conn.execute_core(
             select(user_role_assignments.c.user_id).where(
-                user_role_assignments.c.role_id == PLATFORM_ADMIN_ROLE, grant_in_force()
+                user_role_assignments.c.role_id == PLATFORM_ADMIN_ROLE, held
             )
         )
         holders = {r[0] for r in result.fetchall()}
@@ -77,6 +81,29 @@ class LastPlatformAdminError(Exception):  # REQ-2291
             f"{user_id} is the last platform_admin of this deployment. Grant platform_admin to "
             "another user first."
         )
+
+
+class LastPlatformAdminExpiryError(Exception):  # REQ-2291
+    """Raised when an expiry on a platform_admin grant could lapse the deployment to no platform
+    administrator: no other holder's hold runs without end. Nothing was changed."""
+
+    def __init__(self, user_id: str) -> None:
+        self.user_id = user_id
+        super().__init__(
+            f"An expiry on {user_id}'s platform_admin grant could leave this deployment with no "
+            "platform_admin. Grant platform_admin without an expiry to another user first.",
+        )
+
+
+async def assert_expiry_keeps_a_platform_admin(
+    admin_db: "Database", platform_db: "Database", user_id: str
+) -> None:
+    """Raise :class:`LastPlatformAdminExpiryError` unless someone other than ``user_id`` holds
+    platform_admin without an end. An expiry is refused like a revoke (REQ-2291, amended
+    2026-12-09): an expiring grant of the last holder lapses to zero on its date, with nobody
+    asked. Asked before granting platform_admin with an expiry and before ending a grant of it."""
+    if not await platform_admin_user_ids(admin_db, platform_db, lasting=True) - {user_id}:
+        raise LastPlatformAdminExpiryError(user_id)
 
 
 async def assert_not_last_platform_admin(

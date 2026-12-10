@@ -85,6 +85,8 @@
     "coverageUncoveredDescribed": "Не покрыты, с описанием",
     "coverageUncoveredUndescribed": "Не покрыты, без описания",
     "coverageDescribed": "с описанием",
-    "coverageUndescribed": "без описания"
+    "coverageUndescribed": "без описания",
+    "coverageDraftTerm": "Черновик термина",
+    "coverageDrafted": "Черновик «{{name}}» создан по описанию столбца. Подтвердите его на странице «Онтология»."
   }
 }

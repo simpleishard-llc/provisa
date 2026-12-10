@@ -665,6 +665,7 @@
       "attribute_not_found": "Gebruiker '{{user}}' heeft geen kenmerk '{{name}}'",
       "last_org_admin": "{{user}} is de laatste organisatiebeheerder van: {{orgs}}. Bevorder eerst in elk daarvan een andere organisatiebeheerder, of verwijder de organisatie.",
       "last_platform_admin": "{{user}} is de laatste platformbeheerder van deze installatie. Ken de rol eerst aan een andere gebruiker toe.",
+      "last_platform_admin_expiry": "Een vervaldatum op de platformbeheerderstoekenning van {{user}} kan deze installatie zonder platformbeheerder laten. Ken de rol eerst zonder vervaldatum aan een andere gebruiker toe.",
       "no_active_org": "Er is geen organisatie aan dit verzoek gekoppeld. Meld u eerst aan bij een organisatie.",
       "no_fields_to_update": "Geen velden om bij te werken",
       "self_role_change": "Een gebruiker kan de eigen rol niet wijzigen. Vraag een andere beheerder.",
@@ -857,7 +858,10 @@
       "impact_action": "Voor die actie bestaat geen voorbeeld.",
       "impact_table_required": "Een koppeling noemt een tabel, of een van zijn kolommen.",
       "name_taken": "Er bestaat al een term met de naam '{{name}}' in domein {{domain}}. Kies een andere naam of plaats de term in een ander domein.",
-      "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam."
+      "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam.",
+      "column_covered": "Kolom {{column}} verankert al een term, dus uit de beschrijving wordt geen concept gemaakt.",
+      "column_excluded": "Kolom {{column}} is gelabeld als technisch of niet gemodelleerd en heeft dus geen term.",
+      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen."
     },
     "table": {
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."

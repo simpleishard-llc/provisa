@@ -665,6 +665,7 @@
       "attribute_not_found": "O usuário '{{user}}' não tem o atributo '{{name}}'",
       "last_org_admin": "{{user}} é o último administrador de organização de: {{orgs}}. Promova primeiro outro administrador em cada uma, ou exclua a organização.",
       "last_platform_admin": "{{user}} é o último administrador de plataforma desta implantação. Conceda primeiro o papel a outro usuário.",
+      "last_platform_admin_expiry": "Uma expiração na concessão de administrador de plataforma de {{user}} pode deixar esta implantação sem administrador de plataforma. Conceda primeiro o papel sem expiração a outro usuário.",
       "no_active_org": "Nenhuma organização está vinculada a esta solicitação. Entre primeiro em uma organização.",
       "no_fields_to_update": "Nenhum campo para atualizar",
       "self_role_change": "Um usuário não pode alterar a própria função. Peça a outro administrador.",
@@ -857,7 +858,10 @@
       "impact_action": "Não há pré-visualização para essa ação.",
       "impact_table_required": "Uma vinculação nomeia uma tabela ou uma das suas colunas.",
       "name_taken": "Já existe um termo chamado '{{name}}' no domínio {{domain}}. Escolha outro nome ou coloque o termo em outro domínio.",
-      "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome."
+      "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome.",
+      "column_covered": "A coluna {{column}} já ancora um termo, portanto nenhum rascunho é criado a partir da sua descrição.",
+      "column_excluded": "A coluna {{column}} está marcada como técnica ou não modelada, portanto não tem termo.",
+      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo."
     },
     "table": {
       "requires_parameters": "A tabela {{table}} não pode ser contada nem perfilada: exige {{parameters}}. Dê um valor a cada um para ler as suas linhas."

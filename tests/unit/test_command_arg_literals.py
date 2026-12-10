@@ -28,6 +28,7 @@ from provisa.executor.result import QueryResult
 from provisa.pgwire.function_call import maybe_invoke_registered_function
 from provisa.transpiler.bind_style import DOLLAR, BoundStatement
 from provisa.transpiler.transpile import lowered_statement
+from provisa.pgwire.client_statement import ClientStatement
 
 
 class _Pools:
@@ -151,7 +152,7 @@ async def test_a_sql_call_of_quoted_literals_runs_with_typed_values():
     """The maintainer's report: SELECT * FROM greet('1','2','3','4') of four double arguments."""
     state = _state("double", "double", "double", "double")
     result = await maybe_invoke_registered_function(
-        "SELECT * FROM greet('1','2','3','4')", "reader", state
+        ClientStatement("SELECT * FROM greet('1','2','3','4')"), "reader", state
     )
     assert result is not None and result.rows == [("hi",)]
     _src, _sql, params = state.source_pools.calls[0]
@@ -163,7 +164,9 @@ async def test_a_sql_call_of_quoted_literals_runs_with_typed_values():
 async def test_a_sql_call_of_an_unreadable_quoted_literal_is_refused_22P02():
     state = _state("double")
     with pytest.raises(ArgumentInputRefused) as raised:
-        await maybe_invoke_registered_function("SELECT * FROM greet('abc')", "reader", state)
+        await maybe_invoke_registered_function(
+            ClientStatement("SELECT * FROM greet('abc')"), "reader", state
+        )
     assert raised.value.sqlstate == "22P02"
     assert raised.value.detail == 'invalid input syntax for type double precision: "abc"'
     assert state.source_pools.calls == []
@@ -173,5 +176,5 @@ async def test_a_sql_call_of_an_unreadable_quoted_literal_is_refused_22P02():
 async def test_a_sql_true_for_a_double_is_still_refused():
     with pytest.raises(ApiError, match="argument 'x0' is double"):
         await maybe_invoke_registered_function(
-            "SELECT * FROM greet(TRUE)", "reader", _state("double")
+            ClientStatement("SELECT * FROM greet(TRUE)"), "reader", _state("double")
         )

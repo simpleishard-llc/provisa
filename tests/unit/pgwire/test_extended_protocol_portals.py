@@ -52,9 +52,8 @@ def trust_state():
 
 
 def _pipeline(calls: list[str]):
-    async def _stub(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def _stub(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         calls.append(sql)
         if "FROM t" in sql:
             return EngineResult(rows=[(i,) for i in range(5)], column_names=["n"])
@@ -68,7 +67,8 @@ def _describes(shape_for, described: list[str] | None = None):
     token the Execute hands back to ``plan_pgwire_statement``."""
     from provisa.pgwire._pipeline import _Described
 
-    async def _stub(sql, role_id, *, as_of=None, parsed=None):
+    async def _stub(statement, role_id, *, as_of=None):
+        sql = statement.text
         if described is not None:
             described.append(sql)
         shape = shape_for(sql) if callable(shape_for) else shape_for
@@ -137,9 +137,8 @@ def _serving(trust_state, engine: _Engine, govern_sql: str, governed: list | Non
 
     seen = governed if governed is not None else []
 
-    async def _govern(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         seen.append(("govern", sql, params))
         return _engine_plan(govern_sql)
 
@@ -149,7 +148,8 @@ def _serving(trust_state, engine: _Engine, govern_sql: str, governed: list | Non
         plan.exec_params = params
         return plan
 
-    async def _describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _describe(statement, role_id, *, as_of=None):
+        sql = statement.text
         from provisa.pgwire._pipeline import _Described
 
         seen.append(("describe", sql, None))

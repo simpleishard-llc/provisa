@@ -30,6 +30,7 @@ from provisa.pgwire.ext_surfaces import (
 )
 from provisa.pgwire.catalog_populate import _populate_pg_extension
 from provisa.pgwire.system_tables import _populate_empty_system_tables
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _enable(monkeypatch, value: str) -> None:
@@ -104,7 +105,7 @@ def test_surface_types_absent_when_disabled(monkeypatch) -> None:
 
 def test_pgvector_l2_distance_maps_to_engine_fn(monkeypatch) -> None:
     _enable(monkeypatch, "pgvector")
-    out = rewrite_surface_operators("SELECT emb <-> $1 FROM t").upper()
+    out = rewrite_surface_operators(ClientStatement("SELECT emb <-> $1 FROM t")).text.upper()
     assert "ARRAY_DISTANCE" in out
     assert "<->" not in out
 
@@ -112,7 +113,7 @@ def test_pgvector_l2_distance_maps_to_engine_fn(monkeypatch) -> None:
 def test_pgvector_cosine_distance_is_the_governed_similarity_search(monkeypatch) -> None:
     # REQ-423: <=> is written as cosine_similarity, which governance completes with the model.
     _enable(monkeypatch, "pgvector")
-    out = rewrite_surface_operators("SELECT a <=> b FROM t").upper()
+    out = rewrite_surface_operators(ClientStatement("SELECT a <=> b FROM t")).text.upper()
     assert "(1 - COSINE_SIMILARITY(A, B))" in out
     assert "<=>" not in out
 
@@ -120,21 +121,27 @@ def test_pgvector_cosine_distance_is_the_governed_similarity_search(monkeypatch)
 def test_ordering_by_cosine_distance_orders_by_similarity_the_other_way(monkeypatch) -> None:
     # REQ-424: a top-k search written with <=> is the one a replica's index answers.
     _enable(monkeypatch, "pgvector")
-    nearest = rewrite_surface_operators("SELECT id FROM t ORDER BY emb <=> $1 LIMIT 5").upper()
+    nearest = rewrite_surface_operators(
+        ClientStatement("SELECT id FROM t ORDER BY emb <=> $1 LIMIT 5")
+    ).text.upper()
     assert "ORDER BY COSINE_SIMILARITY(EMB, $1) DESC NULLS LAST LIMIT 5" in nearest
-    farthest = rewrite_surface_operators("SELECT id FROM t ORDER BY emb <=> $1 DESC").upper()
+    farthest = rewrite_surface_operators(
+        ClientStatement("SELECT id FROM t ORDER BY emb <=> $1 DESC")
+    ).text.upper()
     assert "ORDER BY COSINE_SIMILARITY(EMB, $1) ASC NULLS FIRST" in farthest
 
 
 def test_pgvector_inner_product_maps(monkeypatch) -> None:
     _enable(monkeypatch, "pgvector")
-    ip = rewrite_surface_operators("SELECT a <#> b FROM t").upper()
+    ip = rewrite_surface_operators(ClientStatement("SELECT a <#> b FROM t")).text.upper()
     assert "ARRAY_NEGATIVE_INNER_PRODUCT" in ip
 
 
 def test_order_by_similarity_search_maps(monkeypatch) -> None:
     _enable(monkeypatch, "pgvector")
-    out = rewrite_surface_operators("SELECT id FROM t ORDER BY emb <-> $1 LIMIT 5").upper()
+    out = rewrite_surface_operators(
+        ClientStatement("SELECT id FROM t ORDER BY emb <-> $1 LIMIT 5")
+    ).text.upper()
     assert "ORDER BY ARRAY_DISTANCE(EMB, $1)" in out
 
 
@@ -145,15 +152,20 @@ def test_order_by_similarity_search_maps(monkeypatch) -> None:
 def test_ann_index_rejected_loudly(monkeypatch, am: str) -> None:
     _enable(monkeypatch, "pgvector")
     with pytest.raises(ValueError, match=f"does not create a {am} index"):
-        rewrite_surface_operators(f"CREATE INDEX ON t USING {am} (emb vector_l2_ops)")
+        rewrite_surface_operators(
+            ClientStatement(f"CREATE INDEX ON t USING {am} (emb vector_l2_ops)")
+        )
 
 
 def test_ann_method_read_on_the_index_not_the_text(monkeypatch) -> None:
     # REQ-913: the index's USING access method is read on the tree; a string saying it is no index.
     _enable(monkeypatch, "pgvector")
-    assert "USING hnsw" in rewrite_surface_operators("SELECT 'USING hnsw' AS note")
+    assert (
+        "USING hnsw"
+        in rewrite_surface_operators(ClientStatement("SELECT 'USING hnsw' AS note")).text
+    )
     with pytest.raises(ValueError, match="does not create a hnsw index"):
-        rewrite_surface_operators("CREATE INDEX i ON t USING HNSW (emb)")
+        rewrite_surface_operators(ClientStatement("CREATE INDEX i ON t USING HNSW (emb)"))
 
 
 def test_ann_access_methods_not_advertised() -> None:
@@ -188,8 +200,8 @@ def test_pg_am_amhandler_is_numeric_oid() -> None:
 def test_json_operators_map_to_json_value_query(monkeypatch) -> None:
     _enable(monkeypatch, "json-ops")
     out = rewrite_surface_operators(
-        "SELECT j -> 'k', j ->> 'k', j #> '{a,b}', j #>> '{a,b}' FROM t"
-    ).upper()
+        ClientStatement("SELECT j -> 'k', j ->> 'k', j #> '{a,b}', j #>> '{a,b}' FROM t")
+    ).text.upper()
     assert out.count("JSON_QUERY") == 2  # ->  and  #>
     assert out.count("JSON_VALUE") == 2  # ->> and  #>>
     assert "'$.K'" in out and "'$.A.B'" in out
@@ -200,23 +212,34 @@ def test_json_operators_map_to_json_value_query(monkeypatch) -> None:
 
 def test_gen_random_uuid_answered(monkeypatch) -> None:
     _enable(monkeypatch, "compat-fns")
-    assert "UUID()" in rewrite_surface_operators("SELECT gen_random_uuid()").upper()
+    assert (
+        "UUID()"
+        in rewrite_surface_operators(ClientStatement("SELECT gen_random_uuid()")).text.upper()
+    )
 
 
 def test_similarity_answered(monkeypatch) -> None:
     _enable(monkeypatch, "compat-fns")
-    assert "JACCARD" in rewrite_surface_operators("SELECT similarity(a, b) FROM t").upper()
+    assert (
+        "JACCARD"
+        in rewrite_surface_operators(ClientStatement("SELECT similarity(a, b) FROM t")).text.upper()
+    )
 
 
 def test_digest_known_algo_maps(monkeypatch) -> None:
     _enable(monkeypatch, "compat-fns")
-    assert "SHA256" in rewrite_surface_operators("SELECT digest(x, 'sha256') FROM t").upper()
+    assert (
+        "SHA256"
+        in rewrite_surface_operators(
+            ClientStatement("SELECT digest(x, 'sha256') FROM t")
+        ).text.upper()
+    )
 
 
 def test_digest_unknown_algo_rejected_loudly(monkeypatch) -> None:
     _enable(monkeypatch, "compat-fns")
     with pytest.raises(ValueError, match="not implemented"):
-        rewrite_surface_operators("SELECT digest(x, 'whirlpool') FROM t")
+        rewrite_surface_operators(ClientStatement("SELECT digest(x, 'whirlpool') FROM t"))
 
 
 # --- postgis-subset (partial) ------------------------------------------------
@@ -227,7 +250,7 @@ def test_postgis_geometry_type_and_operators(monkeypatch) -> None:
     ti = catalog_data.typeinfo()
     assert [oid for oid, info in ti.items() if info[1] == "geometry"]
     # && bbox overlap maps to ST_Intersects (partial: bbox ≈ geometry).
-    out = rewrite_surface_operators("SELECT a && b FROM t").upper()
+    out = rewrite_surface_operators(ClientStatement("SELECT a && b FROM t")).text.upper()
     assert "ST_INTERSECTS" in out
 
 
@@ -236,5 +259,25 @@ def test_postgis_geometry_type_and_operators(monkeypatch) -> None:
 
 def test_operators_passthrough_when_surface_disabled(monkeypatch) -> None:
     monkeypatch.delenv(_ENV_VAR, raising=False)
-    sql = "SELECT emb <-> $1 FROM t"
-    assert rewrite_surface_operators(sql) == sql
+    statement = ClientStatement("SELECT emb <-> $1 FROM t")
+    assert rewrite_surface_operators(statement) is statement
+
+
+def test_operators_are_read_and_written_on_the_arrived_tree(monkeypatch) -> None:
+    """REQ-913: the statement's tree, read where it arrived, is what is rewritten -- its text is
+    never parsed again -- and the shared tree itself is left as it was read."""
+    import sqlglot
+
+    monkeypatch.setenv(_ENV_VAR, "pgvector")
+    tree = sqlglot.parse_one("SELECT emb <-> $1 FROM held", read="postgres")
+    arrived = ClientStatement("SELECT emb <-> $1 FROM t", tree)
+    written = rewrite_surface_operators(arrived)
+    assert written.text == "SELECT ARRAY_DISTANCE(emb, $1) FROM held"
+    assert written.tree() is not tree
+    assert tree.sql(dialect="postgres") == "SELECT emb <-> $1 FROM held"
+
+
+def test_a_statement_with_no_surface_operator_is_the_arrived_one(monkeypatch) -> None:
+    monkeypatch.setenv(_ENV_VAR, "pgvector")
+    statement = ClientStatement("SELECT id FROM t")
+    assert rewrite_surface_operators(statement) is statement

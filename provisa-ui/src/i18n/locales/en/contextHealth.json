@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "Uncovered, described",
     "coverageUncoveredUndescribed": "Uncovered, undescribed",
     "coverageDescribed": "described",
-    "coverageUndescribed": "undescribed"
+    "coverageUndescribed": "undescribed",
+    "coverageDraftTerm": "Draft term",
+    "coverageDrafted": "Drafted '{{name}}' from the column's description. Confirm it on the Ontology page."
   }
 }

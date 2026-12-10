@@ -42,12 +42,14 @@ const api = vi.hoisted(() => ({
   fetchSuspiciousRelationships: vi.fn(),
   fetchRelationshipConsistency: vi.fn(),
   fetchColumnCoverage: vi.fn(),
+  draftTermFromDescription: vi.fn(),
 }));
 vi.mock("../../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/glossary")>()),
   listGlossaryTerms: api.listGlossaryTerms,
   fetchStewardshipSummary: api.fetchStewardshipSummary,
   fetchOntologyDrift: api.fetchOntologyDrift,
+  draftTermFromDescription: api.draftTermFromDescription,
 }));
 vi.mock("../../../api/contextViews", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/contextViews")>()),
@@ -497,6 +499,51 @@ describe("Context Health's ontology coverage", () => {
     render(<ContextHealthPage />);
     expect(await count("health-coverage-percent")).toHaveTextContent("No columns to cover");
     expect(screen.queryByTestId("health-coverage-uncovered")).not.toBeInTheDocument();
+  });
+
+  // REQ-1387 (amended 2026-12-07): a described uncovered column is offered as a draft property
+  // term whose definition is its description, in one action; the steward then confirms it.
+  it("offers a described uncovered column as a draft term, and an undescribed one nothing", async () => {
+    auth.capabilities = ["glossary_read", "glossary_rw"];
+    render(<ContextHealthPage />);
+    const list = await count("health-coverage-uncovered");
+    expect(within(list).getByTestId("health-coverage-draft-9-notes")).toBeInTheDocument();
+    expect(within(list).queryByTestId("health-coverage-draft-9-misc")).not.toBeInTheDocument();
+  });
+
+  it("drafts the term in one action and reads the coverage again", async () => {
+    auth.capabilities = ["glossary_read", "glossary_rw"];
+    api.draftTermFromDescription.mockResolvedValue({ id: 41, name: "customer note" });
+    render(<ContextHealthPage />);
+    const list = await count("health-coverage-uncovered");
+    const reads = api.fetchColumnCoverage.mock.calls.length;
+    fireEvent.click(within(list).getByTestId("health-coverage-draft-9-notes"));
+    await waitFor(() =>
+      expect(api.draftTermFromDescription).toHaveBeenCalledWith({
+        table_id: 9,
+        column_name: "notes",
+      }),
+    );
+    await waitFor(() => expect(api.fetchColumnCoverage.mock.calls.length).toBeGreaterThan(reads));
+  });
+
+  it("shows the refusal when the draft is refused", async () => {
+    auth.capabilities = ["glossary_read", "glossary_rw"];
+    api.draftTermFromDescription.mockRejectedValue(
+      new Error("a term named 'customer note' already exists in domain 'sales'"),
+    );
+    render(<ContextHealthPage />);
+    const list = await count("health-coverage-uncovered");
+    fireEvent.click(within(list).getByTestId("health-coverage-draft-9-notes"));
+    expect(await screen.findByTestId("health-coverage-draft-error")).toHaveTextContent(
+      "already exists",
+    );
+  });
+
+  it("offers no draft to a viewer who may not change the glossary", async () => {
+    render(<ContextHealthPage />);
+    const list = await count("health-coverage-uncovered");
+    expect(within(list).queryByTestId("health-coverage-draft-9-notes")).not.toBeInTheDocument();
   });
 });
 

@@ -375,3 +375,139 @@ async def test_a_traced_ref_left_on_another_class_moves_to_its_sources_term(cont
         await glossary_repo.declare_class_terms(conn, {orders: order})
         assert (await _refs(conn, view))["visitor"] == customer
         assert await _class_of(conn, orders) == order
+
+
+# --- a view or copy registered before its source was grounded ---------------------------------
+
+
+async def test_a_view_registered_before_its_source_moves_onto_the_sources_terms(control_plane):
+    """(Amended 2026-12-09) A view registered before its source was grounded proposed its own
+    terms then; once the source syncs, the view is resynced and its refs move onto the source's
+    terms, and the terms it proposed go."""
+    async with _conn(control_plane) as conn:
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_customer_regions",
+                'SELECT c.id, c.region AS area FROM "shop"."customers" AS c',
+                [_col("id", "integer"), _col("area")],
+            ),
+        )
+        proposed = set((await _refs(conn, view)).values())
+        assert proposed
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        assert await _refs(conn, view) == {"id": source["id"], "area": source["region"]}
+        assert not proposed & set((await _terms(conn)).values())
+        # the draft Class it proposed for itself is withdrawn with them
+        assert await _class_of(conn, view) is None
+
+
+async def test_a_copy_registered_before_its_source_moves_onto_the_sources_terms(control_plane):
+    async with _conn(control_plane) as conn:
+        replica = await table_repo.upsert(
+            conn,
+            Table(
+                source_id="wh",
+                domain_id="shop",
+                schema_name="PUBLIC",
+                table_name="CUSTOMERS_REPLICA",
+                source_definition=(
+                    "create or replace dynamic table CUSTOMERS_REPLICA target_lag = '1 minute' "
+                    "warehouse = WH as select ID, CUSTOMER_NAME, REGION from CUSTOMERS"
+                ),
+                columns=[_col("ID", "integer"), _col("CUSTOMER_NAME"), _col("REGION")],
+            ),
+        )
+        assert await _refs(conn, replica)
+        customers = await table_repo.upsert(conn, _customers("wh"))
+        assert await _refs(conn, replica) == await _refs(conn, customers)
+
+
+async def test_a_view_of_a_view_registered_first_resyncs_once_each(control_plane, monkeypatch):
+    """A view of a view, both registered before their source: the source's sync resyncs the
+    view it reads first, then the view reading that one, each once."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with _conn(control_plane) as conn:
+        inner = await table_repo.upsert(
+            conn,
+            _view(
+                "customer_areas",
+                'SELECT c.id, c.region AS area FROM "shop"."customers" AS c',
+                [_col("id", "integer"), _col("area")],
+            ),
+        )
+        outer = await table_repo.upsert(
+            conn,
+            _view(
+                "customer_zones",
+                'SELECT a.area AS zone FROM "shop"."customer_areas" AS a',
+                [_col("zone")],
+            ),
+        )
+        resynced: list[int] = []
+        real = glossary_repo._resync_refs
+
+        async def counted(conn, table_id):
+            resynced.append(table_id)
+            await real(conn, table_id)
+
+        monkeypatch.setattr(glossary_repo, "_resync_refs", counted)
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        assert resynced == [inner, outer]
+        assert await _refs(conn, inner) == {"id": source["id"], "area": source["region"]}
+        assert await _refs(conn, outer) == {"zone": source["region"]}
+
+
+# --- a ref a person placed on an untraced column (REQ-1387, amended 2026-12-10) ----------------
+
+
+async def test_a_term_drafted_on_an_untraced_view_column_survives_the_views_resync(control_plane):
+    """A term a person grounds on a column keeps that ref when the table is resynced, including
+    a column of a table derived by lineage that traces to no source column."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with _conn(control_plane) as conn:
+        customers = await table_repo.upsert(conn, _customers())
+        shout = _col("shout")
+        shout.description = "The customer's name, upper-cased for printed labels."
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_customer_regions",
+                "SELECT c.id, c.region AS area, UPPER(c.customer_name) AS shout "
+                'FROM "shop"."customers" AS c',
+                [_col("id", "integer", key=True), _col("area"), shout],
+            ),
+        )
+        assert "shout" not in await _refs(conn, view)
+        drafted = await glossary_repo.draft_term_from_description(conn, view, "shout")
+        await glossary_repo.resync_table_refs(conn, view)
+        assert (await _refs(conn, view))["shout"] == drafted["id"]
+        # the source's sync resyncs the view it feeds; the placed ref is kept there too
+        await table_repo.upsert(conn, _customers())
+        refs = await _refs(conn, view)
+        source = await _refs(conn, customers)
+        assert refs == {"id": source["id"], "area": source["region"], "shout": drafted["id"]}
+
+
+async def test_a_derived_ref_on_an_untraced_view_column_still_departs_on_resync(control_plane):
+    """A ref sync derived itself (a blank draft) on a column that traces to nothing is dropped
+    when the view, registered before its source, is resynced onto the source's terms."""
+    async with _conn(control_plane) as conn:
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_customer_regions",
+                "SELECT c.id, c.region AS area, UPPER(c.customer_name) AS shout "
+                'FROM "shop"."customers" AS c',
+                [_col("id", "integer"), _col("area"), _col("shout")],
+            ),
+        )
+        derived = (await _refs(conn, view))["shout"]
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        assert await _refs(conn, view) == {"id": source["id"], "area": source["region"]}
+        assert derived not in set((await _terms(conn)).values())

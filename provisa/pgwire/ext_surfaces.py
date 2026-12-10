@@ -29,11 +29,10 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.ir_types import SUBTYPES
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.pg_syntax import NegativeInnerProduct
 
 _ENV_VAR = "PROVISA_PGWIRE_EXT_SURFACES"
@@ -288,23 +287,23 @@ _MAPPERS = {
 }
 
 
-def rewrite_surface_operators(sql: str) -> str:
-    """Rewrite enabled-surface operators/functions to engine equivalents.
+def rewrite_surface_operators(statement: ClientStatement) -> ClientStatement:
+    """``statement`` with its enabled-surface operators/functions rewritten to engine equivalents,
+    read and written on its tree, read where it arrived (REQ-913): never parsed here.
 
-    Rejects loudly any request for an unimplemented capability. When no surface is
-    enabled, returns *sql* unchanged (passthrough).
+    Rejects loudly any request for an unimplemented capability. When no surface is enabled, or
+    the statement's text could not be read, returns ``statement`` itself (passthrough).
     """
     keys = enabled_surface_keys()
     if not keys:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
-        return sql
+        return statement
+    tree = statement.tree()
+    if tree is None:
+        return statement  # the pipeline's own reading refuses it, as it refuses any
     reject_unimplemented(tree, keys)
     mappers = [_MAPPERS[k] for k in keys if k in _MAPPERS]
     if not mappers:
-        return sql
+        return statement
 
     def _transform(node: exp.Expression) -> exp.Expression:
         for mapper in mappers:
@@ -313,4 +312,5 @@ def rewrite_surface_operators(sql: str) -> str:
                 return new
         return node
 
-    return tree.transform(_transform).sql(dialect="postgres")
+    # A copy: the statement's tree is shared by every step that reads it.
+    return statement.written(tree.transform(_transform))

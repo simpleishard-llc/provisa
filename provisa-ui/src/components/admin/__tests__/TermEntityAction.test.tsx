@@ -186,7 +186,9 @@ describe("TermEntityAction", () => {
     render(<TermEntityAction term={TERM} />);
     await user.click(screen.getByTestId("term-make-entity"));
     const form = await screen.findByTestId("term-entity-form");
-    expect(await within(form).findByTestId("term-entity-kind-rules-e164_phone")).toBeInTheDocument();
+    expect(
+      await within(form).findByTestId("term-entity-kind-rules-e164_phone"),
+    ).toBeInTheDocument();
     // email_address keeps the requirement's rules: it is not asked for.
     expect(within(form).queryByTestId("term-entity-kind-rules-email_address")).toBeNull();
     await user.click(screen.getByTestId("term-entity-submit"));
@@ -238,11 +240,11 @@ describe("TermEntityAction", () => {
       "Undecided",
       "Not a source",
     ]);
-    expect(
-      screen.getByText(
-        "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row.",
-      ),
-    ).toBeInTheDocument();
+    // Maintainer 2026-12-09 (REQ-2281): the explanation is behind the field's (?), not inline.
+    const keyLocates =
+      "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row.";
+    expect(screen.getByRole("img", { name: keyLocates })).toBeInTheDocument();
+    expect(screen.queryByText(keyLocates)).toBeNull();
   });
 
   it("makes a keyed entity from the authoritative key alone, with no name or identifier", async () => {
@@ -307,7 +309,10 @@ describe("TermEntityAction", () => {
     await user.click(screen.getByTestId("term-make-entity"));
     const role = await screen.findByTestId("term-entity-role-1.headcount");
     // REQ-2281 (amended 2026-12-07): no grounding is an attribute.
-    expect((await options(user, role)).map((o) => o.textContent)).toEqual(["Undecided", "Not a source"]);
+    expect((await options(user, role)).map((o) => o.textContent)).toEqual([
+      "Undecided",
+      "Not a source",
+    ]);
   });
 
   it("offers an integer column an identifier of a numeric code kind only", async () => {

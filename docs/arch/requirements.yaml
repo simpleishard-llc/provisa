@@ -34531,7 +34531,10 @@
   - REQ-1027
   - REQ-1026
 - id: REQ-1051
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_docs_workflow_structure.py
   group: 11. Platform, Infrastructure & Delivery
   category: Documentation & Developer Experience
   feature: commercial-website
@@ -39575,7 +39578,10 @@
 
     '
 - id: REQ-1211
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_first_launch_compose_and_protocol_overlay.py
   group: 11. Platform, Infrastructure & Delivery
   category: Linux AppImage Deployment
   feature: installation-linux
@@ -40888,7 +40894,8 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: Wildcard cert issuance via ACME DNS-01 exists; renewal is a manual re-run with no node renewal timer, and the named tests do not exist.'
 - id: REQ-1240
-  status: in-progress
+  status: complete
+  since: 2026-12
   group: 13. Multi-Tenancy & Organizations
   category: Deployment & Infrastructure
   feature: saas-operations-front-door
@@ -40910,6 +40917,7 @@
   - packaging/linux/first-launch.sh
   - terraform/gcp-saas/dns.tf
   tests:
+  - tests/unit/test_front_door_terraform.py
   scenario: 'Given a DNS lookup for www.provisa.dev
 
     Then Cloudflare returns its proxied IP
@@ -41537,7 +41545,10 @@
   - tests/integration/test_org_demo_seed_visible.py
   - tests/unit/test_demo_config_org_admin_visibility.py
 - id: REQ-1256
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-compose-helm
@@ -41568,7 +41579,10 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
 - id: REQ-1257
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-tls
@@ -41601,7 +41615,10 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
 - id: REQ-1258
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-compose-helm
@@ -48027,7 +48044,7 @@
     names the tables that gave no samples. Drafting definitions for every term continues past such a table.
     (Amended 2026-11-19, PLACED IN THE CONTEXT GROUP:) Maintainer 2026-11-19. Its page sits in the Context
     navigation group under /context/ (REQ-2259), replacing its former top-level link; any earlier placement
-    stated here is superseded. (Amended 2026-12-01, maintainer) Table sync folds the name-like columns of a thing (name, label, title) onto the class term the way it already folds identifier, code, index and reference, so breed_id, breed_code and breed_name ground to one term, breed, never a separate breed name term. Each grounding gets a suggested role (a code is an identifier, an integer key a surrogate, a name, label or title a name), and a steward removes a wrong grounding by hand. (Amended 2026-12-02, maintainer) Table sync folds description-like columns of a thing (description, notes, comment, summary) onto its class term [SUPERSEDED by REQ-2281, 2026-12-07 -- ATTRIBUTES FROM THE TERM: a grounding is suggested no role as an attribute; a description-like column folds with no suggested role. Kept here for history; do not implement against it.] as attributes, [END SUPERSEDED BLOCK] never as names, the same way name-like columns fold as names; a separate term such as animal breed description is not derived. (Amended 2026-12-03, maintainer, A COLUMN MAY BE EXCLUDED FROM THE ONTOLOGY:) Every column reaches a term or is excluded from the ontology. [SUPERSEDED by REQ-1387, 2026-12-03 -- the existing technical system tag is the exclusion; no separate state. Kept here for history; do not implement against it.] A steward excludes a column that carries no business meaning (a load timestamp, a row hash, a technical key) with a reason; the exclusion is recorded on the column, never on a term, and is reversible. [END SUPERSEDED BLOCK] An excluded column reaches no term, seeds no term, is in no approval or review queue, is not counted as uncovered by the ontology, and is not one of an entity''s attributes (REQ-2281). It stays registered, queryable and governed as before, and a relationship on it stays a table relationship. Provisa may suggest columns to exclude by their names and types; it never excludes one itself. (Amended 2026-12-03, maintainer, THE TECHNICAL TAG EXCLUDES:) A column is excluded from the ontology by the technical system tag (REQ-1375), [SUPERSEDED by REQ-2141, 2026-12-07 -- first registration applies it (FIRST REGISTRATION TAGS). Kept here for history; do not implement against it.] assigned by a person as every tag is; [END SUPERSEDED BLOCK] there is no separate exclusion state. Tagging a column technical has the effects stated above, and removing the tag reverses them. (Amended 2026-12-07, maintainer: "columns themselves have definitions so uncovered attributes of a class have some concept of meaning from column comments - its just not formalized") A column is covered when it is an identifier of a class, is tagged technical, or grounds a property term. An uncovered column is one of two kinds, and Context Health reports them apart: described, when its column description (from the source comment or a person) gives it a meaning that no term formalizes yet, offered as a draft property term whose definition is that description; and undescribed, when it has neither a term nor a description, the column that most needs a person, since nothing says why it exists. (Amended 2026-12-07, maintainer: "what represents healthy - from a coverage percentage is really up to the operator ... more is probably better. Anything other than that represents a bet that column comments are sufficient") Context Health shows ontology coverage as the share of non-technical columns that are covered, with the described and undescribed counts beside it. Provisa sets no healthy threshold: the operator may set a coverage target in the settings (an admin UI field, unset by default), and Context Health compares against it only when one is set. Its help text says that more coverage is better and that leaving a described column uncovered relies on its comment alone to carry its meaning. (Amended 2026-12-07, maintainer: "we also don''t know where it ought to go. Today we don''t let any column remain unclaimed ... might be too nanny-ish") Every column reaching a term or being excluded is a goal that coverage measures, not a rule Provisa enforces: a column may hold no term. When a person removes the identifier tag from a column a class holds and no derivation places it elsewhere, it is released to no term, and neither the name fold nor table sync puts it back; it appears among the uncovered columns in Context Health, described or undescribed, with no prompt and nothing blocked. A person may move it to any term, tag it technical, or leave it. (Amended 2026-12-07, maintainer, COVERAGE STATES; choices: system tag, separate bucket, counts and filter only) A non-technical column is in exactly one coverage state: covered (an identifier of a class, or grounding a property term that is not draft); provisional (grounding a draft term); not modeled (carrying the not modeled system tag: a person''s decision that the column has meaning its description carries, applied, recorded and removed as the technical tag is, and never shown in the ontology, SPARQL, the RDF and catalog exports, MCP or entity rules); or uncovered (described or undescribed). (Amended 2026-12-09, lead, recommended options accepted) "Never shown" means the column''s ontology meaning: a not modeled column holds no term, so it is in none of those; the tag itself is listed with the other tags as the technical tag is. The identifier of a draft Class counts as covered, the states being judged in the order listed. Context Health shows the four counts; the coverage percentage is covered and provisional over all non-technical columns that are not not-modeled, so a not-modeled column counts in neither part. Draft status is shown only where it is sought: the counts, the To review filter and the term''s own Status line; list rows carry no Draft badge.'
+    stated here is superseded. (Amended 2026-12-01, maintainer) Table sync folds the name-like columns of a thing (name, label, title) onto the class term the way it already folds identifier, code, index and reference, so breed_id, breed_code and breed_name ground to one term, breed, never a separate breed name term. Each grounding gets a suggested role (a code is an identifier, an integer key a surrogate, a name, label or title a name), and a steward removes a wrong grounding by hand. (Amended 2026-12-02, maintainer) Table sync folds description-like columns of a thing (description, notes, comment, summary) onto its class term [SUPERSEDED by REQ-2281, 2026-12-07 -- ATTRIBUTES FROM THE TERM: a grounding is suggested no role as an attribute; a description-like column folds with no suggested role. Kept here for history; do not implement against it.] as attributes, [END SUPERSEDED BLOCK] never as names, the same way name-like columns fold as names; a separate term such as animal breed description is not derived. (Amended 2026-12-03, maintainer, A COLUMN MAY BE EXCLUDED FROM THE ONTOLOGY:) Every column reaches a term or is excluded from the ontology. [SUPERSEDED by REQ-1387, 2026-12-03 -- the existing technical system tag is the exclusion; no separate state. Kept here for history; do not implement against it.] A steward excludes a column that carries no business meaning (a load timestamp, a row hash, a technical key) with a reason; the exclusion is recorded on the column, never on a term, and is reversible. [END SUPERSEDED BLOCK] An excluded column reaches no term, seeds no term, is in no approval or review queue, is not counted as uncovered by the ontology, and is not one of an entity''s attributes (REQ-2281). It stays registered, queryable and governed as before, and a relationship on it stays a table relationship. Provisa may suggest columns to exclude by their names and types; it never excludes one itself. (Amended 2026-12-03, maintainer, THE TECHNICAL TAG EXCLUDES:) A column is excluded from the ontology by the technical system tag (REQ-1375), [SUPERSEDED by REQ-2141, 2026-12-07 -- first registration applies it (FIRST REGISTRATION TAGS). Kept here for history; do not implement against it.] assigned by a person as every tag is; [END SUPERSEDED BLOCK] there is no separate exclusion state. Tagging a column technical has the effects stated above, and removing the tag reverses them. (Amended 2026-12-07, maintainer: "columns themselves have definitions so uncovered attributes of a class have some concept of meaning from column comments - its just not formalized") A column is covered when it is an identifier of a class, is tagged technical, or grounds a property term. An uncovered column is one of two kinds, and Context Health reports them apart: described, when its column description (from the source comment or a person) gives it a meaning that no term formalizes yet, offered as a draft property term whose definition is that description; and undescribed, when it has neither a term nor a description, the column that most needs a person, since nothing says why it exists. (Amended 2026-12-07, maintainer: "what represents healthy - from a coverage percentage is really up to the operator ... more is probably better. Anything other than that represents a bet that column comments are sufficient") Context Health shows ontology coverage as the share of non-technical columns that are covered, with the described and undescribed counts beside it. Provisa sets no healthy threshold: the operator may set a coverage target in the settings (an admin UI field, unset by default), and Context Health compares against it only when one is set. Its help text says that more coverage is better and that leaving a described column uncovered relies on its comment alone to carry its meaning. (Amended 2026-12-07, maintainer: "we also don''t know where it ought to go. Today we don''t let any column remain unclaimed ... might be too nanny-ish") Every column reaching a term or being excluded is a goal that coverage measures, not a rule Provisa enforces: a column may hold no term. When a person removes the identifier tag from a column a class holds and no derivation places it elsewhere, it is released to no term, and neither the name fold nor table sync puts it back; it appears among the uncovered columns in Context Health, described or undescribed, with no prompt and nothing blocked. A person may move it to any term, tag it technical, or leave it. (Amended 2026-12-07, maintainer, COVERAGE STATES; choices: system tag, separate bucket, counts and filter only) A non-technical column is in exactly one coverage state: covered (an identifier of a class, or grounding a property term that is not draft); provisional (grounding a draft term); not modeled (carrying the not modeled system tag: a person''s decision that the column has meaning its description carries, applied, recorded and removed as the technical tag is, and never shown in the ontology, SPARQL, the RDF and catalog exports, MCP or entity rules); or uncovered (described or undescribed). (Amended 2026-12-09, lead, recommended options accepted) "Never shown" means the column''s ontology meaning: a not modeled column holds no term, so it is in none of those; the tag itself is listed with the other tags as the technical tag is. The identifier of a draft Class counts as covered, the states being judged in the order listed. Context Health shows the four counts; the coverage percentage is covered and provisional over all non-technical columns that are not not-modeled, so a not-modeled column counts in neither part. Draft status is shown only where it is sought: the counts, the To review filter and the term''s own Status line; list rows carry no Draft badge. (Amended 2026-12-10, lead, recommended options accepted) A draft term made from a column''s description is named from the column''s business name; when that name is taken in the domain it is qualified by the table''s concept, and when that is taken too the draft is refused as a name already in use, never linked to the existing term. A term a person grounds on a column keeps that ref when the table is resynced, including a column of a table derived by lineage that traces to no source column.'
   use_case: 'Bottom-up bootstrap means the glossary is never empty: every column name seeds the vocabulary, avoiding the failure mode of top-down glossary projects. Concept-level discovery ("show every physical field that means order date"), expert routing for data questions, grounded vocabulary for NL-to-SQL and agent surfaces via the MCP term-lookup tool, and glossary interchange with external catalogs through metadata export.'
   scenario: 'Given tables with columns cust_id, customerId, and CUSTOMER_KEY registered in the semantic
     layer
@@ -53313,7 +53330,10 @@
   docs:
   - environments.md
 - id: REQ-1508
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_environment_lane_vocabulary.py
   target: 2026-Q4
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -56677,7 +56697,10 @@
   tests:
   - tests/unit/test_deploy_cloud_commerce_preflight.py
 - id: REQ-1563
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_cloud_node_verify_commerce.py
   target: 2026-Q4
   group: 11. Platform, Infrastructure & Delivery
   category: Deployment
@@ -66626,7 +66649,10 @@
 
     '
 - id: REQ-1779
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_front_door_terraform.py
   target: 2026-Q4
   group: 11. Platform, Infrastructure & Delivery
   category: SaaS Front Door
@@ -67026,7 +67052,10 @@
     creation would speed up table registration. This is a non-functional requirement about UX performance
     and is lower priority, not part of the feature-complete line. Audit 2026-10-03: not built.'
 - id: REQ-1787
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_kaggle_refresh_already_current.py
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Data Discovery
@@ -67065,7 +67094,10 @@
   docs:
   - admin-graphql.md
 - id: REQ-1788
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_files_operand_refresh_interval.py
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Data Discovery
@@ -99322,7 +99354,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1059
 
 - id: REQ-2288
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_first_launch_compose_and_protocol_overlay.py
   target: 2027-Q1
   group: 11. Platform, Infrastructure & Delivery
   category: Clustered Deployment Configuration

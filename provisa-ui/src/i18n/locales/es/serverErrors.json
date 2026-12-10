@@ -665,6 +665,7 @@
       "attribute_not_found": "El usuario '{{user}}' no tiene el atributo '{{name}}'",
       "last_org_admin": "{{user}} es el último administrador de organización de: {{orgs}}. Promueva a otro administrador en cada una, o elimine la organización, primero.",
       "last_platform_admin": "{{user}} es el último administrador de plataforma de este despliegue. Otorgue primero el rol a otro usuario.",
+      "last_platform_admin_expiry": "Una caducidad en la concesión de administrador de plataforma de {{user}} podría dejar este despliegue sin administrador de plataforma. Otorgue primero el rol sin caducidad a otro usuario.",
       "no_active_org": "No hay ninguna organización vinculada a esta solicitud. Inicie sesión primero en una organización.",
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
@@ -857,7 +858,10 @@
       "impact_action": "No hay vista previa para esa acción.",
       "impact_table_required": "Una vinculación nombra una tabla o una de sus columnas.",
       "name_taken": "Ya existe un término llamado '{{name}}' en el dominio {{domain}}. Elija otro nombre o ponga el término en otro dominio.",
-      "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre."
+      "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre.",
+      "column_covered": "La columna {{column}} ya ancla un término, así que no se crea un borrador a partir de su descripción.",
+      "column_excluded": "La columna {{column}} está etiquetada como técnica o no modelada, así que no tiene término.",
+      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término."
     },
     "table": {
       "requires_parameters": "La tabla {{table}} no se puede contar ni perfilar: exige {{parameters}}. Dé un valor a cada uno para leer sus filas."

@@ -34,6 +34,7 @@ from provisa.transpiler.transpile import transpile
 from sqlglot import exp
 from provisa.vector.text_embedding import Companion, declare, refresh
 from provisa.vector.text_search import KEYWORD_WEIGHT, LinkRef, NotSearched, SearchColumn, search
+from provisa.pgwire.client_statement import ClientStatement
 
 NOW = "2026-12-02 12:00:00"
 
@@ -487,7 +488,9 @@ class TestTableFunction:
 
         state, calls = command_state
         result = await maybe_invoke_registered_function(
-            "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')",
+            ClientStatement(
+                "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')"
+            ),
             "analyst",
             state,
         )
@@ -521,7 +524,7 @@ class TestTableFunction:
 
         state, calls = command_state
         await maybe_invoke_registered_function(
-            "SELECT * FROM provisa.search_text('q')", "analyst", state
+            ClientStatement("SELECT * FROM provisa.search_text('q')"), "analyst", state
         )
         assert calls[0]["k"] == 10 and calls[0]["domains"] is None and calls[0]["tables"] is None
 
@@ -531,7 +534,7 @@ class TestTableFunction:
         state, calls = command_state
         assert (
             await maybe_invoke_registered_function(
-                "SELECT * FROM provisa.search_text('q')", "outsider", state
+                ClientStatement("SELECT * FROM provisa.search_text('q')"), "outsider", state
             )
             is None
         )
@@ -543,7 +546,7 @@ class TestTableFunction:
         state, calls = command_state
         assert (
             await maybe_invoke_registered_function(
-                "SELECT * FROM search_text('q')", "analyst", state
+                ClientStatement("SELECT * FROM search_text('q')"), "analyst", state
             )
             is None
         )

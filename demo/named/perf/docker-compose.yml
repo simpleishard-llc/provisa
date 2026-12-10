@@ -347,10 +347,17 @@ services:
       POSTGRES_DB: provisa
       POSTGRES_USER: provisa
       POSTGRES_PASSWORD: provisa
+      # REQ-2387: the password of provisa_source, the login the config's PostgreSQL sources sign in
+      # with: db/source_login.sql creates it from this variable after init.sql (the operator's
+      # environment; three_device_run.sh refuses a run without it).
+      PROVISA_SOURCE_PG_PASSWORD: "${PROVISA_SOURCE_PG_PASSWORD}"
+      PROVISA_SOURCE_LOGIN_SCHEMAS: "source_schemas=public,analytics,pet_store"
     ports:
       - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_CONTROL_PLANE_PORT:-25634}:5432"
     volumes:
       - ../../../db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../../../db/source_login_initdb.sh:/docker-entrypoint-initdb.d/source_login.sh:ro
+      - ../../../db/source_login.sql:/source_login.sql:ro
     command: ["postgres", "-c", "max_connections=1000"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U provisa -d provisa"]

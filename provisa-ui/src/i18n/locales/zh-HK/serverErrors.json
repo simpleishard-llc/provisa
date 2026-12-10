@@ -665,6 +665,7 @@
       "attribute_not_found": "使用者 '{{user}}' 沒有屬性 '{{name}}'",
       "last_org_admin": "{{user}} 是以下機構的最後一位機構管理員：{{orgs}}。請先在每個機構中提升另一位機構管理員，或刪除該機構。",
       "last_platform_admin": "{{user}} 是此部署的最後一位平台管理員。請先將該角色授予其他使用者。",
+      "last_platform_admin_expiry": "為 {{user}} 的平台管理員授權設定到期時間可能會使此部署沒有平台管理員。請先將該角色以無到期時間的方式授予其他使用者。",
       "no_active_org": "此請求未綁定任何機構。請先登入某個機構。",
       "no_fields_to_update": "沒有可更新的欄位",
       "self_role_change": "使用者不可更改自己的角色。請要求另一位管理員處理。",
@@ -857,7 +858,10 @@
       "impact_action": "此操作沒有預覽。",
       "impact_table_required": "綁定指定一張表或其中的一欄。",
       "name_taken": "網域 {{domain}} 中已存在名為「{{name}}」的術語。請選擇其他名稱，或將該術語放入其他網域。",
-      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。"
+      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。",
+      "column_covered": "欄位 {{column}} 已關聯到一個詞彙，因此不會根據其描述建立草稿。",
+      "column_excluded": "欄位 {{column}} 被標記為技術或不建模，因此不擁有詞彙。",
+      "column_undescribed": "欄位 {{column}} 沒有可用於起草詞彙的描述。"
     },
     "table": {
       "requires_parameters": "無法對資料表 {{table}} 計數或產生概要：它需要 {{parameters}}。請為每個參數提供值以讀取其資料列。"

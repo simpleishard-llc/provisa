@@ -292,8 +292,9 @@ class TestProvisaSessionEngineStreaming:
         )
 
         async def _govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+            statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
         ):
+            sql = statement.text
             captured["governed"] = sql
             return plan
 
@@ -355,7 +356,7 @@ class TestProvisaSessionEngineStreaming:
         )
 
         async def _govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+            statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
         ):
             return plan
 
@@ -431,7 +432,7 @@ class TestPgwireDispatchHopCount:
         )
 
         async def _govern(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+            statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
         ):
             return plan
 

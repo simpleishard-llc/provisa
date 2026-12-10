@@ -16,7 +16,8 @@
 // column and an alias column, with an optional numeric score column and cutoff. The pickers offer
 // the readable, published columns of business domains; once the canonical column is picked, the
 // others offer only its table's columns, and the score only its numeric ones. A table in a domain
-// the editor cannot read is kept in its place, unnamed, and may be removed.
+// the editor cannot read is kept in its place, unnamed, and may be removed. Amended 2026-12-09:
+// no picker offers a parameterized table (REQ-1986, a parameter column) or any of its columns.
 
 import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,6 +26,7 @@ import { X } from "lucide-react";
 import type { EntityAlias } from "../../api/entities";
 import { useTables } from "../../hooks/useAdminQueries";
 import { isInternalDomain } from "../../lib/internalDomains";
+import { isParameterized } from "../nativeParams";
 import { catalogTableName } from "../../naming";
 import { Select } from "../Select";
 import { FieldGroup, FormField, LabelWithHelp } from "../form/FormLayout";
@@ -89,11 +91,12 @@ export function AliasesFields({
 }) {
   const { t } = useTranslation();
   const { tables } = useTables({ inPage: true });
-  // REQ-2382: business domains' tables only; a withdrawn table is read by no engine.
+  // REQ-2382: business domains' tables only; a withdrawn table is read by no engine. REQ-2281
+  // (amended 2026-12-09): a parameterized table cannot be read whole, so it is no alias table.
   const columns = useMemo<ColumnOption[]>(() => {
     const out: ColumnOption[] = [];
     for (const tb of tables) {
-      if (tb.withdrawn || isInternalDomain(tb.domainId)) continue;
+      if (tb.withdrawn || isInternalDomain(tb.domainId) || isParameterized(tb)) continue;
       const table = catalogTableName(tb);
       for (const c of tb.columns ?? []) {
         out.push({

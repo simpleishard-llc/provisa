@@ -32,6 +32,7 @@ from provisa.api.data.action_exec import (
 )
 from tests.helpers import RendersTrees
 from tests.role_state import RoleState
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _webhook() -> dict:
@@ -216,7 +217,9 @@ async def test_invoke_tracked_function_unknown_name_still_raises():
 def test_pgwire_detects_webhook_call():
     from provisa.pgwire.function_call import detect_sql_function_call
 
-    hit = detect_sql_function_call("SELECT * FROM add_pet('Rex', 'available')", _state(), "admin")
+    hit = detect_sql_function_call(
+        ClientStatement("SELECT * FROM add_pet('Rex', 'available')"), _state(), "admin"
+    )
     assert hit is not None
     name, values = hit
     assert name == "add_pet"

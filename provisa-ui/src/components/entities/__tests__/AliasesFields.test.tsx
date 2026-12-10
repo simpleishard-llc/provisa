@@ -14,7 +14,8 @@
 // A SCORE): the edit form's alias lists. The canonical picker offers the readable, published columns
 // of business domains; the alias and score pickers only the canonical column's table, the score
 // only its numeric columns, and a cutoff only with a score. A held list is sent back as stored, an
-// added one by its addresses; one in a domain the editor cannot read is kept, unnamed.
+// added one by its addresses; one in a domain the editor cannot read is kept, unnamed. Amended
+// 2026-12-09: no picker offers a parameterized table's columns.
 
 import { describe, it, expect, vi } from "vitest";
 import userEvent from "@testing-library/user-event";
@@ -55,6 +56,18 @@ vi.mock("../../../hooks/useAdminQueries", () => ({
         tableName: "gone",
         withdrawn: true,
         columns: [column("old", "varchar")],
+      },
+      {
+        // REQ-2281 (amended 2026-12-09): a parameterized table, its parameter optional.
+        id: 7,
+        domainId: "crm",
+        tableName: "get_user_by_name",
+        withdrawn: false,
+        columns: [
+          column("email", "varchar"),
+          column("nickname", "varchar"),
+          { ...column("_nf_username", "varchar"), nativeFilterType: "path_param", nativeFilterRequired: false },
+        ],
       },
     ],
     loading: false,
@@ -213,6 +226,14 @@ describe("AliasesFields", () => {
         cutoff: 0.7,
       },
     ]);
+  });
+
+  it("offers no column of a parameterized table (REQ-2281, amended 2026-12-09)", async () => {
+    const user = userEvent.setup();
+    renderFields([]);
+    const canonicals = await options(user, "entity-edit-alias-list-canonical");
+    expect(canonicals).toContain("crm.customers.email");
+    expect(canonicals.filter((c) => c?.startsWith("crm.get_user_by_name."))).toEqual([]);
   });
 
   it("adds a list with no score: every row counts", async () => {
