@@ -82,6 +82,7 @@
   "tests/integration/test_code_source_secrets.py": 88.1,
   "tests/integration/test_code_source_services_e2e.py": 190.6,
   "tests/integration/test_code_sources_e2e.py": 91.0,
+  "tests/integration/test_code_table_config_tags.py": 40.0,
   "tests/integration/test_code_table_mutations_e2e.py": 53.9,
   "tests/integration/test_code_table_read_e2e.py": 54.9,
   "tests/integration/test_code_table_ttl_zero_e2e.py": 36.1,
