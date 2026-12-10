@@ -60,6 +60,29 @@ def _no_test_leaves_the_launch_changed():
         )
 
 
+@pytest.fixture(autouse=True)
+def _no_test_leaves_the_process_mode_changed():
+    """The process's mode (``process_mode``: every, query or coordinator, REQ-1916) is process
+    state every later test reads: a coordinator answers data requests 503 and a query node answers
+    the UI 503. A test that sets a mode puts the one it found back; a test that leaves it changed
+    fails here, by name, and the mode is put back so the next test is not judged by it. Defined
+    right after the launch check, before this lane's other autouse fixtures, so it is torn down
+    after them and after ``monkeypatch``."""
+    from provisa.core import process_mode
+
+    before = process_mode.mode()
+    yield
+    after = process_mode.mode()
+    if after != before:
+        process_mode.set_mode(before)
+        pytest.fail(
+            f"the test left the process mode changed: it was {before!r}, is {after!r}; a test "
+            "that sets a mode (process_mode.set_mode, PROVISA_MODE through "
+            "process_region.bind_from_environment) puts the one it found back",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(scope="session")
 def embedded_postgres():
     """A Postgres of this session's own (tests/embedded_pg.py): the pgserver wheel's server on a
