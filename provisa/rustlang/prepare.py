@@ -40,12 +40,10 @@ def prepare(
 
     entry = config.entry or "."
     toolchain = ensure_toolchain(ctx.cache_root, [static_target(host_triple())])
-    from provisa.core import org_files
-
-    # The reader's registry settings, in the org's folder (REQ-2323).
-    with tempfile.TemporaryDirectory(
-        prefix="provisa-rust-reader-", dir=org_files.org_tmp(ctx.org_id)
-    ) as scratch:
+    # The reader's registry settings, beside the bundle: the org's folder for an org's bundle, the
+    # machine-wide bundle root for one of no org's (REQ-2323, amended 2026-12-09).
+    ctx.bundles.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="provisa-rust-reader-", dir=ctx.bundles) as scratch:
         setup = registry_setup(ctx.registries, Path(scratch))
         reader = ensure_reader(toolchain, ctx.cache_root, setup.args, setup.env)
     installed = ensure_installed(

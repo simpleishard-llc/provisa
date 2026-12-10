@@ -232,3 +232,140 @@ def test_the_guard_sees_a_maker_with_no_directory(tmp_path):
         "m.py:5 names /tmp/x",
         "m.py:7 calls mkstemp with no dir=",
     }
+
+
+# --- a bundle of no org's: the connector command line, with no org bound ----------------------
+
+
+def _no_orgs_bundles(tmp_path: Path) -> Path:
+    """Where ``provisa connector build`` installs (cli_connector._build_and_push): the machine-wide
+    bundle root, no org's (codesource.install.install_root)."""
+    from provisa.codesource.install import install_root
+
+    return install_root(tmp_path / "cache")
+
+
+class _Recorder:
+    """A runner that runs nothing: it records the scratch home each command is given."""
+
+    def __init__(self) -> None:
+        self.homes: list[Path] = []
+
+    def __call__(self, argv, root, env) -> None:
+        self.homes.append(Path(env["HOME"]))
+
+
+@pytest.mark.unbound
+def test_a_python_bundle_of_no_orgs_installs_with_no_org_bound(tmp_path):
+    """The packaging build's platform connector block (run 48383052534): a Python connector's
+    install, reached from ``provisa connector build`` where no org is bound, makes its scratch
+    beside the bundle of no org's, never in an org's folder."""
+    from provisa.codesource.install import DirectoryCode
+    from provisa.python import install
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "main.py").write_text("def orders():\n    return []\n")
+    (project / "requirements.txt").write_text("httpx==0.27.0 --hash=sha256:aa\n")
+    bundles = _no_orgs_bundles(tmp_path)
+    run = _Recorder()
+    got = install.ensure_installed(
+        source_id="orders",
+        code=DirectoryCode(str(project)),
+        expected_hash=None,
+        registries=[],
+        python=Path("/rt/python3.12"),
+        uv=Path("/rt/uv"),
+        bundles=bundles,
+        run=run,
+    )
+    assert _under(got.path, bundles)
+    assert run.homes and all(_under(home, bundles) for home in run.homes)
+
+
+@pytest.mark.unbound
+def test_a_node_bundle_of_no_orgs_installs_with_no_org_bound(tmp_path):
+    from provisa.codesource.install import DirectoryCode
+    from provisa.node import install
+
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "package.json").write_text('{"dependencies": {"left-pad": "1.3.0"}}')
+    (project / "bun.lock").write_text("{}")
+    bundles = _no_orgs_bundles(tmp_path)
+    run = _Recorder()
+    got = install.ensure_installed(
+        source_id="orders",
+        runtime="bun",
+        code=DirectoryCode(str(project)),
+        expected_hash=None,
+        registries=[],
+        runtime_executable=tmp_path / "bun",
+        bundles=bundles,
+        run=run,
+    )
+    assert _under(got.path, bundles)
+    assert run.homes and all(_under(home, bundles) for home in run.homes)
+
+
+@pytest.mark.unbound
+def test_a_go_install_of_no_orgs_makes_its_scratch_where_it_is_told(tmp_path, monkeypatch):
+    from provisa.golang import install
+
+    seen: list[Path] = []
+    monkeypatch.setattr(install, "check_lockfile", lambda root: None)
+
+    def environment(go, root, registries, scratch, gocache):
+        seen.append(scratch)
+        return {"GOPROXY": "off"}
+
+    monkeypatch.setattr(install, "install_environment", environment)
+    monkeypatch.setattr(install.reader, "read_code", lambda **kw: SimpleNamespace(exports=[]))
+    monkeypatch.setattr(install.build, "build_host", lambda **kw: None)
+    bundles = _no_orgs_bundles(tmp_path)
+    bundles.mkdir(parents=True)
+    install._install(
+        tmp_path / "code",
+        go=tmp_path / "go",
+        reader_binary=tmp_path / "reader",
+        package=".",
+        registries=[],
+        gocache=tmp_path / "gocache",
+        run=lambda argv, env, root: None,
+        scratch_in=bundles,
+    )
+    assert seen and all(_under(scratch, bundles) for scratch in seen)
+
+
+@pytest.mark.unbound
+def test_a_rust_install_of_no_orgs_makes_its_scratch_where_it_is_told(tmp_path, monkeypatch):
+    from provisa.rustlang import install
+
+    seen: list[Path] = []
+    monkeypatch.setattr(install, "crate_dir", lambda root, entry: root)
+    monkeypatch.setattr(
+        install, "check_lockfile", lambda crate, version: {"package": {"name": "orders"}}
+    )
+    monkeypatch.setattr(install, "read_document", lambda *a: {})
+    monkeypatch.setattr(install, "read_manifest", lambda document, rules: object())
+
+    def setup(registries, scratch):
+        seen.append(scratch)
+        return SimpleNamespace(args=[], env={})
+
+    monkeypatch.setattr(install, "registry_setup", setup)
+    monkeypatch.setattr(install.build, "build_host", lambda **kw: None)
+    bundles = _no_orgs_bundles(tmp_path)
+    bundles.mkdir(parents=True)
+    install.install_host(
+        tmp_path / "code",
+        toolchain=SimpleNamespace(version="1.80.0", host="x86_64-unknown-linux-gnu"),
+        reader_binary=tmp_path / "reader",
+        entry=".",
+        registries=[],
+        cargo_home=tmp_path / "cargo",
+        dest=tmp_path / "host",
+        target="x86_64-unknown-linux-musl",
+        scratch_in=bundles,
+    )
+    assert seen and all(_under(scratch, bundles) for scratch in seen)

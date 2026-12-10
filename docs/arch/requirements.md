@@ -28655,3 +28655,71 @@ Recorded 2026-12-09 (maintainer: "just record it for now", not queued). The refe
 **Code:** —
 
 **Tests:** —
+
+## 4. Source Connectors
+
+### REQ-2390 · SPARQL {#REQ-2390}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief). A reasoner is its own source type, separate from sparql, following the data quality checker pattern ([REQ-1443](#REQ-1443)). Its axioms document is the contract: the signature (the classes and properties it names) is parsed from it and is the source's declared upstream for lineage. The slice is read from Provisa's own SPARQL endpoint (/data/sparql, [REQ-2135](#REQ-2135)), so any governed source in the estate can feed it; a reasoner source may not read IRIs its own tables produce. Individuals in the slice are entity hubs (one individual per hub key) where the axioms' classes ground to an entity; identity is settled by entities, so the reasoner does not compute owl:sameAs. Many reasoner sources may coexist. Reasoners are plugins, out of process, nothing linked into the core: input is the axioms document, the slice as N-Triples and the requested tasks (classify, realize, consistency, and explain where the plugin offers it); each plugin declares its profile (DL, EL, RL) and capabilities, and a source asking for a task its plugin lacks is refused at compile time; output is the standard results ([REQ-2391](#REQ-2391)) only. HermiT is the first plugin, the existing [REQ-2138](#REQ-2138) code moved behind the contract. Any further plugin is true open source whose license forces no commercial license on Provisa users; a copyleft license (for example AGPL) is raised with the maintainer before it is added. How often a source classifies is its freshness declaration (cache_ttl, replica), as today. A slice over the declared size cap is refused naming the size and the cap, never truncated. [REQ-2138](#REQ-2138)'s per-IRI tables keep working, either as they are or as views over the standard results; which is reported to the maintainer, never removed silently. (Amended 2026-12-09, maintainer decision.) A reasoner source declares classify_as: reader | source, default reader. As reader, the slice is pulled with the reading caller's rights and the classification is cached per effective policy hash (sound because OWL is monotonic; one run per distinct view). As source, it runs once with the source's full rights.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2391 · SPARQL {#REQ-2391}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief). Every reasoner source serves one fixed, shipped set of result tables, never declared per source: members (class_iri, entity_key, asserted), property_values (property_iri, subject_key, object_key or value, datatype, asserted), subsumptions (sub_iri, super_iri, equivalent), unsatisfiable (class_iri), inconsistencies (kind, entity_key, iris, detail), terms (iri, label, kind: class, object property or data property; external: imported vs minted by Provisa; grounding: the governed table or column), explanations (fact_id, axiom_iris, supporting_facts) and runs (run_id, reasoner, reasoner_version, axioms_version, slice_triples, started, finished, status). Every row carries run_id. Final column names and types are proposed by the implementer and confirmed by the maintainer. Results are tables: what a reader sees is decided by ordinary table, column and row rights, with no reasoner-specific access logic. A result is an observation, not a verdict: inconsistencies and unsatisfiable classes are read next to data quality results. External IRIs are exposed: answers carry the IRI, a label and the governed Provisa reference that serves it. (Amended 2026-12-09, maintainer decision.) Explanations are computed lazily: on the first explain of a fact, then cached against its run_id; classification does not compute them.
+
+**Code:** —
+
+**Tests:** —
+
+## 5. Query Languages, Compilation & Operations
+
+### REQ-2392 · SPARQL Query Frontend {#REQ-2392}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief). The compiled context records, for each reasoner output table, its kind, its reasoner source, the axioms version and the last run; describe_table and list_tables show them and list_tables filters on them. System commands in system_commands.yaml, callable on every protocol and reading only tables visible in the caller's context: provisa.resolve_term(text, source?) (IRI, CURIE or label to terms; an ambiguous label is refused with its candidates), provisa.expand_concept(iri, source?) (subclasses and equivalents), provisa.relate(iri_a, iri_b, source?) (property paths between two classes), provisa.explain(source, fact_id) and provisa.consistency_report(source) (unsatisfiable plus inconsistencies). Any service that resolves an IRI takes a source argument and, when the IRI is ambiguous across visible reasoner sources and no source is given, is refused naming the candidate sources; results are never merged silently. MCP tools of the same names only call these commands; they are always listed, and with no visible reasoner source they answer that none is visible to the caller. MCP never triggers classification; runs happen on the source's freshness cadence only.
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2393 · SPARQL Query Frontend {#REQ-2393}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief). Each reasoner source's results are served on /data/sparql as a named graph (an IRI scheme such as provisa:reasoner/<source>, proposed by the implementer), backed by the standard results tables so table rights apply unchanged; asserted facts stay in the default graph; a reasoner source reading its own named graph is refused as a self-read. The SPARQL explore surface (/sparql, [REQ-2135](#REQ-2135)) is where results are viewed; configuration stays on the Sources page and there is no ontology authoring: axioms are imported and validated, not edited. The explore surface has a reasoner picker (asserted, inferred or both, per visible reasoner source) that writes the GRAPH clause or UNION into the editor, the query text staying the single source of truth; inferred facts drawn distinctly from asserted ones in the visualizer shared with Cypher, the styling in the shared layer; an explain panel (clicking an inferred fact shows its axioms and supporting facts; a caller without rights on explanations is told none is visible to them, not shown an error); and a consistency panel (unsatisfiable classes and inconsistent entities, each clickable into the graph). The Sources page replaces the reasoner subsection of the sparql form: the axioms document with a signature preview (each class and property it reads and the governed table it grounds to, or an error when it grounds to nothing), the plugin with its profile and capabilities, freshness, and a dry run showing the slice size against the cap before saving. No new pages: result tables appear in Tables, Query, Lineage and MCP Explore as ordinary tables, inconsistencies and unsatisfiable beside data quality results, and runs with source health in Operate and Admin.
+
+**Code:** —
+
+**Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2394 · Entity Resolution {#REQ-2394}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief). Entity hub keys and row keys are anonymous: a key reveals nothing about its entity to a reader without rights on the entities tables, so a reader holding only keys (for example a reasoner members table) cannot recover an entity by hashing candidate values. A key is never an unkeyed hash of identifying values, nor a v1 or v5 UUID. Keys stay stable across rebuilds (hubs are refreshed in place, retired keys never reused) and anonymity does not weaken matching. The implementer first confirms or refutes, citing file and line, that today's keys are md5 of identifying values (entities build.py hub_key_expr, sql_tree.py row_key_expr), lists every table and surface where a hub or row key is visible with the rights governing each, and proposes the fix (a random v4 UUID per hub persisted against its resolution identity, or an HMAC with a per-deployment secret, with its storage and rotation) for the maintainer's approval before building it. (Amended 2026-12-09, maintainer decision.) The fix is a random v4 UUID per hub, persisted against the hub's resolution identity in a mapping table, with a stated rule for when labels move; no secret is involved. The implementer still delivers the confirmation and the surface list first.
+
+**Code:** —
+
+**Tests:** —
+
+## 1. Access Governance & Security
+
+### REQ-2395 · Security {#REQ-2395}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-09 (OWL reasoner brief, laundering minimum while rights propagation is deferred). A derived table (reasoner output, a view, a materialized view, any table whose rows come from other governed tables) is ungranted when it is created. Granting it to a role that cannot read one of its lineage inputs compiles with a warning naming the table, the role and the input it cannot read. The grant is not refused; rights propagation from inputs to outputs is a later requirement.
+
+**Code:** —
+
+**Tests:** —

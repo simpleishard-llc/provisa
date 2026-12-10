@@ -36,6 +36,7 @@ from google.protobuf.unknown_fields import UnknownFieldSet
 from provisa.grpc.server import _nodes_field
 from tests.unit.grpc_encoder.python_ref import (
     Service,
+    bound_service,
     node_reference,
     has_map,
     python_encode,
@@ -50,7 +51,7 @@ FLOATS = (FieldDescriptor.TYPE_DOUBLE, FieldDescriptor.TYPE_FLOAT)
 
 @pytest.fixture(scope="module")
 def svc() -> Service:
-    return Service()
+    return bound_service()
 
 
 # ---- comparison -------------------------------------------------------------------------------
