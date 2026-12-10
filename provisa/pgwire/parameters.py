@@ -47,10 +47,17 @@ def placeholder_indices(tree: exp.Expr | None) -> set[int]:
 
 
 @kept_per_text
+def placeholder_numbers(statement: ClientStatement) -> frozenset[int]:
+    """The N of each ``$N`` placeholder ``statement`` names, read on its tree. Kept per text:
+    asked at every Describe and Bind, where each request (asyncpg's Parse/Describe/Bind/Execute)
+    arrives as a new read of the same text -- a repeat answered from the response cache parses
+    nothing (REQ-1897)."""
+    return frozenset(placeholder_indices(statement.tree()))
+
+
 def placeholder_count(statement: ClientStatement) -> int:
-    """The highest ``$N`` ``statement`` names, read on its tree: the parameters it takes. Kept per
-    text: asked at every Bind."""
-    return max(placeholder_indices(statement.tree()), default=0)
+    """The highest ``$N`` ``statement`` names, read on its tree: the parameters it takes."""
+    return max(placeholder_numbers(statement), default=0)
 
 
 @kept_per_text
