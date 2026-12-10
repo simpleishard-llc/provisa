@@ -1130,7 +1130,10 @@ def test_with_a_second_platform_admin_the_revocation_goes_through(planes):
     )
     with TestClient(_make_app(planes)) as client:
         resp = client.delete(
-            f"/admin/users/pat/assignments/{held[0][0]}", headers=_in_root("tok-quinn")
+            f"/admin/users/pat/assignments/{held[0][0]}",
+            # Removing a platform right is a platform administrator's act, and a held
+            # control-plane role acts only when the request names it (REQ-2060).
+            headers={**_in_root("tok-quinn"), "X-Provisa-Role": "platform_admin"},
         )
     assert resp.status_code == 200, resp.text
     assert _platform_admins(planes) == {"quinn"}

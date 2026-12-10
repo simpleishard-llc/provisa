@@ -53,7 +53,9 @@ def _opened_since(server: sa.Engine, started) -> list:
     with server.connect() as conn:
         return conn.execute(
             sa.text(
-                "SELECT pid, datname, left(query, 60) FROM pg_stat_activity "
+                # Who holds each one (login, client address, application) names the holder.
+                "SELECT pid, datname, left(query, 60), usename, client_addr::text, "
+                "application_name, backend_start::text FROM pg_stat_activity "
                 "WHERE backend_type = 'client backend' AND pid <> pg_backend_pid() "
                 "AND backend_start >= :started"
             ),

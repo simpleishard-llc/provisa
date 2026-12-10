@@ -27,6 +27,7 @@ deltalake = pytest.importorskip("deltalake")
 
 from provisa.core.models import Source, SourceType  # noqa: E402
 from provisa.federation.connector_duckdb import DuckDBDeltaConnector  # noqa: E402
+from provisa.transpiler.transpile import written  # noqa: E402
 
 
 def _make_delta_table(root) -> str:
@@ -50,8 +51,9 @@ def test_duckdb_delta_connector_reads_in_place(tmp_path):
     """The REAL DuckDBDeltaConnector's delta_scan reads a Delta table in place via plain DuckDB."""
     path = _make_delta_table(tmp_path)
     source = Source(id="orders", type=SourceType.delta_lake, path=path)
-    view_ddl = DuckDBDeltaConnector().details(source)["view_ddl"]
-    assert "delta_scan(" in view_ddl
+    # the connector's view is a tree; the runtime writes it in DuckDB's SQL (REQ-913)
+    view_ddl = written(DuckDBDeltaConnector().details(source)["view_ddl"], "duckdb")
+    assert "delta_scan(" in view_ddl.lower()
 
     con = duckdb.connect()
     try:

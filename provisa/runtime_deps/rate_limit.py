@@ -28,14 +28,16 @@ from email.utils import parsedate_to_datetime
 
 #: Statuses a repository answers while asking the client to come back later.
 RETRY_STATUSES = frozenset({429, 503})
-MAX_RETRIES = 4
-MAX_TOTAL_WAIT = 240.0
+MAX_RETRIES = 6
+MAX_TOTAL_WAIT = 600.0
 #: The backoff for a refusal without Retry-After (REQ-1989): BACKOFF_BASE * 2**retry seconds, at
 #: most BACKOFF_CAP, of which a random part of the lower half is waited ("equal jitter"), so the
-#: parallel builds a repository refused together do not come back together. Nominal 5+10+20+40 =
-#: 75 s over MAX_RETRIES, inside MAX_TOTAL_WAIT.
-BACKOFF_BASE = 5.0
-BACKOFF_CAP = 60.0
+#: parallel builds a repository refused together do not come back together. Nominal
+#: 10+20+40+80+120+120 = 390 s over MAX_RETRIES, inside MAX_TOTAL_WAIT. Maven Central's 429 lasted
+#: longer than the earlier 5+10+20+40 (release 516 run 48560232545: refused after 4 retries and
+#: 46 s), so the waits reach two minutes before the download fails by name.
+BACKOFF_BASE = 10.0
+BACKOFF_CAP = 120.0
 
 
 class RateLimited(Exception):

@@ -69,6 +69,7 @@ def _free_port() -> int:
 # The request message mirrors what provisa.grpc.proto_gen generates for every table — filter,
 # limit, offset, read_mask, batch_rows — because the servicer reads those fields off the request.
 _GRPC_AUDIT_ORG = "grpc_exec_itest"
+_GRPC_SECURED_ORG = "grpc_exec_secured_itest"
 
 MINIMAL_PROTO = """\
 syntax = "proto3";
@@ -464,6 +465,11 @@ class TestGrpcQueryExecution:
         state.record_db = state.tenant_db
         state.model_db = state.tenant_db
         state.org_id = _GRPC_AUDIT_ORG
+        # REQ-1992/REQ-2323: the server compiles the org's proto in the org's folder, which the org's
+        # runtime build makes ready on this node; this stand-in state is built by no runtime.
+        from provisa.core import org_files
+
+        await org_files.prepare(_GRPC_AUDIT_ORG)
         # Mandatory terminal-execution binding (REQ-825) on the MagicMock scaffold state.
         from provisa.federation.engine import build_trino_engine
         from provisa.federation.runtime import EngineRuntime
@@ -655,6 +661,12 @@ class TestSecuredGrpcRequiresACredential:
         state.approval_hook = None
         state.kafka_table_configs = {}
         state.auth_config = _SECURED_AUTH_CONFIG
+        # REQ-1992/REQ-2323: the server compiles the org's proto in the org's folder: a real org id
+        # (a bare MagicMock is no folder name), its folder made ready as the org's runtime build does.
+        state.org_id = _GRPC_SECURED_ORG
+        from provisa.core import org_files
+
+        await org_files.prepare(_GRPC_SECURED_ORG)
         state.auth_middleware_active = True
         # REQ-1904: server_cfg.get(...) is read for real during server construction.
         state.server_cfg = {}

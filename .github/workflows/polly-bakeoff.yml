@@ -55,6 +55,14 @@ jobs:
         with:
           phase: prime
 
+      # The one job that stages them (suite-prepare.sh, REQ-294): it primes the pgwire bundles'
+      # cache itself, keyed by their pins, so a run asks Maven Central nothing on a hit (release
+      # 516 run 48560232545: a lane staging its own was refused with HTTP 429).
+      - name: pgwire bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       # A missing key fails the run by name rather than surfacing as a skipped test.
       - name: Credentials present
         run: |
