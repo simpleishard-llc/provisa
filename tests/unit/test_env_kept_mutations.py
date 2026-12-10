@@ -269,3 +269,22 @@ def test_the_kept_write_is_the_admitted_tree_else_the_governed_one():
         _kept_write(SimpleNamespace(memo={"admitted_write": admitted}, tree=governed_tree))
         is admitted
     )
+
+
+def test_a_read_of_a_table_with_kept_mutations_is_the_engines():
+    """REQ-1942, REQ-2387: the change log is on the control plane, read by the engine as its
+    provisa_admin catalog; a source's own login never reads it, so no such read goes direct."""
+    from types import SimpleNamespace
+
+    from provisa.compiler.sql_types import CompilationContext
+    from provisa.pgwire._pipeline import _forced_engine
+
+    ctx = CompilationContext()
+    ctx.kept = {7: (("provisa_admin", "org_env_kept", "__changes__7"), ["id"])}
+    state = SimpleNamespace(
+        source_types={"sales-pg": "postgresql"},
+        source_pools=SimpleNamespace(has=lambda sid: True),
+    )
+    forced = _forced_engine({"sales-pg"}, None, {}, ctx, state, (7,))
+    assert forced == ("reads kept mutations (the environment's change log)",)
+    assert _forced_engine({"sales-pg"}, None, {}, ctx, state, (8,)) == ()

@@ -30,6 +30,8 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -74,6 +76,9 @@ def _seed_source() -> None:
                     [],
                 ),
                 (f'INSERT INTO "{_SCHEMA}".orders VALUES ($1, $2)', _ROWS),
+                # REQ-2387: the source reads as the source login, which the control-plane login's schema
+                # is opened to.
+                *((statement, []) for statement in source_login.grant_statements(_SCHEMA)),
             ]
         )
     )
