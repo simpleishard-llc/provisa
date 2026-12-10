@@ -2857,6 +2857,32 @@ async def _refuse_over_source_limit(source_id: str) -> MutationResult | None:  #
     )
 
 
+def _control_plane_source_refusal(input: SourceInput) -> MutationResult | None:  # REQ-2387
+    """The refusal of a PostgreSQL source that is the control plane's own database reached with
+    its login, or None. Called inside the org's vault, where the form's references resolve."""
+    if input.type != "postgresql":
+        return None
+    from provisa.core.config_loader import control_plane_login, control_plane_source_refusal
+
+    refusal = control_plane_source_refusal(
+        control_plane_login(),
+        input.id,
+        input.type,
+        input.host,
+        input.port,
+        input.database,
+        input.username,
+    )
+    if refusal is None:
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Source {input.id!r}: {refusal}",
+        code="schema.source_is_control_plane",
+        params={"source": input.id},
+    )
+
+
 def _refuse_soda_on_hosted_plane(source_type: str) -> MutationResult | None:  # REQ-1725
     """Refuse a ``soda`` source on the operator-hosted plane, or None elsewhere.
 
@@ -3763,6 +3789,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _egress_refusal = sandbox_destination_refusal(input)
                 if _egress_refusal is not None:
                     return _egress_refusal
+                # REQ-2387: before the connection that validates it is opened as that login.
+                _cp_refusal = _control_plane_source_refusal(input)
+                if _cp_refusal is not None:
+                    return _cp_refusal
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
             logging.getLogger(__name__).exception(
@@ -4265,6 +4295,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.allowed_domains,
                     empty_is_all=True,
                 )
+            from provisa.core.secrets_store import bound_to_request_org
+
+            async with bound_to_request_org():  # REQ-1695: the form's references resolve here
+                _cp_refusal = _control_plane_source_refusal(input)  # REQ-2387
+            if _cp_refusal is not None:
+                return _cp_refusal
             await source_repo.upsert(_conn, model)
             if input.allowed_domains is not None:
                 await source_repo.update_values(
