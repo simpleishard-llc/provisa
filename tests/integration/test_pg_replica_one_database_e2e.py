@@ -136,8 +136,10 @@ def _land(engine, name: str, rows: list[dict]) -> None:
 
 def _engine_reads(engine, name: str) -> list[tuple]:
     """Through the engine's own read path, as a query is."""
+    from tests.bound_statements import pg
+
     sql = f'SELECT id, status FROM "{_SCHEMA}"."{name}" ORDER BY id'
-    return [tuple(row) for row in engine.backend._runtime.run_sync(sql).rows]
+    return [tuple(row) for row in engine.backend._runtime.run_sync(pg(sql)).rows]
 
 
 def test_a_row_level_replica_is_written_and_read_through_one_database(engine, postgres):
