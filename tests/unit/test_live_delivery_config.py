@@ -177,6 +177,12 @@ def _result_of(stmt, empty):
     """``empty`` for a statement, except the reads of the saved table's own row (its key is asked
     for, so the row exists). The table is no view: it has no definition (view_sql), so it
     projects no key of another table (class_identifiers.projected_keys)."""
+    if str(stmt).startswith("SELECT sources.type"):
+        # REQ-1375: the first registration asks its source's type for the tags it supplies; a
+        # postgresql source supplies none.
+        source = MagicMock()
+        source.scalar_one.return_value = "postgresql"
+        return source
     if "registered_tables.view_sql" in str(stmt) and str(stmt).lstrip().upper().startswith(
         "SELECT"
     ):

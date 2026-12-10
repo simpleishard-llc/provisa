@@ -110,9 +110,10 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
     the tags its function's ``@table`` metadata names, of origin source, and marked
     (``registered_tables.source_tags_applied``) so they are never applied again: a person's
     removal of one sticks. Each table is claimed by its mark in the transaction that tags it."""
-    from sqlalchemy import select, update
+    from sqlalchemy import select
 
     from provisa.core.registration_tags import apply_supplied
+    from provisa.core.repositories import table as table_repo
     from provisa.core.schema_org import registered_tables
 
     if (org_id, source_id) in _settled:
@@ -128,17 +129,7 @@ async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manife
         ).fetchall()
         for row in waiting:
             async with conn.transaction():
-                claimed = (
-                    await conn.execute_core(
-                        update(registered_tables)
-                        .where(
-                            registered_tables.c.id == row.id,
-                            registered_tables.c.source_tags_applied.is_(False),
-                        )
-                        .values(source_tags_applied=True)
-                    )
-                ).rowcount
-                if claimed:
+                if await table_repo.claim_source_tags(conn, row.id):
                     table = {"source_id": source_id, "table_name": row.table_name}
                     await apply_supplied(conn, row.id, source_id, supplied_by(manifest, table), ())
     _settled.add((org_id, source_id))
