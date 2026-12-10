@@ -48,13 +48,13 @@ def _pool(_request: Request) -> Database:  # pyright: ignore[reportUnusedParamet
 
 
 def _holds_cross_org(identity) -> bool:  # REQ-1327, REQ-1337
-    """Whether ``identity`` is a platform administrator: ``cross_org`` read from the DEPLOYMENT
-    org's role definitions, where the platform grants live. The platform plane names no org, so a
-    platform administrator's request may be bound to none, and the bound org's definitions
-    (``state.roles``) are never where this right is read -- REQ-1297 ignores the role there."""
-    from provisa.api.admin.orgs_router import _platform_capabilities
+    """Whether ``identity`` acts as a platform administrator: ``cross_org`` read by
+    :func:`platform_rights` from the roles the request ACTS as (REQ-1602), against the DEPLOYMENT
+    org's role definitions, where the platform grants live -- never the bound org's
+    (``state.roles``), which REQ-1297 ignores here."""
+    from provisa.api.admin._platform_guard import platform_rights
 
-    return can_act_cross_org(_platform_capabilities(identity))
+    return can_act_cross_org(platform_rights(identity))
 
 
 async def _require_org_admin(
