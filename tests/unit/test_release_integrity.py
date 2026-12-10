@@ -65,6 +65,9 @@ _PYPI = (
     "publish-spacy-model-pypi",
     "publish-provisa-pypi",
 )
+#: REQ-1989: the orchestrator's first job. It refuses a version that is not a release tag, and every
+#: other job reaches it through its needs (checked transitively, not listed in each job's needs).
+_VERSION_CHECK = "version-check"
 #: PyPI allows one pending trusted publisher per repo+workflow+environment; `pypi` is
 #: provisa-pyspark's, so provisa-python-runtime's and provisa-spacy-en-core-web-sm's jobs have their own.
 _PYPI_ENV = {
@@ -119,7 +122,9 @@ def test_build_dmg_publish_job_exists():
     assert {job: body["uses"] for job, body in orchestrator.items() if "uses" in body} == {
         job: f"./.github/workflows/{leg}" for job, leg in {**_LEGS, **_INSTALL_TEST}.items()
     }
-    assert set(orchestrator) == (set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES))
+    assert set(orchestrator) == (
+        {_VERSION_CHECK} | set(_LEGS) | _PUBLISH_GATES | set(_PYPI) | set(_IMAGE_PUSHES)
+    )
     assert "publish-release" in _load("release-publish.yml")["jobs"]
 
 
@@ -137,6 +142,28 @@ def test_the_install_test_runs_on_a_release_too_and_publishes_nothing():
             assert not any(_publishes(step) for step in body.get("steps") or []), (leg, job)
         for job in (*_PYPI, "publish"):
             assert leg in orchestrator[job]["needs"], job
+
+
+def _needs_transitively(jobs: dict, job: str) -> set[str]:
+    """Every job `job` reaches through its needs, directly or not."""
+    seen: set[str] = set()
+    pending = list(jobs[job].get("needs") or [])
+    while pending:
+        need = pending.pop()
+        if need not in seen:
+            seen.add(need)
+            pending.extend(jobs[need].get("needs") or [])
+    return seen
+
+
+def test_every_orchestrator_job_reaches_the_version_check():
+    """REQ-1989: the version check runs first and needs nothing; every other job of the
+    orchestrator reaches it through its needs, so a version that is not a release tag stops the
+    run before any leg starts."""
+    orchestrator = _load("build-dmg.yml")["jobs"]
+    assert not orchestrator[_VERSION_CHECK].get("needs")
+    for job in set(orchestrator) - {_VERSION_CHECK}:
+        assert _VERSION_CHECK in _needs_transitively(orchestrator, job), job
 
 
 def test_build_dmg_publish_job_depends_on_all_builds():
