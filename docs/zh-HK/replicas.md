@@ -32,10 +32,10 @@ relationships:
 
 落地從不等待索引。複本從換入的一刻起就可讀取；隨後複本執行器在獨立的一輪中，在每個複本的索引鎖之下，逐個建構它的索引。 落地之後最初的幾次查詢會在沒有這些索引的情況下執行。
 
-每次落地都會按名稱記錄它所請求的索引、已建構的索引和失敗的索引，記錄在控制平面中該複本的記錄上（`replica_state.index_state`）。
+每次落地都會按名稱記錄它所請求的索引、已建構的索引和失敗的索引，記錄在模型儲存庫中該複本的記錄上（`replica_state.index_state`）。
 
 - **索引失敗絕不會令落地失敗。** 它會連同原因寫入記錄，並在下一次落地時再次請求。記錄行形如 `replica of <source>.<schema>.<table>: index <name> on (<columns>) failed: <cause>`。
-- **與已宣告的索引鍵重複的列是獨立的失敗**，代碼為 `replica.index_duplicate_key`，並指明索引鍵的欄。資料來源中存在模型宣告為唯一的欄集合的重複值。重試無法修復：請在資料來源中更正數據，或更正宣告的索引鍵。
+- **與已宣告的索引鍵重複的列是獨立的失敗**，代碼為 `replica.index_duplicate_key`，並指明索引鍵的欄。資料來源中存在模型宣告為唯一的欄集合的重複值。重試無法修復。請在資料來源中更正數據，或更正宣告的索引鍵。
 - **在建構過程中替換表的落地**會丟下之前的建構；它們會停止且不記錄任何內容，新表則得到自己的建構。在 PostgreSQL 儲存區上，替換會取消仍在被替換的表上執行的建構。
 - **計劃在每次落地時依循模型。** 之後新增的關係會在複本的下一次落地時得到其索引。
 
@@ -53,8 +53,7 @@ relationships:
 
 索引只對在索引所在之處執行的聯結有幫助。有兩種引擎讀取其儲存區時不會使用儲存區的索引來做聯結：
 
-- **使用內嵌檔案的 DuckDB。** 引擎從不附加該檔案。每條語句會讀取它所涉及的每張儲存區表的本機拷貝，儲存區每次發生變化後都會重新產生該拷貝。聯結在該拷貝上以雜湊聯結執行，因此聯結索引不會加速它們；檔案的索引負責強制執行索引鍵，並為就地讀取該檔案的任何操作提供服務。
-- **使用 PostgreSQL 儲存區的 DuckDB。** DuckDB 透過其 `postgres` 擴充功能讀取儲存區，並關閉了篩選下推（上游錯誤 duckdb/duckdb-postgres#564），因此它會掃描複本，並在 DuckDB 中篩選和聯結。儲存區的索引已建構，但這些讀取不使用它們。
+- **使用 PostgreSQL 儲存區的 DuckDB。** DuckDB 透過其 `postgres` 擴充功能讀取儲存區，該擴充功能會將讀取的篩選條件下推至 PostgreSQL，因此儲存區的索引可以服務這些讀取；聯結則在 DuckDB 中執行。
 
 MotherDuck 儲存區是附加並就地讀取的。
 
@@ -66,7 +65,7 @@ MotherDuck 儲存區是附加並就地讀取的。
 - **關聯式引擎**（`mysql`、`oracle`、`mssql`、兜底的 `sqlalchemy` 等）。每個資料來源都落地到該資料庫中，並在那裡查詢。
 - **使用其 PostgreSQL 儲存區的 Trino。** PostgreSQL 是 Trino 支援的唯一儲存區；Trino 透過其 PostgreSQL 連接器讀取複本。 Trino 下推到 PostgreSQL 的篩選或聯結會使用這些索引；Trino 自己完成的工作則不會。
 
-用 `PROVISA_MATERIALIZE_URL` 或 `materialize_store_url` 將引擎指向某個儲存區；組織自己登記的儲存區優先於這兩者。
+用 `PROVISA_MATERIALIZE_URL` 或 `materialize_store_url` 將引擎指向某個儲存區；組織自己登記的儲存區優先於這兩者。`pg` 引擎是例外：它的儲存區就是它自己的資料庫，其他任何儲存區都會被拒絕。
 
 ```bash
 PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/replicas"
@@ -85,8 +84,8 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 
 | 手段 | 作用 | 適用場景 |
 | --- | --- | --- |
-| Hot tables | 小型查找表保存在 Redis 中，並作為內嵌的 `VALUES` CTE（通用資料表運算式）放入每個讀取它的查詢。 | 在任何儲存區上與小型查找表的聯結：資料列隨查詢一起傳遞。多對一關係的目標表，或列數不超過 `hot_tables.auto_threshold`（預設 1,000）的表，會在首次讀取時變為 hot。`hot: true` 強制放入，`hot: false` 將其排除。 |
-| 你定義的具體化檢視 | 帶有 `materialize: true` 的檢視會被儲存並刷新。讀取該檢視的查詢，在檢視新鮮且讀取方看到的是完整內容時，由儲存的資料列應答：沒有任何輸入帶有比「全部」更窄的列規則。 | 大表上的彙總。哪些檢視存在由你決定；不會替你建立任何檢視。請參閱 [Views](configuration.md#views-governed-computed-datasets)。 |
+| Hot tables | 小型查找表保存在 Redis 中，並作為內嵌的 `VALUES` CTE（通用資料表運算式）放入每個讀取它的查詢。 | 在任何儲存區上與小型查找表的聯結，因為資料列隨查詢一起傳遞。多對一關係的目標表，或列數不超過 `hot_tables.auto_threshold`（預設 1,000）的表，會在首次讀取時變為 hot。`hot: true` 強制放入，`hot: false` 將其排除。 |
+| 你定義的具體化檢視 | 帶有 `materialize: true` 的檢視會被儲存並刷新。讀取該檢視的查詢，在檢視新鮮且讀取方看到的是完整內容（即沒有任何輸入帶有比「全部」更窄的列規則）時，由儲存的資料列應答。 | 大表上的彙總。哪些檢視存在由你決定；不會替你建立任何檢視。請參閱 [Views](configuration.md#views-governed-computed-datasets)。 |
 | 關係 `materialize: true` | 跨資料來源關係會得到一個儲存的、預先聯結的父子檢視。聯結完全或部分符合該模式的請求，無論以 SQL 形式到達還是由編譯器建構，都會被改寫為讀取它。 | 在不建構聯結索引的儲存區上的聯結。請參閱 [Auto-Materialization](configuration.md#auto-materialization)。 |
 | 放置 | 引擎能夠即時讀取的資料來源即時讀取；其餘的則被複製。最終儲存區中有甚麼，取決於你選擇的引擎。 | 選擇引擎決定了儲存區需要容納的大部分內容。 |
 
@@ -107,12 +106,12 @@ PROVISA_MATERIALIZE_URL="postgresql://provisa:secret@replicas.internal:5432/repl
 | 即時讀取 | `replicate: -1` | 截至查詢時是最新的 | 每個查詢都讀取資料來源 |
 | TTL | `change_signal: ttl`, `cache_ttl` | 複本不比 `cache_ttl` 更舊 | 每個 `cache_ttl` 重建一次；有 `watermark_column` 時，只重建超過水位線的列 |
 | 變更探測 | `change_signal: probe` 或 `ttl_probe`，`cache_ttl` | 僅在探測報告有變更後才重建；探測每個 `cache_ttl` 執行一次 | 每個間隔一次探測，僅在有變更時重建 |
-| 推送變更串流 | Kafka 或 WebSocket 資料來源；帶 `cdc` 區塊的資料來源上的 `change_signal: debezium`；PostgreSQL、MongoDB 或 Cosmos DB 上的 `change_signal: native` | 新鮮度在變更串流延遲與防彈跳範圍之內 | Kafka、WebSocket 和 Debezium：首次建置後無，變更串流自帶資料列。PostgreSQL、MongoDB 和 Cosmos DB：每一批變更重建一次 |
+| 推送變更串流 | Kafka 或 WebSocket 資料來源；帶 `cdc` 區塊的資料來源上的 `change_signal: debezium`；PostgreSQL、MongoDB 或 Cosmos DB 上的 `change_signal: native` | 新鮮度在變更串流延遲與防彈跳範圍之內 | Kafka、WebSocket 和 Debezium：首次建置後無，因為變更串流自帶資料列。PostgreSQL、MongoDB 和 Cosmos DB：每一批變更重建一次 |
 | 外部訊號 | `change_signal: signal` | 每當 `POST /data/sources/{source_id}/signal` 表示資料來源已變更時重建；從不按時鐘重建 | 每個訊號重建一次 |
-| 按角色 TTL | 表上的 `role_ttl` | 列出的角色接受不超過其自身 TTL 的複本；表的 `cache_ttl` 仍是下限 | 重建更少：寬容角色的讀取從不請求重建 |
+| 按角色 TTL | 表上的 `role_ttl` | 列出的角色接受不超過其自身 TTL 的複本；表的 `cache_ttl` 仍是下限 | 重建更少，因為寬容角色的讀取從不請求重建 |
 | 負載保護 | `load_protected: true`，配合 `cache_ttl`、探測或 `off_peak_window` | 查詢從不讀取資料來源；僅由執行器刷新複本，有非尖峰視窗時僅在視窗開啟期間刷新 | 僅計劃內的刷新 |
 | 新鮮度閘門 | 資料來源上的 `freshness_gate: true` | 每次讀取都先對照資料來源的 `change_signal` 和 `cache_ttl` 檢查；判定為過期則在讀取前先刷新 | 過期時在讀取路徑中進行一次刷新 |
-| 永不過期 | 資料來源或表上的 `cache_ttl: -1` | 只載入一次；每次讀取都由副本回應，讀取尚未載入的表會被按名拒絕 | 僅此一次載入：所有表都已載入的資料來源不再被連接、探測或讀取，也不需要憑證 |
+| 永不過期 | 資料來源或表上的 `cache_ttl: -1` | 只載入一次；每次讀取都由副本回應，讀取尚未載入的表會被按名拒絕 | 僅此一次載入。所有表都已載入的資料來源不再被連接、探測或讀取，也不需要憑證 |
 
 沒有可比較內容的探測（沒有水位線、哨兵值或探測查詢）會退化為 TTL。
 
