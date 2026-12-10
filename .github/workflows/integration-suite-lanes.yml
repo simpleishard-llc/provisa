@@ -175,8 +175,6 @@ on:
         required: false
       GSHEETS_TEST_SHEET_ID:
         required: false
-      PROVISA_E2E_PURVIEW_ENDPOINT:
-        required: false
       PROVISA_E2E_DATAZONE_AWS_ACCESS_KEY_ID:
         required: false
       PROVISA_E2E_DATAZONE_AWS_SECRET_ACCESS_KEY:
