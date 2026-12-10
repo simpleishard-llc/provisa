@@ -128,13 +128,15 @@ jobs:
           name: coverage-map-unit-seconds
 
       # A failing test fails the shard by name; the lines it ran still go into the map (next step).
+      # coverage_map_plugin: coverage.py's data lock does not survive the raises
+      # test_request_deadline_raise.py lands in a thread at any instant (the plugin's docstring).
       - name: Run unit tests with coverage per test
         env:
           PYTHONPATH: scripts/ci
           PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
           PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json
         run: >-
-          uv run pytest -p unit_shard tests/unit -q -n auto --timeout=300 -o faulthandler_timeout=300
+          uv run pytest -p unit_shard -p coverage_map_plugin tests/unit -q -n auto --timeout=300 -o faulthandler_timeout=300
           --cov=provisa --cov-context=test --cov-report=
 
       - name: This shard's part of the map

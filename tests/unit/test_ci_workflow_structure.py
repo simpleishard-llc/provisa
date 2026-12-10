@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -2847,7 +2848,7 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
         assert line.strip() in plan_run
     tests = _step_running(shard["steps"], "pytest")
     run = " ".join(tests["run"].split())
-    assert "pytest -p unit_shard tests/unit " in run and "-n auto" in run
+    assert "pytest -p unit_shard -p coverage_map_plugin tests/unit " in run and "-n auto" in run
     assert "--cov=provisa" in run and "--cov-context=test" in run and "--no-cov" not in run
     assert tests["env"]["PROVISA_UNIT_SHARD"] == "${{ matrix.shard }}/${{ strategy.job-total }}"
     # A failing test fails the shard, and what ran still becomes the shard's part of the map.
@@ -2856,6 +2857,37 @@ def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shar
     (upload,) = [s for s in shard["steps"] if str(s.get("uses", "")).startswith("actions/upload-")]
     assert upload["if"] == "${{ !cancelled() }}"
     assert upload["with"]["name"] == "coverage-map-part-${{ matrix.shard }}"
+
+
+def _import_coverage_map_plugin(core: str | None) -> subprocess.CompletedProcess:
+    """Import the plugin in its own interpreter: it changes coverage.py's Collector for good."""
+    env = {k: v for k, v in os.environ.items() if k != "COVERAGE_CORE"}
+    env["PYTHONPATH"] = str(REPO / "scripts" / "ci")
+    if core is not None:
+        env["COVERAGE_CORE"] = core
+    code = (
+        "import threading, coverage_map_plugin\n"
+        "from coverage.collector import Collector\n"
+        "lock = threading.Lock(); lock.acquire()\n"
+        "class C: data_lock = lock\n"
+        "Collector.lock_data(C())  # a held lock would block here\n"
+        "print('no lock taken')\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_the_map_run_drops_coverages_data_lock_for_the_c_tracer():
+    ran = _import_coverage_map_plugin(None)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == "no lock taken"
+
+
+def test_the_map_run_refuses_a_coverage_core_other_than_the_c_tracer():
+    ran = _import_coverage_map_plugin("pytrace")
+    assert ran.returncode != 0
+    assert "the data lock is dropped only for the C tracer" in ran.stderr
 
 
 def test_the_unit_tests_run_takes_no_coverage():
