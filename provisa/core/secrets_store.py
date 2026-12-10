@@ -534,6 +534,24 @@ async def bound_to_request_org():
         yield
 
 
+async def put_in_request_org(  # REQ-2267
+    name: str, value: str, *, description: str, actor: str | None = None
+) -> str:
+    """``value`` stored under ``name`` in the org vault (``ORG_OWNER``) of the org running this
+    request (REQ-1580), and the reference that names it (``${secret:NAME}``). A rewrite is a
+    rotation (:func:`put`)."""
+    if _request_org is None:
+        raise RuntimeError(
+            "No request-org resolver is installed, so no org vault can be written here. "
+            "The API layer installs it at import (provisa.api.app)."
+        )
+    admin_db, org_id = _request_org()
+    await put(
+        admin_db, org_id, name, value, owner_id=ORG_OWNER, description=description, actor=actor
+    )
+    return f"${{secret:{name}}}"
+
+
 async def resolved_credential(value: str) -> str:
     """A credential as entered: itself, or what its ``${env:...}``/``${secret:...}`` reference
     names (a vault reference resolves in the requesting org's vault)."""
