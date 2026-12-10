@@ -233,6 +233,60 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  # ---- The competitor comparison (REQ-2396): profile competitors ----
+  # Hasura v2 Community Edition and PostGraphile v5, each in its own container against the SAME
+  # bench PostgreSQL database Provisa reads (provisa_bench), each serving orders and order_items
+  # and their one relationship under its own default naming. bench/competitor_check.py applies
+  # Hasura's metadata (bench/competitors/hasura/metadata.json) and checks that every GraphQL form
+  # returns the same rows on all three. Response caching and telemetry are off in both.
+  hasura:
+    profiles: [competitors]
+    image: hasura/graphql-engine:v2.51.9
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      # Its metadata (hdb_catalog) lives in the bench database too: one database, as the product
+      # is installed against an existing one.
+      HASURA_GRAPHQL_DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "false"
+      HASURA_GRAPHQL_DEV_MODE: "false"
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: "false"
+      HASURA_GRAPHQL_ENABLED_LOG_TYPES: startup
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_HASURA_PORT:-28181}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+  postgraphile:
+    profiles: [competitors]
+    image: provisa-perf-postgraphile:5.2.2
+    build:
+      context: bench/competitors/postgraphile
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_POSTGRAPHILE_PORT:-25678}:5678"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://127.0.0.1:5678/graphql || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
   seeder:
     build:
       context: .
