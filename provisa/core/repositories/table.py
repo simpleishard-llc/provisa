@@ -1446,6 +1446,21 @@ async def update_values(  # REQ-1919, REQ-2308
     return int(result.rowcount or 0)
 
 
+async def claim_source_tags(conn: "Connection", table_id: int) -> bool:  # REQ-1375, REQ-2308
+    """Mark the registered table ``table_id`` as given its source's tags
+    (``registered_tables.source_tags_applied``) if it was not yet. True: this call claimed it, so
+    the caller applies them; False: they were applied already (or there is no such table)."""
+    result = await conn.execute_core(
+        update(registered_tables)
+        .where(
+            registered_tables.c.id == table_id,
+            registered_tables.c.source_tags_applied.is_(False),
+        )
+        .values(source_tags_applied=True)
+    )
+    return bool(result.rowcount)
+
+
 async def set_clusters(  # REQ-1919, REQ-2308
     conn: "Connection", clusters: dict[int, tuple[Any, Any, Any]]
 ) -> None:
