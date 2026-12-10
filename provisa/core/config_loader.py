@@ -695,6 +695,90 @@ def _validate_seeded_sources(config: ProvisaConfig) -> None:  # REQ-2251
             raise ValueError(f"source {src.id!r}: {refusal}")
 
 
+_LOCAL_MACHINE = "local machine"
+_LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _host_identities(host: str | None) -> frozenset[str]:  # REQ-2387
+    """What ``host`` names, as this process reaches it: the local machine for a loopback name or
+    address, a socket directory, or no host (libpq's local socket); otherwise the name itself and
+    every address it resolves to here, so a compose service name, its container name and its
+    address are one host."""
+    import ipaddress
+    import socket
+
+    name = (host or "").strip().strip("[]").lower()
+    if not name or name.startswith("/") or name in _LOOPBACK_NAMES:
+        return frozenset({_LOCAL_MACHINE})
+    identities = {name}
+    try:
+        infos = socket.getaddrinfo(name, None)
+    except socket.gaierror:
+        # REQ-2387: a name this process cannot resolve reaches no address from here, so it is
+        # compared by name alone; the source's own connection reports it as unreachable.
+        infos = []
+    for info in infos:
+        address = str(info[4][0])
+        identities.add(_LOCAL_MACHINE if ipaddress.ip_address(address).is_loopback else address)
+    return frozenset(identities)
+
+
+def control_plane_login() -> tuple[str | None, int, str | None, str | None]:  # REQ-2387
+    """(host, port, database, login) of this process's control-plane database."""
+    from provisa.core.config_location import config_path_str
+
+    host, port, database, user, _ = load_control_plane(config_path_str()).tenant_parts()
+    return host, port, database, user
+
+
+def control_plane_source_refusal(  # REQ-2387
+    plane: tuple[str | None, int, str | None, str | None],
+    source_id: str,
+    source_type: str,
+    host: str,
+    port: int,
+    database: str,
+    username: str,
+) -> str | None:
+    """The refusal of a PostgreSQL source that connects to the control plane's own database
+    (``plane``, :func:`control_plane_login`) as the control plane's login, or None. ``host``,
+    ``database`` and ``username`` may be references; they are resolved here, as the source's
+    connection resolves them."""
+    if source_type != "postgresql":
+        return None
+    cp_host, cp_port, cp_database, cp_user = plane
+    if (
+        port != cp_port
+        or resolve_secrets(database) != cp_database
+        or resolve_secrets(username) != cp_user
+    ):
+        return None
+    if not _host_identities(resolve_secrets(host)) & _host_identities(cp_host):
+        return None
+    return (
+        f"source {source_id!r} connects to the control plane's own database ({cp_database!r} on "
+        f"port {cp_port}) as the control plane's login {cp_user!r}; give the source its own "
+        "database or its own login"
+    )
+
+
+def _validate_control_plane_sources(config: ProvisaConfig) -> None:  # REQ-2387
+    """No PostgreSQL source the configuration declares is the control plane's database reached
+    with the control plane's login."""
+    postgresql = [src for src in config.sources if src.type.value == "postgresql"]
+    if not postgresql:
+        return
+    plane = control_plane_login()
+    for src in postgresql:
+        # The host, database and login are resolved by the check, as the source's connection
+        # resolves them (resolved_source); its other references are not read here.
+        refusal = control_plane_source_refusal(
+            plane, src.id, src.type.value, src.host, src.port, src.database, src.username
+        )
+        if refusal is not None:
+            raise ValueError(refusal)
+
+
 def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-1683
     """A neo4j source names host, port and database; a sparql source's host is its endpoint URL;
     a table under either carries the query it runs, and no other table carries one."""
@@ -1965,6 +2049,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_probe_type(config)
     _validate_watermark_columns(config)
     _validate_seeded_sources(config)
+    _validate_control_plane_sources(config)
     _validate_neo4j_sources(config)
     _validate_table_arguments(config)
     _validate_read_names(config)  # REQ-1986
