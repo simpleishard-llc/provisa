@@ -110,7 +110,9 @@ def _config_file(tmp_path, code_dir) -> str:
 
 
 async def _state(db) -> tuple[dict, bool]:
-    """The table's tag assignments ((object type, column, tag) -> origin) and its claim mark."""
+    """The table's source-supplied tag assignments ((object type, column, tag) -> origin) and its
+    claim mark. Model-origin first-registration tags (REQ-2141, e.g. identifier on ``name``) are
+    another origin's and are not under test here."""
     async with db.acquire() as conn:
         table_id, applied = (
             await conn.execute_core(
@@ -127,7 +129,10 @@ async def _state(db) -> tuple[dict, bool]:
                     tag_assignments.c.column_name,
                     tag_assignments.c.base_tag_id,
                     tag_assignments.c.tag_origin,
-                ).where(tag_assignments.c.table_id == table_id)
+                ).where(
+                    tag_assignments.c.table_id == table_id,
+                    tag_assignments.c.tag_origin == SOURCE,
+                )
             )
         ).fetchall()
     return {(r.object_type, r.column_name, r.base_tag_id): r.tag_origin for r in rows}, applied
