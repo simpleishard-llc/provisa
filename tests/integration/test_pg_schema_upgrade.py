@@ -769,6 +769,7 @@ _CONSTRAINT_TABLES = (
     "catalog_bindings",
     "live_query_state",
     "relationships",
+    "replica_state",
     "scheduled_triggers",
     "tags",
 )
@@ -809,6 +810,10 @@ ALTER TABLE scheduled_triggers ADD CONSTRAINT scheduled_triggers_kind_fields CHE
     OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))
 );
 ALTER TABLE scheduled_triggers ALTER COLUMN cron SET NOT NULL;
+
+ALTER TABLE replica_state DROP CONSTRAINT replica_state_pkey;
+ALTER TABLE replica_state ADD CONSTRAINT replica_state_pkey
+    PRIMARY KEY (source_id, schema_name, table_name);
 """
 
 
