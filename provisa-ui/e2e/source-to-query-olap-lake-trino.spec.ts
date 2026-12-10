@@ -106,12 +106,14 @@ function provision(cmd: "up" | "down", names: string[], env: Record<string, stri
  * register_source() creates a real Trino catalog and schema enumeration succeeds — the same
  * technique splunk-connector.spec.ts uses, for the identical reason (these connectors have no
  * DuckDB-reachable path at all). `**` (not `*`) is required: Playwright compiles a single star to
- * a pattern that stops at the first `/`, which never matches `/admin/graphql`. */
+ * a pattern that stops at the first `/`, which never matches `/admin/graphql`. `fallback`, not
+ * `continue`: runSqlOnPage reads /data/sql answers through its own context route (answersTo,
+ * response-body.ts), which must fetch the rewritten URL; `continue` would end the chain before it. */
 async function routeToTrinoBackend(page: Page): Promise<void> {
   for (const prefix of ["/admin", "/data", "/query", "/health"]) {
-    await page.route(`${UI_URL}${prefix}**`, (route) => {
-      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
-    });
+    await page.route(`${UI_URL}${prefix}**`, (route) =>
+      route.fallback({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) }),
+    );
   }
 }
 
