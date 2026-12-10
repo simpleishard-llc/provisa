@@ -69902,7 +69902,11 @@
     them: jsonb containment, key and path tests, array contains and overlap, range overlap and containment,
     full-text match, inet and cidr containment, interval and timestamp arithmetic in filters. Each such query is
     graded exact, wrong rows, or not expressible. (Amended 2026-12-10 by the maintainer: every PostgreSQL type,
-    represented faithfully, and special types queried correctly.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
+    represented faithfully, and special types queried correctly.) A fourth server, Apollo Server 5 with resolvers over Prisma
+    (schema introspected from the bench database with prisma db pull; nested forms load relations through Prisma
+    so they issue no per-row queries), is a hand-written-resolver baseline for speed. It is reported apart from
+    the three products that generate their API, labelled Apollo Server + Prisma, and its type fidelity is graded
+    as that stack''s. (Amended 2026-12-10 by the maintainer: Apollo for speed comparison through an ORM.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
     permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
     client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
     split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
