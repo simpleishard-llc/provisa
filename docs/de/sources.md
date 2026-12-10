@@ -8,9 +8,9 @@ Jede Abfrage läuft am Ende über die Federation-Engine, und genau das lässt je
 | --- | --- | --- | --- |
 | **Direktfähig** | Ja | Ja | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
 | **Nur Federation** | Nein | Ja | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-gestützt) |
-| **Direktlesen (Replikat)** | Ja | Ja | Snowflake, Databricks, ClickHouse — Treiber liest Daten und landet ein Replikat; Abfragen laufen gegen das Replikat in der aktiven Engine |
-| **Direkt (kein quellenübergreifender Connector)** | Ja | Nein | Athena — Einzelquellen-Anweisungen laufen vollständig in Athena; quellenübergreifende Joins landen ein vollständiges Replikat |
-| **Materialisieren → Federation** | Nein | Nein | REST/OpenAPI, Remote-GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (Push-Empfänger), GovData, SharePoint, Salesforce, ServiceNow, Cloud-Inventar, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365 |
+| **Direktlesen (Replikat)** | Ja | Ja | Snowflake, Databricks, ClickHouse. Der Treiber liest Daten und landet ein Replikat; Abfragen laufen gegen das Replikat in der aktiven Engine |
+| **Direkt (kein quellenübergreifender Connector)** | Ja | Nein | Athena. Einzelquellen-Anweisungen laufen vollständig in Athena; quellenübergreifende Joins landen ein vollständiges Replikat |
+| **Materialisieren → Federation** | Nein | Nein | REST/OpenAPI, Remote-GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (Push-Empfänger), GovData, SharePoint, Salesforce, ServiceNow, Cloud-Inventar, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 **Direktfähige** Quellen beantworten eine Abfrage, die nur sie betrifft, über ihren eigenen Treiber, in unter 100 ms und ohne Umweg über die Federation-Engine. Ihren vollen Connector behalten sie, also joinen sie über die Engine weiterhin mit anderen Quellen.
 
@@ -46,8 +46,8 @@ Provisa registriert **85** Quelltypen, die das Sources-Formular anbietet. Die fo
 | 80 | [GovData](#govdata) | `govdata` |
 | 81–82 | [Data-Quality-Checker](#data-quality-checkers) | `soda`, `great_expectations` |
 | 83 | [Data-Profiler](#data-profiler) | `data_profiler` |
-| 84 | [Kaggle-Datasets](#kaggle-datasets) | Kaggle (über das Sources-Formular bereitgestellt; registriert als `files`-Quelle — siehe [Kaggle-Datasets](#kaggle-datasets)) |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia (registriert als `files`-Quelle, die die benannten Seiten crawlt — siehe [Wikipedia](#wikipedia)) |
+| 84 | [Kaggle-Datasets](#kaggle-datasets) | Kaggle (über das Sources-Formular bereitgestellt; registriert als `files`-Quelle; siehe [Kaggle-Datasets](#kaggle-datasets)) |
+| 85 | [Wikipedia](#wikipedia) | Wikipedia (registriert als `files`-Quelle, die die benannten Seiten crawlt; siehe [Wikipedia](#wikipedia)) |
 
 Referenz für jeden Quelltyp, den Provisa unterstützt. „Direkter Treiber" bedeutet, dass Einzelquellen-Abfragen nativ gegen die Quelle ausgeführt werden (unter 100 ms). „Connector-Name" ist der föderierte Connector, der verwendet wird, wenn die Quelle an Mehrquellen-JOINs teilnimmt.
 
@@ -70,10 +70,15 @@ Referenz für jeden Quelltyp, den Provisa unterstützt. „Direkter Treiber" bed
 | `airport` | — | — (DuckDB-Erweiterung) | — | Nein |
 | `saphana` | SQLAlchemy (`hana+hdbcli`) | — | — | Nein |
 | `hiveserver2` | impyla (HiveServer2 über Thrift) | — | hive | Nein |
+| `jdbc` | SQLAlchemy, unter der eigenen URL der Quelle | — | pro Quelle gewählt | Nein |
 
 Wire-kompatible Datenbanken nutzen den JDBC-Treiber, den nativen Async-Treiber und den Dialekt eines Basisprotokolls mit. CockroachDB, YugabyteDB und Greenplum laufen über das PostgreSQL-Protokoll, TiDB über das MySQL-Protokoll. Sie brauchen nur Registry-Einträge und keinen neuen Connector-Code.
 
 `firebird` (Firebird 3/4/5) und `airport` (Arrow-Flight-Server) sind registrierte Quelltypen, die DuckDB-Community-Erweiterungen an Ort und Stelle erreichen, wenn DuckDB die aktive Engine ist. Sie haben weder einen direkten Treiber noch einen föderierten Connector.
+
+#### `oracle`
+
+Oracle-Ergebnisse werden als Arrow über python-oracledb gelesen (Version 26.1 oder neuer ist erforderlich). Spaltentypen, für die python-oracledb keine Arrow-Form hat, werden in der Datenbank umgewandelt: `ROWID` und `UROWID` werden als Text gelesen, `JSON` als json und `XMLTYPE` als Text. Spalten vom Typ Object, BFILE und verschachtelter Cursor werden namentlich abgelehnt. Um eine abgelehnte Spalte zu lesen, wählen Sie sie umgewandelt in einen Typ aus, den sie liest (zum Beispiel ihren Text).
 
 #### `saphana`
 
@@ -82,6 +87,36 @@ SAP HANA wird über einen eigenen Treiber gelesen und in den Store der aktiven E
 #### `hiveserver2`
 
 Ein HiveServer2-Endpunkt, direkt über Thrift gelesen, für ein Hive-Deployment, in dem nur dieser Endpunkt erreichbar ist. Er ist von `hive` und `hive_s3` zu unterscheiden, die die Dateien und den Metastore des Warehouse lesen und nie über HiveServer2 laufen. Zeilen werden über den Endpunkt gelesen und in den Store der aktiven Engine repliziert. Das Formular verlangt Host, Port (Standard 10000), Benutzername, Passwort und Datenbank; `federation_hints.auth_mechanism` wählt die Authentifizierung (Standard `PLAIN`, zum Beispiel `GSSAPI` für Kerberos).
+
+#### `jdbc`
+
+Eine Datenbank ohne eigenen benannten Quelltyp, erreicht über jeden SQLAlchemy-Dialekt, den Provisa mitliefert. Die Quelle nimmt drei Einstellungen, die in `federation_hints` stehen:
+
+- `url`: die Verbindungs-URL. Ihr Schema benennt den SQLAlchemy-Dialekt und den Treiber, wie in `postgresql+psycopg2://db.example.com:5432/sales` oder `mssql+pyodbc://host:1433/db?driver=ODBC+Driver+18+for+SQL+Server`. Die URL enthält kein Passwort. Benutzername und Passwort stehen in den eigenen Feldern der Quelle, wo eine Referenz `${secret:NAME}` funktioniert wie bei jeder Quelle. Ein Schema, dessen Paket nicht installiert ist, lässt die Verbindung scheitern und nennt das fehlende Paket.
+- `sql_dialect`: der SQL-Dialekt, den Provisa für die Quelle schreibt. Es ist einer der Dialekte von SQLGlot oder `ansi` für das generische SQL von SQLGlot. Er ist unabhängig von der URL, sodass eine Datenbank, die Postgres am nächsten kommt, hinter jedem Treiber als `postgres` geschrieben werden kann.
+- `capabilities.<engine>`: die für die Quelle auf dieser Engine eingeschalteten Fähigkeiten, als kommagetrennte Liste aus `attach`, `predicate`, `join`, `aggregate` und `key_range`. Jede ist aus, bis sie gesetzt wird, und jede gilt pro Engine. Nach einem Engine-Wechsel ist für die neue Engine nichts eingeschaltet, bis es dort gesetzt wird. Function-Pushdown wird nicht angeboten. `attach` ist für eine URL, deren Schema einen eingebauten Quelltyp benennt (`postgresql`, `mysql`, `mariadb`, `mssql`, `oracle`, `sqlite`, `duckdb`, `clickhouse`, `snowflake` und die anderen eingebauten Typen mit einem SQLAlchemy-Schema). Eingeschaltet, wird die Quelle so angebunden, wie es dieser eingebaute Typ auf der aktiven Engine tut, über das eigene Attach dieses Typs, an Host, Port, Datenbank und Benutzer, die die URL nennt. Hat die aktive Engine kein Attach für diesen Typ, werden stattdessen die Zeilen der Quelle in ihren Store repliziert. Die Attach-Prüfung von Detect meldet, was zutrifft.
+
+Eine SQLite- oder DuckDB-Datei wird durch ihren Pfad benannt, geschrieben mit den Tokens der Organisation: `sqlite:///{files}/shop.db` oder `duckdb:///{org}/shop.duckdb`. Die Datei wird dort geöffnet, wo das Token aufgelöst wird, und ein Pfad, der den Ordner der Organisation verlässt, wird unter Nennung des Pfads abgelehnt. Auf einem Server mit vielen Organisationen ist dies die einzige erlaubte Datei-URL. Eine URL, die eine andere Datei nennt, wird abgelehnt, und eine DuckDB-Datei wird mit ausgeschaltetem externen Zugriff von DuckDB geöffnet.
+
+Provisa sendet nie eine Anweisung ganz an eine JDBC-Quelle. Ihre Tabellen werden auf ihrer Untergrenze gelesen, und die Engine führt den Rest der Anweisung aus. Eine kleine Tabelle kann stattdessen mit ihrer Replicate-Einstellung ganz repliziert werden und joint dann wie jede andere gelandete Tabelle. Register Table bietet jede Spalte als optionalen Parameter der Art `column_value` an, benannt `_nf_<column>`: ein Wert für eine echte Spalte, per Gleichheit angegeben, der den Lesevorgang auf die Zeilen mit diesem Wert einengt. Ein Steward kann einen Parameter zur Pflicht machen. Eine Abfrage, die einen Pflichtparameter weglässt, wird unter Nennung der Tabelle und des Parameters abgelehnt, bevor etwas an die Quelle gesendet wird. In SQL gibt eine Abfrage einen Parameter als WHERE-Bedingung auf `_nf_<column>` an, in GraphQL als Argument. Die Untergrenze liest die Tabelle mit einem SELECT ihrer Spalten, mit einem Gleichheitsfilter für jeden angegebenen Parameter. Es wird im SQL-Dialekt der Quelle geschrieben, und die Werte werden gebunden statt in den Text geschrieben. Die Zeilen landen für diese Menge von Argumenten. Setzt allein die Anweisung ein Zeilenlimit, zieht der Lesevorgang den Cursor in Batches und hört auf, sobald er genug Zeilen hat.
+
+Eine JDBC-Quelle kann auch den eigenen JDBC-Treiber eines Kunden ausführen. Geben Sie eine `jdbc:`-URL plus zwei weitere Einstellungen an: `jdbc_driver_jar`, die Jar-Datei des Treibers (ein Pfad `{files}/...` funktioniert), und `jdbc_driver_class`, den Klassennamen des Treibers. Provisa öffnet diesen Treiber direkt in der eigenen JVM über JPype, ohne Calcite. Der SQL-Dialekt, die Capability-Einstellungen und Detect funktionieren wie bei einer SQLAlchemy-URL. Eine `jdbc:`-URL hat kein Engine-Attach, daher bietet das Formular keines an. Die Jar eines Kunden läuft als Code in der JVM von Provisa, daher ist diese Option nur für selbst gehostete Installationen. Ein Server mit vielen Organisationen lehnt sie unter Nennung des Grundes ab, ebenso eine Sandbox-Organisation.
+
+**Im Sources-Formular.** Das erste Feld einer JDBC-Quelle ist **Driver**. Wählen Sie einen der Standardtreiber, die Provisa mitliefert, jeweils nach seiner Datenbank benannt, oder **Your own JDBC driver (jar)**. Ein Standardtreiber fragt nach Host, Port und Datenbank oder, bei SQLite und DuckDB, nach einer Datenbankdatei (geschrieben `{files}/…` für eine im Dateibereich der Organisation). Das Formular baut die URL daraus. Ihr eigener Treiber fragt nach der **JDBC URL** (ohne Passwort darin), der **Driver class** und der **JDBC driver jar**, die Sie von Ihrem Rechner in den Dateibereich der Organisation hochladen. Ein Server, der keinen Kundentreiber ausführt, lehnt die Jar namentlich ab. Wählen Sie dann den **SQL dialect** und drücken Sie **Detect**, sobald die Felder des Treibers ausgefüllt sind. Die Capability-Kontrollkästchen (**Live attach**, **Filter pushdown**, **Join pushdown**, **Aggregate pushdown**, **Key-range pushdown**) gelten für die aktive Engine, die das Formular Sie nicht benennen lässt. **Live attach** erscheint nur, wenn die aktive Engine den Datenbanktyp dieses Treibers anbinden kann.
+
+Für eine Organisation, deren Quellen an öffentliche Adressen gebunden sind (eine Sandbox oder auf einem Server mit vielen Organisationen jede Organisation außer der des Deployments selbst), darf die URL nur diese Treiberoptionen tragen:
+
+| Dialekt | Erlaubte Optionen |
+| ------- | --------------- |
+| `postgresql` | `sslmode`, `connect_timeout`, `application_name`, `target_session_attrs` |
+| `mysql` | `ssl_mode`, `connect_timeout`, `charset` |
+| `mssql` | `driver`, `Encrypt`, `TrustServerCertificate` |
+
+Jede andere Option wird namentlich abgelehnt. Das umfasst Optionen, die einen anderen Host, eine Datei, einen Dienst, einen Init-Befehl oder das Laden einer lokalen Datei nennen. Ein selbst gehosteter Server und die eigene Organisation des Deployments können jede Option übergeben, die ihr Treiber akzeptiert.
+
+Detect ist eine Schaltfläche im Formular. Es führt schreibgeschützte Prüfungen gegen die Verbindung aus, die das Formular beschreibt, auf der aktiven Engine, geschrieben im SQL-Dialekt der Quelle über Zeilen, die die Anweisung selbst erzeugt. Es hakt die bestandenen Fähigkeiten ab und zeigt für die gescheiterten den eigenen Fehler der Quelle. Nichts wird gespeichert, bevor das Formular gespeichert ist. Drücken Sie nach einer Änderung von URL oder Dialekt erneut Detect.
+
+Der Host einer Netzwerk-URL wird wie der Host jeder anderen Quelle geprüft (Egress-Regeln für Sandbox und mehrere Organisationen), und die Verbindung wird an der Adresse hergestellt, die geprüft wurde, auch bei einer Sandbox. Beim Verbinden wird nichts gegen die Datenbank geprüft. Register Table listet die Schemas, Tabellen und Spalten, die der eigene SQLAlchemy-Dialekt der Quelle meldet.
 
 ### Cloud-Data-Warehouses
 
@@ -204,7 +239,7 @@ Diese Quelltypen gibt es nur über die Federation. Sie haben weder einen direkte
 
 ### Qdrant
 
-`qdrant` wird vom eigenen Client von Qdrant gelesen und geschrieben, `qdrant-client`. Qdrant ist **nur live**: eine Eigenschaft des Quelltyps, keine Einstellung. Antworten gibt es mit seinem Vektorindex und seiner Query API, und kein Replikat kann dasselbe beantworten; seine Tabellen werden daher nie repliziert. Für eine Qdrant-Quelle oder ihre Tabellen gibt es keine Replicate-Auswahl; ein `replicate`-Wert oder `row_materialize` darauf wird abgelehnt.
+`qdrant` wird vom eigenen Client von Qdrant gelesen und geschrieben, `qdrant-client`. Qdrant ist **nur live**. Das ist eine Eigenschaft des Quelltyps, sodass keine Einstellung sie ändert. Antworten gibt es mit seinem Vektorindex und seiner Query API, und kein Replikat kann dasselbe beantworten; seine Tabellen werden daher nie repliziert. Für eine Qdrant-Quelle oder ihre Tabellen gibt es keine Replicate-Auswahl; ein `replicate`-Wert oder `row_materialize` darauf wird abgelehnt.
 
 **Verbindung.** `host` ist die URL der Instanz mit Port (`https://<cluster>.cloud.qdrant.io:6333` oder ein selbst gehostetes `http://qdrant:6333`); `password` ist ihr API-Schlüssel, eine Secret-Referenz, die beim Lesen der Quelle aufgelöst wird, leer bei einer Instanz ohne Schlüssel. `federation_hints.prefer_grpc: true` liest über den gRPC-Port von Qdrant statt über REST. Die Quelle hat ein Schema, `default`.
 
@@ -267,8 +302,8 @@ Nach den Wörtern jeder Zeile wird gesucht, wobei die Punkte ihres eigenen Sonet
 | Quelltyp | Mechanismus | Mutations |
 | ------------ | ----------- | ----------- |
 | `kafka` | Föderierter Kafka-Connector; Schema über Confluent Schema Registry (Avro, Protobuf, JSON Schema), manuelle Definition oder Stichproben-Inferenz | Nein; die Live-Ausgabe einer Tabelle veröffentlicht nach Kafka |
-| `websocket` | Externer WebSocket-Feed — verbinden, abonnieren, Ereignisse empfangen; Ergebnisse materialisiert | Nein |
-| `rss` | RSS-2.0-/Atom-Feed — pollen, Watermark nach pubDate/updated; Ergebnisse materialisiert | Nein |
+| `websocket` | Externer WebSocket-Feed: verbinden, abonnieren, Ereignisse empfangen; Ergebnisse materialisiert | Nein |
+| `rss` | RSS-2.0-/Atom-Feed: pollen, Watermark nach pubDate/updated; Ergebnisse materialisiert | Nein |
 
 **Kafka auf den gehosteten Engines.** Auf den bereitgestellten Engines der gehosteten Plattform muss eine Kafka-Quelle eine Schema-Registry nennen (`schema_registry_url`). Eine Quelle, deren Topic-Spalten nur das Modell deklariert, wird beim Speichern oder Anwenden mit Namen abgelehnt (HTTP 422, `sources.kafka_needs_schema_registry`), da ihre Tabellenbeschreibungen ein Verzeichnis bräuchten, das der laufenden Engine nicht gegeben werden kann. SASL-Zugangsdaten erreichen diese Engines im Speicher (siehe [Sicherheit](security.md#the-federation-engine-trino)).
 
@@ -326,7 +361,7 @@ Ein Pfad mit einem anderen Schema (etwa `ftp://`) wird abgelehnt: "DuckDB reads 
 - **Pfade auf dem Server.** Ein Serverpfad muss eine Datei unter einem Verzeichnis sein, das in der Einstellung `sources.download_roots` (Umgebung `PROVISA_SOURCES_DOWNLOAD_ROOTS`) aufgeführt ist, nachdem seine Symlinks aufgelöst wurden. Standardmäßig ist keines aufgeführt. Ein Pfad außerhalb davon wird mit Namen abgelehnt, und nichts wird kopiert.
 - **Viele Organisationen.** Auf einem Server mit vielen Organisationen (`multitenancy: true`) wird ein Serverpfad mit Namen abgelehnt, was immer die Einstellung enthält, und nur `https://` und `s3://` werden angeboten. Eine Adresse, deren Host sich im eigenen Netzwerk des Servers auflöst (privat, Loopback oder Link-Local), wird ebenfalls mit Namen abgelehnt, bei jeder Weiterleitung.
 - **Ihre Tabelle, als Entwurf.** Beim Anlegen der Quelle bietet das Formular an, ihre Tabelle sofort als Entwurf einzurichten, in der Domäne Ihrer Wahl. Die Tabelle wird nach der Quelle benannt und aus der Datei typisiert, wie Register Table es vorschlagen würde, und sie bleibt außer Betrieb, bis ein Steward sie aus dem Entwurf nimmt. Die Option ist standardmäßig aktiv.
-- **Über Polly.** Geben Sie Polly einen vollständig aufgelösten Pfad zu einer einzelnen CSV- oder Parquet-Datei, und sie schlägt die Quelle mit Download und Entwurfstabelle vor und legt sie an, sobald Sie bestätigen. Ein Verzeichnis, ein Glob oder mehrere Dateien werden stattdessen zu einer Dateiquelle.
+- **Über Polly.** Geben Sie Polly einen vollständig aufgelösten Pfad zu einer einzelnen CSV- oder Parquet-Datei, und es schlägt die Quelle mit Download und Entwurfstabelle vor und legt sie an, sobald Sie bestätigen. Ein Verzeichnis, ein Glob oder mehrere Dateien werden stattdessen zu einer Dateiquelle.
 
 **Schreiboperationen auf eine lokale SQLite- oder DuckDB-Datei, und Sperren.** Eine Schreiboperation nimmt die Sperre der Datei und wartet nie darauf. Hält ein anderer Prozess oder Knoten die Datei, wird die Schreiboperation abgelehnt, unter Nennung der Quelle und der Tatsache, dass ihre Datei gesperrt ist.
 
@@ -341,7 +376,7 @@ Ein ohne Verschlüsselung gemeinsam genutzter Ordner muss mit Sperren gemountet 
 
 | Formate | Transporte |
 | --- | --- |
-| CSV, TSV, JSON, YAML, Excel (XLS/XLSX), Parquet, Arrow und in Tabellen konvertierte Dokumente — HTML, Markdown, DOCX, PPTX | Lokales Dateisystem, HTTP(S), `s3://`, `hdfs://`, `ftp://`/`ftps://`, `sftp://`, `iceberg://`, SharePoint (REST und Microsoft Graph) |
+| CSV, TSV, JSON, YAML, Excel (XLS/XLSX), Parquet, Arrow und in Tabellen konvertierte Dokumente (HTML, Markdown, DOCX, PPTX) | Lokales Dateisystem, HTTP(S), `s3://`, `hdfs://`, `ftp://`/`ftps://`, `sftp://`, `iceberg://`, SharePoint (REST und Microsoft Graph) |
 
 ```yaml
 - id: sales_files
@@ -350,6 +385,40 @@ Ein ohne Verschlüsselung gemeinsam genutzter Ordner muss mit Sperren gemountet 
 ```
 
 Jede `files`-Quelle kann in ihrem Mapping auch ein `crawl` deklarieren, mit denselben Einstellungen, die unter [Wikipedia](#wikipedia) aufgeführt sind: Die Quelle liest dann zuerst Webseiten und landet jede HTML-Datentabelle und jede verlinkte Datendatei in ihrem Verzeichnis als Tabelle.
+
+#### Excel-Arbeitsmappen {: #excel-workbooks }
+
+Ein Blatt kann mehrere Tabellen enthalten. Der Reader nimmt zuerst die eigenen Excel-Tabellen der Arbeitsmappe (**Format as Table**) und benannte Bereiche. Dann durchsucht er den Rest jedes Blatts nach Zellblöcken: Zwei leere Zeilen beenden eine Tabelle, und zwei leere Spalten trennen nebeneinanderliegende Tabellen. Innerhalb jedes Blocks findet er eine Titelzeile, Kopfzeilen und Datenzeilen. Eine Tabelle heißt `<file>__<sheet>`, gefolgt von `_<title>`, wenn über ihr eine Titelzeile steht.
+
+Wird eine Arbeitsmappe falsch gelesen, geben Sie der Quelle Hinweise unter **Excel tables** in ihrem Formular. Jeder Hinweis zeigt Auto-detect, bis Sie ihm eine Zahl geben.
+
+| Hinweis | Was er festlegt | Auto |
+| --- | --- | --- |
+| Header rows | Die genaue Anzahl der Kopfzeilen | erkannt |
+| Most header rows | Die meisten Zeilen, die als Kopfzeilen gelesen werden | 3 |
+| Blank rows between tables | Wie viele leere Zeilen hintereinander eine Tabelle beenden | 2 |
+| Blank columns between tables | Wie viele leere Spalten hintereinander Tabellen trennen | 2 |
+| Fewest columns | Die wenigsten Spalten, die eine Tabelle hat | 2 |
+| Fewest data rows | Die wenigsten Datenzeilen, die eine Tabelle hat | 1 |
+| Range | Die genauen Zellen einer Tabelle, etwa `Sheet1!A3:F200` | keiner |
+
+Ein Hinweis oben gilt für jede Arbeitsmappe der Quelle. Unter **For one workbook or table** können Sie einen für eine einzelne Arbeitsmappe nach ihrem Dateinamen oder für eine einzelne Tabelle nach ihrem Namen setzen; dieser Hinweis hat Vorrang vor dem oberen. Die Hinweise für leere Zeilen und leere Spalten gelten für eine Arbeitsmappe, und ein Bereich gilt für eine Tabelle, die den Namen annimmt, den Sie ihr geben. In der Konfiguration sind die Hinweise das `mapping.excel_hints` der Quelle:
+
+```yaml
+- id: books
+  type: files
+  path: /data/books/**
+  mapping:
+    excel_hints:
+      max_header_rows: 1
+      workbooks:
+        watch_list.xlsx: {column_gap: 1}
+      tables:
+        report__totals: {range: "summary!H3:K20", header_rows: 2}
+```
+
+Ein Hinweis, den der Reader nicht annimmt, wird beim Speichern der Quelle abgelehnt, und die Meldung nennt ihn.
+
 
 Auf der DuckDB-Engine wird `files` nativ gelesen, mit einer `read_csv_auto`-Scanner-View pro `<table>.csv` unter dem aufgelösten Verzeichnis. Auf einer Engine ohne eigenen `files`-Connector landen die Zeilen über denselben mit dem Connector gebündelten Calcite-pgwire-Server (`pgwire-file`), den auch sharepoint und splunk nutzen. Siehe [Enterprise-SaaS-Connectors](#enterprise-saas-connectors) unten.
 
@@ -472,7 +541,7 @@ Registrieren Sie dann die gewünschten Tabellen auf dem normalen Register-Table-
 
 #### Wikipedia {: #wikipedia }
 
-Wikipedia crawlt die Seiten, die Sie benennen. Jede Datentabelle einer Seite und jede verlinkte CSV-, TSV-, Excel-, JSON- oder Parquet-Datei wird zu einer Tabelle der Quelle. Wie Kaggle registriert es sich als `files`-Quelle mit einem `crawl` in ihrem Mapping. Das Hinzufügen registriert nichts: Ein Steward registriert die gewünschten Tabellen über den normalen Register-Table-Bildschirm.
+Wikipedia crawlt die Seiten, die Sie benennen. Jede Datentabelle einer Seite und jede verlinkte CSV-, TSV-, Excel-, JSON- oder Parquet-Datei wird zu einer Tabelle der Quelle. Wie Kaggle registriert es sich als `files`-Quelle mit einem `crawl` in ihrem Mapping. Das Hinzufügen registriert nichts. Ein Steward registriert die gewünschten Tabellen über den normalen Register-Table-Bildschirm.
 
 **Einrichtungsfelder.**
 
@@ -489,7 +558,7 @@ Wikipedia crawlt die Seiten, die Sie benennen. Jede Datentabelle einer Seite und
 
 Provisa kennt die Überschrift „See also" dieser Ausgaben: `en`, `de`, `es`, `it`, `pt`, `nl`, `pl`, `sv`, `ja`, `zh`, `ru`. Bei jeder anderen Ausgabe fragt das Formular, wenn „See also" aus ist, wie die Ausgabe diesen Abschnitt nennt; geben Sie seinen Titel ein, wie eine Seite ihn zeigt (zum Beispiel `Voir aussi`). Eine Quelle, die ohne ihn gespeichert wird, wird abgelehnt (`wikipedia.see_also_heading_needed`).
 
-**Welche Links verfolgt werden.** Ein Link wird danach gewählt, was das Markup der Seite selbst über ihn sagt, nie nach einem Namen in seiner Adresse: Solche Namen unterscheiden sich in jeder Sprachausgabe und kommen auch in gewöhnlichen Titeln vor.
+**Welche Links verfolgt werden.** Ein Link wird danach gewählt, was das Markup der Seite selbst über ihn sagt, nie nach einem Namen in seiner Adresse, weil sich solche Namen in jeder Sprachausgabe unterscheiden und auch in gewöhnlichen Titeln vorkommen.
 
 - Verfolgt: Links auf andere Artikel, die im Fließtext, in Listen und in Datentabellen des Artikels stehen. Die Markup-Markierung ist `a[rel='mw:WikiLink']`.
 - Nicht verfolgt: noch nicht geschriebene Seiten, die Seite selbst, Buchquellen-Nachschläge, Dateiseiten, andere Wikis und externe Sites.
@@ -533,7 +602,7 @@ Nur Tabellen, die Redakteure als Datentabellen markieren (`table.wikitable`), we
 | Quelltyp | Connector-Name | Mutations |
 | ------------ | ----------------- | ----------- |
 | `google_sheets` | — (materialisiert) | Nein |
-| `prometheus` | prometheus | Nein | Eine Metrik ist eine Tabelle, und ein Sample ist eine Zeile (`timestamp`, `value`, eine Spalte pro Label); auf jeder Engine ohne Live-Connector liest Provisa die HTTP-API — Metriknamen und Labels für Register Table, `query_range` über den Bereich der Tabelle zum Landen
+| `prometheus` | prometheus | Nein | Eine Metrik ist eine Tabelle, und ein Sample ist eine Zeile (`timestamp`, `value`, eine Spalte pro Label); auf jeder Engine ohne Live-Connector liest Provisa die HTTP-API: Metriknamen und Labels für Register Table, `query_range` über den Bereich der Tabelle zum Landen
 
 ### Enterprise-SaaS-Connectors
 
@@ -550,10 +619,10 @@ SharePoint-Listen werden als Schemas aufgezählt und als abfragbare Tabellen off
 | `password` | `client-secret` | Azure-App-Client-Secret |
 | `database` | `tenant-id` | Azure-Tenant-UUID |
 | `mapping.auth_type` | `auth-type` | `CLIENT_CREDENTIALS` (Standard) oder `CERTIFICATE` |
-| `mapping.certificate_path` | `certificate-path` | PFX-Pfad bei `auth_type: CERTIFICATE` — muss ABSOLUT sein |
-| `mapping.certificate_password` | `certificate-password` | PFX-Passwort — der Key muss vorhanden sein, leerer String bei einer passwortlosen PFX |
+| `mapping.certificate_path` | `certificate-path` | PFX-Pfad bei `auth_type: CERTIFICATE`; muss ABSOLUT sein |
+| `mapping.certificate_password` | `certificate-password` | PFX-Passwort; der Key muss vorhanden sein, leerer String bei einer passwortlosen PFX |
 
-Zertifikats-Auth auf den Nicht-Trino-Engines trägt zwei zusätzliche Regeln, beide beim Aufbau des `model.json`-Operanden des Calcite-pgwire-Servers durchgesetzt. `certificate_path` muss absolut sein: Der Server läuft mit seinem Bundle-Verzeichnis als Arbeitsverzeichnis, sodass ein relativer Pfad innerhalb des Runtime-Deps-Caches aufgelöst wird und die PFX nicht gefunden wird. `certificate_password` muss in `mapping` vorhanden sein, selbst wenn die PFX kein Passwort hat (in dem Fall ist es der leere String), denn der Calcite-Adapter lehnt ein Null-Passwort rundweg ab, und ein fehlender Key wird als Konfigurationsfehler behandelt statt stillschweigend als leeres Passwort gelesen. Ein fehlender oder relativer Wert löst `MissingConnectorConfig` mit Nennung des Felds aus.
+Zertifikats-Auth auf den Nicht-Trino-Engines trägt zwei zusätzliche Regeln, beide beim Aufbau des `model.json`-Operanden des Calcite-pgwire-Servers durchgesetzt. `certificate_path` muss absolut sein, weil der Server mit seinem Bundle-Verzeichnis als Arbeitsverzeichnis läuft, sodass ein relativer Pfad innerhalb des Runtime-Deps-Caches aufgelöst wird und die PFX nicht gefunden wird. `certificate_password` muss in `mapping` vorhanden sein, selbst wenn die PFX kein Passwort hat (in dem Fall ist es der leere String). Der Calcite-Adapter lehnt ein Null-Passwort rundweg ab, und ein fehlender Key wird als Konfigurationsfehler behandelt statt stillschweigend als leeres Passwort gelesen. Ein fehlender oder relativer Wert löst `MissingConnectorConfig` mit Nennung des Felds aus.
 
 Wenn der Connector `information_schema.columns` nicht offenlegt, registrieren Sie die Tabelle mit expliziten Spaltendefinitionen (aus der Microsoft-Graph-API) über die `registerTable`-Mutation.
 
@@ -603,7 +672,7 @@ Für `CLIENT_CREDENTIALS` braucht die verbundene Anwendung *Enable Client Creden
 
 **Lesen.** Auf Trino wird die Quelle über den `salesforce`-Katalog gelesen, der nur liest. Auf jeder anderen Engine bindet die Engine den pgwire-Server der Quelle ein und liest sie an Ort und Stelle.
 
-**Schreiben.** `INSERT`, `UPDATE` und `DELETE` auf einem registrierten sObject sind Mutationen: gesteuert, auditiert und je Umgebung behandelt wie jede andere Mutation. Auf jeder Engine, auch Trino, läuft ein Schreibvorgang auf dem pgwire-Server der Quelle; auf Trino läuft dieser Server nur für Schreibvorgänge. Jede Anweisung wird an Salesforce gesendet und bei der Ausführung festgeschrieben, kann also nicht zurückgerollt werden. Der Server gibt die geschriebenen Zeilen nicht zurück: Eine Anweisung mit `RETURNING`-Klausel wird abgelehnt, und GraphQL bietet für diese Tabellen keine Mutationsfelder an; SQL-`INSERT`, -`UPDATE`, -`DELETE` und -`COPY` sind die Schreibpfade. Ein Schreibvorgang ist eine einzelne Anweisung auf einer Tabelle: `INSERT … ON CONFLICT`, `UPDATE … FROM`, `DELETE … USING`, `MERGE` und `TRUNCATE` werden abgelehnt und das jeweilige Formular benannt. Eine SharePoint-Quelle wird auf dieselbe Weise geschrieben.
+**Schreiben.** `INSERT`, `UPDATE` und `DELETE` auf einem registrierten sObject sind Mutationen: gesteuert, auditiert und je Umgebung behandelt wie jede andere Mutation. Auf jeder Engine, auch Trino, läuft ein Schreibvorgang auf dem pgwire-Server der Quelle; auf Trino läuft dieser Server nur für Schreibvorgänge. Jede Anweisung wird an Salesforce gesendet und bei der Ausführung festgeschrieben, kann also nicht zurückgerollt werden. Der Server gibt die geschriebenen Zeilen nicht zurück, sodass eine Anweisung mit `RETURNING`-Klausel abgelehnt wird, und GraphQL bietet für diese Tabellen keine Mutationsfelder an; SQL-`INSERT`, -`UPDATE`, -`DELETE` und -`COPY` sind die Schreibpfade. Ein Schreibvorgang ist eine einzelne einfache Anweisung auf einer Tabelle: `INSERT … ON CONFLICT`, `UPDATE … FROM`, `DELETE … USING`, `MERGE` und `TRUNCATE` werden abgelehnt und das jeweilige Formular benannt. Eine SharePoint-Quelle wird auf dieselbe Weise geschrieben.
 
 **Start.** Bevor er Verbindungen annimmt, liest der Server der Quelle die Spalten jedes sObjects, etwa vier Minuten bei einer Organisation mit 1.200 davon. Das fällt einmal an: Die Describe-Ergebnisse liegen im eigenen Zustandsverzeichnis der Quelle unter dem Datenverzeichnis der Instanz. Der Server wird gestartet, wenn die Quelle registriert oder geladen wird. Auf Trino hält der `salesforce`-Katalog seine eigenen Describe-Ergebnisse, ein Verzeichnis pro Quelle unter `/data/trino/cache/salesforce-describe` im Coordinator, sodass der Aufwand auch dort nur einmal anfällt, wenn dieser Pfad ein Volume ist, das den Container überdauert: das Volume `trino_cache` des Compose-Stacks oder das Coordinator-Cache-Volume des Helm-Charts (`trino.coordinator.cache.persistence`). Bis er Verbindungen annimmt, zeigt „Tabelle registrieren“ den Connector als startend an, und ein Schreibvorgang erhält dieselbe Meldung, statt zu warten.
 
@@ -678,7 +747,7 @@ Die Tabelle eines Formulars nennt ihr Projekt und ihren Vorgangstyp in ihren `ar
 
 **Verknüpfungen.** Die Tabelle `issue_links` der Quelle enthält die Verknüpfungen zwischen den Vorgängen ihrer Formulare: `link_id`, `link_type`, `outward_key` und `inward_key`, jede Verknüpfung einmal. Eine Beziehung zwischen zwei Formularen wird darüber als Junction deklariert, mit `link_type` als Diskriminator, sodass GraphQL und Cypher vom Vorgang zum verknüpften Vorgang nach Verknüpfungstyp navigieren.
 
-**Lesen.** Eine Suche nach Schlüssel (`key =`, `key IN`) wird per Schlüssel abgerufen, sodass ein Schlüssel, der keinen Vorgang benennt, keine Zeile ergibt. Ein Vergleich von Datum oder Zahl wird als JQL an Jira gesendet. Jeder andere Filter und jede Sortierung wird auf die gelesenen Zeilen angewendet: Eine Gleichheit auf Text, einer Option, einem Status oder einem Benutzer wird nicht gesendet, da JQL einen Wert ablehnt, der nichts benennt, wo SQL keine Zeilen zurückgibt. Ein Mehrwertfeld (Labels, Mehrfachauswahl, Komponenten, Versionen) ist Text mit einem JSON-Array und wird genauso geschrieben.
+**Lesen.** Eine Suche nach Schlüssel (`key =`, `key IN`) wird per Schlüssel abgerufen, sodass ein Schlüssel, der keinen Vorgang benennt, keine Zeile ergibt. Ein Vergleich von Datum oder Zahl wird als JQL an Jira gesendet. Jeder andere Filter und jede Sortierung wird auf die gelesenen Zeilen angewendet. Eine Gleichheit auf Text, einer Option, einem Status oder einem Benutzer wird nicht gesendet, da JQL einen Wert ablehnt, der nichts benennt, wo SQL keine Zeilen zurückgibt. Ein Mehrwertfeld (Labels, Mehrfachauswahl, Komponenten, Versionen) ist Text mit einem JSON-Array und wird genauso geschrieben.
 
 Auf DuckDB, PostgreSQL und ClickHouse bindet die Engine den pgwire-Server der Quelle ein und liest sie an Ort und Stelle. Auf Trino hat die Quelle keinen eigenen Katalog und wird über ihren Server geladen.
 
@@ -708,7 +777,7 @@ tables:
 
 Das Cloud-Inventar stellt die Ressourcen von Azure, AWS und GCP als einen Satz Tabellen dar: `compute_resources`, `storage_resources`, `kubernetes_clusters`, `database_resources`, `network_resources`, `iam_resources`, `container_registries` und `compute_security_groups`, das eine Compute-Ressource mit ihren Sicherheitsgruppen verknüpft. Jede Tabelle hat über die drei Clouds hinweg dieselben Spalten, und ihre Spalte `cloud_provider` nennt die Cloud, aus der eine Zeile stammt. Die Quelle liest nur, und ihre Tabellen werden wie alle anderen von einem Steward registriert.
 
-Eine Quelle nennt eine oder mehrere Clouds. Für jede Cloud gilt alles oder nichts: Eine Cloud mit nur einem Teil ihrer erforderlichen Werte wird abgelehnt, mit Angabe der fehlenden Werte, ebenso eine Quelle, die keine Cloud nennt. Die Quelle liest genau die Clouds, die sie nennt. Alle Werte stehen in `mapping`, und jedes Geheimnis kann eine `${secret:…}`- oder `${env:…}`-Referenz sein. Ein als Literal eingegebenes Geheimnis wird im Tresor der Organisation abgelegt, und die Quelle behält ihre Referenz.
+Eine Quelle nennt eine oder mehrere Clouds. Für jede Cloud gilt alles oder nichts. Eine Cloud mit nur einem Teil ihrer erforderlichen Werte wird abgelehnt, mit Angabe der fehlenden Werte, ebenso eine Quelle, die keine Cloud nennt. Die Quelle liest genau die Clouds, die sie nennt. Alle Werte stehen in `mapping`, und jedes Geheimnis kann eine `${secret:…}`- oder `${env:…}`-Referenz sein. Ein als Literal eingegebenes Geheimnis wird im Tresor der Organisation abgelegt, und die Quelle behält ihre Referenz.
 
 | Cloud | `mapping`-Schlüssel | Connector-Eigenschaft | Hinweise |
 | --- | --- | --- | --- |
@@ -845,6 +914,41 @@ Eine Prüfung, die sich nicht durchführen lässt, fordert ein Lesen an; sie mel
 
 **Ausschlüsse.** E-Mail wird nur gelesen; keine Anweisung ändert ein Postfach. `calendars`, `task_lists` und jede Mail-Tabelle nehmen keine Schreibvorgänge an. Gmails Spam und Papierkorb bleiben außen vor, solange `mail_include_spam_trash` nicht an ist. Googles Tasks-API behält nur den Tag, an dem eine Aufgabe fällig ist, und kennt keine Erinnerung.
 
+#### QuickBooks Online {: #quickbooks }
+
+Eine QuickBooks-Online-Quelle liest die Accounting API eines Unternehmens: seine Kunden, Lieferanten, Rechnungen, Eingangsrechnungen, Zahlungen, Konten, Artikel, Mitarbeiter, Buchungssätze, Angebote und die übrigen Entitäten, die der Query-Endpunkt der API bedient (30 insgesamt, von `account` bis `vendor_credit`). Register Table listet sie, eine Tabelle pro Entität, benannt in Snake Case (`JournalEntry` ist `journal_entry`).
+
+**Einrichtung.** Legen Sie unter developer.intuit.com eine App mit dem Accounting-Scope (`com.intuit.quickbooks.accounting`) an. Das Formular der Quelle fragt nach:
+
+| Formularfeld | Quellfeld | Hinweise |
+| --- | --- | --- |
+| Company ID (`realmId`) | `database` | Die Nummer des Unternehmens. Intuit zeigt sie an, wenn die App verbunden wird, und in den Kontoeinstellungen des Unternehmens. |
+| Sandbox oder Produktion | `mapping.environment` | `sandbox` (Standard) liest `sandbox-quickbooks.api.intuit.com`; `production` liest `quickbooks.api.intuit.com`. |
+| Client ID | `username` | Von der Seite Keys and credentials der App. |
+| Client secret | `password` | Von derselben Seite. |
+| Refresh token | `mapping.refresh_token` | Die Freigabe, die Provisa das Lesen des Unternehmens erlaubt. Holen Sie eines aus dem OAuth-2.0-Playground von Intuit mit dem Accounting-Scope. |
+
+Jedes davon kann eine Referenz `${secret:…}` oder `${env:…}` sein. Die Cache-TTL der Quelle ist erforderlich, wie bei jeder Quelle, deren Tabellen gelandet werden.
+
+**Das Refresh-Token.** Intuit beantwortet jede Aktualisierung mit dem Refresh-Token, das beim nächsten Mal zu senden ist, und das ersetzte hört auf zu funktionieren. Das im Formular eingegebene Token wird einmal verwendet, beim ersten Lesevorgang. Danach wird das neueste im State-Store der Organisation gehalten, unter der `realmId` des Unternehmens, wo auch die Freigabe einer Microsoft-365-Quelle liegt. Eine Aktualisierung einer Quelle läuft jeweils nur einmal, über jeden Prozess hinweg, und der Ersatz wird gespeichert, bevor das Access-Token verwendet wird. Ein eingegebenes Token wird nie wieder gelesen, sobald eines gehalten wird, sodass ein nach dem ersten Lesevorgang eingegebenes Token das gehaltene nicht ersetzt. Ein Token, das Intuit ablehnt (`invalid_grant`), lässt den Lesevorgang scheitern und nennt den Grund von Intuit, nie das Token. Lehnt QuickBooks ein Access-Token ab, wird es verworfen, und der Lesevorgang fragt noch einmal mit einem neuen.
+
+**Spalten.** Jedes Feld einer Entität ist eine Spalte, benannt in Snake Case (`TotalAmt` ist `total_amt`). Eine Referenz sind zwei Spalten, ihre ID und ihr Name: `CustomerRef` ist `customer_ref_value` und `customer_ref_name`. `MetaData` ist `meta_create_time` und `meta_last_updated_time`. Jedes andere Objekt und jede andere Liste ist eine JSON-Spalte: eine Adresse (`bill_addr`) und die Positionen einer Transaktion (`line`), so wie die generische API-Quelle einen verschachtelten Wert hält. `id` ist der Primärschlüssel.
+
+**Lesen.** Eine Tabelle wird über den Query-Endpunkt des Unternehmens gelesen, `SELECT * FROM <Entity>`, seitenweise mit `STARTPOSITION` und `MAXRESULTS`. Eine Seite enthält 1.000 Zeilen (das meiste, was QuickBooks beantwortet), und ein Lesevorgang nimmt höchstens 100 Seiten, sofern die Paginierung der Tabelle nichts anderes sagt. Ein Lesevorgang, der auf seiner letzten Seite angehalten wird, obwohl noch mehr zu lesen ist, ist abgeschnitten, und die Anweisung trägt die Warnung `api.answer_cut`. Eine Entität mit einem Flag `Active` (Kunden, Lieferanten, Konten, Artikel, Mitarbeiter und die anderen Listen) wird mit ihren inaktiven Datensätzen gelesen, sofern die Anweisung nicht `active` nennt.
+
+**Was gepusht wird.** Die Bedingungen einer Anweisung, die eine QuickBooks-Tabelle allein liest, werden in ihrer Abfrage gesendet, wenn QuickBooks sie aufnehmen kann:
+
+| Feld | Gesendete Operatoren |
+| --- | --- |
+| Eine Zahl, ein Datum oder eine Zeit (`MetaData`) | `=`, `<`, `>`, `<=`, `>=`, `IN` |
+| Text und die ID einer Referenz (`customer_ref_value`) | `=`, `IN` |
+| Ein Name, den QuickBooks per Muster abgleicht (`display_name`, `name`, `company_name`, …) | zusätzlich `LIKE`, mit `%` als einzigem Platzhalter |
+| Ein Boolean | `=` |
+
+Gesendet werden nur Felder, die QuickBooks filtert, etwa `balance`, `total_amt`, `txn_date`, `due_date`, `doc_number` und `customer_ref_value` einer Rechnung. QuickBooks kennt kein `OR`, `NOT` oder `!=`. Eine Bedingung, die eines davon verwendet oder ein anderes Feld betrifft, wendet die Engine auf die gelesenen Zeilen an. Jede Bedingung wird außerdem erneut auf die Zeilen angewendet, sodass eine gepushte nur einengt, was abgerufen wird. Das `LIMIT` der Anweisung wird ebenfalls gesendet, wenn jede Bedingung gesendet wurde und die Anweisung weder gruppiert, aggregiert, dedupliziert, sortiert noch Zeilen überspringt. Zum Beispiel liest `SELECT * FROM invoice WHERE balance > 0` die Abfrage `SELECT * FROM Invoice WHERE Balance > '0' STARTPOSITION 1 MAXRESULTS 1000` (QuickBooks nimmt eine Zahl in Anführungszeichen). Die Antwort einer eingeengten Abfrage wird unter ihrem eigenen Namen im Cache gehalten und nie als die ganze Tabelle gehalten.
+
+Die Quelle liest nur; sie schreibt nichts nach QuickBooks.
+
 ### API-Quellen {: #api-sources }
 
 Registrieren Sie jeden HTTP-Endpunkt als abfragbare Tabelle.
@@ -857,11 +961,15 @@ Registrieren Sie jeden HTTP-Endpunkt als abfragbare Tabelle.
 
 API-Antworten werden abgerufen, in PostgreSQL gecacht (konfigurierbare TTL) und als GraphQL-Typen offengelegt. Gecachte Tabellen nehmen wie jede andere Quelle an föderierten Abfragen teil.
 
-**JSONB-Regeln**: Komplexe Spalten (Objekte, Arrays), die als JSONB gespeichert werden, sind nicht filterbar. Der Zugriff auf Unterfelder verwendet die `->>`-Extraktion in SQL. Beziehungen werden zwischen Tabellen über skalare FK-Spalten deklariert. JSONB-Blob-Spalten sind keine Join-Ziele. Verwenden Sie JSONB-Promotion, um verschachtelte Felder in native skalare Spalten umzuwandeln, wenn Filtern oder Joinen darauf benötigt wird.
+**JSONB-Regeln.** Komplexe Spalten (Objekte, Arrays), die als JSONB gespeichert werden, sind nicht filterbar. Der Zugriff auf Unterfelder verwendet die `->>`-Extraktion in SQL. Beziehungen werden zwischen Tabellen über skalare FK-Spalten deklariert. JSONB-Blob-Spalten sind keine Join-Ziele. Verwenden Sie JSONB-Promotion, um verschachtelte Felder in native skalare Spalten umzuwandeln, wenn Filtern oder Joinen darauf benötigt wird.
 
 #### GitHub und GitLab {: #github-and-gitlab }
 
 GitHub und GitLab sind Marken-Quellen, die `graphql_remote` trägt: Jede erscheint im Sources-Formular unter ihrem eigenen Namen und registriert sich als Remote-GraphQL-Quelle, die ihre Marke festhält. Das Formular verlangt ein Personal Access Token und sonst nichts. Der Endpunkt (`https://api.github.com/graphql`, `https://gitlab.com/api/graphql`) und das Schema werden mit Provisa ausgeliefert, daher wird das Schema bei der Registrierung nicht introspiziert. Das Token wird beim Hinzufügen der Quelle geprüft. Das Hinzufügen der Quelle registriert keine Tabellen: Jede Tabelle, die das Schema anbietet, steht unter dem Namensraum der Quelle (`gh`, `gl`) bereit, und der Steward registriert die gewünschten. Ein Feld, das das Token nicht lesen darf, wird beim Registrieren aus einer Tabelle ausgelassen.
+
+#### Shopify {: #shopify }
+
+Shopify ist eine Marken-Quelle, getragen von `graphql_remote`, über die Admin-GraphQL-API eines Shops. Das Formular fragt nach dem Shop-Namen (der Teil seiner Admin-Adresse vor `.myshopify.com`), der API-Version (vorausgefüllt mit `2026-10`, der neuesten stabilen Version, als das mitgelieferte Schema erfasst wurde) und einem Admin-API-Zugriffstoken, gesendet im Header `X-Shopify-Access-Token`. Der Endpunkt ist `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Das Hinzufügen der Quelle prüft das Token und registriert keine Tabellen; ihre Tabellen werden unter dem Namensraum `shopify` angeboten. Shopify bewertet jede Abfrage mit Punkten und lehnt eine über 1.000 Punkten ab, daher wird eine Tabelle mit den bei der Registrierung gewählten Spalten bewertet und mit den Zahlen von Shopify abgelehnt, wenn sie darüber liegt; ein gedrosselter Lesevorgang wartet so lange, wie Shopify sagt, dass sein Bucket braucht. Siehe [Remote-Schemas: Shopify](remote-schemas.md#shopify). Noch nicht gegen einen Live-Shop gelesen.
 
 #### Stripe {: #stripe }
 
@@ -876,6 +984,48 @@ Wie bei jeder OpenAPI-Quelle ist jede `GET`-Operation eine angebotene Tabelle un
 **Aktualisierung und Aktualität.** Eine Stripe-Tabelle ist ein Replikat, wie jede OpenAPI-Tabelle. Ihre gecachten Antworten gelten für das `cache_ttl` der Quelle, das eine Registrierungsanfrage auf 300 Sekunden setzt, sofern sie nichts anderes sagt. Es gelten die OpenAPI-Probe-Typen. Ein Preset kann den Parameter benennen, mit dem eine Aktualisierung nur das Geänderte abruft. Die Stripe-Marke benennt keinen, daher liest jede Aktualisierung ihre Tabellen vollständig.
 
 **Ausschlüsse.** Stripes veraltete Token- und Sources-Zahlungsintegration bleibt aus der ausgelieferten Spezifikation draußen. Die Liste steht unter [Ausschlüsse bei einer aus einer Spezifikation gebauten Quelle](#exclusions-on-a-specification-built-source). Die eigenen `exclusions` eines Operators werden denen der Marke hinzugefügt.
+
+#### Governance-Kataloge: OpenMetadata und DataHub {: #governance-catalogs }
+
+OpenMetadata und DataHub sind Marken-Quellen, getragen von `openapi`. Jede erscheint im Sources-Formular unter ihrem eigenen Namen, unter Enterprise. Sie lesen den Katalog live, sodass seine Tabellen, Tags, Eigentümer, Domänen und Glossarbegriffe mit allen anderen Daten in Provisa gejoint werden können. In keiner Richtung wird synchronisiert. Weichen der Katalog und Ihr Provisa-Modell voneinander ab, erfahren Sie es mit einer Abfrage.
+
+Jeder Kunde betreibt diese Kataloge unter seiner eigenen Adresse. Das Formular fragt nach dieser Adresse als **Base URL** (eine `http`- oder `https`-Adresse ohne abschließenden Schrägstrich) und nach einem Token. Provisa liest die OpenAPI-Spezifikation von Ihrer laufenden Instanz, wenn Sie die Quelle hinzufügen, und bei jeder Aktualisierung erneut, weil sie sich zwischen Releases ändert. Keine wird mit Provisa ausgeliefert.
+
+| | OpenMetadata | DataHub |
+|---|---|---|
+| Base URL | Die Adresse, unter der Sie OpenMetadata öffnen, etwa `https://openmetadata.example.com`, ohne `/api` | Die Adresse des Metadatendienstes (GMS), etwa `https://datahub.example.com/gms` |
+| API aufgerufen unter | `<base URL>/api` | Dem Server, den ihre Spezifikation nennt, auf dem GMS-Host. Jede Entitätsliste liegt unter `<base URL>/openapi/v3/entity/<entity>` |
+| Spezifikation gelesen von | `<base URL>/swagger.json` | `<base URL>/openapi/v3/api-docs/10-openapi-v3` |
+| Token | Das JWT-Token eines Bots, unter **Settings > Bots** | Ein Personal Access Token oder das Token eines Servicekontos, unter **Settings > Access Tokens** |
+| Token geprüft mit | `GET /v1/users/loggedInUser` | `GET /openapi/v3/entity/corpuser?count=1` |
+
+Das Token wird als Bearer-Token gesendet und einmal geprüft, bevor die Quelle hinzugefügt wird. Ein abgelehntes Token lässt die Registrierung mit `openapi.credential_rejected` scheitern. Ein fehlendes Token oder eine fehlende Base URL scheitert vor jedem Aufruf und nennt das Feld.
+
+**Was Sie registrieren.** Das Hinzufügen der Quelle registriert keine Tabellen. Jede Liste, die die Spezifikation anbietet, ist eine Tabelle, die Sie registrieren können:
+
+- OpenMetadata: `/v1/tables` (jede Tabelle mit ihren Spalten und deren Tags, Eigentümern, Domänen und Zertifizierung), `/v1/glossaryTerms`, `/v1/domains`, `/v1/dataProducts`, `/v1/classifications`, `/v1/tags`, `/v1/users`, `/v1/teams`, `/v1/dataQuality/testCases` und die Ergebnisse der Testfälle.
+- DataHub: eine Liste pro Entität, darunter `dataset`, `glossaryterm`, `domain`, `dataproduct`, `tag`, `corpuser` und `corpgroup`. Jede Zeile trägt die Aspekte, die Sie im Argument `aspects` der Tabelle anfordern, zum Beispiel `schemaMetadata`, `globalTags`, `ownership`, `glossaryTerms` und `domains`.
+
+OpenMetadata liefert nur die Felder, die Sie in seinem Parameter `fields` anfordern. Setzen Sie ihn als festes Argument der Tabelle, zum Beispiel `columns,tags,owners,domains,certification`.
+
+**Paginierung.** Beide Kataloge beantworten eine Liste seitenweise, mit einem Cursor für die nächste Seite. OpenMetadata antwortet `{data, paging: {after}, errors, warnings}`, und DataHub antwortet `{scrollId, entities}`. Die Paginierung, die Provisa beim Registrieren einer Tabelle vorschlägt, liest die Zeilen aus `data` oder `entities` und folgt `paging.after` oder `scrollId`, bis eine Seite ohne einen zurückkommt. Ein Cursor kann ein gepunkteter Pfad in die Antwort sein, sodass eine einfache OpenAPI-Quelle mit derselben Form genauso paginiert.
+
+**Abweichungen finden.** Die Tabellen des Katalogs joinen mit den `meta`-Tabellen, die Ihr Provisa-Modell halten. Mit einer als `catalog.list_tables` registrierten OpenMetadata-Tabelle listet diese Abfrage die Spalten, die der Katalog als personenbezogene Daten klassifiziert und die Provisa nicht maskiert:
+
+```sql
+SELECT r.table_name, c.column_name
+FROM meta.registered_tables r
+JOIN meta.table_columns c ON c.table_id = r.id
+JOIN catalog.list_tables t ON t.name = r.table_name
+WHERE t.columns @> jsonb_build_array(
+    jsonb_build_object('name', c.column_name, 'tags', '[{"tagFQN": "PII.Sensitive"}]'::jsonb)
+  )
+  AND NOT c.masks @> '[{"mask": {}}]'::jsonb;
+```
+
+Dasselbe Muster findet Eigentümer, die sich zwischen dem Katalog und Ihren Domänen unterscheiden, sowie Tabellen, die in einem zertifiziert sind und im anderen fehlen.
+
+Bis es für einen anderen Katalog eine Marke gibt, können Sie ihn als einfache OpenAPI-Quelle mit eigener Base URL und eigener Spezifikations-URL hinzufügen.
 
 #### Ausschlüsse bei einer aus einer Spezifikation gebauten Quelle {: #exclusions-on-a-specification-built-source }
 
@@ -910,31 +1060,31 @@ Eine Marken-Quelle liefert ihre eigenen Ausschlüsse als Teil ihrer Kuratierung 
 
 ### dbt
 
-Eine dbt-Quelle lässt Ihr dbt-Projekt, wo es ist, und dbt baut es weiterhin. Provisa liest die `manifest.json` des Projekts für die Definitionen und kopiert weder Zeilen noch das Projekt.
+Eine dbt-Quelle lässt Ihr dbt-Projekt, wo es ist, und lässt dbt es weiter bauen. Provisa liest das `manifest.json` des Projekts für Definitionen und kopiert nie eine Zeile oder das Projekt.
 
-| Das Manifest kommt von | An der Quelle gesetzt |
+| Das Manifest kommt aus | Gesetzt an der Quelle |
 | --- | --- |
-| Einer URL oder einem Artefaktort | `location` |
+| Einer URL oder einem Artefaktspeicherort | `location` |
 | Einem Upload | `content` |
-| Der API von dbt Cloud | `host`, `account_id`, `job_id` und ein API-Token, gehalten wie die Anmeldedaten jeder Quelle |
+| Der API von dbt Cloud | `host`, `account_id`, `job_id` und ein API-Token, gehalten wie das Credential jeder Quelle |
 
-Jedes Modell wird als Tabelle angeboten, und das Hinzufügen der Quelle registriert nichts. Registriert ein Steward ein Modell, wird es über die Warehouse-Quelle gelesen, die zum Adapter des Manifests und zur Datenbank des Modells passt. Das Manifest enthält keine Anmeldedaten und die Profildatei von dbt wird nicht gelesen; passt keine registrierte Quelle, bietet das Einrichtungsformular an, eine anzulegen. Die Lineage eines Modells stammt aus seinem kompilierten SQL.
+Jedes Modell wird als Tabelle angeboten, und das Hinzufügen der Quelle registriert nichts. Registriert ein Steward ein Modell, wird es über die Warehouse-Quelle gelesen, die zum Adapter des Manifests und zur Datenbank des Modells passt. Das Manifest enthält kein Credential, und die Profildatei von dbt wird nicht gelesen. Passt daher keine registrierte Quelle, bietet das Einrichtungsformular an, eine anzulegen. Die Lineage eines Modells stammt aus seinem kompilierten SQL.
 
-**Befehle.** Jedes Modell, jeder Test, Snapshot und Seed wird als Mutationsbefehl angeboten, ebenso `build`, `source freshness` und jedes Makro des Projekts und seiner installierten Pakete über `run-operation`. Ein Befehl läuft nur, wenn ein Aufruf, ein Trigger oder ein Zeitplan ihn ausführt. Er läuft dort, wo dbt bereits läuft:
+**Commands.** Jedes Modell, jeder Test, jeder Snapshot und jeder Seed wird als Mutations-Command angeboten, ebenso `build`, `source freshness` und jedes Makro des Projekts und seiner installierten Pakete über `run-operation`. Ein Command läuft nur, wenn ein Aufruf, ein Trigger oder ein Zeitplan ihn ausführt. Er läuft dort, wo dbt bereits läuft:
 
-| Ziel | Wie er läuft | An der Quelle gesetzt |
+| Ziel | Wie er läuft | Gesetzt an der Quelle |
 | --- | --- | --- |
-| dbt Cloud | Führt den Job über die Jobs-API mit dem Befehl als einzigem Schritt aus | `spec: cloud` |
-| Ein Skript | Führt `dbt` auf einer Kommandozeile aus, die Provisa erreicht | `command_line` |
-| Ein vom Betreiber ausgeführter Connector | Ruft einen `@command` einer [Code-Quelle](code-sources.md) auf, mit dem dbt-Aufruf als festem Argument, das ein Aufrufer nicht ändern kann | `connector_source`, `connector_command`, `connector_invocation_argument` (Standard `invocation`) |
+| dbt Cloud | Führt den Job über die Jobs-API aus, mit dem Command als einzigem Schritt | `spec: cloud` |
+| Ein Skript | Führt `dbt` auf einer Kommandozeile aus, die Provisa erreichen kann | `command_line` |
+| Ein vom Betreiber betriebener Connector | Ruft einen `@command` einer [Code-Quelle](code-sources.md) auf, mit dem dbt-Aufruf als festem Argument, das ein Aufrufer nicht ändern kann | `connector_source`, `connector_command`, `connector_invocation_argument` (Standard `invocation`) |
 
-**Aktualität.** Die `run_results.json` von dbt sagt, wann jedes Modell zuletzt gebaut wurde. Übergeben Sie sie als `run_results`, verweisen Sie mit `run_results_location` auf ihren Veröffentlichungsort, oder lassen Sie eine dbt-Cloud-Quelle sie aus dem letzten erfolgreichen Lauf des Jobs lesen. Beim Aktualisieren der Quelle wird sie erneut gelesen, und ein Upload kann Laufergebnisse ohne neues Manifest bringen. Um sie zu nutzen, setzen Sie die Tabelle des Modells auf das Änderungssignal `probe` oder `ttl_probe` mit `probe_type: hash`. Die Tabelle ist veraltet, sobald dbt das Modell erneut gebaut hat. Bei einem Modell, dessen letzter Lauf fehlgeschlagen ist oder übersprungen wurde, ist die Aktualität unbekannt; es gilt nie als aktuell.
+**Aktualität.** Das `run_results.json` von dbt sagt, wann jedes Modell zuletzt gebaut wurde. Geben Sie es als `run_results` an, richten Sie `run_results_location` auf den Ort, an dem es veröffentlicht wird, oder lassen Sie eine dbt-Cloud-Quelle es aus dem letzten erfolgreichen Lauf des Jobs lesen. Das Aktualisieren der Quelle liest es erneut, und ein Upload kann Laufergebnisse ohne neues Manifest mitbringen. Um es zu nutzen, setzen Sie die Tabelle des Modells auf ein Änderungssignal `probe` oder `ttl_probe` mit `probe_type: hash`. Die Tabelle ist veraltet, sobald dbt das Modell erneut gebaut hat. Ein Modell, dessen letzter Lauf fehlschlug oder übersprungen wurde, hat unbekannte Aktualität und wird nie als aktuell gelesen.
 
-**Ein neues Manifest** aktualisiert die angebotenen Befehle, die Lineage und die Beschreibungen registrierter Modelle. Eine Beschreibung, die ein Steward geändert hat, bleibt Feld für Feld so, wie der Steward sie hinterlassen hat.
+**Ein neues Manifest** aktualisiert die angebotenen Commands, die Lineage und die Beschreibungen registrierter Modelle. Eine Beschreibung, die ein Steward geändert hat, bleibt feldweise so, wie der Steward sie hinterlassen hat.
 
 ### GovData
 
-Offene Daten der US-Regierung. Der Zugriff ist nach Themengruppierung partitioniert.
+GovData liefert offene Daten der US-Regierung, mit nach Themengruppierung partitioniertem Zugriff.
 
 Einer Quelle werden ein oder mehrere Themen zugewiesen, und jedes Thema bringt die unten aufgeführten Adapter-Schemas mit. Ein Schema kann zu mehr als einem Thema gehören (`census`). Die Schemas `ref` und `geo` sind Linker-Schemas: Referenzdaten und Geografie, über die die Tabellen jedes Themas joinen, sodass jede Quelle sie bereitstellt, welche Themen sie auch erhält. Die Liste ist einmal auf dem Server festgelegt und wird per Test an die Schemas gebunden, die das gepinnte Adapter-Bundle bereitstellt.
 
@@ -988,7 +1138,7 @@ innerhalb der Organisation, in deren Namen die Anfrage läuft.
 
 Ein Wert ohne `${…}` wird unverändert verwendet. `${env:VAR}` liest die Prozessumgebung des
 Deployments und benötigt keine Bindung. `${secret:NAME}` benennt ein Secret, das einer Organisation
-gehört, sodass es nur innerhalb der eigenen Operationen dieser Organisation aufgelöst wird: die
+gehört, sodass es nur innerhalb der eigenen Operationen dieser Organisation aufgelöst wird. Die
 Admin-Introspektions-Nahtstellen und das Query-Terminal, das jede Oberfläche erreicht, stellen diese
 Bindung her.
 
@@ -1012,24 +1162,24 @@ Umgebung auch immer sie geliefert hat.
 
 ### Data-Profiler {: #data-profiler }
 
-Ein Data Profiler ist eine Quelle, die einen Namen, einen Zeitplan und Lauf-Standardwerte hält, sonst nichts. Sie wird nie introspiziert. Tabellen anderer Quellen werden ihr hinzugefügt, und jeder Lauf misst sie und schreibt seine Zeilen in die Control Plane der Organisation, wo sie wie die Tabellen jeder anderen Quelle gelesen werden. Wie Sie einen Profiler anlegen und Tabellen hinzufügen, steht unter [Testdaten](test-data.md).
+Ein Data Profiler ist eine Quelle, die einen Namen, einen Zeitplan und Lauf-Standardwerte hält, sonst nichts. Sie wird nie introspiziert. Tabellen anderer Quellen werden ihr hinzugefügt, und jeder Lauf misst sie und schreibt seine Zeilen in den Modell-Store der Organisation, wo sie wie die Tabellen jeder anderen Quelle gelesen werden. Wie Sie einen Profiler anlegen und Tabellen hinzufügen, steht unter [Testdaten](test-data.md).
 
 ### Data-Quality-Checker {: #data-quality-checkers }
 
-Ein Data-Quality-Checker ist einfach ein weiterer Quelltyp. Seine Scan-Ausgabe sind Daten: Jedes Prüfergebnis ist eine Beobachtung, landet also über den gewöhnlichen Quellpfad und bekommt alles, was jede andere Quelle bekommt, von Takt, Aktualität, Ereignissen und Lineage bis zu Governance, RLS, Grid und Export.
+Ein Data-Quality-Checker ist ein weiterer Quelltyp. Seine Scan-Ausgabe sind Daten. Jedes Prüfergebnis ist eine Beobachtung, landet also über den gewöhnlichen Quellpfad und bekommt alles, was jede andere Quelle bekommt, von Takt, Aktualität, Ereignissen und Lineage bis zu Governance, RLS, Grid und Export.
 
 Zwei Checker werden unterstützt, und die Wahl zwischen ihnen ist ebenso eine Lizenz- wie eine Funktionsfrage.
 
 | Quelltyp | Vertrags-Dialekt | Extra | Lizenz | Gehostete Cloud-Plane |
 | ------------ | ----------------- | ------- | --------- | -------------------- |
-| `soda` | Soda-Contract-YAML | `pip install .[soda]` (`soda-postgres`) | Elastic License 2.0 | Abgelehnt — siehe unten |
+| `soda` | Soda-Contract-YAML | `pip install .[soda]` (`soda-postgres`) | Elastic License 2.0 | Abgelehnt; siehe unten |
 | `great_expectations` | Expectation-Suite-JSON | `pip install .[gx]` (`great-expectations[postgresql]`) | Apache 2.0 | Erlaubt |
 
 Die Elastic License 2.0 verbietet, die Software Dritten als gehosteten oder verwalteten Dienst bereitzustellen, und Soda im SaaS-Plane im Auftrag eines Mandanten auszuführen wäre genau das. `config/capabilities.yaml` hält das als `cloud_eligible: false` an der Option `soda` fest, und das gehostete Plane liest dieses Flag. Ein gehostetes Deployment, das Soda will, verweist auf einen Soda-Endpunkt, den der Betreiber selbst betreibt.
 
 Provisa liefert nichts mit und linkt nichts. Der Scan läuft in einem Kind-Interpreter (`python -m provisa.dq.worker`), dem einzigen Ort, an dem `soda_core` oder `great_expectations` importiert wird. Ein Source-Available-Checker erreicht den Serverprozess deshalb nie, und stürzt ein Checker ab, reißt er einen Unterprozess mit und lässt die Event-Loop in Ruhe.
 
-**Die Quelle zeigt auf Provisas eigenen pgwire-Endpunkt.** So kann ein einziger Postgres-Treiber eine Tabelle prüfen, hinter der Snowflake oder Iceberg steht: Der Checker scannt die föderierte Sicht, nie das System darunter. Auf dieser Verbindung gilt die Policy, deshalb deklarieren Sie die Scan-Identität ausdrücklich. Würde sie geerbt, könnte eine gefilterte Zeilenmenge eine Prüfung bestehen lassen, ohne dass es jemand merkt.
+**Die Quelle zeigt auf Provisas eigenen pgwire-Endpunkt.** So kann ein einziger Postgres-Treiber eine Tabelle prüfen, hinter der Snowflake oder Iceberg steht, da der Checker die föderierte Sicht scannt und nie das System darunter. Auf dieser Verbindung gilt die Policy, deshalb deklarieren Sie die Scan-Identität ausdrücklich. Würde sie geerbt, könnte eine gefilterte Zeilenmenge eine Prüfung bestehen lassen, ohne dass es jemand merkt.
 
 ```yaml
 sources:
@@ -1122,23 +1272,29 @@ Ein unbekannter `kind`-Wert scheitert beim Start lautstark, sodass ein Tippfehle
 
 Verfügbarkeit wird zur Attach-Zeit gegen den Standard-Discovery-Katalog jeder Engine geprüft:
 
-- **Postgres** — prüft `pg_extension`, dann `pg_available_extensions`.
-- **DuckDB** — führt `INSTALL`/`LOAD` aus und prüft `duckdb_functions()` auf das deklarierte `probe_symbol`.
-- **ClickHouse** — prüft `system.table_engines` auf die deklarierte `ch_engine`; fehlt sie im Build, schlägt es laut fehl.
+- **Postgres.** Prüft `pg_extension`, dann `pg_available_extensions`.
+- **DuckDB.** Führt `INSTALL`/`LOAD` aus und prüft `duckdb_functions()` auf das deklarierte `probe_symbol`.
+- **ClickHouse.** Prüft `system.table_engines` auf die deklarierte `ch_engine`; fehlt sie im Build, schlägt es laut fehl.
 
-Eine deklarierte Erweiterung, die nicht installierbar ist, schlägt laut fehl. Kein stiller Skip, kein Fallback. Ein Connector, dessen Probe fehlschlägt, ist für dieses Deployment schlicht nicht aktiv.
+Eine deklarierte Erweiterung, die nicht installierbar ist, schlägt laut fehl, ohne stillen Skip oder Fallback. Ein Connector, dessen Probe fehlschlägt, ist für dieses Deployment nicht aktiv.
 
 ### Template-Variablen {: #template-variables }
 
-Jeder `server_options`-Wert, `user_mapping`-Wert, `attach_template` und `scan_template` kann `{field}`-Platzhalter verwenden. Verfügbare Felder:
+Jeder Wert von `server_options`, `user_mapping` und `table_options`, `remote_schema`, `attach_template`, `scan_template` und `engine_template` kann `{field}`-Platzhalter verwenden. Verfügbare Felder:
 
 `{id}`, `{host}`, `{port}`, `{database}`, `{username}`, `{password}`, `{path}`, `{schema_name}`, `{table_name}` sowie jeder Schlüssel aus `federation_hints`. DuckDB-Attach-Templates erhalten außerdem `{alias}`, den internen Katalog-Alias, den Provisa der angebundenen Datenbank gibt.
+
+Ein Template nimmt Rohwerte und setzt einen Platzhalter nie in Anführungszeichen. Provisa schreibt jeden Wert nach den Quoting-Regeln der Engine, sodass ein Wert, der ein Anführungszeichen, ein Semikolon, einen Backslash oder einen Zeilenumbruch enthält, innerhalb seines Literals oder Namens bleibt:
+
+- Ein Optionswert von `pg_fdw` ist Text. Der ausgefüllte Wert wird als ein String-Literal geschrieben: `address: "{host}"` wird zu `address 'db.example'`. `remote_schema` wird als ein Bezeichner geschrieben.
+- `attach_template`, `scan_template` und `engine_template` sind SQL. `{field}` wird als String-Literal geschrieben, `{field:ident}` als Bezeichner und `{field:int}` als Ganzzahl (ein Wert, der keine Ganzzahl ist, scheitert). Um einen Wert mit anderem Text zu verbinden, verbinden Sie ihn in SQL: `'ducklake:' || {path}` in DuckDB, `concat({host}, ':', {port})` in ClickHouse.
+- Ein Platzhalter in Anführungszeichen in einem SQL-Template (`read_xlsx('{path}')`) scheitert, wenn der Descriptor gelesen wird.
 
 Ein Template, das ein unbekanntes Feld referenziert, schlägt zur Attach-Zeit laut fehl und macht eine Deskriptor-/Quell-Fehlpassung sichtbar, bevor defektes DDL die Engine erreicht.
 
 ### Beispiele {: #examples }
 
-**Postgres — MongoDB über `mongo_fdw` (kein Schema-Import; Spalten pro Tabelle geliefert)**
+**Postgres: MongoDB über `mongo_fdw` (kein Schema-Import; Spalten pro Tabelle geliefert)**
 
 ```yaml
 # config/custom_connectors.yaml
@@ -1160,7 +1316,7 @@ connectors:
       collection: "{table_name}"
 ```
 
-**DuckDB — Excel-Dateien über `read_xlsx` (Scan-Table-Function)**
+**DuckDB: Excel-Dateien über `read_xlsx` (Scan-Table-Function)**
 
 ```yaml
   - engine: duckdb
@@ -1169,7 +1325,7 @@ connectors:
     extension: excel
     install_from_community: false
     probe_symbol: read_xlsx
-    scan_template: "read_xlsx('{path}')"
+    scan_template: "read_xlsx({path})"
 ```
 
 Sobald einer der beiden Deskriptoren vorhanden ist, routet die Registrierung einer Quelle mit dem deklarierten `source_type` über den benutzerdefinierten Connector, vorbehaltlich einer erfolgreichen Probe. Keine weitere Konfigurationsänderung ist nötig.
@@ -1182,7 +1338,7 @@ Snowflake, Databricks und ClickHouse können unabhängig davon, welche Federatio
 
 Nach der Registrierung wird das Warehouse über den DirectDriver der Quelle gelesen, der ein Replikat im Materialisierungs-Store der aktiven Engine landet, und die Abfrage läuft gegen dieses Replikat. Auf dem üblichen direkten Weg (asyncpg, aiomysql) wird die Engine ganz übersprungen. Hier führt die Engine die Abfrage weiterhin aus, aber gegen ein lokales Replikat, statt bei jeder Anfrage über die Leitung zum Warehouse zu gehen.
 
-Reads sind Arrow-nativ, wo das Warehouse es unterstützt: Databricks verwendet Cloud Fetch, Snowflake verwendet `fetch_arrow_table`, und ClickHouse verwendet die native columnar HTTP-Schnittstelle.
+Reads sind Arrow-nativ, wo das Warehouse es unterstützt: Databricks verwendet Cloud Fetch, Snowflake verwendet `fetch_arrow_table`, ClickHouse liest über seine native Arrow-Schnittstelle. ClickHouse-Server 26 oder neuer ist erforderlich; ein älterer Server lehnt UUID-Spalten in der Arrow-Ausgabe ab und wird beim Verbinden abgelehnt.
 
 Erweiterte Verbindungsparameter, die die Standardfelder `host`/`port`/`username`/`password` nicht tragen können, gehen in `federation_hints`:
 
@@ -1296,6 +1452,43 @@ kafka_sources:
 | `topics[].description` | Menschenlesbare Beschreibung |
 | `topics[].default_window` | Standard-Zeitfenster für Windowed-Abfragen (z. B. `1h`) |
 | `topics[].columns` | Spaltendefinitionen für das Topic-Schema |
+
+---
+
+## Spaltensubtypen {: #column-subtypes }
+
+Einige Spaltentypen tragen zusätzliche Bedeutung, die Oberflächen interessiert. Provisa stellt diese als **Subtypen** dar: Jeder Subtyp hat einen kanonischen Basistyp (text, bigint oder numeric) für Engines und Operationen, die nur einen einfachen Typ brauchen, und einen eigenen Namen für Oberflächen, die die reichere Form nutzen können.
+
+Die Registrierung hält den Subtyp fest, wann immer der native Typ der Quelle auf einen abbildet. Eine Postgres-Spalte `inet` wird als Subtyp `inet` registriert; eine Trino-Spalte `ipaddress` wird genauso registriert. Von da an entscheidet jede Oberfläche unabhängig:
+
+- **pgwire** meldet die Postgres-Typ-OID des Subtyps (`inet` → 869, `cidr` → 650, `macaddr` → 829, `xml` → 142, `point` → 600, `oid` → 26, `money` → 790) und sendet Werte im Postgres-Textformat.
+- **GraphQL** benennt den Skalar des Subtyps (`IPAddress`, `CIDR`, `MACAddress`, `XML`, `Point`, `OID`, `Money`), serialisiert als sein Basistyp.
+- **Arrow Flight** trägt den Subtyp als Arrow-Erweiterungstyp.
+- **Engines**, die den nativen Typ haben, verwenden ihn; andere verwenden den kanonischen Basistyp mit korrekter Semantik (normalisierte Sortierung und Gleichheit für `inet`; numerische Arithmetik für `money`).
+
+| Subtyp | Basistyp | Semantik |
+|---|---|---|
+| `inet` | `text` | Sortierung und Gleichheit von IP-Adressen; 10.0.0.1 ist gleich 10.0.0.1/32 |
+| `cidr` | `text` | CIDR-Netzwerk; Sortierung und Gleichheit als Netzwerkadresse |
+| `macaddr` | `text` | MAC-Adresse; Textvergleich |
+| `xml` | `text` | XML-Dokument; Textvergleich |
+| `point` | `text` | 2D-Punkt `(x,y)`; Textvergleich |
+| `oid` | `bigint` | Postgres-Objektbezeichner; Ganzzahlarithmetik und -sortierung |
+| `money` | `numeric` | Festkomma-Währung; numerische Arithmetik und Sortierung |
+
+Quelltreiber bilden ihre nativen Typen bei der Registrierung auf Subtypen ab. Wo der native Typ einem Subtyp entspricht, wird er dorthin abgebildet:
+
+| Subtyp | Native Typen, die als er registriert werden |
+|---|---|
+| `inet` | Postgres, CockroachDB und YugabyteDB `inet`; Trino `ipaddress`; ClickHouse `IPv4` und `IPv6` (auch innerhalb von `Nullable` oder `LowCardinality`); Elasticsearch `ip`; Cassandra `inet`; DuckDB `INET` |
+| `cidr` | Postgres, CockroachDB und YugabyteDB `cidr` (ein eigener Subtyp, da Postgres einen eigenen Typ `cidr` hat) |
+| `money` | Postgres `money`; SQL Server `money` und `smallmoney` |
+| `xml` | Postgres und SQL Server `xml`; Oracle `XMLTYPE` |
+| `geometry` | MySQL, MariaDB, TiDB und SingleStore `point`, `linestring`, `polygon` und die anderen räumlichen Typen; SQL Server `geometry`; Elasticsearch `point` und `shape` |
+| `geography` | SQL Server `geography`; Elasticsearch `geo_point` und `geo_shape` |
+| `point` | Postgres `point` |
+
+Ein Typ, der nicht in dieser Tabelle steht, wird als sein nächster Basistyp registriert. Modelltabellen ändern sich nach der Registrierung nie; das erneute Registrieren einer Quelle ändert den festgehaltenen Subtyp einer Spalte nicht.
 
 ---
 
@@ -1731,6 +1924,35 @@ Wird eine abgeleitete Tabelle gelesen, geht der Reasoner so vor:
 Alle abgeleiteten Tabellen einer Quelle teilen sich eine Klassifikation, und sie wird für die Cache-TTL der Tabelle wiederverwendet. Die Aktualitätsdeklaration der Quelle bestimmt also, wie oft sie schlussfolgert: `cache_ttl` für eine Live-Tabelle, die Aktualisierung des Replikats für ein Replikat und einmalig für eine TTL von `-1`. Was eine abgeleitete Tabelle liefert, wird für jeden Leser geregelt wie jede andere Tabelle.
 
 HermiT läuft als eigenes Programm, nie im Server. Es läuft auf einem festgelegten Eclipse Temurin JDK 21 mit HermiT, der OWL API und ihren Bibliotheken im Klassenpfad. Jedes Teil wird bei der ersten Verwendung abgerufen, gegen die von Provisa festgelegte SHA-256 geprüft und unter dem Cache-Stamm der Laufzeitabhängigkeiten gecacht (`$PROVISA_RUNTIME_DEPS_CACHE`, Standard `~/.cache/provisa/runtime_deps`). Ein fehlgeschlagener Download oder eine Datei, deren Summe von der festgelegten abweicht, lässt das Lesen mit Namen scheitern.
+
+### Wikidata
+
+Wikidata ist eine Marken-SPARQL-Quelle: Ihr Endpunkt ist auf den Wikidata Query Service voreingestellt und braucht kein Credential. Alles andere ist die generische SPARQL-Quelle; derselbe User-Agent-Header, dieselbe Behandlung des Ergebnisformats und dieselben Pushdown-Regeln gelten. Tabellen werden wie bei jeder SPARQL-Quelle mit SPARQL-SELECT-Abfragen definiert.
+
+**Starter-Tabellen.** Die Wikidata-Quelle liefert eine Reihe von Referenztabellen mit, die Ihre Organisation wahrscheinlich mit ihren eigenen Daten joint:
+
+- Länder mit ihren ISO-Codes, Hauptstadt und Bevölkerung
+- Währungen
+- Sprachen
+- Verwaltungsregionen
+- Organisationen mit Kennungen wie LEI, Ticker und ISIN
+
+Jede ist eine begrenzte Abfrage, bereitgestellt als typisierte Tabelle. Registrieren Sie die, die Sie brauchen; keine wird automatisch registriert.
+
+**Tabellen aus jeder Klasse.** Über die Starter-Tabellen hinaus lässt Sie die Wikidata-Quelle eine Tabelle aus den Instanzen jeder Klasse bauen. Suchen Sie eine Klasse nach Namen oder navigieren Sie von einer breiten Klasse hinab durch ihre engeren (subclass of). Haben Sie eine Klasse gewählt, bietet die Quelle ihre meistgenutzten Eigenschaften als Spalten an und zeigt die Instanzzahl der Klasse. Bei großen Klassen wird vor der Registrierung der Tabelle ein Filter verlangt, damit die Abfrage innerhalb des Zeitlimits des Wikidata-Endpunkts bleibt.
+
+**Replikation.** Wikidata-Tabellen werden standardmäßig nach Zeitplan repliziert, statt live gelesen zu werden, da der öffentliche Endpunkt Ratenlimits hat und sich die Daten langsam ändern.
+
+**Glossar-Verankerung.** Glossarbegriffe können an Wikidata-Items verankert werden, sodass ein Begriff sowohl an eine Spalte in Ihren Daten als auch an das Konzept gebunden ist, das dieses Item darstellt.
+
+```yaml
+sources:
+- id: wikidata
+  type: wikidata
+```
+
+Es ist kein `host` erforderlich. Der Endpunkt ist voreingestellt.
+
 
 ## Verbindungsbeispiele {: #connection-examples }
 
