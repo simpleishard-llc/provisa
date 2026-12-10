@@ -1,10 +1,4 @@
-=== "Docstring"
-
-
-
-=== "SDK"
-
-    # Resolver di codice
+# Resolver di codice
 
 Logica di business in Python, Node, Go o Rust.
 

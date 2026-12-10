@@ -72,6 +72,25 @@ export const UI_URL = TARGET === "cloud" ? CLOUD_URL : `http://localhost:${UI_PO
 export const TRINO_BACKEND_PORT = process.env.PROVISA_E2E_TRINO_API_PORT ?? "8990";
 export const TRINO_BACKEND_URL = `http://localhost:${TRINO_BACKEND_PORT}`;
 
+// Every path prefix the Vite dev server proxies to a backend (vite.config.ts BACKEND_PREFIXES).
+// A spec that moves the UI to the Trino backend moves all of them: /auth/me left on the default
+// backend answered with that backend's org (`e2e`), and the UI then sent org `e2e` to the Trino
+// backend on every request, which built and served the core lane's org under its own config
+// (nightly ui-e2e-trino 48375492514).
+const UI_BACKEND_PREFIXES = ["/admin", "/auth/", "/data", "/health", "/query", "/setup"];
+
+/** Send every API call the UI makes to the Trino-backed backend instead of the default one, so
+ * the UI acts in that backend's org and register_source() creates a real Trino catalog. Intercepts
+ * at the UI origin, before Vite's proxy. `**` (not `*`): Playwright compiles a single star to a
+ * pattern that stops at the first `/`, which never matches `/admin/graphql`. */
+export async function routeUiToTrinoBackend(page: Page): Promise<void> {
+  for (const prefix of UI_BACKEND_PREFIXES) {
+    await page.route(`${UI_URL}${prefix}**`, (route) => {
+      route.continue({ url: route.request().url().replace(UI_URL, TRINO_BACKEND_URL) });
+    });
+  }
+}
+
 // Same rationale as BACKEND_PORT — matches playwright.config.ts's PROVISA_E2E_FLIGHT_PORT.
 export const FLIGHT_PORT = process.env.PROVISA_E2E_FLIGHT_PORT ?? "8903";
 export const FLIGHT_URL = `http://localhost:${FLIGHT_PORT}`;

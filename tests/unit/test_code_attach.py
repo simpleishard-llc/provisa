@@ -411,10 +411,19 @@ async def test_the_schema_build_writes_no_identity_for_a_postgres_engine_sharing
     assert not connector.ready()
 
 
-async def test_the_schema_build_writes_the_identity_and_names_each_sources_schemas(monkeypatch):
+async def test_the_schema_build_writes_the_identity_and_names_each_sources_schemas(
+    monkeypatch, tmp_path
+):
     from pathlib import Path
 
-    from provisa.codesource import remote_sources
+    from provisa.codesource import engine_identity, remote_sources
+    from provisa.core import org_files
+
+    # REQ-2323: the identity is written in the org folder's temporary directory, which the
+    # org's runtime build makes ready (org_files.prepare) before the schema build runs.
+    monkeypatch.setenv("PROVISA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setattr(engine_identity, "_private", {})
+    await org_files.prepare("acme")
 
     identity = new_identity()
 

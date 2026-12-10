@@ -22,8 +22,10 @@ sources:
     type: postgresql
     host: ${env:SMOKE_PG_HOST}
     port: ${env:SMOKE_PG_PORT}
-    database: provisa
-    username: provisa
+    # Its own database and login, never the control plane's (REQ-2387): the smoke run creates both
+    # on its embedded server (tests/smoke/test_main_is_startable.py, _seed_source_pg).
+    database: smoke_source
+    username: smoke_source
     password: ${env:SMOKE_PG_PASSWORD}
     description: "An embedded PostgreSQL server the smoke run seeds."
 

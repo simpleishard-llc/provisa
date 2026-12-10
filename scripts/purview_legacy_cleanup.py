@@ -10,8 +10,8 @@
 # permission from the copyright holder.
 
 """One-off inventory and cleanup of what earlier Purview e2e runs left under the old fixed names
-(REQ-254). Runs only as the purview-legacy-cleanup workflow: the account's credentials exist
-only as repository secrets, read here from the environment and never printed.
+(REQ-254). Its workflow is retired (REQ-2119, amended 2026-12-10: Purview is not tested against the
+real service); run by hand with the account's credentials in the environment, never printed.
 
 ``list`` is read-only. It finds the legacy objects and writes a markdown table to
 $GITHUB_STEP_SUMMARY and a JSON file of their ids. ``delete --ids <json>`` deletes exactly the

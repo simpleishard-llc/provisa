@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -78,7 +79,24 @@ PET_CYPHER = "MATCH (n:Pets) RETURN n.name AS name ORDER BY name"
 PET_NAMES = ["Cat 1", "Cat 2", "Dog 1", "Lion 1", "Lion 2", "Lion 3", "Rabbit 1"]
 PETS = list(enumerate(PET_NAMES, start=1))
 
-_SEED_SOURCE_PG = """
+# The smoke-pg source's own database and login on its embedded server (smoke.yaml): never the
+# control plane's database and login, which a configuration may not name as a source (REQ-2387).
+SOURCE_LOGIN = "smoke_source"
+
+
+def _seed_source_pg(password: str) -> str:
+    """The smoke-pg source's login and database, owned by that login, and the tables it reads.
+    Applied as the server's superuser; any failing statement fails the run. Idempotent: an
+    installed host's source server outlives a run (its data directory is the install's)."""
+    return f"""\\set ON_ERROR_STOP on
+SELECT 'CREATE ROLE {SOURCE_LOGIN} LOGIN'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{SOURCE_LOGIN}') \\gexec
+ALTER ROLE {SOURCE_LOGIN} LOGIN PASSWORD '{password}';
+SELECT 'CREATE DATABASE {SOURCE_LOGIN} OWNER {SOURCE_LOGIN}'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{SOURCE_LOGIN}') \\gexec
+\\c {SOURCE_LOGIN}
+SET ROLE {SOURCE_LOGIN};
+DROP TABLE IF EXISTS smoke_accounts, smoke_unregistered_a, smoke_unregistered_b;
 CREATE TABLE smoke_accounts (id integer PRIMARY KEY, owner text NOT NULL);
 INSERT INTO smoke_accounts VALUES (1, 'Ada'), (2, 'Grace'), (3, 'Linus');
 CREATE TABLE smoke_unregistered_a (id integer PRIMARY KEY, label text NOT NULL);
@@ -166,6 +184,7 @@ class _Sides:
     petstore: str
     graphql: str
     demo_grpc: int
+    # The smoke-pg source's server (PG_HOST, PG_PORT) and its own login's password (PG_PASSWORD).
     source: dict[str, str]
 
 
@@ -321,9 +340,9 @@ def _local_instance() -> Iterator[Instance]:
     try:
         _python(["demo/files/create_demo_files.py"], base)
         control = _embedded_pg(control_dir)
-        source = _embedded_pg(source_dir)
+        source = {**_embedded_pg(source_dir), "PG_PASSWORD": secrets.token_hex(24)}
         seed = root / "seed.sql"
-        seed.write_text(_SEED_SOURCE_PG)
+        seed.write_text(_seed_source_pg(source["PG_PASSWORD"]))
         _python(
             ["-m", "provisa.core.control_plane_pg", "apply", str(source_dir), "--file", str(seed)]
         )
@@ -534,12 +553,16 @@ def _installed_instance() -> Iterator[Instance]:
         _python(["demo/files/create_demo_files.py"], base)
         config = _installed_config(install, root)
         demo_files = _installed_demo_files(install, root)
+        source_login_password = secrets.token_hex(24)
         seed = root / "seed.sql"
-        seed.write_text(_SEED_SOURCE_PG)
+        seed.write_text(_seed_source_pg(source_login_password))
         seed.chmod(0o644)
         start = ["-m", "provisa.core.control_plane_pg", "start"]
         source_started = True
-        source = _pg_fields(_as_service(install, [*start, str(source_dir)], root))
+        source = {
+            **_pg_fields(_as_service(install, [*start, str(source_dir)], root)),
+            "PG_PASSWORD": source_login_password,
+        }
         _as_service(
             install,
             ["-m", "provisa.core.control_plane_pg", "apply", str(source_dir), "--file", str(seed)],

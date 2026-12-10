@@ -3992,3 +3992,12 @@ def test_every_npm_package_installed_in_ci_carries_registry_fetch_retries():
         assert int(rc["fetch-retry-mintimeout"]) > 0, pkg
         assert int(rc["fetch-retry-maxtimeout"]) >= int(rc["fetch-retry-mintimeout"]), pkg
         assert int(rc["fetch-timeout"]) >= 60000, pkg
+
+
+def test_no_workflow_reaches_the_real_purview_service():
+    """REQ-2119 (amended 2026-12-10): Purview is not tested against the real service. No workflow
+    passes a Purview endpoint or account to a run, and the standing Purview cleanup workflow is
+    gone; the Purview end-to-end test is kept out of every lane by its marker (run_lane.NO_CI_LANE)."""
+    reaching = [w.name for w in WORKFLOWS if "purview" in w.read_text().lower()]
+    assert not reaching, reaching
+    assert not (REPO / ".github" / "workflows" / "purview-legacy-cleanup.yml").exists()

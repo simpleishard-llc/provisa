@@ -2857,6 +2857,32 @@ async def _refuse_over_source_limit(source_id: str) -> MutationResult | None:  #
     )
 
 
+def _control_plane_source_refusal(input: SourceInput) -> MutationResult | None:  # REQ-2387
+    """The refusal of a PostgreSQL source that is the control plane's own database reached with
+    its login, or None. Called inside the org's vault, where the form's references resolve."""
+    if input.type != "postgresql":
+        return None
+    from provisa.core.config_loader import control_plane_login, control_plane_source_refusal
+
+    refusal = control_plane_source_refusal(
+        control_plane_login(),
+        input.id,
+        input.type,
+        input.host,
+        input.port,
+        input.database,
+        input.username,
+    )
+    if refusal is None:
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Source {input.id!r}: {refusal}",
+        code="schema.source_is_control_plane",
+        params={"source": input.id},
+    )
+
+
 def _refuse_soda_on_hosted_plane(source_type: str) -> MutationResult | None:  # REQ-1725
     """Refuse a ``soda`` source on the operator-hosted plane, or None elsewhere.
 
@@ -3034,6 +3060,25 @@ async def _publish_new_source(
     if said is not None:
         await _rebuild_schemas()
     return said
+
+
+async def _publish_and_index(
+    info: StrawberryInfo, input: SourceInput, pool
+) -> MutationResult | None:  # REQ-464, REQ-2267
+    """Publish a source just created (:func:`_publish_new_source`), then start its catalog index.
+
+    The index walks the source as that build published it: a code source's tables are its code's
+    ``@table`` functions, read through the registry the build names it in. Walked before the
+    build, the registry of the previous schema version had no such source, the walk fell to the
+    engine's attach, and the attach of a dev-mode code source the build had not named raised
+    (``CodeHost.dev_source``). A draft table that raised leaves the source rebuilt for, so it is
+    indexed then too."""
+    from provisa.api.app import state
+
+    try:
+        return await _publish_new_source(info, input)
+    finally:
+        _fire_catalog_indexing(state, pool, input)
 
 
 def _column_alias(column: str) -> str | None:  # REQ-194
@@ -3763,6 +3808,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _egress_refusal = sandbox_destination_refusal(input)
                 if _egress_refusal is not None:
                     return _egress_refusal
+                # REQ-2387: before the connection that validates it is opened as that login.
+                _cp_refusal = _control_plane_source_refusal(input)
+                if _cp_refusal is not None:
+                    return _cp_refusal
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
             logging.getLogger(__name__).exception(
@@ -3916,14 +3965,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             start_when_saved(model)
         await _analyze_source_on_engine(state, pool, model, input)
 
-        _fire_catalog_indexing(state, pool, input)
-
         if input.type == "servicenow":  # REQ-1954: its APIs' OpenAPI source, kept beside it
             from provisa.api.admin._servicenow_companion import sync_companion
 
             async with pool.acquire() as _companion_conn:
                 await sync_companion(cast("Connection", _companion_conn), input.id)
-        said = await _publish_new_source(info, input)
+        said = await _publish_and_index(info, input, pool)
 
         if input.type == "data_profiler":  # REQ-1934: its schedule fires on the org's scheduler
             from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
@@ -4265,6 +4312,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.allowed_domains,
                     empty_is_all=True,
                 )
+            from provisa.core.secrets_store import bound_to_request_org
+
+            async with bound_to_request_org():  # REQ-1695: the form's references resolve here
+                _cp_refusal = _control_plane_source_refusal(input)  # REQ-2387
+            if _cp_refusal is not None:
+                return _cp_refusal
             await source_repo.upsert(_conn, model)
             if input.allowed_domains is not None:
                 await source_repo.update_values(

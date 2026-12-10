@@ -320,7 +320,8 @@ class _Plan:
     # what is kept. None on a plan that runs no statement on a source's driver.
     direct: Any = field(default=None, repr=False)
     # REQ-1519: a DIRECT plan built to EXPLAIN its statement: whether to EXPLAIN ANALYZE it; the
-    # source's EXPLAIN is written before the bound statement (``sql`` already carries it).
+    # source's EXPLAIN is written as a tree around the bound statement (REQ-913,
+    # ``bind_style.explained``; ``sql`` already carries its render).
     direct_explain: bool | None = field(default=None)
 
     def bound_statement(
@@ -332,13 +333,16 @@ class _Plan:
         assert self.direct is not None, "a DIRECT plan without its lowered statement"
         assert self.source_id is not None  # a DIRECT plan names its source
         given = self.exec_params if values is None else values
-        bound = self.direct.bound(pools.bind_style(self.source_id), given or ())
-        if self.direct_explain is None:
-            return bound
-        from provisa.executor.explain import wrap_explain
+        style = pools.bind_style(self.source_id)
+        analyze = self.direct_explain
+        if analyze is None:
+            return self.direct.bound(style, given or ())
+        from provisa.executor.explain import explain_prefix
+        from provisa.transpiler.bind_style import explained
 
-        return dataclasses.replace(
-            bound, text=wrap_explain(bound.text, self.dialect, analyze=self.direct_explain)
+        prefix = explain_prefix(self.dialect, analyze=analyze)
+        return self.direct.bound(
+            style, given or (), wrap=lambda t: explained(t, prefix, analyze=analyze)
         )
 
     def with_physical(self, engine: Any, tree: Any) -> "_Plan":
@@ -370,7 +374,10 @@ def engine_statement(
     from provisa.transpiler.bind_style import explained
 
     prefix = explain_prefix(engine.dialect, analyze=plan.engine_explain)
-    return engine.bound(plan.physical_tree, given, wrap=lambda t: explained(t, prefix))
+    analyze = plan.engine_explain
+    return engine.bound(
+        plan.physical_tree, given, wrap=lambda t: explained(t, prefix, analyze=analyze)
+    )
 
 
 # --------------------------------------------------------------------------- #

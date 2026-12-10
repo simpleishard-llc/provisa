@@ -6,7 +6,7 @@ Governed from the first query.
 
 ---
 
-Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem or in the cloud. Declare a small set of semantic primitives and the whole governed API follows.
+Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. Declare a small set of semantic primitives and the whole governed API follows.
 
 It is built the way an operating system is built. Source drivers, engine drivers and secrets drivers plug in and swap without reinstalling, command bindings answer other tools' calls, and clients connect over standard protocols.
 
