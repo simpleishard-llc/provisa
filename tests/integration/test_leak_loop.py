@@ -23,8 +23,10 @@ what grew, and for memory the allocation sites under provisa/ that grew most (tr
 
 from __future__ import annotations
 
+import collections
 import json
 import os
+import socket
 import time
 import urllib.parse
 from typing import Any
@@ -123,17 +125,42 @@ def _worker(boot: WorkerBoot) -> psutil.Process:
     return psutil.Process(pid)
 
 
-def _probe(boot: WorkerBoot, token: str) -> dict[str, Any]:
+def _probe(boot: WorkerBoot, token: str, *, hold: bool = False) -> dict[str, Any]:
+    """The probe's answer; ``hold`` keeps its last snapshot, so what grew is since that one."""
+    query = "top=12&hold=true" if hold else "top=12"
     status, body = tenancy.call(
-        boot, "GET", "/debug/leak-probe?top=12", token=token, org=boot.org_id
+        boot, "GET", f"/debug/leak-probe?{query}", token=token, org=boot.org_id
     )
     assert status == 200, tenancy.said(boot, "leak probe", status, body)
     return body
 
 
-def _measure(boot: WorkerBoot, token: str) -> dict[str, Any]:
+def _fd_kinds(proc: psutil.Process) -> collections.Counter[str]:
+    """The process's open descriptors by what each is: a socket's family and peer port, a pipe,
+    an anonymous inode's kind, a file's directory. Which kind rose names what holds them."""
+    kinds: collections.Counter[str] = collections.Counter()
+    peers = {c.fd: c for c in proc.net_connections(kind="all") if c.fd != -1}
+    for fd in os.listdir(f"/proc/{proc.pid}/fd"):
+        try:
+            target = os.readlink(f"/proc/{proc.pid}/fd/{fd}")
+        except FileNotFoundError:  # closed between the listing and the read
+            continue
+        conn = peers.get(int(fd))
+        if conn is not None:
+            peer = f":{conn.raddr[1]}" if conn.raddr and conn.family != socket.AF_UNIX else ""
+            kinds[f"socket {conn.family.name} {conn.status}{peer}"] += 1
+        elif target.startswith(("socket:", "pipe:")):
+            kinds[target.split(":")[0]] += 1
+        elif target.startswith("anon_inode:"):
+            kinds[target] += 1
+        else:
+            kinds[os.path.dirname(target)] += 1
+    return kinds
+
+
+def _measure(boot: WorkerBoot, token: str, *, hold: bool = False) -> dict[str, Any]:
     proc = _worker(boot)
-    probe = _probe(boot, token)  # collects the process's garbage first: read after it
+    probe = _probe(boot, token, hold=hold)  # collects the process's garbage first: read after it
     return {
         "rss_bytes": proc.memory_info().rss,
         "fds": proc.num_fds(),
@@ -143,7 +170,43 @@ def _measure(boot: WorkerBoot, token: str) -> dict[str, Any]:
         "traced_bytes": probe["traced_bytes"],
         "org_maps": probe["org_maps"],
         "grew": probe["grew"],
+        "thread_names": collections.Counter(probe["thread_names"]),
+        # Beside threads and descriptors: an event loop holds an epoll and a self-pipe, a pool
+        # its connections, a map its entries.
+        "held": _held(probe),
+        "fd_kinds": _fd_kinds(proc),
     }
+
+
+def _held(probe: dict[str, Any]) -> collections.Counter[str]:
+    """The probe's live loops, each pool's open connections (pools of one name summed) and each
+    process-wide map's entries."""
+    held: collections.Counter[str] = collections.Counter({"loops": probe["loops"]})
+    for pool in probe["pools"]:
+        held[f"pool {pool['name']} open"] += pool["open"]
+    held.update({f"map {name}": size for name, size in probe["maps"].items()})
+    return held
+
+
+def _stacks_of(boot: WorkerBoot, token: str, names: dict[str, int]) -> str:
+    """The innermost frames of one live thread of each name in ``names``: what holds it open."""
+    if not names:
+        return ""
+    status, body = tenancy.call(
+        boot, "GET", "/debug/leak-probe?stacks=true", token=token, org=boot.org_id
+    )
+    assert status == 200, tenancy.said(boot, "leak probe stacks", status, body)
+    shown = []
+    for name in names:
+        thread = next((t for t in body["stacks"] if t["name"].startswith(name)), None)
+        if thread is not None:
+            shown.append(f"  {thread['name']}:\n" + "".join(thread["stack"][-6:]))
+    return "stacks of threads that rose:\n" + "\n".join(shown) + "\n"
+
+
+def _rose(before: collections.Counter[str], after: collections.Counter[str]) -> dict[str, int]:
+    """What rose between two counts, by name."""
+    return dict((after - before).most_common())
 
 
 class _Surfaces:
@@ -172,7 +235,7 @@ class _Surfaces:
         assert status == 200, tenancy.said(boot, "rest openapi", status, body)
         self.rest_path = next(p for p in body["paths"] if p.endswith("orders") and "{" not in p)
 
-    def once(self, token: str, iteration: int) -> None:
+    def once(self, token: str) -> None:
         """One pass of every surface, as the signed-in ``token``."""
         boot, org = self.boot, self.boot.org_id
 
@@ -230,7 +293,11 @@ class _Surfaces:
             "jsonapi",
             *tenancy.call(boot, "GET", "/data/jsonapi/sales/orders", token=token, org=org),
         )
-        row = 1000 + iteration
+        # The same statements every pass: the server memoizes work by statement text in caches
+        # bounded at thousands of entries (compiled_query_cache.sql_shape_digest, ...), so a new
+        # text per pass filled them -- growth up to a bound, read here as a leak. The row is
+        # deleted before the next pass inserts it again.
+        row = 1000
         ok(
             "insert",
             *tenancy.call(
@@ -319,20 +386,29 @@ def test_nothing_grows_over_a_mixed_loop_and_org_churn(server):
 
     series: list[tuple[int, int, int]] = []  # (pass, rss, traced) every 5 passes
 
-    def run(start: int, count: int) -> None:
+    def run(start: int, count: int, *, hold: bool) -> None:
         for i in range(start, start + count):
             token = tenancy.sign_in(boot, "admin-of-" + boot.org_id)  # a sign-in per pass
-            surfaces.once(token, i)
+            surfaces.once(token)
             # Signing out is the client discarding its bearer: nothing of it is held to close.
             if i % 5 == 4:
-                m = _measure(boot, admin)
+                m = _measure(boot, admin, hold=hold)
                 series.append((i + 1, m["rss_bytes"], m["traced_bytes"]))
 
-    run(0, WARMUP + N)
-    _probe(boot, admin)  # the tracemalloc baseline is the snapshot this call takes
+    run(0, WARMUP + N, hold=False)
+    _probe(boot, admin)
+    # The tracemalloc baseline is the snapshot this call takes: every reading after it holds it,
+    # so what grew is over the whole second N.
     before = _measure(boot, admin)
-    run(WARMUP + N, N)
-    after = _measure(boot, admin)
+    run(WARMUP + N, N, hold=True)
+    after = _measure(boot, admin, hold=True)
+    threads_rose = _rose(before["thread_names"], after["thread_names"])
+    rose = (
+        f"threads that rose, by name: {threads_rose}\n"
+        f"descriptors that rose, by kind: {_rose(before['fd_kinds'], after['fd_kinds'])}\n"
+        f"loops, pools and maps that rose: {_rose(before['held'], after['held'])}\n"
+        + _stacks_of(boot, admin, threads_rose)
+    )
     grown = _growth(before, after)
     traced = after["traced_bytes"] - before["traced_bytes"]
     second = [(n, r) for n, r, _ in series if n > WARMUP + N]
@@ -344,7 +420,9 @@ def test_nothing_grows_over_a_mixed_loop_and_org_churn(server):
         f"(at most {RSS_SLOPE_MAX}); "
         "resident/Python MiB by pass: "
         + ", ".join(f"{n}: {r / 2**20:.0f}/{t / 2**20:.1f}" for n, r, t in series)
-        + "\ntop allocation sites that grew:\n"
+        + "\n"
+        + rose
+        + "top allocation sites that grew:\n"
         + "\n".join(
             f"  {g['size_diff']:>9} B {g['count_diff']:>6}  {g['site']}" for g in after["grew"]
         )
@@ -359,7 +437,8 @@ def test_nothing_grows_over_a_mixed_loop_and_org_churn(server):
         f"resident and Python memory by pass (MiB): "
         + ", ".join(f"{n}: {r / 2**20:.0f}/{t / 2**20:.1f}" for n, r, t in series)
         + "\n"
-        "top allocation sites that grew:\n"
+        + rose
+        + "top allocation sites that grew:\n"
         + "\n".join(
             f"  {g['size_diff']:>9} B  {g['count_diff']:>6}  {g['site']}" for g in after["grew"]
         )

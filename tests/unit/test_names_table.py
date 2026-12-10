@@ -97,7 +97,9 @@ def _build(policy: str = "refuse", *, clash: bool = False):
     rows = model_name_rows(
         ctx,
         tables,
-        commands=[{"name": "top_customers", "kind": "query", "field": "topCustomers"}],
+        commands=[
+            {"name": "top_customers", "kind": "query", "field": "topCustomers", "table_form": False}
+        ],
         enums={"order_status": ["pending", "1st"]},
         sql_name_of={1: "orders", 2: "customers"},
     )
@@ -191,6 +193,22 @@ def test_disambiguate_derives_from_the_distinguishing_attribute():
 
     names = build_names_table([table("1", "pg-a"), table("2", "pg-b")], "disambiguate")
     assert names.frozen_aliases == (FrozenAlias("table", "2", "sql", "pg_b_orders"),)
+
+
+def test_a_read_with_its_table_on_takes_no_graphql_field_of_its_own():
+    """REQ-1986 (ONE FIELD): a parameterized table's derived read is named as the table and its
+    one GraphQL field is the table's; it is no second ``orders`` field to clash with the table's.
+    Its gRPC command RPC is still its own."""
+    ctx, tables = _fixture_model(clash=False)
+    rows = model_name_rows(
+        ctx,
+        tables,
+        commands=[{"name": "orders", "kind": "query", "field": "orders", "table_form": True}],
+        sql_name_of={1: "orders", 2: "customers"},
+    )
+    table = build_names_table(rows, "refuse")
+    assert table.names_of("table", "1")["graphql_field"] == "orders"
+    assert table.names_of("command", "orders") == {"proto_rpc": "CallOrders"}
 
 
 def test_disambiguate_refuses_a_kind_with_no_alias_to_freeze():
