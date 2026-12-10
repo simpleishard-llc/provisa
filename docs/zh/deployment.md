@@ -281,7 +281,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
 4. 设置向导会询问：
    - **角色** → 选择 `primary`
    - **RAM 预算**、**主机名**、**API 端口** → 与单节点相同的方式回答
-5. 设置完成后，记下这台机器的**私有 IP**。从节点需要它，也需要主节点生成的存储凭据：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。通过安全渠道将该文件复制到每个从节点
+5. 设置完成后，记下这台机器的**私有 IP**。从节点需要它，也需要主节点生成的存储凭据：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。通过安全渠道将该文件复制到每个从节点
 6. 向导会打印一个 nginx upstream 配置块，请保存它，用于负载均衡器配置
 7. 验证：
 
@@ -477,7 +477,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
 
 ### 密钥 {: #secrets }
 
-捆绑存储（PostgreSQL、Redis、MinIO、Grafana 管理员）的密码以及 Trino 集群的共享密钥由 Terraform（`random_password`）生成并交给每个节点，节点将其保存在 systemd 环境文件中，权限为 600。它们保存在 Terraform 状态中，因此应像保护密码本身一样保护该状态。不使用 Terraform 时，每个节点的启动器会将它们生成到 `~/.provisa/store-credentials.env`。其余凭据由 AppImage 在首次启动时生成，并写入每个节点上的 `~/.provisa/config.yaml`。生产环境中，部署完成后从主节点获取管理员令牌：
+捆绑存储（PostgreSQL 的两个登录、Redis、MinIO、Grafana 管理员）的密码以及 Trino 集群的共享密钥由 Terraform（`random_password`）生成并交给每个节点，节点将其保存在 systemd 环境文件中，权限为 600。它们保存在 Terraform 状态中，因此应像保护密码本身一样保护该状态。不使用 Terraform 时，每个节点的启动器会将它们生成到 `~/.provisa/store-credentials.env`。PostgreSQL 有一个控制平面登录和一个数据源登录。控制平面以 `provisa` 登录，使用 `PROVISA_PG_PASSWORD`。随附的 PostgreSQL 数据源（`pet-store-pg`）以 `provisa_source` 登录，使用 `PROVISA_SOURCE_PG_PASSWORD`，每次启动都会将其设置到该登录上，因此更改后的值在下次启动时生效。其余凭据由 AppImage 在首次启动时生成，并写入每个节点上的 `~/.provisa/config.yaml`。生产环境中，部署完成后从主节点获取管理员令牌：
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -520,7 +520,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 3. 安装前需决定：
    - **PostgreSQL** —— 集群内（`postgresql.enabled: true`）还是外部托管（`postgresql.host`）？生产环境建议使用外部
    - **Redis** —— 集群内还是外部（`redis.host`）？
-   - **存储凭据** —— 创建 `credentials.existingSecret` 所指定的 Secret，包含键 `pg-password`、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。chart 自身不设置任何密码，缺少该 Secret 则无法渲染
+   - **存储凭据** —— 创建 `credentials.existingSecret` 所指定的 Secret，包含键 `pg-password`、`source-pg-password`（`provisa_source` 的密码，chart 的 PostgreSQL 数据源以该登录身份登录）、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。chart 自身不设置任何密码，缺少该 Secret 则无法渲染
    - **TLS** —— 默认开启（`tls.enabled: true`）：创建 `tls.secretName` 所指定的 `kubernetes.io/tls` Secret，或设置 `tls.enabled: false`
    - **MinIO / S3** —— 集群内 MinIO 还是原生 S3？在 AWS 上，建议使用带 IAM 角色的 S3
    - **密钥** —— 评估阶段可通过 `--set` 传入；生产环境请使用 External Secrets 或 Vault Agent
