@@ -139,7 +139,10 @@ def test_a_wrapped_statement_is_written_inside_its_wrapper() -> None:
     lowered = lowered_statement("SELECT a FROM t WHERE b = $1", "duckdb", generated=False)
     plain = lowered.bound(bind_style.DIALECT, [1])
     explained = lowered.bound(
-        bind_style.DIALECT, [1], wrap=lambda t: bind_style.explained(t, "EXPLAIN ")
+        bind_style.DIALECT, [1], wrap=lambda t: bind_style.explained(t, "EXPLAIN ", analyze=False)
     )
     assert explained.text == "EXPLAIN " + plain.text
-    assert plain.wrapped(lambda t: bind_style.explained(t, "EXPLAIN ")).text == explained.text
+    assert (
+        plain.wrapped(lambda t: bind_style.explained(t, "EXPLAIN ", analyze=False)).text
+        == explained.text
+    )
