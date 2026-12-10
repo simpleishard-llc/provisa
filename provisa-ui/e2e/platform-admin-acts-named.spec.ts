@@ -139,6 +139,8 @@ test("a platform admin acting as org_admin switches to platform_admin and loads 
   const platformCalls: { path: string; roles: string[]; status: number }[] = [];
   const platformPlane = (route: Route) => {
     const req = route.request();
+    // The page itself (/admin/orgs opened in the address bar) is the SPA, not an API call.
+    if (req.resourceType() === "document") return route.fallback();
     const path = new URL(req.url()).pathname;
     const roles = (req.headers()["x-provisa-role"] ?? "")
       .split(",")
