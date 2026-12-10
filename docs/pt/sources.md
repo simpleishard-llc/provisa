@@ -10,7 +10,7 @@ Toda consulta acaba passando pelo motor de federação, e é isso que permite un
 | **Somente federação** | Não | Sim | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (apoiado em S3) |
 | **Leitura direta (réplica)** | Sim | Sim | Snowflake, Databricks, ClickHouse — o driver lê os dados e pousa uma réplica; consultas rodam contra a réplica no motor ativo |
 | **Direta (sem conector entre fontes)** | Sim | Não | Athena — instruções de fonte única rodam inteiras no Athena; joins entre fontes pousam uma réplica completa |
-| **Materializar → Federação** | Não | Não | REST/OpenAPI, GraphQL remoto, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (receptor push), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365 |
+| **Materializar → Federação** | Não | Não | REST/OpenAPI, GraphQL remoto, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (receptor push), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 Fontes **direta-capazes** respondem a uma consulta que só toca nelas pelo próprio driver, em menos de 100 ms, sem passar pelo motor de federação. Elas mantêm o conector completo, então continuam se unindo a outras fontes pelo motor.
 
@@ -70,10 +70,15 @@ Referência para todo tipo de fonte que o Provisa suporta. "Driver direto" signi
 | `airport` | — | — (extensão DuckDB) | — | Não |
 | `saphana` | SQLAlchemy (`hana+hdbcli`) | — | — | Não |
 | `hiveserver2` | impyla (HiveServer2 over Thrift) | — | hive | Não |
+| `jdbc` | SQLAlchemy, na URL da própria fonte | — | escolhido por fonte | Não |
 
 Bancos compatíveis no protocolo reaproveitam o driver JDBC, o driver assíncrono nativo e o dialeto de um protocolo base. CockroachDB, YugabyteDB e Greenplum usam o protocolo do PostgreSQL, e o TiDB o do MySQL. Eles só precisam de entradas no registro, sem código de conector novo.
 
 `firebird` (Firebird 3/4/5) e `airport` (servidor Arrow Flight) são tipos de fonte registrados que as extensões da comunidade do DuckDB alcançam no lugar quando o DuckDB é o motor ativo. Eles não têm driver direto nem conector federado.
+
+#### `oracle`
+
+Os resultados do Oracle são lidos como Arrow pelo python-oracledb (a versão 26.1 ou posterior é obrigatória). Os tipos de coluna para os quais o python-oracledb não tem forma Arrow são convertidos no banco de dados: `ROWID` e `UROWID` são lidos como texto, `JSON` é lido como json e `XMLTYPE` é lido como texto. Colunas de tipo objeto, BFILE e cursor aninhado são recusadas pelo nome. Para ler uma coluna recusada, selecione-a convertida para um tipo que se leia (por exemplo, o seu texto).
 
 #### `saphana`
 
@@ -82,6 +87,36 @@ O SAP HANA é lido por seu próprio driver e replicado no armazenamento do motor
 #### `hiveserver2`
 
 Um endpoint HiveServer2 lido diretamente por Thrift, para uma implantação Hive em que o endpoint é a única coisa alcançável. Ele é distinto de `hive` e `hive_s3`, que leem os arquivos e o metastore do warehouse e nunca passam pelo HiveServer2. As linhas são lidas pelo endpoint e replicadas no armazenamento do motor ativo. O formulário pede host, porta (padrão 10000), nome de usuário, senha e banco de dados; `federation_hints.auth_mechanism` seleciona a autenticação (padrão `PLAIN`, por exemplo `GSSAPI` para Kerberos).
+
+#### `jdbc`
+
+Um banco de dados sem tipo de fonte nomeado, alcançado por qualquer dialeto SQLAlchemy que o Provisa distribui. A fonte recebe três configurações, mantidas em `federation_hints`:
+
+- `url`: a URL de conexão. O seu esquema nomeia o dialeto e o driver do SQLAlchemy, como em `postgresql+psycopg2://db.example.com:5432/sales` ou `mssql+pyodbc://host:1433/db?driver=ODBC+Driver+18+for+SQL+Server`. A URL não leva senha. O nome de usuário e a senha ficam nos campos próprios da fonte, onde uma referência `${secret:NAME}` funciona como em toda fonte. Um esquema cujo pacote não está instalado faz a conexão falhar e nomeia o pacote ausente.
+- `sql_dialect`: o sabor de SQL que o Provisa escreve para a fonte. É um dos dialetos do SQLGlot, ou `ansi` para o SQL genérico do SQLGlot. É independente da URL, então um banco de dados mais próximo do Postgres pode ser escrito como `postgres` por trás de qualquer driver.
+- `capabilities.<engine>`: as capacidades ativadas para a fonte nesse motor, como uma lista separada por vírgulas de `attach`, `predicate`, `join`, `aggregate` e `key_range`. Cada uma fica desligada até ser definida, e cada uma é mantida por motor. Depois de uma troca de motor, nada fica ligado para o novo motor até ser definido nele. Não se oferece pushdown de funções. `attach` serve para uma URL cujo esquema nomeia um tipo de fonte integrado (`postgresql`, `mysql`, `mariadb`, `mssql`, `oracle`, `sqlite`, `duckdb`, `clickhouse`, `snowflake` e os outros tipos integrados com esquema SQLAlchemy). Com ela ligada, a fonte é conectada como esse tipo integrado é no motor ativo, pelo attach do próprio tipo, no host, porta, banco de dados e usuário que a URL nomeia. Se o motor ativo não tem attach para esse tipo, as linhas da fonte são replicadas no seu armazenamento. A verificação de attach do Detect informa qual caso se aplica.
+
+Um arquivo SQLite ou DuckDB é nomeado pelo seu caminho, escrito com os tokens da organização: `sqlite:///{files}/shop.db` ou `duckdb:///{org}/shop.duckdb`. O arquivo é aberto onde o token se resolve, e um caminho que sai da pasta da organização é recusado, nomeando o caminho. Em um servidor de várias organizações, esta é a única URL de arquivo permitida. Uma URL que nomeia qualquer outro arquivo é recusada, e um arquivo DuckDB é aberto com o acesso externo do DuckDB desligado.
+
+O Provisa nunca envia uma instrução inteira a uma fonte JDBC. Suas tabelas são lidas no seu piso, e o motor executa o resto da instrução. Uma tabela pequena pode, em vez disso, ser replicada inteira pela sua configuração de replicação, e então se une como qualquer outra tabela pousada. Register Table oferece cada coluna como um parâmetro opcional do tipo `column_value`, chamado `_nf_<column>`: um valor para uma coluna real, dado por igualdade, que restringe a leitura às linhas com esse valor. Um steward pode tornar um parâmetro obrigatório. Uma consulta que deixa de fora um parâmetro obrigatório é recusada, nomeando a tabela e o parâmetro, antes de qualquer coisa ser enviada à fonte. Em SQL, uma consulta dá um parâmetro como condição WHERE sobre `_nf_<column>`, e em GraphQL como argumento. O piso lê a tabela com um único SELECT das suas colunas, com um filtro de igualdade para cada parâmetro dado. Ele é escrito no dialeto SQL da fonte, e os valores são vinculados em vez de escritos no texto. As linhas pousam para esse conjunto de argumentos. Quando só a instrução define um limite de linhas, a leitura puxa o cursor em lotes e para ao ter linhas suficientes.
+
+Uma fonte JDBC também pode executar o driver JDBC do próprio cliente. Dê uma URL `jdbc:` mais duas configurações: `jdbc_driver_jar`, o arquivo jar do driver (um caminho `{files}/...` funciona), e `jdbc_driver_class`, o nome da classe do driver. O Provisa abre esse driver diretamente na sua própria JVM por meio do JPype, sem Calcite. O dialeto SQL, as configurações de capacidade e o Detect funcionam como para uma URL SQLAlchemy. Uma URL `jdbc:` não tem attach de motor, então o formulário não o oferece. O jar de um cliente roda como código dentro da JVM do Provisa, então esta opção é só para instalações auto-hospedadas. Um servidor de várias organizações a recusa, nomeando o motivo, e uma organização sandbox também.
+
+**No formulário de Fontes.** O primeiro campo de uma fonte JDBC é **Driver**. Escolha um dos drivers padrão que o Provisa distribui, cada um nomeado pelo seu banco de dados, ou **Your own JDBC driver (jar)**. Um driver padrão pede host, porta e banco de dados, ou um arquivo de banco de dados para SQLite e DuckDB (escrito `{files}/…` para um na área de arquivos da organização). O formulário monta a URL a partir deles. Um driver próprio pede a **JDBC URL** (sem senha), a **Driver class** e o **JDBC driver jar**, que você envia da sua máquina para a área de arquivos da organização. Um servidor que não executa drivers de clientes recusa o jar pelo nome. Depois escolha o **SQL dialect** e pressione **Detect** quando os campos do driver estiverem preenchidos. As caixas de capacidade (**Live attach**, **Filter pushdown**, **Join pushdown**, **Aggregate pushdown**, **Key-range pushdown**) se aplicam ao motor ativo, que o formulário não pede que você nomeie. **Live attach** só aparece quando o motor ativo pode conectar o tipo de banco de dados desse driver.
+
+Para uma organização cujas fontes ficam restritas a endereços públicos (um sandbox, ou qualquer organização exceto a da própria implantação em um servidor de várias organizações), a URL só pode levar estas opções de driver:
+
+| Dialeto | Opções permitidas |
+| ------- | --------------- |
+| `postgresql` | `sslmode`, `connect_timeout`, `application_name`, `target_session_attrs` |
+| `mysql` | `ssl_mode`, `connect_timeout`, `charset` |
+| `mssql` | `driver`, `Encrypt`, `TrustServerCertificate` |
+
+Qualquer outra opção é recusada pelo nome. Isso inclui opções que nomeiam outro host, um arquivo, um serviço, um comando de inicialização ou um carregamento de arquivo local. Um servidor auto-hospedado e a organização da própria implantação podem passar qualquer opção que o driver aceite.
+
+Detect é um botão no formulário. Ele executa verificações somente leitura contra a conexão que o formulário descreve, no motor ativo, escritas no dialeto SQL da fonte sobre linhas que a própria instrução produz. Ele marca as capacidades que passaram e mostra o erro da própria fonte para as que falharam. Nada é salvo até que o formulário seja salvo. Depois de mudar a URL ou o dialeto, pressione Detect de novo.
+
+O host de uma URL de rede é verificado como o host de qualquer outra fonte (regras de saída de sandbox e de várias organizações), e a conexão é feita no endereço que foi verificado, inclusive em um sandbox. Nada é verificado contra o banco de dados ao conectar. Register Table lista os esquemas, tabelas e colunas que o próprio dialeto SQLAlchemy da fonte informa.
 
 ### Data Warehouses em Nuvem {: #cloud-data-warehouses }
 
@@ -350,6 +385,39 @@ Uma pasta compartilhada sem criptografia deve ser montada com bloqueios que alca
 ```
 
 Qualquer fonte `files` também pode declarar um `crawl` em seu mapping, com as mesmas configurações listadas em [Wikipedia](#wikipedia): a fonte então lê páginas web primeiro e pousa cada tabela de dados HTML e cada arquivo de dados vinculado em seu diretório como uma tabela.
+
+#### Pastas de trabalho do Excel {: #excel-workbooks }
+
+Uma planilha pode conter várias tabelas. O leitor toma primeiro as tabelas do Excel da própria pasta de trabalho (**Format as Table**) e os intervalos nomeados. Depois procura no resto de cada planilha blocos de células: duas linhas em branco encerram uma tabela, e duas colunas em branco separam tabelas lado a lado. Dentro de cada bloco ele encontra uma linha de título, linhas de cabeçalho e linhas de dados. Uma tabela é chamada `<file>__<sheet>`, seguida de `_<title>` quando uma linha de título está acima dela.
+
+Quando uma pasta de trabalho é lida errado, dê dicas à fonte em **Excel tables**, no seu formulário. Cada dica mostra Auto-detect até que você dê um número.
+
+| Dica | O que define | Auto |
+| --- | --- | --- |
+| Header rows | O número exato de linhas de cabeçalho | detectado |
+| Most header rows | O máximo de linhas lidas como cabeçalho | 3 |
+| Blank rows between tables | Quantas linhas em branco seguidas encerram uma tabela | 2 |
+| Blank columns between tables | Quantas colunas em branco seguidas separam tabelas | 2 |
+| Fewest columns | O mínimo de colunas que uma tabela tem | 2 |
+| Fewest data rows | O mínimo de linhas de dados que uma tabela tem | 1 |
+| Range | As células exatas de uma tabela, como `Sheet1!A3:F200` | nenhuma |
+
+Uma dica no topo vale para todas as pastas de trabalho da fonte. Em **For one workbook or table**, você pode definir uma para uma única pasta de trabalho pelo nome do arquivo, ou para uma única tabela pelo nome; essa dica prevalece sobre a de cima. As dicas de linhas e colunas em branco se aplicam a uma pasta de trabalho, e um intervalo se aplica a uma tabela, que recebe o nome que você der. Na configuração, as dicas são o `mapping.excel_hints` da fonte:
+
+```yaml
+- id: books
+  type: files
+  path: /data/books/**
+  mapping:
+    excel_hints:
+      max_header_rows: 1
+      workbooks:
+        watch_list.xlsx: {column_gap: 1}
+      tables:
+        report__totals: {range: "summary!H3:K20", header_rows: 2}
+```
+
+Uma dica que o leitor não aceita é recusada quando a fonte é salva, e a mensagem a nomeia.
 
 No motor DuckDB, `files` é lido de forma nativa, com uma visão de varredura `read_csv_auto` por `<table>.csv` sob o diretório resolvido. Num motor sem conector `files` próprio, as linhas pousam pelo mesmo servidor pgwire do Calcite que vem com o conector (`pgwire-file`) e que sharepoint e splunk usam. Veja [Conectores SaaS Empresariais](#enterprise-saas-connectors) abaixo.
 
@@ -845,6 +913,41 @@ Uma verificação que não pode ser feita pede uma leitura; nunca informa "sem m
 
 **Exclusões.** O e-mail é somente leitura; nenhuma instrução altera uma caixa. `calendars`, `task_lists` e toda tabela de e-mail não aceitam escritas. Spam e Lixeira do Gmail ficam de fora a menos que `mail_include_spam_trash` esteja ativo. A API Tasks do Google guarda apenas o dia em que uma tarefa vence, e não tem lembrete.
 
+#### QuickBooks Online {: #quickbooks }
+
+Uma fonte QuickBooks Online lê a Accounting API de uma empresa: seus clientes, fornecedores, faturas, contas a pagar, pagamentos, contas, itens, funcionários, lançamentos contábeis, orçamentos e o restante das entidades que o endpoint de consulta da API serve (30 no total, de `account` a `vendor_credit`). Register Table as lista, uma tabela por entidade, nomeadas em snake case (`JournalEntry` é `journal_entry`).
+
+**Configuração.** Crie um app em developer.intuit.com com o escopo Accounting (`com.intuit.quickbooks.accounting`). O formulário da fonte pede:
+
+| Campo do formulário | Campo da fonte | Notas |
+| --- | --- | --- |
+| Company ID (`realmId`) | `database` | O número da empresa. A Intuit o mostra quando o app é conectado, e nas configurações da conta da empresa. |
+| Sandbox ou produção | `mapping.environment` | `sandbox` (padrão) lê `sandbox-quickbooks.api.intuit.com`; `production` lê `quickbooks.api.intuit.com`. |
+| Client ID | `username` | Da página Keys and credentials do app. |
+| Client secret | `password` | Da mesma página. |
+| Refresh token | `mapping.refresh_token` | A aprovação que permite ao Provisa ler a empresa. Obtenha uma no OAuth 2.0 Playground da Intuit com o escopo Accounting. |
+
+Qualquer um deles pode ser uma referência `${secret:…}` ou `${env:…}`. O Cache TTL da fonte é obrigatório, como em toda fonte cujas tabelas são pousadas.
+
+**O refresh token.** A Intuit responde a cada renovação com o refresh token a enviar da próxima vez, e o que ele substitui deixa de funcionar. O token digitado no formulário é usado uma vez, na primeira leitura. Dali em diante o mais recente é guardado no armazenamento de estado da organização, sob o `realmId` da empresa, onde fica a aprovação de uma fonte Microsoft 365. Uma renovação de uma fonte roda de cada vez, em todos os processos, e o substituto é guardado antes de o access token ser usado. Um token digitado nunca é lido de novo depois que um é guardado, então um token digitado depois da primeira leitura não substitui o guardado. Um token que a Intuit recusa (`invalid_grant`) faz a leitura falhar e nomeia o motivo da Intuit, nunca o token. Quando o QuickBooks recusa um access token, ele é descartado, e a leitura pede mais uma vez com um novo.
+
+**Colunas.** Cada campo de uma entidade é uma coluna, nomeada em snake case (`TotalAmt` é `total_amt`). Uma referência são duas colunas, seu id e seu nome: `CustomerRef` é `customer_ref_value` e `customer_ref_name`. `MetaData` é `meta_create_time` e `meta_last_updated_time`. Qualquer outro objeto ou lista é uma coluna JSON: um endereço (`bill_addr`) e os itens de linha de uma transação (`line`), como a fonte de API genérica guarda um valor aninhado. `id` é a chave primária.
+
+**Leituras.** Uma tabela é lida pelo endpoint de consulta da empresa, `SELECT * FROM <Entity>`, uma página por vez com `STARTPOSITION` e `MAXRESULTS`. Uma página tem 1.000 linhas (o máximo que o QuickBooks responde), e uma leitura toma no máximo 100 páginas, a menos que a paginação da tabela diga outra coisa. Uma leitura interrompida na última página, com mais a ler, é cortada, e a instrução carrega o aviso `api.answer_cut`. Uma entidade com um indicador `Active` (clientes, fornecedores, contas, itens, funcionários e as demais listas) é lida também com seus registros inativos, a menos que a instrução nomeie `active`.
+
+**O que é empurrado.** As condições de uma instrução que lê uma só tabela do QuickBooks são enviadas na sua consulta quando o QuickBooks consegue aceitá-las:
+
+| Campo | Operadores enviados |
+| --- | --- |
+| Um número, uma data ou um horário (`MetaData`) | `=`, `<`, `>`, `<=`, `>=`, `IN` |
+| Texto, e o id de uma referência (`customer_ref_value`) | `=`, `IN` |
+| Um nome que o QuickBooks compara por padrão (`display_name`, `name`, `company_name`, …) | também `LIKE`, com `%` como único curinga |
+| Um booleano | `=` |
+
+Só são enviados campos que o QuickBooks filtra, como `balance`, `total_amt`, `txn_date`, `due_date`, `doc_number` e `customer_ref_value` de uma fatura. O QuickBooks não tem `OR`, `NOT` nem `!=`. Uma condição que usa um deles, ou sobre qualquer outro campo, é aplicada pelo motor às linhas lidas. Toda condição também é aplicada de novo às linhas, então uma empurrada apenas restringe o que é buscado. O `LIMIT` da instrução também é enviado quando toda condição foi, e a instrução não agrupa, agrega, remove duplicatas, ordena nem salta linhas. Por exemplo, `SELECT * FROM invoice WHERE balance > 0` lê `SELECT * FROM Invoice WHERE Balance > '0' STARTPOSITION 1 MAXRESULTS 1000` (o QuickBooks aceita um número entre aspas). A resposta a uma consulta restringida é guardada em cache sob o seu próprio nome e nunca é mantida como a tabela inteira.
+
+A fonte só lê; não escreve nada no QuickBooks.
+
 ### Fontes de API {: #api-sources }
 
 Registre qualquer endpoint HTTP como uma tabela consultável.
@@ -863,6 +966,10 @@ Respostas de API são buscadas, armazenadas em cache no PostgreSQL (TTL configur
 
 GitHub e GitLab são fontes de marca conduzidas por `graphql_remote`: cada uma aparece no formulário de Fontes com o próprio nome e se registra como uma fonte GraphQL remota que guarda sua marca. O formulário pede um personal access token e nada mais. O endpoint (`https://api.github.com/graphql`, `https://gitlab.com/api/graphql`) e o esquema acompanham o Provisa, então o esquema não passa por introspecção no registro. O token é verificado quando a fonte é adicionada. Adicionar a fonte não registra tabelas: toda tabela que o esquema oferece fica disponível sob o namespace da fonte (`gh`, `gl`), e o steward registra as desejadas. Um campo que o token não pode ler fica de fora de uma tabela quando ela é registrada.
 
+#### Shopify {: #shopify }
+
+O Shopify é uma fonte com marca carregada por `graphql_remote`, sobre a Admin GraphQL API de uma loja. O formulário pede o nome da loja (a parte do endereço de administração antes de `.myshopify.com`), a versão da API (preenchida com `2026-10`, a versão estável mais recente quando o esquema distribuído foi obtido) e um token de acesso da Admin API, enviado no cabeçalho `X-Shopify-Access-Token`. O endpoint é `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Adicionar a fonte verifica o token e não registra nenhuma tabela; suas tabelas são oferecidas sob o namespace `shopify`. O Shopify precifica cada consulta e recusa uma acima de 1.000 pontos, então uma tabela é precificada com as colunas escolhidas quando é registrada e recusada com os números do Shopify quando passa do limite; uma leitura limitada espera o tempo que o Shopify diz que o seu balde precisa. Veja [Esquemas remotos: Shopify](remote-schemas.md#shopify). Ainda não lida contra uma loja real.
+
 #### Stripe {: #stripe }
 
 O Stripe é uma fonte com marca carregada por `openapi`, construída como GitHub e GitLab são construídos sobre `graphql_remote`. Aparece no formulário de Fontes como Stripe, em Enterprise. Registra-se como uma fonte OpenAPI cuja linha grava a marca em `federation_hints` e cujo caminho de especificação é `brand:stripe`.
@@ -876,6 +983,48 @@ Como em qualquer fonte OpenAPI, cada operação `GET` é uma tabela oferecida e 
 **Atualização e frescor.** Uma tabela Stripe é uma réplica, como toda tabela OpenAPI. Suas respostas em cache duram o `cache_ttl` da fonte, que uma requisição de registro define como 300 segundos, a menos que diga outra coisa. Aplicam-se os tipos de sondagem do OpenAPI. Um preset pode indicar o parâmetro que uma atualização usa para buscar só o que mudou. A marca Stripe não indica nenhum, então cada atualização lê suas tabelas inteiras.
 
 **Exclusões.** A integração de pagamento descontinuada do Stripe baseada em token e Sources fica de fora da especificação que acompanha o produto. A lista está em [Exclusões em uma fonte construída a partir de uma especificação](#exclusions-on-a-specification-built-source). As `exclusions` do próprio operador são somadas às da marca.
+
+#### Catálogos de governança: OpenMetadata e DataHub {: #governance-catalogs }
+
+OpenMetadata e DataHub são fontes com marca carregadas por `openapi`. Cada uma aparece no formulário de Fontes com o próprio nome, em Enterprise. Você lê o catálogo ao vivo, então suas tabelas, tags, responsáveis, domínios e termos de glossário podem ser unidos a quaisquer outros dados no Provisa. Nada é sincronizado em nenhuma direção. Quando o catálogo e o seu modelo do Provisa discordam, você descobre com uma consulta.
+
+Cada cliente executa esses catálogos no próprio endereço. O formulário pede esse endereço como **Base URL** (um endereço `http` ou `https` sem barra final) e um token. O Provisa lê a especificação OpenAPI da sua instância em execução quando você adiciona a fonte e de novo a cada atualização, porque ela muda entre versões. Nenhuma acompanha o Provisa.
+
+| | OpenMetadata | DataHub |
+|---|---|---|
+| Base URL | O endereço em que você abre o OpenMetadata, como `https://openmetadata.example.com`, sem `/api` | O endereço do serviço de metadados (GMS), como `https://datahub.example.com/gms` |
+| API chamada em | `<base URL>/api` | O servidor que a sua especificação nomeia, no host do GMS. Cada lista de entidades fica em `<base URL>/openapi/v3/entity/<entity>` |
+| Especificação lida de | `<base URL>/swagger.json` | `<base URL>/openapi/v3/api-docs/10-openapi-v3` |
+| Token | O token JWT de um bot, em **Settings > Bots** | Um token de acesso pessoal ou o token de uma conta de serviço, em **Settings > Access Tokens** |
+| Token verificado com | `GET /v1/users/loggedInUser` | `GET /openapi/v3/entity/corpuser?count=1` |
+
+O token é enviado como bearer token e verificado uma vez antes de a fonte ser adicionada. Um token rejeitado faz o registro falhar com `openapi.credential_rejected`. Um token ou base URL ausente falha antes de qualquer chamada, nomeando o campo.
+
+**O que você registra.** Adicionar a fonte não registra nenhuma tabela. Toda lista que a especificação oferece é uma tabela que você pode registrar:
+
+- OpenMetadata: `/v1/tables` (cada tabela com suas colunas e suas tags, responsáveis, domínios e certificação), `/v1/glossaryTerms`, `/v1/domains`, `/v1/dataProducts`, `/v1/classifications`, `/v1/tags`, `/v1/users`, `/v1/teams`, `/v1/dataQuality/testCases` e os resultados dos casos de teste.
+- DataHub: uma lista por entidade, entre elas `dataset`, `glossaryterm`, `domain`, `dataproduct`, `tag`, `corpuser` e `corpgroup`. Cada linha traz os aspectos que você pede no argumento `aspects` da tabela, por exemplo `schemaMetadata`, `globalTags`, `ownership`, `glossaryTerms` e `domains`.
+
+O OpenMetadata devolve apenas os campos que você pede no seu parâmetro `fields`. Defina-o como argumento fixo da tabela, por exemplo `columns,tags,owners,domains,certification`.
+
+**Paginação.** Os dois catálogos respondem a uma lista uma página por vez, com um cursor para a próxima. O OpenMetadata responde `{data, paging: {after}, errors, warnings}`, e o DataHub responde `{scrollId, entities}`. A paginação que o Provisa propõe quando você registra uma tabela lê as linhas de `data` ou `entities` e segue `paging.after` ou `scrollId` até que uma página volte sem um. Um cursor pode ser um caminho pontilhado dentro da resposta, então uma fonte OpenAPI comum com o mesmo formato pagina do mesmo jeito.
+
+**Encontrando discordâncias.** As tabelas do catálogo se unem às tabelas `meta` que guardam o seu modelo do Provisa. Com uma tabela do OpenMetadata registrada como `catalog.list_tables`, esta consulta lista as colunas que o catálogo classifica como dados pessoais e que o Provisa não mascara:
+
+```sql
+SELECT r.table_name, c.column_name
+FROM meta.registered_tables r
+JOIN meta.table_columns c ON c.table_id = r.id
+JOIN catalog.list_tables t ON t.name = r.table_name
+WHERE t.columns @> jsonb_build_array(
+    jsonb_build_object('name', c.column_name, 'tags', '[{"tagFQN": "PII.Sensitive"}]'::jsonb)
+  )
+  AND NOT c.masks @> '[{"mask": {}}]'::jsonb;
+```
+
+O mesmo padrão encontra responsáveis que diferem entre o catálogo e os seus domínios, e tabelas certificadas em um e ausentes do outro.
+
+Até que exista uma marca para outro catálogo, você pode adicioná-lo como uma fonte OpenAPI comum, com a sua própria base URL e a URL da especificação.
 
 #### Exclusões em uma fonte construída a partir de uma especificação {: #exclusions-on-a-specification-built-source }
 
@@ -1129,9 +1278,15 @@ Uma extensão declarada que não é instalável falha alto. Sem skip silencioso,
 
 ### Variáveis de template {: #template-variables }
 
-Todo valor `server_options`, valor `user_mapping`, `attach_template`, e `scan_template` pode usar placeholders `{field}`. Campos disponíveis:
+Todo valor de `server_options`, `user_mapping` e `table_options`, `remote_schema`, `attach_template`, `scan_template` e `engine_template` pode usar placeholders `{field}`. Campos disponíveis:
 
 `{id}`, `{host}`, `{port}`, `{database}`, `{username}`, `{password}`, `{path}`, `{schema_name}`, `{table_name}`, mais qualquer chave de `federation_hints`. Os templates de attach do DuckDB também recebem `{alias}`, o alias de catálogo interno que o Provisa dá ao banco anexado.
+
+Um template recebe valores brutos e nunca coloca um placeholder entre aspas. O Provisa escreve cada valor com as regras de aspas do motor, de modo que um valor com aspas, ponto e vírgula, barra invertida ou quebra de linha permanece dentro do seu literal ou nome:
+
+- O valor de uma opção `pg_fdw` é texto. O valor preenchido é escrito como um único literal de string: `address: "{host}"` vira `address 'db.example'`. `remote_schema` é escrito como um único identificador.
+- `attach_template`, `scan_template` e `engine_template` são SQL. `{field}` é escrito como literal de string, `{field:ident}` como identificador e `{field:int}` como inteiro (um valor que não é inteiro falha). Para juntar um valor a outro texto, junte-o em SQL: `'ducklake:' || {path}` no DuckDB, `concat({host}, ':', {port})` no ClickHouse.
+- Um placeholder entre aspas em um template SQL (`read_xlsx('{path}')`) falha quando o descritor é lido.
 
 Um template que referencia um campo desconhecido falha alto no momento do attach, expondo uma incompatibilidade descritor/fonte antes que um DDL quebrado alcance o motor.
 
@@ -1168,7 +1323,7 @@ connectors:
     extension: excel
     install_from_community: false
     probe_symbol: read_xlsx
-    scan_template: "read_xlsx('{path}')"
+    scan_template: "read_xlsx({path})"
 ```
 
 Com qualquer um dos descritores em vigor, registrar uma fonte com o `source_type` declarado é roteado através do conector personalizado, sujeito a uma sondagem bem-sucedida. Nenhuma outra mudança de configuração é necessária.
@@ -1181,7 +1336,7 @@ Snowflake, Databricks, e ClickHouse podem ser registrados como fontes nomeadas i
 
 Depois de registrado, o warehouse é lido pelo DirectDriver da fonte, que pousa uma réplica no armazenamento de materialização do motor ativo, e a consulta roda contra essa réplica. No caminho direto usual (asyncpg, aiomysql) o motor é pulado por completo. Aqui o motor ainda executa a consulta, mas contra uma réplica local em vez de ir pela rede até o warehouse a cada requisição.
 
-As leituras são Arrow-nativas onde o warehouse suporta: Databricks usa Cloud Fetch, Snowflake usa `fetch_arrow_table`, e ClickHouse usa a interface HTTP colunar nativa.
+As leituras são Arrow-nativas onde o warehouse suporta: Databricks usa Cloud Fetch, Snowflake usa `fetch_arrow_table`, e o ClickHouse lê pela sua interface Arrow nativa. O ClickHouse server 26 ou posterior é obrigatório; um servidor mais antigo recusa colunas UUID na saída Arrow e é recusado na conexão.
 
 Parâmetros de conexão estendidos que os campos padrão `host`/`port`/`username`/`password` não conseguem carregar vão em `federation_hints`:
 
@@ -1295,6 +1450,43 @@ kafka_sources:
 | `topics[].description` | Descrição legível por humanos |
 | `topics[].default_window` | Janela de tempo padrão para consultas em janela (ex.: `1h`) |
 | `topics[].columns` | Definições de coluna para o esquema do tópico |
+
+---
+
+## Subtipos de Coluna {: #column-subtypes }
+
+Alguns tipos de coluna carregam um significado extra com que as superfícies se importam. O Provisa os representa como **subtipos**: cada subtipo tem um tipo base canônico (text, bigint ou numeric) para os motores e operações que precisam apenas de um tipo simples, e o seu próprio nome para as superfícies que podem usar a forma mais rica.
+
+O registro grava o subtipo sempre que o tipo nativo da fonte corresponde a um. Uma coluna `inet` do Postgres é registrada como o subtipo `inet`; uma coluna `ipaddress` do Trino é registrada da mesma forma. A partir daí, cada superfície decide de forma independente:
+
+- **pgwire** informa o OID do tipo Postgres do subtipo (`inet` → 869, `cidr` → 650, `macaddr` → 829, `xml` → 142, `point` → 600, `oid` → 26, `money` → 790) e envia os valores no formato de texto do Postgres.
+- **GraphQL** nomeia o escalar do subtipo (`IPAddress`, `CIDR`, `MACAddress`, `XML`, `Point`, `OID`, `Money`), serializado como o seu tipo base.
+- **Arrow Flight** carrega o subtipo como um tipo de extensão do Arrow.
+- **Os motores** que têm o tipo nativo o usam; os outros usam o tipo base canônico com a semântica correta (ordenação e igualdade normalizadas para `inet`; aritmética numérica para `money`).
+
+| Subtipo | Tipo base | Semântica |
+|---|---|---|
+| `inet` | `text` | Ordenação e igualdade de endereço IP; 10.0.0.1 é igual a 10.0.0.1/32 |
+| `cidr` | `text` | Rede CIDR; ordenação e igualdade como endereço de rede |
+| `macaddr` | `text` | Endereço MAC; comparação de texto |
+| `xml` | `text` | Documento XML; comparação de texto |
+| `point` | `text` | Ponto 2D `(x,y)`; comparação de texto |
+| `oid` | `bigint` | Identificador de objeto do Postgres; aritmética e ordenação de inteiros |
+| `money` | `numeric` | Moeda de decimal fixo; aritmética e ordenação numéricas |
+
+Os drivers de fonte mapeiam seus tipos nativos para subtipos no registro. Onde o tipo nativo é equivalente a um subtipo, ele é mapeado para ele:
+
+| Subtipo | Tipos nativos que se registram como ele |
+|---|---|
+| `inet` | `inet` do Postgres, CockroachDB e YugabyteDB; `ipaddress` do Trino; `IPv4` e `IPv6` do ClickHouse (também dentro de `Nullable` ou `LowCardinality`); `ip` do Elasticsearch; `inet` do Cassandra; `INET` do DuckDB |
+| `cidr` | `cidr` do Postgres, CockroachDB e YugabyteDB (seu próprio subtipo, já que o Postgres tem um tipo `cidr` distinto) |
+| `money` | `money` do Postgres; `money` e `smallmoney` do SQL Server |
+| `xml` | `xml` do Postgres e do SQL Server; `XMLTYPE` do Oracle |
+| `geometry` | `point`, `linestring`, `polygon` e os outros tipos espaciais do MySQL, MariaDB, TiDB e SingleStore; `geometry` do SQL Server; `point` e `shape` do Elasticsearch |
+| `geography` | `geography` do SQL Server; `geo_point` e `geo_shape` do Elasticsearch |
+| `point` | `point` do Postgres |
+
+Um tipo que não está nesta tabela é registrado como o seu tipo base mais próximo. As tabelas do modelo nunca mudam depois do registro; registrar uma fonte de novo não altera o subtipo registrado de uma coluna.
 
 ---
 
@@ -1730,6 +1922,34 @@ Quando uma tabela inferida é lida, o reasoner:
 Todas as tabelas inferidas de uma fonte compartilham uma classificação, reaproveitada pelo TTL de cache da tabela. A declaração de atualidade da fonte é, portanto, a frequência com que ela raciocina: `cache_ttl` para uma tabela ao vivo, a atualização da réplica para uma réplica, e uma única vez para um TTL de `-1`. O que uma tabela inferida serve é governado para cada leitor como qualquer outra tabela.
 
 O HermiT roda como um programa separado, nunca dentro do servidor. Ele roda em um JDK 21 Eclipse Temurin fixado, com o HermiT, a OWL API e suas bibliotecas no class path. Cada peça é baixada no primeiro uso, verificada contra o SHA-256 que o Provisa fixa e cacheada sob a raiz de cache das dependências de execução (`$PROVISA_RUNTIME_DEPS_CACHE`, padrão `~/.cache/provisa/runtime_deps`). Um download que falha, ou um arquivo cuja soma difere da fixada, faz a leitura falhar indicando-o pelo nome.
+
+### Wikidata {: #wikidata }
+
+O Wikidata é uma fonte SPARQL com marca: o seu endpoint vem predefinido para o Wikidata Query Service e não precisa de credencial. Todo o resto é a fonte SPARQL genérica: valem o mesmo cabeçalho User-Agent, o mesmo tratamento do formato de resultado e as mesmas regras de pushdown. As tabelas são definidas com consultas SPARQL SELECT, como em qualquer fonte SPARQL.
+
+**Tabelas iniciais.** A fonte Wikidata distribui um conjunto de tabelas de referência às quais a sua organização provavelmente vai se unir com os próprios dados:
+
+- Países com seus códigos ISO, capital e população
+- Moedas
+- Idiomas
+- Regiões administrativas
+- Organizações com identificadores como LEI, ticker e ISIN
+
+Cada uma é uma consulta limitada exposta como uma tabela tipada. Registre as que precisar; nenhuma é registrada automaticamente.
+
+**Tabelas a partir de qualquer classe.** Além das tabelas iniciais, a fonte Wikidata permite montar uma tabela a partir das instâncias de qualquer classe. Procure uma classe pelo nome, ou navegue de uma classe ampla até as mais estreitas (subclasse de). Quando você escolhe uma classe, a fonte oferece suas propriedades mais usadas como colunas e mostra a contagem de instâncias da classe. Para classes grandes, um filtro é pedido antes de a tabela ser registrada, para que a consulta fique dentro do limite de tempo do endpoint do Wikidata.
+
+**Replicação.** As tabelas do Wikidata são replicadas por agendamento por padrão, em vez de lidas ao vivo, já que o endpoint público tem limites de taxa e os dados mudam devagar.
+
+**Ancoragem no glossário.** Termos do glossário podem ser ancorados em itens do Wikidata, de modo que um termo se vincula tanto a uma coluna dos seus dados quanto ao conceito que esse item representa.
+
+```yaml
+sources:
+- id: wikidata
+  type: wikidata
+```
+
+Nenhum `host` é necessário. O endpoint é predefinido.
 
 ## Exemplos de Conexão {: #connection-examples }
 
