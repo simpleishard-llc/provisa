@@ -8,22 +8,28 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A rebuild with no config in hand re-reads naming from disk through the includes-aware loader."""
+"""A rebuild with no config in hand re-reads the deployment's file through the includes-aware loader.
+
+REQ-1327: the file's naming is no longer the build's: an org's naming is its own settings, written
+from the file when the org is seeded from it (test_seed_org_naming)."""
 
 # Requirements: REQ-1669
 
 from pathlib import Path
 
 
-def test_domain_prefix_is_read_through_an_includes_wrapper(tmp_path: Path, monkeypatch):
+def test_the_file_is_read_through_an_includes_wrapper(tmp_path: Path, monkeypatch):
     from provisa.api import app_schema_build
+    from provisa.core import request_context
+
+    monkeypatch.setattr(request_context, "acting_org_overrides", lambda: {})
 
     (tmp_path / "base.yaml").write_text("naming:\n  domain_prefix: true\n")
     wrapper = tmp_path / "wrapper.yaml"
     wrapper.write_text("includes:\n  - base.yaml\n")
     monkeypatch.setattr(app_schema_build, "config_path_str", lambda: str(wrapper))
 
-    domain_prefix, raw = app_schema_build._resolve_naming_config(None)
+    _domain_prefix, raw = app_schema_build._resolve_naming_config(None)
 
-    assert domain_prefix is True
     assert raw is not None and "includes" not in raw
+    assert raw["naming"]["domain_prefix"] is True

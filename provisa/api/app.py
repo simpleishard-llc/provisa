@@ -274,10 +274,6 @@ class AppState:
     # SchedulerHolder: one worker of this node's region runs its region's jobs (REQ-1922); the
     # deployment's own holder when the platform declares no regions.
     _region_holder: Any | None = None
-    global_gql_naming_convention: str = (
-        "apollo_graphql"  # runtime override; set via updateNamingConvention
-    )
-    global_sql_naming_convention: str = "snake"
     otel_compact_cron: str = "* * * * *"  # cron for Parquet→Iceberg compaction
     otel_compact_batch_size: int = 1000  # rows per INSERT batch during compaction
     otel_compact_file_chunk: int = 50  # Parquet files processed per compaction chunk
@@ -1932,6 +1928,14 @@ async def _load_and_build(
             # The org-prefixed catalog names the seed's registrations resolve under (REQ-1266).
             _populate_source_catalog_names(_seed_file)
             _seeded_now = await seed_config(_seed_file, conn, _seed_engine)
+        if _seeded_now:
+            # REQ-1327: the file's naming is the seeded org's own, in its settings, which every
+            # node that builds the org reads; re-read so this boot's schema build is named by it.
+            from provisa.api.model_reload import load_org_settings as _reload_org_settings
+            from provisa.core.org_settings import write_declared_naming
+
+            await write_declared_naming(conn, _seed_file)
+            await _reload_org_settings(state._default_runtime())
         domain_policy.configure(_seed_file.naming.use_domains, _seed_file.naming.default_domain)
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
@@ -3090,6 +3094,16 @@ async def _build_org_runtime(
                             from provisa.api.demo_templates import write_declared_settings
 
                             await write_declared_settings(state.model_db, seed)
+                        else:
+                            # REQ-1327: a demo organisation is its configuration, its naming too:
+                            # the file's naming is the org's own settings, as at the default org's
+                            # seed, so every node builds the org with one schema.
+                            from provisa.core.org_settings import write_declared_naming
+
+                            await write_declared_naming(conn, seed)
+                        from provisa.api.model_reload import load_org_settings as _reload
+
+                        await _reload(rt)
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()

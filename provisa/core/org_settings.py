@@ -168,6 +168,12 @@ async def write_org_overrides(
             if extra:
                 raise ValueError(f"not org-overridable: {', '.join(f'{block}.{k}' for k in extra)}")
 
+    async with model_db.acquire() as conn:
+        return await _write_rows(conn, updates, updated_by=updated_by)
+
+
+async def _write_rows(conn: Any, updates: dict[str, Any], *, updated_by: str) -> list[str]:
+    """Upsert each row of ``updates`` on ``conn``; a ``None`` value deletes the row."""
     from datetime import datetime, timezone
 
     from sqlalchemy import delete as _delete
@@ -175,26 +181,43 @@ async def write_org_overrides(
     from provisa.core.schema_org import org_settings as _org_settings_t
 
     written: list[str] = []
-    async with model_db.acquire() as conn:
-        for key, value in updates.items():
-            if value is None:
-                await conn.execute_core(
-                    _delete(_org_settings_t).where(_org_settings_t.c.key == key)
-                )
-            else:
-                # SQLAlchemy Core upsert, not raw PG SQL: NOW()/::jsonb/$n only exist on
-                # PostgreSQL, and the demo/dev control plane is SQLite (REQ-1074 settings
-                # must save on every dialect the control plane supports).
-                await conn.upsert(
-                    _org_settings_t,
-                    {
-                        "key": key,
-                        "value": value,
-                        "updated_at": datetime.now(timezone.utc),
-                        "updated_by": updated_by,
-                    },
-                    index_elements=["key"],
-                    update_columns=["value", "updated_at", "updated_by"],
-                )
-            written.append(key)
+    for key, value in updates.items():
+        if value is None:
+            await conn.execute_core(_delete(_org_settings_t).where(_org_settings_t.c.key == key))
+        else:
+            # SQLAlchemy Core upsert, not raw PG SQL: NOW()/::jsonb/$n only exist on
+            # PostgreSQL, and the demo/dev control plane is SQLite (REQ-1074 settings
+            # must save on every dialect the control plane supports).
+            await conn.upsert(
+                _org_settings_t,
+                {
+                    "key": key,
+                    "value": value,
+                    "updated_at": datetime.now(timezone.utc),
+                    "updated_by": updated_by,
+                },
+                index_elements=["key"],
+                update_columns=["value", "updated_at", "updated_by"],
+            )
+        written.append(key)
     return written
+
+
+def declared_org_naming(config: Any) -> dict[str, Any] | None:  # REQ-1327
+    """The naming fields an org owns (:data:`NAMING_ORG_KEYS`) that ``config`` (a
+    ``ProvisaConfig``) declares, as the org's ``naming`` settings row holds them; None when it
+    declares none."""
+    if "naming" not in config.model_fields_set:
+        return None
+    naming = config.naming
+    owned = {k: getattr(naming, k) for k in sorted(naming.model_fields_set & NAMING_ORG_KEYS)}
+    return owned or None
+
+
+async def write_declared_naming(conn: Any, config: Any) -> None:  # REQ-1327, REQ-1919
+    """At the seed of an org from a configuration file, the file's naming as the org's own.
+
+    An org's naming is read from its settings only, on every node that builds it, so one org has
+    one schema everywhere; the naming a file declares reaches the org it seeds here. A file that
+    declares none leaves the org none, as the rest of a seeded model is the file's."""
+    await _write_rows(conn, {"naming": declared_org_naming(config)}, updated_by="platform")
