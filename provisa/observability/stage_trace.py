@@ -58,12 +58,14 @@ def _redacted_tree(sql: str) -> exp.Expression:  # pyright: ignore[reportPrivate
             return exp.Placeholder()
         return node
 
-    return sqlglot.parse_one(sql, read="postgres").transform(_blank)
+    # The parsed tree is this call's own and read by nothing else: blanked in place, uncopied.
+    return sqlglot.parse_one(sql, read="postgres").transform(_blank, copy=False)
 
 
 def redact_sql(sql: str) -> str:
     """Return ``sql`` with every literal replaced by a placeholder, structure intact."""
-    return _redacted_tree(sql).sql(dialect="postgres")
+    # The redacted tree is dropped once written: written without the generator's copy.
+    return _redacted_tree(sql).sql(dialect="postgres", copy=False)
 
 
 def redact_ast(sql: str) -> str:
