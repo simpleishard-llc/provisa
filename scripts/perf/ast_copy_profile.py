@@ -23,7 +23,7 @@ Each stops at the routed, transpiled plan: nothing executes. The state is the re
 with the perf demo's model built offline (``scripts/cypher_golden.model_inputs``, as the golden
 corpora build it) and registered by the server's own ``_build_and_register_schemas``; each source
 the server would hold a direct driver for holds one here, never connected, so the router makes
-the decision the server makes. The engine is ``$PROVISA_ENGINE`` (duckdb, postgres, trino), one
+the decision the server makes. The engine is ``$PROVISA_ENGINE`` (duckdb, pg, trino), one
 process per engine (``run-all`` starts them).
 
 Per query and front door, cold (an empty plan store and every provisa/sqlglot memo cleared before
