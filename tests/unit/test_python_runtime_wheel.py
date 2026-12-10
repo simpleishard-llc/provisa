@@ -346,11 +346,20 @@ def test_a_tagged_publish_uploads_the_wheels_the_connector_leg_built():
     assert publish["if"] == release["publish-pypi"]["if"]
     assert "github.ref_type == 'tag'" in publish["if"] and "inputs.publish == true" in publish["if"]
     assert publish["environment"] == "pypi-python-runtime"
-    assert publish["permissions"] == {"id-token": "write"}
+    # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): uploaded only once the full set and
+    # the install tests passed on those files; contents: read for the checkout of the pin check.
+    assert "needs.full-set.result == 'success'" in publish["if"]
+    assert "needs.install-host.result == 'success'" in publish["if"]
+    assert publish["permissions"] == {"contents": "read", "id-token": "write"}
     [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
-    assert download["with"]["pattern"] == built
+    assert download["with"]["name"] == built
     [upload_pypi] = [s for s in publish["steps"] if "gh-action-pypi-publish" in str(s.get("uses"))]
     assert upload_pypi["with"]["packages-dir"] == download["with"]["path"]
+    # Each wheel is checked against its pinned SHA-256 between the download and the upload.
+    [check] = [s for s in publish["steps"] if "build_wheels.py index" in str(s.get("run"))]
+    order = publish["steps"]
+    assert order.index(download) < order.index(check) < order.index(upload_pypi)
+    assert check["run"].split()[3] == download["with"]["path"].rstrip("/")
     # The release's final job waits for this upload.
     assert "publish-python-runtime-pypi" in release["publish"]["needs"]
     # And no other PyPI job uploads it: one project, one environment.

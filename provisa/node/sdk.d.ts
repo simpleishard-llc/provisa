@@ -46,9 +46,12 @@ export interface Options {
   readonly requires?: readonly Requirement[];
 }
 
-/** `@loader`: true for every key in one batch, or a literal batch size (`@loader N`). */
+/** What a `@table` may also state. */
 export interface TableOptions extends Options {
+  /** `@loader`: true for every key in one batch, or a literal batch size (`@loader N`). */
   readonly loader?: true | number;
+  /** `@table tags=a,b` (REQ-1375): the tags its source supplies for the table, each a literal name. */
+  readonly tags?: readonly string[];
 }
 
 /** `@insert T`, `@update T`, `@delete T`: which write of the table named this command is. */
@@ -102,7 +105,7 @@ export declare function table<F extends LoaderReadFn, const O extends TableOptio
   fn: F & LoaderFn<F>,
   options: O,
 ): F & Tagged<"table", O, Spelling>;
-export declare function table<F extends ReadFn, const O extends Options & { readonly loader?: never }>(
+export declare function table<F extends ReadFn, const O extends TableOptions & { readonly loader?: never }>(
   fn: F,
   options: O,
 ): F & Tagged<"table", O, Spelling>;

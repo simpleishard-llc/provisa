@@ -66,7 +66,7 @@ var (
 	}
 	sdkOptions = map[string]string{
 		"Requires": "requires", "Insert": "insert", "Update": "update", "Delete": "delete",
-		"Loader": "loader",
+		"Loader": "loader", "Tags": "table",
 	}
 	// A @change registration's positional arguments after the function, each one tag line.
 	changeParts = []string{"table", "key", "removed", "cursor"}
@@ -615,6 +615,10 @@ func (r *reader) option(arg ast.Expr, registration string, target *export, read 
 		r.loader(call, target)
 		return
 	}
+	if name == "Tags" {
+		r.tags(call, registration, target)
+		return
+	}
 	if len(call.Args) == 0 {
 		return // the compiler refuses it
 	}
@@ -662,6 +666,31 @@ func (r *reader) loader(call *ast.CallExpr, target *export) {
 		return
 	}
 	target.TagArguments = append(target.TagArguments, tagArg{"loader", value.ExactString()})
+}
+
+// tags reads provisa.Tags("a", "b") as @table tags=a,b (REQ-1375): each name a string constant,
+// given to provisa.Table alone.
+func (r *reader) tags(call *ast.CallExpr, registration string, target *export) {
+	if registration != "Table" {
+		r.refuse("%s: provisa.Tags is an option of provisa.Table, not of provisa.%s",
+			target.Name, registration)
+		return
+	}
+	if call.Ellipsis.IsValid() {
+		r.refuse("%s: provisa.Tags's names are written out, each a constant, not spread from a slice",
+			target.Name)
+		return
+	}
+	names := make([]string, len(call.Args))
+	for i, arg := range call.Args {
+		text, ok := r.constantString(arg)
+		if !ok {
+			r.refuse("%s: provisa.Tags takes constant names, not %s", target.Name, types.ExprString(arg))
+			return
+		}
+		names[i] = text
+	}
+	target.TagArguments = append(target.TagArguments, tagArg{"table", "tags=" + strings.Join(names, ",")})
 }
 
 // constantString is e's value when e is a string constant.

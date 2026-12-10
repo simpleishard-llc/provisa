@@ -254,22 +254,12 @@ def test_the_image_is_pushed_after_every_leg_and_before_what_names_it() -> None:
     job = orchestrator["publish-connector-image"]
     # Gated as every publication: only on a publishing run, after every leg has built.
     assert job["if"] == orchestrator["publish"]["with"]["publish"]
-    # Every leg that runs on a release: install-host (REQ-2269) runs on a dry run alone
-    # (`!inputs.publish`), so on a release it is skipped, and a push that needed it would be too.
-    dry_run_only = {
-        name
-        for name, body in orchestrator.items()
-        if "uses" in body
-        and all(
-            job.get("if") == "${{ !inputs.publish }}"
-            for job in yaml.safe_load((_WORKFLOWS / Path(body["uses"]).name).read_text())[
-                "jobs"
-            ].values()
-        )
-    }
-    assert dry_run_only == {"install-host"}
-    legs = {name for name, body in orchestrator.items() if "uses" in body} - {"publish"}
-    legs -= dry_run_only
+    # Every build leg. install-host (REQ-2269) runs on a dry run and on a release alike (REQ-1989,
+    # amended 2026-12-08); it is the install test, which gates the PyPI uploads and the undraft,
+    # not a build the image waits for.
+    assert orchestrator["install-host"]["uses"] == "./.github/workflows/release-install-host.yml"
+    legs = {name for name, body in orchestrator.items() if "uses" in body}
+    legs -= {"publish", "install-host"}
     assert set(job["needs"]) == legs
     assert job["permissions"] == {"contents": "read", "packages": "write"}
     # The provisa wheel and the installers carry the block: the release that attaches them is
