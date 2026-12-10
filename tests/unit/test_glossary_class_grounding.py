@@ -509,10 +509,14 @@ async def test_the_check_reports_a_class_holding_non_key_refs_and_changes_nothin
         assert (entry["term_id"], entry["term"]) == (note["id"], "note")
         [finding] = [f for f in entry["findings"] if f["kind"] == "class_and_attribute"]
         assert finding["code"] == "glossary.finding.class_and_attribute"
+        # named as the UI names them (domain.table, domain.table.column), table ids beside them
         assert finding["params"] == {
-            "tables": "__derived__.s.customers",
-            "columns": "__derived__.s.accounts.note, __derived__.s.customers.note, "
-            "__derived__.s.notes.id, __derived__.s.notes.note",
+            "tables": "sales.customers",
+            "table_ids": str(ids["customers"]),
+            "columns": "sales.accounts.note, sales.customers.note, sales.notes.id, sales.notes.note",
+            "column_table_ids": (
+                f"{ids['accounts']}, {ids['customers']}, {ids['notes']}, {ids['notes']}"
+            ),
         }
         assert await glossary_router.list_findings(_request()) == found  # nothing changed
 
@@ -546,14 +550,14 @@ async def test_a_table_whose_concept_is_a_property_gets_no_class_and_is_reported
                 )
                 == []
             )
-        del keyed
         found = {
             e["term_id"]: e["findings"] for e in await glossary_router.list_findings(_request())
         }
         [finding] = [f for f in found[ids_note] if f["kind"] == "class_and_attribute"]
         assert finding["code"] == "glossary.finding.class_and_attribute_table"
-        assert finding["params"]["table"] == "__derived__.t.notes"
-        assert "__derived__.s.customers.note" in finding["params"]["columns"]
+        assert finding["params"]["table"] == "hr.notes"
+        assert finding["params"]["table_id"] == str(keyed.id)
+        assert "sales.customers.note" in finding["params"]["columns"].split(", ")
 
 
 # --- the export admits a class term by the tables it publishes --------------------------------
