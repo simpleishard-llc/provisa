@@ -34531,7 +34531,10 @@
   - REQ-1027
   - REQ-1026
 - id: REQ-1051
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_docs_workflow_structure.py
   group: 11. Platform, Infrastructure & Delivery
   category: Documentation & Developer Experience
   feature: commercial-website
@@ -39575,7 +39578,10 @@
 
     '
 - id: REQ-1211
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_first_launch_compose_and_protocol_overlay.py
   group: 11. Platform, Infrastructure & Delivery
   category: Linux AppImage Deployment
   feature: installation-linux
@@ -40888,7 +40894,8 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: Wildcard cert issuance via ACME DNS-01 exists; renewal is a manual re-run with no node renewal timer, and the named tests do not exist.'
 - id: REQ-1240
-  status: in-progress
+  status: complete
+  since: 2026-12
   group: 13. Multi-Tenancy & Organizations
   category: Deployment & Infrastructure
   feature: saas-operations-front-door
@@ -40910,6 +40917,7 @@
   - packaging/linux/first-launch.sh
   - terraform/gcp-saas/dns.tf
   tests:
+  - tests/unit/test_front_door_terraform.py
   scenario: 'Given a DNS lookup for www.provisa.dev
 
     Then Cloudflare returns its proxied IP
@@ -41537,7 +41545,10 @@
   - tests/integration/test_org_demo_seed_visible.py
   - tests/unit/test_demo_config_org_admin_visibility.py
 - id: REQ-1256
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-compose-helm
@@ -41568,7 +41579,10 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
 - id: REQ-1257
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-tls
@@ -41601,7 +41615,10 @@
     '
   notes: 'Roadmap audit 2026-10-13: partly built. Missing: behaviour present, no test'
 - id: REQ-1258
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_helm_ui_tls_protocols.py
   group: 11. Platform, Infrastructure & Delivery
   category: Kubernetes Deployment
   feature: deployment-compose-helm
@@ -53313,7 +53330,10 @@
   docs:
   - environments.md
 - id: REQ-1508
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_environment_lane_vocabulary.py
   target: 2026-Q4
   group: 13. Multi-Tenancy & Organizations
   category: Environments
@@ -56677,7 +56697,10 @@
   tests:
   - tests/unit/test_deploy_cloud_commerce_preflight.py
 - id: REQ-1563
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_cloud_node_verify_commerce.py
   target: 2026-Q4
   group: 11. Platform, Infrastructure & Delivery
   category: Deployment
@@ -66626,7 +66649,10 @@
 
     '
 - id: REQ-1779
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_front_door_terraform.py
   target: 2026-Q4
   group: 11. Platform, Infrastructure & Delivery
   category: SaaS Front Door
@@ -67026,7 +67052,10 @@
     creation would speed up table registration. This is a non-functional requirement about UX performance
     and is lower priority, not part of the feature-complete line. Audit 2026-10-03: not built.'
 - id: REQ-1787
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_kaggle_refresh_already_current.py
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Data Discovery
@@ -67065,7 +67094,10 @@
   docs:
   - admin-graphql.md
 - id: REQ-1788
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_files_operand_refresh_interval.py
   target: 2026-Q4
   group: 3. Source Registration & Data Modeling
   category: Data Discovery
@@ -99322,7 +99354,10 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   - REQ-1059
 
 - id: REQ-2288
-  status: in-progress
+  status: complete
+  since: 2026-12
+  tests:
+  - tests/unit/test_first_launch_compose_and_protocol_overlay.py
   target: 2027-Q1
   group: 11. Platform, Infrastructure & Delivery
   category: Clustered Deployment Configuration

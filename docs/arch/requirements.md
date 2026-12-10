@@ -11130,7 +11130,7 @@ Marketing website surface: a static marketing site (landing, features, pricing) 
 
 ### REQ-1051 · Documentation & Developer Experience {#REQ-1051}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** structural
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
 Hosted documentation surface: product docs and API reference published on Cloudflare Pages (same deployment or docs subsite), sourced from doc-writer agent output. Static, free-hosted, independent of the app.
 
@@ -11138,7 +11138,7 @@ Hosted documentation surface: product docs and API reference published on Cloudf
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_docs_workflow_structure.py`
 
 ### REQ-1052 · Onboarding & Entry Points {#REQ-1052}
 
@@ -12882,7 +12882,7 @@ gRPC wire protocol listener only serves once a proto schema has been registered 
 
 ### REQ-1211 · Linux AppImage Deployment {#REQ-1211}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** constraint
+**Status:** ✅ complete · **Priority:** MUST · **Type:** constraint
 
 Linux AppImage deployments must stage the docker-compose tree out of the AppImage's self-mount into a persistent, writable location (${PROVISA_HOME}/compose) during first-launch and record project_dir there, as the AppImage mount (/tmp/.mount_Provis*) is read-only and ephemeral.
 
@@ -12890,7 +12890,7 @@ Linux AppImage deployments must stage the docker-compose tree out of the AppImag
 
 **Code:** `packaging/linux/first-launch.sh`
 
-**Tests:** —
+**Tests:** `tests/unit/test_first_launch_compose_and_protocol_overlay.py`
 
 ### REQ-1212 · Docker Image Build {#REQ-1212}
 
@@ -13240,7 +13240,7 @@ Wildcard TLS for `*.provisa.dev` via ACME DNS-01. Obtain a true wildcard `*.prov
 
 ### REQ-1240 · Deployment & Infrastructure {#REQ-1240}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Cloudflare DNS split: Zone `provisa.dev` stays on Cloudflare. `provisa.dev` + `www.provisa.dev` remain Cloudflare-proxied (orange) for the marketing site. `cloud.provisa.dev` and `*.provisa.dev` are DNS-only (grey-cloud) records [SUPERSEDED by [REQ-1331](#REQ-1331), 2026-10-03 -- The front door VM replaced the load balancer; both records point at the shared front-door address (terraform/gcp-saas/dns.tf:50, 66). Kept here for history; do not implement against it.] pointing at the GCP L4 LB IPs, so raw TCP reaches the LB and in-container TLS terminates [END SUPERSEDED BLOCK]. Cloudflare proxy carries only HTTP(S) and would terminate TLS itself, breaking wire protocols. No GCP Cloud DNS zone needed; DNS-01 ACME uses the Cloudflare token. (Amended 2026-11-27 by the maintainer after verification. Moved to the cloud-dev operations track; it is not a product release feature and is off the release train.)
 
@@ -13248,7 +13248,7 @@ Cloudflare DNS split: Zone `provisa.dev` stays on Cloudflare. `provisa.dev` + `w
 
 **Code:** `packaging/linux/first-launch.sh`, `terraform/gcp-saas/dns.tf`
 
-**Tests:** —
+**Tests:** `tests/unit/test_front_door_terraform.py`
 
 ### REQ-1241 · Deployment & Infrastructure {#REQ-1241}
 
@@ -13446,7 +13446,7 @@ During self-service org creation ([REQ-1249](#REQ-1249)), a Firebase user is off
 
 ### REQ-1256 · Kubernetes Deployment {#REQ-1256}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Helm chart must ship a served UI surface: a provisa-ui Deployment + Service exposing the SPA on port 3000 internally, reverse-proxying the API backend. PROVISA_API_URL is set to the in-cluster API service (https://{release}-provisa:8000 when TLS enabled), matching the fixed provisa/ui_server.py reverse-proxy hop.
 
@@ -13454,11 +13454,11 @@ Helm chart must ship a served UI surface: a provisa-ui Deployment + Service expo
 
 **Code:** `helm/provisa/values.yaml`, `helm/provisa/templates/provisa-ui.yaml`
 
-**Tests:** —
+**Tests:** `tests/unit/test_helm_ui_tls_protocols.py`
 
 ### REQ-1257 · Kubernetes Deployment {#REQ-1257}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Helm chart must support operator TLS on every endpoint ([REQ-1226](#REQ-1226) parity): PROVISA_TLS_CERT and PROVISA_TLS_KEY env vars, a TLS cert Secret mounted into provisa and provisa-ui containers, uvicorn --ssl-certfile/--ssl-keyfile flags, and /health probes using scheme: HTTPS when TLS enabled.
 
@@ -13466,11 +13466,11 @@ Helm chart must support operator TLS on every endpoint ([REQ-1226](#REQ-1226) pa
 
 **Code:** `helm/provisa/templates/provisa-deployment.yaml`, `helm/provisa/values.yaml`, `helm/provisa/templates/provisa-ui.yaml`, `helm/provisa/templates/ingress.yaml`
 
-**Tests:** —
+**Tests:** `tests/unit/test_helm_ui_tls_protocols.py`
 
 ### REQ-1258 · Kubernetes Deployment {#REQ-1258}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Helm provisa Service must expose all protocol endpoints served by the API container: pgwire (5439), Bolt (7687), MCP (8009), gRPC (50051), in addition to API (8000) and Arrow Flight (8815).
 
@@ -13478,7 +13478,7 @@ Helm provisa Service must expose all protocol endpoints served by the API contai
 
 **Code:** `helm/provisa/templates/provisa-service.yaml`, `helm/provisa/values.yaml`
 
-**Tests:** —
+**Tests:** `tests/unit/test_helm_ui_tls_protocols.py`
 
 ### REQ-1259 · Kubernetes Deployment {#REQ-1259}
 
@@ -16450,7 +16450,7 @@ Environments are gated by an entitlement feature, not by a product name. The gat
 
 ### REQ-1508 · Environments {#REQ-1508}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 One word, one meaning, and the two words stay apart. ENVIRONMENT names what an organization works in -- prod, dev, test, whatever it creates -- and LANE keeps the federation-engine sense it already has in a private commercial requirement, [REQ-1243](#REQ-1243), [REQ-1412](#REQ-1412), [REQ-1418](#REQ-1418), [REQ-1447](#REQ-1447) and [REQ-1450](#REQ-1450), where shared, isolated and external say WHERE an org's engine runs. Neither word may be used for the other in the requirements, the admin surfaces, the API fields or the CLI, because they are independent facts about an org and read as one when the vocabulary blurs: an org on the shared engine lane can hold several environments, and an org on an isolated lane may hold only prod. An org's environments and its engine lane are chosen separately and neither constrains the other.
 
@@ -16458,7 +16458,7 @@ One word, one meaning, and the two words stay apart. ENVIRONMENT names what an o
 
 **Code:** `provisa/core/environments.py`, `provisa/core/commerce.py`, `provisa-ui/src/components/admin`, `docs/arch/requirements.yaml`
 
-**Tests:** —
+**Tests:** `tests/unit/test_environment_lane_vocabulary.py`
 
 ## 10. UI & Admin Surfaces
 
@@ -17120,7 +17120,7 @@ A HOSTED DEPLOY ASSERTS ITS COMMERCE CONFIGURATION BEFORE IT SHIPS ANYTHING. The
 
 ### REQ-1563 · Deployment {#REQ-1563}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 A HOSTED DEPLOY ALSO ASSERTS THAT THE COMMERCIAL SEAM ACTUALLY LOADED. The settings [REQ-1562](#REQ-1562) preflights are only half of what signup needs; the other half is the plugin that reads them. provisa.core.commerce imports provisa_commercial inside a try and every hook degrades to a no-op when that import fails (a private commercial requirement). That is correct for a self-hosted install and wrong for a hosted node, where a silent seam mounts no /billing routes at all and the signup page's GET /billing/catalog has no route to answer it. The seam is silent by design, so the deploy is what speaks: after the restart it reads commerce.enabled() from the running container and fails the deploy when it is False. It is asserted AFTER the restart because the plugin push is what lands the tree and the import resolves once per process, and only when the checkout carries the plugin. A checkout without it is a deliberate no-billing deploy, the same rule the plugin push holds. (Amended 2026-11-27 by the maintainer after verification. Moved to the cloud-dev operations track; it is not a product release feature and is off the release train.)
 
@@ -17128,7 +17128,7 @@ A HOSTED DEPLOY ALSO ASSERTS THAT THE COMMERCIAL SEAM ACTUALLY LOADED. The setti
 
 **Code:** `scripts/deploy-cloud.sh`, `provisa/core/commerce.py`
 
-**Tests:** —
+**Tests:** `tests/unit/test_cloud_node_verify_commerce.py`
 
 ### REQ-1564 · Deployment {#REQ-1564}
 
@@ -19582,7 +19582,7 @@ GOVDATA_SUBJECT_SCHEMAS in provisa/core/models.py (~line 1652), the dict gating 
 
 ### REQ-1779 · SaaS Front Door {#REQ-1779}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** infrastructure
 
 The front-door proxy (terraform/gcp-saas/front-door/proxy.py, the always-on e2-micro that owns the shared static IP and wakes/idle-stops the coordinator instance) is resilient to more than a process crash. Process-level: already covered by a systemd unit with Restart=always recovers the proxy itself. Host/VM-level: the instance recovers automatically from a host failure or maintenance event without operator intervention, and — if replaced by a managed instance group with health-check-triggered auto-healing — a replacement instance comes back on the SAME shared static IP, since a front door that recreates itself onto a different IP breaks the one thing DNS and every customer connection depends on. (Amended 2026-11-27 by the maintainer after verification. Moved to the cloud-dev operations track; it is not a product release feature and is off the release train.)
 
@@ -19590,7 +19590,7 @@ The front-door proxy (terraform/gcp-saas/front-door/proxy.py, the always-on e2-m
 
 **Code:** `terraform/gcp-saas/main.tf`
 
-**Tests:** —
+**Tests:** `tests/unit/test_front_door_terraform.py`
 
 ## 4. Source Connectors
 
@@ -19692,7 +19692,7 @@ The create_source mutation (provisa/api/admin/schema_mutation.py) shall support 
 
 ### REQ-1787 · Data Discovery {#REQ-1787}
 
-**Status:** ⚙ in-progress · **Priority:** SHOULD · **Type:** structural
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
 refresh_kaggle_source (provisa/api/admin/schema_mutation.py) shall skip re-downloading and re-staging a Kaggle dataset when nothing has changed since it was last staged. No separate "last refreshed at" timestamp is persisted: the newest mtime among the files already staged under the source's directory (provisa/kaggle/downloader.py:staged_mtime) IS that record, since stage_dataset always writes fresh files at refresh time. The check compares that local mtime against Kaggle's own dataset-level `lastUpdated` (client.py:get_dataset_last_updated, wrapping `GET /datasets/view/{owner}/{ref}`) and returns a success MutationResult noting the dataset is already current -- without calling stage_dataset or stop_endpoint -- whenever `lastUpdated` is not newer than the local mtime. Any failure of the check itself (network error, missing field) falls back to refreshing unconditionally rather than blocking the refresh.
 
@@ -19700,13 +19700,13 @@ refresh_kaggle_source (provisa/api/admin/schema_mutation.py) shall skip re-downl
 
 **Code:** `provisa/kaggle/client.py`, `provisa/kaggle/downloader.py`, `provisa/api/admin/schema_mutation.py`
 
-**Tests:** —
+**Tests:** `tests/unit/test_kaggle_refresh_already_current.py`
 
 **Docs:** [admin-graphql.md](../admin-graphql.md)
 
 ### REQ-1788 · Data Discovery {#REQ-1788}
 
-**Status:** ⚙ in-progress · **Priority:** MAY · **Type:** structural
+**Status:** ✅ complete · **Priority:** MAY · **Type:** structural
 
 The files connector's Calcite operand builder (provisa/federation/pgwire_replica.py, _files_operand) shall pass through an optional `mapping.refresh_interval` (a duration string such as "5 minutes", matching Calcite FileSchema's own RefreshInterval.parse format) as the `refreshInterval` operand key. Unlike `executionEngine`/`recursive` above, this has no default. It is omitted from the operand entirely unless a source's mapping sets it, so FileSchema's own null-check (`if (refreshInterval != null)`) leaves its background periodic- refresh thread (startPeriodicRefresh/refreshAllTables) off for the common case of a static files source. When set, the underlying JVM's own FileSchema layer polls the directory on that interval and refreshes its table cache without a Provisa-side stop_endpoint call.
 
@@ -19714,7 +19714,7 @@ The files connector's Calcite operand builder (provisa/federation/pgwire_replica
 
 **Code:** `provisa/federation/pgwire_replica.py`
 
-**Tests:** —
+**Tests:** `tests/unit/test_files_operand_refresh_interval.py`
 
 ## 8. Client Access & Protocols
 
@@ -27490,13 +27490,13 @@ Split 2026-11-27 from [REQ-1059](#REQ-1059) (Publishing via a built-in public ro
 
 ### REQ-2288 · Clustered Deployment Configuration {#REQ-2288}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** infrastructure
+**Status:** ✅ complete · **Priority:** MUST · **Type:** infrastructure
 
 Split 2026-11-27 from [REQ-1230](#REQ-1230) (Secondary cluster nodes run the app tier only) after verification. These are the rules of [REQ-1230](#REQ-1230) not yet delivered, and [REQ-1230](#REQ-1230)'s text governs their detail. A secondary cluster node publishes the pgwire (5439), Bolt (7687), gRPC (50051) and MCP (8009) listeners, so every protocol is reachable on it, not only HTTP, Flight and the UI.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_first_launch_compose_and_protocol_overlay.py`
 
 ### REQ-2289 · Kubernetes Deployment {#REQ-2289}
 
