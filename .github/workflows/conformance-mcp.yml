@@ -107,13 +107,15 @@ jobs:
         uses: ./.github/actions/conformance-instance
 
       # REQ-1105: the principal and role a loopback call with no bearer acts for -- the job user,
-      # as org_admin -- stored by the instance's org_admin (both are guarded: named in confirm).
+      # as org_admin -- stored by the instance's administrator acting as platform_admin, which a
+      # held control-plane role does only when named (REQ-2060) (both are guarded: named in confirm).
       - name: Name the MCP principal
         run: |
           user_id=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["id"])' "$RUNNER_TEMP/provisa/user-response.txt")
           body=$(python3 -c 'import json, sys; print(json.dumps({"values": {"mcp.role": "org_admin", "mcp.principal": sys.argv[1]}, "confirm": ["mcp.role", "mcp.principal"]}))' "$user_id")
           status=$(curl -s -o "$RUNNER_TEMP/provisa/mcp-settings.txt" -w '%{http_code}' \
             -u "$CONFORMANCE_ADMIN_USER:$CONFORMANCE_ADMIN_PASSWORD" -X PUT \
+            -H 'X-Provisa-Role: platform_admin' \
             -H 'Content-Type: application/json' --data "$body" \
             "http://127.0.0.1:$PROVISA_API_PORT/admin/settings/catalog")
           if [ "${status:0:1}" != "2" ]; then
