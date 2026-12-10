@@ -842,6 +842,7 @@ def test_the_postgres_env_is_the_stacks_database_and_role():
     assert env["POSTGRES_USER"] == compose["POSTGRES_USER"]
     assert env["POSTGRES_PASSWORD"] == "s3cret"
     assert env["PROVISA_SOURCE_PG_PASSWORD"] == "s0urce"
+    assert env["PROVISA_SOURCE_LOGIN_SCHEMAS"] == compose["PROVISA_SOURCE_LOGIN_SCHEMAS"]
 
 
 def test_minio_runs_as_the_stack_runs_it_published_on_loopback_only():

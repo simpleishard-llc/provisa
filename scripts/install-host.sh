@@ -50,6 +50,9 @@ INSTALL_HOST_DEFAULT_MINIO_PORT=9000
 INSTALL_HOST_DEFAULT_ZAYCHIK_PORT=8480
 # The core services' images, as docker-compose.core.yml names them.
 INSTALL_HOST_PG_IMAGE="pgvector/pgvector:pg16-trixie"
+# REQ-2387: the source login's schemas (db/source_login.sql's psql variable source_schemas), as
+# docker-compose.core.yml's postgres environment sets PROVISA_SOURCE_LOGIN_SCHEMAS.
+INSTALL_HOST_SOURCE_LOGIN_SCHEMAS="source_schemas=public,analytics,pet_store"
 INSTALL_HOST_MINIO_IMAGE="bitnamilegacy/minio:latest"
 INSTALL_HOST_MINIO_CLIENT_IMAGE="bitnamilegacy/minio-client:latest"
 # Zaychik is built by the release: provisa/zaychik:local in its zaychik-local core image asset (a
@@ -481,6 +484,7 @@ POSTGRES_DB=provisa
 POSTGRES_USER=provisa
 POSTGRES_PASSWORD=$1
 PROVISA_SOURCE_PG_PASSWORD=$2
+PROVISA_SOURCE_LOGIN_SCHEMAS=$INSTALL_HOST_SOURCE_LOGIN_SCHEMAS
 EOF
 }
 

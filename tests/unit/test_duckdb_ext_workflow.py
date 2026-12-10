@@ -151,7 +151,17 @@ def test_the_wheels_are_attached_here_and_published_to_pypi_by_the_orchestrator(
     upload = _steps("wheel")["Upload wheels"]
     assert "if" not in upload and upload["with"]["name"] == "provisa-duckdb-ext-wheels"
     orchestrator = yaml.safe_load((WORKFLOW.parent / "build-dmg.yml").read_text())["jobs"]
-    assert "provisa-duckdb-ext-wheels" in str(orchestrator["publish-pypi"]["steps"][0]["with"])
+    # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the wheels with their recorded SHA-256.
+    [download] = [
+        s
+        for s in orchestrator["publish-pypi"]["steps"]
+        if s.get("uses") == "actions/download-artifact@v4"
+    ]
+    sums = _steps("wheel")["Upload the files' SHA-256"]
+    assert "if" not in sums and sums["with"]["name"] == "provisa-duckdb-ext-wheels-sha256"
+    staged = download["with"]["pattern"].strip("{}").split(",")
+    assert "provisa-duckdb-ext-wheels" in staged
+    assert "provisa-duckdb-ext-wheels-sha256" in staged
 
 
 def test_the_mirror_carries_crypto_community_and_the_patched_postgres_scanner():
