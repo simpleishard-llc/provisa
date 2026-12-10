@@ -161,3 +161,55 @@ def test_a_native_engine_binds_the_dialects_own_parameter() -> None:
     statement = backend.bound_physical(_tree(IN_A_LITERAL), [7])
     assert statement.text == "SELECT a FROM t WHERE a = $1 AND b = '$1' AND c = 'x@1'"
     assert runtime_args(statement) == (statement.text, [7])
+
+
+def _copies_made(monkeypatch: pytest.MonkeyPatch) -> list[exp.Expr]:
+    """Each tree a whole copy was taken of from here on (the outermost ``__deepcopy__``, which
+    ``copy()``, the generator's ``generate(copy=True)`` and the builders all reach)."""
+    from sqlglot.expressions.core import Expression
+
+    copied: list[exp.Expr] = []
+    depth = [0]
+    original = Expression.__deepcopy__
+
+    def counted(self: exp.Expr, memo: Any) -> exp.Expr:  # noqa: ANN401 -- deepcopy's memo
+        if depth[0] == 0:
+            copied.append(self)
+        depth[0] += 1
+        try:
+            return original(self, memo)
+        finally:
+            depth[0] -= 1
+
+    monkeypatch.setattr(Expression, "__deepcopy__", counted)
+    return copied
+
+
+@pytest.mark.parametrize("headed", [False, True], ids=["bare", "routines-head"])
+def test_warm_trino_request_copies_the_kept_tree_once(
+    monkeypatch: pytest.MonkeyPatch, headed: bool
+) -> None:
+    """A warm (plan-cached) Trino request copies the kept physical tree once, where it enters the
+    request (``Lowered.bound``), and writes that request-owned copy in place: no copy of it is
+    taken and thrown away inside the ``EXECUTE IMMEDIATE`` render (docs/perf/ast-copy-profile.md,
+    finding 4)."""
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    backend = build_trino_engine().backend
+    tree = _tree(IN_A_LITERAL)
+    kept = RoutinesHead(this=tree) if headed else tree
+    before = kept.sql(dialect="trino")
+    first = statement_text(backend.bound_physical(kept, [7]))  # the request that warms the plan
+    copied = _copies_made(monkeypatch)
+    warm = backend.bound_physical(kept, [7])
+    assert warm.lowered is not None
+    # Copies of the statement: the kept tree or any node of the request's own tree. SQLGlot's
+    # Trino writer also copies a node it builds for itself while writing (its UNNEST rewrite of a
+    # projection), which is neither.
+    statement = [kept, *warm.lowered.walk()]
+    of_statement = [c for c in copied if any(c is node for node in statement)]
+    assert len(of_statement) == 1
+    assert of_statement[0] is kept
+    assert statement_text(warm) == first
+    assert kept.sql(dialect="trino") == before
+    assert warm.lowered.this.this is not None  # the wrapped statement is still in its wrapper

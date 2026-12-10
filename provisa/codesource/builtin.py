@@ -244,11 +244,35 @@ def _openapi_code(
     )
 
 
-async def _graphql_config(path: str, mapping: dict, limits: Any) -> dict:
+def _graphql_brand(source_id: str, mapping: dict) -> Any:  # a graphql_remote.brands.Brand
+    """The brand a branded remote GraphQL source's mapping records (REQ-1923), or None for a
+    plain one; a brand this build does not carry is refused by name."""
+    from provisa.graphql_remote.brands import BRAND_HINT, BRANDS
+
+    brand_id = mapping.get(BRAND_HINT)
+    if brand_id is None:
+        return None
+    if brand_id not in BRANDS:
+        raise BundleRefused(
+            "builtin_unknown_brand",
+            f"source {source_id}: its brand {brand_id!r} is not one this build carries",
+            source=source_id,
+            brand=brand_id,
+        )
+    return BRANDS[brand_id]
+
+
+async def _graphql_config(source_id: str, path: str, mapping: dict, limits: Any) -> dict:
+    """A remote GraphQL source's configuration. A branded source's schema is its brand's shipped
+    one, mapped under its brand's traversal settings, and its endpoint is never introspected
+    (REQ-2267, amended 2026-12-09: a brand may refuse anonymous introspection); a plain source's
+    schema is the one its endpoint answers introspection with, called with its credential."""
     from provisa.core.secrets_store import resolved_credential
     from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
     from provisa.graphql_remote.introspect import introspect_schema
 
+    brand = _graphql_brand(source_id, mapping)
+    traversal = limits if brand is None else brand
     auth = mapping.get("auth")
     url = await resolved_credential(path)
     config = {
@@ -256,15 +280,21 @@ async def _graphql_config(path: str, mapping: dict, limits: Any) -> dict:
         "auth": auth,
         "namespace": mapping.get("namespace", ""),
         "schema": None,
-        "max_object_depth": limits.max_object_depth,
-        "max_list_depth": limits.max_list_depth,
-        "max_list_items": limits.max_list_items,
+        "max_object_depth": traversal.max_object_depth,
+        "max_list_depth": traversal.max_list_depth,
+        "max_list_items": traversal.max_list_items,
         "max_rows": limits.max_rows,
         # A loader batch is one page of the remote's list: the most items one request answers.
-        "loader_batch": limits.max_list_items,
-        "field_overrides": mapping.get("field_overrides"),
+        "loader_batch": traversal.max_list_items,
+        # A brand's schema is mapped as shipped (Brand.field_overrides).
+        "field_overrides": mapping.get("field_overrides")
+        if brand is None
+        else brand.field_overrides,
     }
     module_of("graphql_remote").declared_secrets(config)  # a literal refused before any call
+    if brand is not None:
+        config["schema"] = brand.schema()
+        return config
     # Introspection is called with the credential the reference names, read now.
     called = auth
     field = None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
@@ -350,7 +380,7 @@ async def write(
             mapping["max_pages"] = config["max_pages"]  # REQ-2192: the page bound, likewise
             mapping["writes"] = config["writes"]  # REQ-2192: the write settings, likewise
         else:
-            config = await _graphql_config(path, mapping, limits)
+            config = await _graphql_config(source_id, path, mapping, limits)
             secrets = module_of(source_type).declared_secrets(config)
             module_of(source_type).write_code(directory, config)
     except Exception as refused:  # noqa: BLE001 -- every cause is refused by name below

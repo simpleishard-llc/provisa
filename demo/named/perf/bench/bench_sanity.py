@@ -15,7 +15,7 @@ from two VMs are never compared.
 Flags, for a person to explain, each with the figures that raised it:
 
 - ``over_2x``: a cell moved by 2x or more against the baseline, either way.
-- ``cached_slower``: a cached cell is slower than the same cell uncached.
+- ``cached_slower``: a cached cell is slower than the same cell uncached (cold_key queries excepted).
 - ``large_faster``: a large query is faster than its small counterpart on one transport.
 - ``cold_faster``: a cold query is faster than its warm counterpart.
 
@@ -32,9 +32,14 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from queries import QUERIES
+
 # The queries that read the same thing at two sizes or two temperatures.
 SIZE_PAIRS = (("federated_join", "large_federated_join"), ("point_lookup", "large_scan"))
 TEMPERATURE_PAIRS = (("neo4j_materialize_warm", "neo4j_materialize_cold"),)
+# Queries run with a fresh key per sample (run_benchmark._COLD_KEYS): their cached pass can never hit
+# and pays write-through by design, so cached_slower does not apply to them.
+COLD_KEY_QUERIES = frozenset(q.id for q in QUERIES if q.cold_key is not None)
 OVER = 2.0
 # Two cells this close are the same figure: a cached read of a small row sits at the noise.
 CACHED_TOLERANCE = 1.1
@@ -84,7 +89,7 @@ def within_run(report: Mapping[str, Any]) -> list[dict[str, Any]]:
     cells = _cells(report)
     flags = []
     for (query, label, cache_pass), p50 in sorted(cells.items()):
-        if cache_pass != "cache":
+        if cache_pass != "cache" or query in COLD_KEY_QUERIES:
             continue
         uncached = cells.get((query, label, "nocache"))
         if uncached is not None and p50 > uncached * CACHED_TOLERANCE:

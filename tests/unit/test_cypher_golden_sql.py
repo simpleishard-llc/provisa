@@ -228,6 +228,46 @@ def _with_pk_columns(value, keys):
     return (name, {**fields, "nodes": nodes})
 
 
+# REQ-2130 (2026-12-10): a shipped demo leaves no identity gap, so the perf model declares the
+# one-to-one same-entity relationships dim_pet.id -> pets.id (SAME_PET) and orders.order_id ->
+# Order.order_id (SAME_ORDER) that the split's model never had. These are the relationships each
+# model declared so, as (rel_type, source_label, target_label, source_column, target_column,
+# field_name); the comparison expects each as a single-valued edge and its alias.
+_RELATIONSHIPS_DECLARED_AFTER_THE_SPLIT = {
+    "bench:perf": [
+        ("SAME_PET", "PS__DimPet", "PS__Pets", "id", "id", "pet"),
+        ("SAME_ORDER", "PB__Orders", "PB__Order", "order_id", "order_id", "order"),
+    ],
+}
+
+
+def _with_relationships(value, declared):
+    """A _structure with each declared relationship added as an edge and as its alias."""
+    name, fields = value
+    relationships = dict(fields["relationships"])
+    aliases = dict(fields["aliases"])
+    for rel_type, source, target, source_column, target_column, field_name in declared:
+        mapping = (
+            "RelationshipMapping",
+            {
+                "rel_type": rel_type,
+                "source_label": source,
+                "target_label": target,
+                "join_source_column": source_column,
+                "join_target_column": target_column,
+                "field_name": field_name,
+                "source_constant": None,
+                "source_expr": None,
+                "target_expr": None,
+                "many": False,
+                "via": None,
+            },
+        )
+        relationships[f"{rel_type}::{source}→{target}"] = mapping
+        aliases[rel_type] = [*aliases.get(rel_type, []), mapping]
+    return (name, {**fields, "relationships": relationships, "aliases": aliases})
+
+
 @pytest.mark.parametrize("origin", sorted(_MODEL_MAPS))
 def test_each_models_label_map_is_built_as_before_the_split(origin):
     config = _MODELS.get(origin) or f"demo/named/{origin.split(':', 1)[1]}/config.yaml"
@@ -236,4 +276,7 @@ def test_each_models_label_map_is_built_as_before_the_split(origin):
     expected = _structure(cypher_golden.load_blob(_MODEL_MAPS[origin]))
     expected = _with_field_names(expected, _RENAMED_RELATIONSHIP_FIELDS.get(origin, {}))
     expected = _with_pk_columns(expected, _KEYS_DECLARED_AFTER_THE_SPLIT.get(origin, {}))
+    expected = _with_relationships(
+        expected, _RELATIONSHIPS_DECLARED_AFTER_THE_SPLIT.get(origin, [])
+    )
     assert built == expected

@@ -30,7 +30,7 @@ from sqlalchemy import select
 from provisa.core.glossary import GROUNDED_PENDING, NOT_GROUNDED
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import identity
-from provisa.core.schema_org import glossary_terms
+from provisa.core.schema_org import glossary_terms, relationships
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -56,9 +56,55 @@ def _named(key: str, items: list[dict], ids_key: str | None = None) -> dict[str,
     }
 
 
+async def _candidate_relationships(conn: "Connection", table_ids: set[int]) -> list[dict]:
+    """The relationships joining two of ``table_ids`` directly (no junction), by
+    ``{id, source_table_id, target_table_id, same_entity}``, in id order."""
+    rows = await conn.execute_core(
+        select(
+            relationships.c.id,
+            relationships.c.source_table_id,
+            relationships.c.target_table_id,
+            relationships.c.same_entity,
+        )
+        .where(relationships.c.source_table_id.in_(sorted(table_ids)))
+        .where(relationships.c.target_table_id.in_(sorted(table_ids)))
+        .where(relationships.c.via_table_id.is_(None))
+        .order_by(relationships.c.id)
+    )
+    return [dict(r._mapping) for r in rows.fetchall()]
+
+
+def _groups(tables: list[dict], edges: list[dict]) -> list[list[dict]]:
+    """``tables`` (in name order) grouped by what ``edges`` join, each group in name order, the
+    groups in the order of their first table."""
+    group = {t["table_id"]: t["table_id"] for t in tables}
+
+    def root(table_id: int) -> int:
+        while group[table_id] != table_id:
+            table_id = group[table_id]
+        return table_id
+
+    for e in edges:
+        a, b = root(e["source_table_id"]), root(e["target_table_id"])
+        group[max(a, b)] = min(a, b)
+    out: dict[int, list[dict]] = {}
+    for t in tables:
+        out.setdefault(root(t["table_id"]), []).append(t)
+    return list(out.values())
+
+
+async def _key_column(conn: "Connection", table_id: int) -> str:
+    """A grounded table's key, as a relationship declares it: a class grounds only a keyed table
+    (REQ-2141), so there is one."""
+    return ",".join(sorted(await glossary_repo.table_key(conn, table_id)))
+
+
 async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
     """A Class grounded in several tables that same-entity relationships do not all join
-    (REQ-2141). A parameterized table is not listed: it is never joined as the same entity."""
+    (REQ-2141). A parameterized table is not listed: it is never joined as the same entity.
+    Beside the tables, what joins them all: ``relationships``, the ids of those joining two of
+    them that are not the same entity, to mark so; and ``pairs``, one for each group of tables
+    those leave apart, to declare, each end by its key."""
     out: dict[int, list[Finding]] = {}
     for term_id in await identity.identity_gap_ids(conn):
         grounded = await glossary_repo.term_tables(conn, term_id)
@@ -74,11 +120,26 @@ async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
             ),
             key=lambda t: t["name"],
         )
+        joining = await _candidate_relationships(conn, {t["table_id"] for t in tables})
+        anchor, *apart = [g[0] for g in _groups(tables, joining)]
+        pairs = [
+            {
+                "source": anchor["name"],
+                "source_table_id": anchor["table_id"],
+                "source_column": await _key_column(conn, anchor["table_id"]),
+                "target": other["name"],
+                "target_table_id": other["table_id"],
+                "target_column": await _key_column(conn, other["table_id"]),
+            }
+            for other in apart
+        ]
         out[term_id] = [
             _finding(
                 "unlinked_tables",
                 "the class is grounded in tables that same-entity relationships do not all join",
                 **_named("tables", tables),
+                relationships=[r["id"] for r in joining if not r["same_entity"]],
+                pairs=pairs,
             )
         ]
     return out

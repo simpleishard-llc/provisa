@@ -59,6 +59,7 @@ import {
   type RelForm,
 } from "../components/relationships/relationship-types";
 import { AddRelationshipForm } from "../components/relationships/AddRelationshipForm";
+import { useRelationshipLinkActions } from "../components/relationships/useRelationshipLinkActions";
 import { RelationshipRow } from "../components/relationships/RelationshipRow";
 import { RelationshipDetail } from "../components/relationships/RelationshipDetail";
 import { SplitPane } from "../components/list/SplitPane";
@@ -488,6 +489,32 @@ export function RelationshipsPage() {
   );
 
   const startEditing = useCallback((rel: Relationship) => setEditingRel(formOf(rel)), [formOf]);
+
+  // REQ-2141: a term's Unlinked tables finding opens a relationship in edit, or + Relationship
+  // filled to declare two tables the same entity.
+  const openFilledAdd = useCallback((filled: RelForm) => {
+    setSaveProblem("");
+    setEditingRel(null);
+    setReverseForm(null);
+    setForm(filled);
+    setShowForm(true);
+  }, []);
+  const startLinkedEdit = useCallback(
+    (rel: Relationship) => {
+      if (!canManage) return;
+      setSaveProblem("");
+      startEditing(rel);
+    },
+    [canManage, startEditing],
+  );
+  useRelationshipLinkActions({
+    ready: !loading,
+    tables,
+    relationships: rels,
+    openId: expanded,
+    openAdd: openFilledAdd,
+    startEdit: startLinkedEdit,
+  });
 
   // The create form's values for a duplicate: the relationship's endpoints and columns under a
   // new id. Nothing else of it is copied (not its aliases, junction or parameters). An id that
