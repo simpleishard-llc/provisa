@@ -1143,7 +1143,21 @@ async def _sync_refs(
     # source column grounds; a column that traces to nothing holds no ref. Only a table with no
     # traceable source derives terms below.
     lineage = await lineage_terms(conn, table_id) if columns else {}
+    placed: set[str] = set()
     if lineage:
+        # REQ-1387 (amended 2026-12-10): a term a person grounded on a column keeps that ref on
+        # resync, a column that traces to nothing included. A person's term is a curated one (a
+        # draft made from the column's description carries it as its definition); a ref sync
+        # derived itself, on a blank term, still departs.
+        untraced_held = [c for c, _ in columns if c not in lineage and c in existing]
+        if untraced_held:
+            held_graph = await _load_graph(conn)
+            placed = {
+                c
+                for c in untraced_held
+                if existing[c] in held_graph.terms
+                and _is_curated(held_graph, held_graph.terms[existing[c]])
+            }
         columns = [c for c in columns if c[0] in lineage]
         # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
         # proposed its own draft Class then; traced now, it proposes nothing new, so a draft only
@@ -1157,7 +1171,7 @@ async def _sync_refs(
                 .values(class_term_id=None, class_term_derived=False)
             )
             withdrawn.add(held_class)
-    current = {physical for physical, _ in columns}
+    current = {physical for physical, _ in columns} | placed
     departed = [c for c in existing if c not in current]
     if departed:
         await conn.execute_core(

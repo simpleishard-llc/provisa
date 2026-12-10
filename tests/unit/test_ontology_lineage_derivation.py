@@ -459,3 +459,55 @@ async def test_a_view_of_a_view_registered_first_resyncs_once_each(control_plane
         assert resynced == [inner, outer]
         assert await _refs(conn, inner) == {"id": source["id"], "area": source["region"]}
         assert await _refs(conn, outer) == {"zone": source["region"]}
+
+
+# --- a ref a person placed on an untraced column (REQ-1387, amended 2026-12-10) ----------------
+
+
+async def test_a_term_drafted_on_an_untraced_view_column_survives_the_views_resync(control_plane):
+    """A term a person grounds on a column keeps that ref when the table is resynced, including
+    a column of a table derived by lineage that traces to no source column."""
+    from provisa.core.repositories import glossary as glossary_repo
+
+    async with _conn(control_plane) as conn:
+        customers = await table_repo.upsert(conn, _customers())
+        shout = _col("shout")
+        shout.description = "The customer's name, upper-cased for printed labels."
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_customer_regions",
+                "SELECT c.id, c.region AS area, UPPER(c.customer_name) AS shout "
+                'FROM "shop"."customers" AS c',
+                [_col("id", "integer", key=True), _col("area"), shout],
+            ),
+        )
+        assert "shout" not in await _refs(conn, view)
+        drafted = await glossary_repo.draft_term_from_description(conn, view, "shout")
+        await glossary_repo.resync_table_refs(conn, view)
+        assert (await _refs(conn, view))["shout"] == drafted["id"]
+        # the source's sync resyncs the view it feeds; the placed ref is kept there too
+        await table_repo.upsert(conn, _customers())
+        refs = await _refs(conn, view)
+        source = await _refs(conn, customers)
+        assert refs == {"id": source["id"], "area": source["region"], "shout": drafted["id"]}
+
+
+async def test_a_derived_ref_on_an_untraced_view_column_still_departs_on_resync(control_plane):
+    """A ref sync derived itself (a blank draft) on a column that traces to nothing is dropped
+    when the view, registered before its source, is resynced onto the source's terms."""
+    async with _conn(control_plane) as conn:
+        view = await table_repo.upsert(
+            conn,
+            _view(
+                "view_customer_regions",
+                "SELECT c.id, c.region AS area, UPPER(c.customer_name) AS shout "
+                'FROM "shop"."customers" AS c',
+                [_col("id", "integer"), _col("area"), _col("shout")],
+            ),
+        )
+        derived = (await _refs(conn, view))["shout"]
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        assert await _refs(conn, view) == {"id": source["id"], "area": source["region"]}
+        assert derived not in set((await _terms(conn)).values())
