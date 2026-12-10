@@ -346,11 +346,14 @@ views:
 # page shows them as Draft: raw (a log record's own line) and query (which joins the access log's
 # query string and the database log's query id -- two meanings for a curator to split). A log
 # record's key (file, line offset, entry) is its log table's Class, not terms of its own. A view
-# that carries columns of the tables it reads proposes no term of its own, its Class included
-# (REQ-2141, DERIVED BY LINEAGE): each carried column (view_slowest_pages.page_status,
+# whose key is carried through from its source is a grain of its own and proposes its Class, named
+# for the view (slowest page; REQ-2141, A KEYED VIEW PROPOSES ITS CLASS). Otherwise a view that
+# carries columns of the tables it reads proposes no term of its own (REQ-2141, DERIVED BY
+# LINEAGE): each carried column (view_slowest_pages.page_status,
 # view_requests_with_db_errors.error) is a ref of the term its source column grounds (access log
 # status, db log message), and a column it computes (page_ms, duration_ms, and a grouped view's
-# measures such as server_errors and views) grounds no term. The abstract terms below the derived ones are the shop's
+# measures such as server_errors and views) grounds no term. The abstract terms below the derived
+# ones are the shop's
 # ontology, grounded in the derived terms by their edges: down from a broader term to the narrower
 # terms that are a kind, a part or a valid value of it, and across a synonym, never across RELATED_TO
 # or DERIVED_FROM (REQ-1387). A server error, a slow page and an abandoned interest are each a row a
@@ -616,6 +619,12 @@ glossary_terms:
 - name: session start
   approve: true
   definition: When a database session began.
+  domains:
+  - shop
+- name: slowest page
+  approve: true
+  definition: A request the shop served, as the slowest pages view lists it, slowest first, with the
+    statements it ran.
   domains:
   - shop
 - name: statement

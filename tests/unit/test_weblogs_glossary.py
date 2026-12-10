@@ -113,8 +113,12 @@ async def test_the_derived_terms_are_approved_but_two_left_proposed(loaded):
     # "description-like columns fold onto the class term as attributes"); a view carrying its
     # source's columns proposes none of its own (REQ-2141 amended 2026-12-08, DERIVED BY LINEAGE):
     # its carried columns are refs of their sources' terms and its computed ones ground none, a
-    # grouped view's measures (customers_with_5xx.server_errors, viewed_not_bought.views) included
-    assert len(derived) == 55
+    # grouped view's measures (customers_with_5xx.server_errors, viewed_not_bought.views) included;
+    # but a view whose key is carried through from its source proposes its Class (REQ-2141 amended
+    # 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS): view_slowest_pages grounds "slowest page"
+    assert "slowest page" in derived
+    assert terms["slowest page"].id in live
+    assert len(derived) == 56
 
 
 async def test_the_views_name_their_columns_so_they_derive_the_shops_own_terms(loaded):

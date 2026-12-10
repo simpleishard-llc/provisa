@@ -511,3 +511,46 @@ async def test_a_derived_ref_on_an_untraced_view_column_still_departs_on_resync(
         source = await _refs(conn, customers)
         assert await _refs(conn, view) == {"id": source["id"], "area": source["region"]}
         assert derived not in set((await _terms(conn)).values())
+
+
+# --- a keyed view of its own grain (amended 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS) --------
+
+
+def _sales_territories() -> Table:
+    # keyed by a column carried from customers that is no key of customers: a grain of its own
+    return _view(
+        "view_sales_territories",
+        'SELECT c.region, COUNT(*) AS customer_count FROM "shop"."customers" AS c '
+        "GROUP BY c.region",
+        [_col("region", key=True), _col("customer_count", "bigint")],
+    )
+
+
+async def test_a_view_keyed_by_a_carried_column_proposes_its_class(control_plane):
+    """A view whose key is carried through from its source is a grain of its own and proposes its
+    Class (view_slowest_pages proposes "slowest page"). Its carried and computed columns still
+    propose no term: the key's ref is on the term its source column grounds."""
+    async with _conn(control_plane) as conn:
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        before = await _terms(conn)
+        view = await table_repo.upsert(conn, _sales_territories())
+        after = await _terms(conn)
+        assert set(after) - set(before) == {"sales territory"}
+        assert await _class_of(conn, view) == after["sales territory"]
+        assert await _refs(conn, view) == {"region": source["region"]}
+
+
+async def test_a_keyed_view_registered_before_its_source_keeps_its_class(control_plane):
+    """Resynced onto its source's terms, a view of its own grain keeps the Class it proposed; its
+    columns' own drafts depart."""
+    async with _conn(control_plane) as conn:
+        view = await table_repo.upsert(conn, _sales_territories())
+        drafted = await _class_of(conn, view)
+        assert drafted is not None
+        customers = await table_repo.upsert(conn, _customers())
+        source = await _refs(conn, customers)
+        assert await _class_of(conn, view) == drafted
+        assert (await _terms(conn))["sales territory"] == drafted
+        assert await _refs(conn, view) == {"region": source["region"]}
+        assert "customer count" not in await _terms(conn)
