@@ -824,7 +824,8 @@ export interface SemanticsReport {
   scored_below_threshold?: number;
   /** Requests whose proposals Jev could not score: they kept the model's confidence. */
   scoring_failed?: number;
-  /** Pairs measured for Key value overlap, and those of them admitted on matching key values. */
+  /** Pairs measured for Key value overlap, and those of them kept on their Score (REQ-413,
+   *  amended 2026-12-10). */
   measured?: number;
   admitted?: number;
   cut_short: number;

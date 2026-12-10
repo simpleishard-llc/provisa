@@ -179,7 +179,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         ),
         -- A class term grounded in several tables is a curation gap until same-entity
         -- relationships join them all -- every one reached from one of them (identity.py's
-        -- identity_gap_ids is the same rule).
+        -- identity_gap_ids is the same rule). A parameterized table (one with a parameter
+        -- column) is never joined one row to one row, so it is no part of the gap.
+        identity_tables AS (
+            SELECT id, class_term_id FROM registered_tables
+            WHERE class_term_id IS NOT NULL
+              AND id NOT IN (SELECT table_id FROM table_columns
+                             WHERE native_filter_type IS NOT NULL)
+        ),
         same_entity_edges AS (
             SELECT r.source_table_id AS a, r.target_table_id AS b
             FROM relationships r WHERE r.same_entity
@@ -188,13 +195,12 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
             FROM relationships r WHERE r.same_entity
         ),
         identity_reach (term_id, table_id) AS (
-            SELECT class_term_id, MIN(id) FROM registered_tables
-            WHERE class_term_id IS NOT NULL GROUP BY class_term_id
+            SELECT class_term_id, MIN(id) FROM identity_tables GROUP BY class_term_id
             UNION
             SELECT ir.term_id, se.b
             FROM identity_reach ir
             JOIN same_entity_edges se ON se.a = ir.table_id
-            JOIN registered_tables gt ON gt.class_term_id = ir.term_id AND gt.id = se.b
+            JOIN identity_tables gt ON gt.class_term_id = ir.term_id AND gt.id = se.b
         )
         SELECT t.id, t.name, t.definition, t.calculation_method,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
@@ -215,7 +221,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                     WHEN t.approved THEN 'approved'
                     ELSE 'draft' END AS status,
                t.status_reason, t.retire_on,
-               CASE WHEN (SELECT COUNT(*) FROM registered_tables r WHERE r.class_term_id = t.id)
+               CASE WHEN (SELECT COUNT(*) FROM identity_tables r WHERE r.class_term_id = t.id)
                          > (SELECT COUNT(*) FROM identity_reach ir WHERE ir.term_id = t.id)
                     THEN TRUE ELSE FALSE END AS identity_gap,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = t.id) AS term_domains,

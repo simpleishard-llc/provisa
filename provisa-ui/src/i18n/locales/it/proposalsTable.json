@@ -69,7 +69,7 @@
     "dimensionMade": "Accettandola si crea la dimensione condivisa {{name}}, a cui si uniscono entrambe le colonne.",
     "dimensionJoined": "Accettandola, entrambe le colonne si uniscono alla dimensione condivisa {{name}}.",
     "twoDimensions": "Le sue colonne si uniscono già a due dimensioni condivise diverse, quindi non può essere accettata.",
-    "admittedOnKeyValues": "Ammessa perché i valori chiave corrispondono nei dati; la misura è mostrata accanto alla confidenza del modello.",
+    "admittedOnKeyValues": "Misurata sui suoi dati: la sua corrispondenza di chiavi conta nel punteggio accanto alla confidenza del modello.",
     "likelyCoincidence": "Probabilmente una coincidenza: entrambe le colonne sono gli ID surrogati delle proprie tabelle e il modello non ha proposto la coppia, quindi non parte selezionata.",
     "keyMatchOnly": "Punteggio dato solo dalla corrispondenza di chiavi, quindi non parte selezionata.",
     "hiddenByFilter_one": "{{count}} riga è nascosta dal filtro.",

@@ -18,9 +18,10 @@ generator writes (demo/named/files/generate.py): six neighborhoods, each repeate
 
 Under the window packing the pair was dropped at the model: an answer that omitted it left it in
 no row of the run. Code lists the table pair complaints x building_permits in exactly one call
-(REQ-413, amended 2026-11-18), and every same-name column pair in one type group is measured
-whatever the model answers (amended 2026-11-20): an answer that omits the pair, or no answer at
-all, still measures it and lists it with its measure, as the budget pair is listed.
+(REQ-413, amended 2026-11-18). REQ-413 (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE
+THRESHOLD; supersedes the same-name rule of 2026-11-20): a shared column name is no evidence, so a
+pair the model does not name is recorded scored zero and never measured; a pair it names at the
+cutoff or more is measured and listed with its measure, as the budget pair is.
 """
 
 # Requirements: REQ-413
@@ -34,7 +35,7 @@ from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, comparab
 from provisa.discovery.context import CONTAINED_AT, SHARED_CEILING, Scoring
 from provisa.discovery.direction import Known, Proposal, Sampled, settle
 from provisa.discovery.measure import Column, Measurer, Unmeasured
-from provisa.discovery.proposals import ACCEPTABLE, BELOW_THRESHOLD, Recorded
+from provisa.discovery.proposals import BELOW_THRESHOLD, Recorded
 from provisa.discovery.runner import KeyValues, Tally, execute
 from provisa.discovery.windows import plan
 from tests.unit.discovery_answers import answer, column_pair
@@ -237,7 +238,7 @@ async def _run(
         ask,
         _Watcher() if control is None else control,
         threshold=0.7,
-        key_values=KeyValues(measurer.all, CUTOFF),
+        key_values=KeyValues(measurer.all, CUTOFF, only=False),
         to_thread=_direct,
     )
     outcome = await settle(found, BY_ID, IDS, IDS, Known(), _no_sample)
@@ -277,55 +278,52 @@ def test_the_table_pair_is_listed_in_exactly_one_call():
     assert '"source":"building_permits","target":"complaints"' in prompt
 
 
-def _measured_as_the_budget_pair(rows: list[Recorded], reader: _Reader) -> None:
-    ours, budget = _row(rows, THE_PAIR), _row(rows, BUDGET_PAIR)
-    assert ours is not None and ours.proposal is not None
-    assert (COMPLAINTS, "neighborhood") in reader.read
-    assert ours.proposal.confidence == 0.0  # the model gave it no confidence
-    assert (ours.left_out, ours.proposal.cardinality, ours.proposal.score) == (
-        BELOW_THRESHOLD,
-        "many-to-many",
-        SHARED_CEILING,
-    )
+def _budget_pair_listed(rows: list[Recorded], reader: _Reader) -> None:
+    """The budget pair, named by the model at 0.45, is measured and listed on its Score: a shared
+    value, under the threshold, so it does not start ticked."""
+    budget = _row(rows, BUDGET_PAIR)
     assert budget is not None and budget.proposal is not None
+    assert (BUDGET, "neighborhood") in reader.read
     assert (budget.left_out, budget.proposal.cardinality, budget.proposal.score) == (
-        BELOW_THRESHOLD,
+        None,
         "many-to-many",
         SHARED_CEILING,
     )
+    assert budget.proposal.rank < 0.7
 
 
-async def test_an_answer_omitting_the_same_name_pair_still_measures_it():
-    """The red test of J1462, flipped by REQ-413 amended 2026-11-20: the model answers the table
-    pair without naming the same-name column pair, which is measured all the same and listed
-    with its measure, not left in no row and not scored zero unmeasured."""
+async def test_an_answer_omitting_the_same_name_pair_records_it_unmeasured():
+    """REQ-413 (amended 2026-12-10): the model answers the table pair without naming the
+    same-name column pair, which is recorded scored zero, left out unmeasured."""
     rows, reader, prompts = await _run(OBSERVED)
     assert any('"name":"complaints"' in p and '"name":"building_permits"' in p for p in prompts)
-    _measured_as_the_budget_pair(rows, reader)
+    _budget_pair_listed(rows, reader)
+    ours = _row(rows, THE_PAIR)
+    assert ours is not None and ours.proposal is not None
+    assert (ours.left_out, ours.proposal.score, ours.proposal.measure) == (
+        BELOW_THRESHOLD,
+        None,
+        None,
+    )
+    assert (COMPLAINTS, "neighborhood") not in reader.read
 
 
-async def test_no_answer_at_all_still_measures_every_same_name_pair():
-    """The model returns an empty list to every call: no table pair is answered, and every
-    same-name pair in one type group is measured and recorded with its reason all the same."""
+async def test_no_answer_at_all_measures_nothing():
+    """REQ-413 (amended 2026-12-10): the model returns an empty list to every call; no pair
+    reaches the cutoff, so nothing is read."""
     rows, reader, _ = await _run([], respond=lambda prompt: "[]")
-    _measured_as_the_budget_pair(rows, reader)
-    inspections = _row(rows, frozenset({(INSPECTIONS, "permit_id"), (PERMITS, "permit_id")}))
-    assert inspections is not None and inspections.proposal is not None
-    assert (INSPECTIONS, "permit_id") in reader.read
-    pairs = [r.proposal.pair for r in rows if r.proposal is not None]
-    assert len(pairs) == len(set(pairs))  # each same-name pair once
-    assert all(len({c for _, c in pair}) == 1 for pair in pairs)  # only same-name pairs
+    assert reader.read == []
+    assert all(r.proposal is None or r.proposal.measure is None for r in rows)
 
 
-async def test_a_failed_call_still_measures_its_same_name_pairs():
-    """Every call fails: the table pairs are named unanswered and their same-name pairs are
-    measured all the same."""
+async def test_a_failed_call_measures_nothing():
+    """Every call fails: the table pairs are named unanswered and nothing is measured."""
 
     def refuse(prompt: str) -> str:
         raise RuntimeError("the provider is down")
 
     rows, reader, _ = await _run([], respond=refuse)
-    _measured_as_the_budget_pair(rows, reader)
+    assert reader.read == [] and rows == []
 
 
 async def test_the_pair_proposed_is_listed_as_the_budget_pair_is():
@@ -342,14 +340,13 @@ async def test_the_pair_proposed_is_listed_as_the_budget_pair_is():
             budget.proposal.cardinality,
             budget.proposal.score,
         )
-        == (BELOW_THRESHOLD, "many-to-many", SHARED_CEILING)
+        == (None, "many-to-many", SHARED_CEILING)
     )
-    assert ours.left_out in ACCEPTABLE
 
 
-async def test_a_stopped_run_measures_no_same_name_pair():
-    """Stopped means stopped: a run stopped before its requests asks nothing and measures no
-    same-name pair of the table pairs it never asked about."""
+async def test_a_stopped_run_measures_nothing():
+    """Stopped means stopped: a run stopped before its requests asks nothing and measures
+    nothing."""
     rows, reader, prompts = await _run([], control=_Stopped())
     assert prompts == []
     assert reader.read == []

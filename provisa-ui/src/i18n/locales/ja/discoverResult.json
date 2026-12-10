@@ -1,7 +1,7 @@
 {
   "discoverResult": {
     "scopeKinds": "対象: {{kinds}}。",
-    "keyValues": "キー値の重なり: モデルが {{cutoff}}% 以上 {{threshold}}% 未満と評価したペアを、各列最大 {{size}} 個の異なる値で測定しました。測定 {{measured}} 件、キー値の一致で採用 {{admitted}} 件。",
+    "keyValues": "キー値の重なり: スコアが {{cutoff}}% 以上のペアを、各列最大 {{size}} 個の異なる値で測定しました。測定 {{measured}} 件、キー一致を含むスコアで残したもの {{admitted}} 件。",
     "scopeSource": "ソース: {{domains}} のテーブル {{count}} 件。",
     "scopeSource_other": "ソース: {{domains}} のテーブル {{count}} 件。",
     "scopeTargetSame": "ターゲット: ソースと同じ。",

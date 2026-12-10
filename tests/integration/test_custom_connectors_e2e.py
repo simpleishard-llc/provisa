@@ -35,6 +35,7 @@ openpyxl = pytest.importorskip("openpyxl")
 
 from provisa.core.catalog import _to_catalog_name  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
+from tests.bound_statements import duck  # noqa: E402
 
 
 def _write_connectors_yaml(tmp_path: Path, body: str) -> Path:
@@ -95,7 +96,7 @@ async def test_config_driven_duckdb_attach_federates_ducklake(tmp_path, monkeypa
         src = _src("lake", "ducklake", "events", path=str(cat), hints={"data_path": str(data)})
         rt.attach_source(src)
 
-        res = await rt.execute(f"SELECT id, kind FROM {_phys(src)} ORDER BY id", generated=False)
+        res = await rt.run(duck(f"SELECT id, kind FROM {_phys(src)} ORDER BY id"))
         assert res.column_names == ["id", "kind"]
         assert [r[0] for r in res.rows] == [1, 2, 3]
         assert res.rows[0][1] == "shipped"
@@ -136,7 +137,7 @@ async def test_config_driven_duckdb_scan_federates_excel(tmp_path, monkeypatch):
         src = _src("sales", "excel", "sales", path=str(xlsx), hints={"sheet": "Q1"})
         rt.attach_source(src)
 
-        res = await rt.execute(f"SELECT id, name FROM {_phys(src)} ORDER BY id", generated=False)
+        res = await rt.run(duck(f"SELECT id, name FROM {_phys(src)} ORDER BY id"))
         assert res.column_names == ["id", "name"]
         assert [r[0] for r in res.rows] == [1, 2]
         assert res.rows[1][1] == "bob"

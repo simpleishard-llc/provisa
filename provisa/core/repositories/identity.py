@@ -192,15 +192,32 @@ async def refuse_term_change(conn: "Connection", table_id: int) -> None:
         raise TableInIdentity(await _address(conn, table_id), held)
 
 
+#: REQ-1986: the tables with a parameter column -- source operations exposed as tables. One is
+#: never joined one row to one row as the same entity (REQ-2141), so it is no part of an identity
+#: gap: the tables a class's same-entity relationships must join are its other tables.
+_PARAMETERIZED = select(table_columns.c.table_id).where(
+    table_columns.c.native_filter_type.is_not(None)
+)
+
+
+async def parameterized_ids(conn: "Connection", table_ids: list[int]) -> set[int]:
+    """Those of ``table_ids`` that are parameterized (:data:`_PARAMETERIZED`)."""
+    rows = await conn.execute_core(
+        _PARAMETERIZED.where(table_columns.c.table_id.in_(sorted(set(table_ids)))).distinct()
+    )
+    return {int(r.table_id) for r in rows.fetchall()}
+
+
 async def identity_gap_ids(conn: "Connection") -> set[int]:
-    """The class terms grounded in several tables that same-entity relationships do not all join
-    -- a curation gap (REQ-2130). glossary_terms_meta's identity_gap is the same rule."""
+    """The class terms grounded in several tables, none parameterized, that same-entity
+    relationships do not all join -- a curation gap (REQ-2130). glossary_terms_meta's
+    identity_gap is the same rule."""
     tables: dict[int, set[int]] = {}
     for r in (
         await conn.execute_core(
-            select(registered_tables.c.class_term_id, registered_tables.c.id).where(
-                registered_tables.c.class_term_id.is_not(None)
-            )
+            select(registered_tables.c.class_term_id, registered_tables.c.id)
+            .where(registered_tables.c.class_term_id.is_not(None))
+            .where(registered_tables.c.id.not_in(_PARAMETERIZED))
         )
     ).fetchall():
         tables.setdefault(r.class_term_id, set()).add(r.id)

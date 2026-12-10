@@ -9,12 +9,16 @@
 # permission from the copyright holder.
 
 """REQ-413 (amended 2026-11-16): a run's checks go in order of cost -- declared foreign keys, the
-model's semantic proposals, Jev's re-score, then the key-value measure -- and only the pairs whose
-MODEL confidence lies between the measure cutoff and the threshold are measured. At or above the
-threshold a pair is suggested on the model's confidence, unmeasured; below the cutoff it is left
-out, unmeasured; a band pair whose key values match is admitted. Without Key value overlap a band
-pair is left out as below the threshold, unmeasured. The sample size is the most distinct values
-read of each column."""
+model's semantic proposals, Jev's re-score, then the key-value measure. The sample size is the most
+distinct values read of each column.
+
+REQ-413 (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD; supersedes the band of
+2026-11-16 and 2026-11-20): a pair is measured only when its other scores (the model's confidence,
+with Jev's re-score where there is one) reach the measure cutoff, with no upper bound, so pairs at
+or above the threshold are measured too; below the cutoff a pair is left out unmeasured. Where it
+is measured its key match counts in its Score and may raise or lower it; a low overlap rules it
+out. In a run where the key match is the only test every candidate is measured and its key match
+is its Score. Without Key value overlap a pair under the threshold is left out, unmeasured."""
 
 # Requirements: REQ-413, REQ-1789
 
@@ -27,11 +31,11 @@ from typing import Any
 
 from provisa.discovery import gather, measure, proposals
 from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, type_groups
-from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring
+from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, Scoring, hybrid
 from provisa.discovery.direction import Proposal, from_answer
 from provisa.discovery.measure import Measurer
 from provisa.discovery.proposals import BELOW_THRESHOLD, NOT_COMPARABLE
-from provisa.discovery.runner import KeyValues, Tally, execute, judged
+from provisa.discovery.runner import NOT_NAMED, KeyValues, Tally, execute, judged, unnamed
 from provisa.discovery.windows import plan
 from tests.unit.discovery_answers import from_ids
 from tests.unit.discovery_engine_reader import EngineReader
@@ -87,11 +91,15 @@ async def _judged(
     scores=None,
     threshold=THRESHOLD,
     cutoff=CUTOFF,
+    only=False,
+    zeros=(),
 ):
     events: list[tuple[str, list]] = []
     tally = Tally(total=1, threshold=threshold)
-    kv = KeyValues(_Measure(events, scores), cutoff) if key_values else None
-    out = await judged(list(found), list(apart), kv, refine(events) if refine else None, tally)
+    kv = KeyValues(_Measure(events, scores), cutoff, only=only) if key_values else None
+    out = await judged(
+        list(found), list(apart), kv, refine(events) if refine else None, tally, list(zeros)
+    )
     return out, tally, events
 
 
@@ -107,21 +115,23 @@ def _reasons(tally: Tally) -> dict[str, str | None]:
 
 async def test_jev_rescores_every_semantic_proposal_before_the_measure_runs():
     _, _, events = await _judged([HIGH, BAND, LOW], refine=lambda ev: _jev(ev, 0.5))
-    # REQ-1789 (amended 2026-11-30): the measured band pairs are put to Jev once more.
+    # REQ-1789 (amended 2026-11-30): the measured pairs are put to Jev once more. REQ-413
+    # (amended 2026-12-10): LOW's 0.1 with Jev's 0.5 reaches the cutoff, so it is measured too.
     assert [name for name, _ in events] == ["jev", "measure", "jev"]
     assert events[0][1] == [(1, "high"), (1, "band"), (1, "low")]
-    assert events[1][1] == [(1, "band")]
-    assert events[2][1] == [(1, "band")]
+    assert events[1][1] == [(1, "high"), (1, "band"), (1, "low")]
+    assert events[2][1] == [(1, "high"), (1, "band"), (1, "low")]
 
 
-async def test_a_pair_at_or_above_the_threshold_is_suggested_on_the_models_confidence_unmeasured():
+async def test_a_pair_at_or_above_the_threshold_is_measured_too():
+    # REQ-413 (amended 2026-12-10): no upper bound; the key match enters the Score.
     out, tally, events = await _judged([HIGH, AT])
-    assert [(p.start[1], p.measure, p.score, p.rank) for p in out] == [
-        ("high", None, None, 0.9),
-        ("at", None, None, THRESHOLD),
+    assert [(p.start[1], p.score, p.rank) for p in out] == [
+        ("high", KEY_SCORE, hybrid(KEY_SCORE, 0.9, None)),
+        ("at", KEY_SCORE, hybrid(KEY_SCORE, THRESHOLD, None)),
     ]
-    assert events == []
-    assert tally.measured == 0
+    assert events == [("measure", [(1, "high"), (1, "at")])]
+    assert tally.measured == 2
 
 
 async def test_a_pair_below_the_cutoff_is_left_out_unmeasured():
@@ -146,24 +156,67 @@ async def test_a_band_pair_whose_key_values_match_is_admitted_with_its_measure_b
     assert tally.as_dict()["measured"] == 1 and tally.as_dict()["admitted"] == 1
 
 
-async def test_a_band_pair_whose_values_do_not_match_is_left_out_with_its_measure():
-    out, tally, _ = await _judged([BAND], scores={"band": 0.3})
+async def test_a_pair_whose_values_do_not_match_is_ruled_out_with_its_measure():
+    # REQ-413 (amended 2026-12-10): 0.45 with a key match of 0.05 scores under the cutoff.
+    out, tally, _ = await _judged([BAND], scores={"band": 0.05})
     assert out == []
     assert _reasons(tally) == {"band": BELOW_THRESHOLD}
-    assert _left(tally).score == 0.3
+    assert _left(tally).score == 0.05
     assert (tally.measured, tally.admitted, tally.below_threshold) == (1, 0, 1)
 
 
-async def test_the_band_is_chosen_on_the_models_confidence_never_jevs():
-    # Jev rates the band pair high and the confident pair low: neither moves between bands.
+async def test_a_high_model_score_with_a_low_overlap_is_lowered():
+    # REQ-413 (amended 2026-12-10): the key match may lower the Score of a pair past the
+    # threshold; it is still listed while its Score reaches the cutoff, and does not tick.
+    out, _, _ = await _judged([HIGH], scores={"high": 0.3})
+    [p] = out
+    assert p.score == 0.3 and p.rank == hybrid(0.3, 0.9, None)
+    assert p.rank < THRESHOLD < p.confidence
+
+
+async def test_a_high_model_score_with_no_overlap_is_ruled_out():
+    out, tally, _ = await _judged([HIGH], scores={"high": 0.0})
+    assert out == [] and _reasons(tally) == {"high": BELOW_THRESHOLD}
+
+
+async def test_a_high_overlap_raises_a_pair_already_past_the_threshold():
+    pair = _semantic((1, "past"), (2, "id"), 0.75)
+    out, _, _ = await _judged([pair])
+    [p] = out
+    assert p.score == KEY_SCORE and p.rank == hybrid(KEY_SCORE, 0.75, None)
+    assert p.rank > 0.75
+
+
+async def test_a_pair_the_model_never_named_is_never_measured():
+    # REQ-413 (amended 2026-12-10): dim_pet.id and pet_visits.id, two surrogate ids the model
+    # never proposed, are not measured, however their serial values overlap.
+    never = unnamed((1, "id"), (2, "id"), NOT_NAMED)
+    out, tally, events = await _judged([], zeros=[never])
+    assert out == [] and events == []
+    assert tally.measured == 0 and _reasons(tally) == {"id": BELOW_THRESHOLD}
+
+
+async def test_a_key_match_only_run_measures_every_candidate_and_scores_it_by_its_key_match():
+    # REQ-413 (amended 2026-12-10): no model or Jev scores the pairs, so each is measured.
+    a = unnamed((1, "a_id"), (2, "id"), NOT_NAMED)
+    b = unnamed((1, "b_id"), (2, "id"), NOT_NAMED)
+    out, tally, events = await _judged([], zeros=[a, b], only=True, scores={"b_id": 0.1})
+    assert events == [("measure", [(1, "a_id"), (1, "b_id")])]
+    assert [(p.start[1], p.rank) for p in out] == [("a_id", KEY_SCORE)]
+    assert _reasons(tally) == {"b_id": BELOW_THRESHOLD}
+    assert tally.measured == 2
+
+
+async def test_the_measured_pairs_are_chosen_on_the_models_confidence_with_jevs():
+    # REQ-413 (amended 2026-12-10): the other scores are the model's confidence with Jev's.
     _, _, events = await _judged([HIGH, BAND, LOW], refine=lambda ev: _jev(ev, 0.95))
-    assert events[1] == ("measure", [(1, "band")])
+    assert events[1] == ("measure", [(1, "high"), (1, "band"), (1, "low")])
     out, tally, events = await _judged([HIGH, BAND], refine=lambda ev: _jev(ev, 0.05))
-    assert events[1] == ("measure", [(1, "band")])
-    # REQ-1789 (amended 2026-11-30): the confident pair stays; the band pair, its key values
-    # matching, is left out on Jev's informed score.
+    # BAND's 0.45 with Jev's 0.05 is under the cutoff: left out unmeasured.
+    assert events[1] == ("measure", [(1, "high")])
     assert [(p.start[1], p.scored) for p in out] == [("high", 0.05)]
     assert _reasons(tally) == {"band": BELOW_THRESHOLD}
+    assert _left(tally).measure is None
 
 
 async def test_without_key_value_overlap_a_band_pair_is_left_out_below_the_threshold_unmeasured():
@@ -240,9 +293,9 @@ def _item(src: str, confidence: float) -> dict:
     }
 
 
-async def test_a_run_asks_the_model_then_jev_then_measures_only_the_band():
-    # orders' key is named apart from customers.id: a same-name pair is measured whatever the
-    # model answers (REQ-413, amended 2026-11-20), and the band is what is under test.
+async def test_a_run_asks_the_model_then_jev_then_measures_the_pairs_past_the_cutoff():
+    # REQ-413 (amended 2026-12-10): both answered pairs reach the cutoff with Jev's 0.6; the
+    # column pair the model did not name is not measured.
     orders = _tbl(1, "orders", _col("order_id", pk=True), _col("customer_id"), _col("store_id"))
     customers = _tbl(2, "customers", _col("id", pk=True))
     planned = plan([orders], [customers], *DEFAULT_LIMITS)
@@ -259,28 +312,30 @@ async def test_a_run_asks_the_model_then_jev_then_measures_only_the_band():
         ask,
         _Watcher(),
         threshold=THRESHOLD,
-        key_values=KeyValues(_Measure(events), CUTOFF),
+        key_values=KeyValues(_Measure(events), CUTOFF, only=False),
         refine=_jev(events, 0.6),
         to_thread=_direct,
     )
     assert [name for name, _ in events] == ["model", "jev", "measure", "jev"]
-    assert events[2][1] == [(1, "store_id")]
-    assert events[3][1] == [(1, "store_id")]
-    # REQ-1789 (amended 2026-11-30): Jev's informed 0.6 is under the threshold, so the band
-    # pair is left out though its key values match.
-    assert {p.start[1]: (p.score, p.scored) for p in found} == {"customer_id": (None, 0.6)}
-    assert (tally.measured, tally.admitted, tally.informed) == (1, 0, 1)
+    assert events[2][1] == [(1, "customer_id"), (1, "store_id")]
+    assert events[3][1] == [(1, "customer_id"), (1, "store_id")]
+    assert {p.start[1]: (p.score, p.scored) for p in found} == {
+        "customer_id": (KEY_SCORE, 0.6),
+        "store_id": (KEY_SCORE, 0.6),
+    }
+    assert (tally.measured, tally.admitted, tally.informed) == (2, 2, 2)
 
 
 # --- the band's top is the run's threshold, the starting person's tick threshold -----------------
 # REQ-413 (amended 2026-11-18): not a fixed 0.7.
 
 
-async def test_a_pair_at_or_above_a_threshold_of_half_is_kept_unmeasured():
+async def test_a_pair_at_or_above_a_threshold_of_half_is_measured_too():
+    # REQ-413 (amended 2026-12-10): no upper bound.
     pair = _semantic((1, "at_55"), (2, "id"), 0.55)
     out, tally, events = await _judged([pair], threshold=0.5)
-    assert [(p.start[1], p.score) for p in out] == [("at_55", None)]
-    assert events == [] and tally.measured == 0
+    assert [(p.start[1], p.score) for p in out] == [("at_55", KEY_SCORE)]
+    assert events == [("measure", [(1, "at_55")])] and tally.measured == 1
 
 
 async def test_a_pair_between_the_cutoff_and_a_threshold_of_half_is_measured():
@@ -304,7 +359,7 @@ async def test_a_pair_under_the_cutoff_is_not_measured_whatever_the_threshold():
     assert _reasons(tally) == {"at_10": BELOW_THRESHOLD}
 
 
-async def test_a_measured_pair_is_admitted_at_the_runs_threshold_not_a_fixed_one():
+async def test_a_measured_pair_is_kept_on_its_score_at_the_cutoff():
     pair = _semantic((1, "band"), (2, "id"), 0.3)
     out, tally, _ = await _judged([pair], threshold=0.5, scores={"band": 0.55})
     assert [(p.start[1], p.score) for p in out] == [("band", 0.55)]
@@ -317,8 +372,6 @@ async def test_the_runs_threshold_is_the_one_its_summary_reports():
 
 
 async def test_a_run_tells_the_model_its_threshold_and_judges_against_it():
-    # orders' key is named apart from customers.id: a same-name pair is measured whatever the
-    # model answers (REQ-413, amended 2026-11-20), and the band is what is under test.
     orders = _tbl(1, "orders", _col("order_id", pk=True), _col("customer_id"), _col("store_id"))
     customers = _tbl(2, "customers", _col("id", pk=True))
     planned = plan([orders], [customers], *DEFAULT_LIMITS)
@@ -336,14 +389,17 @@ async def test_a_run_tells_the_model_its_threshold_and_judges_against_it():
         ask,
         _Watcher(),
         threshold=0.8,
-        key_values=KeyValues(_Measure(events, {"customer_id": 0.3}), CUTOFF),
+        key_values=KeyValues(_Measure(events, {"customer_id": 0.3}), CUTOFF, only=False),
         to_thread=_direct,
     )
     assert prompts and all("A relationship is suggested at 0.8 or more" in t for t in prompts)
     assert not any("suggested at 0.7" in t for t in prompts)
-    # 0.6 is under 0.8, so it is measured; 0.85 is kept on the model's confidence.
-    assert events == [("measure", [(1, "customer_id")])]
-    assert [p.start[1] for p in found] == ["store_id"]
+    # REQ-413 (amended 2026-12-10): both reach the cutoff, so both are measured.
+    assert events == [("measure", [(1, "customer_id"), (1, "store_id")])]
+    assert {p.start[1]: p.rank for p in found} == {
+        "customer_id": hybrid(0.3, 0.6, None),
+        "store_id": hybrid(KEY_SCORE, 0.85, None),
+    }
     assert tally.as_dict()["threshold"] == 0.8
 
 

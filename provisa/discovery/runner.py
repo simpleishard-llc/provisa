@@ -40,6 +40,7 @@ from typing import Any, Protocol
 
 from provisa.discovery.analyzer import AnswerList
 from provisa.discovery.columns import ColumnFacts, compared
+from provisa.discovery.context import hybrid
 from provisa.discovery.direction import ColumnRef, Proposal, from_answer
 from provisa.discovery.proposals import (
     BELOW_THRESHOLD,
@@ -48,7 +49,7 @@ from provisa.discovery.proposals import (
     UNKNOWN_COLUMN,
     Recorded,
 )
-from provisa.discovery.windows import Call, ColumnPair, Plan, TablePair
+from provisa.discovery.windows import Call, Plan, TablePair
 from provisa.llm.client import failure
 
 # What a vendor says when it refuses a request as longer than the model reads: Anthropic's
@@ -71,22 +72,6 @@ _REQUIRED = (
 #: An answered table pair's column pair the answer does not name: it scores zero (REQ-413,
 #: amended 2026-11-18).
 NOT_NAMED = "not named by the model for its table pair"
-
-#: A same-name column pair in one type group that no answer named: it is measured whatever the
-#: model answered (REQ-413, amended 2026-11-20).
-SAME_NAME = "same name in one type group, measured whatever the model answered"
-
-
-def same_name(proposal: Proposal) -> bool:
-    """Its two columns share a name (REQ-413, amended 2026-11-20): with Key value overlap chosen
-    it is measured whatever its model confidence, and the model can only add pairs to it."""
-    return proposal.start[1] == proposal.end[1]
-
-
-def same_name_pairs(pair: TablePair) -> list[ColumnPair]:
-    """The column pairs of ``pair`` compared in some type group whose two columns share a name."""
-    return [(a, b) for a, b in pair.column_pairs() if a.name == b.name]
-
 
 #: An answer no list could be read from, as a failed request's catalogued message.
 UNREADABLE = {
@@ -142,7 +127,8 @@ def too_long(exc: BaseException) -> bool:
 class Tally:
     """What the semantic requests have done so far, against the run's ``threshold`` (REQ-413,
     amended 2026-11-18): the tick threshold of the person who started it, taken when it started.
-    A proposal at it or above is kept; the key value overlap band runs from the cutoff up to it."""
+    A proposal at it or above is kept; with Key value overlap chosen, every proposal whose other
+    scores reach the measure cutoff is measured (REQ-413, amended 2026-12-10)."""
 
     total: int
     threshold: float
@@ -164,8 +150,8 @@ class Tally:
     #: Proposals left out under :attr:`threshold`: by their measure where they were measured,
     #: else by the model's confidence.
     below_threshold: int = 0
-    #: Pairs in the band between the measure cutoff and :attr:`threshold` measured on their
-    #: data, and those of them admitted on matching key values (REQ-413).
+    #: Pairs measured on their data, their other scores at the measure cutoff or more (REQ-413,
+    #: amended 2026-12-10), and those of them kept on their Score.
     measured: int = 0
     admitted: int = 0
     #: Proposals a second scorer was asked about, and those of them it scored under
@@ -173,13 +159,14 @@ class Tally:
     scored: int = 0
     scored_below_threshold: int = 0
     #: Requests whose proposals the second scorer could not score: they kept the model's, or,
-    #: for an informed call about band pairs, the measure's (REQ-1789, amended 2026-11-30).
+    #: for an informed call about measured pairs, their Score without it (REQ-1789, amended
+    #: 2026-11-30).
     scoring_failed: int = 0
-    #: Band pairs put to Jev once more with their measured overlap (REQ-1789, amended
+    #: Measured pairs put to Jev once more with their measured overlap (REQ-1789, amended
     #: 2026-11-30).
     informed: int = 0
-    #: Each measured band pair: its edge, which scorer decided it (:data:`BY_JEV` or
-    #: :data:`BY_MEASURE`), the score it was judged by, and whether it was admitted.
+    #: Each measured pair: its edge, whether Jev's informed score is in it (:data:`BY_JEV`) or
+    #: not (:data:`BY_MEASURE`), the Score it was judged by, and whether it was kept.
     band: list[dict[str, Any]] = field(default_factory=list)
     cut_short: int = 0
     unreadable: int = 0
@@ -354,30 +341,7 @@ def _zeros(pair: TablePair, named: set[frozenset], tally: Tally) -> list[Proposa
         if frozenset({source, target}) in named:
             continue
         tally.zero_scored += 1
-        reason = SAME_NAME if a.name == b.name else NOT_NAMED
-        out.append(unnamed(source, target, reason))
-    return out
-
-
-def unanswered_same_name(
-    plan: Plan, answered: set[tuple[int, int]], tally: Tally
-) -> list[Proposal]:
-    """Every same-name column pair of a table pair of ``plan`` no answer covered (unanswered,
-    failed or unreadable), once each, scored zero (REQ-413, amended 2026-11-20)."""
-    seen: set[frozenset] = set()
-    out: list[Proposal] = []
-    for call in plan.calls:
-        for pair in call.pairs:
-            if pair.key in answered:
-                continue
-            for a, b in same_name_pairs(pair):
-                source = (pair.source.table_id, a.name)
-                target = (pair.target.table_id, b.name)
-                if frozenset({source, target}) in seen:
-                    continue
-                seen.add(frozenset({source, target}))
-                tally.zero_scored += 1
-                out.append(unnamed(source, target, SAME_NAME))
+        out.append(unnamed(source, target, NOT_NAMED))
     return out
 
 
@@ -388,13 +352,23 @@ Measure = Callable[[list[Proposal]], Awaitable[list[Proposal]]]
 
 @dataclass(frozen=True)
 class KeyValues:
-    """Key value overlap, chosen for a run (REQ-413, amended 2026-11-16): ``measure`` measures
-    the semantic pairs whose MODEL confidence is at ``cutoff`` or more and under the run's
-    threshold (:attr:`Tally.threshold`), and every same-name pair under the threshold whatever
-    its model confidence (amended 2026-11-20); no other pair is measured."""
+    """Key value overlap, chosen for a run (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP ONLY
+    PAST THE THRESHOLD): ``measure`` measures the pairs whose other scores (the model's
+    confidence, with Jev's re-score where there is one: :func:`semantic_score`) reach ``cutoff``,
+    the dialog's Measure from, with no upper bound; no pair under it is measured. ``only``: the
+    key match is the run's only test (no model or Jev scores its pairs), so every candidate is
+    measured and its key match is its Score."""
 
     measure: Measure
     cutoff: float
+    only: bool
+
+
+def semantic_score(proposal: Proposal) -> float:
+    """A pair's Score before its values are compared (REQ-413, amended 2026-12-10): the hybrid of
+    its stated confidence and Jev's re-score (:func:`provisa.discovery.context.hybrid`), zero
+    where it has neither."""
+    return hybrid(None, proposal.stated, proposal.scored)
 
 
 #: A second scorer (REQ-1789): for each proposal, in order, the confidence it gives, or None
@@ -421,8 +395,8 @@ def rescored(
     return out
 
 
-#: Which scorer decided a band pair (REQ-1789, amended 2026-11-30): Jev's informed score, or
-#: the measure's where there is no Jev key or Jev gave no score.
+#: Whether a measured pair's Score holds Jev's informed score (REQ-1789, amended 2026-11-30), or
+#: is judged without it where there is no Jev key or Jev gave no score.
 BY_JEV = "jev"
 BY_MEASURE = "measure"
 
@@ -430,12 +404,12 @@ BY_MEASURE = "measure"
 async def informed(
     measured: list[Proposal], refine: Rescore | None, tally: Tally
 ) -> list[tuple[Proposal, str, float]]:
-    """Each measured band pair with the scorer that decides it and the score it is judged by
-    (REQ-1789, amended 2026-11-30): with a Jev key (``refine``), Jev is asked once more about
-    these pairs only, each with its measured overlap in the evidence, and its informed score,
-    kept beside the model's, decides. Without a Jev key, or when that call fails (counted in
-    :attr:`Tally.scoring_failed`), or for a pair Jev gave no score, the measure's score decides
-    (:attr:`Proposal.admitted_by`)."""
+    """Each measured pair with whether Jev's informed score is in it and the Score it is judged by
+    (REQ-1789, amended 2026-11-30; REQ-413, amended 2026-12-10): with a Jev key (``refine``), Jev
+    is asked once more about these pairs only, each with its measured overlap in the evidence,
+    and its informed score replaces its first in the Score (:attr:`Proposal.rank`). Without a Jev
+    key, or when that call fails (counted in :attr:`Tally.scoring_failed`), or for a pair Jev gave
+    no score, the pair keeps the Score its key match and other scores give."""
     scores: list[float | None] | None = None
     if refine is not None and measured:
         tally.informed += len(measured)
@@ -446,11 +420,10 @@ async def informed(
     for i, proposal in enumerate(measured):
         score = None if scores is None else scores[i]
         if score is None:
-            # REQ-1789 (amended 2026-11-30): without a Jev key, or when the informed call fails,
-            # band pairs are admitted on the measure's score.
-            out.append((proposal, BY_MEASURE, proposal.admitted_by))
+            out.append((proposal, BY_MEASURE, proposal.rank))
         else:
-            out.append((replace(proposal, scored=score), BY_JEV, score))
+            informed_pair = replace(proposal, scored=score)
+            out.append((informed_pair, BY_JEV, informed_pair.rank))
     return out
 
 
@@ -462,57 +435,61 @@ async def judged(
     tally: Tally,
     zeros: list[Proposal] | None = None,
 ) -> list[Proposal]:
-    """An answer's proposals judged in order of cost (REQ-413, amended 2026-11-16): Jev's
-    re-score (``refine``) kept beside the model's confidence; then the key-value measure of only
-    the pairs whose model confidence lies in the band from the cutoff up to the run's threshold
-    (:attr:`Tally.threshold`, REQ-413 amended 2026-11-18). At or above the threshold a proposal is
-    kept on the model's confidence, unmeasured; below the band, or in it without ``key_values``,
-    it is left out below the threshold, unmeasured. A measured band pair is then put to Jev once
-    more with its measured overlap (:func:`informed`, REQ-1789 amended 2026-11-30): it is kept
-    when that informed score is at the threshold or more, and is left out with its measure
-    otherwise; without a Jev key, or when that call fails, its measure's score decides in the
-    same way (admitted on matching key values). Proposals whose columns are not compared are left out unmeasured.
-    ``zeros``: column pairs the model was asked about and did not name, scored zero (REQ-413,
-    amended 2026-11-18); the second scorer is not asked of them, and they are judged with the
-    rest, so the band and the list see them. A same-name pair (:func:`same_name`) under the
-    threshold is in the band whatever its model confidence (REQ-413, amended 2026-11-20): the
-    model may add pairs to the measure but never drop one."""
+    """An answer's proposals judged in order of cost: Jev's re-score (``refine``) kept beside the
+    model's confidence; then, with Key value overlap chosen (``key_values``), the key-value
+    measure (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD).
+
+    Without ``key_values`` a proposal is kept when the model's confidence is at the run's
+    threshold (:attr:`Tally.threshold`) or more, and left out below it otherwise.
+
+    With ``key_values`` a proposal is measured when its other scores (:func:`semantic_score`)
+    reach the measure cutoff, with no upper bound, so pairs at or above the threshold are measured
+    too; one under the cutoff is left out unmeasured, whatever its columns are named. In a run
+    where the key match is the only test (:attr:`KeyValues.only`) every proposal is measured. A
+    measured pair is put to Jev once more with its overlap (:func:`informed`, REQ-1789 amended
+    2026-11-30). Its key match counts in its Score (:attr:`Proposal.rank`) with the other scores
+    and may raise or lower it: a pair whose key match or Score falls under the cutoff is ruled
+    out, left out with its measure; any other is kept, and the threshold still decides which rows
+    start ticked.
+    A pair whose values could not be compared keeps the Score of its other scores.
+
+    Proposals whose columns are not compared are left out unmeasured. ``zeros``: column pairs the
+    model was asked about and did not name, scored zero (REQ-413, amended 2026-11-18); the second
+    scorer is not asked of them, so they reach the cutoff only in a key-match-only run."""
     threshold = tally.threshold
     tally.left_out.extend(Recorded("semantics", NOT_COMPARABLE, p) for p in apart)
     if refine is not None and found:
         found = rescored(found, await refine(found), tally)
     found = [*found, *(zeros or [])]
-    out = [p for p in found if p.confidence >= threshold]
-    band = (
-        []
-        if key_values is None
-        else [
-            p
-            for p in found
-            if p.confidence < threshold and (key_values.cutoff <= p.confidence or same_name(p))
-        ]
-    )
-    in_band = {id(p) for p in band}
-    below = [p for p in found if p.confidence < threshold and id(p) not in in_band]
-    if band:
-        assert key_values is not None
-        measured = await key_values.measure(band)
-        tally.measured += len(measured)
-        for proposal, by, score in await informed(measured, refine, tally):
-            admitted = score >= threshold
-            tally.band.append(
-                {
-                    "edge": list(proposal.edge),
-                    "decided_by": by,
-                    "score": score,
-                    "admitted": admitted,
-                }
-            )
-            if admitted:
-                tally.admitted += 1
-                out.append(proposal)
-            else:
-                below.append(proposal)
+    if key_values is None:
+        out = [p for p in found if p.confidence >= threshold]
+        below = [p for p in found if p.confidence < threshold]
+    else:
+        cutoff = key_values.cutoff
+        chosen = [p for p in found if key_values.only or semantic_score(p) >= cutoff]
+        picked = {id(p) for p in chosen}
+        below = [p for p in found if id(p) not in picked]
+        out = []
+        if chosen:
+            measured = await key_values.measure(chosen)
+            tally.measured += len(measured)
+            for proposal, by, score in await informed(measured, refine, tally):
+                # A low overlap rules the pair out, whatever its other scores.
+                low = proposal.score is not None and proposal.score < cutoff
+                kept = score >= cutoff and not low
+                tally.band.append(
+                    {
+                        "edge": list(proposal.edge),
+                        "decided_by": by,
+                        "score": score,
+                        "admitted": kept,
+                    }
+                )
+                if kept:
+                    tally.admitted += 1
+                    out.append(proposal)
+                else:
+                    below.append(proposal)
     for proposal in below:
         tally.below_threshold += 1
         tally.left_out.append(Recorded("semantics", BELOW_THRESHOLD, proposal))
@@ -535,12 +512,11 @@ async def execute(
     the control asks. Each call states the run's ``threshold`` to the model, and the proposals are
     judged against it, in order of cost (:func:`judged`): ``refine`` re-scores them (REQ-1789,
     when a Jev key is configured), its confidence kept beside the model's; then, with Key value
-    overlap chosen (``key_values``), the pairs in its band are measured on their data."""
+    overlap chosen (``key_values``), the pairs past its cutoff are measured on their data."""
     queue = list(plan.calls)
     tally = Tally(total=len(queue), threshold=threshold, table_pairs=plan.table_pairs)
     proposals: list[Proposal] = []
     unanswered: list[TablePair] = []
-    covered: set[tuple[int, int]] = set()
     second = False
 
     def left(call: Call, pairs: list[TablePair]) -> None:
@@ -586,14 +562,8 @@ async def execute(
             continue
         answered, found, apart, zeros = read_answers(call, read.items, tally)
         proposals.extend(await judged(found, apart, key_values, refine, tally, zeros))
-        covered.update(call.pairs[n - 1].key for n in answered)
         left(call, [p for n, p in enumerate(call.pairs, start=1) if n not in answered])
         if answer.cut_off:
             tally.cut_short += 1
         await control.returned(tally, proposals)
-    if not tally.stopped:
-        rest = unanswered_same_name(plan, covered, tally)
-        if rest:
-            proposals.extend(await judged([], [], key_values, refine, tally, rest))
-            await control.returned(tally, proposals)
     return tally, proposals

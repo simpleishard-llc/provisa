@@ -69,7 +69,7 @@
     "dimensionMade": "Aceitar cria a dimensão compartilhada {{name}}, à qual as duas colunas se juntam.",
     "dimensionJoined": "Aceitar junta as duas colunas à dimensão compartilhada {{name}}.",
     "twoDimensions": "Suas colunas já se juntam a duas dimensões compartilhadas diferentes, então não pode ser aceita.",
-    "admittedOnKeyValues": "Admitido porque os valores-chave correspondem nos dados; a medida é exibida ao lado da confiança do modelo.",
+    "admittedOnKeyValues": "Medido com seus dados: sua correspondência de chaves conta na pontuação ao lado da confiança do modelo.",
     "likelyCoincidence": "Provavelmente uma coincidência: ambas as colunas são os IDs substitutos das próprias tabelas e o modelo não propôs o par, por isso não começa marcada.",
     "keyMatchOnly": "Pontuada apenas pela correspondência de chaves, por isso não começa marcada.",
     "hiddenByFilter_one": "{{count}} linha está oculta pelo filtro.",

@@ -209,6 +209,25 @@ def _with_field_names(value, renames):
     return value
 
 
+# REQ-2141 (07a8662a16, 2026-12-08): a class term needs a key, so the graphql-demo employees table
+# declares id its primary key in the e2e and perf models, where the split's model declared none.
+# These are the primary keys each model declared so; the comparison expects them.
+_KEYS_DECLARED_AFTER_THE_SPLIT = {
+    "bench:perf": {"S__Employees": ["id"]},
+    "e2e": {"S__Employees": ["id"]},
+}
+
+
+def _with_pk_columns(value, keys):
+    """A _structure with each node label in ``keys`` given its declared primary key columns."""
+    name, fields = value
+    nodes = {
+        label: (node[0], {**node[1], "pk_columns": keys[label]}) if label in keys else node
+        for label, node in fields["nodes"].items()
+    }
+    return (name, {**fields, "nodes": nodes})
+
+
 @pytest.mark.parametrize("origin", sorted(_MODEL_MAPS))
 def test_each_models_label_map_is_built_as_before_the_split(origin):
     config = _MODELS.get(origin) or f"demo/named/{origin.split(':', 1)[1]}/config.yaml"
@@ -216,4 +235,5 @@ def test_each_models_label_map_is_built_as_before_the_split(origin):
     built = _without_labels(built, _KEPT_JUNCTION_LABELS.get(origin, frozenset()))
     expected = _structure(cypher_golden.load_blob(_MODEL_MAPS[origin]))
     expected = _with_field_names(expected, _RENAMED_RELATIONSHIP_FIELDS.get(origin, {}))
+    expected = _with_pk_columns(expected, _KEYS_DECLARED_AFTER_THE_SPLIT.get(origin, {}))
     assert built == expected

@@ -14,7 +14,9 @@ whose values only coincide are marked.
 
 The maintainer's case is the pet store demo's: pet_visits.id -> pets.id, two id columns counting
 up from 1, which the model did not name, measured at an 83% key match and shown at Confidence 0%,
-then ticked at the 70% threshold."""
+then ticked at the 70% threshold. Since REQ-413's amendment of 2026-12-10 (KEY VALUE OVERLAP ONLY
+PAST THE THRESHOLD) a pair the model did not name is measured only in a run where the key match is
+the only test."""
 
 # Requirements: REQ-413
 
@@ -38,7 +40,7 @@ from provisa.discovery.context import (
 from provisa.discovery.direction import from_answer
 from provisa.discovery.measure import Measurer
 from provisa.discovery.proposals import Recorded, _values, _view, score_of
-from provisa.discovery.runner import SAME_NAME, unnamed
+from provisa.discovery.runner import NOT_NAMED, unnamed
 from tests.unit.discovery_engine_reader import EngineReader
 
 
@@ -145,7 +147,9 @@ def test_a_tables_own_id_is_its_surrogate_key():
 
 
 async def test_pet_visits_id_to_pets_id_unnamed_is_a_likely_coincidence_scored_by_key_match():
-    got = await _measured(unnamed((2, "id"), (1, "id"), SAME_NAME))
+    # REQ-413 (amended 2026-12-10): such a pair is measured only in a run where the key match is
+    # the only test; there it is marked.
+    got = await _measured(unnamed((2, "id"), (1, "id"), NOT_NAMED))
     assert got.measure is not None and got.measure.surrogate_keys
     # 100 of the 120 visit ids are pet ids: a key match under the contained share.
     assert got.score == round(KEY_SCORE * 100 / 120, 4)
@@ -168,7 +172,7 @@ async def test_a_reference_to_a_surrogate_key_is_no_coincidence():
 
 
 async def test_the_stored_row_has_no_confidence_and_is_marked():
-    got = await _measured(unnamed((2, "id"), (1, "id"), SAME_NAME))
+    got = await _measured(unnamed((2, "id"), (1, "id"), NOT_NAMED))
     values = _values(7, Recorded("semantics", "below_threshold", got))
     assert values["confidence"] is None
     assert json.loads(values["measure"])["surrogate_keys"] is True

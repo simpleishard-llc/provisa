@@ -133,6 +133,54 @@ def test_either_way_proposes_each_match_once():
     assert sorted(edges(found)) == [(1, "order_id", 2, "id"), (2, "customer_id", 1, "id")]
 
 
+# --- REQ-2262, amended 2026-12-10 (A SHARED NAME IS NO EVIDENCE) ------------------------------------
+
+
+def test_a_shared_generic_id_is_no_evidence():
+    employees = tbl(1, "employees", col("id", pk=True))
+    assignments = tbl(2, "assignments", col("id", pk=True), col("employee_id"))
+    found = edges(key_name_proposals([assignments, employees], None, either_way=True))
+    assert (2, "id", 1, "id") not in found
+    assert (1, "id", 2, "id") not in found
+
+
+def test_a_column_naming_the_table_and_a_key_word_refers_to_its_id():
+    employees = tbl(1, "employees", col("id", pk=True))
+    assignments = tbl(2, "assignments", col("id", pk=True), col("employee_id"))
+    assert edges(key_name_proposals([assignments, employees], None, either_way=False)) == {
+        (2, "employee_id", 1, "id")
+    }
+
+
+def test_a_column_named_as_a_key_without_a_table_part_is_never_proposed():
+    breeds = tbl(1, "animal_breeds", col("name", "text", pk=True))
+    pets = tbl(2, "pets", col("id", pk=True), col("name", "text"))
+    assert key_name_proposals([pets, breeds], None, either_way=True) == []
+
+
+@pytest.mark.parametrize(
+    ("column", "key"), [("employee_code", "code"), ("employee_id", "employee_id")]
+)
+def test_a_table_and_key_word_column_refers_to_the_key_of_that_word(column, key):
+    employees = tbl(1, "employees", col(key, "text", pk=True))
+    assignments = tbl(2, "assignments", col("id", pk=True), col(column, "text"))
+    assert edges(key_name_proposals([assignments, employees], None, either_way=False)) == {
+        (2, column, 1, key)
+    }
+
+
+def test_a_modelled_tables_own_key_refers_to_the_modelled_tables_key():
+    pets = tbl(1, "pets", col("id", pk=True))
+    dim_pet = tbl(2, "dim_pet", col("id", pk=True))
+    assert edges(key_name_proposals([dim_pet, pets], None, either_way=True)) == {(2, "id", 1, "id")}
+
+
+def test_a_table_adding_a_word_of_its_own_is_not_a_model_of_another():
+    pets = tbl(1, "pets", col("id", pk=True))
+    visits = tbl(2, "pet_visits", col("id", pk=True))
+    assert key_name_proposals([visits, pets], None, either_way=True) == []
+
+
 # --- the review's scope: either way round ------------------------------------------------------------
 
 

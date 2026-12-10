@@ -33,6 +33,9 @@ from provisa.compiler.sql_gen import compile_query  # noqa: E402
 from provisa.compiler.context import build_context  # noqa: E402
 from tests.sql_text import rewrite_semantic_to_catalog_physical  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
+from provisa.transpiler.bind_style import DIALECT  # noqa: E402
+from provisa.transpiler.transpile import lowered_statement  # noqa: E402
+from tests.bound_statements import bound  # noqa: E402
 from tests.helpers import addressed_sql  # noqa: E402
 from tests.integration.replica_seed import (  # noqa: E402
     REPLICAS_SCHEMA,
@@ -158,8 +161,10 @@ async def test_runtime_federates_all_demo_source_types():
         )[0]
         # Drive the runtime with catalog-physical names (catalog.schema.table) — exactly what the
         # request path (rewrite_semantic_to_catalog_physical) emits to every engine backend.
-        res = await rt.execute(
-            rewrite_semantic_to_catalog_physical(compiled.sql, ctx), generated=True
+        res = await rt.run(
+            lowered_statement(
+                rewrite_semantic_to_catalog_physical(compiled.sql, ctx), "duckdb", generated=True
+            ).bound(DIALECT, ())
         )
 
         # 30 orders (sqlite), each carrying its customer (csv) and product (parquet).
@@ -180,11 +185,11 @@ async def test_runtime_federates_all_demo_source_types():
         )
         lowered = addressed_sql('SELECT count(*) AS n FROM "evt"."main"."events" AS "e"', routes)
         assert f'"mat_store"."{replica_schema}"."{replica_table}"' in lowered
-        evt = await rt.execute(lowered, generated=False)
+        evt = await rt.run(bound(lowered, style=DIALECT, dialect="duckdb"))
         assert evt.rows[0][0] == 2
         with pytest.raises(duckdb.Error):
-            await rt.execute(
-                'SELECT count(*) FROM "evt"."main"."events"', generated=False
+            await rt.run(
+                bound('SELECT count(*) FROM "evt"."main"."events"', style=DIALECT, dialect="duckdb")
             )  # no exposure there
     finally:
         pg = await asyncpg.connect(dsn=_dsn())

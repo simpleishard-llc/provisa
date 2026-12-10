@@ -9,10 +9,12 @@
 # permission from the copyright holder.
 
 """REQ-1789 (amended 2026-11-30): with a Jev key configured and Key value overlap chosen, after the
-band pairs are measured Jev is asked once more about those pairs only, its evidence carrying each
-pair's measured overlap. A band pair is admitted when that informed Jev score is at the run's
-threshold or more. Without a Jev key, or when that call fails (counted), band pairs are admitted
-on the measure's score. Pairs above the threshold or below the cutoff are judged as before."""
+pairs are measured Jev is asked once more about those pairs only, its evidence carrying each pair's
+measured overlap. REQ-413 (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD;
+supersedes the band of 2026-11-16): the measured pairs are those whose model and Jev scores reach
+the cutoff, those past the threshold too, and Jev's informed score enters each one's Score beside
+its key match. Without a Jev key, or when that call fails (counted), the Score holds the key match
+and the first scores."""
 
 # Requirements: REQ-1789, REQ-413
 
@@ -23,7 +25,7 @@ from dataclasses import replace
 
 from provisa.discovery import rescoring
 from provisa.discovery.columns import UNKNOWN, ColumnFacts, TableFacts, type_groups
-from provisa.discovery.context import CONTAINED_AT, SHARED_CEILING, Scoring
+from provisa.discovery.context import CONTAINED_AT, SHARED_CEILING, Scoring, hybrid
 from provisa.discovery.direction import Proposal, from_answer
 from provisa.discovery.measure import Measure, Side
 from provisa.discovery.proposals import BELOW_THRESHOLD
@@ -92,17 +94,19 @@ class _Jev:
         return [self.informed[p.start[1]] for p in found]
 
 
-#: The band pair's values match poorly; the other's match as a key does.
+#: The band pair's values match poorly; the others' match as a key does.
 MEASURES = {
+    "high": (_measure(40, 40, 500, True), 0.95),
     "band": (_measure(12, 40, 500, True), 0.3),
     "other": (_measure(40, 40, 500, True), 0.9),
+    "low": (_measure(40, 40, 500, True), 0.9),
 }
 
 
 async def _run(jev: _Jev | None, found=(HIGH, BAND, OTHER, LOW)):
     tally = Tally(total=1, threshold=THRESHOLD)
     measure = _Measure(MEASURES)
-    out = await judged(list(found), [], KeyValues(measure, CUTOFF), jev, tally)
+    out = await judged(list(found), [], KeyValues(measure, CUTOFF, only=False), jev, tally)
     return out, tally, measure
 
 
@@ -110,66 +114,75 @@ def _left(tally: Tally) -> dict[str, str | None]:
     return {r.proposal.start[1]: r.left_out for r in tally.left_out if r.proposal is not None}
 
 
-async def test_band_pairs_get_a_second_jev_call_carrying_their_measured_statistics():
-    jev = _Jev(0.5, {"band": 0.8, "other": 0.2})
+async def test_measured_pairs_get_a_second_jev_call_carrying_their_measured_statistics():
+    # REQ-413 (amended 2026-12-10): every pair whose model and Jev scores reach the cutoff is
+    # measured, those past the threshold too; LOW (0.1 with Jev's 0.3) is not.
+    jev = _Jev(0.3, {"high": 0.9, "band": 0.8, "other": 0.2})
     await _run(jev)
     assert len(jev.calls) == 2
     first, second = jev.calls
     assert [p.start[1] for p in first] == ["high", "band", "other", "low"]
-    assert [p.start[1] for p in second] == ["band", "other"]
-    assert [p.measure for p in second] == [MEASURES["band"][0], MEASURES["other"][0]]
+    assert [p.start[1] for p in second] == ["high", "band", "other"]
+    assert [p.measure for p in second] == [MEASURES[n][0] for n in ("high", "band", "other")]
 
 
-async def test_a_band_pair_is_admitted_or_left_out_by_jevs_informed_score_not_the_measure():
-    # The measure scores "band" 0.3 and "other" 0.9; Jev's informed score says the reverse.
-    out, tally, _ = await _run(_Jev(0.5, {"band": 0.8, "other": 0.2}))
-    assert [(p.start[1], p.scored) for p in out] == [("high", 0.5), ("band", 0.8)]
-    assert _left(tally) == {"other": BELOW_THRESHOLD, "low": BELOW_THRESHOLD}
-    assert (tally.measured, tally.admitted, tally.informed) == (2, 1, 2)
-
-
-async def test_an_informed_score_at_the_threshold_admits_the_pair():
-    out, _, _ = await _run(_Jev(0.5, {"band": THRESHOLD, "other": THRESHOLD - 0.01}))
-    assert [p.start[1] for p in out] == ["high", "band"]
-
-
-async def test_without_a_jev_key_the_measure_decides_the_band():
-    out, tally, _ = await _run(None)
-    assert [p.start[1] for p in out] == ["high", "other"]
-    assert _left(tally) == {"band": BELOW_THRESHOLD, "low": BELOW_THRESHOLD}
-    assert tally.informed == 0 and tally.scoring_failed == 0
-    assert [(b["decided_by"], b["admitted"]) for b in tally.band] == [
-        (BY_MEASURE, False),
-        (BY_MEASURE, True),
+async def test_jevs_informed_score_enters_the_score_beside_the_key_match():
+    out, tally, _ = await _run(_Jev(0.3, {"high": 0.9, "band": 0.8, "other": 0.01}))
+    assert [(p.start[1], p.scored, p.rank) for p in out] == [
+        ("high", 0.9, hybrid(0.95, 0.9, 0.9)),
+        ("band", 0.8, hybrid(0.3, 0.45, 0.8)),
     ]
+    # Jev's informed no pulls "other" under the cutoff, though its key values match.
+    assert _left(tally) == {"other": BELOW_THRESHOLD, "low": BELOW_THRESHOLD}
+    assert (tally.measured, tally.admitted, tally.informed) == (3, 2, 3)
 
 
-async def test_a_failed_informed_call_is_counted_and_leaves_the_measure_deciding():
-    out, tally, _ = await _run(_Jev(0.5, None))
-    assert [(p.start[1], p.scored) for p in out] == [("high", 0.5), ("other", 0.5)]
-    assert _left(tally) == {"band": BELOW_THRESHOLD, "low": BELOW_THRESHOLD}
-    assert tally.scoring_failed == 1 and tally.informed == 2
-    assert [b["decided_by"] for b in tally.band] == [BY_MEASURE, BY_MEASURE]
+async def test_without_a_jev_key_the_key_match_and_the_models_confidence_decide():
+    out, tally, _ = await _run(None)
+    assert [(p.start[1], p.rank) for p in out] == [
+        ("high", hybrid(0.95, 0.9, None)),
+        ("band", hybrid(0.3, 0.45, None)),
+        ("other", hybrid(0.9, 0.3, None)),
+    ]
+    assert _left(tally) == {"low": BELOW_THRESHOLD}
+    assert tally.informed == 0 and tally.scoring_failed == 0
+    assert [(b["decided_by"], b["admitted"]) for b in tally.band] == [(BY_MEASURE, True)] * 3
+
+
+async def test_a_failed_informed_call_is_counted_and_keeps_the_first_scores():
+    out, tally, _ = await _run(_Jev(0.3, None))
+    assert [(p.start[1], p.scored) for p in out] == [("high", 0.3), ("band", 0.3), ("other", 0.3)]
+    assert _left(tally) == {"low": BELOW_THRESHOLD}
+    assert tally.scoring_failed == 1 and tally.informed == 3
+    assert [b["decided_by"] for b in tally.band] == [BY_MEASURE] * 3
     assert tally.as_dict()["scoring_failed"] == 1
 
 
-async def test_pairs_above_the_threshold_or_below_the_cutoff_are_unchanged():
-    jev = _Jev(0.05, {"band": 0.99, "other": 0.99})
+async def test_pairs_past_the_threshold_are_measured_and_those_under_the_cutoff_never():
+    # REQ-413 (amended 2026-12-10): Jev's first 0.05 leaves only HIGH at the cutoff.
+    jev = _Jev(0.05, {"high": 0.99})
     out, tally, measure = await _run(jev)
-    # HIGH keeps the model's decision whatever Jev says; LOW is never measured or asked again.
-    assert [(p.start[1], p.score, p.scored) for p in out if p.start[1] == "high"] == [
-        ("high", None, 0.05)
-    ]
-    assert [p.start[1] for p in measure.asked[0]] == ["band", "other"]
-    assert [p.start[1] for p in jev.calls[1]] == ["band", "other"]
-    assert "low" in _left(tally) and "high" not in _left(tally)
+    assert [(p.start[1], p.score, p.scored) for p in out] == [("high", 0.95, 0.99)]
+    assert [p.start[1] for p in measure.asked[0]] == ["high"]
+    assert [p.start[1] for p in jev.calls[1]] == ["high"]
+    assert _left(tally) == {n: BELOW_THRESHOLD for n in ("band", "other", "low")}
 
 
-async def test_the_run_result_records_which_scorer_decided_each_band_pair():
-    _, tally, _ = await _run(_Jev(0.5, {"band": 0.8, "other": None}))
+async def test_the_run_result_records_whether_jev_informed_each_measured_pair():
+    _, tally, _ = await _run(_Jev(0.3, {"band": 0.8, "other": None}), found=(BAND, OTHER))
     assert tally.as_dict()["band"] == [
-        {"edge": [1, "band", 2, "id"], "decided_by": BY_JEV, "score": 0.8, "admitted": True},
-        {"edge": [1, "other", 2, "id"], "decided_by": BY_MEASURE, "score": 0.9, "admitted": True},
+        {
+            "edge": [1, "band", 2, "id"],
+            "decided_by": BY_JEV,
+            "score": hybrid(0.3, 0.45, 0.8),
+            "admitted": True,
+        },
+        {
+            "edge": [1, "other", 2, "id"],
+            "decided_by": BY_MEASURE,
+            "score": hybrid(0.9, 0.3, 0.3),
+            "admitted": True,
+        },
     ]
 
 

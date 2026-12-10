@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -2070,7 +2071,7 @@ def test_the_trino_and_swap_ui_lanes_install_plain_chromium(name):
     (job,) = [j for j in body["jobs"].values() if j.get("uses") == _LANE_WORKFLOW]
     assert job["with"]["ui"] == "chromium"
     # The lane mounts the plugin jars a job of the same run primed; its stack script fetches none.
-    assert job["with"]["trino-plugins"] is True and job["needs"] == ["trino-plugins"]
+    assert job["with"]["trino-plugins"] is True and "trino-plugins" in job["needs"]
 
 
 _MSSQL_ODBC = REPO / ".github" / "actions" / "mssql-odbc" / "action.yml"
@@ -2809,8 +2810,164 @@ def test_the_nightly_on_main_runs_every_night_on_main_only():
     assert "workflow_dispatch" in workflow[True] and "push" not in workflow[True]
     assert workflow["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["concurrency"] == {"group": "nightly-main", "cancel-in-progress": False}
-    (job,) = workflow["jobs"].values()
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"start", "coverage-map-plan", "coverage-map-shard", "coverage-map"}
+    assert jobs["start"]["if"] == "github.ref == 'refs/heads/main'"
+    # The map builds on whatever ref runs it: the night's commit, or a branch dispatched to try it.
+    assert all("github.ref" not in str(jobs[name].get("if", "")) for name in set(jobs) - {"start"})
+
+
+# --- the unit coverage map (nightly-main.yml coverage-map jobs, scripts/ci/unit_coverage_map.py) --
+
+
+def _coverage_map_script():
+    spec = importlib.util.spec_from_file_location(
+        "unit_coverage_map", REPO / "scripts" / "ci" / "unit_coverage_map.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _step_running(steps: list[dict], text: str) -> dict:
+    (step,) = [s for s in steps if text in str(s.get("run", ""))]
+    return step
+
+
+def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shards():
+    jobs = yaml.safe_load(_NIGHTLY_MAIN.read_text())["jobs"]
+    unit = _workflow_jobs("unit-tests.yml")
+    shard = jobs["coverage-map-shard"]
+    # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
+    assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
+    assert shard["needs"] == "coverage-map-plan"
+    plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_shard.py timings")["run"]
+    unit_plan_run = _step_running(unit["plan"]["steps"], "unit_shard.py timings")["run"]
+    for line in unit_plan_run.splitlines():
+        assert line.strip() in plan_run
+    tests = _step_running(shard["steps"], "pytest")
+    run = " ".join(tests["run"].split())
+    assert "pytest -p unit_shard -p coverage_map_plugin tests/unit " in run and "-n auto" in run
+    assert "--cov=provisa" in run and "--cov-context=test" in run and "--no-cov" not in run
+    assert tests["env"]["PROVISA_UNIT_SHARD"] == "${{ matrix.shard }}/${{ strategy.job-total }}"
+    # A failing test fails the shard, and what ran still becomes the shard's part of the map.
+    part = _step_running(shard["steps"], "unit_coverage_map.py shard .coverage")
+    assert part["if"] == "${{ !cancelled() }}"
+    (upload,) = [s for s in shard["steps"] if str(s.get("uses", "")).startswith("actions/upload-")]
+    assert upload["if"] == "${{ !cancelled() }}"
+    assert upload["with"]["name"] == "coverage-map-part-${{ matrix.shard }}"
+
+
+def _import_coverage_map_plugin(core: str | None) -> subprocess.CompletedProcess:
+    """Import the plugin in its own interpreter: it changes coverage.py's Collector for good."""
+    env = {k: v for k, v in os.environ.items() if k != "COVERAGE_CORE"}
+    env["PYTHONPATH"] = str(REPO / "scripts" / "ci")
+    if core is not None:
+        env["COVERAGE_CORE"] = core
+    code = (
+        "import threading, coverage_map_plugin\n"
+        "from coverage.collector import Collector\n"
+        "lock = threading.Lock(); lock.acquire()\n"
+        "class C: data_lock = lock\n"
+        "Collector.lock_data(C())  # a held lock would block here\n"
+        "print('no lock taken')\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_the_map_run_drops_coverages_data_lock_for_the_c_tracer():
+    ran = _import_coverage_map_plugin(None)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == "no lock taken"
+
+
+def test_the_map_run_refuses_a_coverage_core_other_than_the_c_tracer():
+    ran = _import_coverage_map_plugin("pytrace")
+    assert ran.returncode != 0
+    assert "the data lock is dropped only for the C tracer" in ran.stderr
+
+
+def test_the_unit_tests_run_takes_no_coverage():
+    unit = _workflow_jobs("unit-tests.yml")
+    run = _step_running(unit["shard"]["steps"], "pytest")["run"]
+    assert "--no-cov" in run and "--cov-context" not in run
+
+
+def test_the_nightly_publishes_the_unit_coverage_map_with_the_commit_it_was_built_at():
+    publish = yaml.safe_load(_NIGHTLY_MAIN.read_text())["jobs"]["coverage-map"]
+    assert publish["needs"] == "coverage-map-shard" and publish["if"] == "${{ !cancelled() }}"
+    download = next(s for s in publish["steps"] if "download-artifact" in str(s.get("uses", "")))
+    assert download["with"]["pattern"] == "coverage-map-part-*"
+    merge = _step_running(publish["steps"], "unit_coverage_map.py merge")
+    assert merge["env"]["SHA"] == "${{ github.sha }}"
+    assert 'merge "$SHA" unit-coverage-map.json parts/*/coverage-map-part.json' in merge["run"]
+    upload = next(s for s in publish["steps"] if "upload-artifact" in str(s.get("uses", "")))
+    assert upload["with"] == {
+        "name": "unit-coverage-map",
+        "path": "unit-coverage-map.json",
+        "if-no-files-found": "error",
+    }
+
+
+def _coverage_data(tmp_path: Path, lines: dict[str, dict[str, list[int]]]) -> Path:
+    """A coverage data file: {context: {absolute file: [line numbers]}}."""
+    from coverage import CoverageData
+
+    path = tmp_path / ".coverage"
+    data = CoverageData(basename=str(path))
+    for context, files in lines.items():
+        data.set_context(context)
+        data.add_lines(files)
+    data.write()
+    return path
+
+
+def test_a_shards_part_maps_each_provisa_file_to_the_test_files_that_ran_a_line(tmp_path):
+    cmap = _coverage_map_script()
+    root = tmp_path / "repo"
+    translator = str(root / "provisa" / "gql" / "translator.py")
+    secrets = str(root / "provisa" / "core" / "secrets_store.py")
+    helper = str(root / "tests" / "unit" / "helpers.py")
+    data = _coverage_data(
+        tmp_path,
+        {
+            # Module import at collection runs under no test: attributed to none.
+            "": {translator: [1, 2], secrets: [1]},
+            "tests/unit/test_gql.py::TestT::test_a[x]|run": {translator: [10], helper: [3]},
+            "tests/unit/test_gql.py::test_b|setup": {translator: [11]},
+            "tests/unit/test_secrets.py::test_c|run": {translator: [12], secrets: [5]},
+        },
+    )
+    assert cmap.shard_map(data, root) == {
+        "provisa/gql/translator.py": ["tests/unit/test_gql.py", "tests/unit/test_secrets.py"],
+        "provisa/core/secrets_store.py": ["tests/unit/test_secrets.py"],
+    }
+
+
+def test_the_map_merges_the_shards_parts_and_names_its_commit():
+    cmap = _coverage_map_script()
+    parts = [
+        {"provisa/a.py": ["tests/unit/test_1.py"], "provisa/b.py": ["tests/unit/test_2.py"]},
+        {"provisa/a.py": ["tests/unit/test_3.py", "tests/unit/test_1.py"]},
+    ]
+    assert cmap.merge("abc123", parts) == {
+        "sha": "abc123",
+        "files": {
+            "provisa/a.py": ["tests/unit/test_1.py", "tests/unit/test_3.py"],
+            "provisa/b.py": ["tests/unit/test_2.py"],
+        },
+    }
+
+
+def test_a_shard_with_no_provisa_line_under_a_test_fails_by_name(tmp_path, capsys):
+    cmap = _coverage_map_script()
+    data = _coverage_data(tmp_path, {"": {str(cmap.REPO / "provisa" / "x.py"): [1]}})
+    assert cmap.main(["shard", str(data), str(tmp_path / "part.json")]) == 1
+    assert "no provisa line ran under a test context" in capsys.readouterr().err
+    assert not (tmp_path / "part.json").exists()
 
 
 def test_the_nightly_pins_main_numbers_the_dry_run_and_starts_the_lanes_in_that_order():
@@ -3566,10 +3723,14 @@ def test_the_nixos_lanes_have_what_an_app_image_build_takes():
         s.get("uses") == "./.github/actions/duckdb-ext-wheels" and s["with"] == {"phase": "prime"}
         for s in prime
     )
-    copy = names.index("Pyodide downloads and duckdb-ext wheels into the guest")
+    copy = names.index("Pyodide downloads, duckdb-ext wheels and pgwire bundles into the guest")
     assert boot < copy < names.index("Run lane")
     copied = steps[copy]["run"]
     assert '"$PROVISA_NOTEBOOK_DOWNLOADS"' in copied and '"$PROVISA_DUCKDB_EXT_WHEELS"' in copied
+    # The restored pgwire bundles go to the guest's runtime-deps cache (default_cache_root), where
+    # its stager finds them staged and asks Maven Central nothing.
+    assert '"$PROVISA_PGWIRE_BUNDLES"' in copied
+    assert "tar -C ~/.cache/provisa/runtime_deps -xf -" in copied
     run = steps[names.index("Run lane")]["run"]
     assert 'export PROVISA_NOTEBOOK_DOWNLOADS="$HOME/.cache/provisa-notebook-downloads"' in run
     assert 'export PROVISA_DUCKDB_EXT_WHEELS="$HOME/duckdb-ext-wheels"' in run
@@ -3783,6 +3944,19 @@ def test_ensure_release_defaults_keep_every_existing_callers_behaviour():
 _PGWIRE_BUNDLES = "./.github/actions/pgwire-bundles"
 # The lane prepare scripts that stage a pgwire bundle (stage_pgwire_bundles) on the runner.
 _STAGING_PREPARES = ("scripts/ci/lanes/suite-prepare.sh", "scripts/ci/lanes/ui-core-prepare.sh")
+# trino-stack-prepare.sh stages the sharepoint bundle with the sharepoint-cert argument and the
+# splunk bundle with pull-splunk; with placeholder-cert alone (the swap lane) it stages none.
+_TRINO_STACK_PREPARE = "scripts/ci/lanes/trino-stack-prepare.sh"
+_TRINO_STACK_STAGING_ARGS = ("sharepoint-cert", "pull-splunk")
+
+
+def _prepare_stages_a_bundle(prepare: str) -> bool:
+    if any(p in prepare for p in _STAGING_PREPARES):
+        return True
+    if _TRINO_STACK_PREPARE not in prepare:
+        return False
+    args = prepare.split(_TRINO_STACK_PREPARE, 1)[1].split()
+    return any(a in _TRINO_STACK_STAGING_ARGS for a in args)
 
 
 def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
@@ -3795,20 +3969,66 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    return "stage_pgwire_bundles" in text or any(p in text for p in _STAGING_PREPARES)
+    return "stage_pgwire_bundles" in text or _prepare_stages_a_bundle(text)
 
 
-@pytest.mark.parametrize(
-    "workflow", ["demo-bundles.yml", "integration-suite-lanes.yml", "ui-e2e-core.yml"]
+def _job_stages_a_bundle(job: dict) -> bool:
+    prepare = (job.get("with") or {}).get("prepare") or ""
+    if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
+        return True
+    return any(_stages_a_bundle(s) for s in job.get("steps") or [])
+
+
+# Every workflow with a job that stages a pgwire bundle, found from the workflows themselves: a
+# hand-kept list left ui-e2e-trino.yml and nixos.yml out, and each of their runs asked Maven
+# Central for the bundles (release 516 run 48560232545: HTTP 429). demo-bundles.yml stages through
+# its demo-bundle action and is named.
+_BUNDLE_STAGING_WORKFLOWS = sorted(
+    {
+        path.name
+        for path in (REPO / ".github" / "workflows").glob("*.yml")
+        if any(
+            _job_stages_a_bundle(job)
+            for job in (yaml.safe_load(path.read_text()).get("jobs") or {}).values()
+        )
+    }
+    | {"demo-bundles.yml"}
 )
+
+
+def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runner():
+    assert {
+        "demo-bundles.yml",
+        "integration-suite-lanes.yml",
+        "nixos.yml",
+        "ui-e2e-core.yml",
+        "ui-e2e-trino.yml",
+    } <= set(_BUNDLE_STAGING_WORKFLOWS)
+    assert "ui-e2e-swap-amd64.yml" not in _BUNDLE_STAGING_WORKFLOWS
+
+
+@pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)
 def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
-    """REQ-294: Maven Central is asked for each pgwire bundle once per run, by one priming job
-    (.github/actions/pgwire-bundles, after the project's Python environment). Every job of the
-    workflow that stages a bundle (stage_pgwire_bundles, or a prepare script that runs it) needs
-    that job and restores its cache first, so the stager finds every bundle staged and fetches
-    none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with HTTP 429
-    (Demo bundles run 46896937727)."""
+    """REQ-294: Maven Central is asked for each pgwire bundle once per pin, by one priming job
+    (.github/actions/pgwire-bundles, after the project's Python environment), whose cache is keyed
+    by the pinned versions. Every job of the workflow that stages a bundle (stage_pgwire_bundles,
+    or a prepare script that runs it) needs that job and restores its cache first, so the stager
+    finds every bundle staged and fetches none: parallel jobs that each fetched
+    pgwire-shared-linux-x86_64 were refused with HTTP 429 (Demo bundles run 46896937727, release
+    516 run 48560232545)."""
     jobs = _workflow_jobs(workflow)
+    if "pgwire-bundles" not in jobs:
+        # A workflow with one staging job primes in that job, before it stages: there is no
+        # parallel job to share the bundles with (as polly-bakeoff.yml primes its Trino plugins).
+        [(name, job)] = [(n, j) for n, j in jobs.items() if _job_stages_a_bundle(j)]
+        steps = job["steps"]
+        [primed] = _pgwire_step(steps, "prime")
+        [setup] = [
+            i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/setup-python"
+        ]
+        stages = [i for i, s in enumerate(steps) if _stages_a_bundle(s)]
+        assert setup < primed < min(stages), name
+        return
     prime = jobs["pgwire-bundles"]["steps"]
     [primed] = _pgwire_step(prime, "prime")
     [setup] = [i for i, s in enumerate(prime) if s.get("uses") == "./.github/actions/setup-python"]
@@ -3818,7 +4038,7 @@ def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
         if name == "pgwire-bundles":
             continue
         prepare = (job.get("with") or {}).get("prepare") or ""
-        if job.get("uses") == LANE and any(p in prepare for p in _STAGING_PREPARES):
+        if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
             staging.append(name)
             assert job["with"]["pgwire-bundles"] is True, name
             assert "pgwire-bundles" in job["needs"], name

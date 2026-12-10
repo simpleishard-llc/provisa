@@ -1,7 +1,7 @@
 {
   "discoverResult": {
     "scopeKinds": "Procurado: {{kinds}}.",
-    "keyValues": "Sobreposição de valores-chave: os pares que o modelo avaliou de {{cutoff}}% até menos de {{threshold}}% foram medidos com no máximo {{size}} valores distintos por coluna. {{measured}} medidos, {{admitted}} admitidos por valores-chave correspondentes.",
+    "keyValues": "Sobreposição de valores-chave: os pares com pontuação de {{cutoff}}% ou mais foram medidos com no máximo {{size}} valores distintos por coluna. {{measured}} medidos, {{admitted}} mantidos com uma pontuação que conta sua correspondência de chaves.",
     "scopeSource": "Origem: {{count}} tabela de {{domains}}.",
     "scopeSource_many": "Origem: {{count}} de tabelas de {{domains}}.",
     "scopeSource_other": "Origem: {{count}} tabelas de {{domains}}.",

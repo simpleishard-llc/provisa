@@ -466,7 +466,7 @@ async def _refiner(state: Any, tables: dict[int, TableFacts]) -> Rescore | None:
 def _key_values(
     state: Any, spec: RunSpec, tables: dict[int, TableFacts], known: Known
 ) -> KeyValues | None:
-    """The run's key-value measure when Key value overlap is chosen: each band pair's values read
+    """The run's key-value measure when Key value overlap is chosen: each measured pair's values read
     as the person who started the run, at most the sample size of them per column. A pair already
     registered or decided is never measured as a new one (REQ-413)."""
     if spec.key_values is None:
@@ -478,7 +478,8 @@ def _key_values(
         bound=spec.key_values.sample_size,
         scoring=spec.key_values.scoring,
     )
-    return KeyValues(measurer.all, spec.key_values.cutoff)
+    # REQ-413 (amended 2026-12-10): with no model asked, the key match is the only test.
+    return KeyValues(measurer.all, spec.key_values.cutoff, only="semantics" not in spec.kinds)
 
 
 #: Every proposal a run has read so far, to be kept with it.

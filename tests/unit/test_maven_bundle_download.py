@@ -314,13 +314,15 @@ def test_retry_after_http_date_is_honoured(tmp_path, slept):
 
 
 def test_exhausted_retries_name_the_url_status_and_rate_limiting(tmp_path, slept):
+    from provisa.runtime_deps import rate_limit
+
     limiter = _limited(refusals=100, retry_after="1")
     try:
         with pytest.raises(BundleUnavailable) as err:
             maven_bundles._download(limiter.url, tmp_path / "a.tar.gz", _PAYLOAD_SHA)
         text = str(err.value)
         assert limiter.url in text and "HTTP 429" in text and "Maven is rate-limiting" in text
-        assert len(slept) == 4
+        assert len(slept) == rate_limit.MAX_RETRIES
     finally:
         limiter.close()
 
@@ -348,6 +350,24 @@ def test_429_without_retry_after_backs_off_then_installs(tmp_path, slept, monkey
         assert out.read_bytes() == b"payload"
         assert slept == [rate_limit.BACKOFF_BASE, rate_limit.BACKOFF_BASE * 2]
         assert limiter.hits == 3
+    finally:
+        limiter.close()
+
+
+def test_backoff_outlasts_a_refusal_of_minutes_then_installs(tmp_path, slept, monkeypatch):
+    """Release 516 run 48560232545: Maven Central kept answering 429 (no Retry-After) past 4
+    retries and 46 s. The bounded backoff now doubles to two minutes over six retries, inside
+    MAX_TOTAL_WAIT, so a refusal of a few minutes is waited out."""
+    from provisa.runtime_deps import rate_limit
+
+    monkeypatch.setattr(rate_limit.random, "uniform", lambda low, high: high)
+    limiter = _limited(refusals=rate_limit.MAX_RETRIES, retry_after=None)
+    try:
+        out = tmp_path / "a.tar.gz"
+        maven_bundles._download(limiter.url, out, _PAYLOAD_SHA)
+        assert out.read_bytes() == b"payload"
+        assert slept == [10.0, 20.0, 40.0, 80.0, 120.0, 120.0]
+        assert sum(slept) <= rate_limit.MAX_TOTAL_WAIT
     finally:
         limiter.close()
 

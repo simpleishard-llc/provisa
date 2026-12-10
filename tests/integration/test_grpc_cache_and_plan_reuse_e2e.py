@@ -45,6 +45,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from tests import source_login
 from tests.integration.test_grpc_native_read_mask_e2e import _pg
 from tests.integration.test_raw_sql_response_cache_e2e import _entry_keys
 
@@ -92,6 +93,9 @@ def _seed_postgres() -> None:
                         for order in _ORDERS
                     ],
                 ),
+                # REQ-2387: the source reads as the source login, which the control-plane login's schema
+                # is opened to.
+                *((statement, []) for statement in source_login.grant_statements(_SCHEMA)),
             ]
         )
     )
