@@ -4,39 +4,117 @@ Jede Abfrage durchläuft dieselbe Governance, gleich in welcher Sprache sie gesc
 
 Die Prüfungen laufen der Reihe nach. Eine Anfrage muss jede bestehen, bevor die nächste angesehen wird.
 
+Das [Zugriffsmodell](access-model.md) beschreibt, wie Geltungsbereich, Capabilities, Leseeinschränkungen und Schreibeinschränkungen zu den Rechten einer Rolle zusammenwirken.
+
+## Sieben Dimensionen {: #seven-dimensions }
+
+Sieben Dimensionen steuern den Zugriff auf Daten und Verarbeitungsfunktionen.
+
+| Dimension | Frage, die sie beantwortet | Wo sie gesetzt wird |
+|-----------|---------------------|-----------------|
+| Capabilities | Welche Funktionen darf eine Rolle nutzen? | [Rechtemodell](#rights-model) |
+| Domänen | Welche Tabellen und Katalogeinträge erreicht eine Rolle? | [Schicht 2: Domänenzugriff](#layer-2-domain-access) |
+| Spaltenbeschränkungen und Schreibeinschränkungen | Welche Spalten darf eine Rolle lesen oder schreiben? | [Spaltenberechtigungsmodell](#column-permission-model) |
+| Spalten-Geltungsbereiche | Wie weit reicht eine Spalte über benannte Rollen hinaus? | [Spaltenberechtigungsmodell](#column-permission-model) |
+| Masken | Welchen Wert zeigt eine Spalte, die eine Rolle liest, dieser Rolle? | [Maskierung auf Spaltenebene](#column-level-masking) |
+| Zeilenregeln | Welche Zeilen einer erreichbaren Tabelle sieht eine Rolle? | [Sicherheit auf Zeilenebene (RLS)](#row-level-security-rls) |
+| Regionen | Wo dürfen Daten gespeichert und verarbeitet werden? | [Datenresidenz](#data-residency) |
+
+Wer diese Rechte hält, ergibt sich daraus, wie Rollen gehalten werden: direkt zugewiesen, aus Benutzerattributen abgeleitet oder zur Anfragezeit als Meta-Rolle zusammengesetzt. Siehe [Rollen: gewährt, abgeleitet und Meta](#roles-granted-derived-and-meta).
+
+Fakes sind der Schutz einer Umgebung (eine Testumgebung liefert sensible Spalten für jede Rolle als Fakes) und keine Dimension des Zugriffs.
+
+### Identität ist die Grenze {: #identity-is-the-boundary }
+
+Provisa autorisiert nie eine Person. Ihr Identity Provider belegt, wer jemand ist. Danach trägt eine Anfrage nur ihre Rollen und Attributwerte sowie die Region, über die sie kam. Jede Spaltenbeschränkung, Schreibeinschränkung, Maske, Zeilenregel und Residenzentscheidung wird allein gegen diese geschrieben, sodass eine Regel weiter funktioniert, wenn Personen die Stelle wechseln.
+
+Deshalb nennt auch keine Leseeinschränkung eine einzelne Person. Eine Regel pro Person muss jedes Mal überprüft werden, wenn sich die Stelle dieser Person ändert, und die Zahl der Regeln wächst mit der Mitarbeiterzahl statt mit der Zahl der Stellen. Rechte, die gegen Rollen und Attribute geschrieben sind, wachsen mit der Struktur der Organisation. Einer Person gewähren Sie eine Rolle oder eine Berechtigung, die innerhalb der Obergrenze der Rolle auswählt. Siehe [Leseeinschränkungen und Freigaben](access-model.md#read-constraints-and-grants).
+
+Rollen stammen aus den Claims des Identity Providers. Trägt der Provider sie nicht, stammen sie aus dem eigenen Zuweisungs-Store von Provisa (`assignments_source`, siehe [Authentifizierung](#authentication)). Attributwerte stammen vom Provider, und die eigene Aufzeichnung einer Organisation über ein Mitglied kann einen überschreiben.
+
+Für kleine Teams und die Entwicklung enthält Provisa einen minimalen Identity Provider. Der Provider `basic` führt lokale Konten, die Sie unter Admin › Sicherheit › Lokale Benutzer verwalten. Er ersetzt einen Identity Provider und ändert nichts an der Autorisierung, sodass ein Team mit lokalen Konten beginnen und später zum Provider seiner Organisation wechseln kann, ohne eine Regel zu ändern.
+
+### Hierarchien und Vererbung {: #hierarchies-and-inheritance }
+
+Capabilities und Domänen bilden beide Hierarchien mit eigenen Regeln.
+
+Eine Rolle hält die Vereinigung ihrer eigenen Capabilities, Spaltenbeschränkungen, Schreibeinschränkungen und Residenz sowie die jedes Vorfahren. Zeilenregeln verbinden sich anders. Die eigene Regel einer Rolle gilt, und hat sie keine, werden die Regeln ihrer Vorfahren mit OR verknüpft. Ein übergeordneter Elternteil hebt nie eine Zeilenregel auf. Rate-Limits und ähnliche Eigenschaften stammen von der Rolle selbst oder vom ersten Vorfahren, der eine setzt, gesucht per Tiefensuche. Der Domänenzugriff wird nicht über Rollen weitergegeben; jede Rolle benennt ihren eigenen Zugriff. Nichts im Modell subtrahiert. Siehe [Rollenvererbung](#role-inheritance).
+
+Wird einer Rolle eine übergeordnete Domäne gewährt, erweitert das ihren Zugriff auf jede Domäne darunter, in beliebiger Tiefe, auch auf später hinzugefügte Domänen. Der Zugriff fließt nach unten und nie nach oben. Der Zeilenfilter einer übergeordneten Domäne wird per AND in die Tabellen jeder untergeordneten Domäne aufgenommen. Spalten mit `own-domain` sind eine Ausnahme: Nur Rollen, denen die untergeordnete Domäne direkt gewährt wurde, bekommen sie geliefert, auch wenn die Spaltenbeschränkung eine Rolle nennt, die diese Domäne über eine übergeordnete erreicht. Siehe [Domänenhierarchie](access-model.md#domain-hierarchy).
+
+
+Das [Zugriffsmodell](access-model.md) beschreibt, wie Geltungsbereich, Capabilities, Leseeinschränkungen und Schreibeinschränkungen zu den Rechten einer Rolle zusammenwirken.
+
+## Sieben Dimensionen {: #seven-dimensions }
+
+Sieben Dimensionen steuern den Zugriff auf Daten und Verarbeitungsfunktionen.
+
+| Dimension | Frage, die sie beantwortet | Wo sie gesetzt wird |
+|-----------|---------------------|-----------------|
+| Capabilities | Welche Funktionen darf eine Rolle nutzen? | [Rechtemodell](#rights-model) |
+| Domänen | Welche Tabellen und Katalogeinträge erreicht eine Rolle? | [Schicht 2: Domänenzugriff](#layer-2-domain-access) |
+| Spaltenbeschränkungen und Schreibeinschränkungen | Welche Spalten darf eine Rolle lesen oder schreiben? | [Spaltenberechtigungsmodell](#column-permission-model) |
+| Spalten-Geltungsbereiche | Wie weit reicht eine Spalte über benannte Rollen hinaus? | [Spaltenberechtigungsmodell](#column-permission-model) |
+| Masken | Welchen Wert zeigt eine Spalte, die eine Rolle liest, dieser Rolle? | [Maskierung auf Spaltenebene](#column-level-masking) |
+| Zeilenregeln | Welche Zeilen einer erreichbaren Tabelle sieht eine Rolle? | [Sicherheit auf Zeilenebene (RLS)](#row-level-security-rls) |
+| Regionen | Wo dürfen Daten gespeichert und verarbeitet werden? | [Datenresidenz](#data-residency) |
+
+Wer diese Rechte hält, ergibt sich daraus, wie Rollen gehalten werden: direkt zugewiesen, aus Benutzerattributen abgeleitet oder zur Anfragezeit als Meta-Rolle zusammengesetzt. Siehe [Rollen: gewährt, abgeleitet und Meta](#roles-granted-derived-and-meta).
+
+Fakes sind der Schutz einer Umgebung (eine Testumgebung liefert sensible Spalten für jede Rolle als Fakes) und keine Dimension des Zugriffs.
+
+### Identität ist die Grenze {: #identity-is-the-boundary }
+
+Provisa autorisiert nie eine Person. Ihr Identity Provider belegt, wer jemand ist. Danach trägt eine Anfrage nur ihre Rollen und Attributwerte sowie die Region, über die sie kam. Jede Spaltenbeschränkung, Schreibeinschränkung, Maske, Zeilenregel und Residenzentscheidung wird allein gegen diese geschrieben, sodass eine Regel weiter funktioniert, wenn Personen die Stelle wechseln.
+
+Deshalb nennt auch keine Leseeinschränkung eine einzelne Person. Eine Regel pro Person muss jedes Mal überprüft werden, wenn sich die Stelle dieser Person ändert, und die Zahl der Regeln wächst mit der Mitarbeiterzahl statt mit der Zahl der Stellen. Rechte, die gegen Rollen und Attribute geschrieben sind, wachsen mit der Struktur der Organisation. Einer Person gewähren Sie eine Rolle oder eine Berechtigung, die innerhalb der Obergrenze der Rolle auswählt. Siehe [Leseeinschränkungen und Freigaben](access-model.md#read-constraints-and-grants).
+
+Rollen stammen aus den Claims des Identity Providers. Trägt der Provider sie nicht, stammen sie aus dem eigenen Zuweisungs-Store von Provisa (`assignments_source`, siehe [Authentifizierung](#authentication)). Attributwerte stammen vom Provider, und die eigene Aufzeichnung einer Organisation über ein Mitglied kann einen überschreiben.
+
+Für kleine Teams und die Entwicklung enthält Provisa einen minimalen Identity Provider. Der Provider `basic` führt lokale Konten, die Sie unter Admin › Sicherheit › Lokale Benutzer verwalten. Er ersetzt einen Identity Provider und ändert nichts an der Autorisierung, sodass ein Team mit lokalen Konten beginnen und später zum Provider seiner Organisation wechseln kann, ohne eine Regel zu ändern.
+
+### Hierarchien und Vererbung {: #hierarchies-and-inheritance }
+
+Capabilities und Domänen bilden beide Hierarchien mit eigenen Regeln.
+
+Eine Rolle hält die Vereinigung ihrer eigenen Capabilities, Spaltenbeschränkungen, Schreibeinschränkungen und Residenz sowie die jedes Vorfahren. Zeilenregeln verbinden sich anders. Die eigene Regel einer Rolle gilt, und hat sie keine, werden die Regeln ihrer Vorfahren mit OR verknüpft. Ein übergeordneter Elternteil hebt nie eine Zeilenregel auf. Rate-Limits und ähnliche Eigenschaften stammen von der Rolle selbst oder vom ersten Vorfahren, der eine setzt, gesucht per Tiefensuche. Der Domänenzugriff wird nicht über Rollen weitergegeben; jede Rolle benennt ihren eigenen Zugriff. Nichts im Modell subtrahiert. Siehe [Rollenvererbung](#role-inheritance).
+
+Wird einer Rolle eine übergeordnete Domäne gewährt, erweitert das ihren Zugriff auf jede Domäne darunter, in beliebiger Tiefe, auch auf später hinzugefügte Domänen. Der Zugriff fließt nach unten und nie nach oben. Der Zeilenfilter einer übergeordneten Domäne wird per AND in die Tabellen jeder untergeordneten Domäne aufgenommen. Spalten mit `own-domain` sind eine Ausnahme: Nur Rollen, denen die untergeordnete Domäne direkt gewährt wurde, bekommen sie geliefert, auch wenn die Spaltenbeschränkung eine Rolle nennt, die diese Domäne über eine übergeordnete erreicht. Siehe [Domänenhierarchie](access-model.md#domain-hierarchy).
+
+
 ## Schichtenmodell {: #layered-model }
 
-### Schicht 0 — Introspektionsfilterung {: #layer-0-introspection-filtering }
+### Schicht 0: Introspektionsfilterung {: #layer-0-introspection-filtering }
 
-Eine Rolle sieht nur die Tabellen, die ihr `domain_access` erreicht, und die Spalten, die ihre `visible_to`-Regeln zulassen. Alles andere existiert für diese Rolle nicht: Es lässt sich weder abfragen noch autovervollständigen noch erraten. Das GraphQL-Schema, der SQL-Katalog und der Schema-Browser des Abfrage-Editors zeigen alle dieselbe eingeschränkte Sicht.
+Einer Rolle werden nur die Tabellen gezeigt, die ihr `domain_access` erreicht, und die Spalten, die ihre `visible_to`-Regeln zulassen. Alles andere existiert für diese Rolle nicht. Es lässt sich weder abfragen noch autovervollständigen noch erraten. Das GraphQL-Schema, der SQL-Katalog und der Schema-Browser des Abfrage-Editors zeigen alle dieselbe eingeschränkte Sicht.
 
 Siehe [Schema-Sichtbarkeit](#schema-visibility).
 
-### Schicht 1 — Öffentlicher Zugriff {: #layer-1-public-access }
+### Schicht 1: Öffentlicher Zugriff {: #layer-1-public-access }
 
-Eine Spalte, die mit dem Scope `public` veröffentlicht ist, wird jeder Rolle der Organisation ausgeliefert, auch einer, deren `domain_access` die Domäne der Tabelle nicht erreicht. Diese Rolle sieht die Tabelle mit ihren öffentlichen Spalten und sonst nichts. Nichts ist öffentlich, bis die Person, die die Tabelle registriert hat, es so festlegt. Siehe [Öffentliche Spalten](#public-columns).
+Eine Spalte, die mit dem Scope `public` veröffentlicht ist, wird jeder Rolle der Organisation ausgeliefert, auch einer, deren `domain_access` die Domäne der Tabelle nicht erreicht. Diese Rolle sieht die Tabelle mit ihren öffentlichen Spalten und sonst nichts. Eine Spalte mit dem Scope `listed` zeigt in jedem Rollenkatalog den Namen ihrer Tabelle und ihren eigenen Namen und liefert nichts aus. Nichts ist gelistet oder öffentlich, bis die Person, die die Tabelle registriert hat, es so festlegt. Siehe [Öffentliche Spalten](#public-columns).
 
-### Schicht 2 — Domänenzugriff {: #layer-2-domain-access }
+### Schicht 2: Domänenzugriff {: #layer-2-domain-access }
 
 Jede Rolle hat eine `domain_access`-Liste von Domänen-IDs, und eine Abfrage, die eine Tabelle in einer anderen Domäne berührt, wird abgelehnt, bevor sie läuft. Das ist die grobe Eigentumsgrenze. Eine HR-Rolle erreicht keine Finanztabellen, wie auch immer das SQL geschrieben ist.
 
 Siehe [Rechtemodell](#rights-model).
 
-### Schicht 3 — Zeilenbasierte Sicherheit {: #layer-3-row-level-security }
+### Schicht 3: Zeilenbasierte Sicherheit {: #layer-3-row-level-security }
 
 Sobald der Domänenzugriff geklärt ist, wird der Zeilenfilter der Rolle für jede Tabelle als `WHERE`-Prädikat zu jedem `SELECT` hinzugefügt und gegen die Rohdaten ausgewertet. Ein regionaler Manager, der `SELECT *` auf die gemeinsame Bestelltabelle ausführt, bekommt trotzdem nur die Zeilen seiner Region zurück.
 
 Siehe [Zeilenbasierte Sicherheit (RLS)](#row-level-security-rls).
 
-### Schicht 4 — Spaltensichtbarkeit und Maskierung {: #layer-4-column-visibility-and-masking }
+### Schicht 4: Spaltensichtbarkeit und Maskierung {: #layer-4-column-visibility-and-masking }
 
 Eine Spalte, deren `visible_to`-Liste Ihre Rolle nicht enthält, fällt aus der Ausgabe. Bei einer maskierten Spalte werden die Werte ersetzt, bevor sie den Server verlassen, durch einen regulären Ausdruck, eine Konstante oder eine Kürzung. Das gilt in jeder Abfragesprache und jedem Ausgabeformat.
 
 Siehe [Spaltenberechtigungsmodell](#column-permission-model) und [Spaltenmaskierung](#column-level-masking).
 
-### Schicht 5 — Prädikatschutz {: #layer-5-predicate-guard }
+### Schicht 5: Prädikatschutz {: #layer-5-predicate-guard }
 
-Auf eine maskierte Spalte können Sie nicht filtern: `WHERE` und `HAVING` lehnen sie schon beim Parsen der Abfrage ab. Sonst könnte ein Aufrufer den echten Wert per Binärsuche zurückgewinnen, Filter für Filter, obwohl jedes Ergebnis, das er sah, maskiert war.
+Auf eine maskierte Spalte können Sie nicht filtern. `WHERE` und `HAVING` lehnen sie schon beim Parsen der Abfrage ab. Sonst könnte ein Aufrufer den echten Wert per Binärsuche zurückgewinnen, Filter für Filter, obwohl jedes Ergebnis, das er sah, maskiert war.
 
 ### Beziehungs-Governance (V002) {: #relationship-governance-v002 }
 
@@ -51,7 +129,7 @@ Der zweite braucht zwei Dinge gleichzeitig:
 
 Jedes für sich bewirkt nichts.
 
-**Der Hochsicherheitsmodus fixiert die Prüfung.** Unter `security.mode: high` funktioniert keiner der beiden Wege. `ignore_relationships` und `relationship_guard: false` werden beide ignoriert, und jeder Join muss im genehmigten Katalog stehen. Die Redundanz ist gewollt: Eine Produktionsrolle, der die Fähigkeit versehentlich erteilt wurde, kann trotzdem nicht aus dem Modell ausbrechen.
+**Der Hochsicherheitsmodus fixiert die Prüfung.** Unter `security.mode: high` funktioniert keiner der beiden Wege. `ignore_relationships` und `relationship_guard: false` werden beide ignoriert, und jeder Join muss im genehmigten Katalog stehen. Die Redundanz ist gewollt, sodass eine Produktionsrolle, der die Fähigkeit versehentlich erteilt wurde, trotzdem nicht aus dem Modell ausbrechen kann.
 
 **GraphQL** überspringt V002. Seine Beziehungen kommen aus dem Modell und sind damit bereits genehmigt.
 
@@ -67,36 +145,30 @@ Die Schichten stapeln sich. Eine Rolle mit Domänenzugriff, Zeilenfiltern und ma
 
 ## Rechtemodell {: #rights-model }
 
-Unabhängig vergebene Capabilities mit optionaler Rollenhierarchie über `parent_role_id`. `admin` gewährt alles.
+Eine Rolle hält Capabilities, und eine Capability öffnet eine Funktion: Abfragen, Quellen registrieren, das Glossar bearbeiten, Data-Quality-Prüfungen verwalten. Was die Funktion dann liest oder ändert, begrenzen die Leseeinschränkungen und Schreibeinschränkungen der Rolle. Keine Capability reicht darüber hinaus, und keine Rolle ist ein Superuser. Die Governance der Beziehungen zu umgehen ist ebenfalls eine Capability, gehalten von der Standardrolle Modeler, und der Hochsicherheitsmodus ignoriert sie.
 
-| Capability | Beschreibung |
-| ----------- | ------------- |
-| `source_registration` | Datenquellen registrieren |
-| `table_registration` | Tabellen und Spalten registrieren |
-| `create_relationship` | FK-Beziehungen definieren |
-| `access_config` | RLS und Maskierung konfigurieren |
-| `query_development` | Abfragen ausführen |
-| `write` | Registrierte Mutationen aufrufen (grobes Gate; siehe Mutationsautorisierung) |
-| `full_results` | Stichprobenlimits umgehen |
-| `ignore_relationships` | Governance der Beziehungen (V002) umgehen. Unter den Systemrollen nur von `modeler` gehalten und im Hochsicherheitsmodus vollständig ignoriert |
-| `admin` | Superuser — gewährt alles |
+Provisa liefert Standardrollen mit, vom Viewer bis zum Org-Admin, und Sie bauen eigene Rollen als deren Kinder. Jede Standardrolle erfüllt eine Aufgabe. Der Developer erstellt das Modell und schreibt keine Daten; der Data Writer schreibt Daten; der Member Admin verwaltet Mitglieder und ihre Rollen. Das [Zugriffsmodell](access-model.md#capabilities) listet jede Standardrolle auf und was sie hinzufügt.
+
+Sie können mehrere Rollen halten und handeln standardmäßig mit ihrer Vereinigung. Was Sie in einer Umgebung dürfen, ergibt sich nur aus den Rollen, die Ihnen dort zugewiesen sind, sodass die Produktion eingeschränkt wird, indem Sie darin engere Rollen zuweisen. [Umgebungen](environments.md#authorization) zeigt, wie.
 
 ### Rollenvererbung {: #role-inheritance }
 
-Rollen können über `parent_role_id` von einer übergeordneten Rolle erben, gesetzt in der Konfiguration oder auf der Seite Sicherheit als „Erbt von". Die Kette wird beim Start eingefaltet: Ein Kind hält die Vereinigung der Capabilities und des Domänenzugriffs seiner Vorfahren, jede Spalten-, Metrik-, Funktions- und Webhook-Freigabe, die einen Vorfahren nennt, und die RLS-Regeln der Vorfahren pro Tabelle, wobei das Kind Vorrang hat. Die nächstgelegene Rolle in der Kette mit einer Regel für eine Tabelle liefert das Prädikat dieser Tabelle, und eine für das Kind gespeicherte Regel ersetzt die des Elternteils für diese Tabelle.
+Rechte und Rollenlisten werden unterschiedlich vererbt.
 
-```yaml
-roles:
-  - id: basic_user
-    description: Queries the public domain.
-    capabilities: [query_development]
-    domain_access: [public]
-  - id: analyst
-    description: Analyses sales; reads full results.
-    capabilities: [full_results]
-    domain_access: [sales, analytics]
-    parent_role_id: basic_user   # inherits query_development + public domain
-```
+| | Die Kindrolle erhält |
+|---|---|
+| **Rechte** (Capabilities, Domänen, Regionen) | Was dem Kind gegeben wird, eingeschränkt auf das, was seine übergeordneten Rollen halten |
+| **Rollenlisten** (Spaltenbeschränkungen und die Rollen, die eine Metrik, Funktion oder ein Webhook nennt) | Jede Liste, die eine übergeordnete Rolle nennt, lässt auch das Kind zu, neben den Listen, die das Kind nennen |
+
+Eine Rolle benennt ihre Eltern auf der Seite Sicherheit unter „Erbt von“. Eine übergeordnete Rolle, die `query` und `export` hält, kann einer Kindrolle nur `query` geben. Dieses Kind hält `query`. Das Speichern von `export` an der Kindrolle wird abgelehnt und nennt dieses Recht, weil keine übergeordnete Rolle `export` hält. Eine Rolle ohne Eltern hält genau das, was Sie ihr geben.
+
+Einer Kindrolle können Sie den Zugriff auf eine Domäne nur geben, wenn Sie diese Domäne selbst halten.
+
+Zeilenfilter folgen derselben Logik. Das Zeilenprädikat einer Kindrolle ist die eigene Regel des Kindes UND das OR der Regeln jedes Elternteils. Eine übergeordnete Rolle ohne Zeilenregel lässt jede Zeile zu, sodass ein freizügiger Elternteil diese Einschränkung für die Kindrolle aufhebt.
+
+Eigenschaften (Rate-Limit, Zeilenlimit, Sitzungsvariablen) stammen zuerst von der Rolle selbst. Setzt eine Rolle keine, liefert sie der erste Vorfahre, der eine deklariert. Die Eltern werden per Tiefensuche in der Reihenfolge durchsucht, in der sie deklariert sind.
+
+Nichts im Modell subtrahiert. Eine Rolle, der eine geerbte Capability fehlen soll, braucht engere Eltern. Das [Zugriffsmodell](access-model.md#no-deny) behandelt jede andere Verwendung eines Deny.
 
 ## Rollen: gewährt, abgeleitet und meta {: #roles-granted-derived-and-meta }
 
@@ -104,25 +176,43 @@ Drei Arten von Rollen wirken im Zugriffsmodell von Provisa zusammen. Die Seite R
 
 ### Gewährte Rollen {: #granted-roles }
 
-Eine gewährte Rolle wird einem Benutzer direkt zugewiesen. Sie hält Rechte: Capabilities, Domänenzugriff, Maskierungseinträge, Zeilenfilter. Die Vererbung (`parent_role_id`) faltet beim Start die Rechte eines Vorfahren in das Kind. Rechte kommen nur hinzu; es gibt keine Subtraktion. Um einen Leser einzuschränken, gewähren Sie einem Kompositum, das sowohl die Rolle als auch eine Bedingung nennt, oder setzen Sie einen Maskeneintrag vor den freizügigen.
+Eine gewährte Rolle wird einem Benutzer direkt zugewiesen. Sie hält Capabilities, Domänenzugriff und Zeilenfilter. Hat eine Kindrolle übergeordnete Rollen, hält das Kind, was ihm gegeben wird, eingeschränkt auf das, was die übergeordneten Rollen halten. Eine übergeordnete Rolle, die ein Recht hält, gibt dieses Recht nicht automatisch an eine Kindrolle weiter. Dem Kind muss das Recht ausdrücklich gegeben werden, und dem Kind dürfen nur Rechte gegeben werden, die mindestens ein Elternteil hält. Rollenlisten funktionieren anders. Eine Spaltenbeschränkung, Metrik, Funktion oder ein Webhook, die eine übergeordnete Rolle nennen, lassen auch jede Kindrolle zu. Dafür ist keine ausdrückliche Handlung nötig. Eine Rolle ohne Capabilities kann mit Daten nichts tun. Sie kann einen Namen oder Sitzungswerte tragen, von einem Befehl benannt werden oder als Elternteil dienen, den nur Rollenlisten nennen.
+
+Eine gewährte Rolle wird einem Benutzer direkt zugewiesen. Sie hält Capabilities, Domänenzugriff und Zeilenfilter. Hat eine Kindrolle übergeordnete Rollen, hält das Kind, was ihm gegeben wird, eingeschränkt auf das, was die übergeordneten Rollen halten. Eine übergeordnete Rolle, die ein Recht hält, gibt dieses Recht nicht automatisch an eine Kindrolle weiter. Dem Kind muss das Recht ausdrücklich gegeben werden, und dem Kind dürfen nur Rechte gegeben werden, die mindestens ein Elternteil hält. Rollenlisten funktionieren anders. Eine Spaltenbeschränkung, Metrik, Funktion oder ein Webhook, die eine übergeordnete Rolle nennen, lassen auch jede Kindrolle zu. Dafür ist keine ausdrückliche Handlung nötig. Eine Rolle ohne Capabilities kann mit Daten nichts tun. Sie kann einen Namen oder Sitzungswerte tragen, von einem Befehl benannt werden oder als Elternteil dienen, den nur Rollenlisten nennen.
+
+Wie Maskeneinträge über die Rollenkette aufgelöst werden, steht unter [Maskierung auf Spaltenebene](#column-level-masking).
 
 ### Ablaufende und ungenutzte Zuweisungen {: #expiring-and-unused-grants }
 
 Eine Zuweisung, die Provisa hält, kann enden. Eine Zuweisung mit Ablaufzeitpunkt wird ab diesem Zeitpunkt bei keiner Anfrage mehr gehalten. Eine Rolle kann `inactivity_days` angeben: Eine Zuweisung dieser Rolle, von der länger als so viele Tage keine Anfrage abhing, gezählt ab dem späteren Zeitpunkt aus letzter Nutzung und Erstellung, wird entfernt. Rollen aus den Claims oder Rollenzuordnungen eines Identitätsanbieters befristet der Anbieter; legen Sie ihren Ablauf dort fest. Abgeleitete Rollen und Meta-Rollen laufen nie ab.
 
-Eine Anfrage hing von einer Rolle ab, wenn diese Rolle sie allein bedient hat oder, wenn die Anfrage als mehrere Rollen handelt, wenn der Rolle eine Tabelle gewährt ist, die die Anweisung gelesen hat. Das Handeln als „Alle“ zählt nicht jede gehaltene Rolle als genutzt. Die letzte Nutzung einer Zuweisung wird höchstens einmal pro Tag erfasst.
+Eine Anfrage hing von einer Rolle ab, wenn diese Rolle sie allein bedient hat oder, wenn die Anfrage als mehrere Rollen handelt, wenn eine Spaltenbeschränkung einer Tabelle, die die Anweisung gelesen hat, die Rolle nennt. Das Handeln als „Alle“ zählt nicht jede gehaltene Rolle als genutzt. Die letzte Nutzung einer Zuweisung wird höchstens einmal pro Tag erfasst.
 
 Alle 15 Minuten löscht der Durchlauf jeder Organisation die abgelaufenen und ungenutzten Zuweisungen und verzeichnet jede im Verwaltungsprotokoll als `role.expired` oder `role.removed_inactive`. Wo ausgehende E-Mail eingerichtet ist, auch in einer Bereitstellung mit nur einer Organisation, erhalten der Inhaber und die Administratoren der Organisation `auth.role_grant_notice_days` Tage (Standard 7) vor dem Ende einer Zuweisung eine E-Mail, und die Administratoren erhalten eine, wenn eine entfernt wird; ist keine E-Mail eingerichtet, ist der Protokolleintrag der Nachweis. Diese Hinweise werden unabhängig von der E-Mail-Einstellung eines Benutzers versendet.
+
+### Freigaben per E-Mail-Adresse {: #grants-by-email-address }
+
+Eine Rollenzuweisung kann eine Person über ihre E-Mail-Adresse statt über ihre Benutzer-ID benennen. Jede Anmeldung hält fest, ob der Identity Provider die E-Mail-Adresse der Person verifiziert hat. Eine Freigabe per E-Mail haftet nur an einem Konto, dessen Adresse der Identity Provider bei der Anmeldung verifiziert hat. Eine Adresse, die ein Kontoinhaber bei einem lokalen Konto selbst eingetippt hat, oder eine, die der Provider nie verifiziert hat, trifft auf niemanden zu. Die Freigabe wartet als ausstehende Freigabe, bis sich eine Person mit dieser verifizierten Adresse anmeldet, und haftet dann an ihr.
+
+Die Freigabe geht an die Person, für die der Identity Provider bürgt. Wer einen Benutzernamen kontrolliert, kontrolliert nicht automatisch die Freigaben, die an die E-Mail dieses Namens adressiert sind.
+
+
+### Freigaben per E-Mail-Adresse {: #grants-by-email-address }
+
+Eine Rollenzuweisung kann eine Person über ihre E-Mail-Adresse statt über ihre Benutzer-ID benennen. Jede Anmeldung hält fest, ob der Identity Provider die E-Mail-Adresse der Person verifiziert hat. Eine Freigabe per E-Mail haftet nur an einem Konto, dessen Adresse der Identity Provider bei der Anmeldung verifiziert hat. Eine Adresse, die ein Kontoinhaber bei einem lokalen Konto selbst eingetippt hat, oder eine, die der Provider nie verifiziert hat, trifft auf niemanden zu. Die Freigabe wartet als ausstehende Freigabe, bis sich eine Person mit dieser verifizierten Adresse anmeldet, und haftet dann an ihr.
+
+Die Freigabe geht an die Person, für die der Identity Provider bürgt. Wer einen Benutzernamen kontrolliert, kontrolliert nicht automatisch die Freigaben, die an die E-Mail dieses Namens adressiert sind.
+
 
 ### Abgeleitete Rollen {: #derived-roles }
 
 Eine abgeleitete Rolle stammt aus den Attributen eines Benutzers. Die Org deklariert, welche Attribute zu Rollen werden (`derived_roles`), jedes mit einer Beschreibung. Für jedes deklarierte Attribut `a`, dessen Wert `v` die Attribute des Benutzers liefern, hält der Benutzer die Elternrolle `a` und ihre Wertrolle `a__v`: `region = eu` ergibt `region` und `region__eu`. Kein Wert bedeutet keine der beiden Rollen.
 
-Die Auflösung der Attribute zählt. Die eigene Aufzeichnung der Org über ein Mitglied hat Vorrang vor dem, was der Identity Provider liefert: Nennen beide dasselbe Attribut, wird der Wert der Org verwendet, und der des Providers wird als überschrieben markiert.
+Die eigene Aufzeichnung der Org über ein Mitglied hat Vorrang vor dem, was der Identity Provider liefert. Nennen beide dasselbe Attribut, wird der Wert der Org verwendet, und der des Providers wird als überschrieben markiert.
 
-Abgeleitete Rollen tragen keine Rechte und werden nie von Hand zugewiesen. Eine Freigabeliste, eine Maske oder eine Zeilenregel nennt sie genau so, wie sie eine gewährte Rolle nennt; eine Anfrage nennt sie in `X-Provisa-Role` und handelt als sie.
+Abgeleitete Rollen tragen keine Rechte und werden nie von Hand zugewiesen. Eine Spaltenbeschränkung, eine Maske oder eine Zeilenregel nennt sie genau so, wie sie eine gewährte Rolle nennt; eine Anfrage nennt sie in `X-Provisa-Role` und handelt als sie.
 
-Auf der Seite Rollen ist jedes deklarierte Attribut eine Elternrolle mit der Markierung *abgeleitet*; ihre Wertrollen werden darunter aufgelistet, sobald ihre Werte auftreten. **+ Rolle → Aus Attribut abgeleitet** deklariert eine. Ihr Panel zeigt das Attribut, seine Beschreibung, die bisher gesehenen Werte und jede Maske, Zeilenregel und Freigabe, die es oder eine seiner Wertrollen nennt. Es hat keine Freigabe-Steuerelemente. Die Beschreibung einer Wertrolle wird erzeugt: „Gehalten, wenn region des Benutzers eu ist“.
+Auf der Seite Rollen ist jedes deklarierte Attribut eine Elternrolle mit der Markierung *abgeleitet*, mit ihren darunter aufgelisteten Wertrollen, sobald ihre Werte auftreten. **Rolle hinzufügen → Aus Attribut abgeleitet** deklariert eine. Ihr Panel zeigt das Attribut, seine Beschreibung, die bisher gesehenen Werte und jede Maske, Zeilenregel und Spaltenbeschränkung, die es oder eine seiner Wertrollen nennt. Es hat keine Steuerelemente zum Gewähren. Die Beschreibung einer Wertrolle wird erzeugt: „Gehalten, wenn region des Benutzers eu ist“.
 
 Deklarieren Sie sie in der Konfiguration als Liste:
 
@@ -132,7 +222,7 @@ derived_roles:
   description: The subsidiary a member works for; region__eu marks EU staff.
 ```
 
-Denken Sie an ein JWT: Seine Claims sind Fakten über die Person. Abgeleitete Rollen machen ausgewählte Fakten zu Rollen, sodass eine Freigabe sie ansprechen kann, ohne für jede Kombination eine Rolle anzulegen.
+Denken Sie an ein JWT: Seine Claims sind Fakten über die Person. Abgeleitete Rollen machen ausgewählte Fakten zu Rollen, sodass eine Spaltenbeschränkung sie ansprechen kann, ohne für jede Kombination eine Rolle anzulegen.
 
 ### Meta-Rollen {: #meta-roles }
 
@@ -140,47 +230,47 @@ Wenn eine Anfrage mehr als eine Rolle nennt, baut Provisa eine flüchtige Meta-R
 
 Die Rechte sind die Vereinigung der Rechte aller Mitglieder. Zeilenfilter sind das OR des aufgelösten Filters jedes Mitglieds; hat irgendein Mitglied, das eine Tabelle liest, keinen Filter, hat auch die Meta-Rolle keinen. Kein Filter bedeutet alle Zeilen. Eine Meta-Rolle wird nie gespeichert, gelistet oder exportiert. Sie wird aus ihren Mitgliedern neu gebaut, wenn sich das Modell ändert.
 
-Die Spalten jeder Zeile werden nach den Rollen maskiert und gezeigt, deren Zeilenfilter diese Zeile zugelassen hat: Von diesen Rollen gilt die am wenigsten einschränkende Lesart der Spalte, und eine Rolle, die die Zeile nicht zugelassen hat, trägt nichts dazu bei, wie sie gelesen wird. Masken greifen dort, wo die Tabelle gelesen wird, vor jedem Join und jeder Aggregation, sodass eine Aggregation die maskierten Werte liest. Schreibvorgänge werden ebenso geprüft: Eine Spalte wird in einer Zeile nur geschrieben, wo eine Rolle, die diese Spalte gewährt, die Zeile zulässt.
+Die Spalten jeder Zeile werden nach den Rollen maskiert und gezeigt, deren Zeilenfilter diese Zeile zugelassen hat. Von diesen Rollen gilt die am wenigsten einschränkende Lesart der Spalte, und eine Rolle, die die Zeile nicht zugelassen hat, trägt nichts dazu bei, wie sie gelesen wird. Masken greifen dort, wo die Tabelle gelesen wird, vor jedem Join und jeder Aggregation, sodass eine Aggregation die maskierten Werte liest. Schreibvorgänge werden ebenso geprüft: Eine Spalte wird in einer Zeile nur geschrieben, wo eine Rolle, die eine Schreibeinschränkung auf dieser Spalte hält, die Zeile zulässt.
 
-Der Audit-Eintrag nennt jede handelnde Rolle, nicht die ID der Meta-Rolle. Da eine Meta-Rolle nie gespeichert wird, hat sie keine eigene Beschreibung: Wo immer eine angezeigt wird, ist ihre Beschreibung die ihrer Mitglieder, jede ID mit ihrer eigenen.
+Der Audit-Eintrag nennt jede handelnde Rolle, nicht die ID der Meta-Rolle. Da eine Meta-Rolle nie gespeichert wird, hat sie keine eigene Beschreibung. Wo immer eine angezeigt wird, ist ihre Beschreibung die ihrer Mitglieder, jede ID mit ihrer eigenen.
 
 ### Beschreibungen {: #descriptions }
 
-Jede Rolle und jede Zeilenregel sagt, wofür sie da ist. Eine Zugriffsprüfung liest, wer was sehen darf und warum. Eine Rolle oder Regel, die niemand erklären kann, kann auch niemand prüfen; deshalb ist die Beschreibung Pflicht: Eine Rolle, eine abgeleitete Elternrolle oder eine Zeilenregel mit leerer Beschreibung wird vom Laden der Konfiguration, von der Admin-API und von der UI abgelehnt, mit Begründung. Die Listen Rollen und Zeilenregeln zeigen jede Beschreibung, und ihre Detail-Panels zeigen und bearbeiten sie.
+Jede Rolle und jede Zeilenregel sagt, wofür sie da ist. Eine Zugriffsprüfung liest, wer was sehen darf und warum. Eine Rolle oder Regel, die niemand erklären kann, kann auch niemand prüfen, deshalb ist die Beschreibung Pflicht. Eine Rolle, eine abgeleitete Elternrolle oder eine Zeilenregel mit leerer Beschreibung wird vom Laden der Konfiguration, von der Admin-API und von der UI abgelehnt, mit Begründung. Die Listen Rollen und Zeilenregeln zeigen jede Beschreibung, und ihre Detail-Panels zeigen und bearbeiten sie.
 
-Eine Rolle hat eine Beschreibung, nicht eine pro Domäne. Beschreibt eine allgemeine Rolle ihre Aufgaben in einer bestimmten Domäne nicht, braucht diese Domäne eine eigene Rolle, meist ein Kind der allgemeinen Rolle (`parent_role_id`), das deren Rechte erbt und beschreibt, was es dort tut.
+Eine Rolle hat eine Beschreibung, nicht eine pro Domäne. Beschreibt eine allgemeine Rolle ihre Aufgaben in einer bestimmten Domäne nicht, braucht diese Domäne eine eigene Rolle, meist ein Kind der allgemeinen Rolle, das deren Rechte erbt und beschreibt, was es dort tut.
 
 ### Wie eine Anfrage Rollen nennt {: #how-a-request-names-roles }
 
 Ein Client sendet eine Rolle oder eine kommagetrennte Menge in `X-Provisa-Role`. Jede genannte Rolle muss gehalten werden. Eine Rolle, die der Identität nicht zugewiesen ist, wird namentlich abgelehnt.
 
-Rechte und Daten folgen nur den Rollen, als die die Anfrage handelt: Eine Rolle zu halten heißt nicht, als sie zu handeln. Eine Rolle ist diese Rolle; zwei oder mehr handeln als ihre Meta-Rolle. Eine handelnde Rolle, die die Rechte jeder gehaltenen Rolle mitbrächte, bedeutete nichts; so erhält eine Anfrage das geringste Privileg, und der Audit-Eintrag nennt genau, was gehandelt hat.
+Rechte und Daten folgen nur den Rollen, als die die Anfrage handelt. Eine Rolle zu halten heißt nicht, als sie zu handeln. Eine Rolle ist diese Rolle; zwei oder mehr handeln als ihre Meta-Rolle. Eine handelnde Rolle, die die Rechte jeder gehaltenen Rolle mitbrächte, bedeutete nichts, sodass eine Anfrage das geringste Privileg erhält und der Audit-Eintrag genau nennt, was gehandelt hat.
 
-Genannte abgeleitete Rollen gehen als Qualifikatoren ein. Ein Qualifikator hat keine eigenen Rechte, keinen Domänenzugriff, keine Masken und keine Zeilenfilter, also ist er kein Mitglied der Rechte der Meta-Rolle: Als Mitglied ohne Masken würde er jede Spalte demaskieren, und als eines, das keine Tabelle liest, würde er jedes OR von Zeilenfiltern beenden. Er geht nur in die Freigaben ein: Eine Freigabe oder ein Maskeneintrag, der `region__eu` nennt, erreicht eine Anfrage, die diesen Qualifikator neben einer gewährten Rolle nennt.
+Genannte abgeleitete Rollen gehen als Qualifikatoren ein. Ein Qualifikator hat keine eigenen Rechte, keinen Domänenzugriff, keine Masken und keine Zeilenfilter, also ist er kein Mitglied der Rechte der Meta-Rolle. Als Mitglied ohne Masken würde er jede Spalte demaskieren, und als eines, das keine Tabelle liest, würde er jedes OR von Zeilenfiltern beenden. Er geht nur in die Rollenlisten ein. Eine Spaltenbeschränkung oder ein Maskeneintrag, der `region__eu` nennt, erreicht eine Anfrage, die diesen Qualifikator neben einer gewährten Rolle nennt.
 
 Ein MCP-Agent handelt nie über die Rollen hinaus, die ihm gegeben wurden. Ein entfernter Agent nennt nur Rollen, die der Prinzipal seines Tokens hält. Ein lokaler stdio-Agent nennt nur Rollen innerhalb der in `mcp.role` (`PROVISA_MCP_ROLE`) festgelegten Menge und handelt als diese Menge, wenn er keine nennt; jede andere Rolle wird namentlich abgelehnt. Ein lokaler Agent handelt für den in `mcp.principal` (`PROVISA_MCP_PRINCIPAL`) genannten Prinzipal, die Benutzer-ID, die ein Anmeldetoken für diese Person trägt; deren Berechtigungen schränken die festgelegte Rolle genauso ein wie die Abfragen derselben Person auf jedem anderen Client. Ein lokaler MCP-Server, dessen Konfiguration keinen Prinzipal nennt, lehnt jeden Aufruf ab und nennt die Einstellung; einer, der einen Prinzipal nennt, der nicht in der Organisation ist, lehnt ebenfalls jeden Aufruf ab.
 
-Ein Agent fragt mit dem MCP-Werkzeug `describe_role`, als welche Rolle er handelt. Die Antwort ist diese Rolle und wofür sie da ist (eine Meta-Rolle mit jedem ihrer Mitglieder) sowie die Rollen, zu denen der Agent wechseln darf, jede mit ihrer Beschreibung. Sie enthält nie eine Zeilenregel, Maske, Freigabe oder Bedingung. Provisa sagt einem Agenten nie, warum ein Ergebnis eingeschränkt wurde, und ein Ergebnis trägt kein „gefiltert“-Kennzeichen: Die Daten einer Rolle sind ihre ganze Sicht, und ein Grund für das Fehlende würde dazu einladen, danach zu sondieren.
+Ein Agent fragt mit dem MCP-Werkzeug `describe_role`, als welche Rolle er handelt. Die Antwort ist diese Rolle und wofür sie da ist (eine Meta-Rolle mit jedem ihrer Mitglieder) sowie die Rollen, zu denen der Agent wechseln darf, jede mit ihrer Beschreibung. Sie enthält nie eine Zeilenregel, Maske, Spaltenbeschränkung oder Bedingung. Provisa sagt einem Agenten nie, warum ein Ergebnis eingeschränkt wurde, und ein Ergebnis trägt kein „gefiltert“-Kennzeichen, denn die Daten einer Rolle sind ihre ganze Sicht, und ein Grund für das Fehlende würde dazu einladen, danach zu sondieren.
 
 ### Was `+` bedeutet {: #what-means }
 
 `+` erscheint an zwei Stellen, mit jeweils anderer Bedeutung.
 
-**In einem Freigabeeintrag.** `analyst+region__eu` in einer `visible_to`- oder `to`-Liste bedeutet, dass der Leser alle davon hält: `analyst` UND `region__eu` gleichzeitig. Ein Eintrag, der kein Kompositum ist, ist eine einzelne Rolle. Über die Einträge einer Liste hinweg gilt die Regel „irgendeiner": Ein Leser hält die Freigabe, wenn er irgendeinen Eintrag hält. UND innerhalb, ODER übergreifend.
+**In einem Beschränkungseintrag.** `analyst+region__eu` in einer `visible_to`- oder `to`-Liste bedeutet, dass der Leser alle davon hält: `analyst` UND `region__eu` gleichzeitig. Ein Eintrag, der kein Kompositum ist, ist eine einzelne Rolle. Über die Einträge einer Liste hinweg gilt die Regel „irgendeiner“: Ein Leser besteht die Beschränkung, wenn er irgendeinen Eintrag hält.
 
 **In einer Meta-Rollen-ID.** `meta:analyst+engineer` ist die Kennung des Servers für die Meta-Rolle der Menge {analyst, engineer}. Ihre Rechte sind die Vereinigung beider. Ein Client nennt die Meta-Rollen-ID nie direkt; er nennt die Rollen, die er hält, und der Server baut die Meta-Rolle.
 
 ### ABAC-Spaltenregeln als einfaches RBAC {: #abac-column-rules-as-plain-rbac }
 
-Eine attributbasierte Richtlinie fragt: „Darf dieser Benutzer mit diesen Attributen diese Spalte sehen?" RBAC fragt: „Welche Rollen dürfen diese Spalte sehen?" Zusammengesetzte Freigaben und abgeleitete Rollen machen daraus dieselbe Frage.
+Eine attributbasierte Richtlinie fragt: „Darf dieser Benutzer mit diesen Attributen diese Spalte sehen?“ RBAC fragt: „Welche Rollen dürfen diese Spalte sehen?“ Zusammengesetzte Einträge und abgeleitete Rollen machen daraus dieselbe Frage.
 
-„Diese E-Mail nur für einen Analysten in der EU demaskieren" ist ein Maskeneintrag `{to: [analyst+region__eu], mask: null}`. Jeder Leser, der sowohl die Rolle `analyst` als auch die abgeleitete Rolle `region__eu` hält, liest die Spalte unmaskiert. Keine Richtliniensprache. Keine Rolle pro Kombination.
+„Diese E-Mail nur für einen Analysten in der EU demaskieren“ ist ein Maskeneintrag `{to: [analyst+region__eu], mask: null}`. Jeder Leser, der sowohl die Rolle `analyst` als auch die abgeleitete Rolle `region__eu` hält, liest die Spalte unmaskiert, ohne Richtliniensprache und ohne Rolle pro Kombination.
 
-Der Kompromiss ist Berechnung statt Aufzählung. Ein kleiner Rollenkatalog hält den Pflegeaufwand gering, aber „Wer darf diese EU-E-Mail sehen?" wird zu einer berechneten Antwort: Zusammengesetzte Einträge werden gegen die Zuweisungen und Claims jedes Benutzers ausgewertet. Provisa kann das in beide Richtungen beantworten, weil das Modell eine Definition ist. Die Zugriffsprüfung des Spalteneditors (`POST /admin/masks/check`) führt diese Auswertung für eine gewählte Menge von Rollen aus.
+Der Kompromiss ist Berechnung statt Aufzählung. Ein kleiner Rollenkatalog hält den Pflegeaufwand gering, aber „Wer darf diese EU-E-Mail sehen?“ wird zu einer berechneten Antwort. Zusammengesetzte Einträge werden gegen die Zuweisungen und Claims jedes Benutzers ausgewertet. Provisa kann das in beide Richtungen beantworten, weil das Modell eine einzige Definition ist. Die Zugriffsprüfung des Spalteneditors (`POST /admin/masks/check`) führt diese Auswertung für eine gewählte Menge von Rollen aus.
 
 ### Vorteile {: #benefits }
 
-- Eine ABAC-Spaltenregel wird zu einem RBAC-Freigabeeintrag.
+- Eine ABAC-Spaltenregel wird zu einem RBAC-Spaltenbeschränkungseintrag.
 - Ein kleiner Rollenkatalog statt einer Rolle pro Kombination.
 - Eine Definition, die die Regeln jeder Region koordiniert.
 - Geringstes Privileg und ein genauer Audit-Eintrag pro Anfrage.
@@ -206,30 +296,29 @@ Jede Spalte hat ein Berechtigungsmodell, das Lese-, Schreib- und Maskierungszugr
 
 ### Öffentliche Spalten {: #public-columns }
 
-Jede Spalte hat einen `scope`, gesetzt in der Modelldatei, über die Admin-API oder auf der Seite Tabellen. Die drei Geltungsbereiche sind danach geordnet, wem sie dienen: `restricted`, dann `domain`, dann `public`. Ein Tabellenbearbeiter (`table_registration` in der Domäne der Tabelle) darf den Geltungsbereich einer Spalte verengen. Ihn zu erweitern — `restricted` zu `domain` oder `public`, `domain` zu `public` — stellt die Spalte mehr Rollen bereit und verlangt das Recht, das ihre Freigabe verlangt: `column_grant` oder `access_config` in der Domäne der Tabelle. Eine Spalte, die registriert wird, wird mit `domain` verglichen, daher ist eine Registrierung als `public` eine Erweiterung. Bei einer Spalte mit einem sensiblen Tag verlangt jede Änderung des Geltungsbereichs `sensitive_data`. Eine abgelehnte Änderung nennt die Spalte und das Recht.
+Jede Spalte hat einen `scope`, gesetzt in der Modelldatei, über die Admin-API oder auf der Seite Tabellen. Der Geltungsbereich sagt, wie weit eine Spalte über die Domäne ihrer Tabelle hinausreicht, und allein `visible_to` sagt, wer sie liest. In jedem Geltungsbereich bedeutet ein leeres `visible_to` keine Rolle. Ein Tabellenbearbeiter darf den Geltungsbereich einer Spalte verengen. Ihn zu erweitern stellt die Spalte mehr Rollen bereit und verlangt daher das Recht, das eine Änderung der Spaltenbeschränkung verlangt. Eine Spalte, die registriert wird, wird mit `domain` verglichen, daher ist eine Registrierung als `public` eine Erweiterung. Bei einer Spalte mit einem sensiblen Tag verlangt jede Änderung des Geltungsbereichs das Recht, sensible Daten zu steuern. Eine abgelehnte Änderung nennt die Spalte und das Recht.
 
 | Geltungsbereich | Bereitgestellt für |
 | ------- | ----------- |
-| `domain` (Standard) | Rollen, die die Domäne der Tabelle erreichen, wie `visible_to` es sagt. Ein leeres `visible_to` ist jede solche Rolle. |
-| `public` | Dieselben Rollen und außerdem Rollen, die die Domäne der Tabelle nicht erreichen. |
-| `restricted` | Nur die Rollen, die `visible_to` nennt. Ein leeres `visible_to` ist niemand. |
+| `domain` (Standard) | Rollen, die die Domäne der Tabelle erreichen, wie `visible_to` es sagt. Außerhalb der Domäne existiert die Spalte nicht. |
+| `listed` | Dieselben Rollen. Jede Rolle der Organisation sieht außerdem den Namen der Tabelle und den Namen der Spalte im Katalog, und sonst nichts darüber. |
+| `public` | Dieselben Rollen und außerdem Rollen, die die Domäne der Tabelle nicht erreichen, wie `visible_to` es sagt. Jede Rolle der Organisation sieht die Namen und Beschreibungen. |
 
 Eine Spalte zu veröffentlichen entfernt die Domänenbedingung für diese Spalte und nichts sonst:
 
 - Einer Rolle außerhalb der Domäne wird die Tabelle nur mit ihren öffentlichen Spalten bereitgestellt. Die anderen Spalten der Tabelle und Tabellen, die nichts veröffentlichen, bleiben aus ihrem Schema, ihrem Katalog und ihrem SQL heraus.
-- Das eigene `visible_to` der Spalte entscheidet weiterhin, wer: Eine öffentliche Spalte, die einer Rolle freigegeben ist, ist nur für diese Rolle öffentlich.
+- Das eigene `visible_to` der Spalte entscheidet weiterhin, wer: Eine öffentliche Spalte, die auf eine Rolle beschränkt ist, ist nur für diese Rolle öffentlich.
 - Masken, Zeilenfilter, Zeilenlimits und der Beziehungsschutz gelten wie innerhalb der Domäne. Ohne Zeilenfilter für die Rolle werden die veröffentlichten Spalten ungefiltert gelesen; ein Zeilenfilter auf der Tabelle oder ihrer Domäne gilt weiterhin.
 - Eine Beziehung wird bereitgestellt, wenn die Spalten ihrer beiden Enden es werden.
 - Eine Parameterspalte einer API-Tabelle (ein Pfad- oder Abfrageargument) ist keine Daten und veröffentlicht nichts.
-- Die Domäne `ops` braucht für jede Spalte eine ausdrückliche Freigabe; nichts darin wird domänenübergreifend bereitgestellt, gleich welcher Geltungsbereich.
 
 Die Regel ist auf jeder Oberfläche dieselbe, weil jede das kompilierte Schema der Rolle liest: GraphQL, SQL (HTTP, pgwire, Flight, JDBC), Cypher und Bolt, gRPC, REST und JSON:API, die Flight- und MCP-Kataloge und die Admin-Listen. Ein Geltungsbereich, der keiner der drei Werte ist, wird beim Speichern einer Spalte abgelehnt.
 
-### Schreibberechtigungen {: #write-grants }
+### Schreibeinschränkungen {: #write-restrictions }
 
-Das Lesen einer Spalte steuert `visible_to` (leer bedeutet, alle Rollen können lesen). Das Schreiben wird je Tabelle über `write_grants` gesteuert, nicht je Spalte. Eine Tabelle trägt standardmäßig keine Berechtigungen, daher kann keine Rolle in sie schreiben.
+Das Lesen einer Spalte steuert ihre Spaltenbeschränkung (`visible_to`). Die Beschränkung ist eine Allowlist, und eine, die keine Rolle nennt, bedeutet, dass keine Rolle die Spalte lesen kann. Beim Registrieren einer Tabelle werden die registrierende Rolle und die Standard-Leserollen Ihrer Organisation in das `visible_to` jeder Spalte eingetragen. Die Standard-Leserollen sind eine Einstellung der Organisation, Viewer, sofern Sie keine anderen wählen, und ihre Änderung schreibt nie eine bereits registrierte Spalte um. Das Schreiben wird je Tabelle über `write_grants` gesteuert. Eine Tabelle trägt standardmäßig keine Berechtigungen, daher kann keine Rolle in sie schreiben.
 
-Eine Schreibberechtigung legt fest, was eine Rolle mit einer Operation (`insert`, `update` oder `delete`) in eine Tabelle schreiben darf:
+Eine Schreibeinschränkung legt fest, was eine Rolle mit einer Operation (`insert`, `update` oder `delete`) in eine Tabelle schreiben darf:
 
 | Feld | Zweck |
 | ------- | --------- |
@@ -241,6 +330,10 @@ Eine Schreibberechtigung legt fest, was eine Rolle mit einer Operation (`insert`
 Lassen Sie `rows` oder `check` weg, übernimmt die Berechtigung den Lese-Zeilenfilter der Rolle auf der Tabelle, sodass eine Rolle die Zeilen schreibt, die sie liest. `"TRUE"` steht für jede Zeile.
 
 Eine einzige Zulassung entscheidet über jeden Schreibvorgang auf jeder Oberfläche, in dieser Reihenfolge: Die Rolle besitzt das Recht `write`; sie besitzt eine Berechtigung für die Operation auf der Tabelle; jede Spalte, die die Anweisung schreibt, steht in der Berechtigung; die Presets werden hinzugefügt; `rows` wird per AND in das `WHERE` aufgenommen; und `check` wird auf die neuen Zeilen ausgewertet, bevor etwas an die Quelle gesendet wird. Eine Ablehnung nennt Tabelle, Rolle und Operation.
+
+Ein Schreibvorgang, den die Einschränkung zulässt, braucht trotzdem die Berechtigung der Person für die Tabelle und für jede Spalte, die er nennt, und wird andernfalls abgelehnt.
+
+Ein Schreibvorgang, den die Einschränkung zulässt, braucht trotzdem die Berechtigung der Person für die Tabelle und für jede Spalte, die er nennt, und wird andernfalls abgelehnt.
 
 Weitergehende Anweisungen brauchen weitergehende Berechtigungen. `TRUNCATE` braucht eine `delete`-Berechtigung über jede Zeile. `MERGE` braucht eine `insert`- und eine `update`-Berechtigung über jede Zeile. `INSERT ... ON CONFLICT DO UPDATE` braucht eine `update`-Berechtigung über jede Zeile ohne Presets. `COPY` braucht eine `insert`-Berechtigung ohne Presets.
 
@@ -256,21 +349,19 @@ tables:
     table: employees
     columns:
       - name: id
-        visible_to: []                # all can read
+        visible_to: [hr, viewer]      # every role built on viewer can read
       - name: email
         visible_to: [admin, analyst, viewer]
         masks:
           - to: [admin]               # admin sees raw value (no mask)
-          - to: ["*"]                 # everyone else sees it masked
-            mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}
+          - mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}  # every other reader sees it masked
       - name: salary
         visible_to: [admin, hr]
         masks:
           - to: [admin, hr]           # admin and hr see real value
-          - to: ["*"]                 # all other visible roles see 0
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}  # every other reader sees 0
       - name: created_at
-        visible_to: []                # all can read
+        visible_to: [hr, viewer]      # every role built on viewer can read
     write_grants:
       - role: admin
         operation: update
@@ -288,15 +379,17 @@ tables:
 
 In diesem Beispiel:
 
+In diesem Beispiel:
+
 - `email`: admin sieht `alice@example.com` und kann es in jeder Zeile aktualisieren; analyst und viewer sehen `a***@example.com` und können nicht schreiben
 - `salary`: admin und hr sehen den echten Wert; hr kann ihn in den Zeilen aktualisieren, die hr lesen kann, weil die Berechtigung kein `rows` angibt; jede andere sichtbare Rolle sieht `0`
-- `created_at`: alle können es lesen, keine Rolle liefert es, und ein Insert von hr setzt es auf den Zeitpunkt des Schreibvorgangs
+- `created_at`: jede auf viewer aufbauende Rolle kann es lesen, keine Rolle liefert es, und ein Insert von hr setzt es auf den Zeitpunkt des Schreibvorgangs
 
 ## Mutationsautorisierung {: #mutation-authorization }
 
-Eine registrierte Mutation (Remote-GraphQL, OpenAPI, gRPC, Hasura) besteht zwei Prüfungen. Die Rolle muss die globale Fähigkeit `write` haben, und der Befehl muss ihr über `visible_to` zugewiesen sein; eine leere Liste weist ihn jeder Rolle zu. Ein Befehl hat keine `writable_by`-Liste, und die Konfiguration lehnt eine solche mit Namen ab.
+Eine registrierte Mutation (Remote-GraphQL, OpenAPI, gRPC, Hasura) besteht zwei Prüfungen. Die Rolle muss die globale Capability `write` haben, und der Befehl muss ihr über `visible_to` zugewiesen sein; eine leere Liste weist ihn keiner Rolle zu. Ein Befehl hat keine `writable_by`-Liste, und die Konfiguration lehnt eine solche mit Namen ab.
 
-Ob etwas ein Schreibvorgang ist, entscheidet sein Vertrag, nicht die Angabe des Aufrufers. Ein `SELECT`, das eine Funktion vom Typ Mutation aufruft, gilt als Schreibvorgang und durchläuft dieselben zwei Prüfungen, sodass Sie keine Mutation als Lesezugriff getarnt ausführen können. Eine Mutation als lesesicher einzustufen, erfordert die Fähigkeit `access_config` und wird als Governance-Entscheidung festgehalten. Keine Anfrage kann sich davon ausnehmen.
+Ob etwas ein Schreibvorgang ist, entscheidet sein Vertrag, nicht die Angabe des Aufrufers. Ein `SELECT`, das eine Funktion vom Typ Mutation aufruft, gilt als Schreibvorgang und durchläuft dieselben zwei Prüfungen, sodass Sie keine Mutation als Lesezugriff getarnt ausführen können. Eine Mutation als lesesicher einzustufen, erfordert die Capability `access_config` und wird als Governance-Entscheidung festgehalten. Keine Anfrage kann sich davon ausnehmen.
 
 ## Schema-Sichtbarkeit {: #schema-visibility }
 
@@ -316,11 +409,53 @@ rls_rules:
 
 Der Filter wird per AND in die `WHERE`-Klausel der Abfrage eingefügt, bei Lesezugriffen ebenso wie bei `UPDATE` und `DELETE`.
 
-Ein Filter liest die Anfrage über `current_setting('provisa.<name>')`. Die Anfrage bindet `user_id` aus der angemeldeten Identität, `role` aus der handelnden Rolle und jeden skalaren Claim des Tokens, kleingeschrieben und mit Unterstrichen statt Bindestrichen. `provisa.user_id` ist immer die angemeldete Identität, und kein Claim kann sie ersetzen.
+### Die Rechte einer Regel {: #a-rules-rights }
+
+Jede Regel hält ein Prädikat und eine Menge von `rights`, beliebig aus `R`, `U` und `D`, den drei Dingen, die sich mit einer bestehenden Zeile tun lassen. Eine Regel, die keines nennt, ist eine `R`-Regel. Ein Recht steht in höchstens einer Regel einer Rolle auf einer Tabelle, einer Domäne, einem Tag oder einer Aktion, und ein Speichern, das es in eine zweite setzt, wird namentlich abgelehnt, auf welchem Weg es auch kam. Zwei Regeln dürfen ein Prädikat teilen.
+
+```yaml
+rls_rules:
+  - table_id: orders
+    role_id: analyst
+    rights: [U, D]
+    filter: "owner_role IN (current_setting('provisa.acting_roles'))"
+    description: Analysts update only the orders their own role owns.
+```
+
+Eine Regel schränkt nur ein. Das R oder RW der Rolle auf dem Modell ist die Obergrenze, und RW schließt create ein, das keine Zeile zum Einschränken hat. Jedes Recht löst sich zu einem schlichten Prädikat auf, sodass ein Lesezugriff weiterhin ein hinuntergereichter Filter ist. Lesezugriffe kompilieren nur `R`-Regeln. Die `U`-Regel einer Rolle wird per AND in ihr `UPDATE` aufgenommen und ihre `D`-Regel in ihr `DELETE`, neben ihrer Schreibeinschränkung. Eine `U`- oder `D`-Regel auf einer Rolle, die nur R hat, bewirkt nichts. Eine Rolle ohne Regel für ein Recht tut das auf jeder Zeile, die ihre Berechtigung zulässt, sodass eine `U`-Regel ein Delete nicht einschränkt. Eine Domänenregel und eine Tag-Regel erreichen ihre Tabellen wie eine `R`-Regel, und eine Kindrolle übernimmt die Regeln ihrer Eltern desselben Rechts. Die Zeilen einer Aktion werden nur gelesen, daher hält die Regel einer Aktion nur `R`. Ein `TRUNCATE`, ein `MERGE` und ein `INSERT ... ON CONFLICT DO UPDATE` können keine `U`- oder `D`-Regel tragen, sodass einer Rolle, die eine hat, sie namentlich verweigert werden.
+
+Semantische Objekte sind ebenfalls Modelle. Die Modelltabellen der Meta-Domäne und die `_terms` der Ontologie-Domäne nehmen `U`- und `D`-Regeln an, und der Modell-Store wendet sie auf jeden Schreibvorgang darauf an, auf welchem Weg er auch kam: GraphQL, REST oder MCP. Der Schreibvorgang wird namentlich abgelehnt, wenn eine Zeile, die er berührt, außerhalb der Regel liegt, und er schreibt nichts. Ein Vertrag gehört zu seinem Produkt, daher unterliegt das Speichern eines Vertrags der Regel auf `data_products`. Die Spalten einer Regel sind die des Modells, und eine Spalte, die nur ihre `*_meta`- oder `*_ontology`-Sicht hält, wird aus der Sicht gelesen. Eingeschränkt wird nur eine Person: Ein Laden der Konfiguration, ein Neuaufbau, ein Deployment und der Scheduler haben keine handelnde Person, und keine Regel bindet sie.
+
+Ein Datenprodukt bearbeitet ein Org-Admin, der `data_product_rw` ohne `U`- oder `D`-Regel hält, oder sein Eigentümer. Niemand schreibt eine Regel, um ein Produkt zu besitzen. Wer eine Rolle im Feld Eigentümer eines Produkts nennt, gibt dieser Rolle `data_product_rw` mit `U`- und `D`-Regeln, die `owner_role IN (current_setting('provisa.acting_roles'))` lesen, und ein Kind der Rolle übernimmt dasselbe. Diese werden aus den Eigentümerfeldern ermittelt und nicht gespeichert, daher zeigt oder bearbeitet Sicherheit sie nicht, und das Feld Eigentümer ist der Weg, sie zu ändern. Eine Rolle, die kein Produkt mehr besitzt, hält keine Berechtigung. Das ist nur der Standard. Ein Org-Admin kann einer eigenen Rolle `data_product_rw` ohne Regeln oder mit einer Regel auf `domain_id` geben. Eine Rolle, die `data_product_rw` so hält, behält ihre Berechtigung und ihre eigenen Regeln, wenn sie als Eigentümer genannt wird.
+
+Ein Filter liest die Anfrage über `current_setting('provisa.<name>')`. Die Anfrage bindet `user_id` aus der angemeldeten Identität, `role` aus der handelnden Rolle, `acting_roles` mit den Rollen, als die sie handelt, und jeden skalaren Claim des Tokens, kleingeschrieben und mit Unterstrichen statt Bindestrichen. `provisa.user_id` ist immer die angemeldete Identität, und kein Claim kann sie ersetzen.
+
+### Die Rechte einer Regel {: #a-rules-rights }
+
+Jede Regel hält ein Prädikat und eine Menge von `rights`, beliebig aus `R`, `U` und `D`, den drei Dingen, die sich mit einer bestehenden Zeile tun lassen. Eine Regel, die keines nennt, ist eine `R`-Regel. Ein Recht steht in höchstens einer Regel einer Rolle auf einer Tabelle, einer Domäne, einem Tag oder einer Aktion, und ein Speichern, das es in eine zweite setzt, wird namentlich abgelehnt, auf welchem Weg es auch kam. Zwei Regeln dürfen ein Prädikat teilen.
+
+```yaml
+rls_rules:
+  - table_id: orders
+    role_id: analyst
+    rights: [U, D]
+    filter: "owner_role IN (current_setting('provisa.acting_roles'))"
+    description: Analysts update only the orders their own role owns.
+```
+
+Eine Regel schränkt nur ein. Das R oder RW der Rolle auf dem Modell ist die Obergrenze, und RW schließt create ein, das keine Zeile zum Einschränken hat. Jedes Recht löst sich zu einem schlichten Prädikat auf, sodass ein Lesezugriff weiterhin ein hinuntergereichter Filter ist. Lesezugriffe kompilieren nur `R`-Regeln. Die `U`-Regel einer Rolle wird per AND in ihr `UPDATE` aufgenommen und ihre `D`-Regel in ihr `DELETE`, neben ihrer Schreibeinschränkung. Eine `U`- oder `D`-Regel auf einer Rolle, die nur R hat, bewirkt nichts. Eine Rolle ohne Regel für ein Recht tut das auf jeder Zeile, die ihre Berechtigung zulässt, sodass eine `U`-Regel ein Delete nicht einschränkt. Eine Domänenregel und eine Tag-Regel erreichen ihre Tabellen wie eine `R`-Regel, und eine Kindrolle übernimmt die Regeln ihrer Eltern desselben Rechts. Die Zeilen einer Aktion werden nur gelesen, daher hält die Regel einer Aktion nur `R`. Ein `TRUNCATE`, ein `MERGE` und ein `INSERT ... ON CONFLICT DO UPDATE` können keine `U`- oder `D`-Regel tragen, sodass einer Rolle, die eine hat, sie namentlich verweigert werden.
+
+Semantische Objekte sind ebenfalls Modelle. Die Modelltabellen der Meta-Domäne und die `_terms` der Ontologie-Domäne nehmen `U`- und `D`-Regeln an, und der Modell-Store wendet sie auf jeden Schreibvorgang darauf an, auf welchem Weg er auch kam: GraphQL, REST oder MCP. Der Schreibvorgang wird namentlich abgelehnt, wenn eine Zeile, die er berührt, außerhalb der Regel liegt, und er schreibt nichts. Ein Vertrag gehört zu seinem Produkt, daher unterliegt das Speichern eines Vertrags der Regel auf `data_products`. Die Spalten einer Regel sind die des Modells, und eine Spalte, die nur ihre `*_meta`- oder `*_ontology`-Sicht hält, wird aus der Sicht gelesen. Eingeschränkt wird nur eine Person: Ein Laden der Konfiguration, ein Neuaufbau, ein Deployment und der Scheduler haben keine handelnde Person, und keine Regel bindet sie.
+
+Ein Datenprodukt bearbeitet ein Org-Admin, der `data_product_rw` ohne `U`- oder `D`-Regel hält, oder sein Eigentümer. Niemand schreibt eine Regel, um ein Produkt zu besitzen. Wer eine Rolle im Feld Eigentümer eines Produkts nennt, gibt dieser Rolle `data_product_rw` mit `U`- und `D`-Regeln, die `owner_role IN (current_setting('provisa.acting_roles'))` lesen, und ein Kind der Rolle übernimmt dasselbe. Diese werden aus den Eigentümerfeldern ermittelt und nicht gespeichert, daher zeigt oder bearbeitet Sicherheit sie nicht, und das Feld Eigentümer ist der Weg, sie zu ändern. Eine Rolle, die kein Produkt mehr besitzt, hält keine Berechtigung. Das ist nur der Standard. Ein Org-Admin kann einer eigenen Rolle `data_product_rw` ohne Regeln oder mit einer Regel auf `domain_id` geben. Eine Rolle, die `data_product_rw` so hält, behält ihre Berechtigung und ihre eigenen Regeln, wenn sie als Eigentümer genannt wird.
+
+Ein Filter liest die Anfrage über `current_setting('provisa.<name>')`. Die Anfrage bindet `user_id` aus der angemeldeten Identität, `role` aus der handelnden Rolle, `acting_roles` mit den Rollen, als die sie handelt, und jeden skalaren Claim des Tokens, kleingeschrieben und mit Unterstrichen statt Bindestrichen. `provisa.user_id` ist immer die angemeldete Identität, und kein Claim kann sie ersetzen.
+
+Eine Anfrage kann als mehrere Rollen handeln, daher hält `acting_roles` mehrere Werte. Lesen Sie es als ein Element einer `IN`-Liste, `owner_role IN (current_setting('provisa.acting_roles'))`, und es wird zu einem Wert pro Rolle aufgeweitet. Überall sonst sind es die per Komma verbundenen Rollen-IDs. Es hält die Rollen, als die gehandelt wird, und ihre Vorfahren, sodass eine Regel, die eine Eigentümerrolle nennt, ein Kind davon zulässt.
 
 Hasuras Sitzungsvariablen behalten ihre Namen. `X-Hasura-User-Id` ist `hasura_user_id`, gelesen aus dem Claim `x-hasura-user-id` des Tokens (auf oberster Ebene oder im Hasura-Claims-Objekt, etwa `https://hasura.io/jwt/claims`) oder aus dem für das Mitglied hinterlegten Attribut `hasura_user_id`. Ein importierter Hasura-Filter auf `X-Hasura-User-Id` liest also `provisa.hasura_user_id`.
 
-Unter den Werten der Anfrage liegen die konfigurierten `session_vars` der Rolle, die die Anfrage überschreibt. Eine erbende Rolle übernimmt die Konstanten ihrer Vorfahren unter ihren eigenen, wobei für jeden Namen die nächstgelegene Rolle gewinnt. `user_id`, `role`, `region` und `org` kommen aus der Anfrage oder vom Knoten und lassen sich nicht als Konstanten konfigurieren. Im ungesicherten Modus bindet ein Header `x-provisa-session-<name>` den Wert `<name>`. Eine nirgends gebundene Variable ist NULL, und ein Filter darauf trifft keine Zeile.
+Unter den Werten der Anfrage liegen die konfigurierten `session_vars` der Rolle, die die Anfrage überschreibt. Eine erbende Rolle übernimmt die Konstanten ihrer Vorfahren unter ihren eigenen, wobei für jeden Namen die nächstgelegene Rolle gewinnt. `user_id`, `role`, `acting_roles`, `region` und `org` kommen aus der Anfrage oder vom Knoten und lassen sich nicht als Konstanten konfigurieren. Im ungesicherten Modus bindet ein Header `x-provisa-session-<name>` den Wert `<name>`. Eine nirgends gebundene Variable ist NULL, und ein Filter darauf trifft keine Zeile.
 
 Eine Rollenkonstante funktioniert umgekehrt wie eine abgeleitete Rolle. Eine abgeleitete Rolle macht aus einem Wert, den ein Mitglied hat, eine Rolle. Eine Rollenkonstante gibt jeder Anfrage, die als die Rolle gestellt wird, einen Wert, den eine Zeilenregel genauso liest wie einen Claim. Die Konstante kann eine Referenz `${env:NAME}` oder `${secret:NAME}` sein, die derselbe Resolver wie jede andere Referenz auflöst, sobald eine Abfrage sie verwendet. Das Modell behält die Referenz, nie den Wert, und eine Referenz, die sich zu nichts auflöst, lässt die Abfrage scheitern und nennt die Konstante. Aufgelöst ist der Wert Teil der Abfrage: Die eigenen Aufzeichnungen von Provisa darüber deckt die zentrale Schwärzung ab, die Logs einer föderierten Quelle liegen jedoch außerhalb der Reichweite von Provisa.
 
@@ -334,35 +469,39 @@ Die Maskierung wird als geordnete Liste an jeder Spalte definiert. Der erste Ein
 | `constant` | Beliebig | Literalwert (`NULL`, `0`, eine eigene Zeichenkette) |
 | `truncate` | Datum/Zeitstempel | `DATE_TRUNC(precision, col)` |
 
-Jeder Eintrag hat eine `to`-Liste, die die Leser nennt, auf die er zielt, und eine optionale `mask`. Ein Eintrag ohne `mask` bedeutet unmaskiert für diese Leser. `*` in `to` trifft jeden Leser.
+Jeder Eintrag hat eine `to`-Liste, die die Leser nennt, auf die er zielt, und eine optionale `mask`. Ein Eintrag ohne `mask` bedeutet unmaskiert für diese Leser. Der letzte Eintrag der Liste darf `to` weglassen; er gilt für jeden anderen Leser, und eine Liste hält höchstens einen solchen Eintrag.
 
 Der Maskenausdruck wird in die SQL-SELECT-Projektion verschoben. Die Datenbank liefert den maskierten Wert; unmaskierte Daten gehen für maskierte Rollen nie über die Leitung. Maskierte Spalten werden außerdem in `WHERE`- und `HAVING`-Klauseln gesperrt (Prädikatsschutz der Schicht 5), um das Erschließen von Werten über Filter zu verhindern.
 
-**Eine Maske gilt für jeden Namen der Spalte, nicht für eine verknüpfte Spalte.** Eine Spalte wird unter ihrem Alias und unter ihrem physischen Namen gleich maskiert. Eine Maske verbirgt keinen Schlüssel, den eine genehmigte Beziehung mit einer Spalte verknüpft, die die Rolle sehen kann: Der Join vergleicht die echten Werte, sodass die verknüpfte Spalte zeigt, was der maskierte Schlüssel enthält. Maskieren Sie die verknüpfte Spalte ebenfalls, oder genehmigen Sie die Beziehung für diese Rolle nicht.
+**Eine Maske gilt für jeden Namen der Spalte, nicht für eine verknüpfte Spalte.** Eine Spalte wird unter ihrem Alias und unter ihrem physischen Namen gleich maskiert. Eine Maske verbirgt keinen Schlüssel, den eine genehmigte Beziehung mit einer Spalte verknüpft, die die Rolle sehen kann, weil der Join die echten Werte vergleicht, sodass die verknüpfte Spalte zeigt, was der maskierte Schlüssel enthält. Maskieren Sie die verknüpfte Spalte ebenfalls, oder genehmigen Sie die Beziehung für diese Rolle nicht.
 
 **Kein gehaltener Eintrag bedeutet vollständig maskiert.** Sobald eine Spalte eine Maske hat, liest ein Leser, der keinen Eintrag hält, sie vollständig maskiert: `****` bei einer Textspalte, `NULL` bei jedem anderen Typ. Unmaskiert gibt nur ein Eintrag. Damit Leser, die eine Liste nicht nennt, unmaskiert lesen, beenden Sie sie mit einem ausdrücklichen Eintrag ohne `to` und ohne `mask`. Eine Spalte ohne Masken bleibt unverändert.
 
 **Ein Eintrag, den kein Leser erreicht, wird abgelehnt.** Das Speichern einer Maskenliste mit einem solchen Eintrag wird mit `You have defined a mask that is not reachable: ` abgelehnt, gefolgt von den unerreichbaren Einträgen, jeder mit seinen Rollen benannt. Das gilt für die Admin-Oberfläche, die Admin-API und das Laden einer Konfiguration.
 
-**Verweigern durch Reihenfolge.** Ein früherer Eintrag gewinnt, auch wenn der Leser zusätzlich einen späteren, freizügigeren hält. Damit Auftragnehmer ein Gehalt immer maskiert sehen, gleich welche anderen Rollen sie haben, setzen Sie den Eintrag für Auftragnehmer vor den unmaskierten Eintrag. Eine gewährte Rolle verliert nie, was ihr Elternteil über die Vererbung gewährt, aber ein früher in der Liste stehender Maskeneintrag gilt zuerst. So funktioniert Einschränkung hier.
+**Verweigern durch Reihenfolge.** Ein früherer Eintrag gewinnt, auch wenn der Leser zusätzlich einen späteren, freizügigeren hält. Damit Auftragnehmer ein Gehalt immer maskiert sehen, gleich welche anderen Rollen sie haben, setzen Sie den Eintrag für Auftragnehmer vor den unmaskierten Eintrag. Eine Rolle verliert nie, was sie von ihrem Elternteil erbt, aber ein früher in der Liste stehender Maskeneintrag gilt zuerst.
+
+**Meta-Rollen.** Die Kette einer Meta-Rolle umfasst die Rollen jedes Mitglieds, ihre Vorfahren und alle genannten abgeleiteten Rollen. Ein Eintrag, der ein beliebiges Mitglied nennt, erreicht die Meta-Rolle. Ein Eintrag davor, den ein anderes Mitglied hält, gilt trotzdem zuerst.
+
+**Meta-Rollen.** Die Kette einer Meta-Rolle umfasst die Rollen jedes Mitglieds, ihre Vorfahren und alle genannten abgeleiteten Rollen. Ein Eintrag, der ein beliebiges Mitglied nennt, erreicht die Meta-Rolle. Ein Eintrag davor, den ein anderes Mitglied hält, gilt trotzdem zuerst.
 
 **Meta-Rollen.** Die Kette einer Meta-Rolle umfasst die Rollen jedes Mitglieds, deren Vorfahren und alle genannten abgeleiteten Rollen. Ein Eintrag, der irgendeinem Mitglied gewährt ist, erreicht die Meta-Rolle. Ein Eintrag davor, den ein anderes Mitglied hält, gilt weiterhin zuerst.
 
 **Zugriff prüfen.** `POST /admin/masks/check` nimmt eine Maskenliste und eine optionale Menge von Rollen entgegen und liefert, welcher Eintrag für diese Rollen gilt, sowie alle Einträge, die kein Leser erreichen kann. Geschützt durch `masking_config`.
 
 ```yaml
-# email column: analyst+region__eu sees raw; everyone else sees masked
+# email column: analyst+region__eu sees raw; every other reader sees it masked
 masks:
   - to: [analyst+region__eu]          # composite: analyst AND in EU region
-  - to: ["*"]                         # all others
-    mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}
+  - mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}  # every other reader
 
-# hire_date column: hr sees raw; all other visible roles see year only
+# hire_date column: hr sees raw; every other reader sees the year only
 masks:
   - to: [hr]
-  - to: ["*"]
-    mask: {type: truncate, precision: year}
+  - mask: {type: truncate, precision: year}
 ```
+
+## Regulierung von Aktionsantworten {: #governing-action-responses }
 
 ## Regulierung von Aktionsantworten {: #governing-action-responses }
 
@@ -371,10 +510,10 @@ Was eine verfolgte Funktion oder ein Webhook zurückgibt, wird wie die Zeilen ei
 Drei Regeln gelten, in derselben Reihenfolge wie bei einer Tabelle:
 
 - **Zeilenfilter.** Die RLS-Regel der Rolle, die unter dem Namen der Aktion gespeichert ist (`upsertRlsRule` mit `actionName`), oder die Domänenregel der Aktion, wenn sie keine eigene hat. Das Prädikat wird beim Speichern gegen den Vertrag geprüft, wie bei einer Tabellenregel.
-- **Spaltensichtbarkeit.** Eine Vertragsspalte, die `visible_to` deklariert, entfällt für jede Rolle, die die Liste nicht nennt. Eine Spalte ohne diese Angabe gehört zur öffentlichen Form der Aktion und bleibt.
+- **Spaltenbeschränkungen.** Eine Vertragsspalte, die `visible_to` deklariert, entfällt für jede Rolle, die die Liste nicht nennt. Eine Spalte ohne diese Angabe gehört zur öffentlichen Form der Aktion und bleibt.
 - **Masken.** Eine Vertragsspalte trägt `masks`, dieselbe geordnete Liste wie eine Tabellenspalte.
 
-Die Rollenvererbung löst die Kette für alle drei auf. Gibt eine Antwort eine Spalte außerhalb ihres deklarierten Vertrags zurück, scheitert der Aufruf mit 502, statt sie unreguliert durchzureichen. Eine Aktion, die keine Spalten deklariert, gibt einen Skalar zurück, der nichts zu binden hat, und kommt unverändert zurück. Der Testaufruf im Admin-Bereich meldet, welche Filter, Ausschlüsse und Masken griffen, und die regulierte Anweisung landet im Abfrage-Audit-Log.
+Die Rollenvererbung löst die Kette für alle drei auf. Gibt eine Antwort eine Spalte außerhalb ihres deklarierten Vertrags zurück, scheitert der Aufruf mit 502, sodass nichts unreguliert durchgereicht wird. Eine Aktion, die keine Spalten deklariert, gibt einen Skalar zurück, der nichts zu binden hat, und kommt unverändert zurück. Der Testaufruf im Admin-Bereich meldet, welche Filter, Ausschlüsse und Masken griffen, und die regulierte Anweisung landet im Abfrage-Audit-Log.
 
 ## Stichproben {: #sampling }
 
@@ -382,7 +521,7 @@ Jede Rolle bekommt eine Stichprobe der Ergebnisse, standardmäßig 100 Zeilen, s
 
 ## Audit-Protokollierung {: #audit-logging }
 
-Jede Abfrage, die ein Domänen-Asset berührt, wird in `query_audit_log` geschrieben. Das Log gehört der Organisation, nicht der Plattform: Das eigene Register der Plattform mit Organisationen, Benutzern und Einladungen enthält keine Audit-Einträge. Das Log jeder Organisation ist eine Tabelle in deren Schema, in dem Speicher, den die Organisation für ihre Aufzeichnungen in jeder gewählten Region nennt. Eine Organisation ohne Regionen hält es in der Control-Plane-Datenbank des Deployments, neben ihrem Modell.
+Jede Abfrage, die ein Domänen-Asset berührt, wird in `query_audit_log` geschrieben. Das Log gehört der Organisation. Das eigene Register der Plattform mit Organisationen, Benutzern und Einladungen enthält keine Audit-Einträge. Das Log jeder Organisation ist eine Tabelle in deren Schema, in dem Speicher, den die Organisation für ihre Aufzeichnungen in jeder gewählten Region nennt. Eine Organisation ohne Regionen hält es in der Control-Plane-Datenbank des Deployments, neben ihrem Modell.
 
 Eine Zeile hält `tenant_id` (die Organisation), `user_id`, `role_id`, einen SHA-256-Hash des Abfragetexts, den Abfragetext selbst (verschlüsselt), `table_ids` und `table_names`, `source`, `status_code`, `duration_ms`, die Route und die Zeilenzahl, was auf die Anweisung angewendet wurde, und `logged_at` fest. Der Text wird mit dem Schlüssel der Organisation verschlüsselt, wenn sie einen gesetzt hat, sonst mit dem des Deployments. Ein Deployment ohne Verschlüsselungsanbieter speichert ihn unverschlüsselt. In keinem Fall erscheint er in den abfragbaren Ops-Tabellen, und er wird nur für berechtigte Admin-Lesezugriffe entschlüsselt.
 
@@ -403,6 +542,18 @@ Die Liste hat vier Teile:
 
 Eine Regel ist entweder ein benannter regulärer Ausdruck oder eine benannte `${secret:NAME}`- / `${env:NAME}`-Referenz, die auf den Wert passt, zu dem die Referenz aufgelöst wird. Eine Referenz, die sich nicht auflösen lässt, wird mit Namen auf `ERROR` protokolliert und als nicht aufgelöst angezeigt; die übrigen Regeln gelten weiter. Werte mit weniger als vier Zeichen werden nicht erkannt.
 
+In einer Sandbox und auf einem Server mit vielen Organisationen können die Regeln Ihrer Organisation `${env:NAME}` nicht verwenden. Das Speichern einer solchen Regel wird mit `redaction.server_reference` abgelehnt. Verwenden Sie stattdessen `${secret:NAME}` aus dem Vault Ihrer Organisation. Die eigene Organisation des Deployments behält `${env:NAME}`.
+
+Die Muster Ihrer Organisation werden beim Speichern geprüft. Provisa lehnt ein Muster ab, das eine Rückreferenz, ein Lookaround, eine atomare Gruppe, eine possessive Wiederholung oder eine Bedingung verwendet (`redaction.pattern_unsupported`). Es lehnt auch eines ab, das eine Wiederholung in einer unbegrenzten Wiederholung verschachtelt oder Alternativen, die mit demselben Zeichen beginnen können, in eine unbegrenzte Wiederholung setzt (`redaction.pattern_backtracks`). Ein Muster, das zu groß kompiliert, wird mit `redaction.pattern_too_large` abgelehnt. Die Regeln des Deployments behalten die volle Syntax regulärer Ausdrücke.
+
+Zur Laufzeit laufen Ihre Muster durch einen Matcher, der nie zurückverfolgt. Jede Suche hat ein Schrittlimit, das mit der Textlänge wächst. Überschreitet ein Muster es, wird der gesamte Text zurückgehalten und durch die Markierung dieser Regel ersetzt. Provisa protokolliert die Regel einmal namentlich auf `ERROR`, und `GET /admin/redaction` listet sie unter `exceeded`. Das Muster einer Organisation kann daher das Schreiben der Aufzeichnungen einer anderen Organisation nicht ausbremsen.
+
+In einer Sandbox und auf einem Server mit vielen Organisationen können die Regeln Ihrer Organisation `${env:NAME}` nicht verwenden. Das Speichern einer solchen Regel wird mit `redaction.server_reference` abgelehnt. Verwenden Sie stattdessen `${secret:NAME}` aus dem Vault Ihrer Organisation. Die eigene Organisation des Deployments behält `${env:NAME}`.
+
+Die Muster Ihrer Organisation werden beim Speichern geprüft. Provisa lehnt ein Muster ab, das eine Rückreferenz, ein Lookaround, eine atomare Gruppe, eine possessive Wiederholung oder eine Bedingung verwendet (`redaction.pattern_unsupported`). Es lehnt auch eines ab, das eine Wiederholung in einer unbegrenzten Wiederholung verschachtelt oder Alternativen, die mit demselben Zeichen beginnen können, in eine unbegrenzte Wiederholung setzt (`redaction.pattern_backtracks`). Ein Muster, das zu groß kompiliert, wird mit `redaction.pattern_too_large` abgelehnt. Die Regeln des Deployments behalten die volle Syntax regulärer Ausdrücke.
+
+Zur Laufzeit laufen Ihre Muster durch einen Matcher, der nie zurückverfolgt. Jede Suche hat ein Schrittlimit, das mit der Textlänge wächst. Überschreitet ein Muster es, wird der gesamte Text zurückgehalten und durch die Markierung dieser Regel ersetzt. Provisa protokolliert die Regel einmal namentlich auf `ERROR`, und `GET /admin/redaction` listet sie unter `exceeded`. Das Muster einer Organisation kann daher das Schreiben der Aufzeichnungen einer anderen Organisation nicht ausbremsen.
+
 Provisa ist nicht dafür zuständig, jedes sensible Format zu kennen. Die integrierten Muster decken verbreitete Formen ab; eine Organisation ergänzt Muster für ihre eigenen Formate, etwa Personalnummern, Kontokennungen oder interne Hostnamen. Die Schwärzung erfolgt nach bestem Bemühen: Ein Wert in einer Form, die keine Regel beschreibt, geht durch.
 
 Die Regeln stehen auf der Seite **Org-Secrets** unter **Schwärzungsregeln**. Die Seite listet die integrierten Muster, die Regeln des Deployments (mit `platform_settings` bearbeitbar), die Regeln der Organisation, die Secrets der automatischen Regel nur mit Namen und jede Referenz, die sich nicht auflösen lässt. Die Regeln werden beim Start des Servers und beim Aufbau der Laufzeitumgebung einer Organisation geladen und neu geladen, wenn sich Modell oder Einstellungen ändern und wenn ein Secret der Organisation gespeichert oder entfernt wird.
@@ -413,17 +564,19 @@ Die Liste gilt an jedem Ausgang, an den Provisa schreibt:
 - jeder Log-Eintrag in der OpenTelemetry-Log-Pipeline von Provisa und jede Zeile, die ein Logging-Handler schreibt, Standardausgabe und Container-Logs eingeschlossen;
 - der Abfragetext des Audit-Logs, bevor er gehasht und verschlüsselt wird, sodass weder der Text noch sein Hash einen erkannten Wert preisgibt; und das Detail des administrativen Protokolls;
 - die Fehlermeldungen, die ein Client über HTTP, pgwire, gRPC, Arrow Flight, MCP und Bolt erhält. Ein Fehler in einer erfolgreichen Antwort, etwa eine GraphQL-Liste `errors` in einer 200-Antwort oder der letzte Frame einer Subscription, wird genauso geschwärzt wie einer in einer 400-Antwort;
+- die Fehlermeldungen, die ein Client über HTTP, pgwire, gRPC, Arrow Flight, MCP und Bolt erhält. Ein Fehler innerhalb einer erfolgreichen Antwort, etwa eine GraphQL-`errors`-Liste in einer 200-Antwort oder der letzte Frame einer Subscription, wird genauso geschwärzt wie einer in einer 400-Antwort;
+- die Fehlermeldungen, die ein Client über HTTP, pgwire, gRPC, Arrow Flight, MCP und Bolt erhält. Ein Fehler innerhalb einer erfolgreichen Antwort, etwa eine GraphQL-`errors`-Liste in einer 200-Antwort oder der letzte Frame einer Subscription, wird genauso geschwärzt wie einer in einer 400-Antwort;
 - der Text, den Provisa an ein Modell sendet, etwa ein Prompt oder eine Embedding-Eingabe; er trägt die bloße Markierung.
 
-Telemetrie und Client-Fehler sind beim Schreiben keiner einzelnen Organisation zugeordnet; sie werden daher mit den Regeln aller Organisationen zusammen geschwärzt. Zwei Fehler gehen ungeschwärzt durch: ein HTTP-Fehlerrumpf größer als 1 MiB und der Fehler eines Arrow-Flight-Streams, der fehlschlägt, nachdem er zu senden begonnen hat.
+Die Regeln Ihrer Organisation gelten nur für Text, den Ihre Organisation erzeugt hat: ihre Spans, Log-Einträge, Audit-Einträge und ihren administrativen Trail sowie das, was ihre Anfragen an Clients und Modelle senden. Manche Aufzeichnungen stammen von keiner Organisation, etwa eine beim Start geschriebene Zeile. Sie erhalten die eingebauten Muster, die Regeln des Deployments und jeden Secret-Wert, den Provisa hält, sodass kein Secret mangels Organisation ausgeschrieben wird. Zwei Fehler gehen ungeschwärzt durch: ein HTTP-Fehlerrumpf größer als 1 MiB und der Fehler eines Arrow-Flight-Streams, der fehlschlägt, nachdem er zu senden begonnen hat.
 
 Eine föderierte Quelle führt ihre eigenen Logs, die Provisa weder schreibt noch erreicht. Aufzeichnungen einer Quelle über die Anweisungen, die Provisa an sie sendet, sind von dieser Quelle zu schützen.
 
 ## Statistik über MCP {: #statistics-over-mcp }
 
-Die MCP-Statistik-Tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) führen das SQL, das ein Agent definiert, in der Rolle des Agenten durch die gesteuerte Pipeline, sodass Zeilenregeln, Maskierung und Schwärzung für das gelten, was sie analysieren. Statistik-Tools geben nur Ergebnisse zurück, sodass die Zeilen hinter einer Analyse nie in den Kontext des Modells gelangen: Datenminimierung standardmäßig.
+Die MCP-Statistik-Tools (`describe`, `correlate`, `regress`, `compare`, `forecast`) führen das SQL, das ein Agent definiert, in der Rolle des Agenten durch die gesteuerte Pipeline, sodass Zeilenregeln, Maskierung und Schwärzung für das gelten, was sie analysieren. Statistik-Tools geben nur Ergebnisse zurück, sodass die Zeilen hinter einer Analyse nie in den Kontext des Modells gelangen. Das ist Datenminimierung standardmäßig.
 
-Die Zugriffskontrolle begrenzt, was ein Agent erfahren kann. Um Identitäten außer Reichweite eines Agenten zu halten, erteilen Sie seiner Rolle nur die Spalten, die niemanden identifizieren; eine Rolle, die eine Spalte lesen kann, kann sie aggregieren, und Aggregate über kleine Gruppen können dennoch Einzelpersonen identifizieren.
+Die Zugriffskontrolle begrenzt, was ein Agent erfahren kann. Um Identitäten außer Reichweite eines Agenten zu halten, nennen Sie seine Rolle nur in den Beschränkungen von Spalten, die niemanden identifizieren; eine Rolle, die eine Spalte lesen kann, kann sie aggregieren, und Aggregate über kleine Gruppen können dennoch Einzelpersonen identifizieren.
 
 ## Abdeckung sensibler Spalten {: #sensitive-column-coverage }
 
@@ -431,7 +584,7 @@ Die View `sensitive_coverage` in der Meta-Domäne listet jede sensible Spalte de
 
 ## Prüfung von Ermessensentscheidungen {: #judgments-under-review }
 
-Governance-Entscheidungen beruhen auf Ermessen, und Ermessen kann falsch sein oder veralten, wenn sich die Tatsachen ändern, auf denen es beruhte. Jede Governance-Entscheidung kann ein **Warum** tragen: ein Tag an einem Objekt, der Fake-Wert und die Syntheseregel einer Spalte, ein Maskeneintrag, eine Zeilenregel und eine Schreibberechtigung. Ein Warum enthält die zugrunde gelegte Begründung, den Zweck, die zitierten benannten Grundlagen und ein Prüfdatum, alles optional. Bei einer Tag-Zuweisung ist die Begründung der eigene `reason` der Zuweisung; bei einer Zeilenregel ist der Zweck ihre erforderliche Beschreibung. Provisa hält fest, wer die Entscheidung getroffen hat, wann und auf welche Profilevidenz hin: den letzten Profillauf der Tabelle und eine Zusammenfassung davon. Es hält dies bei jedem Speichern fest, das die Entscheidung oder ihr Warum ändert. Ein Speichern ohne Warum behält das gespeicherte, und eine Modelldatei trägt jedes Warum in einem `why:`-Block.
+Governance-Entscheidungen beruhen auf Ermessen, und Ermessen kann falsch sein oder veralten, wenn sich die Tatsachen ändern, auf denen es beruhte. Jede Governance-Entscheidung kann ein **Warum** tragen: ein Tag an einem Objekt, der Fake-Wert und die Syntheseregel einer Spalte, ein Maskeneintrag, eine Zeilenregel und eine Schreibeinschränkung. Ein Warum enthält die zugrunde gelegte Begründung, den Zweck, die zitierten benannten Grundlagen und ein Prüfdatum, alles optional. Bei einer Tag-Zuweisung ist die Begründung der eigene `reason` der Zuweisung; bei einer Zeilenregel ist der Zweck ihre erforderliche Beschreibung. Provisa hält fest, wer die Entscheidung getroffen hat, wann und auf welche Profilevidenz hin: den letzten Profillauf der Tabelle und eine Zusammenfassung davon. Es hält dies bei jedem Speichern fest, das die Entscheidung oder ihr Warum ändert. Ein Speichern ohne Warum behält das gespeicherte, und eine Modelldatei trägt jedes Warum in einem `why:`-Block.
 
 **Benannte Grundlagen** sind der Kontext, den die Daten nicht zeigen können: eine Vorschrift, eine Richtlinie, eine Strategie. Eine Entscheidung zitiert sie per ID aus einer kurzen Liste (`/admin/judgments/bases`). Ein Inhaber von `access_config` erklärt eine Grundlage mit einer Notiz für geändert, und jede Entscheidung, die sie zitiert und früher getroffen wurde, gilt sofort als veraltet.
 
@@ -445,7 +598,7 @@ Die Prüfung läuft stündlich für jede Organisation, am Ende jedes Profillaufs
 | Unentschieden | eine sensible Spalte keinen Fake-Wert hat oder einer Tabelle mit einem sensiblen Tag oder einem Fake-Wert eine Spalte hinzugefügt wurde |
 | Einen Blick wert | ein Quell-Zugangsdatum als Wert statt als Referenz gespeichert ist; die Quelle einer Testumgebung die Verbindung von prod liest; keine Authentifizierung konfiguriert ist; der Bootstrap-Administrator nicht beansprucht ist; ein Listener ohne TLS dient; eine Rolle oder Quelle jede Domäne erreicht; eine abgelaufene Tag-Zuweisung noch gilt |
 
-Die letzte Kategorie wird beobachtet, nicht durchgesetzt: Nichts in der Prüfung verweigert etwas. `GET /admin/judgments/findings` listet die offenen Befunde, die ein Aufrufer sehen darf; ein Befund auf einer sensiblen Spalte erfordert `sensitive_data`, jeder andere `view_governance`. *Bekräftigen* (`POST /admin/judgments/findings/{id}/reaffirm`) hält die Entscheidung erneut mit der heutigen Evidenz fest und erfordert das Recht, das die Entscheidung bearbeitet. Ein Haltungsbefund wird mit einer Notiz verworfen (`.../dismiss`, `access_config`). Ein Befund, den die Prüfung nicht mehr sieht, wird aufgehoben. Als Prüfnachweis verbindet die View `judgment_review` in der ops-Domäne jeden Befund mit dem Warum seiner Entscheidung und wird unter Rollen- und Domänenzugriff abgefragt.
+Die letzte Kategorie wird nur beobachtet. Nichts in der Prüfung verweigert etwas. `GET /admin/judgments/findings` listet die offenen Befunde, die ein Aufrufer sehen darf; ein Befund auf einer sensiblen Spalte erfordert `sensitive_data`, jeder andere `view_governance`. *Bekräftigen* (`POST /admin/judgments/findings/{id}/reaffirm`) hält die Entscheidung erneut mit der heutigen Evidenz fest und erfordert das Recht, das die Entscheidung bearbeitet. Ein Haltungsbefund wird mit einer Notiz verworfen (`.../dismiss`, `access_config`). Ein Befund, den die Prüfung nicht mehr sieht, wird aufgehoben. Als Prüfnachweis verbindet die View `judgment_review` in der ops-Domäne jeden Befund mit dem Warum seiner Entscheidung und wird unter Rollen- und Domänenzugriff abgefragt.
 
 ## Ratenbegrenzung {: #rate-limiting }
 
@@ -461,7 +614,7 @@ Ein Ratenlimit begrenzt, wie viele Anfragen eine Rolle sendet. Das Komplexitäts
 
 Jede Anweisung hat einen Komplexitätswert: die Relationen, die sie liest, ihre Joins, die Spalten, die sie auswählt (ein `*` zählt als die Spalten, für die es steht), und die in ihr verschachtelten Abfragen. Eine aus einer Remote-API-Quelle (OpenAPI, Remote-GraphQL, Remote-gRPC) gelesene Relation zählt 10, weil jeder Lesevorgang ein Budget verbraucht, das das entfernte System für alle Nutzer dieser Quelle festlegt.
 
-Das Limit ist `max_query_complexity` im `rate_limit` einer Rolle. Die orgweite Einstellung `limits.max_query_complexity` ist eine Obergrenze für jede Rolle: Eine Rolle darf ein niedrigeres Limit setzen, ein höheres hat keine Wirkung. Keines von beiden ist standardmäßig gesetzt.
+Das Limit ist `max_query_complexity` im `rate_limit` einer Rolle. Die orgweite Einstellung `limits.max_query_complexity` ist eine Obergrenze für jede Rolle. Eine Rolle darf ein niedrigeres Limit setzen, ein höheres hat keine Wirkung. Keines von beiden ist standardmäßig gesetzt.
 
 ```yaml
 roles:
@@ -491,7 +644,7 @@ Austauschbare Auth-Provider:
 
 `saml` ist SP-initiiertes Web Browser SSO. Die XML-Signatur der Response wird gegen die Metadaten des Identity Providers geprüft, und Claims werden nur aus dem signierten Element gelesen. Issuer, Audience, die ACS-URL, Ablauf und `InResponseTo` werden alle geprüft. Unaufgeforderte (IdP-initiierte) Responses, verschlüsselte Assertions, Dokumente mit DOCTYPE, mehrere Assertions und SHA-1-Signaturen werden abgelehnt. Eine SAML-Sitzung wird nicht erneut beim Identity Provider geprüft: Ein dort entfernter Benutzer behält den Zugriff, bis das Sitzungs-Token abläuft.
 
-Rollenzuordnung: Identitäts-Claims → Provisa-Rolle über konfigurierbare Regeln. Das Feld `assignments_source` steuert, woher Rollenzuweisungen kommen: `claims` liest sie aus den Claims des JWT (Standard), `provisa` liest sie aus dem internen Zuweisungsspeicher von Provisa. Ein mandantenfähiges Deployment (`multitenancy: true`) vergibt Rollen selbst, pro Org, und muss daher `assignments_source: provisa` nutzen: Mit `claims` startet es nicht, und eine Einstellungsänderung, die diese Kombination ergäbe, wird abgelehnt. Ein Deployment mit einem Mandanten darf beides nutzen.
+Rollenzuordnung: Identitäts-Claims → Provisa-Rolle über konfigurierbare Regeln. Das Feld `assignments_source` steuert, woher Rollenzuweisungen kommen: `claims` liest sie aus den Claims des JWT (Standard), `provisa` liest sie aus dem internen Zuweisungsspeicher von Provisa. Ein mandantenfähiges Deployment (`multitenancy: true`) vergibt Rollen selbst, pro Org, und muss daher `assignments_source: provisa` nutzen. Mit `claims` startet es nicht, und eine Einstellungsänderung, die diese Kombination ergäbe, wird abgelehnt. Ein Deployment mit einem Mandanten darf beides nutzen.
 
 Ein in `provisa.yaml` konfigurierter Superuser (Benutzername plus ein Passwort aus einem Umgebungs-Secret) erhält immer die Admin-Rolle und alle Capabilities, unabhängig vom konfigurierten Provider, ein Bootstrap-Pfad für die Ersteinrichtung.
 
@@ -517,7 +670,7 @@ Ein `—` in der Tabelle bedeutet, dass das Protokoll kein Benutzernamenfeld hat
 
 ### Personal Access Tokens {: #personal-access-tokens }
 
-Ein Personal Access Token ist ein langlebiges Bearer-Secret, das Sie für einen Client erzeugen, der kein interaktives Login schafft: ein Skript, ein BI-Tool, einen Treiber. Es trägt seine eigene Organisation und Rolle, und jede Oberfläche prüft es mit demselben Validator, sodass keine Oberfläche wissen muss, was es ist.
+Ein Personal Access Token ist ein langlebiges Bearer-Secret, das Sie für einen Client erzeugen, der kein interaktives Login schafft: ein Skript, ein BI-Tool, einen Treiber. Es trägt seine eigene Organisation und seine Scopes, die Rollen, als die es handeln darf, und jede Oberfläche prüft es mit demselben Validator, sodass keine Oberfläche wissen muss, was es ist. Es handelt nur als ein Scope, den sein Eigentümer noch hält: Ist keine Rolle genannt, handelt es als die erste davon, und die Nennung jeder anderen Rolle wird abgelehnt wie bei jeder nicht gehaltenen Rolle.
 
 Auf der Leitung ist es `provisa_pat_`, gefolgt von 43 URL-sicheren Base64-Zeichen. Das Präfix leitet ein vorgelegtes Secret an den Token-Speicher statt an den Identitätsanbieter, und es macht ein geleaktes Token in Logs und Repositories leicht auffindbar.
 
@@ -533,7 +686,7 @@ SCRAM braucht einen Verifier nach RFC 5802, der sich nicht aus einem bcrypt-Hash
 
 ### Mutual TLS {: #mutual-tls }
 
-Die Prüfung des Client-Zertifikats verlegt die erste Prüfung in den TLS-Handshake: Ein Aufrufer ohne ein von der CA des Deployments signiertes Zertifikat erreicht die Credential-Schicht nie. Sie ist auf pgwire, Bolt, gRPC und Arrow Flight verfügbar: den vier Transporten, die ihr eigenes TLS terminieren.
+Die Prüfung des Client-Zertifikats verlegt die erste Prüfung in den TLS-Handshake, sodass ein Aufrufer ohne ein von der CA des Deployments signiertes Zertifikat die Credential-Schicht nie erreicht. Sie ist auf pgwire, Bolt, gRPC und Arrow Flight verfügbar, den vier Transporten, die ihr eigenes TLS terminieren.
 
 | Variable | Bedeutung |
 | ---------- | --------- |
@@ -541,7 +694,7 @@ Die Prüfung des Client-Zertifikats verlegt die erste Prüfung in den TLS-Handsh
 | `PROVISA_MTLS_MODE` | `required` (Standard, sobald eine CA gesetzt ist) oder `optional` |
 | `PROVISA_MTLS_BIND_PRINCIPAL` | Wenn true, muss der Common Name des Zertifikats dem Benutzernamen entsprechen, als der sich die Verbindung dann authentifiziert |
 
-Protokollspezifische Überschreibungen folgen derselben Benennung wie die TLS-Einstellungen. Nichts wird abgeleitet: Ein ohne CA gesetzter Modus verweigert den Start, und ein unbekannter Modus verweigert den Start, statt als sicherster Nachbar gelesen zu werden. Ein Deployment, das glaubt, Client-Zertifikate zu verlangen, es aber nicht tut, ist schlechter dran als eines, das nicht startet.
+Protokollspezifische Überschreibungen folgen derselben Benennung wie die TLS-Einstellungen. Nichts wird abgeleitet. Ein ohne CA gesetzter Modus verweigert den Start, und ein unbekannter Modus verweigert den Start, statt als sicherster Nachbar gelesen zu werden. Ein Deployment, das glaubt, Client-Zertifikate zu verlangen, es aber nicht tut, ist schlechter dran als eines, das nicht startet.
 
 ### TLS-Versionen {: #tls-versions }
 
@@ -549,7 +702,7 @@ Jeder Listener, den Provisa terminiert (die HTTP-API und die UI, pgwire, Bolt, M
 
 ### Anmelde-Drosselung {: #login-throttling }
 
-Passwortraten ist protokollunabhängig: Dasselbe Konto kann über HTTP, pgwire und Bolt bearbeitet werden. Der Zähler liegt daher auf der Credential-Validierungsschicht, nicht auf einer einzelnen Oberfläche, sodass eine irgendwo verdiente Sperre überall durchgesetzt wird.
+Passwortraten ist protokollunabhängig, weil dasselbe Konto über HTTP, pgwire und Bolt bearbeitet werden kann. Der Zähler liegt daher auf der Credential-Validierungsschicht, nicht auf einer einzelnen Oberfläche, sodass eine irgendwo verdiente Sperre überall durchgesetzt wird.
 
 Sie ist standardmäßig an (fünf Fehlschläge in fünf Minuten sperren das Subjekt für fünfzehn Minuten) und wird unter `auth.login_throttle` eingestellt. Ein gesperrtes Subjekt wird abgelehnt, bevor das Credential überhaupt geprüft wird, und eine erfolgreiche Authentifizierung löscht die Historie dieses Subjekts.
 
@@ -559,7 +712,7 @@ Der Schlüssel ist der Principal, den das Protokoll trägt. Eine reine Bearer-Ob
 
 Das Nennen einer Rolle, die der Aufrufer nicht hält, wird auf jeder Oberfläche als erkanntes Sicherheitsereignis hoher Schwere behandelt: der HTTP-API, MCP, pgwire, Bolt, Arrow Flight, dem Airport-Flight-Dienst und gRPC. Ein legitimer Client nennt die Rollen, die ihm gegeben wurden; einer, der eine andere nennt, ist entweder fehlerhaft oder sondiert.
 
-Die Anfrage wird abgelehnt. Der Aufrufer erfährt nur „not permitted“, nichts darüber, ob die Rolle existiert, und die Verbindung oder Sitzung endet, wo es eine gibt: die pgwire-Verbindung, die Bolt-Sitzung, der gRPC-Aufruf, die MCP-Sitzung. Die Ausnahme ist die HTTP-API mit allen Anmeldedaten außer einem persönlichen Zugriffstoken: Der Browser legt dort seine Sitzung oder das Token seines Identitätsanbieters vor, daher nennt die Ablehnung weiterhin die Rolle.
+Die Anfrage wird abgelehnt. Der Aufrufer erfährt nur „not permitted“, nichts darüber, ob die Rolle existiert, und die Verbindung oder Sitzung endet, wo es eine gibt: die pgwire-Verbindung, die Bolt-Sitzung, der gRPC-Aufruf, die MCP-Sitzung. Die Ausnahme ist die HTTP-API mit allen Anmeldedaten außer einem persönlichen Zugriffstoken, weil der Browser dort seine Sitzung oder das Token seines Identitätsanbieters vorlegt, daher nennt die Ablehnung weiterhin die Rolle.
 
 Was sonst geschieht, hängt von Anmeldedaten und Transport ab:
 
@@ -636,11 +789,11 @@ Zeilen- und Spaltenregeln auf der Region des antwortenden Knotens (`current_sett
 
 ### Store-Anmeldedaten und wo die Stores lauschen {: #store-credentials-and-where-the-stores-listen }
 
-Die gebündelten Stores haben keine Standard-Anmeldedaten. Die PostgreSQL-Control-Plane, Redis, MinIO, das Admin-Konto von Grafana und das gemeinsame Secret des Trino-Clusters erhalten jeweils einen für das Deployment generierten Wert:
+Die gebündelten Stores haben keine Standard-Anmeldedaten. Der PostgreSQL-Modell-Store, Redis, MinIO, das Admin-Konto von Grafana und das gemeinsame Secret des Trino-Clusters erhalten jeweils einen für das Deployment generierten Wert:
 
 - Die Launcher (`provisa start`, die Desktop- und Server-Installer) generieren sie einmal und legen sie in `~/.provisa/store-credentials.env` ab (Modus 600). Ein bereits in der Umgebung vorhandener Wert wird unverändert verwendet, und ein sekundärer Node, der die Stores des primären nutzt, verweigert den Start ohne die des primären.
 - Die Terraform-Module generieren sie mit `random_password` und geben jedem Node dieselben Werte. Sie liegen im Terraform-State, schützen Sie den State daher wie die Passwörter.
-- Das Helm-Chart setzt keine. Es verlangt ein von Ihnen erstelltes Secret, benannt durch `credentials.existingSecret`, mit `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` und `trino-shared-secret`.
+- Das Helm-Chart setzt keine. Es verlangt ein von Ihnen erstelltes Secret, benannt durch `credentials.existingSecret`, mit `pg-password`, `source-pg-password` (das Passwort von `provisa_source`, dem Login, mit dem sich die PostgreSQL-Quellen des Charts anmelden), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` und `trino-shared-secret`.
 
 Redis verlangt sein Passwort, und das Passwort der PostgreSQL-Rolle wird bei jedem Start erneut gesetzt, sodass ein früher angelegtes Volume dem aktuellen Passwort des Deployments folgt. Die Stores, die Föderations-Engine und die Telemetrie-Dienste veröffentlichen ihre Ports auf einer Adresse, `PROVISA_STORE_BIND_IP`: `127.0.0.1` auf einem eigenständigen Node oder die private Adresse des primären, wenn sich Sekundäre mit ihm verbinden. Das Admin-Konto von Grafana erhält das generierte Passwort; der Compose-Stack lässt anonyme Besucher Dashboards ansehen, das Helm-Chart lässt keinen anonymen Besucher zu.
 
@@ -654,22 +807,22 @@ Die Desktop- und nativen Tiers betreiben PostgreSQL eingebettet. Unter macOS und
 
 ### Die Föderations-Engine (Trino) {: #the-federation-engine-trino }
 
-- **Zwischen Nodes.** Ein Koordinator und seine Worker authentifizieren sich gegenseitig mit dem generierten gemeinsamen Secret des Deployments (`internal-communication.shared-secret`). Ihren Datenverkehr zu verschlüsseln ist eine Option des Betreibers, standardmäßig aus: Aus bleibt er im privaten Netz oder Cluster des Deployments. Schalten Sie sie ein, wo eine Compliance- oder Zero-Trust-Vorgabe Verschlüsselung innerhalb des Deployments verlangt. Trino dokumentiert, dass sie Shuffle-lastige Abfragen (verteilte Joins, Aggregationen, Fensterfunktionen) um 10 % bis über 100 % verlangsamt. Auf einem Compose-Deployment ist es die Einstellung `engine.trino_internal_tls` (Deployment-Einstellungen → Engine), daneben das Engine-Netz und die festgelegte Adresse des Koordinators, und sie greift beim nächsten Start. Unter dem Helm-Chart ist es der Wert `trino.internalTls`; das Chart erzeugt die CA und das Zertifikat, die die Nodes verwenden, behält sie über Upgrades hinweg und adressiert jeden Node über seinen Pod-DNS-Namen. Die Engines der gehosteten Plattform sind Einzel-Node-Koordinatoren ohne Datenverkehr zwischen Nodes und lehnen sie ab.
+- **Zwischen Nodes.** Ein Koordinator und seine Worker authentifizieren sich gegenseitig mit dem generierten gemeinsamen Secret des Deployments (`internal-communication.shared-secret`). Ihren Datenverkehr zu verschlüsseln ist eine Option des Betreibers, standardmäßig aus. Solange sie aus ist, bleibt dieser Datenverkehr im privaten Netz oder Cluster des Deployments. Schalten Sie sie ein, wo eine Compliance- oder Zero-Trust-Vorgabe Verschlüsselung innerhalb des Deployments verlangt. Trino dokumentiert, dass sie Shuffle-lastige Abfragen (verteilte Joins, Aggregationen, Fensterfunktionen) um 10 % bis über 100 % verlangsamt. Auf einem Compose-Deployment ist es die Einstellung `engine.trino_internal_tls` (Deployment-Einstellungen → Engine), daneben das Engine-Netz und die festgelegte Adresse des Koordinators, und sie greift beim nächsten Start. Unter dem Helm-Chart ist es der Wert `trino.internalTls`; das Chart erzeugt die CA und das Zertifikat, die die Nodes verwenden, behält sie über Upgrades hinweg und adressiert jeden Node über seinen Pod-DNS-Namen. Die Engines der gehosteten Plattform sind Einzel-Node-Koordinatoren ohne Datenverkehr zwischen Nodes und lehnen sie ab.
 - **Ausgelagerte Daten.** Die fehlertolerante Ausführung verschlüsselt die Exchange-Daten, die sie auslagert, mit einem pro Abfrage generierten Schlüssel, der verworfen wird, wenn die Abfrage endet (`fault-tolerant-execution.exchange-encryption-enabled=true`, ausdrücklich gesetzt). Das Legacy-Spilling auf Festplatte wird nicht verwendet.
 - **Organisationen auf einer Engine.** Die Kataloge jeder Organisation gehören ihr, sind nach der Organisation benannt, und die Anweisungen jeder Organisation laufen in ihrer eigenen Ressourcengruppe.
 - **Kataloge und die Zugangsdaten darin liegen nur im Speicher der Engine.** Provisa erzeugt jeden Trino-Katalog zur Laufzeit, und jeder enthält die Verbindungseigenschaften seiner Quelle, Passwörter eingeschlossen. Jede Engine, die Provisa betreibt, hält sie im Speicher (`catalog.store=memory`): Kein Katalog wird auf die Festplatte der Engine geschrieben, und keiner wird aus einer Datei eingebunden. Ein Coordinator, der neu startet, kommt ohne Kataloge zurück; jeder Provisa-Prozess bemerkt das bei seiner nächsten Abfrage, der Engine-Watcher innerhalb einer Minute, und erzeugt die Kataloge, die er bedient, neu. Eine Kafka-Quelle mit SASL-Zugangsdaten braucht eine Datei: Der Kafka-Connector von Trino liest seine Client-Einstellungen nur aus einer Datei, daher schreibt Provisa sie, Passwort eingeschlossen, nach `kafka-client/<catalog>.properties`. Die Datei ist nur für Trino lesbar. Wo Provisa als root läuft, wie im Container-Stack, gehört sie dem Benutzer von Trino (Modus 0600 in einem Verzeichnis mit 0700). Wo Provisa als anderer Benutzer neben dem Container von Trino läuft, wie bei einer nativen Installation, erhält stattdessen die Gruppe von Trino sie (Modus 0640 in einem Verzeichnis mit 0750): Die Gruppe ist `PROVISA_ENGINE_FILES_GID`, standardmäßig 1000, der Benutzer von Provisa muss ihr angehören, und ein Schreiben durch einen Benutzer außerhalb wird mit Namen abgelehnt. Der Client-Schlüssel eines Code-Hosts wird genauso geschrieben, und seine Zertifikate, die öffentlich sind, sind für alle lesbar (Modus 0644). Im Container-Stack ist das Verzeichnis ein speicherbasiertes Volume, das sich API und Engine teilen. Auf den Engines der gehosteten Plattform ist es das eigene Kubernetes-Secret der Engine, im Speicher des Nodes gehalten und nur für die Gruppe von Trino lesbar (Modus 0440). In beiden Fällen erreicht die Datei nie eine Festplatte. Auf den gehosteten Engines muss eine Kafka-Quelle eine Schema-Registry nennen: Eine, deren Topic-Spalten nur das Modell deklariert, wird beim Speichern oder Anwenden mit Namen abgelehnt, da ihre Tabellenbeschreibungen ein Verzeichnis bräuchten, das der laufenden Engine nicht gegeben werden kann. Beim Start des Stacks werden die Katalog- und Kafka-Client-Dateien entfernt, die frühere Releases auf der Festplatte hinterlassen haben.
 
 ### Quellen auf einem gemeinsamen Deployment {: #sources-on-a-shared-deployment }
 
-Auf einem Deployment, das viele Organisationen hält, dürfen die Quellen einer Organisation nur öffentliche Adressen erreichen: nie das private Netz der Plattform, in dem ihre Control Plane, ihr Cache und ihr Objektspeicher liegen. Die Prüfung greift, wenn eine Quelle gespeichert wird, durch die Oberfläche, die Admin-API oder ein Anwenden der Konfiguration, und erneut bei jeder Verbindung und jeder HTTP-Weiterleitung. Die Quellen einer Demo-Sandbox sind zusätzlich an die Adresse gebunden, bei der sie geprüft wurden. Die eigene Organisation des Deployments, deren Quellen der Betreiber konfiguriert, unterliegt dem nicht.
+Auf einem Deployment, das viele Organisationen hält, dürfen die Quellen einer Organisation nur öffentliche Adressen erreichen, nie das private Netz der Plattform, in dem ihr Modell-Store, ihr Cache und ihr Objektspeicher liegen. Die Prüfung greift, wenn eine Quelle gespeichert wird, durch die Oberfläche, die Admin-API oder ein Anwenden der Konfiguration, und erneut bei jeder Verbindung und jeder HTTP-Weiterleitung. Die Quellen einer Demo-Sandbox sind zusätzlich an die Adresse gebunden, bei der sie geprüft wurden. Die eigene Organisation des Deployments, deren Quellen der Betreiber konfiguriert, unterliegt dem nicht.
 
 ## Verschlüsselung ruhender Daten und die eigenen Schlüssel der Organisation {: #encryption-at-rest-and-the-organizations-own-keys }
 
 Die Verschlüsselung unter dem eigenen Schlüssel einer Organisation ist verfügbar und bleibt aus, bis die Organisation sie einschaltet. Nichts wird unter einem Schlüssel der Organisation verschlüsselt, solange kein Org-Admin einen anlegt.
 
-**Der Verschlüsselungsschlüssel der Organisation** umhüllt die Secrets der Organisation, ihre verschlüsselten Spalten und ihren Audit-Abfragetext. Ein Org-Admin legt ihn unter **Admin → Org Secrets → Org Key** an oder mit `PUT /admin/org-encryption`: Ohne Body generiert Provisa den Schlüssel, der nie angezeigt wird, und ein `key_b64`-Body liefert 32 Bytes Ihres eigenen. `GET /admin/org-encryption` meldet nur seinen Fingerabdruck. Ohne Organisationsschlüssel werden die Daten der Organisation mit dem Schlüssel des Deployments umhüllt (`encryption.provider` in `provisa.yaml`). Ein Deployment, das keinen Verschlüsselungs-Provider konfiguriert, speichert verschlüsselte Spalten und Audit-Abfragetext unverschlüsselt; Secrets werden nie im Klartext gespeichert (siehe [Secrets](secrets.md#provisas-built-in-store)).
+**Der Verschlüsselungsschlüssel der Organisation** umhüllt die Secrets der Organisation, ihre verschlüsselten Spalten und ihren Audit-Abfragetext. Ein Org-Admin legt ihn unter **Admin → Org Secrets → Org Key** an oder mit `PUT /admin/org-encryption`. Ohne Body generiert Provisa den Schlüssel, der nie angezeigt wird, und ein `key_b64`-Body liefert 32 Bytes Ihres eigenen. `GET /admin/org-encryption` meldet nur seinen Fingerabdruck. Ohne Organisationsschlüssel werden die Daten der Organisation mit dem Schlüssel des Deployments umhüllt (`encryption.provider` in `provisa.yaml`). Ein Deployment, das keinen Verschlüsselungs-Provider konfiguriert, speichert verschlüsselte Spalten und Audit-Abfragetext unverschlüsselt; Secrets werden nie im Klartext gespeichert (siehe [Secrets](secrets.md#provisas-built-in-store)).
 
-**Der Ordner der Organisation** enthält ihre hochgeladenen und gelandeten Dateien, die Spill-Dateien ihrer Engine und ihre temporären Dateien. Ein Org-Admin schaltet seine Verschlüsselung unter **Admin → Org Secrets → File folder encryption** ein oder mit `PUT /admin/org-files` (`{"encrypted": true, "key_reference": "${secret:NAME}"}`). `POST /admin/org-files/generate-key` antwortet einmalig mit einem neuen 256-Bit-Schlüssel, der im Vault abzulegen ist. Der Schlüssel bleibt im eigenen Vault der Organisation (AWS Secrets Manager, GCP Secret Manager, Azure Key Vault oder HashiCorp Vault): Provisa speichert nur die Referenz, und gocryptfs hält die Dateien des Ordners auf der Festplatte unter dem Schlüssel verschlüsselt. Das erfordert FUSE, also einen Linux-Host oder -Container mit `/dev/fuse`; unter macOS wird die Einstellung abgelehnt.
+**Der Ordner der Organisation** enthält ihre hochgeladenen und gelandeten Dateien, die Spill-Dateien ihrer Engine und ihre temporären Dateien. Ein Org-Admin schaltet seine Verschlüsselung unter **Admin → Org Secrets → File folder encryption** ein oder mit `PUT /admin/org-files` (`{"encrypted": true, "key_reference": "${secret:NAME}"}`). `POST /admin/org-files/generate-key` antwortet einmalig mit einem neuen 256-Bit-Schlüssel, der im Vault abzulegen ist. Der Schlüssel bleibt im eigenen Vault der Organisation (AWS Secrets Manager, GCP Secret Manager, Azure Key Vault oder HashiCorp Vault). Provisa speichert nur die Referenz, und gocryptfs hält die Dateien des Ordners auf der Festplatte unter dem Schlüssel verschlüsselt. Das erfordert FUSE, also einen Linux-Host oder -Container mit `/dev/fuse`; unter macOS wird die Einstellung abgelehnt.
 
 Auf einem selbst gehosteten Deployment, das typischerweise eine Organisation auf eigenen Engines betreibt, verschlüsselt das Einschalten beider die Secrets, Dateien, Spill-Dateien und temporären Dateien dieser Organisation unter ihren Schlüsseln:
 
@@ -681,7 +834,7 @@ Auf einem selbst gehosteten Deployment, das typischerweise eine Organisation auf
 
 ### Gemeinsam und dediziert gehostete Plattformen {: #shared-and-dedicated-hosted-platforms }
 
-Die gemeinsam gehostete Plattform isoliert Organisationen logisch. Ein Deployment bedient alle, und die Daten jeder Organisation bleiben ihre eigenen durch Governance, ihre eigenen Schemas, Kataloge und Ressourcengruppen auf der Engine, ihre eigenen Schlüssel, Schlüssel pro Abfrage für ausgelagerte Engine-Daten und die Ablehnung ihrer Quellen an den privaten Adressen der Plattform. Sie wird für Experimente und kleine Unternehmen empfohlen. Eine dediziert gehostete Plattform ist physisch getrennt: eigene Maschinen, eigenes Netz und eigene Stores, die einen Kunden bedienen. Für hochsensible oder regulierte Workloads hosten Sie Provisa selbst innerhalb Ihrer eigenen Grenze, wo Ihre eigenen Betreiber jeden Schlüssel und jeden Host halten. Die gehosteten Plattformen haben keinen SOC-2-Bericht. Wenn Sie SOC 2 benötigen, empfehlen wir das Selbsthosting.
+Die gemeinsam gehostete Plattform isoliert Organisationen logisch. Ein Deployment bedient alle, und die Daten jeder Organisation bleiben ihre eigenen durch Governance, ihre eigenen Schemas, Kataloge und Ressourcengruppen auf der Engine, ihre eigenen Schlüssel, Schlüssel pro Abfrage für ausgelagerte Engine-Daten und die Ablehnung ihrer Quellen an den privaten Adressen der Plattform. Sie wird für Experimente und kleine Unternehmen empfohlen. Eine dediziert gehostete Plattform ist physisch getrennt, mit eigenen Maschinen, eigenem Netz und eigenen Stores, die einen Kunden bedienen. Für hochsensible oder regulierte Workloads hosten Sie Provisa selbst innerhalb Ihrer eigenen Grenze, wo Ihre eigenen Betreiber jeden Schlüssel und jeden Host halten. Die gehosteten Plattformen haben keinen SOC-2-Bericht. Wenn Sie SOC 2 benötigen, empfehlen wir das Selbsthosting.
 
 ### Python im Browser {: #python-in-the-browser }
 
@@ -696,14 +849,14 @@ Die Tabs Python und Notebook von Explore führen Python im Browser des Besuchers
 - **Datenendpunkte verlangen den Nachweis clientseitiger Entschlüsselung.** Alles unter `/data/` liefert 403, sofern der Aufrufer nicht den Header `X-Provisa-KMS-Key` vorlegt, das Kennzeichen eines JDBC- oder Python-Clients, der lokal entschlüsselt. Ein Browser oder ein REST-Konsument im Klartext trägt keinen solchen Schlüssel und wird abgelehnt. Das Gate ist ein Default-Deny über den ganzen Baum: Eine morgen hinzugefügte Route ist am Tag ihrer Auslieferung geschützt, und eine Ausnahme muss begründet werden.
 - **Schema-Metadaten-Endpunkte bleiben offen.** `/data/sdl`, `/data/introspection`, `/data/schema-version`, `/data/domains`, `/data/proto` und `/data/compile` liefern keine Zeilendaten, und ein Client muss das Schema lesen (einschließlich der Felder, die `@encrypted` sind), bevor er sich überhaupt verbinden kann.
 - **gRPC und Arrow Flight bedienen weiter, unter demselben Nachweis.** Sie sind die Transporte, die verschlüsselnde Clients tatsächlich nutzen; sie zu schließen ließe ein Hochsicherheits-Deployment ohne Wire-Protokoll. Ein Datenaufruf auf einem von beiden muss denselben KMS-Schlüssel als Aufruf-Metadaten tragen.
-- **pgwire, Bolt und MCP starten nicht.** Keiner der drei hat einen Handshake pro Verbindung, der einen Entschlüsselungskontext tragen könnte: Eine pgwire-Zeilenmenge und ein Cypher-Ergebnis sind auf der Leitung Klartext, und ein MCP-Werkzeugaufruf übergibt seine Ergebnisse einem Modell als Text. Ein konfigurierter Port für einen von ihnen wird beim Start abgelehnt statt bedient.
+- **pgwire, Bolt und MCP starten nicht.** Keiner der drei hat einen Handshake pro Verbindung, der einen Entschlüsselungskontext tragen könnte. Eine pgwire-Zeilenmenge und ein Cypher-Ergebnis sind auf der Leitung Klartext, und ein MCP-Werkzeugaufruf übergibt seine Ergebnisse einem Modell als Text. Ein konfigurierter Port für einen von ihnen wird beim Start abgelehnt statt bedient.
 - **Der Beziehungsschutz lässt sich nicht umgehen.** `ignore_relationships` und `relationship_guard: false` werden beide ignoriert; siehe [Governance der Beziehungen](#relationship-governance-v002).
 
 **Prüfen, ob ein Deployment im Modus läuft:** Das Startlog nennt ihn, eine `/data/sql`-Anfrage ohne KMS-Schlüssel antwortet mit 403 und einer Meldung, die den Hochsicherheitsmodus nennt, und die Ports für pgwire, Bolt und MCP lauschen nicht.
 
 ## ABAC-Genehmigungs-Hook {: #abac-approval-hook }
 
-Ein optionaler externer Richtlinien-Hook, der vor der Abfrageausführung auslöst. Ist er konfiguriert, ruft Provisa Ihre Policy-Engine mit Benutzeridentität, Rollen, Tabellen, Spalten und Operation auf. Die Antwort bestimmt, ob die Abfrage fortfährt. Ein mit **Erfordert Genehmigung** registrierter Command wird vor jedem Aufruf demselben Hook vorgelegt; siehe [Command-Aufrufe](#command-calls).
+Dieser optionale externe Richtlinien-Hook löst vor der Abfrageausführung aus. Ist er konfiguriert, ruft Provisa Ihre Policy-Engine mit Benutzeridentität, Rollen, Tabellen, Spalten und Operation auf. Die Antwort bestimmt, ob die Abfrage fortfährt. Ein mit **Erfordert Genehmigung** registrierter Command wird vor jedem Aufruf demselben Hook vorgelegt; siehe [Command-Aufrufe](#command-calls).
 
 ### Geltungsbereich {: #scoping }
 
