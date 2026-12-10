@@ -488,10 +488,10 @@ async def check_alias_lists(
     "alias", "score", "cutoff"}``, its columns named ``domain.table.column`` among those a caller
     reaching ``readable`` domains may read, or a list the entity holds already, unchanged (one in
     a domain the caller cannot read is kept as stored). Refused by name: a column that does not
-    resolve, columns of two tables, the canonical column as its own alias, a table that cannot be
-    read without a parameter, a score column that is not numeric, a cutoff without a score column
+    resolve, columns of two tables, the canonical column as its own alias, a parameterized table
+    (amended 2026-12-09), a score column that is not numeric, a cutoff without a score column
     or outside 0 to 1, and a list given twice."""
-    from provisa.entities.groundings import tables_needing_parameters
+    from provisa.entities.groundings import parameterized_tables
 
     entity = await _require(conn, name)
     if not isinstance(listed, list):
@@ -540,14 +540,14 @@ async def check_alias_lists(
                     "entity.alias_list_same_column",
                     address=str(item.get("alias")),
                 )
-            required = (await tables_needing_parameters(conn, [canonical.id])).get(canonical.id)
-            if required:
+            parameters = (await parameterized_tables(conn, [canonical.id])).get(canonical.id)
+            if parameters:
                 raise EntityRefused(
-                    f"Table {canonical.table_name!r} cannot be read without "
-                    f"{', '.join(required)}, so it cannot be an alias list",
+                    f"Table {canonical.table_name!r} is parameterized (by "
+                    f"{', '.join(parameters)}), so it cannot be an alias list",
                     "entity.alias_list_requires_parameters",
                     table=canonical.table_name,
-                    parameters=", ".join(required),
+                    parameters=", ".join(parameters),
                 )
             if score is not None and not _numeric(score.data_type):
                 raise EntityRefused(
