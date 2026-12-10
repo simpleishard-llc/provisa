@@ -67,7 +67,7 @@ SCRAM-SHA-256, а не отправляется напрямую. Клиентс
 ### Ограничения {: #limitations }
 
 - Только SQL. GraphQL и Cypher через pgwire не принимаются.
-- Не только чтение. Строки зарегистрированных таблиц записываются с помощью `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` и `COPY ... FROM STDIN`, каждую из которых допускают право `write` роли, её предоставления колонок и её фильтр строк; см. [Запись данных](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
+- Не только чтение. Строки зарегистрированных таблиц записываются с помощью `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` и `COPY ... FROM STDIN`, каждую из которых допускают право `write` роли, её ограничения на запись и её фильтр строк; см. [Запись данных](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin).
 - Без определений: `CREATE`, `ALTER` и `DROP` отклоняются с SQLSTATE 0A000, кроме собственной временной таблицы сеанса; см. [Определения](pgwire.md#definitions-create-alter-drop). `COPY ... TO STDOUT` экспортирует в `text`, `csv` и `binary`; `COPY ... FROM STDIN` читает `text` и `csv`.
 - Запросы к `information_schema` и `pg_catalog` перехватываются и обслуживаются прослойкой каталога DuckDB, поэтому инструменты обнаружения схемы работают корректно.
 
@@ -272,13 +272,16 @@ Provisa может выступать в роли субграфа Federation v2
 
 ### Настройка {: #setup }
 
-Включите федерацию в `config.yaml`:
+Включите федерацию в `config.yaml` или для каждой организации в **Admin → Domains → Settings**:
 
 ```yaml
 federation:
   enabled: true
   subgraph_name: provisa-data
+  role: partner
 ```
+
+Supergraph не может передать субграфу идентичность своего вызывающего, поэтому субграф работает как одна объявленная роль. `role` называет её и обязателен, когда `enabled` равно true. Роутер подключается как обычный клиент, действующий в этой роли, а `_service` и `_entities` предлагаются только в схеме этой роли. Каждая сущность, которую получает роутер, читается через тот же управляемый путь, что и любой другой запрос этой роли, поэтому действуют её правила строк, маски и видимость колонок.
 
 Provisa автоматически генерирует директивы `@key` на колонках первичного ключа и `@external`/`@provides` на межсубграфовых связях.
 
@@ -296,9 +299,21 @@ subgraphs:
 
 Запустите `rover supergraph compose --config supergraph.yaml`, чтобы сгенерировать схему supergraph.
 
+Запросы роутера к Provisa несут учётные данные объявленной роли. При отключённой аутентификации её выбирает заголовок `X-Provisa-Role`; в `router.yaml` роутера:
+
+```yaml
+headers:
+  subgraphs:
+    provisa-data:
+      request:
+        - insert:
+            name: x-provisa-role
+            value: partner
+```
+
 ### Сущности {: #entities }
 
-Provisa отвечает на запросы `_entities` для межсубграфовых join. Любая таблица с первичным ключом автоматически становится разрешаемой как сущность (entity) Federation.
+Provisa отвечает на запросы `_entities` для межсубграфовых join. Любая таблица с назначенным первичным ключом, колонки которого видны объявленной роли, разрешается как сущность (entity) Federation. Representation (ссылка на сущность), строку которой роль прочитать не может, разрешается в `null`.
 
 ---
 
