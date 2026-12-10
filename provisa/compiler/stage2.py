@@ -1154,7 +1154,8 @@ def _governed_relation(
     for k in ("alias", *attached):
         stand.set(k, None)
     stand.set("alias", _table_alias(alias))
-    holder = exp.select("*").from_(stand)
+    # The holder and its copy of the table are this relation's own: built uncopied.
+    holder = exp.select("*", copy=False).from_(stand, copy=False)
     stand = holder.args["from_"].this
 
     members = _differing_members(tid, gov_ctx)
@@ -1194,7 +1195,7 @@ def _governed_relation(
         if entry is not None and not _is_fake(entry[0]):
             rule, mask_type = entry
             value = mask_expression(rule, value, mask_type)
-        projections.append(exp.alias_(value, out, quoted=True))
+        projections.append(exp.alias_(value, out, quoted=True, copy=False))
         columns.append((out, physical))
         read_as[physical] = value
         if not served:
@@ -1212,7 +1213,7 @@ def _governed_relation(
             if as_named.quoted
             else as_named.name.lower()
         )
-        projections.append(exp.alias_(value, out, quoted=True))
+        projections.append(exp.alias_(value, out, quoted=True, copy=False))
         columns.append((out, name))
         read_as[name] = value
         if unserved:
@@ -1229,7 +1230,7 @@ def _governed_relation(
         raise PermissionError(f"no column of {alias} is visible to this role")
     for name in _parameters_named(tbl, alias, tid, gov_ctx):
         projections.append(
-            exp.alias_(exp.column(name, table=alias, quoted=True), name, quoted=True)
+            exp.alias_(exp.column(name, table=alias, quoted=True), name, quoted=True, copy=False)
         )
         columns.append((name, name))
         _pass_up_chain(source, name)
@@ -1239,9 +1240,17 @@ def _governed_relation(
         real = f"__real_{sql_name}" if members is not None and physical in members else sql_name
         carried_keys[physical] = _key_name(physical)
         projections.append(
-            exp.alias_(exp.column(real, table=alias, quoted=True), _key_name(physical), quoted=True)
+            exp.alias_(
+                exp.column(real, table=alias, quoted=True),
+                _key_name(physical),
+                quoted=True,
+                copy=False,
+            )
         )
-    body = exp.select(*projections).from_(source)
+    # Every projection and the SELECT were built here, for this relation alone: the builders
+    # take them as they are, uncopied (``source`` is never copied by ``from_``). A value kept in
+    # ``read_as`` is read again only through ``projected``, which copies it.
+    body = exp.select(*projections, copy=False).from_(source, copy=False)
     if current is None:
         row_filter = _row_filter(gov_ctx, tid, alias)
         if row_filter is not None:
