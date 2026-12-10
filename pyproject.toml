@@ -528,6 +528,7 @@ markers = [
     "requires_sap_sandbox: requires the SAP Business Accelerator Hub sandbox's API key (PROVISA_SAP_SANDBOX_API_KEY); read only, runs in the warehouse lane",
     "requires_quickbooks: requires a live QuickBooks Online sandbox company (QUICKBOOKS_* env); no self-provision",
     "requires_shopify: requires a live Shopify store (SHOPIFY_* env); no self-provision",
+    "requires_purview: reaches the real Microsoft Purview service; in no CI lane, not tested against the real service (REQ-2119, maintainer 2026-12-10)",
     "requires_splunk: requires Splunk service (docker compose up splunk)",
     "requires_airport: requires the airport-go Flight shim (docker compose up airport-shim)",
     "requires_pinot: requires Pinot service (docker compose up pinot)",

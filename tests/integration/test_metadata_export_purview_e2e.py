@@ -26,8 +26,11 @@ every failure reported together; then the account is read again for each of the 
 the teardown fails if any is still there. Then the run's governance domain and the account itself
 are deleted and read back: one still there fails the run.
 
-Without the test resource group and the CI app's credentials the test fails, never skips: a target
-with no end-to-end proof is not complete (REQ-2119).
+Without the test resource group and the CI app's credentials the test fails, never skips.
+
+REQ-2119 (amended 2026-12-10): Purview is not tested against the real service. The test carries
+requires_purview, a marker no CI lane selects (scripts/ci/run_lane.py NO_CI_LANE), so no run
+creates or uses a Purview account; the Purview unit tests still run.
 """
 
 # Requirements: REQ-2118, REQ-2119, REQ-254
@@ -66,6 +69,8 @@ from tests.integration.metadata_export_server import (
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.requires_warehouse,
+    # REQ-2119 (amended 2026-12-10): not tested against the real service; no CI lane selects it.
+    pytest.mark.requires_purview,
     pytest.mark.asyncio(loop_scope="session"),
 ]
 
