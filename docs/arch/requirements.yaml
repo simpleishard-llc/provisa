@@ -69860,6 +69860,32 @@
   notes: 'Roadmap audit 2026-10-13: delivered; verified against the code'
   docs:
   - named-demos.md
+- id: REQ-2396
+  status: proposed
+  since: 2026-12
+  group: 11. Platform, Infrastructure & Delivery
+  category: Performance Benchmarking
+  feature: benchmarks-publication
+  priority: SHOULD
+  type: infrastructure
+  description: 'The perf benchmark compares Provisa''s GraphQL front door with Hasura v2 Community Edition
+    and PostGraphile v5 (maintainer 2026-12-10). Each product runs in its own container against the same
+    bench PostgreSQL database and exposes the same tables and relationships under its default naming; Provisa
+    reads that database as a single source on the direct path. The same GraphQL query forms (point lookup,
+    filtered list, nested one-to-many, aggregate) are written in each product''s syntax, and each form must
+    return the same rows on every product before it is timed. Response caching and telemetry are off for every
+    product. Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
+    permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
+    client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
+    split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
+    product''s current licence terms checked first.'
+  use_case: Measures Provisa's GraphQL serving cost against the two most used open-source GraphQL-over-PostgreSQL
+    servers on identical data, hardware and load.
+  scenario: 'Given the bench PostgreSQL database served by Provisa, Hasura v2 and PostGraphile v5 on matched
+    machines, When the competitor benchmark runs a query form, Then every product returns the same rows for
+    it, and the report gives each product''s latency percentiles and throughput for that form, with and without
+    the row rule.'
+  target: 2027-Q1
 - id: REQ-1859
   status: in-progress
   group: 11. Platform, Infrastructure & Delivery
