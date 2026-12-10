@@ -101,7 +101,7 @@ Reproduce:
    statement as written. A pruning check that does not change its input would make this copy
    unnecessary.
 9. **Routing copies the kept lowering once per cold request** (`_pipeline.py:1101 _routed_tree` and
-   `_pipeline.py:3530`). The comments there tie it to REQ-913 and REQ-1877: `_optimize_and_route`
+   `_pipeline.py:3530`). The comments there tie it to the rules that every rewrite works on the statement tree and that compiled plans and routing decisions are cached per org: `_optimize_and_route`
    changes the tree it is handed, and the source is kept. These are owned-kept and required as the
    code stands.
 
