@@ -43,6 +43,7 @@ import yaml
 import bench_sanity
 import bench_units
 import governance_variants
+import source_login
 from bench_units import published_step
 
 ENGINES = ("pg", "duckdb", "trino")
@@ -141,6 +142,8 @@ def server_env(
         "PG_DATABASE": "provisa",
         "PG_USER": "provisa",
         "PG_PASSWORD": "provisa",
+        # REQ-2387: the login the config's PostgreSQL sources sign in with.
+        source_login.PASSWORD_ENV: source_login.password(),
         "POSTGRES_HOST": h,
         "TENANT_DATABASE_URL": cp,
         "PLATFORM_DATABASE_URL": cp,
