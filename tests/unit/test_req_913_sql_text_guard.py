@@ -192,19 +192,28 @@ def test_a_new_violation_fails_the_guard(found, fixture_sites):
     assert not stale
 
 
-def test_a_removed_listed_site_fails_the_guard(found):
-    """A row whose site no longer exists is reported stale, so its fixer must remove it."""
+def test_a_removed_listed_site_fails_the_guard(found, fixture_sites):
+    """A row whose site no longer exists is reported stale, so its fixer must remove it.
+
+    The listed sites are built here from the synthetic module, so the proof holds whatever the
+    live ratchet lists (it is empty once every site is removed)."""
+    with_listed = Counter(found)
+    for site in fixture_sites:
+        with_listed[site.key] += 1
     ratchet = _ratchet_counts(_load_ratchet())
+    for key in {s.key for s in fixture_sites}:
+        ratchet[key] = with_listed[key]
     gone: Key = ("provisa/compiler/removed_stage.py", "build", "fstring")
     ratchet[gone] = 1
-    first = next(iter(sorted(found)))
-    ratchet[first] = found[first] + 1  # one fewer than listed
-    new, stale = scan.compare(found, ratchet)
+    fewer = min(s.key for s in fixture_sites)
+    ratchet[fewer] = with_listed[fewer] + 1  # one fewer than listed
+    new, stale = scan.compare(with_listed, ratchet)
     assert not new
     assert sorted(stale) == sorted(
         [
             f"{gone[0]} {gone[1]} {gone[2]}: 0 found, 1 listed",
-            f"{first[0]} {first[1]} {first[2]}: {found[first]} found, {found[first] + 1} listed",
+            f"{fewer[0]} {fewer[1]} {fewer[2]}: {with_listed[fewer]} found, "
+            f"{with_listed[fewer] + 1} listed",
         ]
     )
 

@@ -172,10 +172,10 @@ def conn(pgwire: int, runtime: ClickHouseFederationRuntime) -> Iterator[psycopg.
     state.federation_engine = RuntimeEngine(runtime, "clickhouse")
 
     async def _govern(
-        text, _role_id, _params=None, _wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, _role_id, _params=None, _wire_formats=None, *, deliver, as_of=None
     ):
         del deliver, as_of
-        return _plan(text)
+        return _plan(statement.text)
 
     async def _no_cache(_plan_, _state):
         return None

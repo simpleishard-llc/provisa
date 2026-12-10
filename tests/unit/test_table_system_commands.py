@@ -27,6 +27,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.api.errors import ApiError
+from provisa.pgwire.client_statement import ClientStatement
 
 _COMMANDS = ("provisa.register_table", "provisa.update_table", "provisa.remove_table")
 
@@ -130,7 +131,7 @@ def _call(command: str, *args: str | None) -> str:
 async def _sql(statement: str, role: str, state) -> list[dict] | None:
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
-    result = await maybe_invoke_registered_function(statement, role, state)
+    result = await maybe_invoke_registered_function(ClientStatement(statement), role, state)
     if result is None:
         return None
     return [dict(zip(result.column_names, row)) for row in result.rows]
@@ -478,6 +479,8 @@ class TestAdmission:
         from provisa.pgwire.function_call import detect_sql_function_call
 
         called = detect_sql_function_call(
-            "CALL provisa.remove_table('birds', 'main', 'birds')", tables.state, "loader"
+            ClientStatement("CALL provisa.remove_table('birds', 'main', 'birds')"),
+            tables.state,
+            "loader",
         )
         assert called == ("provisa.remove_table", ["birds", "main", "birds"])

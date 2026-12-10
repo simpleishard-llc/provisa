@@ -109,11 +109,11 @@ async def test_select_1(pgwire_server, mock_state):
     provider = _stub_auth_provider("alice", "secret")
 
     async def _stub_pipeline(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
     ):
         return EngineResult(rows=[(1,)], column_names=["?column?"])
 
-    async def _stub_describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _stub_describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("?column?", "INT")], None)
@@ -167,13 +167,13 @@ async def test_none_provider_trust_mode(pgwire_server):
     trust_state.auth_middleware_active = False
 
     async def _stub_pipeline(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
     ):
         from provisa.executor.result import QueryResult as EngineResult
 
         return EngineResult(rows=[(role_id,)], column_names=["role"])
 
-    async def _stub_describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _stub_describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("role", "VARCHAR")], None)
@@ -378,12 +378,13 @@ async def test_a_simple_query_answers_begin_and_then_its_select(pgwire_server, m
     governed: list[str] = []
 
     async def _stub_pipeline(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
     ):
+        sql = statement.text
         governed.append(sql)
         return EngineResult(rows=[(1,)], column_names=["a"])
 
-    async def _stub_describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _stub_describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("a", "INT")], None)
@@ -420,12 +421,12 @@ async def test_a_sessions_time_travel_applies_to_every_statement_it_runs(pgwire_
     governed_under: list[str | None] = []
 
     async def _stub_pipeline(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
+        statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
     ):
         governed_under.append(as_of)
         return EngineResult(rows=[(1,)], column_names=["?column?"])
 
-    async def _stub_describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _stub_describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("?column?", "INT")], None)

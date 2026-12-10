@@ -35,6 +35,7 @@ from provisa.pgwire.generated_keys import (
 )
 from provisa.transpiler.bind_style import FORMAT
 from tests.bound_statements import authored, bound
+from provisa.pgwire.client_statement import ClientStatement
 
 ID = (GeneratedColumn("id", 1),)
 
@@ -160,14 +161,28 @@ def test_the_connections_own_report_is_passed_on():
 
 
 def test_lastval_is_answered_with_the_value_named_as_postgresql_names_it():
-    answered = answered_lastval('SELECT pg_catalog."lastval"()', 42)
-    assert answered == 'SELECT CAST(42 AS BIGINT) AS "lastval"'
-    assert answered_lastval("SELECT lastval() + 1 AS n", 42) == "SELECT CAST(42 AS BIGINT) + 1 AS n"
+    answered = answered_lastval(ClientStatement('SELECT pg_catalog."lastval"()'), 42)
+    assert answered is not None
+    assert answered.text == 'SELECT CAST(42 AS BIGINT) AS "lastval"'
+    plus = answered_lastval(ClientStatement("SELECT lastval() + 1 AS n"), 42)
+    assert plus is not None and plus.text == "SELECT CAST(42 AS BIGINT) + 1 AS n"
+
+
+def test_lastval_is_answered_on_the_arrived_tree():
+    """REQ-913: the call is answered on the statement's tree, read where it arrived -- its text is
+    never parsed again -- and the shared tree itself is left as it was read."""
+    import sqlglot
+
+    tree = sqlglot.parse_one("SELECT lastval() + 2 AS m", read="postgres")
+    answered = answered_lastval(ClientStatement("SELECT lastval()", tree), 7)
+    assert answered is not None
+    assert answered.text == "SELECT CAST(7 AS BIGINT) + 2 AS m"
+    assert tree.sql(dialect="postgres") == "SELECT LASTVAL() + 2 AS m"
 
 
 def test_a_statement_without_lastval_is_left_alone():
-    assert answered_lastval("SELECT 'lastval()'", 42) is None
-    assert answered_lastval("SELECT 1", 42) is None
+    assert answered_lastval(ClientStatement("SELECT 'lastval()'"), 42) is None
+    assert answered_lastval(ClientStatement("SELECT 1"), 42) is None
 
 
 # --- the plan -----------------------------------------------------------------------------------
@@ -293,9 +308,8 @@ def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]
 
     governed: list[str] = []
 
-    async def _govern(
-        sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None, parsed=None
-    ):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         governed.append(sql)
         writes = sql.upper().startswith("INSERT")
         return _Plan(

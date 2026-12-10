@@ -22,6 +22,7 @@ import ssl
 import threading
 from typing import Any, cast
 
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.minted import CallScope, CallTokenRefused, MintedTokenStore, hash_token
 from provisa.pgwire.server import ProvisaConnection, ProvisaHandler, ProvisaServer, log
 
@@ -59,7 +60,10 @@ class MintedTokenHandler(ProvisaHandler):
 
     def _process_query_stmts(self, ctx: Any, stmts: list[str]) -> None:
         try:
-            cast(CallScope, ctx.session.call_scope).check_all(stmts)
+            # REQ-913: each statement of the Query, read where the session is handed it
+            cast(CallScope, ctx.session.call_scope).check_all(
+                [ClientStatement(sql.strip()) for sql in stmts]
+            )
         except CallTokenRefused as exc:
             self._send_pg_error("ERROR", "42501", str(exc))
             ctx.mark_error()

@@ -64,10 +64,10 @@ def test_describe_is_handed_the_arrived_tree():
     """GetSchema's Describe reaches the pipeline with the statement's tree as written."""
     seen: dict[str, Any] = {}
 
-    async def _describe(sql, role_id, *, as_of=None, parsed=None):
+    async def _describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
-        seen["sql"], seen["parsed"] = sql, parsed
+        seen["sql"], seen["parsed"] = statement.text, statement.reading(statement.text)
         return _Described([("id", "INTEGER")], None)
 
     server = _server(MagicMock())
@@ -89,8 +89,8 @@ def test_execution_is_handed_the_arrived_tree():
     written."""
     seen: dict[str, Any] = {}
 
-    async def _govern(sql, role_id, state=None, *, deliver, as_of=None, parsed=None, **_kw):
-        seen["sql"], seen["parsed"] = sql, parsed
+    async def _govern(statement, role_id, state=None, *, deliver, as_of=None, **_kw):
+        seen["sql"], seen["parsed"] = statement.text, statement.reading(statement.text)
         raise PermissionError("stop at the pipeline entry")
 
     server = _server(MagicMock())
@@ -116,18 +116,17 @@ async def test_a_flight_statement_is_parsed_once_through_governance(reader):  # 
     async def _route(*args, **kwargs):
         raise _Routed(str(args[0]))
 
-    async def _governed(statement: str, parsed: Any) -> str:
+    async def _governed(statement: ClientStatement) -> str:
         with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
             with pytest.raises(_Routed) as routed:
                 await _pipeline.govern_batch_final_plan_with_fn(
-                    statement, "r", reader, deliver=None, parsed=parsed
+                    statement, "r", reader, deliver=None
                 )
         return routed.value.sql
 
-    await _governed(_READ, None)  # the modules' templates, read
+    await _governed(ClientStatement(_READ))  # the modules' templates, read
     with _statement_parses() as counts:
-        arrived = ClientStatement(_READ).reading(_READ)
-        governed = await _governed(_READ, arrived)
+        governed = await _governed(ClientStatement(_READ))
     assert '"orders"' in governed
     assert counts[_READ] == 1, dict(counts)
     assert sum(counts.values()) == 1, dict(counts)

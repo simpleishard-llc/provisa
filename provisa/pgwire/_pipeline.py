@@ -50,6 +50,7 @@ from provisa.pgwire.catalog_route import current_request as current_catalog_requ
 if TYPE_CHECKING:
     from provisa.compiler.directives import CacheHint
     from provisa.compiler.params import EntryStatement
+    from provisa.pgwire.client_statement import ClientStatement
     from provisa.compiler.pk_bounds import FilterBound, PkBound
     from provisa.executor.redirect import Delivery
     from provisa.transpiler.bind_style import BoundStatement
@@ -3329,7 +3330,8 @@ async def route_governed(
             table_ids=_table_ids,
             kept=KeptMutation(
                 # REQ-039: the write as admitted; the kept path reads its rows as a governed read.
-                statement=governed.memo.get("admitted_write") or governed_semantic,
+                # REQ-913: as its tree, the governed statement's where none was admitted apart.
+                statement=_kept_write(governed),
                 table_id=_written_table_id,
                 role_id=role_id,
                 params=embedded_params,
@@ -5547,6 +5549,14 @@ async def prepare_residency_and_check_cache(plan: _Plan, state: Any) -> QueryRes
     return None
 
 
+def _kept_write(governed: Any) -> Any:
+    """The write a Reversible environment keeps (REQ-1942), as its tree (REQ-913): the write as
+    admitted where governance admitted it apart (a write in a RETURNING CTE), else the governed
+    statement itself. Shared and read-only: the kept path reads it, never changes it."""
+    admitted = governed.memo.get("admitted_write")
+    return governed.tree if admitted is None else admitted
+
+
 async def _run_plan_terminal(plan: _Plan, state: Any) -> QueryResult:  # REQ-027, REQ-028
     from provisa.transpiler.router import Route
 
@@ -5914,8 +5924,11 @@ async def _run_statements(
     from provisa.core.statement_warnings import collecting_apart
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
+    from provisa.pgwire.client_statement import ClientStatement
+
     async def one(stmt: str, answered: bool) -> QueryResult:
-        cmd = await maybe_invoke_registered_function(stmt, role_id, state)
+        # REQ-913: each statement of the batch, read where the batch is split into them
+        cmd = await maybe_invoke_registered_function(ClientStatement(stmt), role_id, state)
         if cmd is not None:
             return cmd
         # Bound values are handed on only when the caller sent some: a statement sent without
@@ -6008,7 +6021,7 @@ async def govern_batch_final_plan(
 
 
 async def govern_batch_final_plan_with_fn(
-    sql: str,
+    statement: ClientStatement,
     role_id: str,
     state: Any | None = None,
     *,
@@ -6016,10 +6029,10 @@ async def govern_batch_final_plan_with_fn(
     serve_cached: bool = False,
     deliver: Delivery | None,
     as_of: str | None = None,
-    parsed: Callable[[], Any] | None = None,
 ) -> _Plan | QueryResult:
     """``govern_batch_final_plan`` with the registered-function check folded into the SAME
-    coroutine (REQ-1887). ``parsed``: see :func:`govern_batch_final_plan`.
+    coroutine (REQ-1887). ``statement``: the batch, read where it arrived (REQ-913): the check
+    reads its tree, and :func:`govern_batch_final_plan` is handed the reading of it as written.
 
     Matches pgwire's ``govern_pgwire_plan`` pattern (function-invocation check, then
     governance, in one dispatch) for the Flight SQL DIRECT route: a `SELECT fn(...)` ticket
@@ -6030,7 +6043,7 @@ async def govern_batch_final_plan_with_fn(
 
     if state is None:
         from provisa.api.app import state  # type: ignore[assignment]
-    fn_result = await maybe_invoke_registered_function(sql, role_id, state)
+    fn_result = await maybe_invoke_registered_function(statement, role_id, state)
     if fn_result is not None:
         if deliver is not None:
             # REQ-1194: a command's output is not a governed read the results store lands.
@@ -6039,14 +6052,14 @@ async def govern_batch_final_plan_with_fn(
             raise ValueError(COMMAND_NOT_REDIRECTED)
         return fn_result
     return await govern_batch_final_plan(
-        sql,
+        statement.text,
         role_id,
         state,
         session_vars=session_vars,
         serve_cached=serve_cached,
         deliver=deliver,
         as_of=as_of,
-        parsed=parsed,
+        parsed=statement.reading(statement.text),
     )
 
 
@@ -7478,19 +7491,19 @@ def _added(tree: Any, columns: Any, keys: list[Any]) -> bool:  # REQ-2167
 
 
 async def govern_pgwire_plan(  # REQ-028, REQ-266
-    sql: str,
+    statement: ClientStatement,
     role_id: str,
     params: list | None = None,
     wire_formats: list[int] | None = None,
     *,
     deliver: Delivery | None,
     as_of: str | None = None,
-    parsed: Callable[[], Any] | None = None,
 ) -> _Plan | QueryResult:
     """Govern a pgwire statement to its last-mile plan WITHOUT executing the ENGINE terminal.
 
-    ``parsed`` — the reading of the statement's tree as written where it arrived (REQ-913,
-    ``ClientStatement.reading``): see :func:`govern_statement`.
+    ``statement`` — the statement, read where it arrived (REQ-913): every step here reads its
+    tree, and the pipeline is handed the reading of its tree as written
+    (``ClientStatement.reading``, see :func:`govern_statement`), so its text is not parsed again.
 
     ``as_of`` — the session's time travel (``SET provisa.as_of`` / ``provisa.as_recorded``,
     REQ-2110), applied to the statement as a request's headers are on the HTTP transports.
@@ -7519,10 +7532,9 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     # surface is opted in for this deployment.
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
 
-    rewritten = rewrite_surface_operators(sql)
-    if rewritten != sql:
-        # REQ-913: the tree was read from the text before its operators were rewritten.
-        sql, parsed = rewritten, None
+    # REQ-913: a statement whose operators were rewritten is one this step wrote from the client's;
+    # it reaches the pipeline as its text (ClientStatement.written).
+    statement = rewrite_surface_operators(statement)
 
     # REQ-872: a bare SELECT of a registered tracked function routes to the shared executor
     # (its command admission there) instead of federation, unifying invocation across surfaces.
@@ -7532,19 +7544,19 @@ async def govern_pgwire_plan(  # REQ-028, REQ-266
     # A registered-function call's arguments are VALUES handed to the function executor, not SQL
     # sent to a source: detection reads each $N argument as its bound value (REQ-872). Everything
     # else is governed with its $N placeholders and the values bound (REQ-589).
-    fn_result = await maybe_invoke_registered_function(sql, role_id, _state, params)
+    fn_result = await maybe_invoke_registered_function(statement, role_id, _state, params)
     if fn_result is not None:
         return fn_result
 
     plan = await _govern_and_route(
-        sql,
+        statement.text,
         role_id,
         params=params,
         serve_cached=True,
         wire_formats=wire_formats,
         deliver=deliver,
         as_of=as_of,
-        parsed=parsed,
+        parsed=statement.reading(statement.text),
     )
     return await reporting_generated(plan, _state)  # REQ-2167
 
@@ -7598,28 +7610,27 @@ def _function_call_shape(name: str, state: Any) -> list[tuple[str, str]]:
 
 
 async def describe_pgwire_statement(  # REQ-589
-    sql: str,
+    statement: ClientStatement,
     role_id: str,
     *,
     as_of: str | None = None,
-    parsed: Callable[[], Any] | None = None,
 ) -> _Described:
-    """Govern *sql* and derive its result columns from registered metadata — nothing is routed,
-    executed or sent to a source. The Execute continues from the returned governed statement
-    (:func:`plan_pgwire_statement`), so the statement is governed exactly once. ``parsed``: the
-    reading of the statement's tree as written where it arrived (REQ-913): see
-    :func:`govern_statement`."""
+    """Govern ``statement`` and derive its result columns from registered metadata — nothing is
+    routed, executed or sent to a source. The Execute continues from the returned governed
+    statement (:func:`plan_pgwire_statement`), so the statement is governed exactly once.
+    ``statement``: read where it arrived (REQ-913): every step reads its tree, and the pipeline is
+    handed the reading of its tree as written (see :func:`govern_statement`)."""
     from provisa.api.app import state
     from provisa.pgwire.ext_surfaces import rewrite_surface_operators
     from provisa.pgwire.function_call import detect_sql_function_call
     from provisa.compiler.parameter_types import parameter_types
     from provisa.compiler.result_shape import derive_result_shape
 
-    rewritten = rewrite_surface_operators(sql)
-    if rewritten != sql:
-        # REQ-913: the tree was read from the text before its operators were rewritten.
-        sql, parsed = rewritten, None
-    call = detect_sql_function_call(sql, state, role_id)
+    # REQ-913: a statement whose operators were rewritten is one this step wrote from the client's;
+    # it reaches the pipeline as its text (ClientStatement.written).
+    statement = rewrite_surface_operators(statement)
+    sql = statement.text
+    call = detect_sql_function_call(statement, state, role_id)
     if call is not None:
         return _Described(_function_call_shape(call[0], state), None)
     from provisa.compiler import temp_tables
@@ -7631,7 +7642,7 @@ async def describe_pgwire_statement(  # REQ-589
 
     await _wake_before_governing(state)
     # REQ-2110: the session's time travel
-    governed = await govern_statement(sql, role_id, as_of=as_of, parsed=parsed)
+    governed = await govern_statement(sql, role_id, as_of=as_of, parsed=statement.reading(sql))
     # REQ-1882: the derivation parses and may annotate the statement (sqlglot); off-loaded like the
     # pipeline's other parse work (see _off_loop).
     shape = governed.memo.get("result_shape")
@@ -7711,7 +7722,10 @@ async def execute_pgwire_sql(sql: str, role_id: str) -> QueryResult:  # REQ-266,
         ValueError       – SQL parse / validation error
         RuntimeError     – routing / execution error
     """
-    res = await govern_pgwire_plan(sql, role_id, deliver=None)
+    from provisa.pgwire.client_statement import ClientStatement
+
+    # REQ-913: the caller's statement, read once where it enters
+    res = await govern_pgwire_plan(ClientStatement(sql), role_id, deliver=None)
     if isinstance(res, _Plan):
         return await _execute_plan(res)
     return res
