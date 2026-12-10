@@ -447,10 +447,9 @@ async def _org_roles(org_id: str) -> dict[str, dict]:  # REQ-1337
 
 
 async def org_env_capabilities(  # REQ-1573
-    identity: object,
+    identity: object,  # object-ok: AuthIdentity, or SimpleNamespace(user_id, roles) with claims
     org_id: str,
-    claims: list[str]
-    | None = None,  # object-ok: AuthIdentity or SimpleNamespace(user_id, roles) when claims override roles
+    claims: list[str] | None = None,
 ) -> set[str] | None:
     """The capabilities an ENVIRONMENT gate reads for ``identity`` in ``org_id``: judged by that
     org's own PROD role definitions (REQ-1266) -- never another org's, and never by the copy an
@@ -1735,16 +1734,14 @@ class AuthMiddleware:  # REQ-120, REQ-125, REQ-273
         # roles claim, so without this a DB-granted org role would never be enforced.
         identity.roles = _assignments_to_claims(assignments)
         # Rights follow the roles the request acts as: the ones it named (each checked as held
-        # above), or the default role when it named none -- never every role the user holds. A
-        # control-plane role the user holds stays in the set: the platform plane is separate, and
-        # its rights are read as before (platform_admin is the special case).
-        acting_ids = set(acting_set) if acting_set else {role}
+        # above), or the default role when it named none -- never every role the user holds.
+        # REQ-1602: a held control-plane role acts only when the request names it (or it is the
+        # default role, held alone). Named, it is kept off the data surfaces above (REQ-1327) but
+        # still acts on the platform plane; the filter over the assignments keeps it held.
+        named_control_plane = {r for r in requested_roles if _is_control_plane_role(r, _all_roles)}
+        acting_ids = (set(acting_set) if acting_set else {role}) | named_control_plane
         identity.acting_roles = _assignments_to_claims(
-            [
-                a
-                for a in assignments
-                if a.role_id in acting_ids or _is_control_plane_role(a.role_id, _all_roles)
-            ]
+            [a for a in assignments if a.role_id in acting_ids]
         )
 
         request.state.identity = identity
