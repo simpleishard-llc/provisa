@@ -60,6 +60,9 @@ def test_a_backup_platform_admin_comes_by_invitation_and_a_second_claim_is_refus
         "/admin/invites/",
         token=founder,
         org=root,  # issuing an invitation is an act in the org it invites into
+        # Conferring a platform right is the platform administrator's act, and a held
+        # control-plane role acts only when the request names it (REQ-2060).
+        role=_PLATFORM_ADMIN,
         body={"org_id": root, "role_id": _PLATFORM_ADMIN, "email": "backup@hq.test"},
     )
     assert status == 200, tenancy.said(server, "invite the backup", status, invite)
@@ -87,7 +90,7 @@ def test_a_backup_platform_admin_comes_by_invitation_and_a_second_claim_is_refus
     assert _PLATFORM_ADMIN in tenancy.roles_of(identity), identity
 
     # The second administrator can act: the same call the bystander was refused.
-    status, orgs = tenancy.call(server, "GET", "/admin/orgs/", token=backup)
+    status, orgs = tenancy.call(server, "GET", "/admin/orgs/", token=backup, role=_PLATFORM_ADMIN)
     assert status == 200, tenancy.said(server, "the backup lists orgs", status, orgs)
 
     # The invitation is spent: it makes no third administrator.
