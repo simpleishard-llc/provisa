@@ -631,12 +631,40 @@ export type FindingKind =
   // REQ-2385: a value ref whose column ref was dropped or moved.
   | "orphaned_value_ref";
 
-export interface GlossaryFinding {
-  kind: FindingKind;
+/** REQ-2141: two of a class's tables to declare the same entity, each end by its key. */
+export interface SameEntityPair {
+  source: string;
+  source_table_id: number;
+  source_column: string;
+  target: string;
+  target_table_id: number;
+  target_column: string;
+}
+
+/** An unlinked_tables finding's params: its tables, and what joins them all -- the relationships
+ * joining two of them that are not the same entity, to mark so, and a pair for each group of
+ * tables those leave apart, to declare. */
+export type UnlinkedTablesParams = {
+  tables: string;
+  table_ids: string;
+  relationships: string[];
+  pairs: SameEntityPair[];
+};
+
+interface FindingOf<K extends FindingKind, P> {
+  kind: K;
   code: string;
   message: string;
-  params: Record<string, string>;
+  params: P;
 }
+
+/** A finding whose params are the words its message names. */
+export type PlainFinding = FindingOf<
+  Exclude<FindingKind, "unlinked_tables">,
+  Record<string, string>
+>;
+
+export type GlossaryFinding = PlainFinding | FindingOf<"unlinked_tables", UnlinkedTablesParams>;
 
 export interface TermFindings {
   term_id: number;

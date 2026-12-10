@@ -15,13 +15,17 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "../../../test-utils/render";
 import type { GlossaryFinding } from "../../../api/glossary";
 import { TermToReview } from "../TermToReview";
-import { tableNames } from "../termFindings";
 
 const UNLINKED: GlossaryFinding = {
   kind: "unlinked_tables",
   code: "glossary.finding.unlinked_tables",
   message: "the class is grounded in tables that same-entity relationships do not all join",
-  params: { tables: "pg.public.customers, crm.public.contacts" },
+  params: {
+    tables: "pg.public.customers, crm.public.contacts",
+    table_ids: "3, 4",
+    relationships: [],
+    pairs: [],
+  },
 };
 const NO_DATA: GlossaryFinding = {
   kind: "no_data",
@@ -69,9 +73,5 @@ describe("a term's To review section", () => {
       "connected to no term that holds data",
     );
     expect(screen.queryByTestId("fix-same")).toBeNull();
-  });
-
-  it("finds an unlinked finding's tables on the Relationships page by their names", () => {
-    expect(tableNames(UNLINKED.params.tables)).toBe("customers contacts");
   });
 });

@@ -48,7 +48,7 @@ import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
-import { defaultFindDomains, tableNames, valueFindingFix } from "./termFindings";
+import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
 import { RelatedToFilter, RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import {
   linkedTermFilters,
@@ -892,18 +892,9 @@ export function GlossaryTab() {
                             };
                             switch (f.kind) {
                               case "unlinked_tables":
-                                // Same-entity relationships are declared on the Relationships page,
-                                // found there by the tables' names.
-                                return [
-                                  {
-                                    label: t("glossaryTab.findingFix_unlinked_tables"),
-                                    run: () =>
-                                      navigate(
-                                        `/relationships?search=${encodeURIComponent(tableNames(f.params.tables))}`,
-                                      ),
-                                    testId: "glossary-finding-fix-same-entity",
-                                  },
-                                ];
+                                // REQ-2141: one fix per relationship that joins the tables as
+                                // the same entity, existing or to declare (Relationships page).
+                                return unlinkedTablesFixes(f.params, navigate, t);
                               case "tag_wrong_kind":
                                 return canCurate
                                   ? f.params.tags.split(", ").map((tag) => ({

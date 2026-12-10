@@ -1051,7 +1051,7 @@ describe("GlossaryTab", () => {
             kind: "unlinked_tables",
             code: "glossary.finding.unlinked_tables",
             message: "unlinked",
-            params: { tables: "erp.public.orders, crm.public.deals" },
+            params: { tables: "", table_ids: "", relationships: ["orders-deals"], pairs: [] },
           },
           {
             kind: "tag_wrong_kind",
@@ -1073,8 +1073,8 @@ describe("GlossaryTab", () => {
     const chips = await screen.findByTestId("glossary-to-review");
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-0"));
-    fireEvent.click(screen.getByTestId("glossary-finding-fix-same-entity"));
-    expect(navigateTo).toHaveBeenCalledWith("/relationships?search=orders%20deals");
+    fireEvent.click(screen.getByTestId("glossary-finding-fix-mark-orders-deals")); // REQ-2141
+    expect(navigateTo).toHaveBeenCalledWith("/relationships?relationship=orders-deals&edit=1");
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-1"));
     fireEvent.click(screen.getByTestId("glossary-finding-fix-unmark-pii"));

@@ -9,12 +9,12 @@
 // permission from the copyright holder.
 
 import { useTranslation } from "react-i18next";
-import { Text, TextInput } from "@mantine/core";
+import { Checkbox, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import type { ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
 import { isCodeResolver, tableRef, type RelForm } from "./relationship-types";
-import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
+import { FormChecks, FormField, FormFooter, FormIdentifiers, FormLayout } from "../form/FormLayout";
 import { ResolverIncrementalFields } from "./ResolverIncrementalFields";
 
 interface AddRelationshipFormProps {
@@ -256,6 +256,22 @@ export function AddRelationshipForm({
                 </Text>
               </FormField>
             )}
+            {/* REQ-2141: as the detail's edit holds it; the server holds the rule and says
+                why when it refuses. */}
+            <FormChecks>
+              <FormField
+                size="short"
+                docs="ontology/#the-same-entity-in-several-tables"
+                help={t("relationshipRow.sameEntityHint")}
+              >
+                <Checkbox
+                  label={t("relationshipRow.sameEntity")}
+                  checked={form.sameEntity}
+                  onChange={(e) => setForm({ ...form, sameEntity: e.currentTarget.checked })}
+                  data-testid="rel-form-same-entity"
+                />
+              </FormField>
+            </FormChecks>
           </>
         )}
         <FormFooter
