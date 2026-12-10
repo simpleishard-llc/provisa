@@ -155,14 +155,30 @@ DROP TABLE busy;
 已有注册表的行通过 pgwire 写入，方式与其他任何 SQL 界面相同，经由同一个写入准入（`provisa/compiler/write_admission.py`）：
 
 1. **权利。** 角色持有 `write`。
-2. **授权。** 角色持有表上该操作的写入授权：`INSERT` 需要 `insert` 授权，`UPDATE` 需要 `update` 授权，`DELETE` 需要 `delete` 授权。`MERGE` 需要覆盖所有行的 `insert` 和 `update` 授权，`INSERT ... ON CONFLICT DO UPDATE` 需要覆盖所有行的 `update` 授权。
-3. **列。** 语句写入的每一列都是授权指定的列。授权预设的列归授权所有：语句不得提供它，授权的值（会话变量、字面量或写入时间）会被添加。
-4. **可触及的行。** 授权的 `rows` 谓词会被添加到 `UPDATE` 或 `DELETE` 的 `WHERE` 中。未声明 `rows` 的授权采用角色的行过滤器，即其读取所携带的同一谓词。
-5. **留下的行。** `INSERT` 写入的行，以及设置了授权 `check` 所读取的列的 `UPDATE` 的新值，会在向数据源发送任何内容之前对照 `check` 进行检查。未声明 `check` 的授权采用角色的行过滤器。
+2. **授权。** 角色在该表上持有针对该操作的写入限制：`INSERT` 需要 `insert` 授权，`UPDATE` 需要 `update` 授权，`DELETE` 需要 `delete` 授权。`MERGE` 需要对每一行的 `insert` 和 `update` 授权，`INSERT ... ON CONFLICT DO UPDATE` 需要对每一行的 `update` 授权。
+3. **列。** 语句写入的每一列都是授权所指名的列。授权预设的列由授权来设置：语句不得提供它，而授权的值（会话变量、字面量或写入时间）会被添加。
+4. **可触及的行。** 授权的 `rows` 谓词会被添加到 `UPDATE` 或 `DELETE` 的 `WHERE` 中。未声明 `rows` 的授权采用角色的行过滤器，即其读取所带的同一个谓词。
+5. **留下的行。** 在向数据源发送任何内容之前，会对照 `check` 检查 `INSERT` 的行，以及设置了授权 `check` 所读取列的 `UPDATE` 的新值。未声明 `check` 的授权采用角色的行过滤器。
 
 `TRUNCATE` 同样是数据写入，按其自身运行，绝不会被改写为 `DELETE`。它需要 `write` 权利、覆盖该表所有行的 `delete` 授权，以及支持删除的数据源。它一次清空一张表，授权限制了行的角色（`rows` 谓词，或授权未声明时采用的角色行过滤器）会被拒绝，因为 `TRUNCATE` 无法应用该谓词：请改用能应用它的 `DELETE`。
 
 无法判定的内容会被点名拒绝，而不是在存疑时放行（`INSERT … SELECT`、既非字面量也非绑定参数的值、读取语句未提供的列的过滤）。
+
+### lastval() 和序列函数 {: #lastval-and-sequence-functions }
+
+`lastval()` 返回**本 pgwire 会话**的某次 `INSERT` 使其数据源所生成的最后一个标识值或序列值。由 Provisa 而不是数据源来应答它：数据源连接是池化的，因此数据源自己的 `lastval` 会属于最后使用该连接的那个会话。在会话中尚未发生任何此类插入之前，`lastval()` 会抛出 PostgreSQL 自己的错误，SQLSTATE 55000 `lastval is not yet defined in this session`。该值在 `ROLLBACK` 之后仍然保留，与 PostgreSQL 相同。
+
+生成的列在插入运行时从数据源自己的目录中读取：在 PostgreSQL 上是标识列、serial 列（`pg_get_serial_sequence`）或其默认值调用 `nextval` 的列；在 MySQL 上是标记为 `AUTO_INCREMENT` 的列。随后插入会被改写为报告该值，客户端的行和命令标签不会因此改变：
+
+| 数据源类型 | 如何报告该值 | 哪个值 |
+| --- | --- | --- |
+| PostgreSQL（以及 CockroachDB、YugabyteDB、Greenplum：PostgreSQL 驱动） | 在客户端自己的 `RETURNING` 之后添加生成列的 `RETURNING`，并在发回的行中去除 | 最后一行的最后一个生成列，与 PostgreSQL 的 `lastval()` 相同 |
+| MySQL（以及 MariaDB、TiDB、SingleStore：MySQL 驱动） | 在该写入自己的连接上读取 `LAST_INSERT_ID()`，并在其之前置为 0，使别的语句留下的值绝不会被读到 | MySQL 自己的值：对于多行插入，是**第一**行的值 |
+| 任何其他数据源，以及通过其自己的 pgwire 服务器写入的数据源 | 无 | 在其插入之后 `lastval()` 仍保持未定义（55000） |
+
+为生成列提供了自己的值的行不会生成任何值，会话保留它原有的值。在 PostgreSQL 上，`INSERT … ON CONFLICT` 不会被改写：数据源会为随后被跳过或更新的行取一个值，而它返回的内容中看不出这一点，因此会话保留它原有的值。
+
+`nextval`、`currval` 和 `setval` 在每个数据源上都会被按名拒绝（Provisa 不为数据源的序列建模）。
 
 ### COPY
 
@@ -188,6 +204,23 @@ SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 和 DEAL
 
 ---
 
+## Polyfill {: #polyfills }
+
+PostgreSQL 客户端期望得到 PostgreSQL 的答案，而 pgwire 背后的大多数引擎并不是 PostgreSQL。当引擎缺少某个 PostgreSQL 功能，或以不同方式持有它时，Provisa 会提供它：这就是 polyfill。您的客户端看到的是 PostgreSQL 的行为，无需编写特定于引擎的 SQL。
+
+一个功能可以有读 polyfill、写 polyfill，或两者都有。
+
+- **读 polyfill。** Provisa 如何在引擎上计算该功能的值和操作并返回它们。例如，DuckDB 上的 `array_length` 以 DuckDB 自己的列表函数运行。
+- **写 polyfill。** 该功能的值如何到达引擎：在字面量、参数、谓词中，以及在 `INSERT` 和 `UPDATE` 中。
+
+polyfill 可以有限制，每条限制都是与 PostgreSQL 之间一个明确陈述的差异。Provisa 无法在某个引擎上 polyfill 的功能会被按名拒绝，您的客户端会收到网格为它规定的 SQLSTATE 和消息。
+
+[polyfill 页面](conformance/polyfill/index.md)包含该网格，每个引擎一页。每页列出该引擎上每个有 polyfill 或限制的功能，以及它的读 polyfill、写 polyfill 及其限制。引擎原生支持且没有差异的功能会被省略，并计入页面顶部的数量。这些页面由翻译器所读取的同一份网格生成，因此它们所打印的就是实际运行的内容。
+
+引擎下推到数据源的谓词，以及直接发送的单数据源读取，由该数据源按其自身的语义求值。来自数据源的差异不属于 polyfill 缺口。
+
+---
+
 ## 目录拦截 {: #catalog-intercept }
 
 对 `information_schema` 和 `pg_catalog` 的查询会在本地解答，无需往返 Trino。拦截层会按每个请求构建一个内存中的 DuckDB 数据库，并以该角色的编译上下文填充数据。
@@ -203,6 +236,22 @@ SET、BEGIN、COMMIT、ROLLBACK、SAVEPOINT、RELEASE、DISCARD、RESET 和 DEAL
 经由关联表的关系不会生成外键行。它是一条穿过关联表的边，而 `pg_constraint` 无法表达两跳，所以领域模型不会把它放进 `joins`，关联表以普通表的形式出现，带有指向两端的外键。SQL 客户端通过联接这张表来访问它；Cypher 客户端把它作为一个关系来遍历。
 
 `pg_index` 会就每个主键及 UNIQUE 约束填充一行（`indrelid` = 表 oid，`indkey` = 已排序的键值 attnum，`indisprimary`/`indisunique` 已设置）。通过 `pg_index.indkey` 而非 `pg_constraint` 解析键列的客户端——例如 DataGrip——会通过标准的 `pg_index` → `pg_attribute` 连接找出正确的列。
+
+**函数及其描述。** `pg_proc` 列出 PostgreSQL 17 在 `pg_catalog` 和 `information_schema` 中提供的每个函数，`pg_description` 保存 PostgreSQL 对每个函数自己的描述。浏览函数或询问某个函数签名的客户端会得到 PostgreSQL 的答案。`pg_get_function_arguments`、`pg_get_function_identity_arguments`、`pg_get_function_result`、`pg_get_function_arg_default`、`pg_get_function_sqlbody` 和 `pg_get_functiondef` 会像 PostgreSQL 17 那样写出所提供的函数，`to_regproc`、`to_regprocedure` 和 `obj_description` 可以找到它：
+
+```sql
+SELECT pg_get_function_arguments('pg_catalog.lpad(text,integer,text)'::regprocedure),
+       obj_description('pg_catalog.lpad(text,integer,text)'::regprocedure, 'pg_proc');
+```
+
+**数据源的枚举类型。** PostgreSQL 数据源中声明的枚举类型是目录的一个类型。它在 `pg_type` 中以类别 `E` 列出，其标签是 `pg_enum` 的行，按声明顺序排列，其架构在 `pg_namespace` 中。按 oid 解析某列类型的客户端会按名称找到该枚举。`'mood'::regtype` 可解析它，`enum_in` 像 PostgreSQL 一样读取它的某个标签。模型加载时会从每个 PostgreSQL 数据源读取枚举：
+
+```sql
+SELECT t.typname, e.enumlabel
+FROM pg_type t JOIN pg_enum e ON e.enumtypid = t.oid
+WHERE t.typcategory = 'E'
+ORDER BY t.typname, e.enumsortorder;
+```
 
 以下标量表达式也会被拦截：
 
@@ -261,7 +310,7 @@ jdbc:postgresql://<host>:<PROVISA_PGWIRE_PORT>/provisa?user=<role_id>&password=<
 
 ## 注意事项与限制 {: #caveats-and-constraints }
 
-**仅限 SQL。** pgwire 监听器只解析和执行 SQL，不接受 GraphQL 或 Cypher 字符串。向现有表写入数据时，由角色的权限、列授权和行过滤器决定是否准入；参见[数据写入](#data-writes-insert-update-delete-merge-copy-from-stdin)。
+**仅限 SQL。** pgwire 监听器只解析和执行 SQL，不接受 GraphQL 或 Cypher 字符串。向现有表写入数据时，由角色的权限、写入限制和行过滤器决定是否准入；参见[数据写入](#data-writes-insert-update-delete-merge-copy-from-stdin)。
 
 **不支持定义。** 无论角色持有什么，`CREATE`、`ALTER` 和 `DROP` 都会以 SQLSTATE 0A000 被拒绝，会话自己的临时表除外；参见[临时表](#temporary-tables)。`TRUNCATE` 是数据写入。
 
@@ -275,4 +324,4 @@ jdbc:postgresql://<host>:<PROVISA_PGWIRE_PORT>/provisa?user=<role_id>&password=<
 
 **DECLARE SCROLL 会缓冲整个结果。** `SCROLL` 游标会把它从引擎拉取的每一行累积到 Python 堆中，以便按需提供 `FETCH BACKWARD`、`ABSOLUTE`、`FIRST` 和 `LAST`。面对大结果，这意味着只要游标处于打开状态，整个结果就驻留在内存中。仅向前的流式传输请使用默认的 `NO SCROLL`。
 
-**`pg_stat_activity`、`pg_stat_user_tables`、`pg_extension`、`pg_enum`、`pg_attrdef`、`pg_proc`。** 这些表存在于目录层中，但属于空的桩 (stub)。查询它们的监控工具将收到零行结果，而非错误。（`pg_index` 已有数据填充；参见"目录拦截"一节。）
+**`pg_stat_user_tables`、`pg_extension`。** 这些表存在于目录层中，但属于空的桩 (stub)。查询它们的监控工具将收到零行结果，而非错误。（`pg_index`、`pg_proc`、`pg_enum`、`pg_attrdef` 和 `pg_stat_activity` 已有数据填充；参见"目录拦截"一节。）
