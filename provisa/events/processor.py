@@ -56,6 +56,12 @@ def _forced_payload(pending: list[dict]) -> dict | None:
     return None
 
 
+def poll_job_id(node: str, org_id: str) -> str:
+    """The scheduler id of ``node``'s poll job in ``org_id``'s event loop (REQ-1266: one org's
+    job never clobbers another's)."""
+    return f"poll:{node}:org_{org_id}"
+
+
 class OwnershipLost(Exception):
     """REQ-959: raised inside the commit transaction when the ownership CAS fails — a peer reclaimed
     this node's work (deadline/heartbeat) mid-flight. Aborts the commit so no ripple double-commits;
@@ -243,8 +249,6 @@ class TableProcessor(ABC):
 
         from provisa.core.request_context import reset_current_org, set_current_org
 
-        suffix = f":org_{org_id}"
-
         async def _fire() -> None:
             tok = set_current_org(org_id)
             try:
@@ -255,7 +259,7 @@ class TableProcessor(ABC):
         scheduler.add_job(
             _fire,
             trigger=IntervalTrigger(seconds=seconds, jitter=jitter),
-            id=f"poll:{self.node}{suffix}",
+            id=poll_job_id(self.node, org_id),
             replace_existing=True,
         )
 
