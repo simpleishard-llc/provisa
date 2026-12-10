@@ -32,6 +32,26 @@ Ein Fremdschlüssel funktioniert ebenso. Jede Spalte der Mehrseite einer deklari
 
 Provisa platziert Schlüsselreferenzen allein durch Ableitung, sobald eine Tabelle synchronisiert wird, sich eine Beziehung ändert oder sich die Klasse einer Tabelle ändert. Eine Schlüsselspalte können Sie nicht von Hand verschieben, und die Ablehnung nennt die Spalte, ihre Tabelle und ihre Klasse. Verankern Sie eine Tabelle in einem anderen Begriff, folgen ihre Schlüssel sofort.
 
+### Bezeichnerspalten, die eine Klasse beansprucht {: #identifier-columns-a-class-claims }
+
+Eine Spalte mit dem Bezeichner-Tag benennt eine Instanz, ohne ein deklarierter Schlüssel zu sein. `pets.name` ist so eine Spalte: Der Name eines Haustiers identifiziert ein Haustier, auch wenn zwei Haustiere ihn teilen können. Ist eine getaggte Spalte weder Schlüssel noch Fremdschlüssel, darf jede Klasse sie beanspruchen, aus jeder Tabelle.
+
+Wo sie landet, entscheidet, was sie ist. In einer der eigenen Tabellen der Klasse ist die beanspruchte Spalte ein Bezeichner der Klasse. In jeder anderen Tabelle ist sie ein Verweis auf die Klasse: `visits.pet_name`, beansprucht von `pet`, sagt, um welches Haustier es bei einem Besuch geht. Das Bearbeitungsformular beschriftet jede als **Bezeichner** oder **Bezeichner-Verweis**.
+
+Um eine zu beanspruchen, öffnen Sie die Klasse im Bearbeitungsformular und wählen sie unter **Bezeichnerspalten beanspruchen**, das nur mit Bezeichner getaggte Spalten anbietet. **Zu Begriff verschieben** neben einer Bezeichnerspalte bietet nur Klassen an. Eine ungetaggte Wertspalte auf eine Klasse zu verschieben wird abgelehnt, mit Nennung der Klasse und ihrer Tabellen.
+
+Entfernen Sie das Bezeichner-Tag, verlässt die Spalte die Klasse. Eine Eigenschaft kann sie dann aufnehmen.
+
+### Bezeichnerspalten, die eine Klasse beansprucht
+
+Eine Spalte mit dem Bezeichner-Tag benennt eine Instanz, ohne ein deklarierter Schlüssel zu sein. `pets.name` ist so eine Spalte: Der Name eines Haustiers identifiziert ein Haustier, auch wenn zwei Haustiere ihn teilen können. Ist eine getaggte Spalte weder Schlüssel noch Fremdschlüssel, darf jede Klasse sie beanspruchen, aus jeder Tabelle.
+
+Wo sie landet, entscheidet, was sie ist. In einer der eigenen Tabellen der Klasse ist die beanspruchte Spalte ein Bezeichner der Klasse. In jeder anderen Tabelle ist sie ein Verweis auf die Klasse: `visits.pet_name`, beansprucht von `pet`, sagt, um welches Haustier es bei einem Besuch geht. Das Bearbeitungsformular beschriftet jede als **Bezeichner** oder **Bezeichner-Verweis**.
+
+Um eine zu beanspruchen, öffnen Sie die Klasse im Bearbeitungsformular und wählen sie unter **Bezeichnerspalten beanspruchen**, das nur mit Bezeichner getaggte Spalten anbietet. **Zu Begriff verschieben** neben einer Bezeichnerspalte bietet nur Klassen an. Eine ungetaggte Wertspalte auf eine Klasse zu verschieben wird abgelehnt, mit Nennung der Klasse und ihrer Tabellen.
+
+Entfernen Sie das Bezeichner-Tag, verlässt die Spalte die Klasse. Eine Eigenschaft kann sie dann aufnehmen.
+
 ### Dieselbe Entität in mehreren Tabellen {: #the-same-entity-in-several-tables }
 
 Instanzen aus verschiedenen Tabellen sind standardmäßig verschieden. Provisa leitet dieselbe Entität automatisch für jede Beziehung ab, die eins zu eins, direkt und von der Art Identität ist, an beiden Enden in derselben Klasse verankert ist und über einen Schlüssel jeder Tabelle verbindet. Sie bestätigen die Art; die Dieselbe-Entität-Aussage folgt daraus.
@@ -51,6 +71,20 @@ Eine Entität ist standardmäßig **offen**: Die Zeilen jeder Quelle können ein
 Eine Verankerung übernimmt eine Rolle: Name, Kennung, Surrogat oder Attribut. Eine Kennungsverankerung erhält zusätzlich eine Art, etwa `lei` oder `email_address`. Werte einer Art stimmen quellenübergreifend exakt überein. Wählen Sie eine bekannte Art, oder geben Sie eine neue ein, um sie anzulegen. Eine Integer-Spalte akzeptiert nur eine numerische Code-Art.
 
 Eine Spalte, die ein Fremdschlüssel auf die eigene Hub-Zeile der Entität ist, erhält keine Rolle. Die Entitätsseite listet sie als Verweis auf, über die Beziehung, die den Schlüssel trägt.
+
+### Alias-Spalten
+
+Eine Alias-Verankerung enthält weitere Namen des Namens in derselben Zeile. Jeder Alias wird nach den Namensregeln der Entität normalisiert und wie ein Name abgeglichen.
+
+- Eine Spalte mit Text-Arrays wird als Liste gelesen: Jedes Element ist ein Alias.
+- Eine Textspalte nimmt ein optionales Trennzeichen. Jeder Wert wird an genau diesem Text geteilt, jedes Stück wird getrimmt, und leere Stücke entfallen. Ohne Trennzeichen ist jeder Wert ein Alias.
+
+### Alias-Spalten {: #alias-columns }
+
+Eine Alias-Verankerung enthält weitere Namen des Namens in derselben Zeile. Jeder Alias wird nach den Namensregeln der Entität normalisiert und wie ein Name abgeglichen.
+
+- Eine Spalte mit Text-Arrays wird als Liste gelesen: Jedes Element ist ein Alias.
+- Eine Textspalte nimmt ein optionales Trennzeichen. Jeder Wert wird an genau diesem Text geteilt, jedes Stück wird getrimmt, und leere Stücke entfallen. Ohne Trennzeichen ist jeder Wert ein Alias.
 
 ### Entitätseinstellungen {: #entity-settings }
 
@@ -407,7 +441,7 @@ Beziehungskanten werden nur veröffentlicht, wenn beide Endbegriffe veröffentli
 
 ### Einen Begriff vom Export ausschließen {: #excluding-a-term-from-export }
 
-Manche Spalten tragen Technik, etwa ETL-Batch-Kennungen, Zeilenversionen und Ingestions-Zeitstempel. Ein aus einer solchen Spalte abgeleiteter Begriff kann eine zutreffende Definition haben und trotzdem kein Fachvokabular sein. Die Einstellung **Vom Metadaten-Export ausschließen** hält den Begriff und alle auf ihm endenden Beziehungskanten aus den Katalogen zurück, in die Provisa veröffentlicht. Die Spalten selbst werden weiterhin als Assets exportiert.
+Manche Spalten tragen Pipeline-Buchhaltung, etwa ETL-Batch-Kennungen, Zeilenversionen und Ingestions-Zeitstempel. Ein aus einer solchen Spalte abgeleiteter Begriff kann eine zutreffende Definition haben und trotzdem kein Fachvokabular sein. Die Einstellung **Vom Metadaten-Export ausschließen** hält den Begriff und alle auf ihm endenden Beziehungskanten aus den Katalogen zurück, in die Provisa veröffentlicht. Die Spalten selbst werden weiterhin als Assets exportiert.
 
 Entscheidend ist, ob der Fachbereich das Wort verwendet. Eine ETL-Batch-Kennung hat eine klare Bedeutung, die für Engineers in die Ontologie gehört, aber nicht in einen Fachkatalog neben `customer` und `revenue`.
 
@@ -429,7 +463,7 @@ Freigeben, Außerdienststellen und Binden eines Begriffs ändern jeweils, was Da
 
 - **Benennen** Sie den Begriff um, um seinen Wortlaut zu ändern, ohne seine Spalten zu verschieben. Der Name eines Begriffs muss in jeder seiner Domänen eindeutig sein; das Anlegen oder Umbenennen eines Begriffs wird nur abgelehnt, wenn ein anderer Begriff mit demselben Namen bereits zu einer seiner Domänen gehört. Zwei Begriffe dürfen denselben Namen tragen, wenn sie zu verschiedenen Domänen gehören.
 - **Fügen Sie eine Definition hinzu**, indem Sie eine eintippen, oder klicken Sie auf die KI-Entwurfsschaltfläche, um einen Ausgangspunkt zu erzeugen. Der Assistent erhält die Beschreibung und den Typ jeder gebundenen Spalte, den Namen und die Beschreibung ihrer Tabelle und einige Beispielwerte, die unter Ihrer Rolle über den gesteuerten Pfad gelesen werden, mit angewendeten Maskierungen und Schwärzungen und keinen für eine sensible Spalte. Er erhält außerdem die Definitionen verwandter Begriffe, die eine haben. Der Entwurf definiert das Geschäftskonzept, nicht die Spalte, und wird erst gespeichert, wenn Sie das Formular speichern. Kann die Tabelle einer gebundenen Spalte nicht für Beispiele gelesen werden, weil ihre Quelle nicht erreichbar ist oder Ihre Rolle sie nicht lesen darf, entwirft der Assistent ohne die Beispiele dieser Tabelle und nennt die Tabellen, die keine geliefert haben.
-- **Beanspruchen Sie Spalten**, um Spalten von anderen Begriffen auf diesen zu verschieben, oder wählen Sie **Zu Begriff verschieben** neben einer seiner eigenen Spalten. Jede Spalte gehört zu einem Begriff. Schlüsselspalten folgen ihrer Klasse und können nicht verschoben werden.
+- **Beanspruchen Sie Spalten**, um Spalten von anderen Begriffen auf diesen zu verschieben, oder wählen Sie **Zu Begriff verschieben** neben einer seiner eigenen Spalten. Jede Spalte gehört zu einem Begriff. Schlüsselspalten folgen ihrer Klasse und können nicht verschoben werden. Eine Klasse beansprucht stattdessen mit Bezeichner getaggte Spalten, unter **Bezeichnerspalten beanspruchen**, wie [Bezeichnerspalten, die eine Klasse beansprucht](#identifier-columns-a-class-claims) beschreibt.
 - **Verankern Sie Tabellen** in einer Klasse, oder entfernen Sie sie.
 - **Markieren Sie PII** an einer Eigenschaft.
 - **Fügen Sie eine Beziehung hinzu** und wählen Sie ihren Typ. Ändern Sie den Typ einer bestehenden Kante an Ort und Stelle, statt sie zu löschen und neu hinzuzufügen.
