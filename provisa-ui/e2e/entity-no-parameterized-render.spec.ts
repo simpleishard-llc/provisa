@@ -52,7 +52,8 @@ const DETAIL = {
   groundings: [],
   hidden_groundings: 0,
   kinds: [],
-  aliases: [],
+  // A typed alias opens the Aliases fold, where the alias table pickers sit.
+  aliases: [{ alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null }],
   alias_lists: [],
   exclusions: [],
 };
@@ -124,15 +125,25 @@ for (const width of [1280, 1900]) {
     await page.getByTestId("entity-edit-party").click();
     const canonical = page.getByTestId("entity-edit-alias-list-canonical");
     await canonical.scrollIntoViewIfNeeded();
-    await canonical.click();
-    const listbox = page.locator(`#${await canonical.getAttribute("aria-controls")}`);
-    const options = await listbox.getByRole("option").allTextContents();
-    expect(served, "the catalog was read").not.toBeNull();
+    await expect
+      .poll(() => served, { message: "the catalog was read", timeout: 60_000 })
+      .not.toBeNull();
     const table = served!;
-    // The served table's columns are offered; its parameterized copy's, in the same domain, none.
-    const column = table.columns[0].columnName;
-    expect(options).toContain(`${table.domainId}.${table.tableName}.${column}`);
-    expect(options.filter((o) => o.startsWith(`${table.domainId}.${PARAMETERIZED}.`))).toEqual([]);
+    // The picker offers a shared number of options; a search narrows them. The served table's
+    // columns are offered; its parameterized copy's, in the same domain, none.
+    const listbox = async (search: string) => {
+      await canonical.fill(search);
+      return page.locator(`#${await canonical.getAttribute("aria-controls")}`);
+    };
+    const offered = `${table.domainId}.${table.tableName}.${table.columns[0].columnName}`;
+    await expect(
+      (await listbox(`${table.domainId}.${table.tableName}.`)).getByRole("option", {
+        name: offered,
+        exact: true,
+      }),
+    ).toHaveCount(1);
+    const copy = await listbox(`${table.domainId}.${PARAMETERIZED}.`);
+    await expect(copy.getByRole("option")).toHaveCount(0);
     if (SHOTS) await page.screenshot({ path: `${SHOTS}/entity-edit-alias-picker-${width}.png` });
     await testInfo.attach(`entity-edit-alias-picker-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
