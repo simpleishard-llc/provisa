@@ -232,3 +232,32 @@ def test_a_class_table_never_stands_in_for_the_registered_table_of_its_name():
     for tables in ([registered, klass], [klass, registered]):
         state = SimpleNamespace(tables=tables)
         assert _registrations(state, [288, class_table_id(11)]) == {"animal_breed": registered}
+
+
+def test_a_class_table_never_hides_the_parameters_of_the_registered_table_of_its_name():
+    """The remote ``animal_breed`` takes a required ``name`` argument (REQ-1986). Read through the
+    ``animal breed`` Class, its parameters were the Class row's -- none -- so the remote was called
+    without it and refused (graph-counts 500, ui-e2e-core 2026-12-10)."""
+    from provisa.api.data.materialization import _parameter_tables
+    from provisa.compiler.ontology_classes import class_table_id
+
+    name = {
+        "column_name": "name",
+        "native_filter_type": "graphql_arg",
+        "native_filter_required": True,
+    }
+    registered = {
+        "id": 288,
+        "source_id": "graphql-demo",
+        "table_name": "animal_breed",
+        "columns": [{"column_name": "species", "native_filter_type": None}, name],
+    }
+    klass = {
+        "id": class_table_id(11),
+        "source_id": "__derived__",
+        "table_name": "animal_breed",
+        "columns": [{"column_name": "species", "native_filter_type": None}],
+    }
+    for tables in ([registered, klass], [klass, registered]):
+        state = SimpleNamespace(tables=tables, source_types={"graphql-demo": "graphql_remote"})
+        assert _parameter_tables(state, [288, class_table_id(11)]) == {"animal_breed": [name]}
