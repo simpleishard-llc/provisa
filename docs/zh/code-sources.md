@@ -1,10 +1,4 @@
-=== "Docstring"
-
-
-
-=== "SDK"
-
-    # Code Resolvers
+# Code Resolvers
 
 用 Python、Node、Go 或 Rust 编写的业务逻辑。
 

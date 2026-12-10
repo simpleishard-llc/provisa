@@ -1,10 +1,4 @@
-=== "Docstring"
-
-    
-
-=== "SDK"
-
-    # Resolvers של קוד
+# Resolvers של קוד
 
 לוגיקה עסקית ב-Python, Node, Go או Rust.
 
