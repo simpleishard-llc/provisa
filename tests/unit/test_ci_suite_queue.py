@@ -88,8 +88,9 @@ def test_the_dispatchers_choices_reach_the_lanes():
     assert secrets == {name: f"${{{{ secrets.{name} }}}}" for name in declared}
     # 78: the four M365_* of the microsoft_365 lane (cf4435301e) in, the three standing FABRIC_*
     # out now that each run makes its own workspace (25f7cfe1a6); 81: the three GWS_* of the
-    # on-demand google_workspace lane (REQ-2280); 82: PROVISA_SAP_SANDBOX_API_KEY.
-    assert len(declared) == 82
+    # on-demand google_workspace lane (REQ-2280); 82: PROVISA_SAP_SANDBOX_API_KEY;
+    # 81: PROVISA_E2E_PURVIEW_ENDPOINT out, no real-service Purview testing in any lane (REQ-2119).
+    assert len(declared) == 81
 
 
 def _pipelines_without_pipefail(script: str) -> list[str]:
