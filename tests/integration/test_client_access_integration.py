@@ -151,6 +151,10 @@ def _make_app_state_with_orders():
         }
     }
     state.masking_rules = {}
+    # No commands: a bare MagicMock answers every root field as a tracked function, which the
+    # GraphQL endpoint routes as a command (REQ-205) and refuses as unknown.
+    state.tracked_functions = {}
+    state.tracked_webhooks = {}
     state.source_types = {"test-pg": "postgresql"}
     state.source_dialects = {"test-pg": "postgres"}
     from provisa.executor.result import QueryResult

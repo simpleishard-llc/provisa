@@ -201,11 +201,12 @@ async def test_republishing_lands_the_same_catalog_state(published):
     (again,) = (await client.post("/admin/syncing/publish")).json()["entries"]
     assert again["ok"], refused(again)
     # Entities are upserted and counted on every publish; a term assignment is counted when it
-    # is added, so the second publish, finding all six in place, adds none.
+    # is added, so the second publish, finding all seven in place, adds none.
     # REQ-2141 TABLE PROPOSALS: order on orders and its key orders.id; customer, the Class the
     # keyed customers table proposes, on customers, its key customers.id, the foreign key
-    # orders.customer_id and the name customers.name (REQ-1387) -- six assignments.
-    assert first["published"]["term_assignment"] == 6
+    # orders.customer_id and the name customers.name (REQ-1387); REQ-2141 DERIVED BY LINEAGE
+    # (amended 2026-12-08): order on order_totals.id, traced from orders.id -- seven assignments.
+    assert first["published"]["term_assignment"] == 7
     assert again["published"] == {
         k: v for k, v in first["published"].items() if k != "term_assignment"
     }
@@ -241,15 +242,18 @@ async def test_provisa_assigns_its_terms_as_semantic_assignments_it_sourced(publ
     columns whose refs it holds, each an AtlasGlossarySemanticAssignment whose source is Provisa.
     REQ-2141 TABLE PROPOSALS, KEYS ON THE CLASS: the keyed customers table proposes the customer
     Class, which holds its key customers.id and the foreign key orders.customer_id; REQ-1387
-    (amended 2026-12-01) folds the name customers.name onto it too."""
+    (amended 2026-12-01) folds the name customers.name onto it too. REQ-2141 DERIVED BY LINEAGE
+    (amended 2026-12-08): the view column order_totals.id, traced from orders.id, is a ref to the
+    order Class."""
     orders = await _entity("provisa_table", ORDERS)
     orders_id = await _entity("provisa_column", f"{_ORDERS}.id@{CLUSTER}")
+    totals_id = await _entity("provisa_column", f"{_TOTALS}.id@{CLUSTER}")
     customer_id = await _entity("provisa_column", f"{_ORDERS}.customer_id@{CLUSTER}")
     customers_id = await _entity("provisa_column", f"{SOURCE}.{SCHEMA}.customers.id@{CLUSTER}")
     customers_name = await _entity("provisa_column", f"{SOURCE}.{SCHEMA}.customers.name@{CLUSTER}")
     customers = await _entity("provisa_table", CUSTOMERS)
     for term, entities in (
-        (CLASS_TERM, [orders, orders_id]),
+        (CLASS_TERM, [orders, orders_id, totals_id]),
         (GLOSSARY_TERM, [customers, customers_id, customer_id, customers_name]),
     ):
         found = await _entity("AtlasGlossaryTerm", f"{term}@{_glossary_qn(ORG)}")

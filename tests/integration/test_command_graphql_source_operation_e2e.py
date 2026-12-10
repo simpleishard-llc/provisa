@@ -41,6 +41,10 @@ _RUN = uuid.uuid4().hex[:8]
 _SOURCE = f"gql-cmd-{_RUN}"
 _DOMAIN = f"gql_cmd_{_RUN}"
 _URL = f"https://gql-cmd-{_RUN}.example.com/graphql"
+# Command names are org-wide: the default config's parameterized table animal_breed is already a
+# function of that name, so each command this run saves is named for the run.
+_BREED_CMD = f"animal_breed_{_RUN}"
+_KEEPER_CMD = f"keeper_{_RUN}"
 
 
 @strawberry.type
@@ -108,7 +112,7 @@ async def client():
                 assert resp.status_code == 200, resp.text
                 yield c
                 # A derived table goes with its function (REQ-1986): the commands first.
-                for name in ("keeper", "animal_breed"):
+                for name in (_KEEPER_CMD, _BREED_CMD):
                     gone = await c.delete(f"/admin/actions/functions/{name}")
                     assert gone.status_code == 200, gone.text
                 from tests.helpers import retire_tables_of_source
@@ -153,15 +157,15 @@ async def test_the_form_offers_the_read_it_saves(client):
 
 
 async def test_a_read_whose_plain_list_is_unregistered_is_refused_by_name(client):
-    resp = await client.post("/admin/actions/functions", json=_form("animal_breed", "animal_breed"))
+    resp = await client.post("/admin/actions/functions", json=_form(_BREED_CMD, "animal_breed"))
     assert resp.status_code == 422, resp.text
     assert resp.json()["code"] == "functions.plain_list_unregistered", resp.text
 
 
 async def test_a_read_with_no_plain_list_saves(client):
-    resp = await client.post("/admin/actions/functions", json=_form("keeper", "keeper"))
+    resp = await client.post("/admin/actions/functions", json=_form(_KEEPER_CMD, "keeper"))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": "keeper"}
+    assert resp.json() == {"success": True, "name": _KEEPER_CMD}
 
 
 async def test_a_read_whose_plain_list_is_registered_saves(client):
@@ -179,6 +183,6 @@ async def test_a_read_whose_plain_list_is_registered_saves(client):
     assert reg.status_code == 200, reg.text
     assert "errors" not in reg.json(), reg.text
     assert reg.json()["data"]["registerTable"]["success"], reg.text
-    resp = await client.post("/admin/actions/functions", json=_form("animal_breed", "animal_breed"))
+    resp = await client.post("/admin/actions/functions", json=_form(_BREED_CMD, "animal_breed"))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": "animal_breed"}
+    assert resp.json() == {"success": True, "name": _BREED_CMD}
