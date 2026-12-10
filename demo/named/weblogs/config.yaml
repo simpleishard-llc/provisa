@@ -345,12 +345,15 @@ views:
 # choice, REQ-1387). Two derived terms are left undefined on purpose, so the Ontology
 # page shows them as Draft: raw (a log record's own line) and query (which joins the access log's
 # query string and the database log's query id -- two meanings for a curator to split). A log
-# record's key (file, line offset, entry) is its log table's Class, not terms of its own, and a
-# keyed view's Class is named for the view (slowest page). A view that carries columns of the
-# tables it reads proposes no term of its own (REQ-2141, DERIVED BY LINEAGE): each carried column
-# (view_slowest_pages.page_status, view_requests_with_db_errors.error) is a ref of the term its
-# source column grounds (access log status, db log message), and a column it computes (page_ms,
-# duration_ms) grounds no term. The abstract terms below the derived ones are the shop's
+# record's key (file, line offset, entry) is its log table's Class, not terms of its own. A view
+# whose key is carried through from its source is a grain of its own and proposes its Class, named
+# for the view (slowest page; REQ-2141, A KEYED VIEW PROPOSES ITS CLASS). Otherwise a view that
+# carries columns of the tables it reads proposes no term of its own (REQ-2141, DERIVED BY
+# LINEAGE): each carried column (view_slowest_pages.page_status,
+# view_requests_with_db_errors.error) is a ref of the term its source column grounds (access log
+# status, db log message), and a column it computes (page_ms, duration_ms, and a grouped view's
+# measures such as server_errors and views) grounds no term. The abstract terms below the derived
+# ones are the shop's
 # ontology, grounded in the derived terms by their edges: down from a broader term to the narrower
 # terms that are a kind, a part or a valid value of it, and across a synonym, never across RELATED_TO
 # or DERIVED_FROM (REQ-1387). A server error, a slow page and an abandoned interest are each a row a
@@ -487,11 +490,6 @@ glossary_terms:
   definition: When a log record was read into Provisa.
   domains:
   - shop
-- name: last error at
-  approve: true
-  definition: When a customer was last served a server error.
-  domains:
-  - shop
 - name: line number
   approve: true
   definition: The position of a log record among those its database session wrote.
@@ -531,11 +529,6 @@ glossary_terms:
 - name: order status
   approve: true
   definition: 'Where an order stands: placed, paid, shipped, delivered or cancelled.'
-  domains:
-  - shop
-- name: orders
-  approve: true
-  definition: How many orders a customer has placed.
   domains:
   - shop
 - name: p95 ms
@@ -618,14 +611,6 @@ glossary_terms:
   edges:
   - to: web request
     rel_type: PART_OF
-- name: server errors
-  approve: true
-  definition: How many server errors (HTTP 5xx) a customer was served.
-  domains:
-  - shop
-  edges:
-  - to: server error
-    rel_type: DERIVED_FROM
 - name: session
   approve: true
   definition: The database session, one connection's lifetime, that a log record belongs to.
@@ -690,14 +675,6 @@ glossary_terms:
   - shop
   edges:
   - to: web request
-    rel_type: PART_OF
-- name: views
-  approve: true
-  definition: How many times a product's page was viewed.
-  domains:
-  - shop
-  edges:
-  - to: customer journey
     rel_type: PART_OF
 - name: vxid
   approve: true
@@ -784,8 +761,6 @@ glossary_terms:
   edges:
   - to: customer journey
     rel_type: PART_OF
-  - to: views
-    rel_type: RELATED_TO
   - to: product
     rel_type: RELATED_TO
 relationships:

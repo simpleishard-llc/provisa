@@ -52,6 +52,10 @@ _TABLES = (
     # REQ-1159: a term's domains include those of the commands whose output columns it means.
     "tracked_functions",
     "tracked_webhooks",
+    # REQ-2141: a column traces by lineage through a statement command's write (the edges the
+    # model build recorded) and through a reported OpenLineage job's column copy.
+    "lineage_edges",
+    "openlineage_run_datasets",
     "profiler_classifications",
     "rls_rules",
     "roles",
