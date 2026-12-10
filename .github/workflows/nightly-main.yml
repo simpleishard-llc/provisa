@@ -65,3 +65,112 @@ jobs:
         run: |
           set -euo pipefail
           python3 scripts/release_gate.py --nightly-dispatch --version "$VERSION"
+
+  # The unit coverage map (scripts/ci/unit_coverage_map.py): which unit test files execute a line of
+  # each provisa source file, for focused tests to pick the tests a change can break (selecting by
+  # static imports picks almost every unit test). tests/unit runs once with coverage per test
+  # (--cov-context=test) in the Unit shards (unit-tests.yml's split, -n auto as there), on the
+  # night's commit; a dispatch from another branch builds the map there. Unit Tests itself is
+  # unchanged: its pass/fail is not this job's.
+  coverage-map-plan:
+    name: "coverage map: plan the shards"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Times from the last green Unit Tests run on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow unit-tests.yml --branch main --status success --limit 1 --json databaseId -q '.[0].databaseId')
+          [ -n "$run" ] || { echo "::error::no successful Unit Tests run on main to take the times from"; exit 1; }
+          echo "times from run $run"
+          gh run download "$run" -R "$GITHUB_REPOSITORY" --pattern 'unit-junit-*' --dir junit
+          python3 scripts/ci/unit_shard.py timings unit-seconds.json junit/*/unit-junit.xml
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: coverage-map-unit-seconds
+          path: unit-seconds.json
+          if-no-files-found: error
+
+  coverage-map-shard:
+    name: "coverage map: tests/unit ${{ matrix.shard }}/${{ strategy.job-total }}"
+    needs: coverage-map-plan
+    runs-on: ubuntu-latest
+    # Per-test contexts slow a shard's twelve minutes of tests about twofold.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4, 5, 6, 7]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: ./.github/actions/setup-python
+        with:
+          client: "true"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .nvmrc
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: coverage-map-unit-seconds
+
+      # A failing test fails the shard by name; the lines it ran still go into the map (next step).
+      - name: Run unit tests with coverage per test
+        env:
+          PYTHONPATH: scripts/ci
+          PROVISA_UNIT_SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
+          PROVISA_UNIT_SECONDS: ${{ github.workspace }}/unit-seconds.json
+        run: >-
+          uv run pytest -p unit_shard tests/unit -q -n auto --timeout=300 -o faulthandler_timeout=300
+          --cov=provisa --cov-context=test --cov-report=
+
+      - name: This shard's part of the map
+        if: ${{ !cancelled() }}
+        run: uv run python scripts/ci/unit_coverage_map.py shard .coverage coverage-map-part.json
+
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: coverage-map-part-${{ matrix.shard }}
+          path: coverage-map-part.json
+          if-no-files-found: error
+
+  coverage-map:
+    name: "coverage map: publish unit-coverage-map"
+    needs: coverage-map-shard
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: coverage-map-part-*
+          path: parts
+
+      - name: Merge the shards' parts at this commit
+        env:
+          SHA: ${{ github.sha }}
+        run: python3 scripts/ci/unit_coverage_map.py merge "$SHA" unit-coverage-map.json parts/*/coverage-map-part.json
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unit-coverage-map
+          path: unit-coverage-map.json
+          if-no-files-found: error
