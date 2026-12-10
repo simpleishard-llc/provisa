@@ -1,0 +1,151 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Data fabric: sovereignty, hybrid placement and cost — Provisa</title>
+  <meta name="description" content="One model across on-prem and cloud clusters: data and compute stay in their jurisdiction, each workload runs where it serves best, and you set what drives the bill." />
+  <link rel="icon" type="image/svg+xml" href="../favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="../styles.css" />
+  <link rel="canonical" href="https://provisa.dev/why/data-fabric" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav" id="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="/" aria-label="Provisa home">
+        <svg class="brand-mark" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#1F2933" />
+          <g transform="translate(48,66) scale(4.0)">
+            <rect x="30" y="18" width="15" height="64" rx="7" fill="#ffffff" />
+            <circle cx="52" cy="35" r="22" fill="#ffffff" />
+            <circle cx="52" cy="34" r="10.5" fill="#1F2933" />
+            <circle cx="52" cy="34" r="4.5" fill="#10B981" />
+          </g>
+        </svg>
+        <span class="brand-word">Provisa</span>
+        <span class="brand-tag">Preview</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/#use-cases">Use cases</a>
+        <a href="/demos">Demos</a>
+        <a href="/works-with">Works with</a>
+        <a href="/docs">Docs</a>
+        <a class="nav-cta" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <div class="container">
+      <div class="doc-head">
+        <p class="crumb"><a href="/">Provisa</a> <span>/</span> <span>Data fabric</span></p>
+        <h1>One data fabric, on-prem, in the cloud, or both.</h1>
+        <p class="lead">
+          Provisa turns the sources, engines and clusters you already run into one vendor-neutral data fabric.
+          One model describes all of it, so you decide where each piece of data lives and where each workload runs.
+          The rules follow the model to every place it runs.
+        </p>
+      </div>
+
+      <div class="doc-body">
+        <h2 id="sovereignty">Sovereignty: data and compute stay in their jurisdiction</h2>
+        <p>
+          You run one model across clusters in as many regions as you need. Each table has a home region.
+          The home region builds its replica, so raw rows are copied out of their jurisdiction only where you
+          say they may go.
+        </p>
+        <p>
+          Readers in other regions get only the rows their rules allow. When a read needs data that the home
+          region cannot serve, the read is refused. Provisa never routes it somewhere else to get an answer.
+          Every audit record names the region that answered, so you can show a regulator where each result
+          came from.
+        </p>
+        <p>
+          Provisa installs on your own infrastructure and makes no call home. The org egress rule governs every
+          outbound connection it makes. The meaning of your data lives in the model you own. A vendor catalog
+          or warehouse does not hold it, so leaving a provider is configuration: you re-point the tables and
+          the queries keep working.
+        </p>
+
+        <h2 id="hybrid">Hybrid: each workload where it serves best</h2>
+        <p>
+          Some workloads belong next to an on-prem system of record. Others belong on a cloud warehouse, or on
+          an embedded engine beside the application. You place each one on the grounds that matter to you:
+          performance, cost, security and sovereignty.
+        </p>
+        <p>
+          The placement can change as those needs change. One model sits over every cluster and engine, so the
+          rules stay the same everywhere. A masking rule written once applies to the same column on-prem and in
+          the cloud, and a consumer sees the same tables wherever its query runs.
+        </p>
+
+        <h2 id="cost">Cost: you set what drives the bill</h2>
+        <p>
+          Provisa lets you optimize cost with settings you control. It shows you where each query runs and what
+          it reads, and the choice stays yours.
+        </p>
+        <ul>
+          <li>Compute runs where the data is. A query against one region's tables runs in that region.</li>
+          <li>Raw data crosses a region once, to build a replica. Later reads use the replica.</li>
+          <li>You pick the cheapest engine that serves each workload, from an embedded engine to a warehouse.</li>
+          <li>Caching and replicas keep repeat reads off the expensive engine.</li>
+          <li>Switching cost stays low. Changing an engine or a provider is a change to the model, and no query is rewritten.</li>
+        </ul>
+      </div>
+
+      <div class="doc-next">
+        <a class="more" href="/why/no-lock-in">Our position on lock-in</a>
+        <a class="more" href="/why/environments#deploy">Kubernetes, Helm and Terraform</a>
+        <a class="more" href="/#download">Download Provisa</a>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 512 512" width="24" height="24" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#1F2933" />
+          <g transform="translate(48,66) scale(4.0)">
+            <rect x="30" y="18" width="15" height="64" rx="7" fill="#ffffff" />
+            <circle cx="52" cy="35" r="22" fill="#ffffff" />
+            <circle cx="52" cy="34" r="10.5" fill="#1F2933" />
+            <circle cx="52" cy="34" r="4.5" fill="#10B981" />
+          </g>
+        </svg>
+        <span class="brand-word">Provisa</span>
+      </div>
+      <p class="footer-note">Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. Federation, metrics, ontology and governance come from that model. Nothing to keep in sync. Business Source License 1.1. Non-production use (including evaluation) is free forever, for any size organization. Production use is also free for organizations that, together with their affiliates, have under 100 employees and contractors and under $1M in annual revenue, budget, or expenditures; others need a <a href="mailto:license@provisa.dev">commercial license</a> for production use.</p>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/why/one-model">One model</a>
+        <a href="/why/interfaces">Interfaces</a>
+        <a href="/why/governance">Governance</a>
+        <a href="/why/sources">Sources</a>
+        <a href="/why/materialized-views">Materialized views</a>
+        <a href="/why/catalog">Catalog</a>
+        <a href="/why/no-lock-in">No lock-in</a>
+        <a href="/why/environments">Environments</a>
+        <a href="/how-it-works">How it works</a>
+        <a href="/architecture-faq">Architecture FAQ</a>
+        <a href="/why/data-mesh">Data mesh</a>
+        <a href="/why/ai">Data for AI</a>
+        <a href="/why/ontology">Ontology</a>
+        <a href="/why/glossary-that-grounds">Glossary that grounds</a>
+        <a href="/vs/starburst">With Starburst</a>
+        <a href="/vs/denodo">With Denodo</a>
+        <a href="/vs/hasura">Coming from Hasura</a>
+        <a href="/docs">Docs</a>
+        <a href="/register">Register (free license)</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="mailto:support@provisa.dev">Support</a>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

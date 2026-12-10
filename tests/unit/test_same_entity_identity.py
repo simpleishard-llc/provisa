@@ -380,4 +380,16 @@ async def test_the_unlinked_tables_finding_leaves_a_parameterized_table_out(
         assert finding["params"] == {
             "tables": "sales.crm_customers, sales.customers",
             "table_ids": f"{ids['crm_customers']}, {ids['customers']}",
+            "relationships": [],
+            # the pair to declare names neither the parameterized table nor its key
+            "pairs": [
+                {
+                    "source": "sales.crm_customers",
+                    "source_table_id": ids["crm_customers"],
+                    "source_column": "id",
+                    "target": "sales.customers",
+                    "target_table_id": ids["customers"],
+                    "target_column": "id",
+                }
+            ],
         }

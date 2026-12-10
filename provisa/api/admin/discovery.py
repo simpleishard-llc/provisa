@@ -208,8 +208,10 @@ class RunScope(BaseModel):  # REQ-413
     either_way: bool = False
 
     def key_values(self) -> KeyValueOverlap | None:
-        """Key value overlap as asked: refused without semantics, whose pairs it measures, and
-        refused unless its settings are given exactly when it is chosen."""
+        """Key value overlap as asked, refused unless its settings are given exactly when it is
+        chosen. With Semantic it measures the pairs Semantic scores past its cutoff; without it, the
+        key match is the run's only test and every candidate pair is measured (REQ-413, amended
+        2026-12-10)."""
         given = (self.measure_cutoff, self.sample_size, self.contained_at, self.shared_ceiling)
         if KEY_VALUES not in self.kinds:
             if any(v is not None for v in given):
@@ -219,12 +221,6 @@ class RunScope(BaseModel):  # REQ-413
                     "Key value overlap's settings are given only with Key value overlap",
                 )
             return None
-        if "semantics" not in self.kinds:
-            raise ApiError(
-                400,
-                "discovery.key_values_needs_semantics",
-                "Key value overlap measures the pairs Semantic proposes: choose Semantic with it",
-            )
         if (
             self.measure_cutoff is None
             or self.sample_size is None

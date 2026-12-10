@@ -622,6 +622,10 @@ type Memberships = { dataProduct?: ProductRef }[] | null;
 const productsOf = (rows: Memberships | undefined): NonNullable<ProductRef>[] =>
   (rows ?? []).flatMap((m) => (m.dataProduct ? [m.dataProduct] : []));
 
+/** ``rows`` without the parameterized tables (REQ-1986). */
+const unparameterized = <T extends Parameters>(rows: T[] | null | undefined): T[] =>
+  (rows ?? []).filter((g) => !parameterized(g).parameterized);
+
 /** A table a term or a relationship reaches, named, with its products and its parameters. */
 type ReachedTable = Parameters & {
   id: number;
@@ -824,9 +828,10 @@ function termNodes(b: Builder, terms: TermRow[]) {
       role: termRole({ table_count: (t.tables ?? []).length, ref_count: t.refCount }),
       // For the side panel only; a proposal with none has nothing said there.
       ...(t.definition ? { definition: t.definition } : {}),
-      // REQ-2130/2141: a class whose tables are not all declared one entity: a curation gap.
+      // REQ-2130/2141: a class whose tables are not all declared one entity: a curation gap; a
+      // parameterized table (REQ-1986) is no part of it, as in the unlinked_tables finding.
       ...(t.identityGap
-        ? { unlinkedTables: (t.tables ?? []).map((g) => catalogTableName(g)) }
+        ? { unlinkedTables: unparameterized(t.tables).map((g) => catalogTableName(g)) }
         : {}),
       // REQ-2281 (amended 2026-12-03): a term with an entity block is badged with its kind.
       ...(t.entityKind ? { entity: t.entityKind } : {}),

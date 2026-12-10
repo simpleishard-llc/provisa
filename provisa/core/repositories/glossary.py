@@ -883,6 +883,32 @@ async def lineage_terms(conn: "Connection", table_id: int) -> dict[str, int]:
     return out
 
 
+async def own_grain(conn: "Connection", table_id: int) -> bool:
+    """REQ-2141 (amended 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS): whether ``table_id`` is
+    keyed (:func:`table_key`) by columns carried through from its source by lineage
+    (:func:`provisa.core.column_lineage.traced_columns`) that are not the whole key of the one
+    table they trace to: a grain of its own (view_slowest_pages, one row per access_log
+    request_id), which proposes its Class even when its columns trace. A view keyed by its
+    source's key is that source's grain and joins its Class (dim_pet the "pet" of pets); a key
+    carried from an entity's hub is that entity's."""
+    key = await table_key(conn, table_id)
+    if not key:
+        return False
+    traced = await traced_columns(conn, table_id)
+    if not key <= set(traced):
+        return False
+    traces = [traced[c] for c in key]
+    if any(t.hub_of is not None for t in traces):
+        return False
+    read = {t.table_id for t in traces}
+    if len(read) == 1:
+        [source] = read
+        assert source is not None  # a trace names a table or a hub
+        if {t.column for t in traces} == await table_key(conn, source):
+            return False
+    return True
+
+
 async def _unclassed_keyed(conn: "Connection", concept: str, domain: str) -> set[int]:
     """The keyed tables of ``concept`` in ``domain`` with no Class term: each derives the
     concept's draft Class on its own sync (REQ-2141)."""
@@ -930,12 +956,18 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     # before its source proposed "customer region" for its own id column); a curated one is not
     # proposed by the table (TABLE PROPOSALS: a proposal is a grounding on a term no one has
     # curated), so the table joins it (the weblogs config's "slowest page").
-    if await lineage_terms(conn, table_id) and (
-        held is None
-        or (
-            not await _term_table_ids(conn, held) - {table_id}
-            and not await _term_curated(conn, held)
+    # REQ-2141 (amended 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS): a view of its own grain
+    # (:func:`own_grain`) proposes its Class all the same (view_slowest_pages "slowest page").
+    if (
+        await lineage_terms(conn, table_id)
+        and (
+            held is None
+            or (
+                not await _term_table_ids(conn, held) - {table_id}
+                and not await _term_curated(conn, held)
+            )
         )
+        and not await own_grain(conn, table_id)
     ):
         return None
     if held is None:
@@ -1170,11 +1202,14 @@ async def _sync_refs(
         # it grounds is withdrawn and settles with the refs it leaves. A Class another table
         # grounds too (its concept's, which it joined) stays, and so does a curated term it
         # joined (TABLE PROPOSALS: a grounding on a curated term is no proposal).
+        # REQ-2141 (amended 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS): but a view of its own
+        # grain (:func:`own_grain`) keeps the Class it proposed.
         held_class = await _class_term_of(conn, table_id)
         if (
             held_class is not None
             and await _derived_here_only(conn, table_id, held_class)
             and not await _term_curated(conn, held_class)
+            and not await own_grain(conn, table_id)
         ):
             await conn.execute_core(
                 update(registered_tables)

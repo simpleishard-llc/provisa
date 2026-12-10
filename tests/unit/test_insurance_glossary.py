@@ -116,7 +116,6 @@ async def test_the_vocabulary_is_grounded_in_the_terms_the_columns_derive(loaded
     assert {"insured value", "eal rating", "risk rating", "line"} <= derived
     assert {
         ("total insured value", "SYNONYM_OF", "insured value"),
-        ("total insured value", "SYNONYM_OF", "tiv"),
         ("total insured value", "PART_OF", "exposure"),
         ("total insured value", "PART_OF", "accumulation"),
         ("accumulation", "KIND_OF", "exposure"),

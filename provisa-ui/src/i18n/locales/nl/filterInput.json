@@ -2,6 +2,6 @@
   "filterInput": {
     "filter": "Filteren",
     "clear": "Wissen",
-    "syntaxHint": "Gebruikt de zoeksyntaxis van Google: elk woord moet overeenkomen; typ or (het Engelse woord, letterlijk) tussen alternatieven; -woord sluit uit; \"aanhalingstekens\" houden een zinsdeel bij elkaar."
+    "syntaxHint": "Gebruikt de zoeksyntaxis van Google: elk woord moet overeenkomen; typ or (het Engelse woord, letterlijk) tussen alternatieven; -woord sluit uit; (…) groepeert items en -(…) sluit een groep uit; \"aanhalingstekens\" houden een zinsdeel bij elkaar."
   }
 }

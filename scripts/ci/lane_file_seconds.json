@@ -45,6 +45,7 @@
   "tests/integration/test_boot_keeps_matching_replicas_e2e.py": 120.0,
   "tests/integration/test_bootstrap_claimant_data_plane.py": 1.5,
   "tests/integration/test_bootstrap_status.py": 5.0,
+  "tests/integration/test_branded_code_at_save.py": 60.0,
   "tests/integration/test_built_in_source_reseed.py": 115.4,
   "tests/integration/test_builtin_code_recorded_before_registration.py": 45.0,
   "tests/integration/test_cache_store.py": 1.5,

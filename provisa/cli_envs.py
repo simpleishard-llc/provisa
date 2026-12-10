@@ -27,12 +27,14 @@ THE CONTRACT WITH A SCRIPT is the exit code and ``--json``:
   pipeline that read a pending approval as success would report a release that has not happened.
 """
 
-# Requirements: REQ-1496, REQ-1498, REQ-1504, REQ-1506, REQ-1541, REQ-1543, REQ-1548, REQ-1942
+# Requirements: REQ-1496, REQ-1498, REQ-1504, REQ-1506, REQ-1541, REQ-1543, REQ-1548, REQ-1942,
+# REQ-2298
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import Any
 from urllib.parse import quote, urlencode
@@ -239,6 +241,38 @@ def _cmd_delete(args: argparse.Namespace) -> int:
         print(json.dumps(result))
     else:
         print(f"Deleted {args.env}")
+    return 0
+
+
+_CONNECTION_FLAGS = ("host", "port", "database", "username", "path")
+
+
+def _cmd_bind(args: argparse.Namespace) -> int:
+    """`provisa env bind` -- set one source's binding in an environment (REQ-2298): its connection
+    copied again from the parent, none, or one of the environment's own. The route is the one a
+    bind made in the UI takes, so whether the bind is allowed is the server's to say (REQ-1942).
+
+    The password is never an argument (an argument is visible to every process on the host): it is
+    read from the environment variable ``--password-env`` names."""
+    body: dict[str, Any] = {"binding": args.binding}
+    for flag in _CONNECTION_FLAGS:
+        value = getattr(args, flag)
+        if value is not None:
+            body[flag] = value
+    if args.password_env is not None:
+        password = os.environ.get(args.password_env)
+        if not password:
+            print(
+                f"refused: the environment variable {args.password_env} is not set", file=sys.stderr
+            )
+            return REFUSED
+        body["password"] = password
+    path = f"{_env_path(args, args.env, 'sources')}/{quote(args.source, safe='')}/binding"
+    result = _call(args, "PUT", path, body)
+    if args.json:
+        print(json.dumps(result))
+    else:
+        print(f"Bound {result['source']} in {args.env}: {result['binding']}")
     return 0
 
 
@@ -450,6 +484,35 @@ def register(sub) -> None:
     delete.add_argument("--delete-branch", action="store_true", help="Also delete its branch")
     delete.add_argument(
         "--delete-remote-branch", action="store_true", help="Also delete its branch on the remote"
+    )
+
+    bind = _command(
+        env_sub,
+        "bind",
+        _cmd_bind,
+        "Bind one of an environment's sources",
+        env="Environment whose source is bound",
+    )
+    bind.add_argument("--source", required=True, help="Source to bind")
+    bind.add_argument(
+        "--binding",
+        required=True,
+        choices=["own", "copied", "unbound"],
+        help="A connection of the environment's own (given by the flags below), the parent's "
+        "connection copied again, or none",
+    )
+    bind.add_argument("--host", default=None, help="Host of the environment's own connection")
+    bind.add_argument(
+        "--port", type=int, default=None, help="Port of the environment's own connection"
+    )
+    bind.add_argument("--database", default=None, help="Database of its own connection")
+    bind.add_argument("--username", default=None, help="User of its own connection")
+    bind.add_argument("--path", default=None, help="File path of its own connection")
+    bind.add_argument(
+        "--password-env",
+        default=None,
+        metavar="VAR",
+        help="The environment variable holding its own connection's password",
     )
 
     diff = _command(

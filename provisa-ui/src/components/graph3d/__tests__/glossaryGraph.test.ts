@@ -115,6 +115,24 @@ describe("the Ontology View's terms", () => {
     expect(node("term:2")?.unlinkedTables).toBeUndefined();
   });
 
+  it("leaves a parameterized table out of a class's unlinked tables, as the finding does", () => {
+    // REQ-2130/2141: a parameterized table (REQ-1986) is never joined as the same entity, so the
+    // unlinked_tables finding does not list it; the graph badge names what the finding names.
+    const tables = [
+      { id: 10, tableName: "customers", domainId: "sales" },
+      { id: 11, tableName: "contacts", domainId: "crm" },
+      {
+        id: 12,
+        tableName: "customers_on",
+        domainId: "sales",
+        tableColumns: [{ columnKey: "12:as_of", parameterOpaque: true }],
+      },
+    ];
+    const g = glossaryGraph([term(1, "Customer", { tables, identityGap: true })], []);
+    const node = g.nodes.find((n) => n.id === "term:1");
+    expect(node?.unlinkedTables).toEqual(["sales.customers", "crm.contacts"]);
+  });
+
   it("carries a term's grounding on its node, and none for a term that reaches no data", () => {
     expect(node(G, "term:1")?.grounding).toBe("grounded");
     expect(node(G, "term:4")?.grounding).toBeUndefined();

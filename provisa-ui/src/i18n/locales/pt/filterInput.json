@@ -2,6 +2,6 @@
   "filterInput": {
     "filter": "Filtrar",
     "clear": "Limpar",
-    "syntaxHint": "Usa a sintaxe de pesquisa do Google: cada palavra deve corresponder; digite or (a palavra inglesa, como está) entre alternativas; -palavra exclui; as \"aspas\" mantêm uma frase junta."
+    "syntaxHint": "Usa a sintaxe de pesquisa do Google: cada palavra deve corresponder; digite or (a palavra inglesa, como está) entre alternativas; -palavra exclui; (…) agrupa itens e -(…) exclui um grupo; as \"aspas\" mantêm uma frase junta."
   }
 }

@@ -54,8 +54,16 @@ from provisa.discovery.direction import (
 )
 from provisa.discovery.measure import Measurer, governed_reader
 from provisa.discovery.proposals import BELOW_THRESHOLD, Recorded, rejected_unpaired
-from provisa.discovery.runner import Control, KeyValues, Rescore, Tally, execute
-from provisa.discovery.windows import Plan, bound, plan
+from provisa.discovery.runner import (
+    Control,
+    KeyValues,
+    Rescore,
+    Tally,
+    execute,
+    judged,
+    unnamed,
+)
+from provisa.discovery.windows import Plan, bound, plan, table_pairs
 from provisa.profiler.classifications import org_kinds_on
 
 if TYPE_CHECKING:
@@ -482,6 +490,38 @@ def _key_values(
     return KeyValues(measurer.all, spec.key_values.cutoff, only="semantics" not in spec.kinds)
 
 
+#: Why a pair of a run whose only test is the key match is listed: no model names a pair there,
+#: so every candidate pair is one (REQ-413, amended 2026-12-10).
+KEY_MATCH_ONLY = "a candidate pair of a run whose only test is the key match"
+
+
+async def key_match_only(
+    source: list[TableFacts],
+    target: list[TableFacts] | None,
+    key_values: KeyValues,
+    threshold: float,
+    returned: Callable[[Tally, list[Proposal]], Awaitable[None]],
+) -> tuple[Tally, list[Proposal]]:
+    """A run where the key match is the only test (REQ-413, amended 2026-12-10, KEY VALUE OVERLAP
+    ONLY PAST THE THRESHOLD): no model or Jev scores a pair, so every candidate pair (each two
+    compared columns of each table pair, :func:`provisa.discovery.windows.table_pairs`) is
+    measured, and its key match is its Score; a pair whose key match falls under the cutoff is
+    ruled out. No model names a pair, so two surrogate ids whose values only coincide are marked
+    a likely coincidence. ``returned`` is told after each table pair is measured."""
+    assert key_values.only
+    pairs = table_pairs(source, target)
+    tally = Tally(total=0, threshold=threshold, table_pairs=len(pairs))
+    proposals: list[Proposal] = []
+    for pair in pairs:
+        candidates = [
+            unnamed((pair.source.table_id, a.name), (pair.target.table_id, b.name), KEY_MATCH_ONLY)
+            for a, b in pair.column_pairs()
+        ]
+        proposals.extend(await judged([], [], key_values, None, tally, candidates))
+        await returned(tally, proposals)
+    return tally, proposals
+
+
 #: Every proposal a run has read so far, to be kept with it.
 RecordSink = Callable[[list[Recorded]], Awaitable[None]]
 
@@ -581,7 +621,9 @@ async def perform(
         )
         return outcome
 
-    def report(tally: Tally | None, outcome: Outcome) -> dict[str, Any]:
+    def report(
+        tally: Tally | None, outcome: Outcome, key_match: Tally | None = None
+    ) -> dict[str, Any]:
         out: dict[str, Any] = {
             "suggestions": len(outcome.kept),
             "removed": outcome.removed.as_dict(),
@@ -619,6 +661,13 @@ async def perform(
         if spec.key_values is not None:
             # REQ-413 (amended 2026-11-16): the run's summary states Key value overlap's settings.
             out["key_values"] = spec.key_values.as_dict()
+        if key_match is not None:
+            # REQ-413 (amended 2026-12-10): a key-match-only run's pairs, each measured.
+            out["key_values"].update(
+                table_pairs=key_match.table_pairs,
+                measured=key_match.measured,
+                admitted=key_match.admitted,
+            )
         if model is not None:
             out["model"] = model.describe()
         return out
@@ -636,7 +685,25 @@ async def perform(
     )
     await progress(latest)
     if model is None:
-        return report(None, outcome)
+        # REQ-413 (amended 2026-12-10): with no model asked, the key match is the only test.
+        only = _key_values(state, spec, tables, known)
+        if only is None:
+            return report(None, outcome)
+
+        async def measured(tally: Tally, proposals: list[Proposal]) -> None:
+            nonlocal outcome
+            outcome = await settled(proposals, tally.left_out)
+            await progress(report(None, outcome, tally))
+
+        tally, _ = await key_match_only(
+            prepared.source,
+            prepared.target,
+            only,
+            spec.threshold,
+            measured,
+        )
+        # ``measured`` settled every pair; with no table pair, the outcome above stands.
+        return report(None, outcome, tally)
 
     class _Control(Control):
         async def stop_asked(self) -> bool:

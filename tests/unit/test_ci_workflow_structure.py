@@ -2890,6 +2890,48 @@ def test_the_map_run_refuses_a_coverage_core_other_than_the_c_tracer():
     assert "the data lock is dropped only for the C tracer" in ran.stderr
 
 
+def test_the_map_run_scales_every_timeout_by_four_so_a_timeout_still_names_a_hang(tmp_path):
+    (tmp_path / "test_limits.py").write_text(
+        "import time, pytest\n"
+        "@pytest.mark.timeout(1)\n"
+        "def test_mark_crossed_once_passes():\n"
+        "    time.sleep(2)\n"
+        "@pytest.mark.timeout(1)\n"
+        "def test_mark_hang_still_fails():\n"
+        "    time.sleep(8)\n"
+        "def test_option_crossed_once_passes():\n"
+        "    time.sleep(2)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("COVERAGE_CORE", "PYTEST_ADDOPTS")}
+    env["PYTHONPATH"] = str(REPO / "scripts" / "ci")
+    ran = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "coverage_map_plugin",
+            "-p",
+            "no:cacheprovider",
+            "--timeout=1",
+            "-o",
+            "faulthandler_timeout=0",
+            "-q",
+            "-rA",
+            str(tmp_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=tmp_path,
+    )
+    out = ran.stdout
+    assert "PASSED test_limits.py::test_mark_crossed_once_passes" in out, out
+    assert "PASSED test_limits.py::test_option_crossed_once_passes" in out, out
+    assert "FAILED test_limits.py::test_mark_hang_still_fails" in out and "Timeout" in out, out
+
+
 def test_the_unit_tests_run_takes_no_coverage():
     unit = _workflow_jobs("unit-tests.yml")
     run = _step_running(unit["shard"]["steps"], "pytest")["run"]

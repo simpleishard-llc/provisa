@@ -14,7 +14,7 @@
 import { describe, expect, it, vi } from "vitest";
 import type { TFunction } from "i18next";
 import i18n from "../../../i18n";
-import type { GlossaryFinding } from "../../../api/glossary";
+import type { PlainFinding } from "../../../api/glossary";
 import { bindGlossaryTermValue, unbindGlossaryTermValue } from "../../../api/glossary";
 import { valueFindingFix } from "../termFindings";
 
@@ -27,7 +27,7 @@ vi.mock("../../../api/glossary", async (importOriginal) => ({
 const t = i18n.t.bind(i18n) as TFunction;
 const act = async (fn: () => Promise<void>) => fn();
 
-const finding = (kind: GlossaryFinding["kind"], code: string, value: string): GlossaryFinding => ({
+const finding = (kind: PlainFinding["kind"], code: string, value: string): PlainFinding => ({
   kind,
   code,
   message: kind,

@@ -2,6 +2,6 @@
   "filterInput": {
     "filter": "Filtra",
     "clear": "Cancella",
-    "syntaxHint": "Usa la sintassi di ricerca di Google: ogni parola deve corrispondere; scrivi or (la parola inglese, così com'è) tra le alternative; -parola esclude; le \"virgolette\" tengono unita una frase."
+    "syntaxHint": "Usa la sintassi di ricerca di Google: ogni parola deve corrispondere; scrivi or (la parola inglese, così com'è) tra le alternative; -parola esclude; (…) raggruppa gli elementi e -(…) esclude un gruppo; le \"virgolette\" tengono unita una frase."
   }
 }

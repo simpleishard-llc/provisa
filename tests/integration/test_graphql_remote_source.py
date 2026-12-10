@@ -338,7 +338,8 @@ def _github(request: httpx.Request) -> httpx.Response:
         "nodes": [{"title": "First issue", "number": 1}],
         "pageInfo": {"hasNextPage": False, "endCursor": None},
     }
-    return httpx.Response(200, json={"data": {"repository": {"issues": page}}})
+    root = "repository" if "repository" in query else "viewer"
+    return httpx.Response(200, json={"data": {root: {"issues": page}}})
 
 
 class TestGitHubBrandedSource:
@@ -421,6 +422,9 @@ class TestGitHubBrandedSource:
 
     @respx.mock
     async def test_registering_a_table_fits_it_to_the_token_and_survives_a_reload(self, client):
+        """The table is the plain list gh__viewer_issues: a read requiring a parameter
+        (gh__repository_issues) that returns the type a plain list returns has no table of its
+        own (REQ-1986, ONE FIELD) and is registered as a command once its plain list is."""
         respx.post(GITHUB_URL).mock(side_effect=_github)
         await _gql(
             client,
@@ -432,7 +436,7 @@ class TestGitHubBrandedSource:
                 client,
                 f'mutation {{ registerTable(input: {{ sourceId: "{_GITHUB_SOURCE}", '
                 f'domainId: "{_GITHUB_DOMAIN}", schemaName: "graphql", '
-                'tableName: "gh__repository_issues", columns: [] }) '
+                'tableName: "gh__viewer_issues", columns: [] }) '
                 "{ success message code params } }",
             )
         )["registerTable"]
@@ -445,10 +449,10 @@ class TestGitHubBrandedSource:
 
         def registered() -> dict:
             reg = state.graphql_remote_sources[_GITHUB_SOURCE]
-            return next(t for t in reg["tables"] if t["sql_name"] == "gh__repository_issues")
+            return next(t for t in reg["tables"] if t["sql_name"] == "gh__viewer_issues")
 
         table = registered()
-        assert table["field_name"] == "repository"
+        assert table["field_name"] == "viewer"
         assert table["rows_path"] == ["issues", "nodes"]
         names = {c["name"] for c in table["columns"]}
         assert "title" in names and "body_text" not in names
@@ -462,7 +466,7 @@ class TestGitHubBrandedSource:
         assert reg["brand"] == "github"
         table = registered()
         assert table["rows_path"] == ["issues", "nodes"]
-        assert [a["name"] for a in table["required_args"]] == ["owner", "name"]
+        assert table["required_args"] == []
 
         # And the table reads: the query goes to the connection, with the token.
         from provisa.graphql_remote.executor import execute_remote
@@ -473,7 +477,7 @@ class TestGitHubBrandedSource:
                 reg["auth"],
                 table["field_name"],
                 ["title", "number"],
-                variables={"owner": "apache", "name": "calcite"},
+                variables={},
                 required_args=table["required_args"],
                 rows_path=table["rows_path"],
                 pagination=table.get("pagination"),
@@ -537,6 +541,8 @@ class TestGitLabBrandedSource:
     async def test_a_wide_table_is_refused_with_gitlabs_numbers_and_a_narrow_one_registers(
         self, client
     ):
+        """The table is the plain list gl__issues: gl__project_issues requires a parameter and
+        returns the type gl__issues returns, so it has no table of its own (REQ-1986, ONE FIELD)."""
         respx.post(GITLAB_URL).mock(side_effect=_gitlab)
         _the_rest_goes_out()
         resp = await client.post(
@@ -560,7 +566,7 @@ class TestGitLabBrandedSource:
             return (
                 f'mutation {{ registerTable(input: {{ sourceId: "{_GITLAB_SOURCE}", '
                 f'domainId: "{_GITHUB_DOMAIN}", schemaName: "graphql", '
-                f'tableName: "gl__project_issues", columns: [{columns}] }}) '
+                f'tableName: "gl__issues", columns: [{columns}] }}) '
                 "{ success message code params } }"
             )
 
@@ -587,7 +593,7 @@ class TestGitLabBrandedSource:
         table = next(
             t
             for t in state.graphql_remote_sources[_GITLAB_SOURCE]["tables"]
-            if t["sql_name"] == "gl__project_issues"
+            if t["sql_name"] == "gl__issues"
         )
         assert {c["name"] for c in table["columns"]} == {"iid", "title"}
-        assert [a["name"] for a in table["required_args"]] == ["fullPath"]
+        assert table["required_args"] == []
