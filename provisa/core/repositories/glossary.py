@@ -925,11 +925,17 @@ async def _derive_class(conn: "Connection", table_id: int, concept: str, domain:
     held = await _derivation_target(conn, concept, domain)
     # REQ-2141 (amended 2026-12-08, DERIVED BY LINEAGE): a table derived by lineage from columns
     # already grounded proposes no new term: it joins its concept's Class when there is one
-    # (dim_pet the "pet" of pets), and is left with none otherwise. A term of the concept's name
-    # that grounds no other table is no Class to join (amended 2026-12-09: a view registered
-    # before its source proposed "customer region" for its own id column).
+    # (dim_pet the "pet" of pets), and is left with none otherwise. A draft term of the concept's
+    # name that grounds no other table is no Class to join (amended 2026-12-09: a view registered
+    # before its source proposed "customer region" for its own id column); a curated one is not
+    # proposed by the table (TABLE PROPOSALS: a proposal is a grounding on a term no one has
+    # curated), so the table joins it (the weblogs config's "slowest page").
     if await lineage_terms(conn, table_id) and (
-        held is None or not await _term_table_ids(conn, held) - {table_id}
+        held is None
+        or (
+            not await _term_table_ids(conn, held) - {table_id}
+            and not await _term_curated(conn, held)
+        )
     ):
         return None
     if held is None:
@@ -1162,9 +1168,14 @@ async def _sync_refs(
         # REQ-2141 (amended 2026-12-09): a table registered before its source was grounded
         # proposed its own draft Class then; traced now, it proposes nothing new, so a draft only
         # it grounds is withdrawn and settles with the refs it leaves. A Class another table
-        # grounds too (its concept's, which it joined) stays.
+        # grounds too (its concept's, which it joined) stays, and so does a curated term it
+        # joined (TABLE PROPOSALS: a grounding on a curated term is no proposal).
         held_class = await _class_term_of(conn, table_id)
-        if held_class is not None and await _derived_here_only(conn, table_id, held_class):
+        if (
+            held_class is not None
+            and await _derived_here_only(conn, table_id, held_class)
+            and not await _term_curated(conn, held_class)
+        ):
             await conn.execute_core(
                 update(registered_tables)
                 .where(registered_tables.c.id == table_id)
@@ -1605,6 +1616,12 @@ def _is_curated(graph: _TermGraph, node: dict) -> bool:
         or node["tagged"]
         or any(node["id"] in (a, b) for a, b, _ in graph.edges)
     )
+
+
+async def _term_curated(conn: "Connection", term_id: int) -> bool:
+    """Whether ``term_id`` carries curator work (:func:`_is_curated`)."""
+    graph = await _load_graph(conn)
+    return _is_curated(graph, graph.terms[term_id])
 
 
 def _dangling_grows(graph: _TermGraph, term_id: int) -> bool:
