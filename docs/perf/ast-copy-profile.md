@@ -93,7 +93,7 @@ Reproduce:
 7. **Builder defaults in stage 2 make 2,340 small copies over all cold cells and engines, all discarded.**
    `stage2._governed_relation` builds each governed relation with `exp.select(...).from_(source)`
    and `exp.alias_(...)`, whose default `copy=True` copies trees the function built a line earlier
-   (`stage2.py:1244`, and 1,710 `alias_` copies at `stage2.py:1197`). 12.2 ms over all cold cells
+   (`stage2.py:1244`, and 1,710 `alias_` copies at `stage2.py:1197`). 12.2 ms over all cold cells and engines,
    about 0.25 ms per request.
 8. **The V-rule check copies the whole statement for the DAG check** (`sql_validator.py:466`,
    `_check_dag(tree.copy(), ...)`): one full copy per validation, 120 copies, all discarded. The
