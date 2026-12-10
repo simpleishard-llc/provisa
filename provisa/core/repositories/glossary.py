@@ -2937,7 +2937,7 @@ async def column_value_refs(conn: "Connection", table_id: int, column_name: str)
 
 async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
     """The table columns ``term_id`` is bound to whole: ``{table_id, column_name, table}``, the
-    table by its address."""
+    table by its logical name (:func:`table_label`)."""
     refs = glossary_term_refs
     rows = (
         await conn.execute_core(
@@ -2948,7 +2948,12 @@ async def term_column_refs(conn: "Connection", term_id: int) -> list[dict]:
         )
     ).fetchall()
     return [
-        {"table_id": r.table_id, "column_name": r.column_name, "table": _address(r)} for r in rows
+        {
+            "table_id": r.table_id,
+            "column_name": r.column_name,
+            "table": table_label(r.domain_id, r.table_name),
+        }
+        for r in rows
     ]
 
 
@@ -3031,8 +3036,8 @@ async def two_valued_column(
 async def orphaned_value_refs(conn: "Connection") -> list[dict]:
     """The value refs whose column ref was dropped or moved (REQ-2385): the column is no longer
     bound whole, or is bound whole to a term the value's term is not a confirmed VALID_VALUE_OF.
-    Each ``{term_id, table_id, column_name, value, table, column_term_id}``; ``column_term_id``
-    is None for a dropped column ref."""
+    Each ``{term_id, table_id, column_name, value, table, column_term_id}``, the table by its
+    logical name (:func:`table_label`); ``column_term_id`` is None for a dropped column ref."""
     refs = glossary_term_value_refs
     whole = glossary_term_refs
     rows = (
@@ -3069,7 +3074,7 @@ async def orphaned_value_refs(conn: "Connection") -> list[dict]:
             "table_id": r.table_id,
             "column_name": r.column_name,
             "value": r.value,
-            "table": _address(r),
+            "table": table_label(r.domain_id, r.table_name),
             "column_term_id": r.column_term_id,
         }
         for r in rows
@@ -3606,6 +3611,39 @@ def _address(row: Any) -> str:
     return f"{row.source_id}.{row.schema_name}.{row.table_name}"
 
 
+def table_label(domain_id: str, table_name: str) -> str:
+    """A table as the logical model names it, as the entity form and Relationships show it:
+    domain.table. Findings name tables this way, never by their physical address."""
+    return f"{domain_id}.{table_name}"
+
+
+async def _table_labels(conn: "Connection", table_ids: "Iterable[int]") -> dict[int, str]:
+    """:func:`table_label` of each of ``table_ids``."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, *_TABLE_ADDRESS).where(
+                registered_tables.c.id.in_(sorted(set(table_ids)))
+            )
+        )
+    ).fetchall()
+    return {r.id: table_label(r.domain_id, r.table_name) for r in rows}
+
+
+async def _labelled_columns(
+    conn: "Connection", columns: "list[tuple[int, str, str]]"
+) -> list[dict]:
+    """``columns`` (table id, column, address) as ``{table_id, name}``, the name
+    domain.table.column (:func:`table_label`), in name order."""
+    labels = await _table_labels(conn, (table_id for table_id, _, _ in columns))
+    return sorted(
+        (
+            {"table_id": table_id, "name": f"{labels[table_id]}.{column}"}
+            for table_id, column, _ in columns
+        ),
+        key=lambda c: c["name"],
+    )
+
+
 async def term_name(conn: "Connection", term_id: int) -> str:
     row = (
         await conn.execute_core(select(glossary_terms.c.name).where(glossary_terms.c.id == term_id))
@@ -3748,6 +3786,19 @@ async def _term_table_addresses(conn: "Connection", term_id: int) -> list[str]:
     return [_address(r) for r in rows]
 
 
+async def _term_table_labels(conn: "Connection", term_id: int) -> list[dict]:
+    """The tables ``term_id`` grounds, each ``{table_id, name}`` by :func:`table_label`, in name
+    order."""
+    rows = (
+        await conn.execute_core(
+            select(registered_tables.c.id, *_TABLE_ADDRESS)
+            .where(registered_tables.c.class_term_id == term_id)
+            .order_by(registered_tables.c.domain_id, registered_tables.c.table_name)
+        )
+    ).fetchall()
+    return [{"table_id": r.id, "name": table_label(r.domain_id, r.table_name)} for r in rows]
+
+
 async def refuse_class_on_property_held(conn: "Connection", term_id: int) -> None:
     """TermIsProperty when ``term_id``, as grounded now, holds non-key column refs (REQ-2141)."""
     columns = await _non_key_refs(conn, term_id)
@@ -3826,7 +3877,10 @@ async def role_conflicts(conn: "Connection") -> dict:
     - ``terms``: each Class holding column refs a Class may not -- refs other than its tables'
       primary keys and the key columns landing on it by name -- with its tables and those columns;
     - ``tables``: each keyed table with no Class term because its concept is already a Property
-      holding non-key refs, with that term and its columns."""
+      holding non-key refs, with that term and its columns.
+
+    Tables and columns are named as the logical model names them (:func:`table_label`): each
+    table ``{table_id, name}``, each column ``{table_id, name}`` named domain.table.column."""
     classes = (
         await conn.execute_core(
             select(glossary_terms.c.id, glossary_terms.c.name)
@@ -3836,14 +3890,14 @@ async def role_conflicts(conn: "Connection") -> dict:
     ).fetchall()
     terms = []
     for r in classes:
-        columns = await _non_key_refs(conn, r.id)
+        columns = await _non_key_columns(conn, r.id)
         if columns:
             terms.append(
                 {
                     "term_id": r.id,
                     "term": r.name,
-                    "tables": await _term_table_addresses(conn, r.id),
-                    "columns": columns,
+                    "tables": await _term_table_labels(conn, r.id),
+                    "columns": await _labelled_columns(conn, columns),
                 }
             )
     keyed = select(table_columns.c.table_id).where(table_columns.c.is_primary_key)
@@ -3872,16 +3926,16 @@ async def role_conflicts(conn: "Connection") -> dict:
         term_id = by_name.get(concept)
         if term_id is None:
             continue
-        columns = await _non_key_refs(conn, term_id, also_grounding=(t.id,))
+        columns = await _non_key_columns(conn, term_id, also_grounding=(t.id,))
         if columns:
             tables.append(
                 {
                     "table_id": t.id,
-                    "table": _address(t),
+                    "table": table_label(t.domain_id, t.table_name),
                     "domain_id": t.domain_id,
                     "concept": concept,
                     "term_id": term_id,
-                    "columns": columns,
+                    "columns": await _labelled_columns(conn, columns),
                 }
             )
     # REQ-2145: a tag that flows to columns stays on a term that has stopped being a Property, and

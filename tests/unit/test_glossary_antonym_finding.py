@@ -131,7 +131,7 @@ async def test_the_ungrounded_antonym_is_suggested_and_accepting_binds_it(
         assert finding["code"] == "glossary.finding.antonym_value"
         assert finding["params"] == {
             "antonym": "active",
-            "column": "__derived__.s.accounts.status",
+            "column": "sales.accounts.status",
             "table_id": str(ids["accounts"]),
             "column_name": "status",
             "value": "inactive",
@@ -252,7 +252,7 @@ async def test_a_value_ref_whose_column_ref_was_dropped_is_orphaned(control_plan
         [finding] = (await _found("orphaned_value_ref"))[ids["Active"]]
         assert finding["code"] == "glossary.finding.orphaned_value_ref_dropped"
         assert finding["params"] == {
-            "column": "__derived__.s.accounts.status",
+            "column": "sales.accounts.status",
             "table_id": str(ids["accounts"]),
             "column_name": "status",
             "value": "active",
