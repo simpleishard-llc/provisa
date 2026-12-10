@@ -27466,13 +27466,13 @@ Split 2026-11-27 from [REQ-1041](#REQ-1041) (Trino worker scale-out path and aut
 
 ### REQ-2286 · Onboarding & Entry Points {#REQ-2286}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-1052](#REQ-1052) (Marketing site calls to action) after verification. These are the rules of [REQ-1052](#REQ-1052) not yet delivered, and [REQ-1052](#REQ-1052)'s text governs their detail. The site's Contact sales form sends the enquiry by email to the sales inbox through SES or SMTP. (Amended 2026-12-09, lead, recommended option accepted) The enquiry is sent through the site's transactional provider (Resend, [REQ-1330](#REQ-1330)), from the site's own address with the visitor as Reply-To; the sales inbox address is a deployment secret.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `provisa-ui/src/__tests__/siteContactSales.test.ts`, `provisa-ui/src/__tests__/siteContactSalesForm.test.ts`
 
 ## 1. Access Governance & Security
 
@@ -27720,13 +27720,13 @@ Split 2026-11-27 from [REQ-1914](#REQ-1914) (Model/governance changes reach ever
 
 ### REQ-2308 · Model Store {#REQ-2308}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** structural
+**Status:** ✅ complete · **Priority:** MUST · **Type:** structural
 
 Split 2026-11-27 from [REQ-1919](#REQ-1919) (Model store owns every model write) after verification. These are the rules of [REQ-1919](#REQ-1919) not yet delivered, and [REQ-1919](#REQ-1919)'s text governs their detail. Every kind's create and update go through the model store: tables and sources insert and update, domains update, and columns, row rules and masks.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_model_store_owns_writes.py`
 
 ## 4. Source Connectors
 
@@ -28112,13 +28112,13 @@ Split 2026-11-27 from [REQ-2185](#REQ-2185) (Reference library with graph retrie
 
 ### REQ-2342 · Security {#REQ-2342}
 
-**Status:** ⚙ in-progress · **Priority:** MUST · **Type:** behavioral
+**Status:** ✅ complete · **Priority:** MUST · **Type:** behavioral
 
 Split 2026-11-27 from [REQ-2188](#REQ-2188) (Row rules with R/U/D rights; product ownership via rules) after verification. These are the rules of [REQ-2188](#REQ-2188) not yet delivered, and [REQ-2188](#REQ-2188)'s text governs their detail. A metric belongs to a domain and names an owner role; the org admin or the owner edits it. (Amended 2026-12-09, lead, recommended option accepted, after the build found this text contradicting [REQ-1319](#REQ-1319) and [REQ-2219](#REQ-2219)) A metric's domains are derived from what it reads, as [REQ-1319](#REQ-1319) says; it declares none. Its owner is named the [REQ-2219](#REQ-2219) way: an Owner field naming people, held as entitlement rows of a metric_owner capability, as relationships are owned; there is no owner_role column. An org admin edits or retires any metric; an owner may do so only while also holding the edit right in every one of the metric's derived domains: ownership adds to the domain right, it never bypasses it.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_metric_owner.py`, `tests/unit/test_admin_deletes_need_the_domain.py`, `provisa-ui/src/pages/__tests__/metrics-page.test.tsx`
 
 ## 4. Source Connectors
 
@@ -28590,13 +28590,13 @@ Maintainer 2026-12-07, ACCESS MODES. A registered table declares the access mode
 
 ### REQ-2384 · Business Glossary & Ontology {#REQ-2384}
 
-**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** ui
+**Status:** ✅ complete · **Priority:** SHOULD · **Type:** ui
 
 Maintainer 2026-12-08: "everything in the grounded lists should have hyperlinks when possible". On a term (Ontology and Glossary read views), every entry in Grounded in columns and Grounded in tables links to its own detail page: a column to its table opened at that column, a table to its table (or view) detail, a source to its source detail, a domain to its domain detail. Links use the shared detail-link routes (useDetailParam DETAIL_VIEWS / detailHref). An entry is plain text only when the viewer has no page for that object (no route or no right to open it).
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `provisa-ui/src/components/admin/__tests__/TermReadViewLayout.test.tsx`, `provisa-ui/src/components/admin/__tests__/GlossaryGroundedTables.links.test.tsx`
 
 ### REQ-2385 · Business Glossary & Ontology {#REQ-2385}
 
@@ -28624,13 +28624,13 @@ Maintainer 2026-12-08 (Entities page "Saved." banner): a confirmation that an ac
 
 ### REQ-2387 · Source Registration {#REQ-2387}
 
-**Status:** 💡 proposed · **Priority:** MUST · **Type:** constraint
+**Status:** ✅ complete · **Priority:** MUST · **Type:** constraint
 
 Lead 2026-12-08 under the maintainer's standing rule (accept recommended), from the review of release 517's tenant Cypher timeout: a source never connects to the control plane's own PostgreSQL database as the control plane's login. A query routed DIRECT on such a source would read through the control plane's login, outside the admin terminal's catalog client role and catalog settings ([REQ-2190](#REQ-2190)). Config load and source registration (create and update) refuse a PostgreSQL source whose resolved host, port, database and user name the control plane's own, naming the source and the reason; host aliases of one machine (localhost, 127.0.0.1, ::1, a socket path) count as the same host. Test configs give their sources their own database or login. (Amended 2026-12-08, lead under the maintainer's standing rule, option A: the shipped demo keeps its data in the control plane's database (db/init.sql) by design, so the fix is a login, not a move: the database is initialized with a separate source login (provisa_source) holding rights on the demo and test schemas, including tables created later; the demo configs, test configs and test sources registered in code connect as it; the refusal lands only after every config and test source has moved.) (Amended 2026-12-09, lead, recommended option accepted, after a non-demo gcp-saas install was found to abort at boot on an unset PROVISA_SOURCE_PG_PASSWORD) The control-plane role of a multitenant deployment (gcp-saas) started without the demo boots from its own base configuration, which carries the system domains, roles and authentication of the shared base and no PostgreSQL source, since its database is the platform's control plane and holds no demo data. Native and Docker installs started without the demo keep the shared base and its sample PostgreSQL source, which they serve from their own database with the source login.
 
 **Code:** —
 
-**Tests:** —
+**Tests:** `tests/unit/test_source_not_control_plane.py`, `tests/unit/test_control_plane_base_config.py`, `tests/unit/test_control_plane_compose.py`, `tests/unit/test_source_login_role.py`, `tests/unit/test_helm_source_login.py`, `tests/integration/test_source_login_compose.py`
 
 ## 0. Architecture & Design Principles
 
