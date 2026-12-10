@@ -427,7 +427,8 @@ def model_name_rows(  # REQ-194
     """Every name of the model compiled into ``ctx`` (the whole model's context, which belongs to
     no role), with ``tables`` (the stored table rows: ``id``, ``source_id``, ``alias``,
     ``view_sql``, ``columns`` with ``column_name`` and ``alias``),
-    ``commands`` (each with ``name``, ``kind`` and its GraphQL ``field``) and ``enums`` (each
+    ``commands`` (each with ``name``, ``kind``, its GraphQL ``field`` and ``table_form``: a read
+    whose one GraphQL field is its parameterized table's, REQ-1986 ONE FIELD) and ``enums`` (each
     source enum's labels, by name). ``sql_name_of`` gives each table's bare SQL name as the
     compiler spells it (``sql_rewrite.semantic_table_name``)."""
     stored = {t["id"]: t for t in tables}
@@ -651,18 +652,21 @@ def _command_rows(commands: Iterable[Mapping]) -> list[NameRow]:
     for c in sorted(commands, key=lambda c: c["name"]):
         root = "graphql_mutation" if c.get("kind") == "mutation" else "graphql_query"
         label = f"command {c['name']}"
-        out.append(
-            NameRow(
-                "command",
-                c["name"],
-                "graphql_field",
-                c["field"],
-                c["name"],
-                label,
-                domain_id=c.get("domain") or "",
-                scope=(root,),
+        # REQ-1986 (ONE FIELD): a read with its parameterized table on has no GraphQL field of
+        # its own; its field is the table's, named by the table's row.
+        if not c["table_form"]:
+            out.append(
+                NameRow(
+                    "command",
+                    c["name"],
+                    "graphql_field",
+                    c["field"],
+                    c["name"],
+                    label,
+                    domain_id=c.get("domain") or "",
+                    scope=(root,),
+                )
             )
-        )
         out.append(
             NameRow(
                 "command",
@@ -713,6 +717,7 @@ def build_model_names(
     """The names table of the model version whose whole-model context is ``ctx``, built from
     ``si`` (that context's input): its tables, commands and source enums, under the org's clash
     ``policy``. Raises :class:`NamesClashRefused` under refuse when any names clash."""
+    from provisa.compiler.operation_function import has_table_form
     from provisa.compiler.sql_rewrite import semantic_table_name
     from provisa.core.command_bindings import binding_name
 
@@ -726,6 +731,7 @@ def build_model_names(
                     "kind": c.get("kind"),
                     "field": field_name,
                     "domain": c.get("domain_id"),
+                    "table_form": has_table_form(c),
                 }
             )
     enums = {
