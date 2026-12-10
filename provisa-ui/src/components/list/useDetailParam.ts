@@ -110,7 +110,8 @@ export const DETAIL_VIEWS = {
   orgs: { route: "/admin/orgs", param: "org", replaces: ["invite"] },
   orgInvites: { route: "/admin/orgs", param: "invite", replaces: ["org"] },
   triggers: { route: "/admin/scheduled-tasks", param: "trigger" },
-  requests: { route: "/admin/requests", param: "request" },
+  // REQ-1022: `decide` is a request notice's approve or deny link, dropped once the panel acts on it.
+  requests: { route: "/admin/requests", param: "request", alsoClears: ["decide"] },
   team: { route: "/team", param: "member" },
   platformRegions: { route: "/admin/platform", param: "region" },
   environments: { route: "/admin/environments", param: "environment" },
