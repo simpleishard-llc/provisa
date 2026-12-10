@@ -266,8 +266,10 @@ def test_duckdb_leaves_a_statement_with_none_as_written() -> None:
 
 def test_catalog_route_names_arrays_and_syntax_calls_as_postgresql_does() -> None:
     tree = _read(
-        'SELECT NULL::oid[], NULL::name[], NULL::"char"[], NULL::pg_catalog.oid[], '
-        "convert(a, b, c), pg_catalog.json_object('{a,1}')"
+        ClientStatement(
+            'SELECT NULL::oid[], NULL::name[], NULL::"char"[], NULL::pg_catalog.oid[], '
+            "convert(a, b, c), pg_catalog.json_object('{a,1}')"
+        )
     )
     assert tree.sql(dialect="postgres") == (
         "SELECT CAST(NULL AS _oid), CAST(NULL AS _name), CAST(NULL AS _char), "

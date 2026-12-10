@@ -181,7 +181,7 @@ _RULE = r"@example\.com$"
 
 
 def _request_of(*roles: str):
-    identity = SimpleNamespace(user_id="pat", roles=list(roles))
+    identity = SimpleNamespace(user_id="pat", roles=list(roles), acting_roles=list(roles))
     return SimpleNamespace(state=SimpleNamespace(identity=identity, active_org_id=None))
 
 

@@ -27,6 +27,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.engine import build_engine
 from provisa.federation.typed_transpile import direct_engine_kind
 from provisa.transpiler import clickhouse_case_fold
+from provisa.transpiler.bind_style import BoundStatement
 
 _STATEMENT = "SELECT lower(name), upper(name) FROM t"
 
@@ -74,9 +75,8 @@ async def test_server_runtime_execute_writes_lower_utf8(monkeypatch: pytest.Monk
     assert runtime.engine_kind == clickhouse_case_fold.SERVER
     ran: list[str] = []
 
-    async def _run(sql: str, params: list | None = None) -> Any:
-        del params
-        ran.append(sql)
+    async def _run(statement: BoundStatement) -> Any:
+        ran.append(statement.text)
 
     monkeypatch.setattr(runtime, "run", _run)
     await runtime.execute(_STATEMENT, generated=False)
@@ -89,9 +89,8 @@ async def test_embedded_runtime_execute_writes_translate(monkeypatch: pytest.Mon
     runtime = ClickHouseFederationRuntime.embedded()
     ran: list[str] = []
 
-    async def _run(sql: str, params: list | None = None) -> Any:
-        del params
-        ran.append(sql)
+    async def _run(statement: BoundStatement) -> Any:
+        ran.append(statement.text)
 
     monkeypatch.setattr(runtime, "run", _run)
     try:

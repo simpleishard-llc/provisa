@@ -62,6 +62,10 @@ class _FakeConn:
         # (class_identifiers.projected_keys)
         result.one.return_value = SimpleNamespace(view_sql=None, domain_id="sales")
         text = str(stmt)
+        if text.startswith("SELECT sources.type"):
+            # REQ-1375: the first registration asks its source's type for the tags it supplies; a
+            # postgresql source supplies none.
+            result.scalar_one.return_value = "postgresql"
         if text.startswith("SELECT") and "WHERE registered_tables.id = " in text:
             # the saved table's own row, as the save just wrote it: asked for its key, its
             # business name, whether the ontology leaves it out (glossary.excluded_from_ontology)

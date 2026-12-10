@@ -319,7 +319,7 @@ Esegui questi passi prima sul nodo primary. I secondary devono essere configurat
 4. Il wizard di setup chiede:
    - **Ruolo** → seleziona `primary`
    - **Budget RAM**, **hostname**, **porta API** → rispondi come per il nodo singolo
-5. Dopo il completamento della configurazione, annota il **IP privato** di questa macchina. I secondary ne hanno bisogno, insieme alle credenziali degli store generate dal primary: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Copia quel file su ogni secondary tramite un canale sicuro
+5. Dopo il completamento della configurazione, annota il **IP privato** di questa macchina. I secondary ne hanno bisogno, insieme alle credenziali degli store generate dal primary: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Copia quel file su ogni secondary tramite un canale sicuro
 6. Il wizard stampa un blocco upstream nginx; salvalo per la configurazione del tuo load balancer
 7. Verifica:
 
@@ -515,7 +515,7 @@ Tutti i nodi contribuiscono worker a un unico coordinator sul primary. Un cluste
 
 ### Segreti {: #secrets }
 
-Le password degli store inclusi (PostgreSQL, Redis, MinIO, l'admin di Grafana) e il segreto condiviso del cluster Trino sono generati da Terraform (`random_password`) e consegnate a ogni nodo, che le conserva nel proprio file di ambiente systemd, modalità 600. Sono contenute nello stato di Terraform, quindi proteggi lo stato come proteggeresti le password. Senza Terraform, il launcher di ogni nodo le genera in `~/.provisa/store-credentials.env`. L'AppImage genera le restanti credenziali durante il primo avvio e le scrive in `~/.provisa/config.yaml` su ogni nodo. Per la produzione, recupera il token admin dal nodo primary dopo il deployment:
+Le password degli store inclusi (i due login di PostgreSQL, Redis, MinIO, l'admin di Grafana) e il segreto condiviso del cluster Trino sono generati da Terraform (`random_password`) e consegnate a ogni nodo, che le conserva nel proprio file di ambiente systemd, modalità 600. Sono contenute nello stato di Terraform, quindi proteggi lo stato come proteggeresti le password. Senza Terraform, il launcher di ogni nodo le genera in `~/.provisa/store-credentials.env`. PostgreSQL ha un login per il control plane e uno per le sorgenti. Il control plane accede come `provisa` con `PROVISA_PG_PASSWORD`. La sorgente PostgreSQL inclusa (`pet-store-pg`) accede come `provisa_source` con `PROVISA_SOURCE_PG_PASSWORD`, che ogni avvio imposta su quel login, quindi un valore modificato ha effetto al successivo avvio. L'AppImage genera le restanti credenziali durante il primo avvio e le scrive in `~/.provisa/config.yaml` su ogni nodo. Per la produzione, recupera il token admin dal nodo primary dopo il deployment:
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -558,7 +558,7 @@ Nota: l'AppImage di Provisa non può girare dentro un pod Kubernetes. Richiede F
 3. Decidi prima di installare:
    - **PostgreSQL.** In-cluster (`postgresql.enabled: true`) o gestito esterno (`postgresql.host`)? Consigliato esterno per la produzione.
    - **Redis.** In-cluster o esterno (`redis.host`)?
-   - **Credenziali degli store.** Crea il Secret nominato da `credentials.existingSecret`, con le chiavi `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`. Il chart non imposta alcuna password propria e senza di esso non viene renderizzato
+   - **Credenziali degli store.** Crea il Secret nominato da `credentials.existingSecret`, con le chiavi `pg-password`, `source-pg-password` (la password di `provisa_source`, il login con cui accedono le sorgenti PostgreSQL del chart), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`. Il chart non imposta alcuna password propria e senza di esso non viene renderizzato
    - **TLS.** Attivo per impostazione predefinita (`tls.enabled: true`); crea il Secret `kubernetes.io/tls` nominato da `tls.secretName`, oppure imposta `tls.enabled: false`
    - **MinIO / S3.** MinIO in-cluster o S3 nativo? Per AWS, usa S3 con un ruolo IAM.
    - **Segreti** — passa via `--set` per la valutazione; usa External Secrets o Vault Agent per la produzione
