@@ -409,6 +409,9 @@ class CopyRecorder:
         self.count = 0
         self.request: _Request | None = None
         self.records: list[Copy] = []
+        #: (copy seconds, copies) of each request between begin() and end()
+        self.per_request: list[tuple[float, int]] = []
+        self._began = (0.0, 0)
 
     def install(self) -> Callable[[], None]:
         from sqlglot.expressions.core import Expression
@@ -477,6 +480,7 @@ class CopyRecorder:
         request.copy_ids.add(id(made))
 
     def begin(self) -> None:
+        self._began = (self.seconds, self.count)
         if self.attribute:
             gc.collect()
             from sqlglot.expressions.core import Expr
@@ -488,6 +492,8 @@ class CopyRecorder:
         """Close the request. A tree it made and copied is kept when something other than the
         tree itself (and this recorder) still holds the tree's root once the request is over: a
         kept plan, a memo, the model. Otherwise it dies with the request."""
+        seconds, count = self._began
+        self.per_request.append((self.seconds - seconds, self.count - count))
         request = self.request
         if request is None:
             return
@@ -573,7 +579,7 @@ async def _series(state: Any, request: Request, cold: bool, reps: int, around=No
     return out
 
 
-def _median(values: list[float]) -> float:
+def _median(values: list[float] | list[int]) -> float:
     return statistics.median(values) if values else 0.0
 
 
@@ -596,7 +602,7 @@ async def run_engine(reps: int, pstats_path: Path | None) -> dict:
             light = CopyRecorder(attribute=False)
             uninstall = light.install()
             try:
-                timed = await _series(state, request, cold, reps)
+                timed = await _series(state, request, cold, reps, around=light)
             finally:
                 uninstall()
             attributed = CopyRecorder(attribute=True)
@@ -608,8 +614,9 @@ async def run_engine(reps: int, pstats_path: Path | None) -> dict:
             cell[mode] = {
                 "baseline_ms": _median(baseline) * 1e3,
                 "instrumented_ms": _median(timed) * 1e3,
-                "copies": light.count / reps,
-                "copy_ms": light.seconds / reps * 1e3,
+                "copies": _median([n for _s, n in light.per_request]),
+                # The median request's: a collection that lands inside one copy is not copying.
+                "copy_ms": _median([secs for secs, _n in light.per_request]) * 1e3,
                 "records": [r.__dict__ for r in attributed.records],
             }
         cells[request.key] = cell
@@ -739,8 +746,87 @@ def report(paths: list[Path]) -> str:
                 f"of {cp['planning_s']:.3f} s planning ({_pct(cp['share'])}, under the profiler's "
                 f"own overhead), {cp['deepcopy_primitive_calls']} top-level calls.\n"
             )
+    for run in runs:
+        add(_warm_sites(run))
+    add(_grouped(runs, "entry", "sqlglot entry (how the copy was asked for)"))
+    add(_grouped(runs, "stage", "pass"))
+    add(_avoidable_by_query(runs))
     add(_sites(runs))
     return "\n".join(lines)
+
+
+def _warm_sites(run: dict) -> str:
+    """The copies a warm request (a kept plan answering) still makes, on one engine."""
+    seconds: Counter[tuple[str, str, str]] = Counter()
+    count: Counter[tuple[str, str, str]] = Counter()
+    cells: dict[tuple[str, str, str], set[str]] = defaultdict(set)
+    for key, cell in run["cells"].items():
+        for r in cell["warm"]["records"]:
+            k = (r["site"], r["entry"], r["source"])
+            seconds[k] += r["seconds"]
+            count[k] += 1
+            cells[k].add(key)
+    out = [
+        f"\n### Copies left on the warm path, engine `{run['engine']}` (one request per cell)\n",
+        "| call site | sqlglot entry | source | copies | copy ms | cells |",
+        "|---|---|---|---|---|---|",
+    ]
+    for k, secs in seconds.most_common():
+        out.append(
+            f"| `{k[0]}` | {k[1]} | {k[2]} | {count[k]} | {secs * 1e3:.3f} | {len(cells[k])} |"
+        )
+    return "\n".join(out)
+
+
+def _grouped(runs: list[dict], key: str, title: str) -> str:
+    """Copy time and count by ``key`` of the attributed copies (cold requests), split by source."""
+    seconds: Counter[str] = Counter()
+    count: Counter[str] = Counter()
+    split: dict[str, Counter[str]] = defaultdict(Counter)
+    for run in runs:
+        for cell in run["cells"].values():
+            for r in cell["cold"]["records"]:
+                seconds[r[key]] += r["seconds"]
+                count[r[key]] += 1
+                split[r[key]][r["source"]] += r["seconds"]
+    total = sum(seconds.values()) or 1e-12
+    out = [
+        f"\n### By {title}, cold requests, all engines\n",
+        f"| {key} | copies | copy ms | share | shared ms | kept ms | discarded (avoidable) ms |",
+        "|---|---|---|---|---|---|---|",
+    ]
+    for name, secs in seconds.most_common():
+        d = split[name]
+        out.append(
+            f"| {name} | {count[name]} | {secs * 1e3:.2f} | {_pct(secs / total)} "
+            f"| {d['shared'] * 1e3:.2f} | {d['owned-kept'] * 1e3:.2f} "
+            f"| {d['owned-discarded'] * 1e3:.2f} |"
+        )
+    return "\n".join(out)
+
+
+def _avoidable_by_query(runs: list[dict]) -> str:
+    """Per query and door, the avoidable copy time of one cold request on each engine."""
+    rows: dict[str, dict[str, float]] = defaultdict(dict)
+    totals: dict[str, dict[str, float]] = defaultdict(dict)
+    for run in runs:
+        for key, cell in run["cells"].items():
+            s = _cell_summary(cell["cold"])
+            rows[key][run["engine"]] = s["avoidable_ms"]
+            totals[key][run["engine"]] = s["copy_ms"]
+    engines = [run["engine"] for run in runs]
+    out = [
+        "\n### Avoidable copy time per cold request, ms (avoidable / all copying)\n",
+        "| query / door | " + " | ".join(engines) + " |",
+        "|---|" + "---|" * len(engines),
+    ]
+    for key in rows:
+        out.append(
+            f"| {key} | "
+            + " | ".join(f"{rows[key][e]:.2f} / {totals[key][e]:.2f}" for e in engines)
+            + " |"
+        )
+    return "\n".join(out)
 
 
 def _sites(runs: list[dict], top: int = 15) -> str:
