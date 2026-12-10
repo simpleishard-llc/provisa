@@ -13,7 +13,7 @@ set is the size its committed expected-failures list says, a server answering as
 says passes every case, one that does not fails the case naming it, and the report has the three
 counts the gate and the docs read."""
 
-# Requirements: REQ-2167
+# Requirements: REQ-2167, REQ-2060
 
 from __future__ import annotations
 
@@ -468,3 +468,6 @@ def test_the_mcp_workflow_names_its_principal_before_the_suite_runs():
     assert names.index("Run the MCP conformance suite") < names.index("Run the scenarios")
     principal = steps[names.index("Name the MCP principal")]["run"]
     assert "/admin/settings/catalog" in principal and "mcp.principal" in principal
+    # REQ-2060: the settings catalog is the platform's, and the instance's administrator's held
+    # platform_admin acts only when the request names it.
+    assert "-H 'X-Provisa-Role: platform_admin'" in principal

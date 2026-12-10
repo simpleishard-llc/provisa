@@ -14,7 +14,7 @@ Die Admin-Web-App nutzt Apollo Client, gerichtet auf `${API_BASE}/admin/graphql`
 
 Jede Anfrage trägt ein Bearer-Token (bei jedem Aufruf frisch vom Auth-Provider geholt), einen `X-Org-Id`-Header bei Mandantenfähigkeit und einen `X-Env`-Header, wenn eine Branch-Umgebung bedient wird.
 
-Das Schema wird aus zwei `@strawberry.type`-Klassen zusammengesetzt — `Query` aus `schema_query.py` und `Mutation` aus `schema_mutation.py` — und in eine `ModelCommitExtension` eingehüllt, die jede Mutation gegen den aktuellen Umgebungs-Branch protokolliert.
+Das Schema wird aus zwei `@strawberry.type`-Klassen zusammengesetzt, `Query` aus `schema_query.py` und `Mutation` aus `schema_mutation.py`, und in eine `ModelCommitExtension` eingehüllt, die jede Mutation gegen den aktuellen Umgebungs-Branch protokolliert.
 
 ---
 
@@ -101,7 +101,7 @@ Nicht-GET-Operationen einer OpenAPI-Quelle (POST, PUT, PATCH, DELETE). Gibt für
 
 #### `crawlSource(path, depth, pattern, recursive, simpleLinks, sameDomain, excludePattern) → CrawlResultType`
 
-Vorschau, was ein Datei-Connector-Crawl entdecken würde — Dateien, Tabellen und Spalten — bevor eine Quelle erstellt wird. Die HTTP-only-Einstellungen (`simpleLinks`, `sameDomain`, `excludePattern`) werden für lokale, S3-, FTP- und SFTP-Wurzeln ignoriert.
+Vorschau der Dateien, Tabellen und Spalten, die ein Datei-Connector-Crawl entdecken würde, bevor eine Quelle erstellt wird. Die HTTP-only-Einstellungen (`simpleLinks`, `sameDomain`, `excludePattern`) werden für lokale, S3-, FTP- und SFTP-Wurzeln ignoriert.
 
 #### `suggestTableAlias(tableName: String!, domainId: String!, sourceId: String!) → String!`
 
@@ -113,14 +113,14 @@ Gibt den Alias zurück, der bei der Registrierung von `tableName` in `domainId` 
 
 #### `tables → [RegisteredTableType!]!`
 
-Alle registrierten Tabellen, jeweils mit ihrer vollständigen Spaltenliste. Die Spaltensichtbarkeit in der Antwort respektiert die `table_registration`-Capability des Aufrufers: `canDeployToDb` ist davon abhängig, ob der Aufrufer dieses Recht hält.
+Alle registrierten Tabellen, jeweils mit ihrer vollständigen Spaltenliste. Die Spaltensichtbarkeit in der Antwort respektiert die `table_registration`-Capability des Aufrufers. `canDeployToDb` ist davon abhängig, ob der Aufrufer dieses Recht hält.
 
 Jeder `RegisteredTableType` exponiert berechnete Unterfelder:
 
-- **`refreshPolicySummary → RefreshPolicySummaryType`** — die effektive Refresh-/Serving-Richtlinie als Klartext, serverseitig aus derselben Planner-Auflösung abgeleitet, die die Engine nutzt. Gibt während des Starts `null` zurück.
-- **`graphqlFieldName → String`** — der Feldname, den diese Tabelle im kompilierten Schema der Datenebene hat, damit das Data-Product-Panel ein lauffähiges Beispiel erstellen kann, ohne den Namensgebungs-Algorithmus zu duplizieren.
-- **`dqDataset → String`** — diese Tabelle als Data-Quality-Vertrags-Dataset, in der Form, die der Checker scannt.
-- **`productId → String`** — das Datenprodukt, zu dem diese Tabelle gehört. Eine DQ-Checker-Tabelle erbt das Produkt der Tabelle, deren Vertrag sie scannt.
+- **`refreshPolicySummary → RefreshPolicySummaryType`.** Die effektive Refresh-/Serving-Richtlinie als Klartext, serverseitig aus derselben Planner-Auflösung abgeleitet, die die Engine nutzt. Gibt während des Starts `null` zurück.
+- **`graphqlFieldName → String`.** Der Feldname, den diese Tabelle im kompilierten Schema der Datenebene hat, damit das Data-Product-Panel ein lauffähiges Beispiel erstellen kann, ohne den Namensgebungs-Algorithmus zu duplizieren.
+- **`dqDataset → String`.** Diese Tabelle als Data-Quality-Vertrags-Dataset, in der Form, die der Checker scannt.
+- **`productId → String`.** Das Datenprodukt, zu dem diese Tabelle gehört. Eine DQ-Checker-Tabelle erbt das Produkt der Tabelle, deren Vertrag sie scannt.
 
 #### `refreshPolicyPreview(...) → RefreshPolicySummaryType`
 
@@ -130,7 +130,11 @@ Argumente: `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `repli
 
 #### `columnDependents(tableId: String!, renamed: [String!], removed: [String!]) → [ColumnDependentsType!]!`
 
-Artefakte, die eine anstehende Alias-Umbenennung oder ein Spalten-Drop brechen würde. Das Ergebnis ist ein Hinweis: Die Admin-UI zeigt dies vor dem Speichern an, und der Administrator entscheidet. Muss *vor* dem Speichern aufgerufen werden, da die Abhängigen gegen den aktuell von der Spalte getragenen exponierten Namen verfasst wurden.
+Artefakte, die eine anstehende Alias-Umbenennung oder ein Spalten-Drop brechen würde. Das Ergebnis ist ein Hinweis. Die Admin-UI zeigt dies vor dem Speichern an, und der Administrator entscheidet. Muss *vor* dem Speichern aufgerufen werden, da die Abhängigen gegen den aktuell von der Spalte getragenen exponierten Namen verfasst wurden.
+
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+Die Wege, auf denen `role` eine registrierte Tabelle erreicht, jeweils kopierfertig: `graphql` (eine Abfrage für die ersten Zeilen), `sql` (die Anweisung, die ein SQL-Client ausführt), `pgwire` (die Verbindungszeichenfolge für diesen Client), `rest` (der REST-Lesezugriff) und `mcp` (der `run_sql`-Tool-Aufruf) sowie `draft`, wahr, wenn die Tabelle ein Entwurf ist. Jeder Name stammt aus dem kompilierten Schema der Rolle. `pgwire` ist null, wenn der pgwire-Listener nicht gestartet ist, und `rest` ist null, wenn die REST-Oberfläche nicht eingehängt ist. Beide sind null, wenn die Bereitstellung keinen öffentlichen Origin benennt (`mail.base_url`). Der Aufrufer muss `role` halten oder `access_config` halten. Eine kommagetrennte Menge von Rollen wird als ihre Meta-Rolle gelesen, wie `compileQuery` sie liest. Eine Tabelle, die das Schema der Rolle nicht bedient, wird abgelehnt. Ein Entwurf wird nur einer Rolle bereitgestellt, die die Tabellenregistrierung in der Domäne des Entwurfs hält (von der Rolle selbst, einer Rolle, die sie erbt, oder einem Mitglied einer Meta-Rolle gehalten, wie Rechte gehalten werden); org_admin hält sie in jeder Domäne. Für jede andere Rolle wird ein Entwurf abgelehnt wie jede Tabelle, die ihr nicht bereitgestellt wird.
 
 ---
 
@@ -146,8 +150,8 @@ Wie `relationships`, umfasst aber `meta:%`-synthetische Einträge. Wird vom Grap
 
 Jeder `RelationshipType` exponiert:
 
-- **`autoSuggested → Boolean`** — ob die Beziehung durch FK-Analyse vorgeschlagen wurde (`id` beginnt mit `fk__`).
-- **`physicalName → String`** — der API-Name der Beziehung, in der Oberfläche als API-Name angezeigt: der Name, den `?include=` bei REST und JSON:API sowie das include von gRPC annehmen. Reines SQL nennt keine Beziehung. Serverseitig abgeleitet; Clients dürfen den GraphQL-Alias nicht transliterieren.
+- **`autoSuggested → Boolean`.** Ob die Beziehung durch FK-Analyse vorgeschlagen wurde (`id` beginnt mit `fk__`).
+- **`physicalName → String`.** Der API-Name der Beziehung, in der UI als API-Name angezeigt: der Name, den `?include=` bei REST und JSON:API sowie das include von gRPC annehmen. Reines SQL nennt keine Beziehung. Serverseitig abgeleitet; Clients dürfen den GraphQL-Alias nicht transliterieren.
 
 ---
 
@@ -266,7 +270,7 @@ Der Text eines Checks aus den Editoren des Panels. Serverseitig, weil der Dialek
 
 #### `dqContractBuild(checker: String!, dataset: String!, checks: [DqCheckInput!]!) → DqContractTextType`
 
-Serialisiert bearbeitete Check-Zeilen zurück in Vertragstext. Das Inverse von `dqContractParse`. Serverseitig aus demselben Grund: Das Panel darf keinen Text ausgeben, den der Checker ablehnen würde.
+Serialisiert bearbeitete Check-Zeilen zurück in Vertragstext. Das Inverse von `dqContractParse`. Serverseitig aus demselben Grund, damit das Panel keinen Text ausgeben kann, den der Checker ablehnen würde.
 
 ---
 
@@ -320,13 +324,18 @@ SHA-256-Hash des aktuellen Schemazustands (Domänen, Tabellen-IDs, Beziehungs-ID
 
 ### KI-Hilfsfunktionen {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-Nutzt das konfigurierte LLM, um eine ein- bis zweisätzige Beschreibung für eine registrierte Tabelle zu generieren. Speichern Sie die Tabelle zuerst; der Aufruf hierfür auf einer ungespeicherten Tabelle gibt eine Anleitungsmeldung zurück.
+Nutzt das konfigurierte LLM, um eine ein- bis zweisätzige Beschreibung einer Tabelle zu generieren. Benennen Sie die Tabelle auf eine von zwei Arten:
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- `tableId` allein, für eine registrierte Tabelle.
+- `sourceId`, `schemaName`, `tableName` und `columns` zusammen, für eine noch nicht registrierte Tabelle. Das Formular Tabelle registrieren und der Tabelleneditor senden diese, während eine Tabelle angelegt wird.
 
-Nutzt das konfigurierte LLM, um eine einsätzige Beschreibung für eine einzelne Spalte zu generieren.
+Jede andere Kombination von Argumenten wird mit einer Meldung abgelehnt, die die angegebenen oder fehlenden Argumente nennt. Der Aufrufer braucht `table_registration` und muss die Quelle lesen können: Eine Quelle, die für benannte Domänen offen ist, liest ein Aufrufer, der eine davon erreicht. Eine `tableId`, die keiner registrierten Tabelle entspricht, gibt eine Anleitungsmeldung zurück.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+Nutzt das konfigurierte LLM, um eine einsätzige Beschreibung einer einzelnen Spalte zu generieren. Die Tabelle wird benannt wie bei `generateTableDescription`, und es gelten dieselben Rechte. Der Prompt listet die übrigen Spalten der Tabelle aus `columns` auf oder, wenn `tableId` angegeben ist, aus den Spalten der registrierten Tabelle.
 
 ---
 
@@ -368,7 +377,7 @@ Legt fest, wann die Tabellen einer Quelle aus ihren Replikaten bedient werden: `
 
 #### `updateSourceLoadProtection(sourceId, loadProtected, offPeakWindow, offPeakTz) → MutationResult`
 
-Markiert eine Quelle als lastgeschützt (nur geplante Aktualisierung). Erfordert mindestens ein Gate — Off-Peak-Fenster, Cache-TTL-Kadenz oder ein prüfendes Änderungssignal — sonst schlägt der Aufruf fehl.
+Markiert eine Quelle als lastgeschützt (nur geplante Aktualisierung). Erfordert mindestens ein Gate (Off-Peak-Fenster, Cache-TTL-Kadenz oder ein prüfendes Änderungssignal), sonst schlägt der Aufruf fehl.
 
 #### `updateSourceNaming(sourceId: String!, gqlNamingConvention: String) → MutationResult`
 
@@ -396,11 +405,15 @@ Führt `ANALYZE` auf allen registrierten Tabellen einer Quelle aus. Verbessert J
 
 #### `registerTable(input: TableInput!) → MutationResult`
 
-Registriert eine neue Tabelle (oder Sicht) in einer Domäne, mit jeder Einstellung, die die Eingabe mitführt, darunter `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` und `draft`, in einer Transaktion: Wird eine davon abgelehnt, wird nichts registriert. Erfordert die Capability `table_registration` und Mitgliedschaft in der Zieldomäne; wer `writeGrants` mitführt, braucht dort auch `masking_config`. Ein Aufrufer ohne `create_relationship`, der eine Sicht einreicht, wird als Erstellungsanfrage für einen Rechteinhaber zur Genehmigung eingereiht.
+Registriert eine neue Tabelle (oder Sicht) in einer Domäne, mit jeder Einstellung, die die Eingabe mitführt, darunter `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` und `draft`, in einer Transaktion, sodass die Ablehnung einer davon nichts registriert. Erfordert die Capability `table_registration` und Mitgliedschaft in der Zieldomäne; wer `writeGrants` mitführt, braucht dort auch `masking_config`. Ein Aufrufer ohne `create_relationship`, der eine Sicht einreicht, wird als Erstellungsanfrage für einen Rechteinhaber zur Genehmigung eingereiht.
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+Registriert mehrere Tabellen in einer Aktion. Jede Eingabe wird von `registerTable` registriert, mit denselben Rechten und Prüfungen wie bei der einzelnen Registrierung. Jedes Ergebnis nennt seine Tabelle (`tableName`) und trägt die Antwort der Registrierung dieser Tabelle (`result`). Eine Tabelle, die eine Prüfung ablehnt, erhält diese Ablehnung als ihr Ergebnis, und `registerTables` registriert die übrigen trotzdem.
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
-Aktualisiert Alias, Beschreibung, Spaltenmetadaten, MV-Einstellungen und Live-Delivery-Konfiguration einer bestehenden Tabelle sowie die Einstellungen, die die Eingabe mitführt (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in einer Transaktion: Wird eine davon abgelehnt, wird nichts gespeichert. Eine weggelassene Einstellung behält ihren gespeicherten Wert. Erfordert `table_registration`.
+Aktualisiert Alias, Beschreibung, Spaltenmetadaten, MV-Einstellungen und Live-Delivery-Konfiguration einer bestehenden Tabelle sowie die Einstellungen, die die Eingabe mitführt (`gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules`, `draft`), in einer Transaktion, sodass die Ablehnung einer davon nichts speichert. Eine weggelassene Einstellung behält ihren gespeicherten Wert. Erfordert `table_registration`.
 
 #### `deleteTable(id: Int!) → MutationResult`
 
@@ -552,7 +565,7 @@ Auf einer Spalte setzt `alsoTerm: true` den Tag stattdessen auf den Begriff der 
 
 #### `unassignTag(input: TagAssignmentInput!) → MutationResult`
 
-Entfernt eine Tag-Zuweisung, auch von einem Begriff (`objectType: "term"`, `termId`). Das Entfernen von `pii` von einer Spalte, die ihn über ihren Begriff trägt, wird abgelehnt (`tag.inherited_from_term`): Heben Sie die Markierung des Begriffs auf, oder verschieben Sie die Spalte auf einen Begriff, der zu ihrem Inhalt passt.
+Entfernt eine Tag-Zuweisung, auch von einem Begriff (`objectType: "term"`, `termId`). Das Entfernen von `pii` von einer Spalte, die ihn über ihren Begriff trägt, wird abgelehnt (`tag.inherited_from_term`). Heben Sie die Markierung des Begriffs auf, oder verschieben Sie die Spalte auf einen Begriff, der zu ihrem Inhalt passt.
 
 #### `upsertTagParamValue(input: TagParamValueInput!) → MutationResult`
 
@@ -620,7 +633,7 @@ Löscht gecachte Ergebnisse für eine Tabelle.
 
 #### `createScheduledTask(id, name, cron, kind, webhookName, argsJson, sql) → MutationResult`
 
-Erstellt einen geplanten Trigger — entweder einen Webhook-Aufruf oder eine SQL-Anweisung — und registriert ihn live in APScheduler. `kind` ist `"webhook"` oder `"sql"`.
+Erstellt einen geplanten Trigger, entweder einen Webhook-Aufruf oder eine SQL-Anweisung, und registriert ihn live in APScheduler. `kind` ist `"webhook"` oder `"sql"`.
 
 #### `deleteScheduledTask(taskId: String!) → MutationResult`
 
@@ -660,7 +673,7 @@ Genehmigt eine Erstellungsanfrage: dieselbe Regel, dieselben Ablehnungen und Ein
 
 #### `executeCreationRequest(requestId: Int!) → MutationResult`
 
-Führt eine Erstellungsanfrage, die ihre Genehmigungen hat — Beziehung, Sicht, Tabelle, Quelle oder Webhook —, über denselben Code aus, den die direkte Mutation nutzt. Abgelehnt mit `requests.approvals_incomplete`, bis die erforderlichen Genehmigungen der Anfrage (eine, oder zwei bei einer Beziehung) von anderen Benutzern als dem Antragsteller erreicht sind; eine Beziehungsanfrage wird außerdem mit `requests.waiting_on_domains` abgelehnt, solange eine Domäne, die sie berührt, keinen Genehmiger hat. Genehmigungen werden über `POST /admin/creation-requests/{id}/approve` erteilt, und die Genehmigung, die die Zahl vervollständigt, führt die Erstellung aus; diese Mutation dient also dazu, eine fehlgeschlagene Erstellung erneut zu versuchen. Eine fehlgeschlagene Erstellung lässt die Anfrage ausstehend und antwortet mit dem eigenen Code des Fehlers.
+Führt eine Erstellungsanfrage, die ihre Genehmigungen hat (Beziehung, Sicht, Tabelle, Quelle oder Webhook), über denselben Code aus, den die direkte Mutation nutzt. Abgelehnt mit `requests.approvals_incomplete`, bis die erforderlichen Genehmigungen der Anfrage (eine, oder zwei bei einer Beziehung) von anderen Benutzern als dem Antragsteller erreicht sind; eine Beziehungsanfrage wird außerdem mit `requests.waiting_on_domains` abgelehnt, solange eine Domäne, die sie berührt, keinen Genehmiger hat. Genehmigungen werden über `POST /admin/creation-requests/{id}/approve` erteilt, und die Genehmigung, die die Zahl vervollständigt, führt die Erstellung aus; diese Mutation dient also dazu, eine fehlgeschlagene Erstellung erneut zu versuchen. Eine fehlgeschlagene Erstellung lässt die Anfrage ausstehend und antwortet mit dem eigenen Code des Fehlers.
 
 #### `rejectCreationRequest(requestId: Int!, reason: String!) → MutationResult`
 
@@ -745,7 +758,7 @@ Die zentrale Eingabe zur Tabellenregistrierung. Wichtige Felder über die Grundl
 | `mvCalendar` | Snapshot-Kalendername |
 | `mvGrain` | Snapshot-Granularität: `daily`, `weekly`, `monthly`, `annual` oder benutzerdefiniert `3WE` / `LFR` |
 | `viewSql` | SQL für eine abgeleitete Sicht |
-| `viewMetrics` | Deklarative metrik-komponierte Sicht-Spezifikation — schließt sich mit `viewSql` gegenseitig aus |
+| `viewMetrics` | Deklarative metrik-komponierte Sicht-Spezifikation; schließt sich mit `viewSql` gegenseitig aus |
 | `dqContract` | YAML-/JSON-Data-Quality-Vertragstext |
 | `queryTemplate` | Cypher für eine Neo4j-Tabelle |
 | `live` | Live-Delivery-Konfiguration für SSE-/Kafka-Push |
@@ -753,7 +766,7 @@ Die zentrale Eingabe zur Tabellenregistrierung. Wichtige Felder über die Grundl
 | `gqlNamingConvention` | GraphQL-Namenskonvention der Tabelle; `null` erbt. Weggelassen erbt eine neue Tabelle, und eine Aktualisierung behält die gespeicherte |
 | `roleTtl` | Die ganze Liste Rolle zu TTL, `[{ role, ttl }]` |
 | `replicate` | Wann die Tabelle aus ihrem Replikat bedient wird; `null` erbt den Wert der Quelle |
-| `writeGrants` | Die ganze Menge der Schreibberechtigungen der Tabelle; erfordert `masking_config` |
+| `writeGrants` | Die ganze Menge der Schreibeinschränkungen der Tabelle; erfordert `masking_config` |
 | `draft` | `false` gibt die Tabelle frei; sonst beginnt eine Registrierung als Entwurf |
 | `cacheTtl` | Die eigene Cache-TTL der Tabelle; `null` hat keine eigene |
 | `pagination` | Das deklarierte Paging der Tabelle; `null` deklariert keines |

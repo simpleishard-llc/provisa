@@ -1,15 +1,15 @@
 # CLI-Referenz {: #cli-reference }
 
-Der Befehl `provisa` ist der einzige Einstiegspunkt der per pip installierten eingebetteten Stufe. Er startet die Laufzeit, verwaltet Lizenzen, stößt die Metadaten-Veröffentlichung an, stellt Modelle bereit und steuert das Wartungsbanner. Sie brauchen weder Docker noch Node noch externe Dienste.
+Der Befehl `provisa` ist der einzige Einstiegspunkt der per pip installierten eingebetteten Stufe. Er startet die Laufzeit, verwaltet Lizenzen, stößt die Metadaten-Veröffentlichung an, stellt Modelle bereit, fragt jede Eingangstür ab und steuert das Wartungsbanner. Sie brauchen weder Docker noch Node noch externe Dienste.
 
 Provisa ist auf PyPI verfügbar. Installieren Sie es mit dem Extra `embedded`, das auch die Offline-DuckDB-Erweiterungen
-und die eingebettete PostgreSQL-Control-Plane mitbringt:
+und den eingebetteten PostgreSQL-Modell-Store mitbringt:
 
 ```bash
 pip install 'provisa[embedded]'
 ```
 
-Unter Linux fügen Sie zusätzlich den CPU-Index von PyTorch hinzu:
+Fügen Sie unter Linux zusätzlich den CPU-Index von PyTorch hinzu:
 
 ```bash
 pip install 'provisa[embedded]' \
@@ -17,8 +17,8 @@ pip install 'provisa[embedded]' \
 ```
 
 Mit uv oder Poetry fügen Sie `provisa[embedded]` wie jedes andere PyPI-Paket hinzu (`uv add 'provisa[embedded]'`,
-`poetry add 'provisa[embedded]'`). Unter Linux beziehen Sie torch vom CPU-Index von PyTorch. Mit uv fügen Sie
-`torch` zusätzlich als direkte Abhängigkeit hinzu, weil uv eine Quelle nur auf eine direkte Abhängigkeit anwendet:
+`poetry add 'provisa[embedded]'`). Beziehen Sie unter Linux torch vom CPU-Index von PyTorch. Fügen Sie bei uv
+`torch` zusätzlich als direkte Abhängigkeit hinzu, denn uv wendet eine Quelle nur auf eine direkte Abhängigkeit an:
 
 ```toml
 [[tool.uv.index]]
@@ -30,9 +30,15 @@ explicit = true
 torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
 ```
 
-Das Extra bringt die Embedding-Bibliothek für das Standard-Embedding-Modell mit (sentence-transformers auf einem reinen CPU-PyTorch), wie es jeder Installer tut. Das Linux-PyTorch-Wheel auf PyPI ist der CUDA-Build und zieht etwa 2,5 GB GPU-Bibliotheken nach sich, die Provisa nie lädt; der CPU-Index hält sie fern. Die Wheels für macOS und Windows auf PyPI sind bereits reine CPU-Builds, dort genügt also der einfache Befehl.
+Das Extra bringt die Embedding-Bibliothek für das Standard-Embedding-Modell mit (sentence-transformers auf einem
+reinen CPU-PyTorch), wie es jeder Installer tut. Das Linux-PyTorch-Wheel von PyPI ist der CUDA-Build, der etwa 2,5 GB
+GPU-Bibliotheken nachzieht, die Provisa nie lädt; der CPU-Index hält sie fern. Die macOS- und Windows-Wheels auf
+PyPI sind bereits reine CPU-Builds, sodass dort der einfache Befehl genügt.
 
-Die Embedding-Bibliothek vergrößert die Installation um etwa 700 MB, größtenteils PyTorch. Das Standardmodell selbst (etwa 180 MB) wird beim ersten Gebrauch vom Hugging-Face-Hub heruntergeladen. Hinter einer Firewall richten Sie diesen Download mit der Einstellung `embedding.hub_endpoint` auf einen Mirror; siehe [Runtime Settings](admin.md#runtime-settings).
+Die Embedding-Bibliothek fügt der Installation etwa 700 MB hinzu, größtenteils PyTorch. Das Standardmodell selbst
+(etwa 180 MB) wird beim ersten Gebrauch vom Hugging-Face-Hub heruntergeladen. Hinter einer Firewall richten Sie
+diesen Download mit der Einstellung `embedding.hub_endpoint` auf einen Mirror; siehe
+[Runtime Settings](admin.md#runtime-settings).
 
 **Plattformanforderungen.** `provisa run` benötigt Python 3.12 und eine Plattform mit einem pgserver-
 Wheel: Linux x86_64, macOS oder Windows x86_64. Für Linux aarch64 gibt es kein pgserver-Wheel und kein Quell-
@@ -60,9 +66,9 @@ export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-Subcommands, die diese Flags akzeptieren: `metadata export`, jeder `env`-Subcommand (`list`, `show`,
-`create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`, `fetch`, `push`, `pull`),
-`maintenance on`, `maintenance off`, `maintenance status`.
+Subcommands, die diese Flags akzeptieren: `api`, `query`, `explain`, `metadata export`, jeder `env`-Subcommand
+(`list`, `show`, `create`, `delete`, `diff`, `merge`, `deploy`, `revert`, `redo`,
+`fetch`, `push`, `pull`), `maintenance on`, `maintenance off`, `maintenance status`.
 
 ---
 
@@ -85,13 +91,15 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 
 | Flag | Standard | Hinweise |
 | --- | --- | --- |
-| `--demo` | aus | Lädt die mitgelieferte Demo — Pet-Store- und Shelter-Beispieldomänen über eingebettetes SQLite |
+| `--demo` | aus | Lädt die mitgelieferte Demo, mit Pet-Store- und Shelter-Beispieldomänen über eingebettetes SQLite |
 | `--host` | `127.0.0.1` | Bind-Adresse für beide Server |
 | `--api-port` | `8000` | Port des API-Servers |
 | `--ui-port` | `3000` | Port des UI-Static-/Proxy-Servers |
 | `--no-browser` | aus | Öffnet keinen Browser, wenn die UI bereit ist; gibt die URL dennoch aus |
 | `--reset` | aus | Verwirft und baut den eingebetteten Control-Plane-Store vor dem Start neu auf; nach einem Provisa-Upgrade verwenden, wenn der Start eine Schema-Abweichung meldet |
 | `--data-dir` | `~/.provisa/native` | Verzeichnis mit dem eingebetteten PostgreSQL-Cluster und dem DuckDB-Erweiterungs-Cache |
+| `--mode` | `every` | Prozessmodus: `every` bedient Anfragen und erledigt Hintergrundarbeit; `query` bedient nur Anfragen; `coordinator` erledigt nur Hintergrundarbeit. Siehe [Skalierung](how-to-scale.md) |
+| `--region` | _(keine)_ | Die Plattformregion, die dieser Node bedient. Erforderlich, wenn die Plattform Regionen deklariert; abgelehnt, wenn sie keine deklariert. Gesetzt über `PROVISA_REGION` |
 
 ### Umgebungsvariablen {: #environment-variables }
 
@@ -105,16 +113,18 @@ Setzen Sie sie, um die Standardwerte zu überschreiben, die `load_profile("nativ
 | `PROVISA_CONFIG` | Zu ladende Konfigurationsdatei; `--demo` setzt dies auf die mitgelieferte Demo-Konfiguration |
 | `PROVISA_DEMO` | Wird von `--demo` auf `1` gesetzt; markiert die Sitzung als Demo-Lauf |
 | `PROVISA_DEMO_DIR` | Pfad zum Beispieldaten-Verzeichnis der Demo; von `--demo` gesetzt |
-| `PROVISA_DUCKDB_EXT_DIR` | Vorab bereitgestelltes DuckDB-Erweiterungsverzeichnis; wird automatisch aus dem Paket `provisa-duckdb-ext` gesetzt, sofern vorhanden; fehlt es, lädt DuckDB bei der ersten Verwendung aus dem Netzwerk |
+| `PROVISA_DUCKDB_EXT_DIR` | Vorab bereitgestelltes DuckDB-Erweiterungsverzeichnis; beim ersten Start einmal von `python -m provisa.runtime_deps.stage_assets` gefüllt; bei einem Source-Checkout bedeutet fehlend das Verzeichnis pro Benutzer von DuckDB, gefüllt von `scripts/stage_duckdb_extensions.py`. Zur Laufzeit wird nichts heruntergeladen |
+| `PROVISA_MODE` | Prozessmodus für diesen Node: `every`, `query` oder `coordinator`. Wird von `--mode` automatisch gesetzt; setzen Sie ihn direkt bei Container- oder VM-Starts, die die CLI umgehen |
+| `PROVISA_REGION` | Plattformregion für diesen Node. Wird von `--region` automatisch gesetzt; es gelten dieselben Regeln |
 
 ### Startsequenz {: #startup-sequence }
 
-1. Plattformprüfung — bricht mit klarer Meldung bei nicht unterstütztem Python oder fehlendem pgserver ab.
-2. `--reset` (falls angefordert) — verwirft den eingebetteten PostgreSQL-Cluster; er wird im nächsten Schritt neu aufgebaut.
-3. Demo-Konfiguration (falls `--demo`) — setzt `PROVISA_CONFIG` und `PROVISA_DEMO_DIR`.
-4. Eingebettete Umgebung — startet die PostgreSQL-Control-Plane, löst deren Socket-URL auf und
+1. Plattformprüfung: bricht mit klarer Meldung bei nicht unterstütztem Python oder fehlendem pgserver ab.
+2. `--reset` (falls angefordert): verwirft den eingebetteten PostgreSQL-Cluster; er wird im nächsten Schritt neu aufgebaut.
+3. Demo-Konfiguration (falls `--demo`): setzt `PROVISA_CONFIG` und `PROVISA_DEMO_DIR`.
+4. Eingebettete Umgebung: startet den PostgreSQL-Modell-Store, löst dessen Socket-URL auf und
    staged Offline-DuckDB-Erweiterungen, sofern `provisa-duckdb-ext` installiert ist.
-5. Schema-Drift-Prüfung — durchsucht die laufende Control Plane nach fehlenden Spalten. Werden welche gefunden,
+5. Schema-Drift-Prüfung: durchsucht den laufenden Modell-Store nach fehlenden Spalten. Werden welche gefunden,
    wird ein `--reset`-Hinweis ausgegeben und mit Code 1 beendet. V1 kennt keine Migrationen; eine in einem
    neueren Release hinzugefügte Spalte erfordert einen Reset.
 6. Beide Server starten gleichzeitig. Der Ready-Announcer pollt `GET /ready` (nicht `/health`, denn der `/ready`-Endpunkt bestätigt, dass der Store angebunden und die Engine warmgelaufen ist) und öffnet den Browser, sobald 200 zurückkommt.
@@ -135,11 +145,20 @@ provisa run --demo
 # Start on non-default ports, no browser
 provisa run --api-port 8080 --ui-port 4000 --no-browser
 
-# Upgrade: reset the control plane first, then start
+# Upgrade: reset the model store first, then start
 provisa run --reset
 
 # Point at an external Trino cluster instead of the embedded DuckDB engine
 TRINO_HOST=trino.internal TRINO_PORT=8080 provisa run
+
+# Run as a query node in a scaled deployment
+provisa run --mode query
+
+# Run as a coordinator node
+provisa run --mode coordinator
+
+# Query node in a regional deployment
+provisa run --mode query --region us-east-1
 ```
 
 ---
@@ -188,7 +207,7 @@ Licensed:     no (no license installed)
 
 ## provisa metadata export
 
-Stößt die bedarfsgesteuerte Metadaten-Veröffentlichung des laufenden Servers an. Der Befehl sendet an `POST /admin/syncing/publish`, den Endpunkt, den die Schaltfläche **Publish now** im Admin-Tab aufruft, also senden beide Wege denselben vollständigen Snapshot.
+Stößt die bedarfsgesteuerte Metadaten-Veröffentlichung des laufenden Servers an. Der Befehl sendet an `POST /admin/syncing/publish`, die Veröffentlichung, die **Publish now** auf der Seite Context Sync ausführt, an jeden Eintrag, dessen Richtung Export einschließt, also senden beide Wege denselben vollständigen Snapshot.
 
 ```
 provisa metadata export [--api URL] [--token TOKEN] [--timeout SECONDS]
@@ -215,6 +234,156 @@ provisa metadata export \
 ```
 
 [Metadata Export](metadata-export.md#from-the-command-line) enthält die vollständige Konfigurationsreferenz mit Providern, Anmeldedaten, `reconcile_cron` und dem Inhalt des Snapshots.
+
+---
+
+## provisa api {: #provisa-api }
+
+Rufen Sie jeden Endpunkt einer laufenden Instanz auf. Ein generischer Befehl deckt jede Route ab, die die API bietet, ohne Code pro Funktion. Die Prüfungen des Servers gelten wie für jeden anderen Aufrufer.
+
+```
+provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SECONDS]
+```
+
+| Argument / Flag | Hinweise |
+| --- | --- |
+| `METHOD` | Eines von `GET`, `POST`, `PUT`, `PATCH`, `DELETE` |
+| `PATH` | Pfad auf der Instanz, einschließlich eines Query-Strings; die Basis-URL der Instanz wird vorangestellt |
+| `--data` | JSON-Request-Body. Übergeben Sie den Text direkt, `@file`, um eine Datei zu lesen, oder `@-`, um stdin zu lesen |
+| `--api` | Siehe [Gemeinsame Optionen](#shared-options) |
+| `--token` | Bearer-Token; Standard `$PROVISA_API_TOKEN` |
+| `--timeout` | Standard 30 s |
+
+Stdout ist der Antwortrumpf, Byte für Byte, bei Erfolg und bei einer Ablehnung, sodass der Fehlercode einer Ablehnung dort zu lesen ist. Der HTTP-Status wird nicht ausgegeben, es sei denn, es ist ein Fehler, der `HTTP <status>` auf stderr ausgibt.
+
+| Exit-Code | Bedeutung |
+| --- | --- |
+| 0 | Die Instanz antwortete mit einem Erfolgsstatus |
+| 1 | Die Instanz antwortete mit einem Fehlerstatus oder war nicht erreichbar |
+| 2 | Verwendungsfehler; es wurde kein Aufruf gemacht |
+
+```bash
+# Read the acting org's settings
+provisa api GET /admin/settings \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Apply a config update from a file
+provisa api PUT /admin/config \
+  --data @./config/provisa.yaml \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Trigger a metadata publish and pipe the JSON response through jq
+provisa api POST /admin/syncing/publish \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN" | jq .
+```
+
+---
+
+## provisa query {: #provisa-query }
+
+Senden Sie eine Anweisung in einer beliebigen Sprache an eine laufende Instanz und lesen Sie die Antwort. Sie geht durch dieselbe Eingangstür, die ein Client nutzt, sodass die Rechte, Zeilenregeln, Masken und Ablehnungen der Rolle die des Servers sind.
+
+Es gibt keinen interaktiven Modus. Verwenden Sie psql über pgwire für SQL und cypher-shell über Bolt für Cypher.
+
+```
+provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+              --role ROLE [--org ORG] [--expect-refused CODE]
+              [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+| Argument / Flag | Hinweise |
+| --- | --- |
+| `LANGUAGE` | Eines von `sql`, `graphql`, `cypher`, `sparql`, `grpc`, `rest`, `mcp` |
+| `STATEMENT` | Der Anweisungstext (`sql`, `graphql`, `cypher`, `sparql`), der gRPC-Typname (`grpc`), der Pfad und Query-String (`rest`) oder der Tool-Name (`mcp`). Übergeben Sie `-`, um von stdin zu lesen |
+| `--file` | Liest die Anweisung stattdessen aus dieser Datei |
+| `--arguments` | Ein JSON-Objekt: GraphQL-Variablen, Cypher-Parameter, der gRPC-Request-Body oder MCP-Tool-Argumente |
+| `--role` | Erforderlich. Die Rolle, als die die Anweisung läuft; setzt `X-Provisa-Role` |
+| `--org` | Die Organisation; setzt `X-Org-Provisa` |
+| `--expect-refused CODE` | Beendet mit 0 nur, wenn die Anweisung mit genau diesem Fehlercode abgelehnt wird |
+| `--api` | Siehe [Gemeinsame Optionen](#shared-options) |
+| `--token` | Bearer-Token; Standard `$PROVISA_API_TOKEN` |
+| `--mcp-url` | MCP-Endpunkt; Standard `$PROVISA_MCP_URL` |
+| `--timeout` | Standard 300 s |
+
+Stdout ist ein JSON-Dokument mit sortierten Schlüsseln. Stderr trägt die Statuszeile (`refused: <code>: <detail>` oder `failed: <code>: <detail>`).
+
+| Exit-Code | Bedeutung |
+| --- | --- |
+| 0 | Beantwortet oder mit dem Code abgelehnt, den `--expect-refused` nennt |
+| 1 | Abgelehnt: Die Instanz lehnte die Anweisung ab (HTTP 4xx) |
+| 2 | Verwendungsfehler |
+| 3 | `--expect-refused` wurde nicht erfüllt: Die Anweisung wurde beantwortet oder unter einem anderen Code abgelehnt |
+| 4 | Fehlgeschlagen: Die Instanz war nicht erreichbar oder antwortete 5xx |
+
+Übergeben Sie `--expect-refused` mit dem vollständigen Fehlercode, nie bloß. Eine Anweisung mit einem Tippfehler wird ebenfalls abgelehnt, und eine bloße Zusicherung würde darauf bestehen.
+
+```bash
+# Run a SQL query as the analyst role
+provisa query sql "SELECT id, name FROM customers LIMIT 5" \
+  --role analyst --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# GraphQL query with variables
+provisa query graphql 'query GetOrders($limit: Int) { orders(limit: {value: $limit}) { id } }' \
+  --arguments '{"limit": 10}' \
+  --role analyst
+
+# Cypher query from a file
+provisa query cypher --file queries/find_account.cypher \
+  --arguments '{"id": "acct_42"}' \
+  --role analyst
+
+# Assert that a restricted role is refused on a column it cannot see
+provisa query sql "SELECT ssn FROM customers LIMIT 1" \
+  --role viewer \
+  --expect-refused governance.column_not_visible
+
+# MCP tool call
+provisa query mcp list_tables \
+  --role analyst --mcp-url "$PROVISA_MCP_URL"
+```
+
+---
+
+## provisa explain {: #provisa-explain }
+
+Zeigt das SQL, das eine Anweisung in einer beliebigen Sprache erzeugt. Es gelten alle Flags von `query`; der Server führt jeden Kompilierungs- und Governance-Schritt aus und gibt dann den Plan zurück, statt ihn auszuführen.
+
+```
+provisa explain LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+                --role ROLE [--org ORG]
+                [--analyze] [--expect-refused CODE]
+                [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+Das Flag `--analyze` führt die Anweisung aus und meldet neben dem Plan echte Laufzeiten. Ohne es wird nichts ausgeführt.
+
+Stdout ist ein JSON-Dokument mit:
+
+| Schlüssel | Inhalt |
+| --- | --- |
+| `semantic` | Die Anweisung, wie der Compiler sie geparst hat, mit aufgelösten Sichten |
+| `governed` | Die Anweisung nach Anwendung der Governance-Regeln |
+| `optimized` | Die Anweisung nach dem Optimizer, mit den ausgelösten Regeln |
+| `route` | Welche Engine sie ausführt und warum |
+| `native` | Die Anweisung im SQL-Dialekt der Ziel-Engine |
+| `engine_plan` | Der eigene Abfrageplan der Engine (falls verfügbar) |
+| `timings` | Echte Ausführungszeiten (nur `--analyze`) |
+
+Eine Anweisung, die die Rolle nicht ausführen darf, gibt die Ablehnung aus und beendet mit 1.
+
+Die Exit-Codes sind dieselben wie bei `provisa query`.
+
+```bash
+# See the SQL an analyst's GraphQL query becomes
+provisa explain graphql \
+  'query { orders { id customer { name } } }' \
+  --role analyst
+
+# Check what SQL a Cypher path produces, then run it and time it
+provisa explain cypher \
+  "MATCH (c:Customer)-[:PLACED]->(o:Order) RETURN c.name, count(o)" \
+  --role analyst --analyze
+```
 
 ---
 
@@ -506,10 +675,17 @@ Maintenance notice: ON
 |---|---|
 | `provisa run` | Startet die eingebettete API + UI |
 | `provisa run --demo` | Startet mit Pet-Store-/Shelter-Beispieldaten |
-| `provisa run --reset` | Baut die Control Plane vor dem Start neu auf |
+| `provisa run --reset` | Baut den Modell-Store vor dem Start neu auf |
+| `provisa run --mode query` | Startet als reiner Abfrage-Node (skaliertes Deployment) |
+| `provisa run --mode coordinator` | Startet als reiner Hintergrundarbeits-Node (skaliertes Deployment) |
+| `provisa run --mode query --region REGION` | Startet als Abfrage-Node in einer benannten Region |
 | `provisa license apply <file>` | Installiert eine Lizenzdatei offline |
 | `provisa license status` | Zeigt Maschinen-ID und Trial-/Lizenzstatus |
 | `provisa metadata export` | Veröffentlicht den Metadaten-Snapshot auf Anforderung |
+| `provisa api METHOD PATH` | Ruft jeden Endpunkt einer laufenden Instanz auf |
+| `provisa query LANG STATEMENT --role ROLE` | Führt eine Anweisung so aus, wie es ein Client täte |
+| `provisa explain LANG STATEMENT --role ROLE` | Zeigt das SQL, das eine Anweisung erzeugt |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | Zeigt den Plan und misst ihn |
 | `provisa env list --org ORG` | Listet die Umgebungen der Org und ihre Builds |
 | `provisa env show --org ORG --env ENV` | Zeigt eine Umgebung |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | Legt eine Umgebung aus einer anderen an |
@@ -528,6 +704,7 @@ Maintenance notice: ON
 
 ## Siehe auch {: #see-also }
 
-- [Environments](environments.md) — Umgebungsmodell, geschützte Umgebungen, Deploy-Genehmigungslebenszyklus
-- [Metadata Export](metadata-export.md) — Katalog-Provider, Konfiguration und Inhalt des Snapshots
-- [Deployment](deployment.md) — Container-Stufe und Cloud-Deployment
+- [Environments](environments.md): Umgebungsmodell, geschützte Umgebungen, Deploy-Genehmigungslebenszyklus
+- [Metadata Export](metadata-export.md): Katalog-Provider, Konfiguration und Inhalt des Snapshots
+- [Deployment](deployment.md): Container-Stufe und Cloud-Deployment
+- [Skalierung](how-to-scale.md): Prozessmodi, Query-Nodes, Coordinators und Regionen

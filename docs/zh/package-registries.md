@@ -1,6 +1,6 @@
 # 包注册表
 
-Node 和 Python 数据源会安装自己的代码及其依赖。**Admin → 包注册表**决定它们从哪里安装：组织的 npm 注册表、PyPI 索引和 Git 主机。组织管理员只需填写一次，组织内的每次 Node 和 Python 安装都会使用它们。公共 npm 注册表和公共 PyPI 无需填写。
+代码数据源会安装自己的代码及其依赖。**Admin → 包注册表**决定它们从哪里安装：组织的 npm 注册表、PyPI 索引、Go 模块代理和 Git 主机。组织管理员只需填写一次，组织内的每次 Node、Python 和 Go 安装都会使用它们。公共 npm 注册表、公共 PyPI 和公共 Go 模块代理无需填写。
 
 每个字段保存所输入的内容：一个值，或 `${secret:npm_token}`、`${env:NPM_TOKEN}` 这样的引用，每次安装时在组织自己的保管库中解析。解析不出任何内容的引用会中止安装，并指出注册表和字段。Provisa 从不写入保管库，也从不自拟密钥名称。参见[密钥](secrets.md)。
 
@@ -28,6 +28,17 @@ Node 和 Python 数据源会安装自己的代码及其依赖。**Admin → 包�
 | 证书颁发机构 (PEM) | 参见[私有证书颁发机构](#a-private-certificate-authority) |
 
 索引及其凭据只通过安装自己的环境传给 uv，从不写入文件。
+
+## Go 模块代理 {: #go-module-proxies }
+
+| 字段 | 内容 |
+|---|---|
+| Proxy URL | 代理的 GOPROXY 地址，例如 `https://artifactory.example.com/artifactory/api/go/go` |
+| user:password | go 命令登录所用的用户和密码。没有用户的值会被拒绝 |
+| Default proxy for every install | 每个 Go 模块都通过此代理获取，而不是公共代理 `proxy.golang.org`。每个组织一个 |
+| Certificate authority (PEM) | 参见[私有证书颁发机构](#a-private-certificate-authority) |
+
+每个模块都会对照代码的 `go.sum` 检查，未被其覆盖的模块会被拒绝；不会查询校验和数据库。登录信息通过安装自己的临时目录中的 `.netrc` 传给 go 命令，从不进入安装内容。
 
 ## Git 主机 {: #git-hosts }
 

@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -60,6 +61,19 @@ def test_the_pet_store_tables_state_their_class(path):
     stated = {(t.get("alias") or t["table"]): t.get("class_term") for t in raw["tables"]}
     wanted = {t: c for t, c in _PET_STORE.items() if t in stated}
     assert {t: stated[t] for t in wanted} == wanted
+
+
+@pytest.fixture(autouse=True)
+def launched(monkeypatch, control_plane):
+    """The process state a launch holds before it loads a configuration (``startup_seed`` binds
+    the platform database, ``app._load_and_build`` the deployment's settings): a load writes each
+    declared built-in source's code in this organisation's context (REQ-2267), which reads the
+    organisation's package registries from the platform database."""
+    from provisa.api.app import state
+    from provisa.core.models import GraphQLRemoteConfig
+
+    monkeypatch.setattr(state, "admin_db", control_plane.platform)
+    monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
 
 
 @pytest.fixture

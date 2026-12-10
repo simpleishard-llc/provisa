@@ -1,21 +1,27 @@
 # Provisa
 
-**連接您的資料庫。5 分鐘內即可用 GraphQL、gRPC、SQL 或 MCP 查詢它們，透過任何 API 或協定。**
+**連接 Postgres、Snowflake 和 Salesforce。用 SQL、GraphQL 或你的 AI 智能體查詢。5 分鐘內完成。**
 
-Provisa 在您的全部資料之上提供一個 API。把它指向您的資料庫及業務應用程式，描述它們如何互相關聯，然後透過 REST、GraphQL、SQL、gRPC、MCP、JSON:API、Arrow Flight、pgwire 或 Bolt 查詢連接後的結果。
+從第一個查詢起就受治理。
 
-這之所以可行，是因為一切都來自同一個模型：您的網域、資料表之間的關係，以及作用在它們之上的政策，涵蓋所有數據來源。Provisa 依據這個模型運作，也依據它實施治理，所以沒有任何需要同步的東西。已註冊的關係是查詢唯一可以進行的連接，存取政策會編譯進每一個查詢計劃。由這一個模型帶來四件事：
+---
 
-- **聯邦。** 76 個連接器可以連到 200 種以上的數據來源，其中包括 Salesforce、ServiceNow 及 Stripe。支撐您業務運作的 SaaS 系統會作為資料表出現在您的資料庫旁邊，就地讀取，不需要先建立管道把數據送進數據倉庫。以 SQL、GraphQL 或 Cypher 查詢它們，可經由九種協定。
+Provisa 是一個數據控制平面：一個編譯器及執行環境，把你已有的元件變成供應商中立的數據編織（data fabric），可部署於本地或雲端。只需宣告一小組語意原語，整個受治理的 API 就隨之而來。
+
+它按作業系統的方式建構。數據來源驅動程式、引擎驅動程式和密鑰驅動程式可以插接並替換而無須重新安裝，命令綁定回應其他工具的呼叫，用戶端經由標準協定連接。
+
+這些原語是[數據來源](docs/sources.md)、[資料表](docs/configuration.md#tables)、[關係](docs/configuration.md#relationships)、[術語](docs/ontology.md)、[角色](docs/access-model.md)、[能力](docs/access-model.md#capabilities)、[授權](docs/access-model.md#grants)、[範圍](docs/access-model.md#scope)、[產品](docs/data-products.md)和合約。
+
+每種語言都編譯為同一個 IR。治理在那裏施加，並下推到你的引擎所運行的原生查詢中。
+
+Provisa 編譯每個請求並交給你的引擎。結果串流回傳。它可水平和垂直擴展以支援你的工作負載，繁重的運算卸載給你的引擎。
+
+從這一個模型隨之而來的有四件事：
+
+- **跨來源查詢。** 76 個數據來源驅動程式可以連到 200 多種數據來源，其中包括 Salesforce、ServiceNow 和 Stripe。支撐你業務運作的 SaaS 系統會作為資料表出現在你的資料庫旁邊，就地讀取，不需要先建立管道把數據送進數據倉庫。聯邦在模型中宣告；由你選擇的引擎執行。
 - **指標。** 指標是有名稱、受治理的聚合。只需定義一次，任何工具、任何語言來問，得到的都是同一個定義。
-- **本體。** 業務詞彙表是一張由概念、概念定義以及概念之間關係構成的圖。Provisa 把它對應到保存這些值的資料表及欄位上，因此能夠回答關於您數據的問題。一個概念在直接或經由其他概念連到數據之前，始終是草稿。詞彙表說明一個概念是甚麼；指標說明一個數字怎樣計算。
-- **治理。** 六層檢查會編譯進每個查詢計劃，涵蓋每種語言、每種協定；每項請求都以同樣的方式記錄：誰查詢了甚麼、以甚麼角色、依據甚麼政策。追蹤、指標及日誌亦作為可查詢的資料表，註冊在您的業務數據旁邊。
-
-您可以用 **GraphQL、Cypher 或 SQL** 提問，透過 **pgwire、Bolt、gRPC、REST、Arrow Flight 或 JDBC** 連接。每種查詢語言都會先降為同一種中間表示，治理就在那裏施加，只施加一次，因此政策不會在不同語言之間出現偏差。輸出時，這種形式會被翻譯成各數據來源自己的方言。新增一種查詢語言，就是在同一個核心上新增一個前端。
-
-讀取及寫入都經過它。跨數據來源的查詢透過聯邦層分發。寫入，以及只涉及單一數據來源的讀取，會直接交給該數據來源的驅動程式，治理方式相同，通常在 100 毫秒內返回。內置 Arrow Flight 欄式串流傳輸。
-
-模型的詞彙很少：域、關係、角色及策略。這令它易讀、易稽核，讀一遍策略集，就知道它做甚麼。Provisa 本身是一個輕量的查詢編譯器。它從不作為執行環境擋在您的資料路徑中間。它把請求轉成原生查詢，路由出去，然後讓開，所以整套資料始終保持高速。
+- **本體。** 業務詞彙表是一張由概念、概念定義以及概念之間關係構成的圖。Provisa 把它對應到保存這些值的資料表及欄位上。一個概念在連到數據之前始終是草稿。詞彙表說明一個概念是甚麼；指標說明一個數字怎樣計算。
+- **治理。** 六層檢查會編譯進每個查詢計劃，涵蓋每種語言、每種協定；每項請求都以同樣的方式記錄：誰查詢了甚麼、以甚麼角色、依據甚麼政策。追蹤、指標及日誌亦作為可查詢的資料表，註冊在你的業務數據旁邊。
 
 它有兩種用法，可以並用：
 
@@ -33,9 +39,9 @@ Provisa 在您的全部資料之上提供一個 API。把它指向您的資料�
 ./start-ui-install.sh --demo weblogs   # start one, with its tour
 ```
 
-已發佈的示範以現成的套件拉取；其他示範從 `demo/named/<name>/` 執行。所有選項見 [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md)。
+已發佈的示範以現成的套件拉取；其他示範從 `demo/named/<name>/` 執行。從檢出的原始碼執行需要 Rust（`cargo`）：在 API 啟動之前，啟動指令碼會建構 `provisa._encoders`，即 pgwire、gRPC 和 JSON 使用的 Rust 編碼器，當 `provisa/_encoders.so` 缺失或比 `rust/` 之下的原始碼舊時，使用 `rust/build-local.sh`，如果缺少 `cargo` 或建構失敗就會停止。所有選項見 [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md)。
 
-## 聯邦模型 {: #the-federation-model }
+## 模型 {: #the-model }
 
 整個設計靠四個想法支撐。每個數據來源都歸結為資料表。每個查詢都歸結為一種類似 SQL 的形式。可達性決定哪些內容即時查詢、哪些先複製。新鮮度策略則令每份副本及每個衍生數據集保持在需要的新鮮程度。
 
@@ -43,7 +49,7 @@ Provisa 在您的全部資料之上提供一個 API。把它指向您的資料�
 
 查詢亦同樣處理。SQL 無論有多少方言，都是在資料表上做分析的語言，所以類似 SQL 的形式是天然的共同目標。因此，每項請求無論以甚麼語言到來，都會先降為這種形式。SQL 及 GraphQL 降起來很容易。Cypher 的路徑及圖語義需要真正下工夫，但亦能做到。由於一切在其他處理之前都先經過同一種形式，無論請求用甚麼語言，治理都只在一個地方施加。
 
-有了表格化的數據來源及單一的查詢形式，聯邦就能同時涵蓋即時查詢及數據倉庫：既包括 Trino 這類即時查詢引擎能做的，亦包括這類引擎所倚賴的實體化。**可達性**把兩者連在一起。引擎能就地查詢某個數據來源嗎，還是必須先把它的數據複製到可查詢的地方？答案把整套數據分成即時讀取的部分及複製的部分。
+有了表格化的數據來源及單一的查詢形式，模型就能同時涵蓋即時查詢及數據倉庫，這既包括 Trino 這類即時查詢引擎能做的，亦包括這類引擎所倚賴的實體化。**可達性**把兩者連在一起。引擎能就地查詢某個數據來源嗎，還是必須先把它的數據複製到可查詢的地方？答案把整套數據分成即時讀取的部分及複製的部分。
 
 大部分資料庫已經有某種即時連結：DuckDB 的 `ATTACH`、PostgreSQL 的 `postgres_fdw`、Databricks 的外部連結。所以大部分資料庫在一定程度上都能充當聯邦引擎。但沒有一個能涵蓋一切。每個都只能連到特定的一組數據來源，其餘的就複製，而且沒有一個會清楚說明哪些屬於哪一類。模型把可達性明確下來，作為每個數據來源一組確定的方法，說明引擎能即時連到甚麼，以及反過來需要複製甚麼。
 
@@ -66,7 +72,7 @@ Data Vault 亦以同樣的方式配合，只是早一層。中心表（hub）是
 
 時間旅行的意思是保留一列的每個版本而不是覆寫它，這樣您就能問數據在過去任何時刻是甚麼樣子。不同引擎做這件事的效率差別很大，所以 Provisa 把它作為實體化檢視**定義**的一部分，與儲存引擎無關。宣告一次，就能在任何能存放實體化檢視的儲存上使用。
 
-令它可以遷移的，是它**只附加**。一個版本一經寫入，就不會再更新或刪除。常見的雙時態技巧是回寫一個「有效至」日期來關閉一列，但這需要 UPDATE，而很多引擎在聯邦儲存上做不到廉價的更新，甚至根本做不到。所以每次重新整理都改為**附加**，某一時刻生效的是哪個版本，在讀取時從日誌中推算出來。附加有兩種方式：
+令它可以遷移的，是它**只附加**。一個版本一經寫入，就不會再更新或刪除。常見的雙時態技巧是回寫一個「有效至」日期來關閉一列，但這需要 UPDATE，而很多引擎在分散式儲存上做不到廉價的更新，甚至根本做不到。所以每次重新整理都改為**附加**，某一時刻生效的是哪個版本，在讀取時從日誌中推算出來。附加有兩種方式：
 
 - **Snapshot** 附加整個最新的數據集，並加上今次重新整理的系統時間戳記。不需要比較差異，在每個引擎上都正確，但每次重新整理儲存都會增加一整份副本。
 - **Delta** 只附加有變化的內容，再加上已刪除鍵的墓碑。差異由引擎自己以 `INSERT … SELECT` 中的反連接算出來。Provisa 從不逐列合併。它較小，但需要實體鍵。
@@ -75,7 +81,7 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 
 讀取不需要任何特殊語法。對雙時態 MV 的一般查詢會傳回由日誌重建的**目前**狀態。要回到過去，發送 `X-Provisa-As-Of: <timestamp>` 請求標頭，整項查詢就會按當時的數據狀態作答，在每種儲存上都一樣。再加上 `X-Provisa-As-Recorded`，就能按 Provisa 在某一時刻所記錄的樣子讀取數據，這樣之後記錄的更正就不會改變對過去的重播。可以在管理介面（**Time Travel** 控制項：關閉、snapshot 或 delta，再加一個實體鍵）或透過管理 API 為任何實體化檢視開啟它。
 
-可達性及新鮮度合在一起，構成一個通用的聯邦模型：定義哪些是即時的、哪些是複製的、每份副本保持多新，而不倚賴任何一個引擎能連到甚麼。模型是可遷移的，所以您的數據不會被綁定在今天剛好能連到最多數據來源的那家供應商身上。
+可達性及新鮮度合在一起，定義哪些是即時的、哪些是複製的、每份副本保持多新，而不倚賴任何一個引擎能連到甚麼。模型是可遷移的，所以你的數據不會被綁定在今天剛好能連到最多數據來源的那家供應商身上。
 
 ## 功能 {: #features }
 
@@ -118,14 +124,15 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 
 ### 數據來源 {: #data-sources }
 
-- **76 個連接器，200 種以上數據來源** —— 較大的數字把託管的 PostgreSQL 服務（RDS、Aurora、Cloud SQL、AlloyDB、Azure、Supabase、Neon）及 File Crawler 的各種檔案格式逐一計算在內。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元組儲存、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位於同一個 API 之後。圖及 RDF 數據來源與關聯式數據來源地位相同。
-- **智慧路由** —— 單源查詢會跳過聯邦（低於 100ms）。多源查詢經由聯邦層執行，可以用您自己的叢集，亦可以用內置的工作節點。
-- **API 數據來源** —— 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端點登錄為可查詢的表，並附帶 SPARQL 輔助工具。API 數據來源與關聯式數據來源之間的聯邦連接無須額外設定。
-- **遠端結構描述自省**——指向任何 GraphQL、OpenAPI 或 gRPC 端點；已載明的操作自動呈現為可查詢的表、圖形節點與邊，並在其上套用完整治理
-- **檔案數據來源**——CSV、Parquet 與 SQLite 檔案作為可查詢的表；支援本機路徑與遠端物件儲存（`s3://`、`ftp://`、`sftp://`）
-- **Kafka 整合**——主題作為唯讀表；查詢結果作為 Kafka 接收端
-- **排程觸發器**——Cron 與間隔觸發器（APScheduler），可觸發 webhook、變更操作或 Kafka 接收端發佈
-- **聯邦效能提示**——SQL 註解路由提示可覆寫自動路由決定
+- **85 個連接器，200 種以上數據來源。** 通用連接器（代碼解析器、GraphQL、OpenAPI 和 JDBC）所能到達的遠遠超出具名的那些，託管的 PostgreSQL 服務和 File Crawler 的檔案格式也是如此。PostgreSQL、MySQL、MongoDB、Cassandra、Elasticsearch、Neo4j、SPARQL 三元組儲存、Kafka、Google Sheets、Kaggle、Salesforce、ServiceNow、Stripe 等都位於同一個 API 之後。圖及 RDF 數據來源與關聯式數據來源地位相同。
+- **智慧路由。** 單源查詢直接路由到驅動程式（低於 100ms）。多源查詢經由引擎路由，可以用你自己的叢集，亦可以用內置的工作節點。
+- **API 數據來源。** 把 REST、GraphQL、gRPC、WebSocket 或 RSS 端點登錄為可查詢的表，並附帶 SPARQL 輔助工具。API 數據來源與關聯式數據來源之間的跨來源連接無須額外設定。
+- **遠端結構描述自省。** 指向任何 GraphQL、OpenAPI 或 gRPC 端點，已載明的操作就會呈現為可查詢的表、圖形節點與邊，並在其上套用完整治理。
+- **檔案數據來源。** CSV、Parquet 與 SQLite 檔案成為可查詢的表，來源可以是本機路徑或遠端物件儲存（`s3://`、`ftp://`、`sftp://`）。
+- **Kaggle 數據集。** 以權杖驗證的即時搜尋來搜尋 Kaggle 的公開目錄，並註冊數據集，無須手動下載。它註冊為單一檔案數據來源，其資料表會被自動探索。只支援 CSV 和 Parquet 套件。
+- **Kafka 整合。** 主題讀作唯讀表，查詢結果可以送到 Kafka 接收端。
+- **排程觸發器。** Cron 與間隔觸發器（APScheduler）觸發 webhook、變更操作或 Kafka 接收端發佈。
+- **查詢路由提示。** SQL 註解可覆寫自動路由決定。
 
 ![數據來源](docs/images/data-sources.png)
 
@@ -185,7 +192,7 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 
 ### 第 1 層——公開存取 {: #layer-1-public-access }
 
-沒有 `domain_access` 限制的領域中的資料表，對所有已驗證身分可見，毋須任何額外設定。真正公開的數據不費任何工夫。
+沒有 `domain_access` 限制的領域中的資料表，對所有已驗證身分可見，毋須任何額外設定。
 
 ### 第 2 層——網域存取 {: #layer-2-domain-access }
 
@@ -214,6 +221,21 @@ Provisa 以這種方式管理系統時間，亦即它記錄一個版本的時間
 這些層可以疊加。一個擁有領域存取、RLS 及已遮罩資料行的角色，所有層同時生效，因為每一層都獨立設定，並作用於任何觸及受治理物件的查詢。
 
 ## 快速開始 {: #quick-start }
+
+### pip（任何作業系統） {: #pip-any-os }
+
+```bash
+pip install provisa
+provisa run --demo
+```
+
+在 Linux 上，請在安裝時加入 `--extra-index-url https://download.pytorch.org/whl/cpu`，以取得純 CPU 版的 torch。`provisa run --demo` 在連接埠 8000 啟動 API，在連接埠 3000 啟動 UI，部署隨附的寵物店示範並開啟你的瀏覽器。對它執行第一個查詢：
+
+```bash
+curl -X POST http://localhost:8000/data/sql \
+  -H "Content-Type: application/json" \
+  -d '{"sql": "SELECT * FROM pet_store.inquiries LIMIT 5"}'
+```
 
 ### macOS
 
@@ -255,12 +277,12 @@ provisa start
 
 ```bash
 # Local dev — no auth required, role defaults to admin
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ orders { id amount region } }"}'
 
 # Ad-hoc SQL works the same way
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "SELECT id, amount, region FROM orders"}'
 
@@ -317,7 +339,7 @@ DataGrip 透過 pgwire 瀏覽受治理的結構描述及其外鍵關係圖，無
 
 ### Bolt（Neo4j Wire 協定） {: #bolt-neo4j-wire-protocol }
 
-Provisa 亦支援 Neo4j 的 **Bolt** 協定，所以圖原生工具可以直接連接，並對聯邦圖執行 Cypher。無須匯出任何資料，亦不需要獨立的圖資料庫。把 **Neo4j Browser** 或 **Bloom** 指向 Provisa，即可在相同的治理（領域存取、RLS、遮罩）下跨數據來源走訪關係。
+Provisa 亦支援 Neo4j 的 **Bolt** 協定，所以圖原生工具可以直接連接，並對已註冊的結構描述執行 Cypher。無須匯出任何資料，亦不需要獨立的圖資料庫。把 **Neo4j Browser** 或 **Bloom** 指向 Provisa，即可在相同的治理（領域存取、RLS、遮罩）下跨數據來源走訪關係。
 
 這裏 Neo4j Browser 正在針對 Provisa 執行 Cypher，節點標籤、關係類型與屬性索引鍵全部直接來自已註冊的結構描述：
 
@@ -338,7 +360,7 @@ pip install "provisa-client[adbc]"               # + ADBC over Arrow Flight
 from provisa_client import ProvisaClient, connect
 
 # GraphQL → DataFrame
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8000", username="alice", password="secret")
 df = client.query_df("{ orders { id amount region } }")
 
 # SQL → DataFrame
@@ -348,7 +370,7 @@ df = client.query_df("SELECT id, amount, region FROM orders WHERE region = 'west
 table = client.flight("{ orders { id amount region } }")
 
 # DB-API 2.0 (PEP 249) — GraphQL or SQL, detected automatically
-with connect("http://localhost:8001", username="alice", password="secret") as conn:
+with connect("http://localhost:8000", username="alice", password="secret") as conn:
     cur = conn.cursor()
 
     # GraphQL
@@ -363,7 +385,7 @@ with connect("http://localhost:8001", username="alice", password="secret") as co
 from sqlalchemy import create_engine, text
 import pandas as pd
 
-engine = create_engine("provisa+http://alice:secret@localhost:8001")
+engine = create_engine("provisa+http://alice:secret@localhost:8000")
 
 # pandas read_sql — GraphQL or SQL
 df = pd.read_sql("{ orders { id amount region } }", engine)
@@ -375,12 +397,12 @@ with engine.connect() as conn:
 
 # role URL parameter
 engine = create_engine(
-    "provisa+http://alice:secret@localhost:8001?role=analyst"
+    "provisa+http://alice:secret@localhost:8000?role=analyst"
 )
 
 # ADBC — Arrow-native streaming via Flight
 from provisa_client.adbc import adbc_connect
-with adbc_connect("http://localhost:8001", user="alice", password="secret") as conn:
+with adbc_connect("http://localhost:8000", user="alice", password="secret") as conn:
     with conn.cursor() as cur:
         cur.execute("{ orders { id amount } }")
         table = cur.fetch_arrow_table()
@@ -410,6 +432,7 @@ with adbc_connect("http://localhost:8001", user="alice", password="secret") as c
 | 管理 API | [docs/admin.md](docs/admin.md) |
 | 部署（Docker Compose、Kubernetes、macOS） | [docs/deployment.md](docs/deployment.md) |
 | Hasura v2 / DDN 匯入 | [docs/import.md](docs/import.md) |
+| 變更如何成為發佈版本 | [docs/release-process.md](docs/release-process.md) |
 | 發佈流程（alpha/beta/stable 標籤） | [docs/releasing.md](docs/releasing.md) |
 
 ## 規模設定 {: #sizing }
@@ -421,17 +444,33 @@ Provisa 內含一具供多來源查詢使用的內建聯邦引擎。首次啟動
 | < 24 GB | 0 | 開發、單一來源查詢、小團隊 |
 | 24–47 GB | 1 | 小團隊、中等程度的跨來源查詢 |
 | 48–95 GB | 2 | 部門級部署、BI 與筆記本混合使用 |
-| 96 GB+ | 4 | 大型部門、高併發聯邦 |
+| 96 GB+ | 4 | 大型部門、高併發跨來源工作負載 |
 
 工作處理程序數量可隨時變更：編輯 `~/.provisa/config.yaml`（`federation_workers: N`）並執行 `provisa restart`。設為 `0` 即以僅協調模式執行（單節點）。
 
 ### 擴展到單機以外 {: #scaling-beyond-a-single-box }
 
-**水平擴展** —— 在負載平衡器後面執行多個 Provisa 實例。每個實例都是完整的系統。所有實例必須指向同一個設定資料庫（在從屬機器上設定 `CONFIG_DB_HOST`），並可共用一個 Redis 實例（`REDIS_URL`）作為統一快取。大多數查詢無須改動即可分散執行。非常大的跨源連接可能超出單一實例的承受範圍，這時需要更大的機器或外部聯邦叢集。
+**水平擴展** —— 在負載平衡器後面執行多個 Provisa 實例。每個實例都是完整的系統。所有實例必須指向同一個設定資料庫（在從屬機器上設定 `CONFIG_DB_HOST`），並可共用一個 Redis 實例（`REDIS_URL`）作為統一快取。大多數查詢無須改動即可分散執行。非常大的跨源連接可能超出單一實例的承受範圍，這時需要更大的機器或外部引擎叢集。
 
 **共用 Redis**——在每個執行個體上設定 `REDIS_URL` 指向一個外部 Redis。共用 Redis 意味著來自一個執行個體的快取項目對所有執行個體都可用，提升整個叢集的命中率。
 
 **自備聯邦叢集**——把 Provisa 指向一個既有的外部聯邦叢集，取代內嵌工作處理程序。建議用於大規模或雲端部署；設定方式見 [docs/deployment.md](docs/deployment.md)。
+
+## 貢獻 {: #contributing }
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/simpleishard-llc/provisa?quickstart=1)
+
+在開發容器中開啟儲存庫，無須任何其他設定就可以執行測試。在 VS Code 中，安裝 Dev Containers 擴充功能並執行 **Dev Containers: Reopen in Container**。在 GitHub 中，選擇 **Code → Codespaces → Create codespace**。容器附帶固定版本的 Python、Rust、Go 和 Node 工具鏈，以及供自行啟動容器的測試使用的 Docker。它是單一容器：單元測試以 pgserver wheel 內嵌運行 PostgreSQL（附 pgvector）。該 wheel 沒有 Linux aarch64 版本（[docs/cli.md](docs/cli.md)），所以在 Apple silicon 上的本機容器中，需要 PostgreSQL 的測試無法啟動它；Codespaces 運行在 x86_64 上，因此可以。第一次建構會同步 Python 相依項、編譯 Rust 編碼器，並安裝 UI 的套件。
+
+完成後，以下命令會運行單元測試套件：
+
+```bash
+pytest tests/unit -n auto
+```
+
+對於 UI 單元測試，請在 `provisa-ui` 中執行 `npm run test:unit`。
+
+要開發 Provisa，請複製 `main`。要運行它，請安裝發佈版本。功能或修復從 `main` 開始，並落在 `main` 上，[docs/release-process.md](docs/release-process.md) 說明發佈版本如何從它切出。簡短版本見 [CONTRIBUTING.md](https://github.com/simpleishard-llc/provisa/blob/main/CONTRIBUTING.md)。
 
 ## 授權 {: #license }
 

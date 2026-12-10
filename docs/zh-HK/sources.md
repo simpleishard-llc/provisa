@@ -10,7 +10,7 @@
 | **僅聯邦** | 否 | 是 | Redshift、Druid、Exasol、Hive、Iceberg、Delta Lake、Hive（S3 支援） |
 | **直接讀取（副本）** | 是 | 是 | Snowflake、Databricks、ClickHouse——驅動程式讀取數據並落地一份副本；查詢在啟用中的引擎裡針對該副本執行 |
 | **直接（無跨來源連接器）** | 是 | 否 | Athena——單一來源語句完整在 Athena 中執行；跨來源聯結會落地完整副本 |
-| **具體化 → 聯邦** | 否 | 否 | REST/OpenAPI、遠端 GraphQL、gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、GovData、SharePoint、Salesforce、ServiceNow、雲端資源清單、Splunk、Qdrant、Azure Cosmos DB, Logs, Google Workspace, Microsoft 365 |
+| **具體化 → 聯邦** | 否 | 否 | REST/OpenAPI、遠端 GraphQL、gRPC、Neo4j Cypher、SPARQL、WebSocket、RSS、CSV、SQLite、Parquet、Ingest（推送接收器）、GovData、SharePoint、Salesforce、ServiceNow、雲端資源清單、Splunk、Qdrant、Azure Cosmos DB, Logs, Google Workspace、Microsoft 365、QuickBooks Online |
 
 **可直接執行**的數據來源經自己的驅動程式回答只涉及它們的查詢，耗時低於 100 毫秒，亦不經過聯邦引擎。它們保有完整的連接器，所以仍然經引擎與其他數據來源聯結。
 
@@ -41,13 +41,13 @@ Provisa 註冊了 **85** 種數據來源類型，即 Sources 表單所提供的�
 | 49–51 | [圖形與語意](#graph-semantic) | `neo4j`, `sparql`, Wikidata |
 | 52–56 | [檔案式](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [可觀測性與其他](#observability-other) | `google_sheets`, `prometheus` |
-| 59–67 | [企業 SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
+| 59–67 | [企業 SaaS](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
 | 68–79 | [API 數據來源](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
 | 80 | [GovData](#govdata) | `govdata` |
 | 81–82 | [數據品質檢查器](#data-quality-checkers) | `soda`, `great_expectations` |
 | 83 | [數據剖析器](#data-profiler) | `data_profiler` |
-| 84 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源——見 [Kaggle 數據集](#kaggle-datasets)） |
-| 85 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源——見 [Wikipedia](#wikipedia)） |
+| 84 | [Kaggle 數據集](#kaggle-datasets) | Kaggle（經 Sources 表單暫存；註冊為 `files` 數據來源；見 [Kaggle 數據集](#kaggle-datasets)） |
+| 85 | [Wikipedia](#wikipedia) | Wikipedia（註冊為爬取所指定頁面的 `files` 數據來源；見 [Wikipedia](#wikipedia)） |
 
 Provisa 支援的每一種數據來源類型的參照。「直接驅動程式」指單一來源查詢原生地針對該數據來源執行（低於 100 毫秒）。「連接器名稱」是該數據來源參與多來源 JOIN 時所用的聯邦連接器。
 
@@ -70,10 +70,15 @@ Provisa 支援的每一種數據來源類型的參照。「直接驅動程式」
 | `airport` | — | —（DuckDB 擴充） | — | 否 |
 | `saphana` | SQLAlchemy（`hana+hdbcli`） | — | — | 否 |
 | `hiveserver2` | impyla（HiveServer2 over Thrift） | — | hive | 否 |
+| `jdbc` | SQLAlchemy，位於數據來源自己的 URL | — | 每個數據來源自選 | 否 |
 
 協定相容的資料庫重用某個基礎協定的 JDBC 驅動程式、原生非同步驅動程式及方言。CockroachDB、YugabyteDB 及 Greenplum 使用 PostgreSQL 協定，TiDB 使用 MySQL 協定。它們只需要登錄項目，不需要新的連接器程式碼。
 
 `firebird`（Firebird 3/4/5）及 `airport`（Arrow Flight 伺服器）是已登記的數據來源類型，當 DuckDB 是啟用中的引擎時，由 DuckDB 社群擴充功能就地觸及。它們沒有直接驅動程式，亦沒有聯邦連接器。
+
+#### `oracle`
+
+Oracle 的結果經由 python-oracledb 以 Arrow 讀取（需要 26.1 或更新版本）。python-oracledb 沒有 Arrow 形式的欄位類型會在資料庫中轉換：`ROWID` 和 `UROWID` 讀為文字，`JSON` 讀為 json，`XMLTYPE` 讀為文字。物件類型、BFILE 和巢狀游標欄位會被按名稱拒絕。若要讀取被拒絕的欄位，請把它轉換為可讀取的類型後再選取（例如它的文字）。
 
 #### `saphana`
 
@@ -82,6 +87,36 @@ SAP HANA 經它自己的驅動程式讀取，並複製到啟用中引擎的儲�
 #### `hiveserver2`
 
 經 Thrift 直接讀取的 HiveServer2 端點，適用於只有該端點可達的 Hive 部署。它有別於 `hive` 與 `hive_s3`：後兩者讀取倉庫的檔案與 metastore，從不經過 HiveServer2。資料列經該端點讀取，並複製到啟用中引擎的儲存區。表單需要主機、連接埠（預設 10000）、使用者名稱、密碼與資料庫；`federation_hints.auth_mechanism` 選擇驗證方式（預設 `PLAIN`，例如 Kerberos 用 `GSSAPI`）。
+
+#### `jdbc`
+
+沒有具名數據來源類型的資料庫，經由 Provisa 隨附的任何 SQLAlchemy 方言連接。該數據來源接受三項設定，保存在 `federation_hints` 中：
+
+- `url`：連線 URL。它的 scheme 指名 SQLAlchemy 方言和驅動程式，例如 `postgresql+psycopg2://db.example.com:5432/sales` 或 `mssql+pyodbc://host:1433/db?driver=ODBC+Driver+18+for+SQL+Server`。URL 不帶密碼。用戶名稱和密碼放在數據來源自己的欄位中，在那裏 `${secret:NAME}` 參照與對每個數據來源一樣有效。scheme 所需的套件若未安裝，連線會失敗並指出缺少的套件。
+- `sql_dialect`：Provisa 為該數據來源撰寫的 SQL 風格。它是 SQLGlot 的方言之一，或用 `ansi` 表示 SQLGlot 的通用 SQL。它與 URL 無關，所以最接近 Postgres 的資料庫，無論用哪個驅動程式，都可以寫成 `postgres`。
+- `capabilities.<engine>`：在該引擎上為此數據來源開啟的能力，以逗號分隔的 `attach`、`predicate`、`join`、`aggregate` 和 `key_range` 清單表示。每一項在設定之前都是關閉的，並且按引擎各自持有。更換引擎之後，新引擎上沒有任何項目開啟，直到在那裏設定它。不提供函式下推。`attach` 適用於 scheme 指名內建數據來源類型的 URL（`postgresql`、`mysql`、`mariadb`、`mssql`、`oracle`、`sqlite`、`duckdb`、`clickhouse`、`snowflake`，以及其他帶有 SQLAlchemy scheme 的內建類型）。開啟它後，該數據來源以該內建類型在使用中引擎上的方式附加，經由該類型自己的 attach，使用 URL 所指名的主機、連接埠、資料庫和使用者。如果使用中的引擎對該類型沒有 attach，則改為把數據來源的資料行複製到它的儲存區。Detect 的 attach 檢查會報告適用哪一種。
+
+SQLite 或 DuckDB 檔案以其路徑指名，以組織的符記書寫：`sqlite:///{files}/shop.db` 或 `duckdb:///{org}/shop.duckdb`。檔案在符記解析到的位置開啟，離開組織資料夾的路徑會被拒絕並指名該路徑。在多組織伺服器上，這是唯一允許的檔案 URL。指名任何其他檔案的 URL 會被拒絕，而 DuckDB 檔案開啟時，DuckDB 的外部存取是關閉的。
+
+Provisa 從不把整條語句送往 JDBC 數據來源。它的資料表以底層方式讀取，其餘語句由引擎執行。小型資料表也可以依其 replicate 設定整個複製，之後它像任何其他已落地的資料表一樣參與聯結。Register Table 把每個欄位提供為 `column_value` 類型的選填參數，名稱為 `_nf_<column>`：真實欄位的一個值，以相等方式給出，把讀取收窄到具有該值的資料列。數據管家可以把參數設為必填。省略必填參數的查詢，在任何東西送往數據來源之前就會被拒絕，並指名資料表和參數。在 SQL 中，查詢以 `_nf_<column>` 上的 WHERE 條件給出參數，在 GraphQL 中則以引數給出。底層讀取以一條 SELECT 讀取資料表的欄位，對給出的每個參數加上相等篩選。它以數據來源的 SQL 方言寫成，值是繫結的，而不是寫進文字裏。資料行為那一組引數落地。當只有語句本身設定了資料列上限時，讀取以批次拉取游標，取得足夠的資料列即停止。
+
+JDBC 數據來源也可以執行客戶自己的 JDBC 驅動程式。給出一個 `jdbc:` URL，加上另外兩項設定：`jdbc_driver_jar`，即驅動程式的 jar 檔案（`{files}/...` 路徑可用），以及 `jdbc_driver_class`，即驅動程式的類別名稱。Provisa 透過 JPype 在自己的 JVM 中直接開啟該驅動程式，不涉及 Calcite。SQL 方言、能力設定和 Detect 的運作與 SQLAlchemy URL 相同。`jdbc:` URL 沒有引擎 attach，所以表單不提供它。客戶的 jar 作為程式碼在 Provisa 的 JVM 內運行，所以這個選項只供自行託管的安裝使用。多組織伺服器會拒絕它並指出原因，沙盒組織也一樣。
+
+**在 Sources 表單上。** JDBC 數據來源的第一個欄位是 **Driver**。選擇 Provisa 附帶的標準驅動程式之一（以其資料庫命名），或選 **Your own JDBC driver (jar)**。標準驅動程式要求主機、連接埠和資料庫，SQLite 和 DuckDB 則要求資料庫檔案（組織檔案區中的檔案寫成 `{files}/…`）。表單由它們建構 URL。你自己的驅動程式要求 **JDBC URL**（其中不含密碼）、**Driver class**，以及 **JDBC driver jar**，你從自己的機器上載到組織的檔案區。不執行客戶驅動程式的伺服器會按名稱拒絕該 jar。然後選擇 **SQL dialect**，並在驅動程式的欄位填好後按 **Detect**。能力核取方塊（**Live attach**、**Filter pushdown**、**Join pushdown**、**Aggregate pushdown**、**Key-range pushdown**）適用於使用中的引擎，表單不要求你指名它。**Live attach** 只在使用中的引擎能夠附加該驅動程式的資料庫類型時才出現。
+
+對於數據來源被限制在公開位址的組織（沙盒，或多組織伺服器上除部署自己的組織之外的任何組織），URL 只能攜帶以下驅動程式選項：
+
+| 方言 | 允許的選項 |
+| ------- | --------------- |
+| `postgresql` | `sslmode`、`connect_timeout`、`application_name`、`target_session_attrs` |
+| `mysql` | `ssl_mode`、`connect_timeout`、`charset` |
+| `mssql` | `driver`、`Encrypt`、`TrustServerCertificate` |
+
+任何其他選項都會被按名稱拒絕。這包括指名另一個主機、檔案、服務、初始化命令或本機檔案載入的選項。自行託管的伺服器和部署自己的組織，可以傳入其驅動程式接受的任何選項。
+
+Detect 是表單上的一個按鈕。它對表單所描述的連線，在使用中的引擎上執行唯讀檢查，以數據來源的 SQL 方言撰寫，對象是語句自己產生的資料列。它勾選通過的能力，並顯示失敗者的數據來源自身錯誤。在表單儲存之前不會儲存任何東西。更改 URL 或方言之後，請再按一次 Detect。
+
+網絡 URL 的主機會像任何其他數據來源的主機一樣被檢查（沙盒和多組織外連規則），並且連線是在已檢查的位址上建立的，沙盒也不例外。連線時不會對資料庫檢查任何東西。Register Table 列出數據來源自己的 SQLAlchemy 方言所報告的結構描述、資料表和欄位。
 
 ### 雲端數據倉庫 {: #cloud-data-warehouses }
 
@@ -350,6 +385,39 @@ WHERE s._nf_k = 3
 ```
 
 任何 `files` 數據來源也可以在其 mapping 中宣告 `crawl`，設定與 [Wikipedia](#wikipedia) 下列出的相同：此時數據來源會先讀取網頁，並把每個 HTML 數據表與每個連結的數據檔案作為表落地到其目錄中。
+
+#### Excel 活頁簿 {: #excel-workbooks }
+
+一張工作表可以包含多個資料表。讀取器先取活頁簿自己的 Excel 表格（**Format as Table**）和具名範圍。然後在每張工作表的其餘部分搜尋儲存格區塊：兩個空白列結束一個資料表，兩個空白欄分隔並排的資料表。在每個區塊內，它找出標題列、表頭列和資料列。資料表命名為 `<file>__<sheet>`，上方有標題列時再加上 `_<title>`。
+
+當活頁簿被讀錯時，請在其表單的 **Excel tables** 下為數據來源提供提示。在你給出數字之前，每個提示都顯示 Auto-detect。
+
+| 提示 | 它設定的內容 | 自動 |
+| --- | --- | --- |
+| Header rows | 表頭列的確切數目 | 偵測 |
+| Most header rows | 最多讀作表頭列的列數 | 3 |
+| Blank rows between tables | 連續多少個空白列結束一個資料表 | 2 |
+| Blank columns between tables | 連續多少個空白欄分隔資料表 | 2 |
+| Fewest columns | 資料表最少的欄數 | 2 |
+| Fewest data rows | 資料表最少的資料列數 | 1 |
+| Range | 單一資料表的確切儲存格，例如 `Sheet1!A3:F200` | 無 |
+
+頂部的提示適用於數據來源的每個活頁簿。在 **For one workbook or table** 下，你可以按檔案名稱為單一活頁簿設定提示，或按名稱為單一資料表設定提示；該提示優先於上方的提示。空白列和空白欄提示適用於活頁簿，範圍適用於資料表，資料表採用你給它的名稱。在設定中，這些提示是數據來源的 `mapping.excel_hints`：
+
+```yaml
+- id: books
+  type: files
+  path: /data/books/**
+  mapping:
+    excel_hints:
+      max_header_rows: 1
+      workbooks:
+        watch_list.xlsx: {column_gap: 1}
+      tables:
+        report__totals: {range: "summary!H3:K20", header_rows: 2}
+```
+
+讀取器不接受的提示，會在儲存數據來源時被拒絕，訊息會指名它。
 
 在 DuckDB 引擎上，`files` 以原生方式讀取，解析出的目錄下每個 `<table>.csv` 對應一個 `read_csv_auto` 掃描器檢視。在沒有自帶 `files` 連接器的引擎上，資料列經 sharepoint 及 splunk 所用、隨連接器提供的同一個 Calcite pgwire 伺服器（`pgwire-file`）落地。見下方的[企業 SaaS 連接器](#enterprise-saas-connectors)。
 
@@ -803,88 +871,169 @@ sources:
       calendar_send_updates: false
 ```
 
-**設定。** 每個模組都會依名稱拒絕它不讀取的鍵。
+**設定。** 每個模組都會按名稱拒絕它不讀取的鍵。
 
-| `mapping` 鍵 | 類型 | 含義 |
+| `mapping` 鍵 | 類型 | 意義 |
 | --- | --- | --- |
-| `resources` | 兩者 | 數據來源讀取 `mail`、`calendar`、`tasks` 中的哪些；至少一個 |
-| `accounts` | 兩者 | 單一郵箱的地址（單一郵箱形態） |
+| `resources` | 兩者 | 數據來源讀取 `mail`、`calendar`、`tasks` 中的哪些；至少一項 |
+| `accounts` | 兩者 | 單一信箱的地址（單一信箱形態） |
 | `mailboxes` | 兩者 | `everyone`、`group` 或 `list`（組織形態） |
-| `sign_in` | `google_workspace` | `google_account`（單一郵箱形態） |
-| `mail_since` | 兩者 | `YYYY-MM-DD`；更早收到的郵件不保存 |
-| `mail_content` | `google_workspace` | `full`，或僅含郵件標頭與標籤的 `headers`（Gmail 的 `gmail.metadata` 範圍）。讀取郵件時必填 |
-| `mail_search` | `google_workspace` | 如在 Gmail 搜尋框中鍵入的搜尋 |
-| `mail_labels` | `google_workspace` | 標籤名稱；只讀取帶有全部這些標籤的郵件 |
+| `sign_in` | `google_workspace` | `google_account`（單一信箱形態） |
+| `mail_since` | 兩者 | `YYYY-MM-DD`；更早收到的郵件不會保存 |
+| `mail_content` | `google_workspace` | `full`，或只含郵件標頭和標籤的 `headers`（Gmail 的 `gmail.metadata` 範圍）。讀取郵件時必填 |
+| `mail_search` | `google_workspace` | 如同在 Gmail 搜尋框中輸入的搜尋 |
+| `mail_labels` | `google_workspace` | 標籤名稱；只讀取帶有每一個標籤的郵件 |
 | `mail_include_spam_trash` | `google_workspace` | 預設為 `false` |
-| `calendar_send_updates` | 兩者 | 寫入時是否通知事件的參與者；預設關閉 |
-| `calendar_check_days` | `microsoft_365` | 變更檢查查看今天前後各多少天；不小於 1 的整數，讀取日曆時必填 |
+| `calendar_send_updates` | 兩者 | 寫入是否通知活動的與會者；預設關閉 |
+| `calendar_check_days` | `microsoft_365` | 變更檢查查看今天前後各幾天；一個 1 或以上的整數，讀取行事曆時必填 |
 
-Google 在 `gmail.metadata` 之下拒絕搜尋，因此把 `mail_content: headers` 與 `mail_search` 或 `mail_since` 一起使用會被拒絕。
+Google 會拒絕 `gmail.metadata` 之下的搜尋，所以 `mail_content: headers` 搭配 `mail_search` 或 `mail_since` 會被拒絕。
 
-**範圍（scope）。** 登入時只要求已勾選資源所對應的範圍：
+**範圍。** 登入只要求已勾選資源的範圍：
 
 | 資源 | Google Workspace | Microsoft 365（委派） |
 | --- | --- | --- |
-| `mail` | `gmail.readonly`，僅郵件標頭時為 `gmail.metadata` | `Mail.Read` |
-| `calendar` | `calendar.calendarlist.readonly`, `calendar.events` | `Calendars.ReadWrite` |
+| `mail` | `gmail.readonly`，或只含標頭的 `gmail.metadata` | `Mail.Read` |
+| `calendar` | `calendar.calendarlist.readonly`、`calendar.events` | `Calendars.ReadWrite` |
 | `tasks` | `tasks` | `Tasks.ReadWrite` |
-| 每個數據來源 | `userinfo.email` | `offline_access`, `User.Read` |
+| 每個數據來源 | `userinfo.email` | `offline_access`、`User.Read` |
 
-對於組織形態，Microsoft 需要應用程式權限 `Mail.Read` 與 `User.Read.All`，日曆與工作還需要 `Calendars.ReadWrite` 與 `Tasks.ReadWrite.All`。Google 的服務帳戶被授權使用 `DELEGATED_SCOPES` 中的範圍，其中還包括目錄使用者與群組成員的讀取。
+對於組織形態，Microsoft 需要應用程式權限 `Mail.Read` 和 `User.Read.All`，行事曆和工作還需要 `Calendars.ReadWrite` 和 `Tasks.ReadWrite.All`。Google 的服務帳戶獲授權使用 `DELEGATED_SCOPES` 中的範圍，其中還包括目錄使用者和群組成員的讀取。
 
-**重新整理與新鮮度。** 這些數據來源接受的探測類型是 `hash` 與 `none`，變更權杖由其載入器提供：
+**重新整理與新鮮度。** 這些數據來源所採用的探測類型是 `hash` 和 `none`，由它們的載入器提供變更符記：
 
-- **Gmail：** 每個郵箱目前 history id 的摘要，每個郵箱一次 `users.getProfile` 呼叫。
-- **Microsoft 郵件：** 沿著保存的每個 delta 連結取一項。
-- **Google 日曆與工作：** 每個日曆的標籤與最後變更時間；每個工作清單的標籤，以及每個工作的 id 與更新時間。
-- **Microsoft 日曆與工作：** 每個郵箱的變更行，範圍是今天前後各 `calendar_check_days` 天。
+- **Gmail：**每個信箱當前 history id 的摘要，每個信箱一次 `users.getProfile` 呼叫。
+- **Microsoft 郵件：**每個保留的 delta 連結，追蹤至一個項目。
+- **Google 行事曆和工作：**每個行事曆的標籤和最後變更時間；每個工作清單的標籤，以及每個工作的 id 和更新時間。
+- **Microsoft 行事曆和工作：**每個信箱的變更行，涵蓋今天前後各 `calendar_check_days` 天。
 
-無法完成的檢查會要求讀取；它絕不會回報「unchanged」。日曆表與工作表在每次重新整理時整體讀取。Microsoft 365 或 Google Workspace 數據來源的郵件副本就地保存：郵箱的每個部分在到達時寫入，可立即查詢。 以 `mail_search` 縮小範圍的 Google Workspace 數據來源在每次重新整理時都要重新整體讀取，因為只有 Google 才能說明一次搜尋匹配了什麼。
+無法進行的檢查會要求讀取；它從不回報「未變更」。行事曆和工作資料表在每次重新整理時整個讀取。Microsoft 365 或 Google Workspace 數據來源的郵件副本就地保留：信箱的每個部分在到達時寫入，並且可以立即查詢。以 `mail_search` 收窄的 Google Workspace 數據來源在每次重新整理時整個重新讀取，因為只有 Google 能說出搜尋匹配了甚麼。
 
-**寫入。** 對 `events`、`event_attendees` 與 `tasks` 的 `INSERT`、`UPDATE` 與 `DELETE` 經由兩種類型共用的同一條寫入路徑送給供應商。`UPDATE` 或 `DELETE` 以 `provider`、`account` 與 `id` 指定其資料列；參與者以 `event_id` 與 `address` 指定。系列中的某一次出現以 `series_id` 與 `original_start_at` 指定。設定了表的可寫集合之外的資料行的寫入會依名稱被拒絕。`calendar_send_updates` 開啟時，Google 以 `sendUpdates=all` 寫入；關閉時以 `sendUpdates=none` 寫入。Microsoft Graph 無法靜默地做出這樣的變更，因此對會議參與者的變更會被拒絕，並指明該設定。
+**寫入。** 對 `events`、`event_attendees` 和 `tasks` 的 `INSERT`、`UPDATE` 和 `DELETE`，經由兩種類型共用的一條寫入路徑送往提供者。`UPDATE` 或 `DELETE` 以 `provider`、`account` 和 `id` 指名其資料列；與會者以 `event_id` 和 `address` 指名。系列中的某一次出現以 `series_id` 和 `original_start_at` 指名。設定了資料表可寫集合之外欄位的寫入會被按名稱拒絕。`calendar_send_updates` 開啟時 Google 以 `sendUpdates=all` 寫入，關閉時以 `sendUpdates=none` 寫入。Microsoft Graph 無法靜默地進行這種變更，所以對會議與會者的更改會被拒絕，並指名該設定。
 
-**排除項。** 郵件只讀；沒有任何語句會更改郵箱。`calendars`、`task_lists` 與所有郵件表都不接受寫入。除非開啟 `mail_include_spam_trash`，否則 Gmail 的 Spam 與 Trash 會被排除。Google 的 Tasks API 只保存工作的到期日期，沒有提醒。
+**排除項。** 郵件只讀；沒有任何語句會更改信箱。`calendars`、`task_lists` 和每個郵件資料表都不接受寫入。除非開啟 `mail_include_spam_trash`，否則 Gmail 的 Spam 和 Trash 不會被讀取。Google 的 Tasks API 只保存工作的到期日，沒有提醒。
+
+#### QuickBooks Online {: #quickbooks }
+
+QuickBooks Online 數據來源讀取一家公司的 Accounting API：它的客戶、供應商、發票、帳單、付款、帳戶、品項、員工、日記帳分錄、估價單，以及 API 查詢端點所提供的其他實體（共 30 個，從 `account` 到 `vendor_credit`）。Register Table 把它們列出，每個實體一個資料表，以 snake case 命名（`JournalEntry` 是 `journal_entry`）。
+
+**設定。** 在 developer.intuit.com 建立一個帶有 Accounting 範圍（`com.intuit.quickbooks.accounting`）的應用程式。數據來源的表單要求：
+
+| 表單欄位 | 數據來源欄位 | 備註 |
+| --- | --- | --- |
+| Company ID (`realmId`) | `database` | 公司的編號。Intuit 在應用程式連線時顯示它，也在公司的帳戶設定中。 |
+| Sandbox 或 production | `mapping.environment` | `sandbox`（預設）讀取 `sandbox-quickbooks.api.intuit.com`；`production` 讀取 `quickbooks.api.intuit.com`。 |
+| Client ID | `username` | 來自應用程式的 Keys and credentials 頁面。 |
+| Client secret | `password` | 來自同一頁面。 |
+| Refresh token | `mapping.refresh_token` | 讓 Provisa 讀取該公司的批准。請從 Intuit 的 OAuth 2.0 Playground 以 Accounting 範圍取得。 |
+
+其中任何一項都可以是 `${secret:…}` 或 `${env:…}` 參照。數據來源的 Cache TTL 是必填，與每個其資料表會落地的數據來源一樣。
+
+**重新整理權杖。** Intuit 對每次重新整理都回應下一次要送出的重新整理權杖，而被它取代的那個就失效了。表單上輸入的權杖只在第一次讀取時使用一次。此後，最新的一個保存在組織的狀態儲存區中，以公司的 `realmId` 為鍵，與 Microsoft 365 數據來源的批准保存在同一處。數據來源一次只進行一個重新整理，跨每個程序皆然，並且在使用存取權杖之前先儲存替換的權杖。一旦有保存的權杖，輸入的權杖就不會再被讀取，所以首次讀取之後才輸入的權杖不會取代已保存的那個。Intuit 拒絕的權杖（`invalid_grant`）會令讀取失敗並指出 Intuit 的原因，絕不指出權杖本身。QuickBooks 拒絕存取權杖時會丟棄它，讀取以新的再問一次。
+
+**欄位。** 實體的每個欄位都是一個資料行，以 snake case 命名（`TotalAmt` 是 `total_amt`）。參照是兩個資料行，即它的 id 和它的名稱：`CustomerRef` 是 `customer_ref_value` 和 `customer_ref_name`。`MetaData` 是 `meta_create_time` 和 `meta_last_updated_time`。任何其他物件或清單是一個 JSON 資料行：地址（`bill_addr`），以及交易的明細行（`line`），與通用 API 數據來源保存巢狀值的方式相同。`id` 是主鍵。
+
+**讀取。** 資料表經由公司的查詢端點讀取，即 `SELECT * FROM <Entity>`，使用 `STARTPOSITION` 和 `MAXRESULTS` 一頁一頁讀取。一頁有 1,000 列（QuickBooks 回答的最大值），讀取最多取 100 頁，除非資料表的分頁另有指定。讀取在最後一頁停止而仍有更多可讀時即被截斷，語句會帶有 `api.answer_cut` 警告。帶有 `Active` 旗標的實體（客戶、供應商、帳戶、品項、員工和其他清單）會連同其停用的記錄一併讀取，除非語句指名了 `active`。
+
+**下推甚麼。** 只讀取單一 QuickBooks 資料表的語句，其條件在 QuickBooks 能接受時會隨查詢送出：
+
+| 欄位 | 送出的運算子 |
+| --- | --- |
+| 數字、日期或時間（`MetaData`） | `=`、`<`、`>`、`<=`、`>=`、`IN` |
+| 文字，以及參照的 id（`customer_ref_value`） | `=`、`IN` |
+| QuickBooks 以模式匹配的名稱（`display_name`、`name`、`company_name` 等） | 另有 `LIKE`，唯一的萬用字元是 `%` |
+| 布林 | `=` |
+
+只有 QuickBooks 會篩選的欄位才會被送出，例如發票的 `balance`、`total_amt`、`txn_date`、`due_date`、`doc_number` 和 `customer_ref_value`。QuickBooks 沒有 `OR`、`NOT` 或 `!=`。使用其中任何一個的條件，或針對其他任何欄位的條件，由引擎對已讀取的資料列套用。每個條件也會再對資料列套用一次，所以下推的條件只是收窄所擷取的內容。當每個條件都已送出，且語句沒有分組、聚合、去重、排序或略過資料列時，語句的 `LIMIT` 也會送出。例如，`SELECT * FROM invoice WHERE balance > 0` 讀取 `SELECT * FROM Invoice WHERE Balance > '0' STARTPOSITION 1 MAXRESULTS 1000`（QuickBooks 接受以引號括起的數字）。收窄後查詢的答案以自己的名稱快取，絕不被當作整個資料表保存。
+
+此數據來源只讀；它不會向 QuickBooks 寫入任何東西。
 
 ### API 數據來源 {: #api-sources }
 
-把任何 HTTP 端點註冊為可查詢的表。
+把任何 HTTP 端點註冊為可查詢的資料表。
 
-| API 類型 | 探索 | 資料行推斷 |
+| API 類型 | 探索 | 欄位推斷 |
 | --------- | ----------- | ----------------- |
-| `openapi` | OpenAPI 規格剖析 | 基本型別 → 原生，物件 → JSONB |
-| `graphql_remote` | 結構描述自省 | 基本型別 → 原生，物件 → JSONB |
-| `grpc_remote` | 伺服器反射 | 基本型別 → 原生，物件 → JSONB |
+| `openapi` | 解析 OpenAPI 規格 | 原始型別 → 原生，物件 → JSONB |
+| `graphql_remote` | 結構描述內省 | 原始型別 → 原生，物件 → JSONB |
+| `grpc_remote` | 伺服器反射 | 原始型別 → 原生，物件 → JSONB |
 
-API 回應被取得、快取於 PostgreSQL（TTL 可設定），並以 GraphQL 類型對外呈現。已快取的表與任何其他數據來源一樣參與聯邦查詢。
+API 回應會被擷取、快取在 PostgreSQL 中（TTL 可設定），並以 GraphQL 型別公開。快取的資料表像任何其他數據來源一樣參與聯邦查詢。
 
-**JSONB 規則**：以 JSONB 儲存的複合資料行（物件、陣列）不可篩選。子欄位存取在 SQL 中使用 `->>` 抽取。表與表之間的關係以純量 FK 資料行宣告。JSONB blob 資料行不是聯結目標。當需要對巢狀欄位篩選或聯結時，請用 JSONB 晉升把它們轉為原生純量資料行。
+**JSONB 規則。** 以 JSONB 儲存的複雜欄位（物件、陣列）不可篩選。子欄位存取在 SQL 中使用 `->>` 擷取。關係使用純量外部索引鍵欄位宣告於資料表之間。JSONB 區塊欄位不是聯結目標。當需要對巢狀欄位篩選或聯結時，請使用 JSONB 提升，把它們轉換為原生純量欄位。
 
 #### GitHub 與 GitLab {: #github-and-gitlab }
 
-GitHub 與 GitLab 是由 `graphql_remote` 承載的品牌數據來源：各自以自己的名稱出現在 Sources 表單中，並註冊為記錄其品牌的遠端 GraphQL 數據來源。表單只需要一個個人存取權杖，別無其他。端點（`https://api.github.com/graphql`、`https://gitlab.com/api/graphql`）與結構描述隨 Provisa 一併提供，因此註冊時不會自省結構描述。權杖在新增數據來源時檢查。新增數據來源不會註冊任何表：結構描述提供的每張表都在該數據來源的命名空間（`gh`、`gl`）下可用，由數據管理員註冊所需的表。權杖無權讀取的欄位，在註冊表時會被排除。
+GitHub 和 GitLab 是由 `graphql_remote` 承載的品牌數據來源：每個都以自己的名稱出現在 Sources 表單中，並註冊為記錄其品牌的遠端 GraphQL 數據來源。表單只要求個人存取權杖，別無其他。端點（`https://api.github.com/graphql`、`https://gitlab.com/api/graphql`）和結構描述隨 Provisa 附帶，所以註冊時不會內省結構描述。權杖在新增數據來源時檢查。新增數據來源不會註冊任何資料表：結構描述提供的每個資料表都可在數據來源的命名空間（`gh`、`gl`）下使用，由數據管家註冊所需的。權杖不可讀取的欄位，在資料表註冊時會被略去。
+
+#### Shopify {: #shopify }
+
+Shopify 是由 `graphql_remote` 承載的品牌數據來源，經由商店的 Admin GraphQL API。表單要求商店名稱（其管理位址中 `.myshopify.com` 之前的部分）、API 版本（預設填入 `2026-10`，即取得隨附結構描述時最新的穩定版本）和 Admin API 存取權杖，以 `X-Shopify-Access-Token` 標頭送出。端點是 `https://<store>.myshopify.com/admin/api/<version>/graphql.json`。新增數據來源時會檢查權杖並且不註冊任何資料表；它的資料表在命名空間 `shopify` 之下提供。Shopify 為每個查詢計價，並拒絕超過 1,000 點的查詢，所以資料表依註冊時選擇的欄位計價，超過時會以 Shopify 的數字拒絕；被節流的讀取會等待 Shopify 所說的其桶需要的時間。見[遠端結構描述：Shopify](remote-schemas.md#shopify)。尚未對真實商店讀取過。
 
 #### Stripe {: #stripe }
 
-Stripe 是由 `openapi` 承載的品牌數據來源，其建構方式與基於 `graphql_remote` 的 GitHub 和 GitLab 相同。它在 Sources 表單中以 Stripe 之名出現，位於 Enterprise 之下。它註冊為一個 OpenAPI 數據來源，其資料列在 `federation_hints` 中記錄品牌，規格路徑為 `brand:stripe`。
+Stripe 是由 `openapi` 承載的品牌數據來源，建構方式與 GitHub 和 GitLab 建構於 `graphql_remote` 之上相同。它在 Sources 表單中以 Stripe 出現，位於 Enterprise 之下。它註冊為 OpenAPI 數據來源，其資料列在 `federation_hints` 中記錄品牌，規格路徑為 `brand:stripe`。
 
-**涵蓋範圍。** Stripe REST API，透過 Stripe 發佈的 OpenAPI 規格（`stripe/openapi`，`spec3.json`）。該規格隨 Provisa 一併提供，已固定版本並經 gzip 壓縮，註冊時不會取得。隨附的版本是 API 版本 `2026-09-30.endive`，含 425 個路徑。每次呼叫都帶有設為該版本的 `Stripe-Version`，因此無論帳戶預設使用哪個版本，每個回應都具有規格所描述的形狀。Stripe 回傳但規格中缺少的欄位，從 `stripe.additions.json` 補入。
+**它觸及甚麼。** Stripe REST API，經由 Stripe 發佈的 OpenAPI 規格（`stripe/openapi`，`spec3.json`）。該規格隨 Provisa 附帶，已鎖定版本並經 gzip 壓縮，註冊時不會擷取。隨附的是 API 版本 `2026-09-30.endive`，有 425 個路徑。每次呼叫都帶有設為該版本的 `Stripe-Version`，所以無論帳戶預設為哪個版本，每個回答都具有規格所描述的形狀。Stripe 傳回但規格漏掉的欄位，會從 `stripe.additions.json` 補上。
 
-與任何 OpenAPI 數據來源一樣，每個 `GET` 操作是一張可提供的表，其他每個操作是一條可提供的指令。新增數據來源不會註冊其中任何一個：由數據管理員註冊所需的部分。
+與任何 OpenAPI 數據來源一樣，每個 `GET` 操作都是提供的資料表，每個其他操作都是提供的命令。新增數據來源不會註冊其中任何一個：由數據管家註冊所需的。
 
-**驗證。** 表單只要求一樣東西：存取權杖（`BRAND_AUTH`：`token`）。請使用 Stripe 的密鑰或受限 API 金鑰。權杖作為 bearer 權杖送出，並在新增數據來源之前透過 `GET /v1/balance` 檢查一次。權杖被拒絕時，註冊失敗並回傳 `openapi.credential_rejected`；缺少權杖時回傳 `openapi.credential_required`。
+**驗證。** 表單只要求一樣東西，即存取權杖（`BRAND_AUTH`：`token`）。請使用 Stripe 的密鑰或受限 API 金鑰。權杖以 bearer 權杖送出，並在新增數據來源之前以 `GET /v1/balance` 檢查一次。被拒絕的權杖令註冊以 `openapi.credential_rejected` 失敗；缺少的則以 `openapi.credential_required` 失敗。
 
-**重新整理與新鮮度。** Stripe 表和所有 OpenAPI 表一樣是副本。其快取的回應保持時間為數據來源的 `cache_ttl`；除非註冊請求另行指定，否則該值設為 300 秒。適用 OpenAPI 的探測類型。預設可以指定重新整理時用來只取得變更內容的參數。Stripe 品牌沒有指定這樣的參數，因此每次重新整理都整體讀取其表。
+**重新整理與新鮮度。** Stripe 資料表與每個 OpenAPI 資料表一樣是副本。它快取的回答持續 `cache_ttl` 的時間，註冊請求除非另有指明，否則把它設為 300 秒。OpenAPI 的探測類型適用。預設集可以指名重新整理時用來只擷取變更內容的參數。Stripe 品牌沒有指名任何參數，所以每次重新整理都整個讀取其資料表。
 
-**排除項。** Stripe 已棄用的權杖與 Sources 支付整合未包含在隨附的規格中。其清單見[以規格建構的數據來源上的排除項](#exclusions-on-a-specification-built-source)。營運者自己的 `exclusions` 會追加到品牌的排除項之後。
+**排除項。** Stripe 已棄用的權杖與 Sources 付款整合不在隨附的規格之內。清單見[以規格建立的數據來源上的排除項](#exclusions-on-a-specification-built-source)。營運方自己的 `exclusions` 會加到品牌的排除項上。
 
-#### 以規格建構的數據來源上的排除項 {: #exclusions-on-a-specification-built-source }
+#### 治理目錄：OpenMetadata 與 DataHub {: #governance-catalogs }
 
-已發佈的 OpenAPI 規格描述了遠端 API 接受的一切，包括其供應商已棄用的內容，以及部署絕不能送出的內容。OpenAPI 數據來源可以帶有排除項：規格中存在但該數據來源不提供的內容。
+OpenMetadata 和 DataHub 是由 `openapi` 承載的品牌數據來源。每個都以自己的名稱出現在 Sources 表單中，位於 Enterprise 之下。你即時讀取目錄，所以它的資料表、標籤、擁有者、網域和詞彙表術語可以與 Provisa 中的任何其他數據聯結。兩個方向都不同步。當目錄和你的 Provisa 模型不一致時，你用一次查詢就能發現。
 
-| 被排除項 | 指定方式 | 效果 |
+每位客戶在自己的位址運行這些目錄。表單要求該位址作為 **Base URL**（沒有尾部斜線的 `http` 或 `https` 位址）以及一個權杖。Provisa 在你新增數據來源時，以及在每次重新整理時，從你運行中的實例讀取 OpenAPI 規格，因為它會隨版本變化。Provisa 不附帶任何規格。
+
+| | OpenMetadata | DataHub |
 |---|---|---|
-| 一個操作 | `method` 與 `path` | 不會列出供註冊為表或命令 |
-| 一個請求引數 | `name`，針對一個操作（`method` 與 `path`），或兩者都省略時針對每個含有它的操作 | 不屬於該操作的引數，不顯示，絕不送出 |
+| Base URL | 你開啟 OpenMetadata 的位址，例如 `https://openmetadata.example.com`，不含 `/api` | 元數據服務（GMS）的位址，例如 `https://datahub.example.com/gms` |
+| 呼叫的 API 位於 | `<base URL>/api` | 其規格所指名的伺服器，在 GMS 主機上。每個實體清單位於 `<base URL>/openapi/v3/entity/<entity>` |
+| 規格讀取自 | `<base URL>/swagger.json` | `<base URL>/openapi/v3/api-docs/10-openapi-v3` |
+| 權杖 | 機器人的 JWT 權杖，來自 **Settings > Bots** | 個人存取權杖或服務帳戶的權杖，來自 **Settings > Access Tokens** |
+| 權杖以此檢查 | `GET /v1/users/loggedInUser` | `GET /openapi/v3/entity/corpuser?count=1` |
+
+權杖以 bearer 權杖送出，並在新增數據來源之前檢查一次。被拒絕的權杖令註冊以 `openapi.credential_rejected` 失敗。缺少權杖或 base URL，在任何呼叫之前就失敗，並指名該欄位。
+
+**你註冊甚麼。** 新增數據來源不會註冊任何資料表。規格提供的每個清單都是你可以註冊的資料表：
+
+- OpenMetadata：`/v1/tables`（每個資料表連同其欄位及其標籤、擁有者、網域和認證）、`/v1/glossaryTerms`、`/v1/domains`、`/v1/dataProducts`、`/v1/classifications`、`/v1/tags`、`/v1/users`、`/v1/teams`、`/v1/dataQuality/testCases` 以及測試案例結果。
+- DataHub：每個實體一個清單，其中有 `dataset`、`glossaryterm`、`domain`、`dataproduct`、`tag`、`corpuser` 和 `corpgroup`。每一列帶有你在資料表的 `aspects` 引數中要求的 aspect，例如 `schemaMetadata`、`globalTags`、`ownership`、`glossaryTerms` 和 `domains`。
+
+OpenMetadata 只傳回你在其 `fields` 參數中要求的欄位。把它設為資料表的固定引數，例如 `columns,tags,owners,domains,certification`。
+
+**分頁。** 兩個目錄都以游標一頁一頁地回答清單，並附有下一頁的游標。OpenMetadata 回答 `{data, paging: {after}, errors, warnings}`，DataHub 回答 `{scrollId, entities}`。你註冊資料表時 Provisa 提議的分頁，從 `data` 或 `entities` 讀取資料列，並沿著 `paging.after` 或 `scrollId` 前進，直到某一頁不再帶有它。游標可以是進入回答的點分路徑，所以形狀相同的普通 OpenAPI 數據來源以同樣方式分頁。
+
+**找出分歧。** 目錄的資料表可以與保存你 Provisa 模型的 `meta` 資料表聯結。將一個 OpenMetadata 資料表註冊為 `catalog.list_tables` 後，這個查詢列出目錄歸類為個人資料、但 Provisa 並未遮罩的欄位：
+
+```sql
+SELECT r.table_name, c.column_name
+FROM meta.registered_tables r
+JOIN meta.table_columns c ON c.table_id = r.id
+JOIN catalog.list_tables t ON t.name = r.table_name
+WHERE t.columns @> jsonb_build_array(
+    jsonb_build_object('name', c.column_name, 'tags', '[{"tagFQN": "PII.Sensitive"}]'::jsonb)
+  )
+  AND NOT c.masks @> '[{"mask": {}}]'::jsonb;
+```
+
+同樣的模式可以找出目錄與你的網域之間不同的擁有者，以及在其中一方經過認證而另一方缺少的資料表。
+
+在其他目錄有品牌之前，你可以把它作為普通的 OpenAPI 數據來源新增，使用它自己的 base URL 和規格 URL。
+
+#### 以規格建立的數據來源上的排除項 {: #exclusions-on-a-specification-built-source }
+
+已發佈的 OpenAPI 規格描述遠端 API 接受的一切，包括其供應商已棄用的內容，以及部署絕不能送出的內容。OpenAPI 數據來源可以帶有排除項：規格中數據來源不提供的東西。
+
+| 被排除的 | 以甚麼指名 | 效果 |
+|---|---|---|
+| 操作 | `method` 和 `path` | 不列出供註冊為資料表或命令 |
+| 請求引數 | `name`，位於一個操作上（`method` 和 `path`），或兩者皆無時位於每個帶有它的操作上 | 不在操作的引數之列，不顯示，從不送出 |
 
 排除項設定在數據來源 `mapping` 的 `exclusions` 之下：
 
@@ -902,58 +1051,58 @@ sources:
           - {name: legacy_token}          # on every operation that has it
 ```
 
-它們在載入規格時套用，因此註冊清單、產生的命令與送出的請求所看到的規格中，被排除的內容並不存在。請求本文屬性以及查詢、標頭或 cookie 參數可以被排除；路徑參數不能，因為它是操作位址的一部分。
+它們在規格載入時套用，所以註冊清單、產生的命令和送出的請求所見到的，都是被排除的東西不存在的規格。本體屬性以及查詢、標頭或 cookie 參數可以被排除；路徑參數不能，因為它是操作位址的一部分。
 
-若排除項指明了規格中沒有的操作或引數，該數據來源的規格載入會失敗，並列出每個過時的項目，因此與較新規格不再相符的清單不會被忽略。
+指名了規格中不存在的操作或引數的排除項，會令該數據來源規格的載入失敗，並指名每個過期的項目，所以與較新規格不再相符的清單會被注意到。
 
-品牌數據來源在其策劃中自帶排除項，營運者的排除項會加在其上。Stripe 數據來源排除了 Stripe 已棄用的權杖與來源（source）付款整合：建立 charge、Tokens 與 Sources API、憑權杖為客戶新增信用卡或銀行帳戶，以及客戶與發票付款寫入操作中的 `source`、`card`、`bank_account` 與 `default_card` 引數。收款經 Payment Intents、Payment Methods 與 Setup Intents 進行，數據來源提供這些介面。讀取與刪除帳戶已有的付款來源仍然可用。
+品牌數據來源把自己的排除項作為策展的一部分一併附帶，營運方的排除項則加在它們之上。Stripe 數據來源排除 Stripe 已棄用的權杖與來源付款整合：建立 charge、Tokens 和 Sources API、從權杖把卡片或銀行帳戶加到客戶，以及客戶和發票付款寫入的 `source`、`card`、`bank_account` 和 `default_card` 引數。付款則透過 Payment Intents、Payment Methods 和 Setup Intents 處理，這些是數據來源所提供的。讀取和刪除帳戶已有的付款來源仍然可用。
 
-### dbt
+### dbt {: #dbt }
 
-dbt 數據來源讓您的 dbt 項目留在原處，並由 dbt 繼續建置。Provisa 讀取項目的 `manifest.json` 以取得定義，絕不複製任何資料列或項目本身。
+dbt 數據來源讓你的 dbt 專案留在原處，並繼續讓 dbt 建置它。Provisa 讀取專案的 `manifest.json` 取得定義，從不複製任何資料列或專案。
 
-| 清單來自 | 在數據來源上設定 |
+| manifest 來自 | 在數據來源上設定 |
 | --- | --- |
-| URL 或製品位置 | `location` |
+| URL 或構件位置 | `location` |
 | 上載 | `content` |
-| dbt Cloud 的 API | `host`、`account_id`、`job_id` 和 API 權杖，權杖的保存方式與任何數據來源的憑證相同 |
+| dbt Cloud 的 API | `host`、`account_id`、`job_id` 和 API 權杖，像任何數據來源的憑證一樣保存 |
 
-每個模型都作為表提供，新增數據來源不會註冊任何內容。數據管家註冊模型時，會透過與清單的適配器和模型的資料庫相符的倉庫數據來源讀取。清單不包含憑證，也不讀取 dbt 的 profiles 檔案，因此如果沒有相符的已註冊數據來源，設定表單會提供建立一個的選項。模型的血緣來自其編譯後的 SQL。
+每個模型都作為資料表提供，新增數據來源不會註冊任何東西。當數據管家註冊某個模型時，它經由與 manifest 的轉接器和模型資料庫匹配的倉庫數據來源讀取。manifest 不含憑證，dbt 的 profiles 檔案也不會被讀取，所以如果沒有已註冊的數據來源匹配，設定表單會提議建立一個。模型的血緣來自它編譯後的 SQL。
 
-**命令。** 每個模型、測試、快照和 seed 都作為變更命令提供，`build`、`source freshness` 以及透過 `run-operation` 呼叫的項目及其已安裝套件的每個巨集也是如此。只有呼叫、觸發器或排程執行命令時，命令才會執行。它在 dbt 已經執行的地方執行：
+**命令。** 每個模型、測試、快照和種子都作為變更命令提供，`build`、`source freshness` 以及專案及其已安裝套件的每個巨集（經由 `run-operation`）也是。命令只在呼叫、觸發器或排程執行它時才運行。它在 dbt 已經運行的地方運行：
 
-| 目標 | 執行方式 | 在數據來源上設定 |
+| 目標 | 如何運行 | 在數據來源上設定 |
 | --- | --- | --- |
-| dbt Cloud | 透過作業 API 執行作業，命令作為其唯一步驟 | `spec: cloud` |
-| 指令碼 | 在 Provisa 可存取的命令列上執行 `dbt` | `command_line` |
-| 由營運方執行的連接器 | 呼叫[程式碼數據來源](code-sources.md)的 `@command`，dbt 呼叫作為呼叫方無法更改的固定參數 | `connector_source`、`connector_command`、`connector_invocation_argument`（預設 `invocation`） |
+| dbt Cloud | 經由 jobs API 運行作業，以該命令作為它唯一的步驟 | `spec: cloud` |
+| 指令碼 | 在 Provisa 能到達的命令列上運行 `dbt` | `command_line` |
+| 營運方運行的連接器 | 呼叫[代碼數據來源](code-sources.md)的 `@command`，dbt 的調用作為呼叫者無法更改的固定引數 | `connector_source`、`connector_command`、`connector_invocation_argument`（預設 `invocation`） |
 
-**新鮮度。** dbt 的 `run_results.json` 說明每個模型最後一次建置的時間。可將其作為 `run_results` 提供，將 `run_results_location` 指向其發佈位置，或讓 dbt Cloud 數據來源從作業最近一次成功執行中讀取。重新整理數據來源時會重新讀取，上載也可以只帶來執行結果而不帶新清單。要使用它，請將模型的表設定為 `probe` 或 `ttl_probe` 變更訊號，並設定 `probe_type: hash`。一旦 dbt 再次建置該模型，該表即為過期。最近一次執行失敗或被略過的模型，其新鮮度未知，絕不會被視為新鮮。
+**新鮮度。** dbt 的 `run_results.json` 說明每個模型最後一次建置的時間。以 `run_results` 給出它，把 `run_results_location` 指向它的發佈位置，或讓 dbt Cloud 數據來源從作業最近一次成功的執行中讀取它。重新整理數據來源會再次讀取它，上載也可以帶來沒有新 manifest 的執行結果。要使用它，請把模型的資料表設為帶有 `probe_type: hash` 的 `probe` 或 `ttl_probe` 變更訊號。dbt 再次建置該模型之後，資料表即為過期。最近一次執行失敗或被略過的模型，新鮮度未知，絕不會被當作新鮮。
 
-**新清單**會更新提供的命令、血緣以及已註冊模型的描述。數據管家更改過的描述會逐欄位保持數據管家留下的樣子。
+**新的 manifest** 會更新提供的命令、血緣以及已註冊模型的描述。數據管家更改過的描述保持管家留下的樣子，逐欄位如此。
 
-### GovData
+### GovData {: #govdata }
 
-美國政府開放數據。存取按主題分組分割。
+GovData 提供美國政府開放數據，存取按主題分組劃分。
 
-為數據來源指定一個或多個主題，每個主題會帶來下方列出的配接器結構描述。一個結構描述可以屬於多個主題（`census`）。`ref` 與 `geo` 結構描述是連結結構描述：每個主題的表都經由它們聯結的參考數據與地理數據，因此無論指定了哪些主題，每個數據來源都會提供它們。該清單在伺服器上只宣告一次，並由測試確保與固定版本配接器套件所提供的結構描述一致。
+數據來源被賦予一個或多個主題，每個主題帶來下列的轉接器結構描述。一個結構描述可以屬於多個主題（`census`）。`ref` 和 `geo` 結構描述是連結器結構描述：每個主題的資料表都經由它們聯結的參考數據和地理，所以每個數據來源無論被賦予甚麼主題都提供它們。該清單在伺服器上只陳述一次，並由測試保證與鎖定的轉接器套件所提供的結構描述一致。
 
-| 主題 | 對外呈現的結構描述 |
+| 主題 | 公開的結構描述 |
 | --------- | ----------------- |
-| `COMMERCE` | `sec`, `patents`, `cftc` |
-| `ECONOMY` | `econ`, `econ_reference`, `ag`, `banking`, `fiscal`, `housing`, `transport` |
-| `EDUCATION` | `census`, `edu`, `research` |
+| `COMMERCE` | `sec`、`patents`、`cftc` |
+| `ECONOMY` | `econ`、`econ_reference`、`ag`、`banking`、`fiscal`、`housing`、`transport` |
+| `EDUCATION` | `census`、`edu`、`research` |
 | `HEALTH` | `health` |
-| `CYBER` | `cyber_threat`, `cyber_vuln` |
-| `PUBLIC_SAFETY` | `crime`, `disasters` |
-| `ENVIRONMENT` | `lands`, `environment` |
+| `CYBER` | `cyber_threat`、`cyber_vuln` |
+| `PUBLIC_SAFETY` | `crime`、`disasters` |
+| `ENVIRONMENT` | `lands`、`environment` |
 | `WEATHER` | `weather` |
 | `ENERGY` | `energy` |
-| `GOVERNMENT` | `fedregister`, `fec`, `officials`, `law` |
+| `GOVERNMENT` | `fedregister`、`fec`、`officials`、`law` |
 | `DEMOGRAPHICS` | `census` |
-| 每個數據來源 | `ref`, `geo` |
+| 每個數據來源 | `ref`、`geo` |
 
-`ALL` 是訂閱中代表所有主題的簡寫；它不是 Sources 表單上的選項。
+`ALL` 是訂閱中表示每個主題的簡寫；它不是 Sources 表單上的選項。
 
 ```yaml
 sources:
@@ -995,7 +1144,7 @@ sources:
 
 ### 數據剖析器 {: #data-profiler }
 
-數據剖析器是一種只保存名稱、排程與執行預設值的數據來源，別無其他。它從不被自省。其他數據來源的表被加到它之下，每次執行都會度量這些表，並把結果資料列寫入機構的控制平面，在那裡像讀取其他數據來源的表一樣讀取。建立剖析器並加入表的方法見[測試數據](test-data.md)。
+數據剖析器是一種只保存名稱、排程與執行預設值的數據來源，別無其他。它從不被自省。其他數據來源的表被加到它之下，每次執行都會度量這些表，並把結果資料列寫入機構的模型儲存庫，在那裡像讀取其他數據來源的表一樣讀取。建立剖析器並加入表的方法見[測試數據](test-data.md)。
 
 ### 數據品質檢查器 {: #data-quality-checkers }
 
@@ -1113,9 +1262,15 @@ tables:
 
 ### 樣板變數 {: #template-variables }
 
-每個 `server_options` 值、`user_mapping` 值、`attach_template` 與 `scan_template` 都可使用 `{field}` 佔位符。可用欄位：
+每個 `server_options`、`user_mapping` 和 `table_options` 值、`remote_schema`、`attach_template`、`scan_template` 與 `engine_template` 都可使用 `{field}` 佔位符。可用欄位：
 
 `{id}`、`{host}`、`{port}`、`{database}`、`{username}`、`{password}`、`{path}`、`{schema_name}`、`{table_name}`，以及 `federation_hints` 中的任何鍵。DuckDB 的 attach 範本亦會收到 `{alias}`，即 Provisa 為掛載的資料庫指派的內部目錄別名。
+
+模板接受原始值，且從不為佔位符加引號。Provisa 以引擎的引號規則寫入每個值，所以含有引號、分號、反斜線或換行的值，會保持在它的字面值或名稱之內：
+
+- `pg_fdw` 的選項值是文字。填入的值寫成一個字串字面值：`address: "{host}"` 變成 `address 'db.example'`。`remote_schema` 寫成一個識別字。
+- `attach_template`、`scan_template` 和 `engine_template` 是 SQL。`{field}` 寫成字串字面值，`{field:ident}` 寫成識別字，`{field:int}` 寫成整數（不是整數的值會失敗）。若要把一個值與其他文字連接，請在 SQL 中連接：DuckDB 中的 `'ducklake:' || {path}`，ClickHouse 中的 `concat({host}, ':', {port})`。
+- SQL 模板中引號內的佔位符（`read_xlsx('{path}')`）會在讀取描述符時失敗。
 
 引用未知欄位的樣板會在附掛時大聲失敗，讓描述元與數據來源的不相符在損壞的 DDL 抵達引擎之前浮現。
 
@@ -1152,7 +1307,7 @@ connectors:
     extension: excel
     install_from_community: false
     probe_symbol: read_xlsx
-    scan_template: "read_xlsx('{path}')"
+    scan_template: "read_xlsx({path})"
 ```
 
 任一描述元就位後，註冊帶有所宣告 `source_type` 的數據來源即會經該自訂連接器路由，前提是探測成功。毋須其他設定變更。
@@ -1165,7 +1320,7 @@ Snowflake、Databricks 與 ClickHouse 可註冊為具名數據來源，與哪個
 
 註冊後，倉庫經數據來源的 DirectDriver 讀取，它把副本落地到啟用中引擎的具體化儲存區，查詢針對該副本執行。在一般的直接路徑上（asyncpg、aiomysql），引擎被完全略過。而這裏仍由引擎執行查詢，只是針對本機副本，而不是每次請求都經網絡存取倉庫。
 
-在倉庫支援之處，讀取是 Arrow 原生的：Databricks 用 Cloud Fetch，Snowflake 用 `fetch_arrow_table`，ClickHouse 用原生資料行式 HTTP 介面。
+在倉庫支援之處，讀取是 Arrow 原生的：Databricks 用 Cloud Fetch，Snowflake 用 `fetch_arrow_table`，ClickHouse 經其原生 Arrow 介面讀取。需要 ClickHouse 伺服器 26 或更新版本；較舊的伺服器在 Arrow 輸出中不接受 UUID 欄位，並會在連線時被拒絕。
 
 標準的 `host`／`port`／`username`／`password` 欄位承載不了的延伸連線參數，放進 `federation_hints`：
 
@@ -1279,6 +1434,43 @@ kafka_sources:
 | `topics[].description` | 供人閱讀的說明 |
 | `topics[].default_window` | 窗口查詢的預設時間窗口（例如 `1h`） |
 | `topics[].columns` | 該主題結構描述的資料行定義 |
+
+---
+
+## 欄位子類型 {: #column-subtypes }
+
+有些欄位類型帶有介面所關心的額外意義。Provisa 把它們表示為**子類型**：每個子類型有一個規範的基礎類型（text、bigint 或 numeric），供只需要普通類型的引擎和操作使用，並有自己的名稱，供能使用較豐富形式的介面使用。
+
+只要數據來源的原生類型對應到某個子類型，註冊時就會記錄該子類型。Postgres 的 `inet` 欄位註冊為 `inet` 子類型；Trino 的 `ipaddress` 欄位以同樣方式註冊。此後，每個介面各自獨立決定：
+
+- **pgwire** 回報子類型的 Postgres 類型 OID（`inet` → 869、`cidr` → 650、`macaddr` → 829、`xml` → 142、`point` → 600、`oid` → 26、`money` → 790），並以 Postgres 文字格式傳送值。
+- **GraphQL** 命名子類型的純量（`IPAddress`、`CIDR`、`MACAddress`、`XML`、`Point`、`OID`、`Money`），以其基礎類型序列化。
+- **Arrow Flight** 把子類型作為 Arrow 擴充類型攜帶。
+- 有原生類型的**引擎**使用它；其他引擎使用規範的基礎類型，並保持正確的語意（`inet` 的正規化排序和相等；`money` 的數值運算）。
+
+| 子類型 | 基礎類型 | 語意 |
+|---|---|---|
+| `inet` | `text` | IP 位址排序和相等；10.0.0.1 等於 10.0.0.1/32 |
+| `cidr` | `text` | CIDR 網絡；按網絡位址排序和相等 |
+| `macaddr` | `text` | MAC 位址；文字比較 |
+| `xml` | `text` | XML 文件；文字比較 |
+| `point` | `text` | 二維點 `(x,y)`；文字比較 |
+| `oid` | `bigint` | Postgres 物件識別碼；整數運算和排序 |
+| `money` | `numeric` | 定點小數貨幣；數值運算和排序 |
+
+數據來源驅動程式在註冊時把其原生類型對應到子類型。原生類型與子類型等價時，就對應到那裏：
+
+| 子類型 | 註冊為它的原生類型 |
+|---|---|
+| `inet` | Postgres、CockroachDB 和 YugabyteDB 的 `inet`；Trino 的 `ipaddress`；ClickHouse 的 `IPv4` 和 `IPv6`（也包括在 `Nullable` 或 `LowCardinality` 內）；Elasticsearch 的 `ip`；Cassandra 的 `inet`；DuckDB 的 `INET` |
+| `cidr` | Postgres、CockroachDB 和 YugabyteDB 的 `cidr`（它自己的子類型，因為 Postgres 有獨立的 `cidr` 類型） |
+| `money` | Postgres 的 `money`；SQL Server 的 `money` 和 `smallmoney` |
+| `xml` | Postgres 和 SQL Server 的 `xml`；Oracle 的 `XMLTYPE` |
+| `geometry` | MySQL、MariaDB、TiDB 和 SingleStore 的 `point`、`linestring`、`polygon` 及其他空間類型；SQL Server 的 `geometry`；Elasticsearch 的 `point` 和 `shape` |
+| `geography` | SQL Server 的 `geography`；Elasticsearch 的 `geo_point` 和 `geo_shape` |
+| `point` | Postgres 的 `point` |
+
+不在此表中的類型註冊為其最接近的基礎類型。模型資料表在註冊之後從不改變；重新註冊數據來源不會更改欄位已記錄的子類型。
 
 ---
 
@@ -1714,6 +1906,34 @@ tables:
 一個數據來源的所有推理資料表共用同一次分類，並在資料表的快取 TTL 內重用。因此，數據來源的新鮮度宣告就是它推理的頻率：即時資料表為 `cache_ttl`，副本為副本的重新整理，TTL 為 `-1` 時只推理一次。推理資料表提供的內容對每個讀者都像其他資料表一樣受治理。
 
 HermiT 作為獨立程式執行，絕不在伺服器內部執行。它在固定版本的 Eclipse Temurin JDK 21 上執行，HermiT、OWL API 及其程式庫位於類別路徑中。每個元件在首次使用時下載，按 Provisa 固定的 SHA-256 驗證，並快取在執行階段相依項快取根目錄下（`$PROVISA_RUNTIME_DEPS_CACHE`，預設 `~/.cache/provisa/runtime_deps`）。下載失敗，或檔案總和檢查碼與固定值不符，都會令讀取失敗並指明是哪個檔案。
+
+### Wikidata {: #wikidata }
+
+Wikidata 是品牌化的 SPARQL 數據來源：它的端點預設為 Wikidata Query Service，不需要任何憑證。其他一切都是通用的 SPARQL 數據來源：適用相同的 User-Agent 標頭、結果格式處理和下推規則。資料表以 SPARQL SELECT 查詢定義，與任何 SPARQL 數據來源一樣。
+
+**起始資料表。** Wikidata 數據來源附帶一組你的組織很可能要與自己數據聯結的參考資料表：
+
+- 國家及其 ISO 代碼、首都和人口
+- 貨幣
+- 語言
+- 行政區域
+- 帶有 LEI、股票代號和 ISIN 等識別碼的組織
+
+每個都是以類型化資料表公開的有界查詢。請註冊你需要的；沒有任何一個會自動註冊。
+
+**來自任何類別的資料表。** 在起始資料表之外，Wikidata 數據來源讓你從任何類別的實例建立資料表。可以按名稱搜尋類別，或從寬泛的類別往下瀏覽其較窄的類別（subclass of）。選定類別之後，數據來源會把它最常用的屬性作為欄位提供，並顯示該類別的實例數。對於大型類別，在註冊資料表之前會要求一個篩選條件，使查詢保持在 Wikidata 端點的時間限制之內。
+
+**複製。** Wikidata 資料表預設按排程複製，而不是即時讀取，因為公開端點有速率限制，而數據變化緩慢。
+
+**詞彙表接地。** 詞彙表術語可以接地到 Wikidata 項目，使術語同時綁定到你數據中的某個欄位，以及該項目所代表的概念。
+
+```yaml
+sources:
+- id: wikidata
+  type: wikidata
+```
+
+不需要 `host`。端點是預設的。
 
 ## 連線範例 {: #connection-examples }
 

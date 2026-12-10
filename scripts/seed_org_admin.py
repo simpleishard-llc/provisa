@@ -26,7 +26,7 @@ Usage:
       (the password is read from $SEED_ADMIN_PASSWORD, never the command line)
 """
 
-# Requirements: REQ-1264, REQ-1913, REQ-124
+# Requirements: REQ-1264, REQ-1913, REQ-124, REQ-2060
 
 from __future__ import annotations
 
@@ -44,6 +44,9 @@ import yaml
 
 #: The environment variable ``seed`` reads the administrator's password from.
 PASSWORD_ENV = "SEED_ADMIN_PASSWORD"
+#: The role a deployment-settings edit acts as. REQ-2060: a held control-plane role acts only
+#: when the request names it (X-Provisa-Role), and the model put is the platform's edit.
+PLATFORM_ROLE = "platform_admin"
 #: Attempts, ``_PAUSE`` seconds apart, at a request the booting server cannot answer yet.
 _ATTEMPTS = 6
 _PAUSE = 3.0
@@ -106,13 +109,14 @@ def setup_request(api: str, user: str, password: str) -> urllib.request.Request:
 
 
 def config_request(api: str, model: bytes, user: str, password: str) -> urllib.request.Request:
-    """The full model, put by the administrator setup created."""
+    """The full model, put by the administrator setup created, acting as platform_admin."""
     return urllib.request.Request(
         f"{api}/admin/config",
         data=model,
         method="PUT",
         headers={
             "Authorization": basic_authorization(user, password),
+            "X-Provisa-Role": PLATFORM_ROLE,
             "Content-Type": "application/yaml",
         },
     )

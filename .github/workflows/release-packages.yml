@@ -772,6 +772,11 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
+          # ~/.m2/repository restored and saved under the pom's hash: a build that resolved every
+          # plugin afresh got HTTP 429 from Maven Central for maven-failsafe-plugin (packaging
+          # dry run 48420799558). The CycloneDX plugin below resolves into the same repository.
+          cache: maven
+          cache-dependency-path: jdbc-driver/pom.xml
 
       - name: Build shaded JAR
         run: mvn -f jdbc-driver/pom.xml -B package -DskipTests
