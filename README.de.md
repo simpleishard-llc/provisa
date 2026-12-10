@@ -6,7 +6,7 @@ Von der ersten Abfrage an gesteuert.
 
 ---
 
-Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Komponenten, die Sie bereits haben, in eine herstellerneutrale Data Fabric verwandeln, on-premises oder in der Cloud. Deklarieren Sie eine kleine Menge semantischer Primitive, und die ganze gesteuerte API ergibt sich daraus.
+Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Komponenten, die Sie bereits haben, in eine herstellerneutrale Data Fabric verwandeln, on-premises, in der Cloud oder über beide hinweg unter einem Modell. Deklarieren Sie eine kleine Menge semantischer Primitive, und die ganze gesteuerte API ergibt sich daraus.
 
 Es ist so gebaut, wie ein Betriebssystem gebaut wird. Quelltreiber, Engine-Treiber und Secrets-Treiber werden eingesteckt und ausgetauscht, ohne neu zu installieren, Befehlsbindungen beantworten die Aufrufe anderer Werkzeuge, und Clients verbinden sich über Standardprotokolle.
 

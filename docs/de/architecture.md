@@ -2,7 +2,7 @@
 
 ## Überblick {: #overview }
 
-Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Quellen, Engines und Werkzeuge, die Sie bereits haben, in eine governte, herstellerneutrale Data Fabric verwandeln, on-premises oder in der Cloud. Kleine Teams und große Unternehmen erhalten gleichermaßen Föderation, Metriken, Ontologie und Governance aus einem einzigen Modell. Sie legt eine einzige API über heterogene Datenquellen, mit Governance, Sicherheit und Performance-Optimierung. Clients fragen über SQL, GraphQL oder Cypher ab, und für alle drei gilt dieselbe Governance.
+Provisa ist eine Data Control Plane: ein Compiler und eine Laufzeitumgebung, die die Quellen, Engines und Werkzeuge, die Sie bereits haben, in eine governte, herstellerneutrale Data Fabric verwandeln, on-premises, in der Cloud oder über beide hinweg unter einem Modell. Kleine Teams und große Unternehmen erhalten gleichermaßen Föderation, Metriken, Ontologie und Governance aus einem einzigen Modell. Sie legt eine einzige API über heterogene Datenquellen, mit Governance, Sicherheit und Performance-Optimierung. Clients fragen über SQL, GraphQL oder Cypher ab, und für alle drei gilt dieselbe Governance.
 
 Das Modell ist der einzige Ort, an dem Bedeutung hinzukommt. Um es zu erweitern, registrieren Sie neue Datenquellen oder Aggregate in der Datenvirtualisierungsschicht. Nichts außerhalb der Plattform kann Semantik hinzufügen, und diese Trennung macht Data Governance erst möglich. Der Compiler setzt sie durch, wobei der Katalog genehmigter Beziehungen die maßgebliche Quelle ist, gleich in welcher Abfragesprache.
 
