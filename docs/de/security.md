@@ -430,8 +430,6 @@ masks:
 
 ## Regulierung von Aktionsantworten {: #governing-action-responses }
 
-## Regulierung von Aktionsantworten {: #governing-action-responses }
-
 Was eine verfolgte Funktion oder ein Webhook zurückgibt, wird wie die Zeilen einer Tabelle reguliert. Provisa bindet die zurückgegebenen Zeilen als Relation, deren Spalten die deklarierte Ausgabe der Aktion sind: `output_columns` bei einer Funktion, `inline_return_type` bei einem Webhook oder die Objekteigenschaften des Array-`return_schema` einer Funktion. Diese Relation durchläuft dann dieselbe Governance-Stufe wie jeder Tabellenzugriff, über eine VALUES-CTE mit den Zeilen, sodass Zeilensicherheit, Maskierung und Sichtbarkeit für Aktionen nicht neu implementiert werden.
 
 Drei Regeln gelten, in derselben Reihenfolge wie bei einer Tabelle:

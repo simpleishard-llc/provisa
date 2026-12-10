@@ -42,16 +42,6 @@ Um eine zu beanspruchen, öffnen Sie die Klasse im Bearbeitungsformular und wäh
 
 Entfernen Sie das Bezeichner-Tag, verlässt die Spalte die Klasse. Eine Eigenschaft kann sie dann aufnehmen.
 
-### Bezeichnerspalten, die eine Klasse beansprucht
-
-Eine Spalte mit dem Bezeichner-Tag benennt eine Instanz, ohne ein deklarierter Schlüssel zu sein. `pets.name` ist so eine Spalte: Der Name eines Haustiers identifiziert ein Haustier, auch wenn zwei Haustiere ihn teilen können. Ist eine getaggte Spalte weder Schlüssel noch Fremdschlüssel, darf jede Klasse sie beanspruchen, aus jeder Tabelle.
-
-Wo sie landet, entscheidet, was sie ist. In einer der eigenen Tabellen der Klasse ist die beanspruchte Spalte ein Bezeichner der Klasse. In jeder anderen Tabelle ist sie ein Verweis auf die Klasse: `visits.pet_name`, beansprucht von `pet`, sagt, um welches Haustier es bei einem Besuch geht. Das Bearbeitungsformular beschriftet jede als **Bezeichner** oder **Bezeichner-Verweis**.
-
-Um eine zu beanspruchen, öffnen Sie die Klasse im Bearbeitungsformular und wählen sie unter **Bezeichnerspalten beanspruchen**, das nur mit Bezeichner getaggte Spalten anbietet. **Zu Begriff verschieben** neben einer Bezeichnerspalte bietet nur Klassen an. Eine ungetaggte Wertspalte auf eine Klasse zu verschieben wird abgelehnt, mit Nennung der Klasse und ihrer Tabellen.
-
-Entfernen Sie das Bezeichner-Tag, verlässt die Spalte die Klasse. Eine Eigenschaft kann sie dann aufnehmen.
-
 ### Dieselbe Entität in mehreren Tabellen {: #the-same-entity-in-several-tables }
 
 Instanzen aus verschiedenen Tabellen sind standardmäßig verschieden. Provisa leitet dieselbe Entität automatisch für jede Beziehung ab, die eins zu eins, direkt und von der Art Identität ist, an beiden Enden in derselben Klasse verankert ist und über einen Schlüssel jeder Tabelle verbindet. Sie bestätigen die Art; die Dieselbe-Entität-Aussage folgt daraus.
@@ -71,13 +61,6 @@ Eine Entität ist standardmäßig **offen**: Die Zeilen jeder Quelle können ein
 Eine Verankerung übernimmt eine Rolle: Name, Kennung, Surrogat oder Attribut. Eine Kennungsverankerung erhält zusätzlich eine Art, etwa `lei` oder `email_address`. Werte einer Art stimmen quellenübergreifend exakt überein. Wählen Sie eine bekannte Art, oder geben Sie eine neue ein, um sie anzulegen. Eine Integer-Spalte akzeptiert nur eine numerische Code-Art.
 
 Eine Spalte, die ein Fremdschlüssel auf die eigene Hub-Zeile der Entität ist, erhält keine Rolle. Die Entitätsseite listet sie als Verweis auf, über die Beziehung, die den Schlüssel trägt.
-
-### Alias-Spalten
-
-Eine Alias-Verankerung enthält weitere Namen des Namens in derselben Zeile. Jeder Alias wird nach den Namensregeln der Entität normalisiert und wie ein Name abgeglichen.
-
-- Eine Spalte mit Text-Arrays wird als Liste gelesen: Jedes Element ist ein Alias.
-- Eine Textspalte nimmt ein optionales Trennzeichen. Jeder Wert wird an genau diesem Text geteilt, jedes Stück wird getrimmt, und leere Stücke entfallen. Ohne Trennzeichen ist jeder Wert ein Alias.
 
 ### Alias-Spalten {: #alias-columns }
 
