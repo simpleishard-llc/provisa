@@ -3062,6 +3062,25 @@ async def _publish_new_source(
     return said
 
 
+async def _publish_and_index(
+    info: StrawberryInfo, input: SourceInput, pool
+) -> MutationResult | None:  # REQ-464, REQ-2267
+    """Publish a source just created (:func:`_publish_new_source`), then start its catalog index.
+
+    The index walks the source as that build published it: a code source's tables are its code's
+    ``@table`` functions, read through the registry the build names it in. Walked before the
+    build, the registry of the previous schema version had no such source, the walk fell to the
+    engine's attach, and the attach of a dev-mode code source the build had not named raised
+    (``CodeHost.dev_source``). A draft table that raised leaves the source rebuilt for, so it is
+    indexed then too."""
+    from provisa.api.app import state
+
+    try:
+        return await _publish_new_source(info, input)
+    finally:
+        _fire_catalog_indexing(state, pool, input)
+
+
 def _column_alias(column: str) -> str | None:  # REQ-194
     """The alias the Register Table form gives a new table's column by default: its snake-case
     name (naming.ts toSnakeCase), or None where the column is already named so."""
@@ -3946,14 +3965,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             start_when_saved(model)
         await _analyze_source_on_engine(state, pool, model, input)
 
-        _fire_catalog_indexing(state, pool, input)
-
         if input.type == "servicenow":  # REQ-1954: its APIs' OpenAPI source, kept beside it
             from provisa.api.admin._servicenow_companion import sync_companion
 
             async with pool.acquire() as _companion_conn:
                 await sync_companion(cast("Connection", _companion_conn), input.id)
-        said = await _publish_new_source(info, input)
+        said = await _publish_and_index(info, input, pool)
 
         if input.type == "data_profiler":  # REQ-1934: its schedule fires on the org's scheduler
             from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
