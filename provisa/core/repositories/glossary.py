@@ -2447,6 +2447,93 @@ async def set_export_excluded(conn: "Connection", term_id: int, excluded: bool) 
     return (result.rowcount or 0) > 0
 
 
+class ColumnNotDraftable(ValueError):
+    """A draft from a column's description refused (REQ-1387, amended 2026-12-07): only a
+    described, uncovered column is offered one. ``code`` says why: the column already grounds a
+    term, is left out of the ontology, or has no description."""
+
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+async def draft_term_from_description(conn: "Connection", table_id: int, column_name: str) -> dict:
+    """REQ-1387 (amended 2026-12-07, COVERAGE STATES): ground a described, uncovered column in a
+    new draft Property term whose definition is the column's description, for a steward to
+    confirm. The term is named as the column's derived term is (:func:`_property_term`): its
+    normalized business name, qualified with its table's concept when another term in the column's
+    domain holds that name. A qualified name held too is refused (:class:`TermNameTaken`): the
+    description is this column's, so it never becomes another term's definition. Returns
+    ``{id, name}``."""
+    column = (
+        await conn.execute_core(
+            select(table_columns.c.alias, table_columns.c.description).where(
+                (table_columns.c.table_id == table_id)
+                & (table_columns.c.column_name == column_name)
+                & table_columns.c.retired.is_(False)
+            )
+        )
+    ).fetchone()
+    if column is None:
+        raise LookupError(f"column {column_name!r} of table {table_id} not found")
+    table = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+                registered_tables.c.view_sql,
+                registered_tables.c.domain_id,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    assert table is not None  # table_columns.table_id references it
+    await refuse_excluded_table(conn, table_id)
+    if column_name in await excluded_columns(conn, table_id):
+        raise ColumnNotDraftable(
+            "glossary.column_excluded",
+            f"column {column_name!r} is tagged technical or not modeled, so it holds no term",
+        )
+    held = (
+        await conn.execute_core(
+            select(glossary_term_refs.c.term_id).where(
+                (glossary_term_refs.c.table_id == table_id)
+                & (glossary_term_refs.c.column_name == column_name)
+            )
+        )
+    ).fetchone()
+    if held is not None:
+        raise ColumnNotDraftable(
+            "glossary.column_covered", f"column {column_name!r} already grounds a term"
+        )
+    # An undescribed column (no description, or only blanks) is what column_coverage counts so.
+    if column.description is None or not column.description.strip():
+        raise ColumnNotDraftable(
+            "glossary.column_undescribed",
+            f"column {column_name!r} has no description to draft a term from",
+        )
+    description = column.description.strip()
+    context = _business(table)
+    name = normalize_term(column.alias or column_name, table_context=context)
+    if await name_taken(conn, name, {table.domain_id}) is not None:
+        # The phrase is another term's: qualified with the table's concept, as a derived column
+        # phrase naming a Class is (_property_term).
+        concept = table_concept(context)
+        name = name if name.startswith(f"{concept} ") else f"{concept} {name}"
+    await refuse_name_taken(conn, name, {table.domain_id})  # REQ-1591
+    model_change.name("create", model_change.uri(model_uri.term_uri, name))  # REQ-1524
+    term_id = await conn.insert_returning(
+        glossary_terms,
+        {"name": name, "definition": description, "deprecated": False, "changed_at": _now()},
+        returning="id",
+    )
+    await conn.execute_core(
+        insert(glossary_term_refs).values(
+            term_id=term_id, table_id=table_id, column_name=column_name
+        )
+    )
+    return {"id": term_id, "name": name}
+
+
 class TermDeleteRefused(ValueError):
     """A term that may not be deleted because it has physical refs; ``dependents`` lists the
     tables whose columns it is rooted in."""

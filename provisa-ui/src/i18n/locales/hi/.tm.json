@@ -12144,5 +12144,10 @@
   "hi/yourData.json::yourData.relationshipsCreated_other": "{{count}} relationships created.",
   "hi/yourData.json::yourData.rest": "REST",
   "hi/yourData.json::yourData.sql": "SQL",
-  "hi/yourData.json::yourData.title": "Your data"
+  "hi/yourData.json::yourData.title": "Your data",
+  "hi/contextHealth.json::contextHealth.coverageDraftTerm": "Draft term",
+  "hi/contextHealth.json::contextHealth.coverageDrafted": "Drafted '{{name}}' from the column's description. Confirm it on the Ontology page.",
+  "hi/serverErrors.json::serverErrors.glossary.column_covered": "Column {{column}} already grounds a term, so no draft is made from its description.",
+  "hi/serverErrors.json::serverErrors.glossary.column_excluded": "Column {{column}} is tagged technical or not modeled, so it holds no term.",
+  "hi/serverErrors.json::serverErrors.glossary.column_undescribed": "Column {{column}} has no description to draft a term from."
 }

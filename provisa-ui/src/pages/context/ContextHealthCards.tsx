@@ -15,6 +15,7 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Alert,
+  Button,
   Card,
   Code,
   Divider,
@@ -26,7 +27,13 @@ import {
   Title,
 } from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
-import { fetchOntologyDrift, listGlossaryTerms, type OntologyDrift } from "../../api/glossary";
+import {
+  draftTermFromDescription,
+  fetchOntologyDrift,
+  listGlossaryTerms,
+  type OntologyDrift,
+} from "../../api/glossary";
+import { notifySuccess } from "../../lib/notifySuccess";
 import {
   matchesTermFilters,
   NO_TERM_FILTERS,
@@ -242,10 +249,35 @@ const COVERAGE_ROWS: { key: keyof CoverageCounts; label: string; testId: string 
 /** REQ-1387 (amended 2026-12-07, COVERAGE STATES): the ontology's coverage of the non-technical
  * columns in view -- covered, provisional, not modeled, uncovered described and undescribed -- the
  * percentage, compared with the operator's target only when one is set, and the uncovered columns,
- * each linked to its column. */
-export function CoverageCard() {
+ * each linked to its column. A described one is offered, to a holder of glossary_rw
+ * (``canDraft``), as a draft property term whose definition is its description, in one action;
+ * the steward confirms the draft as any other. The card is read again whenever ``seq`` changes. */
+export function CoverageCard({
+  canDraft,
+  seq,
+  onDrafted,
+}: {
+  canDraft: boolean;
+  seq: number;
+  onDrafted: () => void;
+}) {
   const { t } = useTranslation();
-  const read = useViewRead(fetchColumnCoverage);
+  const read = useViewRead(fetchColumnCoverage, seq);
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const draft = async (tableId: number, column: string) => {
+    setDrafting(`${tableId}.${column}`);
+    setDraftError(null);
+    try {
+      const term = await draftTermFromDescription({ table_id: tableId, column_name: column });
+      notifySuccess(t("contextHealth.coverageDrafted", { name: term.name }));
+      onDrafted();
+    } catch (e) {
+      setDraftError(message(e));
+    } finally {
+      setDrafting(null);
+    }
+  };
   return (
     <HealthCard title={t("contextHealth.coverageTitle")} testId="health-coverage">
       <Body read={read} testId="health-coverage">
@@ -308,15 +340,34 @@ export function CoverageCard() {
                           {`${c.tableRef}.${c.column}`}
                         </EntityLink>
                       </Text>
-                      <Text size="xs" c="dimmed">
-                        {c.described
-                          ? t("contextHealth.coverageDescribed")
-                          : t("contextHealth.coverageUndescribed")}
-                      </Text>
+                      <Group gap="xs" wrap="nowrap">
+                        <Text size="xs" c="dimmed">
+                          {c.described
+                            ? t("contextHealth.coverageDescribed")
+                            : t("contextHealth.coverageUndescribed")}
+                        </Text>
+                        {canDraft && c.described && (
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            loading={drafting === `${c.tableId}.${c.column}`}
+                            disabled={drafting !== null}
+                            onClick={() => void draft(c.tableId, c.column)}
+                            data-testid={`health-coverage-draft-${c.tableId}-${c.column}`}
+                          >
+                            {t("contextHealth.coverageDraftTerm")}
+                          </Button>
+                        )}
+                      </Group>
                     </Group>
                   ))}
                 </Stack>
               </div>
+            )}
+            {draftError !== null && (
+              <Alert color="red" p="xs" data-testid="health-coverage-draft-error">
+                {draftError}
+              </Alert>
             )}
             {hidden > 0 && (
               <Text size="xs" c="dimmed" data-testid="health-coverage-hidden">

@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "未カバー、説明あり",
     "coverageUncoveredUndescribed": "未カバー、説明なし",
     "coverageDescribed": "説明あり",
-    "coverageUndescribed": "説明なし"
+    "coverageUndescribed": "説明なし",
+    "coverageDraftTerm": "用語の下書きを作成",
+    "coverageDrafted": "列の説明から「{{name}}」の下書きを作成しました。オントロジーページで確定してください。"
   }
 }

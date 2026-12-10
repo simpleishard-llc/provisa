@@ -80,6 +80,8 @@
     "coverageUncoveredDescribed": "Sin cubrir, descritas",
     "coverageUncoveredUndescribed": "Sin cubrir, sin descripción",
     "coverageDescribed": "descrita",
-    "coverageUndescribed": "sin descripción"
+    "coverageUndescribed": "sin descripción",
+    "coverageDraftTerm": "Redactar término",
+    "coverageDrafted": "Se redactó '{{name}}' a partir de la descripción de la columna. Confírmelo en la página Ontología."
   }
 }

@@ -857,7 +857,10 @@
       "impact_action": "Für diese Aktion gibt es keine Vorschau.",
       "impact_table_required": "Eine Bindung nennt eine Tabelle oder eine ihrer Spalten.",
       "name_taken": "Ein Begriff namens '{{name}}' existiert bereits in der Domäne {{domain}}. Wählen Sie einen anderen Namen oder legen Sie den Begriff in einer anderen Domäne ab.",
-      "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen."
+      "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen.",
+      "column_covered": "Die Spalte {{column}} verankert bereits einen Begriff, daher wird aus ihrer Beschreibung kein Entwurf erstellt.",
+      "column_excluded": "Die Spalte {{column}} ist als technisch oder nicht modelliert markiert und hat daher keinen Begriff.",
+      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann."
     },
     "table": {
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."
