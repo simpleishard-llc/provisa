@@ -126,15 +126,47 @@ The row type gives the columns:
 
 ### Tags on a table {: #table-tags }
 
-A `@table` line can carry the table's tags: `@table tags=a,b,c`. Provisa applies them when the table is first registered, as tags its source supplied. The syntax is the same in every language.
+A `@table` line can carry the table's tags: `@table tags=a,b,c`. Provisa applies them when the table is first registered, as tags its source supplied. The syntax is the same in every language. Each SDK writes the same line from a list of names: `@table(tags=["a", "b"])` in Python, `table(fn, { tags: ["a", "b"] })` in TypeScript, `provisa.Tags("a", "b")` given to `provisa.Table` in Go, and `table!(f, tags = ["a", "b"])` in Rust.
 
-```python
-def load_audit() -> list[AuditRow]:
-    """Each load the pipeline ran.
+=== "Docstring"
 
-    @table tags=technical
-    """
-```
+    ```python
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran.
+
+        @table tags=technical
+        """
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
+=== "SDK"
+
+    ```python
+    from dataclasses import dataclass
+
+    from provisa_sdk import table
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    @table(tags=["technical"])
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran."""
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
 
 - Each name is a tag that already exists, built-in or one your organization made, and applies to a table. Registration refuses any other tag, naming the source and the tag.
 - They are applied once, at the table's first registration. A later sync of the code doesn't apply them again or remove them, so a tag someone removes stays removed.
@@ -1457,13 +1489,45 @@ The function returns a table's rows as any iterable: a list, a generator or an a
 
 A `@table` whose table is registered with the tags `a`, `b` and `c` (see [Tags on a table](#table-tags)).
 
-```python
-def load_audit() -> list[AuditRow]:
-    """Each load the pipeline ran.
+=== "Docstring"
 
-    @table tags=technical
-    """
-```
+    ```python
+    from dataclasses import dataclass
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran.
+
+        @table tags=technical
+        """
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
+
+=== "SDK"
+
+    ```python
+    from dataclasses import dataclass
+
+    from provisa_sdk import table
+
+
+    @dataclass
+    class AuditRow:
+        load_id: str
+        rows: int
+
+
+    @table(tags=["technical"])
+    def load_audit() -> list[AuditRow]:
+        """Each load the pipeline ran."""
+        return [AuditRow(load_id="2026-12-01", rows=1200)]
+    ```
 
 **`@loader` / `@loader N`**
 
@@ -2550,14 +2614,43 @@ A `@table` function takes an optional `context.Context` first, then its inputs s
 
 A `@table` whose table is registered with the tags `a`, `b` and `c` (see [Tags on a table](#table-tags)).
 
-```go
-// LoadAudit is each load the pipeline ran.
-//
-// @table tags=technical
-func LoadAudit() []AuditRow {
-	return nil
-}
-```
+=== "Doc comment"
+
+    ```go
+    package audit
+
+    type AuditRow struct {
+    	LoadID string `json:"load_id"`
+    	Rows   int64  `json:"rows"`
+    }
+
+    // LoadAudit is each load the pipeline ran.
+    //
+    // @table tags=technical
+    func LoadAudit() []AuditRow {
+    	return []AuditRow{{LoadID: "2026-12-01", Rows: 1200}}
+    }
+    ```
+
+=== "SDK"
+
+    ```go
+    package audit
+
+    import provisa "provisa.dev/sdk/go"
+
+    type AuditRow struct {
+    	LoadID string `json:"load_id"`
+    	Rows   int64  `json:"rows"`
+    }
+
+    // LoadAudit is each load the pipeline ran.
+    func LoadAudit() []AuditRow {
+    	return []AuditRow{{LoadID: "2026-12-01", Rows: 1200}}
+    }
+
+    var _ = provisa.Table[provisa.NoInputs, AuditRow](LoadAudit, provisa.Tags("technical"))
+    ```
 
 **`@loader` / `@loader N`**
 

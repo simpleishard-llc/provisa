@@ -71,7 +71,7 @@ type (
 	Json = any
 )
 
-// Option is a tag a registration adds: [Requires], or a [Table]'s [Loader].
+// Option is a tag a registration adds: [Requires], or a [Table]'s [Loader] or [Tags].
 type Option interface{ option() }
 
 // CommandOption is a tag a [Command] adds: [Requires], [Insert], [Update] or [Delete].
@@ -141,6 +141,15 @@ func (Loading) option() {}
 // Loader is @loader (REQ-2100): the table is called with a join's keys in its [ReadContext], all
 // in one batch, or with Loader(N) at most N in each (@loader N).
 func Loader(batch ...int) Loading { return Loading{} }
+
+// Tagging is the tags a [Table] names: [Tags].
+type Tagging struct{}
+
+func (Tagging) option() {}
+
+// Tags is @table tags=a,b (REQ-1375): the tags the table's source supplies for it at its first
+// registration, each a constant name. It is an option of [Table] alone.
+func Tags(names ...string) Tagging { return Tagging{} }
 
 // ReadFunc is a @table function: an optional context.Context first, then its inputs struct and
 // its [ReadContext], each left out or not; it returns []R, ([]R, error), iter.Seq[R] or

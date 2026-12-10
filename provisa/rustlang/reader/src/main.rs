@@ -75,8 +75,9 @@ const SDK_MACROS: &[(&str, &str)] = &[
 const SDK_MACRO_NAMES: &[&str] =
     &["table", "stream", "command", "query", "columns", "change", "on_start", "on_stop", "health"];
 const READ_OPTIONS: &[&str] = &["requires", "secret"];
-/// REQ-2100: a table's options, its read options and `loader` (`true`, or its largest batch).
-const TABLE_OPTIONS: &[&str] = &["requires", "secret", "loader"];
+/// REQ-2100: a table's options, its read options and `loader` (`true`, or its largest batch);
+/// REQ-1375: `tags`, the names its source supplies for the table.
+const TABLE_OPTIONS: &[&str] = &["requires", "secret", "loader", "tags"];
 const COMMAND_OPTIONS: &[&str] = &["requires", "secret", "insert", "update", "delete"];
 const CHANGE_PARTS: &[&str] = &["table", "key", "removed", "cursor"];
 const SDK_TYPES: &[&str] = &["Rows", "Stream", "Batch", "Results", "Text", "BigInt", "Double", "Boolean"];
@@ -200,8 +201,8 @@ impl<'ast> Visit<'ast> for Nested<'_> {
     }
 }
 
-/// A registration's value, as its tag line writes it: a text literal, or, for a change's key,
-/// an array of text literals joined by commas.
+/// A registration's value, as its tag line writes it: a text literal, or, for a change's key or a
+/// table's tags, a non-empty array of text literals joined by commas.
 fn literal(value: &Expr, list: bool) -> Option<String> {
     match value {
         Expr::Lit(ExprLit { lit: Lit::Str(s), .. }) => Some(s.value()),
@@ -661,7 +662,7 @@ impl Reader {
                 }
                 continue;
             }
-            let Some(value) = literal(&assign.right, key == "key") else {
+            let Some(value) = literal(&assign.right, key == "key" || key == "tags") else {
                 self.diagnostics.push(format!(
                     "{function}: provisa_sdk::{item}!'s {key} is a literal, not {}",
                     text(&*assign.right)
@@ -671,6 +672,8 @@ impl Reader {
             match key.as_str() {
                 "requires" => added.push(json!({"tag": "requires", "text": value})),
                 "secret" => added.push(json!({"tag": "requires", "text": format!("{value}:secret")})),
+                // REQ-1375: `tags = ["a", "b"]` is @table tags=a,b.
+                "tags" => added.push(json!({"tag": "table", "text": format!("tags={value}")})),
                 part if CHANGE_PARTS.contains(&part) && item == "change" => {
                     parts.push(part.to_string());
                     added.push(json!({"tag": "change", "text": format!("{part}={value}")}));
