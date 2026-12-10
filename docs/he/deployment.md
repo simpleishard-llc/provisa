@@ -319,7 +319,7 @@ Trino מגלגל את הקבצים הגולמיים לתוך טבלאות Iceber
 4. אשף ההגדרה שואל:
    - **תפקיד** ← בחרו `primary`
    - **תקציב RAM**, **hostname**, **פורט API** ← ענו כמו עבור node יחיד
-5. לאחר השלמת ההגדרה, רשמו את ה-**IP הפרטי** של מכונה זו. ה-secondaries צריכים אותו, ואת אישורי ה-stores שה-primary יצר: `~/.provisa/store-credentials.env` (‏`PROVISA_PG_PASSWORD`, ‏`PROVISA_REDIS_PASSWORD`, ‏`PROVISA_MINIO_ROOT_PASSWORD`, ‏`PROVISA_GRAFANA_ADMIN_PASSWORD`, ‏`PROVISA_TRINO_SHARED_SECRET`). העתיקו קובץ זה לכל secondary בערוץ מאובטח
+5. לאחר השלמת ההגדרה, רשמו את ה-**IP הפרטי** של מכונה זו. ה-secondaries צריכים אותו, ואת אישורי ה-stores שה-primary יצר: `~/.provisa/store-credentials.env` (‏`PROVISA_PG_PASSWORD`, ‏`PROVISA_SOURCE_PG_PASSWORD`, ‏`PROVISA_REDIS_PASSWORD`, ‏`PROVISA_MINIO_ROOT_PASSWORD`, ‏`PROVISA_GRAFANA_ADMIN_PASSWORD`, ‏`PROVISA_TRINO_SHARED_SECRET`). העתיקו קובץ זה לכל secondary בערוץ מאובטח
 6. האשף מדפיס בלוק upstream‏ nginx; שמרו אותו עבור תצורת ה-load balancer שלכם
 7. אמתו:
 
@@ -515,7 +515,7 @@ Trino מגלגל את הקבצים הגולמיים לתוך טבלאות Iceber
 
 ### סודות {: #secrets }
 
-סיסמאות ה-stores המובנים (PostgreSQL, Redis, MinIO, וה-admin של Grafana) והסוד המשותף של אשכול Trino נוצרים על ידי Terraform (`random_password`) ומועברות לכל node, ששומר אותן בקובץ הסביבה של systemd שלו, במצב 600. הן נשמרות ב-state של Terraform, ולכן הגנו על ה-state כפי שהייתם מגינים על הסיסמאות. ללא Terraform, ה-launcher של כל node מייצר אותן ב-`~/.provisa/store-credentials.env`. ה-AppImage מייצר את שאר האישורים בעת הפעלה-ראשונה וכותב אותם ל-`~/.provisa/config.yaml` על כל node. עבור ייצור, שלפו את טוקן ה-admin מה-node ה-primary לאחר הפריסה:
+סיסמאות ה-stores המובנים (שני ה-logins של PostgreSQL, Redis, MinIO, וה-admin של Grafana) והסוד המשותף של אשכול Trino נוצרים על ידי Terraform (`random_password`) ומועברות לכל node, ששומר אותן בקובץ הסביבה של systemd שלו, במצב 600. הן נשמרות ב-state של Terraform, ולכן הגנו על ה-state כפי שהייתם מגינים על הסיסמאות. ללא Terraform, ה-launcher של כל node מייצר אותן ב-`~/.provisa/store-credentials.env`. ל-PostgreSQL יש login אחד ל-control plane ו-login אחד למקורות. ה-control plane נכנס בתור `provisa` עם `PROVISA_PG_PASSWORD`. מקור ה-PostgreSQL שמצורף (`pet-store-pg`) נכנס בתור `provisa_source` עם `PROVISA_SOURCE_PG_PASSWORD`, שכל הפעלה מגדירה על אותו login, ולכן ערך ששונה נכנס לתוקף בהפעלה הבאה. ה-AppImage מייצר את שאר האישורים בעת הפעלה-ראשונה וכותב אותם ל-`~/.provisa/config.yaml` על כל node. עבור ייצור, שלפו את טוקן ה-admin מה-node ה-primary לאחר הפריסה:
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -558,7 +558,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 3. החליטו לפני ההתקנה:
    - **PostgreSQL** — בתוך-אשכולי (‏`postgresql.enabled: true`) או מנוהל חיצוני (`postgresql.host`)? חיצוני מומלץ לייצור
    - **Redis** — בתוך-אשכולי או חיצוני (‏`redis.host`)?
-   - **אישורי ה-stores** — צרו את ה-Secret ש-`credentials.existingSecret` מציין, עם המפתחות `pg-password`, ‏`redis-password`, ‏`minio-access-key`, ‏`minio-secret-key`, ‏`grafana-admin-password` ו-`trino-shared-secret`. ה-chart אינו קובע סיסמה משלו ואינו נוצר בלעדיו
+   - **אישורי ה-stores** — צרו את ה-Secret ש-`credentials.existingSecret` מציין, עם המפתחות `pg-password`, ‏`source-pg-password` (הסיסמה של `provisa_source`, ה-login שמקורות ה-PostgreSQL של ה-chart נכנסים איתו), ‏`redis-password`, ‏`minio-access-key`, ‏`minio-secret-key`, ‏`grafana-admin-password` ו-`trino-shared-secret`. ה-chart אינו קובע סיסמה משלו ואינו נוצר בלעדיו
    - **TLS** — פעיל כברירת מחדל (`tls.enabled: true`): צרו את ה-Secret מסוג `kubernetes.io/tls` ש-`tls.secretName` מציין, או הגדירו `tls.enabled: false`
    - **MinIO / S3** — MinIO בתוך-אשכולי או S3 ילידי? עבור AWS, השתמשו ב-S3 עם תפקיד IAM
    - **סודות** — העבירו דרך `--set` להערכה; השתמשו ב-External Secrets או Vault Agent לייצור

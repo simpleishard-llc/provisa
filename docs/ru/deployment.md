@@ -292,7 +292,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 4. Мастер настройки спрашивает:
    - **Роль** → выберите `primary`
    - **Бюджет ОЗУ**, **имя узла**, **порт API** → отвечайте так же, как для одного узла
-5. После завершения настройки запишите **частный IP-адрес** этой машины. Он нужен вторичным узлам, как и учётные данные хранилищ, сгенерированные главным узлом: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Скопируйте этот файл на каждый вторичный узел по защищённому каналу
+5. После завершения настройки запишите **частный IP-адрес** этой машины. Он нужен вторичным узлам, как и учётные данные хранилищ, сгенерированные главным узлом: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Скопируйте этот файл на каждый вторичный узел по защищённому каналу
 6. Мастер печатает блок upstream для nginx; сохраните его для конфигурации балансировщика нагрузки
 7. Проверьте:
 
@@ -488,7 +488,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 
 ### Секреты {: #secrets }
 
-Пароли встроенных хранилищ (PostgreSQL, Redis, MinIO, администратор Grafana) и общий секрет кластера Trino генерирует Terraform (`random_password`) и передаёт каждому узлу, который хранит их в своём файле окружения systemd с режимом 600. Они хранятся в состоянии Terraform, поэтому защищайте состояние так же, как сами пароли. Без Terraform запуск на каждом узле генерирует их в `~/.provisa/store-credentials.env`. Остальные учётные данные AppImage генерирует при первом запуске и записывает в `~/.provisa/config.yaml` на каждом узле. Для продуктива получите административный токен с главного узла после развёртывания:
+Пароли встроенных хранилищ (два логина PostgreSQL, Redis, MinIO, администратор Grafana) и общий секрет кластера Trino генерирует Terraform (`random_password`) и передаёт каждому узлу, который хранит их в своём файле окружения systemd с режимом 600. Они хранятся в состоянии Terraform, поэтому защищайте состояние так же, как сами пароли. Без Terraform запуск на каждом узле генерирует их в `~/.provisa/store-credentials.env`. У PostgreSQL один логин для плоскости управления и один для источников. Плоскость управления входит как `provisa` с `PROVISA_PG_PASSWORD`. Поставляемый источник PostgreSQL (`pet-store-pg`) входит как `provisa_source` с `PROVISA_SOURCE_PG_PASSWORD`, который каждый запуск устанавливает для этого логина, поэтому изменённое значение вступает в силу при следующем запуске. Остальные учётные данные AppImage генерирует при первом запуске и записывает в `~/.provisa/config.yaml` на каждом узле. Для продуктива получите административный токен с главного узла после развёртывания:
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -531,7 +531,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 3. Решите до установки:
    - **PostgreSQL** — внутри кластера (`postgresql.enabled: true`) или внешняя управляемая (`postgresql.host`)? Для продуктива рекомендуется внешняя
    - **Redis** — внутри кластера или внешний (`redis.host`)?
-   - **Учётные данные хранилищ** — создайте Secret, имя которого задано в `credentials.existingSecret`, с ключами `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` и `trino-shared-secret`. Чарт не задаёт собственного пароля и без него не рендерится
+   - **Учётные данные хранилищ** — создайте Secret, имя которого задано в `credentials.existingSecret`, с ключами `pg-password`, `source-pg-password` (пароль `provisa_source`, логина, под которым входят PostgreSQL-источники чарта), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` и `trino-shared-secret`. Чарт не задаёт собственного пароля и без него не рендерится
    - **TLS** — включён по умолчанию (`tls.enabled: true`): создайте Secret типа `kubernetes.io/tls`, имя которого задано в `tls.secretName`, или задайте `tls.enabled: false`
    - **MinIO или S3** — MinIO внутри кластера или нативный S3? Для AWS используйте S3 с ролью IAM
    - **Секреты** — для оценки передавайте через `--set`; для продуктива используйте External Secrets или Vault Agent
