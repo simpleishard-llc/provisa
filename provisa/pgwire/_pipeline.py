@@ -735,6 +735,11 @@ def _forced_engine(
             forced.append(f"source {sid!r} has no direct connection on this node")
     if "provisa-admin" in routed and reads_region_views(ctx, table_ids):
         forced.append("an ops view over this region's own record or state")
+    if any(tid in ctx.kept for tid in table_ids):
+        # REQ-1942: a table's kept mutations are applied from its change log, in the environment's
+        # schema on the control plane, which the engine reads as its provisa_admin catalog; no
+        # source's login reads the control plane (REQ-2387).
+        forced.append("reads kept mutations (the environment's change log)")
     return tuple(forced)
 
 
