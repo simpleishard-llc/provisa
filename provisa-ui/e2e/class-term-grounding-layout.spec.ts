@@ -35,6 +35,10 @@ async function editTermWithColumns(
   answer: (refs: Ref[], table: Record<string, unknown>) => Record<string, unknown>,
 ) {
   let refs: Ref[] = [];
+  // The field says Loading until the class-tables answer is read; on a cold server it is computed
+  // in over 5 s, so the editor is returned once it is answered, never before.
+  let answered!: () => void;
+  const classTables = new Promise<void>((resolve) => (answered = resolve));
   await page.route(
     (url) => /^\/admin\/glossary\/terms\/\d+$/.test(url.pathname),
     async (route) => {
@@ -50,7 +54,8 @@ async function editTermWithColumns(
     async (route) => {
       const response = await route.fetch();
       const tables: Record<string, unknown>[] = await response.json();
-      route.fulfill({ response, json: tables.map((t) => answer(refs, t)) });
+      await route.fulfill({ response, json: tables.map((t) => answer(refs, t)) });
+      answered();
     },
   );
   await page.setViewportSize({ width, height: 900 });
@@ -64,6 +69,7 @@ async function editTermWithColumns(
   await item.click();
   await page.getByTestId("glossary-edit-btn").click();
   await expect(page.getByTestId("glossary-edit-form")).toBeVisible();
+  await classTables;
 }
 
 for (const width of [1280, 1900]) {
