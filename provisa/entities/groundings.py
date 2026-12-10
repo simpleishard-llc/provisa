@@ -74,7 +74,7 @@ from provisa.core.ir_arrays import ARRAY_SUFFIX, column_array_type
 from provisa.core.glossary import key_role, name_role
 from provisa.core.models import EDGE_KINDS, RelationKind
 from provisa.core.repositories.glossary import inferred_key, table_key
-from provisa.discovery.gather import tables_requiring_parameters
+from provisa.core.parameters import parameter_name
 from provisa.entities.model import (
     ATTRIBUTE_ROLE,
     KEY_ROLE,
@@ -316,9 +316,9 @@ async def term_groundings(conn: "Connection", term_ids: list[int]) -> list[dict]
     if not term_ids:
         return []
     rows = (await conn.execute_core(_grounding_select(term_ids))).fetchall()
-    # REQ-2281 (amended 2026-12-08): a table that cannot be read without a parameter is left out of
-    # entity analysis entirely: its columns are no grounding any entity reads or lists.
-    needing = await tables_needing_parameters(conn, sorted({r.table_id for r in rows}))
+    # REQ-2281 (amended 2026-12-08, 2026-12-09): a parameterized table is left out of entity
+    # analysis entirely: its columns are no grounding any entity reads or lists.
+    needing = await parameterized_tables(conn, sorted({r.table_id for r in rows}))
     own_hub = await _own_hub_terms(conn, {r.table_id for r in rows})
     return [
         _with_text_array(_withdrawn_unconfirmed(_without_retired_role(dict(r._mapping))))
@@ -816,8 +816,8 @@ async def entity_attributes(conn: "Connection", term_id: int) -> list[dict]:
         for t in await kind_of_closure(conn, term_id)
         for a in await class_attribute_columns(conn, t)
     ]
-    # REQ-2281 (amended 2026-12-08): no attribute comes from a table that needs a parameter.
-    needing = await tables_needing_parameters(conn, sorted({a.table_id for _, a in found}))
+    # REQ-2281 (amended 2026-12-08, 2026-12-09): no attribute comes from a parameterized table.
+    needing = await parameterized_tables(conn, sorted({a.table_id for _, a in found}))
     for t, a in found:
         if a.table_id in needing or (a.table_id, a.column_name) in held:
             continue
@@ -980,9 +980,9 @@ async def entity_sources(conn: "Connection", name: str | None = None) -> list[di
         held = [g for g in held if (g["table_id"], g["column_name"]) not in withdrawn]
         ids = sorted({g["table_id"] for g in held})
         keys = await table_keys(conn, ids)
-        # REQ-2281 (amended a2d88dfd65): a table that cannot be read without a parameter is left
-        # out of entity analysis; no build, refresh or scan reads it.
-        needing = await tables_needing_parameters(conn, ids)
+        # REQ-2281 (amended a2d88dfd65, 2026-12-09): a parameterized table is left out of entity
+        # analysis; no build, refresh or scan reads it.
+        needing = await parameterized_tables(conn, ids)
         keyed = [g for g in held if keys[g["table_id"]] and g["table_id"] not in needing]
         locators = await row_locators(conn, keyed)
         for g in keyed:
@@ -1185,34 +1185,47 @@ async def confirm_role(
     return term_id
 
 
-async def tables_needing_parameters(
-    conn: "Connection", table_ids: list[int]
-) -> dict[int, list[str]]:
+async def parameterized_tables(conn: "Connection", table_ids: list[int]) -> dict[int, list[str]]:
     """REQ-2281 (amended 2026-12-08, A TABLE THAT NEEDS A PARAMETER IS LEFT OUT OF ENTITY ANALYSIS
-    ENTIRELY): those of ``table_ids`` that cannot be read without a parameter (REQ-1986), each with
-    the parameters a read must give. A build scans a source whole, so such a table mines no names:
-    its columns are no grounding, suggestion, attribute or source of any entity."""
-    return await tables_requiring_parameters(conn, table_ids)
+    ENTIRELY; amended 2026-12-09): those of ``table_ids`` that are parameterized -- a parameter
+    column (REQ-1986's mark, a native filter; the meta view's non-null ``parameter_opaque``),
+    required or not -- each with its parameters by the name a caller gives each. A build scans a
+    source whole, so such a table mines no names: its columns are no grounding, suggestion,
+    attribute or source of any entity, and no entity's make or edit offers or saves one."""
+    if not table_ids:
+        return {}
+    rows = (
+        await conn.execute_core(
+            select(table_columns.c.table_id, table_columns.c.column_name)
+            .where(table_columns.c.table_id.in_(sorted(set(table_ids))))
+            .where(table_columns.c.native_filter_type.is_not(None))
+            .order_by(table_columns.c.table_id, table_columns.c.column_name)
+        )
+    ).fetchall()
+    out: dict[int, list[str]] = {}
+    for r in rows:
+        out.setdefault(int(r.table_id), []).append(parameter_name(r))
+    return out
 
 
 async def refuse_parameterized(conn: "Connection", table_id: int, column_name: str) -> None:
-    """Refuse, naming the table and its parameters, a role on a column of a table that cannot be
-    read without a parameter (:func:`tables_needing_parameters`): an entity build never reads it."""
-    required = (await tables_needing_parameters(conn, [table_id])).get(table_id)
-    if required:
+    """Refuse, naming the table and its parameters, a role on a column of a parameterized table
+    (:func:`parameterized_tables`): an entity build never reads it."""
+    parameters = (await parameterized_tables(conn, [table_id])).get(table_id)
+    if parameters:
         table = (
             await conn.execute_core(
                 select(registered_tables.c.table_name).where(registered_tables.c.id == table_id)
             )
         ).scalar_one()
         raise EntityRefused(
-            f"Table {table!r} cannot be read without {', '.join(required)}, so column "
+            f"Table {table!r} is parameterized (by {', '.join(parameters)}), so column "
             f"{column_name!r} cannot be an entity source",
             "entity.table_requires_parameters",
             tableId=table_id,
             table=table,
             column=column_name,
-            parameters=", ".join(required),
+            parameters=", ".join(parameters),
         )
 
 

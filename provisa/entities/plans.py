@@ -141,20 +141,20 @@ async def _listed_tables(
     rules: dict[tuple[str, str], list[str]],
 ) -> tuple[ListedTable, ...]:
     """Entity ``entity``'s alias lists as a build reads them. A list whose table is no longer
-    registered, is withdrawn or cannot be read without a parameter is refused by name: a build
+    registered, is withdrawn or is parameterized is refused by name: a build
     never reads it, and never builds without it unsaid."""
-    from provisa.entities.groundings import tables_needing_parameters
+    from provisa.entities.groundings import parameterized_tables
 
     lists = entity["alias_lists"]
     places = await store.alias_list_places(conn, lists)
-    needing = await tables_needing_parameters(conn, sorted(places))
+    needing = await parameterized_tables(conn, sorted(places))
     out: list[ListedTable] = []
     for a in lists:
         place = places.get(int(a["table_id"]))
         if place is None or place.withdrawn or place.id in needing:
             raise EntityRefused(
                 f"Entity {entity['name']!r} has an alias list of table {a['table_id']} that a "
-                "build cannot read (no longer registered, withdrawn or needing a parameter); "
+                "build cannot read (no longer registered, withdrawn or parameterized); "
                 "remove the list",
                 "entity.alias_list_unreadable",
                 entity=entity["name"],
