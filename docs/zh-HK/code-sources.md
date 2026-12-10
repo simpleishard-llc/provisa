@@ -1,8 +1,4 @@
-=== "Docstring"
-
-=== "SDK"
-
-    # 代碼解析器
+# 代碼解析器
 
 以 Python、Node、Go 或 Rust 編寫的業務邏輯。
 
