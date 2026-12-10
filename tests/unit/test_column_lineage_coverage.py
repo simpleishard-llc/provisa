@@ -139,6 +139,29 @@ async def test_a_column_traces_through_a_subquery(control_plane):
         }
 
 
+async def test_a_grouped_view_with_scalar_subqueries_traces_only_its_carried_columns(control_plane):
+    """The groupexposure demo's view_group_exposure shape: a column carried through a LEFT JOIN
+    traces to the joined table; a COALESCE, an aggregate and arithmetic over a scalar subquery
+    trace to nothing, so the joined table's own refs stay where they are."""
+    async with _conn(control_plane) as conn:
+        await _table(conn, 3, "pg", "owner_group", ("region", "group_entity", "group_name"))
+        await _view(
+            conn,
+            "SELECT COALESCE(g.group_name, c.customer_name) AS group_name, g.group_entity, "
+            "COUNT(DISTINCT c.id) AS customers, "
+            '100 * COUNT(*) / (SELECT COUNT(*) FROM "shop"."customers" LIMIT 1) AS pct, '
+            'COUNT(*) > 0.25 * (SELECT COUNT(*) FROM "shop"."customers" LIMIT 1) AS over_limit '
+            'FROM "shop"."customers" AS c '
+            'LEFT JOIN "shop"."owner_group" AS g ON g.region = c.region '
+            "GROUP BY COALESCE(g.group_name, c.customer_name), g.group_entity",
+            ("group_name", "group_entity", "customers", "pct", "over_limit"),
+        )
+        assert await traced_columns(conn, COPY) == {
+            "group_entity": Trace(table_id=3, column="group_entity"),
+        }
+        assert await reading_tables(conn, 3) == {COPY}
+
+
 async def test_a_view_through_a_cte_is_a_reading_table_of_its_source(control_plane):
     async with _conn(control_plane) as conn:
         await _view(
