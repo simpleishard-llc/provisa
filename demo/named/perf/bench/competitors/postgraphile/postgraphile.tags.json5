@@ -1,0 +1,14 @@
+// The relationship the bench registers in every product (REQ-2396): each order's line items. The
+// bench tables carry no foreign key constraint, so PostGraphile reads it from this smart tag.
+{
+  version: 1,
+  config: {
+    class: {
+      order_items: {
+        tags: {
+          foreignKey: "(order_id) references orders (order_id)",
+        },
+      },
+    },
+  },
+}

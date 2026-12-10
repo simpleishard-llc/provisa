@@ -239,6 +239,17 @@ relationships:
   source_table_id: fact_pet_inquiries
   target_column: id
   target_table_id: dim_pet
+# dim_pet projects pets' key unchanged: each dim_pet row is the same pet as the pets row with its id
+# (REQ-2141), so the two tables grounding pet are joined as one entity and leave no identity gap.
+- alias: SAME_PET
+  cardinality: one-to-one
+  id: dim-pet-same-as-pets
+  relation_kind: identity
+  same_entity: true
+  source_column: id
+  source_table_id: dim_pet
+  target_column: id
+  target_table_id: pets
 - alias: DETAIL
   cardinality: many-to-one
   id: find-pets-by-status-to-get-pet-by-id

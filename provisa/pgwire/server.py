@@ -4213,13 +4213,15 @@ class ProvisaHandler(BuenaVistaHandler):  # REQ-120, REQ-124, REQ-125, REQ-273
                 self.send_no_data()
                 return
             from provisa.pgwire.parameters import (
-                placeholder_indices,
+                placeholder_numbers,
                 placeholder_oids,
                 resolved_oids,
             )
 
             statement = cast(ProvisaSession, ctx.session)._arrived(sql)
-            indices = placeholder_indices(statement.tree())
+            # Kept per text: each request's Parse is a new read, and a repeat (a response-cache
+            # hit included, REQ-1897) is not parsed again here.
+            indices = placeholder_numbers(statement)
             stored_oids = ctx.stmts[stmt][1]
             if "typeinfo_tree" in sql.lower() and indices:
                 param_oids = [1028]

@@ -309,6 +309,17 @@ relationships:
   source_table_id: fact_pet_inquiries
   target_column: id
   target_table_id: dim_pet
+# dim_pet projects pets' key unchanged: each dim_pet row is the same pet as the pets row with its id
+# (REQ-2141), so the two tables grounding pet are joined as one entity and leave no identity gap.
+- alias: SAME_PET
+  cardinality: one-to-one
+  id: dim-pet-same-as-pets
+  relation_kind: identity
+  same_entity: true
+  source_column: id
+  source_table_id: dim_pet
+  target_column: id
+  target_table_id: pets
 - alias: DETAIL
   cardinality: many-to-one
   id: find-pets-by-status-to-get-pet-by-id
@@ -474,6 +485,17 @@ relationships:
   source_column: order_id
   target_table_id: order_events
   target_column: order_id
+# The graph store's Order nodes are the RDB's orders: generate_neo4j.py writes them with the same
+# order_id (the cross-source join key), so the two tables grounding order are one entity (REQ-2141).
+- alias: SAME_ORDER
+  cardinality: one-to-one
+  id: bench-orders-same-as-order-node
+  relation_kind: identity
+  same_entity: true
+  source_column: order_id
+  source_table_id: orders
+  target_column: order_id
+  target_table_id: Order
 - alias: HAS_DOC
   cardinality: one-to-one
   id: bench-orders-docs

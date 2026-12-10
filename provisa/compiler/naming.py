@@ -577,15 +577,18 @@ def mutation_style(convention: str) -> str:  # REQ-411, REQ-412
     return "camel"  # apollo_graphql, hasura_graphql_default
 
 
-# REQ-1327: the deployment's conventions: what an org with no convention of its own inherits. An
-# org's own convention is never written here; it is read below from the settings rows of the org
-# the compile is bound to.
+# REQ-1327: the module default conventions: what an org with no convention of its own is compiled
+# with. No node's configuration file is ever written here: an org's naming is its own settings
+# rows only (a file's naming reaches the org it seeds as those rows), read below from the org the
+# compile is bound to, so one org has one schema on every node.
 _gql_convention: str = "apollo_graphql"
 _sql_convention: str = "snake"
 
 
 def configure(gql: str = "apollo_graphql", sql: str = "snake") -> None:  # REQ-471
-    """Set the deployment's conventions, the base every org without its own inherits."""
+    """Set the module default conventions. The product never calls it: a node's file naming is
+    the naming of the org it seeds, held in that org's settings (REQ-1327). Tests that compile
+    without an org binding set it."""
     global _gql_convention, _sql_convention
     _gql_convention = normalize_convention(gql)
     _sql_convention = normalize_convention(sql)
@@ -627,13 +630,13 @@ def _held_conventions() -> tuple[str, str] | None:
 
 
 def active_gql_convention() -> str:  # REQ-471, REQ-1327
-    """The GraphQL convention of the org this compile is bound to, else the deployment's."""
+    """The GraphQL convention of the org this compile is bound to, else the module default."""
     held = _held_conventions()
     return held[0] if held is not None else _org_gql_convention()
 
 
 def active_sql_convention() -> str:  # REQ-1327
-    """The SQL convention of the org this compile is bound to, else the deployment's."""
+    """The SQL convention of the org this compile is bound to, else the module default."""
     held = _held_conventions()
     return held[1] if held is not None else _org_sql_convention()
 

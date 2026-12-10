@@ -1,0 +1,10 @@
+{
+  "name": "provisa-bench-postgraphile",
+  "private": true,
+  "type": "module",
+  "description": "PostGraphile v5 for the perf bench's competitor comparison (REQ-2396)",
+  "dependencies": {
+    "@graphile/pg-aggregates": "0.2.0-rc.2",
+    "postgraphile": "5.2.2"
+  }
+}

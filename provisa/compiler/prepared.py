@@ -187,8 +187,10 @@ def _shape_digest_from_tree(tree: Any) -> str:
     has a tree in hand already (it must parse `raw_sql` regardless, to learn this call's own
     literal values — see module docstring), so hashing from it avoids a second, redundant parse of
     the same caller-authored SQL purely to compute a shape key."""
-    blanked = tree.copy().transform(_blank_literal)
-    return hashlib.sha256(blanked.sql(dialect="postgres").encode()).hexdigest()
+    # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
+    # place and written without the generator's copy, then dropped.
+    blanked = tree.copy().transform(_blank_literal, copy=False)
+    return hashlib.sha256(blanked.sql(dialect="postgres", copy=False).encode()).hexdigest()
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:
