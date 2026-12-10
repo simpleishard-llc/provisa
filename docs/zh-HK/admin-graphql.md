@@ -132,6 +132,10 @@ OpenAPI 數據來源的非 GET 操作（POST、PUT、PATCH、DELETE）。對於�
 
 待處理的別名重命名或欄位刪除將破壞的構件。僅供參考：管理 UI 會在儲存前顯示此資訊，由管理員決定。必須在*儲存之前*呼叫，因為依賴項是針對該欄位目前所持有的暴露名稱編寫的。
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+`role` 到達已註冊資料表的各種方式，每一種都可直接複製：`graphql`（查詢其前幾列的查詢）、`sql`（SQL 用戶端執行的語句）、`pgwire`（該用戶端的連線字串）、`rest`（REST 讀取）和 `mcp`（`run_sql` 工具呼叫），以及 `draft`（資料表為草稿時為 true）。每個名稱都來自該角色已編譯的結構描述。pgwire 監聽器未啟動時 `pgwire` 為 null，REST 介面未掛載時 `rest` 為 null。當部署沒有指定公開來源（`mail.base_url`）時，兩者都為 null。呼叫者必須持有 `role`，或持有 `access_config`。以逗號分隔的一組角色會被視為它們的元角色，與 `compileQuery` 的讀法相同。該角色的結構描述不提供的資料表會被拒絕。草稿只提供給在草稿所屬網域中持有資料表註冊權的角色（由角色本身、其繼承的角色，或元角色的成員持有，與權利的持有方式相同）；org_admin 在每個網域中都持有該權。對任何其他角色，草稿會像其他任何不提供的資料表一樣被拒絕。
+
 ---
 
 ### 關係 {: #relationships }
@@ -320,13 +324,18 @@ query {
 
 ### AI 助手 {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-使用設定的 LLM 為一張已註冊的資料表產生一到兩句話的描述。請先儲存該資料表；對未儲存的資料表呼叫此介面會傳回一條說明性訊息。
+使用設定的 LLM 為資料表產生一到兩句話的描述。以兩種方式之一指名資料表：
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- 只給 `tableId`，用於已註冊的資料表。
+- 一併給出 `sourceId`、`schemaName`、`tableName` 和 `columns`，用於尚未註冊的資料表。建立資料表期間，註冊資料表表單和資料表編輯器會送出這些。
 
-使用設定的 LLM 為單一欄位產生一句話的描述。
+任何其他參數組合都會被拒絕，訊息會指出所給出或缺少的參數。呼叫者需要 `table_registration`，並且必須能讀取數據來源：向指定網域開放的數據來源，可由能到達其中一個網域的呼叫者讀取。與任何已註冊資料表都不符的 `tableId` 會傳回說明性訊息。
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+使用設定的 LLM 為單一欄位產生一句話的描述。資料表的指名方式與 `generateTableDescription` 相同，適用同樣的權限。提示會列出資料表的其他欄位，取自 `columns`，或在給出 `tableId` 時取自已註冊資料表的欄位。
 
 ---
 
@@ -398,9 +407,13 @@ query {
 
 將一張新資料表（或檢視）註冊到某個網域中，並在一個交易中套用輸入攜帶的每項設定，其中包括 `gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules` 和 `draft`：任何一項被拒絕，就不會註冊任何內容。需要 `table_registration` 能力以及目標網域的成員身份；攜帶 `writeGrants` 亦需要該網域的 `masking_config`。缺少 `create_relationship` 能力而提交檢視的呼叫者，會被加入待權限持有者批准的建立請求佇列。
 
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+一次操作註冊多張資料表。每個輸入都由 `registerTable` 註冊，權限和檢查與單獨註冊相同。每個結果會指出它的資料表（`tableName`），並帶有該資料表註冊的回應（`result`）。被某項檢查拒絕的資料表，其結果就是該拒絕，而 `registerTables` 仍會註冊其他資料表。
+
 #### `updateTable(input: TableInput!) → MutationResult`
 
-更新一張現有資料表的別名、描述、欄位中繼資料、具體化檢視設定、即時投遞設定，以及輸入攜帶的設定（`gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules`、`draft`），在一個交易中完成：任何一項被拒絕，就不會儲存任何內容。省略的設定保留其已儲存的值。需要 `table_registration`。
+更新一張現有資料表的別名、描述、欄位中繼資料、具體化檢視設定、即時投遞設定，以及輸入攜帶的設定（`gqlNamingConvention`、`roleTtl`、`replicate`、`writeGrants`、`cacheTtl`、`pagination`、`region`、`rowRules`、`draft`），在一個交易中完成，因此任何一項被拒絕，就不會儲存任何內容。省略的設定保留其已儲存的值。需要 `table_registration`。
 
 #### `deleteTable(id: Int!) → MutationResult`
 
@@ -552,7 +565,7 @@ mutation { assignTag(input: {tagId: "pii", objectType: "term", termId: 12}) { su
 
 #### `unassignTag(input: TagAssignmentInput!) → MutationResult`
 
-移除一個標籤分配，亦可從術語上移除（`objectType: "term"`、`termId`）。從一個透過其術語帶有 `pii` 的欄位上移除該標籤會被拒絕（`tag.inherited_from_term`）：請取消該術語的標記，或者把該欄位移到與其內容相符的術語上。
+移除一個標籤分配，亦可從術語上移除（`objectType: "term"`、`termId`）。從一個透過其術語帶有 `pii` 的欄位上移除該標籤會被拒絕（`tag.inherited_from_term`）。請取消該術語的標記，或者把該欄位移到與其內容相符的術語上。
 
 #### `upsertTagParamValue(input: TagParamValueInput!) → MutationResult`
 
@@ -753,7 +766,7 @@ mutation {
 | `gqlNamingConvention` | 資料表的 GraphQL 命名慣例；`null` 表示繼承。省略時，新資料表繼承，更新則保留已儲存的值 |
 | `roleTtl` | 完整的角色對 TTL 清單，`[{ role, ttl }]` |
 | `replicate` | 資料表幾時由其副本提供；`null` 繼承數據來源的值 |
-| `writeGrants` | 資料表完整的寫入授權集合；需要 `masking_config` |
+| `writeGrants` | 資料表完整的寫入限制集合；需要 `masking_config` |
 | `draft` | `false` 發佈該資料表；否則註冊後為草稿 |
 | `cacheTtl` | 資料表自身的 Cache TTL；`null` 表示冇自身的 |
 | `pagination` | 資料表聲明的分頁；`null` 表示唔聲明 |
