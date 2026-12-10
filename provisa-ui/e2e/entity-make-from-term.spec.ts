@@ -19,6 +19,8 @@
 // 2026-12-03: an alias text column shows its separator, and an alias array column shows that it is
 // read as a list. Amended 2026-12-03 (keyed entities): an integer key column is offered only the
 // authoritative key, and a term whose one grounding is its table's key is made a keyed entity.
+// Amended 2026-12-08 (NOT A SOURCE IS KEPT): a column nobody has decided on starts Undecided, apart
+// from Not a source, which withdraws it.
 
 import { test, expect, type Page } from "./coverage";
 
@@ -189,7 +191,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
     await expect(page.getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
     await expect(page.getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
-    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
     await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-references-2.customer_id")).toHaveValue(
       "References party via orders-customers (customers.id)",
@@ -244,7 +246,7 @@ for (const width of [1280, 1900]) {
     await openFirstTerm(page);
     await page.getByTestId("term-make-entity").click();
     const role = page.getByTestId("term-entity-role-1.id");
-    await expect(role).toHaveValue("Not a source");
+    await expect(role).toHaveValue("Undecided");
     await role.click();
     await page.getByRole("option", { name: "Authoritative key" }).click();
     await expect(role).toHaveValue("Authoritative key");

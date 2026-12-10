@@ -38,6 +38,22 @@ export interface TermsGraph {
   tables: Hop | null;
   products: Hop | null;
   domains: Hop | null;
+  /** Each label's properties as the role's graph serves them, by label: a column is read by its
+   * label's own property, which the deployment's naming convention spells (``domain_id``,
+   * ``domainId``), never by the column's name. */
+  properties: Record<string, string[]>;
+}
+
+const norm = (name: string) => name.replace(/_/g, "").toLowerCase();
+
+/** The property ``label`` serves ``column`` under, as the role's graph names it. */
+function propertyOf(graph: TermsGraph, label: string, column: string): string {
+  const props = graph.properties[label];
+  if (props === undefined) throw new Error(`the role's graph serves no label ${label}`);
+  const found = props.filter((p) => norm(p) === norm(column));
+  if (found.length !== 1)
+    throw new Error(`${label} serves ${found.length} properties for ${column}, not one`);
+  return found[0];
 }
 
 /** What the view draws besides its terms and their links (REQ-2136): under Ontology a class
@@ -145,7 +161,7 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   const resp = await fetch("/data/graph-schema", { headers: { "X-Provisa-Role": role } });
   if (!resp.ok) throw new Error(`HTTP ${resp.status}: ${await resp.text()}`);
   const body = (await resp.json()) as {
-    node_labels: { label: string; table_id: number }[];
+    node_labels: { label: string; table_id: number; properties: string[] }[];
     relationship_types: RelType[];
   };
   const labelOf = (id: number | undefined) =>
@@ -160,6 +176,14 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
   const columns = labelOf(idOf(META.columns));
   const tablesLabel = labelOf(idOf(META.tables));
   const columnTable = hopOf(rels, tablesLabel, columns, null, "a column's table");
+  const productsLabel = labelOf(idOf(META.products));
+  const domainsLabel = labelOf(idOf(META.domains));
+  // The properties of each label the view writes a condition on: the terms, and the meta elements
+  // it draws.
+  const drawn = new Set([label, columns, tablesLabel, productsLabel, domainsLabel]);
+  const properties = Object.fromEntries(
+    body.node_labels.filter((n) => drawn.has(n.label)).map((n) => [n.label, n.properties]),
+  );
   return {
     label,
     links: [...new Set(links)].sort(),
@@ -170,14 +194,9 @@ export async function termsCypherGraph(role: string): Promise<TermsGraph> {
         ? null
         : { type: columnTable.type, label: tablesLabel },
     tables: hopOf(rels, label, tablesLabel, null, "a class term's tables"),
-    products: hopOf(
-      rels,
-      tablesLabel,
-      labelOf(idOf(META.products)),
-      PRODUCT_TABLES,
-      "a table's data products",
-    ),
-    domains: hopOf(rels, label, labelOf(idOf(META.domains)), TERM_DOMAINS, "a term's domains"),
+    products: hopOf(rels, tablesLabel, productsLabel, PRODUCT_TABLES, "a table's data products"),
+    domains: hopOf(rels, label, domainsLabel, TERM_DOMAINS, "a term's domains"),
+    properties,
   };
 }
 
@@ -191,11 +210,12 @@ const ENTERPRISE = "*";
 /** The terms ``v`` the view keeps by their domains (``within``; every term, when none), as its
  * read keeps them (ontologyData's termKept): a term's domains are its ``term_domains``,
  * ``|a|b|``, and an enterprise-wide term is in every domain. Null when it keeps every term. */
-function inDomains(v: string, within: readonly string[]): string | null {
+function inDomains(graph: TermsGraph, v: string, within: readonly string[]): string | null {
   if (within.length === 0) return null;
   const domains = [...new Set(within)].sort();
+  const held = propertyOf(graph, graph.label, "term_domains");
   return `(${[...domains, ENTERPRISE]
-    .map((d) => `${v}.term_domains CONTAINS ${quoted(`|${d}|`)}`)
+    .map((d) => `${v}.${held} CONTAINS ${quoted(`|${d}|`)}`)
     .join(" OR ")})`;
 }
 
@@ -214,7 +234,9 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   const vars: string[] = [];
   // REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): each element drawn is never of an internal
   // domain, and is in the domains the view keeps (every one, when none).
+  const domainOf = (endLabel: string) => propertyOf(graph, endLabel, "domain_id");
   const listed = (ids: readonly string[]) => `[${[...ids].sort().map(quoted).join(", ")}]`;
+  // Each end is a variable and the property its domain is read by.
   const within = (...ends: [string, string][]) =>
     " WHERE " +
     ends
@@ -228,7 +250,7 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
     const tab = served(graph.columnTable, "a column's table");
     matches.push(
       `OPTIONAL MATCH (a)-[rc:${col.type}]->(c:${col.label})<-[rt:${tab.type}]-(ct:${tab.label})` +
-        within(["ct", "domain_id"]),
+        within(["ct", domainOf(tab.label)]),
     );
     vars.push("rc", "c", "rt", "ct");
     if (shown.products) {
@@ -236,7 +258,7 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
       matches.push(
         `OPTIONAL MATCH (a)-[:${col.type}]->(pc:${col.label})<-[:${tab.type}]-(pt:${tab.label})` +
           `-[rp:${prod.type}]->(p:${prod.label})` +
-          within(["pt", "domain_id"], ["p", "domain_id"]),
+          within(["pt", domainOf(tab.label)], ["p", domainOf(prod.label)]),
       );
       vars.push("pt", "rp", "p");
     }
@@ -244,14 +266,14 @@ function groundingOf(graph: TermsGraph, shown: Shown): { matches: string[]; vars
   if (shown.tables) {
     const tab = served(graph.tables, "a class term's tables");
     matches.push(
-      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within(["g", "domain_id"]),
+      `OPTIONAL MATCH (a)-[rg:${tab.type}]->(g:${tab.label})` + within(["g", domainOf(tab.label)]),
     );
     vars.push("rg", "g");
     if (shown.products) {
       const prod = served(graph.products, "a table's data products");
       matches.push(
         `OPTIONAL MATCH (a)-[:${tab.type}]->(gt:${tab.label})-[rgp:${prod.type}]->(gp:${prod.label})` +
-          within(["gt", "domain_id"], ["gp", "domain_id"]),
+          within(["gt", domainOf(tab.label)], ["gp", domainOf(prod.label)]),
       );
       vars.push("gt", "rgp", "gp");
     }
@@ -320,7 +342,7 @@ export function allHopsCypher(
   // The terms the walk reaches, ``end``, from the roots (bound to ``from``), in the domains the
   // view keeps.
   const walked = (from: string, end: string) => {
-    const kept = [...(one ? [] : [`${from}.id IN ${among}`]), inDomains(end, shown.within)];
+    const kept = [...(one ? [] : [`${from}.id IN ${among}`]), inDomains(graph, end, shown.within)];
     const conds = kept.filter((c): c is string => c !== null);
     const root = one ? `(${from}:${label} {id: ${ids[0]}})` : `(${from}:${label})`;
     return (

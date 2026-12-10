@@ -290,12 +290,15 @@ def _given_in_statement(exec_tree: exp.Expr, table: dict) -> dict[str, object]:
 
 def _registrations(state, table_ids: Iterable[int]) -> dict[str, dict]:
     """The registered tables the statement reads, by their sql names: what ``landing_ttl`` reads
-    a table's own TTL and parameters from (REQ-1986)."""
+    a table's own TTL and parameters from (REQ-1986). A table the build serves of no registration
+    -- a Class table (REQ-2141), an entity's hub or link table (REQ-2281), all of negative id --
+    is none of them: a Class named for its table (``animal breed`` over ``animal_breed``) would
+    otherwise stand in for the registered table of its name."""
     ids = set(table_ids)
     return {
         _sql_name(t["table_name"]): t
         for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids
+        if t.get("id") in ids and t["id"] > 0
     }
 
 

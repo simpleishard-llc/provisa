@@ -49,6 +49,13 @@ const GRAPH: TermsGraph = {
   tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
   products: { type: "PRODUCT", label: "Meta:DataProducts" },
   domains: null,
+  // Each label's properties as the server serves them (snake_case here).
+  properties: {
+    "Ontology:Terms": ["id", "name", "term_domains"],
+    "Meta:TableColumns": ["column_key", "domain_id"],
+    "Meta:RegisteredTables": ["id", "domain_id", "table_name"],
+    "Meta:DataProducts": ["id", "domain_id", "name"],
+  },
 };
 const NONE = TERMS_ONLY;
 /** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): the domains no meta element drawn is in. */
@@ -282,10 +289,12 @@ describe("termsCypherGraph", () => {
       ok: true,
       json: async () => ({
         node_labels: [
-          { label: "Meta:TableColumns", table_id: 9 },
-          { label: "Meta:RegisteredTables", table_id: 8 },
-          { label: "Meta:DataProducts", table_id: 7 },
-          { label: "Ontology:Terms", table_id: 41 },
+          { label: "Meta:TableColumns", table_id: 9, properties: ["columnKey", "domainId"] },
+          { label: "Meta:RegisteredTables", table_id: 8, properties: ["id", "domainId"] },
+          { label: "Meta:DataProducts", table_id: 7, properties: ["id", "domainId"] },
+          { label: "Ontology:Terms", table_id: 41, properties: ["id", "termDomains"] },
+          // A label the view draws nothing of: its properties are not the graph's.
+          { label: "Sales:Orders", table_id: 3, properties: ["id"] },
         ],
         relationship_types: [
           {
@@ -352,10 +361,54 @@ describe("termsCypherGraph", () => {
       tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
       products: { type: "PRODUCT", label: "Meta:DataProducts" },
       domains: null,
+      properties: {
+        "Meta:TableColumns": ["columnKey", "domainId"],
+        "Meta:RegisteredTables": ["id", "domainId"],
+        "Meta:DataProducts": ["id", "domainId"],
+        "Ontology:Terms": ["id", "termDomains"],
+      },
     });
     expect(fetchMock).toHaveBeenCalledWith("/data/graph-schema", {
       headers: { "X-Provisa-Role": "analyst" },
     });
+  });
+});
+
+// A column is read by the property its label serves it under, which the deployment's naming
+// convention spells: under camelCase, domainId and termDomains. A condition on the column's own
+// name (g.domain_id) is null in Cypher, so every grounding was dropped, and the SPARQL export
+// refused the read ("M__RegisteredTables has no property domain_id", nightly 2026-12-09).
+describe("a condition on a meta element's domain", () => {
+  const CAMEL: TermsGraph = {
+    ...GRAPH,
+    properties: {
+      "Ontology:Terms": ["id", "name", "termDomains"],
+      "Meta:TableColumns": ["columnKey", "domainId"],
+      "Meta:RegisteredTables": ["id", "domainId", "tableName"],
+      "Meta:DataProducts": ["id", "domainId", "name"],
+    },
+  };
+
+  it("reads each end's domain by the property its label serves", () => {
+    const shown: Shown = { ...NONE, tables: true, columns: true, products: true, within: ["hr"] };
+    const q = allHopsCypher(CAMEL, [2, 1], 1, ["PART_OF"], shown);
+    for (const v of ["ct", "pt", "p", "g", "gt", "gp"]) {
+      expect(q).toContain(`NOT ${v}.domainId IN ${INTERNAL}`);
+      expect(q).toContain(`${v}.domainId IN ['hr']`);
+    }
+    expect(q).toContain("a.termDomains CONTAINS '|hr|'");
+    expect(q).not.toContain("domain_id");
+    expect(q).not.toContain("term_domains");
+  });
+
+  it("refuses a label that serves no such property", () => {
+    const bare: TermsGraph = {
+      ...CAMEL,
+      properties: { ...CAMEL.properties, "Meta:RegisteredTables": ["id"] },
+    };
+    expect(() => drawnCypher(bare, [1], [], { ...NONE, tables: true })).toThrow(
+      "Meta:RegisteredTables serves 0 properties for domain_id, not one",
+    );
   });
 });
 
