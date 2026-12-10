@@ -146,13 +146,18 @@ def test_the_install_test_runs_on_a_release_too_and_publishes_nothing():
 
 def _needs_transitively(jobs: dict, job: str) -> set[str]:
     """Every job `job` reaches through its needs, directly or not."""
+
+    def needs(name: str) -> list[str]:
+        declared = jobs[name].get("needs") or []
+        return [declared] if isinstance(declared, str) else list(declared)
+
     seen: set[str] = set()
-    pending = list(jobs[job].get("needs") or [])
+    pending = needs(job)
     while pending:
         need = pending.pop()
         if need not in seen:
             seen.add(need)
-            pending.extend(jobs[need].get("needs") or [])
+            pending.extend(needs(need))
     return seen
 
 
