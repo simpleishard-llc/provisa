@@ -2,7 +2,7 @@
 
 ## Den richtigen Deployment-Pfad wählen {: #choosing-a-deployment-path }
 
-Provisa unterstützt sechs Deployment-Pfade. Wählen Sie je nach Zielgruppe und operativem Kontext:
+Provisa unterstützt sieben Deployment-Pfade. Wählen Sie je nach Zielgruppe und operativem Kontext:
 
 | Pfad | Artefakt / Skript | Am besten geeignet für |
 | ------ | ------------------- | ---------- |
@@ -10,12 +10,13 @@ Provisa unterstützt sechs Deployment-Pfade. Wählen Sie je nach Zielgruppe und 
 | **macOS-Installer** | `Provisa-<version>-macOS.dmg` | Entwickler-Workstations, Evaluierung |
 | **Windows-Installer** | `Provisa-<version>-windows-x64.exe` | Entwickler-Workstations, Evaluierung |
 | **Linux-AppImage** | `Provisa.AppImage` | On-Prem-Server, Cloud-VMs, Air-Gapped-Umgebungen |
+| **Linux-Host mit Trino** | [`scripts/install-host.sh`](install-host.md) | Eine VM oder ein Bare-Metal-Server, den Sie bereits betreiben, mit Trino als Engine |
 | **Cloud-VMs (AWS)** | `terraform/deploy.sh` | Multi-Node-Cloud-Deployment mit Load Balancern |
 | **Kubernetes** | `helm/provisa/` | Teams, die bereits K8s betreiben |
 
 ### VM vs. Kubernetes
 
-Beide eignen sich für den Produktivbetrieb. Der VM/AppImage-Pfad ist einfacher: kein Cluster zu provisionieren, keine CNI- oder RBAC-Richtlinien zu konfigurieren, und das AppImage ist vollständig eigenständig. Es fügt sich gut in bestehende Server-Management-Tools ein (Ansible, Puppet, Datadog-Agents, Splunk-Forwarder usw.).
+Beide eignen sich für den Produktivbetrieb. Der VM/AppImage-Pfad ist einfacher, mit keinem Cluster zu provisionieren und keinen CNI- oder RBAC-Richtlinien zu konfigurieren, und das AppImage ist vollständig eigenständig. Es fügt sich gut in bestehende Server-Management-Tools ein (Ansible, Puppet, Datadog-Agents, Splunk-Forwarder usw.).
 
 Wählen Sie Kubernetes nur, wenn Ihr Team bereits einen K8s-Cluster betreibt und Provisa in diese Betriebsweise einfügen will (Rolling Deploys, HPA, einheitliche Observability). Beide bieten dieselben Fähigkeiten; Kubernetes bringt zusätzlichen Betriebsaufwand.
 
@@ -23,13 +24,27 @@ Wählen Sie Kubernetes nur, wenn Ihr Team bereits einen K8s-Cluster betreibt und
 
 Jeder Produktionsweg braucht die Provisa-Artefakte, bevor ein Deployment laufen kann. „Air-gapped“ beschreibt, was zur Installationszeit auf der Zielmaschine passiert; die Artefakte besorgen Sie also vorher.
 
-**Installationsprogramme für macOS und Windows:** Laden Sie sie von der [GitHub-Releases-Seite](https://github.com/provisa/provisa/releases) herunter. Sie sind vollständig gebündelt und brauchen nach dem Download kein Internet. Sie sind für Entwicklung und Evaluierung gedacht, daher wird keine Image-Scan-Schranke erwartet.
+**Installationsprogramme für macOS und Windows.** Laden Sie sie von der [GitHub-Releases-Seite](https://github.com/provisa/provisa/releases) herunter. Sie sind vollständig gebündelt und brauchen nach dem Download kein Internet. Sie sind für Entwicklung und Evaluierung gedacht, daher wird keine Image-Scan-Schranke erwartet.
 
-**AppImage-Weg:** Laden Sie es von der [GitHub-Releases-Seite](https://github.com/provisa/provisa/releases) herunter und kopieren Sie es auf die Zielmaschine. Das AppImage bündelt jedes Komponenten-Image als Tarball in einem squashfs-Dateisystem, das die meisten Registry-Scanner nicht an Ort und Stelle prüfen können. Fragen Sie Ihr Provisa-Account-Team nach den Digests der Komponenten-Images, um sie selbst mit Ihrem Scanner abzugleichen.
+**AppImage-Weg.** Laden Sie es von der [GitHub-Releases-Seite](https://github.com/provisa/provisa/releases) herunter und kopieren Sie es auf die Zielmaschine. Das AppImage bündelt jedes Komponenten-Image als Tarball in einem squashfs-Dateisystem, das die meisten Registry-Scanner nicht an Ort und Stelle prüfen können. Fragen Sie Ihr Provisa-Account-Team nach den Digests der Komponenten-Images, um sie selbst mit Ihrem Scanner abzugleichen.
 
-**Terraform-Weg:** Laden Sie das AppImage nach S3 hoch, bevor Sie `terraform/deploy.sh` ausführen. Die EC2-Knoten laden es beim Start über ihre IAM-Rolle herunter und brauchen daher ausgehenden Zugriff auf S3, direkt oder über einen VPC-Gateway-Endpunkt. Wenden Sie dieselbe Scan-Richtlinie wie beim AppImage-Weg an.
+**Terraform-Weg.** Laden Sie das AppImage nach S3 hoch, bevor Sie `terraform/deploy.sh` ausführen. Die EC2-Knoten laden es beim Start über ihre IAM-Rolle herunter und brauchen daher ausgehenden Zugriff auf S3, direkt oder über einen VPC-Gateway-Endpunkt. Wenden Sie dieselbe Scan-Richtlinie wie beim AppImage-Weg an.
 
-**Helm-/Kubernetes-Weg:** Pushen Sie die einzelnen Images in eine Registry, die der Cluster erreicht. Dieser Weg passt am besten zu Registry-basiertem Scannen (Prisma Cloud, Aqua, Trivy, AWS Inspector), weil Scanner Images von Haus aus verstehen. Für einen abgeschotteten Cluster spiegeln Sie die Images in eine interne Registry und überschreiben die Verweise in `values.yaml`.
+**DuckDB-Erweiterungen und Connector-Bundles.** Jeder Installer arbeitet gleich: Er bleibt klein, und ein Stage-Befehl, `python -m provisa.runtime_deps.stage_assets [home]`, legt die DuckDB-Erweiterungen und die Connector-Bundles (Datei, SharePoint, Salesforce, ServiceNow, Jira, CloudOps, Splunk, GovData) in lokale Verzeichnisse außerhalb der installierten Anwendung. Er läuft einmal, bei der Installation oder beim ersten Start, bei den Installationen für macOS, Windows, Linux und `pip`; das Container-Image wird mit diesen Assets darin gebaut. DuckDB und die Connectors laden zur Laufzeit nie etwas herunter: Eine fehlende Erweiterung oder ein fehlendes Bundle schlägt fehl und nennt sich selbst und diesen Befehl.
+
+Die Assets stammen aus Paket-Repositories, die ein Artifactory-Proxy im Unternehmen typischerweise führt. Die Kern-Erweiterungen von DuckDB sind die `duckdb-extension-*`-Projekte auf PyPI, und die Community-Erweiterungen sind die Versionsteile von `provisa-duckdb-ext`, per `pip download` von dem Index geholt, für den pip konfiguriert ist (`pip.conf`, `PIP_INDEX_URL`). Die Connector-Bundles sind Maven-Artefakte (`io.simpleishard:pgwire-<connector>-<platform>` und die gemeinsamen `pgwire-shared-<platform>`-Dateien), geholt aus `PROVISA_MAVEN_REPOSITORY`, sonst aus dem Mirror von `central` in `~/.m2/settings.xml`, sonst von Maven Central.
+
+`python -m provisa.federation.duckdb_extensions` und `python -m provisa.runtime_deps.pgwire_bundles` prüfen eine Installation und nennen alles, was fehlt. Eine Erweiterung, die ein [eigener Connector](sources.md#custom-connectors) deklariert, wird nicht bereitgestellt; legen Sie sie selbst in `PROVISA_DUCKDB_EXT_DIR`. Eine MotherDuck-Quelle braucht ihren erreichbaren Dienst: Die Erweiterung fragt beim Laden `api.motherduck.com` nach ihrem Build.
+
+**Abgeschottete Standorte.** Füllen Sie die Verzeichnisse einmal auf einer Maschine mit demselben Betriebssystem und derselben Architektur, die die Paket-Repositories erreicht, mit derselben Provisa-Version:
+
+```bash
+python -m provisa.runtime_deps.stage_assets ./provisa-assets
+```
+
+Kopieren Sie die beiden Verzeichnisse, die er füllt (`duckdb-ext` und `runtime-deps`), in die passenden auf dem Ziel (`~/.provisa/` bei einer nativen Installation, sonst `PROVISA_DUCKDB_EXT_DIR` und `PROVISA_RUNTIME_DEPS_CACHE`) und behalten Sie ihre Struktur bei. Ein bereits gefülltes Verzeichnis wird verwendet, ohne etwas zu holen.
+
+**Helm-/Kubernetes-Weg.** Pushen Sie die einzelnen Images in eine Registry, die der Cluster erreicht. Dieser Weg passt am besten zu Registry-basiertem Scannen (Prisma Cloud, Aqua, Trivy, AWS Inspector), weil Scanner Images von Haus aus verstehen. Für einen abgeschotteten Cluster spiegeln Sie die Images in eine interne Registry und überschreiben die Verweise in `values.yaml`.
 
 ### Embedding-Bibliothek in jeder Installation {: #embedding-library-in-every-install }
 
@@ -52,7 +67,7 @@ Die Gewichte des Modells (etwa 180 MB) sind nicht gebündelt. Provisa lädt sie 
 
 Das ist der einfachste Weg, Provisa aus dem Quellcode heraus auszuführen. Ein Befehl startet die gesamte Infrastruktur, die Backend-API und den UI-Dev-Server. Strg+C fährt alles sauber herunter.
 
-**Voraussetzungen:** Docker Desktop, Node.js, Python-Virtualenv unter `.venv/`
+**Voraussetzungen.** Docker Desktop, Node.js, Python-Virtualenv unter `.venv/`
 
 ```bash
 ./start-ui.sh
@@ -74,9 +89,19 @@ UI:      http://localhost:3000
 
 **Optionen:**
 
-`--reset-volumes` — Führt `docker compose down -v` vor dem Start aus und zerstört dabei alle Docker-Volumes (PostgreSQL-Daten, MinIO-Objekte, Redis-Zustand usw.). Verwenden Sie dies, wenn Sie einen vollständig sauberen Zustand wünschen: nach einer Schemaänderung während der Entwicklung oder wenn Docker abgestürzt ist und beschädigte Volumes hinterlassen hat. **Alle Daten gehen verloren.**
+`--reset-volumes` führt `docker compose down -v` vor dem Start aus und zerstört dabei alle Docker-Volumes (PostgreSQL-Daten, MinIO-Objekte, Redis-Zustand usw.). Verwenden Sie dies, wenn Sie einen vollständig sauberen Zustand wünschen: nach einer Schemaänderung während der Entwicklung oder wenn Docker abgestürzt ist und beschädigte Volumes hinterlassen hat. **Alle Daten gehen verloren.**
 
-`--observability` — Fügt vollständige Tracing- und Metrics-Instrumentierung hinzu. Lädt den OpenTelemetry-Java-Agent herunter und patcht Trinos `jvm.config`, um ihn zu laden, instrumentiert das Provisa-Backend mit OTLP-Export und startet den OTel-Collector, Prometheus, Tempo und Grafana (`http://localhost:3100`). Der `jvm.config`-Patch wird bei Strg+C automatisch rückgängig gemacht.
+`--observability` fügt vollständige Tracing- und Metrics-Instrumentierung hinzu. Es lädt den OpenTelemetry-Java-Agent herunter und patcht Trinos `jvm.config`, um ihn zu laden, instrumentiert das Provisa-Backend mit OTLP-Export und startet den OTel-Collector, Prometheus, Tempo und Grafana (`http://localhost:3100`). Der `jvm.config`-Patch wird bei Strg+C automatisch rückgängig gemacht.
+
+### DuckDB-Erweiterungen bei einem Source-Checkout {: #duckdb-extensions-on-a-source-checkout }
+
+Provisa lädt nie eine DuckDB-Erweiterung herunter, während es läuft. Es lädt nur, was bereits bereitgestellt ist, und eine fehlende Erweiterung schlägt fehl und nennt die Erweiterung und diesen Schritt. Führen Sie bei einem Source-Checkout dies einmal auf einer verbundenen Maschine aus (und erneut nach einem Wechsel der DuckDB-Version):
+
+```bash
+python scripts/stage_duckdb_extensions.py
+```
+
+Es installiert jede Erweiterung aus den eigenen Repositories von DuckDB in sein Verzeichnis pro Benutzer oder, wenn gesetzt, nach `PROVISA_DUCKDB_EXT_DIR`, und lädt dann jede zur Bestätigung. Eine Installation verwendet stattdessen `python -m provisa.runtime_deps.stage_assets`.
 
 ### Manuelle Schritte (nur Backend, ohne UI) {: #manual-steps-backend-only-no-ui }
 
@@ -107,7 +132,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 
 ### Services
 
-**Core (`docker-compose.core.yml`) — immer erforderlich:**
+**Core (`docker-compose.core.yml`), immer erforderlich:**
 
 | Service | Port | Zweck |
 | --------- | ------ | --------- |
@@ -117,7 +142,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 | Redis | 6379 | Cache für Abfrageergebnisse |
 | MinIO | 9000/9001 | S3-kompatibler Objektspeicher |
 
-**Demo (`docker-compose.dev.yml`) — optional, von `start-ui.sh` eingeschlossen:**
+**Demo (`docker-compose.dev.yml`), optional und von `start-ui.sh` eingeschlossen:**
 
 | Service | Port | Zweck |
 | --------- | ------ | --------- |
@@ -138,7 +163,7 @@ Die Stores, die Föderations-Engine und diese Telemetrie-Dienste veröffentliche
 ### Telemetrie-Backend (`otlp2sql`) {: #telemetry-backend-otlp2sql }
 
 Der oben beschriebene `--observability`-Stack (Collector → Tempo/Prometheus/Grafana) ist ein
-Telemetrie-Pfad. Der andere ist `otlp2sql` (`provisa.observability.otlp2sql`): ein
+Telemetrie-Pfad. Der andere ist `otlp2sql` (`provisa.observability.otlp2sql`), ein
 OTLP/HTTP-Receiver, der Traces, Metriken und Protokolle in eine SQL-Datenbank schreibt,
 die über eine SQLAlchemy-URL ausgewählt wird, wobei die `provisa.*`-Span-Attribute bereits bei
 der Ingestion extrahiert werden, sodass kein separater Kompaktierungsjob läuft. Schreibvorgänge werden gebatcht
@@ -152,11 +177,11 @@ das Backend mit `PROVISA_OPS_DB_URL`:
 | *(nicht gesetzt)* | dediziertes DuckDB unter `~/.provisa/telemetry/` | Standard; kein Server, kein Docker |
 | `clickhouse+native://user@host/otel` | ClickHouse | hochfrequente Ingestion mit automatischen Hintergrund-Merges |
 | `postgresql+psycopg2://user@host/otel` | PostgreSQL | moderates Volumen |
-| `trino://user@host:8080/otel` | Trino / Iceberg | technisch funktionsfähig, **nicht empfohlen** — siehe unten |
+| `trino://user@host:8080/otel` | Trino / Iceberg | technisch funktionsfähig, **nicht empfohlen**; siehe unten |
 
 **Mit `trino://`:** Der SQLAlchemy-Trino-Dialekt erzeugt gültiges Trino-DDL und `INSERT`s, kann also als `otlp2sql`-Backend dienen, wir empfehlen ihn aber nur für niedrige Aufnahmeraten. Jedes Leeren eines Stapels wird zu einem verteilten Trino-`INSERT` plus einem Iceberg-Snapshot, sodass Telemetrie mit hoher Rate viele kleine Dateien und Snapshots erzeugt und trotzdem ein regelmäßiges `ALTER TABLE ... EXECUTE optimize` / `expire_snapshots` braucht, das `otlp2sql` nicht ausführt. Außerdem liegt die Abfrage-Engine dann im heißen Pfad der Aufnahme.
 
-Für hochvolumige Telemetrie nach Trino/Iceberg verwenden Sie stattdessen `otlp2parquet`: Es
+Für hochvolumige Telemetrie nach Trino/Iceberg verwenden Sie stattdessen `otlp2parquet`. Es
 schreibt Parquet in den Objektspeicher, ohne über Trino zu laufen, und eine geplante
 Trino-Kompaktierung rollt die Rohdateien in die aktiven Iceberg-Tabellen ein. Für eine einzelne
 Engine, die sowohl hochfrequente Ingestion als auch Kompaktierung übernimmt, bevorzugen Sie ClickHouse.
@@ -165,13 +190,15 @@ Richten Sie die OTLP-Exporter der App und von Trino (`OTEL_EXPORTER_OTLP_ENDPOIN
 `otlp2sql`-Endpunkt aus und registrieren Sie die Ops-Domain gegen dieselbe
 `PROVISA_OPS_DB_URL`, damit sie liest, was der Receiver geschrieben hat.
 
+Um Telemetrie zusätzlich an Datadog, Honeycomb, Grafana Cloud oder einen anderen Anbieter zu senden, ohne die Trace-Tabellen zu verlieren, siehe [Telemetrie an Ihren eigenen Anbieter senden](configuration.md#sending-telemetry-to-your-own-provider).
+
 ---
 
 ## macOS-Installer
 
-Für Entwickler-Arbeitsplätze und Evaluierung. Vollständig abgeschottet; nach dem Download ist kein Internet nötig.
+Dieser Weg ist für Entwickler-Arbeitsplätze und Evaluierung. Vollständig abgeschottet; nach dem Download ist kein Internet nötig.
 
-Das Basis-Installationsprogramm ist eine **native Installation**: die DuckDB-Federation-Engine, eine eingebettete PostgreSQL-Steuerungsebene (pgserver) und ein In-Memory-Cache (fakeredis), ohne Docker, VM, Trino, Redis oder MinIO. Die Federation-Engine wählen Sie im Assistenten: DuckDB (nativ, Standard), Trino auf Docker oder eine externe Engine. Observability ist immer aktive Selbsttelemetrie, einsehbar unter Admin; der Docker-Stack aus Collector, Prometheus und Grafana ist eine getrennte, optionale Demonstration und schaltet sie weder ein noch aus. Das Demo-Datenpaket ist optional und standardmäßig aus. Trino, der Docker-Observability-Stack und die Demo sind schwere Zusatzpakete. Sie werden zuerst lokal gesucht (das Verzeichnis neben dem Installationsprogramm, eingebundene Volumes, `~/Downloads`) und erst danach aus dem GitHub-Release geholt, sodass Unternehmen die Tarballs für abgeschottete Installationen vorab bereitstellen können.
+Das Basis-Installationsprogramm ist eine **native Installation**: die DuckDB-Federation-Engine, ein eingebetteter PostgreSQL-Modell-Store (pgserver) und ein In-Memory-Cache (fakeredis), ohne Docker, VM, Trino, Redis oder MinIO. Die Federation-Engine wählen Sie im Assistenten: DuckDB (nativ, Standard), Trino auf Docker oder eine externe Engine. Observability ist immer aktive Selbsttelemetrie, einsehbar unter Admin; der Docker-Stack aus Collector, Prometheus und Grafana ist eine getrennte, optionale Demonstration und schaltet sie weder ein noch aus. Das Demo-Datenpaket ist optional und standardmäßig aus. Trino, der Docker-Observability-Stack und die Demo sind schwere Zusatzpakete. Sie werden zuerst lokal gesucht (das Verzeichnis neben dem Installationsprogramm, eingebundene Volumes, `~/Downloads`) und erst danach aus dem GitHub-Release geholt, sodass Unternehmen die Tarballs für abgeschottete Installationen vorab bereitstellen können.
 
 ### Schritte {: #steps }
 
@@ -194,9 +221,9 @@ Alle Daten werden in `~/.provisa/` gespeichert. Um alles zu entfernen: `provisa 
 
 ## Windows-Installer
 
-Für Entwickler-Arbeitsplätze und Evaluierung. Vollständig abgeschottet; nach dem Download ist kein Internet nötig.
+Dieser Weg ist für Entwickler-Arbeitsplätze und Evaluierung. Vollständig abgeschottet; nach dem Download ist kein Internet nötig.
 
-Wie bei macOS ist der Basis-Windows-Installer eine **native Stufe**: eine eigenständige Python-Laufzeitumgebung + Provisa-Wheel + DuckDB/pg_duckdb + eingebettete PostgreSQL-Control-Plane (pgserver), ohne Docker, VM oder Container-Images. Die Föderations-Engine (Trino), der Observability-Stack und das Demo-Datenpaket werden später über separate, geschichtete Installer hinzugefügt, in dieser Reihenfolge: der Container-Installer (`Provisa-Container-<version>.exe`, der WSL2 + containerd + Trino hinzufügt), dann der Obs-Installer (erfordert die Container-Stufe), dann der Demo-Installer (erfordert Core + Obs). Die Erstlaunch-Anleitung erklärt, wie die Föderations-Engine durch Ausführen des Container-Installers initialisiert wird.
+Wie bei macOS ist der Basis-Windows-Installer eine **native Stufe**: eine eigenständige Python-Laufzeitumgebung + Provisa-Wheel + DuckDB/pg_duckdb + eingebetteter PostgreSQL-Modell-Store (pgserver), ohne Docker, VM oder Container-Images. Die Föderations-Engine (Trino), der Observability-Stack und das Demo-Datenpaket werden später über separate, geschichtete Installer hinzugefügt, in dieser Reihenfolge: der Container-Installer (`Provisa-Container-<version>.exe`, der WSL2 + containerd + Trino hinzufügt), dann der Obs-Installer (erfordert die Container-Stufe), dann der Demo-Installer (erfordert Core + Obs). Die Erstlaunch-Anleitung erklärt, wie die Föderations-Engine durch Ausführen des Container-Installers initialisiert wird.
 
 ### Schritte {: #steps_1 }
 
@@ -216,7 +243,7 @@ Alle Daten werden in `%USERPROFILE%\.provisa\` gespeichert.
 
 ---
 
-## Linux-AppImage — Single- oder Multi-Node-VM {: #linux-appimage-single-or-multi-node-vm }
+## Linux-AppImage: Single- oder Multi-Node-VM {: #linux-appimage-single-or-multi-node-vm }
 
 ### Was es ist {: #what-it-is }
 
@@ -237,7 +264,7 @@ Das Provisa-Image wird beim Paketieren gebaut, und Python-Quellcode ist nie enth
 
 ---
 
-### Schritte — Single Node {: #steps-single-node }
+### Schritte: Single Node {: #steps-single-node }
 
 1. Laden Sie `Provisa.AppImage` von der [GitHub-Releases-Seite](https://github.com/provisa/provisa/releases) herunter und übertragen Sie es auf die Zielmaschine
 2. Machen Sie es ausführbar:
@@ -267,7 +294,7 @@ Das Provisa-Image wird beim Paketieren gebaut, und Python-Quellcode ist nie enth
 
 ---
 
-### Schritte — Multi-Node (Primary) {: #steps-multi-node-primary }
+### Schritte: Multi-Node (Primary) {: #steps-multi-node-primary }
 
 Führen Sie diese Schritte zuerst auf dem primären Node aus. Sekundäre Nodes müssen eingerichtet werden, nachdem der primäre Node läuft.
 
@@ -292,7 +319,7 @@ Führen Sie diese Schritte zuerst auf dem primären Node aus. Sekundäre Nodes m
 4. Der Einrichtungsassistent fragt:
    - **Rolle** → wählen Sie `primary`
    - **RAM-Budget**, **Hostname**, **API-Port** → antworten Sie wie bei Single Node
-5. Notieren Sie sich nach Abschluss der Einrichtung die **private IP** dieser Maschine. Sekundäre Nodes benötigen sie sowie die Store-Anmeldedaten, die der primäre Node generiert hat: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Kopieren Sie diese Datei über einen sicheren Kanal auf jeden sekundären Node
+5. Notieren Sie sich nach Abschluss der Einrichtung die **private IP** dieser Maschine. Sekundäre Nodes benötigen sie sowie die Store-Anmeldedaten, die der primäre Node generiert hat: `~/.provisa/store-credentials.env` (`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`). Kopieren Sie diese Datei über einen sicheren Kanal auf jeden sekundären Node
 6. Der Assistent gibt einen nginx-Upstream-Block aus; speichern Sie ihn für Ihre Load-Balancer-Konfiguration
 7. Überprüfen:
 
@@ -303,7 +330,7 @@ Führen Sie diese Schritte zuerst auf dem primären Node aus. Sekundäre Nodes m
 
 ---
 
-### Schritte — Multi-Node (jeder Secondary) {: #steps-multi-node-each-secondary }
+### Schritte: Multi-Node (jeder Secondary) {: #steps-multi-node-each-secondary }
 
 Wiederholen Sie diese Schritte auf jedem zusätzlichen Node, nachdem der primäre Node läuft und erreichbar ist.
 
@@ -351,10 +378,10 @@ Wiederholen Sie diese Schritte auf jedem zusätzlichen Node, nachdem der primär
 
 **Die sekundären Nodes** führen nur aus:
 
-- Provisa-API — zustandslos; liest bei jedem Start die gesamte Konfiguration von PostgreSQL auf dem primären Node
-- Föderations-Engine-Worker — registriert sich selbst beim Koordinator auf dem primären Node
+- Provisa-API, die zustandslos ist und bei jedem Start die gesamte Konfiguration von PostgreSQL auf dem primären Node liest
+- Föderations-Engine-Worker, der sich selbst beim Koordinator auf dem primären Node registriert
 
-Der gesamte Anwendungszustand fließt über das PostgreSQL des primären Nodes. Keine manuelle Synchronisierung erforderlich.
+Der gesamte Anwendungszustand fließt über das PostgreSQL des primären Nodes, sodass keine manuelle Synchronisierung erforderlich ist.
 
 ---
 
@@ -381,7 +408,7 @@ Der nicht-interaktive Modus installiert eine systemd-Unit (`/etc/systemd/system/
 
 ---
 
-## Cloud-VM-Deployment — Terraform (AWS)
+## Cloud-VM-Deployment: Terraform (AWS) {: #cloud-vm-deployment-terraform-aws }
 
 Ein interaktiver Befehl stellt einen vollständigen Provisa-Cluster mit mehreren Knoten auf AWS bereit: VPC, Sicherheitsgruppen, EC2-Instanzen, ALB und NLB.
 
@@ -389,7 +416,7 @@ Ein interaktiver Befehl stellt einen vollständigen Provisa-Cluster mit mehreren
 
 | Datei | Zweck |
 | ------ | --------- |
-| `terraform/deploy.sh` | Interaktiver Wrapper — sammelt Parameter, validiert Anmeldedaten, schreibt `terraform.tfvars`, führt Apply aus |
+| `terraform/deploy.sh` | Interaktiver Wrapper, der Parameter sammelt, Anmeldedaten validiert, `terraform.tfvars` schreibt und Apply ausführt |
 | `terraform/aws/variables.tf` | Alle Variablendefinitionen mit Standardwerten |
 | `terraform/aws/main.tf` | VPC, Subnetze, Security Groups, IAM, EC2, ALB, NLB |
 | `terraform/aws/outputs.tf` | Endpunkt-URLs und Node-IPs |
@@ -470,10 +497,10 @@ Alle Nodes tragen Worker zu einem einzigen Koordinator auf dem primären Node be
 - VPC mit zwei öffentlichen Subnetzen über zwei Availability Zones
 - Security Groups: LB-Gruppe (öffentlicher Ingress auf 8000/8815), Nodes-Gruppe (LB → Nodes, Intra-Cluster, optionales SSH)
 - IAM-Rolle + Instance-Profil mit S3-GetObject auf den AppImage-Bucket
-- Primäre EC2-Instanz — führt den Erstlaunch im Modus `--non-interactive --role primary` aus
-- Sekundäre EC2-Instanzen (node_count − 1) — führen den Erstlaunch im Modus `--non-interactive --role secondary --primary-ip <primary private IP>` aus; hängen davon ab, dass der primäre Node zuerst fertig wird
-- ALB auf Port 8000 — HTTP-API, Health-Check `/health`
-- NLB auf Port 8815 — Arrow Flight / gRPC
+- Primäre EC2-Instanz, die den Erstlaunch im Modus `--non-interactive --role primary` ausführt
+- Sekundäre EC2-Instanzen (node_count − 1), die den Erstlaunch im Modus `--non-interactive --role secondary --primary-ip <primary private IP>` ausführen und davon abhängen, dass der primäre Node zuerst fertig wird
+- ALB auf Port 8000 für die HTTP-API, mit Health-Check auf `/health`
+- NLB auf Port 8815 für Arrow Flight und gRPC
 - Beide LBs sind an alle Nodes angeschlossen
 
 ### Checkliste der Voraussetzungen {: #prerequisites-checklist }
@@ -488,7 +515,7 @@ Alle Nodes tragen Worker zu einem einzigen Koordinator auf dem primären Node be
 
 ### Secrets
 
-Die Passwörter der gebündelten Stores (PostgreSQL, Redis, MinIO, Admin von Grafana) und das gemeinsame Secret des Trino-Clusters werden von Terraform generiert (`random_password`) und an jeden Node gegeben, der sie in seiner systemd-Umgebungsdatei mit Modus 600 hält. Sie liegen im Terraform-State, schützen Sie den State daher wie die Passwörter. Ohne Terraform generiert der Launcher jedes Nodes sie in `~/.provisa/store-credentials.env`. Das AppImage generiert die übrigen Anmeldedaten während des Erstlaunchs und schreibt sie auf jedem Node in `~/.provisa/config.yaml`. Für die Produktion rufen Sie das Admin-Token nach dem Deployment vom primären Node ab:
+Die Passwörter der gebündelten Stores (die zwei Logins von PostgreSQL, Redis, MinIO, Admin von Grafana) und das gemeinsame Secret des Trino-Clusters werden von Terraform generiert (`random_password`) und an jeden Node gegeben, der sie in seiner systemd-Umgebungsdatei mit Modus 600 hält. Sie liegen im Terraform-State, schützen Sie den State daher wie die Passwörter. Ohne Terraform generiert der Launcher jedes Nodes sie in `~/.provisa/store-credentials.env`. PostgreSQL hat ein Login für die Control Plane und eines für Quellen. Die Control Plane meldet sich als `provisa` mit `PROVISA_PG_PASSWORD` an. Die mitgelieferte PostgreSQL-Quelle (`pet-store-pg`) meldet sich als `provisa_source` mit `PROVISA_SOURCE_PG_PASSWORD` an, das jeder Start auf diesem Login setzt, sodass ein geänderter Wert beim nächsten Start wirksam wird. Das AppImage generiert die übrigen Anmeldedaten während des Erstlaunchs und schreibt sie auf jedem Node in `~/.provisa/config.yaml`. Für die Produktion rufen Sie das Admin-Token nach dem Deployment vom primären Node ab:
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -529,13 +556,13 @@ Hinweis: Das Provisa-AppImage läuft nicht in einem Kubernetes-Pod. Es braucht F
    - Befördern Sie es in Ihre interne Produktions-Registry
 
 3. Entscheiden Sie vor der Installation:
-   - **PostgreSQL** — im Cluster (`postgresql.enabled: true`) oder extern verwaltet (`postgresql.host`)? Für Produktion wird extern empfohlen
-   - **Redis** — im Cluster oder extern (`redis.host`)?
-   - **Store-Anmeldedaten** — erstellen Sie das Secret, das `credentials.existingSecret` benennt, mit den Schlüsseln `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` und `trino-shared-secret`. Das Chart setzt kein eigenes Passwort und wird ohne dieses nicht gerendert
-   - **TLS** — standardmäßig an (`tls.enabled: true`): erstellen Sie das Secret `kubernetes.io/tls`, das `tls.secretName` benennt, oder setzen Sie `tls.enabled: false`
-   - **MinIO / S3** — MinIO im Cluster oder natives S3? Für AWS verwenden Sie S3 mit einer IAM-Rolle
-   - **Secrets** — für die Evaluierung über `--set` übergeben; für Produktion External Secrets oder Vault Agent verwenden
-   - **Trino-Coordinator-Cache** — ein 1Gi-Volume, standardmäßig angefordert und unter `/data/trino/cache` eingehängt (`trino.coordinator.cache.persistence`: `enabled`, `size`, `storageClass`). Dort werden die Describe-Ergebnisse einer Salesforce-Quelle gehalten, damit ein neu gestarteter Coordinator nicht erneut das API-Kontingent der Org für deren Beschreibung verbraucht. Schalten Sie ihn nur aus, wenn keine Quelle ihn braucht
+   - **PostgreSQL.** Im Cluster (`postgresql.enabled: true`) oder extern verwaltet (`postgresql.host`)? Für Produktion wird extern empfohlen.
+   - **Redis.** Im Cluster oder extern (`redis.host`)?
+   - **Store-Anmeldedaten.** Erstellen Sie das Secret, das `credentials.existingSecret` benennt, mit den Schlüsseln `pg-password`, `source-pg-password` (das Passwort von `provisa_source`, dem Login, mit dem sich die PostgreSQL-Quellen des Charts anmelden), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` und `trino-shared-secret`. Das Chart setzt kein eigenes Passwort und wird ohne dieses nicht gerendert.
+   - **TLS.** Standardmäßig an (`tls.enabled: true`); erstellen Sie das Secret `kubernetes.io/tls`, das `tls.secretName` benennt, oder setzen Sie `tls.enabled: false`
+   - **MinIO / S3.** MinIO im Cluster oder natives S3? Für AWS verwenden Sie S3 mit einer IAM-Rolle.
+   - **Secrets.** Für die Evaluierung über `--set` übergeben; für Produktion External Secrets oder Vault Agent verwenden.
+   - **Trino-Coordinator-Cache.** Ein 1Gi-Volume, standardmäßig angefordert und unter `/data/trino/cache` eingehängt (`trino.coordinator.cache.persistence`: `enabled`, `size`, `storageClass`). Dort werden die Describe-Ergebnisse einer Salesforce-Quelle gehalten, damit ein neu gestarteter Coordinator nicht erneut das API-Kontingent der Org für deren Beschreibung verbraucht. Schalten Sie ihn nur aus, wenn keine Quelle ihn braucht.
 
 4. Geben Sie dem Deployment seinen Master-Key. Der Key verschlüsselt den Secrets-Vault; jeder API-Pod muss
    denselben halten, und er muss jeden Pod überdauern. Ohne ihn rendert das Chart nicht.
@@ -574,9 +601,10 @@ Hinweis: Das Provisa-AppImage läuft nicht in einem Kubernetes-Pod. Es braucht F
    in `values.yaml`.
 
    Der Trino-Coordinator führt die Anweisungen jeder Org in deren eigener Ressourcengruppe aus,
-   `global.tenant-<org>`, aus der Ressourcengruppen-Datei, die das Chart mitliefert. Anweisungen über den
-   Arrow-Flight-Proxy teilen sich eine Gruppe, `global.flight`: Der Proxy öffnet seine eigene Trino-Verbindung
-   und kann die Org nicht mitführen.
+   `global.tenant-<org>`, aus der Ressourcengruppen-Datei, die das Chart mitliefert. Die Anweisungen von Provisa erreichen
+   Trino über den Arrow-Flight-Proxy und tragen ihre Org mit, sodass auch sie in dieser Gruppe laufen. Eine
+   Anweisung, die ohne diesen Kontext an den Proxy gesendet wird (ein anderer Client als Provisa), läuft in
+   `global.flight`.
 
    Bei Verwendung einer internen Registry fügen Sie Image-Overrides hinzu:
 
@@ -656,12 +684,20 @@ kubectl rollout restart deployment/provisa --namespace provisa
 
 ---
 
+## Prozessmodi und Skalierung {: #process-modes-and-scaling }
+
+Ein einzelner Provisa-Prozess läuft standardmäßig im Modus `every` und bedient Abfragen und erledigt Hintergrundarbeit zugleich. Um den Abfragedurchsatz zu skalieren, führen Sie zusätzliche Prozesse im Modus `query` hinter einem Load Balancer aus und einen oder mehrere Prozesse im Modus `coordinator` für Hintergrundarbeit.
+
+Die vollständige Topologie, die Startbefehle, die Helm-Konfiguration und die Regionszuweisung finden Sie unter [Skalierung](how-to-scale.md).
+
+---
+
 ## Hochverfügbarkeit & Recovery {: #high-availability-recovery }
 
 Provisa wendet über alle Deployment-Modi hinweg ein zweistufiges Recovery-Modell an:
 
-- **Stufe 1 — transiente Fehler.** Leseoperationen werden bei transienten Fehlern bis zu 30 Sekunden lang mit exponentiellem Backoff und vollem Jitter wiederholt. Passen Sie das Budget mit `PROVISA_RETRY_BUDGET_SECS` an. Schreiboperationen werden intern niemals wiederholt, und Speicherfehler sind niemals wiederholbar.
-- **Stufe 2 — Komponentenausfall.** Ein interner Engine-Watcher erkennt fehlgeschlagene Softwarekomponenten und startet sie innerhalb von 2–3 Minuten neu.
+- **Stufe 1: transiente Fehler.** Leseoperationen werden bei transienten Fehlern bis zu 30 Sekunden lang mit exponentiellem Backoff und vollem Jitter wiederholt. Passen Sie das Budget mit `PROVISA_RETRY_BUDGET_SECS` an. Schreiboperationen werden intern niemals wiederholt, und Speicherfehler sind niemals wiederholbar.
+- **Stufe 2: Komponentenausfall.** Ein interner Engine-Watcher erkennt fehlgeschlagene Softwarekomponenten und startet sie innerhalb von 2–3 Minuten neu.
 
 Ausfälle von Maschinen und Clustern bleiben in der Verantwortung des Betreibers. Damit der Verlust eines Knotens verkraftet wird, stellen Sie redundante Knoten und einen Load Balancer bereit (die Wege Terraform und Helm oben).
 
@@ -703,7 +739,7 @@ Die Dinge auf Systemebene (der ODBC-Treiber, Cloud-CLIs, Dienstkonto-Schlüssel)
 | `pyodbc` | Fabric, Synapse | ODBC-Verbindung zu T-SQL-Endpunkten |
 | `azure-identity` | Fabric, Synapse | Azure-AD-Token über `DefaultAzureCredential` |
 | `clickhouse-connect` | ClickHouse | HTTP-Columnar-Reads |
-| `protobuf>=6.33.5,<7` | BigQuery, gRPC | Kompatibilitäts-Pin — `google-cloud-*` und OTel teilen sich eine Protobuf-Laufzeitumgebung; `<7` hält sie aufeinander abgestimmt |
+| `protobuf>=6.33.5,<7` | BigQuery, gRPC | Kompatibilitäts-Pin: `google-cloud-*` und OTel teilen sich eine Protobuf-Laufzeitumgebung; `<7` hält sie aufeinander abgestimmt |
 | `grpcio-status<1.82` | gRPC | Passt sich an den `protobuf<7`-Pin an |
 
 ### Anforderungen auf Systemebene {: #system-level-requirements }
@@ -764,10 +800,10 @@ In der Produktion auf GCP (Cloud Run, GKE mit Workload Identity, Compute Engine)
 
 Das Service Account benötigt:
 
-- `roles/bigquery.dataViewer` — Daten lesen
-- `roles/bigquery.jobUser` — Abfragen ausführen
-- `roles/bigquery.dataEditor` — externe Tabellen erstellen (für ATTACH)
-- `roles/storage.objectViewer` — GCS-Objekte für externe Tabellen lesen
+- `roles/bigquery.dataViewer`: Daten lesen
+- `roles/bigquery.jobUser`: Abfragen ausführen
+- `roles/bigquery.dataEditor`: externe Tabellen erstellen (für ATTACH)
+- `roles/storage.objectViewer`: GCS-Objekte für externe Tabellen lesen
 
 **Databricks (CA-Zertifikat in Dev-Proxy-Umgebungen)**
 
@@ -842,7 +878,7 @@ Der Databricks-Connector übernimmt das von `requests` und braucht daher keine D
 | `TRINO_PORT` | `8080` | HTTP-Port des Trino-Föderations-Engine-Koordinators |
 | `PROVISA_ENGINE` | `duckdb` | Schlüssel der aktiven Föderations-Engine; überschreibt die persistierte Konfiguration |
 | `PROVISA_ENGINE_URL` | | Verbindungs-URL für URL-gesteuerte Engines (Databricks, Snowflake, ClickHouse, BigQuery, Fabric, Synapse, SQLAlchemy) |
-| `PROVISA_MATERIALIZE_URL` | | Override der Materialisierungs-Store-URL; standardmäßig der eigene Store der Engine |
+| `PROVISA_MATERIALIZE_URL` | | Override der Materialisierungs-Store-URL; standardmäßig der eigene Store der Engine; bei `pg` muss er die Datenbank der Engine benennen |
 | `PROVISA_MSSQL_ODBC_DRIVER` | `ODBC Driver 18 for SQL Server` | ODBC-Treibername für Fabric / Synapse |
 | `GOOGLE_APPLICATION_CREDENTIALS` | | Pfad zum GCP-Service-Account-Schlüssel-JSON (BigQuery) |
 | `GOOGLE_CLOUD_PROJECT` | | GCP-Projekt-ID (BigQuery; wird aus dem Service Account abgeleitet, falls nicht gesetzt) |
@@ -855,6 +891,7 @@ Der Databricks-Connector übernimmt das von `requests` und braucht daher keine D
 | `AZURE_CLIENT_ID` | | Client-ID der Azure-AD-Anwendung |
 | `AZURE_CLIENT_SECRET` | | Client-Secret der Azure-AD-Anwendung |
 | `REQUESTS_CA_BUNDLE` | | Pfad zum benutzerdefinierten CA-Bundle (Databricks-Connector, Dev-TLS-Proxy) |
+| `HF_ENDPOINT` | `https://huggingface.co` | Hugging-Face-Hub, von dem ein lokales Embedding-Modell heruntergeladen wird; setzt `embedding.hub_endpoint`, wenn kein Wert gespeichert ist |
 
 ---
 
@@ -888,4 +925,4 @@ provisa import config.yaml
 ```
 
 
-Siehe auch: [Umgebungen](environments.md) erklärt, wie Sie benannte, schemaisolierte Kopien Ihres governten Modells verwalten.
+Siehe auch: [Umgebungen](environments.md) erklärt, wie Sie benannte, schemaisolierte Kopien Ihres governten Modells verwalten. [Skalierung](how-to-scale.md) behandelt Prozessmodi, Query-Nodes und Coordinators.
