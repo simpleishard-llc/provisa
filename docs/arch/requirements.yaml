@@ -69881,7 +69881,11 @@
     each product fails, and records for each product the largest size served, the size and payload bytes at which
     it failed, and how it failed (error text, status, crash, memory). The maintainer expects Hasura to stop near
     a 1 GB response; the probe measures it rather than assumes it. (Amended 2026-12-10 by the maintainer: volumes
-    from 1 to 100,000 rows; find where each product fails.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
+    from 1 to 100,000 rows; find where each product fails.) The volume runs and the limits probe read the NYC Taxi and
+    Limousine Commission yellow-cab trip records and the taxi-zone lookup, downloaded from the TLC site when the
+    bench is set up and loaded into the bench PostgreSQL database; the nested one-to-many form is zones with their
+    trips. No data is generated for these runs. (Amended 2026-12-10 by the maintainer: TLC trip data, not
+    generated data.) Each form runs once with no row rules and once with an equivalent row rule in each product (Hasura
     permissions, PostgreSQL row-level security for PostGraphile, Provisa row rules). Every product gets the same
     client, concurrency and machine size. Runs go local first, then a small Spot VM, then the three-device
     split run. Results are internal; publishing any comparison is the maintainer''s decision and needs each
