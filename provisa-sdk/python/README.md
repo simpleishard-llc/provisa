@@ -32,7 +32,7 @@ def orders(inputs: OrderInputs, context: ReadContext) -> Iterable[Order]:
 
 | Decorator | Docstring tag |
 |---|---|
-| `@table`, `@table(loader=True)`, `@table(loader=N)` | `@table`, plus `@loader` or `@loader N` |
+| `@table`, `@table(loader=True)`, `@table(loader=N)`, `@table(tags=["a", "b"])` | `@table` (`@table tags=a,b` with `tags=`), plus `@loader` or `@loader N` |
 | `@stream` | `@stream` |
 | `@command`, `@command(insert="t")` (`update=`, `delete=`) | `@command`, plus `@insert t` |
 | `@query` | `@query` |

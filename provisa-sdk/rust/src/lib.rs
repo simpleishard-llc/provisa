@@ -40,6 +40,7 @@
 //! | `change!(f, table = "t", key = ["k"], removed = "r", cursor = "c")` | `@change table=t`, `key=k`, `removed=r`, `cursor=c` |
 //! | option `requires = "NAME"`, `secret = "NAME"` | `@requires NAME`, `@requires NAME:secret` |
 //! | table option `loader = true`, `loader = N` | `@loader`, `@loader N` |
+//! | table option `tags = ["a", "b"]` | `@table tags=a,b` |
 //! | command option `insert = "t"`, `update = "t"`, `delete = "t"` | `@insert t`, `@update t`, `@delete t` |
 //!
 //! The compiler checks a `table!`, `stream!`, `columns!`, `on_start!`, `on_stop!` or `health!`
@@ -283,6 +284,9 @@ macro_rules! __provisa_option {
     (table, loader = $v:literal) => {
         $crate::check::loader($v)
     };
+    (table, tags = [$($v:literal),* $(,)?]) => {
+        $($crate::check::text($v);)*
+    };
     (read, requires = $v:literal) => {
         $crate::check::text($v)
     };
@@ -321,8 +325,9 @@ macro_rules! __provisa_register {
     };
 }
 
-/// `@table`: a table whose rows the function returns. Options: `requires`, `secret`, and
-/// `loader` (`true` for `@loader`, a whole number for `@loader N`).
+/// `@table`: a table whose rows the function returns. Options: `requires`, `secret`, `loader`
+/// (`true` for `@loader`, a whole number for `@loader N`), and `tags` (`["a", "b"]` for
+/// `@table tags=a,b`, REQ-1375: the tags its source supplies for the table).
 #[macro_export]
 macro_rules! table {
     ($f:ident $(, $key:ident = $value:tt)* $(,)?) => {
