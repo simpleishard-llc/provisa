@@ -276,3 +276,54 @@ def test_a_small_discovery_runs_end_to_end(server, endpoint):
     assert columns[("orders", "customer_id")]["isAlternateKey"] is False
     assert columns[("customers", "id")]["isAlternateKey"] is False
     assert columns[("customers", "id")]["isPrimaryKey"] is True  # declared, unchanged
+
+
+def _finished(srv, run: dict) -> dict:
+    deadline = time.monotonic() + 180
+    while run["status"] == "running":
+        assert time.monotonic() < deadline, run
+        time.sleep(1)
+        run = _get(srv, f"/admin/discover/runs/{run['id']}")["run"]
+    return run
+
+
+def test_a_key_match_only_run_measures_every_candidate_pair(server, endpoint):
+    # REQ-413 (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD): with Key value
+    # overlap the run's only test, no model is asked, every candidate pair is measured, and its
+    # key match is its Score.
+    asked = len(endpoint.prompts)
+    run = _post(
+        server,
+        "/admin/discover/runs",
+        {
+            "kinds": ["key_values"],
+            "source_domains": ["shop"],
+            "threshold": 0.7,
+            "samples_per_column": 5,
+            "measure_cutoff": 0.2,
+            "sample_size": 10_000,
+            "contained_at": 0.95,
+            "shared_ceiling": 0.6,
+        },
+    )["run"]
+    run = _finished(server, run)
+    assert run["status"] == "done", run
+    assert run["model"] is None
+    assert len(endpoint.prompts) == asked
+    report = run["report"]["key_values"]
+    assert report["table_pairs"] >= 1 and report["measured"] >= 1, report
+    proposals = _get(server, f"/admin/discover/runs/{run['id']}/proposals")["proposals"]
+    pairs = [p for p in proposals if p["source_table_id"] is not None]
+    # A pair already registered (the first test accepted one) is sent to the measure, not read.
+    assert 1 <= len([p for p in pairs if p["measured"]]) <= report["measured"], pairs
+    for p in pairs:
+        if p["measured"]:
+            assert p["confidence"] is None and p["key_match"] == p["score"], p
+    # Two surrogate ids whose values only coincide: no model named them, so they are marked.
+    (ids,) = [
+        p
+        for p in pairs
+        if {p["source_column"], p["target_column"]} == {"id"}
+        and p["source_table_id"] != p["target_table_id"]
+    ]
+    assert ids["measured"] is True and ids["likely_coincidence"] is True, ids
