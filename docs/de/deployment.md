@@ -924,5 +924,4 @@ git pull
 provisa import config.yaml
 ```
 
-
 Siehe auch: [Umgebungen](environments.md) erklärt, wie Sie benannte, schemaisolierte Kopien Ihres governten Modells verwalten. [Skalierung](how-to-scale.md) behandelt Prozessmodi, Query-Nodes und Coordinators.

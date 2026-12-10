@@ -329,8 +329,6 @@ tables:
 
 In diesem Beispiel:
 
-In diesem Beispiel:
-
 - `email`: admin sieht `alice@example.com` und kann es in jeder Zeile aktualisieren; analyst und viewer sehen `a***@example.com` und können nicht schreiben
 - `salary`: admin und hr sehen den echten Wert; hr kann ihn in den Zeilen aktualisieren, die hr lesen kann, weil die Berechtigung kein `rows` angibt; jede andere sichtbare Rolle sieht `0`
 - `created_at`: jede auf viewer aufbauende Rolle kann es lesen, keine Rolle liefert es, und ein Insert von hr setzt es auf den Zeitpunkt des Schreibvorgangs
@@ -412,8 +410,6 @@ Der Maskenausdruck wird in die SQL-SELECT-Projektion verschoben. Die Datenbank l
 
 **Meta-Rollen.** Die Kette einer Meta-Rolle umfasst die Rollen jedes Mitglieds, ihre Vorfahren und alle genannten abgeleiteten Rollen. Ein Eintrag, der ein beliebiges Mitglied nennt, erreicht die Meta-Rolle. Ein Eintrag davor, den ein anderes Mitglied hält, gilt trotzdem zuerst.
 
-**Meta-Rollen.** Die Kette einer Meta-Rolle umfasst die Rollen jedes Mitglieds, deren Vorfahren und alle genannten abgeleiteten Rollen. Ein Eintrag, der irgendeinem Mitglied gewährt ist, erreicht die Meta-Rolle. Ein Eintrag davor, den ein anderes Mitglied hält, gilt weiterhin zuerst.
-
 **Zugriff prüfen.** `POST /admin/masks/check` nimmt eine Maskenliste und eine optionale Menge von Rollen entgegen und liefert, welcher Eintrag für diese Rollen gilt, sowie alle Einträge, die kein Leser erreichen kann. Geschützt durch `masking_config`.
 
 ```yaml
@@ -482,7 +478,6 @@ Die Liste gilt an jedem Ausgang, an den Provisa schreibt:
 - jeder Span, als eine geschwärzte Kopie, die jedem Exporter übergeben wird, und die Ansicht der letzten Spans;
 - jeder Log-Eintrag in der OpenTelemetry-Log-Pipeline von Provisa und jede Zeile, die ein Logging-Handler schreibt, Standardausgabe und Container-Logs eingeschlossen;
 - der Abfragetext des Audit-Logs, bevor er gehasht und verschlüsselt wird, sodass weder der Text noch sein Hash einen erkannten Wert preisgibt; und das Detail des administrativen Protokolls;
-- die Fehlermeldungen, die ein Client über HTTP, pgwire, gRPC, Arrow Flight, MCP und Bolt erhält. Ein Fehler in einer erfolgreichen Antwort, etwa eine GraphQL-Liste `errors` in einer 200-Antwort oder der letzte Frame einer Subscription, wird genauso geschwärzt wie einer in einer 400-Antwort;
 - die Fehlermeldungen, die ein Client über HTTP, pgwire, gRPC, Arrow Flight, MCP und Bolt erhält. Ein Fehler innerhalb einer erfolgreichen Antwort, etwa eine GraphQL-`errors`-Liste in einer 200-Antwort oder der letzte Frame einer Subscription, wird genauso geschwärzt wie einer in einer 400-Antwort;
 - der Text, den Provisa an ein Modell sendet, etwa ein Prompt oder eine Embedding-Eingabe; er trägt die bloße Markierung.
 
