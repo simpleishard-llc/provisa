@@ -27,30 +27,20 @@ from sqlalchemy import select
 from provisa.core.schema_org import sources
 from provisa.graphql_remote.brands import BRANDS, SHOPIFY_API_VERSION
 
+# A save records the source's built-in code with its credential held in the vault (REQ-2267):
+# the vault and the org's state as the save reads them, as the code-at-save tests set them up.
+from tests.unit.test_branded_code_at_save import a_master_key  # noqa: F401  (autouse)
+from tests.unit.test_branded_code_at_save import org as saving_org  # noqa: F401, F811
+
 SHOPIFY = BRANDS["shopify"]
 STORE_URL = f"https://acme.myshopify.com/admin/api/{SHOPIFY_API_VERSION}/graphql.json"
 SETUP = {"store": "acme", "api_version": SHOPIFY_API_VERSION}
 
 
 @pytest.fixture
-def org(control_plane, monkeypatch):
+def org(saving_org):  # noqa: F811  (the imported fixture, requested by name)
     """Org ``default``'s control plane as the process serves it."""
-    import provisa.api.app as app
-
-    async def no_rebuild():
-        return None
-
-    db = control_plane.org()
-    state = SimpleNamespace(
-        model_db=db,
-        admin_db=control_plane.platform,
-        active_org_id="default",
-        graphql_remote_sources={},
-        multitenancy=False,
-    )
-    monkeypatch.setattr(app, "state", state)
-    monkeypatch.setattr(app, "_rebuild_schemas", no_rebuild)
-    return SimpleNamespace(db=db, state=state)
+    return SimpleNamespace(db=saving_org.model_db, state=saving_org)
 
 
 @respx.mock
@@ -129,9 +119,12 @@ async def test_a_source_saved_in_the_old_shape_reads_as_a_valid_source(org):
 
 async def test_the_model_loads_over_a_source_saved_in_the_old_shape(org):
     from provisa.core.config_loader import store_config
+    from provisa.core.secrets_store import bound_to_request_org
 
     await _save_in_the_old_shape(org.db)
-    async with org.db.acquire() as conn:
+    # The model loads inside its org, as every load of it does: the source's credential is a
+    # reference to the org's vault (REQ-2267).
+    async with org.db.acquire() as conn, bound_to_request_org():
         config = await store_config({}, conn)
     (shop,) = [s for s in config.sources if s.id == "my-shop"]
     assert shop.brand_setup == SETUP
