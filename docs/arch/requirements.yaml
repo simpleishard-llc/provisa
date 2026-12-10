@@ -86467,7 +86467,7 @@
   feature: roles-and-capabilities-capabilities
   priority: MUST
   type: behavioral
-  description: 'Rights follow the request. A request''s data access AND its capabilities come only from the roles it names (X-Provisa-Role, or the session''s acting role), never from every role the user holds; each named role must be held, and one that is not is refused by name, as X-Provisa-Role already is. Administrative work therefore needs the acting role to hold the right: the admin UI acts as, or switches to, a role holding it before an admin action.'
+  description: 'Rights follow the request. A request''s data access AND its capabilities come only from the roles it names (X-Provisa-Role, or the session''s acting role), never from every role the user holds; each named role must be held, and one that is not is refused by name, as X-Provisa-Role already is. Administrative work therefore needs the acting role to hold the right: the admin UI acts as, or switches to, a role holding it before an admin action. (Amended 2026-12-09, lead, recommended options accepted) This holds for control-plane roles too: a held platform_admin is not added to a request that does not name it, so a user holding platform_admin and org_admin who acts as org_admin has no cross-org right; a request naming no role acts as the default role alone. The break-glass superuser account is the one exception: it acts as every role it holds whatever is named.'
   use_case: 'An analyst who also holds org_admin acts as analyst and gets only analyst''s capabilities and data; to administer, they act as org_admin.'
   scenario: 'Given a user holding analyst and org_admin
 
