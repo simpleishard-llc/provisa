@@ -16,7 +16,8 @@ import { detailListOf, searchNarrowing, shownBy, type Narrowing } from "../compo
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { useRequiredFields } from "../components/form/useRequiredFields";
 import { PageTitle } from "../components/PageTitle";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import { useRememberedChoice } from "../hooks/useRememberedChoice";
 import { useTranslation } from "react-i18next";
 import { FormField, FormFooter, FormLayout } from "../components/form/FormLayout";
@@ -123,7 +124,7 @@ export function RequestsPage() {
   const [rows, setRows] = useState<CreationRequest[]>([]);
   const [reasons, setReasons] = useState<Record<string, string[]>>({});
   const [error, setError] = useState<string | null>(null);
-  const [rejectingId, setRejectingId] = useState<number | null>(null);
+  const [chosenRejectId, setChosenRejectId] = useState<number | null>(null);
   const [rejectReason, setRejectReason] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useUrlFilter();
@@ -168,6 +169,51 @@ export function RequestsPage() {
     ),
   );
   const reasonRequired = useRequiredFields({ reason: rejectReason });
+  const openRow = rows.find((r) => String(r.id) === detail.id) ?? null;
+
+  // REQ-1022: a request notice's approve and deny links open the request's panel with `decide`
+  // naming the decision. The link decides nothing: approve puts the Approve button under the
+  // reader's hand; deny opens the rejection, which asks its reason, until it is confirmed or
+  // cancelled. A link to a request the reader may not decide opens only the panel.
+  const [searchParams, setSearchParams] = useSearchParams();
+  const decide = searchParams.get("decide");
+  const decidable = openRow !== null && openRow.status === "pending" && openRow.can_decide;
+  const clearDecide = () =>
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("decide");
+        return next;
+      },
+      { replace: true },
+    );
+  const rejectingId = chosenRejectId ?? (decide === "reject" && decidable ? openRow.id : null);
+  const endRejecting = () => {
+    setChosenRejectId(null);
+    setRejectReason(null);
+    if (decide !== null) clearDecide();
+  };
+  // The panel's actions are drawn into its action slot a render after the panel opens, so the
+  // Approve button is focused as it mounts (approveMounted), after the panel has taken the focus.
+  const focusApproveOf = useRef<number | null>(null);
+  const approveMounted = (id: number) => (button: HTMLButtonElement | null) => {
+    if (button === null || focusApproveOf.current !== id) return;
+    focusApproveOf.current = null;
+    button.focus();
+  };
+  useEffect(() => {
+    if (openRow === null || decide === null) return;
+    if (decide === "reject" && decidable) return;
+    if (decide === "approve" && decidable) focusApproveOf.current = openRow.id;
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete("decide");
+        return next;
+      },
+      { replace: true },
+    );
+  }, [decide, decidable, openRow, setSearchParams]);
 
   const REASON_LABELS: Record<string, string> = {
     duplicate: t("requestsPage.reasonDuplicate"),
@@ -230,8 +276,7 @@ export function RequestsPage() {
     setError(null);
     try {
       await apiReject(rejectingId, rejectReason);
-      setRejectingId(null);
-      setRejectReason(null);
+      endRejecting();
       load(tab);
     } catch (e) {
       setError(errorText(e));
@@ -294,8 +339,6 @@ export function RequestsPage() {
   const statusColor = (status: string) =>
     status === "pending" ? "yellow" : status === "approved" ? "green" : "gray";
 
-  const openRow = rows.find((r) => String(r.id) === detail.id) ?? null;
-
   /** What the user may do with a request: decide it, take it back, or read why neither. */
   const actions = (row: CreationRequest) => (
     <>
@@ -309,7 +352,7 @@ export function RequestsPage() {
           <fieldset className="panel-action-set">
             <Button
               onClick={() => {
-                setRejectingId(row.id);
+                setChosenRejectId(row.id);
                 setRejectReason(null);
               }}
               disabled={busy}
@@ -332,6 +375,7 @@ export function RequestsPage() {
               >
                 <span style={{ display: "inline-flex" }}>
                   <Button
+                    ref={approveMounted(row.id)}
                     onClick={() => doApprove(row.id)}
                     disabled={busy || row.approve_refusal !== null}
                     aria-describedby={
@@ -361,7 +405,7 @@ export function RequestsPage() {
               )}
               <Button
                 onClick={() => {
-                  setRejectingId(row.id);
+                  setChosenRejectId(row.id);
                   setRejectReason(null);
                 }}
                 disabled={busy}
@@ -461,8 +505,7 @@ export function RequestsPage() {
       <ModalLayout
         opened={rejectingId !== null}
         onClose={() => {
-          setRejectingId(null);
-          setRejectReason(null);
+          endRejecting();
         }}
         title={t("requestsPage.rejectTitle", { id: rejectingId })}
       >
@@ -480,8 +523,7 @@ export function RequestsPage() {
           </FormField>
           <FormFooter
             onCancel={() => {
-              setRejectingId(null);
-              setRejectReason(null);
+              endRejecting();
             }}
             action={
               <Button onClick={doReject} loading={busy} data-testid="requests-reject-confirm">

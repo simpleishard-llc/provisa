@@ -8,13 +8,15 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""REQ-2215, REQ-2216, REQ-2217: raising a request.
+"""REQ-2215, REQ-2216, REQ-2217, REQ-1022: raising a request.
 
 The right that decides a request is set by its type on the server (REQ-1327(5), REQ-1948): a
 view request by approve_view, a relationship request by approve_relationship.
 Every request names its environment, is addressed to the roles holding that right with
 their members resolved, keeps the roles none could be resolved for by name, and is told by email
-only when the org's delivery setting says Provisa sends notices: events only sends none.
+only when the org's delivery setting says Provisa sends notices: events only sends none. The
+notice carries an approve and a deny link into the request's panel on the org's own host (REQ-1022)
+and goes out through the EmailSender port.
 """
 
 from __future__ import annotations
@@ -133,7 +135,9 @@ def raised(monkeypatch):
     state = types.SimpleNamespace(
         model_db=object(),
         roles=ROLES,
-        config=types.SimpleNamespace(mail=types.SimpleNamespace(provider="smtp")),
+        config=types.SimpleNamespace(
+            mail=types.SimpleNamespace(provider="smtp", base_url="https://app.provisa.test")
+        ),
     )
     monkeypatch.setattr(cr_repo, "create", _create)
     monkeypatch.setattr(rq, "_send", _send)
@@ -189,3 +193,57 @@ async def test_no_mail_provider_sends_nothing(raised):
     raised.state.config.mail.provider = ""
     await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "bob", state=raised.state)
     assert raised.sent == []
+
+
+def test_decision_links_open_the_request_on_the_orgs_own_host():  # REQ-1022, REQ-1276
+    from provisa.core.mail import request_decision_url
+
+    assert (
+        request_decision_url("https://app.provisa.test/", "acme", 17, "approve")
+        == "https://acme.provisa.test/admin/requests?request=17&decide=approve"
+    )
+    assert (
+        request_decision_url("http://localhost:3000", "acme", 17, "reject")
+        == "http://localhost:3000/admin/requests?request=17&decide=reject"
+    )
+
+
+def test_a_decision_link_names_only_approve_or_reject():  # REQ-1022
+    from provisa.core.mail import request_decision_url
+
+    with pytest.raises(ValueError, match="'execute'"):
+        request_decision_url("https://app.provisa.test", "acme", 17, "execute")
+
+
+async def test_the_notice_carries_approve_and_deny_links(raised):  # REQ-1022
+    await rq.raise_request(AsyncMock(), "view", {"name": "v"}, "alice", state=raised.state)
+    _, _, body = raised.sent[0]
+    assert "Approve:\nhttps://acme.provisa.test/admin/requests?request=17&decide=approve" in body
+    assert "Deny:\nhttps://acme.provisa.test/admin/requests?request=17&decide=reject" in body
+
+
+async def test_the_notice_goes_through_the_email_sender_port(monkeypatch):  # REQ-1022, REQ-1330
+    import provisa.core.mail as mail_mod
+    import provisa.core.mail_stats as mail_stats_mod
+
+    delivered: list = []
+    recorded: list = []
+
+    class _Sender:
+        def send(self, message):
+            delivered.append(message)
+
+    async def _record(_db, attempt):
+        recorded.append(attempt)
+
+    monkeypatch.setattr(mail_mod, "email_sender", lambda _cfg: _Sender())
+    monkeypatch.setattr(mail_stats_mod, "record", _record)
+    state = types.SimpleNamespace(
+        admin_db=object(),
+        config=types.SimpleNamespace(mail=types.SimpleNamespace(provider="smtp")),
+    )
+    await rq._send(state, "acme", "root@x.test", "subject", "body")
+    assert [(m.to, m.subject, m.body) for m in delivered] == [("root@x.test", "subject", "body")]
+    assert [(a.kind, a.recipient, a.succeeded) for a in recorded] == [
+        ("request", "root@x.test", True)
+    ]
