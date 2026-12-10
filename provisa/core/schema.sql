@@ -3233,6 +3233,21 @@ ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS feed_error TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS delta_cursor JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS delta_skipped TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS index_state JSONB;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS for_region TEXT NOT NULL DEFAULT '';
+-- REQ-1921: a table from before for_region is keyed by (source_id, schema_name, table_name), which
+-- refuses a second calling region's replica of the same table. Every row it holds is the table's
+-- own replica (for_region ''), so the wider key takes them all as they are.
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+        WHERE c.conrelid = 'replica_state'::regclass AND c.contype = 'p' AND a.attname = 'for_region'
+    ) THEN
+        ALTER TABLE replica_state DROP CONSTRAINT IF EXISTS replica_state_pkey;
+        ALTER TABLE replica_state ADD CONSTRAINT replica_state_pkey
+            PRIMARY KEY (source_id, schema_name, table_name, for_region);
+    END IF;
+END $$;
 
 -- The replica builds that ended: one row a build that completed or failed, appended as its
 -- record above is written. Bounded per replica: only its last REPLICA_BUILD_LOG_KEEP builds
@@ -3252,6 +3267,16 @@ CREATE TABLE IF NOT EXISTS replica_build_log (
     error_code    TEXT,            -- a failed build's cause, when it is a named one
     error_message TEXT             -- a failed build's error, in English
 );
+ALTER TABLE replica_build_log ADD COLUMN IF NOT EXISTS for_region TEXT NOT NULL DEFAULT '';
+-- REQ-1921: a table from before for_region has this index without it; IF NOT EXISTS below would
+-- keep that one, so it is dropped and built again with the replica's whole key.
+DO $$ BEGIN
+    IF to_regclass('idx_replica_build_log_replica') IS NOT NULL
+        AND pg_get_indexdef(to_regclass('idx_replica_build_log_replica')) NOT LIKE '%for_region%'
+    THEN
+        DROP INDEX idx_replica_build_log_replica;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_replica_build_log_replica
     ON replica_build_log(source_id, schema_name, table_name, for_region, id);
 

@@ -64,12 +64,21 @@ async def _restore_config_after_module(tenant_db, _init_schema, platform_admin_d
     # The reload at the module's end binds the request org's vault from the platform plane too, so
     # the plane is set up before this fixture and torn down after it.
     yield
+    import provisa.api.app as app_mod
     from tests.conftest import as_deployment_org
 
     domain_policy.reset()
-    with as_deployment_org():  # the restore is the deployment org's config load (REQ-1266)
-        async with tenant_db.acquire() as conn:
-            await apply_config(parse_config(MAIN_CONFIG), conn)
+    config = parse_config(MAIN_CONFIG)
+    # The load writes each declared built-in source's code under the launch's settings
+    # (REQ-2267: state.config), which a launch binds before it loads (app._load_and_build).
+    previous = app_mod.state.config
+    app_mod.state.config = config
+    try:
+        with as_deployment_org():  # the restore is the deployment org's config load (REQ-1266)
+            async with tenant_db.acquire() as conn:
+                await apply_config(config, conn)
+    finally:
+        app_mod.state.config = previous
 
 
 @pytest_asyncio.fixture(autouse=True)
