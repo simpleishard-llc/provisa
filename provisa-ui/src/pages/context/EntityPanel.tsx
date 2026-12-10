@@ -308,7 +308,7 @@ function EdgesSection({ name }: { name: string }) {
   return (
     <PanelSection
       title={t("entitiesPage.edgesTitle")}
-      description={t("entitiesPage.edgesIntro")}
+      help={{ text: t("entitiesPage.edgesIntro"), docs: "ontology/#relationship-kinds" }}
       data-testid="entity-edges"
     >
       {problem && <Alert color="red">{problem}</Alert>}
@@ -506,7 +506,10 @@ export function EntityPanel({
             {entity.attributes.length > 0 && (
               <PanelSection
                 title={t("entitiesPage.attributesTitle")}
-                description={t("entitiesPage.attributesIntro")}
+                help={{
+                  text: t("entitiesPage.attributesIntro"),
+                  docs: "ontology/#entity-settings",
+                }}
                 data-testid="entity-attributes"
               >
                 <List size="sm">
@@ -531,7 +534,10 @@ export function EntityPanel({
             {entity.canonical.length > 0 && (
               <PanelSection
                 title={t("entitiesPage.canonicalTitle")}
-                description={t("entitiesPage.canonicalIntro")}
+                help={{
+                  text: t("entitiesPage.canonicalIntro"),
+                  docs: "ontology/#closed-entities-and-canonical-sources",
+                }}
                 data-testid="entity-canonical"
               >
                 <List type="ordered" size="sm" data-testid="entity-canonical-list">

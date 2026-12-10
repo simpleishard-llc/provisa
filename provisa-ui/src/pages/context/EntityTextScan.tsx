@@ -155,11 +155,18 @@ export function TextScanSettingsForm() {
 
   return (
     <PanelBody data-testid="text-scan-settings">
-      <PanelSection title={t("entityTextScan.typesTitle")} description={t("entityTextScan.intro")}>
+      <PanelSection
+        title={t("entityTextScan.typesTitle")}
+        help={{ text: t("entityTextScan.intro"), docs: "ontology/#entity-settings" }}
+      >
         <FormLayout>
           {types.map((row) => (
             <FieldGroup row key={row.type} data-testid={`text-scan-type-${row.type}`}>
-              <FormField size="medium" hint={t("entityTextScan.handlingHelp")}>
+              <FormField
+                size="medium"
+                help={t("entityTextScan.handlingHelp")}
+                docs="ontology/#entity-settings"
+              >
                 <Select
                   label={t(`entityTextScan.type.${row.type}`)}
                   data={handlingOptions}
@@ -170,7 +177,11 @@ export function TextScanSettingsForm() {
                   data-testid={`text-scan-handling-${row.type}`}
                 />
               </FormField>
-              <FormField size="medium" hint={t("entityTextScan.resolveHelp")}>
+              <FormField
+                size="medium"
+                help={t("entityTextScan.resolveHelp")}
+                docs="ontology/#entity-settings"
+              >
                 <Select
                   label={t("entityTextScan.resolveLabel")}
                   placeholder={t("entityTextScan.noEntity")}
@@ -189,7 +200,11 @@ export function TextScanSettingsForm() {
       <PanelSection title={t("entityTextScan.runTitle")}>
         <FormLayout>
           <FieldGroup>
-            <FormField size="medium" hint={t("entityTextScan.placementHelp")}>
+            <FormField
+              size="medium"
+              help={t("entityTextScan.placementHelp")}
+              docs="ontology/#entity-settings"
+            >
               <Select
                 label={t("entityTextScan.placementLabel")}
                 data={TEXT_SCAN_PLACEMENTS.map((p) => ({
@@ -203,7 +218,11 @@ export function TextScanSettingsForm() {
                 data-testid="text-scan-placement"
               />
             </FormField>
-            <FormField size="short" hint={t("entityTextScan.budgetHelp")}>
+            <FormField
+              size="short"
+              help={t("entityTextScan.budgetHelp")}
+              docs="ontology/#entity-settings"
+            >
               <NumberInput
                 label={t("entityTextScan.budgetLabel")}
                 min={1}

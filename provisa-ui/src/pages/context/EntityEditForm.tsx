@@ -71,6 +71,7 @@ import {
   FormFolds,
   FormFooter,
   FormLayout,
+  LabelWithHelp,
 } from "../../components/form/FormLayout";
 import { PanelBody } from "../../components/list/PanelBody";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
@@ -238,7 +239,11 @@ export function EntityEditForm({
   return (
     <PanelBody>
       <FormLayout data-testid="entity-edit-form">
-        <FormField hint={t("entitiesPage.nameRulesHelp")} size="long">
+        <FormField
+          help={t("entitiesPage.nameRulesHelp")}
+          docs="ontology/#entity-settings"
+          size="long"
+        >
           <MultiSelect
             label={t("entitiesPage.nameRulesLabel")}
             ariaLabel={t("entitiesPage.nameRulesLabel")}
@@ -255,7 +260,11 @@ export function EntityEditForm({
           testPrefix="entity-edit"
         />
         <FieldGroup>
-          <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
+          <FormField
+            help={t("entitiesPage.disclosureHelp")}
+            docs="ontology/#entity-settings"
+            size="medium"
+          >
             <Select
               label={t("entitiesPage.disclosureLabel")}
               data={ENTITY_DISCLOSURES.map((d) => ({
@@ -268,7 +277,11 @@ export function EntityEditForm({
               data-testid="entity-disclosure"
             />
           </FormField>
-          <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
+          <FormField
+            help={t("entitiesPage.survivorshipHelp")}
+            docs="ontology/#closed-entities-and-canonical-sources"
+            size="medium"
+          >
             <Select
               label={t("entitiesPage.survivorshipLabel")}
               data={ENTITY_SURVIVORSHIP.map((s) => ({
@@ -349,7 +362,11 @@ export function EntityEditForm({
             onChange={setBlockingKeys}
           />
         </FormField>
-        <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
+        <FormField
+          help={t("entitiesPage.canonicalHelpOrder")}
+          docs="ontology/#closed-entities-and-canonical-sources"
+          size="long"
+        >
           <MultiSelect
             label={t("entitiesPage.canonicalTitle")}
             ariaLabel={t("entitiesPage.canonicalTitle")}
@@ -390,8 +407,13 @@ export function EntityEditForm({
           <FormFolds id="entity-edit-attributes">
             <FormFold
               value="attributes"
-              title={t("entitiesPage.attributesTitle")}
-              note={t("entitiesPage.attributesIntro")}
+              title={
+                <LabelWithHelp
+                  label={t("entitiesPage.attributesTitle")}
+                  help={t("entitiesPage.attributesIntro")}
+                  docs="ontology/#entity-settings"
+                />
+              }
               defaultOpen
             >
               {entity.attributes.map((a) => (

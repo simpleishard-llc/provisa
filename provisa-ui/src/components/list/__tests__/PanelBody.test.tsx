@@ -14,6 +14,7 @@ import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { render, screen } from "@testing-library/react";
+import { render as renderInApp } from "../../../test-utils/render";
 import { PanelBody, PanelSection, PanelStrip } from "../PanelBody";
 
 const CSS = readFileSync(join(__dirname, "..", "..", "..", "App.css"), "utf8");
@@ -45,6 +46,26 @@ describe("PanelBody", () => {
   it("draws no description line when the section has none", () => {
     render(<PanelSection title="Values" data-testid="section" />);
     expect(screen.getByTestId("section").querySelector(".panel-section__description")).toBeNull();
+  });
+
+  it("draws a section's help as a (?) beside its title, linked to its docs, never as prose", () => {
+    renderInApp(
+      <PanelSection
+        title="Edges"
+        help={{
+          text: "The relationships that state its edges.",
+          docs: "ontology/#entity-settings",
+        }}
+        data-testid="section"
+      />,
+    );
+    const section = screen.getByTestId("section");
+    const title = section.querySelector(".panel-section__title")!;
+    expect(title).toHaveTextContent("Edges");
+    const icon = screen.getByRole("img", { name: "The relationships that state its edges." });
+    expect(title).toContainElement(icon);
+    expect(screen.queryByText("The relationships that state its edges.")).toBeNull();
+    expect(section.querySelector(".panel-section__description")).toBeNull();
   });
 
   it("spaces every gap from a token, each defined once", () => {

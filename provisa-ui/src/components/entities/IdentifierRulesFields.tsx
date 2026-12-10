@@ -41,7 +41,8 @@ export function IdentifierRulesFields({
       {kinds.map((kind) => (
         <FormField
           key={kind}
-          hint={t("entitiesPage.identifierRulesHelp")}
+          help={t("entitiesPage.identifierRulesHelp")}
+          docs="ontology/#identifier-kinds-and-foreign-keys"
           size="long"
           data-testid={`${testPrefix}-kind-rules-${kind}`}
         >

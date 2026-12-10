@@ -145,6 +145,8 @@ export const PAGE_HELP: Readonly<Record<string, PageHelpEntry>> = {
   },
   "/context/entities": {
     purpose: p("contextEntities"),
+    // Maintainer 2026-12-09 (REQ-2281): the page's lead line is help, not prose on the page.
+    more: ["entitiesPage.intro"],
     docs: "ontology/",
     placement: "title",
   },
