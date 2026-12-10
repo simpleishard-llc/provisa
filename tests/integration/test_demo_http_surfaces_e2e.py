@@ -385,11 +385,14 @@ def test_write_operations_are_offered_and_adding_the_source_registers_only_the_d
     # required parameter, a plain list, so a table and not offered here (REQ-316).
     assert "getInventory" not in offered, offered
     actions = httpx.get(f"{instance.url}/admin/actions", headers=_ADMIN, timeout=_TIMEOUT).json()
-    # The install config declares one operation as a command, add_pet (addPet, REQ-2134).
-    registered = [
+    # The install config declares one operation as a command, add_pet (addPet, REQ-2134), and
+    # three parameterized tables with no read declared (get_order_by_id, get_pet_by_id,
+    # get_user_by_name): each has its read derived at load, named as its operation and listed as
+    # a command (REQ-1986, amended 2026-12-08). Nothing else of the source is registered.
+    registered = sorted(
         f["functionName"] for f in actions["functions"] if f["sourceId"] == "petstore-api"
-    ]
-    assert registered == ["addPet"], registered
+    )
+    assert registered == ["addPet", "getOrderById", "getPetById", "getUserByName"], registered
 
 
 def test_a_registered_operation_takes_a_json_object_and_reaches_the_remote_unchanged(

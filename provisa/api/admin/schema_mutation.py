@@ -387,13 +387,29 @@ async def _relationship_beyond_reads(
                     code=f"schema.relationship_unknown_{end}",
                     params={"table": name},
                 )
-            if not set(key_list(columns)) <= served:
+            # REQ-1986: a parameter column is given, not read, and carries no grant of its own
+            # (provisa.compiler.schema_gen): a role served the table's rows may join on it.
+            if not set(key_list(columns)) <= served | await _parameter_columns(conn, row["id"]):
                 return MutationResult(
                     success=False,
                     message="a relationship joins only on columns the acting role can read",
                     code="schema.relationship_column_beyond_reads",
                 )
     return None
+
+
+async def _parameter_columns(conn: Any, table_id: int) -> set[str]:
+    """The parameter columns (REQ-1986, ``native_filter_type`` set) of table ``table_id``."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import table_columns
+
+    rows = await conn.execute_core(
+        select(table_columns.c.column_name).where(
+            table_columns.c.table_id == table_id, table_columns.c.native_filter_type.is_not(None)
+        )
+    )
+    return {str(r.column_name) for r in rows.fetchall()}
 
 
 async def _relationship_tables(

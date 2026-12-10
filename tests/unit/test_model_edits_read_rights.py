@@ -15,10 +15,14 @@ open those features; they do not reach past the caller's grants. A table it is s
 of is answered as one that does not exist, and a grant, a filter or a join naming a column it is
 not served is refused naming none.
 
-The model: ``orders`` (id served, secret not) and ``payroll`` (nothing served), in ``sales``.
+The model: ``orders`` (id served, secret not), ``payroll`` (nothing served) and ``pet_by_id``
+(id served; its path parameter ``_nf_petId`` granted to another role), in ``sales``.
+
+A parameter column (REQ-1986) carries no grant of its own: a role served the table's rows may
+always give its arguments, so a relationship joining on it is within the caller's reads.
 """
 
-# Requirements: REQ-2152
+# Requirements: REQ-2152, REQ-1986
 
 from __future__ import annotations
 
@@ -60,6 +64,27 @@ async def model(control_plane, monkeypatch):
             )
             assert table_id is not None
             ids[name] = table_id
+        pet_by_id = await table_repo.upsert(
+            conn,
+            Table(
+                source_id="pg",
+                domain_id="sales",
+                schema_name="public",
+                table_name="pet_by_id",
+                columns=[
+                    Column(name="id", visible_to=[], data_type="integer"),
+                    Column(
+                        name="_nf_petId",
+                        visible_to=["viewer"],
+                        data_type="integer",
+                        native_filter_type="path_param",
+                        native_filter_required=True,
+                    ),
+                ],
+            ),
+        )
+        assert pet_by_id is not None
+        ids["pet_by_id"] = pet_by_id
 
     async def _pool():
         return db
@@ -67,7 +92,7 @@ async def model(control_plane, monkeypatch):
     scope = CatalogScope(
         whole=False,
         reach=None,
-        served={ids["orders"]: {"id"}},
+        served={ids["orders"]: {"id"}, ids["pet_by_id"]: {"id"}},
         governance=False,
         role="seller",
         compiled=frozenset(ids.values()),
@@ -143,6 +168,38 @@ async def test_a_relationship_joins_only_columns_the_caller_reads(model):
     )
     refused = await schema_mutation._relationship_beyond_reads(_INFO, to_payroll, orders, payroll)
     assert refused is not None and refused.code == "schema.relationship_unknown_target"
+
+
+async def test_a_relationship_may_join_on_a_parameter_of_a_table_the_caller_reads(model):
+    """REQ-1986: a parameter column is given, not read, and has no grant of its own; a role
+    served the table's rows may join on it (the demo's pet_by_status.id to pet_by_id._nf_petId)."""
+    orders = {"id": model["orders"]}
+    pet_by_id = {"id": model["pet_by_id"]}
+    feeds: Any = types.SimpleNamespace(
+        source_table_id="orders",
+        target_table_id="pet_by_id",
+        source_column="id",
+        target_column="_nf_petId",
+    )
+    assert await schema_mutation._relationship_beyond_reads(_INFO, feeds, orders, pet_by_id) is None
+    from_it: Any = types.SimpleNamespace(
+        source_table_id="pet_by_id",
+        target_table_id="orders",
+        source_column="_nf_petId",
+        target_column="id",
+    )
+    assert (
+        await schema_mutation._relationship_beyond_reads(_INFO, from_it, pet_by_id, orders) is None
+    )
+    # A data column of the table the caller is not served is still refused.
+    secret: Any = types.SimpleNamespace(
+        source_table_id="orders",
+        target_table_id="pet_by_id",
+        source_column="secret",
+        target_column="_nf_petId",
+    )
+    refused = await schema_mutation._relationship_beyond_reads(_INFO, secret, orders, pet_by_id)
+    assert refused is not None and refused.code == "schema.relationship_column_beyond_reads"
 
 
 def test_a_write_grant_names_its_columns_presets_and_predicates():
