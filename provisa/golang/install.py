@@ -212,14 +212,13 @@ def _install(
     registries: Sequence[Resolved],
     gocache: Path,
     run: GoRunner,
+    scratch_in: Path,
 ) -> Manifest:
     check_lockfile(root)
-    # The org's registry settings, in its folder's temporary directory (REQ-2323).
-    from provisa.core import org_files
-
-    with tempfile.TemporaryDirectory(
-        prefix="provisa-go-install-", dir=org_files.org_tmp()
-    ) as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-go-install-", dir=scratch_in) as scratch:
         env = install_environment(go, root, registries, Path(scratch), gocache)
         # Every module the package needs, through the proxy, each checked against go.sum.
         run([str(go), "list", "-deps", reader.pattern(package)], env, root)
@@ -275,6 +274,7 @@ def ensure_installed(
             registries=registries,
             gocache=gocache,
             run=run,
+            scratch_in=bundles,
         )
 
     return shared.ensure_installed(
