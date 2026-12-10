@@ -23,8 +23,10 @@ import pytest_asyncio
 from tests import source_login
 from tests._noauth_config import pin_no_auth_config
 
-# Autouse: a test that leaves the process launch changed fails by name (tests/region_launch.py).
+# Autouse: a test that leaves the process launch or the process mode changed fails by name
+# (tests/region_launch.py). The mode guard is imported second so it is torn down first.
 from tests.region_launch import _no_test_leaves_the_launch_changed  # noqa: F401
+from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
 
 # Ordered (first match wins) filename patterns splitting tests/integration into 5 logical,
 # roughly-balanced groups for local/CI parallelization. See analysis in the conversation that
