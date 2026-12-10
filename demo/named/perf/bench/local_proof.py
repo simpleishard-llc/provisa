@@ -58,6 +58,7 @@ import replication  # noqa: E402
 import request_mix  # noqa: E402
 import request_render  # noqa: E402
 import setup_contract as sc  # noqa: E402
+import source_login  # noqa: E402
 
 PERF = HERE.parent
 # The control plane's PostgreSQL image, as docker-compose.core.yml: REQ-2185 needs pgvector in it.
@@ -209,12 +210,46 @@ BENCH_PUBLIC_URL = "https://bench.provisa.example"
 
 def _server_env(ports: dict[str, int]) -> dict[str, str]:
     """A bench server's environment: its sources' addresses and its public address."""
-    return {**_source_env(ports), "PROVISA_PUBLIC_URL": BENCH_PUBLIC_URL}
+    return {
+        **_source_env(ports),
+        "PROVISA_PUBLIC_URL": BENCH_PUBLIC_URL,
+        # REQ-2387: the login the config's PostgreSQL sources sign in with.
+        source_login.PASSWORD_ENV: source_login.password(),
+    }
 
 
 def _mcp_env(ports: dict[str, int]) -> dict[str, str]:
     """The MCP listener the contract's mcp transport dials. A server starts none without a port."""
     return {"PROVISA_MCP_PORT": str(ports["mcp"]), "PROVISA_MCP_HOST": "127.0.0.1"}
+
+
+def provision_source_login(compose: list[str]) -> None:
+    """The source login on the stack's PostgreSQL, as the install makes it (REQ-2387): a ``provisa``
+    database laid out by db/init.sql, then db/source_login.sql on it, which creates provisa_source
+    with the password the server is given (the role is the cluster's)."""
+    client = ["psql", "-X", "-q", "-v", "ON_ERROR_STOP=1", "-U", "provisa"]
+    exec_ = [*compose, "exec", "-T"]
+    run([*exec_, "postgresql", *client, "-d", "provisa_bench", "-c", "CREATE DATABASE provisa"])
+    run(
+        [*exec_, "postgresql", *client, "-d", "provisa", "-f", "-"],
+        input=(REPO / "db" / "init.sql").read_text(),
+    )
+    run(
+        [
+            *exec_,
+            "-e",
+            f"{source_login.PASSWORD_ENV}={source_login.password()}",
+            "postgresql",
+            *client,
+            "-v",
+            source_login.SCHEMAS_VAR,
+            "-d",
+            "provisa",
+            "-f",
+            "-",
+        ],
+        input=(REPO / "db" / "source_login.sql").read_text(),
+    )
 
 
 def control_plane_on_stack(ports: dict[str, int]) -> None:
@@ -840,6 +875,7 @@ def main() -> int:
         for service in ("postgresql", "mongodb", "clickhouse", "neo4j"):
             run([*compose, "up", "-d", "--wait", service])
         seed(ports)
+        provision_source_login(compose)
         control_plane_on_stack(ports)
         phases = set(args.phases.split(","))
         server = start_server(ports, tmp)
