@@ -155,9 +155,6 @@ def stage(names: list[str], commit: str, out: Path, registry: bundles.Registry) 
 #: The sandbox tier's list: the demos whose templates the demo image carries prepared. The
 #: regions tier's templates are its regions' seeds, prepared on the tier (demo_templates.from_image).
 SANDBOX_TIER_LIST = TIER_LISTS[0]
-#: Where the app image's tier installs a code source's bundle: ``code-bundles`` under the image's
-#: runtime-deps cache (Dockerfile ENV PROVISA_RUNTIME_DEPS_CACHE; codesource.install.install_root).
-IMAGE_CODE_BUNDLES = "/opt/provisa/runtime-deps/code-bundles"
 #: The shared demo stores' compose file, as the node runs it.
 _SHARED = _REPO / "packaging" / "linux" / "demo-stores" / "docker-compose.shared.yml"
 #: A variable a demo's config.yaml reads: ${env:NAME} or ${env:NAME:-default}.
@@ -295,15 +292,10 @@ def _in_image(
     # the container.  PostgreSQL's initdb calls getpwuid(geteuid()) and exits non-zero when the
     # uid has no entry; on a Linux CI runner the container's slim image has no entry for the
     # runner's uid (typically 1001), causing the control-plane start to fail silently.
-    # The image's runtime-deps cache is root's, staged at build time (Dockerfile); run as this uid,
-    # the tier cannot install a code source's bundle into it (worldcup's Python source:
-    # PermissionError on .../code-bundles). A node mounts a cache it can write there; this run
-    # mounts its own code-bundles directory over that one subdirectory, leaving the staged
-    # connector bundles and extensions as the image holds them. The code runtimes a host runs with
-    # (<cache>/code: pyarrow, node, apache-arrow, typescript) are not mounted over: the image's build
-    # stages them (provisa.runtime_deps.stage_code_runtimes), and the shipped image runs with them.
-    code_bundles = work / "code-bundles"
-    code_bundles.mkdir(exist_ok=True)
+    # The image's runtime-deps cache is root's, staged at build time (Dockerfile), and is read
+    # only: an org's code bundles are installed in the org's own folder under /work (REQ-2323),
+    # and the code runtimes a host runs with are staged by the image's build
+    # (provisa.runtime_deps.stage_code_runtimes).
     return subprocess.run(
         [
             "docker",
@@ -327,8 +319,6 @@ def _in_image(
             # REQ-2387: the source login control_plane_pg start applies from beside the init file.
             "-v",
             f"{(_REPO / 'db' / 'source_login.sql').resolve()}:/source_login.sql:ro",
-            "-v",
-            f"{code_bundles.resolve()}:{IMAGE_CODE_BUNDLES}",
             image,
             "python",
             "-m",

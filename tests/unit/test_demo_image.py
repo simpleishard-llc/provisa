@@ -418,25 +418,11 @@ def test_a_template_that_fails_to_prepare_fails_the_job(tmp_path, monkeypatch, c
     after = ran[ran.index(image_run) + 1 :]
     assert any(cmd[:2] == ["docker", "logs"] and cmd[-1].endswith("-kafka-1") for cmd in after)
     assert any("kafka-get-offsets" in cmd for cmd in after)
-    # The tier runs as this uid: a code source's bundle is installed into a directory of the
-    # run's own, mounted over the image's root-owned code-bundles cache.
-    mounted = image_run[
-        image_run.index(
-            f"{(tmp_path / 'work' / 'code-bundles').resolve()}:{stager.IMAGE_CODE_BUNDLES}"
-        )
-        - 1
-    ]
-    assert mounted == "-v"
-
-
-def test_the_code_bundles_mount_is_where_the_image_installs_code_bundles():
-    """The directory mounted writable is the image's runtime-deps cache's code-bundles: the cache
-    root the Dockerfile sets, joined as the code-source installer joins it."""
-    from provisa.codesource.install import install_root
-
-    dockerfile = (_REPO / "Dockerfile").read_text()
-    root = re.search(r"^ENV PROVISA_RUNTIME_DEPS_CACHE=(\S+)$", dockerfile, re.M).group(1)
-    assert str(install_root(Path(root))) == stager.IMAGE_CODE_BUNDLES
+    # REQ-2323: an org's code bundles are installed in the org's own folder under /work, so the
+    # run mounts nothing over the image's runtime-deps cache.
+    mounts = [image_run[i + 1] for i, arg in enumerate(image_run) if arg == "-v"]
+    assert not [m for m in mounts if "code-bundles" in m], mounts
+    assert not (tmp_path / "work" / "code-bundles").exists()
 
 
 def test_the_templates_prepared_are_those_the_sandbox_tier_serves():

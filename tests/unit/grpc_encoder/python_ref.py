@@ -151,6 +151,25 @@ class Service:
         self.role = OrgDescriptor(generate_proto(_schema_input(ROLE), numbers))
 
 
+#: The org the module-scoped Service is compiled in: a module fixture is set up before the
+#: per-test autouse binding (tests/unit/conftest.py), and protoc writes in the bound org's
+#: readied folder (REQ-2323), as every product caller (descriptor.bound_descriptor) has.
+SERVICE_ORG = "grpc_encoder"
+
+
+def bound_service() -> Service:
+    """A Service compiled with SERVICE_ORG bound and its folder ready, as a runtime build makes it."""
+    from provisa.core import org_files
+    from provisa.core.request_context import reset_current_org, set_current_org
+
+    token = set_current_org(SERVICE_ORG)
+    try:
+        org_files.folder(SERVICE_ORG).mkdir(parents=True, exist_ok=True)
+        return Service()
+    finally:
+        reset_current_org(token)
+
+
 def out_cols(msg_cls: Any, column_names: list[str]) -> list[str]:
     """server._handle_query_bound: result columns to proto field names, by the same key."""
 
