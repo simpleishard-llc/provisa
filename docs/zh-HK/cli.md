@@ -1,9 +1,8 @@
 # CLI 參考 {: #cli-reference }
 
-`provisa` 指令是透過 pip 安裝的嵌入式層級的唯一入口。它啟動執行環境、管理授權、觸發中繼資料發佈、部署模型並控制維護橫幅。你不需要 Docker、Node 或任何外部服務。
+`provisa` 指令是透過 pip 安裝的嵌入式層級的唯一入口。它啟動執行環境、管理授權、觸發中繼資料發佈、部署模型、查詢任何前門並控制維護橫幅。你不需要 Docker、Node 或任何外部服務。
 
-Provisa 已發佈在 PyPI 上。使用 `embedded` extra 安裝它，該 extra 還會引入離線 DuckDB 擴充套件
-和內嵌 PostgreSQL 控制平面：
+Provisa 已發佈在 PyPI 上。使用 `embedded` extra 安裝它，該 extra 還會引入離線 DuckDB 擴充套件和內嵌 PostgreSQL 模型儲存庫：
 
 ```bash
 pip install 'provisa[embedded]'
@@ -45,24 +44,30 @@ linux x86_64、macOS 或 Windows x86_64。Linux aarch64 既沒有 pgserver wheel
 多個子命令會呼叫 Provisa HTTP API。它們共享三個旗標和兩個環境
 變數。
 
+
 | 旗標 | 預設值 | 環境變數退回 |
 | --- | --- | --- |
 | `--api <url>` | `http://127.0.0.1:8000` | `PROVISA_API_URL` |
 | `--token <token>` | _（無）_ | `PROVISA_API_TOKEN` |
-| `--timeout <seconds>` | 300（`maintenance` 為 30） | _（無）_ |
 
-`--api` 是正在執行的 Provisa 實例的基礎 URL。在多租戶模式下，主機名稱指定組織，所以 `https://acme.provisa.org` 會路由到 acme 的租戶。`--token` 是 Bearer 權杖。它為空時不傳送 `Authorization` 標頭，這正是未啟用認證的部署所需要的。
 
-在你的 CI 環境中同時設定這兩個變數，以避免每次呼叫都重複輸入：
+
+
 
 ```bash
 export PROVISA_API_URL=https://acme.provisa.org
 export PROVISA_API_TOKEN=<token>
 ```
 
-接受這些旗標的子命令：`metadata export`、每個 `env` 子命令（`list`、`show`、
+接受這些旗標的子命令：`api`、`query`、`explain`、`metadata export`、每個 `env` 子命令（`list`、`show`、
 `create`、`delete`、`diff`、`merge`、`deploy`、`revert`、`redo`、`fetch`、`push`、`pull`）、
 `maintenance on`、`maintenance off`、`maintenance status`。
+
+---
+
+## start-ui-install.sh --faulthandler {: #start-ui-installsh-faulthandler }
+
+`./start-ui-install.sh --faulthandler` 會以 `PYTHONFAULTHANDLER=1` 運行後端，並在後端程序及其重新載入的子程序中註冊 `SIGUSR1`。後端卡住時，`kill -USR1 <pid>` 會把每個執行緒的堆疊寫入後端記錄（記錄目錄中的 `backend.log`），而程序會繼續運行。啟動時，指令碼會印出後端的 pid 和該指令。重新載入的子程序在啟動時會把自己的 pid 印到記錄中。沒有這個旗標時，一切不變。它可以與其他旗標組合，例如 `--demo --faulthandler`。
 
 ---
 
@@ -79,13 +84,15 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 
 | 旗標 | 預設值 | 說明 |
 | --- | --- | --- |
-| `--demo` | 關閉 | 載入內建示範——透過內嵌 SQLite 提供的 pet-store 和 shelter 範例網域 |
+| `--demo` | 關閉 | 載入內建示範，附帶透過內嵌 SQLite 提供的 pet-store 和 shelter 範例網域 |
 | `--host` | `127.0.0.1` | 兩個伺服器的綁定位址 |
 | `--api-port` | `8000` | API 伺服器連接埠 |
 | `--ui-port` | `3000` | UI 靜態/代理伺服器連接埠 |
 | `--no-browser` | 關閉 | UI 就緒時跳過開啟瀏覽器；仍會印出 URL |
-| `--reset` | 關閉 | 在啟動前刪除並重建內嵌控制平面儲存；在 Provisa 升級後如果啟動報告結構描述不匹配，請使用此選項 |
+| `--reset` | 關閉 | 在啟動前刪除並重建內嵌模型儲存庫；在 Provisa 升級後如果啟動報告結構描述不匹配，請使用此選項 |
 | `--data-dir` | `~/.provisa/native` | 儲存內嵌 PostgreSQL 叢集和 DuckDB 擴充快取的目錄 |
+| `--mode` | `every` | 程序模式：`every` 處理請求並執行後台工作；`query` 只處理請求；`coordinator` 只執行後台工作。參見[如何擴展](how-to-scale.md) |
+| `--region` | _（無）_ | 該節點所服務的平台區域。平台宣告了區域時必填；沒有宣告時會被拒絕。透過 `PROVISA_REGION` 設定 |
 
 ### 環境變數 {: #environment-variables }
 
@@ -99,16 +106,18 @@ provisa run [--demo] [--host HOST] [--api-port PORT] [--ui-port PORT]
 | `PROVISA_CONFIG` | 要載入的設定檔；`--demo` 會將其設定為內建示範設定 |
 | `PROVISA_DEMO` | 由 `--demo` 設定為 `1`；將工作階段標記為示範執行 |
 | `PROVISA_DEMO_DIR` | 示範範例數據目錄的路徑；由 `--demo` 設定 |
-| `PROVISA_DUCKDB_EXT_DIR` | 預先準備好的 DuckDB 擴充目錄；如果存在 `provisa-duckdb-ext` 包，會自動從中設定；不存在則 DuckDB 會在首次使用時從網絡下載 |
+| `PROVISA_DUCKDB_EXT_DIR` | 預先準備好的 DuckDB 擴充目錄；首次啟動時由 `python -m provisa.runtime_deps.stage_assets` 填入一次；在原始碼檢出中，不存在表示使用 DuckDB 的每使用者目錄，由 `scripts/stage_duckdb_extensions.py` 填入。執行時不會下載任何內容 |
+| `PROVISA_MODE` | 該節點的程序模式：`every`、`query` 或 `coordinator`。由 `--mode` 自動設定；對於繞過 CLI 的容器或虛擬機啟動，請直接設定它 |
+| `PROVISA_REGION` | 該節點的平台區域。由 `--region` 自動設定；規則與其相同 |
 
 ### 啟動順序 {: #startup-sequence }
 
 1. 平台檢查——如果 Python 不受支援或缺少 pgserver，則以明確的訊息中止。
 2. `--reset`（如果請求）——刪除內嵌 PostgreSQL 叢集；它會在下一步重建。
 3. 示範設定（如果指定 `--demo`）——設定 `PROVISA_CONFIG` 和 `PROVISA_DEMO_DIR`。
-4. 內嵌環境——啟動 PostgreSQL 控制平面，解析其socket URL，並在安裝了
+4. 內嵌環境——啟動 PostgreSQL 模型儲存庫，解析其socket URL，並在安裝了
    `provisa-duckdb-ext` 時預先準備離線 DuckDB 擴充。
-5. 結構描述漂移檢查——掃描即時控制平面以查找缺失的欄位。如果發現任何缺失，
+5. 結構描述漂移檢查——掃描即時模型儲存庫以查找缺失的欄位。如果發現任何缺失，
    會印出 `--reset` 提示並以結束代碼 1 結束。V1 沒有遷移；較新版本中新增的欄位
    需要重設。
 6. 兩個伺服器同時啟動。就緒通知器輪詢 `GET /ready`（而不是 `/health`，因為 `/ready` 端點確認儲存已連線且引擎已預熱），並在其傳回 200 時開啟瀏覽器。
@@ -129,11 +138,20 @@ provisa run --demo
 # Start on non-default ports, no browser
 provisa run --api-port 8080 --ui-port 4000 --no-browser
 
-# Upgrade: reset the control plane first, then start
+# Upgrade: reset the model store first, then start
 provisa run --reset
 
 # Point at an external Trino cluster instead of the embedded DuckDB engine
 TRINO_HOST=trino.internal TRINO_PORT=8080 provisa run
+
+# Run as a query node in a scaled deployment
+provisa run --mode query
+
+# Run as a coordinator node
+provisa run --mode coordinator
+
+# Query node in a regional deployment
+provisa run --mode query --region us-east-1
 ```
 
 ---
@@ -182,7 +200,7 @@ Licensed:     no (no license installed)
 
 ## provisa metadata export
 
-觸發正在執行的伺服器按需發佈中繼資料。該指令向 `POST /admin/syncing/publish` 傳送請求，也就是 Admin 分頁中 **立即發佈** 按鈕呼叫的端點，所以兩條路徑傳送的是同一份完整快照。
+觸發正在執行的伺服器按需發佈中繼資料。該指令向 `POST /admin/syncing/publish` 傳送請求，也就是 Context Sync 頁面上 **Publish now** 所執行的發佈，發送到方向包含匯出的每個項目，所以兩條路徑傳送的是同一份完整快照。
 
 ```
 provisa metadata export [--api URL] [--token TOKEN] [--timeout SECONDS]
@@ -209,6 +227,156 @@ provisa metadata export \
 ```
 
 完整的設定參考見 [中繼資料匯出](metadata-export.md#from-the-command-line)，涵蓋提供者、憑證、`reconcile_cron` 以及快照內容。
+
+---
+
+## provisa api {: #provisa-api }
+
+呼叫正在運行的實例上的任何端點。一個通用指令涵蓋 API 提供的每條路由，無需為每項功能寫程式碼。伺服器的檢查與對任何其他呼叫者一樣適用。
+
+```
+provisa api METHOD PATH [--data BODY] [--api URL] [--token TOKEN] [--timeout SECONDS]
+```
+
+| 參數／旗標 | 說明 |
+| --- | --- |
+| `METHOD` | `GET`、`POST`、`PUT`、`PATCH`、`DELETE` 之一 |
+| `PATH` | 實例上的路徑，包括任何查詢字串；實例的基礎 URL 會加在前面 |
+| `--data` | JSON 請求本文。直接傳入文字，傳入 `@file` 以讀取檔案，或傳入 `@-` 以讀取 stdin |
+| `--api` | 參見[共享選項](#shared-options) |
+| `--token` | Bearer 權杖；預設為 `$PROVISA_API_TOKEN` |
+| `--timeout` | 預設 30 秒 |
+
+標準輸出是逐位元組的回應本文，成功和被拒絕時皆然，因此可以讀到拒絕的錯誤代碼。除非是錯誤，否則不會回顯 HTTP 狀態；錯誤時會把 `HTTP <status>` 印到標準錯誤。
+
+| 結束代碼 | 含義 |
+| --- | --- |
+| 0 | 實例以成功狀態回應 |
+| 1 | 實例以錯誤狀態回應，或無法連到 |
+| 2 | 用法錯誤；沒有進行任何呼叫 |
+
+```bash
+# Read the acting org's settings
+provisa api GET /admin/settings \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Apply a config update from a file
+provisa api PUT /admin/config \
+  --data @./config/provisa.yaml \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# Trigger a metadata publish and pipe the JSON response through jq
+provisa api POST /admin/syncing/publish \
+  --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN" | jq .
+```
+
+---
+
+## provisa query {: #provisa-query }
+
+把任何語言的陳述式送到正在運行的實例並讀取答案。它經由用戶端所用的同一個前門，所以角色的權利、資料列規則、遮罩和拒絕都由伺服器決定。
+
+沒有互動模式。SQL 請透過 pgwire 使用 psql，Cypher 請透過 Bolt 使用 cypher-shell。
+
+```
+provisa query LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+              --role ROLE [--org ORG] [--expect-refused CODE]
+              [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+| 參數／旗標 | 說明 |
+| --- | --- |
+| `LANGUAGE` | `sql`、`graphql`、`cypher`、`sparql`、`grpc`、`rest`、`mcp` 之一 |
+| `STATEMENT` | 陳述式文字（`sql`、`graphql`、`cypher`、`sparql`）、gRPC 類型名稱（`grpc`）、路徑和查詢字串（`rest`），或工具名稱（`mcp`）。傳入 `-` 以從 stdin 讀取 |
+| `--file` | 改為從這個檔案讀取陳述式 |
+| `--arguments` | 一個 JSON 物件：GraphQL 變數、Cypher 參數、gRPC 請求本文，或 MCP 工具引數 |
+| `--role` | 必填。陳述式所用的角色；設定 `X-Provisa-Role` |
+| `--org` | 組織；設定 `X-Org-Provisa` |
+| `--expect-refused CODE` | 只有當陳述式以這個確切的錯誤代碼被拒絕時，才以 0 結束 |
+| `--api` | 參見[共享選項](#shared-options) |
+| `--token` | Bearer 權杖；預設為 `$PROVISA_API_TOKEN` |
+| `--mcp-url` | MCP 端點；預設為 `$PROVISA_MCP_URL` |
+| `--timeout` | 預設 300 秒 |
+
+標準輸出是一份 JSON 文件，鍵已排序。標準錯誤帶有狀態行（`refused: <code>: <detail>` 或 `failed: <code>: <detail>`）。
+
+| 結束代碼 | 含義 |
+| --- | --- |
+| 0 | 已回應，或以 `--expect-refused` 指名的代碼被拒絕 |
+| 1 | 被拒絕：實例拒絕了該陳述式（HTTP 4xx） |
+| 2 | 用法錯誤 |
+| 3 | 未滿足 `--expect-refused`：陳述式已被回應，或以另一個代碼被拒絕 |
+| 4 | 失敗：無法連到實例，或實例回應 5xx |
+
+`--expect-refused` 請一律傳入完整的錯誤代碼，絕不要只傳部分。有拼寫錯誤的陳述式同樣會被拒絕，而只傳部分代碼的斷言會因此通過。
+
+```bash
+# Run a SQL query as the analyst role
+provisa query sql "SELECT id, name FROM customers LIMIT 5" \
+  --role analyst --api "$PROVISA_API_URL" --token "$PROVISA_API_TOKEN"
+
+# GraphQL query with variables
+provisa query graphql 'query GetOrders($limit: Int) { orders(limit: {value: $limit}) { id } }' \
+  --arguments '{"limit": 10}' \
+  --role analyst
+
+# Cypher query from a file
+provisa query cypher --file queries/find_account.cypher \
+  --arguments '{"id": "acct_42"}' \
+  --role analyst
+
+# Assert that a restricted role is refused on a column it cannot see
+provisa query sql "SELECT ssn FROM customers LIMIT 1" \
+  --role viewer \
+  --expect-refused governance.column_not_visible
+
+# MCP tool call
+provisa query mcp list_tables \
+  --role analyst --mcp-url "$PROVISA_MCP_URL"
+```
+
+---
+
+## provisa explain {: #provisa-explain }
+
+顯示任何語言的陳述式所產生的 SQL。`query` 的所有旗標都適用；伺服器執行每個編譯和治理步驟，然後傳回計劃而不是執行它。
+
+```
+provisa explain LANGUAGE [STATEMENT] [--file FILE] [--arguments JSON]
+                --role ROLE [--org ORG]
+                [--analyze] [--expect-refused CODE]
+                [--api URL] [--token TOKEN] [--mcp-url URL] [--timeout SECONDS]
+```
+
+`--analyze` 旗標會執行陳述式，並在計劃之外報告真實的計時。沒有它時，不會執行任何內容。
+
+標準輸出是一份 JSON 文件，包含：
+
+| 鍵 | 內容 |
+| --- | --- |
+| `semantic` | 編譯器剖析後的陳述式，檢視已展開 |
+| `governed` | 套用治理規則之後的陳述式 |
+| `optimized` | 最佳化器處理之後的陳述式，連同被觸發的規則 |
+| `route` | 由哪個引擎執行，以及原因 |
+| `native` | 以目標引擎 SQL 方言寫成的陳述式 |
+| `engine_plan` | 引擎自己的查詢計劃（如有） |
+| `timings` | 真實的執行計時（僅限 `--analyze`） |
+
+角色不得執行的陳述式，會印出拒絕訊息並以 1 結束。
+
+結束代碼與 `provisa query` 相同。
+
+```bash
+# See the SQL an analyst's GraphQL query becomes
+provisa explain graphql \
+  'query { orders { id customer { name } } }' \
+  --role analyst
+
+# Check what SQL a Cypher path produces, then run it and time it
+provisa explain cypher \
+  "MATCH (c:Customer)-[:PLACED]->(o:Order) RETURN c.name, count(o)" \
+  --role analyst --analyze
+```
 
 ---
 
@@ -499,10 +667,17 @@ Maintenance notice: ON
 |---|---|
 | `provisa run` | 啟動內嵌 API + UI |
 | `provisa run --demo` | 使用 pet-store / shelter 範例數據啟動 |
-| `provisa run --reset` | 在啟動前重建控制平面 |
+| `provisa run --reset` | 在啟動前重建模型儲存庫 |
+| `provisa run --mode query` | 以僅處理查詢的節點啟動（擴展部署） |
+| `provisa run --mode coordinator` | 以僅執行後台工作的節點啟動（擴展部署） |
+| `provisa run --mode query --region REGION` | 在指定區域中以查詢節點啟動 |
 | `provisa license apply <file>` | 離線安裝授權檔案 |
 | `provisa license status` | 顯示機器 ID 及試用/授權狀態 |
 | `provisa metadata export` | 按需發佈中繼資料快照 |
+| `provisa api METHOD PATH` | 呼叫正在運行的實例上的任何端點 |
+| `provisa query LANG STATEMENT --role ROLE` | 像用戶端那樣執行陳述式 |
+| `provisa explain LANG STATEMENT --role ROLE` | 顯示陳述式所產生的 SQL |
+| `provisa explain LANG STATEMENT --role ROLE --analyze` | 顯示計劃並計時 |
 | `provisa env list --org ORG` | 列出組織的環境及其建構 |
 | `provisa env show --org ORG --env ENV` | 顯示一個環境 |
 | `provisa env create --org ORG --env ENV --data-mode MODE` | 從另一個環境建立環境 |
@@ -524,3 +699,4 @@ Maintenance notice: ON
 - [環境](environments.md) —— 環境模型、受保護環境、部署審批生命週期
 - [中繼資料匯出](metadata-export.md) —— 目錄提供者、設定，以及快照包含的內容
 - [部署](deployment.md) —— 容器層級和雲端部署
+- [如何擴展](how-to-scale.md) —— 程序模式、查詢節點、協調器和區域
