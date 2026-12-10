@@ -858,7 +858,10 @@
       "impact_action": "There is no preview for that action.",
       "impact_table_required": "Binding names a table, or one of its columns.",
       "name_taken": "A term named '{{name}}' already exists in domain {{domain}}. Choose another name, or put the term in another domain.",
-      "name_taken_unscoped": "A term named '{{name}}' already exists with no domain, so it reaches every domain. Choose another name."
+      "name_taken_unscoped": "A term named '{{name}}' already exists with no domain, so it reaches every domain. Choose another name.",
+      "column_covered": "Column {{column}} already grounds a term, so no draft is made from its description.",
+      "column_excluded": "Column {{column}} is tagged technical or not modeled, so it holds no term.",
+      "column_undescribed": "Column {{column}} has no description to draft a term from."
     },
     "table": {
       "requires_parameters": "The table {{table}} cannot be counted or profiled: it requires {{parameters}}. Give each a value to read its rows."

@@ -80,6 +80,8 @@
     "coverageUncoveredDescribed": "לא מכוסות, מתוארות",
     "coverageUncoveredUndescribed": "לא מכוסות, ללא תיאור",
     "coverageDescribed": "מתוארת",
-    "coverageUndescribed": "ללא תיאור"
+    "coverageUndescribed": "ללא תיאור",
+    "coverageDraftTerm": "טיוטת מונח",
+    "coverageDrafted": "נוצרה טיוטה '{{name}}' מתיאור העמודה. אשר אותה בדף אונטולוגיה."
   }
 }

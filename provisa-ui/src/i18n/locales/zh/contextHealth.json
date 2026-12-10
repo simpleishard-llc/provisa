@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "未覆盖，已描述",
     "coverageUncoveredUndescribed": "未覆盖，未描述",
     "coverageDescribed": "已描述",
-    "coverageUndescribed": "未描述"
+    "coverageUndescribed": "未描述",
+    "coverageDraftTerm": "起草术语",
+    "coverageDrafted": "已根据列描述起草“{{name}}”。请在本体页面确认。"
   }
 }

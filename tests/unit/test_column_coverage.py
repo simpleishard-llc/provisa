@@ -291,3 +291,104 @@ def test_the_not_modeled_rows_never_reach_an_uncovered_list():
         ColumnCoverage(1, "s.p.t", "d", "c", "uncovered", True),
     ]
     assert tally(rows) == Coverage(1, 0, 1, 1, 0)
+
+
+# ---------------------------------------------------------------------------
+# A described uncovered column offered as a draft property term (REQ-1387, amended 2026-12-07)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_described_uncovered_column_drafts_a_property_term_from_its_description(
+    control_plane,
+):
+    from provisa.core.column_coverage import column_coverage
+
+    async with _conn(control_plane) as conn:
+        table_id = await _orders(conn)
+        drafted = await glossary_repo.draft_term_from_description(conn, table_id, "remarks")
+        term = await glossary_repo.get_term_by_ref(conn, table_id, "remarks")
+        rows = await column_coverage(conn)
+    assert term is not None
+    assert term["id"] == drafted["id"]
+    assert term["name"] == drafted["name"]
+    # Its definition is the column's description, and it is left a draft for the steward.
+    assert term["definition"] == _DESCRIBED["remarks"]
+    assert term["status"] == "draft"
+    states = {r.column: r.state for r in rows if r.table_id == table_id}
+    assert states["remarks"] == "provisional"
+
+
+@pytest.mark.asyncio
+async def test_an_undescribed_uncovered_column_drafts_no_term(control_plane):
+    async with _conn(control_plane) as conn:
+        table_id = await _orders(conn)
+        with pytest.raises(glossary_repo.ColumnNotDraftable) as refused:
+            await glossary_repo.draft_term_from_description(conn, table_id, "misc")
+        assert await glossary_repo.get_term_by_ref(conn, table_id, "misc") is None
+    assert refused.value.code == "glossary.column_undescribed"
+
+
+@pytest.mark.asyncio
+async def test_a_column_already_grounding_a_term_drafts_no_other(control_plane):
+    async with _conn(control_plane) as conn:
+        table_id = await _orders(conn)
+        held = await _term_id(conn, table_id, "total")
+        with pytest.raises(glossary_repo.ColumnNotDraftable) as refused:
+            await glossary_repo.draft_term_from_description(conn, table_id, "total")
+        assert await _term_id(conn, table_id, "total") == held
+    assert refused.value.code == "glossary.column_covered"
+
+
+@pytest.mark.asyncio
+async def test_a_not_modeled_column_drafts_no_term(control_plane):
+    async with _conn(control_plane) as conn:
+        table_id = await _orders(conn)
+        with pytest.raises(glossary_repo.ColumnNotDraftable) as refused:
+            await glossary_repo.draft_term_from_description(conn, table_id, "notes")
+    assert refused.value.code == "glossary.column_excluded"
+
+
+@pytest.mark.asyncio
+async def test_context_health_drafts_the_term_in_one_action(control_plane, monkeypatch):
+    from unittest.mock import AsyncMock
+
+    from provisa.api.admin import glossary_router
+
+    serve_every_column(monkeypatch)
+    async with _conn(control_plane) as conn:
+        table_id = await _orders(conn)
+    db = control_plane.org()
+
+    async def _pool():
+        return db
+
+    async def _notify(org_id: str, reason: str) -> None:
+        return None
+
+    for router in (glossary_router, context_views_router):
+        monkeypatch.setattr(router, "_pool", _pool)
+        monkeypatch.setattr(router, "require_active_org_id", lambda request: "acme")
+    monkeypatch.setattr(glossary_router, "_notify", _notify)
+    monkeypatch.setattr("provisa.api.admin.reference_library_router.embed_terms", AsyncMock())
+    monkeypatch.setattr(glossary_router, "_require_glossary_rw", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_authority", lambda request: None)
+    monkeypatch.setattr(glossary_router, "_is_org_curator", lambda request: True)
+    monkeypatch.setattr(context_views_router, "_require_glossary_read", lambda request: None)
+
+    async def _json():
+        return {"table_id": table_id, "column_name": "remarks"}
+
+    request = cast(Any, types.SimpleNamespace(state=_REQUEST.state, json=_json))
+    try:
+        drafted = await glossary_router.draft_term_from_description(request)
+        read = await context_views_router.column_coverage_in_context(_REQUEST, domains=["d"])
+        assert read["counts"]["provisional"] == 2
+        assert read["counts"]["uncoveredDescribed"] == 0
+        assert [c["column"] for c in read["uncovered"]] == ["misc"]
+        async with db.acquire() as conn:
+            term = await glossary_repo.get_term_by_ref(conn, table_id, "remarks")
+        assert term is not None and term["id"] == drafted["id"]
+        assert term["status"] == "draft"
+    finally:
+        await db.close()

@@ -858,7 +858,10 @@
       "impact_action": "Non esiste un'anteprima per questa azione.",
       "impact_table_required": "Un collegamento nomina una tabella o una delle sue colonne.",
       "name_taken": "Esiste già un termine chiamato '{{name}}' nel dominio {{domain}}. Scegli un altro nome oppure inserisci il termine in un altro dominio.",
-      "name_taken_unscoped": "Esiste già un termine chiamato '{{name}}' senza dominio, quindi raggiunge ogni dominio. Scegli un altro nome."
+      "name_taken_unscoped": "Esiste già un termine chiamato '{{name}}' senza dominio, quindi raggiunge ogni dominio. Scegli un altro nome.",
+      "column_covered": "La colonna {{column}} ancora già un termine, quindi dalla sua descrizione non si crea alcuna bozza.",
+      "column_excluded": "La colonna {{column}} è etichettata come tecnica o non modellata, quindi non ha alcun termine.",
+      "column_undescribed": "La colonna {{column}} non ha una descrizione da cui creare la bozza di un termine."
     },
     "table": {
       "requires_parameters": "La tabella {{table}} non può essere contata né profilata: richiede {{parameters}}. Assegna un valore a ciascuno per leggerne le righe."

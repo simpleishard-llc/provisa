@@ -858,7 +858,10 @@
       "impact_action": "Aucun aperçu n'existe pour cette action.",
       "impact_table_required": "Une liaison nomme une table, ou l'une de ses colonnes.",
       "name_taken": "Un terme nommé '{{name}}' existe déjà dans le domaine {{domain}}. Choisissez un autre nom ou placez le terme dans un autre domaine.",
-      "name_taken_unscoped": "Un terme nommé '{{name}}' existe déjà sans domaine et couvre donc tous les domaines. Choisissez un autre nom."
+      "name_taken_unscoped": "Un terme nommé '{{name}}' existe déjà sans domaine et couvre donc tous les domaines. Choisissez un autre nom.",
+      "column_covered": "La colonne {{column}} ancre déjà un terme : aucun brouillon n'est créé à partir de sa description.",
+      "column_excluded": "La colonne {{column}} est étiquetée technique ou non modélisée : elle n'a pas de terme.",
+      "column_undescribed": "La colonne {{column}} n'a pas de description à partir de laquelle rédiger un terme."
     },
     "table": {
       "requires_parameters": "La table {{table}} ne peut être ni comptée ni profilée : elle exige {{parameters}}. Donnez une valeur à chacun pour lire ses lignes."

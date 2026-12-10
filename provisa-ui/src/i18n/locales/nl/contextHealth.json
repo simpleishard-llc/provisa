@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "Niet gedekt, beschreven",
     "coverageUncoveredUndescribed": "Niet gedekt, onbeschreven",
     "coverageDescribed": "beschreven",
-    "coverageUndescribed": "onbeschreven"
+    "coverageUndescribed": "onbeschreven",
+    "coverageDraftTerm": "Conceptterm maken",
+    "coverageDrafted": "'{{name}}' opgesteld uit de beschrijving van de kolom. Bevestig het op de pagina Ontologie."
   }
 }

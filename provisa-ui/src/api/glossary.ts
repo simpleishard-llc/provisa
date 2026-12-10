@@ -463,6 +463,21 @@ export async function moveGlossaryRef(
   return (await res.json()) as { source_term_removed: boolean };
 }
 
+/** REQ-1387 (amended 2026-12-07, COVERAGE STATES): ground a described, uncovered column in a new
+ * draft Property term whose definition is the column's description, for a steward to confirm. */
+export async function draftTermFromDescription(body: {
+  table_id: number;
+  column_name: string;
+}): Promise<{ id: number; name: string }> {
+  const res = await fetch(`${API_BASE}/admin/glossary/refs/draft-from-description`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await mutationError(res, "draftTermFromDescription");
+  return (await res.json()) as { id: number; name: string };
+}
+
 export async function addGlossaryEdge(
   termId: number,
   toTermId: number,

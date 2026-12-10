@@ -80,6 +80,8 @@
     "coverageUncoveredDescribed": "Non couvertes, décrites",
     "coverageUncoveredUndescribed": "Non couvertes, non décrites",
     "coverageDescribed": "décrite",
-    "coverageUndescribed": "non décrite"
+    "coverageUndescribed": "non décrite",
+    "coverageDraftTerm": "Rédiger un terme",
+    "coverageDrafted": "« {{name}} » rédigé à partir de la description de la colonne. Confirmez-le sur la page Ontologie."
   }
 }

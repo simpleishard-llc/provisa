@@ -75,6 +75,8 @@
     "coverageUncoveredDescribed": "Nicht abgedeckt, beschrieben",
     "coverageUncoveredUndescribed": "Nicht abgedeckt, unbeschrieben",
     "coverageDescribed": "beschrieben",
-    "coverageUndescribed": "unbeschrieben"
+    "coverageUndescribed": "unbeschrieben",
+    "coverageDraftTerm": "Begriff entwerfen",
+    "coverageDrafted": "'{{name}}' aus der Beschreibung der Spalte entworfen. Bestätigen Sie ihn auf der Seite Ontologie."
   }
 }

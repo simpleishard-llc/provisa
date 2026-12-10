@@ -858,7 +858,10 @@
       "impact_action": "该操作没有预览。",
       "impact_table_required": "绑定指定一张表或其中的一列。",
       "name_taken": "域 {{domain}} 中已存在名为“{{name}}”的术语。请选择其他名称，或将该术语放入其他域。",
-      "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。"
+      "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。",
+      "column_covered": "列 {{column}} 已关联到一个术语，因此不会根据其描述创建草稿。",
+      "column_excluded": "列 {{column}} 被标记为技术或不建模，因此不拥有术语。",
+      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。"
     },
     "table": {
       "requires_parameters": "无法对表 {{table}} 计数或生成概要：它需要 {{parameters}}。请为每个参数提供值以读取其行。"

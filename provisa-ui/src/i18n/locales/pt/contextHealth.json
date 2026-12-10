@@ -80,6 +80,8 @@
     "coverageUncoveredDescribed": "Não cobertas, descritas",
     "coverageUncoveredUndescribed": "Não cobertas, sem descrição",
     "coverageDescribed": "descrita",
-    "coverageUndescribed": "sem descrição"
+    "coverageUndescribed": "sem descrição",
+    "coverageDraftTerm": "Rascunhar termo",
+    "coverageDrafted": "Rascunho '{{name}}' criado a partir da descrição da coluna. Confirme-o na página Ontologia."
   }
 }

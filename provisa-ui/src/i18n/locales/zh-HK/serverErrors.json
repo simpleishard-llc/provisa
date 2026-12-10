@@ -858,7 +858,10 @@
       "impact_action": "此操作沒有預覽。",
       "impact_table_required": "綁定指定一張表或其中的一欄。",
       "name_taken": "網域 {{domain}} 中已存在名為「{{name}}」的術語。請選擇其他名稱，或將該術語放入其他網域。",
-      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。"
+      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。",
+      "column_covered": "欄位 {{column}} 已關聯到一個詞彙，因此不會根據其描述建立草稿。",
+      "column_excluded": "欄位 {{column}} 被標記為技術或不建模，因此不擁有詞彙。",
+      "column_undescribed": "欄位 {{column}} 沒有可用於起草詞彙的描述。"
     },
     "table": {
       "requires_parameters": "無法對資料表 {{table}} 計數或產生概要：它需要 {{parameters}}。請為每個參數提供值以讀取其資料列。"

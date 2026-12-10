@@ -858,7 +858,10 @@
       "impact_action": "Não há pré-visualização para essa ação.",
       "impact_table_required": "Uma vinculação nomeia uma tabela ou uma das suas colunas.",
       "name_taken": "Já existe um termo chamado '{{name}}' no domínio {{domain}}. Escolha outro nome ou coloque o termo em outro domínio.",
-      "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome."
+      "name_taken_unscoped": "Já existe um termo chamado '{{name}}' sem domínio, portanto ele alcança todos os domínios. Escolha outro nome.",
+      "column_covered": "A coluna {{column}} já ancora um termo, portanto nenhum rascunho é criado a partir da sua descrição.",
+      "column_excluded": "A coluna {{column}} está marcada como técnica ou não modelada, portanto não tem termo.",
+      "column_undescribed": "A coluna {{column}} não tem descrição a partir da qual rascunhar um termo."
     },
     "table": {
       "requires_parameters": "A tabela {{table}} não pode ser contada nem perfilada: exige {{parameters}}. Dê um valor a cada um para ler as suas linhas."
