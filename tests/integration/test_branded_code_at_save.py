@@ -92,7 +92,7 @@ def _github_answer() -> dict:
         "nodes": [{"title": "First issue", "number": 1}],
         "pageInfo": {"hasNextPage": False, "endCursor": None},
     }
-    return {"viewer": {"login": "octocat"}, "repository": {"issues": page}}
+    return {"viewer": {"login": "octocat", "issues": page}}
 
 
 async def _gql(client, query: str) -> dict:
@@ -155,7 +155,9 @@ async def test_a_github_save_records_its_code_and_its_first_table_leaves_the_sta
             client,
             f'mutation {{ registerTable(input: {{ sourceId: "{_GITHUB_SOURCE}", '
             f'domainId: "{_DOMAIN}", schemaName: "graphql", '
-            'tableName: "gh__repository_issues", columns: [] }) '
+            # A plain list: the code serves it as a table (a read with required arguments is
+            # an operation on such a table, registered after it).
+            'tableName: "gh__viewer_issues", columns: [] }) '
             "{ success message code } }",
         )
     )["registerTable"]
