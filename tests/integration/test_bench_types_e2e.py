@@ -23,7 +23,7 @@ them, a value not graded, a value no product could return that the database gave
 VMs, never the maintainer's local-dev instance.
 """
 
-# Requirements: REQ-2396
+# Requirements: REQ-2396, REQ-2171
 
 from __future__ import annotations
 
@@ -262,6 +262,12 @@ def test_a_plain_value_is_exact_on_every_product(
         # a date Python's calendar cannot hold is PostgreSQL's text of it
         ("ty_datetime", "c_date", "bc"),
         ("ty_datetime", "c_date", "year_10000"),
+        # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
+        # table is not inlined onto DuckDB, which would hold it as a double, but read direct
+        ("ty_number", "c_numeric", "full_precision"),
+        ("ty_number", "c_numeric", "tiny"),
+        ("ty_number", "c_numeric", "trailing_zero"),
+        ("ty_number", "c_numeric", "huge"),
     ],
 )
 def test_a_value_past_pythons_types_is_exact_on_provisa(
