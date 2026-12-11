@@ -31,7 +31,8 @@ from provisa.federation.runtime import EngineRuntime
 def iso_org():
     """Register a fake isolated-engine org runtime; tear it down after."""
     org_id = "isotest"
-    rt = OrgRuntime(org_id=org_id)
+    # REQ-2284: a built runtime always has its tier read from the registry (None: no tier set).
+    rt = OrgRuntime(org_id=org_id, tier=None, tier_read=True)
     rt.isolated_engine = True
     rt.federation_engine = EngineRuntime(build_duckdb_engine(), state)
     state.org_registry.set(org_id, rt)

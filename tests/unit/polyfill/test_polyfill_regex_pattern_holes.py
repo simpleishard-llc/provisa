@@ -17,7 +17,9 @@ The fixture holds each statement's answer on ClickHouse, Trino and DuckDB as tra
 that is no literal, the bound checks, the replacement's parts, substring and SIMILAR TO, each with a
 quote or a backslash in the pattern or the replacement. One ClickHouse answer is re-recorded for a
 later change, not this one: lower() there is the bounded fold (REQ-2236, amended 2026-12-05,
-CASE FOLDING ON CLICKHOUSE; clickhouse_case_fold), translateUTF8 where 19c2b96ca8 wrote LOWER."""
+CASE FOLDING ON CLICKHOUSE; clickhouse_case_fold), translateUTF8 where 19c2b96ca8 wrote LOWER. Two answers are re-recorded for SIMILAR TO on DuckDB and
+Trino (REQ-2236): 19c2b96ca8 passed the statement through, where the engine's own SIMILAR TO reads
+its % as a character; the anchored RE2 form of PostgreSQL's ARE is the correct answer."""
 
 # Requirements: REQ-913, REQ-2236
 

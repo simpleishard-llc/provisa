@@ -51,7 +51,7 @@
   "SELECT regexp_substr(x, 'x*''') FROM t": "SELECT PROVISA_REGEXP_SUBSTR(x, 'x*''', 1, 1, '', 0) AS regexp_substr FROM t",
   "SELECT substring(x from '(a)''?b') FROM t": "SELECT CASE WHEN '(a)''?b' IS NULL THEN CAST(NULL AS TEXT) ELSE SUBSTRING(x, GREATEST('(a)''?b', 1)) END AS substr FROM t",
   "SELECT substring(x from 'a|ab') FROM t": "SELECT CASE WHEN 'a|ab' IS NULL THEN CAST(NULL AS TEXT) ELSE SUBSTRING(x, GREATEST('a|ab', 1)) END AS substr FROM t",
-  "SELECT x SIMILAR TO '%''b%' FROM t": "SELECT x SIMILAR TO '%''b%' FROM t",
+  "SELECT x SIMILAR TO '%''b%' FROM t": "SELECT REGEXP_MATCHES(x, '(?s:\\A(?:.*\\x{27}b.*)\\z)') AS \"?column?\" FROM t",
   "SELECT x ~ y FROM t": "SELECT REGEXP_MATCHES(x, y) FROM t",
   "SELECT x ~* y FROM t": "SELECT REGEXP_MATCHES(x, y, 'i') FROM t"
  },
@@ -79,7 +79,7 @@
   "SELECT regexp_substr(x, 'x*''') FROM t": "SELECT REGEXP_EXTRACT(x, 'x*''') AS regexp_substr FROM t",
   "SELECT substring(x from '(a)''?b') FROM t": "ERR FunctionRefused: substring() has no form on trino",
   "SELECT substring(x from 'a|ab') FROM t": "ERR FunctionRefused: substring() has no form on trino",
-  "SELECT x SIMILAR TO '%''b%' FROM t": "SELECT x SIMILAR TO '%''b%' FROM t",
+  "SELECT x SIMILAR TO '%''b%' FROM t": "SELECT REGEXP_LIKE(x, '(?s:\\A(?:.*\\x{27}b.*)\\z)') AS \"?column?\" FROM t",
   "SELECT x ~ y FROM t": "SELECT REGEXP_LIKE(x, y) FROM t",
   "SELECT x ~* y FROM t": "SELECT REGEXP_LIKE(x, '(?i)' || y) FROM t"
  }
