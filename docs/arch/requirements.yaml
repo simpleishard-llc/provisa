@@ -93121,7 +93121,13 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
 
     And GraphQL types ip as IPAddress
 
-    And a SQL filter ip = ''10.0.0.1'' compares it as text'
+    And a SQL filter ip = ''10.0.0.1'' compares it as text (Amended 2026-12-11, lead decisions on the recommended options: a float''s NaN, Infinity and
+    -Infinity are written on every JSON surface, GraphQL Float included, as the strings PostgreSQL''s output gives, never
+    as null, and every surface writes them alike; finite floats are written in PostgreSQL''s float4out and float8out form.
+    Money stays its number and interval, timetz and timestamp stay ISO 8601 (REQ-1908), by design. An array keeps
+    its list form; a non-default lower bound is not carried. A hot table is not inlined onto an engine that cannot
+    hold its column types exactly (unsized numeric, money, interval, bounded arrays, float specials); it is read
+    direct instead.)'
 - id: REQ-2172
   status: complete
   since: 2026-10
