@@ -48,6 +48,7 @@ from provisa.cypher.sql_to_cypher import semantic_sql_to_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.sparql_query.export import ir_to_sparql
 from provisa.sparql_query.vocabulary import Grounding, build_vocabulary
+from tests.unit.label_map_stand_in import stand_in_label_map
 
 BASE = "https://data.example.com"
 
@@ -636,9 +637,7 @@ async def convert(monkeypatch, model):
         "provisa.api.data.endpoint_convert.role_surface",
         lambda _state, role: surface if role == "org_admin" else None,
     )
-    monkeypatch.setattr(
-        "provisa.api.rest.cypher_exec._build_label_map", lambda _ctx, _role, _state: model.lm
-    )
+    stand_in_label_map(monkeypatch, lambda _ctx, _role, _state: model.lm)
     types = {("Orders", "id"): "INTEGER", ("Orders", "region"): "VARCHAR"}
 
     async def vocabulary(_state, _role, _ctx, lm):
