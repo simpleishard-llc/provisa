@@ -193,6 +193,133 @@ functions:
       exclude: true
     sparql:
       exclude: true
+# REQ-2402: the graph walks, bound where a language has no path form of its own. Cypher and Bolt
+# have shortestPath natively, so each excludes its Cypher command binding; SPARQL has no command
+# call yet (each excludes it until it does).
+- name: provisa.shortest_path
+  description: 'The shortest path from one node to another (each a label and a key), read as the
+    caller over the relationships named (comma-separated; empty for any) in direction out, in or
+    both, within max_hops (null: the graph depth limit); every shortest path when all_shortest.
+    One row per step: path, step, label, key and the relationship followed into it. No path, no
+    rows.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: shortest_path
+  returns: ''
+  binding:
+    callable: provisa.shortest_path
+  arguments:
+  - name: start_label
+    type: text
+  - name: start_key
+    type: text
+  - name: end_label
+    type: text
+  - name: end_key
+    type: text
+  - name: relationships
+    type: text
+    default: ''
+  - name: direction
+    type: text
+    default: both
+  - name: max_hops
+    type: integer
+    default: null
+  - name: all_shortest
+    type: boolean
+    default: false
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_shortest_path
+    cypher:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.neighbors
+  description: 'Every node within hops of one node (a label and a key), read as the caller over the
+    relationships named (comma-separated; empty for any) in direction out, in or both. One row per
+    node reached: hops (the fewest), label, key and the relationship that reached it.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: neighbors
+  returns: ''
+  binding:
+    callable: provisa.neighbors
+  arguments:
+  - name: label
+    type: text
+  - name: key
+    type: text
+  - name: relationships
+    type: text
+    default: ''
+  - name: direction
+    type: text
+    default: both
+  - name: hops
+    type: integer
+    default: 1
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_neighbors
+    cypher:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
+- name: provisa.paths
+  description: 'Every path from one node to another (each a label and a key) of at most max_hops,
+    read as the caller over the relationships named (comma-separated; empty for any) in direction
+    out, in or both. One row per step: path, step, label, key and the relationship followed into
+    it.'
+  domain_id: meta
+  kind: query
+  impl_kind: builtin
+  source_id: ''
+  function_name: paths
+  returns: ''
+  binding:
+    callable: provisa.paths
+  arguments:
+  - name: start_label
+    type: text
+  - name: start_key
+    type: text
+  - name: end_label
+    type: text
+  - name: end_key
+    type: text
+  - name: max_hops
+    type: integer
+  - name: relationships
+    type: text
+    default: ''
+  - name: direction
+    type: text
+    default: both
+  visible_to:
+  - viewer
+  language_bindings:
+    graphql:
+      name: provisa_paths
+    cypher:
+      exclude: true
+    mcp:
+      exclude: true
+    sparql:
+      exclude: true
 - name: provisa.describe
   description: 'Per-column statistics of the result of sql, read as the caller: count, missing,
     distinct, mean, sd, min and max over every row; quantiles and most frequent values over the

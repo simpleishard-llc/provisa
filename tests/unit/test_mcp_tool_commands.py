@@ -42,6 +42,9 @@ _DATA_CHANGES = {
     "reset_environment_mutations": "environment_reset_mutations",
 }
 
+#: The graph walks (REQ-2402): bound everywhere but Cypher and Bolt, which walk natively.
+_GRAPH_WALKS = {"shortest_path", "neighbors", "paths"}
+
 
 def _every_tool() -> set[str]:
     from provisa.api.mcp.chat import _CLIENT_TOOLS, _TOOLS, _WEB_TOOLS
@@ -88,7 +91,8 @@ class TestParity:
             # the MCP tool is its MCP face; every other protocol offers it
             assert binding_name(fn, "mcp") is None
             assert binding_name(fn, "sql") == command
-            assert binding_name(fn, "cypher") == command
+            # REQ-2402: a graph walk is not bound on Cypher, which has shortestPath natively
+            assert binding_name(fn, "cypher") == (None if tool in _GRAPH_WALKS else command)
             assert binding_name(fn, "graphql") == f"provisa_{name}"
 
     def test_each_converted_tool_only_calls_its_command(self):

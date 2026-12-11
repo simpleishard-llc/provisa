@@ -819,7 +819,11 @@ class PathFunctionsMixin:  # REQ-345, REQ-348, REQ-349, REQ-350, REQ-351
     @staticmethod
     def _reached_identity(free_end: _FreeEnd, walk: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """The identity (``label|key``) of the node the walk's row reached: its traversal type
-        read as its label, then its key text. ``walk``: the alias the walk is joined under."""
+        read as its label, then its key text. ``walk``: the alias the walk is joined under. A walk
+        no relationship can take reaches no label: its identity is NULL, matching no node (REQ-603,
+        a walk that reaches nothing has no path), never a CASE with no branch, which is no SQL."""
+        if not free_end.types:
+            return exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR"))
         label = exp.Case(
             this=exp.Column(this=exp.Identifier(this="cur_type"), table=exp.Identifier(this=walk)),
             ifs=[

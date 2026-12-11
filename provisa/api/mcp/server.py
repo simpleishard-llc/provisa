@@ -959,6 +959,94 @@ def build_mcp_server(state: Any):
         )
 
     @_tool
+    async def shortest_path(
+        start_label: str,
+        start_key: str,
+        end_label: str,
+        end_key: str,
+        relationships: str = "",
+        direction: str = "both",
+        max_hops: int | None = None,
+        all_shortest: bool = False,
+        role: str | None = None,
+    ) -> list[dict]:
+        """The shortest path between two nodes (label from cypher_field_names, key its id),
+        one row per step: path, step, label, key, relationship. relationships: comma-separated
+        types, empty for any; direction: out, in or both."""
+        # REQ-2402: the system command provisa.shortest_path, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "shortest_path",
+            {
+                "start_label": start_label,
+                "start_key": start_key,
+                "end_label": end_label,
+                "end_key": end_key,
+                "relationships": relationships,
+                "direction": direction,
+                "max_hops": max_hops,
+                "all_shortest": all_shortest,
+            },
+        )
+
+    @_tool
+    async def neighbors(
+        label: str,
+        key: str,
+        relationships: str = "",
+        direction: str = "both",
+        hops: int = 1,
+        role: str | None = None,
+    ) -> list[dict]:
+        """Every node within hops of a node, one row each: hops, label, key and the relationship
+        that reached it. relationships: comma-separated types, empty for any; direction: out, in
+        or both."""
+        # REQ-2402: the system command provisa.neighbors, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "neighbors",
+            {
+                "label": label,
+                "key": key,
+                "relationships": relationships,
+                "direction": direction,
+                "hops": hops,
+            },
+        )
+
+    @_tool
+    async def paths(
+        start_label: str,
+        start_key: str,
+        end_label: str,
+        end_key: str,
+        max_hops: int,
+        relationships: str = "",
+        direction: str = "both",
+        role: str | None = None,
+    ) -> list[dict]:
+        """Every path of at most max_hops between two nodes, one row per step: path, step, label,
+        key, relationship. relationships: comma-separated types, empty for any; direction: out,
+        in or both."""
+        # REQ-2402: the system command provisa.paths, called as the caller.
+        return await tool_commands.call(
+            state,
+            _role(role),
+            "paths",
+            {
+                "start_label": start_label,
+                "start_key": start_key,
+                "end_label": end_label,
+                "end_key": end_key,
+                "max_hops": max_hops,
+                "relationships": relationships,
+                "direction": direction,
+            },
+        )
+
+    @_tool
     async def run_cypher(
         cypher: str, params: dict | None = None, limit: int | None = None, role: str | None = None
     ) -> dict:

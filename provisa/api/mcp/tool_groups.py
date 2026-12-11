@@ -101,6 +101,9 @@ GROUP_OF: dict[str, str] = {
     "render_graph": "graph",
     "clear_graph_session": "graph",
     "cypher_field_names": "graph",
+    "shortest_path": "graph",
+    "neighbors": "graph",
+    "paths": "graph",
     # glossary
     "create_glossary_term": "glossary",
     "update_glossary_term": "glossary",
