@@ -1,0 +1,102 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 395a6266-f152-47f9-9289-98ec6a155a3a
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""What the audit writer costs per record (REQ-2403, small-query fix 3).
+
+The writer thread spent about 330 µs of CPU per small request writing its one audit row: a
+parameter set per row through ``executemany``, and every row naming its tables by walking the
+model's whole table list. 1,000 records are flushed the way a single connection hands them over
+(about ten per batch window), against a model of 300 tables, through the real control plane. Every
+record must land, named as the model named its tables, and the writer's CPU per record must stay
+under the bound.
+"""
+
+# Requirements: REQ-074, REQ-1386, REQ-2403
+
+from __future__ import annotations
+
+import time
+from datetime import datetime, timezone
+
+from provisa.audit.writer import AuditRecord, AuditWriter
+from provisa.encryption import NullEncryption
+
+RECORDS = 1_000
+PER_BATCH = 10
+TABLES = [
+    {"id": n, "source_id": "trips-pg", "schema_name": "public", "table_name": f"t{n}"}
+    for n in range(1, 301)
+]
+# CPU per record, µs, writer and enqueue together. Measured on the maintainer's machine (Apple
+# silicon, embedded PostgreSQL in its own process, not counted): about 290 before the change.
+BOUND_US = 150
+
+
+def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
+    return AuditRecord(
+        record_db=db,
+        tenant_id="default",
+        user_id="bench",
+        role_id="analyst",
+        query_text="{ trips(limit: 1) { fare_amount } }",
+        table_ids=(17, 42, 299),
+        source="graphql",
+        status_code=200,
+        duration_ms=n,
+        logged_at=datetime.now(timezone.utc),
+        trace_id=None,
+        encryption=NullEncryption(),
+        route="direct",
+        row_count=1,
+        meter_pool=meter_pool,
+        meter_org="default",
+        model_stamp=1,
+        model_env="prod",
+        enforced={"row_filters": [], "masks": {}},
+        route_reason="kept plan",
+        sources=("trips-pg",),
+        data_age=None,
+        region="default",
+        time_travel=None,
+        tables=TABLES,
+    )
+
+
+def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane):
+    from sqlalchemy import func, select
+
+    from provisa.core.schema_org import query_audit_log as log
+
+    db = control_plane.org()
+    platform = control_plane.platform
+    writer = AuditWriter(interval_s=0.002, retry_s=0.05).start()
+    try:
+        # Warm: the first batch opens the pool's connection and compiles the statement.
+        writer.enqueue(_record(0, db, platform))
+        assert writer.flush(10.0), writer.status()
+        cpu = time.process_time()
+        for start in range(0, RECORDS, PER_BATCH):
+            for n in range(start, start + PER_BATCH):
+                writer.enqueue(_record(n + 1, db, platform))
+            assert writer.flush(10.0), writer.status()
+        per_record_us = (time.process_time() - cpu) / RECORDS * 1e6
+    finally:
+        writer.close(10.0)
+
+    with db.engine.connect() as conn:
+        count = conn.execute(select(func.count()).select_from(log)).scalar_one()
+        names = conn.execute(select(log.c.table_names).order_by(log.c.id.desc())).first()
+        stages = conn.execute(select(func.count()).where(log.c.stage == "production")).scalar_one()
+    assert count == RECORDS + 1
+    assert stages == RECORDS + 1
+    assert names is not None
+    assert names[0] == ["trips-pg.public.t17", "trips-pg.public.t42", "trips-pg.public.t299"]
+    print(f"audit writer: {per_record_us:.0f} µs CPU per record")
+    assert per_record_us < BOUND_US, f"{per_record_us:.0f} µs CPU per audit record"
