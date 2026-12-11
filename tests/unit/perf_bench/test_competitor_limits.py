@@ -381,6 +381,36 @@ def test_an_oom_killed_container_is_the_failure_mode(tmp_path: Path) -> None:
     assert got.bound_by == "hasura container memory limit"
 
 
+def test_the_report_has_a_row_a_product_and_a_row_a_step(tmp_path: Path) -> None:
+    from dataclasses import asdict
+
+    results = [
+        asdict(
+            cl.run_probe(
+                product,
+                f"http://{product}.test/graphql",
+                available_rows=10_000,
+                work_dir=tmp_path,
+                components=lambda: [Quiet()],
+                temp_bytes=lambda: 0,
+                host_total_bytes=1 << 40,
+                start=10,
+                transport=mock_product(product, fails_at=40),
+                interval=0.01,
+            )
+        )
+        for product in sorted(SHAPES)
+    ]
+    limits = dict.fromkeys(SHAPES, str(16 * GiB))
+    probe = {"facts": {"memory_limit_bytes": limits}, "results": results}
+    summary = cl.summary_rows(probe)
+    assert len(summary) == 2 + len(SHAPES)
+    assert all("16,384.0 MiB" in line and "| 20 /" in line for line in summary[2:])
+    assert all("| 40 /" in line and "HTTP 500" in line for line in summary[2:])
+    steps = cl.step_rows(probe)
+    assert len(steps) == 2 + 3 * len(SHAPES)  # 10 and 20 served, 40 failed
+
+
 # --------------------------------------------------------------------------------------------
 # The stack
 # --------------------------------------------------------------------------------------------

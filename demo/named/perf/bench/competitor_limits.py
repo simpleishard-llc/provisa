@@ -817,6 +817,87 @@ def run_all(args: argparse.Namespace) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------------------------
+# The report
+# --------------------------------------------------------------------------------------------
+
+
+def _mib(n: int | None) -> str:
+    return "-" if n is None else f"{n / MIB:,.1f} MiB"
+
+
+def _n(x: int | None) -> str:
+    return "-" if x is None else f"{x:,}"
+
+
+def _s(x: float | None) -> str:
+    return "-" if x is None else f"{x:,.1f} s"
+
+
+def _peak(step: Mapping[str, Any], name: str) -> int | None:
+    got = step["usage"]["components"].get(name)
+    return None if got is None else got["peak_rss_bytes"]
+
+
+def summary_rows(probe: Mapping[str, Any]) -> list[str]:
+    """One markdown table row a product: what it served, where it failed, how, what bound."""
+    limits = probe["facts"]["memory_limit_bytes"]
+    lines = [
+        "| Product | Memory limit | Largest served (rows / bytes) | First failing size (rows / "
+        "bytes) | Failure mode | Bound by | TTFB / total at largest served | TTFB / total at "
+        "failure | Peak RSS at failure: product / PostgreSQL / harness / host |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in probe["results"]:
+        steps = {s["size"]: s for s in r["steps"]}
+        served = steps.get(r["largest_served"])
+        failed = steps.get(r["failed_size"])
+        product = r["product"]
+        limit = limits[product]
+        peaks = (
+            " / ".join(_mib(_peak(failed, n)) for n in (product, "postgresql", "harness", "host"))
+            if failed
+            else "-"
+        )
+        lines.append(
+            f"| {product} | {_mib(int(limit)) if str(limit).isdigit() else limit} "
+            f"| {_n(r['largest_served'])} / {_mib(r['largest_served_bytes'])} "
+            f"| {_n(r['failed_size'])} / {_mib(r['failed_bytes'])} "
+            f"| {r['failure_mode'] or r['outcome']} | {r['bound_by'] or '-'} "
+            f"| {_s(served and served['first_byte_s'])} / {_s(served and served['total_s'])} "
+            f"| {_s(failed and failed['first_byte_s'])} / {_s(failed and failed['total_s'])} "
+            f"| {peaks} |"
+        )
+    return lines
+
+
+def step_rows(probe: Mapping[str, Any]) -> list[str]:
+    """Every step of every product with every component's usage."""
+    lines = [
+        "| Product | Rows asked | Status | Rows got | Bytes | Headers | First byte | Total "
+        "| Product peak RSS / CPU | PostgreSQL peak RSS / CPU | PG temp | Harness peak RSS "
+        "| Host peak used | Failure |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for r in probe["results"]:
+        product = r["product"]
+        for s in r["steps"]:
+            comp = s["usage"]["components"]
+
+            def rc(name: str, comp: Mapping[str, Any] = comp) -> str:
+                c = comp.get(name)
+                return "-" if c is None else f"{_mib(c['peak_rss_bytes'])} / {c['cpu_s']:.1f} s"
+
+            failure = (s["failure"] or "").replace("|", "/").replace("\n", " ")[:160]
+            lines.append(
+                f"| {product} | {s['size']:,} | {s['status']} | {s['rows']} | {s['bytes']:,} "
+                f"| {_s(s['headers_s'])} | {_s(s['first_byte_s'])} | {_s(s['total_s'])} "
+                f"| {rc(product)} | {rc('postgresql')} | {_mib(s['postgresql_temp_bytes'])} "
+                f"| {_mib(_peak(s, 'harness'))} | {_mib(_peak(s, 'host'))} | {failure} |"
+            )
+    return lines
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = parser.add_subparsers(dest="command", required=True)
@@ -832,7 +913,13 @@ def main(argv: list[str] | None = None) -> int:
         choices=cc.PRODUCTS,
         help="only these products (default: every product)",
     )
+    tables = sub.add_parser("tables", help="the markdown tables of a probe.json")
+    tables.add_argument("probe_json")
     args = parser.parse_args(argv)
+    if args.command == "tables":
+        probe = json.loads(Path(args.probe_json).read_text())
+        print("\n".join([*summary_rows(probe), "", *step_rows(probe)]))
+        return 0
     return run_all(args)
 
 
