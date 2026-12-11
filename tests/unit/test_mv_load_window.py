@@ -128,3 +128,46 @@ def test_a_view_declares_its_window_in_the_config_and_only_a_stored_one_may():
         views_as_tables(
             {"views": [{"id": "v", "sql": "SELECT 1", "off_peak_window": "02:00-04:00"}]}
         )
+
+
+class _UnreadViewMap(dict):
+    """A view map the check must not look through: iterating or probing it fails the test."""
+
+    def __iter__(self):
+        raise AssertionError("the view map was searched though no view has a window")
+
+    def __contains__(self, key):
+        raise AssertionError("the view map was searched though no view has a window")
+
+
+def test_a_read_where_no_view_has_a_window_does_not_search_the_view_map(at):
+    # Requirements: REQ-2066
+    """The per-request check (REQ-2066) costs a request nothing beyond one pass over the tables
+    when no stored view has a window: only a windowed view can refuse a read."""
+    at(5)
+    rows = [{"id": i, "schema_name": "s", "table_name": f"t{i}"} for i in range(300)]
+    state = SimpleNamespace(
+        tables=rows,
+        view_sql_map=_UnreadViewMap({"s.t1": "SELECT 1"}),
+        mv_registry=SimpleNamespace(get={}.get),
+    )
+    with audit_identity_scope("ada", "http"):
+        lw.refuse_named_outside_window(state, 'SELECT * FROM "s"."t1"')
+
+
+def test_a_named_windowed_view_outside_its_window_is_refused_and_an_unnamed_one_is_not(at):
+    # Requirements: REQ-2066
+    at(5)
+    named = {**_VIEW, "schema_name": "sales"}
+    other = {**_VIEW, "id": 8, "table_name": "view_weekly_sales", "schema_name": "sales"}
+    plain = {"id": 9, "schema_name": "sales", "table_name": "orders"}
+    state = _state(named, other, plain)
+    state.view_sql_map = {
+        "sales.view_daily_sales": "SELECT 1",
+        "sales.view_weekly_sales": "SELECT 1",
+    }
+    with audit_identity_scope("ada", "http"):
+        lw.refuse_named_outside_window(state, 'SELECT * FROM "sales"."orders"')
+        with pytest.raises(lw.ViewOutsideLoadWindow) as refused:
+            lw.refuse_named_outside_window(state, 'SELECT * FROM "sales"."view_daily_sales"')
+    assert refused.value.params["view"] == "view_daily_sales"

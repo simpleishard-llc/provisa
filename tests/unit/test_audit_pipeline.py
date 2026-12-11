@@ -425,3 +425,50 @@ def test_the_row_names_the_region_whose_data_answered(captured, region_launch):
     _audited(write_audit(pending, 200, _CapturingState()))
     _audited(write_audit(pending, 200, _CapturingState(), answered_in="eu"))
     assert [row["region"] for row in captured] == ["us", "eu"]
+
+
+def test_a_kept_plan_derives_its_audited_reads_once(monkeypatch):
+    # Requirements: REQ-074, REQ-1877
+    """The tables a kept plan's statement reads and what was enforced on it are functions of its
+    statement and governance context: derived for the first call it answers and kept in its memo,
+    while each record is handed its own list of the ids."""
+    from provisa.audit import provenance
+
+    derived: list[int] = []
+    real = provenance.enforced_summary
+
+    def _counting(gov, table_ids, tree=None):
+        derived.append(1)
+        return real(gov, table_ids, tree)
+
+    monkeypatch.setattr(provenance, "enforced_summary", _counting)
+    tree = sqlglot.parse_one("SELECT * FROM sales.orders")
+    gov = _gov({"orders": 7})
+    kept: dict = {}
+    with audit_identity_scope("alice", "http"):
+        first = begin_audit("q", "analyst", tree, gov, 1, kept=kept)
+        second = begin_audit("q", "analyst", tree, gov, 1, kept=kept)
+    assert first is not None and second is not None
+    assert derived == [1]
+    assert first.table_ids == second.table_ids == [7]
+    assert first.table_ids is not second.table_ids
+    assert first.enforced == second.enforced
+
+
+def test_a_statement_with_no_kept_plan_derives_its_audited_reads_per_call(monkeypatch):
+    # Requirements: REQ-074
+    from provisa.audit import provenance
+
+    derived: list[int] = []
+    real = provenance.enforced_summary
+
+    def _counting(gov, table_ids, tree=None):
+        derived.append(1)
+        return real(gov, table_ids, tree)
+
+    monkeypatch.setattr(provenance, "enforced_summary", _counting)
+    tree = sqlglot.parse_one("SELECT * FROM sales.orders")
+    with audit_identity_scope("alice", "http"):
+        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
+        begin_audit("q", "analyst", tree, _gov({"orders": 7}), 1)
+    assert derived == [1, 1]
