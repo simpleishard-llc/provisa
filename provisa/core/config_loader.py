@@ -27,6 +27,7 @@ from sqlalchemy import insert, select, update
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.repositories.identity import TableInIdentity
 from provisa.core.models import (
+    DERIVED_SOURCE_ID,
     ControlPlaneConfig,
     DataProduct,
     Domain,
@@ -47,6 +48,7 @@ from provisa.core.schema_org import (
     registered_tables,
 )
 from provisa.api_source.openapi_endpoint import normalize_op_id
+from provisa.core.nested_columns import settle_declared_columns
 from provisa.core.secrets import resolve_secrets
 from provisa.core import source_type_descriptor as std
 from provisa.security.rights import SYSTEM_ROLE_IDS
@@ -1034,6 +1036,23 @@ async def _handle_sparql_table(conn: "Connection", tbl: Table, src: Source) -> N
     )
 
 
+async def _source_kind(conn: "Connection", tbl: Table, src: Source | None) -> str | None:
+    """The kind of ``tbl``'s source, whose spelling its declared column types are (REQ-1965):
+    the config's source, else the one the control plane holds (a source registered there only).
+    None for a derived view, which no source stores (REQ-1328)."""
+    if src is not None:
+        return src.type.value
+    if tbl.source_id == DERIVED_SOURCE_ID:
+        return None
+    row = await source_repo.get(conn, tbl.source_id)
+    if row is None:
+        raise ValueError(
+            f"table {tbl.table_name!r} names the source {tbl.source_id!r}, which is not declared "
+            "and not registered"
+        )
+    return row["type"]
+
+
 async def _upsert_single_table(
     conn: "Connection",
     engine: Any,
@@ -1052,6 +1071,9 @@ async def _upsert_single_table(
     # REQ-1426: data_type is design-time metadata — the config carries it and nothing infers it
     # here. A column that reaches this point untyped means the design was never completed; the
     # repository refuses it rather than persisting a hole the catalog renders as "unknown".
+    # REQ-1965: a column declared natively nested registers as json with its hidden attributes,
+    # as admin registration records it.
+    settle_declared_columns(tbl.columns, await _source_kind(conn, tbl, src))
     # REQ-1921: a configuration carries a withdrawn table as withdrawn.
     await table_repo.upsert(
         conn,
