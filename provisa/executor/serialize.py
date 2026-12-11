@@ -22,6 +22,7 @@ nesting of flat JOIN rows (REQ-047) included.
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Callable
 from datetime import date, timedelta
@@ -94,6 +95,60 @@ def number_value(
         if not val.is_finite():
             raise JsonValueRefused(field, f"holds {val}, a number JSON cannot carry")
         return JsonNumber(decimal_text(val))
+    return val
+
+
+#: REQ-2171: the engine type names of a real (float4), an array of reals with them
+_FLOAT4_TYPES = frozenset({"FLOAT4", "REAL", "_FLOAT4", "FLOAT4[]", "REAL[]"})
+
+
+def is_float4_type(declared: str | None) -> bool:
+    """Whether ``declared`` (an engine's type name of a column) is a real or an array of reals,
+    written by float4out (REQ-2171). Any other float column is a double precision."""
+    return declared is not None and str(declared).strip().upper() in _FLOAT4_TYPES
+
+
+def pg_float_text(value: float, *, float4: bool) -> str:
+    """``value`` as PostgreSQL's float4out (``float4``) or float8out writes it (REQ-2171): the
+    shortest digits that read back as the value at that width, fixed notation for a decimal
+    exponent from -4 below 15 (float8) or 6 (float4), else ``d.ddde±xx`` (two exponent digits at
+    least); no ``.0``; ``-0``; ``NaN``, ``Infinity``, ``-Infinity``."""
+    import numpy as np
+
+    if math.isnan(value):
+        return "NaN"
+    if math.isinf(value):
+        return "Infinity" if value > 0 else "-Infinity"
+    if value == 0:
+        return "-0" if math.copysign(1.0, value) < 0 else "0"
+    x = np.float32(value) if float4 else np.float64(value)
+    mantissa, exponent = np.format_float_scientific(x, unique=True, trim="-").split("e")
+    e10 = int(exponent)
+    if -4 <= e10 < (6 if float4 else 15):
+        return np.format_float_positional(x, unique=True, trim="-")
+    return f"{mantissa}e{'-' if e10 < 0 else '+'}{abs(e10):02d}"
+
+
+def float_value(value: float, *, float4: bool) -> object:
+    """A float column's value as every JSON surface writes it (REQ-2171): a finite one the JSON
+    number PostgreSQL's float4out or float8out writes (a :class:`JsonNumber` carrying that text),
+    NaN and the infinities their text, a string (no JSON number spells them)."""
+    if not math.isfinite(value):
+        return pg_float_text(value, float4=float4)
+    return JsonNumber(pg_float_text(value, float4=float4))
+
+
+def _floats(
+    val: object,  # object-ok: a converted column value
+    float4: bool,
+) -> object:
+    """``val`` with each float in it, at any depth, as :func:`float_value` writes it."""
+    if isinstance(val, float) and not isinstance(val, JsonNumber):
+        return float_value(val, float4=float4)
+    if isinstance(val, list):
+        return [_floats(v, float4) for v in val]
+    if isinstance(val, dict):
+        return {k: _floats(v, float4) for k, v in val.items()}
     return val
 
 
@@ -219,15 +274,21 @@ def column_value(
 def result_records(result: QueryResult) -> list[dict]:
     """A result's rows as ``{column: value}``, each value as JSON writes it: a column the engine
     types json or jsonb as its JSON, one it types an integer as its number (by the engine's type,
-    not its reader's representation), any other as :func:`_convert_value` converts it."""
+    not its reader's representation), any other as :func:`_convert_value` converts it; a float
+    as PostgreSQL writes it (:func:`float_value`)."""
     names = result.column_names
     types = result.column_types or [None] * len(names)
     cols = [
-        ColumnRef(None, c, c, None, json=is_json_type(t), integer=is_integer_type(t))
+        (ColumnRef(None, c, c, None, json=is_json_type(t), integer=is_integer_type(t)), t)
         for c, t in zip(names, types, strict=True)
     ]
+    # A float, at any depth, as PostgreSQL writes it (REQ-2171): its NaN and infinities as text,
+    # not the null orjson writes of them; a real by float4out.
     return [
-        {col.field_name: column_value(v, col) for col, v in zip(cols, r, strict=True)}
+        {
+            col.field_name: _floats(column_value(v, col), is_float4_type(t))
+            for (col, t), v in zip(cols, r, strict=True)
+        }
         for r in result.rows
     ]
 

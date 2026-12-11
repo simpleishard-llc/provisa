@@ -73,6 +73,8 @@ pub enum P<'a> {
     /// An int past i128, as its decimal digits (with a leading `-` when negative).
     BigInt(Cow<'a, str>),
     Float(f64),
+    /// A real (float4): a float written at its own width (float4out, REQ-2171).
+    Float4(f32),
     /// `serialize.JsonNumber`: a float that carries the text it was written as.
     JNum(Cow<'a, str>),
     /// A `str` as WTF-8 (a lone surrogate from a JSON escape is kept as its three bytes).
@@ -115,6 +117,7 @@ impl<'a> P<'a> {
             P::Int(i) => P::Int(i),
             P::BigInt(s) => P::BigInt(Cow::Owned(s.into_owned())),
             P::Float(f) => P::Float(f),
+            P::Float4(f) => P::Float4(f),
             P::JNum(s) => P::JNum(Cow::Owned(s.into_owned())),
             P::Str(s) => P::Str(Cow::Owned(s.into_owned())),
             P::Bytes(s) => P::Bytes(Cow::Owned(s.into_owned())),
@@ -270,6 +273,8 @@ pub enum Reader {
     Int(PrimitiveArray<Int64Type>),
     UInt(PrimitiveArray<UInt64Type>),
     Float(PrimitiveArray<Float64Type>),
+    /// A real (Arrow float32, and float16 held as one): written by float4out (REQ-2171).
+    Float4(PrimitiveArray<Float32Type>),
     Dec128(PrimitiveArray<Decimal128Type>, i32),
     Dec256(PrimitiveArray<Decimal256Type>, i32),
     Utf8(StringArray),
@@ -344,8 +349,8 @@ impl Reader {
             DataType::UInt16 => Reader::UInt(u64s::<UInt16Type>(a)),
             DataType::UInt32 => Reader::UInt(u64s::<UInt32Type>(a)),
             DataType::UInt64 => Reader::UInt(a.as_primitive::<UInt64Type>().clone()),
-            DataType::Float16 => Reader::Float(a.as_primitive::<Float16Type>().unary(|v| v.to_f64())),
-            DataType::Float32 => Reader::Float(a.as_primitive::<Float32Type>().unary(|v| v as f64)),
+            DataType::Float16 => Reader::Float4(a.as_primitive::<Float16Type>().unary(|v| v.to_f32())),
+            DataType::Float32 => Reader::Float4(a.as_primitive::<Float32Type>().clone()),
             DataType::Float64 => Reader::Float(a.as_primitive::<Float64Type>().clone()),
             DataType::Decimal32(_, s) => Reader::Dec128(a.as_primitive::<Decimal32Type>().unary(|v| v as i128), *s as i32),
             DataType::Decimal64(_, s) => Reader::Dec128(a.as_primitive::<Decimal64Type>().unary(|v| v as i128), *s as i32),
@@ -484,6 +489,7 @@ impl Reader {
             Reader::Int(a) => a.is_null(r),
             Reader::UInt(a) => a.is_null(r),
             Reader::Float(a) => a.is_null(r),
+            Reader::Float4(a) => a.is_null(r),
             Reader::Dec128(a, _) => a.is_null(r),
             Reader::Dec256(a, _) => a.is_null(r),
             Reader::Utf8(a) => a.is_null(r),
@@ -524,6 +530,7 @@ impl Reader {
             Reader::Int(a) => P::Int(a.value(r) as i128),
             Reader::UInt(a) => P::Int(a.value(r) as i128),
             Reader::Float(a) => P::Float(a.value(r)),
+            Reader::Float4(a) => P::Float4(a.value(r)),
             Reader::Dec128(a, s) => dec_of(a.value(r), *s),
             Reader::Dec256(a, s) => {
                 let c = a.value(r);
