@@ -224,6 +224,18 @@ class JoinMeta:
     relation_kind: str | None = None
 
 
+@dataclass(frozen=True)
+class WhereValues:
+    """How a where's value names a column's value where it is not that value itself.
+
+    ``labels``: a column a source enum types (REQ-221), its enum's values {GraphQL value name: the
+    label it stands for}. ``money``: a money column (REQ-2171), declared a Float: its value is
+    the amount, read as money's input of its digits (PostgreSQL compares money with no number)."""
+
+    labels: dict[str, str] | None = None
+    money: bool = False
+
+
 @dataclass
 class CompilationContext:
     """Maps GraphQL names to physical table/join metadata."""
@@ -269,6 +281,9 @@ class CompilationContext:
     # REQ-2398: table_id → {col_name: its IR array type (``integer[]``)} for every typed array
     # column (REQ-1965's hidden attributes), the type a where's list compared with it is cast to.
     array_columns: dict[int, dict[str, str]] = field(default_factory=dict)
+    # REQ-221, REQ-2171: table_id → {col_name: how a where's value names its value} for each
+    # column whose where value is not the value itself (an enum's, a money's).
+    where_values: dict[int, dict[str, WhereValues]] = field(default_factory=dict)
     # REQ-2398: the tables in the PostGraphile preset, whose filter combines by and / or / not.
     postgraphile_tables: frozenset[int] = frozenset()
     # table_id → user-designated PK column names (informational; empty = heuristic only)

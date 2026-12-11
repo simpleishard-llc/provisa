@@ -284,8 +284,10 @@ def stream_rows(
     """The rows ``query`` reads from the Postgres-wire endpoint ``settings`` name, over a
     connection of its own (outside the source pools; the endpoint need not be a PostgreSQL
     server), ``batch_rows`` at a time as dicts keyed by column name; the connection is closed
-    however the iteration ends."""
+    however the iteration ends. The connection reads each value as the pooled ones do
+    (``_configure``): every date and time PostgreSQL holds, an interval with its months."""
     with psycopg.connect(**settings) as conn:
+        _configure(conn)
         cursor = conn.cursor()
         names: list[str] = []
         batch: list[dict[str, Any]] = []

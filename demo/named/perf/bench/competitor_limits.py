@@ -627,6 +627,9 @@ def compose_services(ports: Mapping[str, int], mem_limit: str) -> dict[str, Any]
         if name != "postgresql":
             svc["mem_limit"] = mem_limit
             svc["memswap_limit"] = mem_limit
+        if name == "apollo":
+            # relate.mjs adds the relations of the datasets loaded: this stack loads the TLC tables
+            svc["environment"]["BENCH_DATASETS"] = "tlc"
         build = svc.get("build")
         if build is not None:
             svc["build"] = {"context": str(cc.PERF / build["context"])}
@@ -643,13 +646,17 @@ def container_cgroup(container: str) -> Path:
     return CGROUP_ROOT / "system.slice" / f"docker-{cid}.scope"
 
 
-def place_in_cgroup(name: str, pid: int, mem_limit_bytes: int) -> Path:
+def place_in_cgroup(name: str, pid: int, mem_limit_bytes: int, cpuset: str | None = None) -> Path:
     """A cgroup of its own for ``pid`` and its children, memory limited to ``mem_limit_bytes`` with
-    no swap, as a container's is."""
+    no swap, as a container's is; with ``cpuset``, on those CPUs only, set before the processes
+    move in so they start there."""
     path = CGROUP_ROOT / name
     sudo = ["sudo", "-n"]
     subprocess.run([*sudo, "mkdir", "-p", str(path)], check=True)
-    for knob, value in (("memory.max", str(mem_limit_bytes)), ("memory.swap.max", "0")):
+    knobs = [("memory.max", str(mem_limit_bytes)), ("memory.swap.max", "0")]
+    if cpuset is not None:
+        knobs.append(("cpuset.cpus", cpuset))
+    for knob, value in knobs:
         subprocess.run(
             [*sudo, "tee", str(path / knob)],
             input=value,

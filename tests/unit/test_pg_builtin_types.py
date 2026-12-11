@@ -293,6 +293,50 @@ def test_a_timetz_orders_as_its_own_type_not_as_its_text():
     assert 'CAST("h"."opened" AS TIMETZ)' in transpile(marked, "postgres", generated=False)
 
 
+def test_a_type_held_as_its_text_is_compared_by_its_text():
+    """REQ-2171: a regclass (or an xml, a pg_snapshot, a point) is declared a string and filtered
+    as one; PostgreSQL compares a regclass with an unknown as an oid, and gives a point no
+    equality. Its comparisons are of its text; a type with comparisons of its own (inet) keeps
+    them, and the select list is not a comparison."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "at": "point", "ip": "inet"}}
+    sql = (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE "h"."rel" = $1 '
+        'AND "h"."at" IN ($2, $3) AND LOWER("h"."rel") LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written == (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE CAST("h"."rel" AS TEXT) = $1 '
+        'AND CAST("h"."at" AS TEXT) IN ($2, $3) AND LOWER(CAST("h"."rel" AS TEXT)) '
+        'LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    assert not mark_subtype_comparisons_tree(tree, tables)
+
+
+def test_a_type_held_as_its_text_is_compared_by_its_text_through_its_governed_relation():
+    """REQ-2171, REQ-039: Stage 2 reads a table through the role's governed relation, a derived
+    table under the table's name. A comparison of the relation's column, served as it is, is of
+    the table's column: by its text (PostgreSQL compares a regclass with an unknown as an oid). A
+    column the relation masks is not the table's column and is left as it is."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "kind": "regclass"}}
+    sql = (
+        'SELECT "id" FROM (SELECT "hosts"."id" AS "id", "hosts"."rel" AS "rel", '
+        '\'x\' AS "kind" FROM "public"."hosts" AS "hosts") AS "hosts" '
+        'WHERE "rel" = $1 AND "hosts"."rel" IN ($2) AND "kind" = $3'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written.endswith(
+        'WHERE CAST("rel" AS TEXT) = $1 AND CAST("hosts"."rel" AS TEXT) IN ($2) AND "kind" = $3'
+    )
+
+
 def test_a_clause_of_the_select_is_not_a_read():
     sql = 'SELECT "h"."id" FROM "public"."hosts" AS "h" WHERE "h"."ip" IS NULL'
     assert mark_subtype_reads(sql, _TABLES) == sql

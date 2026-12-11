@@ -58,6 +58,7 @@ from provisa.compiler.sql_types import (
     CompilationContext,
     JoinMeta,
     StatementSources,
+    WhereValues,
     is_json_type,
     key_list,
 )
@@ -197,6 +198,24 @@ def text_cast(data_type: str | None) -> str | None:
     return _TEXT_BOUND_CASTS.get(_TYPE_PRECISION_RE.sub("", data_type.lower()).strip())
 
 
+def _value_type(data_type: str | None) -> exp.DataType | None:
+    """The type a text value compared with a column of registered ``data_type`` is cast to, or
+    None when the column takes the value as it is: ``text_cast``'s, and for a type naming none of
+    the IR's (a composite, an enum or a domain a design names by the source's own name) that name.
+    PostgreSQL reads a value compared with a composite as an anonymous record, which it cannot
+    take; cast to the column's type, it is read as the composite's text (REQ-2398, Hasura's _eq)."""
+    named = text_cast(data_type)
+    if named is not None:
+        return exp.DataType.build(named)
+    if data_type is None:
+        return None
+    from provisa.core.ir_types import is_ir_type
+
+    if is_ir_type(data_type):
+        return None
+    return exp.DataType.build(data_type, dialect="postgres", udt=True)
+
+
 def exact_decimal_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     data_type: str | None,
@@ -230,16 +249,19 @@ def decimal_digits(val: str) -> Decimal:
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
     collector: ParamCollector,
-    cast_type: str | None,
+    cast_type: exp.DataType | None,
 ) -> exp.Expr:
     """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
-    for a typed column, else as ``_timestamp_literal_or_param`` reads it."""
+    for a typed column, else as ``_timestamp_literal_or_param`` reads it. A value already written
+    as an expression (a money's amount, ``_money_amount``) is compared as it is."""
+    if isinstance(val, exp.Expr):
+        return val
     if cast_type is None or not isinstance(val, str):
         return _timestamp_literal_or_param(val, collector)
-    if cast_type.startswith("TIMESTAMP"):
+    if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
         # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
         val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
-    return exp.Cast(this=param(collector, val), to=exp.DataType.build(cast_type))
+    return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
 def _compile_virtual_col_filter(
@@ -387,18 +409,28 @@ def _compile_column_filter(
     is its registered type when known: a text value compared with a typed column is cast to its
     type (``text_cast``). ``array_type`` is a typed array column's IR array type (REQ-2398), to
     which a list it is compared with is cast. Each predicate takes its own copy of ``column``."""
-    cast_type = text_cast(data_type)
+    cast_type = _value_type(data_type)
     parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op in _COMPARISONS:
+        if op in ("eq", "neq") and is_json_type(data_type):
+            # A jsonb column's equality (type_map.JSONBFilter, Hasura's _eq and _neq): of the
+            # JSON value as jsonb, which compares documents, not their text.
+            value = exp.cast(
+                literal_expr(_json.dumps(val, separators=(",", ":"))),
+                exp.DataType.build("JSONB", dialect="postgres"),
+            )
+            parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
+        elif op in _COMPARISONS:
             val = exact_decimal_value(val, data_type)
             rhs = _comparison_value(val, collector, cast_type)
             parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op == "in":
             val = [exact_decimal_value(v, data_type) for v in val]
             values = [
-                param(collector, v)
+                v
+                if isinstance(v, exp.Expr)
+                else param(collector, v)
                 if cast_type is None or not isinstance(v, str)
                 else _comparison_value(v, collector, cast_type)
                 for v in val
@@ -571,6 +603,7 @@ class RelationshipConditions:  # REQ-2136
             self.ctx.aggregate_columns,
             self.ctx.array_columns,
             self.ctx.postgraphile_tables,
+            self.ctx.where_values,
         )
         target_from = table_node(target, self.use_catalog, inner)
         # REQ-1586: a junction-backed relationship's related rows are those its junction names.
@@ -606,6 +639,58 @@ class RelationshipConditions:  # REQ-2136
         )
 
 
+#: The operators of an enum's or a money's filter that take its values.
+_VALUE_OPERATORS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte", "in", "nin"})
+
+
+def _enum_label(
+    value: object,  # object-ok: a where value as the request gave it
+    labels: Mapping[str, str],
+    column: str,
+) -> object:  # object-ok: the label, or the value refused
+    """The label of an enum column's ``value`` (REQ-221). A GraphQL request writes a value by its
+    enum value's name (``SAD``), which stands for its label (``sad``); the REST surface hands its
+    filter over already coerced (``_query_helpers.request_variables``), as the label itself. Any
+    other value names no label of the enum and is refused."""
+    if isinstance(value, str):
+        if value in labels:
+            return labels[value]
+        if value in labels.values():
+            return value
+    raise ValueError(f"{value!r} is no value of the enum of column {column!r}")
+
+
+def _money_amount(
+    value: object,  # object-ok: a where value as the request gave it
+    column: str,
+) -> exp.Expr:
+    """A money column's where value, its amount (REQ-2171), as money's input of its digits: a
+    money compares with money only (PostgreSQL has no money = double precision), and money's
+    input reads the digits as numeric's cast to money rounds them, on every dialect
+    (transpiler.pg_money)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{value!r} is no amount of the money column {column!r}")
+    digits = format(Decimal(repr(value)), "f") if isinstance(value, float) else str(value)
+    return exp.Cast(this=literal_expr(digits), to=exp.DataType.build("MONEY", dialect="postgres"))
+
+
+def _valued(filter_obj: dict, form: WhereValues, column: str) -> dict:
+    """A column's filter with each of its values as ``form`` says the column's value is named:
+    an enum's label (:func:`_enum_label`), a money's amount as money (:func:`_money_amount`)."""
+    labels = form.labels
+    out = dict(filter_obj)
+    for name, val in filter_obj.items():
+        if compiled_operator(name) not in _VALUE_OPERATORS or val is None:
+            continue
+        one = (
+            (lambda v, labels=labels: _enum_label(v, labels, column))
+            if labels is not None
+            else (lambda v: _money_amount(v, column))
+        )
+        out[name] = [one(v) for v in val] if isinstance(val, list) else one(val)
+    return out
+
+
 def _where_parts(
     where_obj: dict,
     collector: ParamCollector,
@@ -617,6 +702,7 @@ def _where_parts(
     column_types: dict[int, list[tuple[str, str]]] | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
+    where_values: dict[int, dict[str, WhereValues]] | None = None,
 ) -> list[exp.Expr]:
     """The conditions of a where input object, each one conjunct (TRUE alone for none): what
     :func:`_compile_where` ANDs. A relationship's condition is compiled only where
@@ -631,6 +717,7 @@ def _where_parts(
     _e2p = exposed_to_physical or {}
     _types = dict(column_types.get(table_id, [])) if column_types and table_id is not None else {}
     _arrays = array_types.get(table_id, {}) if array_types and table_id is not None else {}
+    _forms = where_values.get(table_id, {}) if where_values and table_id is not None else {}
 
     def nested(sub: dict) -> list[exp.Expr]:
         return _where_parts(
@@ -644,6 +731,7 @@ def _where_parts(
             column_types,
             array_types,
             postgraphile_tables,
+            where_values,
         )
 
     combines_by_name = table_id in postgraphile_tables
@@ -687,6 +775,8 @@ def _where_parts(
 
         # Column filter: map GQL name → physical name, quoted as a column of the rows' alias
         phys_key = _e2p.get((table_id, key), key) if table_id is not None else key
+        if phys_key in _forms:
+            value = _valued(value, _forms[phys_key], key)
         parts.extend(
             _compile_column_filter(
                 col(phys_key, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)
@@ -707,6 +797,7 @@ def _compile_where(
     column_types: dict[int, list[tuple[str, str]]] | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
     postgraphile_tables: frozenset[int] = frozenset(),
+    where_values: dict[int, dict[str, WhereValues]] | None = None,
 ) -> exp.Expr:  # REQ-913
     """Compile a where input object to one condition: its conjuncts (:func:`_where_parts`) ANDed
     as the reader nests them, TRUE for none."""
@@ -722,6 +813,7 @@ def _compile_where(
             column_types,
             array_types,
             postgraphile_tables,
+            where_values,
         )
     )
 

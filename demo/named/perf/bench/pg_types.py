@@ -967,6 +967,20 @@ def expected_ids(cursor: Any, table: str, predicate: str) -> frozenset[int]:
     return frozenset(r[0] for r in cursor.fetchall())
 
 
+def number_text(cursor: Any, table: str, column: str, text: str) -> str:
+    """The number a value of ``column`` whose PostgreSQL text is ``text`` is (a money's
+    ``$1,234.56`` is ``1234.56``): the value a product's numeric filter takes for it."""
+    cursor.execute(
+        f"SELECT format('%%s', {column}::numeric) FROM {table} "
+        f"WHERE {column} IS NOT NULL AND format('%%s', {column}) = %s LIMIT 1",
+        (text,),
+    )
+    row = cursor.fetchone()
+    if row is None:
+        raise ValueError(f"no row of {table} has {column} {text!r}")
+    return row[0]
+
+
 def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozenset[int]:
     """The rows whose ``column`` is the PostgreSQL text ``text``: the rows an equality filter by
     that value must return."""
@@ -1061,6 +1075,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb @> '{\"a\":1}'",
         "c_jsonb @> '{\"a\":1}'::jsonb",
+        provisa=("contains", {"a": 1}),
         hasura=("_contains", {"a": 1}),
     ),
     _op(
@@ -1069,6 +1084,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         'c_jsonb <@ \'{"a":1,"b":2,"c":3}\'',
         'c_jsonb <@ \'{"a":1,"b":2,"c":3}\'::jsonb',
+        provisa=("contained_in", {"a": 1, "b": 2, "c": 3}),
         hasura=("_contained_in", {"a": 1, "b": 2, "c": 3}),
     ),
     _op(
@@ -1077,6 +1093,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ? 'a'",
         "c_jsonb ? 'a'",
+        provisa=("has_key", "a"),
         hasura=("_has_key", "a"),
     ),
     _op(
@@ -1085,6 +1102,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ?| ARRAY['k','b']",
         "c_jsonb ?| ARRAY['k','b']",
+        provisa=("has_keys_any", ["k", "b"]),
         hasura=("_has_keys_any", ["k", "b"]),
     ),
     _op(
@@ -1093,6 +1111,7 @@ OPERATOR_CASES: tuple[OperatorCase, ...] = (
         "c_jsonb",
         "c_jsonb ?& ARRAY['a','b']",
         "c_jsonb ?& ARRAY['a','b']",
+        provisa=("has_keys_all", ["a", "b"]),
         hasura=("_has_keys_all", ["a", "b"]),
     ),
     _op(
