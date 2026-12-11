@@ -3,7 +3,7 @@
 # Canary: 0b8d4e72-1f3a-4c59-9e26-7a5d3c1b8f04
 #
 # This source code is licensed under the Business Source License 1.1
-"""Generate provisa/pgwire/catalog_pg17_procs.py from a real PostgreSQL 17: every function
+"""Generate provisa/pgcatalog_core/pg17_procs.py from a real PostgreSQL 17: every function
 PostgreSQL ships in pg_catalog and information_schema as pg_proc lists it, and the descriptions
 pg_description holds of what PostgreSQL ships (REQ-2190, META IS A SUPERSET OF THE CATALOG).
 
@@ -23,7 +23,7 @@ import shlex
 import subprocess
 from pathlib import Path
 
-OUT_PATH = Path("provisa/pgwire/catalog_pg17_procs.py")
+OUT_PATH = Path("provisa/pgcatalog_core/pg17_procs.py")
 
 _PROCS_SQL = """
 select json_agg(json_build_array(

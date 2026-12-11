@@ -30,15 +30,16 @@ canonical text (``ir_types.read_form``), the form it lands in.
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 from typing import TypeGuard
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import SUBTYPES, read_form
 from provisa.transpiler.semantic_dialect import ContainedByOrEqual, ContainsOrEqual
+from provisa.transpiler.form_templates import fill
 
 MARKER = "provisa_subtype"
 READ_MARKER = "provisa_subtype_read"
@@ -123,13 +124,9 @@ def marked_read(node: exp.Expr | None) -> tuple[exp.Expr, str] | None:
     return column, subtype.name
 
 
-def resolve_reads(sql: str, dialect: str) -> str:
-    """``sql`` (already in ``dialect``) with every read marker replaced by the subtype's read form
-    there: the value as PostgreSQL's canonical text (REQ-2171). A statement with no marker is
-    returned as given, unparsed."""
-    if READ_MARKER not in sql.lower():
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+def resolve_reads(tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (to be written in ``dialect``) with every read marker replaced by the subtype's
+    read form there, in place: the value as PostgreSQL's canonical text (REQ-2171)."""
     for node in list(tree.find_all(exp.Anonymous)):
         found = marked_read(node)
         if found is None:
@@ -139,10 +136,9 @@ def resolve_reads(sql: str, dialect: str) -> str:
         if form is None:
             node.replace(column)
         else:
-            node.replace(
-                sqlglot.parse_one(form.format(col=column.sql(dialect=dialect)), read=dialect)
-            )
-    return tree.sql(dialect=dialect)
+            # The subtype's read form, its column a hole the column's node takes.
+            node.replace(fill(form.format(col="__col"), col=column, dialect=dialect))
+    return tree
 
 
 def strip_reads(tree: exp.Expr, held_as_text: Callable[[exp.Expr], bool]) -> None:
@@ -168,15 +164,27 @@ def _function_name(node: exp.Func) -> str:
 _CALL = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)\((.*)\)$")
 
 
+@functools.cache
+def _native_template(form: str) -> exp.Expr:
+    """The template of a subtype's declared native form (``ir_types.Subtype.native``), its hole
+    ``__0`` the value: a type name a cast to it; a call (``f(g())``) its calls, the innermost
+    applied first. The tree is shared: copy it to fill it (:func:`native_form` does)."""
+    # REQ-913: template -- a subtype's native form, declared as text, read once into its calls
+    call = _CALL.match(form)
+    if call is None:
+        return exp.Cast(this=exp.column("__0"), to=exp.DataType.build(form, udt=True))
+    inner = call.group(2)
+    argument = _native_template(inner) if inner else exp.column("__0")
+    return exp.Anonymous(this=call.group(1), expressions=[argument.copy()])
+
+
 def native_form(value: exp.Expr, form: str) -> exp.Expr:
     """``value`` given a native form: a type name casts to it; a call (``f(g())``) applies the
     innermost function first."""
-    call = _CALL.match(form)
-    if call is None:
-        return exp.Cast(this=value, to=exp.DataType.build(form, udt=True))
-    inner = call.group(2)
-    argument = native_form(value, inner) if inner else value
-    return exp.Anonymous(this=call.group(1), expressions=[argument])
+    written = _native_template(form).copy()
+    hole = next(c for c in written.find_all(exp.Column) if c.name == "__0" and not c.table)
+    hole.replace(value)
+    return written
 
 
 def _call_arguments(node: exp.Func) -> list[exp.Expr]:

@@ -29,12 +29,16 @@ import pytest
 from provisa.core import request_deadline
 from provisa.core.connection_loop import connection_loop
 from provisa.executor.drivers.duckdb_driver import DuckDBDriver
+from provisa.transpiler.bind_style import DOLLAR
+from tests.bound_statements import authored, bound
 
 
 def _driver(max_pool: int = 4) -> DuckDBDriver:
     driver = DuckDBDriver()
     asyncio.run(driver.connect("", 0, ":memory:", "", "", min_pool=1, max_pool=max_pool))
-    asyncio.run(driver.execute("CREATE TABLE t AS SELECT range AS n FROM range(200000)"))
+    asyncio.run(
+        driver.execute(authored("CREATE TABLE t AS SELECT range AS n FROM range(200000)", "duckdb"))
+    )
     return driver
 
 
@@ -46,14 +50,16 @@ def test_concurrent_requests_each_read_their_own_result():
 
     def _request(i: int) -> None:
         try:
+            statement = bound(
+                "SELECT $1 AS me, count(*) AS c FROM t WHERE n % 8 = $1",
+                [i],
+                style=DOLLAR,
+                dialect="duckdb",
+            )
             start.wait(timeout=30)
             with connection_loop() as cl:
                 for _ in range(rounds):
-                    result = cl.run(
-                        driver.execute(
-                            "SELECT $1 AS me, count(*) AS c FROM t WHERE n % 8 = $1", [i]
-                        )
-                    )
+                    result = cl.run(driver.execute(statement))
                     assert result.column_names == ["me", "c"]
                     assert result.rows == [(i, 25000)], f"request {i} read {result.rows}"
         except BaseException as exc:
@@ -75,7 +81,7 @@ def test_every_connection_sees_the_same_database():
 
     def _request() -> None:
         with connection_loop() as cl:
-            seen.append(cl.run(driver.execute("SELECT count(*) FROM t")).rows)
+            seen.append(cl.run(driver.execute(authored("SELECT count(*) FROM t", "duckdb"))).rows)
 
     threads = [threading.Thread(target=_request) for _ in range(6)]
     for t in threads:
@@ -93,9 +99,9 @@ def test_a_statement_is_interrupted_at_the_request_deadline():
     slow = "SELECT count(*) FROM t a, t b, t c WHERE hash(a.n, b.n, c.n) = 0"
     started = time.monotonic()
     with request_deadline.within(0.5), pytest.raises(TimeoutError):
-        asyncio.run(driver.execute(slow))
+        asyncio.run(driver.execute(authored(slow, "duckdb")))
     assert time.monotonic() - started < 10, "the statement ran on past its deadline"
     # the connection that was interrupted is still usable, or was replaced
-    assert asyncio.run(driver.execute("SELECT 1")).rows == [(1,)]
+    assert asyncio.run(driver.execute(authored("SELECT 1", "duckdb"))).rows == [(1,)]
     asyncio.run(driver.close())
     assert not driver.is_connected

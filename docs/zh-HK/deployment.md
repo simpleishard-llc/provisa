@@ -2,7 +2,7 @@
 
 ## 選擇部署路徑 {: #choosing-a-deployment-path }
 
-Provisa 支援六條部署路徑。請依你的受眾與營運脈絡選擇：
+Provisa 支援七條部署路徑。請依你的受眾與營運脈絡選擇：
 
 | 路徑 | 構件／腳本 | 最適用於 |
 | ------ | ------------------- | ---------- |
@@ -10,6 +10,7 @@ Provisa 支援六條部署路徑。請依你的受眾與營運脈絡選擇：
 | **macOS 安裝程式** | `Provisa-<version>-macOS.dmg` | 開發者工作站、評估 |
 | **Windows 安裝程式** | `Provisa-<version>-windows-x64.exe` | 開發者工作站、評估 |
 | **Linux AppImage** | `Provisa.AppImage` | 內部部署伺服器、雲端 VM、氣隙環境 |
+| **以 Trino 為引擎的 Linux 主機** | [`scripts/install-host.sh`](install-host.md) | 你已在運行的 VM 或裸機伺服器，以 Trino 作為引擎 |
 | **雲端 VM（AWS）** | `terraform/deploy.sh` | 帶負載平衡器的多節點雲端部署 |
 | **Kubernetes** | `helm/provisa/` | 已在營運 K8s 的團隊 |
 
@@ -28,6 +29,20 @@ Provisa 支援六條部署路徑。請依你的受眾與營運脈絡選擇：
 **AppImage 路徑：** 從 [GitHub 發佈頁面](https://github.com/provisa/provisa/releases)下載，並複製到目標機器。AppImage 把每個元件映像以 tarball 形式打包在 squashfs 檔案系統中，大多數映像登錄庫掃描器無法就地檢查。請向您的 Provisa 客戶團隊索取元件映像的摘要，以便自行用掃描器核對。
 
 **Terraform 路徑：** 在執行 `terraform/deploy.sh` 之前，先把 AppImage 上載到 S3。EC2 節點會在啟動時經其 IAM 角色下載它，所以它們需要能對外存取 S3，可以直連，亦可以經 VPC 閘道端點。掃描政策與 AppImage 路徑相同。
+
+**DuckDB 擴充套件與連接器套件。** 每個安裝程式的做法相同：它保持小巧，並以一個暫存指令 `python -m provisa.runtime_deps.stage_assets [home]`，把 DuckDB 擴充套件和連接器套件（file、SharePoint、Salesforce、ServiceNow、Jira、CloudOps、Splunk、GovData）放進已安裝應用程式之外的本機目錄。它在 macOS、Windows、Linux 和 `pip` 安裝上，於安裝時或首次啟動時運行一次；容器映像則在建置時就把這些資源放在裏面。DuckDB 和連接器在運行時從不下載任何東西：缺少擴充套件或套件時會失敗，並指出它和這個指令。
+
+這些資源來自企業 Artifactory 代理通常提供的套件儲存庫。核心 DuckDB 擴充套件是 PyPI 上的 `duckdb-extension-*` 專案，社群擴充套件是 `provisa-duckdb-ext` 的版本部分，以 `pip download` 從 pip 所設定的索引（`pip.conf`、`PIP_INDEX_URL`）取得。連接器套件是 Maven 構件（`io.simpleishard:pgwire-<connector>-<platform>`，以及它們共用的 `pgwire-shared-<platform>` 檔案），從 `PROVISA_MAVEN_REPOSITORY` 取得，否則取自 `~/.m2/settings.xml` 中 `central` 的鏡像，再否則取自 Maven Central。
+
+`python -m provisa.federation.duckdb_extensions` 和 `python -m provisa.runtime_deps.pgwire_bundles` 會檢查安裝並指出任何缺少的項目。由[自訂連接器](sources.md#custom-connectors)宣告的擴充套件不會被暫存；請自行把它放進 `PROVISA_DUCKDB_EXT_DIR`。MotherDuck 數據來源需要能連到它的服務：擴充套件載入時會向 `api.motherduck.com` 詢問其建置版本。
+
+**隔離網絡站點。** 在與目標相同作業系統和架構、能連到套件儲存庫、且 Provisa 版本相同的機器上，一次性填滿這些目錄：
+
+```bash
+python -m provisa.runtime_deps.stage_assets ./provisa-assets
+```
+
+把它所填的兩個目錄（`duckdb-ext` 和 `runtime-deps`）複製到目標上對應的目錄（原生安裝為 `~/.provisa/`，其他情況為 `PROVISA_DUCKDB_EXT_DIR` 和 `PROVISA_RUNTIME_DEPS_CACHE`），並保持其佈局。已填滿的目錄會直接使用，不會再擷取任何東西。
 
 **Helm / Kubernetes 路徑：** 把各個映像推送到叢集能存取的映像登錄庫。這條路徑與基於映像登錄庫的掃描（Prisma Cloud、Aqua、Trivy、AWS Inspector）最契合，因為映像本來就是掃描器理解的物件。對於隔離叢集，把映像同步到內部映像登錄庫，並在 `values.yaml` 中覆寫參照。
 
@@ -77,6 +92,16 @@ UI:      http://localhost:3000
 `--reset-volumes` — 啟動前先執行 `docker compose down -v`，銷毀所有 Docker 磁碟區（PostgreSQL 數據、MinIO 物件、Redis 狀態等）。當你想要一張完全乾淨的白紙時使用，例如開發期間更改結構描述之後，或 Docker 當掉並留下損毀的磁碟區時。**所有數據都會遺失。**
 
 `--observability` — 加入完整的追蹤與量度檢測。它下載 OpenTelemetry Java agent 並修補 Trino 的 `jvm.config` 以載入它，以 OTLP 匯出檢測 Provisa 後端，並啟動 OTel collector、Prometheus、Tempo 與 Grafana（`http://localhost:3100`）。該 `jvm.config` 修補會在 Ctrl+C 時自動還原。
+
+### 原始碼檢出上的 DuckDB 擴充套件 {: #duckdb-extensions-on-a-source-checkout }
+
+Provisa 在運行時從不下載 DuckDB 擴充套件。它只載入已經暫存的內容，缺少擴充套件時會失敗，並指出該擴充套件和這個步驟。在原始碼檢出上，請在已連網的機器上運行一次（DuckDB 版本變更之後再運行一次）：
+
+```bash
+python scripts/stage_duckdb_extensions.py
+```
+
+它會把每個擴充套件從 DuckDB 自己的儲存庫安裝到其每使用者目錄，設定了 `PROVISA_DUCKDB_EXT_DIR` 時則安裝到該目錄，然後載入每個擴充套件加以確認。安裝則改用 `python -m provisa.runtime_deps.stage_assets`。
 
 ### 手動步驟（僅後端，無 UI） {: #manual-steps-backend-only-no-ui }
 
@@ -138,7 +163,7 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 ### 遙測後端（`otlp2sql`） {: #telemetry-backend-otlp2sql }
 
 上述的 `--observability` 堆疊（Collector → Tempo／Prometheus／Grafana）是其中一條
-遙測路徑。另一條是 `otlp2sql`（`provisa.observability.otlp2sql`）：一個
+遙測路徑。另一條是 `otlp2sql`（`provisa.observability.otlp2sql`），一個
 OTLP/HTTP 接收器，把追蹤、量度與記錄寫入由 SQLAlchemy URL 選定的 SQL
 資料庫，並在擷取時抽出 `provisa.*` span 屬性，
 因此毋須另跑壓實作業。寫入是批次的
@@ -165,13 +190,15 @@ Trino 壓實把原始檔案捲進上線中的 Iceberg 表。若要單一
 `otlp2sql` 端點，並以同一個 `PROVISA_OPS_DB_URL` 註冊 ops 網域，
 好讓它讀到接收器所寫入的內容。
 
+若要在不失去追蹤資料表的前提下，同時把遙測送到 Datadog、Honeycomb、Grafana Cloud 或其他提供者，請參閱[把遙測送到你自己的提供者](configuration.md#sending-telemetry-to-your-own-provider)。
+
 ---
 
 ## macOS 安裝程式 {: #macos-installer }
 
 適用於開發工作站及評估。完全離線運作，下載後毋須連網。
 
-基礎安裝程式是一種**原生安裝**：DuckDB 聯邦引擎、內嵌 PostgreSQL 控制平面（pgserver）及記憶體快取（fakeredis），不需要 Docker、虛擬機器、Trino、Redis 或 MinIO。聯邦引擎在精靈中選擇：DuckDB（原生，預設）、Docker 上的 Trino，或外部引擎。可觀測性是一直開啟的自身遙測，可在 Admin 中查看；Docker 的 collector、Prometheus 及 Grafana 組合是另一個可選的示範，不負責開關它。示範數據包是可選的，預設關閉。Trino、Docker 可觀測性組合及示範都是較重的附加元件。它們會先在本機尋找（安裝程式旁的目錄、已掛載的磁碟區、`~/Downloads`），找不到才從 GitHub release 取得，所以企業可以為離線安裝預先準備好 tarball。
+基礎安裝程式是一種**原生安裝**：DuckDB 聯邦引擎、內嵌 PostgreSQL 模型儲存庫（pgserver）及記憶體快取（fakeredis），不需要 Docker、虛擬機器、Trino、Redis 或 MinIO。聯邦引擎在精靈中選擇：DuckDB（原生，預設）、Docker 上的 Trino，或外部引擎。可觀測性是一直開啟的自身遙測，可在 Admin 中查看；Docker 的 collector、Prometheus 及 Grafana 組合是另一個可選的示範，不負責開關它。示範數據包是可選的，預設關閉。Trino、Docker 可觀測性組合及示範都是較重的附加元件。它們會先在本機尋找（安裝程式旁的目錄、已掛載的磁碟區、`~/Downloads`），找不到才從 GitHub release 取得，所以企業可以為離線安裝預先準備好 tarball。
 
 ### 步驟 {: #steps }
 
@@ -196,7 +223,7 @@ Trino 壓實把原始檔案捲進上線中的 Iceberg 表。若要單一
 
 適用於開發工作站及評估。完全離線運作，下載後毋須連網。
 
-與 macOS 一樣，基礎的 Windows 安裝程式是**原生層**：一份獨立的 Python 執行階段 + provisa wheel + DuckDB/pg_duckdb + 內嵌 PostgreSQL 控制平面（pgserver），不隨附 Docker、不隨附 VM，也不隨附容器映像。聯邦引擎（Trino）、可觀測性堆疊與示範數據包，稍後經個別的分層安裝程式依序加入：先是 Container 安裝程式（`Provisa-Container-<version>.exe`，它加入 WSL2 + containerd + Trino），然後是 Obs 安裝程式（需要容器層），最後是 Demo 安裝程式（需要 Core + Obs）。首次啟動的指引會說明如何執行 Container 安裝程式來初始化聯邦引擎。
+與 macOS 一樣，基礎的 Windows 安裝程式是**原生層**：一份獨立的 Python 執行階段 + provisa wheel + DuckDB/pg_duckdb + 內嵌 PostgreSQL 模型儲存庫（pgserver），不隨附 Docker、不隨附 VM，也不隨附容器映像。聯邦引擎（Trino）、可觀測性堆疊與示範數據包，稍後經個別的分層安裝程式依序加入：先是 Container 安裝程式（`Provisa-Container-<version>.exe`，它加入 WSL2 + containerd + Trino），然後是 Obs 安裝程式（需要容器層），最後是 Demo 安裝程式（需要 Core + Obs）。首次啟動的指引會說明如何執行 Container 安裝程式來初始化聯邦引擎。
 
 ### 步驟 {: #steps_1 }
 
@@ -292,7 +319,7 @@ Provisa 映像在打包時建構，從不包含 Python 原始碼。
 4. 設定精靈會詢問：
    - **角色** → 選 `primary`
    - **RAM 預算**、**主機名稱**、**API 連接埠** → 與單節點相同作答
-5. 設定完成後，記下此機器的**私有 IP**。secondary 需要它，也需要 primary 產生的資料儲存憑據：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。經安全通道將該檔案複製到每個 secondary
+5. 設定完成後，記下此機器的**私有 IP**。secondary 需要它，也需要 primary 產生的資料儲存憑據：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。經安全通道將該檔案複製到每個 secondary
 6. 精靈會印出一段 nginx upstream 區塊，請保存下來供你的負載平衡器設定使用
 7. 驗證：
 
@@ -488,7 +515,7 @@ Provisa 映像在打包時建構，從不包含 Python 原始碼。
 
 ### 密鑰 {: #secrets }
 
-內附資料儲存（PostgreSQL、Redis、MinIO、Grafana 管理員）的密碼與 Trino 叢集的共用密鑰由 Terraform（`random_password`）產生並交給每個節點，節點將其保存於 systemd 環境檔案中，權限為 600。它們保存於 Terraform 狀態中，因此應如保護密碼本身一般保護該狀態。不使用 Terraform 時，每個節點的啟動器會將它們產生至 `~/.provisa/store-credentials.env`。其餘憑據由 AppImage 在首次啟動期間產生，並寫入每個節點的 `~/.provisa/config.yaml`。正式環境請於部署後自 primary 節點取回管理權杖：
+內附資料儲存（PostgreSQL 的兩個登入、Redis、MinIO、Grafana 管理員）的密碼與 Trino 叢集的共用密鑰由 Terraform（`random_password`）產生並交給每個節點，節點將其保存於 systemd 環境檔案中，權限為 600。它們保存於 Terraform 狀態中，因此應如保護密碼本身一般保護該狀態。不使用 Terraform 時，每個節點的啟動器會將它們產生至 `~/.provisa/store-credentials.env`。PostgreSQL 有一個供控制平面使用的登入，和一個供數據來源使用的登入。控制平面以 `provisa` 登入，使用 `PROVISA_PG_PASSWORD`。隨附的 PostgreSQL 數據來源（`pet-store-pg`）以 `provisa_source` 登入，使用 `PROVISA_SOURCE_PG_PASSWORD`，每次啟動都會把它設定在該登入上，所以更改後的值會在下次啟動時生效。其餘憑據由 AppImage 在首次啟動期間產生，並寫入每個節點的 `~/.provisa/config.yaml`。正式環境請於部署後自 primary 節點取回管理權杖：
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -531,7 +558,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 3. 安裝之前先決定：
    - **PostgreSQL** — 叢集內（`postgresql.enabled: true`）或外部託管（`postgresql.host`）？正式環境建議外部
    - **Redis** — 叢集內或外部（`redis.host`）？
-   - **資料儲存憑據** — 建立 `credentials.existingSecret` 所指定的 Secret，包含鍵 `pg-password`、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 及 `trino-shared-secret`。chart 本身不設定任何密碼，缺少該 Secret 則無法轉譯
+   - **資料儲存憑據** — 建立 `credentials.existingSecret` 所指定的 Secret，包含鍵 `pg-password`、`source-pg-password`（`provisa_source` 的密碼，即 chart 的 PostgreSQL 數據來源所登入使用的登入）、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 及 `trino-shared-secret`。chart 本身不設定任何密碼，缺少該 Secret 則無法轉譯
    - **TLS** — 預設開啟（`tls.enabled: true`）：建立 `tls.secretName` 所指定的 `kubernetes.io/tls` Secret，或設定 `tls.enabled: false`
    - **MinIO／S3** — 叢集內 MinIO 或原生 S3？在 AWS 上請以 IAM 角色使用 S3
    - **密鑰** — 評估時經 `--set` 傳入；正式環境請用 External Secrets 或 Vault Agent
@@ -573,10 +600,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
    亦需要 `auth.sessionSecret.existingSecret`，即簽署瀏覽器工作階段的金鑰。請參閱 `values.yaml` 中的
    `auth`。
 
-   Trino 協調器在每個組織自己的資源群組 `global.tenant-<org>` 中執行該組織的陳述式，
-   資源群組來自 chart 提供的資源群組檔案。經由
-   Arrow Flight 代理的陳述式共用一個群組 `global.flight`：代理會開啟自己的 Trino 連線，
-   無法攜帶組織。
+   Trino 協調器在每個組織自己的資源群組 `global.tenant-<org>` 中執行該組織的陳述式，資源群組來自 chart 提供的資源群組檔案。Provisa 的陳述式經由 Arrow Flight 代理到達 Trino 時帶有其組織，所以它們也在該群組中執行。送到代理但沒有該脈絡的陳述式（Provisa 以外的用戶端）在 `global.flight` 中執行。
 
    若使用內部登錄檔，請加上映像覆寫：
 
@@ -653,6 +677,14 @@ kubectl create configmap provisa-config \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
 kubectl rollout restart deployment/provisa --namespace provisa
 ```
+
+---
+
+## 程序模式與擴展 {: #process-modes-and-scaling }
+
+單一 Provisa 程序預設以 `every` 模式運行，同時處理查詢和後台工作。要擴展查詢吞吐量，請在負載平衡器之後以 `query` 模式運行額外的程序，並以 `coordinator` 模式運行一個或多個程序來處理後台工作。
+
+完整的拓撲、啟動指令、Helm 設定和區域分配，請參閱[如何擴展](how-to-scale.md)。
 
 ---
 
@@ -842,7 +874,7 @@ Databricks 連接器從 `requests` 繼承這項設定，所以毋須 Databricks 
 | `TRINO_PORT` | `8080` | Trino 聯邦引擎協調器 HTTP 連接埠 |
 | `PROVISA_ENGINE` | `duckdb` | 啟用中的聯邦引擎索引鍵；覆寫已保存的設定 |
 | `PROVISA_ENGINE_URL` | | URL 驅動之引擎（Databricks、Snowflake、ClickHouse、BigQuery、Fabric、Synapse、SQLAlchemy）的連線 URL |
-| `PROVISA_MATERIALIZE_URL` | | 具體化儲存區 URL 覆寫；預設為引擎自己的儲存區 |
+| `PROVISA_MATERIALIZE_URL` | | 具體化儲存區 URL 覆寫；預設為引擎自己的儲存區；在 `pg` 上必須指定該引擎的資料庫 |
 | `PROVISA_MSSQL_ODBC_DRIVER` | `ODBC Driver 18 for SQL Server` | 供 Fabric／Synapse 使用的 ODBC 驅動程式名稱 |
 | `GOOGLE_APPLICATION_CREDENTIALS` | | GCP 服務帳戶金鑰 JSON 的路徑（BigQuery） |
 | `GOOGLE_CLOUD_PROJECT` | | GCP 專案 ID（BigQuery；未設定時自服務帳戶推斷） |
@@ -855,6 +887,7 @@ Databricks 連接器從 `requests` 繼承這項設定，所以毋須 Databricks 
 | `AZURE_CLIENT_ID` | | Azure AD 應用程式用戶端 ID |
 | `AZURE_CLIENT_SECRET` | | Azure AD 應用程式用戶端密鑰 |
 | `REQUESTS_CA_BUNDLE` | | 自訂 CA 套組路徑（Databricks 連接器、開發 TLS 代理） |
+| `HF_ENDPOINT` | `https://huggingface.co` | 本機嵌入模型下載所用的 Hugging Face hub；在沒有儲存值時設定 `embedding.hub_endpoint` |
 
 ---
 
@@ -887,4 +920,4 @@ git pull
 provisa import config.yaml
 ```
 
-另見：[環境](environments.md) 說明如何管理具名、結構描述隔離的受治理模型副本。
+另見：[環境](environments.md) 說明如何管理具名、結構描述隔離的受治理模型副本。[如何擴展](how-to-scale.md)涵蓋程序模式、查詢節點和協調器。

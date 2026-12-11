@@ -43,6 +43,7 @@ federation engine; ``route=direct`` forces single-source direct execution.
 
 from __future__ import annotations
 
+import sqlglot
 import logging
 import time
 
@@ -52,8 +53,8 @@ from pytest_bdd import given, parsers, scenarios, then, when
 
 from provisa.compiler.directives import translate_federation_hints
 from provisa.compiler.hints import extract_graphql_hints, extract_hints
-from provisa.executor.direct import _WRITE_RE
 from provisa.transpiler.router import Route, decide_route
+from tests.bound_statements import authored
 
 # Reaches a Trino coordinator: the CI side (tests/local_platform.py).
 pytestmark = [pytest.mark.requires_trino]
@@ -196,7 +197,7 @@ def then_analyze_run_to_prime_optimizer(shared_data: dict) -> None:
         # ANALYZE is a read-side optimizer-priming op, not a data mutation:
         # the direct executor must not classify it as a write (so it stays
         # retry-eligible). This exercises real Provisa write-detection logic.
-        assert _WRITE_RE.match(stmt) is None, (
+        assert not authored(stmt).writes, (
             f"ANALYZE must not be treated as a write statement: {stmt}"
         )
 
@@ -260,7 +261,7 @@ def then_analyze_rerun_on_demand(shared_data: dict) -> None:
     for stmt in statements:
         assert stmt.upper().startswith("ANALYZE "), f"not an ANALYZE statement: {stmt}"
         # Re-running ANALYZE is an optimizer-priming read op, never a write.
-        assert _WRITE_RE.match(stmt) is None, (
+        assert not authored(stmt).writes, (
             f"ANALYZE must not be treated as a write statement: {stmt}"
         )
 
@@ -321,9 +322,11 @@ def when_query_executed_via_federation(shared_data: dict) -> None:
     from tests.zaychik_double import ProxyConnection, backend_state, proxy_table, trino_backend
 
     proxy = ProxyConnection(proxy_table({"id": ("bigint", [1]), "name": ("varchar", ["alice"])}))
+    # The engine is handed the statement written from its tree (REQ-913).
+    statement = authored(shared_data["cleaned_sql"], "trino")
     result = trino_backend().execute_sync(
         backend_state(proxy),
-        shared_data["cleaned_sql"],
+        statement,
         session_hints=shared_data["session_hints"],
     )
 
@@ -332,6 +335,7 @@ def when_query_executed_via_federation(shared_data: dict) -> None:
     assert result.rows == [(1, "alice")]
 
     shared_data["executed_statements"] = proxy.statements
+    shared_data["engine_statement"] = statement.text
     shared_data["engine_log"] = proxy.log
     shared_data["query_result"] = result
 
@@ -342,7 +346,6 @@ def when_query_executed_via_federation(shared_data: dict) -> None:
 def then_session_properties_set_before_execution(shared_data: dict) -> None:
     executed = shared_data["executed_statements"]
     session_hints = shared_data["session_hints"]
-    cleaned_sql = shared_data["cleaned_sql"]
 
     # REQ-2194: every statement through the proxy is a Trino session of its own, so the hints
     # are that session's properties, sent with the statement (x-provisa-trino-context) rather
@@ -361,14 +364,16 @@ def then_session_properties_set_before_execution(shared_data: dict) -> None:
         )
 
     # The main query must have actually been executed, in the session that carries the hints.
-    assert executed == [cleaned_sql], f"main query was never executed: {executed}"
+    assert executed == [shared_data["engine_statement"]], (
+        f"main query was never executed: {executed}"
+    )
     assert [kind for kind, _ in log] == ["session", "statement"], (
         "the session must be on the statement it is for, set before it executes"
     )
 
     # The session is configuration, not a data mutation: what ran is the read alone.
     for stmt in executed:
-        assert _WRITE_RE.match(stmt) is None, f"a read was treated as a write statement: {stmt}"
+        assert not authored(stmt).writes, f"a read was treated as a write statement: {stmt}"
 
 
 # ---------------------------------------------------------------------------
@@ -482,8 +487,10 @@ def then_comment_stripped_and_translated_before_forwarding(shared_data: dict) ->
     from tests.zaychik_double import ProxyConnection, backend_state, proxy_table, trino_backend
 
     proxy = ProxyConnection(proxy_table({"id": ("bigint", [42]), "name": ("varchar", ["bob"])}))
+    # The engine is handed the statement written from its tree (REQ-913).
+    statement = authored(cleaned_sql, "trino")
     result = trino_backend().execute_sync(
-        backend_state(proxy), cleaned_sql, session_hints=session_hints
+        backend_state(proxy), statement, session_hints=session_hints
     )
 
     assert result is not None, "the engine read returned None"
@@ -501,7 +508,7 @@ def then_comment_stripped_and_translated_before_forwarding(shared_data: dict) ->
         assert "/*+" not in stmt, f"Provisa hint comment leaked into engine statement: {stmt!r}"
 
     # The session is set before the main query (engine sees props before SQL).
-    assert all_calls == [cleaned_sql], "main query was not sent to the engine"
+    assert all_calls == [statement.text], "main query was not sent to the engine"
     assert [kind for kind, _ in proxy.log] == ["session", "statement"], (
         "the session must be set before the main query in the engine call sequence"
     )
@@ -732,6 +739,7 @@ def then_query_routed_direct(shared_data: dict) -> None:
         steward_hint=route_value,
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.DIRECT, (
         f"decide_route with steward_hint='direct' should produce Route.DIRECT, "
@@ -766,6 +774,7 @@ def then_federated_query_routed_through_federation_engine(shared_data: dict) -> 
         steward_hint="engine",
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
     assert decision.route == Route.ENGINE, (
         f"decide_route with steward_hint for federated path should produce Route.ENGINE, "

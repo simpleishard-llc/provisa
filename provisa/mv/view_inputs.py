@@ -37,9 +37,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
+from provisa.compiler.view_expand import parsed_view
 from provisa.mv.models import TableIdentity
 
 
@@ -70,11 +70,13 @@ class InputUnresolved(ValueError):
         super().__init__(f"materialized view {view!r} reads {ref!r}: {why}")
 
 
-def table_refs(sql: str, dialect: str = "postgres") -> list[tuple[str, ...]]:
-    """The table references ``sql`` makes, each as its name parts (``catalog``, ``schema``,
-    ``table`` as written, omitting the parts it leaves out), in first-reference order. A CTE
-    defined in the same statement is not a reference."""
-    tree = sqlglot.parse_one(sql, read=dialect)
+def table_refs(sql: str | exp.Expr) -> list[tuple[str, ...]]:
+    """The table references the view definition ``sql`` makes, each as its name parts
+    (``catalog``, ``schema``, ``table`` as written, omitting the parts it leaves out), in
+    first-reference order. A CTE defined in the same statement is not a reference. The
+    definition, its text or its tree, is read through :func:`parsed_view`: text is parsed once and
+    kept by its text (REQ-913)."""
+    tree = parsed_view(sql)
     ctes = {c.alias_or_name for c in tree.find_all(exp.CTE)}
     out: list[tuple[str, ...]] = []
     for t in tree.find_all(exp.Table):
@@ -92,9 +94,7 @@ def table_refs(sql: str, dialect: str = "postgres") -> list[tuple[str, ...]]:
     return out
 
 
-def call_table_refs(
-    sql: str, commands: Mapping[str, dict], dialect: str = "postgres"
-) -> list[tuple[str, ...]]:
+def call_table_refs(sql: str | exp.Expr, commands: Mapping[str, dict]) -> list[tuple[str, ...]]:
     """The tables ``sql``'s calls of registered commands read: each table argument (REQ-2226) of
     each call, as its name parts, in first-reference order. A call reads them as its caller, and
     what it returns is computed from them, so a view over the call reads them as it reads the
@@ -103,7 +103,7 @@ def call_table_refs(
     the statement is refused, naming the command."""
     from provisa.pgwire.minted import table_key
 
-    tree = sqlglot.parse_one(sql, read=dialect)
+    tree = parsed_view(sql)
     called = called_commands(commands)
     out: list[tuple[str, ...]] = []
     for t in tree.find_all(exp.Table):
@@ -121,7 +121,7 @@ def call_table_refs(
             if not (isinstance(value, exp.Literal) and value.is_string):
                 raise ValueError(
                     f"{call.name}: its table argument {argument['name']!r} is "
-                    f"{value.sql(dialect=dialect)}, not a table name"
+                    f"{value.sql(dialect='postgres')}, not a table name"
                 )
             parts = table_key(value.this)
             if parts not in out:
@@ -136,15 +136,15 @@ def called_commands(commands: Mapping[str, dict]) -> dict[str, dict]:
     return {name.lower(): command for name, command in commands.items()}
 
 
-def calls_command(sql: str, commands: Iterable[str], dialect: str = "postgres") -> bool:
-    """Whether ``sql`` reads a call of one of ``commands`` (their names, as a statement calls
-    them, in any case) as a relation of its FROM (REQ-2249)."""
+def calls_command(sql: str, commands: Iterable[str]) -> bool:
+    """Whether the view definition ``sql`` reads a call of one of ``commands`` (their names, as a
+    statement calls them, in any case) as a relation of its FROM (REQ-2249)."""
     names = {name.lower() for name in commands}
     if not names or not any(name in sql.lower() for name in names):
         return False
     return any(
         isinstance(t.this, exp.Anonymous) and t.this.name.lower() in names
-        for t in sqlglot.parse_one(sql, read=dialect).find_all(exp.Table)
+        for t in parsed_view(sql).find_all(exp.Table)
     )
 
 
@@ -248,8 +248,9 @@ def view_refs(mv: Any, commands: Mapping[str, dict]) -> list[Ref]:
     (:func:`call_table_refs`), or — for a join-pattern view, which has no SQL of its own — the
     tables it joins, as they were bound when it was declared."""
     if mv.sql:
-        refs: list[Ref] = list(table_refs(mv.sql))
-        refs += [p for p in call_table_refs(mv.sql, commands) if p not in refs]
+        # REQ-913: read from the view's tree, the physical plan schema rebuild lowered it to.
+        refs: list[Ref] = list(table_refs(mv.tree))
+        refs += [p for p in call_table_refs(mv.tree, commands) if p not in refs]
         return refs
     if len(mv.inputs) != len(mv.source_tables):
         raise RuntimeError(

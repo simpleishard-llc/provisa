@@ -20,8 +20,15 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.executor.result import QueryResult
-from tests.helpers import RegisteredNames, build_through_a_stand_in_pipeline
+from tests.helpers import (
+    engine_plan,
+    RegisteredNames,
+    build_through_a_stand_in_pipeline,
+    resolved_session_sql,
+)
 from provisa.mv.models import TableIdentity, JoinPattern, MVDefinition, MVStatus
 from provisa.mv.refresh import _build_refresh_sql, _target_ref, refresh_mv
 from provisa.mv.registry import MVRegistry
@@ -42,7 +49,8 @@ class _FakeEngine(RegisteredNames):
         self._side_effect = side_effect
         self._raise_all = raise_all
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if self._side_effect is not None:
             self._side_effect(sql)
@@ -116,18 +124,12 @@ def pipeline(monkeypatch):
     as, planned to the engine."""
     from provisa.federation import query_residency
     from provisa.pgwire import _pipeline
-    from provisa.transpiler.router import Route
 
     calls = SimpleNamespace(routed=[])
 
     async def _govern_and_route(sql, role_id, **_kw):
         calls.routed.append((sql, role_id))
-        return SimpleNamespace(
-            route=Route.ENGINE,
-            physical_sql="SELECT id FROM governed",
-            exec_params=None,
-            columns=None,
-        )
+        return engine_plan("SELECT id FROM governed")
 
     async def _resident(_state, _plan):
         return None
@@ -187,21 +189,20 @@ class TestBuildRefreshSQL:
         mv.semantic_sql = "SELECT id FROM sales.orders"
         result = await _build_refresh_sql(mv, _FakeEngine())
         assert pipeline.routed == [("SELECT id FROM sales.orders", "org_admin")]
-        assert result == "SELECT id FROM governed"
+        assert result.sql() == "SELECT id FROM governed"
 
     async def test_a_views_region_setting_is_the_building_regions(self, monkeypatch):
         """REQ-1922: each region builds its own copy of a view, governed as its administrator
         with that region as its region attribute: a view whose SQL reads ``provisa.region``
         holds that region's rows, and any setting the administrator is not given resolves to
         NULL. The pipeline stands in for the one pipeline, which resolves the session values it
-        is handed (``_resolve_session_settings``)."""
+        is handed (``resolve_settings``)."""
         from types import SimpleNamespace
 
         from provisa.api import app
         from provisa.core import process_region
         from provisa.federation import query_residency
         from provisa.pgwire import _pipeline
-        from provisa.transpiler.router import Route
 
         platform = {
             "regions": [
@@ -216,10 +217,8 @@ class TestBuildRefreshSQL:
         )
 
         async def _govern_and_route(sql, _role, *, session_vars, route_hint, building):
-            resolved = _pipeline._resolve_session_settings(sql, session_vars, "postgres")
-            return SimpleNamespace(
-                route=Route.ENGINE, physical_sql=resolved, exec_params=None, columns=None
-            )
+            resolved = resolved_session_sql(sql, session_vars, "postgres")
+            return engine_plan(resolved)
 
         async def _residency(*_a):
             return None
@@ -227,13 +226,13 @@ class TestBuildRefreshSQL:
         monkeypatch.setattr(app, "state", SimpleNamespace(roles={}, view_sql_map={}))
         monkeypatch.setattr(_pipeline, "_govern_and_route", _govern_and_route)
         monkeypatch.setattr(query_residency, "prepare_engine_residency", _residency)
-        was = process_region._region
+        was = launch_state()
         try:
             process_region.bind_launch(platform, requested="eu")
             sql = await _build_refresh_sql(mv, _FakeEngine())
         finally:
-            process_region._region = was
-        assert sql == "SELECT id FROM orders WHERE region = 'eu' AND team = NULL"
+            restore_launch(was)
+        assert sql.sql() == "SELECT id FROM orders WHERE region = 'eu' AND team = NULL"
 
     async def test_a_join_views_build_is_its_semantic_join_through_the_pipeline(
         self, monkeypatch, pipeline
@@ -316,7 +315,7 @@ class TestMaterializeStoreTarget:
         # REQ-1730: the Postgres engine stores a view in its own database. Its reference names
         # the schema and table alone, so the engine route's catalog check and the catalog fold
         # leave it as it is; an engine that names catalogs keeps the three-part name.
-        from provisa.compiler.sql_rewrite import fold_catalog_into_schema
+        from tests.sql_text import fold_catalog_into_schema
         from provisa.mv.refresh import _target_ref
 
         def _mv(qualified: bool) -> MVDefinition:
@@ -414,7 +413,8 @@ class TestRefreshMV:
                 if target_probe and "_shape" not in sql and not self.reconciled:
                     raise Exception("TABLE_NOT_FOUND")
 
-            async def execute_engine(self, sql, *a, **k):
+            async def execute_engine(self, statement, *a, **k):
+                sql = self.ran(statement)
                 if "_mv_probe" in sql:
                     self.sqls.append(sql)
                     return QueryResult(
@@ -422,7 +422,7 @@ class TestRefreshMV:
                         column_names=["customer_id", "name", "order_count"],
                         column_types=["integer", "varchar", "bigint"],
                     )
-                return await super().execute_engine(sql, *a, **k)
+                return await super().execute_engine(statement, *a, **k)
 
             async def reconcile_mv_table(self, **kw):
                 self.reconciled.append(kw)

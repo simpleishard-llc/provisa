@@ -58,7 +58,7 @@ sources:
 | `pool_min` / `pool_max` | `1` / `5` | Границы пула соединений |
 | `cache_enabled` | `true` | Включает кэширование для всех таблиц этого источника |
 | `cache_ttl` | `null` | Секунды; `null` наследует глобальное значение по умолчанию; `-1` не истекает |
-| `federation_hints` | `{}` | Расширенные параметры конкретного коннектора (dict[str,str]); см. справочник по типам ниже. |
+| `federation_hints` | `{}` | Расширенные параметры конкретного коннектора (dict[str,str]); см. справочник по типам ниже. Содержит также подсказки движку `join`, `reorder` и `broadcast_size`, единственные ключи, которые отправляются в сессию движка. Любой другой ключ — это настройка драйвера или коннектора источника, поэтому необработанное свойство сессии движка здесь ничего не меняет. |
 | `mapping` | `{}` | DSL сопоставления для redis, elasticsearch, prometheus. |
 | `allowed_domains` | `[]` | Ограничивает источник конкретными идентификаторами доменов; пусто = без ограничений |
 | `description` | `""` | |
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`secure` в `federation_hints` включает TLS на HTTP-интерфейсе. Порт по умолчанию `8123` (без шифрования) или `8443` (при `secure: "true"`). `schema` в `federation_hints` переопределяет удалённую схему.
+`secure` в `federation_hints` включает TLS на HTTP-интерфейсе. Порт по умолчанию `8123` (без шифрования) или `8443` (при `secure: "true"`). `schema` в `federation_hints` переопределяет удалённую схему. На движке `pg` источники ClickHouse подключаются вживую через FDW `pg_clickhouse`; подключение использует объявленный порт источника как порт HTTP-интерфейса (по умолчанию 8123, 8443 при заданном `secure`).
 
 ```yaml
 sources:
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### Переопределение для организации {: #per-org-override }
+
+Блок `naming` выше задаёт значения по умолчанию для всего развёртывания. Каждая организация может переопределить `convention`, `domain_prefix` и `rules` по отдельности в Admin > Settings. Значение организации накладывается поверх значения развёртывания: задайте `convention` для одной организации, и все остальные организации наследуют значение развёртывания без изменений.
+
 ### Префикс домена {: #domain-prefix }
 
 Когда `domain_prefix: true`, ко всем именам полей и типов GraphQL добавляется идентификатор домена через разделитель из двойного подчёркивания:
@@ -645,9 +649,30 @@ tables:
 
 Это предотвращает коллизии имён, когда в разных доменах есть таблицы с одинаковым именем, и делает запросы самодокументируемыми.
 
+### Словоизменение {: #inflection }
+
+Единственное и множественное число во всём органе именования — поля связей, псевдонимы, термины глоссария — берутся из поиска в английском словаре. Слово, которое знает словарь, принимает свою словарную форму (`person` в `people`, `loss` в `losses`). Слово, которого нет в словаре, принимает форму по правилам.
+
+Если у существительного несколько допустимых форм множественного числа, побеждает образованная регулярно (`schema` в `schemas`, `index` в `indexes`, `maximum` в `maximums`). Частота слова разрешает равенство только между нерегулярными формами, когда регулярная форма не допускается. Если допустимы и нулевое множественное, и регулярное, побеждает нулевое (`fish` остаётся `fish`, `salmon` остаётся `salmon`).
+
+Словарь — это общий словарь английских форм существительных, поставляемый вместе с Provisa по совместимой лицензии. Специализированные лексиконы не используются.
+
 ### Правила именования {: #naming-rules }
 
 Regex-правила, применяемые к именам таблиц при генерации имён полей GraphQL. Применяются по порядку до разрешения уникальности.
+
+### Таблица имён {: #names-table }
+
+После каждой сборки модели Provisa материализует мета-таблицу `model_names`: имя каждого объекта модели, видимое клиенту, на каждой поверхности — SQL, GraphQL, Cypher, proto и имена ограничений PostgreSQL — вместе с любыми проблемами именования, которые вызвало соглашение (коллизии, зарезервированные слова, усечения). Запрашивайте её как любую другую мета-таблицу:
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+Таблица охватывает только последнюю сборку. Используйте её, чтобы проверить именование перед выпуском или убедиться, что смена соглашения дала ожидаемый эффект.
 
 ## Таблицы {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-По умолчанию у таблицы нет ни одного разрешения на запись, поэтому ни одна роль не может в неё писать. Разрешение даёт роли одну операцию (`insert`, `update` или `delete`) над таблицей. В таблице не больше одного разрешения на роль и операцию.
+### Ограничения колонок {: #column-restrictions }
+
+`visible_to` колонки — это список разрешённых: роли, названные в нём, читают колонку, как и каждая роль, построенная на одной из них. Пустой список не допускает ни одной роли. Колонка, зарегистрированная без списка, начинает с роли, которая её регистрирует, и ролей чтения по умолчанию вашей организации.
+
+Роли чтения по умолчанию — настройка организации. По умолчанию это Viewer, поэтому каждая роль, построенная на Viewer, читает новую колонку, пока вы не уберёте Viewer из её списка. Чтобы изменить настройку, откройте **Admin → Domains → Settings → Default read roles** и выберите роли вашей организации; несуществующая роль отклоняется по имени. Настройка применяется к колонкам, зарегистрированным после её сохранения. Уже зарегистрированные колонки сохраняют свои списки.
+
+Списки записи начинаются пустыми. По умолчанию у таблицы нет ограничения записи, поэтому ни одна роль не может в неё писать. Разрешение даёт роли одну операцию (`insert`, `update` или `delete`) над таблицей. В таблице не больше одного разрешения на роль и операцию.
 
 | Поле разрешения | Значение |
 | ----------- | ------- |
@@ -796,41 +824,67 @@ relationships:
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-Роли с `parent_role_id` наследуют возможности, доступ к доменам, права на столбцы и объекты, а также правила безопасности на уровне строк от родителя, при этом собственное правило безопасности на уровне строк дочерней роли для таблицы имеет приоритет. Цепочка разворачивается при запуске.
+Роль с `parents` обладает тем, что она перечисляет из того, чем обладают её родители: её возможности, `domain_access` и `residency_values` пересекаются с объединением того, чем обладают родители. Поэтому перечисляйте всё, чем роль должна обладать, а не только то, что она добавляет. Право, которого нет ни у одного родителя, приводит к сбою загрузки с указанием роли и права, как и его сохранение в форме роли. Ограничения колонок и списки ролей объектов, называющие родителя, по-прежнему допускают дочернюю роль. См. [Наследуемые роли](#inherited-roles).
+
+Роль без возможностей ничего не может делать, включая чтение, и не запускает ни одной команды. Она может нести имя или значения сессии для правил строк либо быть родителем, которого называют только списки ролей.
 
 ### Возможности (Capabilities) {: #capabilities }
 
-| Возможность | Описание |
+| Возможность | Что разрешает |
 | ----------- | ------------- |
-| `source_registration` | Регистрация источников данных |
-| `table_registration` | Регистрация таблиц |
-| `relationship_registration` | Определение связей |
-| `security_config` | Настройка безопасности на уровне строк, маскирования |
-| `query_development` | Выполнение запросов |
-| `full_results` | Обход ограничений выборки |
-| `admin` | Все возможности |
+| `catalog_read` | Чтение домена meta. У Viewer её нет, поэтому роль получает её, называя её под родителем, который ею обладает (`developer`, `source_admin`, `security_admin` или `org_operator` и построенные на них роли). Без неё роль видит основные метаданные только для таблиц, которые она может читать, писать или видеть в списке, и только по SQL. |
+| `glossary_read` | Чтение бизнес-глоссария. |
+| `data_product_read` | Просмотр продуктов данных. |
+| `usage` | Выполнение запросов к управляемым данным. |
+| `query_development` | Использование функций разработки запросов. Для чтения данных она не нужна. |
+| `full_results` | Получение полных результатов вместо выборки. |
+| `write` | Запись данных, когда у роли есть ограничение записи. |
+| `command_execution` | Запуск команд, назначенных роли, в перечисленных ею доменах. Сама по себе данных не читает. Команды каталога только для чтения в домене meta требуют вместо неё `catalog_read`. |
+| `no_aggregations` | Лишает роль агрегатных запросов. |
+| `create_view` | Создание представлений. |
+| `approve_view` | Утверждение представлений. |
+| `create_relationship` | Определение связей между таблицами. |
+| `approve_relationship` | Утверждение связей. |
+| `ignore_relationships` | Соединение таблиц, которые не охватывает ни одна утверждённая связь. |
+| `source_registration` | Регистрация источников данных, их изменение и удаление. |
+| `table_registration` | Регистрация таблиц из источника, их изменение и удаление. |
+| `access_config` | Настройка правил строк и других параметров доступа. |
+| `column_grant` | Задание ограничений колонок. |
+| `masking_config` | Настройка масок колонок. |
+| `sensitive_data` | Пометка колонок как чувствительных и изменение способа их скрытия во всех окружениях. |
+| `view_governance` | Просмотр столбцов управления в каталоге: кто может читать колонку, её маски и SQL представления. |
+| `user_management` | Управление пользователями организации и их ролями. |
+| `assign_entitlements` | Задание списков прав участника в пределах того, что даёт `user_management`. |
+| `glossary_rw` | Редактирование глоссария в доменах роли. |
+| `org_glossary_rw` | Редактирование любого термина глоссария в организации. |
+| `data_product_rw` | Создание, редактирование и удаление продуктов данных. |
+| `dq_read` | Чтение проверок качества данных и их результатов. |
+| `dq_rw` | Управление проверками качества данных, ожиданиями и обещаниями. |
+| `org_settings` | Чтение и изменение настроек организации. |
+| `observability` | Просмотр производительности, состояния и трассировок и чтение домена ops. |
+| `environment_switch` | Работа в окружениях, отличных от продакшена. |
+| `environment_owned_management` | Создание окружений и удаление тех, которыми владеет роль. |
+| `environment_management` | Создание и удаление любого окружения. |
+| `environment_data` | Изменение выбора данных окружения, например режима данных и привязок источников. |
+| `data_residency` | Указание, где хранятся данные таблицы, источника или материализованного представления, для регионов из `residency_values`. |
+| `platform_settings` | Чтение и изменение настроек всего развёртывания. |
+| `cross_org` | Действие в организациях, участником которых пользователь не является. |
 
 ## Правила безопасности на уровне строк (RLS) {: #rls-rules }
 
@@ -1111,8 +1165,9 @@ tables:
 | GraphQL (`/data/graphql`, Arrow Flight) | `@cached` на операции, при необходимости `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | строка комментария `-- @provisa cache=true` или `-- @provisa cache_ttl=60` в инструкции |
 | Cypher (`/data/cypher`, Neo4j Query API, Bolt, Arrow Flight) | строка комментария `// @provisa cache=true` или `// @provisa cache_ttl=60` в запросе |
+| SPARQL (`/data/sparql`) | строка комментария `# @provisa cache=true` или `# @provisa cache_ttl=60` в запросе |
 | gRPC (и HTTP-прокси gRPC) | метаданные вызова (заголовки на прокси) `x-provisa-cache: true` или `x-provisa-cache-ttl: 60` |
-| REST, JSON:API и, как альтернатива указанию в тексте: GraphQL по HTTP, `/data/cypher`, Neo4j Query API | заголовок запроса `Cache-Control: max-age=60` (или `max-stale=60`) либо `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST, JSON:API и, как альтернатива указанию в тексте: GraphQL по HTTP, `/data/cypher`, `/data/sparql`, Neo4j Query API | заголовок запроса `Cache-Control: max-age=60` (или `max-stale=60`) либо `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 `ttl`, не являющийся целым числом, приводит к ошибке запроса. Запрос, который указывает включение дважды (в тексте и в заголовке или в двух заголовках) с разными значениями, завершается ошибкой `400`; ни одному значению предпочтение не отдаётся. `Cache-Control: no-cache` или `no-store` означает отсутствие кеша, как без заголовка.
 
@@ -1338,7 +1393,7 @@ mutation {
 }
 ```
 
-Компилируется в `SELECT DISTINCT ON (region) ...` в PostgreSQL. Для диалектов, отличных от PG, используется резервный вариант с оконными функциями.
+Компилируется в `SELECT DISTINCT ON (region) ...` в PostgreSQL. Для диалекта без `DISTINCT ON` Provisa записывает тот же результат оконной функцией, полифиллом поведения PostgreSQL. [Страницы полифиллов](conformance/polyfill/index.md) перечисляют полифиллы каждого движка.
 
 ## Пресеты разрешений на запись {: #write-grant-presets }
 
@@ -1375,31 +1430,44 @@ tables:
 
 ## Наследуемые роли {: #inherited-roles }
 
-Роли могут наследоваться от одной родительской роли через `parent_role_id`. Цепочка разворачивается при запуске. Дочерняя роль обладает объединением возможностей и доступа к доменам своих предков; столбец, метрика, функция или вебхук, предоставленные предку, предоставляются и дочерней роли; а правила безопасности на уровне строк предка применяются к дочерней роли для каждой таблицы, начиная с ближайшей роли, при этом собственное правило дочерней роли для таблицы заменяет родительское.
+Права и списки ролей наследуются по-разному.
+
+| | Дочерняя роль получает |
+|---|---|
+| **Права** (возможности, домены, регионы) | То, что дано дочерней роли, суженное до того, чем обладают её родительские роли |
+| **Списки ролей** (ограничения колонок и роли, которые называют метрика, функция или вебхук) | Каждый список, называющий родительскую роль, допускает и дочернюю, наряду со списками, которые называют дочернюю |
+
+Роль называет роли, от которых наследуется, в `parents`, по порядку. Роль обладает тем, что ей дано, суженным до объединения того, чем обладают её родительские роли. Роль без родителей обладает ровно тем, что ей дано. Сужение родительской роли доходит до каждого потомка и внука под ней. `"*"` означает каждый домен данных: родительская роль с `"*"` принимает любой домен, который называет дочерняя, а дочерняя роль с `"*"` достигает того, что достигают её родительские роли. Родительская роль, называющая домен, обладает и доменами под ним в дереве доменов.
+
+Дочерняя роль читает только те строки, которые могли читать её родительские роли. Предикат строк дочерней роли — это её собственное правило И ИЛИ правил каждого родителя. Родительская роль без правила строк допускает каждую строку. Когда у дочерней роли нет собственного правила строк, она читает по объединённым правилам своих родительских ролей. Результат — один простой предикат на роль, право и таблицу.
+
+Provisa поставляется со стандартными ролями (`viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin`, `platform_admin` и `sandbox` для посетителей Try it Out). [Модель доступа](access-model.md#capabilities) перечисляет, что добавляет каждая из них. Они принадлежат Provisa и не могут быть изменены или объявлены в файле конфигурации; расширяйте одну из них собственной ролью, называющей её в `parents`.
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-Поддерживается многоуровневое наследование. Явные возможности и domain_access дочерней роли объединяются с родительскими. Родитель должен быть существующей ролью, не может быть самой ролью и не может замыкать цикл; каждое из этих условий проверяется и отклоняется при сохранении.
+Каждый родитель должен быть существующей ролью, названной один раз, не самой ролью, и не может замыкать цикл; каждое из этих условий отклоняется при сохранении.
 
 ## Запланированные триггеры {: #scheduled-triggers }
 
@@ -1523,6 +1591,39 @@ db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 
 Provisa выбирает OTLP/HTTP или OTLP/gRPC на основе схемы URL эндпоинта. URL, начинающиеся с `http://` или `https://`, используют OTLP/HTTP, с автоматическим добавлением `/v1/traces`, `/v1/metrics` и `/v1/logs`. Любая другая схема использует OTLP/gRPC с `insecure=True`.
 
+### Отправка телеметрии вашему провайдеру {: #sending-telemetry-to-your-own-provider }
+
+Вы можете отправлять телеметрию Provisa в Datadog, Honeycomb, Grafana Cloud или любому другому провайдеру с поддержкой OTLP и сохранить собственные таблицы трассировок Provisa. Какая настройка работает, зависит от того, как ваш движок федерации получает строки трассировок.
+
+Каждый спан также попадает в буфер внутри процесса, не зависящий ни от какого экспортёра. Список последних трассировок в Admin > Observability читает этот буфер, поэтому он работает при любом `endpoint` или при его отсутствии.
+
+Таблица ops `traces` — это запись, к которой отчёт `queries` присоединяется по `trace_id` ради времён этапов, маршрута, движка и результата кэша. Её заполняют два пути:
+
+- **Движки с каталогом `otel` (Trino).** Строки приходят только через сборщик OpenTelemetry Provisa. Его экспортёр `otlphttp/parquet` пишет Parquet, а задание уплотнения загружает его в Iceberg. Оставьте `observability.endpoint` на этом сборщике и добавьте своего провайдера как ещё один экспортёр в конвейеры сборщика. Если направить `endpoint` прямо на провайдера, сборщик никогда не увидит спаны. Таблица `traces` перестанет заполняться, а отчёт `queries` потеряет присоединение трассировок.
+- **Нативные движки (DuckDB).** Provisa сама пишет строки `traces`, каким бы ни был `endpoint`. Вы можете направить `endpoint` на своего провайдера. Если вместо этого вы запускаете приёмник `otlp2sql` (см. [Развёртывание](deployment.md#telemetry-backend-otlp2sql)), `endpoint` должен оставаться на этом приёмнике.
+
+Чтобы добавить провайдера в сборщик, определите ещё один экспортёр в `observability/otel-collector-config.yaml` и перечислите его в конвейере `traces` рядом с `otlphttp/parquet`:
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+Задайте `YOUR_PROVIDER_API_KEY` в окружении сборщика и перезапустите сборщик. Конвейер `traces` запускает процессор `filter/parquet_traces`, поэтому ваш провайдер получает те же спаны, что и таблица `traces`: собственные спаны Provisa, без спанов инструкций базы данных хранилища модели. Чтобы отправлять всё, что принимает сборщик, добавьте второй конвейер, например `traces/provider`, с приёмником `otlp`, процессором `batch` и только экспортёром провайдера.
+
+Admin > Observability предупреждает, когда `endpoint` задан, а таблица `traces` не получала строк десять минут. Если Provisa простаивала, это ожидаемо. В остальных случаях проверьте, что `endpoint` указывает на сборщик Provisa.
+
 ## Движок федерации {: #federation-engine }
 
 Настраивать движок федерации необязательно. По умолчанию используется `duckdb`: без настройки, внутри процесса, без внешних сервисов. Выберите другой движок, когда нужен масштаб MPP или хочется использовать уже имеющееся хранилище.
@@ -1605,7 +1706,7 @@ PROVISA_ENGINE=duckdb   # or omit — this is the default
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 Хранилище материализации по умолчанию — `TENANT_DATABASE_URL`.
@@ -1668,13 +1769,28 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+Некоторым из этих баз данных нужны диалект SQLAlchemy и драйвер, которые базовая установка не содержит. Каждый поставляется как pip extra с именем ключа движка, а `all-drivers` устанавливает все:
+
+| Ключ движка | Установка | Пример `PROVISA_ENGINE_URL` |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+Firebird также требует клиентскую библиотеку Firebird на хосте. Если extra для выбранного ключа отсутствует, сборка движка завершается ошибкой, называющей команду для запуска, например `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`. Список движков федерации в интерфейсе администратора показывает этот ключ как недоступный с той же подсказкой.
+
 Хранилище материализации по умолчанию — `TENANT_DATABASE_URL`.
 
 ### Хранилище материализации {: #materialization-store }
 
 Когда источник не может подключиться напрямую (нет коннектора ATTACH для выбранного движка), он приземляется в хранилище материализации движка. Порядок разрешения: явный `PROVISA_MATERIALIZE_URL` → объявленное значение по умолчанию движка → явная ошибка (без незаметного резервного варианта).
 
-DuckDB объявляет свой встроенный файл (`~/.provisa/materialize.duckdb`) как значение по умолчанию. Все остальные движки по умолчанию используют `TENANT_DATABASE_URL` (PostgreSQL). Переопределить можно для любого движка через `PROVISA_MATERIALIZE_URL`.
+Хранилище движка `pg` — это база данных, в которой он работает. Остальные движки объявляют собственное значение по умолчанию, чаще всего `TENANT_DATABASE_URL` (PostgreSQL). Переопределить можно для любого движка, кроме `pg`, через `PROVISA_MATERIALIZE_URL`. На `pg` хранилище, называющее любую другую базу данных, останавливает сервер при запуске.
 
 Хранилище определяет, что индексы реплики дают соединениям: хранилище PostgreSQL индексирует реплики, и движок, выполняющий в нём SQL, читает эти индексы, тогда как DuckDB соединяет реплики своего встроенного файла поверх копии, создаваемой на каждый запрос. См. [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
 
@@ -1766,8 +1882,10 @@ sources:
 | `PROVISA_MTLS_BIND_PRINCIPAL` | `false` | Требовать, чтобы общее имя (common name) сертификата совпадало с аутентифицирующимся именем пользователя |
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | Список сайтов через запятую, которым разрешено открывать WebSocket-соединение Bolt из браузера; если не задано, отклоняется любое происхождение (origin) браузера |
 | `PROVISA_EXTRAS` | `firebase,vector` | Extras Pyproject, встроенные в образ приложения; `scripts/provisa` выводит их из `dq_checker` в `~/.provisa/config.yaml` |
+| `HF_ENDPOINT` | `https://huggingface.co` | Хаб Hugging Face, из которого скачивается локальная модель эмбеддингов; задаёт `embedding.hub_endpoint`, если значение не сохранено. См. [Runtime Settings](admin.md#runtime-settings) |
 | `PROVISA_DQ_CHECKER` | `none` | Только для установщика: `none`/`soda`/`gx`, считывается `first-launch.sh` в неинтерактивном режиме и записывается в `config.yaml` как `dq_checker` |
-| `ANTHROPIC_API_KEY` | — | Ключ Claude API (обнаружение) |
+| `ANTHROPIC_API_KEY` | — | Ключ Anthropic, используемый, когда организация не сохранила своего, только в установке одной организации. Переменные других поставщиков: [Откуда берётся ключ ИИ](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | Оставьте незаданными при `multitenancy: true`. SDK поставщика отправляет эти заголовки при каждом вызове, поэтому пока задан любой из них, каждый вызов через этот SDK отклоняется с `ai.server_environment_sets` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Переопределяет `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | Переопределяет `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | Переопределяет `observability.log_level` |

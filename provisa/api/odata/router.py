@@ -130,9 +130,10 @@ def _served_set(surface: RoleSurface, name: str) -> EntitySet:
     return entity
 
 
-async def _run(state: Any, role_id: str, sql: str, params: list, request: Request) -> Any:  # noqa: ANN401
-    """``sql`` through the one governed pipeline. Unbuffered: a page is bounded, and a landed
-    result has no form in an OData response."""
+async def _run(state: Any, role_id: str, statement: Any, request: Request) -> Any:  # noqa: ANN401
+    """``statement`` (its tree with its bound values, REQ-913) through the one governed
+    pipeline. Unbuffered: a page is bounded, and a landed result has no form in an OData
+    response."""
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route_compiled
 
     try:
@@ -141,9 +142,8 @@ async def _run(state: Any, role_id: str, sql: str, params: list, request: Reques
         raise _Refused(400, "invalid_cache_control", str(exc)) from exc
     try:
         plan = await _govern_and_route_compiled(
-            sql,
+            statement,
             role_id,
-            exec_params=params or None,
             state=state,
             cache_hint=cache_hint,
             serve_cached=True,  # REQ-1897: _execute_plan serves the pre-route HIT
@@ -199,8 +199,7 @@ async def _count(
         entity,
         condition,
     )
-    sql = f"SELECT COUNT(*) AS total FROM ({inner.sql}) AS _provisa_count"
-    result = await _run(state, role_id, sql, inner.params, request)
+    result = await _run(state, role_id, inner.count_statement(), request)
     return int(next(iter(result.rows))[0])
 
 
@@ -272,7 +271,7 @@ async def _read(
     )
     compiled = with_filter(_compiled(state, role_id, surface, gql_query), entity, options.filter)
     compiled = with_expansions(compiled, plans)
-    result = await _run(state, role_id, compiled.sql, compiled.params, request)
+    result = await _run(state, role_id, compiled.pipeline_statement(), request)
     _landed(result)
 
     # REQ-2194: the Rust encoder writes the document from the result's Arrow batches: each row an
@@ -351,7 +350,7 @@ async def _navigate(
     )
     compiled = with_filter(_compiled(state, role_id, surface, gql_query), entity, condition)
     compiled = with_expansions(compiled, plans)
-    result = await _run(state, role_id, compiled.sql, compiled.params, request)
+    result = await _run(state, role_id, compiled.pipeline_statement(), request)
     _landed(result)
     batches = result_batches(result)
     if not any_rows(batches):

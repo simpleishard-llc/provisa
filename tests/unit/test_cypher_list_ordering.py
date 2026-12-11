@@ -20,8 +20,9 @@ from __future__ import annotations
 import duckdb
 import pytest
 
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
-from provisa.compiler.view_expand import expand_view_refs
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
+from tests.sql_text import expand_view_refs
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.translator import cypher_to_sql
@@ -41,7 +42,7 @@ def _rows(model, query: str) -> list[tuple]:
     sql, _params, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
     sql = apply_graph_rewrites(sql, graph_vars, label_map)
     physical = lower_to_catalog_physical(
-        expand_view_refs(make_semantic_sql(sql.sql(dialect="postgres"), ctx), view_sql), ctx
+        expand_view_refs(make_semantic_sql(sql, ctx).sql(dialect="postgres"), view_sql), ctx
     )
     con = duckdb.connect()
     try:

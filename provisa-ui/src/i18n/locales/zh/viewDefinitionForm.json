@@ -12,7 +12,7 @@
     "fieldMetrics": "指标",
     "fieldMetricsPlaceholder": "选择一个或多个已注册的指标",
     "fieldDimensions": "维度",
-    "fieldDimensionsPlaceholder": "指标所属表的列（含一跳关系内的列）",
+    "fieldDimensionsPlaceholder": "所选指标可按其分组的维度",
     "fieldFilters": "筛选条件",
     "fieldFiltersHelp": "每行一个 SQL 条件；各条件按 AND 组合。",
     "saveFailed": "保存失败"

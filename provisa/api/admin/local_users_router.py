@@ -25,6 +25,11 @@ from sqlalchemy import delete as _delete, func, insert, select, update
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import require_held_roles_removable, require_roles_removable
 from provisa.api.admin.capabilities import require_capability_request
+from provisa.api.admin.last_platform_admin import (
+    is_root_org,
+    refuse_expiring_platform_admin,
+    refuse_last_platform_admin,
+)
 from provisa.api.errors import ApiError
 from provisa.auth.role_grants import regrant
 from provisa.auth.scram_store import write_verifier
@@ -32,7 +37,7 @@ from provisa.core.database import Database
 from provisa.core.schema_admin import local_users
 from provisa.core.org_membership import SELF_ROLE_CHANGE_MESSAGE, is_self_role_change
 from provisa.core.schema_org import user_role_assignments
-from provisa.security.rights import Capability
+from provisa.security.rights import Capability, is_control_plane_role
 
 router = APIRouter(prefix="/admin/users", tags=["admin"])
 
@@ -226,6 +231,9 @@ async def update_user(user_id: str, body: UpdateUserBody, request: Request):
         values["is_active"] = body.is_active
     if not values:
         raise ApiError(400, "users.no_fields_to_update", "No fields to update")
+    if body.is_active is False:
+        # REQ-2291: disabling the last platform_admin's account leaves nobody to administer.
+        await refuse_last_platform_admin(user_id)
     values["updated_at"] = func.now()
     pool = _admin_pool(request)
     async with pool.acquire() as conn:
@@ -351,6 +359,9 @@ async def delete_user(user_id: str, request: Request):  # REQ-1302, REQ-1305, RE
             409, "users.no_active_org", "no org is bound to this request; sign in to an org first"
         )
     model_db = await _org_model_db(org_id)
+    if is_root_org(org_id):
+        # REQ-2291: leaving the root org takes platform_admin with it; refused by name first.
+        await refuse_last_platform_admin(user_id)
     await require_held_roles_removable(request, model_db, user_id)  # REQ-1327
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
@@ -435,6 +446,10 @@ async def add_assignment(user_id: str, body: AssignmentBody, request: Request): 
     _require_user_management(request)
     _reject_self_role_change(request, user_id)  # REQ-1308
     _refuse_platform_role(request, [body.role_id])
+    # REQ-2291: an expiry on the last platform_admin's grant would lapse the deployment to zero.
+    await refuse_expiring_platform_admin(
+        getattr(request.state, "active_org_id", None), user_id, [body.role_id], body.expires_at
+    )
     pool = _pool(request)
     t = user_role_assignments
     async with pool.acquire() as conn:
@@ -475,6 +490,10 @@ async def grant_access(user_id: str, body: AccessBody, request: Request):  # REQ
     if not role_ids:
         raise ApiError(422, "users.roles_required", "Choose at least one role")
     _refuse_platform_role(request, role_ids)
+    # REQ-2291: an expiry on the last platform_admin's grant would lapse the deployment to zero.
+    await refuse_expiring_platform_admin(
+        getattr(request.state, "active_org_id", None), user_id, role_ids, body.expires_at
+    )
     for entry in body.entitlements:
         if entry.role_id not in role_ids:
             raise ApiError(
@@ -547,6 +566,15 @@ async def remove_assignment(user_id: str, assignment_id: int, request: Request):
         )
         held_row = held.fetchone()
         if held_row is not None:
+            from provisa.api.app import state
+
+            # REQ-2291: revoking platform_admin from its last holder is refused by name. The role
+            # is recognised by the right that makes it platform administration (cross_org), never
+            # by its id (REQ-1337).
+            if is_control_plane_role(held_row[0], state.roles) and is_root_org(
+                getattr(request.state, "active_org_id", None)
+            ):
+                await refuse_last_platform_admin(user_id)
             _refuse_platform_role(request, [held_row[0]])
         result = await conn.execute_core(
             _delete(t).where(t.c.id == assignment_id, t.c.user_id == user_id).returning(t.c.id)

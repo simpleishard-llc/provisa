@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 import sqlglot.expressions as exp
 
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import fill_alias, key_list
 from provisa.gql.label_map import GRAPH_ID, LABELS_COLUMN, is_session_node
 from provisa.gql.path_walk import graph_identity
 from provisa.gql.select_builder import node_identity, node_key_text
@@ -193,7 +193,8 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
         props.append(exp.JSONKeyValue(this=exp.Literal.string(prop), expression=value))
     kv.append(
         exp.JSONKeyValue(
-            this=exp.Literal.string("properties"), expression=exp.JSONObject(expressions=props)
+            this=exp.Literal.string("properties"),
+            expression=exp.JSONObject(return_type=False, encoding=False, expressions=props),
         )
     )
     if is_session_node(nm):
@@ -210,7 +211,7 @@ def _node_value(nm: "NodeMapping") -> exp.Expression:  # pyright: ignore[reportP
                 ),
             )
         )
-    return exp.JSONObject(expressions=kv)
+    return exp.JSONObject(return_type=False, encoding=False, expressions=kv)
 
 
 class _UnionMixin:  # mixin for _Translator
@@ -336,6 +337,21 @@ class _UnionMixin:  # mixin for _Translator
                 # REQ-2135: an open hop never reads a parameterized table a label did not name.
                 if not (self._lm.end_reads(near, src_type) and self._lm.end_reads(far, tgt_type)):
                     continue
+                # REQ-2376: an end no label names (no table, no domain) is a wildcard, landing
+                # only where the domain filter's selection reaches.
+                if not (
+                    (
+                        src_type is not None
+                        or src_type_set is not None
+                        or self._lm.wildcard_reaches(near)
+                    )
+                    and (
+                        tgt_type is not None
+                        or tgt_type_set is not None
+                        or self._lm.wildcard_reaches(far)
+                    )
+                ):
+                    continue
                 if src_type is not None and near != src_type:
                     continue
                 if tgt_type is not None and far != tgt_type:
@@ -419,8 +435,11 @@ class _UnionMixin:  # mixin for _Translator
                     ],
                 )
                 edge_id: exp.Expression = exp.DPipe(
+                    safe=True,
                     this=exp.DPipe(
-                        this=node_key_text(sa, src_nm), expression=exp.Literal.string("-")
+                        safe=True,
+                        this=node_key_text(sa, src_nm),
+                        expression=exp.Literal.string("-"),
                     ),
                     expression=node_key_text(ta, tgt_nm),
                 )
@@ -437,6 +456,8 @@ class _UnionMixin:  # mixin for _Translator
                         edge_props.append(exp.Literal.string(prop_name))
                         edge_props.append(via_column(via_alias, col))
                 edge_json = exp.JSONObject(
+                    return_type=False,
+                    encoding=False,
                     expressions=[
                         exp.JSONKeyValue(this=exp.Literal.string("id"), expression=edge_id),
                         exp.JSONKeyValue(
@@ -461,7 +482,7 @@ class _UnionMixin:  # mixin for _Translator
                                 )
                             ]
                         ),
-                    ]
+                    ],
                 )
 
                 branch = exp.select(
@@ -506,10 +527,7 @@ class _UnionMixin:  # mixin for _Translator
                                 _const_literal(rm.source_constant)
                                 if rm.source_constant is not None
                                 else (
-                                    exp.maybe_parse(
-                                        rm.source_expr.replace("{alias}", sa),
-                                        dialect="postgres",
-                                    )
+                                    fill_alias(rm.source_expr, sa, quoted=False)
                                     if rm.source_expr is not None
                                     else exp.Column(
                                         this=exp.Identifier(
@@ -520,10 +538,7 @@ class _UnionMixin:  # mixin for _Translator
                                 )
                             ),
                             expression=(
-                                exp.maybe_parse(
-                                    rm.target_expr.replace("{alias}", ta),
-                                    dialect="postgres",
-                                )
+                                fill_alias(rm.target_expr, ta, quoted=False)
                                 if rm.target_expr is not None
                                 else exp.Column(
                                     this=exp.Identifier(this=rm.join_target_column, quoted=True),
@@ -586,12 +601,12 @@ class _UnionMixin:  # mixin for _Translator
                 _none(edge_properties_column(rel_col)),
                 *held_keys,
             ).where(exp.false())
-            return exp.alias_(exp.Subquery(this=nothing), alias=alias)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=nothing), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for b in branches[1:]:
             union = exp.Union(this=union, expression=b, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=alias)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=alias, table=True)  # pyright: ignore[reportReturnType]
 
     def _build_domain_union(self, var: str, domain_name: str) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         """Build UNION ALL subquery over all types in a domain."""
@@ -601,7 +616,9 @@ class _UnionMixin:  # mixin for _Translator
         as_one_value = self._node_as_one_value(var)
         props = self._referenced_var_props(var) if as_one_value else self._collect_var_props(var)
 
-        required = [] if as_one_value else self._required_var_props(var)
+        # The WHERE's filter discards a type lacking a property it requires whether the node is
+        # returned bare or read by property: either way that type's rows read the property as null.
+        required = self._required_var_props(var)
         # A property no table holds is null in every arm, of no one type: a value of any type
         # (a number to average, a string to join) beside it, never text.
         held_as = {
@@ -620,6 +637,9 @@ class _UnionMixin:  # mixin for _Translator
             # REQ-2135: a free node, or one a domain label names, is no parameterized table.
             if not self._lm.end_reads(label):
                 continue
+            # REQ-2376: a node no label names is a wildcard; one a domain label names is named.
+            if domain_name == "__all__" and not self._lm.wildcard_reaches(label):
+                continue
             # REQ-1132: a bare MATCH (n) roots only on directly-queryable nodes. Traversal-only nodes
             # (e.g. the meta/catalog domain for a role without a meta grant) are reachable only by
             # traversing from an owned node, never as a bare-match root — skip them from the __all__
@@ -630,7 +650,6 @@ class _UnionMixin:  # mixin for _Translator
             # Metadata-based prune: skip a type lacking a property the MATCH's WHERE filters on,
             # whose rows that WHERE would discard, so its table is never scanned. A property only
             # read (RETURN n.p) is null for a type lacking it, never a reason to skip its nodes.
-            # A node returned bare is every node's, whichever properties it has.
             if required and not all(nm.properties.get(p) for p in required):
                 continue
             select_items: list[exp.Expr] = [
@@ -684,7 +703,9 @@ class _UnionMixin:  # mixin for _Translator
                     labels = (
                         exp.Column(this=exp.Identifier(this=LABELS_COLUMN, quoted=True))
                         if nm.catalog_name == walk.catalog_name
-                        else exp.Array(expressions=[exp.Literal.string(nm.label)])
+                        else exp.Array(
+                            value_constructor=False, expressions=[exp.Literal.string(nm.label)]
+                        )
                     )
                     branch.select(exp.alias_(labels, alias=LABELS_COLUMN), copy=False)
                 self._labels_unions.add(var)
@@ -716,7 +737,7 @@ class _UnionMixin:  # mixin for _Translator
                 ]
                 empty = exp.select(*typed).where(exp.false())
                 self._union_columns[var] = empty.named_selects
-                return exp.alias_(exp.Subquery(this=empty), alias=var)  # pyright: ignore[reportReturnType]
+                return exp.alias_(exp.Subquery(this=empty), alias=var, table=True)  # pyright: ignore[reportReturnType]
             # All types exist but none have the required properties — return zero rows without
             # scanning any tables (metadata resolved this at translation time).
             zero_items: list[exp.Expr] = [
@@ -726,10 +747,10 @@ class _UnionMixin:  # mixin for _Translator
             ] + [exp.alias_(exp.null(), alias=exp.Identifier(this=p, quoted=True)) for p in props]
             zero_row = exp.select(*zero_items).where(exp.false())
             self._union_columns[var] = zero_row.named_selects
-            return exp.alias_(exp.Subquery(this=zero_row), alias=var)  # pyright: ignore[reportReturnType]
+            return exp.alias_(exp.Subquery(this=zero_row), alias=var, table=True)  # pyright: ignore[reportReturnType]
 
         self._union_columns[var] = branches[0].named_selects
         union: exp.Expression = branches[0]  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         for branch in branches[1:]:
             union = exp.Union(this=union, expression=branch, distinct=False)
-        return exp.alias_(exp.Subquery(this=union), alias=var)  # pyright: ignore[reportReturnType]
+        return exp.alias_(exp.Subquery(this=union), alias=var, table=True)  # pyright: ignore[reportReturnType]

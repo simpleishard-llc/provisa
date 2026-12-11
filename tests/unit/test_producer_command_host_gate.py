@@ -33,6 +33,7 @@ from provisa.core.schema_org import metadata, sources
 from provisa.events.source_loader import SourceRowLoader
 from provisa.executor.result import QueryResult
 from provisa.freshness.producer import run_producer
+from tests.helpers import RendersTrees
 
 _ENV = "PROVISA_COMMANDS_ALLOW_HOST_CODE"
 _ARGV = ["/usr/local/bin/fetch-prices", "--out", "prices.csv"]
@@ -82,7 +83,10 @@ async def db(control_plane) -> Database:
     return plane
 
 
-class _Engine:
+class _Engine(RendersTrees):
+    #: The dialect a statement bound for this engine is written in (``EngineRuntime.dialect``).
+    dialect = "trino"
+
     def __init__(self):
         self.sql: str | None = None
         self.engine = SimpleNamespace(catalog_qualified=True)
@@ -90,8 +94,8 @@ class _Engine:
     def address_replicas(self, sql):
         return sql
 
-    async def execute_engine(self, sql, *_a, **_k):
-        self.sql = sql
+    async def execute_engine(self, statement, *_a, **_k):
+        self.sql = self.ran(statement)
         return QueryResult(rows=[(1,)], column_names=["id"], column_types=None)
 
 

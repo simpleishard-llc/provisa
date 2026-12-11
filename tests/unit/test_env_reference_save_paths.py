@@ -95,6 +95,7 @@ _CONNECTION: dict[str, tuple[tuple[str, ...], str]] = {
     "_refuse_edit_of_operator_row": ((), "a SELECT: the guard's own read"),
     "_count_rows": ((), "a SELECT"),
     "_column_records": ((), "a SELECT"),
+    "_cancellable": ((), "SET LOCAL search_path around a statement a guarded method runs: no row"),
     "advisory_xact_lock": ((), "a lock, no row"),
     "advisory_lock": ((), "a lock, no row"),
     "_execute_script": ((), "a script with no bound values: the schema's own DDL"),
@@ -121,6 +122,31 @@ def test_every_statement_a_connection_executes_is_listed_with_its_guard():
     for name, (guards, reason) in _CONNECTION.items():
         missing = set(guards) - _calls(methods[name])
         assert not missing, f"Connection.{name} ({reason}) no longer calls {sorted(missing)}"
+
+
+def test_a_transaction_scopes_its_search_path_in_its_begin_and_executes_nothing():
+    """``Connection.transaction`` carries the org search_path in the BEGIN that opens it (REQ-828,
+    ``_scope_transactions``) and so executes no statement of its own, which is why it is not in
+    ``_CONNECTION``. The one statement ``_scope_transactions`` sends is psycopg's own BEGIN with
+    ``SET LOCAL search_path`` appended: no row."""
+    tree = ast.parse((_PROVISA / "core" / "database.py").read_text())
+    (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Connection"]
+    (transaction,) = [
+        fn for fn in cls.body if isinstance(fn, ast.AsyncFunctionDef) and fn.name == "transaction"
+    ]
+    assert "_scope_transactions" in _calls(transaction)
+    assert not _calls(transaction) & _EXECUTES
+    (scope,) = [
+        n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "_scope_transactions"
+    ]
+    assert "send_query" in _calls(scope)
+    assert not _calls(scope) & (_EXECUTES - {"execute"})  # execute: psycopg reads the results
+    statements = [
+        "".join(p.value if isinstance(p, ast.Constant) else "{}" for p in node.values)
+        for node in ast.walk(scope)
+        if isinstance(node, ast.JoinedStr)
+    ]
+    assert statements == ['; SET LOCAL search_path TO "{}"'], statements
 
 
 def test_the_seam_guards_call_the_environment_reference_guard():

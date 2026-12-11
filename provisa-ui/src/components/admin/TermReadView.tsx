@@ -19,13 +19,19 @@ import type { ReactNode } from "react";
 import { Badge, Group, Stack, Table, Text } from "@mantine/core";
 import {
   addGlossaryEdge,
+  confirmGlossaryEdge,
+  rejectGlossaryEdge,
   removeGlossaryEdge,
+  restoreGlossaryEdge,
   retypeGlossaryEdge,
+  type GlossaryRelType,
   type GlossaryTermDetail,
 } from "../../api/glossary";
 import { FormRead, ReadRow } from "../form/FormLayout";
 import { CollapsibleItem, Collapsibles } from "../collapsible/Collapsible";
 import { TagControl } from "../TagControl";
+import { EntityLink } from "../EntityLink";
+import { entityName } from "../entityName";
 import { ListRow } from "../list/ListTable";
 import { SortGroupTable } from "../list/SortGroupTable";
 import { GlossaryGroundedTables } from "./GlossaryGroundedTables";
@@ -93,6 +99,7 @@ export function TermReadView({
   navigateToTerm,
   canEdit,
   onTagsChanged,
+  onEdgesChanged,
 }: {
   term: GlossaryTermDetail;
   relTypeOptions: Option[];
@@ -103,8 +110,17 @@ export function TermReadView({
   canEdit: boolean;
   /** A tag was put on the term or taken off; the term is read again. */
   onTagsChanged: () => void;
+  /** REQ-2281 rule 2: a proposed term edge was confirmed; the term is read again. */
+  onEdgesChanged: () => void;
 }) {
   const { t } = useTranslation();
+  // REQ-2281 rule 2: a steward act on an edge's status, then the term is read again.
+  const moved =
+    (move: (from: number, to: number, rel: GlossaryRelType) => Promise<void>) =>
+    async (from: number, to: number, rel: GlossaryRelType) => {
+      await move(from, to, rel);
+      onEdgesChanged();
+    };
   return (
     <Stack gap="md" pb="md">
       {/* REQ-1968: the form layout's read form, the fields in the edit form's order
@@ -283,10 +299,20 @@ export function TermReadView({
                 key={`${ref.table_id}:${ref.column_name}`}
                 testId={`glossary-ref-${ref.table_id}-${ref.column_name}`}
               >
-                <Table.Td>{ref.column_name}</Table.Td>
-                <Table.Td>{ref.alias || ref.table_name}</Table.Td>
-                <Table.Td>{ref.source_id}</Table.Td>
-                <Table.Td>{ref.domain_id}</Table.Td>
+                {/* REQ-2384: each names its own page -- the column its table's Columns tab
+                    marked at it -- as plain text to a viewer who cannot open that page. */}
+                <Table.Td>
+                  <EntityLink kind="column" id={ref.column_name} table={ref.table_id}>
+                    {ref.column_name}
+                  </EntityLink>
+                </Table.Td>
+                <Table.Td>
+                  <EntityLink kind="table" id={ref.table_id}>
+                    {ref.alias || ref.table_name}
+                  </EntityLink>
+                </Table.Td>
+                <Table.Td>{entityName("source", ref.source_id)}</Table.Td>
+                <Table.Td>{entityName("domain", ref.domain_id)}</Table.Td>
               </ListRow>
             )}
           />
@@ -317,6 +343,11 @@ export function TermReadView({
           retypeGlossaryEdge={retypeGlossaryEdge}
           removeGlossaryEdge={removeGlossaryEdge}
           addGlossaryEdge={addGlossaryEdge}
+          // REQ-2281 rule 2: a curator confirms or rejects a proposed edge, and restores a rejected
+          // one, from the read view.
+          confirmGlossaryEdge={canEdit ? moved(confirmGlossaryEdge) : undefined}
+          rejectGlossaryEdge={canEdit ? moved(rejectGlossaryEdge) : undefined}
+          restoreGlossaryEdge={canEdit ? moved(restoreGlossaryEdge) : undefined}
         />
       </TermSection>
 

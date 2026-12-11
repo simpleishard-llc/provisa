@@ -18,10 +18,16 @@ from __future__ import annotations
 
 import sqlglot
 
-from provisa.compiler.sql_rewrite import (
-    is_clickhouse_lowcardinality_string,
-    wrap_lowcardinality_columns,
-)
+from provisa.compiler import sql_rewrite
+from provisa.compiler.sql_rewrite import is_clickhouse_lowcardinality_string
+
+
+def wrap_lowcardinality_columns(sql, dialect, affected):
+    """The statement read, wrapped on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    changed = sql_rewrite.wrap_lowcardinality_columns(tree, affected)
+    return tree.sql(dialect=dialect) if changed else sql
+
 
 _AFFECTED = {("bench_clickhouse", "order_events"): {"event_type", "channel"}}
 

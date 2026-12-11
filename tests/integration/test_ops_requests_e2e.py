@@ -35,6 +35,7 @@ import sqlalchemy as sa
 import yaml
 from sqlalchemy.engine import make_url
 
+from tests import source_login
 from tests.integration.isolated_server import IsolatedServer, drop_org_schema
 
 pytestmark = [pytest.mark.integration, pytest.mark.local_platform]
@@ -232,12 +233,15 @@ def test_a_user_table_relates_to_ops_requests_by_request_id(server):
             sa.text(f"INSERT INTO {_EXT_SCHEMA}.request_trail VALUES (1, :rid, 'manager_signed')"),
             {"rid": rid},
         )
+        # REQ-2387: the source signs in as the source login, never the control plane's own.
+        for statement in source_login.grant_statements(_EXT_SCHEMA):
+            conn.execute(sa.text(statement))
     try:
         _admin(
             server,
             f'createSource(input: {{id: "process-pg", type: "postgresql", host: "{url.host}", '
-            f'port: {url.port}, database: "{url.database}", username: "{url.username}", '
-            f'password: "{url.password}"}})',
+            f'port: {url.port}, database: "{url.database}", username: "{source_login.USER}", '
+            f'password: "{source_login.password()}"}})',
         )
         _admin(
             server,

@@ -22,6 +22,7 @@
     "piiInherited": "עמודה זו היא PII כי משמעותה {{term}}.",
     "piiUnmarkTerm": "בטל סימון של {{term}}",
     "piiMoveColumn": "העבר עמודה…",
-    "piiOpenTerm": "פתח את '{{term}}'"
+    "piiOpenTerm": "פתח את '{{term}}'",
+    "technicalViaDomain": "טכני דרך הדומיין שלו {{domain}}"
   }
 }

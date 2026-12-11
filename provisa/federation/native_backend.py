@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from sqlalchemy.engine import URL
 
     from provisa.executor.result import QueryResult, ResultStream
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -158,6 +159,15 @@ def _mongo_column_fields(tables: list[Any]) -> dict[tuple[str, str, str], list[t
     return fields
 
 
+def runtime_args(
+    statement: BoundStatement,
+) -> tuple[str, list[object] | dict[str, object] | None]:
+    """What a native runtime that takes text (:attr:`NativeEngineBackend.runtime_reads_tree`
+    false) runs ``statement`` with: its text and its values as the engine's driver takes them
+    (``EngineBackend.bind_style``), None when it has none."""
+    return statement.text, (statement.parameters if statement.values else None)
+
+
 class NativeEngineBackend(EngineBackend):
     """In-process execution terminal shared by all native engines. ``is_connected`` is inherited True
     — a native engine is live once built. Subclasses supply ``_new_runtime`` and, if the runtime
@@ -185,6 +195,23 @@ class NativeEngineBackend(EngineBackend):
     # terminal (``isolated_sync``). None: the engine's subclass declares none, and the cache
     # renders each value as a literal of the engine's dialect instead.
     _cache_bind_placeholder: str | None = None
+
+    #: REQ-913: whether this engine's runtime takes each statement as the
+    #: :class:`BoundStatement` written from its lowered tree (``run(statement)``) rather than its
+    #: text and values (``run(sql, params)``, :func:`runtime_args`). A runtime that takes the
+    #: statement reads its tree (:attr:`BoundStatement.lowered`) to decide what it prepares,
+    #: changes a copy of it through :meth:`BoundStatement.wrapped` when it must, and runs the one
+    #: render at its driver call; it never edits the text. DuckDB's and PostgreSQL's runtimes
+    #: take the statement; ClickHouse's follows with the same ``run(statement)`` shape, and when
+    #: every runtime takes it this flag and :func:`runtime_args` go.
+    runtime_reads_tree: bool = False
+
+    def _runtime_call(
+        self, statement: BoundStatement
+    ) -> tuple[BoundStatement] | tuple[str, list[object] | dict[str, object] | None]:
+        """The arguments this engine's runtime runs ``statement`` with
+        (:attr:`runtime_reads_tree`)."""
+        return (statement,) if self.runtime_reads_tree else runtime_args(statement)
 
     def _driver_errors(
         self,
@@ -390,9 +417,17 @@ class NativeEngineBackend(EngineBackend):
             # whatever org is bound. Walked against the org's catalog names, that file's sources
             # named catalogs the org never registered (KeyError: 'dq-checker' on cloud.provisa.dev,
             # failing every replica build of the weblogs template).
+            # REQ-1488/1942: that file is prod's too. An environment's sources are its own rows
+            # (runtime_sources, routed to the bound environment): a source bound to a synthetic
+            # store has the store's type there, and walked from the file instead it was taken for
+            # the API source prod has (an attach of an OpenAPI source the environment does not hold).
+            from provisa.core.request_context import active_env
+            from provisa.core.environments import PROD
+
             walked_config = (
                 SimpleNamespace(sources=[], tables=[])
-                if _active_org is not None and _owns_engine and _active_org != _default_org
+                if (_active_org is not None and _owns_engine and _active_org != _default_org)
+                or active_env() != PROD
                 else config
             )
             complete = self._walk_registry(state, walked_config)
@@ -455,6 +490,23 @@ class NativeEngineBackend(EngineBackend):
 
             self._walks.pop(current_org.get(), None)  # the bound org's walk no longer stands
         await self._attached_runtime(state)
+
+    def _attach_control_plane(self, tdb: Any) -> None:
+        """Attach the control plane ``tdb`` reaches as the runtime's ``provisa_admin`` catalog.
+        REQ-2006: in a sandbox child, the attach's pool opens at most the child's share and closes
+        what it is returned once idle (``CHILD_ATTACH_IDLE_MS``); any other process leaves the
+        pool as the extension builds it."""
+        from provisa.core.sandbox_pg_budget import CHILD_ATTACH_IDLE_MS, this_child_pool
+
+        pool = this_child_pool()
+        if pool is None:
+            self._runtime.attach_control_plane(libpq_dsn(tdb.engine.url))
+            return
+        self._runtime.attach_control_plane(
+            libpq_dsn(tdb.engine.url),
+            max_connections=pool,
+            idle_timeout_millis=CHILD_ATTACH_IDLE_MS,
+        )
 
     def _walk_registry(self, state: Any, config: Any) -> bool:
         """Attach every registered table not yet attached. True when the walk is complete for this
@@ -621,6 +673,15 @@ class NativeEngineBackend(EngineBackend):
             if isinstance(connector, CodeHost) and is_dev(src) and not connector.dev_ready(src.id):
                 complete = False
                 return
+            # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): a dev-mode code source's
+            # table its code does not serve as a table -- a built-in's parameterised read,
+            # generated as a query -- is read through its endpoint path, never attached. Decided
+            # from its type's descriptor (``serves_as_table``), not by catching the failure.
+            if isinstance(connector, CodeHost) and is_dev(src):
+                from provisa.codesource.attach import code_serves_as_table
+
+                if not code_serves_as_table(state, src.type.value, src.id, table_name):
+                    return
             merged = SimpleNamespace(
                 id=getattr(src, "id", None),
                 type=getattr(src, "type", SimpleNamespace(value="")),
@@ -718,11 +779,7 @@ class NativeEngineBackend(EngineBackend):
         # (an org's) resolves.
         tdb = getattr(state, "model_db", None)
         if tdb is not None and hasattr(self._runtime, "attach_control_plane"):
-            from provisa.core.sandbox_pg_budget import this_child_pool
-
-            self._runtime.attach_control_plane(
-                libpq_dsn(tdb.engine.url), max_connections=this_child_pool()
-            )
+            self._attach_control_plane(tdb)
             # REQ-1922: in a region, the ops views over its record and state, read where those
             # are kept (api.region_ops_views); a node of no region reads them from the model's.
             from provisa.api.region_ops_views import CATALOG, engine_attachment
@@ -744,7 +801,7 @@ class NativeEngineBackend(EngineBackend):
                 "otel",
                 "signals",
                 {},
-                signal_views(root, lambda s: self.transpile_physical(s, generated=False)),
+                signal_views(root, lambda s: self.lower_physical(s, generated=False)),
             )
         return complete
 
@@ -817,7 +874,7 @@ class NativeEngineBackend(EngineBackend):
                         table=address.table,
                         replace=outcome == "recreated",
                     )
-            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.address_replicas); the other tables still reconcile
+            except Exception as exc:  # allow-ble: any failure to reconcile IS this table's state — recorded, logged, and raised to every read that names it (replica_address.addressed_replicas); the other tables still reconcile
                 self._unreconciled[(src.id, table_name)] = exc
                 _log.error(
                     "%s: the replica of %s.%s.%s could not be reconciled; reads of it are "
@@ -1112,8 +1169,7 @@ class NativeEngineBackend(EngineBackend):
     async def execute(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,  # pyright: ignore[reportUnusedParameter]
         fresh: bool = False,  # pyright: ignore[reportUnusedParameter]
@@ -1134,7 +1190,7 @@ class NativeEngineBackend(EngineBackend):
         span_name = f"provisa.query.{self.dialect}" if span_attrs else f"{self.dialect}.execute"
         with _stage(_tracer, span_name, name="execute") as span:
             span.set_attribute("db.system", self.dialect)
-            span.set_attribute("db.statement", sql[:1000])
+            span.set_attribute("db.statement", statement.text[:1000])
             if span_attrs:
                 for k, v in span_attrs.items():
                     span.set_attribute(k, v)
@@ -1147,37 +1203,41 @@ class NativeEngineBackend(EngineBackend):
             # as an empty-message ~120s timeout with zero server-side trace. Off-loaded via the
             # default executor, matching every other REQ-1882 fix site.
             runtime = await self._attached_runtime(state)
-            return await runtime.run(sql, params)
+            return await runtime.run(*self._runtime_call(statement))
 
-    def describe_sync(
-        self, state: Any, sql: str, params: list | None = None
-    ) -> ResultStream | None:
+    def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         runtime = self._runtime_for(state)
         describe = getattr(runtime, "describe_sync", None)
-        return None if describe is None else describe(sql, params)
+        return None if describe is None else describe(*self._runtime_call(statement))
 
     def execute_sync(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
     ) -> ResultStream:
         # A native runtime ignores session_hints exactly as its async ``execute`` does — the
         # hints (FTE retry_policy etc.) are Trino session properties with no native analogue.
         del session_hints
-        return self._runtime_for(state).run_sync(sql, params)
+        return self._runtime_for(state).run_sync(*self._runtime_call(statement))
 
     def refresh_live_relations(self, state: Any, sql: str) -> None:
         """REQ-1867: re-point the in-place reads ``sql`` names at their sources' current data,
-        for a statement the runtime does not run itself (pgwire's raw passthrough)."""
-        self._runtime_for(state).refresh_live_relations(sql)
+        for a statement the runtime does not run itself (pgwire's raw passthrough). The
+        passthrough reads through a pooled Postgres connection only; a runtime with none refuses
+        it here, before anything is read (:meth:`borrow_raw_pg_connection`)."""
+        self._passthrough_runtime(state).refresh_live_relations(sql)
 
     def borrow_raw_pg_connection(self, state: Any) -> Any:
         """One connection from the runtime's own read pool, for pgwire's raw-DataRow passthrough
         (REQ-1863). Only a runtime that pools genuine Postgres connections offers one; for any
         other runtime the passthrough does not apply, and the statement is decoded."""
+        return self._passthrough_runtime(state).borrow_raw()
+
+    def _passthrough_runtime(self, state: Any) -> Any:
+        """The runtime, when it pools genuine Postgres connections the raw passthrough reads
+        through; :class:`PassthroughError` otherwise (the statement is then decoded)."""
         from provisa.pgwire.pg_passthrough import PassthroughError
 
         runtime = self._runtime_for(state)
@@ -1185,7 +1245,7 @@ class NativeEngineBackend(EngineBackend):
             raise PassthroughError(
                 f"engine {self.engine.name!r} has no pooled Postgres connection to read through"
             )
-        return runtime.borrow_raw()
+        return runtime
 
     # -- engine-specific transports (Arrow) (REQ-986, REQ-1219) ----------------
     # Routed here only for engines whose capabilities declare ARROW / ARROW_STREAM (the runtime gates
@@ -1195,24 +1255,26 @@ class NativeEngineBackend(EngineBackend):
     # zero-copy. This is a genuine strategy choice, not a silent row fallback — the engine DECLARES
     # ARROW/ARROW_STREAM only because this adapter backs it.
 
-    def execute_arrow(self, state: Any, sql: str, params: list | None = None):
+    def execute_arrow(self, state: Any, statement: BoundStatement):
+        call = self._runtime_call(statement)
         rt = self._runtime_for(state)
         if hasattr(rt, "run_arrow"):
-            return rt.run_arrow(sql, params)
+            return rt.run_arrow(*call)
         import pyarrow as pa
 
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        schema, batches = arrow_batches_from_rows(rt.run_sync(sql, params))
+        schema, batches = arrow_batches_from_rows(rt.run_sync(*call))
         return pa.Table.from_batches(list(batches), schema=schema)
 
-    def execute_stream(self, state: Any, sql: str, params: list | None = None):
+    def execute_stream(self, state: Any, statement: BoundStatement):
+        call = self._runtime_call(statement)
         rt = self._runtime_for(state)
         if hasattr(rt, "run_arrow_stream"):
-            return rt.run_arrow_stream(sql, params)
+            return rt.run_arrow_stream(*call)
         from provisa.federation.runtime_support import arrow_batches_from_rows
 
-        return arrow_batches_from_rows(rt.run_sync(sql, params))
+        return arrow_batches_from_rows(rt.run_sync(*call))
 
     # -- cache terminal (materialization store) --------------------------------
 
@@ -1222,7 +1284,9 @@ class NativeEngineBackend(EngineBackend):
         attached. Cache writes land in the store — never the engine's transient storage. A missing
         store errors at attach (the engine invariant). Yields an :class:`EngineSession`, never the
         raw physical-driver connection — the runtime's connection is shared/persistent, so the
-        session is not closed on exit.
+        session is not closed on exit. On a runtime that serializes its one connection, the
+        session holds that connection for the whole block, so the block runs no ``run()`` of its
+        own and awaits nothing.
 
         REQ-1901: an embedded DuckDB-file store is never ATTACHed on the runtime connection, so
         ``mat_store`` does not exist there; the session then runs every cache statement against
@@ -1235,9 +1299,17 @@ class NativeEngineBackend(EngineBackend):
         if broker is not None:
             yield StoreBrokerSession(broker)
             return
-        yield EngineSession(
+        session = EngineSession(
             rt.connection, dialect=self.dialect, placeholder=self._cache_bind_placeholder
         )
+        # Every runtime declares the lock its run() holds on this connection (``connection_lock``),
+        # and the session is held under it: a runtime whose run() shares one DBAPI connection
+        # across executor threads (SqlAlchemyFederationRuntime: PyMySQL's connection is not
+        # shareable between threads, and two statements in flight on it put its replies out of
+        # sequence and close its socket, REQ-1912, REQ-2236) declares that lock; the others declare
+        # none. A runtime that declares nothing raises AttributeError naming the attribute.
+        with rt.connection_lock:
+            yield session
 
     def _materialize_store_ref(self, state: Any) -> str | None:
         """A native engine's source exposure is not itself a durable catalog, so API results a source

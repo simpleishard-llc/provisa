@@ -11,6 +11,9 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor, fireEvent, within } from "../test-utils/render";
 import { AiModelsTab } from "../components/admin/AiModelsTab";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { AiModelsState } from "../api/aiModels";
 
 vi.mock("../api/aiModels", () => ({
@@ -117,6 +120,7 @@ describe("AiModelsTab", () => {
   beforeEach(() => {
     mockFetch.mockReset();
     mockSet.mockReset();
+    toast.notifySuccess.mockReset();
     mockVendorModels.mockReset();
     mockVendorModels.mockResolvedValue([]);
     mockLimits.mockReset();
@@ -157,6 +161,9 @@ describe("AiModelsTab", () => {
     expect(arg.ai_models?.sql_generation).toBe("claude-opus-4-8");
     expect(arg.nl).toEqual({ rate_limit: 60 });
     expect(arg.vector_models?.[0].id).toBe("text-embedding-3-small");
+    // REQ-2386: a save that needs a restart says so inline, as a warning, and is not a toast.
+    expect(await screen.findByText("Saved. Restart the service to apply.")).toBeInTheDocument();
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
   });
 
   it("saves a vector model's stated version", async () => {
@@ -219,6 +226,9 @@ describe("AiModelsTab", () => {
     fireEvent.click(screen.getByTestId("ai-models-save"));
     await waitFor(() => expect(mockSet).toHaveBeenCalledTimes(1));
     expect(mockSet.mock.calls[0][0].api_keys).toBeUndefined();
+    // REQ-2386: a save that needs no restart is confirmed by a toast, not inline text.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Saved."));
+    expect(screen.queryByText("Saved.")).toBeNull();
   });
 
   it("says the deployment default is used only where the deployment's keys are", async () => {

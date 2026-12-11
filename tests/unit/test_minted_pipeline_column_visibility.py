@@ -53,6 +53,7 @@ def _tables(secret_to: tuple[str, ...]) -> list[dict]:
             "write_ops": [],
             "write_returns_rows": False,
             "write_refused_forms": [],
+            "arguments": None,  # REQ-2061: as the store holds a table that fixes none
         }
     ]
 
@@ -77,6 +78,11 @@ def _state(monkeypatch, secret_to: tuple[str, ...]):
     monkeypatch.setattr(st, "source_types", {"ledger": "python"}, raising=False)
     monkeypatch.setattr(st, "source_catalogs", {"ledger": "ledger"}, raising=False)
     monkeypatch.setattr(st, "runtime_sources", {"ledger": {"mapping": {}}}, raising=False)
+    # The source's declared cache settings, as app_loaders records them: no landing TTL, so its
+    # tables are read live (REQ-2267, REQ-1907).
+    monkeypatch.setattr(
+        st, "source_cache", {"ledger": {"cache_enabled": True, "cache_ttl": None}}, raising=False
+    )
     roles = [{**r, "description": "t"} for r in standard_role_dicts()] + [
         {
             "id": _READER,

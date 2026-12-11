@@ -53,6 +53,25 @@ TERM_EDGE_TYPES = (
     "ANTONYM_OF",
 )
 
+#: REQ-2281 rule 3 (amended 2026-12-03): the term edge types that produce entity edges, and so the
+#: only ones that take an optional alias, the name their entity edges are served under.
+ALIASED_EDGE_TYPES = ("PART_OF", "RELATED_TO")
+#: REQ-2281 rule 3: a term edge's alias is a Cypher-convention relationship type, an upper snake
+#: case verb phrase read from its from term to its to term (WORKS_FOR).
+EDGE_ALIAS = re.compile(r"^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$")
+
+
+def edge_alias_refusal(rel_type: str, alias: str | None) -> str | None:
+    """Why ``alias`` may not name a term edge of ``rel_type`` (None when it may, or is None)."""
+    if alias is None:
+        return None
+    if rel_type not in ALIASED_EDGE_TYPES:
+        return f"only a {' or '.join(ALIASED_EDGE_TYPES)} edge takes an alias, not {rel_type}"
+    if not EDGE_ALIAS.match(alias):
+        return f"an edge alias is upper snake case (WORKS_FOR), not {alias!r}"
+    return None
+
+
 # Fixed, curated expansion table for pervasive enterprise abbreviations. Deliberately
 # conservative: an ambiguous short form (st, min, no) stays as written rather than
 # guessing. 'key' and 'id' both expand to 'identifier' so key/id spellings of the same
@@ -174,6 +193,11 @@ _GENERIC_TERMS = frozenset(
 # (REQ-1582).
 _CONNECTIVE_TOKENS = frozenset({"by"})
 
+# Star-schema role prefixes (REQ-2141): a dimension or fact table's concept is the thing it
+# models, not the role itself — dim_pet and pet share the "pet" Class.  Defined once here;
+# table_concept strips a leading token in this set when more tokens remain.
+_STAR_SCHEMA_PREFIXES = frozenset({"dim", "dimension", "fact", "fct"})
+
 # Proxy tokens (post-expansion): a trailing one means the column carries a stand-in value
 # (key, code, index number) for the concept the preceding tokens name — drop it so the
 # term IS the concept. Compared after abbreviation expansion, so id/key/pk/sk arrive
@@ -222,6 +246,26 @@ def _name_suffix(tokens: "list[str]") -> int:
 # description" term is derived. Post-expansion (desc arrives as description).
 _DESCRIPTION_SUFFIXES = frozenset({"description", "notes", "comment", "comments", "summary"})
 
+# REQ-2281 (amended 2026-12-05): value-kind name suffixes -- a column whose last token (after
+# abbreviation expansion) is one of these is a value, never a name: *_at (created_at, ts →
+# timestamp), *_on (created_on), *_date (start_date), *_time (start_time), bare amount/count/
+# quantity/total/price, etc. Post-expansion: qty → quantity, tot → total, dt → date, ts →
+# timestamp, cnt → count, amt → amount.
+_VALUE_SUFFIXES = frozenset(
+    {
+        "at",
+        "on",
+        "date",
+        "time",
+        "timestamp",
+        "amount",
+        "count",
+        "quantity",
+        "total",
+        "price",
+    }
+)
+
 
 def _shed(tokens: "list[str]") -> "list[str]":
     """``tokens`` without their trailing proxy tokens, name-kind and description-kind suffixes,
@@ -240,13 +284,17 @@ def _shed(tokens: "list[str]") -> "list[str]":
 def name_role(physical_name: str) -> str | None:
     """The grounding role a column's NAME suggests (REQ-2281 amended 2026-12-01): ``identifier``
     for a code, ``name`` for a name-kind suffix, ``attribute`` for a nickname (a person's first
-    name, not the thing's) or a description-kind suffix (REQ-1387 amended 2026-12-02); None when
-    the name says nothing. An id, key, index or reference names no role: there is no surrogate
-    role (REQ-2281 amended 2026-12-02), a row being located by its table's key."""
+    name, not the thing's), a description-kind suffix (REQ-1387 amended 2026-12-02), or a
+    value-kind suffix (REQ-2281 amended 2026-12-05: *_at, *_on, *_date, *_time, amount, count,
+    quantity, total, price, timestamp); None when the name says nothing. An id, key, index or
+    reference names no role: there is no surrogate role (REQ-2281 amended 2026-12-02), a row
+    being located by its table's key."""
     tokens = _phrase(physical_name, shed=False).split(" ")
     if tokens[-1] in ("nickname",) or tokens[-2:] == ["nick", "name"]:
         return "attribute"
     if tokens[-1] in _DESCRIPTION_SUFFIXES:
+        return "attribute"
+    if tokens[-1] in _VALUE_SUFFIXES:
         return "attribute"
     if _name_suffix(tokens):
         return "name"
@@ -264,7 +312,7 @@ _NON_ALNUM = re.compile(r"[^a-z0-9 ]+")
 
 
 def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool = True) -> str:
-    tokens = _raw_words(physical_name)
+    tokens = raw_words(physical_name)
     if not tokens:
         return physical_name.strip().lower() or physical_name
     expanded = [_ABBREVIATIONS.get(t, t) for t in tokens]
@@ -278,6 +326,27 @@ def _phrase(physical_name: str, *, cut_at_connective: bool = False, shed: bool =
     return " ".join(_shed(expanded) if shed else expanded)
 
 
+#: The prefix a ``views:`` entry's registered name carries (``views_as_tables``, REQ-133): the
+#: view ``slowest_pages`` registers as ``view_slowest_pages``.
+VIEW_TABLE_PREFIX = "view_"
+
+
+def table_business_name(alias: str | None, table_name: str, *, view: bool) -> str:
+    """A registered table's business name: its alias where set, else its name; a view's name
+    without the prefix its registration gave it. REQ-2141 (amended 2026-12-08, VIEW CONCEPT AND
+    EMPTIED TERMS): a view's concept is named from its business name the way a table's is, so
+    ``view_slowest_pages`` proposes "slowest page"."""
+    if alias:
+        return alias
+    if (
+        view
+        and table_name.startswith(VIEW_TABLE_PREFIX)
+        and len(table_name) > len(VIEW_TABLE_PREFIX)
+    ):
+        return table_name[len(VIEW_TABLE_PREFIX) :]
+    return table_name
+
+
 def table_concept(table_name: str) -> str:
     """The table's concept phrase: normalized business name with a singular head noun.
 
@@ -286,7 +355,14 @@ def table_concept(table_name: str) -> str:
     concepts are "user" and "order". Keeping the tail would make the surrogate key on
     ``user_by_name`` normalize to "user name" and collide with the genuine ``users.name``
     attribute -- one term holding both a thing and one of its fields.
+
+    A leading star-schema role prefix (REQ-2141) is dropped when more tokens remain:
+    ``dim_pet`` and ``fact_pet_inquiries`` derive "pet" and "pet inquiry" so a dimension
+    or fact table shares the Class term of the table it models.
     """
+    words = raw_words(table_name)
+    if len(words) > 1 and words[0] in _STAR_SCHEMA_PREFIXES:
+        table_name = "_".join(words[1:])
     tokens = _phrase(table_name, cut_at_connective=True).split(" ")
     tokens[-1] = singular(tokens[-1])  # REQ-194: dictionary singular
     return " ".join(tokens)
@@ -320,7 +396,8 @@ class KeyWord:
     concept: str | None
 
 
-def _raw_words(physical_name: str) -> list[str]:
+def raw_words(physical_name: str) -> list[str]:
+    """The lower-case words of a physical name: camelCase, acronym and separator boundaries split."""
     spaced = _CAMEL_2.sub(r"\1 \2", physical_name)
     spaced = _CAMEL_1.sub(r"\1 \2", spaced)
     spaced = _NON_ALNUM.sub("", _SEPARATORS.sub(" ", spaced).lower())
@@ -330,7 +407,7 @@ def _raw_words(physical_name: str) -> list[str]:
 def key_word(physical_name: str) -> KeyWord | None:
     """The ranked key word ``physical_name`` ends in (REQ-2141 amended 2026-12-02); None when it
     ends in none."""
-    words = _raw_words(physical_name)
+    words = raw_words(physical_name)
     if not words:
         return None
     rank = next((i for i, ws in enumerate(KEY_WORDS, 1) if words[-1] in ws), None)
@@ -433,6 +510,37 @@ def readable_term(allowed: "AbstractSet[str] | None", term_domains: "AbstractSet
     Every other term reads by the ordinary ANY rule, which :func:`within_domains` still decides.
     """
     return ENTERPRISE_DOMAIN in term_domains or within_domains(allowed, term_domains)
+
+
+# ---------------------------------------------------------------------------
+# What the ontology leaves out (REQ-2141, amended 2026-12-08)
+# ---------------------------------------------------------------------------
+
+
+def table_excluded_from_ontology(
+    *, table_technical: bool, domain_technical: bool, technical_removed: bool
+) -> bool:
+    """Is a table left out of the ontology? (REQ-1375, REQ-2141, amended 2026-12-08)
+
+    The one rule for a table: it is technical -- tagged technical itself, or of a technical domain
+    (built in, as meta, ontology and ops are, or tagged) unless a person took technical off the
+    table, which sticks (provisa.core.ontology_exclusion). Table sync then derives no term from it
+    or its columns and no term is grounded in it. Its data stays queryable: only terms and
+    classes leave it out. Every derivation, grounding and read point asks this."""
+    return table_technical or (domain_technical and not technical_removed)
+
+
+def term_excluded_from_ontology(
+    term_domains: "AbstractSet[str]", technical_domains: "AbstractSet[str]"
+) -> bool:
+    """Is a term scoped to ``term_domains`` (``repositories.glossary.term_domains``) left out of
+    every glossary and ontology read? (REQ-1375, REQ-2141, amended 2026-12-08)
+
+    Yes when it has domains and every one is technical (``technical_domains``,
+    provisa.core.ontology_exclusion.technical_domains): a term grounded only in tables of
+    technical domains, or a kept term stamped with only their domains. A term with no domains
+    (unscoped), or one also grounded in a table of another domain, is read as before."""
+    return bool(term_domains) and all(d in technical_domains for d in term_domains)
 
 
 # ---------------------------------------------------------------------------

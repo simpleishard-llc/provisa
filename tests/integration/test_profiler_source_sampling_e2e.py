@@ -42,6 +42,8 @@ import pytest
 from tests.helpers import PROFILER_RUN_DEFAULTS
 import yaml
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 _ROLE = "org_admin"
@@ -111,6 +113,10 @@ class _Databases:
                         raise
                 time.sleep(1)
         with psycopg.connect(self.url(self.source_port, "shop"), autocommit=True) as conn:
+            # REQ-2387: the sources sign in as the source login, which this container never
+            # runs db/source_login.sql to create.
+            for statement in source_login.create_statements("shop", "public"):
+                conn.execute(statement)
             conn.execute("CREATE DATABASE crm")
             for table, second in (("wide", "region"), ("customers", "name")):
                 conn.execute(
@@ -122,6 +128,8 @@ class _Databases:
                 )
                 conn.execute(f"VACUUM (ANALYZE) {table}")
         with psycopg.connect(self.url(self.source_port, "crm"), autocommit=True) as conn:
+            for statement in source_login.database_statements("crm", "public"):
+                conn.execute(statement)
             conn.execute("CREATE TABLE visits (visit_id BIGINT PRIMARY KEY, customer_id BIGINT)")
             conn.execute(
                 "INSERT INTO visits SELECT g, (g * 37) % 100000 + 1 FROM generate_series(1, 2000) g"
@@ -175,8 +183,8 @@ def _source(sid: str, pg: _Databases, database: str) -> dict:
         "host": "127.0.0.1",
         "port": pg.source_port,
         "database": database,
-        "username": "provisa",
-        "password": "provisa",
+        "username": source_login.USER,
+        "password": source_login.password(),
     }
 
 

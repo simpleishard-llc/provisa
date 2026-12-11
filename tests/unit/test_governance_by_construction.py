@@ -31,9 +31,11 @@ from typing import Any
 import pytest
 
 from provisa.compiler.sql_types import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
-from provisa.compiler.stage2 import KEY_MARK, GovernanceContext, apply_governance
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs
+from tests.sql_text import validate_sql
+from provisa.compiler.stage2 import KEY_MARK, GovernanceContext
+from tests.sql_text import apply_governance
+from provisa.compiler.view_expand import VIEW_MARK
+from tests.sql_text import expand_view_refs
 from provisa.pgwire.catalog_route import CLIENT_TABLE_FUNCTIONS
 
 psycopg = pytest.importorskip("psycopg")

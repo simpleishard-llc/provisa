@@ -36,6 +36,7 @@ by name, before the bundle is published (demo-bundles.yml runs this test on the 
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import subprocess
 import sys
@@ -104,7 +105,10 @@ def tier(request, tmp_path_factory):
     serve = _regions_tier if serves_on_regions_tier(_NAMED / demo) else _plain_tier
     try:
         with serve(demo, bundle, work) as (server, bundles):
-            assert (bundles / demo / "ready").read_text().strip() == version
+            # The node's record of what it copied out of the image (demo_stores.place): the
+            # stores unit leaves no per-demo "ready" marker (REQ-2006, amended 2026-12-05).
+            recorded = json.loads((bundles / "demo-image.json").read_text())["demos"][demo]
+            assert recorded == version
             server.demo = demo
             server.directory = bundles / demo / version
             yield server
@@ -139,7 +143,7 @@ def _plain_tier(
     try:
         print(registry.push(bundle))
         bundles = work / "data" / "demo-bundles"
-        synced = registry.sync(demo, bundles)
+        synced = registry.start_stores(demo, bundles)
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (demo, synced.stdout, synced.stderr)
         config = work / "config.yaml"
@@ -159,7 +163,6 @@ def _plain_tier(
             env={
                 "PROVISA_SANDBOX_TIER": "true",
                 "PROVISA_DEMO_BUNDLES": demo,
-                "PROVISA_DEMO_REGISTRY": registry.url,
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
             },

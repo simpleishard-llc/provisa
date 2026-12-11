@@ -19,9 +19,10 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, rewrite_semantic_to_physical
+from tests.sql_text import lower_to_catalog_physical, rewrite_semantic_to_physical
 from provisa.compiler.sql_types import TableMeta
-from provisa.compiler.stage2 import GovernanceContext, apply_governance, context_table_map
+from provisa.compiler.stage2 import GovernanceContext, context_table_map
+from tests.sql_text import apply_governance
 
 _COLUMNS = {
     "bi_customer": [("id", "integer"), ("name", "text"), ("region", "text")],

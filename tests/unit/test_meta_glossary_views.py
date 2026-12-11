@@ -33,11 +33,18 @@ CREATE TABLE glossary_terms (
     tenant_id TEXT);
 CREATE TABLE glossary_term_refs (
     id TEXT PRIMARY KEY, term_id TEXT, table_id INTEGER, column_name TEXT, tenant_id TEXT);
+CREATE TABLE glossary_term_value_refs (
+    id INTEGER PRIMARY KEY, term_id TEXT, table_id INTEGER, column_name TEXT, value TEXT,
+    tenant_id TEXT);
 CREATE TABLE relationships (
     id TEXT PRIMARY KEY, source_table_id INTEGER, target_table_id INTEGER,
     same_entity BOOLEAN NOT NULL DEFAULT 0, tenant_id TEXT, retired BOOLEAN NOT NULL DEFAULT 0);
 CREATE TABLE glossary_term_edges (
-    id TEXT PRIMARY KEY, from_term_id TEXT, to_term_id TEXT, rel_type TEXT, tenant_id TEXT);
+    id TEXT PRIMARY KEY, from_term_id TEXT, to_term_id TEXT, rel_type TEXT, tenant_id TEXT,
+    alias TEXT, status TEXT NOT NULL DEFAULT 'confirmed');
+CREATE TABLE entities (
+    name TEXT PRIMARY KEY, term_id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL DEFAULT 'resolved',
+    retired BOOLEAN NOT NULL DEFAULT 0, tenant_id TEXT);
 CREATE TABLE glossary_term_domains (
     id INTEGER PRIMARY KEY, term_id TEXT, domain_id TEXT, tenant_id TEXT);
 CREATE TABLE glossary_term_experts (
@@ -137,7 +144,8 @@ def db() -> sqlite3.Connection:
     )
     conn.execute("INSERT INTO glossary_term_refs VALUES ('r1', 't-user', 7, 'usr_nm', 'org1')")
     conn.execute(
-        "INSERT INTO glossary_term_edges VALUES ('e1', 't-user', 't-party', 'KIND_OF', 'org1')"
+        "INSERT INTO glossary_term_edges (id, from_term_id, to_term_id, rel_type, tenant_id)"
+        " VALUES ('e1', 't-user', 't-party', 'KIND_OF', 'org1')"
     )
     conn.executemany(
         "INSERT INTO tag_assignments (id, tag_id, object_type, table_id, column_name,"
@@ -181,7 +189,8 @@ class TestGlossaryMetaViews:
             " VALUES ('t-cp', 'counterparty', 'The other side.', 1, 0, 0, 0, 1, 'org1')"
         )
         db.execute(
-            "INSERT INTO glossary_term_edges VALUES ('e2', 't-party', 't-cp', 'KIND_OF', 'org1')"
+            "INSERT INTO glossary_term_edges (id, from_term_id, to_term_id, rel_type, tenant_id)"
+            " VALUES ('e2', 't-party', 't-cp', 'KIND_OF', 'org1')"
         )
         grounding = lambda: {  # noqa: E731
             r["id"]: r["grounding"] for r in db.execute("SELECT id, grounding FROM _terms_ontology")
@@ -213,6 +222,23 @@ class TestGlossaryMetaViews:
         db.execute("INSERT INTO relationships VALUES ('r98', 9, 8, 1, 'org1', 0)")
         assert gap()["t-party"] == 0
 
+    def test_a_parameterized_table_is_no_identity_gap(self, db: sqlite3.Connection) -> None:
+        """REQ-2130/2141, identity.identity_gap_ids restated: table 9 is a source operation
+        exposed as a table (REQ-1986, a parameter column), never joined one row to one row as
+        the same entity, so 7 and 8 joined close t-party's gap."""
+        db.execute("UPDATE registered_tables SET class_term_id = 't-party' WHERE id = 7")
+        db.executemany(
+            "INSERT INTO registered_tables VALUES (?, 'crm', 'public', ?, 'sales', 'org1', ?, 0, 0)",
+            [(8, "accounts", "t-party"), (9, "find_parties", "t-party")],
+        )
+        db.execute(
+            "INSERT INTO table_columns (id, table_id, column_name, native_filter_type,"
+            " native_filter_required, tenant_id) VALUES (20, 9, '_nf_status', 'query_param', 0, 'org1')"
+        )
+        db.execute("INSERT INTO relationships VALUES ('r78', 7, 8, 1, 'org1', 0)")
+        row = db.execute("SELECT identity_gap FROM _terms_ontology WHERE id = 't-party'").fetchone()
+        assert row["identity_gap"] == 0
+
     def test_a_retired_or_excluded_term_is_returned_with_its_flag_not_withheld(
         self, db: sqlite3.Connection
     ) -> None:
@@ -223,6 +249,25 @@ class TestGlossaryMetaViews:
         assert (row["retired"], row["export_excluded"]) == (1, 1)
         # Retired means out of service, so it grounds nothing — but it is still returned.
         assert (row["grounding"], row["status"]) == ("not_grounded", "retired")
+
+    def test_entity_kind_is_the_kind_of_the_terms_entity_block(
+        self, db: sqlite3.Connection
+    ) -> None:
+        """REQ-2281 (AN ENTITY IS A PROPERTY OF ITS TERM): a term with an entity carries its kind;
+        a term with none, or with a retired one, carries NULL."""
+        db.execute(
+            "INSERT INTO entities (name, term_id, kind, tenant_id)"
+            " VALUES ('user', 't-user', 'keyed', 'org1')"
+        )
+        db.execute(
+            "INSERT INTO entities (name, term_id, kind, retired, tenant_id)"
+            " VALUES ('old', 't-old', 'resolved', 1, 'org1')"
+        )
+        kinds = {
+            r["id"]: r["entity_kind"]
+            for r in db.execute("SELECT id, entity_kind FROM _terms_ontology")
+        }
+        assert kinds == {"t-user": "keyed", "t-party": None, "t-old": None}
 
     def test_a_ref_resolves_to_its_column_over_the_synthesized_key(
         self, db: sqlite3.Connection

@@ -8,6 +8,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import logging
 from types import SimpleNamespace
 
@@ -15,7 +16,8 @@ import pytest
 
 from provisa.events.app_wiring import wire_event_loop
 from provisa.federation.engine import build_duckdb_engine
-from tests.helpers import build_through_a_stand_in_pipeline
+from provisa.mv.models import MVDefinition
+from tests.helpers import build_through_a_stand_in_pipeline, ran
 from tests.role_state import RoleState
 
 _LOG = logging.getLogger("test")
@@ -132,7 +134,9 @@ def _state(*, ready=True):
     )
     config = SimpleNamespace(
         sources=[
-            SimpleNamespace(id="api", type=SimpleNamespace(value="openapi"), change_signal="ttl")
+            SimpleNamespace(
+                id="api", type=SimpleNamespace(value="grpc_remote"), change_signal="ttl"
+            )
         ],
         tables=[
             SimpleNamespace(
@@ -252,7 +256,7 @@ async def test_a_runner_that_cannot_be_registered_leaves_the_event_loop_wired(mo
 async def test_registers_source_node_and_runtime_jobs():
     sched = _Sched()
     n = await wire_event_loop(sched, state=_state(), log=_LOG)
-    assert n == 1  # the one MATERIALIZED source table (openapi) → a source node
+    assert n == 1  # the one MATERIALIZED source table (grpc_remote) → a source node
     # the org the boot serves names its jobs (REQ-1266: it is bound, like every other org)
     assert "events:tick:org_default" in sched.jobs and "events:reaper:org_default" in sched.jobs
 
@@ -262,7 +266,8 @@ def _state_with_mv(*, column_types, probed: list | None = None):
     each statement the engine is asked."""
     from provisa.executor.result import QueryResult
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         if probed is not None:
             probed.append(sql)
         return QueryResult(rows=[], column_names=["d", "n"], column_types=column_types)
@@ -271,14 +276,17 @@ def _state_with_mv(*, column_types, probed: list | None = None):
         engine=build_duckdb_engine(),
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
-        address_replicas=lambda sql: sql,  # this stand-in serves no table from a replica
+        render=lambda tree: tree.sql(dialect="duckdb"),  # its trees, written once
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,
         replica_address=_replica_address,
     )
-    mv = SimpleNamespace(
+    # A real view definition: its readers read its SQL as its tree (REQ-913), which a stand-in
+    # without that property does not have.
+    mv = MVDefinition(
         id="daily",
+        source_tables=["orders"],
         target_catalog="store",
         target_schema="analytics",
         target_table="daily",
@@ -405,8 +413,9 @@ def _with_an_unresolved_view(st):
     """``st``'s view ``daily`` beside a view ``stale`` that reads a table the model no longer
     holds -- what a view left registered after its input was deleted looks like."""
     (daily,) = st.mv_registry.get_enabled()
-    stale = SimpleNamespace(**{**vars(daily), "id": "stale", "target_table": "stale"})
-    stale.sql = "SELECT d FROM gone"
+    stale = dataclasses.replace(
+        daily, id="stale", target_table="stale", source_tables=["gone"], sql="SELECT d FROM gone"
+    )
     st.mv_registry = SimpleNamespace(get_enabled=lambda: [daily, stale], get=lambda _id: None)
     failed: dict[str, str] = {}
     st.mv_registry.mark_refresh_failed = failed.__setitem__
@@ -488,7 +497,8 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
     from provisa.core.models import DERIVED_SOURCE_ID
     from provisa.executor.result import QueryResult
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         probed.append(sql)
         if "close" in sql and "margins" not in built:
             raise RuntimeError("schema org_x_mv_cache does not exist")
@@ -498,16 +508,18 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
         engine=build_duckdb_engine(),
         materialize_store_dsn=lambda: "sqlite://",
         execute_engine=_execute_engine,
-        address_replicas=lambda sql: sql,
+        render=lambda tree: tree.sql(dialect="duckdb"),
         reconcile_mv_table=_noop_reconcile,
         land_source_table=_noop_land,
         persist_mv_table=_noop_land,
         replica_address=_replica_address,
     )
 
-    def _mv(name: str, sql: str) -> SimpleNamespace:
-        return SimpleNamespace(
+    def _mv(name: str, sql: str, reads: str) -> MVDefinition:
+        # A real view definition: its readers read its SQL as its tree (REQ-913).
+        return MVDefinition(
             id=f"view-view_{name}",
+            source_tables=[reads],
             target_catalog="store",
             target_schema="analytics",
             target_table=f"mv_view_{name}",
@@ -520,11 +532,10 @@ def _state_with_a_view_over_a_view(built: set[str], probed: list[str]):
             hold_on_failing_checks=False,  # REQ-2133
             table_id=None,  # REQ-2133
             region=None,
-            last_refresh_at=None,
         )
 
-    margins = _mv("margins", "SELECT day AS d, count(*) AS n FROM orders GROUP BY day")
-    close = _mv("close", "SELECT d, n FROM view_margins")
+    margins = _mv("margins", "SELECT day AS d, count(*) AS n FROM orders GROUP BY day", "orders")
+    close = _mv("close", "SELECT d, n FROM view_margins", "view_margins")
     views = {mv.id: mv for mv in (margins, close)}
     row = {"domain_id": "sales", "landing_filter": None, "read_wait": None, "alias": None}
     return RoleState(
@@ -570,7 +581,7 @@ async def test_a_view_over_a_view_not_yet_built_is_wired_and_built_once_its_inpu
     """A view whose input view is not built yet is skipped at boot -- its build reads nothing yet
     -- and is wired onto the loop when that input's first build lands, then built as that input's
     change: never left off the loop for the life of the process."""
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     monkeypatch.setattr("provisa.mv.coordination.ensure_mv_row", _noop_land_any)
     monkeypatch.setattr("provisa.mv.coordination.record_build", _noop_land_any)
     marked: list = []
@@ -617,7 +628,7 @@ async def test_a_view_over_an_unbuilt_view_is_not_probed_and_logs_no_error(monke
     """A view whose input view has never been built is not probed at boot: its build would read a
     store table that does not exist yet. It goes straight to awaiting that input, with no query
     and no error logged, and is probed once the input's first build lands."""
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     monkeypatch.setattr("provisa.mv.coordination.ensure_mv_row", _noop_land_any)
     monkeypatch.setattr("provisa.mv.coordination.record_build", _noop_land_any)
     marked: list = []
@@ -670,7 +681,7 @@ async def test_a_view_over_a_replica_not_yet_landed_is_wired_and_built_once_it_l
     written."""
     from provisa.executor.result import QueryResult
 
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     posted: list = []
 
     async def _post_event(conn, *, source_table, event_type, payload):
@@ -686,7 +697,8 @@ async def test_a_view_over_a_replica_not_yet_landed_is_wired_and_built_once_it_l
     landed: set[str] = set()
     state, _margins = _state_with_a_view_over_a_view(set(), [])
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        ran(statement, "duckdb")  # the terminal refuses a str
         if "orders" not in landed:
             raise RuntimeError("eu-shop.public.orders has not landed yet")
         return QueryResult(rows=[], column_names=["d", "n"], column_types=["date", "bigint"])
@@ -715,7 +727,7 @@ async def test_two_inputs_landing_before_the_rewire_runs_each_give_their_views_a
     views their first build, not only the second's."""
     from provisa.executor.result import QueryResult
 
-    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f"SELECT d, n FROM {mv.id}")
+    build_through_a_stand_in_pipeline(monkeypatch, lambda mv: f'SELECT d, n FROM "{mv.id}"')
     posted: list = []
 
     async def _post_event(conn, *, source_table, event_type, payload):
@@ -732,7 +744,8 @@ async def test_two_inputs_landing_before_the_rewire_runs_each_give_their_views_a
     built: set[str] = set()
     state, _margins = _state_with_a_view_over_a_view(built, [])
 
-    async def _execute_engine(sql, *a, **k):
+    async def _execute_engine(statement, *a, **k):
+        sql = ran(statement, "duckdb")
         if "orders" not in landed or ("close" in sql and "margins" not in built):
             raise RuntimeError("an input has not landed yet")
         return QueryResult(rows=[], column_names=["d", "n"], column_types=["date", "bigint"])

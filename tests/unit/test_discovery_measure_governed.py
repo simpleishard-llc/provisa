@@ -185,7 +185,9 @@ async def test_a_pair_that_cannot_be_read_is_left_unmeasured_saying_why():
     assert m.as_dict()["unreadable"] == m.unreadable
 
 
-async def test_an_unreadable_pair_leaves_the_run_done_with_that_pair_left_out():
+async def test_an_unreadable_pair_leaves_the_run_done_with_that_pair_kept_unmeasured():
+    # REQ-413 (amended 2026-11-28): a pair whose side cannot be read shows Key match as not read,
+    # and its Score is the semantic numbers alone; 0.4 reaches the cutoff (amended 2026-12-10).
     from provisa.discovery.runner import KeyValues, Tally, judged
 
     measurer = Measurer(
@@ -196,11 +198,11 @@ async def test_an_unreadable_pair_leaves_the_run_done_with_that_pair_left_out():
         scoring=Scoring(CONTAINED_AT, SHARED_CEILING),
     )
     tally = Tally(total=1, threshold=0.7)
-    kept = await judged([_proposal()], [], KeyValues(measure=measurer.all, cutoff=0.3), None, tally)
-    assert kept == []
-    assert tally.measured == 1 and len(tally.left_out) == 1
-    left = tally.left_out[0]
-    assert left.proposal.measure is not None and left.proposal.measure.unreadable
+    kv = KeyValues(measure=measurer.all, cutoff=0.3, only=False)
+    [kept] = await judged([_proposal()], [], kv, None, tally)
+    assert tally.measured == 1 and tally.left_out == []
+    assert kept.measure is not None and kept.measure.unreadable
+    assert kept.score is None and kept.rank == 0.4
 
 
 def test_only_the_discovery_measure_reads_outside_the_relationship_check():

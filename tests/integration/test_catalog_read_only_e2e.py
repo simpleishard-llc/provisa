@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import urllib.error
 import urllib.request
 
@@ -122,6 +123,14 @@ def test_sql_takes_no_write_on_the_catalog(server, sql):
     assert described != [("changed",)], described
 
 
+# A table write's root field in the catalog's domains (meta, org): the domain's prefix, then the
+# write's verb, in either naming convention (compiler/actions_schema._mutation_name) --
+# m__insertRoles, m__update_registered_tables. The meta domain's system commands
+# (provisa.refresh_mv, provisa.graph_clear, ..., core/system_commands.yaml) are mutations there
+# too, m__provisaRefreshMv: they act through the model store and are not a write on a catalog table.
+_CATALOG_TABLE_WRITE = re.compile(r"^[mo]__(insert|update|delete|upsert)(_|[A-Z])")
+
+
 def test_graphql_offers_no_mutation_on_the_catalog(server):
     status, body = _post(
         server, "/data/graphql", {"query": "{ __schema { mutationType { fields { name } } } }"}
@@ -129,7 +138,7 @@ def test_graphql_offers_no_mutation_on_the_catalog(server):
     assert status == 200, body
     mutation_type = body["data"]["__schema"]["mutationType"]
     fields = [f["name"] for f in (mutation_type or {}).get("fields") or []]
-    assert not [f for f in fields if f.startswith(("m__", "o__"))], fields
+    assert not [f for f in fields if _CATALOG_TABLE_WRITE.match(f)], fields
 
 
 def _admin(boot, query: str) -> dict:

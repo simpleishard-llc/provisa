@@ -80,6 +80,7 @@ const sheet = (scheme: Scheme) =>
       sizeOverridesRef: none,
       labelPropertyRef: none,
       relLineOverridesRef: none,
+      lookupTypesRef: { current: new Set<string>() },
     },
     look(scheme),
   ) as Rule[];

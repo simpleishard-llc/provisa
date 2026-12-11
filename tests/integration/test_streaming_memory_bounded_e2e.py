@@ -28,6 +28,7 @@ import traceback
 from typing import Any
 
 import pytest
+from tests.bound_statements import pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration]
 
@@ -126,8 +127,17 @@ class _DirectPools:
     def supports_stream(self, source_id: str) -> bool:
         return self._pool.supports_stream(source_id)
 
-    async def open_stream(self, source_id: str, sql: str, params: list | None = None):
-        return await self._pool.open_stream(source_id, sql, params)
+    async def open_stream(self, source_id: str, statement: Any):  # noqa: ANN401 -- a BoundStatement
+        return await self._pool.open_stream(source_id, statement)
+
+
+def _direct_statement():
+    """``_SQL`` written from its tree for the PostgreSQL DIRECT driver, as the DIRECT terminal
+    hands it over (REQ-913)."""
+    from provisa.executor.drivers.postgresql import PostgreSQLDriver
+    from tests.bound_statements import bound
+
+    return bound(_SQL, style=PostgreSQLDriver.bind_style)
 
 
 def _vm_bytes() -> int:
@@ -269,8 +279,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
             stream = rt.execute_native_stream(
                 pools,
                 "src",
-                _SQL,
-                [],
+                _direct_statement(),
                 run=lambda c: asyncio.run_coroutine_threadsafe(c, loop).result(),
             )
             typed = _direct_typed_schema(stream.column_names, stream.column_types)
@@ -286,7 +295,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
                 if cap:
                     _cap_address_space()  # cap AFTER the pool/arena is warm, like the rt variants
                 if variant == "direct_stream":
-                    ds = await drv.open_stream(_SQL)
+                    ds = await drv.open_stream(_direct_statement())
                     n = 0
                     while True:
                         chunk = await ds.fetch(1000)
@@ -295,7 +304,7 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
                         n += len(chunk)
                     await ds.close()
                     return n
-                res = await drv.execute(_SQL)  # materializing control
+                res = await drv.execute(_direct_statement())  # materializing control
                 return len(res.rows)
 
             q.put(("ok", asyncio.run(_direct()), _peak_rss_bytes()))
@@ -316,15 +325,15 @@ def _mem_worker(dsn: str, variant: str, q: "mp.Queue", cap: bool, trace_path: st
         _trace(f"runtime-ready variant={variant}")
 
         if variant == "pg_row_stream":
-            res = rt.run_sync(_SQL)  # named server-side cursor
+            res = rt.run_sync(pg(_SQL))  # named server-side cursor
             _trace("portal-open")
             n = _count_rows(res.iter_rows(), "pg_row_stream")
         elif variant == "pg_arrow_stream":
-            gen = rt.run_arrow_stream(_SQL)[1]  # ADBC record-batch reader; [0] is the schema
+            gen = rt.run_arrow_stream(pg(_SQL))[1]  # ADBC record-batch reader; [0] is the schema
             _trace("adbc-reader-open")
             n = _count_batch_rows(gen, "pg_arrow_stream")
         elif variant == "pg_materialized":
-            res = asyncio.run(rt.run(_SQL))  # fetchall → full Python list (control)
+            res = asyncio.run(rt.run(pg(_SQL)))  # fetchall → full Python list (control)
             n = len(res.rows)
         elif variant == "sqla_row_stream":
             res = rt.run_sync(_SQL)  # unnamed psycopg2 cursor: buffers client-side on execute()

@@ -21,7 +21,10 @@
       "field": {
         "visibleTo": "参照可能ロール",
         "dependentViews": "依存するメトリクスビュー"
-      }
+      },
+      "noDimensions": "なし",
+      "noDomains": "なし",
+      "noOwners": "なし"
     },
     "createTitle": "新規メトリクス",
     "editTitle": "メトリクスを編集",
@@ -49,7 +52,15 @@
     "purposeBody": "メトリクスは指標のビジネス定義で、1 つのファクトテーブルに対する集計です。ここで一度定義すれば、SQL、GraphQL、探索キャンバス、メトリクスから作成したビュー、交換用エクスポートに現れます。",
     "purposeAdd": "一度定義しておけば、利用側が計算を再実装して値がずれることはありません。メトリクスから作られたビューはメトリクスの変更のたびに再生成されるため、数値はどこでも同じままです。",
     "purposeAria": "メトリクスについて",
-    "detailPanel": "メトリクスの詳細"
+    "detailPanel": "メトリクスの詳細",
+    "queryLink": "{{surface}} で {{name}} をクエリ",
+    "fieldDimensions": "ディメンション",
+    "queryGrain": "グループ化（任意）",
+    "queryGrainHint": "何も選ばないと合計 1 行になります",
+    "fieldDomains": "ドメイン",
+    "needsEveryDomain": "編集するには、そのすべてのドメインで編集権限が必要です。不足しているドメイン: {{domains}}",
+    "fieldOwner": "オーナー",
+    "fieldOwnerHint": "変更できるのは組織管理者または現在のオーナーだけです"
   },
   "sqlJoinCanvas": {
     "removeMetric": "メトリクス {{metricName}} を削除",

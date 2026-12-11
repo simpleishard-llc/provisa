@@ -29,17 +29,18 @@ its NULL, the text, and the mark a form puts on a node whose value is a held tim
 from __future__ import annotations
 
 import datetime
+import functools
 import re
 from collections.abc import Callable
 from typing import Literal
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.transpiler.polyfill import instants, trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite
 from provisa.transpiler.polyfill.numbers import ch_fail
+from provisa.transpiler.polyfill.templates import template
 
 _CLICKHOUSE = "clickhouse"
 _TIME = exp.DataType.Type.TIME
@@ -82,11 +83,12 @@ def held_literal(micros: int) -> exp.Expr:
 
 
 def held_null() -> exp.Expr:
-    node = sqlglot.parse_one(NULL_HELD, read=_CLICKHOUSE)
+    node = template(NULL_HELD, _CLICKHOUSE).copy()
     node.meta[HELD] = True
     return node
 
 
+@functools.cache
 def text_sql(held: str) -> str:
     """ClickHouse's SQL of time_out's text of a held time ``held`` (an Int64, maybe NULL): two
     digits each of hours, minutes and seconds, and the fraction without its trailing zeros;
@@ -94,20 +96,25 @@ def text_sql(held: str) -> str:
     x = "provisa_clock"
 
     def two(count: str) -> str:
+        # REQ-913: template time forms of constant pieces, cached and parsed once
         return f"leftPad(toString({count}), 2, '0')"
 
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     fraction = f"replaceRegexpOne(leftPad(toString({x} % {SECOND_US}), 6, '0'), '0+$', '')"
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     written = (
         f"concat({two(f'intDiv({x}, 3600000000)')}, ':', {two(f'intDiv({x}, 60000000) % 60')}, "
         f"':', {two(f'intDiv({x}, {SECOND_US}) % 60')}, "
         f"if({x} % {SECOND_US} = 0, '', concat('.', {fraction})))"
     )
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     return f"arrayElement(arrayMap({x} -> {written}, [toInt64({held})]), 1)"
 
 
-def graft(template: str, **nodes: exp.Expr) -> exp.Expr:
-    """ClickHouse's SQL ``template`` parsed, each column named by a key of ``nodes`` that node."""
-    tree = sqlglot.parse_one(template, read=_CLICKHOUSE)
+def graft(written: str, **nodes: exp.Expr) -> exp.Expr:
+    """ClickHouse's SQL ``written`` (a form of constant pieces) parsed once, each column named by a
+    key of ``nodes`` that node."""
+    tree = template(written, _CLICKHOUSE)
 
     def grafted(inner: exp.Expr) -> exp.Expr:
         if isinstance(inner, exp.Column) and inner.name in nodes:
@@ -126,7 +133,7 @@ def shown(node: exp.Expr) -> exp.Expr:
         if isinstance(micros, exp.Literal) and not micros.is_string:
             return exp.Literal.string(text_of(int(micros.this)))
     if isinstance(value, exp.Cast) and isinstance(value.this, exp.Null):
-        return sqlglot.parse_one(NULL_TEXT, read=_CLICKHOUSE)
+        return template(NULL_TEXT, _CLICKHOUSE).copy()
     return graft(text_sql("provisa_held_clock"), provisa_held_clock=node)
 
 
@@ -166,6 +173,7 @@ _CLOCK_READ = (
 )
 
 
+@functools.cache
 def _read_text(value: str) -> str:
     """A held time of a value whose type the statement does not say (a table's column), read from
     its text at run time; PostgreSQL's 22007 of a text not of a clock, 22008 of a field past its
@@ -173,31 +181,37 @@ def _read_text(value: str) -> str:
     unread = ch_fail("22007", "invalid input syntax for type time").format(
         condition="(isNotNull(provisa_t) AND empty(provisa_g))"
     )
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     fields = "".join(
         f"toInt64OrZero(provisa_g[{i}])" + suffix
         for i, suffix in ((1, " * 60 + "), (2, ") * 60 + "), (3, ") * 1000000 + "))
     )
     fraction = "toInt64OrZero(rightPad(provisa_g[4], 6, '0'))"
     micros = f"((({fields}{fraction})"
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     outside = ch_fail("22008", "date/time field value out of range").format(
         condition=(
             f"(toInt64OrZero(provisa_g[2]) > 59 OR toInt64OrZero(provisa_g[3]) > 60 "
             f"OR {micros} > {DAY_US})"
         )
     )
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     body = (
         f"if(isNull(provisa_t) OR empty(provisa_g), {NULL_HELD}, "
         f"toNullable({micros} + {outside})) + {unread}"
     )
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     return (
         f"arrayElement(arrayMap((provisa_t, provisa_g) -> {body}, [toString({value})], "
         f"[extractGroups(ifNull(toString({value}), ''), '{_CLOCK_READ}')]), 1)"
     )
 
 
+@functools.cache
 def _of_stamp(stamp: str) -> str:
     """A held time of a timestamp held as DateTime64(6, 'UTC'): its wall time's microseconds of
     the day, exact (a day before 1970 has a negative count from the epoch)."""
+    # REQ-913: template time forms of constant pieces, cached and parsed once
     return (
         f"((toUnixTimestamp64Micro({stamp}) % toInt64({DAY_US}) + toInt64({DAY_US})) "
         f"% toInt64({DAY_US}))"
@@ -265,10 +279,12 @@ def semantics(node: exp.Expr, said: Callable[[exp.Expr], exp.Expr]) -> exp.Expr 
             clock, day, name = pair[0], pair[1], "timedate_pl"
         else:
             return None
+        # REQ-913: template time forms of constant pieces, cached and parsed once
         stamp = f"(toInt64(toDate32(provisa_d)) * {DAY_US} + toInt64(provisa_c))"
         outside = ch_fail("0A000", instants.out_of_bound(name, instants.STAMP_BOUND)).format(
             condition=f"({stamp} > {_LAST_US})"
         )
+        # REQ-913: template time forms of constant pieces, cached and parsed once
         return graft(
             f"fromUnixTimestamp64Micro({stamp} + {outside}, 'UTC')",
             provisa_d=_day(day, said),
@@ -422,8 +438,10 @@ def time_scaled(node: exp.Expr, dialect: str) -> exp.Expr | None:
         return clock.copy()
     scale = 10 ** (6 - digits)
     rounded = graft(
-        f"toInt64(intDiv(toInt64(provisa_c) + {scale // 2}, {scale}) * {scale})",
+        "toInt64(intDiv(toInt64(provisa_c) + provisa_half, provisa_scale) * provisa_scale)",
         provisa_c=clock.copy(),
+        provisa_half=exp.Literal.number(scale // 2),
+        provisa_scale=exp.Literal.number(scale),
     )
     rounded.meta[HELD] = True
     return rounded
@@ -575,8 +593,11 @@ def _part_of(names: frozenset[str], numeric: bool) -> Callable[[exp.Expr, str], 
         if text is False or not _typed(clock, exp.DataType.Type.TIME):
             return None
         if text is None:
-            typed = "Nullable(Decimal(18, 6))" if numeric else "Nullable(Float64)"
-            return graft(f"CAST(NULL AS {typed})")
+            return graft(
+                "CAST(NULL AS Nullable(Decimal(18, 6)))"
+                if numeric
+                else "CAST(NULL AS Nullable(Float64))"
+            )
         part = _PART_OF.get(text.strip().lower())
         if part is None:
             return None  # a unit time has none of (day, year): the function's refusal

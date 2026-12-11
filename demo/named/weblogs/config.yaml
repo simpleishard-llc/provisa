@@ -91,6 +91,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: customer
   table: customers
   description: The shop's customers
   columns:
@@ -103,6 +104,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: product
   table: products
   description: What the shop sells
   columns:
@@ -115,6 +117,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: order
   table: orders
   description: Orders the shop's customers placed
   columns:
@@ -125,6 +128,7 @@ tables:
 - source_id: shop-db
   domain_id: shop
   schema: shop
+  class_term: order item
   table: order_items
   description: The lines of each order
   columns:
@@ -136,6 +140,7 @@ tables:
 - source_id: shop_access
   domain_id: shop
   schema: default
+  class_term: access log
   table: shop_access
   alias: access_log
   description: One row a request nginx served the shop
@@ -164,6 +169,7 @@ tables:
 - source_id: shop_db_log
   domain_id: shop
   schema: default
+  class_term: db log
   table: shop_db_log
   alias: db_log
   description: One row a record of the shop database's log -- a statement with its duration, or an
@@ -339,7 +345,15 @@ views:
 # choice, REQ-1387). Two derived terms are left undefined on purpose, so the Ontology
 # page shows them as Draft: raw (a log record's own line) and query (which joins the access log's
 # query string and the database log's query id -- two meanings for a curator to split). A log
-# record's key (file, line offset, entry) is its log table's Class, not terms of its own. The abstract terms below the derived ones are the shop's
+# record's key (file, line offset, entry) is its log table's Class, not terms of its own. A view
+# whose key is carried through from its source is a grain of its own and proposes its Class, named
+# for the view (slowest page; REQ-2141, A KEYED VIEW PROPOSES ITS CLASS). Otherwise a view that
+# carries columns of the tables it reads proposes no term of its own (REQ-2141, DERIVED BY
+# LINEAGE): each carried column (view_slowest_pages.page_status,
+# view_requests_with_db_errors.error) is a ref of the term its source column grounds (access log
+# status, db log message), and a column it computes (page_ms, duration_ms, and a grouped view's
+# measures such as server_errors and views) grounds no term. The abstract terms below the derived
+# ones are the shop's
 # ontology, grounded in the derived terms by their edges: down from a broader term to the narrower
 # terms that are a kind, a part or a valid value of it, and across a synonym, never across RELATED_TO
 # or DERIVED_FROM (REQ-1387). A server error, a slow page and an abandoned interest are each a row a
@@ -427,6 +441,11 @@ glossary_terms:
     what went wrong.'
   domains:
   - shop
+  edges:
+  - to: database statement
+    rel_type: PART_OF
+  - to: database error
+    rel_type: PART_OF
 - name: db log timestamp
   approve: true
   definition: When the database wrote a log record.
@@ -442,22 +461,6 @@ glossary_terms:
   definition: The database's further explanation of an error, such as the key value that broke a constraint.
   domains:
   - shop
-- name: duration ms
-  approve: true
-  definition: How long, in milliseconds, the database took to run one statement.
-  domains:
-  - shop
-  edges:
-  - to: database statement
-    rel_type: PART_OF
-- name: error
-  approve: true
-  definition: The database's message for a statement that failed.
-  domains:
-  - shop
-  edges:
-  - to: database error
-    rel_type: PART_OF
 - name: error severity
   approve: true
   definition: 'How serious a database log record is: LOG for a statement the database ran, ERROR for one
@@ -470,11 +473,6 @@ glossary_terms:
 - name: extra
   approve: true
   definition: Any field of a log record that none of its table's columns holds.
-  domains:
-  - shop
-- name: file
-  approve: true
-  definition: The log file a record was read from, named by its path.
   domains:
   - shop
 - name: hint
@@ -492,19 +490,9 @@ glossary_terms:
   definition: When a log record was read into Provisa.
   domains:
   - shop
-- name: last error at
-  approve: true
-  definition: When a customer was last served a server error.
-  domains:
-  - shop
 - name: line number
   approve: true
   definition: The position of a log record among those its database session wrote.
-  domains:
-  - shop
-- name: logged at
-  approve: true
-  definition: When the database logged a statement.
   domains:
   - shop
 - name: max ms
@@ -543,29 +531,11 @@ glossary_terms:
   definition: 'Where an order stands: placed, paid, shipped, delivered or cancelled.'
   domains:
   - shop
-- name: orders
-  approve: true
-  definition: How many orders a customer has placed.
-  domains:
-  - shop
 - name: p95 ms
   approve: true
   definition: The duration, in milliseconds, that 95 percent of the statements in a group finish within.
   domains:
   - shop
-- name: page ms
-  approve: true
-  definition: How long, in milliseconds, the shop took to answer a page request, as nginx measured it.
-  domains:
-  - shop
-- name: page status
-  approve: true
-  definition: The HTTP status code a page request was answered with.
-  domains:
-  - shop
-  edges:
-  - to: web request
-    rel_type: PART_OF
 - name: parse error
   approve: true
   definition: Why a log record, or a value in it, could not be read; empty when it was read.
@@ -641,19 +611,6 @@ glossary_terms:
   edges:
   - to: web request
     rel_type: PART_OF
-- name: requested at
-  approve: true
-  definition: When a request that failed in the database was served.
-  domains:
-  - shop
-- name: server errors
-  approve: true
-  definition: How many server errors (HTTP 5xx) a customer was served.
-  domains:
-  - shop
-  edges:
-  - to: server error
-    rel_type: DERIVED_FROM
 - name: session
   approve: true
   definition: The database session, one connection's lifetime, that a log record belongs to.
@@ -664,24 +621,12 @@ glossary_terms:
   definition: When a database session began.
   domains:
   - shop
-- name: slowest sql ms
+- name: slowest page
   approve: true
-  definition: How long, in milliseconds, the slowest statement of a request ran.
+  definition: A request the shop served, as the slowest pages view lists it, slowest first, with the
+    statements it ran.
   domains:
   - shop
-- name: sql ms
-  approve: true
-  definition: How long, in milliseconds, all the statements of a request ran in total.
-  domains:
-  - shop
-- name: state
-  approve: true
-  definition: The SQLSTATE code of a database error, such as 23503 for a broken foreign key.
-  domains:
-  - shop
-  edges:
-  - to: database error
-    rel_type: PART_OF
 - name: statement
   approve: true
   definition: A SQL statement the shop sent its database.
@@ -730,14 +675,6 @@ glossary_terms:
   - shop
   edges:
   - to: web request
-    rel_type: PART_OF
-- name: views
-  approve: true
-  definition: How many times a product's page was viewed.
-  domains:
-  - shop
-  edges:
-  - to: customer journey
     rel_type: PART_OF
 - name: vxid
   approve: true
@@ -803,10 +740,6 @@ glossary_terms:
   domains:
   - shop
   edges:
-  - to: page ms
-    rel_type: SYNONYM_OF
-  - to: duration ms
-    rel_type: RELATED_TO
   - to: request time
     rel_type: SYNONYM_OF
 - name: slow page
@@ -828,21 +761,19 @@ glossary_terms:
   edges:
   - to: customer journey
     rel_type: PART_OF
-  - to: views
-    rel_type: RELATED_TO
   - to: product
     rel_type: RELATED_TO
 relationships:
-- {id: access-to-customer, relation_kind: association, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: access-to-product, relation_kind: association, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
-- {id: access-to-order, relation_kind: association, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-to-order, relation_kind: association, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
-- {id: item-to-product, relation_kind: association, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
-- {id: db-log-to-request, relation_kind: association, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
-- {id: sql-to-request, relation_kind: association, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: page-to-sql, relation_kind: association, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
-- {id: error-to-request, relation_kind: association, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
-- {id: error-to-customer, relation_kind: association, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: erroring-customer, relation_kind: association, alias: IS_CUSTOMER, cardinality: many-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: unbought-product, relation_kind: association, alias: IS_PRODUCT, cardinality: many-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-customer, relation_kind: related, alias: BY_CUSTOMER, cardinality: many-to-one, source_table_id: access_log, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: access-to-product, relation_kind: related, alias: VIEWED_PRODUCT, cardinality: many-to-one, source_table_id: access_log, source_column: product_id, target_table_id: products, target_column: id}
+- {id: access-to-order, relation_kind: related, alias: VIEWED_ORDER, cardinality: many-to-one, source_table_id: access_log, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: item-to-order, relation_kind: hierarchical, alias: ON_ORDER, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: item-to-product, relation_kind: related, alias: OF_PRODUCT, cardinality: many-to-one, source_table_id: order_items, source_column: product_id, target_table_id: products, target_column: id}
+- {id: db-log-to-request, relation_kind: related, alias: LOGGED_FOR, cardinality: many-to-one, source_table_id: db_log, source_column: application_name, target_table_id: access_log, target_column: request_id}
+- {id: sql-to-request, relation_kind: related, alias: SERVED, cardinality: many-to-one, source_table_id: view_request_sql, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: page-to-sql, relation_kind: related, alias: RAN, cardinality: one-to-many, source_table_id: view_slowest_pages, source_column: request_id, target_table_id: view_request_sql, target_column: request_id}
+- {id: error-to-request, relation_kind: related, alias: FAILED_IN, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: request_id, target_table_id: access_log, target_column: request_id}
+- {id: error-to-customer, relation_kind: related, alias: SIGNED_IN_AS, cardinality: many-to-one, source_table_id: view_requests_with_db_errors, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: erroring-customer, relation_kind: identity, alias: IS_CUSTOMER, cardinality: one-to-one, source_table_id: view_customers_with_5xx, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: unbought-product, relation_kind: identity, alias: IS_PRODUCT, cardinality: one-to-one, source_table_id: view_viewed_not_bought, source_column: product_id, target_table_id: products, target_column: id}

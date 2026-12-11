@@ -57,6 +57,7 @@ import time
 import uuid
 
 import pytest
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -157,7 +158,7 @@ def test_password_authenticated_flight_over_tls_trino_succeeds(trino_tls_stack):
     port = trino_tls_stack["zaychik_port"]
     conn = _connect(port, _FLIGHT_USER, _FLIGHT_PASSWORD)
     try:
-        table = execute_trino_flight_arrow(conn, "SELECT 1 AS x, 'tls-ok' AS y", None)
+        table = execute_trino_flight_arrow(conn, authored("SELECT 1 AS x, 'tls-ok' AS y", "trino"))
         assert table.num_rows == 1
         assert table.to_pydict() == {"x": [1], "y": ["tls-ok"]}
     finally:
@@ -176,6 +177,6 @@ def test_wrong_password_over_tls_trino_is_rejected(trino_tls_stack):
         # (never as a successful result set) — proving PASSWORD auth is actually
         # enforced on this TLS Trino, not silently bypassed.
         with pytest.raises(Exception):
-            execute_trino_flight_arrow(conn, "SELECT 1", None)
+            execute_trino_flight_arrow(conn, authored("SELECT 1", "trino"))
     finally:
         conn.close()

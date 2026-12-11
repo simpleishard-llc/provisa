@@ -12,7 +12,7 @@
     "fieldMetrics": "Métriques",
     "fieldMetricsPlaceholder": "Choisissez une ou plusieurs métriques enregistrées",
     "fieldDimensions": "Dimensions",
-    "fieldDimensionsPlaceholder": "Colonnes des tables des métriques (à un saut de relation près inclus)",
+    "fieldDimensionsPlaceholder": "Les dimensions selon lesquelles les métriques choisies peuvent être regroupées",
     "fieldFilters": "Filtres",
     "fieldFiltersHelp": "Une condition SQL par ligne ; les conditions sont combinées par AND.",
     "saveFailed": "Échec de l'enregistrement"

@@ -8,9 +8,9 @@
 | --- | --- | --- | --- |
 | **תמיכה ישירה** | כן | כן | PostgreSQL, MySQL, MariaDB, SingleStore, SQL Server, Oracle, DuckDB |
 | **פדרציה בלבד** | לא | כן | Redshift, Druid, Exasol, Hive, Iceberg, Delta Lake, Hive (S3-backed) |
-| **קריאה ישירה (עותק משוכפל)** | כן | כן | Snowflake, Databricks, ClickHouse — הדרייבר קורא נתונים ומנחית עותק משוכפל; השאילתות רצות מול העותק המשוכפל במנוע הפעיל |
-| **ישיר (ללא מחבר חוצה-מקורות)** | כן | לא | Athena — הצהרות על מקור בודד רצות במלואן ב-Athena; הצטרפויות בין מקורות מנחיתות עותק משוכפל מלא |
-| **מטריאליזציה → פדרציה** | לא | לא | REST/OpenAPI, remote GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365 |
+| **קריאה ישירה (עותק משוכפל)** | כן | כן | Snowflake, Databricks, ClickHouse. הדרייבר קורא נתונים ומנחית עותק משוכפל; השאילתות רצות מול העותק המשוכפל במנוע הפעיל |
+| **ישיר (ללא מחבר חוצה-מקורות)** | כן | לא | Athena. הצהרות על מקור בודד רצות במלואן ב-Athena; הצטרפויות בין מקורות מנחיתות עותק משוכפל מלא |
+| **מטריאליזציה → פדרציה** | לא | לא | REST/OpenAPI, remote GraphQL, gRPC, Neo4j Cypher, SPARQL, WebSocket, RSS, CSV, SQLite, Parquet, Ingest (push receiver), GovData, SharePoint, Salesforce, ServiceNow, Cloud inventory, Splunk, Qdrant, Azure Cosmos DB, Logs, Google Workspace, Microsoft 365, QuickBooks Online |
 
 מקורות מסוג **תמיכה ישירה** עונים על שאילתה שנוגעת רק בהם דרך הדרייבר שלהם, בפחות מ-100ms, בלי לעבור דרך מנוע הפדרציה. הם שומרים על המחבר המלא שלהם, כך שהם עדיין מצטרפים למקורות אחרים דרך המנוע.
 
@@ -41,7 +41,7 @@ Provisa רושמת **85** סוגי מקור, אלה שטופס המקורות מ
 | 49–51 | [גרף וסמנטיקה](#graph-semantic) | `neo4j`, `sparql`, Wikidata |
 | 52–56 | [מבוססי קובץ](#file-based) | `sqlite`, `csv`, `parquet`, `files`, `logs` |
 | 57–58 | [Observability ואחרים](#observability-other) | `google_sheets`, `prometheus` |
-| 59–67 | [מחברי SaaS ארגוניים](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, `quickbooks` |
+| 59–67 | [מחברי SaaS ארגוניים](#enterprise-saas-connectors) | `sharepoint`, `salesforce`, `servicenow`, `jira`, `cloudops`, `splunk`, `google_workspace`, `microsoft_365`, [`quickbooks`](#quickbooks) |
 | 68–79 | [מקורות API](#api-sources) | `openapi`, `odata`, [`dbt`](#dbt), `graphql_remote`, `grpc_remote`, GitHub, GitLab, Shopify, Stripe, OpenMetadata, DataHub, SAP |
 | 80 | [GovData](#govdata) | `govdata` |
 | 81–82 | [בודקי איכות נתונים](#data-quality-checkers) | `soda`, `great_expectations` |
@@ -70,10 +70,15 @@ Provisa רושמת **85** סוגי מקור, אלה שטופס המקורות מ
 | `airport` | — | — (DuckDB extension) | — | לא |
 | `saphana` | SQLAlchemy (`hana+hdbcli`) | — | — | לא |
 | `hiveserver2` | impyla (HiveServer2 over Thrift) | — | hive | לא |
+| `jdbc` | SQLAlchemy, בכתובת ה-URL של המקור עצמו | — | נבחר לכל מקור | לא |
 
 מסדי נתונים תואמי-פרוטוקול משתמשים מחדש בדרייבר ה-JDBC, בדרייבר האסינכרוני המקורי ובניב של פרוטוקול בסיס. CockroachDB, YugabyteDB ו-Greenplum רוכבים על פרוטוקול PostgreSQL, ו-TiDB על פרוטוקול MySQL. הם צריכים רק רשומות ברישום, בלי קוד מחבר חדש.
 
 `firebird` (Firebird 3/4/5) ו-`airport` (שרת Arrow Flight) הם סוגי מקור רשומים שתוספי הקהילה של DuckDB מגיעים אליהם במקומם כש-DuckDB הוא המנוע הפעיל. אין להם דרייבר ישיר ואין להם מחבר מפודרר.
+
+#### `oracle`
+
+תוצאות Oracle נקראות כ-Arrow דרך python-oracledb (נדרשת גרסה 26.1 ומעלה). עמודות מסוגים שאין להם ב-python-oracledb צורת Arrow עוברות המרה במסד הנתונים: `ROWID` ו-`UROWID` נקראים כטקסט, `JSON` נקרא כ-json, ו-`XMLTYPE` נקרא כטקסט. עמודות מסוג אובייקט, BFILE וסמן מקונן נדחות בשמן. כדי לקרוא עמודה שנדחתה, בחרו אותה אחרי המרה לסוג שניתן לקרוא (למשל לטקסט שלה).
 
 #### `saphana`
 
@@ -82,6 +87,36 @@ SAP HANA נקרא דרך הדרייבר שלו ומשוכפל אל מחסן המ
 #### `hiveserver2`
 
 נקודת קצה של HiveServer2 הנקראת ישירות מעל Thrift, עבור פריסת Hive שבה נקודת הקצה היא הדבר היחיד שנגיש. הוא נבדל מ-`hive` ומ-`hive_s3`, שקוראים את קבצי המחסן ואת ה-metastore ולעולם אינם עוברים דרך HiveServer2. השורות נקראות דרך נקודת הקצה ומשוכפלות אל מחסן המנוע הפעיל. הטופס מקבל host, פורט (ברירת מחדל 10000), שם משתמש, סיסמה ומסד נתונים; `federation_hints.auth_mechanism` בוחר את שיטת האימות (ברירת מחדל `PLAIN`, למשל `GSSAPI` עבור Kerberos).
+
+#### `jdbc`
+
+מסד נתונים ללא סוג מקור בעל שם, הנגיש דרך כל ניב SQLAlchemy ש-Provisa מספקת. המקור מקבל שלוש הגדרות, השמורות ב-`federation_hints`:
+
+- `url`: כתובת החיבור. הסכמה שלה מציינת את ניב SQLAlchemy ואת הדרייבר, כמו ב-`postgresql+psycopg2://db.example.com:5432/sales` או ב-`mssql+pyodbc://host:1433/db?driver=ODBC+Driver+18+for+SQL+Server`. הכתובת אינה נושאת סיסמה. שם המשתמש והסיסמה נכנסים לשדות של המקור עצמו, שם הפניית `${secret:NAME}` פועלת כמו בכל מקור. סכמה שהחבילה שלה אינה מותקנת מכשילה את החיבור ונוקבת בשם החבילה החסרה.
+- `sql_dialect`: טעם ה-SQL ש-Provisa כותבת עבור המקור. זה אחד מהניבים של SQLGlot, או `ansi` ל-SQL הגנרי של SQLGlot. הוא בלתי תלוי בכתובת, כך שמסד נתונים הקרוב ביותר ל-Postgres יכול להיכתב כ-`postgres` מאחורי כל דרייבר.
+- `capabilities.<engine>`: היכולות שהופעלו עבור המקור במנוע הזה, כרשימה מופרדת בפסיקים של `attach`, `predicate`, `join`, `aggregate` ו-`key_range`. כל אחת כבויה עד שהיא מוגדרת, וכל אחת נשמרת לכל מנוע. אחרי החלפת מנוע, שום דבר אינו מופעל עבור המנוע החדש עד שמגדירים אותו שם. דחיפת פונקציות אינה מוצעת. `attach` מיועד לכתובת שהסכמה שלה נוקבת בסוג מקור מובנה (`postgresql`, `mysql`, `mariadb`, `mssql`, `oracle`, `sqlite`, `duckdb`, `clickhouse`, `snowflake` וסוגים מובנים אחרים עם סכמת SQLAlchemy). כשהיא מופעלת, המקור מתחבר כמו שהסוג המובנה מתחבר במנוע הפעיל, דרך ה-attach של אותו סוג, ב-host, בפורט, במסד הנתונים ובמשתמש שהכתובת נוקבת בהם. אם למנוע הפעיל אין attach לסוג הזה, השורות של המקור משוכפלות במקום זאת אל המאגר שלו. בדיקת ה-attach של Detect מדווחת איזה מהשניים חל.
+
+קובץ SQLite או DuckDB נקרא בנתיב שלו, הנכתב עם האסימונים של הארגון: `sqlite:///{files}/shop.db` או `duckdb:///{org}/shop.duckdb`. הקובץ נפתח במקום שהאסימון נפתר אליו, ונתיב שיוצא מתיקיית הארגון נדחה, והסירוב נוקב בנתיב. בשרת של ארגונים רבים זו כתובת הקובץ היחידה המותרת. כתובת הנוקבת בכל קובץ אחר נדחית, וקובץ DuckDB נפתח כשהגישה החיצונית של DuckDB כבויה.
+
+Provisa לעולם אינה שולחת הצהרה שלמה למקור JDBC. הטבלאות שלו נקראות ברצפה שלהן, והמנוע מריץ את שאר ההצהרה. טבלה קטנה יכולה במקום זאת להשתכפל במלואה לפי הגדרת ה-replicate שלה, ואז היא מצטרפת כמו כל טבלה מונחתת אחרת. Register Table מציע כל עמודה כפרמטר אופציונלי מסוג `column_value`, בשם `_nf_<column>`: ערך לעמודה אמיתית, הניתן בשוויון, שמצמצם את הקריאה לשורות עם הערך הזה. Steward יכול להפוך פרמטר לחובה. שאילתה שמשמיטה פרמטר חובה נדחית, והסירוב נוקב בטבלה ובפרמטר, לפני שמשהו נשלח למקור. ב-SQL שאילתה נותנת פרמטר כתנאי WHERE על `_nf_<column>`, וב-GraphQL כארגומנט. הרצפה קוראת את הטבלה ב-SELECT אחד של העמודות שלה, עם מסנן שוויון לכל פרמטר שניתן. היא נכתבת בניב ה-SQL של המקור, והערכים נקשרים (bound) ואינם נכתבים לתוך הטקסט. השורות מונחתות עבור אותה קבוצת ארגומנטים. כשההצהרה לבדה קובעת מגבלת שורות, הקריאה שולפת את הסמן באצוות ועוצרת כשיש לה מספיק שורות.
+
+מקור JDBC יכול גם להריץ דרייבר JDBC של הלקוח עצמו. ספקו כתובת `jdbc:` ועוד שתי הגדרות: `jdbc_driver_jar`, קובץ ה-jar של הדרייבר (נתיב `{files}/...` מתאים), ו-`jdbc_driver_class`, שם המחלקה של הדרייבר. Provisa פותחת את הדרייבר הזה ישירות ב-JVM שלה דרך JPype, בלי Calcite. ניב ה-SQL, הגדרות היכולות ו-Detect פועלים כמו עבור כתובת SQLAlchemy. לכתובת `jdbc:` אין engine attach, ולכן הטופס אינו מציע אותו. jar של לקוח רץ כקוד בתוך ה-JVM של Provisa, ולכן אפשרות זו מיועדת להתקנות באירוח עצמי בלבד. שרת של ארגונים רבים דוחה אותה, ונוקב בסיבה, וכך גם ארגון sandbox.
+
+**בטופס המקורות.** השדה הראשון של מקור JDBC הוא **Driver**. בחרו אחד מהדרייברים הסטנדרטיים ש-Provisa מספקת, כל אחד בשם מסד הנתונים שלו, או **Your own JDBC driver (jar)**. דרייבר סטנדרטי מבקש host, פורט ומסד נתונים, או קובץ מסד נתונים עבור SQLite ו-DuckDB (נכתב `{files}/…` לקובץ באזור הקבצים של הארגון). הטופס בונה מהם את הכתובת. דרייבר משלכם מבקש את **JDBC URL** (בלי סיסמה), את **Driver class**, ואת **JDBC driver jar**, שאותו מעלים מהמחשב שלכם אל אזור הקבצים של הארגון. שרת שאינו מריץ דרייבר של לקוח דוחה את ה-jar בשמו. אחר כך בחרו את **SQL dialect** ולחצו **Detect** לאחר שמילאתם את שדות הדרייבר. תיבות הסימון של היכולות (**Live attach**, **Filter pushdown**, **Join pushdown**, **Aggregate pushdown**, **Key-range pushdown**) חלות על המנוע הפעיל, שהטופס אינו מבקש לנקוב בו. **Live attach** מופיע רק כשהמנוע הפעיל יכול לבצע attach לסוג מסד הנתונים של הדרייבר.
+
+עבור ארגון שהמקורות שלו מוגבלים לכתובות ציבוריות (sandbox, או כל ארגון חוץ מזה של הפריסה עצמה בשרת של ארגונים רבים), הכתובת רשאית לשאת רק את אפשרויות הדרייבר האלה:
+
+| ניב | אפשרויות מותרות |
+| ------- | --------------- |
+| `postgresql` | `sslmode`, `connect_timeout`, `application_name`, `target_session_attrs` |
+| `mysql` | `ssl_mode`, `connect_timeout`, `charset` |
+| `mssql` | `driver`, `Encrypt`, `TrustServerCertificate` |
+
+כל אפשרות אחרת נדחית בשמה. זה כולל אפשרויות הנוקבות במארח אחר, בקובץ, בשירות, בפקודת אתחול או בטעינת קובץ מקומי. שרת באירוח עצמי והארגון של הפריסה עצמה יכולים להעביר כל אפשרות שהדרייבר שלהם מקבל.
+
+Detect הוא כפתור בטופס. הוא מריץ בדיקות לקריאה בלבד מול החיבור שהטופס מתאר, על המנוע הפעיל, הנכתבות בניב ה-SQL של המקור מעל שורות שההצהרה מייצרת בעצמה. הוא מסמן את היכולות שעברו ומציג את השגיאה של המקור עצמו עבור אלה שנכשלו. דבר אינו נשמר עד שהטופס נשמר. אחרי שינוי הכתובת או הניב, לחצו Detect שוב.
+
+מארח של כתובת רשת נבדק כמו המארח של כל מקור אחר (כללי ה-egress של sandbox ושל ריבוי ארגונים), והחיבור נעשה בכתובת שנבדקה, גם ב-sandbox. דבר אינו נבדק מול מסד הנתונים כשמתחברים אליו. Register Table מפרט את הסכמות, הטבלאות והעמודות שניב SQLAlchemy של המקור עצמו מדווח עליהם.
 
 ### מחסני נתונים בענן {: #cloud-data-warehouses }
 
@@ -350,6 +385,39 @@ WHERE s._nf_k = 3
 ```
 
 כל מקור `files` יכול גם להצהיר על `crawl` ב-mapping שלו, עם אותן הגדרות המפורטות תחת [Wikipedia](#wikipedia): המקור קורא תחילה דפי אינטרנט ומנחית כל טבלת HTML של נתונים וכל קובץ נתונים מקושר בספרייה שלו כטבלה.
+
+#### חוברות Excel {: #excel-workbooks }
+
+גיליון יכול להכיל כמה טבלאות. הקורא לוקח תחילה את טבלאות ה-Excel של החוברת עצמה (**Format as Table**) ואת הטווחים בעלי השם. לאחר מכן הוא מחפש בשאר כל גיליון בלוקים של תאים: שתי שורות ריקות סוגרות טבלה, ושתי עמודות ריקות מפרידות בין טבלאות זו לצד זו. בתוך כל בלוק הוא מוצא שורת כותרת עליונה, שורות כותרת ושורות נתונים. טבלה נקראת `<file>__<sheet>`, ואחריו `_<title>` כשמעליה עומדת שורת כותרת עליונה.
+
+כשחוברת נקראת בצורה שגויה, ספקו למקור רמזים תחת **Excel tables** בטופס שלו. כל רמז מציג Auto-detect עד שתזינו מספר.
+
+| רמז | מה הוא קובע | אוטומטי |
+| --- | --- | --- |
+| Header rows | המספר המדויק של שורות הכותרת | מזוהה |
+| Most header rows | המספר המרבי של שורות הנקראות כשורות כותרת | 3 |
+| Blank rows between tables | כמה שורות ריקות ברצף סוגרות טבלה | 2 |
+| Blank columns between tables | כמה עמודות ריקות ברצף מפרידות בין טבלאות | 2 |
+| Fewest columns | המספר הנמוך ביותר של עמודות בטבלה | 2 |
+| Fewest data rows | המספר הנמוך ביותר של שורות נתונים בטבלה | 1 |
+| Range | התאים המדויקים של טבלה אחת, כמו `Sheet1!A3:F200` | אין |
+
+רמז בראש הטופס חל על כל חוברת של המקור. תחת **For one workbook or table** אפשר להגדיר רמז לחוברת אחת לפי שם הקובץ שלה, או לטבלה אחת לפי שמה; הרמז הזה גובר על זה שלמעלה. הרמזים של שורות ריקות ושל עמודות ריקות חלים על חוברת, וטווח חל על טבלה, שמקבלת את השם שתיתנו לה. בתצורה הרמזים הם `mapping.excel_hints` של המקור:
+
+```yaml
+- id: books
+  type: files
+  path: /data/books/**
+  mapping:
+    excel_hints:
+      max_header_rows: 1
+      workbooks:
+        watch_list.xlsx: {column_gap: 1}
+      tables:
+        report__totals: {range: "summary!H3:K20", header_rows: 2}
+```
+
+רמז שהקורא אינו מקבל נדחה כשהמקור נשמר, וההודעה נוקבת בו.
 
 במנוע DuckDB, `files` נקרא באופן מקורי, עם תצוגת סריקה `read_csv_auto` לכל `<table>.csv` תחת התיקייה שנפתרה. במנוע שאין לו מחבר `files` משלו, השורות מונחתות דרך אותו שרת pgwire של Calcite שמגיע עם המחבר (`pgwire-file`) ש-sharepoint ו-splunk משתמשים בו. ראו [מחברי SaaS ארגוניים](#enterprise-saas-connectors) בהמשך.
 
@@ -845,6 +913,41 @@ Google דוחה חיפוש תחת `gmail.metadata`, ולכן `mail_content: head
 
 **החרגות.** הדואר לקריאה בלבד; שום הצהרה אינה משנה תיבת דואר. `calendars`, `task_lists` וכל טבלאות הדואר אינן מקבלות כתיבות. התיקיות Spam ו-Trash של Gmail מושמטות אלא אם `mail_include_spam_trash` פעיל. ה-API של Google Tasks שומר רק את היום שבו משימה אמורה להסתיים, ואין בו תזכורת.
 
+#### QuickBooks Online {: #quickbooks }
+
+מקור QuickBooks Online קורא את ה-Accounting API של חברה אחת: הלקוחות, הספקים, החשבוניות, החשבוניות מספקים (bills), התשלומים, החשבונות, הפריטים, העובדים, פקודות היומן, הצעות המחיר ושאר הישויות שנקודת הקצה של השאילתות ב-API משרתת (30 בסך הכול, מ-`account` עד `vendor_credit`). Register Table מפרט אותן, טבלה אחת לכל ישות, בשמות snake case (`JournalEntry` הוא `journal_entry`).
+
+**הגדרה.** צרו אפליקציה ב-developer.intuit.com עם ההיקף Accounting (`com.intuit.quickbooks.accounting`). טופס המקור מבקש:
+
+| שדה בטופס | שדה במקור | הערות |
+| --- | --- | --- |
+| Company ID (`realmId`) | `database` | מספר החברה. Intuit מציגה אותו כשהאפליקציה מחוברת, ובהגדרות החשבון של החברה. |
+| Sandbox or production | `mapping.environment` | `sandbox` (ברירת מחדל) קורא את `sandbox-quickbooks.api.intuit.com`; `production` קורא את `quickbooks.api.intuit.com`. |
+| Client ID | `username` | מדף Keys and credentials של האפליקציה. |
+| Client secret | `password` | מאותו דף. |
+| Refresh token | `mapping.refresh_token` | האישור שמאפשר ל-Provisa לקרוא את החברה. קבלו אחד מ-OAuth 2.0 Playground של Intuit עם ההיקף Accounting. |
+
+כל אחד מהם יכול להיות הפניית `${secret:…}` או `${env:…}`. ה-Cache TTL של המקור נדרש, כמו בכל מקור שהטבלאות שלו מונחתות.
+
+**ה-refresh token.** Intuit עונה על כל רענון עם ה-refresh token שיש לשלוח בפעם הבאה, והטוקן שהוא מחליף חדל לפעול. הטוקן שהוזן בטופס משמש פעם אחת, בקריאה הראשונה. מאותו רגע הטוקן החדש ביותר נשמר במאגר המצב של הארגון, תחת ה-`realmId` של החברה, שם נשמר האישור של מקור Microsoft 365. רענון אחד של מקור רץ בכל פעם, בכל התהליכים, והטוקן המחליף נשמר לפני שמשתמשים ב-access token. טוקן שהוזן אינו נקרא שוב לעולם משנשמר אחד, ולכן טוקן שהוזן אחרי הקריאה הראשונה אינו מחליף את השמור. טוקן ש-Intuit דוחה (`invalid_grant`) מכשיל את הקריאה ונוקב בסיבה של Intuit, לעולם לא בטוקן. כש-QuickBooks דוחה access token, הוא נזרק והקריאה מבקשת פעם נוספת עם חדש.
+
+**עמודות.** כל שדה של ישות הוא עמודה, בשם snake case (`TotalAmt` הוא `total_amt`). הפניה היא שתי עמודות, המזהה והשם שלה: `CustomerRef` הוא `customer_ref_value` ו-`customer_ref_name`. `MetaData` הוא `meta_create_time` ו-`meta_last_updated_time`. כל אובייקט או רשימה אחרים הם עמודת JSON אחת: כתובת (`bill_addr`), ופריטי השורות של עסקה (`line`), כפי שמקור ה-API הגנרי שומר ערך מקונן. `id` הוא המפתח הראשי.
+
+**קריאות.** טבלה נקראת דרך נקודת הקצה של השאילתות של החברה, `SELECT * FROM <Entity>`, עמוד בכל פעם עם `STARTPOSITION` ו-`MAXRESULTS`. עמוד מחזיק 1,000 שורות (המרבי ש-QuickBooks עונה), וקריאה לוקחת לכל היותר 100 עמודים אלא אם הדפדוף של הטבלה קובע אחרת. קריאה שנעצרה בעמוד האחרון שלה כשיש עוד מה לקרוא נחתכת, וההצהרה נושאת את האזהרה `api.answer_cut`. ישות עם דגל `Active` (לקוחות, ספקים, חשבונות, פריטים, עובדים ושאר הרשימות) נקראת עם הרשומות הלא פעילות שלה גם כן, אלא אם ההצהרה נוקבת ב-`active`.
+
+**מה נדחף למקור.** התנאים של הצהרה שקוראת טבלת QuickBooks אחת בלבד נשלחים בשאילתה שלה כש-QuickBooks יכולה לקבל אותם:
+
+| שדה | אופרטורים שנשלחים |
+| --- | --- |
+| מספר, תאריך או זמן (`MetaData`) | `=`, `<`, `>`, `<=`, `>=`, `IN` |
+| טקסט, והמזהה של הפניה (`customer_ref_value`) | `=`, `IN` |
+| שם ש-QuickBooks מתאימה לפי תבנית (`display_name`, `name`, `company_name`, …) | גם `LIKE`, כש-`%` הוא התו הכללי היחיד |
+| בוליאני | `=` |
+
+נשלחים רק שדות ש-QuickBooks מסננת, כמו `balance`, `total_amt`, `txn_date`, `due_date`, `doc_number` ו-`customer_ref_value` של חשבונית. ל-QuickBooks אין `OR`, `NOT` או `!=`. תנאי שמשתמש באחד מהם, או על כל שדה אחר, מוחל על ידי המנוע על השורות שנקראו. כל תנאי מוחל גם שוב על השורות, כך שתנאי שנדחף רק מצמצם את מה שנשלף. ה-`LIMIT` של ההצהרה נשלח גם הוא כשכל התנאים נשלחו וההצהרה אינה מקבצת, אינה צוברת, אינה מסירה כפילויות, אינה ממיינת ואינה מדלגת על שורות. לדוגמה, `SELECT * FROM invoice WHERE balance > 0` קורא `SELECT * FROM Invoice WHERE Balance > '0' STARTPOSITION 1 MAXRESULTS 1000` (QuickBooks מקבלת מספר במרכאות). התשובה לשאילתה מצומצמת נשמרת במטמון בשם משלה ולעולם אינה מוחזקת כטבלה השלמה.
+
+המקור קורא בלבד; הוא אינו כותב דבר ל-QuickBooks.
+
 ### מקורות API {: #api-sources }
 
 רישום כל נקודת קצה HTTP כטבלה ניתנת לשאילתה.
@@ -863,6 +966,10 @@ Google דוחה חיפוש תחת `gmail.metadata`, ולכן `mail_content: head
 
 GitHub ו-GitLab הם מקורות ממותגים הנישאים על ידי `graphql_remote`: כל אחד מופיע בטופס המקורות בשמו שלו ונרשם כמקור GraphQL מרוחק השומר את המותג שלו. הטופס מקבל אסימון גישה אישי (personal access token) ותו לא. נקודת הקצה (`https://api.github.com/graphql`, `https://gitlab.com/api/graphql`) והסכמה נשלחות עם Provisa, ולכן הסכמה אינה נבדקת ב-introspection בעת הרישום. האסימון נבדק כשהמקור מתווסף. הוספת המקור אינה רושמת טבלאות: כל טבלה שהסכמה מציעה זמינה תחת מרחב השמות של המקור (`gh`, `gl`), וה-steward רושם את הרצויות. שדה שהאסימון אינו רשאי לקרוא מושמט מטבלה כשהיא נרשמת.
 
+#### Shopify {: #shopify }
+
+Shopify הוא מקור ממותג הנישא על ידי `graphql_remote`, מעל ה-Admin GraphQL API של חנות. הטופס מבקש את שם החנות (החלק בכתובת הניהול שלה לפני `.myshopify.com`), את גרסת ה-API (מולאה ב-`2026-10`, הגרסה היציבה החדשה ביותר כשנלקחה הסכמה שנשלחת) ואסימון גישה של Admin API, הנשלח בכותרת `X-Shopify-Access-Token`. נקודת הקצה היא `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. הוספת המקור בודקת את האסימון ואינה רושמת טבלאות; הטבלאות שלו מוצעות תחת מרחב השמות `shopify`. Shopify מתמחרת כל שאילתה ודוחה שאילתה מעל 1,000 נקודות, ולכן טבלה מתומחרת לפי העמודות שנבחרו כשהיא נרשמת ונדחית עם המספרים של Shopify כשהיא מעל המגבלה; קריאה שהוגבלה ממתינה כמה ש-Shopify אומרת שהדלי שלה צריך. ראו [סכמות מרוחקות: Shopify](remote-schemas.md#shopify). עדיין לא נקרא מול חנות חיה.
+
 #### Stripe {: #stripe }
 
 Stripe הוא מקור ממותג הנישא על ידי `openapi`, שנבנה כפי ש-GitHub ו-GitLab נבנים על `graphql_remote`. הוא מופיע בטופס המקורות בשם Stripe, תחת Enterprise. הוא נרשם כמקור OpenAPI ששורתו רושמת את המותג ב-`federation_hints`, ונתיב המפרט שלו הוא `brand:stripe`.
@@ -876,6 +983,48 @@ Stripe הוא מקור ממותג הנישא על ידי `openapi`, שנבנה �
 **רענון ועדכניות.** טבלת Stripe היא עותק משוכפל, כמו כל טבלת OpenAPI. התשובות השמורות שלה בתוקף למשך `cache_ttl` של המקור, שבקשת רישום קובעת ל-300 שניות אלא אם נאמר אחרת. סוגי הבדיקה של OpenAPI חלים. תבנית מוכנה (preset) יכולה לנקוב בפרמטר שרענון משתמש בו כדי לשלוף רק את מה שהשתנה. מותג Stripe אינו נוקב באף אחד, ולכן כל רענון קורא את הטבלאות שלו במלואן.
 
 **החרגות.** שילוב התשלומים הישן של Stripe בשם token ו-Sources מושמט מהמפרט שנשלח. הרשימה נמצאת תחת [החרגות במקור הנבנה ממפרט](#exclusions-on-a-specification-built-source). `exclusions` של המפעיל עצמו מתווספות לאלה של המותג.
+
+#### קטלוגי ממשל: OpenMetadata ו-DataHub {: #governance-catalogs }
+
+OpenMetadata ו-DataHub הם מקורות ממותגים הנישאים על ידי `openapi`. כל אחד מופיע בטופס המקורות בשמו שלו, תחת Enterprise. אתם קוראים את הקטלוג חי, כך שהטבלאות, התגיות, הבעלים, התחומים ומונחי המילון שלו ניתנים להצטרפות עם כל נתון אחר ב-Provisa. דבר אינו מסתנכרן באף כיוון. כשהקטלוג והמודל של Provisa חלוקים, אתם מגלים זאת בשאילתה.
+
+כל לקוח מריץ את הקטלוגים האלה בכתובת משלו. הטופס מבקש את הכתובת הזו כ-**Base URL** (כתובת `http` או `https` בלי לוכסן סופי) ואסימון. Provisa קוראת את מפרט ה-OpenAPI מהמופע הרץ שלכם כשאתם מוסיפים את המקור ושוב בכל רענון, כי הוא משתנה בין גרסאות. שום מפרט אינו נשלח עם Provisa.
+
+| | OpenMetadata | DataHub |
+|---|---|---|
+| Base URL | הכתובת שבה פותחים את OpenMetadata, כמו `https://openmetadata.example.com`, בלי `/api` | הכתובת של שירות המטא-נתונים (GMS), כמו `https://datahub.example.com/gms` |
+| ה-API נקרא ב | `<base URL>/api` | השרת שהמפרט שלו נוקב בו, במארח GMS. כל רשימת ישויות נמצאת ב-`<base URL>/openapi/v3/entity/<entity>` |
+| המפרט נקרא מ | `<base URL>/swagger.json` | `<base URL>/openapi/v3/api-docs/10-openapi-v3` |
+| אסימון | אסימון JWT של בוט, מ-**Settings > Bots** | אסימון גישה אישי או אסימון של חשבון שירות, מ-**Settings > Access Tokens** |
+| האסימון נבדק עם | `GET /v1/users/loggedInUser` | `GET /openapi/v3/entity/corpuser?count=1` |
+
+האסימון נשלח כ-bearer token ונבדק פעם אחת לפני שהמקור נוסף. אסימון שנדחה מכשיל את הרישום עם `openapi.credential_rejected`. אסימון או Base URL חסרים מכשילים לפני כל קריאה, ונוקבים בשדה.
+
+**מה רושמים.** הוספת המקור אינה רושמת טבלאות. כל רשימה שהמפרט מציע היא טבלה שאפשר לרשום:
+
+- OpenMetadata: `/v1/tables` (כל טבלה עם העמודות שלה והתגיות, הבעלים, התחומים וההסמכה שלהן), `/v1/glossaryTerms`, `/v1/domains`, `/v1/dataProducts`, `/v1/classifications`, `/v1/tags`, `/v1/users`, `/v1/teams`, `/v1/dataQuality/testCases` ותוצאות מקרי הבדיקה.
+- DataHub: רשימה אחת לכל ישות, ביניהן `dataset`, `glossaryterm`, `domain`, `dataproduct`, `tag`, `corpuser` ו-`corpgroup`. כל שורה נושאת את ה-aspects שאתם מבקשים בארגומנט `aspects` של הטבלה, למשל `schemaMetadata`, `globalTags`, `ownership`, `glossaryTerms` ו-`domains`.
+
+OpenMetadata מחזיר רק את השדות שאתם מבקשים בפרמטר `fields` שלו. הגדירו אותו כארגומנט קבוע של הטבלה, למשל `columns,tags,owners,domains,certification`.
+
+**דפדוף.** שני הקטלוגים עונים על רשימה עמוד בכל פעם עם סמן לעמוד הבא. OpenMetadata עונה `{data, paging: {after}, errors, warnings}`, ו-DataHub עונה `{scrollId, entities}`. הדפדוף ש-Provisa מציעה כשרושמים טבלה קורא את השורות מ-`data` או מ-`entities` ועוקב אחרי `paging.after` או `scrollId` עד שעמוד חוזר בלי סמן. סמן יכול להיות נתיב מנוקד לתוך התשובה, כך שמקור OpenAPI רגיל עם אותה צורה מתדפדף באותו אופן.
+
+**מציאת אי-התאמות.** טבלאות הקטלוג מצטרפות לטבלאות ה-`meta` שמחזיקות את המודל של Provisa. כשטבלת OpenMetadata רשומה כ-`catalog.list_tables`, השאילתה הזאת מפרטת את העמודות שהקטלוג מסווג כנתונים אישיים ו-Provisa אינה מסווה:
+
+```sql
+SELECT r.table_name, c.column_name
+FROM meta.registered_tables r
+JOIN meta.table_columns c ON c.table_id = r.id
+JOIN catalog.list_tables t ON t.name = r.table_name
+WHERE t.columns @> jsonb_build_array(
+    jsonb_build_object('name', c.column_name, 'tags', '[{"tagFQN": "PII.Sensitive"}]'::jsonb)
+  )
+  AND NOT c.masks @> '[{"mask": {}}]'::jsonb;
+```
+
+אותה תבנית מוצאת בעלים השונים בין הקטלוג לתחומים שלכם, וטבלאות שהוסמכו באחד וחסרות באחר.
+
+עד שיהיה מותג לקטלוג אחר, אפשר להוסיף אותו כמקור OpenAPI רגיל עם Base URL ו-URL של מפרט משלו.
 
 #### החרגות במקור הנבנה ממפרט {: #exclusions-on-a-specification-built-source }
 
@@ -1008,7 +1157,7 @@ sources:
 
 ### Data Profiler {: #data-profiler }
 
-Data profiler הוא מקור שמחזיק שם, לוח זמנים וברירות מחדל להרצה, ותו לא. הוא אינו נסרק לעולם. טבלאות של מקורות אחרים מתווספות אליו, וכל הרצה מודדת אותן וכותבת את השורות שלה למישור הבקרה של הארגון, שם הן נקראות כמו הטבלאות של כל מקור אחר. ראו [Test data](test-data.md) ליצירת profiler ולהוספת טבלאות אליו.
+Data profiler הוא מקור שמחזיק שם, לוח זמנים וברירות מחדל להרצה, ותו לא. הוא אינו נסרק לעולם. טבלאות של מקורות אחרים מתווספות אליו, וכל הרצה מודדת אותן וכותבת את השורות שלה למאגר המודל של הארגון, שם הן נקראות כמו הטבלאות של כל מקור אחר. ראו [Test data](test-data.md) ליצירת profiler ולהוספת טבלאות אליו.
 
 ### בודקי איכות נתונים {: #data-quality-checkers }
 
@@ -1126,9 +1275,15 @@ Materialized View יכולה לאכוף את הבדיקות של הקלטים ש
 
 ### משתני תבנית {: #template-variables }
 
-כל ערך `server_options`, ערך `user_mapping`, `attach_template`, ו-`scan_template` יכולים להשתמש ב-placeholders מסוג `{field}`. שדות זמינים:
+כל ערך של `server_options`, `user_mapping` ו-`table_options`, `remote_schema`, `attach_template`, `scan_template` ו-`engine_template` יכולים להשתמש ב-placeholders מסוג `{field}`. שדות זמינים:
 
 `{id}`, `{host}`, `{port}`, `{database}`, `{username}`, `{password}`, `{path}`, `{schema_name}`, `{table_name}`, ועוד כל מפתח מ-`federation_hints`. תבניות attach של DuckDB מקבלות גם את `{alias}`, הכינוי הפנימי של הקטלוג ש-Provisa נותן למסד הנתונים המחובר.
+
+תבנית לוקחת ערכים גולמיים ולעולם אינה מוסיפה מרכאות סביב placeholder. Provisa כותבת כל ערך לפי כללי המרכאות של המנוע, כך שערך שמכיל מרכאה, נקודה-פסיק, backslash או ירידת שורה נשאר בתוך המחרוזת או השם שלו:
+
+- ערך אפשרות של `pg_fdw` הוא טקסט. הערך המלא נכתב כמחרוזת literal אחת: `address: "{host}"` הופך ל-`address 'db.example'`. `remote_schema` נכתב כמזהה אחד.
+- `attach_template`, `scan_template` ו-`engine_template` הם SQL. `{field}` נכתב כמחרוזת literal, `{field:ident}` כמזהה, ו-`{field:int}` כמספר שלם (ערך שאינו מספר שלם נכשל). כדי לחבר ערך לטקסט אחר, מחברים אותו ב-SQL: `'ducklake:' || {path}` ב-DuckDB, `concat({host}, ':', {port})` ב-ClickHouse.
+- placeholder בתוך מרכאות בתבנית SQL (`read_xlsx('{path}')`) נכשל כשהמתאר נקרא.
 
 תבנית המפנה לשדה לא מוכר נכשלת בקול רם בזמן ה-attach, וחושפת אי-התאמה בין מתאר למקור לפני ש-DDL שבור מגיע למנוע.
 
@@ -1165,7 +1320,7 @@ connectors:
     extension: excel
     install_from_community: false
     probe_symbol: read_xlsx
-    scan_template: "read_xlsx('{path}')"
+    scan_template: "read_xlsx({path})"
 ```
 
 עם מתאר כלשהו במקום, רישום מקור עם ה-`source_type` המוצהר מנותב דרך המחבר המותאם אישית, בכפוף לבדיקה מוצלחת. אין צורך בשינוי קונפיגורציה נוסף.
@@ -1178,7 +1333,7 @@ Snowflake, Databricks ו-ClickHouse ניתנים לרישום כמקורות ב�
 
 אחרי הרישום, המחסן נקרא דרך ה-DirectDriver של המקור, שמנחית עותק משוכפל במחסן המטריאליזציה של המנוע הפעיל, והשאילתה רצה מול העותק הזה. בנתיב הישיר הרגיל (asyncpg, aiomysql) מדלגים על המנוע לגמרי. כאן המנוע עדיין מריץ את השאילתה, אבל מול עותק מקומי, במקום לעבור ברשת אל המחסן בכל בקשה.
 
-הקריאות הן Arrow-native היכן שהמחסן תומך בכך: Databricks משתמש ב-Cloud Fetch, Snowflake משתמש ב-`fetch_arrow_table`, ו-ClickHouse משתמש בממשק ה-HTTP העמודתי הילידי.
+הקריאות הן Arrow-native היכן שהמחסן תומך בכך: Databricks משתמש ב-Cloud Fetch, Snowflake משתמש ב-`fetch_arrow_table`, ו-ClickHouse קורא דרך ממשק ה-Arrow הילידי שלו. נדרש שרת ClickHouse בגרסה 26 ומעלה; שרת ישן יותר דוחה עמודות UUID בפלט Arrow ונדחה בעת ההתחברות.
 
 פרמטרי חיבור מורחבים שהשדות הסטנדרטיים `host`/`port`/`username`/`password` אינם יכולים לשאת נכנסים ל-`federation_hints`:
 
@@ -1292,6 +1447,43 @@ kafka_sources:
 | `topics[].description` | תיאור קריא לבני אדם |
 | `topics[].default_window` | חלון זמן ברירת מחדל עבור שאילתות מחולנות (windowed) (למשל `1h`) |
 | `topics[].columns` | הגדרות עמודה עבור סכמת הנושא |
+
+---
+
+## תת-סוגי עמודות {: #column-subtypes }
+
+לסוגי עמודות מסוימים יש משמעות נוספת שמשטחים מסוימים אכפתיים לה. Provisa מייצגת אותם כ**תת-סוגים**: לכל תת-סוג יש סוג בסיס קנוני (text, bigint או numeric) למנועים ולפעולות שזקוקים רק לסוג פשוט, ושם משלו למשטחים שיכולים להשתמש בצורה העשירה יותר.
+
+הרישום מתעד את תת-הסוג בכל פעם שהסוג הטבעי של המקור ממופה לאחד. עמודת `inet` של Postgres נרשמת כתת-הסוג `inet`; עמודת `ipaddress` של Trino נרשמת באותו אופן. מכאן כל משטח מחליט בנפרד:
+
+- **pgwire** מדווח על ה-OID של הסוג ב-Postgres של תת-הסוג (`inet` ← 869, `cidr` ← 650, `macaddr` ← 829, `xml` ← 142, `point` ← 600, `oid` ← 26, `money` ← 790) ושולח ערכים בפורמט הטקסט של Postgres.
+- **GraphQL** נוקב ב-scalar של תת-הסוג (`IPAddress`, `CIDR`, `MACAddress`, `XML`, `Point`, `OID`, `Money`), מסודר כסוג הבסיס שלו.
+- **Arrow Flight** נושא את תת-הסוג כסוג הרחבה של Arrow.
+- **מנועים** שיש להם את הסוג הטבעי משתמשים בו; האחרים משתמשים בסוג הבסיס הקנוני עם סמנטיקה נכונה (סדר ושוויון מנורמלים ל-`inet`; חשבון מספרי ל-`money`).
+
+| תת-סוג | סוג בסיס | סמנטיקה |
+|---|---|---|
+| `inet` | `text` | סדר ושוויון של כתובות IP; 10.0.0.1 שווה ל-10.0.0.1/32 |
+| `cidr` | `text` | רשת CIDR; סדר ושוויון ככתובת רשת |
+| `macaddr` | `text` | כתובת MAC; השוואת טקסט |
+| `xml` | `text` | מסמך XML; השוואת טקסט |
+| `point` | `text` | נקודה דו-ממדית `(x,y)`; השוואת טקסט |
+| `oid` | `bigint` | מזהה אובייקט של Postgres; חשבון שלם וסדר |
+| `money` | `numeric` | מטבע בעשרוני קבוע; חשבון מספרי וסדר |
+
+דרייברים של מקורות ממפים את הסוגים הטבעיים שלהם לתת-סוגים בעת הרישום. כשהסוג הטבעי שקול לתת-סוג, הוא ממופה אליו:
+
+| תת-סוג | סוגים טבעיים שנרשמים כמותו |
+|---|---|
+| `inet` | `inet` של Postgres, CockroachDB ו-YugabyteDB; `ipaddress` של Trino; `IPv4` ו-`IPv6` של ClickHouse (גם בתוך `Nullable` או `LowCardinality`); `ip` של Elasticsearch; `inet` של Cassandra; `INET` של DuckDB |
+| `cidr` | `cidr` של Postgres, CockroachDB ו-YugabyteDB (תת-סוג משלו, מכיוון שב-Postgres יש סוג `cidr` נפרד) |
+| `money` | `money` של Postgres; `money` ו-`smallmoney` של SQL Server |
+| `xml` | `xml` של Postgres ושל SQL Server; `XMLTYPE` של Oracle |
+| `geometry` | `point`, `linestring`, `polygon` והסוגים המרחביים האחרים של MySQL, MariaDB, TiDB ו-SingleStore; `geometry` של SQL Server; `point` ו-`shape` של Elasticsearch |
+| `geography` | `geography` של SQL Server; `geo_point` ו-`geo_shape` של Elasticsearch |
+| `point` | `point` של Postgres |
+
+סוג שאינו בטבלה נרשם כסוג הבסיס הקרוב אליו ביותר. טבלאות המודל לעולם אינן משתנות אחרי הרישום; רישום מחדש של מקור אינו משנה את תת-הסוג שנרשם לעמודה.
 
 ---
 
@@ -1727,6 +1919,34 @@ tables:
 כל הטבלאות המוסקות של מקור חולקות סיווג אחד, והוא משמש שוב למשך ה-TTL של המטמון של הטבלה. לכן הצהרת הרעננות של המקור היא התדירות שבה הוא מסיק: `cache_ttl` לטבלה חיה, הרענון של הרפליקה לרפליקה, ופעם אחת ל-TTL של `-1`. מה שטבלה מוסקת מגישה מנוהל לכל קורא כמו כל טבלה אחרת.
 
 HermiT רץ כתוכנית נפרדת, לעולם לא בתוך השרת. הוא רץ על Eclipse Temurin JDK 21 מוצמד, עם HermiT, ה-OWL API והספריות שלהם ב-class path. כל רכיב מורד בשימוש הראשון, נבדק מול ה-SHA-256 ש-Provisa מצמידה ונשמר במטמון תחת שורש המטמון של תלויות זמן הריצה (`$PROVISA_RUNTIME_DEPS_CACHE`, ברירת מחדל `~/.cache/provisa/runtime_deps`). הורדה שנכשלת, או קובץ שהסכום שלו שונה מהמוצמד, מכשילים את הקריאה תוך ציון שמו.
+
+### Wikidata
+
+Wikidata הוא מקור SPARQL ממותג: נקודת הקצה שלו מוגדרת מראש לשירות השאילתות של Wikidata ואינה דורשת אישורים. כל השאר הוא מקור ה-SPARQL הגנרי: אותה כותרת User-Agent, אותו טיפול בפורמט התוצאות ואותם כללי pushdown. טבלאות מוגדרות בשאילתות SPARQL SELECT, כמו בכל מקור SPARQL.
+
+**טבלאות פתיחה.** מקור Wikidata נשלח עם קבוצת טבלאות ייחוס שהארגון שלכם צפוי להצטרף אליהן עם הנתונים שלו:
+
+- מדינות עם קודי ה-ISO, הבירה והאוכלוסייה שלהן
+- מטבעות
+- שפות
+- אזורים מנהליים
+- ארגונים עם מזהים כמו LEI, סימול מסחר ו-ISIN
+
+כל אחת היא שאילתה תחומה המוצגת כטבלה מוקלדת. רשמו את אלה שאתם צריכים; אף אחת אינה נרשמת אוטומטית.
+
+**טבלאות מכל מחלקה.** מעבר לטבלאות הפתיחה, מקור Wikidata מאפשר לבנות טבלה ממופעים של כל מחלקה. חפשו מחלקה לפי שם, או עברו ממחלקה רחבה אל המחלקות הצרות יותר שלה (subclass of). משבחרתם מחלקה, המקור מציע את המאפיינים הנפוצים ביותר שלה כעמודות ומציג את מספר המופעים של המחלקה. במחלקות גדולות מתבקש מסנן לפני שהטבלה נרשמת, כך שהשאילתה נשארת בתוך מגבלת הזמן של נקודת הקצה של Wikidata.
+
+**שכפול.** טבלאות Wikidata משוכפלות לפי לוח זמנים כברירת מחדל ואינן נקראות חיות, מכיוון שלנקודת הקצה הציבורית יש מגבלות קצב והנתונים משתנים לאט.
+
+**עיגון מילון מונחים.** אפשר לעגן מונחי מילון לפריטי Wikidata, כך שמונח נקשר גם לעמודה בנתונים שלכם וגם למושג שהפריט מייצג.
+
+```yaml
+sources:
+- id: wikidata
+  type: wikidata
+```
+
+לא נדרש `host`. נקודת הקצה מוגדרת מראש.
 
 ## דוגמאות חיבור {: #connection-examples }
 

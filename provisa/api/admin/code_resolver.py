@@ -45,7 +45,7 @@ from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import select, update
+from sqlalchemy import select
 
 from provisa.core.schema_org import registered_tables, relationships
 
@@ -283,12 +283,10 @@ def _edges(input: "CodeResolverInput") -> list[Any]:
 
 async def _mark(conn: "Connection", set_id: str, bridge_id: int) -> None:
     set_names = names(set_id)
-    await conn.execute_core(
-        update(registered_tables)
-        .where(registered_tables.c.id == bridge_id)
-        .values(code_resolver=set_id)
-    )
     from provisa.core.repositories import relationship as rel_repo
+    from provisa.core.repositories import table as table_repo
+
+    await table_repo.update_values(conn, bridge_id, {"code_resolver": set_id})
 
     await rel_repo.set_code_resolver(conn, list(set_names.relationships), set_id)
 
@@ -459,6 +457,8 @@ async def retire(
 async def listed(conn: "Connection") -> list[dict]:
     """Every code resolver set in service, as the form shows and edits it: read back from its
     objects."""
+    import sqlglot
+
     from provisa.codesource.resolver import called
 
     out: list[dict] = []
@@ -491,7 +491,9 @@ async def listed(conn: "Connection") -> list[dict]:
         out.append(
             {
                 "id": set_id,
-                "resolver": called(bridge.view_sql),
+                # REQ-913: admin-rule -- the bridge view's saved definition, read once to name
+                # the resolver it calls.
+                "resolver": called(sqlglot.parse_one(bridge.view_sql, read="postgres")),
                 "source_table": source.alias or source.table_name,
                 "source_column": edge.source_column,
                 "source_match": edge.via_source_column,

@@ -19,6 +19,7 @@ port on purpose.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import re
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlparse
@@ -29,9 +30,9 @@ import pytest
 from provisa.federation.clickhouse_http_scan import (
     ClickHouseRelation,
     ClickHouseScanError,
-    rewrite,
     secret_ddl,
 )
+from tests.sql_text import clickhouse_rewrite as rewrite
 
 _KEY = ("bench_clickhouse", "default", "order_events")
 _REL = ClickHouseRelation(
@@ -112,7 +113,7 @@ def test_string_param_is_escaped_for_clickhouse():
         )
         or ""
     )
-    assert "\"region\" = 'a\\'b\\\\c'" in ch
+    assert "\"region\" = 'a''b\\\\c'" in ch  # a quote doubled, a backslash escaped
 
 
 def test_not_pushed_or_datetime_or_outer_preserved_side():
@@ -276,7 +277,9 @@ async def test_key_pushdown_never_touches_a_row_materialize_clickhouse_table(mon
         f'SELECT o.order_id FROM "pg"."public"."orders" AS o JOIN {_PHYS} AS order_events '
         "ON o.order_id = order_events.order_id"
     )
-    assert await pushdown_row_materialize(state, sql, "duckdb", reader_role=None) == set()
+    assert (
+        await pushdown_row_materialize(state, _physical(sql, "duckdb"), reader_role=None) == set()
+    )
 
 
 def _runtime_with_relation(base_url: str):
@@ -296,9 +299,9 @@ async def test_failed_live_read_raises():
     rt = _runtime_with_relation("http://127.0.0.1:1")  # closed port
     try:
         with pytest.raises(duckdb.Error):
-            await rt.run(f"SELECT e.order_id FROM {_PHYS} AS e WHERE e.order_id = $1", [1])
+            await rt.run(duck(f"SELECT e.order_id FROM {_PHYS} AS e WHERE e.order_id = $1", [1]))
         with pytest.raises(duckdb.Error):
-            rt.run_arrow(f"SELECT e.order_id FROM {_PHYS} AS e")
+            rt.run_arrow(duck(f"SELECT e.order_id FROM {_PHYS} AS e"))
     finally:
         rt.close()
 
@@ -419,3 +422,11 @@ def test_a_pruned_governed_relation_answers_what_it_answered():
     con.execute("CREATE TABLE events (order_id BIGINT, event_type VARCHAR)")
     con.execute("INSERT INTO events VALUES (7, 'view'), (7, 'view'), (8, 'buy')")
     assert con.execute(local).fetchall() == [("view", 2)]
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)

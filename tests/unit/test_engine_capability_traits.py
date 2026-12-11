@@ -16,6 +16,8 @@ trait to decide, and an unset trait fails loud where a decision needs it.
 
 from __future__ import annotations
 
+import sqlglot
+
 import pytest
 
 from provisa.core.models import Source, SourceType
@@ -137,6 +139,7 @@ def test_router_reads_file_native_to_route_a_file_source():
         source_dialects={},
         operator_floor={},
         statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
     )
 
     scan = decide_route(**args, engine=file_engine)
@@ -152,7 +155,14 @@ def test_router_reads_file_native_to_route_a_file_source():
 
 def test_router_engine_agnostic_without_an_engine():
     # No engine bound → engine-agnostic decision (the trait is a planner input, never guessed).
-    d = decide_route({"c"}, {"c": "iceberg"}, {}, operator_floor={}, statement="SELECT 1")
+    d = decide_route(
+        {"c"},
+        {"c": "iceberg"},
+        {},
+        operator_floor={},
+        statement="SELECT 1",
+        tree=sqlglot.parse_one("SELECT 1", read="postgres"),
+    )
     assert d.route is Route.ENGINE and d.reason == "landed: access_path: virtual source (iceberg)"
 
 

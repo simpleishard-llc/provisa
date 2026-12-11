@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "Копировать запрос",
+    "edgeLegend": "Стили линий",
+    "edgeLegendLookup": "Справочник",
     "running": "Выполнение…",
     "metaCount": "{{nodes}} узлов · {{edges}} связей",
     "metaCountElapsed": "{{nodes}} узлов · {{edges}} связей · {{elapsed}} мс",

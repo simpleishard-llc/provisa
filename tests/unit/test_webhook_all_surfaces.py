@@ -30,7 +30,9 @@ from provisa.api.data.action_exec import (
     invoke_tracked_function,
     list_visible_commands,
 )
+from tests.helpers import RendersTrees
 from tests.role_state import RoleState
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _webhook() -> dict:
@@ -53,23 +55,18 @@ def _webhook() -> dict:
     }
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """REQ-1679: the response is governed on the bound engine; DuckDB in process stands in."""
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool = False) -> str:
-        import sqlglot
+    #: The dialect a statement bound for this engine is written in (``EngineRuntime.dialect``).
+    dialect = "duckdb"
 
-        return sqlglot.transpile(pg_sql, read="postgres", write="duckdb")[0]
-
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql: str, params=None, **_):
+    async def execute_engine(self, statement, params=None, **_):
         import duckdb
 
         from provisa.executor.result import QueryResult
 
-        cur = duckdb.connect().execute(sql)
+        cur = duckdb.connect().execute(self.ran(statement))
         return QueryResult(
             rows=cur.fetchall(),
             column_names=[d[0] for d in cur.description],
@@ -220,7 +217,9 @@ async def test_invoke_tracked_function_unknown_name_still_raises():
 def test_pgwire_detects_webhook_call():
     from provisa.pgwire.function_call import detect_sql_function_call
 
-    hit = detect_sql_function_call("SELECT * FROM add_pet('Rex', 'available')", _state(), "admin")
+    hit = detect_sql_function_call(
+        ClientStatement("SELECT * FROM add_pet('Rex', 'available')"), _state(), "admin"
+    )
     assert hit is not None
     name, values = hit
     assert name == "add_pet"

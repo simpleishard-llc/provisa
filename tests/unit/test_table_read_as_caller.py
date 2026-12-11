@@ -27,6 +27,9 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.region_launch import EU_US
+
+from tests.sql_text import entry_parts
 from provisa.api.admin import table_read
 from provisa.api.errors import ApiError
 from provisa.api.role_surface import role_surface
@@ -169,12 +172,11 @@ async def test_a_withdrawn_table_is_read_under_the_callers_own_masks(state, rout
 
 
 async def test_a_withdrawn_table_kept_in_another_region_is_not_read_here(
-    state, routing, monkeypatch
+    state, routing, region_launch
 ):
-    from provisa.core import process_region
     from provisa.core.read_refusal import ReadRefused
 
-    monkeypatch.setattr(process_region, "_region", "us")
+    region_launch(EU_US, requested="us")
     state.role_build_inputs["withdrawn_tables"] = [_refunds(region="eu")]
     with pytest.raises(ReadRefused) as refused:
         await table_read.read_as_caller(state, _REFUNDS, "r", limit=5)
@@ -589,7 +591,8 @@ async def test_a_withdrawn_view_is_expanded_for_its_stewards_read_alone(
 
     seen: list = []
 
-    async def _govern(sql, role_id, **kw):
+    async def _govern(statement, role_id, **kw):
+        sql, _ = entry_parts(statement)
         seen.append((sql, kw["state"]))
         return "the plan"
 

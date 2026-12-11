@@ -12,6 +12,9 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "../test-utils/render";
 import userEvent from "@testing-library/user-event";
 import { EncryptionTab } from "../components/admin/EncryptionTab";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 import type { EncryptionState } from "../api/admin";
 
 vi.mock("../api/admin", () => ({
@@ -70,6 +73,7 @@ describe("EncryptionTab", () => {
     mockFetch.mockReset();
     mockSet.mockReset();
     mockGenerate.mockReset();
+    toast.notifySuccess.mockReset();
     mockSet.mockResolvedValue({ success: true, restart_required: true });
   });
 
@@ -100,6 +104,19 @@ describe("EncryptionTab", () => {
     await userEvent.click(screen.getByTestId("save-encryption-button"));
     await waitFor(() => expect(mockSet).toHaveBeenCalled());
     expect(mockSet.mock.calls[0][0]).toMatchObject({ provider: "local" });
+    // REQ-2386: a save that needs a restart says so inline, as a warning, and is not a toast.
+    expect(await screen.findByText("Saved. Restart the service to apply.")).toBeInTheDocument();
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
+  });
+
+  it("confirms a save that needs no restart with a toast, not inline text", async () => {
+    mockFetch.mockResolvedValue(state({ provider: "local", config: { local: {} } }));
+    mockSet.mockResolvedValue({ success: true, restart_required: false });
+    render(<EncryptionTab />);
+    await waitFor(() => expect(screen.getByTestId("save-encryption-button")).toBeEnabled());
+    await userEvent.click(screen.getByTestId("save-encryption-button"));
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Saved."));
+    expect(screen.queryByText("Saved.")).toBeNull();
   });
 
   // REQ-918: a master key is provisioned, never replaced.
@@ -112,6 +129,10 @@ describe("EncryptionTab", () => {
     expect(screen.queryByTestId("master-key-fingerprint")).not.toBeInTheDocument();
     await userEvent.click(button);
     await waitFor(() => expect(mockGenerate).toHaveBeenCalledWith({ key_id: null }));
+    // REQ-2386: the stored key is confirmed by a green toast, not inline green text.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(expect.stringContaining("key id: master")),
+    );
   });
 
   it("shows the recorded key's fingerprint and offers no way to replace it", async () => {

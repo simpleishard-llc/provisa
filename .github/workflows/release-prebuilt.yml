@@ -24,6 +24,11 @@ on:
         description: Leave the run (draft release, attachments, PyPI, image pushes). False on a dry run.
         type: boolean
         required: true
+    secrets:
+      # REQ-2379: the live govdata demos' account key, which their templates are prepared with
+      # (demo-image).
+      ASKAMERICA_API_KEY:
+        required: true
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
@@ -55,6 +60,17 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
+      # On a provisa-functions miss the action below runs Maven (scripts/build_trino_functions.sh,
+      # which mounts ~/.m2). Its repository is restored and saved under the pom's hash and the
+      # script's (the script names the Maven image, whose release fixes the default plugin
+      # versions), so the build does not resolve every plugin from Maven Central afresh: the
+      # JDBC build that did got HTTP 429 (packaging dry run 48420799558).
+      - name: Maven repository cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.m2/repository
+          key: maven-trino-functions-${{ hashFiles('trino-functions/pom.xml', 'scripts/build_trino_functions.sh') }}
 
       # The pinned jars (tests/trino_plugins.py: versions and sha256s), the same ones every test
       # lane mounts: this job primes their cache, a hit or one checksum-verified fetch from Maven
@@ -133,36 +149,6 @@ jobs:
     with:
       publish: false
 
-  # ── python-build-standalone on PyPI ─────────────────────────────────────────
-
-  # Maintainer 2026-12-01: runtime assets come from the registries. The pinned python-build-standalone
-  # archives (provisa/runtime_deps/python_runtime_wheels.py) have no registry home, so each goes into
-  # one platform wheel of provisa-python-runtime, built reproducibly to its pinned SHA-256: an image's
-  # Python is pip-downloaded from it, the Windows installer takes its own from this run's artifact,
-  # and build-dmg.yml's publish-python-runtime-pypi job uploads the wheels (skip-existing: their
-  # version moves only with the pin). CI never asks PyPI for them: its lanes build this commit's
-  # (.github/actions/python-runtime-wheels). The one fetch from python-build-standalone's GitHub release is here, each archive
-  # checked against its pinned sum.
-  package-python-runtime:
-    name: provisa-python-runtime wheels
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Build the wheels
-        run: python3 packaging/python-runtime/build_wheels.py build dist-python-runtime
-
-      - name: Upload wheels
-        uses: actions/upload-artifact@v4
-        with:
-          name: provisa-python-runtime-wheels
-          path: dist-python-runtime/
-          if-no-files-found: error
-          compression-level: 0
-
   # ── Image pull jobs (one per layer) ─────────────────────────────────────────
 
   pull-images-core:
@@ -209,6 +195,17 @@ jobs:
           name: provisa-duckdb-ext-wheels
           path: ${{ runner.temp }}/duckdb-ext-wheels
 
+      # The pgwire connector bundles (REQ-294) for this runner's platform, from the cache keyed on
+      # their pins; Maven Central is asked only on a miss, once, here, and the image's stage step
+      # takes them from this directory (Docker Image run 48075348789: HTTP 429 inside the build).
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       - name: Pull core images and build zaychik
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -251,6 +248,7 @@ jobs:
           docker build --platform linux/arm64 \
             --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS" \
             --build-context duckdb-ext-wheels="$DUCKDB_EXT_WHEELS" \
+            --build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES" \
             -t provisa/provisa:local .
           docker save --platform linux/arm64 provisa/provisa:local | gzip -9 > images/provisa-local.tar.gz
 
@@ -357,6 +355,17 @@ jobs:
           name: provisa-duckdb-ext-wheels
           path: ${{ runner.temp }}/duckdb-ext-wheels
 
+      # The pgwire connector bundles (REQ-294) for this runner's platform, from the cache keyed on
+      # their pins; Maven Central is asked only on a miss, once, here, and the image's stage step
+      # takes them from this directory (Docker Image run 48075348789: HTTP 429 inside the build).
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
       - name: Pull core images (amd64), build zaychik and provisa
         env:
           DUCKDB_EXT_WHEELS: ${{ runner.temp }}/duckdb-ext-wheels
@@ -396,6 +405,7 @@ jobs:
           docker build --platform linux/amd64 \
             --build-context pyodide-downloads="$PROVISA_NOTEBOOK_DOWNLOADS" \
             --build-context duckdb-ext-wheels="$DUCKDB_EXT_WHEELS" \
+            --build-context pgwire-bundles="$PROVISA_PGWIRE_BUNDLES" \
             -t provisa/provisa:local .
           docker save --platform linux/amd64 provisa/provisa:local | gzip -9 > images/provisa-local.tar.gz
 
@@ -431,6 +441,105 @@ jobs:
         with:
           tag: ${{ inputs.version }}
           files: "trino-image/${{ needs.metadata.outputs.trino_image_amd64_name }}"
+
+  # REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the release's demo image, which the sandbox and
+  # regions tiers run -- this release's app image (pull-images-core-amd64) with the demo bundles
+  # built from the release's commit or an ancestor and every template prepared in that app image
+  # (docker/demo.Dockerfile), as the Docker Image workflow builds it for each commit on main. A
+  # template that does not prepare, or a demo that does not open in the image, fails the release
+  # before anything is published. The image opened is the one saved for publish-demo-image
+  # (the orchestrator's, build-dmg.yml), which pushes it as provisa-demo:<version> beside the
+  # engine image.
+  demo-image:
+    name: Demo image (amd64)
+    runs-on: ubuntu-latest
+    # As the Docker Image workflow's job, which prepares the same templates.
+    timeout-minutes: 150
+    needs: [pull-images-core-amd64]
+    steps:
+      # The whole history: the staging places each bundle's commit in it.
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The app image, the demo stores and the saved demo image take more disk than a hosted
+      # runner leaves free.
+      - name: Free runner disk
+        uses: ./.github/actions/free-runner-disk
+
+      - name: Download the amd64 core image tarballs
+        uses: actions/download-artifact@v4
+        with:
+          name: docker-images-core-amd64
+          path: ${{ runner.temp }}/core-images
+
+      - name: Load the release's app image
+        run: |
+          # pipefail: a truncated or missing archive fails gunzip, not only docker load.
+          set -o pipefail
+          gunzip -c "$RUNNER_TEMP/core-images/provisa-local.tar.gz" | docker load
+
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+
+      - name: Stage the release's demo bundles
+        run: uv run --frozen python scripts/demo_image.py stage --commit "$GITHUB_SHA" --out "$RUNNER_TEMP/demo-image"
+
+      - name: Prepare and export every demo template in the app image
+        env:
+          ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+        run: >-
+          uv run --frozen python scripts/demo_image.py prepare
+          --staged "$RUNNER_TEMP/demo-image"
+          --image provisa/provisa:local
+          --work "$RUNNER_TEMP/demo-prepare"
+          --out "$RUNNER_TEMP/demo-templates"
+
+      - name: Build the demo image (linux/amd64)
+        run: >-
+          docker build --platform linux/amd64
+          -f docker/demo.Dockerfile
+          --build-arg APP_IMAGE=provisa/provisa:local
+          --build-context demo-bundles="$RUNNER_TEMP/demo-image"
+          --build-context demo-templates="$RUNNER_TEMP/demo-templates"
+          -t provisa/provisa-demo:local .
+
+      - name: Every demo opens in the demo image
+        env:
+          ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+        run: >-
+          uv run --frozen python scripts/demo_image.py open
+          --prepared-work "$RUNNER_TEMP/demo-prepare"
+          --image provisa/provisa-demo:local
+          --work "$RUNNER_TEMP/demo-open"
+
+      - name: Save the demo image
+        run: |
+          # pipefail: a failed `docker save` piped into gzip otherwise ships a truncated image.
+          set -o pipefail
+          mkdir -p demo-image-amd64
+          docker save --platform linux/amd64 provisa/provisa-demo:local | gzip > demo-image-amd64/provisa-demo-local.tar.gz
+
+      - name: Upload the demo image
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-image-amd64
+          path: demo-image-amd64/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+      - name: Keep the preparing and opening tiers' logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-image-tier-logs
+          path: |
+            ${{ runner.temp }}/demo-prepare/prepare.log
+            ${{ runner.temp }}/demo-open/open.log
+          if-no-files-found: ignore
 
   pull-images-obs:
     name: Pull obs Docker images (arm64)
@@ -725,10 +834,11 @@ jobs:
             core-assets-amd64 1073741824
           test -f "core-assets-amd64/${{ needs.metadata.outputs.core_images_amd64_manifest_name }}"
 
-      # A dry run keeps them in the run (their only home: nothing is attached); a release attaches
-      # them to the draft directly, never through an artifact.
+      # Kept in the run on a dry run (their only home: nothing is attached) and on a release: the
+      # install test (release-install-host.yml) loads Zaychik from them, and on a release the PyPI
+      # uploads wait for it (REQ-1989, amended 2026-12-08). A release attaches them to the draft
+      # directly, never through an artifact.
       - name: Upload amd64 core image assets
-        if: ${{ !inputs.publish }}
         uses: actions/upload-artifact@v4
         with:
           name: core-images-amd64-tarball

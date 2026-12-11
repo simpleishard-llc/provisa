@@ -26,6 +26,29 @@ import json
 from typing import Any
 
 from provisa.api.engine_error_names import client_value
+from provisa.api.errors import ApiError
+
+
+def _require_text(argument: str, value: str) -> str:
+    """``value`` stripped; a blank one is the caller's error, answered by name on every surface."""
+    if not value or not value.strip():
+        raise ApiError(
+            400, "commands.argument_required", f"{argument} is required", argument=argument
+        )
+    return value.strip()
+
+
+def _require_positive(argument: str, value: int) -> int:
+    """``value`` when it is 1 or more; anything less is the caller's error."""
+    if value <= 0:
+        raise ApiError(
+            400,
+            "commands.positive_integer_required",
+            f"{argument} must be a positive integer",
+            argument=argument,
+        )
+    return value
+
 
 # -- search_catalog ---------------------------------------------------------------------------
 
@@ -42,10 +65,8 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
     from provisa.api.mcp import tools
 
     tools.require_role(role, state)
-    if not nl_text or not nl_text.strip():
-        raise ValueError("search text is required")
-    if k <= 0:
-        raise ValueError("k must be a positive integer")
+    _require_text("query", nl_text)
+    _require_positive("k", k)
 
     from provisa.compiler.naming import domain_to_sql_name
 
@@ -56,6 +77,8 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
     # Hits carry semantic schema names (the index is built over the semantic catalog), so
     # normalize the role's allowed domains to the same semantic form before comparing.
     allowed = {d if d == "*" else domain_to_sql_name(d) for d in tools._role_domains(state, role)}
+    # REQ-2376: a search is a wildcard -- it reaches only the domain filter's selection.
+    in_selection = catalog_commands.wildcard_schemas(state, role)
     results: list[dict] = []
     seen: set[tuple[str, str]] = set()
     for h in hits:
@@ -69,8 +92,14 @@ async def search_catalog(state: Any, role: str, nl_text: str, k: int = 5) -> lis
         seen.add(key)
         try:
             branch = await catalog_commands.describe_table(state, role, h.schema, h.table)
-        except (ValueError, PermissionError):
-            continue  # table vanished or not visible to this role — skip, don't fail the search
+        except PermissionError:
+            continue  # not visible to this role — skip, don't fail the search
+        except ApiError as missing:
+            if missing.code != "schema.table_not_found":
+                raise
+            continue  # the index names a table this role is not served — skip it
+        if not in_selection(h.schema):  # read only once found in the role's context
+            continue
         # The index covers every column; a hit on a column this role is not served would name
         # it in ``matched_on``.
         if h.column is not None and h.column not in {c["name"] for c in branch["columns"]}:
@@ -125,7 +154,7 @@ def catalog_from_rows(rows: list[dict]) -> list[dict]:
 # -- search_terms -----------------------------------------------------------------------------
 
 #: The columns of a term hit that hold a list, each one JSON text in a row.
-_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths")
+_TERM_LISTS = ("refs", "bindings", "experts", "domains", "paths", "links_not_grounding")
 
 
 async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) -> list[dict]:
@@ -133,17 +162,18 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
 
     Matches term names and definitions among approved terms on a path to data and defined drafts
     on a path holding an approved term; each hit carries its status, grounding, physical refs,
-    experts and its paths down to data, an undefined term on them an anonymous hop.
+    experts and its paths down to data, an undefined term on them an anonymous hop, and its links
+    that conduct no grounding (REQ-2385) with the other term's grounding.
     """
     from provisa.api.mcp.tools import require_role
 
     role = require_role(role, state)
-    if not query or not query.strip():
-        raise ValueError("search text is required")
+    _require_text("query", query)
+    _require_positive("limit", limit)
     from provisa.core.env_authority import domains_within
     from provisa.core.repositories import glossary as glossary_repo
     from provisa.security.rights import domain_access_for_claims
-    from provisa.security.selected_domains import narrowed
+    from provisa.security.selected_domains import narrowed, wildcard_narrowed
 
     # REQ-1591: an agent reaches the vocabulary of the domains its ROLE reaches, by the same ANY
     # rule the admin list uses. The role name is the whole identity on this surface, so its
@@ -158,14 +188,21 @@ async def search_terms(state: Any, role: str, query: str, *, limit: int = 25) ->
             query.strip(),
             limit=limit,
             # REQ-2253: an AI-assisted call searches only the selected domains' vocabulary.
-            domains=narrowed(None if allowed is None else frozenset(allowed)),
+            # REQ-2376: a search is a wildcard, reaching only the domain filter's selection.
+            domains=wildcard_narrowed(narrowed(None if allowed is None else frozenset(allowed))),
         )
 
 
 async def search_terms_command(args: dict, state: Any, role: str) -> list[dict]:
     """The built-in ``provisa.search_terms(query, limit)``: one row per term, its refs,
-    bindings, experts, domains and paths as JSON."""
-    found = await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
+    bindings, experts, domains, paths and links_not_grounding as JSON."""
+    return terms_to_rows(
+        await search_terms(state, role, str(args["query"]), limit=int(args["limit"]))
+    )
+
+
+def terms_to_rows(found: list[dict]) -> list[dict]:
+    """Term hits as ``provisa.search_terms``'s rows: each list column JSON text."""
     return [
         {k: json.dumps(v, default=str) if k in _TERM_LISTS else v for k, v in t.items()}
         for t in found
@@ -189,6 +226,8 @@ async def search_reference_library(state: Any, role: str, question: str, k: int 
     from provisa.reference_library.retrieve import search_for_role
 
     role = require_role(role, state)
+    _require_text("question", question)
+    _require_positive("k", k)
     return await search_for_role(state, role, question, k=k)
 
 
@@ -244,7 +283,15 @@ async def generate_explore_queries(  # REQ-1852
     if limiter and nl_limit and role:
         allowed, retry_after = await limiter.allow(f"rl:nl:{role}", nl_limit, 60.0)
         if not allowed:
-            raise ValueError(f"NL query rate limit exceeded — retry in {int(retry_after + 0.999)}s")
+            # REQ-370: the caller's own limit, answered as /query/nl answers it: 429 + Retry-After.
+            seconds = max(1, int(retry_after + 0.999))
+            raise ApiError(
+                429,
+                "commands.nl_rate_limited",
+                f"NL query rate limit exceeded: retry in {seconds}s",
+                headers={"Retry-After": str(seconds)},
+                seconds=seconds,
+            )
 
     job_store = make_job_store()
     job_id = new_job_id()
@@ -324,7 +371,7 @@ async def generate_explore_queries_command(args: dict, state: Any, role: str) ->
             "target": target,
             "query": entry.get("query"),
             "cells": None if entry.get("cells") is None else json.dumps(entry["cells"]),
-            "error": entry["error"],
+            "error": client_value(entry["error"]),
         }
         for target, entry in found.items()
     ]
@@ -336,10 +383,10 @@ def explore_from_rows(rows: list[dict]) -> dict:
         r["target"]: (
             {
                 "cells": None if r["cells"] is None else json.loads(r["cells"]),
-                "error": r["error"],
+                "error": client_value(r["error"]),
             }
             if r["target"] == NOTEBOOK
-            else {"query": r["query"], "error": r["error"]}
+            else {"query": r["query"], "error": client_value(r["error"])}
         )
         for r in rows
     }

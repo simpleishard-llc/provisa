@@ -18,7 +18,7 @@ reached by nothing yet, by :mod:`provisa.sources`. Core code asks a descriptor
 (:func:`descriptor`) and never names a type, so adding a type needs no edit to core code.
 
 Behaviour that depends on the table is a hook on the descriptor
-(:attr:`SourceDescriptor.read_once_per_statement`).
+(:attr:`SourceDescriptor.read_once_per_statement`, :attr:`SourceDescriptor.supplied_tags`).
 
 tests/unit/test_source_type_descriptors.py holds the two checks: every source type has a
 descriptor, and the compiler, the transpiler and the query pipeline compare against no type's
@@ -152,6 +152,21 @@ class SourceDescriptor:
     #: Whether Provisa reads a table of it itself, once per statement, under the statement's
     #: arguments: ``(table, state) -> bool`` for a ``state.tables`` row. None: never.
     read_once_per_statement: Callable[[dict, Any], bool] | None = None
+    #: REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): whether its code serves a
+    #: registered table as a table, which the engine may attach live through its sidecar:
+    #: ``(state, source_id, table_name) -> bool``. A built-in's parameterised read, generated as
+    #: a query, is not one: it is read through its endpoint path. None: its code serves every
+    #: registered table of it as a table (a code source in a language, REQ-2100).
+    serves_as_table: Callable[[Any, str, str], bool] | None = None
+    #: REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags its connector supplies for a
+    #: table it registers and that table's columns, applied at the table's first registration
+    #: with origin source: ``(table, manifest) -> SuppliedTags | None`` for the Table being
+    #: registered (:class:`provisa.core.registration_tags.SuppliedTags`). ``manifest`` is a code
+    #: source's code as the registration read it, None when it read none (amended 2026-12-09: the
+    #: seed and a rebuild never prepare code); a code type then answers None, and its table's
+    #: tags wait for the first read of its code (``provisa.codesource.table``). None: it supplies
+    #: none.
+    supplied_tags: Callable[[Any, Any], Any] | None = None
 
 
 def _declaring_modules() -> list[str]:
@@ -235,5 +250,6 @@ _BOOLEAN_FACTS = frozenset(f.name for f in fields(SourceDescriptor) if f.type ==
 _VALUED_FACTS = frozenset(
     f.name
     for f in fields(SourceDescriptor)
-    if f.type != "bool" and f.name not in ("name", "read_once_per_statement")
+    if f.type != "bool"
+    and f.name not in ("name", "read_once_per_statement", "serves_as_table", "supplied_tags")
 )

@@ -26,14 +26,11 @@ import sqlglot
 from provisa.compiler import stage2
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.nf_extractor import extract_nf_args
+from tests.sql_text import extract_nf_args
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context
+from tests.sql_text import apply_governance
 from provisa.fakes import digest as digest_mod
 from provisa.fakes.duckdb_functions import register
 from provisa.pgwire._pipeline import context_parameters

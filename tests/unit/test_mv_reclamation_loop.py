@@ -10,32 +10,34 @@
 
 # REQ-984: the legacy periodic CTAS refresh_loop is retired; reclamation_loop is the sole
 # storage-GC path (drop removed MVs + reap orphans) and never recomputes MVs.
+from tests.helpers import RendersTrees
 import inspect
 
 from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 import provisa.mv.refresh as refresh
 from provisa.mv.models import MVDefinition
 from provisa.mv.registry import MVRegistry
 
 
-class _RecordingEngine:
+class _RecordingEngine(RendersTrees):
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
+    dialect = "trino"  # the SQL dialect it reads, as every engine terminal names it
 
     def __init__(self, tables):
         self._tables = list(tables)
         self.executed = []
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql, *, authorization=None):
+    async def execute_engine(self, statement, *, authorization=None):
+        sql = self.ran(statement)
         del authorization  # REQ-1760: execute_engine's caller-accountability param; this fake
         # only records the SQL, verify_execution_authorization has its own unit tests.
         self.executed.append(sql)
@@ -100,16 +102,16 @@ async def test_a_copy_of_a_view_another_region_keeps_is_an_orphan_here():
             )
         )
     engine = _RecordingEngine(tables=["mv_here", "mv_ours", "mv_theirs"])
-    was = process_region._region
+    was = launch_state()
     try:
         process_region.bind_launch(platform, requested="us")
         orphans = await refresh.detect_orphans(engine, reg, schema_name="s", catalog="c")
     finally:
-        process_region._region = was
+        restore_launch(was)
     assert orphans == ["mv_theirs"]
 
 
-class _BrokerBackedEngine:
+class _BrokerBackedEngine(RendersTrees):
     """An engine whose views live in an embedded DuckDB-file store, reached through its broker."""
 
     # The engine it stands for names a catalog in its SQL (REQ-1730).
@@ -125,7 +127,8 @@ class _BrokerBackedEngine:
     def mv_store_broker(self):
         return self._broker
 
-    async def execute_engine(self, sql, *, authorization=None):
+    async def execute_engine(self, statement, *, authorization=None):
+        sql = self.ran(statement)
         raise AssertionError(f"the store is the broker's to read, not the engine's: {sql}")
 
 

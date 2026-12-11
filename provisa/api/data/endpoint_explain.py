@@ -97,9 +97,8 @@ async def _graphql_plans(door: _Door, text: str, variables: Any) -> list[Any]:
         raise _invalid(exc.message) from exc
     return [
         await _govern_and_route_compiled(
-            c.sql,
+            c.pipeline_statement(),
             door.role_id,
-            exec_params=c.params or None,
             state=door.state,
             cache_hint=NO_CACHE_HINT,
             sdl_joins=True,
@@ -128,6 +127,7 @@ async def _cypher_plan(door: _Door, text: str, params: dict[str, Any]) -> list[A
 async def _sparql_plan(door: _Door) -> list[Any] | Response:
     from provisa.api.rest.sparql_router import compiled_query, semantic_statement
     from provisa.compiler.directives import NO_CACHE_HINT
+    from provisa.compiler.params import entry_statement
     from provisa.pgwire._pipeline import _govern_and_route_compiled
 
     made = await compiled_query(door.statement, door.surface, door.role_id, door.state)
@@ -140,7 +140,7 @@ async def _sparql_plan(door: _Door) -> list[Any] | Response:
     if isinstance(lowered, Response):
         return lowered
     plan = await _govern_and_route_compiled(
-        lowered[0],
+        entry_statement(lowered[0], []),
         door.role_id,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=False,

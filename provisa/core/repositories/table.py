@@ -17,13 +17,30 @@ from provisa.core import model_change, model_uri
 from typing import TYPE_CHECKING, Any, Callable, NamedTuple
 
 
-from sqlalchemy import delete as _delete, select, update
+from dataclasses import dataclass
+
+from sqlalchemy import (
+    String,
+    bindparam,
+    delete as _delete,
+    func as _sa_func,
+    insert as _insert,
+    select,
+    update,
+)
 
 from provisa.core.paging import paging_row
 from provisa.core import domain_policy
 from provisa.core.ir_types import names_null_type
 from provisa.core.models import Table
 from provisa.core.numeric_type import ReportedNumericMalformed, stored_type_of
+from provisa.core.glossary import table_business_name
+from provisa.core.registration_tags import (
+    RegisteredColumn,
+    SuppliedTags,
+    apply_first_registration,
+    apply_supplied,
+)
 from provisa.core.repositories import data_product as data_product_repo
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import retirement
@@ -39,6 +56,7 @@ from provisa.core.schema_org import (
     api_endpoints,
     registered_tables,
     roles,
+    sources,
     table_columns,
 )
 from provisa.core.repositories.mask_lists import refuse_unreachable_masks
@@ -47,6 +65,9 @@ from provisa.fakes.portable import pinned_version
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
+    from sqlalchemy import ColumnElement
+
+    from provisa.codesource.manifest import Manifest
     from provisa.discovery.declared_keys import DeclaredKeys
     from provisa.core.database import Connection
 
@@ -336,12 +357,34 @@ class ViewLoopRefused(ValueError):
         )
 
 
+async def _source_supplied(
+    conn: "Connection", table: Table, manifest: "Manifest | None"
+) -> tuple[SuppliedTags | None, bool]:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s source supplies
+    for it, asked of its type's descriptor (``supplied_tags``) with the code ``manifest`` this
+    registration read, and whether they are settled. (None, True): the type supplies none.
+    (None, False), amended 2026-12-09: a code table registered without its code read (the seed, a
+    rebuild); the first read of its code applies them (``provisa.codesource.table``)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    source_type = (
+        await conn.execute_core(select(sources.c.type).where(sources.c.id == table.source_id))
+    ).scalar_one()
+    hook = descriptor(source_type).supplied_tags
+    if hook is None:
+        return None, True
+    supplied = hook(table, manifest)
+    return supplied, supplied is not None
+
+
 async def upsert(
     conn: "Connection",
     table: Table,
     *,
     declared: "DeclaredKeys | None" = None,
     withdrawn: bool | None = None,
+    config_foreign_keys: "frozenset[str]" = frozenset(),
+    manifest: "Manifest | None" = None,
 ) -> int | None:  # REQ-013, REQ-016, REQ-133, REQ-155, REQ-156, REQ-260, REQ-334, REQ-393, REQ-399
     """Upsert a registered table and its columns. Returns the table row id.
 
@@ -363,7 +406,18 @@ async def upsert(
 
     REQ-1921: ``withdrawn`` is written only when given -- by a configuration, which carries it as
     the store holds it. Every other save keeps what is held (a new table is live): a table is
-    withdrawn and put back only by ``withdrawTable`` / ``putBackTable``."""
+    withdrawn and put back only by ``withdrawTable`` / ``putBackTable``.
+
+    REQ-2141 (amended 2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): ``config_foreign_keys`` are the
+    columns a relationship of the configuration being registered makes foreign keys of this table.
+    That configuration's relationships are saved after its tables, so a first registration reads
+    them here and tags none of them: a foreign key is mechanical and never tagged. A registration
+    that is not a configuration's has no such relationships.
+
+    REQ-1375 (amended 2026-12-09): ``manifest`` is a code source's code as this registration read
+    it (admin registration prepares it); its table's ``@table tags=`` are applied at the first
+    registration. None: this registration read no code (the seed and a rebuild never prepare
+    code), and a code table's tags wait for the first read of its code."""
     model_change.name("upsert", model_change.uri(model_uri.table_uri, table))  # REQ-1524
     async with conn.transaction():
         view_sql = getattr(table, "view_sql", None)
@@ -371,7 +425,7 @@ async def upsert(
             loop = await view_loop(conn, table.table_name, view_sql)
             if loop:
                 raise ViewLoopRefused(loop)
-        table_id = await _upsert(conn, table, declared, withdrawn)
+        table_id = await _upsert(conn, table, declared, withdrawn, config_foreign_keys, manifest)
         if table_id is not None:
             from provisa.dq.regulation import uncite_removed
 
@@ -519,7 +573,12 @@ async def _require_landed_if_member(  # REQ-1634
 
 
 async def _upsert(
-    conn: "Connection", table: Table, declared: "DeclaredKeys | None", withdrawn: bool | None
+    conn: "Connection",
+    table: Table,
+    declared: "DeclaredKeys | None",
+    withdrawn: bool | None,
+    config_foreign_keys: "frozenset[str]",
+    manifest: "Manifest | None",
 ) -> int | None:
     domain_id = domain_policy.table_domain_id(table.domain_id, table.table_name)  # REQ-1531
     domain_policy.require_table_name(table.table_name, table.alias)  # REQ-1929
@@ -582,8 +641,10 @@ async def _upsert(
         _resolved = getattr(col, "data_type", None) or _existing_types.get(col.name)
         if not _resolved:
             raise ValueError(
-                f"column {table.table_name}.{col.name} has no data_type; "
-                "resolve the type at registration — an untyped column cannot be persisted"
+                f"column {table.table_name}.{col.name} has no data_type; declare its data_type "
+                "in the configuration (the config loader assigns no types), or register the "
+                "table where its source's types are discovered — an untyped column cannot be "
+                "persisted"
             )
         if names_null_type(_resolved):  # REQ-1426: the type of NULL is no type
             raise ValueError(
@@ -615,6 +676,7 @@ async def _upsert(
         "unique_constraints": [
             u.model_dump() for u in getattr(table, "unique_constraints", [])
         ],  # REQ-1093
+        "computed_columns": [c.model_dump() for c in table.computed_columns],  # REQ-2378
         "view_sql": getattr(table, "view_sql", None),
         "dq_contract": getattr(table, "dq_contract", None),  # REQ-1443
         "dq_rules": getattr(table, "dq_rules", None),  # REQ-1443 clause 10
@@ -645,7 +707,7 @@ async def _upsert(
         "mv_business_day_grain": getattr(table, "mv_business_day_grain", False),  # REQ-962
         "modeling_role": getattr(table, "modeling_role", None),  # REQ-1320
         "modeling_history": getattr(table, "modeling_history", None),  # REQ-1320
-        "enable_aggregates": getattr(table, "enable_aggregates", False),
+        "enable_aggregates": table.enable_aggregates,  # REQ-2400: default lives on Table
         "enable_group_by": getattr(table, "enable_group_by", False),
         "live": table.live.model_dump() if table.live else None,
         "change_signal": getattr(table, "change_signal", None),
@@ -692,6 +754,7 @@ async def _upsert(
         "description",
         "watermark_column",
         "unique_constraints",  # REQ-1093
+        "computed_columns",  # REQ-2378
         "view_sql",
         "dq_contract",  # REQ-1443
         "dq_rules",  # REQ-1443 clause 10
@@ -756,6 +819,17 @@ async def _upsert(
     if withdrawn is not None:  # REQ-1921: a configuration's, as the store holds it
         values["withdrawn"] = withdrawn
         _update_columns.append("withdrawn")
+    # REQ-2141 (FIRST REGISTRATION TAGS): whether this save creates the table, read before the
+    # table row is written. Only that registration applies the model's tags; a sync never does.
+    _first_registration = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                registered_tables.c.source_id == table.source_id,
+                registered_tables.c.schema_name == table.schema_name,
+                registered_tables.c.table_name == table.table_name,
+            )
+        )
+    ).first() is None
     table_id = await conn.upsert_returning(
         registered_tables,
         values,
@@ -929,12 +1003,42 @@ async def _upsert(
         refuse_non_text_constant(_name, _masks, _stored[_name][0])
     # Replace columns: delete existing, insert new
     await conn.execute_core(_delete(table_columns).where(table_columns.c.table_id == table_id))
+    # REQ-2141 (FIRST REGISTRATION TAGS): each column as this registration writes it, for the tags
+    # a first registration applies. A single-column unique constraint's column is a key (REQ-1093).
+    _unique = {
+        u.columns[0] for u in getattr(table, "unique_constraints", []) if len(u.columns) == 1
+    }
+    _registered: list[RegisteredColumn] = []
     for col in table.columns:
         object_fields_raw = getattr(col, "object_fields", [])
         object_fields = [
             f.model_dump() if hasattr(f, "model_dump") else f for f in object_fields_raw
         ]
         _data_type, _subtype = _stored[col.name]
+        _is_pk = getattr(col, "is_primary_key", False) or (
+            declared is not None and col.name in declared.primary_key  # REQ-2170
+        )
+        _is_fk = (
+            getattr(col, "is_foreign_key", False) or _derived_keys.get(col.name, (False, False))[0]
+        )
+        # REQ-2141 (amended 2026-12-08): a foreign key the configuration's relationships make
+        # takes no first-registration tag; the relationship marks it when it is saved.
+        _config_fk = col.name in config_foreign_keys
+        _is_ak = (
+            getattr(col, "is_alternate_key", False)
+            or _derived_keys.get(col.name, (False, False))[1]
+            or (declared is not None and col.name in declared.alternate_columns)
+        )
+        if getattr(col, "native_filter_type", None) is None and not col.name.startswith("_nf_"):
+            # Native-filter pseudo-columns derive no terms (REQ-1387) and take no tag.
+            _registered.append(
+                RegisteredColumn(
+                    name=col.name,
+                    business_name=getattr(col, "alias", None) or col.name,
+                    data_type=_data_type,
+                    key=_is_pk or _is_fk or _config_fk or _is_ak or col.name in _unique,
+                )
+            )
         await conn.execute_core(
             table_columns.insert().values(
                 table_id=table_id,
@@ -949,9 +1053,7 @@ async def _upsert(
                 native_filter_type=getattr(col, "native_filter_type", None),
                 native_filter_required=getattr(col, "native_filter_required", None),
                 required_by_steward=getattr(col, "required_by_steward", False),  # REQ-1986
-                is_primary_key=getattr(col, "is_primary_key", False)
-                # REQ-2170: the key its source declares
-                or (declared is not None and col.name in declared.primary_key),
+                is_primary_key=_is_pk,
                 not_null=getattr(col, "not_null", False)
                 or getattr(col, "is_primary_key", False)
                 or col.name in _not_null
@@ -959,11 +1061,8 @@ async def _upsert(
                     declared is not None
                     and (col.name in declared.primary_key or col.name in declared.not_null)
                 ),
-                is_foreign_key=getattr(col, "is_foreign_key", False)
-                or _derived_keys.get(col.name, (False, False))[0],
-                is_alternate_key=getattr(col, "is_alternate_key", False)
-                or _derived_keys.get(col.name, (False, False))[1]
-                or (declared is not None and col.name in declared.alternate_columns),
+                is_foreign_key=_is_fk,
+                is_alternate_key=_is_ak,
                 object_fields=object_fields,
                 # REQ-1959: stored only when it is a scope; the last gate on every write path.
                 scope=require_column_scope(col.name, getattr(col, "scope", SCOPE_DOMAIN)),
@@ -996,6 +1095,27 @@ async def _upsert(
     await write_grant_repo.replace_for_table(
         conn, table_id, list(table.write_grants), unheld=_control_plane
     )
+    if _first_registration:
+        # REQ-2141 (FIRST REGISTRATION TAGS): before the glossary refs, so a column tagged
+        # technical is excluded from them from the start (REQ-1387).
+        # REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): and the tags its source supplies,
+        # once, as the model's are; a column the source tags technical takes no model tag.
+        _supplied, _settled = await _source_supplied(conn, table, manifest)
+        await apply_first_registration(
+            conn,
+            table_id,
+            _registered,
+            frozenset() if _supplied is None else _supplied.technical_columns(),
+        )
+        if _supplied is not None:
+            await apply_supplied(
+                conn, table_id, table.source_id, _supplied, [c.name for c in _registered]
+            )
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == table_id)
+            .values(source_tags_applied=_settled)
+        )
     # REQ-1387: this is the single write path for table_columns, so the glossary term
     # lifecycle (create/link on add, remove-or-deprecate on departure) rides it here —
     # every registration source gets it and none can forget it. Native-filter pseudo-columns
@@ -1015,7 +1135,12 @@ async def _upsert(
         ],
         # REQ-1591: the domain this upsert writes, which tells same-named terms apart.
         domain=domain_id,
-        table_context=getattr(table, "alias", None) or table.table_name,
+        # REQ-2141 (amended 2026-12-08): a view's business name drops its registered view_ prefix.
+        table_context=table_business_name(
+            getattr(table, "alias", None),
+            table.table_name,
+            view=getattr(table, "view_sql", None) is not None,
+        ),
     )
     return table_id
 
@@ -1287,6 +1412,166 @@ async def restore_column(conn: "Connection", table_id: int, column_name: str) ->
     return True
 
 
+#: REQ-1919: what :func:`update_values` never sets. A table's id is its key; its domain moves
+#: only with a registration (:func:`upsert`), where the guards that answer a domain change run.
+_NOT_SET_ALONE = frozenset({"id", "domain_id"})
+
+
+async def update_values(  # REQ-1919, REQ-2308
+    conn: "Connection", table_id: int, values: dict[str, Any]
+) -> int:
+    """Set ``values`` on the registered table ``table_id``: a setting saved on its own (its
+    cache, paging, naming, replication, load window, a view's SQL, a description, its address
+    when a view is deployed or a config renames it). Returns the row count changed, 0 when there
+    is no such table."""
+    refused = sorted(_NOT_SET_ALONE & values.keys())
+    if refused:
+        raise ValueError(f"table {table_id}: {', '.join(refused)} is not set by update_values")
+    held = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.domain_id,
+                registered_tables.c.alias,
+                registered_tables.c.table_name,
+            ).where(registered_tables.c.id == table_id)
+        )
+    ).fetchone()
+    if held is None:
+        return 0
+    model_change.name(  # REQ-1524
+        "update",
+        model_change.uri(model_uri.named_table_uri, held.domain_id, held.alias or held.table_name),
+    )
+    result = await conn.execute_core(
+        update(registered_tables).where(registered_tables.c.id == table_id).values(**values)
+    )
+    return int(result.rowcount or 0)
+
+
+async def claim_source_tags(conn: "Connection", table_id: int) -> bool:  # REQ-1375, REQ-2308
+    """Mark the registered table ``table_id`` as given its source's tags
+    (``registered_tables.source_tags_applied``) if it was not yet. True: this call claimed it, so
+    the caller applies them; False: they were applied already (or there is no such table)."""
+    result = await conn.execute_core(
+        update(registered_tables)
+        .where(
+            registered_tables.c.id == table_id,
+            registered_tables.c.source_tags_applied.is_(False),
+        )
+        .values(source_tags_applied=True)
+    )
+    return bool(result.rowcount)
+
+
+async def set_clusters(  # REQ-1919, REQ-2308
+    conn: "Connection", clusters: dict[int, tuple[Any, Any, Any]]
+) -> None:
+    """Store each table's computed clusters (``table_id -> (l1, l2, l3)``) and when they were
+    computed: derived at boot, not authored, so no change is named for them."""
+    for table_id, (l1, l2, l3) in clusters.items():
+        await conn.execute_core(
+            update(registered_tables)
+            .where(registered_tables.c.id == table_id)
+            .values(
+                l1_cluster=l1,
+                l2_cluster=l2,
+                l3_cluster=l3,
+                clusters_computed_at=_sa_func.now(),
+            )
+        )
+
+
+async def save_table_row(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    values: dict[str, Any],
+    *,
+    update_columns: list[str],
+    set_extra: dict[str, Any] | None = None,
+) -> int:
+    """Register the table the stored row ``values`` describes, or set ``update_columns`` (and the
+    expressions in ``set_extra``) on the one held at its source, schema and name: a built-in
+    table a boot seeds. Returns its id."""
+    model_change.name(  # REQ-1524
+        "upsert",
+        model_change.uri(model_uri.named_table_uri, values["domain_id"], values["table_name"]),
+    )
+    return await conn.upsert_returning(
+        registered_tables,
+        values,
+        index_elements=["source_id", "schema_name", "table_name"],
+        returning="id",
+        update_columns=update_columns,
+        set_extra=set_extra,
+    )
+
+
+async def save_column_row(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    values: dict[str, Any],
+    *,
+    update_columns: list[str],
+    set_extra: dict[str, Any] | None = None,
+) -> None:
+    """Register the column the stored row ``values`` describes, or set ``update_columns`` (and
+    the expressions in ``set_extra``) on the one held at its table and name: a built-in table's
+    column a boot seeds."""
+    await conn.upsert(
+        table_columns,
+        values,
+        index_elements=["table_id", "column_name"],
+        update_columns=update_columns,
+        set_extra=set_extra,
+    )
+
+
+async def update_column_values(  # REQ-1919, REQ-2308
+    conn: "Connection",
+    table_id: "int | ColumnElement[int]",
+    column_names: "str | list[str]",
+    values: dict[str, Any],
+) -> int:
+    """Set ``values`` on the column(s) ``column_names`` of table ``table_id`` (its id, or a scalar
+    subquery that selects it by its address): a description, a key or not-null mark, nested
+    fields, a judgment's restamped reasons. Returns the row count changed, 0 when none of them is
+    registered."""
+    names = [column_names] if isinstance(column_names, str) else list(column_names)
+    result = await conn.execute_core(
+        update(table_columns)
+        .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(names))
+        .values(**values)
+    )
+    return int(result.rowcount or 0)
+
+
+async def set_column_readers(  # REQ-1919, REQ-2308
+    conn: "Connection", readers: dict[int, list[str]]
+) -> None:
+    """Store each column's readers (``column id -> visible_to``), in one statement for every
+    column (REQ-2006)."""
+    await conn.execute_core_many(
+        update(table_columns)
+        .where(table_columns.c.id == bindparam("b_id"))
+        .values(visible_to=bindparam("b_visible_to", type_=table_columns.c.visible_to.type)),
+        [{"b_id": col_id, "b_visible_to": visible_to} for col_id, visible_to in readers.items()],
+    )
+
+
+async def drop_column(  # REQ-1919, REQ-1929, REQ-2308
+    conn: "Connection", table_id: int, column_name: str, table_name: str
+) -> None:
+    """Take column ``column_name`` out of the registration of table ``table_id`` (named
+    ``table_name`` in a refusal). Refused (:class:`ColumnDropRefused`), naming them, while other
+    objects refer to the column; nothing is changed then."""
+    dependents = await column_dependents(conn, table_id, column_name)
+    if dependents:
+        raise ColumnDropRefused(table_name, {column_name: dependents})
+    await conn.execute_core(
+        _delete(table_columns).where(
+            table_columns.c.table_id == table_id, table_columns.c.column_name == column_name
+        )
+    )
+
+
 async def delete(  # REQ-014, REQ-1918, REQ-2248
     conn: "Connection", table_id: int, *, reason: str | None = None
 ) -> bool:
@@ -1389,3 +1674,157 @@ async def remove_registrations(conn: "Connection", *where) -> None:
     it was when each caller issued this statement itself: removed by the schema's cascades on
     PostgreSQL, left in place on SQLite."""
     await conn.execute_core(_delete(registered_tables).where(*where))
+
+
+@dataclass(frozen=True)
+class SeededColumn:  # REQ-2006, REQ-2308
+    """One column of a built-in table a boot seed registers."""
+
+    name: str
+    data_type: str
+    is_primary_key: bool
+    description: str | None
+
+
+@dataclass(frozen=True)
+class SeededTable:  # REQ-2006, REQ-2308
+    """One built-in table a boot seed registers (meta, ontology, ops), with its columns."""
+
+    domain_id: str
+    table_name: str
+    description: str | None
+    visible_to: tuple[str, ...]
+    columns: tuple[SeededColumn, ...]
+
+
+def _filled_description(column: Any, seeded: Any) -> Any:
+    """A blank description filled with the seeded text, an edited one left (as
+    :func:`provisa.api.startup_seed._keep_edited_description`), as an expression over a bound
+    ``seeded`` that may be NULL: then the description is left as it is."""
+    return _sa_func.coalesce(_sa_func.nullif(column, ""), seeded, column)
+
+
+async def register_seeded_tables(  # REQ-2006, REQ-1919, REQ-2308
+    conn: "Connection",
+    source_id: str,
+    schema_name: str,
+    tables: list[SeededTable],
+    *,
+    prune_columns: bool,
+) -> None:
+    """REQ-2006: register ``tables`` under ``source_id``/``schema_name`` as a set, in a fixed number
+    of statements whatever their number: each table's row and each column's, inserted when absent;
+    a held row keeps what it holds but its domain and a blank description, filled with the seeded
+    text (an edited one is kept, :func:`_filled_description`); with ``prune_columns``, a held
+    column a table no longer has is removed.
+
+    Written a row at a time, the meta domain's few hundred views and their thousands of columns
+    were an UPDATE, a SAVEPOINT and an INSERT each: on cloud, 42 s of a demo template's cold boot,
+    every template booting at once after a reset. The seed holds its schema's lock
+    (:func:`provisa.api.startup_seed._seed_lock_key`), so no other writer races these rows."""
+    if not tables:
+        return
+    rt = registered_tables
+    tc = table_columns
+    names = [t.table_name for t in tables]
+
+    async def _held_tables() -> dict[str, Any]:
+        rows = await conn.execute_core(
+            select(rt.c.id, rt.c.table_name, rt.c.domain_id, rt.c.description).where(
+                rt.c.source_id == source_id,
+                rt.c.schema_name == schema_name,
+                rt.c.table_name.in_(names),
+            )
+        )
+        return {row.table_name: row for row in rows.all()}
+
+    async with conn.transaction():  # one commit for the whole set
+        held = await _held_tables()
+        await conn.execute_core_many(
+            _insert(rt),
+            [
+                {
+                    "source_id": source_id,
+                    "domain_id": t.domain_id,
+                    "schema_name": schema_name,
+                    "table_name": t.table_name,
+                    "description": t.description,
+                }
+                for t in tables
+                if t.table_name not in held
+            ],
+        )
+        await conn.execute_core_many(
+            update(rt)
+            .where(rt.c.id == bindparam("b_id"))
+            .values(
+                domain_id=bindparam("b_domain"),
+                description=_filled_description(
+                    rt.c.description, bindparam("b_desc", type_=String)
+                ),
+            ),
+            [
+                {"b_id": row.id, "b_domain": t.domain_id, "b_desc": t.description}
+                for t in tables
+                if (row := held.get(t.table_name)) is not None
+                and (row.domain_id != t.domain_id or _blank_filled(row.description, t.description))
+            ],
+        )
+        ids = {name: row.id for name, row in (await _held_tables()).items()}
+        missing = sorted(set(names) - set(ids))
+        if missing:
+            raise RuntimeError(f"{schema_name}: {', '.join(missing)} not registered by the seed")
+        held_columns: dict[tuple[int, str], str | None] = {
+            (row.table_id, row.column_name): row.description
+            for row in (
+                await conn.execute_core(
+                    select(tc.c.table_id, tc.c.column_name, tc.c.description).where(
+                        tc.c.table_id.in_(list(ids.values()))
+                    )
+                )
+            ).all()
+        }
+        wanted = {(ids[t.table_name], c.name): (t, c) for t in tables for c in t.columns}
+        if prune_columns:
+            await conn.execute_core_many(
+                _delete(tc).where(
+                    tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column")
+                ),
+                [
+                    {"b_table": table_id, "b_column": column}
+                    for table_id, column in held_columns
+                    if (table_id, column) not in wanted
+                ],
+            )
+        await conn.execute_core_many(
+            _insert(tc),
+            [
+                {
+                    "table_id": table_id,
+                    "domain_id": t.domain_id,
+                    "column_name": c.name,
+                    "visible_to": list(t.visible_to),
+                    "data_type": c.data_type,
+                    "is_primary_key": c.is_primary_key,
+                    "description": c.description,
+                }
+                for (table_id, _), (t, c) in wanted.items()
+                if (table_id, c.name) not in held_columns
+            ],
+        )
+        await conn.execute_core_many(
+            update(tc)
+            .where(tc.c.table_id == bindparam("b_table"), tc.c.column_name == bindparam("b_column"))
+            .values(description=bindparam("b_desc")),
+            [
+                {"b_table": table_id, "b_column": c.name, "b_desc": c.description}
+                for (table_id, _), (_t, c) in wanted.items()
+                if (table_id, c.name) in held_columns
+                and _blank_filled(held_columns[(table_id, c.name)], c.description)
+            ],
+        )
+
+
+def _blank_filled(held: str | None, seeded: str | None) -> bool:
+    """Whether a held description is blank and the seed has text for it."""
+    return seeded is not None and not held

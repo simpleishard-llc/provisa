@@ -158,7 +158,6 @@ KINDS: dict[str, Kind] = {
     "glossary_term": Kind("glossary_terms", "id"),
     "entity": Kind("entities", "name"),  # REQ-2281
     "entity_exclusion": Kind("entity_exclusions", "id"),  # REQ-2281
-    "entity_edge_type": Kind("entity_edge_types", "name"),  # REQ-2281
     "entity_edge_exclusion": Kind("entity_edge_exclusions", "id"),  # REQ-2281
     "tag": Kind("tags", "id"),
     "tag_assignment": Kind("tag_assignments", "id"),
@@ -216,6 +215,8 @@ REFERENCES: tuple[Reference, ...] = (
     _dep("domains", "parent_domain_id", "domain", "domain", "id"),
     # REQ-2189: a domain's place in a saved ERD layout goes with it.
     _part("erd_layout_domains", "domain_id", "domain"),
+    # REQ-1375: a domain's tags (technical among them) go with it.
+    _part("tag_assignments", "domain_id", "domain"),
     # --- to a source ---------------------------------------------------------------------------
     _dep("registered_tables", "source_id", "source", "table", "id"),
     # REQ-1934: a table's Data Profiler membership.
@@ -254,6 +255,7 @@ REFERENCES: tuple[Reference, ...] = (
     _part("profiler_sensitive_hints", "table_id", "table"),
     _part("file_source_mtimes", "table_id", "table"),
     _part("glossary_term_refs", "table_id", "table"),
+    _part("glossary_term_value_refs", "table_id", "table"),  # REQ-2385
     _part("table_meta_links", "source_table_id", "table"),
     _part("table_meta_links", "target_table_id", "table"),
     _part("tag_assignments", "table_id", "table"),
@@ -371,25 +373,21 @@ REFERENCES: tuple[Reference, ...] = (
     # A term's physical refs point it at real data, so they block it: the operator retires the
     # term or moves its refs to another first. Its edges, domain links and experts go with it.
     _dep("glossary_term_refs", "term_id", "glossary_term", "table", "table_id"),
+    # REQ-2385: a term bound at a column value points at real data, as a column ref does.
+    _dep("glossary_term_value_refs", "term_id", "glossary_term", "table", "table_id"),
     # REQ-2130: a table a class term grounds is real data the term names, so it blocks the term as
     # a column ref does.
     _dep("registered_tables", "class_term_id", "glossary_term", "table", "id"),
-    # REQ-2281: an entity is made from a glossary term (entities.term_id, NOT NULL, no cascade), so
-    # the entity blocks the term: the operator retires or removes the entity first.
-    _dep("entities", "term_id", "glossary_term", "entity", "name"),
+    # REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the term's entity block
+    # goes with the term, its own parts first.
+    _part("entities", "term_id", "glossary_term", of="entity", owner="name"),
     # REQ-2281: a column grounding of a term feeds an entity; it goes with the term and the table.
     _part("entity_groundings", "term_id", "glossary_term"),
     _part("entity_groundings", "table_id", "table"),
     # REQ-2281: an entity's aliases go with it. Its exclusions (reversible history, never
-    # hard-deleted) and the edge types naming it as an end have no cascade, so they block it.
+    # hard-deleted) have no cascade, so they block it.
     _part("entity_aliases", "entity", "entity"),
     _dep("entity_exclusions", "entity", "entity", "entity_exclusion", "id"),
-    _dep("entity_edge_types", "from_entity", "entity", "entity_edge_type", "name"),
-    _dep("entity_edge_types", "to_entity", "entity", "entity_edge_type", "name"),
-    # REQ-2281: an edge exclusion is history that names its edge type (no cascade): it blocks it.
-    _dep("entity_edge_exclusions", "edge_type", "entity_edge_type", "entity_edge_exclusion", "id"),
-    # REQ-2281: a relationship's entity-edge decision goes with the relationship.
-    _part("entity_relationship_edges", "relationship_id", "relationship"),
     # REQ-2243: a metric names a term only for its meaning, so it outlives the term: deleting the
     # term leaves the metric unnamed (ON DELETE SET NULL) and nothing blocks.
     _link("metrics", "term_id", "glossary_term"),

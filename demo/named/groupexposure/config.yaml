@@ -77,6 +77,7 @@ tables:
 - source_id: bank
   domain_id: groupexposure
   schema: public
+  class_term: counterparties
   table: counterparties
   description: Each borrower the bank lends to (fictional)
   columns:
@@ -87,6 +88,7 @@ tables:
 - source_id: bank
   domain_id: groupexposure
   schema: public
+  class_term: owner
   table: owners
   description: The company that owns each borrower, as the bank records it by LEI -- none for an
     independent borrower, two for a joint venture
@@ -96,6 +98,7 @@ tables:
 - source_id: bank
   domain_id: groupexposure
   schema: public
+  class_term: facility
   table: facilities
   description: Each facility lent to a borrower -- term loans, revolving credit and guarantees
   columns:
@@ -108,6 +111,7 @@ tables:
 - source_id: bank
   domain_id: groupexposure
   schema: public
+  class_term: capital
   table: capital
   description: "The bank's Tier 1 capital, the base of its large-exposure limit"
   columns:
@@ -116,6 +120,7 @@ tables:
 - source_id: wikidata
   domain_id: groupexposure
   schema: wikidata
+  class_term: owner company
   table: owner_company
   description: Each owner as Wikidata knows it, found by its LEI -- its entity, country and
     industries
@@ -150,6 +155,7 @@ tables:
 - source_id: wikidata
   domain_id: groupexposure
   schema: wikidata
+  class_term: group
   table: owner_group
   description: The group each owner belongs to -- the company at the top of its chain of parent
     organizations on Wikidata, or the owner itself when nothing owns it
@@ -224,11 +230,11 @@ views:
   - {name: committed_eur, data_type: decimal, description: What the bank has committed to it in EUR, visible_to: [data_steward, risk]}
   - {name: pct_of_tier1, data_type: decimal, description: 'That exposure as a percentage of Tier 1 capital', visible_to: [data_steward, risk]}
 relationships:
-- {id: facility-to-counterparty, relation_kind: association, alias: LENT_TO, cardinality: many-to-one, source_table_id: facilities, source_column: borrower_id, target_table_id: counterparties, target_column: borrower_id}
-- {id: owner-to-counterparty, relation_kind: association, alias: OWNS, cardinality: many-to-one, source_table_id: owners, source_column: borrower_id, target_table_id: counterparties, target_column: borrower_id}
-- {id: owner-to-company, relation_kind: association, alias: OWNER_IS, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_company, target_column: lei}
-- {id: owner-to-group, relation_kind: association, alias: OWNER_IN_GROUP, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_group, target_column: lei}
-- {id: company-to-group, relation_kind: association, alias: IN_GROUP, cardinality: one-to-many, source_table_id: owner_company, source_column: lei, target_table_id: owner_group, target_column: lei}
+- {id: facility-to-counterparty, relation_kind: related, alias: LENT_TO, cardinality: many-to-one, source_table_id: facilities, source_column: borrower_id, target_table_id: counterparties, target_column: borrower_id}
+- {id: owner-to-counterparty, relation_kind: related, alias: OWNS, cardinality: many-to-one, source_table_id: owners, source_column: borrower_id, target_table_id: counterparties, target_column: borrower_id}
+- {id: owner-to-company, relation_kind: related, alias: OWNER_IS, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_company, target_column: lei}
+- {id: owner-to-group, relation_kind: related, alias: OWNER_IN_GROUP, cardinality: many-to-one, source_table_id: owners, source_column: owner_lei, target_table_id: owner_group, target_column: lei}
+- {id: company-to-group, relation_kind: identity, alias: IN_GROUP, cardinality: one-to-one, source_table_id: owner_company, source_column: lei, target_table_id: owner_group, target_column: lei}
 # The vocabulary a risk officer works with. A group of connected clients is grounded in the group
 # owner_group records for each owner, the company at the top of its chain on Wikidata: that group's
 # entity and name are part of it (REQ-1387: a part grounds the whole it is part of), and the view

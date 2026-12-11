@@ -284,3 +284,49 @@ def test_an_org_on_its_own_engine_is_walked_by_its_own_registry_not_the_deployme
     finally:
         current_org.reset(token)
     assert walked[-1] is deployment  # the deployment org: its own file
+
+
+def test_an_environment_is_walked_by_its_own_registry_not_the_deployment_file(monkeypatch):
+    """REQ-1488/1942: the deployment's file describes prod. An environment's sources are its own
+    rows: a source a synthetic environment bound to its store has the store's type there, and
+    walked from the file it was taken for prod's OpenAPI source -- the attach walk asked a code
+    host that environment does not hold whether it was ready ('NoneType' object has no attribute
+    'dev_ready'), failing every read of the environment."""
+    import threading
+    from types import SimpleNamespace
+
+    from provisa.core.request_context import current_env, current_org
+    from provisa.federation import native_backend
+
+    backend = object.__new__(native_backend.NativeEngineBackend)
+    backend._runtime = object()
+    backend._walk_lock = threading.Lock()
+    backend._walks = {}
+    walked = []
+    monkeypatch.setattr(
+        backend, "_walk_registry", lambda state, config: walked.append(config) or True
+    )
+    deployment = SimpleNamespace(sources=["petstore"], tables=["list_pets"])
+
+    def state(runtime_sources):
+        return SimpleNamespace(
+            config=deployment,
+            org_id="default",
+            active_isolated_org=None,
+            runtime_sources=runtime_sources,
+            tables=[],
+            model_db=None,
+        )
+
+    org = current_org.set("default")
+    env = current_env.set("apisyn")
+    try:
+        backend._attach_registered(state({"petstore": {"type": "duckdb"}}))
+    finally:
+        current_env.reset(env)
+    try:
+        backend._attach_registered(state({}))
+    finally:
+        current_org.reset(org)
+    assert (walked[0].sources, walked[0].tables) == ([], [])
+    assert walked[1] is deployment  # prod: the deployment's own file

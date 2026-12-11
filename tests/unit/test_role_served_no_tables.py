@@ -157,7 +157,7 @@ def test_its_graph_session_creates_and_matches_ephemeral_nodes(empty_role, monke
 
 def test_a_sql_statement_naming_a_table_is_refused_by_name_as_for_any_role(empty_role) -> None:
     from provisa.compiler.rls import RLSContext
-    from provisa.compiler.sql_validator import validate_sql
+    from tests.sql_text import validate_sql
     from provisa.compiler.stage2 import build_governance_context
 
     def refusal(role_id: str, sql: str) -> list[tuple[str, str]]:

@@ -28,12 +28,15 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.api.json_response import dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_types import infinite_date, infinite_timestamp, interval_value
 from provisa.core.json_refusal import JsonRefused, JsonResponseRefused, JsonValueRefused
 from provisa.executor.result import QueryResult
 from provisa.executor.serialize import result_records
+from provisa.transpiler.bind_style import PYFORMAT
+from tests.bound_statements import bound
 from tests.unit.json_encoder.rows import encoded, serialize_aggregate, serialize_rows
 
 
@@ -415,7 +418,6 @@ def pipeline(monkeypatch):
 async def test_the_truncation_warning_reaches_the_request(pipeline):
     from provisa.api.data import endpoint
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.sql_types import CompiledQuery
     from provisa.core.statement_warnings import collecting
     from provisa.executor.serialize import TO_ONE_TRUNCATED
 
@@ -423,7 +425,7 @@ async def test_the_truncation_warning_reaches_the_request(pipeline):
         _col("id"),
         _col("a", nested_in="owner", cardinality="many-to-one"),
     ]
-    compiled = CompiledQuery(
+    compiled = compiled_query(
         sql="SELECT 1",
         params=[],
         root_field="orders",
@@ -671,7 +673,8 @@ class TestPostgresJsonIsText:
         await driver.connect("127.0.0.1", embedded_postgres.port, DATABASE, ROLE, PASSWORD)
         try:
             literals = ", ".join("$%d::jsonb" % (i + 1) for i in range(len(_PG_JSON_TEXTS)))
-            result = await driver.execute(f"SELECT {literals}", list(_PG_JSON_TEXTS))
+            statement = bound(f"SELECT {literals}", list(_PG_JSON_TEXTS), style=PYFORMAT)
+            result = await driver.execute(statement)
         finally:
             await driver.close()
         assert list(result.rows[0]) == [
@@ -850,10 +853,10 @@ class TestIntegersAreNumbers:
 def test_a_json_path_leaf_is_text_even_when_its_value_is_an_array():
     from graphql import parse
 
-    from provisa.compiler.sql_gen import compile_query
-
     from provisa.compiler.rls import RLSContext
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.sql_gen import compile_query
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     columns = ["id", {"column_name": "prefs", "alias": "tags", "path": "tags"}]
     ctx = _ctx(customer_columns=columns)
@@ -917,7 +920,8 @@ class TestDecimalCursor:
         where, _, _ = apply_cursor_pagination(
             {"first": 1, "after": page["pageInfo"]["endCursor"]}, ["amount", "id"], collector, None
         )
-        assert where == '("amount", "id") > ($1, $2)'
+        assert where is not None
+        assert where.sql(dialect="postgres") == '("amount", "id") > ($1, $2)'
         assert collector.params == [Decimal("0.10000000000000000001"), 7]
         assert isinstance(collector.params[0], Decimal)
 

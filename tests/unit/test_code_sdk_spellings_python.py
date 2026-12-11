@@ -12,7 +12,7 @@
 read by Provisa's own reader and manifest, give the same manifest, or the refusal the case states;
 and pyright passes each SDK spelling or fails it, as the case states."""
 
-# Requirements: REQ-1984
+# Requirements: REQ-1984, REQ-1375
 from __future__ import annotations
 
 import functools
@@ -27,9 +27,12 @@ import pytest
 from provisa.codesource.manifest import (
     ManifestRefused,
     PYTHON_RULES,
+    manifest_from_json,
     manifest_json,
     read_manifest,
 )
+from provisa.codesource.table import supplied_by
+from provisa.core.registration_tags import SuppliedTags
 from provisa.codesource.native_connector import (
     _project as spark_project,  # pyright: ignore[reportPrivateUsage]
 )
@@ -132,3 +135,13 @@ def test_pyright_passes_or_fails_the_sdk_spelling_as_its_case_states(pyright_err
     case: Case = CASES[name]
     accepts = case.spellings["sdk"].checker_accepts
     assert (pyright_errors[name] == 0) is accepts, pyright_errors[name]
+
+
+@pytest.mark.parametrize("spelling", ["doc", "sdk"])
+def test_table_tags_are_the_tables_supplied_tags_in_either_spelling(read, spelling):
+    """REQ-1375 (amended 2026-12-08): ``@table(tags=[...])`` and ``@table tags=a,b`` give the
+    table the same source-supplied tags."""
+    manifest = manifest_from_json(read("table-tags", spelling))
+    (table,) = [e.name for e in manifest.exports if e.kind == "table"]
+    supplied = supplied_by(manifest, {"source_id": "src", "table_name": table})
+    assert supplied == SuppliedTags(table=("technical", "deprecated"))

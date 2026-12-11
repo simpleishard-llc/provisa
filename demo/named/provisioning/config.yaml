@@ -85,6 +85,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: product
   table: products
   description: What the roaster sells, and what one costs it
   columns:
@@ -97,6 +98,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: notice
   table: notices
   description: Each notice a team is sent that a dataset is ready, and the dataset's version time
   # Each new notice is published to the topic dataset-ready as it is written.
@@ -121,6 +123,7 @@ tables:
 - source_id: warehouse
   domain_id: provisioning
   schema: public
+  class_term: pull
   table: pulls
   description: Each pull a team's consumer made of a dataset, as the consumer recorded it
   enable_aggregates: true
@@ -140,6 +143,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: order
   table: orders
   description: Every order as it arrives on the feed, landed here a few seconds later
   live:
@@ -162,6 +166,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: price
   table: prices
   description: Each product's current list price, from the price feed
   live:
@@ -175,6 +180,7 @@ tables:
 - source_id: feeds
   domain_id: provisioning
   schema: default
+  class_term: inventory
   table: inventory
   description: Each product's stock on hand, from the stock-count feed
   live:
@@ -253,10 +259,10 @@ rls_rules:
 # Data science builds features from product orders: service orders are not its to see.
 - {description: "Data science builds features from product orders: service orders are not its to see.", table_id: view_order_margins, role_id: data_science, filter: "category <> 'services'"}
 relationships:
-- {id: order-to-product, relation_kind: association, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
+- {id: order-to-product, relation_kind: related, alias: ORDERED, cardinality: many-to-one, source_table_id: orders, source_column: sku, target_table_id: products, target_column: sku}
 - {id: stock-to-product, relation_kind: identity, alias: STOCK_OF, cardinality: one-to-one, source_table_id: inventory, source_column: sku, target_table_id: products, target_column: sku}
 - {id: price-to-product, relation_kind: identity, alias: PRICE_OF, cardinality: one-to-one, source_table_id: prices, source_column: sku, target_table_id: products, target_column: sku}
-- {id: pull-to-notice, relation_kind: association, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}
+- {id: pull-to-notice, relation_kind: related, alias: ANSWERS, cardinality: many-to-one, source_table_id: pulls, source_column: notice_id, target_table_id: notices, target_column: notice_id}
 # The notices, inside the dataset's window (01:00-23:59 UTC): finance every five minutes, data
 # science two minutes after it. A customization built from scheduled triggers and the notices
 # table's Kafka output, not a feature of its own. A notice's version time is the newest recorded

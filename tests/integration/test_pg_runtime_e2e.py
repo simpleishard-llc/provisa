@@ -30,6 +30,7 @@ asyncpg = pytest.importorskip("asyncpg")
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from tests.embedded_pg import start_local_postgres  # noqa: E402
 from tests.integration.test_embedded_pg_fdw_engine_e2e import _loopback_source_params  # noqa: E402
+from tests.bound_statements import pg  # noqa: E402
 
 
 @pytest.fixture(scope="session")
@@ -79,19 +80,19 @@ async def test_pg_runtime_federates_postgres_source(pg_with_fdw):
 
         folded = live_view_schema(src.catalog, src.schema_name)
 
-        res = rt.run_sync(f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"')
+        res = rt.run_sync(pg(f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"'))
         assert res.column_names == ["id", "amount"]
         assert len(res.rows) == 3
         assert [r[0] for r in res.rows] == [1, 2, 3]
 
         # REQ-1220: ADBC zero-copy Arrow — materialized table.
-        tbl = rt.run_arrow(f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"')
+        tbl = rt.run_arrow(pg(f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"'))
         assert tbl.column_names == ["id", "amount"]
         assert tbl.column("id").to_pylist() == [1, 2, 3]
 
         # REQ-1220: ADBC lazy record-batch stream — (schema, generator), memory-bounded.
         schema, batch_gen = rt.run_arrow_stream(
-            f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"'
+            pg(f'SELECT "id", "amount" FROM "{folded}"."orders" ORDER BY "id"')
         )
         assert schema.names == ["id", "amount"]
         import pyarrow as pa

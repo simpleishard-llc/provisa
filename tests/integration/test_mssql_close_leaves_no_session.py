@@ -26,9 +26,10 @@ import uuid
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.core.models import Source, SourceType
-from provisa.events.source_loader import _duckdb_extension_scratch_read
+from provisa.events.source_loader import _duckdb_extension_scratch_read, _scratch_statement
 from provisa.federation.connector_duckdb import DuckDBMssqlConnector
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
 
@@ -169,9 +170,10 @@ def test_a_scratch_read_leaves_no_session_in_the_source_database(mssql_database)
         "install_from_community": connector.install_from_community,
     }
 
-    rows = _duckdb_extension_scratch_read(
-        details, f'SELECT id FROM "{details["raw_alias"]}"."dbo"."probe"'
+    read = sqlglot.parse_one(
+        f'SELECT id FROM "{details["raw_alias"]}"."dbo"."probe"', read="duckdb"
     )
+    rows = _duckdb_extension_scratch_read(details, _scratch_statement(read))
 
     assert rows == [{"id": 7}]
     assert _sessions_after_logouts(database) == []

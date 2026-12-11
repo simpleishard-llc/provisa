@@ -2,7 +2,7 @@
 
 ## Panoramica {: #overview }
 
-Provisa è una piattaforma di data virtualization guidata dalla configurazione: federazione, metriche, ontologia e governance da un unico modello, per piccoli team e grandi aziende. Fornisce un'API unificata su fonti dati eterogenee, con governance, sicurezza e ottimizzazione delle prestazioni integrate. I client interrogano tramite SQL, GraphQL o Cypher; a tutte e tre si applica la stessa governance.
+Provisa è un control plane dei dati: un compilatore e un runtime che trasformano le fonti, i motori e gli strumenti che avete già in un data fabric governato e neutrale rispetto ai fornitori, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Federazione, metriche, ontologia e governance da un unico modello, per piccoli team e grandi aziende. Fornisce un'API unificata su fonti dati eterogenee, con governance, sicurezza e ottimizzazione delle prestazioni integrate. I client interrogano tramite SQL, GraphQL o Cypher; a tutte e tre si applica la stessa governance.
 
 Il modello è l'unico posto in cui si aggiunge significato. Per ampliarlo, registrate nuove origini di dati o aggregati nel livello di virtualizzazione dei dati. Questo mantiene una separazione pulita, perché nulla può aggiungere semantica fuori dalla piattaforma, ed è ciò che rende possibile una vera governance dei dati. Lo impone il compilatore: il catalogo delle relazioni approvate è la fonte di verità, qualunque sia il linguaggio di query.
 
@@ -290,11 +290,13 @@ L'SQL semantico di qualsiasi lettura GraphQL è visibile nel pannello Provisa de
 
 ### Proxy Arrow Flight SQL Zaychik {: #zaychik-arrow-flight-sql-proxy }
 
-Il motore di federazione non supporta nativamente il protocollo Arrow Flight SQL. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) è un proxy Java che implementa l'interfaccia gRPC di Arrow Flight SQL, traduce le richieste in query JDBC e restituisce i risultati in streaming come Arrow record batch.
+Il motore di federazione non supporta nativamente il protocollo Arrow Flight SQL. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) è un proxy Java che implementa l'interfaccia gRPC di Arrow Flight SQL. L'immagine di Provisa lo modifica perché esegua ogni istruzione attraverso il protocollo client di Trino e restituisca i risultati in streaming come Arrow record batch.
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
+
+Trino consegna i risultati solo come JSON, a pagine o in spool. Zaychik li converte in Arrow una sola volta, in Java, così nessun codice Python tocca le righe; quella decodifica è il costo che resta di una lettura Trino. Ogni lettura Trino in Provisa, a righe o Arrow, passa per questo percorso.
 
 Il Provisa Flight Server (porta 8815) si connette a Zaychik come client ADBC, così Arrow scorre end-to-end e i risultati non vengono mai materializzati.
 
@@ -579,7 +581,7 @@ Il loop di refresh gira ogni 30 secondi, controlla `get_due_for_refresh()` ed es
 | `api_source/` | REST/GraphQL/gRPC API sources with PG cache |
 | `kafka/` | Kafka topic sources, sink, Schema Registry |
 | `auth/` | Pluggable auth providers, middleware, role mapping |
-| `core/` | Config, models, DB, repositories, secrets; role model supports `parent_role_id` and `flatten_roles()` for recursive role inheritance |
+| `core/` | Config, models, DB, repositories, secrets; role model supports `parents` and `flatten_roles()` for role inheritance; `standard_roles.yaml` defines the standard roles |
 | `hasura_v2/` | Hasura v2 metadata → Provisa config converter |
 | `ddn/` | Hasura DDN supergraph → Provisa config converter |
 | `mongodb/` | MongoDB source connector |
@@ -616,6 +618,7 @@ Le impostazioni sono **per organizzazione**: le scelte di ogni organizzazione si
 | `sql_generation` | NL → SQL generation |
 | `table_selection` | Choosing which tables to include in the NL prompt |
 | `mcp_chat` | Il ciclo di uso degli strumenti del pannello dell'assistente di chat |
+| `glossary_term_finding` | Find terms. Non ha un valore predefinito: una scansione viene rifiutata finché non ne viene scelto uno |
 
 Il campo vendor accetta qualsiasi vendor compatibile con `aisuite` (`anthropic`, `openai`, `groq`, `mistral`, `cohere` e altri) o un endpoint locale (`ollama`, `lmstudio`). Una stringa modello vuota rimuove l'override dell'org e ripristina il default del deployment.
 
@@ -623,7 +626,7 @@ Il campo vendor accetta qualsiasi vendor compatibile con `aisuite` (`anthropic`,
 
 **Registro dei modelli vettoriali.** Un elenco di modelli di embedding (campi: `id`, `provider`, `dimensions`, opzionali `api_key_env` e `base_url`, flag `enabled`). Sostituzione dell'intero elenco: ogni voce deve avere `id`, `provider` e `dimensions` altrimenti la scrittura viene rifiutata con `400`.
 
-**Chiavi API.** La chiave API LLM di ogni fornitore viene salvata cifrata tramite `provisa.core.org_secrets` (vedi sotto). La risposta di `GET` dice solo se per ogni fornitore è impostata una chiave e non restituisce mai il valore. Inviare una stringa vuota per un fornitore ne cancella la chiave, così le chiamate LLM verso quel fornitore tornano alla credenziale della variabile d'ambiente del deployment.
+**Chiavi API.** La chiave API LLM di ogni fornitore viene salvata cifrata tramite `provisa.core.org_secrets` (vedi sotto). La risposta di `GET` dice solo se per ogni fornitore è impostata una chiave e non restituisce mai il valore. Inviare una stringa vuota per un fornitore ne cancella la chiave. Su un'installazione con una sola organizzazione, le chiamate a quel fornitore usano allora la variabile d'ambiente del deployment. Su un server con molte organizzazioni il fornitore non ha chiave, e le sue chiamate vengono rifiutate. Vedere [Da dove viene una chiave AI](secrets.md#where-an-ai-key-comes-from).
 
 ## Segreti crittografati per organizzazione {: #per-org-encrypted-secrets }
 
@@ -727,7 +730,21 @@ Ogni tabella registrata riceve un campo root `{table}_aggregate` generato automa
 
 ## Ruoli ereditati {: #inherited-roles }
 
-Un ruolo nomina al massimo un padre tramite `parent_role_id`. Al build a runtime, `security/inheritance.py` percorre la catena di ogni ruolo dal figlio verso l'alto e la ripiega nelle copie proprie del build dei dati caricati, cosicché ogni ricerca successiva rimane indicizzata dall'id del ruolo agente. Le capability e l'accesso al dominio sono l'unione della catena. Il `visible_to` di una colonna, ogni voce della sua lista di maschere, e il `visible_to` di una metrica, funzione o webhook, valgono per un ruolo quando nominano il ruolo o un suo antenato. Le autorizzazioni di scrittura di una tabella si risolvono per operazione allo stesso modo: un ruolo senza autorizzazione per un'operazione prende quella dell'antenato più vicino, la propria per prima. L'RLS si risolve per tabella con il figlio che ha la precedenza: il ruolo più vicino nella catena che ha una regola per la tabella, la propria regola di tabella prima della propria regola di dominio, fornisce l'unico predicato che viene eseguito; la regola di un antenato non viene mai combinata con essa. Un ruolo eredita il rate limit del padre quando non ne imposta uno proprio. Un padre deve esistere, non può essere il ruolo stesso e non può chiudere un ciclo; un ruolo da cui altri ruoli ereditano non può essere eliminato finché non viene ri-assegnato a un nuovo padre.
+Diritti ed elenchi di ruoli si risolvono in modo diverso a runtime.
+
+Un ruolo nomina in `parents`, in ordine, i ruoli da cui eredita. Al build a runtime, `security/inheritance.py` percorre in profondità gli antenati di ogni ruolo in quell'ordine, ciascuno una volta, e li ripiega nelle copie proprie del build dei dati caricati, cosicché ogni ricerca successiva rimane indicizzata dall'id del ruolo agente.
+
+**Diritti.** Un ruolo detiene ciò che gli viene dato, intersecato con l'unione di ciò che detengono i suoi ruoli padre, per capability, domini e regioni allo stesso modo, tramite `effective_rights`. Le capability di un ruolo standard si aggiungono a quelle dei suoi antenati invece di intersecarsi.
+
+**Elenchi di ruoli.** Il `visible_to` di una colonna, di una metrica, di una funzione o di un webhook vale per un ruolo figlio quando una voce nomina quel ruolo figlio o un qualsiasi ruolo antenato nella catena del figlio. `expand_grants` aggiunge il ruolo figlio a ogni elenco che nomina un antenato. La risoluzione delle voci di maschera è gestita a parte da `security/masking.resolve`, che percorre la stessa catena.
+
+**Filtri di riga.** L'RLS si risolve per tabella: la regola propria del ruolo figlio (la sua regola di tabella prima della sua regola di dominio) AND le regole che i suoi ruoli padre risolvono, combinate con OR. Un ruolo padre senza regola vale per ogni riga. Le restrizioni di scrittura si risolvono per operazione allo stesso modo: le loro colonne sono unite e le loro condizioni di riga e di check combinate con OR.
+
+**Proprietà.** Una proprietà (limite di frequenza, `max_rows`, un valore di sessione) viene dal ruolo stesso, oppure dal primo antenato che la imposta, cercato in profondità nell'ordine dei padri dichiarato.
+
+Un ruolo padre deve esistere, essere nominato una sola volta, non essere il ruolo stesso e non chiudere un ciclo. Un ruolo da cui altri ruoli ereditano non può essere eliminato finché tutti i ruoli figli non sono stati assegnati a un nuovo padre.
+
+I ruoli standard sono definiti in `core/standard_roles.yaml`, scritti in ogni schema del modello a ogni `init_schema` (`db.assert_standard_roles`) e rifiutati dalle superfici di amministrazione e dal caricatore di configurazione. Ciascuno svolge un solo compito: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` e `platform_admin`. Una richiesta agisce con i ruoli che nomina, ciascuno verificato come assegnato nell'ambiente da cui viene servita; più ruoli agiscono come un meta-ruolo, l'unione dei loro diritti (`security/meta_role.py`). Poiché ruoli e assegnazioni sono righe nello schema di ogni ambiente, ciò che una persona può fare in un ambiente deriva solo da ciò che le è assegnato lì, e nessun ambiente sostituisce un diritto. Il ruolo sandbox che detiene un visitatore di «Try it Out» è un'unione di ruoli standard; il visitatore legge le colonne di una demo copiata attraverso le restrizioni che nominano `viewer` o `data_steward`, che la sandbox eredita.
 
 ## Hook di approvazione ABAC {: #abac-approval-hook }
 

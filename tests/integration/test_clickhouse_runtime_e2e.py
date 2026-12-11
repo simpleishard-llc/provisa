@@ -21,11 +21,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.bound_statements import authored
+
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
 chdb = pytest.importorskip("chdb")
 
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime  # noqa: E402
+from tests.bound_statements import ch_authored  # noqa: E402
 
 _FILES = Path(__file__).parent.parent.parent / "demo" / "files"
 
@@ -56,10 +59,12 @@ async def test_clickhouse_runtime_federates_csv_source():
         )
         rt.attach_source(src)
 
-        res = rt.run_sync('SELECT count(*) AS n FROM "cust_sales"."customers"')
+        res = rt.run_sync(ch_authored('SELECT count(*) AS n FROM "cust_sales"."customers"'))
         assert res.rows[0][0] > 0
 
-        rows = rt.run_sync('SELECT "id" FROM "cust_sales"."customers" ORDER BY "id" LIMIT 3')
+        rows = rt.run_sync(
+            ch_authored('SELECT "id" FROM "cust_sales"."customers" ORDER BY "id" LIMIT 3')
+        )
         assert len(rows.rows) == 3
     finally:
         rt.close()
@@ -81,18 +86,20 @@ async def test_detach_removes_the_live_view_and_nothing_else():
             federation_hints={},
         )
         rt.attach_source(src)
-        assert rt.run_sync('SELECT count(*) FROM "cust_sales"."customers"').rows[0][0] > 0
+        assert (
+            rt.run_sync(ch_authored('SELECT count(*) FROM "cust_sales"."customers"')).rows[0][0] > 0
+        )
 
         rt.detach_source(src)
         with pytest.raises(Exception, match="(?i)unknown|doesn't exist|does not exist"):
-            rt.run_sync('SELECT count(*) FROM "cust_sales"."customers"')
+            rt.run_sync(ch_authored('SELECT count(*) FROM "cust_sales"."customers"'))
         rt.detach_source(src)  # nothing left: no error
 
         rt._backend.command('CREATE TABLE "cust_sales"."kept" (id Int32) ENGINE = Memory')
         rt.detach_source(
             SimpleNamespace(id="cust", catalog="cust", schema_name="sales", table_name="kept")
         )
-        assert rt.run_sync('SELECT count(*) FROM "cust_sales"."kept"').rows[0][0] == 0
+        assert rt.run_sync(ch_authored('SELECT count(*) FROM "cust_sales"."kept"')).rows[0][0] == 0
     finally:
         rt.close()
 
@@ -115,10 +122,12 @@ async def test_clickhouse_runtime_federates_sqlite_source(tmp_path):
         )
         rt.attach_source(src)
 
-        total = rt.run_sync('SELECT count(*) AS n FROM "shop_inv"."widget"')
+        total = rt.run_sync(ch_authored('SELECT count(*) AS n FROM "shop_inv"."widget"'))
         assert total.rows[0][0] == 3
 
-        rows = rt.run_sync('SELECT "name" FROM "shop_inv"."widget" WHERE "qty" >= 20 ORDER BY "id"')
+        rows = rt.run_sync(
+            ch_authored('SELECT "name" FROM "shop_inv"."widget" WHERE "qty" >= 20 ORDER BY "id"')
+        )
         assert [r[0] for r in rows.rows] == ["gear", "cog"]
     finally:
         rt.close()
@@ -159,7 +168,9 @@ async def test_clickhouse_config_driven_connector_federates_sqlite(tmp_path, mon
         )
         rt.attach_source(src)
 
-        rows = rt.run_sync('SELECT "id", "name" FROM "ledger_fin"."widget" ORDER BY "id"')
+        rows = rt.run_sync(
+            ch_authored('SELECT "id", "name" FROM "ledger_fin"."widget" ORDER BY "id"')
+        )
         assert [(r[0], r[1]) for r in rows.rows] == [(1, "sprocket"), (2, "gear"), (3, "cog")]
     finally:
         rt.close()
@@ -171,7 +182,9 @@ async def test_clickhouse_runtime_arrow_transport():
 
     rt = ClickHouseFederationRuntime.embedded()
     try:
-        table = rt.run_arrow("SELECT number AS n, toString(number) AS s FROM numbers(5) ORDER BY n")
+        table = rt.run_arrow(
+            ch_authored("SELECT number AS n, toString(number) AS s FROM numbers(5) ORDER BY n")
+        )
         assert isinstance(table, pa.Table)
         assert table.num_rows == 5
         assert table.column_names == ["n", "s"]
@@ -186,7 +199,9 @@ async def test_clickhouse_runtime_arrow_stream_transport():
 
     rt = ClickHouseFederationRuntime.embedded()
     try:
-        schema, batches = rt.run_arrow_stream("SELECT number AS n FROM numbers(9) ORDER BY n")
+        schema, batches = rt.run_arrow_stream(
+            ch_authored("SELECT number AS n FROM numbers(9) ORDER BY n")
+        )
         assert isinstance(schema, pa.Schema)
         assert schema.names == ["n"]
         collected = list(batches)
@@ -210,11 +225,15 @@ async def test_clickhouse_backend_arrow_capabilities_wired():
 
     backend = ClickHouseBackend(engine)
     state = SimpleNamespace(config=None)
-    table = backend.execute_arrow(state, "SELECT number AS n FROM numbers(3)")
+    table = backend.execute_arrow(
+        state, authored("SELECT number AS n FROM numbers(3)", "clickhouse")
+    )
     assert isinstance(table, pa.Table)
     assert table.num_rows == 3
 
-    schema, batches = backend.execute_stream(state, "SELECT number AS n FROM numbers(4)")
+    schema, batches = backend.execute_stream(
+        state, authored("SELECT number AS n FROM numbers(4)", "clickhouse")
+    )
     assert schema.names == ["n"]
     assert sum(b.num_rows for b in batches) == 4
 

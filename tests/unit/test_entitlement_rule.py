@@ -21,7 +21,8 @@ import sqlglot
 
 from provisa.cache.key import raw_sql_cache_key
 from provisa.compiler.entitlement_rule import entitlement_violations, narrow_governance
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.entitlements import runtime
 from provisa.entitlements.lists import HeldEntitlements, effective_lists
 from provisa.entitlements.mask import MaskCache, MemberInput, compute_mask
@@ -208,7 +209,7 @@ def test_the_rule_is_first_on_every_governed_path(function):
     assert first_rule < calls.index("validate_sql")
     assert first_rule < calls.index("apply_governance") if "apply_governance" in calls else True
     # Reading a view for this reader refuses a table it cannot reach: the mask speaks first.
-    assert first_rule < calls.index("semantic_statement")
+    assert first_rule < calls.index("semantic_trees")
 
 
 class _NothingInMask:

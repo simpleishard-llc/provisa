@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 
 import pyarrow as pa
 import pytest
+import sqlglot
 
 from provisa.executor.drivers.zoned import (
     SQL_SS_TIMESTAMPOFFSET,
@@ -100,6 +101,14 @@ def test_oracle_reads_a_local_time_zone_value_in_the_sessions_utc():
         assert _oracle_output_type(_Cursor(), _Meta(plain)) is None
 
 
+def _oracle(sql: str):
+    """``sql`` as Oracle's driver is sent it (REQ-913: a tree written at the one render)."""
+    from provisa.transpiler.bind_style import NUMERIC
+    from provisa.transpiler.transpile import Lowered
+
+    return Lowered(sqlglot.parse_one(sql, read="oracle"), "oracle").bound(NUMERIC, [])
+
+
 class _Described:
     def __init__(self, name, type_code):
         self.name, self.type_code = name, type_code
@@ -118,7 +127,7 @@ class _StatementCursor:
         self.parsed.append(sql)
         self.description = self._description
 
-    def execute(self, sql, bound, **kw):
+    def execute(self, sql, *bound, **kw):
         assert kw == {"fetch_lobs": False}
         assert self.parsed, "described before it runs"
         self.ran.append(sql)
@@ -131,14 +140,15 @@ def test_a_zoned_column_is_cast_to_its_instant_in_the_database():
     statement's."""
     import oracledb
 
-    sql = "SELECT TIMESTAMP '2024-01-02 03:04:05 +02:00', n FROM dual"
+    statement = _oracle("SELECT TIMESTAMP '2024-01-02 03:04:05 +02:00', n FROM dual")
+    sql = statement.text
     cur = _StatementCursor(
         [
             _Described("TIMESTAMP'2024-01-0203:04:05+02:00'", oracledb.DB_TYPE_TIMESTAMP_TZ),
             _Described("N", oracledb.DB_TYPE_NUMBER),
         ]
     )
-    assert execute_instants(cur, sql, [], fetch_lobs=False) == [
+    assert execute_instants(cur, statement, fetch_lobs=False) == [
         "timestamp'2024-01-0203:04:05+02:00'",
         "n",
     ]
@@ -153,11 +163,13 @@ def test_a_statement_with_no_zoned_column_runs_as_given_once():
     import oracledb
 
     cur = _StatementCursor([_Described("N", oracledb.DB_TYPE_NUMBER)])
-    assert execute_instants(cur, "SELECT n FROM t", [], fetch_lobs=False) == ["n"]
-    assert cur.ran == ["SELECT n FROM t"]
+    read = _oracle("SELECT n FROM t")
+    assert execute_instants(cur, read, fetch_lobs=False) == ["n"]
+    assert cur.ran == [read.text]
     writes = _StatementCursor(None)
-    assert execute_instants(writes, "UPDATE t SET n = 1", [], fetch_lobs=False) is None
-    assert writes.ran == ["UPDATE t SET n = 1"]
+    write = _oracle("UPDATE t SET n = 1")
+    assert execute_instants(writes, write, fetch_lobs=False) is None
+    assert writes.ran == [write.text]
 
 
 def test_an_instant_lands_and_reads_as_utc_with_its_zone_marked():
@@ -219,13 +231,20 @@ def _trino_state(source_type: str, data_type: str = "timestamptz"):
     )
 
 
+def _zoned(sql: str, columns: dict) -> str:
+    """``sql`` with each UTC-wall instant output read at UTC (rewrite_instants_for_trino)."""
+    from provisa.transpiler.transpile import rewrite_instants_for_trino
+
+    tree = sqlglot.parse_one(sql, read="trino")
+    return rewrite_instants_for_trino(tree, columns).sql(dialect="trino")
+
+
 @pytest.mark.parametrize("source_type", ["mariadb", "mysql", "tidb", "elasticsearch"])
 def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_type):
     """Trino types a MySQL-family TIMESTAMP and an Elasticsearch date as a plain TIMESTAMP, the UTC
     wall time with no zone: a declared instant is written with_timezone(col, 'UTC') where it is
     an output, and nowhere else (its predicate pushes down as before)."""
     from provisa.federation.trino_connectors import trino_utc_wall_columns
-    from provisa.transpiler.transpile import rewrite_instants_for_trino
 
     columns = trino_utc_wall_columns(_trino_state(source_type))
     assert columns == {("src", "shop", "orders"): {"placed_at"}}
@@ -233,7 +252,7 @@ def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_
         "SELECT o.id, o.placed_at FROM src.shop.orders AS o "
         "WHERE o.placed_at > TIMESTAMP '2024-01-01 00:00:00'"
     )
-    assert rewrite_instants_for_trino(sql, columns) == (
+    assert _zoned(sql, columns) == (
         "SELECT o.id, WITH_TIMEZONE(o.placed_at, 'UTC') AS placed_at FROM src.shop.orders AS o "
         "WHERE o.placed_at > CAST('2024-01-01 00:00:00' AS TIMESTAMP(0))"
     )
@@ -242,14 +261,13 @@ def test_an_instant_trino_reads_as_a_plain_timestamp_is_an_output_at_utc(source_
 def test_an_instant_read_through_its_governed_relation_is_read_with_its_zone():
     """REQ-039: a governed read of the table is a derived table of its served columns. The
     outermost column reads the derived table's bare column, and is the instant all the same."""
-    from provisa.transpiler.transpile import rewrite_instants_for_trino
 
     columns = {("src", "shop", "orders"): {"placed_at"}}
     sql = (
         'SELECT "id", "placed_at" FROM (SELECT "orders"."id" AS "id", '
         '"orders"."placed_at" AS "placed_at" FROM "src"."shop"."orders" AS "orders") AS "orders"'
     )
-    assert rewrite_instants_for_trino(sql, columns) == (
+    assert _zoned(sql, columns) == (
         'SELECT "id", WITH_TIMEZONE("placed_at", \'UTC\') AS placed_at FROM (SELECT '
         '"orders"."id" AS "id", "orders"."placed_at" AS "placed_at" FROM "src"."shop"."orders" '
         'AS "orders") AS "orders"'

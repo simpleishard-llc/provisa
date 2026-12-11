@@ -19,6 +19,7 @@ link rows of the mentions, and the found edges aggregated from them."""
 from __future__ import annotations
 
 import pytest
+from sqlglot import exp
 
 from provisa.entities.build import LINK_COLUMNS
 from provisa.entities.text import patterns as pl
@@ -276,7 +277,7 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
         [(note, [Mention(_WIDGET, "Widget Pro", 1.0), Mention(_EMAIL, "customer email", 0.9)])],
         now="2026-12-01 00:00:00",
     )
-    assert [r[:12] for r in rows] == [
+    assert [r[:14] for r in rows] == [
         (
             "text:entity:product",
             "k-widget",
@@ -290,6 +291,8 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
             None,
             1.0,
             "mention",
+            "mention",
+            None,
         ),
         (
             SCHEMA_MENTION,
@@ -304,14 +307,22 @@ def test_mentions_become_link_rows_keyed_by_kind_with_the_text_as_the_raw_value(
             None,
             0.9,
             "mention",
+            "mention",
+            None,
         ),
     ]
     assert all(len(r) == len(LINK_COLUMNS) for r in rows)
-    statements = store_statements('"s"."l"', target, rows)
-    assert statements[1] == (
+    trees = store_statements(exp.table_("l", db="s", quoted=True), target, rows)
+    statements = [t.sql(dialect="postgres") for t in trees]
+    # REQ-2281 (amended 2026-12-04): a standing link table gains the rung columns.
+    assert statements[1:3] == [
+        'ALTER TABLE "s"."l" ADD COLUMN IF NOT EXISTS rung TEXT',
+        'ALTER TABLE "s"."l" ADD COLUMN IF NOT EXISTS rung_key_space TEXT',
+    ]
+    assert statements[3] == (
         "DELETE FROM \"s\".\"l\" WHERE source_ref = 't1.body' AND entity LIKE 'text:%'"
     )
-    assert statements[2].startswith('INSERT INTO "s"."l" (entity, hub_key, source_ref')
+    assert statements[4].startswith('INSERT INTO "s"."l" (entity, hub_key, source_ref')
 
 
 def test_an_excluded_link_is_never_written():

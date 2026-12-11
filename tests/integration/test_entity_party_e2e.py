@@ -23,10 +23,10 @@ When the hub and edges are built:
   score than the GLEIF record's identifier;
 * the hub row's display name is the canonical source's, with that reason, and its reference
   identifier the GLEIF LEI; no key column is a value of the hub;
-* the registered relationship ``customers.sub`` -> ``customers.id``, an association (amended
-  2026-12-01: edges follow from the relationship kind, REQ-2371) whose one type relates a party
-  to itself, waits in the entity relationship review for its direction; accepted as
-  ``SUBSIDIARY_OF``, it resolves its end through the customer row its key locates;
+* the registered relationship ``customers.sub`` -> ``customers.id``, hierarchical (REQ-2371),
+  states edges under the PART_OF term edge from party to itself (a hierarchy within one concept)
+  that a steward confirms with the alias ``SUBSIDIARY_OF`` (REQ-2281 rules 2 and 3, amended
+  2026-12-03), and resolves its end through the customer row its key locates;
 * Google ``SUBSIDIARY_OF`` Alphabet is walked starting from the GLEIF side: from Google's LEI,
   through its link to its hub row, along the CRM domain's edge to Alphabet's hub row, and through
   its link to Alphabet's LEI, at the product of the scores.
@@ -112,6 +112,9 @@ def _model() -> dict:
                 "source_column": "sub",
                 "target_column": "id",
                 "cardinality": "many-to-one",
+                "alias": "subsidiary_of",
+                "relation_kind": "hierarchical",
+                "relation_kind_confirmed": True,
             }
         ],
     }
@@ -192,8 +195,8 @@ def _sql(boot, statement: str) -> list[dict]:
 @pytest.fixture(scope="module")
 def party(server):
     """Entity party, made from its term with its three groundings' roles confirmed and GLEIF's
-    legal name canonical; type SUBSIDIARY_OF on the list; the customers' sub relationship
-    declared to state it; hubs and edges built."""
+    legal name canonical; the customers' sub relationship, hierarchical, under the confirmed
+    PART_OF term edge party -> party aliased SUBSIDIARY_OF; hubs and edges built."""
     term = _steward(
         server,
         "POST",
@@ -212,34 +215,36 @@ def party(server):
         },
         {"table_id": tables["gleif"], "column_name": "legal_name", "role": "name"},
     ]
-    # gleif.lei is a key column: refs/move is blocked (REQ-2141, KeyColumnDerived).
-    # Move only the non-key columns to the party term.
-    for source in sources:
-        if source["table_id"] == tables["gleif"] and source["column_name"] == "lei":
-            continue
-        moved = _steward(
+    # Each source column is a key (gleif.lei) or an identifier (the names) of its table and
+    # follows its table's Class term, never moved by hand (REQ-2141, amended 2026-12-07). Each
+    # Class is made a kind of party, so kind_of_closure(party) reaches their refs.
+    all_terms = _steward(server, "GET", "/admin/glossary/terms")
+    for class_name in ("customer", "gleif"):
+        [cls] = [t for t in all_terms if t["name"] == class_name]
+        _steward(
             server,
             "POST",
-            "/admin/glossary/refs/move",
-            {
-                "table_id": source["table_id"],
-                "column_name": source["column_name"],
-                "to_term_id": term["id"],
-            },
+            f"/admin/glossary/terms/{cls['id']}/edges",
+            {"to_term_id": term["id"], "rel_type": "KIND_OF"},
         )
-        assert moved["ok"] is True and "requested" not in moved, moved
-    # gleif.lei sits on the gleif class term (auto-derived, REQ-2141).  Add a KIND_OF edge so
-    # kind_of_closure(party) reaches gleif's class term and includes gleif.lei as a grounding.
-    all_terms = _steward(server, "GET", "/admin/glossary/terms")
-    [gleif_class] = [t for t in all_terms if t["name"] == "gleif"]
+    # REQ-2281 rules 2 and 3: the steward confirms the PART_OF term edge within party, the child
+    # (the subsidiary) to the parent, with its alias.
     _steward(
         server,
         "POST",
-        f"/admin/glossary/terms/{gleif_class['id']}/edges",
-        {"to_term_id": term["id"], "rel_type": "KIND_OF"},
+        f"/admin/glossary/terms/{term['id']}/edges",
+        {"to_term_id": term["id"], "rel_type": "PART_OF", "alias": "SUBSIDIARY_OF"},
     )
     listed = _steward(server, "GET", f"/admin/entities/terms/{term['id']}/groundings")
-    assert listed["entity"] is None and len(listed["groundings"]) == 3, listed
+    # The Classes' refs: each table's key and name, and the customers' sub, a foreign key.
+    assert listed["entity"] is None, listed
+    assert sorted((g["table_name"], g["column_name"]) for g in listed["groundings"]) == [
+        ("customers", "id"),
+        ("customers", "name"),
+        ("customers", "sub"),
+        ("gleif", "legal_name"),
+        ("gleif", "lei"),
+    ], listed
     created = _steward(
         server, "POST", "/admin/entities", {"term_id": term["id"], "sources": sources}
     )
@@ -251,27 +256,7 @@ def party(server):
         {"canonical": [{"table_id": tables["gleif"], "column_name": "legal_name"}]},
     )
     assert _steward(server, "POST", "/admin/entities/party/refresh")["scan"]["state"] == "built"
-    assert _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/types",
-        {
-            "name": "SUBSIDIARY_OF",
-            "from_entity": "party",
-            "to_entity": "party",
-            "inverse_name": "PARENT_COMPANY_OF",
-        },
-    ) == {"name": "SUBSIDIARY_OF"}
-    review = _steward(server, "GET", "/admin/entity-graph/review")
-    [waiting] = [i for i in review["items"] if i["relationship_id"] == "customers-sub"]
-    assert waiting["options"] == ["SUBSIDIARY_OF", "PARENT_COMPANY_OF"], waiting
-    accepted = _steward(
-        server,
-        "POST",
-        "/admin/entity-graph/review/accept",
-        {"choices": {"customers-sub": "SUBSIDIARY_OF"}},
-    )
-    assert accepted["scan"]["state"] == "built", accepted
+    assert _steward(server, "POST", "/admin/entity-graph/refresh")["scan"]["state"] == "built"
     return server
 
 

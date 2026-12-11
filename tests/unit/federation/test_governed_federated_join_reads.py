@@ -31,10 +31,23 @@ import sqlglot
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_rewrite import propagate_literal_join_predicates
-from provisa.federation.clickhouse_http_scan import ClickHouseRelation, rewrite
+from provisa.compiler import sql_rewrite
+from provisa.federation.clickhouse_http_scan import ClickHouseRelation
+from tests.sql_text import clickhouse_rewrite as rewrite
 from provisa.federation.replica_address import ReplicaRoutes
 from tests.role_state import RoleState
+
+
+def propagate_literal_join_predicates(
+    sql, dialect, eligible, column_types=None, *, allow_params=False
+):
+    """The statement read, carried on its tree (REQ-913), written back when it changed."""
+    tree = sqlglot.parse_one(sql, read=dialect)
+    changed = sql_rewrite.propagate_literal_join_predicates(
+        tree, eligible, column_types, allow_params=allow_params
+    )
+    return tree.sql(dialect=dialect) if changed else sql
+
 
 pytestmark = pytest.mark.asyncio
 

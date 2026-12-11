@@ -206,7 +206,8 @@ def _rebuild(monkeypatch, roles: list[dict]) -> None:
 def _governed_read_as_the_meta_role(state) -> str:
     """One governed statement of a request acting as the meta-role, as the pipeline governs it:
     the role's surface, its role entry, and the masking rules the state holds NOW."""
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
     from provisa.security.rights import require_role
     from tests.unit.test_empty_domain_access_reaches_nothing import _tables
 

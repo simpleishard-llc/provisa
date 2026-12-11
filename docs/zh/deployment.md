@@ -10,6 +10,7 @@ Provisa 支持六种部署路径。请根据受众和运维场景进行选择：
 | **macOS 安装程序** | `Provisa-<version>-macOS.dmg` | 开发者工作站、评估 |
 | **Windows 安装程序** | `Provisa-<version>-windows-x64.exe` | 开发者工作站、评估 |
 | **Linux AppImage** | `Provisa.AppImage` | 本地服务器、云虚拟机、气隙环境 |
+| **带 Trino 的 Linux 主机** | [`scripts/install-host.sh`](install-host.md) | 您已在运行的虚拟机或裸机服务器，以 Trino 作为引擎 |
 | **云虚拟机（AWS）** | `terraform/deploy.sh` | 带负载均衡器的多节点云部署 |
 | **Kubernetes** | `helm/provisa/` | 已在运行 K8s 的团队 |
 
@@ -28,6 +29,20 @@ Provisa 支持六种部署路径。请根据受众和运维场景进行选择：
 **AppImage 路径：** 从 [GitHub 发布页面](https://github.com/provisa/provisa/releases)下载，并复制到目标机器。AppImage 把每个组件镜像以 tarball 形式打包在 squashfs 文件系统中，大多数镜像仓库扫描器无法就地检查。请向您的 Provisa 客户团队索取组件镜像的摘要，以便自行用扫描器核对。
 
 **Terraform 路径：** 在运行 `terraform/deploy.sh` 之前，先把 AppImage 上传到 S3。EC2 节点会在启动时通过其 IAM 角色下载它，所以它们需要能出站访问 S3，可以直连，也可以通过 VPC 网关端点。扫描策略与 AppImage 路径相同。
+
+**DuckDB 扩展和连接器包。** 每个安装程序的工作方式都相同：它保持小巧，并由一条暂存命令 `python -m provisa.runtime_deps.stage_assets [home]` 把 DuckDB 扩展和连接器包（文件、SharePoint、Salesforce、ServiceNow、Jira、CloudOps、Splunk、GovData）放到已安装应用之外的本地目录中。它在安装时或首次启动时运行一次，适用于 macOS、Windows、Linux 和 `pip` 安装；容器镜像在构建时已把这些资源放在其中。DuckDB 和连接器在运行时从不下载任何东西：缺失的扩展或包会失败，并指明它和这条命令。
+
+这些资源来自企业 Artifactory 代理通常提供的软件包仓库。核心 DuckDB 扩展是 PyPI 上的 `duckdb-extension-*` 项目，社区扩展是 `provisa-duckdb-ext` 的版本部分，通过 `pip download` 从 pip 所配置的索引（`pip.conf`、`PIP_INDEX_URL`）获取。连接器包是 Maven 制品（`io.simpleishard:pgwire-<connector>-<platform>`，以及它们共有的 `pgwire-shared-<platform>` 文件），从 `PROVISA_MAVEN_REPOSITORY` 获取，否则从 `~/.m2/settings.xml` 中 `central` 的镜像获取，再否则从 Maven Central 获取。
+
+`python -m provisa.federation.duckdb_extensions` 和 `python -m provisa.runtime_deps.pgwire_bundles` 会检查安装并指明缺失的任何内容。由[自定义连接器](sources.md#custom-connectors)声明的扩展不会被暂存；请自行把它放进 `PROVISA_DUCKDB_EXT_DIR`。MotherDuck 数据源需要其服务可达：扩展在加载时会向 `api.motherduck.com` 询问它的构建。
+
+**气隙站点。** 在一台具有相同操作系统和架构、能访问软件包仓库、并带有相同 Provisa 版本的机器上，一次性填充这些目录：
+
+```bash
+python -m provisa.runtime_deps.stage_assets ./provisa-assets
+```
+
+把它所填充的两个目录（`duckdb-ext` 和 `runtime-deps`）复制到目标上对应的目录（原生安装为 `~/.provisa/`，其他情况为 `PROVISA_DUCKDB_EXT_DIR` 和 `PROVISA_RUNTIME_DEPS_CACHE`），保持它们的布局。已填充的目录会被直接使用，不会获取任何东西。
 
 **Helm / Kubernetes 路径：** 把各个镜像推送到集群能访问的镜像仓库。这条路径与基于镜像仓库的扫描（Prisma Cloud、Aqua、Trivy、AWS Inspector）最契合，因为镜像本来就是扫描器理解的对象。对于隔离集群，把镜像同步到内部镜像仓库，并在 `values.yaml` 中覆盖引用。
 
@@ -77,6 +92,16 @@ UI:      http://localhost:3000
 `--reset-volumes` —— 在启动前运行 `docker compose down -v`，销毁所有 Docker 卷（PostgreSQL 数据、MinIO 对象、Redis 状态等）。当您需要完全干净的环境时使用，例如开发过程中发生架构变更之后，或者 Docker 崩溃导致卷损坏时。**所有数据都会丢失。**
 
 `--observability` —— 添加完整的追踪和指标插桩。下载 OpenTelemetry Java agent 并修补 Trino 的 `jvm.config` 以加载它，为 Provisa 后端插入 OTLP 导出，并启动 OTel collector、Prometheus、Tempo 和 Grafana（`http://localhost:3100`）。对 `jvm.config` 的修补会在 Ctrl+C 时自动还原。
+
+### 源码检出上的 DuckDB 扩展 {: #duckdb-extensions-on-a-source-checkout }
+
+Provisa 在运行时从不下载 DuckDB 扩展。它只加载已经暂存的内容，缺失的扩展会失败，并指明该扩展和这一步骤。在源码检出上，请在联网的机器上运行一次（DuckDB 版本变更后再运行一次）：
+
+```bash
+python scripts/stage_duckdb_extensions.py
+```
+
+它把每个扩展从 DuckDB 自己的仓库安装到它的每用户目录，或者在设置了 `PROVISA_DUCKDB_EXT_DIR` 时安装到该目录，然后加载每个扩展加以确认。安装版则改用 `python -m provisa.runtime_deps.stage_assets`。
 
 ### 手动步骤（仅后端，无 UI） {: #manual-steps-backend-only-no-ui }
 
@@ -153,6 +178,8 @@ docker compose -f docker-compose.core.yml -f docker-compose.app.yml up -d
 对于流向 Trino/Iceberg 的高容量遥测，请改用 `otlp2parquet`：它将 parquet 写入对象存储而不经过 Trino，并由一个定时的 Trino 压缩任务将原始文件滚动合并进活动的 Iceberg 表。若希望用单一引擎同时处理高速率摄取和压缩，优先选择 ClickHouse。
 
 将应用和 Trino 的 OTLP 导出器（`OTEL_EXPORTER_OTLP_ENDPOINT`）指向 `otlp2sql` 端点，并将 ops 域注册到相同的 `PROVISA_OPS_DB_URL`，使其读取接收器所写入的数据。
+
+如果还想把遥测发送到 Datadog、Honeycomb、Grafana Cloud 或其他提供方而不丢失追踪表，请参见[把遥测发送到您自己的提供方](configuration.md#sending-telemetry-to-your-own-provider)。
 
 ---
 
@@ -281,7 +308,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
 4. 设置向导会询问：
    - **角色** → 选择 `primary`
    - **RAM 预算**、**主机名**、**API 端口** → 与单节点相同的方式回答
-5. 设置完成后，记下这台机器的**私有 IP**。从节点需要它，也需要主节点生成的存储凭据：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。通过安全渠道将该文件复制到每个从节点
+5. 设置完成后，记下这台机器的**私有 IP**。从节点需要它，也需要主节点生成的存储凭据：`~/.provisa/store-credentials.env`（`PROVISA_PG_PASSWORD`, `PROVISA_SOURCE_PG_PASSWORD`, `PROVISA_REDIS_PASSWORD`, `PROVISA_MINIO_ROOT_PASSWORD`, `PROVISA_GRAFANA_ADMIN_PASSWORD`, `PROVISA_TRINO_SHARED_SECRET`）。通过安全渠道将该文件复制到每个从节点
 6. 向导会打印一个 nginx upstream 配置块，请保存它，用于负载均衡器配置
 7. 验证：
 
@@ -398,7 +425,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
    - 命名 profile：`export AWS_PROFILE=my-profile`
    - 活动的 SSO 会话：`aws sso login`
 
-4.（可选）如果需要 SSH 访问节点，请在目标区域创建 EC2 密钥对并记下密钥对名称
+4. （可选）如果您需要对节点进行 SSH 访问，请在目标区域创建一个 EC2 密钥对，并记下密钥对名称
 
 5. 运行部署包装脚本：
 
@@ -419,7 +446,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
    secondary_ips     = ["10.0.x.x", ...]
    ```
 
-9.（可选）将 DNS 记录指向 ALB 和 NLB 的 DNS 名称
+9. （可选）把 DNS 记录指向 ALB 和 NLB 的 DNS 名称
 
 10. 验证：
 
@@ -477,7 +504,7 @@ Provisa 镜像在打包时构建，从不包含 Python 源代码。
 
 ### 密钥 {: #secrets }
 
-捆绑存储（PostgreSQL、Redis、MinIO、Grafana 管理员）的密码以及 Trino 集群的共享密钥由 Terraform（`random_password`）生成并交给每个节点，节点将其保存在 systemd 环境文件中，权限为 600。它们保存在 Terraform 状态中，因此应像保护密码本身一样保护该状态。不使用 Terraform 时，每个节点的启动器会将它们生成到 `~/.provisa/store-credentials.env`。其余凭据由 AppImage 在首次启动时生成，并写入每个节点上的 `~/.provisa/config.yaml`。生产环境中，部署完成后从主节点获取管理员令牌：
+捆绑存储（PostgreSQL 的两个登录、Redis、MinIO、Grafana 管理员）的密码以及 Trino 集群的共享密钥由 Terraform（`random_password`）生成并交给每个节点，节点将其保存在 systemd 环境文件中，权限为 600。它们保存在 Terraform 状态中，因此应像保护密码本身一样保护该状态。不使用 Terraform 时，每个节点的启动器会将它们生成到 `~/.provisa/store-credentials.env`。PostgreSQL 有一个控制平面登录和一个数据源登录。控制平面以 `provisa` 登录，使用 `PROVISA_PG_PASSWORD`。随附的 PostgreSQL 数据源（`pet-store-pg`）以 `provisa_source` 登录，使用 `PROVISA_SOURCE_PG_PASSWORD`，每次启动都会将其设置到该登录上，因此更改后的值在下次启动时生效。其余凭据由 AppImage 在首次启动时生成，并写入每个节点上的 `~/.provisa/config.yaml`。生产环境中，部署完成后从主节点获取管理员令牌：
 
 ```bash
 ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
@@ -520,7 +547,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
 3. 安装前需决定：
    - **PostgreSQL** —— 集群内（`postgresql.enabled: true`）还是外部托管（`postgresql.host`）？生产环境建议使用外部
    - **Redis** —— 集群内还是外部（`redis.host`）？
-   - **存储凭据** —— 创建 `credentials.existingSecret` 所指定的 Secret，包含键 `pg-password`、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。chart 自身不设置任何密码，缺少该 Secret 则无法渲染
+   - **存储凭据** —— 创建 `credentials.existingSecret` 所指定的 Secret，包含键 `pg-password`、`source-pg-password`（`provisa_source` 的密码，chart 的 PostgreSQL 数据源以该登录身份登录）、`redis-password`、`minio-access-key`、`minio-secret-key`、`grafana-admin-password` 和 `trino-shared-secret`。chart 自身不设置任何密码，缺少该 Secret 则无法渲染
    - **TLS** —— 默认开启（`tls.enabled: true`）：创建 `tls.secretName` 所指定的 `kubernetes.io/tls` Secret，或设置 `tls.enabled: false`
    - **MinIO / S3** —— 集群内 MinIO 还是原生 S3？在 AWS 上，建议使用带 IAM 角色的 S3
    - **密钥** —— 评估阶段可通过 `--set` 传入；生产环境请使用 External Secrets 或 Vault Agent
@@ -563,9 +590,9 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
    `auth`。
 
    Trino 协调器在每个组织自己的资源组 `global.tenant-<org>` 中运行该组织的语句，
-   资源组来自 chart 提供的资源组文件。经由
-   Arrow Flight 代理的语句共享一个组 `global.flight`：代理会打开自己的 Trino 连接，
-   无法携带组织。
+   资源组来自 chart 提供的资源组文件。Provisa 的语句经由
+   Arrow Flight 代理到达 Trino，并携带它们的组织，因此它们也在该组运行。发送到
+   代理而不带该上下文的语句（来自 Provisa 之外的客户端）在 `global.flight` 中运行。
 
    如使用内部镜像仓库，添加镜像覆盖：
 
@@ -589,7 +616,7 @@ ssh ubuntu@<primary-public-ip> cat ~/.provisa/config.yaml | grep admin_token
    curl http://localhost:8000/health
    ```
 
-7.（可选）为外部访问启用 ingress：设置 `ingress.enabled: true` 并配置您的 ingress controller
+8. （可选）为外部访问启用 ingress：设置 `ingress.enabled: true` 并配置您的 ingress 控制器
 
 ### 前置条件清单 {: #prerequisites-checklist_1 }
 
@@ -642,6 +669,14 @@ kubectl create configmap provisa-config \
   --namespace provisa --dry-run=client -o yaml | kubectl apply -f -
 kubectl rollout restart deployment/provisa --namespace provisa
 ```
+
+---
+
+## 进程模式与扩展 {: #process-modes-and-scaling }
+
+单个 Provisa 进程默认以 `every` 模式运行，同时提供查询和执行后台工作。要扩展查询吞吐量，请在负载均衡器后面以 `query` 模式运行额外的进程，并以 `coordinator` 模式运行一个或多个进程来处理后台工作。
+
+完整的拓扑、启动命令、Helm 配置和区域分配，参见[如何扩展](how-to-scale.md)。
 
 ---
 
@@ -831,7 +866,7 @@ Databricks 连接器从 `requests` 继承这一设置，所以无需 Databricks 
 | `TRINO_PORT` | `8080` | Trino 联邦查询引擎协调节点 HTTP 端口 |
 | `PROVISA_ENGINE` | `duckdb` | 活动联邦查询引擎键；覆盖已持久化的配置 |
 | `PROVISA_ENGINE_URL` | | 面向 URL 驱动引擎（Databricks、Snowflake、ClickHouse、BigQuery、Fabric、Synapse、SQLAlchemy）的连接 URL |
-| `PROVISA_MATERIALIZE_URL` | | 物化存储 URL 覆盖；默认使用引擎自身的存储 |
+| `PROVISA_MATERIALIZE_URL` | | 物化存储 URL 覆盖；默认使用引擎自身的存储；在 `pg` 上，必须指名引擎的数据库 |
 | `PROVISA_MSSQL_ODBC_DRIVER` | `ODBC Driver 18 for SQL Server` | Fabric / Synapse 的 ODBC 驱动名称 |
 | `GOOGLE_APPLICATION_CREDENTIALS` | | GCP 服务账号密钥 JSON 的路径（BigQuery） |
 | `GOOGLE_CLOUD_PROJECT` | | GCP 项目 ID（BigQuery；未设置时从服务账号推断） |
@@ -844,6 +879,7 @@ Databricks 连接器从 `requests` 继承这一设置，所以无需 Databricks 
 | `AZURE_CLIENT_ID` | | Azure AD 应用客户端 ID |
 | `AZURE_CLIENT_SECRET` | | Azure AD 应用客户端密钥 |
 | `REQUESTS_CA_BUNDLE` | | 自定义 CA bundle 路径（Databricks 连接器、开发 TLS 代理） |
+| `HF_ENDPOINT` | `https://huggingface.co` | 本地嵌入模型下载所用的 Hugging Face 中心；在没有存储值时设置 `embedding.hub_endpoint` |
 
 ---
 
@@ -876,4 +912,4 @@ git pull
 provisa import config.yaml
 ```
 
-另见：[环境](environments.md)讲解如何管理受治理模型的具名、模式隔离副本。
+另见：[环境](environments.md)讲解如何管理受治理模型的具名、模式隔离副本。[如何扩展](how-to-scale.md)介绍进程模式、查询节点和协调器。

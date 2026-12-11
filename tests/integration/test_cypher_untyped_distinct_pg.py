@@ -35,7 +35,7 @@ from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
-from provisa.transpiler.transpile import direct_physical, transpile
+from provisa.transpiler.transpile import transpile
 from tests.unit import test_cypher_untyped_distinct_pg as shapes
 
 pytestmark = [pytest.mark.integration]
@@ -93,7 +93,7 @@ def _sql(query: str, catalog: str) -> str:
     label_map = _label_map(catalog)
     ast, _, graph_vars = cypher_to_sql(parse_cypher(query), label_map, {})
     semantic = apply_graph_rewrites(ast, graph_vars, label_map).sql(dialect="postgres")
-    return direct_physical(transpile(semantic, "postgres", generated=True), "postgres")
+    return transpile(semantic, "postgres", generated=True, json_build_object=True)
 
 
 @pytest.mark.asyncio(loop_scope="session")

@@ -15,12 +15,14 @@ from __future__ import annotations
 import datetime
 
 import pytest
+from sqlalchemy import select
 
 from provisa.api.admin import glossary_router
 from provisa.core import glossary_findings
 from provisa.core.repositories import glossary as glossary_repo
-from provisa.core.schema_org import tag_assignments
-from tests.unit.test_glossary_class_grounding import _ground, _request, _surface
+from provisa.core.repositories import table as table_repo
+from provisa.core.schema_org import registered_tables, relationships, tag_assignments
+from tests.unit.test_glossary_class_grounding import _ground, _request, _surface, _tbl
 from tests.unit.gate_identity import serve_every_column
 
 
@@ -57,6 +59,8 @@ def test_the_registry_holds_one_finder_per_kind():
         "no_data",
         "approved_not_grounded",
         "path_pending",
+        "antonym_value",
+        "orphaned_value_ref",
     ]
 
 
@@ -74,7 +78,72 @@ async def test_unlinked_tables(control_plane, monkeypatch):
         await _ground(ids["party"], ids["accounts"])
         [finding] = (await _found("unlinked_tables"))[ids["party"]]
         assert finding["code"] == "glossary.finding.unlinked_tables"
-        assert finding["params"] == {"tables": "__derived__.s.accounts, __derived__.s.customers"}
+        # named as the UI names tables (domain.table), the ids beside them in the same order
+        assert finding["params"] == {
+            "tables": "sales.accounts, sales.customers",
+            "table_ids": f"{ids['accounts']}, {ids['customers']}",
+            # no relationship joins them: the one pair to declare, each end by its key
+            "relationships": [],
+            "pairs": [
+                {
+                    "source": "sales.accounts",
+                    "source_table_id": ids["accounts"],
+                    "source_column": "id",
+                    "target": "sales.customers",
+                    "target_table_id": ids["customers"],
+                    "target_column": "id",
+                }
+            ],
+        }
+
+
+@pytest.mark.asyncio
+async def test_unlinked_tables_names_each_relationship_it_needs(control_plane, monkeypatch):
+    """The finding carries what its fixes need: each relationship joining two of its tables that
+    is not the same entity, to mark, and a pair for each table those leave unjoined, to declare."""
+    async with _surface(control_plane, monkeypatch) as (db, ids, _notified):
+        async with db.acquire() as conn:
+            for name in ("contacts", "leads"):
+                await table_repo.upsert(conn, _tbl(name, keyed=True))
+                ids[name] = (
+                    await conn.execute_core(
+                        select(registered_tables.c.id).where(registered_tables.c.table_name == name)
+                    )
+                ).scalar_one()
+        for table in ("customers", "accounts", "contacts", "leads"):
+            await _ground(ids["party"], ids[table])
+        async with db.acquire() as conn:
+            for rel_id, source, target, same in (
+                ("accounts-to-customers", "accounts", "customers", False),
+                ("contacts-to-leads", "contacts", "leads", True),
+                ("customers-to-notes", "customers", "notes", False),  # not one of its tables
+            ):
+                await conn.execute_core(
+                    relationships.insert().values(
+                        id=rel_id,
+                        source_table_id=ids[source],
+                        target_table_id=ids[target],
+                        source_column="id",
+                        target_column="id",
+                        cardinality="many-to-one",
+                        relation_kind="lookup",
+                        same_entity=same,
+                    )
+                )
+        [finding] = (await _found("unlinked_tables"))[ids["party"]]
+        assert finding["params"]["relationships"] == ["accounts-to-customers"]
+        # accounts and customers (by the relationship to mark) and contacts and leads (same
+        # entity) are two groups: one pair joins them
+        assert finding["params"]["pairs"] == [
+            {
+                "source": "sales.accounts",
+                "source_table_id": ids["accounts"],
+                "source_column": "id",
+                "target": "sales.contacts",
+                "target_table_id": ids["contacts"],
+                "target_column": "id",
+            }
+        ]
 
 
 @pytest.mark.asyncio

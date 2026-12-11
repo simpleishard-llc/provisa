@@ -27,6 +27,7 @@ import {
 import { FieldGroup, FormField } from "../../components/form/FormLayout";
 import { serverMessage } from "../../i18n/serverMessage";
 import { SignInRefused, signInSource } from "../../lib/sourceSignIn";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 interface ConnectionForm {
   id: string;
@@ -52,7 +53,6 @@ export function QuickBooksFields<F extends ConnectionForm>({
 }: Props<F>) {
   const { t } = useTranslation();
   const [signingIn, setSigningIn] = useState(false);
-  const [signedIn, setSignedIn] = useState("");
   const [problem, setProblem] = useState("");
   // The app's client is the source's own: the sign-in needs it, and the source's name.
   const ready = Boolean(form.id.trim() && form.username.trim() && form.password.trim());
@@ -70,7 +70,7 @@ export function QuickBooksFields<F extends ConnectionForm>({
       });
       // The company approved at Intuit is the one the source reads.
       setForm({ ...form, database: done.account });
-      setSignedIn(done.account);
+      notifySuccess(t("sourceFormFieldsExtended.qbSignedIn", { realm: done.account }));
     } catch (err) {
       setProblem(
         serverMessage(
@@ -176,13 +176,6 @@ export function QuickBooksFields<F extends ConnectionForm>({
           {t("sourceFormFieldsExtended.qbSignIn")}
         </Button>
       </FieldGroup>
-      {signedIn && (
-        <FormField size="full">
-          <Alert color="green" variant="light" py={4} px="sm" data-testid="quickbooks-signed-in">
-            {t("sourceFormFieldsExtended.qbSignedIn", { realm: signedIn })}
-          </Alert>
-        </FormField>
-      )}
       {problem && (
         <FormField size="full">
           <Alert color="red" variant="light" data-testid="quickbooks-sign-in-problem">

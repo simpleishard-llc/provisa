@@ -12,7 +12,7 @@
 // the Sources form, the Register Table form, and the SQL page's results grid.
 
 import type { Locator } from "@playwright/test";
-import { withBody } from "./response-body";
+import { answersTo } from "./response-body";
 import { BACKEND_URL, expect, type Page } from "./coverage";
 import { retireSourceTables, type AdminGql } from "./retire-source-tables";
 
@@ -334,6 +334,9 @@ export async function pickTable(page: Page, table: string) {
   const field = tablesField(page);
   await expect(field).toBeEnabled({ timeout: 120000 });
   await field.click();
+  // REQ-2367: the list shows at most 100 options and says how many more match; a source with more
+  // tables (Prometheus serves a few hundred metrics) lists `table` only once typing narrows it.
+  await field.fill(table);
   const option = tableOption(page, table);
   const onItsOwn = page.getByTestId(`option-action-${table}`);
   // Read: it can be picked, or it carries its own Register.
@@ -806,20 +809,23 @@ export async function runSqlOnPage(
   // govdata source landed while its connector was still answering the engine's first catalog
   // query, and a single run left the page on that message with no grid to wait for.
   const deadline = Date.now() + SOURCE_SERVING_BUDGET_MS;
-  for (;;) {
-    const runResp = withBody(
-      page.waitForResponse((r) => r.url().endsWith("/data/sql") && r.request().method() === "POST"),
-    );
-    await page.getByTestId("sql-run").click();
-    const { response: resp, text } = await runResp;
-    expect(resp.ok(), text).toBeTruthy();
-    const starting = sourceStarting(text);
-    if (starting === undefined) break;
-    if (Date.now() >= deadline) {
-      throw new Error(`still starting after ${SOURCE_SERVING_BUDGET_MS} ms: ${starting}`);
+  const answers = await answersTo(page, "/data/sql");
+  try {
+    for (;;) {
+      const runResp = answers.next();
+      await page.getByTestId("sql-run").click();
+      const { ok, text } = await runResp;
+      expect(ok, text).toBeTruthy();
+      const starting = sourceStarting(text);
+      if (starting === undefined) break;
+      if (Date.now() >= deadline) {
+        throw new Error(`still starting after ${SOURCE_SERVING_BUDGET_MS} ms: ${starting}`);
+      }
+      // The handler's own Retry-After (provisa/api/app.py _source_starting_handler).
+      await page.waitForTimeout(SOURCE_STARTING_RETRY_AFTER_MS);
     }
-    // The handler's own Retry-After (provisa/api/app.py _source_starting_handler).
-    await page.waitForTimeout(SOURCE_STARTING_RETRY_AFTER_MS);
+  } finally {
+    await answers.stop();
   }
   // The first query on a materialize-only source lands it first; allow for that. A statement that
   // matched nothing is answered too, with no grid: a caller polling for rows asks again. A

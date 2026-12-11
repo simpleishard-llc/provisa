@@ -54,6 +54,10 @@ dependencies = [
     "adbc-driver-manager",
     "adbc-driver-postgresql",  # REQ-1220: Arrow-native zero-copy ADBC transport for the pg engine
     "httpx",
+    # The publicly trusted certificate authorities a code source's fetch trusts beside a
+    # registry's own CA (provisa/codesource/install.py, builds.py). Imported directly, so declared
+    # rather than left to httpx's transitive pull. MPL-2.0, used unmodified.
+    "certifi>=2026.10.19",
     # REQ-1993: uv makes a Python code source's virtual environment from the interpreter Provisa
     # runs on and installs its lockfile; its PyPI wheel carries the binary, so a pip-installed
     # Provisa fetches no uv release from GitHub (docs/arch/fetch-sources.md).
@@ -144,7 +148,10 @@ dependencies = [
     # REQ-052/REQ-1882: the PostgreSQL DIRECT source driver — psycopg 3's extended protocol gives
     # per-connection server-side prepared statements (prepare_threshold) that psycopg2 lacks, and
     # psycopg_pool is its thread-safe shared pool.
-    "psycopg[binary]",
+    # Pinned to the tested minor: provisa/core/database.py (_scope_transactions, REQ-828) sets the
+    # private Connection._begin_statement and calls _get_tx_start_command(). Recheck both, and
+    # tests/unit/test_pgbouncer_search_path.py, before widening this pin.
+    "psycopg[binary]>=3.3,<3.4",
     "psycopg-pool",
     "sqlalchemy-redshift",  # REQ-1730: redshift+psycopg2 dialect — generic-RDB land driver
     "pyathena",  # REQ-1981: Amazon Athena source, through its own API (over boto3)
@@ -521,6 +528,7 @@ markers = [
     "requires_sap_sandbox: requires the SAP Business Accelerator Hub sandbox's API key (PROVISA_SAP_SANDBOX_API_KEY); read only, runs in the warehouse lane",
     "requires_quickbooks: requires a live QuickBooks Online sandbox company (QUICKBOOKS_* env); no self-provision",
     "requires_shopify: requires a live Shopify store (SHOPIFY_* env); no self-provision",
+    "requires_purview: reaches the real Microsoft Purview service; in no CI lane, not tested against the real service (REQ-2119, maintainer 2026-12-10)",
     "requires_splunk: requires Splunk service (docker compose up splunk)",
     "requires_airport: requires the airport-go Flight shim (docker compose up airport-shim)",
     "requires_pinot: requires Pinot service (docker compose up pinot)",
@@ -627,6 +635,33 @@ name = "the graph back end imports no front end"
 type = "forbidden"
 source_modules = ["provisa.gql"]
 forbidden_modules = ["provisa.cypher", "provisa.sparql_query"]
+
+# REQ-532: the PostgreSQL catalog core is read by Provisa's catalog and by a code host's, and a
+# built code-host image carries it: it imports nothing of the control plane, the query path or
+# either host (tests/unit/test_pgcatalog_core.py also holds it to the standard library and sqlglot).
+[[tool.importlinter.contracts]]
+name = "the PostgreSQL catalog core imports no control plane and no host"
+type = "forbidden"
+source_modules = ["provisa.pgcatalog_core"]
+forbidden_modules = [
+    "provisa.api",
+    "provisa.auth",
+    "provisa.cache",
+    "provisa.codehost",
+    "provisa.codesource",
+    "provisa.compiler",
+    "provisa.control_plane",
+    "provisa.core",
+    "provisa.cypher",
+    "provisa.executor",
+    "provisa.federation",
+    "provisa.mv",
+    "provisa.pgwire",
+    "provisa.scheduler",
+    "provisa.security",
+    "provisa.storage",
+    "provisa.transpiler",
+]
 
 [tool.ruff]
 target-version = "py312"

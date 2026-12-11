@@ -129,7 +129,8 @@ def test_description_like_columns_suggest_an_attribute_never_a_name():
 
 
 @pytest.mark.asyncio
-async def test_a_description_folds_onto_the_class_term_as_an_attribute(control_plane):
+async def test_a_description_folds_onto_the_class_term_with_no_role(control_plane):
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): no grounding is an attribute.
     async with _conn(control_plane) as conn:
         table_id = await _table(
             conn,
@@ -147,7 +148,7 @@ async def test_a_description_folds_onto_the_class_term_as_an_attribute(control_p
     assert "animal breed description" not in names
     assert "animal breed notes" not in names
     for column in ("description", "notes"):
-        assert suggested[column]["role"] == "attribute", column
+        assert suggested[column] is None, column
 
 
 # -- key inference (REQ-2141 amended 2026-12-02) --------------------------------------------------

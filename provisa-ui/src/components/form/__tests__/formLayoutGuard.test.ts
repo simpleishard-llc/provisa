@@ -71,6 +71,8 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "components/graph/GraphSidebar.tsx": "renaming a favourite in place in the sidebar list",
   "components/EditorTabStrip.tsx": "renaming an editor tab in place in the tab strip",
   "components/provisa-graph/GraphOptionsBar.tsx": "a graph's options row above its canvas",
+  "components/provisa-graph/ParameterizedToggle.tsx":
+    "the Include parameterized tables tick in a graph's control row, applied on its click",
   "components/sql-modeling/JoinCanvas.tsx": "a join picker on the modeling canvas",
   "components/SqlModelingModal.tsx": "the toolbar of the modeling workbench",
   "pages/sql/ColumnFilterMenu.tsx": "the filter popover of a result column",
@@ -89,7 +91,6 @@ const NOT_A_FORM: Readonly<Record<string, string>> = {
   "pages/McpExplorePage.tsx": "the address bar of the MCP explorer",
   "pages/LineagePage.tsx": "the role filter above the lineage graph",
   "pages/DataProductsPage.tsx": "the To review filter tick above the list of data products",
-  "pages/context/GlossaryPage.tsx": "the domain filter in the Glossary's page header",
   "pages/library/LibraryPage.tsx": "the Reviews due filter tick above the list of documents",
   "plugins/provisa-tools.tsx": "controls of the GraphiQL tools plugin",
   "pages/tables/ProfileChecksBar.tsx": "the action bar above the profile results",
@@ -115,7 +116,7 @@ const IN_PLACE_EDIT: Readonly<Record<string, string>> = {
   "components/ChatPanel.tsx":
     "Polly's composer and the answer boxes of a question it asks, in the conversation itself",
   "components/admin/GlossaryRelationships.tsx":
-    "a term's relationship picked in the row that adds it, in the term's detail",
+    "a term's relationship picked in the row that adds it, and a relationship's alias typed in its row, in the term's detail",
   "components/admin/GlossaryTab.tsx":
     "a term's name, definition and export tick each saved in place in its detail; the list's filter ticks",
   "components/TagControl.tsx":

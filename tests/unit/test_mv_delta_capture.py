@@ -18,7 +18,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 from sqlalchemy import insert, select
 from provisa.core.schema_org import materialized_views as MVT
 from provisa.core.schema_org import mv_delta_ledger as LEDGER
@@ -200,7 +200,7 @@ async def test_reconstruct_unknown_version_fails_loud(store):
 # ---- refresh_mv wiring ---------------------------------------------------------------------------
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Drives refresh_mv without a real engine: COUNT probes, a target that starts absent then holds
     ``curr`` rows, and SELECT * returning the staged snapshot for the delta diff."""
 
@@ -215,13 +215,14 @@ class _FakeEngine:
     # The engine seam names its SQL dialect; refresh resolves a view's settings in it.
     dialect = "duckdb"
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         s = sql.strip()
         if s.startswith("CREATE SCHEMA"):

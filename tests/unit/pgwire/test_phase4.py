@@ -35,10 +35,11 @@ import asyncpg
 import pytest
 import pytest_asyncio
 
-from provisa.pgwire.catalog_pg17_procs import DESCRIPTIONS, PROCS, SYSTEM_INDEXES
+from provisa.pgcatalog_core.pg17_procs import DESCRIPTIONS, PROCS, SYSTEM_INDEXES
 
 from provisa.pgwire.catalog import answer, classify
 from provisa.pgwire.catalog_populate import _build_catalog_db
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _free_port() -> int:
@@ -303,8 +304,10 @@ def test_pg_table_is_visible_executes_true():
     ctx = _make_ctx_with_tables()
     state = _make_state(ctx)
     result = answer(
-        "SELECT n.nspname, pg_table_is_visible(c.oid) FROM pg_catalog.pg_class c "
-        "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace",
+        ClientStatement(
+            "SELECT n.nspname, pg_table_is_visible(c.oid) FROM pg_catalog.pg_class c "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace"
+        ),
         "alice",
         state,
     )
@@ -320,7 +323,9 @@ def test_pg_table_is_visible_executes_true():
 def test_pg_has_role_executes_true():
     state = _make_state()
     result = answer(
-        "SELECT pg_has_role(r.rolname, r.rolname, 'USAGE') FROM pg_catalog.pg_roles r",
+        ClientStatement(
+            "SELECT pg_has_role(r.rolname, r.rolname, 'USAGE') FROM pg_catalog.pg_roles r"
+        ),
         "alice",
         state,
     )
@@ -332,7 +337,11 @@ def test_pg_has_role_executes_true():
 def test_pg_has_role_refuses_a_role_name_no_role_has():
     # As PostgreSQL 17 refuses it: "public" is no role.
     with pytest.raises(Exception, match='role "public" does not exist'):
-        answer("SELECT pg_has_role('pg_monitor', 'public', 'USAGE')", "alice", _make_state())
+        answer(
+            ClientStatement("SELECT pg_has_role('pg_monitor', 'public', 'USAGE')"),
+            "alice",
+            _make_state(),
+        )
 
 
 # ── pg_get_constraintdef() answers each constraint's definition ──────────────
@@ -343,7 +352,9 @@ def test_pg_get_constraintdef_answers_the_definition():
     ctx = _make_ctx_with_tables()  # dogs table has a PK constraint
     state = _make_state(ctx)
     result = answer(
-        "SELECT c.contype, pg_get_constraintdef(c.oid, true) FROM pg_catalog.pg_constraint c",
+        ClientStatement(
+            "SELECT c.contype, pg_get_constraintdef(c.oid, true) FROM pg_catalog.pg_constraint c"
+        ),
         "alice",
         state,
     )
@@ -359,7 +370,9 @@ def test_pg_get_indexdef_executes_null():
     ctx = _make_ctx_with_tables()  # dogs table has a PK → one pg_index row
     state = _make_state(ctx)
     result = answer(
-        "SELECT pg_get_indexdef(i.indexrelid, 0, false) FROM pg_catalog.pg_index i",
+        ClientStatement(
+            "SELECT pg_get_indexdef(i.indexrelid, 0, false) FROM pg_catalog.pg_index i"
+        ),
         "alice",
         state,
     )
@@ -373,26 +386,26 @@ def test_pg_get_indexdef_executes_null():
 
 
 def test_classify_current_setting_intercepted():
-    assert classify("SELECT current_setting('server_version')") == "INTERCEPT"
+    assert classify(ClientStatement("SELECT current_setting('server_version')")) == "INTERCEPT"
 
 
 def test_answer_current_setting_server_version():
     state = _make_state()
-    result = answer("SELECT current_setting('server_version')", "alice", state)
+    result = answer(ClientStatement("SELECT current_setting('server_version')"), "alice", state)
     assert len(result.rows) == 1
     assert "provisa" in str(result.rows[0][0]).lower()
 
 
 def test_answer_current_setting_timezone():
     state = _make_state()
-    result = answer("SELECT current_setting('timezone')", "alice", state)
+    result = answer(ClientStatement("SELECT current_setting('timezone')"), "alice", state)
     assert len(result.rows) == 1
     assert result.rows[0][0] == "UTC"
 
 
 def test_answer_current_setting_unknown_key_returns_empty_string():
     state = _make_state()
-    result = answer("SELECT current_setting('nonexistent_key')", "alice", state)
+    result = answer(ClientStatement("SELECT current_setting('nonexistent_key')"), "alice", state)
     assert len(result.rows) == 1
     assert result.rows[0][0] == ""
 
@@ -402,14 +415,14 @@ def test_answer_current_setting_unknown_key_returns_empty_string():
 
 def test_answer_information_schema_views():
     state = _make_state()
-    result = answer("SELECT * FROM information_schema.views", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM information_schema.views"), "alice", state)
     assert result.rows == []
     assert "table_name" in result.column_names
 
 
 def test_answer_pg_description():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_description", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_description"), "alice", state)
     # A model with no comment lists the descriptions of what PostgreSQL 17 ships alone.
     assert len(result.rows) == len(DESCRIPTIONS)
     assert "description" in result.column_names
@@ -417,7 +430,7 @@ def test_answer_pg_description():
 
 def test_answer_pg_index():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_index", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_index"), "alice", state)
     # A model with no key lists the indexes on PostgreSQL 17's catalogs alone.
     assert len(result.rows) == len(SYSTEM_INDEXES)
     assert "indexrelid" in result.column_names
@@ -425,7 +438,7 @@ def test_answer_pg_index():
 
 def test_answer_pg_proc():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_proc", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_proc"), "alice", state)
     # A model with no tracked function lists the functions PostgreSQL 17 ships alone.
     assert len(result.rows) == len(PROCS)
     assert "proname" in result.column_names
@@ -433,7 +446,7 @@ def test_answer_pg_proc():
 
 def test_answer_pg_auth_members():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_auth_members", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_auth_members"), "alice", state)
     # A model with no role hierarchy lists PostgreSQL 17's own memberships alone: pg_monitor's.
     assert sorted(result.rows) == [
         (10226, 3374, 3373, 10, False, True, True),
@@ -446,20 +459,22 @@ def test_answer_pg_auth_members():
 def test_answer_pg_tables_populated():
     ctx = _make_ctx_with_tables()
     state = _make_state(ctx)
-    result = answer("SELECT tablename FROM pg_catalog.pg_tables", "alice", state)
+    result = answer(ClientStatement("SELECT tablename FROM pg_catalog.pg_tables"), "alice", state)
     table_names = [r[0] for r in result.rows]
     assert "dogs" in table_names
 
 
 def test_answer_pg_stat_user_tables():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_stat_user_tables", "alice", state)
+    result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_stat_user_tables"), "alice", state)
     assert result.rows == []
 
 
 def test_answer_pg_statio_user_tables():
     state = _make_state()
-    result = answer("SELECT * FROM pg_catalog.pg_statio_user_tables", "alice", state)
+    result = answer(
+        ClientStatement("SELECT * FROM pg_catalog.pg_statio_user_tables"), "alice", state
+    )
     assert result.rows == []
 
 

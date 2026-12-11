@@ -116,9 +116,6 @@ TENANT_TABLES: dict[str, str] = {
     # REQ-2282: the build reads which tables and columns found text mentions name (each role's
     # rule on a link table hides the ones it cannot see); a rescan's new counts do not rebuild.
     "entity_text_edges": MODEL,
-    "entity_edge_types": MODEL,
-    "entity_relationship_edges": MODEL,
-    "entity_relationship_edge_log": MODEL,
     "entity_edge_exclusions": MODEL,
 }
 

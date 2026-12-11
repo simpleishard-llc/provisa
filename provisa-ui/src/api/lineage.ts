@@ -45,6 +45,8 @@ export interface LineageNode {
 export interface LineageNative {
   relation: string; // the registered relation the hop lands in
   source: string;
+  /** The box's title: the source, then the native thing it reads (provisa/lineage/native.py). */
+  title: string;
   type: string;
   hints: Record<string, string>; // the brand keys sourceTypeLabel reads, nothing else
   address: { what: string; value: string }[];

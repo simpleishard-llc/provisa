@@ -215,6 +215,9 @@ nav:
       - Features: features.md
       - Requirements: arch/requirements.md
   - Release Notes:
+      - v0.1.0-alpha.516: releases/v0.1.0-alpha.516.md
+      - v0.1.0-alpha.518: releases/v0.1.0-alpha.518.md
+      - v0.1.0-alpha.517: releases/v0.1.0-alpha.517.md
       - v0.1.0-alpha.515: releases/v0.1.0-alpha.515.md
       - v0.1.0-alpha.514: releases/v0.1.0-alpha.514.md
       - v0.1.0-alpha.513: releases/v0.1.0-alpha.513.md
@@ -266,6 +269,7 @@ exclude_docs: |
   arch/array-types-design.md
   arch/chonk-concerns.md
   arch/code-sources.md
+  arch/connector-read-tree.md
   arch/cosmosdb-nosql.md
   arch/dataset-handling-standards.md
   arch/deployment.md

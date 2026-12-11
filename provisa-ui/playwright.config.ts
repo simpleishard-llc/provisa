@@ -142,6 +142,10 @@ const E2E_TRINO_PGWIRE_PORT = Number(process.env.PROVISA_E2E_TRINO_PGWIRE_PORT ?
 // server's env at them.
 const E2E_GRAPHQL_DEMO_PORT = Number(process.env.PROVISA_E2E_GRAPHQL_DEMO_PORT ?? 8907);
 const E2E_PETSTORE_PORT = Number(process.env.PROVISA_E2E_PETSTORE_PORT ?? 8908);
+// A stand-in for the public countries GraphQL API (tests/fixtures/countries_api): the Hasura
+// sample's remote schema, which hasura-import.spec.ts points the import at, so no spec reads an
+// outside service. 8909 is the last free port in the gap above block 0 (8901-8906, 8910).
+const E2E_COUNTRIES_PORT = Number(process.env.PROVISA_E2E_COUNTRIES_PORT ?? 8909);
 const E2E_DATA_DIR =
   process.env.PROVISA_E2E_DATA_DIR ?? path.resolve(__dirname, "../.playwright-data");
 // This config module is evaluated in EVERY process Playwright starts: the runner once, and then each
@@ -220,6 +224,8 @@ const PROVISIONING_SPECS = [
   "**/source-to-query-generic-rdbms.spec.ts",
   "**/source-to-query-olap-lake.spec.ts",
   "**/source-to-query-streaming.spec.ts",
+  // brings its own bench PostgreSQL up and down (REQ-2396, claim 4)
+  "**/bench-setup-ui.spec.ts",
 ];
 // The specs that add an AskAmerica (govdata) source. Its connector, a process of the backend's
 // (pgwire-govdata), held 57-108% of a core for about four minutes of run 43781680787 while the
@@ -360,6 +366,8 @@ process.env.PROVISA_E2E_API_PORT = String(E2E_API_PORT);
 // The petstore mock the backend's petstore-api source reaches (PETSTORE_BASE_URL below): a spec
 // that checks what a write left at the remote reads it there (e2e/coverage.ts PETSTORE_BASE_URL).
 process.env.PROVISA_E2E_PETSTORE_PORT = String(E2E_PETSTORE_PORT);
+// The countries stand-in a spec points an imported remote schema at (e2e/coverage.ts COUNTRIES_URL).
+process.env.PROVISA_E2E_COUNTRIES_PORT = String(E2E_COUNTRIES_PORT);
 // The full per-worker backend list, in worker order. global-setup bootstraps every entry;
 // e2e/coverage.ts indexes it by TEST_PARALLEL_INDEX to pick the worker's own backend; and the
 // Vite dev server reads it to route each proxied request to the backend named by the
@@ -602,6 +610,12 @@ export default defineConfig({
         {
           command: `bash -c 'cd .. && exec .venv/bin/uvicorn server:app --app-dir demo/petstore_server --host 0.0.0.0 --port ${E2E_PETSTORE_PORT}'`,
           url: `http://localhost:${E2E_PETSTORE_PORT}/api/v3/pet/findByStatus?status=available`,
+          reuseExistingServer: !process.env.CI,
+          timeout: 15000,
+        },
+        {
+          command: `bash -c 'cd .. && exec .venv/bin/uvicorn server:app --app-dir tests/fixtures/countries_api --host 0.0.0.0 --port ${E2E_COUNTRIES_PORT}'`,
+          url: `http://localhost:${E2E_COUNTRIES_PORT}/graphql?query=%7B__typename%7D`,
           reuseExistingServer: !process.env.CI,
           timeout: 15000,
         },

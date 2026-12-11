@@ -84,7 +84,7 @@ def _route(sql: str, fresh: list[MVDefinition]):
     """``sql`` -- governed, catalog-physical -- through the optimize stage's view rewrite: the
     view that answers it, or None."""
     from provisa.compiler.sql_types import CompilationContext
-    from provisa.mv.view_reinject import reinject
+    from tests.sql_text import reinject
 
     return reinject(sql, fresh, CompilationContext())
 
@@ -164,7 +164,8 @@ class _FakeConn(RegisteredNames):
         self.snapshot = snapshot
         self.queries: list[str] = []
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         self.queries.append(sql)
@@ -206,9 +207,12 @@ def given_probe_mv_with_matching_token(shared_data, monkeypatch):
 
     # A view's build statement comes from its definition through the one pipeline
     # (mv.governed_build, REQ-1922), which needs a running app. What this scenario decides is
-    # whether the build runs at all, so the statement is the view's own SQL.
+    # whether the build runs at all, so the statement is the view's own SQL, as the physical
+    # tree view_build_sql answers (REQ-913).
     async def _built_from(mv, engine):
-        return mv.sql
+        import sqlglot
+
+        return sqlglot.parse_one(mv.sql, read="trino")
 
     monkeypatch.setattr("provisa.mv.governed_build.view_build_sql", _built_from)
 

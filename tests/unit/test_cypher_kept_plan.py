@@ -29,6 +29,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import entry_parts
+
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.sql_types import CompilationContext, TableMeta
 from provisa.gql.label_map import CypherLabelMap
@@ -271,10 +273,13 @@ class _Pipeline:
         self.parse = MagicMock(wraps=parser.parse_cypher)
         monkeypatch.setattr(parser, "parse_cypher", self.parse)
         self.governed: list[tuple[str, list | None]] = []
-
+        # Each statement as the pipeline was handed it (REQ-913: a tree, never text).
+        self.statements: list = []
         self.governed_kw: list[dict] = []
 
-        async def _govern(sql, _role_id, *, exec_params=None, **_kw):
+        async def _govern(statement, _role_id, **_kw):
+            self.statements.append(statement)
+            sql, exec_params = entry_parts(statement)
             self.governed.append((sql, exec_params))
             self.governed_kw.append(_kw)
             # One reachable source: the DIRECT route every surface serves from the source's driver.
@@ -389,6 +394,46 @@ async def test_a_repeated_http_statement_is_translated_once(monkeypatch, builds)
     assert validate.call_count == 1
     assert builds.count == 1
     assert [params for _, params in pipe.governed] == [[1], [2], [3]]
+
+
+def _handed_trees(pipe: _Pipeline, values: list[list]) -> None:
+    """REQ-913: each request handed the pipeline the translator's tree, never the statement
+    rendered as text, with its own values beside it (``EntryStatement``), never on the tree -- so
+    one request's values never ride on another's statement. REQ-1877: the kept translation's one
+    tree and its one rendering, neither copied nor written again per request."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.params import EntryStatement
+
+    assert all(isinstance(s, EntryStatement) for s in pipe.statements), pipe.statements
+    assert all(isinstance(s.tree, exp.Expr) for s in pipe.statements), pipe.statements
+    assert [list(s.params) for s in pipe.statements] == values
+    assert len({id(s.tree) for s in pipe.statements}) == 1, "the kept tree was copied"
+    assert len({id(s.text) for s in pipe.statements}) == 1, "the kept tree was rendered again"
+    assert pipe.statements[0].text == pipe.statements[0].tree.sql(dialect="postgres")
+
+
+async def test_bolt_hands_the_pipeline_the_translated_tree_with_its_values(monkeypatch):
+    pipe = _Pipeline(monkeypatch, _state())
+    for minimum in (1, 2):
+        await _bolt(minimum=minimum)
+    _handed_trees(pipe, [[1], [2]])
+
+
+async def test_http_hands_the_pipeline_the_translated_tree_with_its_values(monkeypatch):
+    from provisa.api.rest.cypher_router import CypherRequest, cypher_query
+
+    pipe = _Pipeline(monkeypatch, _state())
+    monkeypatch.setattr("provisa.pgwire.governed_plan.role_governance", MagicMock())
+    monkeypatch.setattr("provisa.compiler.sql_validator.validate_sql", MagicMock(return_value=[]))
+    request = MagicMock()
+    request.state.role = "analyst"
+    request.headers = {}
+    for minimum in (1, 2):
+        body = CypherRequest(query=_CYPHER, params={"min": minimum})
+        response = await cypher_query(body, request, query_id=None, x_provisa_stats=None)
+        assert response.status_code == 200, response.body
+    _handed_trees(pipe, [[1], [2]])
 
 
 # -- Cypher over Arrow Flight, DIRECT route ---------------------------------------------------------

@@ -33,20 +33,37 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 from sqlglot import exp
 
 
 @dataclass(frozen=True)
 class KeptMutation:
-    statement: str  # the governed, admitted mutation, in the governed dialect
+    # The governed, admitted mutation as its tree (REQ-913): read here, never changed (a governed
+    # statement kept for its repeats serves many).
+    statement: exp.Expr
     table_id: int
     role_id: str
     params: list | None
 
 
-def _q(name: str) -> str:
-    return '"' + name.replace('"', '""') + '"'
+def _named(name: str) -> exp.Identifier:
+    return exp.to_identifier(name, quoted=True)
+
+
+def _given(columns: list[str], sets: dict[str, exp.Expr], table: str | None = None) -> list:
+    """Each column as the write leaves it: its SET value under its name, or the column as it is."""
+    return [
+        exp.alias_(sets[c].copy(), _named(c))
+        if c in sets
+        else exp.column(_named(c), table=None if table is None else _named(table))
+        for c in columns
+    ]
+
+
+def _filtered(select: exp.Select, where: exp.Expr | None) -> exp.Select:
+    if where is not None:
+        select.set("where", where.copy())
+    return select
 
 
 def _reads(tree: Any, columns: list[str], key: list[str]) -> tuple[str, str, list[str]]:
@@ -65,27 +82,20 @@ def _reads(tree: Any, columns: list[str], key: list[str]) -> tuple[str, str, lis
                 "a kept INSERT names every key column, so its row can be applied by its key: "
                 + ", ".join(missing)
             )
-        source = tree.expression
-        names = ", ".join(_q(c) for c in listed)
-        return f"SELECT * FROM ({source.sql(dialect='postgres')}) AS __v({names})", UPSERT, listed
+        alias = exp.TableAlias(this=exp.to_identifier("__v"), columns=[_named(c) for c in listed])
+        rows = exp.Subquery(this=tree.expression.copy(), alias=alias)
+        return _sql(exp.select("*").from_(rows)), UPSERT, listed
     if isinstance(tree, exp.Update):
-        table = tree.this
         sets = {e.this.name: e.expression for e in tree.expressions}
         unknown = sorted(set(sets) - set(columns))
         if unknown:
             raise PermissionError(f"UPDATE sets no column of the table: {', '.join(unknown)}")
-        items = ", ".join(
-            f"{sets[c].sql(dialect='postgres')} AS {_q(c)}" if c in sets else _q(c) for c in columns
-        )
-        where = tree.args.get("where")
-        tail = f" {where.sql(dialect='postgres')}" if where is not None else ""
-        return f"SELECT {items} FROM {table.sql(dialect='postgres')}{tail}", UPSERT, columns
+        select = exp.Select(expressions=_given(columns, sets)).from_(tree.this.copy())
+        return _sql(_filtered(select, tree.args.get("where"))), UPSERT, columns
     if isinstance(tree, exp.Delete):
-        table = tree.this
-        where = tree.args.get("where")
-        tail = f" {where.sql(dialect='postgres')}" if where is not None else ""
-        items = ", ".join(_q(k) for k in key)
-        return f"SELECT {items} FROM {table.sql(dialect='postgres')}{tail}", DELETE, key
+        select = exp.Select(expressions=[exp.column(_named(k)) for k in key])
+        select = select.from_(tree.this.copy())
+        return _sql(_filtered(select, tree.args.get("where"))), DELETE, key
     raise PermissionError(
         f"{type(tree).__name__.upper()} is not kept in an environment's change log; use INSERT, "
         "UPDATE, DELETE, MERGE or TRUNCATE"
@@ -104,7 +114,7 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
     target, source, on = tree.this, tree.args["using"], tree.args["on"]
     alias = target.alias_or_name
     steps: list[tuple[str, str, list[str]]] = []
-    earlier = {True: [], False: []}  # each side's earlier conditions: a row takes the first
+    earlier: dict[bool, list[exp.Expr]] = {True: [], False: []}  # a row takes the first
     for when in tree.args["whens"].expressions:
         if when.args.get("source"):
             raise PermissionError(
@@ -112,12 +122,16 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
             )
         matched = bool(when.args.get("matched"))
         condition = when.args.get("condition")
-        holds = _sql(condition) if condition is not None else "TRUE"
-        guard = " AND ".join([f"({holds})", *(f"NOT ({c})" for c in earlier[matched])])
+        holds = condition if condition is not None else exp.true()
+        guard = exp.and_(
+            exp.Paren(this=holds.copy()),
+            *(exp.Not(this=exp.Paren(this=c.copy())) for c in earlier[matched]),
+        )
         earlier[matched].append(holds)
         then = when.args["then"]
         if matched:
-            joined = f"{_sql(target)} JOIN {_sql(source)} ON {_sql(on)} WHERE {guard}"
+            joined = exp.select().from_(target.copy()).join(source.copy(), on=on.copy())
+            joined = joined.where(guard)
             if isinstance(then, exp.Update):
                 sets = {e.this.name: e.expression for e in then.expressions}
                 unknown = sorted(set(sets) - set(columns))
@@ -125,14 +139,11 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
                     raise PermissionError(
                         f"MERGE sets no column of the table: {', '.join(unknown)}"
                     )
-                items = ", ".join(
-                    f"{_sql(sets[c])} AS {_q(c)}" if c in sets else f"{_q(alias)}.{_q(c)}"
-                    for c in columns
-                )
-                steps.append((f"SELECT {items} FROM {joined}", UPSERT, columns))
+                joined.set("expressions", _given(columns, sets, alias))
+                steps.append((_sql(joined), UPSERT, columns))
             else:  # DELETE
-                items = ", ".join(f"{_q(alias)}.{_q(k)}" for k in key)
-                steps.append((f"SELECT {items} FROM {joined}", DELETE, key))
+                joined.set("expressions", [exp.column(_named(k), table=_named(alias)) for k in key])
+                steps.append((_sql(joined), DELETE, key))
             continue
         if not isinstance(then, exp.Insert):
             raise PermissionError("MERGE ... WHEN NOT MATCHED takes an INSERT")
@@ -143,14 +154,15 @@ def _merge_steps(tree: Any, columns: list[str], key: list[str]) -> list[tuple[st
                 "a kept MERGE inserts every key column, so its row can be applied by its key: "
                 + ", ".join(missing)
             )
-        values = ", ".join(
-            f"{_sql(v)} AS {_q(c)}"
+        values = [
+            exp.alias_(v.copy(), _named(c))
             for c, v in zip(listed, then.expression.expressions, strict=True)
-        )
-        unmatched = f"NOT EXISTS (SELECT 1 FROM {_sql(target)} WHERE {_sql(on)})"
-        steps.append(
-            (f"SELECT {values} FROM {_sql(source)} WHERE {unmatched} AND {guard}", UPSERT, listed)
-        )
+        ]
+        matching = exp.select(exp.Literal.number(1)).from_(target.copy()).where(on.copy())
+        unmatched = exp.Not(this=exp.Exists(this=matching))
+        select = exp.Select(expressions=values).from_(source.copy())
+        conjuncts = guard.flatten(unnest=False) if isinstance(guard, exp.And) else [guard]
+        steps.append((_sql(select.where(exp.and_(unmatched, *conjuncts))), UPSERT, listed))
     return steps
 
 
@@ -172,7 +184,7 @@ async def keep(mutation: KeptMutation, state: Any) -> Any:
             f"{table['table_name']!r} declares no primary key, and a mutation kept in a "
             f"Reversible environment is applied by it"
         )
-    tree = sqlglot.parse_one(mutation.statement, read="postgres")
+    tree = mutation.statement
     steps = (
         _merge_steps(tree, columns, key)
         if isinstance(tree, exp.Merge)

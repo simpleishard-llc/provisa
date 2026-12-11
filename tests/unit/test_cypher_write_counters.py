@@ -19,7 +19,9 @@ from __future__ import annotations
 import asyncio
 
 import pytest
+import sqlglot
 
+from tests.sql_text import entry_parts
 from provisa.cypher import counters
 from provisa.cypher.counters import Counters, counting, counting_apart
 from tests.unit.test_cypher_governed_merge import _rows, _run, _session
@@ -78,7 +80,10 @@ def test_the_rows_written_are_the_sources_row_count():
     with counting() as c:
         asyncio.run(
             counters.written_rows(
-                _write([], [], 3), "DELETE FROM t WHERE a = 1", [], nodes_deleted=1
+                _write([], [], 3),
+                sqlglot.parse_one("DELETE FROM t WHERE a = 1", read="postgres"),
+                [],
+                nodes_deleted=1,
             )
         )
     assert c.nodes_deleted == 3
@@ -89,7 +94,9 @@ def test_with_no_row_count_the_rows_a_returning_gave_are_the_rows_written():
         asyncio.run(
             counters.written_rows(
                 _write(["_id"], [[1], [2]], None),
-                "INSERT INTO t (a) VALUES (1), (2) RETURNING a AS _id",
+                sqlglot.parse_one(
+                    "INSERT INTO t (a) VALUES (1), (2) RETURNING a AS _id", read="postgres"
+                ),
                 [],
                 nodes_created=1,
                 properties_set=1,
@@ -102,7 +109,10 @@ def test_with_no_row_count_and_no_returning_the_count_is_unknown_never_guessed()
     with counting() as c:
         asyncio.run(
             counters.written_rows(
-                _write([], [], None), "INSERT INTO t (a) VALUES (1)", [], nodes_created=1
+                _write([], [], None),
+                sqlglot.parse_one("INSERT INTO t (a) VALUES (1)", read="postgres"),
+                [],
+                nodes_created=1,
             )
         )
     assert c.nodes_created == 0
@@ -258,7 +268,8 @@ def test_the_http_answer_to_a_governed_write_carries_its_counters(monkeypatch):
     from provisa.pgwire import _pipeline
     from tests.unit.test_cypher_write_return_and_junction import _map
 
-    async def govern(sql, role_id, **_kwargs):
+    async def govern(statement, role_id, **_kwargs):
+        sql, _ = entry_parts(statement)
         assert sql.startswith("DELETE") and role_id == "analyst"
         return object()
 

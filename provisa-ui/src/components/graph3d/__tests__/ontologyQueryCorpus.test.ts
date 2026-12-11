@@ -245,9 +245,11 @@ describe("the ontology's queries, whole and as snippets, as the GraphQL corpus h
     const columns = ontologyQuery(m, scope(["columns"]));
     expect(data).not.toEqual(columns);
     expect(data).not.toContain("data_products");
-    const refs = data!.slice(data!.indexOf("refs {"));
+    // REQ-2143 (amended 2026-12-07): a column read is never of an internal domain.
+    const refs = data!.slice(data!.search(/refs\(where: [^)\n]*\) \{/));
     expect(refs).toContain("registeredTable {");
-    expect(refs).toContain("dataProductTables {");
+    // A product drawn is in the domains drawn (REQ-2143, amended 2026-12-07).
+    expect(refs).toMatch(/dataProductTables\(where: \{ dataProduct: [^\n]*\) \{/);
     expect(refs).toContain("dataProduct {");
     expect(refs).not.toContain("source_relationships");
     expect(refs).not.toContain("_meta");
@@ -272,8 +274,10 @@ describe("the ontology's queries, whole and as snippets, as the GraphQL corpus h
     expect(product).toMatch(/m__dataProducts\(where: \{ id: \{ eq: "1" \} \}\)/);
     // A deeper read reaches one more step in the same root field's where, each term read once.
     const deeper = ontologyQuery(m, { ...base, focus: "term:7", depth: 3 }) as string;
-    expect(deeper.split("id: { eq: 7 }").length).toBeGreaterThan(term.split("id: { eq: 7 }").length);
-    expect(deeper.split("refs {")).toHaveLength(2);
+    expect(deeper.split("id: { eq: 7 }").length).toBeGreaterThan(
+      term.split("id: { eq: 7 }").length,
+    );
+    expect(deeper.split(/refs(?:\(where: [^)\n]*\))? \{/)).toHaveLength(2);
     expect(deeper.split("\n").filter((l) => /^ {2}\w/.test(l))).toHaveLength(1);
     // All reads its root alone, then walks each hop by its terms' ids.
     const all = { ...base, focus: "term:7", depth: Infinity };

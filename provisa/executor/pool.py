@@ -16,11 +16,20 @@ Pools created at startup, destroyed on shutdown.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from typing import TYPE_CHECKING
+
 from provisa.core.connection_loop import CrossLoopLock
 from provisa.core.source_type_descriptor import dialects
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.drivers.registry import create_driver
 from provisa.executor.result import QueryResult
+from provisa.transpiler.bind_style import BindStyle, BoundStatement
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.transpile import Lowered
 
 # Requirements: REQ-027, REQ-031, REQ-052, REQ-053
 
@@ -118,6 +127,34 @@ class SourcePool:  # REQ-052, REQ-053
         """Return the sqlglot dialect string for a source, or None if unknown."""
         return self._dialects.get(source_id)
 
+    def bind_style(self, source_id: str) -> BindStyle:  # REQ-913
+        """How the source's driver takes a statement's values: what its statement is written
+        for at the one render (``transpile.Lowered.bound``)."""
+        return self._drivers[source_id].bind_style
+
+    def lowered(self, source_id: str, pg_sql: str | exp.Expr) -> Lowered:  # REQ-913
+        """A statement authored in PostgreSQL SQL (its values ``$1`` ... ``$N``; a tree is this
+        call's) lowered once for the source's dialect, to be written for its driver with each
+        set of values (:meth:`Lowered.bound`), written for the product a statement sent straight
+        to the source reaches (REQ-2236: a ClickHouse source is a server)."""
+        from provisa.federation.typed_transpile import direct_engine_kind
+        from provisa.transpiler.transpile import lowered_statement
+
+        dialect = self._dialects[source_id]
+        return lowered_statement(
+            pg_sql, dialect, generated=False, engine_kind=direct_engine_kind(dialect)
+        )
+
+    def bound(
+        self,
+        source_id: str,
+        pg_sql: str | exp.Expr,
+        values: Sequence[object],  # object-ok: the statement's bound values
+    ) -> BoundStatement:  # REQ-913
+        """A statement authored in PostgreSQL SQL lowered to the source's dialect and written for
+        its driver with ``values``."""
+        return self.lowered(source_id, pg_sql).bound(self.bind_style(source_id), values)
+
     def get(self, source_id: str) -> DirectDriver:  # REQ-550
         """Get driver for a source. Raises KeyError if not registered."""
         return self._drivers[source_id]
@@ -126,37 +163,34 @@ class SourcePool:  # REQ-052, REQ-053
         return source_id in self._drivers
 
     async def execute(  # REQ-027, REQ-031
-        self,
-        source_id: str,
-        sql: str,
-        params: list | None = None,
+        self, source_id: str, statement: BoundStatement
     ) -> QueryResult:
-        """Execute SQL against a source's driver."""
+        """Execute ``statement`` (written for the source's driver) against it."""
         from provisa.federation.file_locks import FileLocked, UnprotectedWrite
 
         driver = self._drivers[source_id]
         try:
-            return await driver.execute(sql, params)
+            return await driver.execute(statement)
         except (FileLocked, UnprotectedWrite) as refused:
             raise refused.of(source_id) from None  # REQ-1997: the refusal names the source
 
     async def execute_reporting_generated(
-        self, source_id: str, sql: str, params: list | None = None
+        self, source_id: str, statement: BoundStatement
     ) -> QueryResult:  # REQ-2167
         """A write on a source's driver, its connection reporting the value it generated."""
-        return await self._drivers[source_id].execute_reporting_generated(sql, params)
+        return await self._drivers[source_id].execute_reporting_generated(statement)
 
     def supports_stream(self, source_id: str) -> bool:  # REQ-1190
         """Whether this source's driver can open a bounded server-side cursor (streaming DIRECT read)."""
         return self._drivers[source_id].supports_streaming
 
-    async def open_stream(self, source_id: str, sql: str, params: list | None = None):  # REQ-1190
+    async def open_stream(self, source_id: str, statement: BoundStatement):  # REQ-1190
         """Open a lazily-drained DIRECT read on a source's driver (a :class:`DirectResultStream`)."""
-        return await self._drivers[source_id].open_stream(sql, params)
+        return await self._drivers[source_id].open_stream(statement)
 
-    async def execute_ddl(self, source_id: str, sql: str) -> None:  # REQ-031
-        driver = self._drivers[source_id]
-        await driver.execute_ddl(sql)
+    async def execute_ddl(self, source_id: str, statement: BoundStatement) -> None:  # REQ-031
+        """Run ``statement``, a DDL statement written for the source's driver (:meth:`bound`)."""
+        await self._drivers[source_id].execute_ddl(statement)
 
     async def remove(self, source_id: str) -> None:  # REQ-550
         """Close and remove a driver for a source."""

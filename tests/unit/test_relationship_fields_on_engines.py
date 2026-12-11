@@ -27,13 +27,13 @@ from psycopg import sql as pgsql
 
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from provisa.transpiler.transpile import (
-    rewrite_json_object_to_build_object,
     transpile,
     transpile_to_duckdb,
     transpile_to_trino,
 )
 from tests.unit.json_encoder.rows import serialize_rows
 from tests.unit.test_nested_field_arguments import _EDGES, _TERMS, _compiled, meta  # noqa: F401
+from tests.bound_statements import ch, ch_authored  # noqa: E402
 
 _TO_ONE = "{ on_termEdges(order_by: { id: asc }) { id targetTerm { id name } } }"
 _TO_MANY = "{ on_terms(order_by: { id: asc }) { id name edgesOut { id relType } } }"
@@ -71,30 +71,34 @@ def clickhouse():
     from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 
     runtime = ClickHouseFederationRuntime.embedded()
-    runtime.run_sync("CREATE DATABASE IF NOT EXISTS ontology").iter_rows()
+    runtime.run_sync(ch_authored("CREATE DATABASE IF NOT EXISTS ontology")).iter_rows()
     for table in ("terms", "term_edges"):
-        runtime.run_sync(f"DROP TABLE IF EXISTS ontology.{table}").iter_rows()
+        runtime.run_sync(ch_authored(f"DROP TABLE IF EXISTS ontology.{table}")).iter_rows()
     runtime.run_sync(
-        "CREATE TABLE ontology.terms (id Nullable(Int32), name Nullable(String)) ENGINE = Memory"
+        ch_authored(
+            "CREATE TABLE ontology.terms (id Nullable(Int32), name Nullable(String)) ENGINE = Memory"
+        )
     ).iter_rows()
     runtime.run_sync(
-        "CREATE TABLE ontology.term_edges (id Nullable(Int32), from_term_id Nullable(Int32), "
-        "to_term_id Nullable(Int32), rel_type Nullable(String)) ENGINE = Memory"
+        ch_authored(
+            "CREATE TABLE ontology.term_edges (id Nullable(Int32), from_term_id Nullable(Int32), "
+            "to_term_id Nullable(Int32), rel_type Nullable(String)) ENGINE = Memory"
+        )
     ).iter_rows()
     terms = ", ".join(f"({i}, '{n}')" for i, n in _TERMS)
     edges = ", ".join(f"({i}, {f}, {t}, '{r}')" for i, f, t, r in _EDGES)
-    runtime.run_sync(f"INSERT INTO ontology.terms VALUES {terms}").iter_rows()
-    runtime.run_sync(f"INSERT INTO ontology.term_edges VALUES {edges}").iter_rows()
+    runtime.run_sync(ch_authored(f"INSERT INTO ontology.terms VALUES {terms}")).iter_rows()
+    runtime.run_sync(ch_authored(f"INSERT INTO ontology.term_edges VALUES {edges}")).iter_rows()
     yield runtime
     for table in ("terms", "term_edges"):
-        runtime.run_sync(f"DROP TABLE IF EXISTS ontology.{table}").iter_rows()
+        runtime.run_sync(ch_authored(f"DROP TABLE IF EXISTS ontology.{table}")).iter_rows()
 
 
 def _semantic(meta, query: str):  # noqa: F811
     _schema, ctx, _con = meta
     root = _compiled(meta, query)
     assert root.params == []
-    return root, make_semantic_sql(root.sql, ctx)
+    return root, make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres")
 
 
 def _answered(root, rows) -> list[dict]:
@@ -108,14 +112,15 @@ def _on_duckdb(meta, query):  # noqa: F811
 
 def _on_postgres(meta, query, con):  # noqa: F811
     root, sql = _semantic(meta, query)
-    written = rewrite_json_object_to_build_object(transpile(sql, "postgres", generated=True))
+    written = transpile(sql, "postgres", generated=True, json_build_object=True)
     return _answered(root, con.execute(written).fetchall())
 
 
 def _on_clickhouse(meta, query, runtime):  # noqa: F811
     root, sql = _semantic(meta, query)
-    written = transpile(sql, "clickhouse", generated=True)
-    return _answered(root, (tuple(r) for r in runtime.run_sync(written).iter_rows()))
+    return _answered(
+        root, (tuple(r) for r in runtime.run_sync(ch(sql, generated=True)).iter_rows())
+    )
 
 
 _EXPECTED = {
@@ -222,12 +227,9 @@ def test_a_roles_list_cap_holds_on_every_engine(meta, pg, clickhouse, query):  #
     capped = _capped(sql, 2)
     duck = meta[2].execute(transpile_to_duckdb(capped, generated=True)).fetchall()
     on_pg = pg.execute(
-        rewrite_json_object_to_build_object(transpile(capped, "postgres", generated=True))
+        transpile(capped, "postgres", generated=True, json_build_object=True)
     ).fetchall()
-    on_ch = [
-        tuple(r)
-        for r in clickhouse.run_sync(transpile(capped, "clickhouse", generated=True)).iter_rows()
-    ]
+    on_ch = [tuple(r) for r in clickhouse.run_sync(ch(capped, generated=True)).iter_rows()]
 
     def lengths(rows) -> list:
         def walk(value):

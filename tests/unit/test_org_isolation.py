@@ -44,7 +44,7 @@ def _conn_with_advisory_lock() -> AsyncMock:
     return conn
 
 
-def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
+def _engine_backed_pool(conn: AsyncMock, search_path: str) -> MagicMock:
     """A PostgreSQL control-plane ``Database`` double: ``acquire()`` yields ``conn`` and
     ``engine.begin()`` yields the SQLAlchemy connection ``init_schema`` hands to
     ``add_missing_columns``.
@@ -62,6 +62,7 @@ def _engine_backed_pool(conn: AsyncMock) -> MagicMock:
         )
     )
     pool.dialect = "postgresql"
+    pool.search_path = search_path
     return pool
 
 
@@ -145,6 +146,8 @@ class TestInitSchema:
         )
 
         mock_pool.dialect = "postgresql"
+        # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+        mock_pool.search_path = "org_myorg"
         # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which reflects
         # the live schema through an engine, does not apply to it.
         mock_pool.engine = None
@@ -169,6 +172,8 @@ class TestInitSchema:
         )
 
         mock_pool.dialect = "postgresql"
+        # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+        mock_pool.search_path = "org_myorg"
         # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which reflects
         # the live schema through an engine, does not apply to it.
         mock_pool.engine = None
@@ -203,6 +208,8 @@ class TestInitSchema:
                 )
             )
             mock_pool.dialect = "postgresql"
+            # A handle already scoped to the schema it lays out (init_schema scopes any other one).
+            mock_pool.search_path = expected
             # A raw driver pool (no SQLAlchemy engine): init_schema's metadata pass, which
             # reflects the live schema through an engine, does not apply to it.
             mock_pool.engine = None
@@ -228,13 +235,13 @@ class TestInitSchema:
         from provisa.core.db import init_schema
 
         mock_conn = _conn_with_advisory_lock()
-        mock_pool = _engine_backed_pool(mock_conn)
+        mock_pool = _engine_backed_pool(mock_conn, expected)
         with (
             patch("provisa.core.db.add_missing_columns") as add_missing,
             patch("provisa.core.config_stamp.install") as install_stamp,
             # REQ-2006: the role default is set on the server through the store's engine; the
             # engine here is a mock, so the call is checked rather than run.
-            patch("provisa.core.database.set_role_idle_txn_timeout") as set_timeout,
+            patch("provisa.core.database.set_role_session_defaults") as set_timeout,
             # REQ-1900: the reconcile's checkout goes through the pool gate.
             patch("provisa.core.database.bounded_connection") as gated,
         ):
@@ -251,6 +258,49 @@ class TestInitSchema:
             expected,
             advanced=config_stamp.TENANT_ADVANCED,
         )
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        ("env", "expected"),
+        [(None, "org_myorg"), ("dev", "org_myorg_env_dev")],
+    )
+    async def test_the_layout_names_its_schema_inside_each_transaction(self, env, expected):
+        # REQ-1488/REQ-828: the control-plane Database scopes every standalone statement and every
+        # transaction it opens to ITS OWN search_path (SET LOCAL), so a session-level SET issued
+        # before the script is overridden: an environment laid out through the org's handle ran
+        # schema.sql in prod's schema and never got the built-in domains and roles. The script and
+        # the relationship-kind transaction each run on a handle whose own search_path is the
+        # schema being laid out (Database.laying_out), so each SET LOCAL names that schema.
+        from provisa.core.db import init_schema
+
+        org_conn = _conn_with_advisory_lock()
+        org_pool = _engine_backed_pool(org_conn, "org_myorg")
+        scoped_conn = _conn_with_advisory_lock()
+        scoped_pool = _engine_backed_pool(scoped_conn, expected)
+        org_pool.laying_out = MagicMock(return_value=scoped_pool)
+        layout_pool, mock_conn = (org_pool, org_conn) if env is None else (scoped_pool, scoped_conn)
+        with (
+            patch("provisa.core.db.add_missing_columns"),
+            patch("provisa.core.config_stamp.install"),
+            patch("provisa.core.repositories.standard_roles.assert_standard_roles"),
+            patch("provisa.core.database.set_role_session_defaults"),
+            patch("provisa.core.database.bounded_connection"),
+        ):
+            await init_schema(
+                org_pool, "CREATE TABLE t (id INT); SELECT 1", org_id="myorg", env=env
+            )
+
+        # Every connection of the layout came from the handle scoped to the schema laid out.
+        assert layout_pool.search_path == expected
+        assert layout_pool.acquire.call_count == 2  # the script, then the relationship kinds
+        if env is not None:
+            org_pool.laying_out.assert_called_once_with(expected)
+            org_pool.acquire.assert_not_called()
+        executed = [c.args[0] for c in mock_conn.execute.await_args_list if c.args]
+        assert any("CREATE TABLE t" in s for s in executed), executed
+        alter = "ALTER TABLE relationships ALTER COLUMN relation_kind SET NOT NULL"
+        assert alter in executed, executed
+        mock_conn.transaction.assert_called()
 
     @pytest.mark.asyncio
     async def test_create_org_role_grants_each_environment_to_the_one_org_role(self):  # REQ-1488

@@ -14,7 +14,7 @@ this subclass supplies the PgFederationRuntime and the psycopg driver error type
 from __future__ import annotations
 
 import logging
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import psycopg2
 import psycopg2.errors
@@ -22,6 +22,11 @@ import psycopg2.errors
 from provisa.core.read_refusal import ReadRefused
 from provisa.federation.native_backend import NativeEngineBackend
 from provisa.federation.pg_runtime import PgFederationRuntime
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -66,6 +71,10 @@ class PgBackend(NativeEngineBackend):
     # unrelated later query's attach pass (see duckdb_backend.py for the observed failure mode).
     _attach_errors = (psycopg2.Error, KeyError, *NativeEngineBackend._attach_errors)
 
+    #: REQ-913: the runtime takes each statement as written from its lowered tree, and writes
+    #: it again from the tree for psycopg2's binding and for its describe and COPY wrappers.
+    runtime_reads_tree = True
+
     #: REQ-1195: Postgres writes a result file in CSV (``COPY ... TO STDOUT``).
     local_result_formats = frozenset({"csv"})
 
@@ -85,13 +94,13 @@ class PgBackend(NativeEngineBackend):
         return dbapi_errors(psycopg2)
 
     def write_result_file(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None, path: str
+        self, state: Any, statement: BoundStatement, output_format: str, path: str
     ) -> int:
         """REQ-1195: Postgres runs the statement and its CSV result is streamed into ``path``."""
         from provisa.federation import result_sink
 
         result_sink.require_format(self.engine.name, output_format, self.local_result_formats)
-        return self._runtime_for(state).write_result_csv(physical_sql, params, path)
+        return self._runtime_for(state).write_result_csv(statement, path)
 
     def require_readable_store(self, store_dsn: str) -> None:
         """Every statement runs in the engine's one database and PostgreSQL has no cross-database
@@ -114,7 +123,7 @@ class PgBackend(NativeEngineBackend):
         by the engine itself, as one statement; any other is streamed into the store."""
         from provisa.core.change_signal import REPLACE, select_landing_shape
         from provisa.federation.replica_parties import PgStatementCopy
-        from provisa.core.landing_filter import where as landing_where
+        from provisa.core.landing_filter import predicate as landing_predicate
         from provisa.transpiler.native_json import source_projection
 
         from provisa.federation.commit_time import SOURCE_COMMITTED_AT
@@ -138,7 +147,7 @@ class PgBackend(NativeEngineBackend):
             # REQ-1965: a natively array/struct/map column is copied as PostgreSQL's own JSON;
             # REQ-2171: a subtyped one in its own form.
             projection=source_projection(table.columns, "postgres"),
-            where=landing_where(table, lambda: "postgres"),  # REQ-2062
+            where=landing_predicate(table),  # REQ-2062
         )
 
     def replica_target(self, state: Any, *, address: Any, args: Any, engine: Any) -> Any:
@@ -191,15 +200,14 @@ class PgBackend(NativeEngineBackend):
         runtime = getattr(self, "_runtime", None)
         return runtime is not None and runtime.matches_fuzzy
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:  # REQ-902
-        """Postgres physical SQL, then collapse JSON_OBJECT colon syntax into flat json_build_object so
-        nested-relationship queries survive pg_duckdb's transparent DuckDB execution path (REQ-902).
-        json_build_object is valid in plain Postgres too, so this is unconditional for the pg engine."""
-        from provisa.transpiler.transpile import rewrite_json_object_to_build_object, transpile
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:  # REQ-902
+        """Postgres physical tree, its JSON_OBJECT colon syntax collapsed into flat
+        json_build_object so nested-relationship queries survive pg_duckdb's transparent DuckDB
+        execution path (REQ-902). json_build_object is valid in plain Postgres too, so this is
+        unconditional for the pg engine."""
+        from provisa.transpiler.transpile import lowered
 
-        return rewrite_json_object_to_build_object(
-            transpile(pg_sql, self.dialect, generated=generated)
-        )
+        return lowered(pg, self.dialect, generated=generated, json_build_object=True)
 
     def _new_runtime(self) -> Any:
         dsn = self.engine.default_materialize_store()

@@ -143,10 +143,17 @@ GROUP BY "order_id", "customer_id"
 
 ## Model 表单（管理界面） {: #the-model-form-admin-ui }
 
-**+ Model** 按钮出现在 **Tables** 页面（提示："Model an entity or fact (star schema /
-Data Vault)"）。
+**+ Model** 按钮出现在 **Tables** 页面（提示："Model an entity or fact (star schema / Data Vault)"）。点击它会打开实体/事实表单。按钮旁边的箭头会打开一个菜单，有三个选项：
 
-弹窗顶部的分段控件在 **Entity (dimension)** 和 **Fact** 之间切换。
+| 菜单项 | 打开内容 |
+| --- | --- |
+| **Entity/Fact** | 实体/事实表单，与点击 **+ Model** 相同 |
+| **Star Schema** | [星型模式向导](#the-modeling-wizards) |
+| **Data Vault** | [Data Vault 向导](#the-modeling-wizards) |
+
+每个选项都会在表列表旁边的详情面板中打开。
+
+实体/事实表单顶部的分段控件在 **Entity (dimension)** 和 **Fact** 之间切换。
 
 ### Entity 字段 {: #entity-fields }
 
@@ -155,9 +162,9 @@ Data Vault)"）。
 | Name | 是 | 目录中的物化视图名称 |
 | Source relation | 是 | 点分关系，例如 `raw.customers` |
 | Domain | 是 | 物化视图所属的 domain |
-| Entity key | 是 | 逗号分隔的键列，例如 `id` |
+| Business key | 是 | 逗号分隔的键列，例如 `id` |
 | Attributes | 否 | 逗号分隔的属性列，例如 `name, region, tier` |
-| History | 否 | `none` / `scd2` / `snapshot`；默认为 `none` |
+| Keep history (Time Travel) | 否 | `Off` 或 `Bitemporal`；默认为 `Off` |
 | Valid time | 启用历史时 | 保存业务赋予该记录的日期的列 |
 | Recorded time | 启用历史时 | 保存该版本何时录入或修改的列 |
 
@@ -173,6 +180,61 @@ Data Vault)"）。
 | Dimensions | 否 | 逗号分隔的 `Entity:fk_column` 对，例如 `Customer:customer_id` |
 
 当度量中省略 `agg`（写 `amount` 而非 `amount:sum`）时，默认值为 `sum`。
+
+## 建模向导 {: #the-modeling-wizards }
+
+如果您习惯用星型模式或 Data Vault 思考，就不必自己把设计转换成实体和事实。**+ Model** 菜单上的 **Star Schema** 和 **Data Vault** 项各自打开一个向导，用该方法自己的术语提问，然后创建答案所需的实体、事实和关系。向导通过与表单相同的 `registerEntity` 和 `registerFact` 降级流程创建表，因此它们生成的就是普通的实体和事实。
+
+尚未完成的步骤会说明它还缺什么。请在第一步选择域；向导创建的每张表都注册在该域中。
+
+### 星型模式向导 {: #star-schema-wizard }
+
+| 步骤 | 询问内容 |
+| --- | --- |
+| Business process | 事实所记录的流程（它为事实表命名）、记录其事件的已注册表，以及事实类型：事务型、周期快照型或累积快照型 |
+| Grain | 事实的一行代表什么，用文字描述，并给出标识它的列 |
+| Dimensions | 对每个维度：其名称、指向它的事实列，以及要共享的现有维度（一致性维度）或它自己的表、键和属性。它如何处理变化：类型 1（覆盖）、类型 2（保留每个版本）或快照。类型 2 和快照需要有效时间列和记录时间列 |
+| Measures | 数值列，每列带有其聚合方式，以及它是可加、半可加还是不可加 |
+
+每个新维度都会成为以其业务键为键的实体；类型 2 或快照对应 `scd2` 或 `snapshot` 历史。事实则成为按所声明粒度的事实，并带有指向每个维度的维度链接。
+
+### Data Vault 向导 {: #data-vault-wizard }
+
+| 步骤 | 询问内容 |
+| --- | --- |
+| Hubs and business keys | 对每个核心业务概念：其名称、加载它的记录源、其业务键，以及一张可选的 same-as 表，用于把主键与重复键配对 |
+| Links | 对每个工作单元：链接表、它所关联的两个或更多枢纽及每个枢纽的键列，以及该关系是否可以终止 |
+| Satellites | 对每个卫星：它所描述的枢纽或链接、其表、保存该枢纽或链接键的列、其属性、为何将它们分组（来源、变化速率或敏感度），以及一个可选的多活动键。历史深度（每个版本，或仅当前值）适用于所有卫星 |
+| Business vault | 可选规则，用于从原始保险库派生值，例如 `lifetime value = sum of order totals` |
+
+每个答案会变成什么：
+
+| Data Vault 构件 | 创建为 |
+| --- | --- |
+| Hub | 以业务键为键、没有历史的实体 |
+| Same-as link | 没有度量的事实，把该枢纽与自身相关联 |
+| Link | 没有度量的事实，其粒度是参与方的键，并与每个枢纽相关联 |
+| Effectivity satellite（可以终止的链接） | 以链接的键为键、带有效时间和记录时间的实体，并与其链接相关联 |
+| Satellite | 以其枢纽的业务键（加上多活动键，如果有）为键的实体，并与其枢纽相关联 |
+| Link satellite | 以链接的键为键的实体，并与其链接相关联 |
+| Business vault rule | 不创建。它会写入其所派生自的表的描述中，供您构建为视图 |
+
+每个卫星和 effectivity satellite 都以多对一与其枢纽或链接相关联，因此查询可以从枢纽走到它的描述性历史。选择 **Every version** 时，卫星保留 `scd2` 历史，并需要有效时间列和记录时间列。
+
+### 审核并创建 {: #review-and-create }
+
+在创建任何内容之前，最后一步会显示每个答案在 Provisa 中会变成什么。每张表都列为实体或事实，附带其键或粒度、历史、度量、关系以及描述草稿。其名称已按该方法的约定预填，您可以在那里编辑。
+
+| 方法 | 前缀 |
+| --- | --- |
+| 星型模式 | `dim_`、`fact_` |
+| Data Vault | `hub_`、`lnk_`、`sat_` |
+
+例如，概念“Customer”的枢纽会被建议命名为 `hub_customer`，而链接“places order”的 effectivity satellite 会被建议命名为 `sat_places_order_effectivity`。如果查询这些表的人不应看到前缀，请清除它。
+
+**Create** 会先注册实体，再注册事实，最后注册关系。第一次拒绝就会停止。已创建的表保持已创建状态，结果会把每张表列为已创建、被拒绝（附原因）或未创建。
+
+向导只负责创建。它从不编辑或重新生成它创建的内容。请在 **Registered Tables** 或实体/事实表单中修改这些表，并在那里修订其描述草稿。
 
 ## GraphQL API {: #the-graphql-api }
 
@@ -239,6 +301,8 @@ mutation RegisterFact($input: FactInput!) {
 
 这两种模式都不需要独立的工具。同一组基元可以组合成两者。
 
+[建模向导](#the-modeling-wizards)通过用方法自己的术语提问来构建其中任何一种。下面的演练展示了底层的原语，是手工编写的。
+
 ### Kimball 星型模式 {: #kimball-star-schema }
 
 本演练构建一个三维度的星型模式。新增两张源表：
@@ -289,7 +353,7 @@ SELECT "id", "name", "region", "tier", "effective_date", "updated_at" FROM "raw"
 -- bitemporal MV: business_key ["id"], valid_time effective_date, recorded_time updated_at
 ```
 
-**Product**（SCD Type 1——当前目录，不需要版本历史）：
+**Product**（SCD Type 1，因为只需要当前目录）：
 
 ```graphql
 mutation {
@@ -665,6 +729,6 @@ GROUP BY orders.region, orders.month
 `MIN`、`MAX`）。数据类型自动推导：`COUNT → bigint`、`AVG → numeric`、`SUM/MIN/MAX → the measure column's type`（度量列本身的类型）。
 表达式文本区仍是任意表达式的逃生出口。
 
-## IR 带来的收益 {: #the-ir-payoff }
+## 在引擎之间迁移 {: #moving-between-engines }
 
 每次注册调用都与手写的 MV 走同一条路径。entity 和 fact 规格是一种中间表示，不是模板，也不是宏。它面向哪个数仓是部署的属性，模型本身不指定。更换目标引擎后，同样的 `entity` / `fact` 声明会在那里物化，因为生成的 SQL 和双时态历史在设计上就与引擎无关。

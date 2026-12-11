@@ -26,6 +26,8 @@ from datetime import datetime, timezone
 import pytest
 
 from provisa.executor.pool import SourcePool
+from tests import source_login
+from tests.bound_statements import authored, dialect_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
@@ -44,7 +46,10 @@ async def _read(source_type: str, port: int, database: str, user: str, password:
         password=password,
     )
     try:
-        return (await pool.execute(f"zoned-{source_type}", sql)).rows
+        sid = f"zoned-{source_type}"
+        # The test's own SQL in the source's dialect, written from its tree (REQ-913).
+        statement = authored(sql, dialect_of(source_type), pool.bind_style(sid))
+        return (await pool.execute(sid, statement)).rows
     finally:
         await pool.close_all()
 
@@ -54,8 +59,9 @@ async def test_postgres_timestamptz():
         "postgresql",
         int(os.environ.get("PG_PORT", "5432")),
         "provisa",
-        "provisa",
-        os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        source_login.USER,
+        source_login.password(),
         "SELECT TIMESTAMPTZ '2024-01-02 03:04:05+02:00'",
     )
     assert rows == [(_INSTANT,)]
@@ -69,8 +75,11 @@ async def test_oracle_timestamp_with_time_zone_and_local_time_zone():
         "FREEPDB1",
         "system",
         "provisa",
-        "SELECT TIMESTAMP '2024-01-02 03:04:05 +02:00', "
-        "CAST(TIMESTAMP '2024-01-02 03:04:05 +02:00' AS TIMESTAMP WITH LOCAL TIME ZONE) FROM dual",
+        # The zoned value as TO_TIMESTAMP_TZ: SQLGlot reads a TIMESTAMP literal with a zone as a
+        # TO_TIMESTAMP that drops it. FROM DUAL in upper case: every identifier is written quoted.
+        "SELECT TO_TIMESTAMP_TZ('2024-01-02 03:04:05 +02:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM'), "
+        "CAST(TO_TIMESTAMP_TZ('2024-01-02 03:04:05 +02:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM') "
+        "AS TIMESTAMP WITH LOCAL TIME ZONE) FROM DUAL",
     )
     assert rows == [(_INSTANT, _INSTANT)]
 

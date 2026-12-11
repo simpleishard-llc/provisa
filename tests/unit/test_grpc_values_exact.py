@@ -19,6 +19,7 @@ range too), and the refusal reaches the client as INVALID_ARGUMENT on every rout
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 import re
@@ -32,13 +33,14 @@ import grpc.aio
 import pyarrow as pa
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.core.ir_types import infinite_date, infinite_timestamp
 from provisa.executor.result import ArrowResult, QueryResult
 from provisa.grpc.descriptor import OrgDescriptor
 from provisa.grpc.server import ProvisaServicer, _nodes_field
 from tests.unit.test_grpc_server import _make_state
 
-_SERVICE = OrgDescriptor("""syntax = "proto3";
+_PROTO = """syntax = "proto3";
 package provisa.v1;
 import "google/protobuf/timestamp.proto";
 message Customers { optional int64 id = 1; optional string tags = 2; repeated Orders orders = 3; }
@@ -57,7 +59,16 @@ message OrdersRequest { int32 limit = 1; }
 message CustomersGroupByRow { string group_key = 1; repeated Customers nodes = 3; }
 message OrdersGroupByRow { string group_key = 1; repeated Orders nodes = 3; }
 service ProvisaService { rpc QueryOrders (OrdersRequest) returns (stream Orders); }
-""")
+"""
+
+
+@functools.cache
+def _service() -> OrgDescriptor:
+    """The service compiled on first use, inside a test: protoc writes in the bound org's readied
+    folder (REQ-2323), which the per-test autouse binding (tests/unit/conftest.py) provides and a
+    module import does not."""
+    return OrgDescriptor(_PROTO)
+
 
 _FLT_MAX = 3.4028234663852886e38
 
@@ -75,7 +86,7 @@ async def _answered(result, *, cached: bool = False) -> list:
     response-cache hit -- each message read back off the wire."""
     from provisa.transpiler.router import Route
 
-    servicer = ProvisaServicer(_make_state(), _SERVICE)
+    servicer = ProvisaServicer(_make_state(), _service())
     context = AsyncMock(spec=grpc.aio.ServicerContext)
     context.invocation_metadata.return_value = [("x-provisa-role", "admin")]
 
@@ -100,7 +111,7 @@ async def _answered(result, *, cached: bool = False) -> list:
         ),
         patch(
             "provisa.api.generated_plan.compile_generated_graphql",
-            return_value=[SimpleNamespace(sql=f"SELECT {column} FROM orders", params=[])],
+            return_value=[compiled_query(f"SELECT {column} FROM orders", params=[])],
         ),
         patch(
             "provisa.pgwire._pipeline._govern_and_route_compiled",
@@ -115,7 +126,7 @@ async def _answered(result, *, cached: bool = False) -> list:
         ),
     ):
         sent = [m async for m in servicer._handle_query(request, context, "Orders")]
-    return [_SERVICE.Orders.FromString(m) for m in sent]
+    return [_service().Orders.FromString(m) for m in sent]
 
 
 async def _served(column: str, *values: object, declared: str | None = None) -> list:
@@ -334,8 +345,8 @@ async def test_a_refusal_on_a_buffered_route_is_invalid_argument_not_unknown(cac
 
 
 def _node(type_name: str, node: dict):
-    group = getattr(_SERVICE, f"{type_name}GroupByRow")
-    sent = group.FromString(_nodes_field(group, getattr(_SERVICE, type_name), [node]))
+    group = getattr(_service(), f"{type_name}GroupByRow")
+    sent = group.FromString(_nodes_field(group, getattr(_service(), type_name), [node]))
     (built,) = sent.nodes
     return built
 

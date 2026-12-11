@@ -21,16 +21,25 @@ import pytest
 import sqlglot
 
 import provisa.transpiler  # noqa: F401 -- pg_syntax's reading of PostgreSQL
-from provisa.pgwire._pipeline import _resolve_session_settings
 from provisa.pgwire.catalog import _unbound
 from provisa.pgwire.catalog_rewrite import _literal_held, _oid_then_star
 from provisa.pgwire.catalog_route import _read
 from provisa.pgwire.ext_surfaces import _ENV_VAR, rewrite_surface_operators
 from provisa.pgwire.server import _current_query_said, _substitute_params
-from provisa.transpiler.pg_functions import readable
-from provisa.transpiler.transpile import transpile
+from provisa.transpiler.pg_functions import readable_tree
+from provisa.transpiler.transpile import DuckDBInput, transpile
+from provisa.pgwire.client_statement import ClientStatement
+from tests.helpers import resolved_session_sql
 
 DIALECTS = ("postgres", "duckdb", "trino", "clickhouse")
+
+
+def readable(sql: str) -> str:
+    """``sql`` as pg_functions.readable_tree writes it, or as written where it writes nothing."""
+    tree = sqlglot.parse_one(sql, read=DuckDBInput)
+    kept = tree.copy()
+    written = readable_tree(sql, tree)
+    return sql if written == kept else written.sql(dialect="postgres")
 
 
 # --- what sqlglot's parser misread, read by it -------------------------------------------------
@@ -87,7 +96,7 @@ def test_a_null_array_clickhouse_serves_untyped_is_described_as_its_cast(sql: st
 
     types = [_sql_type_to_bvtype("BLOB")]
     oids: list[int | None] = [_type_oid("BLOB")]
-    _describe_casts(sql, types, oids, [-1], [], ["BLOB"])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], ["BLOB"])
     assert oids == [oid]
 
 
@@ -187,6 +196,22 @@ def test_json_object_of_pairs_is_read_as_sql_s() -> None:
     assert tree.sql(dialect="duckdb") == "SELECT JSON_OBJECT('a', 1)"
 
 
+def test_named_path_json_object_in_colon_form_reparses_without_error() -> None:
+    # Named paths build JSON_OBJECT('nodes', arr, 'edges', arr). calls_as_read converts this to
+    # JSONObject (key-value form), which writes as JSON_OBJECT('nodes': ...) with ':' syntax.
+    # When _pipeline.py re-serialises the exec_tree for the routing key, redact_sql calls
+    # sqlglot.parse_one(sql, read="postgres").  _of_cast_to_array must stop at ':' (the key-value
+    # separator) and never trigger the PostgreSQL array-call branch for this form.
+    sql = (
+        "SELECT JSON_OBJECT('nodes': ARRAY_CAT(CAST(ARRAY[a, b] AS JSON[]), c),"
+        " 'edges': ARRAY_CAT(CAST(ARRAY[r] AS JSON[]), e))"
+    )
+    # Must not raise ParseError; before the fix _of_cast_to_array falsely triggers and breaks
+    # the parse (Match6[14] and Match7[19] fail with 400 internal error).
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert tree is not None
+
+
 def test_negative_inner_product_reads_and_writes_back() -> None:
     tree = sqlglot.parse_one("SELECT v <#> w FROM t ORDER BY v <#> '[1,2]'", read="postgres")
     assert tree.sql(dialect="postgres") == "SELECT v <#> w FROM t ORDER BY v <#> '[1,2]'"
@@ -241,8 +266,10 @@ def test_duckdb_leaves_a_statement_with_none_as_written() -> None:
 
 def test_catalog_route_names_arrays_and_syntax_calls_as_postgresql_does() -> None:
     tree = _read(
-        'SELECT NULL::oid[], NULL::name[], NULL::"char"[], NULL::pg_catalog.oid[], '
-        "convert(a, b, c), pg_catalog.json_object('{a,1}')"
+        ClientStatement(
+            'SELECT NULL::oid[], NULL::name[], NULL::"char"[], NULL::pg_catalog.oid[], '
+            "convert(a, b, c), pg_catalog.json_object('{a,1}')"
+        )
     )
     assert tree.sql(dialect="postgres") == (
         "SELECT CAST(NULL AS _oid), CAST(NULL AS _name), CAST(NULL AS _char), "
@@ -279,8 +306,8 @@ def test_a_tid_literal_a_tid_function_reads_is_kept() -> None:
 def test_pgvector_negative_inner_product_is_the_engine_s_function(monkeypatch) -> None:
     monkeypatch.setenv(_ENV_VAR, "pgvector")
     assert rewrite_surface_operators(
-        "SELECT a <#> b, c <#> '[1,2]'::vector FROM t ORDER BY (a + 1) <#> $1"
-    ) == (
+        ClientStatement("SELECT a <#> b, c <#> '[1,2]'::vector FROM t ORDER BY (a + 1) <#> $1")
+    ).text == (
         "SELECT ARRAY_NEGATIVE_INNER_PRODUCT(a, b), "
         "ARRAY_NEGATIVE_INNER_PRODUCT(c, CAST('[1,2]' AS VECTOR)) FROM t "
         "ORDER BY ARRAY_NEGATIVE_INNER_PRODUCT((a + 1), $1)"
@@ -288,15 +315,21 @@ def test_pgvector_negative_inner_product_is_the_engine_s_function(monkeypatch) -
 
 
 def test_parameters_are_bound_on_the_tree_not_in_strings() -> None:
-    bound = _substitute_params("SELECT $1, '$1', $2 FROM t WHERE a = $10", list(range(1, 11)))
+    bound = _substitute_params(
+        ClientStatement("SELECT $1, '$1', $2 FROM t WHERE a = $10"), list(range(1, 11))
+    ).text
     assert bound == "SELECT 1, '$1', 2 FROM t WHERE a = 10"
-    assert _substitute_params("SELECT $1, $2", [None, "it's"]) == "SELECT NULL, 'it''s'"
+    assert (
+        _substitute_params(ClientStatement("SELECT $1, $2"), [None, "it's"]).text
+        == "SELECT NULL, 'it''s'"
+    )
 
 
 def test_current_query_is_the_client_s_statement() -> None:
     said = _current_query_said(
-        "SELECT current_query(), pg_catalog.current_query(), 'current_query()'", "SELECT 'x'"
-    )
+        ClientStatement("SELECT current_query(), pg_catalog.current_query(), 'current_query()'"),
+        "SELECT 'x'",
+    ).text
     assert said == (
         "SELECT CAST('SELECT ''x''' AS TEXT), CAST('SELECT ''x''' AS TEXT), 'current_query()'"
     )
@@ -309,14 +342,14 @@ def test_session_settings_are_their_literals_on_each_engine(dialect: str) -> Non
         "AND s = current_setting('provisa.gone', true) "
         "AND u = 'current_setting(''provisa.region'')'"
     )
-    assert _resolve_session_settings(sql, {"region": "e'u"}, dialect) == (
+    assert resolved_session_sql(sql, {"region": "e'u"}, dialect) == (
         "SELECT * FROM t WHERE r = 'e''u' AND s = NULL "
         "AND u = 'current_setting(''provisa.region'')'"
     )
 
 
 def test_unbound_parameters_are_null_outside_strings() -> None:
-    assert _unbound("SELECT $1, '$2' FROM t WHERE a = $2") == (
+    assert _unbound(ClientStatement("SELECT $1, '$2' FROM t WHERE a = $2")).text == (
         "SELECT NULL, '$2' FROM t WHERE a = NULL"
     )
 

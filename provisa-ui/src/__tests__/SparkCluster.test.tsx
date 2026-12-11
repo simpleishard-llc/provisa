@@ -20,6 +20,9 @@ const auth = vi.hoisted(() => ({
   activeOrgId: "acme" as string | null,
 }));
 vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2386: a save, removal or passed test is confirmed with the success toast.
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 vi.mock("../api/sparkCluster", () => ({
   fetchSparkCluster: vi.fn(),
   saveSparkCluster: vi.fn(),
@@ -51,6 +54,7 @@ const LOCAL = {
 };
 
 beforeEach(() => {
+  toast.notifySuccess.mockReset();
   fetchIt.mockReset().mockResolvedValue(KEPT);
   save.mockReset().mockResolvedValue(KEPT);
   remove.mockReset().mockResolvedValue(undefined);
@@ -126,6 +130,8 @@ describe("Admin › Spark cluster", () => {
         credential: "${secret:spark_token}",
       }),
     );
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Saved"));
+    expect(screen.queryByTestId("spark-cluster-failure")).toBeNull();
   });
 
   it("is not saved while a field is wrong", async () => {
@@ -160,19 +166,26 @@ describe("Admin › Spark cluster", () => {
         credential: "${secret:spark_token}",
       }),
     );
-    expect(await screen.findByTestId("spark-cluster-said")).toHaveTextContent("Spark 4.3.0");
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(
+        "Connected to spark.acme.test:15002: Spark 4.3.0",
+      ),
+    );
+    expect(screen.queryByTestId("spark-cluster-failure")).toBeNull();
   });
 
   it("shows the server's words when the test fails", async () => {
     test.mockRejectedValue(new Error("The Spark cluster at x:1 did not answer: UNAVAILABLE"));
     render(<SparkClusterTab />);
     fireEvent.click(await screen.findByTestId("spark-cluster-test"));
-    expect(await screen.findByTestId("spark-cluster-said")).toHaveTextContent("UNAVAILABLE");
+    expect(await screen.findByTestId("spark-cluster-failure")).toHaveTextContent("UNAVAILABLE");
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
   });
 
   it("removes the default", async () => {
     render(<SparkClusterTab />);
     fireEvent.click(await screen.findByTestId("spark-cluster-remove"));
     await waitFor(() => expect(remove).toHaveBeenCalledWith("acme"));
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith("Removed"));
   });
 });

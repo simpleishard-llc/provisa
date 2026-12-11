@@ -10,7 +10,9 @@
     "hideInheriting_other": "Скрыть {{count}} ролей, наследующих от {{role}}",
     "inheritsFrom": "Допущена, так как наследует от {{role}}",
     "noRole": "Нет роли",
-    "alsoAdmits_one": "Also admits {{count}} role through inheritance",
-    "alsoAdmits_other": "Also admits {{count}} roles through inheritance"
+    "alsoAdmits_one": "Также допускает {{count}} роль через наследование",
+    "alsoAdmits_few": "Также допускает {{count}} роли через наследование",
+    "alsoAdmits_many": "Также допускает {{count}} ролей через наследование",
+    "alsoAdmits_other": "Также допускает {{count}} ролей через наследование"
   }
 }

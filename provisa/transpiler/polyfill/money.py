@@ -30,8 +30,10 @@ FAMILY = "money"
 _TRINO = ("trino", "presto", "athena")
 
 _CENTS = "CAST(round(($v) * 100, 0) AS BIGINT)"
+# REQ-913: template rule forms of constant pieces, authored at import
 _WIDE_CENTS = f"CAST({_CENTS} AS HUGEINT)"
 
+# REQ-913: template rule forms of constant pieces, authored at import
 _DUCKDB = (
     f"CASE WHEN {_CENTS} < 0 THEN '-' ELSE '' END || '$' || "
     f"format('{{:,}}', abs({_WIDE_CENTS}) // 100) || '.' || "

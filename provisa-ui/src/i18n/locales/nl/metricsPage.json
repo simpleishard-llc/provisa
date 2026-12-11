@@ -21,7 +21,10 @@
       "field": {
         "visibleTo": "Zichtbaar voor",
         "dependentViews": "Afhankelijke metric-views"
-      }
+      },
+      "noDimensions": "Geen",
+      "noDomains": "Geen",
+      "noOwners": "Geen"
     },
     "createTitle": "Nieuwe metric",
     "editTitle": "Metric bewerken",
@@ -49,7 +52,15 @@
     "purposeBody": "Een metric is de bedrijfsdefinitie van een maat: een aggregaat over één feitentabel. Je definieert hem hier één keer, en hij verschijnt in SQL, GraphQL, het verkenningscanvas, views die uit metrics zijn opgebouwd en de uitwisselingsexport.",
     "purposeAdd": "Eén definitie voorkomt dat consumenten afwijken door het rekenwerk opnieuw te implementeren. Een view die op een metriek is gebouwd wordt opnieuw gegenereerd zodra de metriek verandert, dus het getal blijft overal gelijk.",
     "purposeAria": "Over metrieken",
-    "detailPanel": "Details van de metric"
+    "detailPanel": "Details van de metric",
+    "queryLink": "{{name}} opvragen in {{surface}}",
+    "fieldDimensions": "Dimensies",
+    "queryGrain": "Groeperen op (optioneel)",
+    "queryGrainHint": "Kies niets voor één totaalrij",
+    "fieldDomains": "Domeinen",
+    "needsEveryDomain": "Bewerken vereist het bewerkrecht in elk van de domeinen ervan; u mist {{domains}}",
+    "fieldOwner": "Eigenaar",
+    "fieldOwnerHint": "Alleen een organisatiebeheerder of een huidige eigenaar kan dit wijzigen"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metric {{metricName}} verwijderen",

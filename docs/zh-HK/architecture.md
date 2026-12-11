@@ -2,7 +2,7 @@
 
 ## 概覽 {: #overview }
 
-Provisa 是一個以設定驅動的數據虛擬化平台：聯邦、指標、本體與管治出自單一模型，適用於小型團隊與大型企業。它為異質數據來源提供統一的 API，並具備治理、安全性及效能優化。用戶端可透過 SQL、GraphQL 或 Cypher 查詢；三者套用完全相同的治理規則。
+Provisa 是一個數據控制平面：一個編譯器及執行環境，將您已有的數據來源、引擎和工具變成一個受管治、供應商中立的數據編織（data fabric），可部署於本地、雲端，或在同一模型下橫跨兩者。聯邦、指標、本體與管治出自單一模型，適用於小型團隊與大型企業。它為異質數據來源提供統一的 API，並具備治理、安全性及效能優化。用戶端可透過 SQL、GraphQL 或 Cypher 查詢；三者套用完全相同的治理規則。
 
 模型是唯一加入語義的地方。要擴充模型，就在數據虛擬化層註冊新的數據來源或彙總。這保持了清晰的分隔：平台之外的任何東西都無法加入語義，亦正因如此才能實現真正的數據治理。由編譯器強制執行：無論使用哪種查詢語言，已批准的關係目錄都是唯一依據。
 
@@ -284,17 +284,19 @@ LEFT JOIN LATERAL (
 
 | 路徑 | 傳輸方式 | 途徑 | 使用時機 |
 | ------ | ----------- | ----- | ----------- |
-| REST | 聯邦引擎用戶端（HTTP :8080） | 直接查詢 | 預設，永遠可用 |
-| Flight SQL | `adbc-driver-flightsql`（gRPC :8480） | Zaychik 代理伺服器 → JDBC | 當 Zaychik 正在執行時 |
+| REST | 聯邦引擎用戶端（HTTP :8080） | 直接語句 | 目錄佈建與寫入 |
+| Flight SQL | `adbc-driver-flightsql`（gRPC :8480） | Zaychik 代理伺服器 → Trino 用戶端協定 | 每一次讀取 |
 | CTAS | 聯邦引擎用戶端（HTTP :8080） | 直接寫入，Iceberg 至 S3 | Parquet/ORC 重新導向 |
 
 ### Zaychik Arrow Flight SQL 代理伺服器 {: #zaychik-arrow-flight-sql-proxy }
 
-聯邦引擎並非原生支援 Arrow Flight SQL 協定。[Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) 是一個 Java 代理伺服器，實作了 Arrow Flight SQL gRPC 介面，將請求轉譯為 JDBC 查詢，並以 Arrow record batches 的形式將結果串流回傳。
+聯邦引擎並非原生支援 Arrow Flight SQL 協定。[Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) 是一個 Java 代理伺服器，實作了 Arrow Flight SQL gRPC 介面。Provisa 的映像對它加了修補，令它透過 Trino 的用戶端協定執行每條語句，並以 Arrow record batches 的形式將結果串流回傳。
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
+
+Trino 只以 JSON 傳回結果，分頁或以 spool 方式。Zaychik 在 Java 中把它們一次性轉換為 Arrow，所以沒有任何 Python 接觸資料行；該解碼是 Trino 讀取剩餘的成本。Provisa 中每一次 Trino 讀取，無論是資料行還是 Arrow，都經過這條路徑。
 
 Provisa 的 Flight 伺服器（連接埠 8815）以 ADBC 用戶端的身分連接至 Zaychik，因此 Arrow 端對端串流，結果從不具體化。
 
@@ -482,7 +484,7 @@ MV 預先運算昂貴查詢的結果，從而加快這些查詢。查詢無需�
 
 **經由關聯表的關係**會具體化整條遍歷。關聯表是第三條腿，所以該模式包含來源一跳、關聯表一跳，以及把資料列限定到某一種邊類型的判別值，關聯表自身的資料行會與目標的資料行一起落到檢視中。由於關聯表算作一條腿，如果關聯表所在的數據來源與它連接的兩個資料表不同，即使那兩個資料表同屬一個數據來源，這條邊亦算跨數據來源。重寫器把兩跳作為一條鏈來比對，第二跳必須從第一跳引入的別名出發。因此，不經過關聯表而到達同樣兩個資料表的查詢會讀取基礎資料表，為某個判別值建構的檢視亦永遠不會回答按另一個判別值篩選的遍歷。
 
-實際的結果是：核准一項關聯的數據管家，同時也隱含地決定了該 join 是否適合作為具體化的候選對象。治理行為與優化提示，是同一項宣告。
+實際的結果是：核准一項關聯的數據管家，同時也在決定該 join 是否適合作為具體化的候選對象。
 
 ### 模式 (Modes) {: #modes }
 
@@ -606,7 +608,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 
 這些設定**按機構生效**：每個機構的選擇疊加在部署設定之上，由下一個請求起生效，毋須重新啟動。
 
-**逐操作模型指派。**六項操作各自具有可設定的供應商及模型字串：
+**逐操作模型指派。**七項操作各自具有可設定的供應商及模型字串：
 
 | 操作 | 驅動的內容 |
 | --------- | -------------- |
@@ -616,6 +618,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 | `sql_generation` | 自然語言 → SQL 產生 |
 | `table_selection` | 選擇要納入自然語言提示的資料表 |
 | `mcp_chat` | 聊天助手面板的工具使用迴圈 |
+| `glossary_term_finding` | 尋找術語。它沒有預設值：在選定之前，掃描會被拒絕 |
 
 供應商欄位接受任何相容 `aisuite` 的供應商（`anthropic`、`openai`、`groq`、`mistral`、`cohere` 及其他），或是一個本機端點（`ollama`、`lmstudio`）。將模型字串留空，會移除該組織的覆寫設定，回復為部署層級的預設值。
 
@@ -623,7 +626,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 
 **向量模型登記冊。**一份嵌入模型清單（欄位：`id`、`provider`、`dimensions`，可選的 `api_key_env` 及 `base_url`、`enabled` 旗標）。全清單取代：每一項都必須具備 `id`、`provider` 及 `dimensions`，否則該次寫入會被拒絕，回傳 `400`。
 
-**API 金鑰。** 每個供應商的 LLM API 金鑰都經 `provisa.core.org_secrets` 加密儲存（見下文）。`GET` 回應只說明每個供應商是否設定了金鑰，從不傳回金鑰值。為某個供應商傳送空字串會清除其金鑰，該供應商的 LLM 呼叫隨即改回使用部署環境變數中的憑證。
+**API 金鑰。** 每個供應商的 LLM API 金鑰都經 `provisa.core.org_secrets` 加密儲存（見下文）。`GET` 回應只說明每個供應商是否設定了金鑰，從不傳回金鑰值。為某個供應商傳送空字串會清除其金鑰。在單一組織的安裝上，該供應商的呼叫隨即改用部署的環境變數。在多組織的伺服器上，該供應商沒有金鑰，其呼叫會被拒絕。見 [AI 金鑰從哪裏來](secrets.md#where-an-ai-key-comes-from)。
 
 ## 逐組織加密機密 {: #per-org-encrypted-secrets }
 
@@ -719,7 +722,7 @@ Mutation executed → EventDispatcher → match event trigger rules
 
 ## 聚合查詢 {: #aggregate-queries }
 
-每個已登記的資料表都會取得一個自動產生的 `{table}_aggregate` 根欄位（`compiler/aggregate_gen.py`）。聚合型別為每個數值欄位公開 `count`、`sum`、`avg`、`min`、`max`，並提供 `nodes` 供具完整欄位選擇的已篩選資料列存取（與基礎查詢相同的 RLS/遮罩）。 來自任何介面（SQL 或編譯查詢）的單一資料表聚合，都可由一個預先聚合該資料表的新鮮具體化檢視回應，無需任何宣告：其 SQL 為對單一資料表按具名 `SUM`、`COUNT`、`MIN` 及 `MAX` 進行 `GROUP BY` 的檢視，可服務那些按其分組欄位子集分組、且只對這些欄位過濾的聚合。每個聚合都在已儲存的值上重新聚合（`COUNT` 為已儲存計數之和，`AVG` 來自同一欄位已儲存的總和與計數）；檢視無法精確回應的部分仍由資料表回應。該改寫在治理之後執行，因此作用於檢視某個分組欄位的資料列過濾會傳遞給檢視，而作用於任何其他欄位的資料列過濾，或作用於被彙總欄位的遮罩，會令讀取留在資料表上。
+每個已登記的資料表都會取得一個自動產生的 `{table}_aggregate` 根欄位（`compiler/aggregate_gen.py`）。聚合型別為每個數值欄位公開 `count`、`sum`、`avg`、`min`、`max`，並提供 `nodes` 供具完整欄位選擇的已篩選資料列存取（與基礎查詢相同的 RLS/遮罩）。來自任何介面（SQL 或編譯查詢）的單一資料表聚合，都可由一個預先聚合該資料表的新鮮具體化檢視回應，無需任何宣告。SQL 為單一資料表 `GROUP BY`、並含有具名 `SUM`、`COUNT`、`MIN` 和 `MAX` 的檢視，可服務那些依其分組欄位的子集分組、且只以這些欄位篩選的聚合。每個聚合都在已儲存的聚合之上重新聚合（`COUNT` 為已儲存計數之和，`AVG` 由同一欄位已儲存的總和與計數求得）；檢視無法精確回答的任何東西都留給資料表。改寫在治理之後執行，所以檢視某個分組欄位上的列篩選會被帶到檢視上，而任何其他欄位上的列篩選，或對被加總欄位的遮罩，會讓這次讀取留給資料表。
 
 ## 自動持久化查詢 (APQ) {: #automatic-persisted-queries-apq }
 
@@ -727,7 +730,21 @@ Mutation executed → EventDispatcher → match event trigger rules
 
 ## 繼承式角色 {: #inherited-roles }
 
-一個角色透過 `parent_role_id` 最多指名一個父角色。在建構執行階段時，`security/inheritance.py` 會從子角色開始沿繼承鏈向上走，並把它摺疊進建構過程本身對已載入數據的副本之中，因此之後每一次查找都繼續以執行角色的 id 為鍵。能力與網域存取是整條鏈的聯集。欄位的 `visible_to`、其遮罩清單中的每一項，以及指標、函數或 webhook 的 `visible_to`，只要指名了該角色或其祖先，就對該角色生效。資料表的寫入授權按操作以同樣方式解析：對某操作沒有授權的角色，採用最近祖先角色的授權，自己的授權優先。行層級安全按資料表解析，子角色優先：鏈中最近一個對該資料表有規則的角色——其資料表規則先於其網域規則——提供唯一生效的那條謂詞；祖先的規則絕不會與之合併。角色未設定速率限制時，會繼承其父角色的速率限制。父角色必須存在，不能是角色本身，也不能構成循環；被其他角色繼承的角色，在它們被重新指定父角色之前不能刪除。
+權利與授權在執行階段以不同方式解析。
+
+角色在 `parents` 中依序指名它所繼承的角色。在建構執行階段時，`security/inheritance.py` 依該順序對每個角色的祖先做深度優先走訪，每個只走一次，並把它們摺疊進建構過程本身對已載入數據的副本之中，因此之後每一次查找都繼續以執行角色的 id 為鍵。
+
+**權利。** 角色持有的是它被賦予的內容，與其父角色所持內容的聯集的交集，能力、網域和區域皆然，由 `effective_rights` 處理。標準角色的能力是疊加在其祖先之上，而不是取交集。
+
+**授權。** 欄位的 `visible_to`，以及指標、函式或 webhook 的 `visible_to`，只要有任何一項指名了該子角色，或子角色鏈中的任何祖先角色，就對該子角色成立。`expand_grants` 把子角色附加到每個指名了祖先的授權清單上。遮罩項目的解析由 `security/masking.resolve` 另行處理，它走同一條鏈。
+
+**列篩選。** RLS 按資料表解析：子角色自己的規則（其資料表規則先於網域規則），與其父角色所解析的規則以 OR 合併。沒有規則的父角色代表每一列。寫入限制按操作以同樣方式解析：其欄位取聯集，其資料列和檢查條件以 OR 合併。
+
+**屬性。** 屬性（速率限制、`max_rows`、工作階段值）來自角色本身，否則來自第一個設定了它的祖先，依宣告的父角色順序深度優先搜尋。
+
+父角色必須存在、只能指名一次、不能是角色自己，也不能形成循環。被其他角色繼承的角色，在其所有子角色改掛到其他父角色之前不能刪除。
+
+標準角色定義於 `core/standard_roles.yaml`，在每次 `init_schema`（`db.assert_standard_roles`）時寫入每個模型結構描述，並被管理介面和設定載入器拒絕更改。每個角色各司一職：`viewer`、`analyst`、`data_writer`、`developer`、`modeler`、`data_product_owner`、`data_steward`、`security_admin`、`dq_steward`、`source_admin`、`member_admin`、`org_operator`、`org_admin` 和 `platform_admin`。請求以它所指名的角色行事，每個角色都檢查其在所服務環境中的指派；多個角色合成一個元角色，即其權利的聯集（`security/meta_role.py`）。因為角色和指派是各環境結構描述中的資料列，一個人在某環境中可以做甚麼只取決於該處指派了甚麼，沒有任何環境會覆寫權利。「Try it Out」訪客所持的沙盒角色是標準角色的聯集；訪客透過指名 `viewer` 或 `data_steward` 的授權讀取複製示範的欄位，沙盒繼承了這些授權。
 
 ## ABAC 核准掛鉤 {: #abac-approval-hook }
 
@@ -775,7 +792,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 回應快取按請求選擇啟用：GraphQL 使用 `@cached(ttl: Int)` 指令，SQL 和 Cypher 使用 `cache`/`cache_ttl` 註解，gRPC 使用呼叫元數據 `x-provisa-cache` / `x-provisa-cache-ttl`。該提示在承載該語言的每種傳輸上都生效（Cypher 經 HTTP、Bolt 及 Arrow Flight；GraphQL 經 HTTP 及 Arrow Flight）。沒有提示的請求從不讀取或寫入快取，而任何形式都不會讀取比營運方的數據來源及表設定所容許的更新的數據。請參閱[快取](configuration.md#per-request-opt-in)。
 
-## 變更中的寫入授權與預設 {: #write-grants-and-presets-in-mutations }
+## 變更中的寫入限制與預設 {: #write-restrictions-and-presets-in-mutations }
 
 資料表的 `write_grants` 按角色和操作聲明：寫入可以指定哪些欄位、可以觸及哪些行，以及授權自己設定哪些值。`compiler/write_admission.py` 在治理階段准入每次寫入，因此 GraphQL、SQL、Cypher 及其他介面得到相同的答案：`write` 權利、角色對該操作的授權、欄位、加入陳述式的預設、以 AND 併入 `WHERE` 的 `rows` 謂詞，以及在任何內容到達數據來源之前對新行評估的 `check`。預設來自工作階段變數、字面值或寫入時間。陳述式不得提供預設欄位，因此預設不會出現在產生的 GraphQL 變更輸入類型中。
 

@@ -63,7 +63,7 @@ engine = create_engine("postgresql+asyncpg://alice:secret@localhost:5433/provisa
 ### 限制 {: #limitations }
 
 - 仅支持 SQL。通过 pgwire 不接受 GraphQL 及 Cypher。
-- 并非只读。已注册表的行通过 `INSERT`、`UPDATE`、`DELETE`、`MERGE`、`TRUNCATE` 和 `COPY ... FROM STDIN` 写入，每一种都由角色的 `write` 权利、其列授权和其行过滤放行；参见[数据写入](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin)。
+- 并非只读。已注册表的行通过 `INSERT`、`UPDATE`、`DELETE`、`MERGE`、`TRUNCATE` 和 `COPY ... FROM STDIN` 写入，每一种都由角色的 `write` 权利、其写入限制和其行过滤放行；参见[数据写入](pgwire.md#data-writes-insert-update-delete-merge-copy-from-stdin)。
 - 不支持定义：`CREATE`、`ALTER` 和 `DROP` 会以 SQLSTATE 0A000 被拒绝，会话自己的临时表除外；参见[定义](pgwire.md#definitions-create-alter-drop)。`COPY ... TO STDOUT` 以 `text`、`csv` 和 `binary` 导出；`COPY ... FROM STDIN` 读取 `text` 和 `csv`。
 - 针对 `information_schema` 及 `pg_catalog` 的查询会被拦截，并由 DuckDB 目录垫片响应，因此架构发现工具可正常工作。
 
@@ -264,13 +264,16 @@ Provisa 可作为 Federation v2 子图，将其已发布的架构暴露给 Apoll
 
 ### 设置 {: #setup }
 
-在 `config.yaml` 中启用联邦：
+在 `config.yaml` 中启用联邦，或在每个组织的 **Admin → Domains → Settings** 上启用：
 
 ```yaml
 federation:
   enabled: true
   subgraph_name: provisa-data
+  role: partner
 ```
+
+超图无法把其调用者的身份传递给子图，因此子图以一个已声明的角色提供服务。`role` 指定该角色，并且在 `enabled` 为 true 时必填。路由器以该角色身份作为普通客户端连接，`_service` 和 `_entities` 只在该角色的架构上提供。路由器获取的每个实体，都与该角色的任何其他查询一样经由同一条受治理的路径读取，因此其行规则、脱敏和列可见性都适用。
 
 Provisa 会自动在主键列上生成 `@key` 指令，并在跨子图关系上生成 `@external`/`@provides`。
 
@@ -286,11 +289,23 @@ subgraphs:
       subgraph_url: http://provisa:8001/data/graphql
 ```
 
+路由器对 Provisa 的请求带有已声明角色的凭据。在禁用身份验证时，由 `X-Provisa-Role` 标头选择它；在路由器的 `router.yaml` 中：
+
+```yaml
+headers:
+  subgraphs:
+    provisa-data:
+      request:
+        - insert:
+            name: x-provisa-role
+            value: partner
+```
+
 运行 `rover supergraph compose --config supergraph.yaml` 以生成超级图架构。
 
 ### 实体 {: #entities }
 
-Provisa 会响应 `_entities` 查询，以进行跨子图连接。任何具有主键的表都可自动作为 Federation 实体解析。
+Provisa 会响应 `_entities` 查询，以进行跨子图连接。任何具有指定主键、且已声明角色能看到其键列的表，都可以作为 Federation 实体解析。角色无法读取其行的表示会解析为 `null`。
 
 ---
 

@@ -46,7 +46,10 @@ import hashlib
 import os
 import tempfile
 from datetime import UTC, datetime, timedelta
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
+
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
 
 #: Rows per batch read from the source and written to the spool.
 BATCH_ROWS = 50_000
@@ -67,17 +70,15 @@ def _store_dialect(dsn: str) -> str | None:
     return dialects().get({"mssql": "sqlserver"}.get(backend, backend))
 
 
-def source_sql(table: Any, columns: list[str], predicate: str, dialect: str | None) -> str:
-    """``SELECT <columns> FROM <schema>.<table> WHERE <predicate>`` in the source's ``dialect``."""
-    import sqlglot
+def source_select(table: Any, columns: list[str], where: exp.Expr) -> exp.Select:
+    """``SELECT <columns> FROM <schema>.<table> WHERE <where>`` as a PostgreSQL tree, lowered for
+    the source and written for its driver at the one render (REQ-913)."""
     import sqlglot.expressions as exp
 
-    where = sqlglot.parse_one(predicate, read="postgres")
     return (
         exp.select(*[exp.column(c, quoted=True) for c in columns])
         .from_(exp.table_(table.table_name, db=table.schema_name, quoted=True))
         .where(where)
-        .sql(dialect=dialect)
     )
 
 
@@ -114,13 +115,13 @@ async def spool_filtered_rows(
     state: Any,
     source: Any,
     table: Any,
-    predicate: str,
+    where: exp.Expr,
     columns: list[tuple[str, str]],
     *,
     fetched_at: datetime,
     reap: int,
 ) -> tuple[str, int]:
-    """Read the rows ``predicate`` selects from ``source`` in bounded batches through its
+    """Read the rows the filter ``where`` selects from ``source`` in bounded batches through its
     server-side cursor, admit each batch by the region's row rule, stamp it, and spool it to a
     local Arrow IPC file. Returns the file's path (the caller removes it) and the rows spooled.
     The request's deadline is checked between batches; a fetch it cuts leaves nothing behind."""
@@ -129,7 +130,7 @@ async def spool_filtered_rows(
     from provisa.core import request_deadline
     from provisa.executor.direct import open_direct_stream
     from provisa.executor.drivers.registry import has_driver
-    from provisa.federation.region_rows import admit_rows, fetch_predicate
+    from provisa.federation.region_rows import admit_rows, fetch_rule
     from provisa.core.ir_arrow import arrow_schema
     from provisa.federation.replica_source import DirectTableSource
 
@@ -144,15 +145,13 @@ async def spool_filtered_rows(
     # REQ-1922: the region's row rule travels with the filter where it can (a rule on this one
     # table's columns), so a row this region may not keep never leaves the source; admit_rows
     # below still judges every fetched row, for a rule no source fetch can carry.
-    region = fetch_predicate(state, table)
-    pushed = predicate if region is None else f"({predicate}) AND ({region})"
-    sql = source_sql(
-        table,
-        names,
-        pushed,
-        state.source_dialects.get(source.id) or None,
-    )
-    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, sql, []), columns)
+    import sqlglot.expressions as exp
+
+    region = fetch_rule(state, table)
+    # REQ-913: the filter and the region's rule joined as trees.
+    fetched = where.copy() if region is None else exp.and_(where.copy(), region)
+    statement = pools.bound(source.id, source_select(table, names, fetched), [])
+    reader = DirectTableSource(lambda: open_direct_stream(pools, source.id, statement), columns)
 
     from provisa.core import org_files
 
@@ -258,18 +257,18 @@ async def replace_filtered_rows(
     cache_table: Any,
     columns: list[tuple[str, str]],
     pk_columns: list[str],
-    predicate: str,
+    where: exp.Expr,
     spool_path: str,
     fetched_at: datetime,
     reap: int,
 ) -> int:
-    """Delete the replica's rows ``predicate`` selects, upsert the spooled rows, and record the
-    filter's fetch, in ONE store transaction. Returns the rows landed."""
-    import sqlglot
-
+    """Delete the replica's rows the filter ``where`` selects, upsert the spooled rows, and record
+    the filter's fetch (under its canonical PostgreSQL text), in ONE store transaction. Returns
+    the rows landed."""
     from provisa.federation.materialize_exec import _ROW_CACHED_AT, _ROW_EXPIRES_AT
     from provisa.federation.query_residency import _duckdb_runtime, _is_duckdb_store
 
+    predicate = where.sql(dialect="postgres")
     digest = filter_hash(predicate)
     if _is_duckdb_store(backend, state):
         runtime = _duckdb_runtime(backend, state)
@@ -280,7 +279,7 @@ async def replace_filtered_rows(
             table,
             full,
             pk_columns,
-            where_sql=sqlglot.transpile(predicate, read="postgres", write="duckdb")[0],
+            where=where.copy(),
             spool_path=spool_path,
             filter_hash=digest,
             filter_sql=predicate,
@@ -298,7 +297,7 @@ async def replace_filtered_rows(
     dsn = engine.engine.materialize_store()
     dialect = _store_dialect(dsn)
     record = _record_table(schema, table, dialect)
-    where_sql = sqlglot.transpile(predicate, read="postgres", write=dialect)[0]
+    where_sql = where.sql(dialect=dialect)
     stamps = {_ROW_CACHED_AT, _ROW_EXPIRES_AT}
     landed = 0
     async with store_writer.store_connection(dsn) as conn:
@@ -390,7 +389,7 @@ async def ensure_filtered_rows_resident(
                 state,
                 source,
                 table,
-                bound.predicate,
+                bound.where,
                 args.columns,
                 fetched_at=fetched_at,
                 reap=reap,
@@ -405,7 +404,7 @@ async def ensure_filtered_rows_resident(
                     cache_table=cache_table,
                     columns=args.columns,
                     pk_columns=list(bound.pk_columns),
-                    predicate=bound.predicate,
+                    where=bound.where,
                     spool_path=path,
                     fetched_at=fetched_at,
                     reap=reap,

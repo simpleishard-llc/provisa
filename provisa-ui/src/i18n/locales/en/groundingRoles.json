@@ -3,11 +3,12 @@
     "role": {
       "name": "Name",
       "identifier": "Identifier",
-      "attribute": "Attribute"
+      "attribute": "Attribute",
+      "alias": "Alias",
+      "key": "Authoritative key"
     },
     "none": "Not a source",
-    "noSuggestion": "no role",
-    "keyLocates": "An integer key of its table: it locates the table's rows and is never a grounding.",
+    "undecided": "Undecided",
     "columnOf": "Grounds {{term}} · {{type}} · suggested: {{suggested}}",
     "typeUnknown": "type unknown",
     "kindLabel": "Identifier kind",
@@ -15,11 +16,16 @@
     "kindHelp": "Values of one kind, such as lei or email_address, match exactly across sources. An integer column takes only a numeric code kind.",
     "kindNone": "No known kind matches",
     "createKind": "Create kind {{kind}}",
-    "attributeLabel": "Attribute name",
-    "attributeHelp": "The name the hub row carries this value under.",
-    "survivorshipLabel": "Chosen by",
+    "separatorLabel": "Separator",
+    "separatorPlaceholder": "None: one alias per value",
+    "separatorHelp": "Each value is a list of aliases of the name in the same row, split on this exact text; each piece is trimmed and empty pieces are dropped. Leave it empty when each value is one alias.",
+    "aliasReadAs": "Read as",
+    "aliasList": "A list: one alias per element",
+    "aliasListHelp": "The column holds arrays of text: each element is an alias of the name in the same row.",
     "references": "References {{entity}} via {{relationship}} ({{table_name}}.{{column_name}})",
     "referencesHelp": "A foreign key: it references the entity's hub row through its relationship and takes no role.",
-    "noGroundings": "The term is grounded to no column you can read."
+    "noGroundings": "The term is grounded to no column you can read.",
+    "noSuggestion": "no role",
+    "keyLocates": "A key of its table: it locates the table's rows. As the authoritative key it makes the entity keyed, one entity record per row."
   }
 }

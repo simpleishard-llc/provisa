@@ -10,7 +10,8 @@
 
 // REQ-2281 (amended 2026-12-01): an entity's panel on the Entities page: its term (linked), its
 // groundings and their roles, its canonical setting (an ordered list of domain.table.column
-// groundings), its normalization, scan, references grouped by domain, aliases, exclusions, and
+// groundings), its normalization, scan, references grouped by domain, aliases (typed entries and
+// alias tables in one section, amended 2026-12-09), exclusions, and
 // its edges -- a read-only list of the registered relationships that state them, each linking to
 // its relationship. A steward edits the rules (EntityEditForm); nothing here declares an edge.
 // Its body is in four tabs, the one shown named in the address (?section=): Overview, Sources
@@ -33,22 +34,28 @@ import {
   Text,
   TextInput,
 } from "@mantine/core";
-import { Pencil, RefreshCw, X } from "lucide-react";
+import { Pencil, RefreshCw } from "lucide-react";
 import {
   IDENTIFIER_KIND_RULES,
   NAME_RULES,
-  addEntityAlias,
   fetchEntityReferences,
   refreshEntity,
-  removeEntityAlias,
   reverseEntityExclusion,
   type EntityDetail,
+  type EntityReferenceLink,
   type EntityReferences,
   type EntityScan,
+  type TermGrounding,
 } from "../../api/entities";
 import { fetchStatingRelationships, type StatingRelationship } from "../../api/entityGraph";
 import { EntityLink } from "../../components/EntityLink";
+import {
+  AliasListLabel,
+  AliasesTitle,
+  TypedAliasLabel,
+} from "../../components/entities/AliasesFields";
 import { Tip } from "../../components/Tip";
+import { CollapsibleItem, Collapsibles } from "../../components/collapsible/Collapsible";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { useRequiredFields } from "../../components/form/useRequiredFields";
@@ -99,56 +106,6 @@ function edgesOf(name: string, stating: StatingRelationship[]): StatingRelations
   return stating.filter((d) => d.row_entity === name || d.end_entity === name);
 }
 
-function AliasForm({ entity, onAdded }: { entity: string; onAdded: () => Promise<void> }) {
-  const { t } = useTranslation();
-  const [alias, setAlias] = useState("");
-  const [canonical, setCanonical] = useState("");
-  const [saving, setSaving] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
-  const required = useRequiredFields({ alias, canonical });
-  const save = async () => {
-    if (!required.validate()) return;
-    setSaving(true);
-    setProblem(null);
-    try {
-      await addEntityAlias(entity, { alias, canonical });
-      setAlias("");
-      setCanonical("");
-      await onAdded();
-    } catch (e) {
-      setProblem(String(e));
-    } finally {
-      setSaving(false);
-    }
-  };
-  return (
-    <FormLayout data-testid="entity-alias-form">
-      <FormField size="medium">
-        <TextInput
-          label={t("entitiesPage.aliasLabel")}
-          value={alias}
-          onChange={(e) => setAlias(e.currentTarget.value)}
-          {...required.field("alias")}
-        />
-      </FormField>
-      <FormField hint={t("entitiesPage.canonicalHelp")} size="medium">
-        <TextInput
-          label={t("entitiesPage.canonicalLabel")}
-          value={canonical}
-          onChange={(e) => setCanonical(e.currentTarget.value)}
-          {...required.field("canonical")}
-        />
-      </FormField>
-      <FormFooter
-        onSave={save}
-        saving={saving}
-        problem={problem ?? undefined}
-        saveProps={{ "data-testid": "entity-alias-submit" }}
-      />
-    </FormLayout>
-  );
-}
-
 function ReverseForm({
   onCancel,
   onReverse,
@@ -192,6 +149,129 @@ function ReverseForm({
   );
 }
 
+/** REQ-2281 (amended 2026-12-04): a column's links counted by the rung that resolved them (and
+ * its key space), in ladder order, so an identifier match is told from a name match. */
+const RUNG_ORDER: EntityReferenceLink["rung"][] = [
+  "locator",
+  "identifier",
+  "key",
+  "name",
+  "probabilistic",
+  "unresolved",
+];
+
+function rungCounts(links: EntityReferenceLink[]) {
+  const counts = new Map<string, { link: EntityReferenceLink; count: number }>();
+  for (const link of links) {
+    const id = `${link.rung}|${link.rung_key_space ?? ""}`;
+    const held = counts.get(id);
+    counts.set(id, { link, count: (held?.count ?? 0) + 1 });
+  }
+  return [...counts.entries()]
+    .sort(
+      ([a, x], [b, y]) =>
+        RUNG_ORDER.indexOf(x.link.rung) - RUNG_ORDER.indexOf(y.link.rung) || (a < b ? -1 : 1),
+    )
+    .map(([id, held]) => ({ id, ...held }));
+}
+
+function RungBadges({ testId, links }: { testId: string; links: EntityReferenceLink[] }) {
+  const { t } = useTranslation();
+  return (
+    <Group gap={4} component="span" display="inline-flex" data-testid={testId}>
+      {rungCounts(links).map(({ id, link, count }) => (
+        <Badge key={id} variant="light" color="gray" size="sm" tt="none">
+          {t("entitiesPage.rungCount", {
+            rung: t(`entitiesPage.rung.${link.rung}`, { space: link.rung_key_space }),
+            count,
+          })}
+        </Badge>
+      ))}
+    </Group>
+  );
+}
+
+/** A grounding that is a source: a confirmed role. */
+function isSource(g: TermGrounding): boolean {
+  return g.role !== null;
+}
+
+/** REQ-2281 (amended 2026-12-10): a foreign-key column, shown under Referenced by with the
+ * relationship it references the entity through, never among the groundings. */
+function ReferencedBySection({ referencing }: { referencing: TermGrounding[] }) {
+  const { t } = useTranslation();
+  return (
+    <PanelSection
+      title={t("entitiesPage.referencedByTitle")}
+      help={{
+        text: t("groundingRoles.referencesHelp"),
+        docs: "ontology/#identifier-kinds-and-foreign-keys",
+      }}
+      data-testid="entity-referenced-by"
+    >
+      <List size="sm">
+        {referencing.map((g) =>
+          g.references === null ? null : (
+            <List.Item
+              key={`${g.table_id}.${g.column_name}`}
+              data-testid={`entity-referenced-by-${g.table_id}.${g.column_name}`}
+            >
+              <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+                {placeOf(g)}
+              </EntityLink>{" "}
+              <Text span fz="xs" c="dimmed">
+                {t("entitiesPage.referencedVia", { ...g.references })}
+              </Text>
+            </List.Item>
+          ),
+        )}
+      </List>
+    </PanelSection>
+  );
+}
+
+/** One grounding of the Sources tab: its column, then its role or why it is not a source. */
+function GroundingItem({ entity, g }: { entity: EntityDetail; g: TermGrounding }) {
+  const { t } = useTranslation();
+  return (
+    <List.Item data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}>
+      <EntityLink kind="column" id={g.column_name} table={g.table_id}>
+        {placeOf(g)}
+      </EntityLink>{" "}
+      {g.role !== null ? (
+        <>
+          <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
+          {g.key_space && (
+            <Text span fz="xs" c="dimmed">
+              {" "}
+              {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
+            </Text>
+          )}
+        </>
+      ) : g.not_a_source === "withdrawn" ? (
+        <Text span fz="xs" c="dimmed">
+          {t("entitiesPage.notASourceWithdrawn")}
+        </Text>
+      ) : (
+        <Text span fz="xs" c="dimmed">
+          {t("entitiesPage.notASource", {
+            suggested:
+              g.suggested === null
+                ? t("groundingRoles.noSuggestion")
+                : t(`groundingRoles.role.${g.suggested.role}`),
+          })}
+        </Text>
+      )}
+      {g.term_id !== entity.term_id && (
+        <Text span fz="xs" c="dimmed">
+          {" "}
+          {t("entitiesPage.viaTerm", { term: g.term_name })}
+        </Text>
+      )}
+    </List.Item>
+  );
+}
+
 /** The entity's references the reader may see, as counts of links per column, by domain. */
 function ReferencesSection({ entity }: { entity: EntityDetail }) {
   const { t } = useTranslation();
@@ -225,7 +305,11 @@ function ReferencesSection({ entity }: { entity: EntityDetail }) {
               Object.entries(byColumn).map(([column, links]) => (
                 <List.Item key={`${table}.${column}`}>
                   <Code>{`${table}.${column}`}</Code>{" "}
-                  {t("entitiesPage.linkCount", { count: links.length })}
+                  {t("entitiesPage.linkCount", { count: links.length })}{" "}
+                  <RungBadges
+                    testId={`entity-reference-rungs-${domain}.${table}.${column}`}
+                    links={links}
+                  />
                 </List.Item>
               )),
             )}
@@ -254,7 +338,7 @@ function EdgesSection({ name }: { name: string }) {
   return (
     <PanelSection
       title={t("entitiesPage.edgesTitle")}
-      description={t("entitiesPage.edgesIntro")}
+      help={{ text: t("entitiesPage.edgesIntro"), docs: "ontology/#relationship-kinds" }}
       data-testid="entity-edges"
     >
       {problem && <Alert color="red">{problem}</Alert>}
@@ -312,12 +396,14 @@ export function EntityPanel({
       await fn();
       await onChanged();
     } catch (e) {
-      setProblem(String(e));
+      setProblem(e instanceof Error ? e.message : String(e));
     }
   };
   const byKey = new Map(entity.groundings.map((g) => [`${g.table_id}.${g.column_name}`, g]));
   const kinds = identifierKinds(entity.groundings);
   const declaredName = entity.normalization.name;
+  const referencing = entity.groundings.filter((g) => g.references !== null);
+  const notSources = entity.groundings.filter((g) => !isSource(g) && g.references === null);
   return (
     <PanelBody data-testid={`entity-detail-${entity.name}`}>
       {entity.can_edit && (
@@ -326,7 +412,6 @@ export function EntityPanel({
             <Group gap="xs" wrap="nowrap">
               <Tip text={t("entitiesPage.edit")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.edit")}
                   data-testid={`entity-edit-${entity.name}`}
                   onClick={onEdit}
@@ -336,7 +421,6 @@ export function EntityPanel({
               </Tip>
               <Tip text={t("entitiesPage.refresh")} named>
                 <ActionIcon
-                  variant="subtle"
                   aria-label={t("entitiesPage.refresh")}
                   data-testid={`entity-refresh-${entity.name}`}
                   onClick={() => void act(() => refreshEntity(entity.name))}
@@ -348,7 +432,11 @@ export function EntityPanel({
           </fieldset>
         </PanelActions>
       )}
-      {problem && <Alert color="red">{problem}</Alert>}
+      {problem && (
+        <Alert color="red" data-testid={`entity-problem-${entity.name}`}>
+          {problem}
+        </Alert>
+      )}
       <Tabs value={tab} onChange={(next) => next !== null && onTab(next)} keepMounted={false}>
         <Tabs.List aria-label={t("entitiesPage.panelTabs")}>
           <Tabs.Tab value="overview" data-testid="entity-tab-overview">
@@ -404,76 +492,87 @@ export function EntityPanel({
         </Tabs.Panel>
         <Tabs.Panel value="sources" pt="sm">
           <PanelBody>
-            <PanelSection
-              title={t("entitiesPage.groundingsTitle")}
-              description={t("entitiesPage.groundingsIntro")}
-              data-testid="entity-groundings"
-            >
+            <PanelSection title={t("entitiesPage.groundingsTitle")} data-testid="entity-groundings">
               {entity.groundings.length === 0 && entity.hidden_groundings === 0 && (
                 <Text c="dimmed" fz="sm">
                   {t("entitiesPage.noGroundings")}
                 </Text>
               )}
+              {/* Maintainer request 2026-12-08: the sources first; every grounding that is not a source
+                  (no confirmed role and no reference) behind one expander, closed until opened.
+                  REQ-2281 (amended 2026-12-10): a foreign key is under Referenced by instead. */}
               <List size="sm">
-                {entity.groundings.map((g) => (
-                  <List.Item
-                    key={`${g.table_id}.${g.column_name}`}
-                    data-testid={`entity-grounding-${g.table_id}.${g.column_name}`}
-                  >
-                    <EntityLink kind="column" id={g.column_name} table={g.table_id}>
-                      {placeOf(g)}
-                    </EntityLink>{" "}
-                    {g.role !== null ? (
-                      <>
-                        <Badge variant="light">{t(`groundingRoles.role.${g.role}`)}</Badge>
-                        {g.key_space && (
-                          <Text span fz="xs" c="dimmed">
-                            {" "}
-                            {t("entitiesPage.keySpaceOf", { keySpace: g.key_space })}
-                          </Text>
-                        )}
-                      </>
-                    ) : g.references !== null ? (
-                      <Text span fz="xs" c="dimmed">
-                        {t("groundingRoles.references", { ...g.references })}
-                      </Text>
-                    ) : (
-                      <Text span fz="xs" c="dimmed">
-                        {t("entitiesPage.notASource", {
-                          suggested:
-                            g.suggested === null
-                              ? t("groundingRoles.noSuggestion")
-                              : t(`groundingRoles.role.${g.suggested.role}`),
-                        })}
-                      </Text>
-                    )}
-                    {g.term_id !== entity.term_id && (
-                      <Text span fz="xs" c="dimmed">
-                        {" "}
-                        {t("entitiesPage.viaTerm", { term: g.term_name })}
-                      </Text>
-                    )}
-                  </List.Item>
+                {entity.groundings.filter(isSource).map((g) => (
+                  <GroundingItem key={`${g.table_id}.${g.column_name}`} entity={entity} g={g} />
                 ))}
               </List>
+              {notSources.length > 0 && (
+                <Collapsibles id="entities.groundings">
+                  <CollapsibleItem
+                    value="not-a-source"
+                    title={t("entitiesPage.notASourceGroup", { count: notSources.length })}
+                    controlTestId="entity-not-a-source-toggle"
+                    defaultOpen={false}
+                    mountWhenOpen
+                  >
+                    <List size="sm">
+                      {notSources.map((g) => (
+                        <GroundingItem
+                          key={`${g.table_id}.${g.column_name}`}
+                          entity={entity}
+                          g={g}
+                        />
+                      ))}
+                    </List>
+                  </CollapsibleItem>
+                </Collapsibles>
+              )}
               {entity.hidden_groundings > 0 && (
                 <Text fz="xs" c="dimmed" data-testid="entity-hidden-groundings">
                   {t("entitiesPage.hiddenSources", { count: entity.hidden_groundings })}
                 </Text>
               )}
             </PanelSection>
-            <PanelSection
-              title={t("entitiesPage.canonicalTitle")}
-              description={t("entitiesPage.canonicalIntro")}
-              data-testid="entity-canonical"
-            >
-              {entity.canonical.length === 0 ? (
-                <Text c="dimmed" fz="sm">
-                  {t("entitiesPage.noCanonical", {
-                    rule: t(`entitiesPage.survivorship.${entity.survivorship}`),
-                  })}
-                </Text>
-              ) : (
+            {referencing.length > 0 && <ReferencedBySection referencing={referencing} />}
+            {/* REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): derived from the term.
+                Maintainer 2026-12-09: an entity with no attributes shows no Attributes section. */}
+            {entity.attributes.length > 0 && (
+              <PanelSection
+                title={t("entitiesPage.attributesTitle")}
+                help={{
+                  text: t("entitiesPage.attributesIntro"),
+                  docs: "ontology/#entity-settings",
+                }}
+                data-testid="entity-attributes"
+              >
+                <List size="sm">
+                  {entity.attributes.map((a) => (
+                    <List.Item key={a.attribute} data-testid={`entity-attribute-${a.attribute}`}>
+                      <Code>{a.attribute}</Code>{" "}
+                      <Badge variant="light">
+                        {t(`entitiesPage.survivorship.${a.survivorship}`)}
+                      </Badge>{" "}
+                      <Text span fz="xs" c="dimmed">
+                        {a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                        {a.hidden_columns > 0 &&
+                          ` · ${t("entitiesPage.hiddenSources", { count: a.hidden_columns })}`}
+                      </Text>
+                    </List.Item>
+                  ))}
+                </List>
+              </PanelSection>
+            )}
+            {/* Maintainer 2026-12-09: no canonical sources, no section; a steward adds them in the
+                edit form (EntityEditForm). */}
+            {entity.canonical.length > 0 && (
+              <PanelSection
+                title={t("entitiesPage.canonicalTitle")}
+                help={{
+                  text: t("entitiesPage.canonicalIntro"),
+                  docs: "ontology/#closed-entities-and-canonical-sources",
+                }}
+                data-testid="entity-canonical"
+              >
                 <List type="ordered" size="sm" data-testid="entity-canonical-list">
                   {entity.canonical.map((c) => {
                     const g = byKey.get(`${c.table_id}.${c.column_name}`);
@@ -490,8 +589,8 @@ export function EntityPanel({
                     );
                   })}
                 </List>
-              )}
-            </PanelSection>
+              </PanelSection>
+            )}
           </PanelBody>
         </Tabs.Panel>
         <Tabs.Panel value="matching" pt="sm">
@@ -525,42 +624,33 @@ export function EntityPanel({
                 ]}
               />
             </PanelSection>
-            <PanelSection
-              title={t("entitiesPage.aliasesTitle")}
-              data-testid="entity-aliases-section"
-            >
-              {entity.aliases.length === 0 ? (
+            {/* REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): the typed entries and the
+                alias tables in one list, edited in the entity's edit form. */}
+            <PanelSection title={<AliasesTitle />} data-testid="entity-aliases-section">
+              {entity.aliases.length === 0 && entity.alias_lists.length === 0 ? (
                 <Text c="dimmed" fz="sm">
                   {t("entitiesPage.noAliases")}
                 </Text>
               ) : (
                 <List size="sm" data-testid="entity-aliases">
                   {entity.aliases.map((a) => (
-                    <List.Item key={a.alias}>
-                      <Group gap="xs">
-                        <Code>{a.alias}</Code>
-                        <Text fz="sm">
-                          {a.negative
-                            ? t("entitiesPage.negativeAlias", { reason: a.reason ?? "" })
-                            : t("entitiesPage.aliasOf", { canonical: a.canonical ?? "" })}
+                    <List.Item key={`typed:${a.alias}`} data-testid={`entity-alias-${a.alias}`}>
+                      <TypedAliasLabel entry={a} />
+                    </List.Item>
+                  ))}
+                  {entity.alias_lists.map((a, i) => (
+                    <List.Item key={`table:${i}`} data-testid={`entity-alias-list-${i}`}>
+                      {a.hidden ? (
+                        <Text span fz="sm" c="dimmed">
+                          {t("entitiesPage.aliasListHidden")}
                         </Text>
-                        {entity.can_edit && (
-                          <Button
-                            variant="subtle"
-                            size="compact-xs"
-                            aria-label={t("entitiesPage.removeAlias", { alias: a.alias })}
-                            data-testid={`entity-alias-remove-${a.alias}`}
-                            onClick={() => act(() => removeEntityAlias(entity.name, a.alias))}
-                          >
-                            <X size={12} />
-                          </Button>
-                        )}
-                      </Group>
+                      ) : (
+                        <AliasListLabel place={a} cutoff={a.cutoff} />
+                      )}
                     </List.Item>
                   ))}
                 </List>
               )}
-              {entity.can_edit && <AliasForm entity={entity.name} onAdded={onChanged} />}
             </PanelSection>
             <DetailFields
               testId={`entity-matching-${entity.name}`}

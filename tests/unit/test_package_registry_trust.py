@@ -309,7 +309,7 @@ def test_npm_bun_deno_and_git_read_the_registries_authority_from_the_installs_ow
     root = tmp_path / "code"
     _bundle_with_dependencies(root)
     runner = _Runner()
-    node._install(root, "bun", tmp_path / "bun", registries, runner)
+    node._install(root, "bun", tmp_path / "bun", registries, runner, scratch_in=tmp_path)
     (call,) = runner.calls
     cafile = call["env"]["DENO_CERT"]
     assert f"cafile={cafile}" in call["npmrc"]
@@ -328,7 +328,7 @@ def test_an_install_through_registries_with_no_authority_names_no_trust_file(tmp
     root = tmp_path / "code"
     _bundle_with_dependencies(root)
     runner = _Runner()
-    node._install(root, "bun", tmp_path / "bun", registries, runner)
+    node._install(root, "bun", tmp_path / "bun", registries, runner, scratch_in=tmp_path)
     (call,) = runner.calls
     assert "cafile" not in call["npmrc"]
     assert not {"DENO_CERT", "GIT_SSL_CAINFO"} & set(call["env"])
@@ -343,7 +343,9 @@ def test_uv_and_git_read_the_indexes_authority_from_the_installs_own_file(tmp_pa
     root.mkdir()
     (root / "requirements.txt").write_text("httpx==0.27.0 --hash=sha256:aa\n")
     runner = _Runner()
-    python._install(root, Path("/rt/uv"), Path("/rt/python3.12"), [index], runner)
+    python._install(
+        root, Path("/rt/uv"), Path("/rt/python3.12"), [index], runner, scratch_in=tmp_path
+    )
     venv, sync = runner.calls
     for call in (venv, sync):
         ca_file = call["env"]["SSL_CERT_FILE"]

@@ -27,6 +27,7 @@ import {
 import { Select } from "../../components/Select";
 import { FieldGroup, FormField, FormFooter, FormLayout } from "../../components/form/FormLayout";
 import { PanelBody, PanelSection } from "../../components/list/PanelBody";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 /**
  * REQ-2282: the text scanner's progress as one line, with Scan now for an Entities steward (every
@@ -99,7 +100,6 @@ export function TextScanSettingsForm() {
   const [budget, setBudget] = useState<number | string>(0);
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const [saved, setSaved] = useState(false);
 
   const take = (s: TextScanSettings) => {
     setHeld(s);
@@ -120,7 +120,6 @@ export function TextScanSettingsForm() {
   const save = async () => {
     setSaving(true);
     setProblem(null);
-    setSaved(false);
     try {
       take(
         await saveTextScanSettings({
@@ -133,7 +132,7 @@ export function TextScanSettingsForm() {
           budget: typeof budget === "number" ? budget : Number(budget),
         }),
       );
-      setSaved(true);
+      notifySuccess(t("entityTextScan.saved"));
     } catch (e) {
       setProblem(String(e));
     } finally {
@@ -156,11 +155,18 @@ export function TextScanSettingsForm() {
 
   return (
     <PanelBody data-testid="text-scan-settings">
-      <PanelSection title={t("entityTextScan.typesTitle")} description={t("entityTextScan.intro")}>
+      <PanelSection
+        title={t("entityTextScan.typesTitle")}
+        help={{ text: t("entityTextScan.intro"), docs: "ontology/#text-scanning" }}
+      >
         <FormLayout>
           {types.map((row) => (
             <FieldGroup row key={row.type} data-testid={`text-scan-type-${row.type}`}>
-              <FormField size="medium" hint={t("entityTextScan.handlingHelp")}>
+              <FormField
+                size="medium"
+                help={t("entityTextScan.handlingHelp")}
+                docs="ontology/#text-scanning"
+              >
                 <Select
                   label={t(`entityTextScan.type.${row.type}`)}
                   data={handlingOptions}
@@ -171,7 +177,11 @@ export function TextScanSettingsForm() {
                   data-testid={`text-scan-handling-${row.type}`}
                 />
               </FormField>
-              <FormField size="medium" hint={t("entityTextScan.resolveHelp")}>
+              <FormField
+                size="medium"
+                help={t("entityTextScan.resolveHelp")}
+                docs="ontology/#text-scanning"
+              >
                 <Select
                   label={t("entityTextScan.resolveLabel")}
                   placeholder={t("entityTextScan.noEntity")}
@@ -190,7 +200,11 @@ export function TextScanSettingsForm() {
       <PanelSection title={t("entityTextScan.runTitle")}>
         <FormLayout>
           <FieldGroup>
-            <FormField size="medium" hint={t("entityTextScan.placementHelp")}>
+            <FormField
+              size="medium"
+              help={t("entityTextScan.placementHelp")}
+              docs="ontology/#text-scanning"
+            >
               <Select
                 label={t("entityTextScan.placementLabel")}
                 data={TEXT_SCAN_PLACEMENTS.map((p) => ({
@@ -204,7 +218,11 @@ export function TextScanSettingsForm() {
                 data-testid="text-scan-placement"
               />
             </FormField>
-            <FormField size="short" hint={t("entityTextScan.budgetHelp")}>
+            <FormField
+              size="short"
+              help={t("entityTextScan.budgetHelp")}
+              docs="ontology/#text-scanning"
+            >
               <NumberInput
                 label={t("entityTextScan.budgetLabel")}
                 min={1}
@@ -218,7 +236,6 @@ export function TextScanSettingsForm() {
           </FieldGroup>
         </FormLayout>
       </PanelSection>
-      {saved && <Alert color="green">{t("entityTextScan.saved")}</Alert>}
       <FormLayout>
         {!readOnly && (
           <FormFooter

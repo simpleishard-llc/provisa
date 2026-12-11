@@ -1,0 +1,46 @@
+# REQ-2387: the control-plane role's base when a multitenant deployment (gcp-saas) starts without
+# the demo (packaging/linux/first-launch.sh write_control_plane_compose). It is
+# config/provisa-install-base.yaml minus pet-store-pg and the domain, table and role that exist only
+# for it: this node's database is the platform's control plane (Cloud SQL) and holds no demo data,
+# and no source login is set there. tests/unit/test_control_plane_base_config.py holds the two
+# files to exactly that difference.
+sources: []
+domains: []
+naming:
+  domain_prefix: true
+  rules: []
+tables: []
+roles: []
+# REQ-1297/REQ-1349: platform_admin and org_admin are both absent by design. schema.sql seeds each
+# — platform_admin control-plane only, org_admin with the org-scoped rights including org_settings
+# and observability — and role_repo.upsert refuses to overwrite either row. A block here loads AFTER
+# apply_tenancy_role_grants and overwrites capabilities wholesale, which is how org_admin lost both
+# org-scoped rights and its Admin tab.
+cache:
+  enabled: true
+  default_ttl: 300
+discovery:
+  sample_size: 20
+  min_confidence: 0.7
+  # Empty default so a keyless install boots (AI discovery stays off) instead of the API
+  # crashing at startup when ANTHROPIC_API_KEY is unset (secret resolution raises KeyError).
+  api_key: ${env:ANTHROPIC_API_KEY:-}
+observability:
+  endpoint: ''
+  service_name: provisa
+  sample_rate: 1.0
+auth:
+  provider: none
+# REQ-1330: outbound mail behind the EmailSender port; see provisa-install.yaml.
+mail:
+  provider: ${env:PROVISA_MAIL_PROVIDER:-smtp}
+  from_address: ${env:PROVISA_MAIL_FROM:-provisa@localhost}
+  base_url: ${env:PROVISA_MAIL_BASE_URL:-http://localhost:3000}
+  # REQ-1576: per-transport credentials; the settings page writes the rest.
+  resend:
+    api_key: ${env:PROVISA_EMAIL_API_KEY:-}
+  microsoft365:
+    tenant_id: ${env:PROVISA_MAIL_M365_TENANT_ID:-}
+    client_id: ${env:PROVISA_MAIL_M365_CLIENT_ID:-}
+    client_secret: ${env:PROVISA_MAIL_M365_CLIENT_SECRET:-}
+    sender: ${env:PROVISA_MAIL_M365_SENDER:-}

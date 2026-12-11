@@ -29,6 +29,9 @@ def _runner(housekeeping, built: list) -> ReplicaRunner:
     async def none(*_a):
         return None
 
+    async def never_kept(*_args):
+        return False
+
     return ReplicaRunner(
         db=None,
         org_id="default",
@@ -38,6 +41,7 @@ def _runner(housekeeping, built: list) -> ReplicaRunner:
         source_cap=none,
         permits=None,
         next_refresh_at=none,
+        kept_for_good=never_kept,
         store=lambda: "store",
         retry=lambda: None,
         housekeeping=housekeeping,

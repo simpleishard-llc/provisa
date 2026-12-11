@@ -1,0 +1,157 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Contact sales — Provisa</title>
+  <meta name="description" content="Contact the Provisa sales team about commercial licensing, production use and support." />
+  <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <link rel="canonical" href="https://provisa.dev/contact" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <header class="nav" id="nav">
+    <div class="container nav-inner">
+      <a class="brand" href="/" aria-label="Provisa home">
+        <svg class="brand-mark" viewBox="0 0 512 512" width="28" height="28" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#1F2933" />
+          <g transform="translate(48,66) scale(4.0)">
+            <rect x="30" y="18" width="15" height="64" rx="7" fill="#ffffff" />
+            <circle cx="52" cy="35" r="22" fill="#ffffff" />
+            <circle cx="52" cy="34" r="10.5" fill="#1F2933" />
+            <circle cx="52" cy="34" r="4.5" fill="#10B981" />
+          </g>
+        </svg>
+        <span class="brand-word">Provisa</span>
+        <span class="brand-tag">Preview</span>
+      </a>
+      <nav class="nav-links" aria-label="Primary">
+        <a href="/#use-cases">Use cases</a>
+        <a href="/demos">Demos</a>
+        <a href="/works-with">Works with</a>
+        <a href="/docs">Docs</a>
+        <a class="nav-cta" href="/#download">Download</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="main" class="doc">
+    <div class="container">
+      <div class="doc-head">
+        <p class="crumb"><a href="/">Provisa</a> <span>/</span> <span>Contact sales</span></p>
+        <h1>Contact sales</h1>
+        <p class="lead">
+          Tell us what you are building. Your message goes to the sales team, and we reply to the
+          email address you give.
+        </p>
+      </div>
+
+      <form id="contact" class="signup" style="max-width:520px;" novalidate>
+        <div class="signup-row" style="flex-direction:column;align-items:stretch;gap:.75rem;">
+          <input type="text" name="name" placeholder="Name" autocomplete="name" aria-label="Name" required />
+          <input type="email" name="email" placeholder="you@company.com" autocomplete="email" aria-label="Email address" required />
+          <input type="text" name="company" placeholder="Company (optional)" autocomplete="organization" aria-label="Company (optional)" />
+          <textarea name="message" rows="6" maxlength="5000" placeholder="How can we help?" aria-label="Message" required></textarea>
+          <button type="submit" class="btn btn-primary">Send</button>
+        </div>
+        <!-- honeypot: hidden from users; bots fill it and get silently dropped -->
+        <input type="text" name="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true" />
+        <p class="signup-status" role="status" aria-live="polite"></p>
+        <p class="signup-fine">
+          We use your details only to answer you. See the <a href="/privacy">privacy policy</a>.
+        </p>
+      </form>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <div class="brand">
+        <svg class="brand-mark" viewBox="0 0 512 512" width="24" height="24" aria-hidden="true">
+          <rect width="512" height="512" rx="112" fill="#1F2933" />
+          <g transform="translate(48,66) scale(4.0)">
+            <rect x="30" y="18" width="15" height="64" rx="7" fill="#ffffff" />
+            <circle cx="52" cy="35" r="22" fill="#ffffff" />
+            <circle cx="52" cy="34" r="10.5" fill="#1F2933" />
+            <circle cx="52" cy="34" r="4.5" fill="#10B981" />
+          </g>
+        </svg>
+        <span class="brand-word">Provisa</span>
+      </div>
+      <p class="footer-note">Provisa is a data control plane: a compiler and runtime that turns the components you already have into a vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. Federation, metrics, ontology and governance come from that model. Nothing to keep in sync. Business Source License 1.1. Non-production use (including evaluation) is free forever, for any size organization. Production use is also free for organizations that, together with their affiliates, have under 100 employees and contractors and under $1M in annual revenue, budget, or expenditures; others need a <a href="mailto:license@provisa.dev">commercial license</a> for production use.</p>
+      <nav class="footer-links" aria-label="Footer">
+        <a href="/why/one-model">One model</a>
+        <a href="/why/interfaces">Interfaces</a>
+        <a href="/why/governance">Governance</a>
+        <a href="/why/sources">Sources</a>
+        <a href="/why/materialized-views">Materialized views</a>
+        <a href="/why/catalog">Catalog</a>
+        <a href="/why/no-lock-in">No lock-in</a>
+        <a href="/why/environments">Environments</a>
+        <a href="/how-it-works">How it works</a>
+        <a href="/architecture-faq">Architecture FAQ</a>
+        <a href="/why/data-mesh">Data mesh</a>
+        <a href="/why/ai">Data for AI</a>
+        <a href="/why/ontology">Ontology</a>
+        <a href="/why/glossary-that-grounds">Glossary that grounds</a>
+        <a href="/vs/starburst">With Starburst</a>
+        <a href="/vs/denodo">With Denodo</a>
+        <a href="/vs/hasura">Coming from Hasura</a>
+        <a href="/docs">Docs</a>
+        <a href="/register">Register (free license)</a>
+        <a href="/privacy">Privacy</a>
+        <a href="/terms">Terms</a>
+        <a href="/contact">Contact sales</a>
+        <a href="mailto:support@provisa.dev">Support</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const form = document.getElementById('contact');
+      const status = form.querySelector('.signup-status');
+      const btn = form.querySelector('button[type="submit"]');
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        status.className = 'signup-status';
+        status.textContent = '';
+        const data = {
+          name: form.elements.name.value.trim(),
+          email: form.elements.email.value.trim(),
+          company: form.elements.company.value.trim(),
+          message: form.elements.message.value.trim(),
+          website: form.elements.website.value,
+        };
+        btn.disabled = true;
+        try {
+          const r = await fetch('/api/contact', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(data),
+          });
+          const j = await r.json().catch(() => ({}));
+          if (r.ok && j.ok) {
+            form.reset();
+            status.textContent = "Thanks. Your message reached our sales team, and we'll reply by email.";
+            status.classList.add('is-ok');
+          } else {
+            status.textContent = j.error || 'Something went wrong. Try again.';
+            status.classList.add('is-error');
+          }
+        } catch {
+          status.textContent = 'Network error. Try again.';
+          status.classList.add('is-error');
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

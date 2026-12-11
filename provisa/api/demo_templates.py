@@ -25,11 +25,11 @@ demo's directory instead of read from one process-wide variable.
 
 Where the demos come from (REQ-2049). A deployment names the demos it offers in
 ``PROVISA_DEMO_BUNDLES``; the node pulls each one's published bundle and runs the bundle's own
-stores (provisa/core/demo_bundles.py), and the tier serves the version the node marks ready. When a
-sandbox is opened the tier looks for a newer published version and asks the node for it; the
-visitor is served the ready one meanwhile, and once a newer one is ready the demo's template is
-replaced from it before the next sandbox is cloned. A sandbox already open keeps what it was cloned
-from. A demo's own sources are read live, as its configuration says, at the addresses the node
+stores (provisa/core/demo_bundles.py), and the tier serves the version the node marks ready. The
+tier never asks a registry for a newer version (REQ-2006, amended 2026-12-05: a newer bundle
+reaches a node only with the code that built it); once the node marks another version ready, the
+demo's template is replaced from it before the next sandbox is cloned. A sandbox already open
+keeps what it was cloned from. A demo's own sources are read live, as its configuration says, at the addresses the node
 gives (the bundle's stores.env). Without ``PROVISA_DEMO_BUNDLES`` the demos are the directories
 under ``named_demos_dir()`` -- a source checkout's, for development, and the bundle build's own.
 """
@@ -39,8 +39,8 @@ under ``named_demos_dir()`` -- a source checkout's, for development, and the bun
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextvars
-import os
 import re
 import threading
 import time
@@ -54,7 +54,7 @@ import yaml
 
 from provisa.api.errors import ApiError
 from provisa.api.sandbox_tier import TEMPLATE_PREFIX, is_template_org, template_org_id
-from provisa.core.connection_loop import CrossLoopLock
+from provisa.core.connection_loop import CrossLoopLock, run_on_own_thread
 
 # reference-convention: REQ-1858 -- a demo config's path to its own directory, not a secret
 _DEMO_DIR_REF = "${env:PROVISA_NAMED_DEMO_DIR}"
@@ -78,26 +78,11 @@ def bundles_root() -> Path:
     return root()
 
 
-def _registry() -> Any:
-    from provisa.core.demo_bundles import Registry
-
-    return Registry(os.environ["PROVISA_DEMO_REGISTRY"])
-
-
-def latest_published(name: str) -> str:
-    """The version of demo ``name`` published as its latest. Blocking: run in a thread."""
-    from provisa.core.demo_bundles import LATEST
-
-    registry = _registry()
-    _digest, oci_manifest = registry.resolve(name, LATEST)
-    return registry.manifest_of(name, oci_manifest).version
-
-
 def _demo_directories() -> list[Path]:
-    """Each named demo's directory: of each bundled demo the node has pulled, the version whose
-    stores are up (ready), else the version pulled -- offered, its stores started at its first
-    open; else every one under ``named_demos_dir()``."""
-    from provisa.core.demo_bundles import pulled_version, ready_version
+    """Each named demo's directory: of each bundled demo, the version the demo image holds (the
+    node copies its bundles and record out of the image at its start, REQ-2006); else every one
+    under ``named_demos_dir()``."""
+    from provisa.core.demo_bundles import image_version
 
     names = bundled_demos()
     if not names:
@@ -106,7 +91,7 @@ def _demo_directories() -> list[Path]:
 
     found = []
     for name in names:
-        version = ready_version(name) or pulled_version(name)
+        version = image_version(name)
         if version is not None:
             check_directory(bundles_root() / name / version)
             found.append(bundles_root() / name / version)
@@ -129,14 +114,14 @@ class PublishedDemo:
 
     @property
     def stores_ready(self) -> bool:
-        """Whether its stores are up where it is served: a bundled demo's once the node has brought
-        this version's up since it started (its stores.env written); a demo served from its
-        directory runs its stores itself."""
+        """Whether its stores are up where it is served: a bundled demo's once the node has started
+        this version's since it started (its stores.env written); a demo served from its directory
+        runs its stores itself."""
         if not bundled_demos():
             return True
-        from provisa.core.demo_bundles import ready_version
+        from provisa.core.demo_bundles import image_version, stores_up
 
-        return ready_version(self.name) == self.directory.name
+        return image_version(self.name) == self.directory.name and stores_up(self.name)
 
 
 def published_demos() -> dict[str, PublishedDemo]:
@@ -470,9 +455,34 @@ async def rebuild_template(directory: Path, seed: Any, conn: Any, engine: Any) -
             raise ValueError(f"the bundle carries no scans ({scans.name}): rebuild it")
     # REQ-1919 (amended 2026-11-23): a template keeps the full rebuild, so every sandbox starts
     # exactly from its demo's bundle; a demo organisation's boot keeps its admin's work.
-    return await rebuild_from_config(
+    unreachable = await rebuild_from_config(
         seed, conn, engine, reset=True, carried_runs=carried, carried_scans=scans
     )
+    await _unwrite_builtin_code(conn)
+    return unreachable
+
+
+async def _unwrite_builtin_code(conn: Any) -> None:
+    """REQ-2267, REQ-2006: every built-in source the rebuilt model holds, as no save has written its
+    code. The rebuild declares its configuration's sources afresh, but keeps the seeded ones
+    (graphql-demo) with the content hash an earlier build recorded, and a template's folder may be
+    fresh (a node with a fresh disk under a shared control plane, warm_ready): its code was then
+    not there, and the build refused the source by both hashes. Each is written again into the
+    template's own folder at this build's startup seed, as a config-declared built-in is
+    (codesource.attach.seed_config_declared_builtin)."""
+    from sqlalchemy import select
+
+    from provisa.codesource.builtin import is_builtin, unwritten
+    from provisa.core.schema_org import sources
+
+    rows = (
+        await conn.execute_core(select(sources.c.id, sources.c.type, sources.c.mapping))
+    ).fetchall()
+    for source_id, source_type, mapping in rows:
+        if is_builtin(source_type, mapping):
+            from provisa.core.repositories import source as source_repo
+
+            await source_repo.update_values(conn, source_id, {"mapping": unwritten(mapping)})
 
 
 async def write_declared_settings(model_db: Any, seed: Any) -> None:  # REQ-2006, REQ-2057
@@ -783,10 +793,18 @@ async def ensure_demo_templates(pool) -> dict[str, str]:
     (:func:`own_demos`), and builds it when its supervisor gives it its turn
     (:func:`held_by_supervisor`).
 
-    A bundled demo whose stores the node has not brought up is not built here: the node starts
-    no demo's stores at boot, and a template is built from its stores. One served as built is
-    served so; any other is built ahead (:func:`build_ahead`). Every demo's stores are asked of
-    the node there, at once, served as built or not."""
+    A bundled demo whose stores the node has not started yet is not built here: the node starts
+    them after the tier's containers (REQ-2006, amended 2026-12-05), and a template is built from
+    its stores. One served as built is served so; any other is built ahead (:func:`build_ahead`),
+    which waits for every demo's stores at once, served as built or not."""
+    if from_image():
+        # REQ-2006 (HOW THE DEMO IMAGE IS PREPARED): the demo image carries every template
+        # prepared; each is imported, never landed, profiled or scanned here.
+        imported = {}
+        for demo in own_demos().values():
+            imported[demo.name] = await import_prepared(pool, demo)
+        _startup_queued.set()
+        return imported
     outcome = {}
     for demo in own_demos().values():
         if demo.stores_ready:
@@ -801,11 +819,11 @@ async def ensure_demo_templates(pool) -> dict[str, str]:
     return outcome
 
 
-#: How long the node may take to bring a demo's stores up for a template built ahead: its pull,
-#: its images and its data.
+#: How long the node may take to start a demo's stores for a template built ahead: its images and
+#: its data.
 _STORES_LIMIT_S = 900.0
 #: Each demo version a template was built ahead of, once each: one that could not be is the log's,
-#: and an open asks again.
+#: and an open tries again.
 _tried_ahead: set[tuple[str, str]] = set()
 _ahead_running = threading.Lock()
 
@@ -815,7 +833,12 @@ def start_building_ahead(pool) -> bool:
     which lands every template itself; whether it started."""
     from provisa.core.connection_loop import spawn_background
 
-    if seeding_release() or not bundled_demos() or not _ahead_running.acquire(blocking=False):
+    if (
+        seeding_release()
+        or from_image()
+        or not bundled_demos()
+        or not _ahead_running.acquire(blocking=False)
+    ):
         return False
 
     async def _run() -> None:
@@ -836,15 +859,11 @@ def building_ahead() -> bool:
 
 async def build_ahead(pool) -> None:
     """REQ-2006: prepare every published demo at the tier's start, all at once, so no visitor waits
-    on it: the node starts a demo's stores only when asked, and a template is built from its
-    stores, so left to a visitor's open each first open after a wake waited for its demo's stores,
-    and took a build. Every demo's stores are asked of the node together -- a template served as
-    built included, whose stores are down after a wake as any other's -- and each template not
-    built for the version served is queued once its stores are up, the queue building
-    sandbox.template_builds_at_once at a time. A visitor's open during it waits on that same
-    preparation (follow_latest). Each demo's stores are let go when it is prepared, to linger
-    (sandbox.demo_stores_linger). What it finds is the log's: a demo that cannot be prepared is
-    said by name, and does not keep the others."""
+    on it. A template is built from its demo's stores, which the node starts once at its start
+    from the demo image's bundles; each template not built for the version served is queued once
+    its stores are up, the queue building sandbox.template_builds_at_once at a time. A visitor's
+    open during it waits on that same preparation (serve_ready). What it finds is the log's: a
+    demo that cannot be prepared is said by name, and does not keep the others."""
     ahead = []
     for demo in own_demos().values():
         if (demo.name, demo.directory.name) in _tried_ahead:
@@ -858,12 +877,10 @@ async def build_ahead(pool) -> None:
 async def _build_one_ahead(pool, name: str) -> None:
     import logging
 
-    from provisa.api.demo_sandbox import note_in_use
-
     log = logging.getLogger(__name__)
-    # Stores that fail to come up are asked for again by themselves, as a template that fails to
-    # prepare is queued again (REQ-2006, amended 2026-11-30): after a reboot a node's first ask can
-    # meet a store still starting, and nothing else asked again until a visitor's open.
+    # Stores not up yet are waited for again, as a template that fails to prepare is queued again
+    # (REQ-2006, amended 2026-11-30): after a reboot the tier starts before the node has started
+    # every demo's stores.
     attempt = 0
     while True:
         attempt += 1
@@ -879,7 +896,7 @@ async def _build_one_ahead(pool, name: str) -> None:
             )
             return
         log.error(
-            "demo template %s cannot be built: %s; asking for its stores again in %gs "
+            "demo template %s cannot be built: %s; waiting for its stores again in %gs "
             "(attempt %d of %d)",
             name,
             why,
@@ -889,7 +906,7 @@ async def _build_one_ahead(pool, name: str) -> None:
         )
         await asyncio.sleep(TEMPLATE_RETRY_DELAY_S)
     async with _following.setdefault(name, CrossLoopLock()):
-        # A visitor's open may have got here first (follow_latest).
+        # A visitor's open may have got here first (serve_ready).
         state = template_builds.state_of(name)
         if state not in ("queued", "building") and (
             state != "ready" or await _templated(pool, name) != demo.directory.name
@@ -900,15 +917,13 @@ async def _build_one_ahead(pool, name: str) -> None:
         await asyncio.sleep(_LANDED_POLL_S)
     if template_builds.state_of(name) != "ready":
         log.error("demo template %s could not be built ahead", name)
-    await note_in_use(name)
 
 
 async def _stores_up(name: str) -> tuple["PublishedDemo | None", str]:
-    """Ask the node for demo ``name``'s stores and wait for them: the demo once they are up, else
-    None and why they are not (failed, or not up in :data:`_STORES_LIMIT_S`)."""
-    from provisa.core.demo_bundles import request, stores_failed
+    """Wait for demo ``name``'s stores, which the node starts at its start: the demo once they are
+    up, else None and why they are not (failed, or not up in :data:`_STORES_LIMIT_S`)."""
+    from provisa.core.demo_bundles import stores_failed
 
-    await asyncio.to_thread(request, name)
     deadline = time.monotonic() + _STORES_LIMIT_S
     while True:
         demo = published_demos().get(name)
@@ -953,17 +968,18 @@ async def queue_late_templates(pool) -> list[str]:
     published_demos) -- as ensure_demo_templates queued the others at startup. Run by the tier's
     scheduler, never on a visitor's request; nothing before the startup has queued its own. The
     demos queued."""
-    if not _startup_queued.is_set():
+    if not _startup_queued.is_set() or from_image():
+        # The demo image's templates were imported at the start; none is built here.
         return []
     retire_templates_without_stores()
     queued = []
     for demo in own_demos().values():
         lock = _following.setdefault(demo.name, CrossLoopLock())
         async with lock:
-            # Its stores not up: its first open asks for them and builds it (follow_latest).
+            # Its stores not up: its first open asks for them and builds it (serve_ready).
             if not demo.stores_ready:
                 continue
-            # A visitor's open builds a newer version itself (follow_latest), marked first.
+            # A visitor's open builds a newer version itself (serve_ready), marked first.
             if template_builds.state_of(demo.name) != "unknown" or (
                 await _templated(pool, demo.name) == demo.directory.name
             ):
@@ -1120,7 +1136,7 @@ class TemplateBuilds:
     demo) first, lowest first; then each demo a visitor has asked for (:meth:`prefer`), in the
     order asked, whether asked before or after it was queued; then the rest, in the order queued;
     and last each template whose preparation failed, queued again (an open asks for it again,
-    follow_latest, or by itself :data:`TEMPLATE_RETRY_DELAY_S` after it failed, at most
+    serve_ready, or by itself :data:`TEMPLATE_RETRY_DELAY_S` after it failed, at most
     :data:`TEMPLATE_RETRIES` times). A failed one keeps its failure (``state_of`` says ``failed``)
     until it is taken again: a visitor is refused by name, not left waiting on it. After a restart on
     cloud-dev (2026-11-29), Start here's stores came up after about 30 others' and it was queued
@@ -1172,7 +1188,7 @@ class TemplateBuilds:
             return bool(self._waiting or self._building)
 
     def record(self, name: str, ready: bool) -> None:
-        """A template built (or replaced) outside the queue: its outcome (``follow_latest``)."""
+        """A template built (or replaced) outside the queue: its outcome (``serve_ready``)."""
         with self._lock:
             self._finished[name] = "ready" if ready else "failed"
             if ready:
@@ -1246,7 +1262,7 @@ class TemplateBuilds:
                 return None
             demo, build = self._waiting.pop(0)
             # Under process-per-sandbox a turn its supervisor gave is taken here, once: a
-            # template queued again later (an open, follow_latest) waits for the next one.
+            # template queued again later (an open, serve_ready) waits for the next one.
             _granted.clear()
             self._building.add(demo.name)
             self._finished.pop(demo.name, None)
@@ -1349,7 +1365,14 @@ class TemplateBuilds:
             await self.run(at_once, prepare)
 
     async def run(self, at_once: int, prepare: Callable[[Any, bool], Awaitable[bool]]) -> None:
-        """Build every waiting template, ``at_once`` at a time."""
+        """Build every waiting template, ``at_once`` at a time.
+
+        Each worker runs on a thread and connection loop of its own (REQ-1882, run_on_own_thread),
+        never as a sibling task on this one: a connection loop runs ``asyncio.to_thread`` inline
+        and its control-plane and source calls block its thread, so workers sharing a loop held
+        each other's I/O. In the demo image build (Docker Image run 47685858884) the streaming
+        template's Kafka ListOffsets, answered at once by the broker, went unread for 40 s while
+        two templates built beside it, and its preparation failed (KafkaTimeoutError)."""
         import logging
 
         log = logging.getLogger(__name__)
@@ -1358,10 +1381,41 @@ class TemplateBuilds:
             self._starting = False
             self._workers += workers
 
-        tasks: set[asyncio.Task] = set()
+        loop = asyncio.get_running_loop()
+        tasks: set[asyncio.Future] = set()
+        # Each running worker's loop and task, so a cancellation of this run reaches it; once
+        # stopping, a worker that has not started yet does not.
+        running: set[tuple[asyncio.AbstractEventLoop, asyncio.Task]] = set()
+        guard = threading.Lock()
+        stopping = False
+
+        async def _worker() -> None:
+            task = asyncio.current_task()
+            assert task is not None  # run_on_own_thread runs it as its loop's task
+            me = (asyncio.get_running_loop(), task)
+            with guard:
+                if stopping:
+                    return
+                running.add(me)
+            try:
+                await _work()
+            finally:
+                with guard:
+                    running.discard(me)
+
+        def _launch(started: concurrent.futures.Future[None]) -> None:
+            tasks.add(asyncio.wrap_future(started, loop=loop))
 
         def _start_worker() -> None:
-            tasks.add(asyncio.ensure_future(_work()))
+            started = run_on_own_thread(_worker, name="demo-template-worker")
+            if threading.get_ident() == loop_thread:
+                _launch(started)
+            else:
+                # From a worker stepping aside: queued on this loop before that worker's own
+                # end is, so the wait below never finds the set empty in between.
+                loop.call_soon_threadsafe(_launch, started)
+
+        loop_thread = threading.get_ident()
 
         async def _work() -> None:
             while (waiting := self._next()) is not None:
@@ -1396,11 +1450,21 @@ class TemplateBuilds:
 
         for _ in range(workers):
             _start_worker()
-        while tasks:
-            done, _pending = await asyncio.wait(set(tasks))
-            tasks.difference_update(done)
-            for task in done:
-                task.result()
+        try:
+            while tasks:
+                done, _pending = await asyncio.wait(set(tasks))
+                tasks.difference_update(done)
+                for task in done:
+                    task.result()
+        except asyncio.CancelledError:
+            # This run is stopped (shutdown_background): so is each worker, at its next await,
+            # as a sibling task on this loop was.
+            with guard:
+                stopping = True
+                stopped = list(running)
+            for worker_loop, worker in stopped:
+                worker_loop.call_soon_threadsafe(worker.cancel)
+            raise
 
 
 #: The place in the build queue of the template its worker is preparing (TemplateBuilds.run):
@@ -1596,50 +1660,32 @@ async def _templated(pool, name: str) -> str | None:
 _following: dict[str, CrossLoopLock] = {}
 
 
-async def follow_latest(name: str) -> None:
-    """Before a sandbox of bundled demo ``name`` is opened: ask the node for a newer published
-    version, if there is one, and serve the ready one -- its template replaced first when it was
-    built from another version. The visitor never waits for a newer version's stores: they are
-    served it from the next sandbox opened after the node has it ready.
+async def serve_ready(name: str) -> None:
+    """Before a sandbox of bundled demo ``name`` is opened: serve the version the demo image holds,
+    its template replaced first when it was built from another version. The tier never asks a
+    registry for a newer one (REQ-2006, amended 2026-12-05): a newer bundle reaches a node only
+    with the code that built it, in the same image.
 
-    The node starts no demo's stores until the demo is asked for: the first open since it started
-    asks for them, and is told the demo is being prepared until they are up. A template not built
-    from the version served is then queued to be built (template_builds); the open is told the same
-    until it is ready (demo_sandbox._template_ready). The open waits on both
-    (demo_sandbox._ready_demo)."""
-    import logging
-
-    import httpx
-
-    from provisa.core.demo_bundles import BundleError, hold, ready_version, request
+    The node starts every demo's stores once, at its start, from the image's bundles: an open
+    before they are up is told the demo is being prepared. A template not built from the version
+    served is then queued to be built (template_builds); the open is told the same until it is
+    ready (demo_sandbox._template_ready). The open waits on both (demo_sandbox._ready_demo)."""
+    from provisa.core.demo_bundles import image_version, stores_up
 
     if name not in bundled_demos():
         return
-    try:
-        latest = await asyncio.to_thread(latest_published, name)
-    except (BundleError, httpx.HTTPError):
-        # REQ-2049 (approved hosting design): the ready version is served whatever the registry
-        # answers; asking for a newer one is retried at the next sandbox opened. Logged with its
-        # cause, never silent.
-        logging.getLogger(__name__).warning(
-            "demo %s: the registry could not be asked for a newer version", name, exc_info=True
-        )
-    else:
-        if latest != ready_version(name):
-            # The node's sync pulls the latest published and serves it once its stores are up.
-            await asyncio.to_thread(request, name)
-    ready = ready_version(name)
-    if ready is None:
-        # Its stores are not up since the node started: asked for.
-        await asyncio.to_thread(request, name)
+    if from_image():
+        # Imported at the start from the demo image, or refused by name: nothing is built here.
+        refuse_not_prepared(name)
+        return
+    ready = image_version(name)
+    if ready is None or not stores_up(name):
         raise ApiError(
             503,
             "sandbox.demo_not_ready",
             f"The {name} demo is still being prepared; try again shortly",
             demo=name,
         )
-    # Opened while its stores linger after its last sandbox closed: they are kept up.
-    await asyncio.to_thread(hold, name)
     lock = _following.setdefault(name, CrossLoopLock())
     async with lock:
         from provisa.api.admin.orgs_router import _admin_pool
@@ -1661,6 +1707,144 @@ async def follow_latest(name: str) -> None:
         # _queue_template replaces a template built from another version.
         await _queue_template(_admin_pool(), published_demo(name))
         _start_builds()
+
+
+def prepared_templates() -> Path | None:
+    """Where the demo image holds its prepared templates (``PROVISA_DEMO_TEMPLATES``,
+    provisa.core.demo_image.TEMPLATES in the image): one export per demo
+    (provisa.core.template_export). None where the tier prepares its templates itself: the build
+    job that prepares them, a bundle build's seeding run, a source checkout."""
+    from provisa.core.demo_image import prepared_templates as root
+
+    return root()
+
+
+def from_image() -> bool:
+    """Whether this tier imports its templates from the demo image instead of preparing them: the
+    image holds them (:func:`prepared_templates`), and this is not a regions tier, whose templates
+    are its regions' seeds (demo_region_seed) and never served as built."""
+    from provisa.api.demo_region_seed import regional
+
+    return prepared_templates() is not None and not regional()
+
+
+#: Why each demo this process serves from the demo image was not imported, by name.
+_not_imported: dict[str, str] = {}
+
+
+def refuse_not_prepared(name: str) -> None:
+    """Refuse demo ``name`` by name when the demo image's template of it was not imported here:
+    absent from the image, or refused at its import (REQ-2006). A tier running a demo image builds
+    no template, so a visitor waiting on one would wait on nothing."""
+    why = _not_imported.get(name)
+    if why is None:
+        return
+    raise ApiError(
+        503,
+        "sandbox.demo_not_prepared",
+        f"The {name} demo is not prepared in this demo image: {why}",
+        demo=name,
+    )
+
+
+async def import_prepared(pool, demo: PublishedDemo) -> str:
+    """Import ``demo``'s template from the demo image (REQ-2006): a file copy and a row insert,
+    no landing, profiling or scanning. One served as built already (imported at an earlier start of
+    this image) is served so. One the image does not hold, or whose import is refused, is refused
+    by name to its visitors (:func:`refuse_not_prepared`). What its template did."""
+    import logging
+
+    from provisa.api.admin.orgs_router import _admin_pool, _pool
+    from provisa.core import org_files, settings_registry
+    from provisa.core.demo_secrets import seed as seed_secrets
+    from provisa.core.org_provisioning import provision_redis_acl
+    from provisa.core.redis_location import redis_url
+    from provisa.core.template_export import MANIFEST, TemplateExportError, import_template
+
+    log = logging.getLogger(__name__)
+    _not_imported.pop(demo.name, None)
+    if await _served_as_built(pool, demo):
+        return "ready (as built)"
+    root = prepared_templates()
+    if root is None:
+        raise RuntimeError("import_prepared runs only on a tier running a demo image")
+    src = root / demo.name
+    if not (src / MANIFEST).is_file():
+        _not_imported[demo.name] = f"the image holds no prepared template of it ({src})"
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: %s", demo.name, _not_imported[demo.name])
+        return "absent from the demo image"
+    # Another version's, release's or shape's template, or one left half made, goes first.
+    await _retire_template(demo.name)
+    org_id = demo.template_org
+    try:
+        await import_template(
+            _admin_pool(),
+            _pool(),
+            org_id,
+            src,
+            org_files.folder(org_id),
+            version=readiness_version(demo),
+        )
+    except TemplateExportError as refused:
+        _not_imported[demo.name] = str(refused)
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: not imported: %s", demo.name, refused)
+        return "not imported"
+    # What an export does not carry: the org's cache user and its vault, both the deployment's.
+    password = settings_registry.value("cache.redis_org_password")
+    if (url := redis_url()) and password:
+        await provision_redis_acl(url, org_id, password)
+    await seed_secrets(_admin_pool(), org_id, demo.directory)
+    # No registry view rebuild: the view leaves out sandbox-tier orgs, templates among them (REQ-1301).
+    if not await _served_as_built(pool, demo):
+        _not_imported[demo.name] = await _not_served_why(pool, demo)
+        template_builds.record(demo.name, False)
+        log.error("demo template %s: %s", demo.name, _not_imported[demo.name])
+        return "not imported"
+    log.info("demo template %s: imported from the demo image", demo.name)
+    return "ready (imported)"
+
+
+def store_drift(recorded: dict[str, dict[str, int]], held: dict[str, dict[str, int]]) -> list[str]:
+    """Each table whose rows ``held`` (store_counts) differ from ``recorded`` (its readiness
+    record), ``kind.table: recorded N, held M``; a table on one side only reads as none on the
+    other."""
+    out = []
+    for kind in ("replicas", "views"):
+        was, now = recorded.get(kind, {}), held.get(kind, {})
+        for table in sorted(set(was) | set(now)):
+            if was.get(table) != now.get(table):
+                out.append(
+                    f"{kind}.{table}: recorded {was.get(table, 'none')}, "
+                    f"held {now.get(table, 'none')}"
+                )
+    return out
+
+
+async def _not_served_why(pool, demo: PublishedDemo) -> str:
+    """Why ``demo``'s template, just imported, is not served as built (warm_ready): the tables
+    its store holds other rows of than its record says, by name, else the warnings above."""
+    from sqlalchemy import select
+
+    from provisa.api.demo_replicas import store_counts
+    from provisa.core.schema_admin import demo_template_readiness
+
+    async with pool.acquire() as conn:
+        record = (
+            await conn.execute_core(
+                select(demo_template_readiness.c.replicas, demo_template_readiness.c.views).where(
+                    demo_template_readiness.c.template_org == demo.template_org
+                )
+            )
+        ).fetchone()
+    if record is None:
+        return "imported, but it holds no readiness record"
+    held = await asyncio.to_thread(store_counts, demo.template_org)
+    drift = store_drift({"replicas": dict(record.replicas), "views": dict(record.views)}, held)
+    if drift:
+        return "imported, but its store does not hold the rows recorded ready: " + "; ".join(drift)
+    return "imported, but not served as built (the warnings above say why)"
 
 
 async def _retire_template(name: str) -> None:

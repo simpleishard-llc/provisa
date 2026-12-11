@@ -36,8 +36,7 @@ A whole-number column's sample is also read as a serial key (REQ-413, amended 20
 values read are unique and the column's non-null values fill at least :data:`SERIAL_DENSITY` of the
 range from its least to its greatest (counted in the engine; neither bound leaves it). Small
 integers of any child are found among a serial parent's 1..N whether or not they refer to it, so
-for a serial parent a high share found is not evidence of the pair (:attr:`Measure.parent_serial`,
-:attr:`provisa.discovery.direction.Proposal.admitted_by`); a low share still rules it out. Two
+for a serial parent a high share found is not evidence of the pair. Two
 statistics tell such pairs apart: how many of the child's distinct values read lie beyond the
 parent's greatest, and how many distinct values the child's rows read hold (a key's spread, or a
 few codes repeated).
@@ -293,12 +292,6 @@ class Measure:
     #: numbers and both were read.
     source_beyond_target: int | None = None
     target_beyond_source: int | None = None
-
-    @property
-    def parent_serial(self) -> bool:
-        """Whether the target (the parent) is a serial key (:attr:`Side.serial`, REQ-413 amended
-        2026-11-30): a high share of the source found in it is then not evidence of the pair."""
-        return bool(self.target.serial)
 
     def likely_coincidence(self, named: bool) -> bool:
         """Whether the pair's values likely only coincide

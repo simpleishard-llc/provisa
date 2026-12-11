@@ -1,13 +1,36 @@
-# The sandbox tier's demo stores (REQ-2049): scripts/demo_stores_sync.sh, run on the node that
-# runs the tier. Its settings are in /root/.provisa/demo-stores.env (PROVISA_DEMO_BUNDLES,
-# DEMO_BUNDLES_DIR, DEMO_PULL, DEMO_PULL_INTO, DEMO_STORES_NETWORK); started at boot by its timer
-# and whenever the tier asks for a version (provisa-demo-stores.path).
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The sandbox and regions tiers' demo stores (REQ-2006, amended 2026-12-05), on the node that runs
+# them: started once at the node's start, and again at each deploy (scripts/deploy-cloud.sh,
+# start_demo_stores), from the bundles baked into the demo image the tier runs. There is no sync,
+# timer, path unit, on-demand start or pull.
+#   1. from-image: the image's bundles (/opt/provisa/demo-image, with demo-image.json) copied out
+#      of the image the tier's container runs into DEMO_BUNDLES_DIR, which the tiers mount;
+#   2. up-all: every demo's stores started from its bundle and checked, its stores.env written
+#      (where the tier reaches them), and each version the image no longer holds dropped;
+#   3. the connector engine releases this Provisa does not read deleted from the runtime-deps cache.
+# Settings: /root/.provisa/demo-stores.env (packaging/linux/demo-stores/demo-stores.env).
 [Unit]
-Description=Provisa sandbox tier: pull demo bundles and run their stores
+Description=Provisa sandbox tier: start the demo stores from the demo image's bundles
 After=docker.service provisa.service
 Requires=docker.service
 
 [Service]
 Type=oneshot
 EnvironmentFile=/root/.provisa/demo-stores.env
-ExecStart=/root/.provisa/bin/demo_stores_sync.sh
+ExecStartPre=/usr/bin/python3 ${DEMO_STORES} from-image ${DEMO_TIER_CONTAINER}
+ExecStart=/usr/bin/python3 ${DEMO_STORES} up-all
+ExecStartPost=/usr/bin/docker exec ${DEMO_TIER_CONTAINER} python -m provisa.core.demo_bundles prune-engines
+# Every demo's stores loaded from its bundle, Elasticsearch snapshots and Kafka leadership among
+# them: well past systemd's default.
+TimeoutStartSec=3600
+
+[Install]
+WantedBy=multi-user.target

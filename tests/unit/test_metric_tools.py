@@ -45,19 +45,17 @@ def _metric(name: str, visible_to: list[str], **kw) -> SimpleNamespace:
 
 
 def _make_state():
-    """Fake AppState: two role contexts + config metrics with mixed visibility."""
-    config = SimpleNamespace(
-        metrics=[
-            _metric(
-                "net_revenue",
-                ["analyst", "hr"],  # REQ-2153: a grant names its roles
-                datatype="decimal",
-                description="Net revenue",
-                ai_context="Revenue after refunds.",
-            ),
-            _metric("headcount", ["hr"], from_fact="employees"),
-        ]
-    )
+    """Fake AppState: two role contexts + the metric registry with mixed visibility."""
+    registry = [
+        _metric(
+            "net_revenue",
+            ["analyst", "hr"],  # REQ-2153: a grant names its roles
+            datatype="decimal",
+            description="Net revenue",
+            ai_context="Revenue after refunds.",
+        ),
+        _metric("headcount", ["hr"], from_fact="employees", expression="COUNT(employees.id)"),
+    ]
     from provisa.core.builtin_commands import declared
 
     # REQ-1008: the system commands, granted to the two roles as the build widens viewer's grant.
@@ -67,8 +65,63 @@ def _make_state():
             fn["visible_to"] = ["analyst", "hr"]
             commands[fn["name"]] = fn
     return RoleState(
-        contexts={"analyst": SimpleNamespace(tables={}), "hr": SimpleNamespace(tables={})},
-        config=config,
+        # Each role's compiled context: the tables and columns it is served (role_visibility).
+        contexts={
+            "analyst": SimpleNamespace(
+                tables={
+                    "orders": SimpleNamespace(table_id=1),
+                    "customers": SimpleNamespace(table_id=2),
+                },
+                physical_to_sql={(1, "region"): "region", (2, "segment"): "segment"},
+            ),
+            "hr": SimpleNamespace(
+                tables={
+                    "orders": SimpleNamespace(table_id=1),
+                    "employees": SimpleNamespace(table_id=3),
+                },
+                physical_to_sql={(1, "region"): "region", (3, "dept"): "dept"},
+            ),
+        },
+        # The registry the build publishes (state.metrics): fact-derived metrics included, which
+        # the loaded config never holds.
+        metrics={m.name: m for m in registry},
+        # The tables and relationships the build publishes, which a metric's dimensions are
+        # computed from (REQ-1319).
+        tables=[
+            {
+                "id": 1,
+                "table_name": "orders",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"}
+                    for c in ("id", "customer_id", "amount", "region")
+                ],
+            },
+            {
+                "id": 2,
+                "table_name": "customers",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"} for c in ("id", "segment")
+                ],
+            },
+            {
+                "id": 3,
+                "table_name": "employees",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"} for c in ("id", "dept")
+                ],
+            },
+        ],
+        relationships=[
+            {
+                "source_table_id": 1,
+                "source_column": "customer_id",
+                "target_table_id": 2,
+                "target_column": "id",
+                "cardinality": "many-to-one",
+                "via_table_id": None,
+            }
+        ],
+        config=SimpleNamespace(metrics=[]),
         tracked_functions=commands,
         tracked_webhooks={},
         roles={
@@ -95,8 +148,19 @@ async def test_list_metrics_granted_to_the_role(state):
             "ai_context": "Revenue after refunds.",
             "datatype": "decimal",
             "from_fact": None,
+            # REQ-1319: the server's one list -- the degenerate column and the dimension reached
+            # many-to-one; never the key, the foreign key or the measure.
+            "dimensions": ["orders.region", "customers.segment"],
         }
     ]
+
+
+async def test_list_metrics_fact_dimensions(state):
+    result = await metric_commands.list_metrics({}, state, "hr")
+    dims = {m["name"]: m["dimensions"] for m in result}
+    assert dims["headcount"] == ["employees.dept"]
+    # REQ-1958: hr is not served customers, so customers.segment is never named to it.
+    assert dims["net_revenue"] == ["orders.region"]
 
 
 async def test_list_metrics_role_scoped_visibility(state):
@@ -149,15 +213,36 @@ def _call(metric: str, dimensions: str = "", filters: str | None = None) -> dict
     return {"metric": metric, "dimensions": dimensions, "filters": filters}
 
 
-async def test_query_metric_unknown_metric_raises(state):
-    with pytest.raises(ValueError, match="ghost"):
+async def test_query_metric_unknown_metric_is_a_named_404(state):
+    from provisa.api.errors import ApiError
+
+    with pytest.raises(ApiError, match="ghost") as refused:
         await metric_commands.query_metric(_call("ghost"), state, "analyst")
+    assert (refused.value.status_code, refused.value.code) == (404, "schema.metric_not_found")
 
 
-async def test_query_metric_invisible_metric_raises(state):
-    # headcount is visible only to hr — for analyst it is an unknown metric.
-    with pytest.raises(ValueError, match="headcount"):
+async def test_query_metric_invisible_metric_is_a_named_404(state):
+    from provisa.api.errors import ApiError
+
+    # headcount is visible only to hr — for analyst it is not found.
+    with pytest.raises(ApiError, match="headcount") as refused:
         await metric_commands.query_metric(_call("headcount"), state, "analyst")
+    assert refused.value.status_code == 404
+
+
+async def test_query_metric_reads_a_fact_derived_metric_from_the_registry(state, monkeypatch):
+    """A fact's metric (REQ-1320) is in the registry, never in the loaded config: it is found."""
+    from provisa.api import metric_commands as mc
+
+    executed: list[str] = []
+
+    async def _execute(sql, role, _state):
+        executed.append(sql)
+        return QueryResult(rows=[(7,)], column_names=["value"])
+
+    monkeypatch.setattr("provisa.pgwire._pipeline.execute_sql_batch", _execute)
+    assert await mc.query_metric(_call("headcount"), state, "hr") == [{"value": 7}]
+    assert executed == ["SELECT value FROM metrics.headcount"]
 
 
 async def test_query_metric_routes_through_governed_pipeline(state, monkeypatch):

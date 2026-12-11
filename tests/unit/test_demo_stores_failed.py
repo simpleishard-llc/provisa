@@ -10,8 +10,9 @@
 
 """A demo whose stores the node could not bring up is refused to the visitor waiting on it, not
 left on "Starting this demo..." (REQ-2049; cloud-dev, 2026-10-22). The node says why in
-<name>/failed (scripts/demo_stores_sync.sh); the status the waiting page polls answers with it;
-trying again is a new open, which asks the node again and clears it."""
+<name>/failed (scripts/demo_stores.py up-all); the status the waiting page polls answers with it.
+The node clears it when it copies the demo image's bundles again, at its next start or deploy
+(REQ-2006, amended 2026-12-05)."""
 
 # Requirements: REQ-2049
 
@@ -61,9 +62,11 @@ def test_a_demo_starting_or_up_is_not_refused(bundles):
     _refuse_failed_stores(_demo(stores_ready=True))  # pyright: ignore[reportArgumentType]
 
 
-def test_asking_for_a_demo_again_clears_why_it_failed(bundles: Path):
+def test_why_a_demo_failed_is_read_until_the_node_starts_its_stores_again(bundles: Path):
+    """The tier only reads it: it asks the node for nothing, and writes nothing beside the
+    bundles."""
     (bundles / "failed").write_text("it did not start\n")
     assert demo_bundles.stores_failed("weblogs") == "it did not start"
-    demo_bundles.request("weblogs")
+    assert sorted(p.name for p in bundles.iterdir()) == ["failed"]
+    (bundles / "failed").unlink()  # the node's next copy of the image's bundles
     assert demo_bundles.stores_failed("weblogs") is None
-    assert (bundles / "requested").read_text().strip() == "requested"

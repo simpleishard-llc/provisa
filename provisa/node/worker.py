@@ -28,7 +28,6 @@ from provisa.codesource.bundle import BundleRefused
 from provisa.codesource.sandbox import sandboxed
 from provisa.codesource.worker import (
     CODE_HASH_ENV,
-    CONNECTIONS_ENV,
     HostCommand,
     private_environment,
 )
@@ -112,28 +111,25 @@ def host_command(
         env.update(proxy.environment())
 
         def _deno(address: str) -> list[str]:
-            socket = Path(address)
-            readable = ",".join(str(p) for p in (HOST.parent, bundle, socket.parent, host_lib))
+            readable = ",".join(str(p) for p in (HOST.parent, bundle, host_lib))
             argv = [
                 str(executable),
                 "run",
                 "--no-prompt",
                 f"--allow-read={readable}",
-                f"--allow-write={socket.parent}",
                 # The hello names its code; the Arrow library is found by its path (REQ-2098);
-                # the services' address and the proxy its fetch goes through (REQ-2106); how
-                # many connections it makes, and the pool its descriptors' reads wait in.
+                # the services' address and the proxy its fetch goes through (REQ-2106); and the
+                # pool its descriptors' reads wait in.
                 f"--allow-env={CODE_HASH_ENV},PROVISA_HOST_LIB,{SERVICES_ENV},"
-                f"{CONNECTIONS_ENV},UV_THREADPOOL_SIZE,"
-                "HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy",
+                "UV_THREADPOOL_SIZE,HTTP_PROXY,HTTPS_PROXY,http_proxy,https_proxy",
                 f"--import-map={SERVICES_IMPORT_MAP}",
             ]
-            # The socket is a net address to Deno; the proxy, the services host and the
-            # allow-list's hosts are the only others.
+            # Its connections are inherited, already connected (REQ-2323); the proxy, the
+            # services host and the allow-list's hosts are all it reaches.
             minted = [f"127.0.0.1:{port}" for port in _minted_ports("pgwire")]  # REQ-2226
-            reach = [f"unix:{socket}", f"127.0.0.1:{proxy.port}", SERVICES_HOST, *minted, *egress]
+            reach = [f"127.0.0.1:{proxy.port}", SERVICES_HOST, *minted, *egress]
             argv.append(f"--allow-net={','.join(reach)}")
-            return [*argv, str(HOST), str(socket), str(entry)]
+            return [*argv, str(HOST), address, str(entry)]
 
         return HostCommand(argv=_deno, env=env, cwd=bundle)
     raise BundleRefused("unknown_runtime", f"{runtime!r} is not a runtime", runtime=runtime)

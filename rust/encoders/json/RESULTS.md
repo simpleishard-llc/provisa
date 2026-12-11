@@ -32,6 +32,7 @@ account of the Python path are in that branch's `RESULTS.md`.
 | module | function | answers | router |
 |---|---|---|---|
 | `graphql` | `encode_field(batches, columns, result_limit=None)` -> `(rows, count, joined, truncated)` | a root field's rows (embedded in `{"data": ...}` as an `orjson.Fragment`, `DocumentResponse`) | `endpoint._execute_one_field`, NL |
+| `graphql` | `open_field(columns, result_limit=None)` -> `FieldWriter`: `push(batches)` -> bytes, `finish()` -> `(rows, count, joined, truncated)`, `held` | `encode_field` in steps over rows ordered by the root key (REQ-2399): a root is written when its key changes and only the open root is held; the pushes and the finish, concatenated, are `encode_field`'s bytes | not wired yet |
 | `graphql` | `encode_aggregate(batches, columns, aggregate_alias)` | an aggregate field's `{aggregate, nodes}` | the same |
 | `rest` | `encode(batches, columns, aggregate_alias=None)` -> `(body, truncated)` | `{"data": rows}` / `{"data": aggregate}` | `rest_table_endpoint` |
 | `rest` | `encode_csv(batches, columns)` -> `(body, truncated)` | `text/csv` | the same |
@@ -93,6 +94,26 @@ Errors: `ValueRefused` -> `JsonValueRefused`, `ResponseRefused` -> `JsonResponse
    surface. `test_edm_boolean_reads_text_as_postgresql_does`,
    `test_edm_date_and_time_of_day_are_typed`, `test_odata_infinite_dates_are_infinity`;
    Rust: `odata::tests`.
+10. **A float's NaN and infinities are PostgreSQL's text** (REQ-2396): a real or double precision
+   value of NaN, Infinity or -Infinity, in a column or inside an array or a struct, is the JSON
+   string float8out writes of it (`"NaN"`, `"Infinity"`, `"-Infinity"`), never `null`, which no
+   client could tell from NULL. OData's Edm.Double and Edm.Single keep their own spelling.
+   `tests/unit/json_encoder/test_float_specials.py`.
+11. **A finite float is PostgreSQL's float4out or float8out** (REQ-2171, amended 2026-12-11): a
+   double precision, in a column or inside an array or a struct, is the JSON number float8out
+   writes (the shortest digits that read back as the value, fixed notation for a decimal exponent
+   from -4 below 15, else `d.ddde±xx`; no `.0`; `-0`), not orjson's spelling (`1.0`, `-0.0`,
+   `1e16`). A real is written at its own width by float4out (fixed below exponent 6): 16777216 is
+   `1.6777216e+07`, 0.1 is `0.1`, not the widened double's `0.10000000149011612`. The width is the
+   column's type at write time: an Arrow float32 (float16 is held as one), a row result's engine
+   type `float4`/`real` (and `_float4`, `real[]`), OData's Edm.Single. `str()` of a float (a CSV
+   cell, an id, an OData Edm.String, Edm.Guid or Edm.Decimal of one) is the converted value's:
+   NaN and the infinities their float8out text (`NaN`, `'NaN'` inside a container's repr), a real
+   the float its float4out text reads as; a double past a real's range written as an Edm.Single
+   is a real's infinity (`INF`). The Python path,
+   `serialize.result_records` (MCP, metric commands), writes the same text: a finite float as a
+   `JsonNumber` of it, NaN and the infinities as their strings, never null.
+   `tests/unit/json_encoder/test_float_pg_format.py`; Rust: `fmt::tests`.
 
 Found while wiring: an aggregate whose first batch was empty read row 0 of it (`nest::aggregate`
 now takes the first row of the first non-empty batch); the row-engine fetch boundary
@@ -126,7 +147,8 @@ Each is a correction in `oracle.py`: the encoders' answer is the corrected one.
   `zoneinfo.ZoneInfo(key=...)` or `datetime.timezone(...)` where it named a pytz zone; nanoseconds
   floored, no `NaT` (3); the NULL group key (4); one include per name (5); ids as written text and
   `id` kept as an attribute (6); truncation warnings in JSON:API's meta (7); OData's typed
-  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9).
+  Edm.Date, Edm.TimeOfDay and Edm.Boolean and its infinities (9); a float's NaN and infinities as
+  PostgreSQL's text (10); a finite float as float4out or float8out writes it (11).
 - REST Parquet and Arrow IPC (8) carry the engine's rows as they are: native types, field names,
   and no deduplication of identical rows (the JSON answer still deduplicates by its root columns).
   Contract change for those two media types.

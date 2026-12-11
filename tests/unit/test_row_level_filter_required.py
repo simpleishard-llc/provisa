@@ -38,17 +38,26 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
+import sqlglot
 
+from tests.sql_text import entry_statement, compiled_query
 from provisa.api.errors import ApiError, RowLevelFilterRequired
-from provisa.compiler.pk_bounds import FilterBound
 from provisa.audit.context import audit_identity_scope
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.directives import NO_CACHE_HINT, cache_hint_for
+from provisa.compiler.pk_bounds import FilterBound
 from provisa.pgwire import _pipeline, governed_plan
+from provisa.pgwire.client_statement import ClientStatement
+from provisa.transpiler.bind_style import DOLLAR
+from tests.helpers import RendersTrees
 from tests.unit.test_buffered_auto_threshold import _decision
 from tests.unit.test_governed_sql_engine_internals import _state as gov_state
 
 pytestmark = pytest.mark.asyncio
+
+
+class _Engine(SimpleNamespace, RendersTrees):
+    """The engine stand-in: its attributes as given, and the physical-tree face (REQ-913)."""
 
 
 def _table(name: str, key: str = "id", table_id: int = 1, alias=None) -> dict:
@@ -92,16 +101,18 @@ def planning(monkeypatch):
     state = gov_state(["*"])
     state.tables = [_table("orders")]
     state.source_types = {"pg": "postgresql", "neo": "neo4j"}
+    state.source_federation_hints = {}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg", "neo": "neo"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = NoopCacheStore()
     state.settings_overrides = {}
-    state.federation_engine = SimpleNamespace(
+    state.federation_engine = _Engine(
         dialect="duckdb",
         connectors={},  # no connector for neo4j: the engine cannot attach it
         engine=SimpleNamespace(name="duckdb", catalog_qualified=True, connectors={}),
-        transpile_physical=lambda sql, *, generated: sql,
     )
     monkeypatch.setattr(app_mod, "state", state, raising=False)
     with (
@@ -127,7 +138,7 @@ async def test_pgwire_refuses_an_unfiltered_read_of_a_row_level_table(planning):
     """D3 symptom 2: pgwire answered `42P01 relation … does not exist` (or a partial replica)."""
     with pytest.raises(RowLevelFilterRequired) as refused:
         await _pipeline.govern_pgwire_plan(
-            "SELECT o.id FROM sales.orders o LIMIT 1", "analyst", deliver=None
+            ClientStatement("SELECT o.id FROM sales.orders o LIMIT 1"), "analyst", deliver=None
         )
     _assert_names_table_and_key(refused.value)
 
@@ -136,7 +147,7 @@ async def test_bolt_refuses_an_unfiltered_read_instead_of_replicating_the_node_s
     """D3 symptom 3: Bolt's engine path (the compiled stage) copied every node of the label."""
     with pytest.raises(RowLevelFilterRequired) as refused:
         await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             buffered=True,
@@ -156,7 +167,7 @@ async def test_a_cached_answer_does_not_stand_in_for_the_refusal(planning, monke
         await _pipeline._govern_and_route(sql, "analyst", serve_cached=True)
     with pytest.raises(RowLevelFilterRequired):
         await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             cache_hint=cache_hint_for("sql", sql),
@@ -179,9 +190,8 @@ async def test_a_cached_answer_does_not_stand_in_for_the_refusal(planning, monke
 async def test_a_read_that_binds_the_key_is_planned_on_both_stages(planning, sql, params):
     raw = await _pipeline._govern_and_route(sql, "analyst", params=params)
     compiled = await _pipeline._govern_and_route_compiled(
-        sql,
+        entry_statement(sql, params),
         "analyst",
-        exec_params=params,
         state=planning,
         cache_hint=NO_CACHE_HINT,
         sdl_joins=True,
@@ -194,13 +204,13 @@ async def test_a_graphql_field_is_refused_before_its_cache_and_its_route(plannin
     cache is never read for it; the route decides the refusal (a federated read is refused)."""
     from provisa.api.data import endpoint
     from provisa.compiler.directives import CacheHint
-    from provisa.compiler.sql_types import ColumnRef, CompiledQuery
+    from provisa.compiler.sql_types import ColumnRef
 
     planning.mv_registry = SimpleNamespace(get_fresh=lambda: [])
     cache_read = AsyncMock(return_value=(None, ()))
     monkeypatch.setattr(_pipeline, "_cached_before_routing", cache_read)
     routed = _pipeline._optimize_and_route  # the fixture's stand-in, restored by the fixture
-    compiled = CompiledQuery(
+    compiled = compiled_query(
         sql='SELECT "t0"."id" FROM "sales"."orders" AS "t0" LIMIT 100',
         params=[],
         root_field="orders",
@@ -236,7 +246,7 @@ async def test_a_direct_unfiltered_read_is_planned_live_with_no_bound(planning, 
     ):
         raw = await _pipeline._govern_and_route(sql, "analyst", serve_cached=True)
         compiled = await _pipeline._govern_and_route_compiled(
-            "SELECT o.id FROM sales.orders o LIMIT 1",
+            entry_statement("SELECT o.id FROM sales.orders o LIMIT 1"),
             "analyst",
             state=planning,
             cache_hint=cache_hint_for("sql", sql),
@@ -293,7 +303,8 @@ def _decide(monkeypatch, sql: str, params=None, tables=None):
         by_name[t["table_name"]] = ns
     monkeypatch.setattr(_pipeline, "_row_materialize_tables_in_memory", lambda state: by_name)
     state = SimpleNamespace(tables=[], federation_engine=object())
-    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(sql, state), params)
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(tree, state), params)
 
 
 @pytest.mark.parametrize(

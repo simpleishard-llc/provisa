@@ -58,6 +58,9 @@ _OPENROUTER_HOST = "openrouter.ai"
 #: 2026-11-30). Their answer is a table list or one query, read off the schema in the prompt.
 #: The catalog roles table_description, column_description and glossary_definition answer a
 #: sentence or two in a 128- or 256-token budget, which the same model's reasoning spends first.
+#: relationship_inference (REQ-413) answers a call's table pairs in the output limit its plan
+#: sizes at provisa.discovery.windows.TOKENS_PER_PAIR tokens of answer per pair; the same model's
+#: reasoning spent 1,800-2,600 of a 4,096-token budget first and cut the answer off mid-list.
 _REASONING_OFF_OPERATIONS = frozenset(
     {
         "table_selection",
@@ -65,6 +68,7 @@ _REASONING_OFF_OPERATIONS = frozenset(
         "table_description",
         "column_description",
         "glossary_definition",
+        "relationship_inference",
     }
 )
 

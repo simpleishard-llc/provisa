@@ -20,11 +20,13 @@ by the runtime's listings and attached again by the next read of it.
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 from types import SimpleNamespace
 
 import duckdb
 import psycopg
 import pytest
+import sqlglot.expressions as exp
 
 import provisa.api.app  # noqa: F401 -- the API layer says whether the deployment holds many orgs, which reading a source's secrets asks
 from provisa.core.models import SourceType
@@ -116,7 +118,8 @@ def test_a_replica_copy_indexes_its_vectors_with_a_dead_source_attached(gone_sou
     runtime = gone_source[0]
     cur = runtime._con.cursor()
     cur.execute("CREATE TABLE landed (id INTEGER, label VARCHAR)")
-    runtime._index_replica_vectors(cur, "landed", "replicas__landed")  # no listing of every catalog
+    landed = exp.table_("landed")
+    runtime._index_replica_vectors(cur, landed, "replicas__landed")  # no listing of every catalog
 
 
 def test_a_down_source_fails_no_listing_of_another(down_and_up):
@@ -131,7 +134,7 @@ def test_a_read_of_the_down_source_is_refused_by_its_name(down_and_up):
     runtime, down, _server, up = down_and_up
     runtime.introspect_schemas(up)  # sets the down source aside
     with pytest.raises(SourceUnreachable, match="'pg_down' cannot be reached") as refused:
-        runtime.run_sync(f'SELECT * FROM "{down.id}"."public"."widgets"')
+        runtime.run_sync(duck(f'SELECT * FROM "{down.id}"."public"."widgets"'))
     assert refused.value.params == {"source": "pg_down"}
     assert "password" not in str(refused.value)
 
@@ -140,5 +143,5 @@ def test_a_down_source_is_read_again_once_its_server_is_back(down_and_up):
     runtime, down, server, up = down_and_up
     runtime.introspect_schemas(up)  # sets the down source aside
     server._start(())
-    stream = runtime.run_sync(f'SELECT count(*) FROM "{down.id}"."public"."widgets"')
+    stream = runtime.run_sync(duck(f'SELECT count(*) FROM "{down.id}"."public"."widgets"'))
     assert [tuple(r) for r in stream.rows] == [(0,)]

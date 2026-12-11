@@ -105,7 +105,13 @@ def ensure_warehouse_running() -> None:
                 if resp.status_code < 400:
                     break
                 if resp.status_code >= 500 or time.monotonic() >= deadline:
-                    resp.raise_for_status()
+                    # The body names the refusal (run 48389900201: the workspace gatekeeper's
+                    # DENY_NEW_AND_EXISTING_RESOURCES, denyReason INACTIVE, in force for days);
+                    # the bare status line does not.
+                    raise RuntimeError(
+                        f"Databricks warehouse {warehouse_id} start refused: HTTP "
+                        f"{resp.status_code}: {resp.text[:1000]}"
+                    )
                 time.sleep(_POLL_S)
 
         while time.monotonic() < deadline:

@@ -180,6 +180,7 @@ export interface UserSummary {
 // reference library document, and a section of one. Mirrors provisa.core.models.TAG_OBJECT_TYPES.
 export type TagObjectType =
   | "source"
+  | "domain" // REQ-1375 (amended 2026-12-08): a domain, technical for all its tables
   | "table"
   | "column"
   | "relationship"
@@ -266,6 +267,14 @@ export function tagParam(tagId: string): string | null {
 /** An object a tag may be put on, named as an assignment names it, without the tag. */
 export type TagTarget = Omit<TagAssignment, "tagId" | "reason" | "expiresOn">;
 
+/** REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): every technical domain, those carrying
+ *  technical built in, and the tables of one a person took technical off. */
+export interface TechnicalScope {
+  domains: string[];
+  builtInDomains: string[];
+  removedTableIds: number[];
+}
+
 /** An assignment a save of the tag's allowed domains left outside them; it stays. */
 export interface TagOutsideAssignment {
   tagId: string;
@@ -296,6 +305,8 @@ export interface TagAssignment {
   rlsRuleId?: number | null;
   roleId?: string | null;
   metricName?: string | null;
+  // REQ-1375 (amended 2026-12-08): the domain an objectType "domain" assignment is on.
+  domainId?: string | null;
   // REQ-2145: on a column, put the tag on the column's term instead.
   alsoTerm?: boolean;
   tableRef?: string | null;
@@ -377,6 +388,10 @@ export interface TableColumn {
   isPrimaryKey: boolean;
   isForeignKey: boolean;
   isAlternateKey: boolean;
+  // REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting a key
+  // of the one table it reads unchanged (dim_pet.id from pets.id), a key of the view the server
+  // derives from its lineage. Read only: no form sets it.
+  isProjectedKey?: boolean;
   scope: string;
   // REQ-1360: metadata-only discoverability flags — set when the owning table has
   // enableAggregates/enableGroupBy AND this column is classification-eligible.
@@ -638,6 +653,9 @@ export const LISTED_TABLE_FIELDS = [
   "modelingRole",
   "registeredAt",
   "viewMetrics",
+  // REQ-2141 (amended 2026-12-07): a single-column unique constraint's column is a key its
+  // table's Class holds (tableIdentifiers).
+  "uniqueConstraints",
 ] as const;
 
 /** The fields of a column TableListQuery reads. */
@@ -653,6 +671,8 @@ export const LISTED_COLUMN_FIELDS = [
   "requiredBySteward",
   "isPrimaryKey",
   "isForeignKey",
+  "isAlternateKey", // REQ-2141 (amended 2026-12-07): an alternate key is a key (tableIdentifiers)
+  "isProjectedKey", // REQ-2141 (amended 2026-12-07): a view's projected key is a key (tableIdentifiers)
 ] as const;
 
 /** A table as TableRowsQuery reads it: without its columns. */
@@ -831,6 +851,14 @@ export interface Metric {
   fromFact: string | null;
   // REQ-2243: the glossary term the metric names, by its name.
   term: string | null;
+  // REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+  // (compiler/metric_dimensions.py) and narrowed to the columns the caller is answered.
+  dimensions: string[];
+  // REQ-1319 (amended 2026-12-04): its domains, derived by the server from the tables it reads and
+  // through the metrics it references, theirs; never declared.
+  domains: string[];
+  // REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
+  owners: string[];
 }
 
 // REQ-2243: a governed metric a dataset uses, as its reader may see it (no expression).
@@ -846,9 +874,19 @@ export interface DatasetMetric {
 /** REQ-1586: direct (a foreign key), through a junction table, or through a shared dimension. */
 export type RelationshipShape = "direct" | "junction" | "shared_dimension";
 
-/** REQ-2371: what a relationship means. identity: its source column names the same thing its
- * target column names; association: it relates two different things. */
-export type RelationKind = "identity" | "association";
+/** REQ-2371 (amended 2026-12-03): what a relationship means. identity: its source column names
+ * the same thing its target column names; lookup: many-to-one onto the target's key, the target
+ * row a value of the source row; hierarchical: the one side's row is the parent of the many
+ * side's; related: two different things. */
+export type RelationKind = "identity" | "lookup" | "hierarchical" | "related";
+
+/** The kinds in the order the kind picker lists them. */
+export const RELATION_KINDS: readonly RelationKind[] = [
+  "identity",
+  "lookup",
+  "hierarchical",
+  "related",
+];
 
 export interface Relationship {
   id: number;
@@ -876,7 +914,8 @@ export interface Relationship {
   disableCypher: boolean;
   /** REQ-2141: the rows it joins are the same entity (two tables one term grounds, keys 1:1). */
   sameEntity: boolean;
-  /** REQ-2371: identity or association: the suggested kind until a steward confirms it. */
+  /** REQ-2371: identity, lookup, hierarchical or related: the suggested kind until a steward
+   * confirms it. */
   relationKind: RelationKind;
   relationKindConfirmed: boolean;
   // REQ-1586: junction declaration. Present only on a junction-backed edge; viaLabelSource says

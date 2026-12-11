@@ -18,6 +18,7 @@ opens has it off, so a statement is planned as on 1.5.5 (REQ-1142)."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import time
 
 import pytest
@@ -50,8 +51,10 @@ def test_a_large_constant_list_is_planned_promptly_with_the_control_plane_attach
         rt.attach_control_plane(libpq_dsn(control_plane.org().engine.url))
         started = time.monotonic()
         rows = rt.run_sync(
-            'WITH _w0 AS (SELECT _uw0."i" AS "i" FROM UNNEST(GENERATE_SERIES(1, 200000)) '
-            'AS _uw0(i) LIMIT 3000) SELECT SUM(_w0."i") AS "sum(i)" FROM _w0'
+            duck(
+                'WITH _w0 AS (SELECT _uw0."i" AS "i" FROM UNNEST(GENERATE_SERIES(1, 200000)) '
+                'AS _uw0(i) LIMIT 3000) SELECT SUM(_w0."i") AS "sum(i)" FROM _w0'
+            )
         ).rows
         took = time.monotonic() - started
     finally:

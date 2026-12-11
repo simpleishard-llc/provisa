@@ -9,9 +9,9 @@
 #
 # The sandbox tier node's shared demo stores (REQ-2049, scripts/demo_stores.py): one instance of
 # each store type every demo bundle's stores load into, each demo version's data under names of
-# its own. A service is started the first time a demo version that needs it is wanted, and left
-# running until the node stops: none restarts when docker does, so the node's next start starts
-# none (scripts/demo_stores_sync.sh starts what the tier asks for). Ports are published on the
+# its own. A service is started by the first demo version that needs it, and left running until
+# the node stops: none restarts when docker does; the node's demo stores unit starts them again at
+# its next start (provisa-demo-stores.service, demo_stores.py up-all). Ports are published on the
 # loopback only, at ports docker picks: a tier on another network reaches them by container name
 # (DEMO_STORES_NETWORK).
 #
@@ -25,6 +25,15 @@ name: provisa-demo-stores
 x-labels: &labels
   com.provisa.demo.shared: "true"
 
+# Every service's container log, capped: docker's json-file driver keeps a log unbounded by
+# default, and the sandbox VM's Mongo log reached 2.3 GB (2026-12-05), part of the disk that
+# filled and jammed Elasticsearch (tests/unit/test_demo_stores_log_cap.py).
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "100m"
+    max-file: "3"
+
 services:
   postgres:
     image: postgres:16
@@ -33,6 +42,7 @@ services:
     shm_size: 264m
     restart: "no"
     labels: *labels
+    logging: *logging
     environment:
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: postgres
@@ -52,6 +62,7 @@ services:
     image: mongo:7
     restart: "no"
     labels: *labels
+    logging: *logging
     environment:
       MONGO_INITDB_ROOT_USERNAME: root
       MONGO_INITDB_ROOT_PASSWORD: root
@@ -74,6 +85,7 @@ services:
     image: docker.elastic.co/elasticsearch/elasticsearch:8.13.0
     restart: "no"
     labels: *labels
+    logging: *logging
     environment:
       discovery.type: single-node
       xpack.security.enabled: "false"
@@ -96,6 +108,7 @@ services:
     image: qdrant/qdrant:v1.19.1
     restart: "no"
     labels: *labels
+    logging: *logging
     environment:
       # The node's own key (scripts/demo_stores.py keeps it beside the bundles); each demo version
       # reads with a token it signs, scoped to that version's collections, read only.
@@ -115,6 +128,7 @@ services:
     image: confluentinc/cp-kafka:7.6.0
     restart: "no"
     labels: *labels
+    logging: *logging
     environment:
       KAFKA_NODE_ID: 1
       KAFKA_PROCESS_ROLES: broker,controller

@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import secrets
 import shutil
 import signal
 import socket
@@ -78,7 +79,24 @@ PET_CYPHER = "MATCH (n:Pets) RETURN n.name AS name ORDER BY name"
 PET_NAMES = ["Cat 1", "Cat 2", "Dog 1", "Lion 1", "Lion 2", "Lion 3", "Rabbit 1"]
 PETS = list(enumerate(PET_NAMES, start=1))
 
-_SEED_SOURCE_PG = """
+# The smoke-pg source's own database and login on its embedded server (smoke.yaml): never the
+# control plane's database and login, which a configuration may not name as a source (REQ-2387).
+SOURCE_LOGIN = "smoke_source"
+
+
+def _seed_source_pg(password: str) -> str:
+    """The smoke-pg source's login and database, owned by that login, and the tables it reads.
+    Applied as the server's superuser; any failing statement fails the run. Idempotent: an
+    installed host's source server outlives a run (its data directory is the install's)."""
+    return f"""\\set ON_ERROR_STOP on
+SELECT 'CREATE ROLE {SOURCE_LOGIN} LOGIN'
+WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{SOURCE_LOGIN}') \\gexec
+ALTER ROLE {SOURCE_LOGIN} LOGIN PASSWORD '{password}';
+SELECT 'CREATE DATABASE {SOURCE_LOGIN} OWNER {SOURCE_LOGIN}'
+WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = '{SOURCE_LOGIN}') \\gexec
+\\c {SOURCE_LOGIN}
+SET ROLE {SOURCE_LOGIN};
+DROP TABLE IF EXISTS smoke_accounts, smoke_unregistered_a, smoke_unregistered_b;
 CREATE TABLE smoke_accounts (id integer PRIMARY KEY, owner text NOT NULL);
 INSERT INTO smoke_accounts VALUES (1, 'Ada'), (2, 'Grace'), (3, 'Linus');
 CREATE TABLE smoke_unregistered_a (id integer PRIMARY KEY, label text NOT NULL);
@@ -102,7 +120,7 @@ class Instance:
     petstore: str
     env: dict[str, str] = field(default_factory=dict)
     # Stops the backend and starts it again on the same home, control plane and ports; returns
-    # once it answers /health. A test reproducing what a restart of the app does calls it.
+    # once it answers /ready. A test reproducing what a restart of the app does calls it.
     restart_backend: Any = None
     # What the backend has logged since it started.
     backend_log: Callable[[], str] = lambda: ""
@@ -141,17 +159,20 @@ def _spawn(name: str, args: list[str], log_dir: Path, env: dict[str, str]) -> su
     )
 
 
-def _wait_for_health(backend: subprocess.Popen, url: str, log: Path) -> None:
+def _wait_for_ready(backend: subprocess.Popen, url: str, log: Path) -> None:
+    """Until the backend answers /ready: its boot has ended, the boot's background work (the
+    graphql-demo registration and its schema build, REQ-1900) included. /health answers earlier,
+    while that work still runs."""
     deadline = time.monotonic() + _BOOT_SECONDS
     while True:
         assert backend.poll() is None, f"the backend exited:\n{log.read_text()[-4000:]}"
         try:
-            if httpx.get(f"{url}/health", timeout=5).status_code == 200:
+            if httpx.get(f"{url}/ready", timeout=5).status_code == 200:
                 return
         except httpx.TransportError:
             pass  # not listening yet: the deadline below decides
         assert time.monotonic() < deadline, (
-            f"no /health in {_BOOT_SECONDS}s:\n{log.read_text()[-4000:]}"
+            f"no /ready in {_BOOT_SECONDS}s:\n{log.read_text()[-4000:]}"
         )
         time.sleep(1)
 
@@ -163,6 +184,7 @@ class _Sides:
     petstore: str
     graphql: str
     demo_grpc: int
+    # The smoke-pg source's server (PG_HOST, PG_PORT) and its own login's password (PG_PASSWORD).
     source: dict[str, str]
 
 
@@ -318,9 +340,9 @@ def _local_instance() -> Iterator[Instance]:
     try:
         _python(["demo/files/create_demo_files.py"], base)
         control = _embedded_pg(control_dir)
-        source = _embedded_pg(source_dir)
+        source = {**_embedded_pg(source_dir), "PG_PASSWORD": secrets.token_hex(24)}
         seed = root / "seed.sql"
-        seed.write_text(_SEED_SOURCE_PG)
+        seed.write_text(_seed_source_pg(source["PG_PASSWORD"]))
         _python(
             ["-m", "provisa.core.control_plane_pg", "apply", str(source_dir), "--file", str(seed)]
         )
@@ -374,7 +396,7 @@ def _local_instance() -> Iterator[Instance]:
                 env,
             )
             processes.append(backend)
-            _wait_for_health(backend, running.url, log_dir / f"{name}.log")
+            _wait_for_ready(backend, running.url, log_dir / f"{name}.log")
 
         running = Instance(
             api,
@@ -390,7 +412,7 @@ def _local_instance() -> Iterator[Instance]:
             restart_backend=_restart_backend,
             backend_log=lambda: (log_dir / "backend.log").read_text(errors="replace"),
         )
-        _wait_for_health(backend, running.url, log_dir / "backend.log")
+        _wait_for_ready(backend, running.url, log_dir / "backend.log")
         seat_principal(database_url)
         yield running
     finally:
@@ -487,11 +509,12 @@ def _installed_demo_files(install: _Install, root: Path) -> Path:
 
 
 def _restart_service(install: _Install) -> float:
-    """Restart the service; returns when its API answers /health, with the time it was started."""
+    """Restart the service; returns when its API answers /ready (its boot's background work
+    ended, REQ-1900), with the time it was started."""
     started = time.time()
     _root(["systemctl", "daemon-reload"])
     _root(["systemctl", "restart", _SERVICE])
-    url = f"http://127.0.0.1:{install.api}/health"
+    url = f"http://127.0.0.1:{install.api}/ready"
     deadline = time.monotonic() + _BOOT_SECONDS
     while True:
         active = subprocess.run(["systemctl", "is-active", "--quiet", _SERVICE], check=False)
@@ -502,7 +525,7 @@ def _restart_service(install: _Install) -> float:
         except httpx.TransportError:
             pass  # not listening yet: the deadline below decides
         assert time.monotonic() < deadline, (
-            f"no /health in {_BOOT_SECONDS}s:\n{_journal(started)[-4000:]}"
+            f"no /ready in {_BOOT_SECONDS}s:\n{_journal(started)[-4000:]}"
         )
         time.sleep(1)
 
@@ -530,12 +553,16 @@ def _installed_instance() -> Iterator[Instance]:
         _python(["demo/files/create_demo_files.py"], base)
         config = _installed_config(install, root)
         demo_files = _installed_demo_files(install, root)
+        source_login_password = secrets.token_hex(24)
         seed = root / "seed.sql"
-        seed.write_text(_SEED_SOURCE_PG)
+        seed.write_text(_seed_source_pg(source_login_password))
         seed.chmod(0o644)
         start = ["-m", "provisa.core.control_plane_pg", "start"]
         source_started = True
-        source = _pg_fields(_as_service(install, [*start, str(source_dir)], root))
+        source = {
+            **_pg_fields(_as_service(install, [*start, str(source_dir)], root)),
+            "PG_PASSWORD": source_login_password,
+        }
         _as_service(
             install,
             ["-m", "provisa.core.control_plane_pg", "apply", str(source_dir), "--file", str(seed)],
@@ -819,7 +846,7 @@ def test_mcp(instance: Instance):
 
 
 def test_the_graphql_demo_source_registers_at_startup(instance: Instance):
-    """The boot's graphql-demo auto-registration runs after /health and logs its outcome once:
+    """The boot's graphql-demo auto-registration ends before /ready and logs its outcome once:
     the success line, never the failure line."""
     registered = "Auto-registered graphql-demo source"
     # Refused (the service down), or any other failure (logged by the background pool with its

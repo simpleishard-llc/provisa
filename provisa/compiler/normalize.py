@@ -29,7 +29,9 @@ FK, so the query cannot be normalized and is rejected with a clear error.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+
+from sqlglot import exp
 
 from graphql import (
     DocumentNode,
@@ -234,6 +236,19 @@ def _prune_document(pn: _PathNode, required_cols: set[str]) -> DocumentNode:
     return DocumentNode(definitions=(op,))
 
 
+def _distinct(compiled: CompiledQuery) -> CompiledQuery:  # REQ-049, REQ-913
+    """``compiled`` as SELECT DISTINCT, deduplicated at the engine so each entity row appears
+    once: set on the statement's tree, which the compiler built (``sql_gen.compiled_statement``)."""
+    tree = compiled.statement_tree
+    assert isinstance(tree, exp.Select), "a normalized read is a SELECT the compiler built"
+    if tree.args.get("distinct") is not None:
+        return compiled
+    tree = tree.copy()
+    tree.set("distinct", exp.Distinct())
+    sql = tree.sql(dialect="postgres")
+    return replace(compiled, sql=sql, built=(sql, tree))
+
+
 def compile_normalized(  # REQ-049
     document: DocumentNode,
     ctx: CompilationContext,
@@ -250,9 +265,6 @@ def compile_normalized(  # REQ-049
         compiled_list = compile_query(pruned, ctx, variables, use_catalog=use_catalog, flat=True)
         if not compiled_list:
             continue
-        compiled = compiled_list[0]
-        # DISTINCT-dedup at the engine so each entity row appears once.
-        if not compiled.sql.lstrip().upper().startswith("SELECT DISTINCT"):
-            compiled.sql = compiled.sql.replace("SELECT ", "SELECT DISTINCT ", 1)
+        compiled = _distinct(compiled_list[0])
         tables.append(NormalizedTable(table_name=pn.table_name, path=pn.path, compiled=compiled))
     return tables

@@ -14,19 +14,20 @@ No separate config. TableMeta.type_name → node label; JoinMeta → relationshi
 """
 
 from __future__ import annotations
-from provisa.compiler.sql_literals import sql_literal
 
 import json
 import re
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.naming import (
     apply_cql_label as _apply_cql_label,
     apply_cql_property as _apply_cql_property,
 )
 from provisa.compiler import names_table as _names_table
-from provisa.compiler.sql_types import key_list
+from provisa.compiler.sql_types import json_key_side, key_list, reads_alias
 from provisa.core import domain_policy
 from provisa.compiler.complexity import api_source_types
 
@@ -34,7 +35,7 @@ if TYPE_CHECKING:
     from provisa.compiler.sql_gen import CompilationContext
     from provisa.compiler.sql_types import JunctionMeta
 
-# Requirements: REQ-351, REQ-392, REQ-394, REQ-467, REQ-471, REQ-574
+# Requirements: REQ-351, REQ-392, REQ-394, REQ-467, REQ-471, REQ-574, REQ-2376
 
 # REQ-1320: star-schema modeling role → the additional node label Neo4j clients see.
 _ROLE_LABELS = {"fact": "Fact", "dimension": "Dimension"}
@@ -180,6 +181,12 @@ class JunctionMapping:  # REQ-1586
     type_name: str
     source_columns: tuple[str, ...]
     target_columns: tuple[str, ...]
+    #: Each source pair's two data types, positionally with ``source_columns``: (the junction
+    #: column's, the source node's key column's). A pair whose types are not implicitly coercible
+    #: is joined with a CAST, as a foreign-key join is (sql_rewrite.join_equality).
+    source_types: tuple[tuple[str, str], ...]
+    #: Each target pair's two data types, positionally with ``target_columns``.
+    target_types: tuple[tuple[str, str], ...]
     type_column: str | None = None
     type_value: str | None = None
     attributes: dict[str, str] = field(default_factory=dict)
@@ -230,12 +237,11 @@ class RelationshipMapping:
     source_constant: int | str | None = (
         None  # when set, use as literal join value instead of source column
     )
-    source_expr: str | None = (
-        None  # when set, use as raw SQL expression on source side; {alias} replaced with join alias
-    )
-    target_expr: str | None = (
-        None  # when set, use as raw SQL expression on target side; {alias} replaced with join alias
-    )
+    #: REQ-913: when set, the source side as a tree with an alias hole (JoinMeta.source_expr),
+    #: filled per use by ``sql_types.fill_alias``.
+    source_expr: exp.Expr | None = None
+    #: REQ-913: the target side likewise.
+    target_expr: exp.Expr | None = None
     many: bool = False  # True when cardinality is one-to-many (source is parent, target is array)
     via: JunctionMapping | None = None  # REQ-1586: set on a junction-backed edge, None on FK/PK
     #: A stored edge with one direction (a session relationship, REQ-2176): a directed pattern
@@ -245,6 +251,8 @@ class RelationshipMapping:
     #: REQ-1586: a registered relationship row declares this edge (JoinMeta.registered); a
     #: synthetic edge (HAS_TABLE) does not. Only a registered edge keeps a junction's node.
     registered: bool = False
+    #: REQ-2371: the declaring relationship's kind (JoinMeta.relation_kind), None when none.
+    relation_kind: str | None = None
 
     @property
     def properties(self) -> dict[str, str]:
@@ -283,7 +291,7 @@ class RelationshipMapping:
         (domain, name) pair. Such a link anchors every row of the source to one row of the
         target, so only a pattern naming it traverses it."""
         return self.source_constant is not None or (
-            self.source_expr is not None and "{alias}" not in self.source_expr
+            self.source_expr is not None and not reads_alias(self.source_expr)
         )
 
 
@@ -462,16 +470,19 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         are no label or type of the graph."""
         procedure = name.lower()
         values: set[str]
+        # REQ-2376: a schema listing is a wildcard -- it lists what the domain filter's
+        # selection reaches.
+        listed = [nm for t, nm in self.nodes.items() if self.wildcard_reaches(t)]
         if procedure == "db.labels":
             column = "label"
-            values = {nm.table_label for nm in self.nodes.values()}
-            values |= {nm.domain_label for nm in self.nodes.values() if nm.domain_label}
+            values = {nm.table_label for nm in listed}
+            values |= {nm.domain_label for nm in listed if nm.domain_label}
         elif procedure == "db.relationshiptypes":
             column = "relationshipType"
-            values = {r.rel_type for r in self.relationships.values()}
+            values = {r.rel_type for r in self.relationships.values() if self.wildcard_rel(r)}
         elif procedure == "db.propertykeys":
             column = "propertyKey"
-            values = {key for nm in self.nodes.values() for key in nm.properties}
+            values = {key for nm in listed for key in nm.properties}
         else:
             return None
         return column, sorted(v for v in values if not v.startswith("__"))
@@ -545,6 +556,12 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                 # as intermediate hops without contradictory join conditions.
                 if rel_types is None and rel.constant_source:
                     continue
+                # REQ-2376: a walk of no type is a wildcard -- each hop lands only where the
+                # domain filter's selection reaches, or on the end the caller names.
+                if rel_types is None and not self.wildcard_rel(
+                    rel, frozenset((start_label, end_label))
+                ):
+                    continue
                 # Forward edge
                 if rel.source_label == cur_label:
                     key = _used_key(rel, "fwd")
@@ -562,7 +579,6 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                         # must express: target_expr(source) = source_constant, not
                         # join_target_column = join_source_column (which is synthetic).
                         if rel.source_constant is not None and rel.target_expr is not None:
-                            escaped_lit = sql_literal(str(rel.source_constant), "postgres")
                             rev = RelationshipMapping(
                                 rel_type=rel.rel_type,
                                 source_label=rel.target_label,
@@ -572,7 +588,7 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                                 field_name=rel.field_name,
                                 alias=rel.alias,
                                 source_expr=rel.target_expr,
-                                target_expr=escaped_lit,
+                                target_expr=exp.Literal.string(str(rel.source_constant)),
                             )
                         else:
                             # The relationship read from its target: its join expressions and
@@ -592,6 +608,8 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
                                     via,
                                     source_columns=via.target_columns,
                                     target_columns=via.source_columns,
+                                    source_types=via.target_types,
+                                    target_types=via.source_types,
                                 ),
                             )
                         queue.append((rel.source_label, path + [rev], used_rel_keys | {key}))
@@ -605,6 +623,32 @@ class CypherLabelMap:  # REQ-351, REQ-392, REQ-574
         end, a domain label among them) -- and then its parameters are required as for any read."""
         nm = self.nodes.get(type_name)
         return nm is None or not nm.parameterized or type_name == named
+
+    def wildcard_reaches(self, type_name: str) -> bool:
+        """Whether a wildcard -- a node no label names, a hop no type names -- may land on
+        ``type_name`` (REQ-2376): its domain is in the domain filter's selection bound for the
+        request, or a system domain, or no selection is bound. A graph session's own nodes are
+        the principal's, of no model domain, and always reached."""
+        from provisa.security.selected_domains import wildcard_admits
+
+        nm = self.nodes.get(type_name)
+        return nm is None or is_session_node(nm) or wildcard_admits(nm.domain_id)
+
+    def free_end_reads(self, type_name: str, named: str | None = None) -> bool:
+        """``end_reads`` for a pattern's end, which also keeps a free end (``named`` is not
+        ``type_name``) within the domains a wildcard reaches (REQ-2376). An end its label names
+        is governed by the role alone."""
+        return self.end_reads(type_name, named) and (
+            type_name == named or self.wildcard_reaches(type_name)
+        )
+
+    def wildcard_rel(self, rel: RelationshipMapping, named: frozenset[str] = frozenset()) -> bool:
+        """Whether a hop no type names may be ``rel`` (REQ-2376): each end is one a wildcard
+        reaches, or a table the pattern names (``named``)."""
+        return all(
+            end in named or self.wildcard_reaches(end)
+            for end in (rel.source_label, rel.target_label)
+        )
 
     def touches_parameterized(self, rel: RelationshipMapping) -> bool:
         """Whether either end of ``rel`` is a parameterized table, which no path includes, named
@@ -1033,6 +1077,8 @@ def _junction_mapping(
         type_name=via.table.type_name,
         source_columns=via.source_columns,
         target_columns=via.target_columns,
+        source_types=via.source_types,
+        target_types=via.target_types,
         type_column=via.type_column,
         type_value=via.type_value,
         attributes=dict(via.attributes),
@@ -1079,7 +1125,7 @@ def _build_relationship_mappings(
         src_json_key = getattr(join_meta, "source_json_key", None)
         _base_source_expr = getattr(join_meta, "source_expr", None)
         source_expr = (
-            f"JSON_EXTRACT_SCALAR({{alias}}.\"{join_meta.source_column}\", '$.{src_json_key}')"
+            json_key_side(join_meta.source_column, src_json_key)
             if src_json_key and _base_source_expr is None
             else _base_source_expr
         )
@@ -1097,6 +1143,7 @@ def _build_relationship_mappings(
             many=(cardinality == "one-to-many"),
             via=via,
             registered=join_meta.registered,
+            relation_kind=join_meta.relation_kind,
         )
         rel_key = f"{rel_type}::{source_type_name}→{join_meta.target.type_name}"
         relationships[rel_key] = rm
@@ -1109,6 +1156,33 @@ def _via_type_name(raw_table_name: str, domain_id: str | None) -> str:  # REQ-15
     table_label = _apply_cql_label(_strip_domain_prefix(raw_table_name, domain_id))
     domain_label = _apply_cql_label(domain_id) if domain_id else None
     return f"{domain_label}_{table_label}" if domain_label else table_label
+
+
+def _registered_type(all_column_types: dict, table_id: int, column: str) -> str:  # REQ-1586
+    """``column``'s registered data type in table ``table_id``; a column the registry does not
+    list is a relationship declared on a column that is not registered, and is refused."""
+    for meta in all_column_types.get(table_id, []):
+        if meta.column_name == column:
+            return meta.data_type
+    raise ValueError(f"table {table_id} registers no column {column!r} a junction pairs")
+
+
+def _pair_types(  # REQ-1586
+    all_column_types: dict,
+    via_id: int,
+    junction_keys: tuple[str, ...],
+    end_id: int,
+    end_column: str,
+) -> tuple[tuple[str, str], ...]:
+    """Each (junction column type, end key column type) pair, positionally as the joins pair them;
+    keys of unequal length are a malformed declaration and are refused."""
+    return tuple(
+        (
+            _registered_type(all_column_types, via_id, v),
+            _registered_type(all_column_types, end_id, e),
+        )
+        for v, e in zip(junction_keys, key_list(end_column), strict=True)
+    )
 
 
 def _junction_from_rel_dict(  # REQ-1586
@@ -1142,6 +1216,12 @@ def _junction_from_rel_dict(  # REQ-1586
         type_name=_via_type_name(via_table["table_name"], via_domain_id),
         source_columns=src_keys,
         target_columns=tgt_keys,
+        source_types=_pair_types(
+            all_column_types, via_id, src_keys, rel["source_table_id"], rel["source_column"]
+        ),
+        target_types=_pair_types(
+            all_column_types, via_id, tgt_keys, rel["target_table_id"], rel["target_column"]
+        ),
         type_column=type_column,
         type_value=rel.get("via_type_value") or None,
         attributes={
@@ -1294,9 +1374,7 @@ def _add_cross_domain_nodes(
         if rel_key not in relationships:
             _src_json_key = rel.get("source_json_key")
             _xsource_expr = (
-                f"JSON_EXTRACT_SCALAR({{alias}}.\"{rel['source_column']}\", '$.{_src_json_key}')"
-                if _src_json_key
-                else None
+                json_key_side(rel["source_column"], _src_json_key) if _src_json_key else None
             )
             xrel = RelationshipMapping(
                 rel_type=rel_type,

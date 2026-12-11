@@ -46,9 +46,8 @@ import zoneinfo
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
+from provisa.transpiler.node_names import pg_type_name
 
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import current_zone
@@ -57,13 +56,8 @@ from provisa.transpiler.polyfill.grid import DIALECTS, NATIVE, Feature, Limitati
 from provisa.transpiler.polyfill.matching import graft
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail
-from provisa.transpiler.pg_literals import (
-    TextEdit,
-    literal_span,
-    pg_string,
-    spliced,
-    values_cast,
-)
+from provisa.transpiler.polyfill.templates import fill
+from provisa.transpiler.pg_literals import values_cast
 from provisa.transpiler import pg_forms, to_char
 from provisa.transpiler.pg_syntax import TO_CHAR_TEMPLATE
 from provisa.transpiler.engine_refusals import PLAIN_PARTS
@@ -112,21 +106,20 @@ _INPUT_FUNCTIONS = {
 STAMP_BOUND = "1900-01-01 00:00:00 .. 2299-12-31 23:59:59.999999"
 
 
-def wall_inputs(sql: str) -> str:
-    """``sql`` with each string literal cast to a timestamp without its offset, as PostgreSQL's
-    input drops it (ClickHouse's cast reads it): its text edited (pg_literals.spliced). Read
-    before an instant's literal is written as its UTC wall time (transpile._instants_as_utc)."""
-    edits: list[TextEdit] = []
-    for cast in sqlglot.parse_one(sql, read="postgres").find_all(exp.Cast):
+def wall_inputs(tree: exp.Expr) -> exp.Expr:
+    """``tree`` with each string literal cast to a timestamp without its offset, as PostgreSQL's
+    input drops it (ClickHouse's cast reads it), in place. Read before an instant's literal is
+    written as its UTC wall time (transpile._instants_as_utc)."""
+    for cast in tree.find_all(exp.Cast):
         literal = cast.this
         if cast.to.this != exp.DataType.Type.TIMESTAMP or not (
-            isinstance(literal, exp.Literal) and literal.is_string and "start" in literal.meta
+            isinstance(literal, exp.Literal) and literal.is_string
         ):
             continue
         wall = _offset_dropped(literal.this)
         if wall is not None:
-            edits.append((*literal_span(literal), pg_string(wall)))
-    return spliced(sql, edits) if edits else sql
+            literal.replace(exp.Literal.string(wall))
+    return tree
 
 
 #: The meta key of a literal a row of this module reads: one it raises for with its own name, or
@@ -277,8 +270,8 @@ def _refuse_call(call: exp.Anonymous) -> None:
             raise PostgresError("22008", "cannot subtract infinite dates")
 
 
-def refuse_past_range(pg_sql: str) -> None:
-    """PostgreSQL's error for a literal of ``pg_sql`` past its type's range, raised on ClickHouse
+def refuse_past_range(said: str, tree: exp.Expr) -> None:
+    """PostgreSQL's error for a literal of ``tree`` (``said`` its text) past its type's range, raised on ClickHouse
     before any form reads it, as PostgreSQL reads a literal when it parses the statement (REQ-2236,
     as on DuckDB: polyfill.duckdb_literals): a date past 5874897-12-31, a timestamp or a
     timestamptz from 294277-01-01 (22008). Then, of a call of literals, the error PostgreSQL's
@@ -288,12 +281,8 @@ def refuse_past_range(pg_sql: str) -> None:
     # Imported here: duckdb_literals reads trino_literals, which reads this family's module.
     from provisa.transpiler.polyfill.duckdb_literals import far_stamp, stamp_cast
 
-    if _PAST_MENTIONED.search(pg_sql) is None:
+    if _PAST_MENTIONED.search(said) is None:  # REQ-913: walk-test, decides only the walk
         return
-    try:
-        tree = sqlglot.parse_one(pg_sql, read="postgres")
-    except SqlglotError:
-        return  # a text sqlglot cannot read: the transpile that follows reports it
     for node in tree.find_all(exp.Cast):
         text = _date_text(node)
         day = None if text is None else _ad_date(text)
@@ -372,7 +361,7 @@ def _column(column: exp.Column, operand: _Operand) -> _Read | None:
     """What the row reads of a column of a VALUES list the statement casts to the operand's type:
     every row's value is read, as each enters the call."""
     cast = values_cast(column)
-    if cast is None or not _of_its_type(cast.to.sql(dialect="postgres").lower(), operand):
+    if cast is None or not _of_its_type(pg_type_name(cast.to), operand):
         return None
     values = cast.find_ancestor(exp.Values)
     assert values is not None  # values_cast reads the cast from a row of a VALUES list
@@ -418,6 +407,8 @@ def _checked(argument: exp.Expr, operand: _Operand) -> _Read | None:
 
 #: ClickHouse's types of what a call answers, where a raise in its place is read as a value.
 INSTANT = "Nullable(DateTime64(6, 'UTC'))"
+# REQ-913: template an instant's literal held as ClickHouse holds it, of constant pieces
+_HELD_INSTANT = f"CAST(__instant AS {INSTANT})"
 DAY = "Nullable(Date32)"
 
 
@@ -435,6 +426,7 @@ def raised(
     ``bound``: the text of the bound the value is outside (a timestamp's, a wall time)."""
     form = ch_fail("0A000", out_of_bound(function, bound)).format(condition="1")
     if returns is not None:
+        # REQ-913: template forms of constant pieces and call-site constants, parsed once by replacement()
         form = f"CAST({form} AS {returns})"
     return replacement(form, dialect, pattern or f"{function}()")
 
@@ -876,6 +868,7 @@ def _call_feature(
 
 #: date_part of an instant: ClickHouse's form of a timestamp's (pg_forms.clickhouse_date_part),
 #: its value the instant's UTC wall time, which is the session's where this row answers.
+# REQ-913: template forms of constant pieces and call-site constants, parsed once by replacement()
 _DATE_PART = re.sub(
     r"\bpart\b",
     "$a",
@@ -886,6 +879,7 @@ _DATE_PART = re.sub(
     ),
 )
 #: overlaps of two periods of instants: PostgreSQL's (pg_forms.OVERLAPS), not strict.
+# REQ-913: template forms of constant pieces and call-site constants, parsed once by replacement()
 _OVERLAPS = re.sub(
     r"\b(s1|e1|s2|e2)\b",
     lambda m: {"s1": "$a", "e1": "$b", "s2": "$c", "e2": "$d"}[m.group(1)],
@@ -930,9 +924,7 @@ def _literal_instants(argument: exp.Expr) -> list[_Held] | None:
         return [None]
     if isinstance(value, exp.Column):
         cast = values_cast(value)
-        if cast is None or not _of_its_type(
-            cast.to.sql(dialect="postgres").lower(), _OF["timestamptz"]
-        ):
+        if cast is None or not _of_its_type(pg_type_name(cast.to), _OF["timestamptz"]):
             return None
         values = cast.find_ancestor(exp.Values)
         assert values is not None  # values_cast reads the cast from a row of a VALUES list
@@ -1017,8 +1009,8 @@ def at_zone(node: exp.Expr, dialect: str) -> exp.Expr | None:
         wall = instant.replace(tzinfo=datetime.timezone.utc).astimezone(at).replace(tzinfo=None)
         if not _inside(wall):
             return raised("timezone", dialect, pattern, INSTANT)
-    form = f"toDateTime64(toString(toTimeZone($a, '{name}')), 6, 'UTC')"
-    return graft(replacement(form, dialect, pattern), {"a": value})
+    form = "toDateTime64(toString(toTimeZone(__a, __zone)), 6, 'UTC')"
+    return fill(form, dialect, a=value, zone=exp.Literal.string(name))
 
 
 #: PostgreSQL's epoch, at which a timestamp's microseconds are 0: its rounding to a precision is
@@ -1026,6 +1018,12 @@ def at_zone(node: exp.Expr, dialect: str) -> exp.Expr | None:
 _PG_EPOCH = datetime.datetime(2000, 1, 1)
 _PG_EPOCH_MICROS = 946684800000000
 _MICRO = datetime.timedelta(microseconds=1)
+#: An instant's microseconds from PostgreSQL's epoch (``__micros``) rounded to ``__scale``, half
+#: away from the epoch.
+_ROUNDED = (
+    "fromUnixTimestamp64Micro(if(__micros >= 0, intDiv(__micros + __half, __scale) * __scale, "
+    "-(intDiv(-__micros + __half, __scale) * __scale)) + __epoch, 'UTC')"
+)
 
 
 def _rounded(instant: datetime.datetime, scale: int) -> datetime.datetime:
@@ -1035,16 +1033,16 @@ def _rounded(instant: datetime.datetime, scale: int) -> datetime.datetime:
     return _PG_EPOCH + step * _MICRO
 
 
-def _integer_literal(written: exp.Expr) -> int | None:
+def _integer_literal(literal: exp.Expr) -> int | None:
     """The integer a literal writes, as a number or as a text int4's input reads; None for any
     other value."""
-    if isinstance(written, exp.Neg):
-        negated = _integer_literal(written.this.unnest())
+    if isinstance(literal, exp.Neg):
+        negated = _integer_literal(literal.this.unnest())
         return None if negated is None else -negated
-    if not isinstance(written, exp.Literal):
+    if not isinstance(literal, exp.Literal):
         return None
-    text = written.this.strip() if written.is_string else written.this
-    return int(text) if re.fullmatch(r"[+-]?\d+", text, re.ASCII) else None
+    value = literal.this.strip() if literal.is_string else literal.this
+    return int(value) if re.fullmatch(r"[+-]?\d+", value, re.ASCII) else None
 
 
 def to_precision(node: exp.Expr, dialect: str) -> exp.Expr | None:
@@ -1069,9 +1067,9 @@ def to_precision(node: exp.Expr, dialect: str) -> exp.Expr | None:
     pattern = "timestamptz($a, $n)"
     if _is_null(digits):
         return replacement(_NULL_INSTANT, dialect, pattern)
-    written = digits.unnest()
-    written = written.this.unnest() if isinstance(written, exp.Cast) else written
-    precision = _integer_literal(written)
+    literal = digits.unnest()
+    literal = literal.this.unnest() if isinstance(literal, exp.Cast) else literal
+    precision = _integer_literal(literal)
     if precision is None:
         return None
     if precision == -1:
@@ -1087,13 +1085,12 @@ def to_precision(node: exp.Expr, dialect: str) -> exp.Expr | None:
             return raised("timestamptz", dialect, pattern, INSTANT)
     if scale == 1:
         return graft(replacement("$a", dialect, pattern), {"a": value})
-    micros = f"(toUnixTimestamp64Micro($a) - {_PG_EPOCH_MICROS})"
-    half = scale // 2
-    form = (
-        f"fromUnixTimestamp64Micro(if({micros} >= 0, intDiv({micros} + {half}, {scale}) * {scale}, "
-        f"-(intDiv(-{micros} + {half}, {scale}) * {scale})) + {_PG_EPOCH_MICROS}, 'UTC')"
+    micros = fill(
+        "(toUnixTimestamp64Micro(__a) - __epoch)", dialect, a=value, epoch=_PG_EPOCH_MICROS
     )
-    return graft(replacement(form, dialect, pattern), {"a": value})
+    return fill(
+        _ROUNDED, dialect, micros=micros, half=scale // 2, scale=scale, epoch=_PG_EPOCH_MICROS
+    )
 
 
 #: date_trunc's units of an instant, PostgreSQL's names (timestamptz_trunc_internal), and those
@@ -1187,8 +1184,8 @@ def started_at_zone(node: exp.Expr, dialect: str) -> exp.Expr | None:
     start = _started_at_zone(instant, unit.lower(), zoneinfo.ZoneInfo(name))
     if not _inside(start):
         return raised("date_trunc", dialect, pattern, INSTANT)
-    held = f"CAST('{start.isoformat(sep=' ', timespec='microseconds')}' AS {INSTANT})"
-    return replacement(held, dialect, pattern)
+    held = exp.Literal.string(start.isoformat(sep=" ", timespec="microseconds"))
+    return fill(_HELD_INSTANT, dialect, instant=held)
 
 
 def _unit_text(unit: exp.Expr) -> str | None:
@@ -1248,17 +1245,32 @@ def _literal_feature(
     )
 
 
-#: ClickHouse's instant as pg_ranges writes it: a type of its own, which sqlglot holds by name.
-_CLICKHOUSE_INSTANT = re.compile(r"(?:Nullable\()?DateTime64\(6, 'UTC'\)\)?")
+#: The name sqlglot holds ClickHouse's instant by, as a user-defined type.
+_HELD_NAME = "DateTime64(6, 'UTC')"
+
+
+def _clickhouse_instant(to: exp.DataType) -> bool:
+    """Whether ``to`` is ClickHouse's instant as pg_ranges writes it, DateTime64(6, 'UTC'),
+    Nullable or not: a type of its own, which sqlglot holds by its name (a user-defined type's
+    kind), or its own DateTime64 of those parameters."""
+    if to.this == exp.DataType.Type.USERDEFINED:
+        kind = to.args.get("kind")
+        # ClickHouse's Nullable is written around a type not said to be not nullable.
+        return kind == _HELD_NAME or (kind == INSTANT and to.args.get("nullable") is False)
+    params = [p.this for p in to.expressions if isinstance(p, exp.DataTypeParam)]
+    return (
+        to.this == exp.DataType.Type.DATETIME64
+        and len(params) == len(to.expressions) == 2  # noqa: PLR2004 -- precision and zone
+        and params[0] == exp.Literal.number(6)
+        and params[1] == exp.Literal.string("UTC")
+    )
 
 
 def held_instant(node: exp.Expr, dialect: str) -> exp.Expr | None:
     """A cast of an instant to ClickHouse's own (DateTime64(6, 'UTC')), as pg_ranges writes a
     tstzrange's bounds: the instant as it is held, a literal outside the bound raised. On a
     session off UTC a literal keeps its refusal by name."""
-    if not (
-        isinstance(node, exp.Cast) and _CLICKHOUSE_INSTANT.fullmatch(node.to.sql("clickhouse"))
-    ):
+    if not (isinstance(node, exp.Cast) and _clickhouse_instant(node.to)):
         return None
     if not _plain(node.this):
         return None
@@ -1271,6 +1283,7 @@ def held_instant(node: exp.Expr, dialect: str) -> exp.Expr | None:
     if read is _Read.OUTSIDE:
         _read_by_row(node.this)
         return raised("tstzrange", dialect, pattern, INSTANT)
+    # REQ-913: template forms of constant pieces and call-site constants, parsed once by replacement()
     return graft(replacement(f"CAST($a AS {INSTANT})", dialect, pattern), {"a": node.this})
 
 

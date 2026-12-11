@@ -16,6 +16,8 @@
 from __future__ import annotations
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from sqlalchemy import select
 
 from provisa.core import process_region
@@ -36,9 +38,9 @@ _PLATFORM = {
 
 @pytest.fixture(autouse=True)
 def _restore_region():
-    was = process_region._region
+    was = launch_state()
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.fixture

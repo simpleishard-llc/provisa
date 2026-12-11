@@ -21,6 +21,7 @@ import {
   useTagAssignments,
   useTagCitations,
   useTags,
+  useTechnicalScope,
   useUnassignTag,
 } from "../hooks/useTagQueries";
 import { Tip, TipSurface } from "./Tip";
@@ -55,6 +56,9 @@ interface TagControlProps {
   rlsRuleId?: number;
   roleId?: string;
   metricName?: string;
+  /** REQ-1375 (amended 2026-12-08): a domain's tags, or a table's domain, through which the table
+   *  is technical while that domain is. */
+  domainId?: string;
   readOnly?: boolean;
   /** Called after a tag is put on or taken off the object, for a surface that also reads them. */
   onChanged?: () => void;
@@ -64,6 +68,7 @@ interface TagControlProps {
 
 const DEPRECATED_TAG_ID = "deprecated";
 const PII_TAG_ID = "pii";
+const TECHNICAL_TAG_ID = "technical";
 
 function pillColor(tag: Tag): string {
   if (tag.isSystem) return tag.id === DEPRECATED_TAG_ID ? "red" : "indigo";
@@ -90,6 +95,7 @@ export function TagControl({
   rlsRuleId,
   roleId,
   metricName,
+  domainId,
   readOnly,
   onChanged,
   piiTerm,
@@ -100,6 +106,17 @@ export function TagControl({
   const { assignTag } = useAssignTag();
   const { unassignTag } = useUnassignTag();
   const { citeAssignment } = useTagCitations();
+  // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a table of a technical domain is technical by
+  // membership, unless a person took technical off it.
+  const { technicalScope } = useTechnicalScope(objectType === "table" && domainId !== undefined);
+  const technicalVia =
+    objectType === "table" &&
+    domainId !== undefined &&
+    technicalScope.domains.includes(domainId) &&
+    !technicalScope.removedTableIds.includes(tableId as number)
+      ? domainId
+      : null;
+  const inheritedTechnical = (tag: Tag) => tag.id === TECHNICAL_TAG_ID && technicalVia !== null;
 
   // Which tag's assignment form is open in the picker, and which chip's form is open.
   const [editingTagId, setEditingTagId] = useState<string | null>(null);
@@ -112,6 +129,8 @@ export function TagControl({
     switch (objectType) {
       case "source":
         return a.sourceId === sourceId;
+      case "domain":
+        return a.domainId === domainId;
       case "table":
         return a.tableId === tableId;
       case "column":
@@ -145,6 +164,7 @@ export function TagControl({
 
   const identifier = {
     source: sourceId,
+    domain: domainId,
     table: tableId,
     column: `${tableId}-${columnName}`,
     relationship: relationshipId,
@@ -164,6 +184,7 @@ export function TagControl({
   const known = (...parts: unknown[]) => parts.every((p) => p !== undefined && p !== null);
   const objectKey: string | null = {
     source: known(sourceId) ? `source:${sourceId}` : null,
+    domain: known(domainId) ? `domain:${domainId}` : null,
     table: known(tableId) ? `table:${tableId}` : null,
     column: known(tableId, columnName) ? `column:${tableId}:${columnName}` : null,
     relationship: known(relationshipId) ? `relationship:${relationshipId}` : null,
@@ -196,7 +217,10 @@ export function TagControl({
   const assignmentByTagId = new Map(objectAssignments.map((a) => [baseTagId(a.tagId), a]));
   // A column pii through its term shows the tag as its own pills do, saying where it comes from.
   const assignedTags = tags.filter(
-    (tag) => assignmentByTagId.has(tag.id) || (tag.id === PII_TAG_ID && !!piiTerm),
+    (tag) =>
+      assignmentByTagId.has(tag.id) ||
+      (tag.id === PII_TAG_ID && !!piiTerm) ||
+      inheritedTechnical(tag),
   );
   // Polly's read_screen: the object's tags as its chips show them, ids and flags only.
   const screenTags: ScreenTag[] = assignedTags.map((tag) => {
@@ -224,6 +248,7 @@ export function TagControl({
   const buildTarget = (): TagTarget => ({
     objectType,
     sourceId: objectType === "source" ? sourceId : undefined,
+    domainId: objectType === "domain" ? domainId : undefined,
     tableId: objectType === "table" || objectType === "column" ? tableId : undefined,
     columnName: objectType === "column" || objectType === "command_column" ? columnName : undefined,
     relationshipId: objectType === "relationship" ? relationshipId : undefined,
@@ -274,7 +299,8 @@ export function TagControl({
       return;
     }
     if (editingTagId === tag.id) closeForm();
-    if (assignmentByTagId.has(tag.id)) void handleUnassign(tag.id);
+    // REQ-1375: technical a table has through its domain is taken off the table; the removal sticks.
+    if (assignmentByTagId.has(tag.id) || inheritedTechnical(tag)) void handleUnassign(tag.id);
   };
 
   // One call saves the whole form: the assignment's fields and the set of places it cites.
@@ -358,6 +384,11 @@ export function TagControl({
                         ))}
                       {tag.id === PII_TAG_ID && piiTerm && (
                         <Text size="xs">{t("tagControl.piiViaTerm", { term: piiTerm })}</Text>
+                      )}
+                      {inheritedTechnical(tag) && !assignment && (
+                        <Text size="xs">
+                          {t("tagControl.technicalViaDomain", { domain: technicalVia })}
+                        </Text>
                       )}
                       {assignment?.expiresOn && (
                         <Text size="xs">
@@ -467,7 +498,12 @@ export function TagControl({
                         size="xs"
                         label={tag.id}
                         description={tag.description}
-                        checked={!!assignment || isEditing || (columnPii(tag) && !!piiTerm)}
+                        checked={
+                          !!assignment ||
+                          isEditing ||
+                          (columnPii(tag) && !!piiTerm) ||
+                          inheritedTechnical(tag)
+                        }
                         onChange={(e) => handleCheck(tag, e.currentTarget.checked)}
                         data-testid={`tag-option-${tag.id}`}
                       />

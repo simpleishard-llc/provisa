@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import os
 import types
+from collections.abc import Callable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -40,6 +41,42 @@ def _max_rows() -> int:
     from provisa.core import settings_registry
 
     return settings_registry.value("mcp.max_rows")
+
+
+def _page_size(limit: int | None) -> int:
+    """The rows one page holds: ``limit`` held to the row ceiling (``_max_rows``), the ceiling
+    itself when no limit was asked. A limit that holds no row is refused by name."""
+    cap = _max_rows()
+    page = cap if limit is None else min(int(limit), cap)
+    if page <= 0:
+        raise ValueError("limit must be a positive integer")
+    return page
+
+
+def capped_rows(
+    rows: Sequence[Any],
+    page: int,
+    *,
+    columns: list[str] | None = None,
+    offset: int | None = None,
+    shape: Callable[[Sequence[Any]], list] = list,
+) -> dict:
+    """The one row cap and summary every MCP row answer gives (run_sql, run_cypher, the chat's
+    call_command): ``page`` rows from ``offset``, written by ``shape``, with their count, the
+    total, and whether rows were left out. ``columns`` and ``offset`` are written only when given,
+    in the place each answer has always had them."""
+    start = 0 if offset is None else offset
+    window = rows[start : start + page]
+    answer: dict[str, Any] = {}
+    if columns is not None:
+        answer["columns"] = columns
+    answer["rows"] = shape(window)
+    answer["row_count"] = len(window)
+    if offset is not None:
+        answer["offset"] = offset
+    answer["total_rows"] = len(rows)
+    answer["truncated"] = (start + len(window)) < len(rows)
+    return answer
 
 
 def require_role(role: str, state: Any) -> str:
@@ -977,6 +1014,31 @@ async def _refuse_metric_outside_selection(conn: Any, name: str, expression: str
     refuse_object(f"Metric {name!r}", stored | saved)
 
 
+async def _require_may_edit_stored_metric(
+    request: Any, conn: Any, name: str, expression: str | None
+) -> None:
+    """REQ-2342: replacing or retiring a stored metric is an org admin's, or an owner's who also
+    holds the edit right (create_view) in every domain it reads -- as stored, and as
+    ``expression`` would save it. A metric not stored is no edit: the save creates it, the
+    delete is its not-found."""
+    from provisa.api.admin.capabilities import (
+        has_capability_request,
+        require_right_in_domains_request,
+    )
+    from provisa.api.admin.domain_guard import expression_domains, metric_domains
+    from provisa.api.admin.glossary_router import _caller_id
+    from provisa.entitlements.owners import Changer, require_may_edit_metric
+
+    stored = await metric_domains(conn, name)
+    if stored is None:
+        return
+    changer = Changer(_caller_id(request), has_capability_request(request, "org_settings"))
+    if not changer.org_admin:
+        saved = set() if expression is None else await expression_domains(conn, name, expression)
+        require_right_in_domains_request(request, "create_view", stored | saved)
+    await require_may_edit_metric(conn, name, changer)
+
+
 async def upsert_metric(  # REQ-1856
     state: Any,
     role: str,
@@ -994,7 +1056,9 @@ async def upsert_metric(  # REQ-1856
     contain at least one aggregate function, or this raises. `ai_context` is definition text
     written for AI consumers (yourself and other agents) — fill it in with what the metric means
     and when to use it, not just a repeat of the expression. `visible_to` defaults to the acting
-    role and the org's default read roles (Viewer unless the org set others) if omitted."""
+    role and the org's default read roles (Viewer unless the org set others) if omitted.
+    Replacing an existing metric is an org admin's, or one of its owners' who can edit every
+    domain it reads."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.core.models import Metric as MetricModel
@@ -1017,6 +1081,7 @@ async def upsert_metric(  # REQ-1856
     assert pool is not None
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, expression)
+        await _require_may_edit_stored_metric(request, conn, name, expression)
         await metric_repo.upsert(conn, model)
         from provisa.api.admin._metric_views import regenerate_metric_views
 
@@ -1029,7 +1094,8 @@ async def upsert_metric(  # REQ-1856
 
 async def delete_metric(state: Any, role: str, request: Any, name: str) -> dict:  # REQ-1856
     """Delete a governed metric by name. Irreversible — always confirm with the user first
-    (present_choice, mode='yes_no')."""
+    (present_choice, mode='yes_no'). Only an org admin, or one of its owners who can edit every
+    domain it reads, deletes one."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_capability_request
     from provisa.core.repositories import metric as metric_repo
@@ -1039,6 +1105,7 @@ async def delete_metric(state: Any, role: str, request: Any, name: str) -> dict:
     assert pool is not None
     async with pool.acquire() as conn:
         await _refuse_metric_outside_selection(conn, name, None)
+        await _require_may_edit_stored_metric(request, conn, name, None)
         deleted = await metric_repo.delete(conn, name)
     if not deleted:
         raise ValueError(f"Metric not found: {name}")
@@ -1074,10 +1141,7 @@ async def run_sql(
     require_role(role, state)
     if offset < 0:
         raise ValueError("offset must be >= 0")
-    cap = _max_rows()
-    page = cap if limit is None else min(int(limit), cap)
-    if page <= 0:
-        raise ValueError("limit must be a positive integer")
+    page = _page_size(limit)
 
     # ONE pipeline: execute the (possibly multi-statement) batch statement-aware, governing+executing
     # each statement (last result returned) — a registered command per statement still routes through
@@ -1105,20 +1169,17 @@ async def run_sql(
     from provisa.executor.result import QueryResult
     from provisa.executor.serialize import result_records
 
-    total = len(result.rows)
-    window = result.rows[offset : offset + page]
     cols = list(result.column_names)
-    return {
-        "columns": cols,
+    return capped_rows(
+        result.rows,
+        page,
+        columns=cols,
+        offset=offset,
         # Each value as every JSON surface writes it (REQ-1867).
-        "rows": result_records(
-            QueryResult(rows=window, column_names=cols, column_types=result.column_types)
+        shape=lambda window: result_records(
+            QueryResult(rows=list(window), column_names=cols, column_types=result.column_types)
         ),
-        "row_count": len(window),
-        "offset": offset,
-        "total_rows": total,
-        "truncated": (offset + len(window)) < total,
-    }
+    )
 
 
 def cytoscape_elements(rows: list) -> dict:
@@ -1197,23 +1258,15 @@ async def run_cypher(
     from provisa.cypher.parser import writes_in
 
     require_role(role, state)
-    cap = _max_rows()
-    page = cap if limit is None else min(int(limit), cap)
-    if page <= 0:
-        raise ValueError("limit must be a positive integer")
+    page = _page_size(limit)
     user_id, claims = principal
     async with graph_session.session_for(state, user_id, claims, writes=writes_in(cypher)):
         columns, rows, _redirect = await _execute_cypher(cypher, params or {}, role, roles=[role])
-    window = rows[:page]
-    records = [dict(zip(columns, r)) for r in window]
-    return {
-        "columns": columns,
-        "rows": records,
-        "row_count": len(window),
-        "total_rows": len(rows),
-        "truncated": len(window) < len(rows),
-        "elements": cytoscape_elements(records),
-    }
+    answer = capped_rows(
+        rows, page, columns=columns, shape=lambda window: [dict(zip(columns, r)) for r in window]
+    )
+    answer["elements"] = cytoscape_elements(answer["rows"])
+    return answer
 
 
 #: render_graph's renderer: provisa-ui/graph-render bundled (the image builds it there; in a

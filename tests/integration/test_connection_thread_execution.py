@@ -121,11 +121,18 @@ def test_flight_governance_runs_on_the_handler_thread_in_parallel(flight_server)
         return real_on_loop(self, request, ticket)
 
     # The real govern_batch_final_plan_with_fn's signature (deliver: the forced redirect, REQ-1194;
-    # as_of: the time a bitemporal view is read as of, REQ-1163).
+    # as_of: the time a bitemporal view is read as of, REQ-1163; statement: the arrived one, REQ-913).
     async def _blocking_govern(
-        sql, role_id, state, *, session_vars=None, serve_cached=False, deliver, as_of=None
+        statement,
+        role_id,
+        state,
+        *,
+        session_vars=None,
+        serve_cached=False,
+        deliver,
+        as_of=None,
     ):
-        del sql, state, session_vars, serve_cached, deliver, as_of
+        del statement, state, session_vars, serve_cached, deliver, as_of
         govern_idents.append(threading.get_ident())
         both_governing.wait(timeout=10)  # blocks this RPC's thread AND its loop
         return QueryResult(rows=[(role_id,)], column_names=["role"])
@@ -195,20 +202,30 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
     seen: list[tuple[str, int]] = []
     handler_idents: set[int] = set()
 
-    class _Pools:
+    from tests.bound_statements import Binds
+
+    class _Pools(Binds):
+        """One PostgreSQL source: a statement reaches it written from its tree in the
+        PostgreSQL driver's bind style (REQ-913)."""
+
+        def __init__(self) -> None:
+            super().__init__("postgresql")
+
         def has(self, source_id: str) -> bool:
             return source_id == "src"
 
         def supports_stream(self, source_id: str) -> bool:
             return source_id == "src"
 
-        async def open_stream(self, source_id, sql, params):
-            del source_id, sql, params
+        async def open_stream(self, source_id, statement):
+            del source_id, statement
             seen.append(("open", threading.get_ident()))
             return _RecordingDirectStream(seen)
 
     engine = EngineRuntime.__new__(EngineRuntime)  # only execute_native_stream is exercised
     location = flight_server(_flight_state(federation_engine=engine, source_pools=_Pools()))
+
+    from provisa.transpiler.transpile import lowered_statement
 
     plan = _Plan(
         route=Route.DIRECT,
@@ -217,12 +234,21 @@ def test_flight_direct_stream_is_pumped_on_the_handler_thread_and_returns_its_lo
         dialect="postgres",
         exec_params=[],
         stamp=_mint_stamp(),
+        # REQ-913: a DIRECT plan carries its statement lowered for its source, as kept as its tree.
+        direct=lowered_statement("SELECT id FROM t", "postgres", generated=False),
     )
 
     async def _govern(
-        sql, role_id, state, *, session_vars=None, serve_cached=False, deliver, as_of=None
+        statement,
+        role_id,
+        state,
+        *,
+        session_vars=None,
+        serve_cached=False,
+        deliver,
+        as_of=None,
     ):
-        del sql, role_id, state, session_vars, serve_cached, deliver, as_of
+        del statement, role_id, state, session_vars, serve_cached, deliver, as_of
         return plan
 
     async def _finalize(plan_, status_code, state=None, *, cache_hit=False, defer_to_drain=False):

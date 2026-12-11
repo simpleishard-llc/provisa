@@ -32,13 +32,23 @@ A foreign key works the same way. Every column of a declared relationship's many
 
 Provisa places key references by derivation alone, whenever a table syncs, a relationship changes, or a table's Class changes. You can't move a key column by hand, and the refusal names the column, its table and its Class. Ground a table on another term and its keys follow at once.
 
+### Identifier columns a Class claims
+
+A column with the identifier tag names an instance without being a declared key. `pets.name` is one: a pet's name identifies a pet, though two pets may share it. When a tagged column is neither a key nor a foreign key, any Class may claim it, from any table.
+
+Where it lands decides what it is. In one of the Class's own tables, the claimed column is an identifier of the Class. In any other table it is a ref to the Class: `visits.pet_name`, claimed by `pet`, says which pet a visit is about. The edit form labels each one **Identifier** or **Identifier ref**.
+
+To claim one, open the Class in the edit form and pick it under **Claim identifier columns**, which offers identifier-tagged columns only. **Move to term** beside an identifier column offers only Classes. Moving an untagged value column onto a Class is refused, naming the Class and its tables.
+
+Remove the identifier tag and the column leaves the Class. A Property can then hold it.
+
 ### The same entity in several tables
 
-Instances from different tables are distinct until you say otherwise. When `customers` and `crm_contacts` both describe one customer, mark the relationship joining them **same entity**. It must join two tables the same Class grounds, one-to-one, on a key of each: the primary key or a declared unique constraint.
+Instances from different tables are distinct by default. Provisa derives same entity automatically for any relationship that is one-to-one, direct, identity kind, grounded on the same Class at both ends, and joined on a key of each table. You confirm the kind; the same-entity fact follows.
 
-While a same-entity relationship stands on a table, its Class can't be withdrawn or replaced. Unmark the relationship first.
+The Relationships detail shows same entity as a read-only derived property. It names the condition that is not met when a one-to-one relationship does not qualify — a different Class on one end, or a kind other than identity.
 
-A Class grounded in several tables that same-entity relationships don't all join is flagged under **To review** as *unlinked tables*.
+A Class grounded in several tables where same-entity relationships don't connect them all is flagged under **To review** as *unlinked tables*.
 
 ### Closed entities and canonical sources
 
@@ -52,13 +62,94 @@ A grounding takes a role: name, identifier, surrogate or attribute. An identifie
 
 A column that is a foreign key to the entity's own hub row takes no role. The entity page lists it as a reference, through the relationship that carries the key.
 
-### Identity and association relationships
+### Alias columns
 
-A relationship between two tables has a kind. **Identity** says the source column names the same thing the target column names. **Association** says the relationship relates two different things. Provisa suggests a kind for each relationship, and the suggestion stands as unconfirmed until you pick one. Picking confirms it, and a save with no pick keeps the suggestion.
+An alias grounding holds other names of the name in the same row. Each alias is normalized by the entity's name rules and matched like a name.
 
-### Relationship types between entities
+- A column of text arrays is read as a list: each element is one alias.
+- A text column takes an optional separator. Each value is split on that exact text, each piece is trimmed, and empty pieces are dropped. With no separator, each value is one alias.
 
-An entity relationship type names how two entities relate. Its name is a Cypher relationship type: an upper snake case verb phrase read from the from entity to the to entity, such as `PARENT_OF` or `EMPLOYS`. Its inverse names the same relationship read from the to entity to the from entity, such as `CHILD_OF` or `EMPLOYED_BY`. A Cypher query matches either name.
+### Entity settings
+
+An entity is not a separate object. It is a Class term marked as an entity.
+
+The term's entity settings hold the entity's kind, grounding roles, authoritative source, aliases and negative aliases, normalization rules, thresholds, and closed setting. They are stored and versioned with the term, exported with it, and carried with it into environment branches and demo bundles. In `config.yaml` they sit under the term's `entity:` key. Retiring or deleting a term takes its entity settings with it.
+
+#### Resolved and keyed entities
+
+A term becomes an entity once it has at least one name or identifier grounding. That is a **resolved** entity: Provisa matches records across sources on those values, one hub row per distinct real-world thing.
+
+A **keyed** entity has no identifier. The steward names one source authoritative; its primary key becomes the entity's identity, one hub row per authoritative-source row, with no matching step across sources. Another source joins a keyed entity only through a relationship to the authoritative table or through a name that matches one of its rows. Keyed entities get entity edges from term edges like any resolved entity.
+
+Context Health counts keyed entities separately and never flags them as unresolved or suspicious.
+
+### Text scanning
+
+Provisa reads prose for entities. A statistical language model (spaCy) finds the names of people, organizations, places and other things in text, and each name becomes a row of a built-in entity such as **Person (from text)**. There is nothing to create first. You choose what happens to each type, and where the model runs.
+
+Only tagged columns are read. Put the `natural_language` tag on a text column, or let the system do it for the `body` column of a library document table. A bare tag searches the column for every entity, glossary term and registered table and column name. `natural_language:customer,vendor` narrows it to the entities and terms you name.
+
+The settings are on the Entities page under **Text scanning**. Everyone who can reach the Entities domain can read them, and the organization's administrators save them.
+
+#### Handling
+
+Each type has a handling.
+
+| Handling | What happens to a name the model finds |
+| --- | --- |
+| **Add** | It becomes a row of the type's text entity, approved, marked as found by the model. Its mention links to that row with the model's confidence. |
+| **Review** | It goes to the review list. Once you approve it, it is a row, and the next scan links its mentions. |
+| **Ignore** | No mention is kept. |
+
+Organization, person, place and product start on Add. Nationality or group, event, work of art, law and language start on Ignore. Dates, amounts and other numbers are never offered. A tag narrowed to some entities uses only the types whose text entity, or resolve-against entity, it names.
+
+#### Resolve against
+
+A type can also resolve against one of your table-based entities. Organization against `company` is the usual case. A mention that matches one of that entity's values or aliases links to its row. The remaining names stay rows of the text entity, or go to review, as the handling says. A type set to Ignore has nothing to resolve.
+
+#### Placement and budget
+
+**Placement** says where the model runs. **Provisa server** runs it in the Provisa process. **Paired remote worker** places it on a worker.
+
+**Budget** is the number of texts the scanner reads afresh in one cycle, a whole number of at least 1. A cycle starts every 5 minutes and rotates through the tagged columns, so a large corpus is covered over several cycles. The budget starts at 200 for the server and 5000 for the remote worker.
+
+**Scan now**, on the Entities page, scans every tagged item at once, outside the budget. The status line beside it reports the scanner's progress.
+
+A setting that names a value type, an unknown type, handling or placement, an entity that is not table-based, or a budget below 1 is refused with the reason.
+
+### Relationship kinds
+
+Every registered relationship has a kind. Provisa suggests one from the relationship's cardinality. A steward confirms or changes it with the same right as the relationship itself.
+
+| Kind | What it says | Inference |
+| --- | --- | --- |
+| **Identity** | The referencing column names the same thing as the referenced column. A crosswalk, an is-equal mapping, or a foreign key where the referencing row _is_ that entity. | Equivalence — symmetric and transitive. A chain of identity relationships names one thing. Query planning and natural language treat the join as one subject. |
+| **Lookup** | Many-to-one onto the referenced table's key; the referenced row describes a value of the referencing row. A status-code table, a country reference table. | The referenced row's columns become attributes of the referencing entity; the join never multiplies rows. |
+| **Hierarchical** | The one side is the parent and the many side is the child, whichever way the foreign key is declared. Many-to-many hierarchies are junction-backed. Every hierarchy is transitive and acyclic; many-to-one hierarchies are also single-parent. | Ancestors and descendants at any depth. A one-to-one relationship cannot be hierarchical and is refused by name. |
+| **Related** | Two different things, with no structural implication beyond the edge. | Nothing beyond the join itself. |
+
+Cardinality tells Provisa which kind to suggest. A one-to-one referencing column proposes identity — the rows describe the same thing in two places. A many-to-one column, a self-join, and every junction or shared-dimension proposal suggest related or hierarchical. Discovery always proposes a kind; every existing relationship without one is given its suggested kind at startup, unconfirmed.
+
+The kind checks run when you open Context Health and on a schedule. They look for relationships whose kind conflicts with the data: a lookup key that repeats or is missing, a hierarchy with cycles or a child with two parents in a many-to-one hierarchy, and table relationships named identically that disagree on kind. Each finding names the relationship.
+
+#### Term edges proposed from relationship kinds
+
+A table relationship between two grounded tables proposes a glossary edge between their terms. The kind decides the type:
+
+| Kind | Proposed edge |
+| --- | --- |
+| Hierarchical | `PART_OF` — the one-side term is the whole |
+| Related | `RELATED_TO` |
+| Lookup | `VALID_VALUE_OF` |
+| Identity | None — it resolves to one subject |
+
+However many table relationships state the same pairing, the two terms share one edge of a type. A steward confirms or rejects the proposal on the term edge list; confirming records who decided and when. A steward never picks a term edge type for an individual table relationship — the kind does it.
+
+#### Entity map
+
+The Entities page leads with a map of the terms marked as entities, joined by the `PART_OF` and `RELATED_TO` edges between them. Each edge shows its alias when one is set. Expanding an entity drills into its grounded terms, then their columns and tables.
+
+The map is the entity schema. Entity records open from a hub row’s panel or a Cypher query under the `Entity` label.
 
 ## How terms are derived
 
@@ -212,6 +303,14 @@ Relationships are directional. The UI shows both outgoing edges (this term → a
 
 The edges live in an associative table declared as a junction relationship. Its relationship-type column is the discriminator, so each type above is a separate Cypher relationship type between two term nodes. Nothing about it is ontology-specific: it is declared the way you would declare a junction over your own tables, and the same code reads it.
 
+### Term edge alias
+
+A term edge can carry an optional alias: a Cypher-convention name read from its from-term to its to-term. For example, a `RELATED_TO` edge from `company` to `person` might carry the alias `EMPLOYS`. Entity edges between hub rows of those two terms are then served under `EMPLOYS` rather than `RELATED_TO`.
+
+The meaning and inference come from the edge's type alone. `PART_OF` is hierarchical whether its alias says `SUBSIDIARY_OF` or anything else. The alias is a name you show to query authors; it changes nothing about how Provisa walks the graph.
+
+A steward adds an alias from the term's edit form. The entity map shows each edge by its alias when one is set.
+
 ## Building a glossary that grounds
 
 A term helps an agent only when it is grounded, meaning some path of relationships leads from it to a column or a table. Agents see only the terms on such paths, as [What an agent sees](#what-an-agent-sees) describes. A grounded term tells you where its data lives. An ungrounded one names an idea and leaves you to find the data yourself.
@@ -359,7 +458,7 @@ Relationship edges publish only when both endpoint terms publish. Column assets 
 
 ### Excluding a term from export
 
-Some columns carry plumbing, such as ETL batch identifiers, row versions and ingestion timestamps. A term derived from such a column may have an accurate definition and still not be business vocabulary. The **Exclude from metadata export** control withholds the term, and any relationship edges ending on it, from the catalogs Provisa publishes to. The columns themselves still export as assets.
+Some columns carry pipeline bookkeeping, such as ETL batch identifiers, row versions and ingestion timestamps. A term derived from such a column may have an accurate definition and still not be business vocabulary. The **Exclude from metadata export** control withholds the term, and any relationship edges ending on it, from the catalogs Provisa publishes to. The columns themselves still export as assets.
 
 What counts is whether the business uses the word. An ETL batch identifier has a clear meaning that belongs in the ontology for engineers, but it doesn't belong in a business catalog next to `customer` and `revenue`.
 
@@ -381,7 +480,7 @@ Approving, retiring and binding a term each change what reaches data. Before any
 
 - **Rename** the term to change its wording without moving its columns. A term's name must be unique within each of its domains; creating or renaming a term is refused only when another term with the same name already belongs to one of its domains. Two terms may carry the same name when they belong to different domains.
 - **Add a definition** by typing one, or click the AI draft button to generate a starting point. The assistant is given each bound column's description and type, its table's name and description, and a few sample values read as you through the governed path—masks and redaction applied, none for a sensitive column. It is also given the definitions of related terms that have one. The draft defines the business concept, not the column, and it isn't saved until you save the form. Where a bound column's table cannot be read for samples—its source is unreachable, or your role cannot read it—the assistant drafts without that table's samples and names the tables that gave none.
-- **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved.
+- **Claim columns** to move columns from other terms onto this one, or pick **Move to term** beside one of its own columns. Each column belongs to one term. Key columns follow their Class and can't be moved. A Class claims identifier-tagged columns instead, under **Claim identifier columns**, as [Identifier columns a Class claims](#identifier-columns-a-class-claims) describes.
 - **Ground tables** on a Class, or remove them.
 - **Mark PII** on a Property.
 - **Add a relationship**, choosing its type. Retype an existing edge in place instead of deleting and re-adding it.
@@ -431,7 +530,7 @@ The ontology is a schema you can query, named `ontology`, beside the `meta` sche
 |---|---|
 | `_terms` | Term, with its status, its grounding, its definition and whether it is a Class, a Property or both |
 | `_term_refs` | Binding of a Property to a column, with the column's table and domain |
-| `_term_edges` | Relationship between two terms |
+| `_term_edges` | Relationship between two terms, with its alias when one is set |
 | `_domains` | Domain a term belongs to |
 | `_experts` | Expert or author assigned to a term |
 | `_axioms` | Statement of the ontology in RDFS, OWL and SKOS |
@@ -480,6 +579,16 @@ A Property works the same way: `?x ?p ?v . ?p rdfs:subPropertyOf* term:amount` r
 
 The same statements are rows of `ontology._axioms` in SQL, and the kind-of pairs, closed over every depth, are rows of `ontology._closure`. GraphQL, Cypher and the other query languages don't offer these two tables.
 
+### Domain filter and wildcards
+
+The domain filter, in the top bar of every query surface, selects the domains a session works in. It has two distinct effects depending on how you reference objects.
+
+A wildcard — a Cypher node or relationship pattern with no label or type, a variable-length path (`[*]` or `[*1..n]`), a SPARQL triple with an unbound predicate or class, a search, or a schema or catalog listing — reaches only the objects in your selected domains (system domains included). Whatever your role may read in other domains stays out of scope.
+
+An explicit reference — a named label, relationship type, table, column, class or predicate — reaches whatever your role may read, regardless of which domains are selected. The filter never widens access; it only narrows what wildcards reach.
+
+A query the product generates contains no wildcards. When you open a view as a query, or when Polly or the natural-language surface writes one, every label, relationship type, table and predicate is expanded from the view or the filter at generation time. The query returns the same result for anyone whose role can read those names, whatever their domain filter is set to.
+
 ## See also
 
 - [Metadata Export](metadata-export.md) covers how terms and relationships publish to external data catalogs.
@@ -499,7 +608,7 @@ Five views expose the glossary's contents:
 | --- | --- |
 | `_terms` | Every term: its name, role (Class, Property, Concept), definition, status and grounding. |
 | `_term_refs` | Every term-to-column binding: the term name, the source, the table, and the column. |
-| `_term_edges` | Every relationship edge: source term, edge type, and target term. |
+| `_term_edges` | Every relationship edge: source term, edge type, target term, and alias when one is set. |
 | `_domains` | Domain membership: the term name and each domain it belongs to. |
 | `_experts` | Expert assignments: the term name, user ID, and role (`expert` or `author`). |
 

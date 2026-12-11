@@ -23,8 +23,10 @@ from unittest.mock import MagicMock, patch
 import asyncpg
 import pytest
 import pytest_asyncio
+import sqlglot
 
 from provisa.executor.result import QueryResult as EngineResult
+from tests.bound_statements import engine_args, physical_bound
 from tests.unit.pgwire.test_wire_protocol import _free_port, _make_server
 
 
@@ -50,7 +52,8 @@ def trust_state():
 
 
 def _pipeline(calls: list[str]):
-    async def _stub(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _stub(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         calls.append(sql)
         if "FROM t" in sql:
             return EngineResult(rows=[(i,) for i in range(5)], column_names=["n"])
@@ -64,7 +67,8 @@ def _describes(shape_for, described: list[str] | None = None):
     token the Execute hands back to ``plan_pgwire_statement``."""
     from provisa.pgwire._pipeline import _Described
 
-    async def _stub(sql, role_id, *, as_of=None):
+    async def _stub(statement, role_id, *, as_of=None):
+        sql = statement.text
         if described is not None:
             described.append(sql)
         shape = shape_for(sql) if callable(shape_for) else shape_for
@@ -96,6 +100,8 @@ def _engine_plan(sql: str):
         source_id="s",
         dialect="duckdb",
         physical_sql=sql,
+        # REQ-913: the statement's tree, written with the Bind's values at execute time.
+        physical_tree=sqlglot.parse_one(sql, read="duckdb"),
         exec_params=[],
         stamp=_mint_stamp(),
     )
@@ -110,8 +116,11 @@ class _Engine:
         self.executed: list[str] = []
         self.described: list[str] = []
 
-    def execute_engine_sync(self, sql, params, *, session_hints=None, authorization=None):
-        self.executed.append(sql)
+    def bound(self, tree, values):
+        return physical_bound(tree, values, self.dialect)
+
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.executed.append(engine_args(statement)[0])
         return EngineResult(rows=list(self.rows), column_names=self.names, column_types=self.types)
 
     def describe_engine_sync(self, sql, params=None):
@@ -128,7 +137,8 @@ def _serving(trust_state, engine: _Engine, govern_sql: str, governed: list | Non
 
     seen = governed if governed is not None else []
 
-    async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         seen.append(("govern", sql, params))
         return _engine_plan(govern_sql)
 
@@ -138,7 +148,8 @@ def _serving(trust_state, engine: _Engine, govern_sql: str, governed: list | Non
         plan.exec_params = params
         return plan
 
-    async def _describe(sql, role_id, *, as_of=None):
+    async def _describe(statement, role_id, *, as_of=None):
+        sql = statement.text
         from provisa.pgwire._pipeline import _Described
 
         seen.append(("describe", sql, None))
@@ -379,9 +390,9 @@ async def test_an_asyncpg_bound_int_reaches_the_engine_as_an_int(pgwire_port, tr
     bound: list = []
     real = engine.execute_engine_sync
 
-    def _capture(sql, params, *, session_hints=None, authorization=None):
-        bound.append(params)
-        return real(sql, params, session_hints=session_hints)
+    def _capture(statement, *, session_hints=None, authorization=None):
+        bound.append(engine_args(statement)[1])
+        return real(statement, session_hints=session_hints)
 
     engine.execute_engine_sync = _capture  # type: ignore[method-assign]
 

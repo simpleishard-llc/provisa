@@ -75,6 +75,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: branch
   table: branches
   description: The bank's branches
   columns:
@@ -84,6 +85,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: teller
   table: tellers
   description: The tellers at each branch's windows
   columns:
@@ -93,6 +95,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: customer
   table: customers
   description: The bank's customers, people and businesses
   columns:
@@ -105,6 +108,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: account
   table: accounts
   description: Each customer's checking and savings accounts, each at a branch
   columns:
@@ -117,6 +121,7 @@ tables:
 - source_id: banksecrecy-db
   domain_id: banksecrecy
   schema: public
+  class_term: cash transaction
   table: cash_transactions
   description: Every cash deposit and withdrawal at a teller's window, with the teller, the branch, the time and the business day it posted to
   columns:
@@ -194,18 +199,22 @@ views:
   - {name: account_numbers, data_type: varchar, description: The accounts they went into, visible_to: [data_steward, compliance_officer]}
   - {name: cash_total, data_type: decimal, description: The cash together in US dollars, visible_to: [data_steward, compliance_officer]}
 relationships:
-- {id: account-to-customer, relation_kind: association, alias: HELD_BY, cardinality: many-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: account-to-branch, relation_kind: association, alias: OPENED_AT, cardinality: many-to-one, source_table_id: accounts, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: teller-to-branch, relation_kind: association, alias: WORKS_AT, cardinality: many-to-one, source_table_id: tellers, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: cash-to-account, relation_kind: association, alias: ON_ACCOUNT, cardinality: many-to-one, source_table_id: cash_transactions, source_column: account_id, target_table_id: accounts, target_column: id}
-- {id: cash-to-branch, relation_kind: association, alias: AT_BRANCH, cardinality: many-to-one, source_table_id: cash_transactions, source_column: branch_id, target_table_id: branches, target_column: id}
-- {id: cash-to-teller, relation_kind: association, alias: TAKEN_BY, cardinality: many-to-one, source_table_id: cash_transactions, source_column: teller_id, target_table_id: tellers, target_column: id}
-- {id: cash-conducted-by, relation_kind: association, alias: CONDUCTED_BY, graphql_alias: conductedByCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: conducted_by, target_table_id: customers, target_column: id}
-- {id: cash-on-behalf-of, relation_kind: association, alias: ON_BEHALF_OF, graphql_alias: onBehalfOfCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: on_behalf_of, target_table_id: customers, target_column: id}
+- {id: account-to-customer, relation_kind: related, alias: HELD_BY, cardinality: many-to-one, source_table_id: accounts, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: account-to-branch, relation_kind: related, alias: OPENED_AT, cardinality: many-to-one, source_table_id: accounts, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: teller-to-branch, relation_kind: related, alias: WORKS_AT, cardinality: many-to-one, source_table_id: tellers, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: cash-to-account, relation_kind: related, alias: ON_ACCOUNT, cardinality: many-to-one, source_table_id: cash_transactions, source_column: account_id, target_table_id: accounts, target_column: id}
+- {id: cash-to-branch, relation_kind: related, alias: AT_BRANCH, cardinality: many-to-one, source_table_id: cash_transactions, source_column: branch_id, target_table_id: branches, target_column: id}
+- {id: cash-to-teller, relation_kind: related, alias: TAKEN_BY, cardinality: many-to-one, source_table_id: cash_transactions, source_column: teller_id, target_table_id: tellers, target_column: id}
+- {id: cash-conducted-by, relation_kind: related, alias: CONDUCTED_BY, graphql_alias: conductedByCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: conducted_by, target_table_id: customers, target_column: id}
+- {id: cash-on-behalf-of, relation_kind: related, alias: ON_BEHALF_OF, graphql_alias: onBehalfOfCustomer, cardinality: many-to-one, source_table_id: cash_transactions, source_column: on_behalf_of, target_table_id: customers, target_column: id}
 # The regulation's words, as the scans of 31 CFR 1010.311, 1010.313 and 1010.100 find them,
 # grounded on the bank's tables: each through an edge from the term a table or column derives,
-# or holding the column of its own name (business day, on behalf of, multiple transactions). The
-# definitions quote or follow the regulation; a draft a scan proposes for one of these is a merge.
+# or holding the column of its own name (business day, on behalf of). The views read the bank's
+# tables, so a column they compute (ctr_required.multiple_transactions,
+# structuring.deposits_under_threshold) grounds no term (REQ-2141, DERIVED BY LINEAGE): multiple
+# transactions and deposits under threshold are grounded by the cash transactions that are their
+# parts. The definitions quote or follow the regulation; a draft a scan proposes for one of these
+# is a merge.
 glossary_terms:
 - name: transaction in currency
   approve: true
@@ -220,6 +229,10 @@ glossary_terms:
   edges:
   - to: transaction in currency
     rel_type: KIND_OF
+  - to: multiple transactions
+    rel_type: PART_OF
+  - to: deposits under threshold
+    rel_type: PART_OF
 - name: person
   approve: true
   definition: 'An individual, a corporation, a partnership, a trust or estate, a joint stock company, an association, a syndicate, joint venture, or other unincorporated organization or group, an Indian Tribe, and all entities cognizable as legal personalities (31 CFR 1010.100(mm)).'

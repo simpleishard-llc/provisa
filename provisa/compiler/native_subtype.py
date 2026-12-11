@@ -23,7 +23,8 @@ with the governed statement and kept with it.
 
 from __future__ import annotations
 
-import sqlglot
+from typing import TYPE_CHECKING
+
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import SUBTYPES
@@ -36,6 +37,9 @@ from provisa.transpiler.native_subtype import (
     read_marker,
     subtype_marker,
 )
+
+if TYPE_CHECKING:
+    from provisa.compiler.sql_rewrite import _Read
 
 # (schema, physical table) lowercased -> {column name as emitted SQL spells it, lowercased: its
 # subtype}, for every registered column whose subtype has semantics of its own.
@@ -165,22 +169,18 @@ def _reads_a_range(parent: exp.Expr | None) -> bool:
     return name in _RANGE_FUNCTION_NAMES or name.startswith(("range_", "multirange_"))
 
 
-def mark_subtype_operations(sql: str, subtype_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with every sort, filter, join or
-    operator use of a subtyped column wrapped in the native-semantics marker. Idempotent, and a
-    statement that names no affected table is returned as given, unparsed."""
-    if not subtype_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in subtype_columns):
-        return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+def mark_subtype_operations_tree(
+    tree: exp.Expr, subtype_columns: SubtypeColumns
+) -> bool:  # REQ-913
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    sort, filter, join or operator use of a subtyped column wrapped in the native-semantics marker.
+    Idempotent; whether it changed."""
+    if not subtype_columns or not any(
         (t.db.lower(), t.name.lower()) in subtype_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = _mark_sorted_projections(tree, scopes, subtype_columns)
     for col in list(tree.find_all(exp.Column)):
@@ -195,25 +195,19 @@ def mark_subtype_operations(sql: str, subtype_columns: SubtypeColumns) -> str:
             continue
         col.replace(subtype_marker(col.copy(), subtype))
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with every column of ``read_columns``
-    projected by a select list wrapped in the read marker, keeping its output name. Idempotent, and
-    a statement that names no affected table is returned as given, unparsed."""
-    if not read_columns:
-        return sql
-    lowered = sql.lower()
-    if not any(table in lowered for (_schema, table) in read_columns):
-        return sql
-    from provisa.compiler.sql_rewrite import _scope_tables
-
-    tree = sqlglot.parse_one(sql, read="postgres")
-    if not any(
+def mark_subtype_reads_tree(tree: exp.Expr, read_columns: SubtypeColumns) -> bool:  # REQ-913
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    column of ``read_columns`` projected by a select list wrapped in the read marker, keeping its
+    output name. Idempotent; whether it changed."""
+    if not read_columns or not any(
         (t.db.lower(), t.name.lower()) in read_columns for t in tree.find_all(exp.Table) if t.db
     ):
-        return sql
+        return False
+    from provisa.compiler.sql_rewrite import _scope_tables
+
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for col in list(tree.find_all(exp.Column)):
@@ -231,7 +225,91 @@ def mark_subtype_reads(sql: str, read_columns: SubtypeColumns) -> str:
         read = read_marker(col.copy(), subtype)
         col.replace(read if aliased else exp.alias_(read, col.name, quoted=True))
         changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["SubtypeColumns", "mark_subtype_operations", "mark_subtype_reads"]
+#: The semantics of the subtypes held as their canonical text that a comparison compares by that
+#: text: those with no operation of their own here (a regclass, an xml, a pg_snapshot) and the
+#: shapes, which PostgreSQL gives no equality. Each is declared a string and filtered as one.
+_COMPARED_AS_TEXT = frozenset({None, "shape"})
+#: What compares a column with a value: a comparison, a membership, a pattern.
+_TEXT_COMPARISONS = (*COMPARISONS, exp.In, exp.Like, exp.ILike, exp.RegexpLike, exp.RegexpILike)
+
+
+def _compared(col: exp.Column) -> bool:
+    """Whether ``col`` is an operand of a comparison with a value (``_TEXT_COMPARISONS``), or of
+    a LIKE through the LOWER an ilike compares by."""
+    parent = col.parent
+    if isinstance(parent, exp.Lower):
+        parent = parent.parent
+        return isinstance(parent, (exp.Like, exp.ILike))
+    if isinstance(parent, exp.In):
+        return parent.this is col
+    return isinstance(parent, _TEXT_COMPARISONS)
+
+
+def _scope_reads(scope: exp.Expr) -> dict[str, "_Read"]:
+    """alias (lowercased) -> the registered table each FROM or JOIN item of ``scope`` reads: a
+    table, or the governed relation Stage 2 puts in its place (REQ-039), read as its table."""
+    from provisa.compiler.sql_rewrite import _Read, _read_aliases, _scope_tables
+
+    if isinstance(scope, exp.Select):
+        return _read_aliases(scope)
+    return {alias: _Read(table) for alias, table in _scope_tables(scope).items()}
+
+
+def _resolve_read(
+    col: exp.Column, reads: dict[str, "_Read"], subtype_columns: SubtypeColumns
+) -> str | None:
+    """The subtype of the registered column ``col`` reads as it is, through the governed relation
+    its item stands as; None for any other column, or a value the relation masks or computes."""
+
+    def subtype_of(read: "_Read") -> str | None:
+        physical = read.column(col.name)
+        return None if physical is None else (subtype_columns.get(read.table) or {}).get(physical)
+
+    if col.table:
+        read = reads.get(col.table.lower())
+        return None if read is None else subtype_of(read)
+    # Unqualified: SQL binds it to the one in-scope item that has it.
+    owners = [found for read in reads.values() if (found := subtype_of(read)) is not None]
+    return owners[0] if len(owners) == 1 else None
+
+
+def mark_subtype_comparisons_tree(  # REQ-2171, REQ-2398
+    tree: exp.Expr, read_columns: SubtypeColumns
+) -> bool:
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with every
+    comparison of a column held as its canonical text whose subtype has no comparison of its own
+    (``_COMPARED_AS_TEXT``) made of that text: ``CAST(col AS TEXT)``. Its filter takes a string
+    (type_map's subtype filter), so the value is that text, and PostgreSQL compares a regclass with
+    an unknown as an oid. Idempotent; whether it changed."""
+    if not read_columns or not any(
+        (t.db.lower(), t.name.lower()) in read_columns for t in tree.find_all(exp.Table) if t.db
+    ):
+        return False
+    scopes: dict[int, dict[str, "_Read"]] = {}
+    changed = False
+    for col in list(tree.find_all(exp.Column)):
+        if isinstance(col.this, exp.Star) or not _compared(col):
+            continue
+        scope = col.find_ancestor(exp.Select, exp.Update, exp.Delete)
+        if scope is None:
+            continue
+        reads = scopes.get(id(scope))
+        if reads is None:
+            reads = scopes[id(scope)] = _scope_reads(scope)
+        subtype = _resolve_read(col, reads, read_columns)
+        if subtype is None or SUBTYPES[subtype].semantics not in _COMPARED_AS_TEXT:
+            continue
+        col.replace(exp.Cast(this=col.copy(), to=exp.DataType.build("TEXT")))
+        changed = True
+    return changed
+
+
+__all__ = [
+    "SubtypeColumns",
+    "mark_subtype_comparisons_tree",
+    "mark_subtype_operations_tree",
+    "mark_subtype_reads_tree",
+]

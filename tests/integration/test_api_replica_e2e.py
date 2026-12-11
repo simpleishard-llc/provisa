@@ -13,7 +13,8 @@
 
 A real server (DuckDB engine, its own store file, a SQLite control plane) over an HTTP API the
 test serves. The model declares two tables of an OpenAPI source: ``list_pets``, which has no
-parameter, and ``get_pet_by_id``, which is a function of its path parameter.
+parameter and is replicated Always, and ``get_pet_by_id``, which is a function of its path
+parameter.
 
 - With no statement reading it, the collection is copied to the resolver's address in the
   store by a build the model's convergence asked for, through the spool file, and the admin
@@ -148,6 +149,11 @@ def _config(spec_path: str, base_url: str) -> dict:
                 "domain_id": "pets",
                 "schema": "default",
                 "table": "list_pets",
+                # Always replicated (REQ-826): an OpenAPI source is a built-in code source the
+                # DuckDB engine attaches live through its sidecar (REQ-2267), and a landing TTL
+                # lands a read's rows per statement, so only the operator's setting asks for a
+                # whole-table replica the build runner makes with no read.
+                "replicate": 0,
                 "columns": [
                     {"name": "id", "data_type": "integer", **visible},
                     {"name": "name", "data_type": "varchar", **visible},

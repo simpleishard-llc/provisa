@@ -9,7 +9,7 @@ Rules:
   V002 – Every JOIN ON condition must match an approved relationship (source_col = target_col).
           Exception: JOINs to 'meta' or 'ops' domain tables are implicitly authorized (traversal only).
   V003 – Referenced columns must be visible to this role.
-  V004 – (retired) Cyclic join graphs are pruned in-place; back-edges are dropped silently.
+  V004 – (retired) Cyclic join graphs were pruned; no check runs for it.
   V005 – Masked columns must not appear in WHERE or HAVING clauses (prevents plaintext inference).
   V006 – Every relation must be a registered table (or a CTE, or a pure row generator), for every
           role including domain_access ["*"]: a table function or unregistered name reaches the
@@ -43,10 +43,10 @@ Security model / layer responsibilities:
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Iterator, Mapping
+from typing import Any
 from dataclasses import dataclass, replace
 
-import sqlglot
 import sqlglot.expressions as exp
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
@@ -54,6 +54,8 @@ from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from provisa.compiler.sql_where import SERVED_WITH_EVERY_TABLE
 from provisa.compiler import temp_tables
 from provisa.compiler.cte_utils import cte_in_scope, cte_names, names_a_cte_in_scope
+from provisa.transpiler import dialects, sqlglot_ext
+from provisa.transpiler.node_names import pg_call_name
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
 from provisa.compiler.sql_types import key_list
 from provisa.core.source_type_descriptor import types_with
@@ -83,20 +85,147 @@ _EXPLODE_NAMES = frozenset({"EXPLODE", "EXPLODE_OUTER", "POSEXPLODE", "POSEXPLOD
 _STRING_TO_ARRAY_NAMES = frozenset({"SPLIT_BY_STRING"})
 
 
-class PostgresAsWritten(Postgres):
+class PostgresAsWritten(dialects.Postgres):
     """PostgreSQL as the validator reads it (REQ-039, REQ-266): a function is read by the name it
     is written with -- ``explode`` is an unknown function, never PostgreSQL's unnest."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            name: build
-            for name, build in Postgres.Parser.FUNCTIONS.items()
-            if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
-        }
+    Parser = sqlglot_ext.PostgresAsWrittenParser
+
+
+sqlglot_ext.PostgresAsWrittenParser.FUNCTIONS = {
+    name: build
+    for name, build in Postgres.Parser.FUNCTIONS.items()
+    if name not in _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
+}
 
 
 #: The dialect a statement is parsed in for validation (:func:`validate_sql`).
 READ = PostgresAsWritten
+
+
+def as_postgres(tree: Any) -> Any:  # REQ-913
+    """``tree``, read in :data:`READ`, as PostgreSQL's own reader reads the statement, in place:
+    each call :class:`PostgresAsWritten` reads by its written name built as PostgreSQL builds it
+    (``explode`` as its unnest, ``split_by_string`` as string_to_array). The client's statement is
+    parsed once, as written, and both readings are of that one parse. The statement returned is
+    ``tree``, or the call built where the statement is one."""
+    renamed = _EXPLODE_NAMES | _STRING_TO_ARRAY_NAMES
+    functions = {name: Postgres.Parser.FUNCTIONS[name] for name in renamed}
+    return _calls_built(tree, functions, Postgres)
+
+
+def calls_as_read(tree: Any) -> Any:  # REQ-913
+    """``tree`` with each call it holds as an :class:`exp.Anonymous` built as :data:`READ`'s
+    parser builds that call, in place: a built tree (the Cypher translator's) may name a call
+    SQLGlot types -- ``transform``, ``json_extract_scalar``, ``trunc`` -- by its name alone, which
+    writes the same text but which a parse of that text reads as the typed node (a Transform), the
+    node each engine renders by its own name. The statement returned is ``tree``, or the call built
+    where the statement is one."""
+    return _calls_built(tree, {**READ.Parser.FUNCTIONS, **_PARSED_CALLS}, READ)
+
+
+def lambdas_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each lambda's reads of its own variables in ``tree`` held as a parse holds them, in place:
+    a built lambda (the Cypher translator's ``x -> x."a"``) may read a member of its variable as a
+    column of a relation named ``x``, which writes the same text but which a parse of that text
+    reads as a Dot over the variable (sqlglot's parser, _replace_lambda), so no scope check takes
+    the variable for a relation. An inner lambda is read before the lambda holding it, as the
+    parser reads it."""
+    parser = READ.Parser()
+    for node in reversed(list(tree.find_all(exp.Lambda, bfs=False))):
+        node.set("this", parser._replace_lambda(node.this, node.expressions))
+
+
+def _keyword_alias(ident: exp.Identifier) -> bool:  # REQ-913
+    """Whether ``ident`` is a result column's name (``expr AS name``) that :data:`READ`'s parser
+    reads as quoted: a keyword it takes only after AS (``AS on``, ``AS from``), which PostgreSQL
+    writes bare and every other engine must quote."""
+    parent = ident.parent
+    if not isinstance(parent, exp.Alias) or ident.arg_key != "alias":
+        return False
+    keyword = Postgres.Tokenizer.KEYWORDS.get(ident.name.upper())
+    return keyword is not None and keyword not in READ.Parser.ALIAS_TOKENS
+
+
+def names_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each name in ``tree`` held as a parse of its PostgreSQL text holds it, in place. Its text
+    decides what a builder cannot know: an identifier is quoted where PostgreSQL's writer quotes
+    it (a reserved word, ``AS "on"``) and not quoted elsewhere (False, never unset), and an
+    unqualified call of no typed node (an Anonymous) is named as that writer names it (upper
+    case). Every engine then writes the built tree as it writes the parse: ``[on]`` on SQL
+    Server, the call's name as the parse spells it on BigQuery."""
+    generator = Postgres().generator()
+    for ident in tree.find_all(exp.Identifier):
+        written_quoted = generator.identifier_sql(ident).startswith(Postgres.IDENTIFIER_START)
+        ident.set("quoted", written_quoted or _keyword_alias(ident))
+    for call in tree.find_all(exp.Anonymous):
+        parent = call.parent
+        qualified = isinstance(parent, exp.Dot) and call is parent.expression
+        if isinstance(call.this, str) and not qualified:
+            call.set("this", generator.normalize_func(call.this))
+
+
+def built_as_read(tree: Any) -> Any:  # REQ-913
+    """A built tree (a surface's own, never parsed from text) held as a parse of its text holds
+    it, in place: its relation aliases (:func:`relation_aliases_as_read`), its calls
+    (:func:`calls_as_read`), its lambdas (:func:`lambdas_as_read`) and its names
+    (:func:`names_as_read`). Every check of a built tree -- the entry's access check
+    (:func:`validate_sql`) and the pipeline's governance -- reads it through this one reading.
+    The statement returned is ``tree``, or the call built where the statement is one."""
+    relation_aliases_as_read(tree)
+    tree = calls_as_read(tree)
+    lambdas_as_read(tree)
+    names_as_read(tree)
+    return tree
+
+
+def _json_object_as_read(args: list[exp.Expr]) -> exp.Expr:  # REQ-913
+    """A built ``JSON_OBJECT(k1, v1, k2, v2, ...)`` as :data:`READ`'s parser reads its text
+    (pg_syntax._pg_json_object): of an array (``'{...}'``, ``ARRAY[...]``, or a cast to an array
+    type such as ``CAST(NULL AS TEXT[])``) PostgreSQL's plain call; any other SQL's object of
+    key/value pairs, a JSONObject. Its pairs are refused as the parse refuses them: a key with no
+    value."""
+    first: exp.Expr | None = args[0] if args else None
+    while isinstance(first, exp.Binary):  # the call's first token, as of_array reads it
+        first = first.this
+    if (
+        isinstance(first, exp.Array)
+        or (isinstance(first, exp.Literal) and first.is_string and first.this.startswith("{"))
+        or (isinstance(first, exp.Cast) and first.to.is_type(exp.DataType.Type.ARRAY))
+    ):
+        return exp.Anonymous(this="json_object", expressions=args)
+    if len(args) % 2:
+        raise ValueError(f"JSON_OBJECT: the key {args[-1].sql()} has no value")
+    pairs = [
+        exp.JSONKeyValue(this=key, expression=value)
+        for key, value in zip(args[::2], args[1::2], strict=True)
+    ]
+    return exp.JSONObject(expressions=pairs, return_type=False, encoding=False)
+
+
+# The calls READ reads with a function parser of its own (FUNCTION_PARSERS), which a built tree
+# names as an Anonymous: each built as that parser builds the call's text (calls_as_read).
+_PARSED_CALLS: Mapping[str, Any] = {"JSON_OBJECT": _json_object_as_read}
+
+
+def _calls_built(tree: Any, functions: Mapping[str, Any], dialect: type[Postgres]) -> Any:
+    """``tree`` with each Anonymous call ``functions`` names (by its upper-cased name) built by
+    that builder, as sqlglot's parser builds a call it reads, in place. An inner call is built
+    before the call holding it, so the outer one takes the inner one's built node."""
+    for node in reversed(list(tree.find_all(exp.Anonymous, bfs=False))):
+        build = functions.get(node.name.upper())
+        if build is None:
+            continue
+        args = list(node.expressions)
+        # As sqlglot's parser calls a builder: one that takes the dialect is called with it.
+        try:
+            built = build(args)
+        except TypeError:
+            built = build(args, dialect=dialect())
+        if node is tree:
+            return built
+        node.replace(built)
+    return tree
 
 
 @dataclass
@@ -127,8 +256,8 @@ class GovernanceRefused(PermissionError):
         }
 
 
-def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
-    sql: str,
+def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266, REQ-913
+    sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -140,6 +269,10 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
     view_commands: Mapping[str, dict] | None = None,
 ) -> list[ValidationViolation]:
     """Validate SQL against role-scoped GraphQL-equivalent access rules.
+
+    ``sql``: the statement's tree (REQ-913: text only at the client boundary, read once where
+    it is received) -- a parse of the client's text or a surface's built tree, held as a parse
+    holds it (:func:`built_as_read`) -- judged on a copy and left as it was.
 
     ``view_commands``: the registered code commands, by the lower-cased name a statement calls
     them by, that a view's definition may call (:func:`view_command`).
@@ -166,7 +299,7 @@ def validate_sql(  # REQ-001, REQ-002, REQ-038, REQ-266
 
 
 def _validate_sql(
-    sql: str,
+    sql: exp.Expr,
     ctx: CompilationContext,
     gov_ctx: GovernanceContext,
     role: dict,
@@ -177,13 +310,8 @@ def _validate_sql(
     table_functions: frozenset[str],
     view_commands: Mapping[str, dict] | None,
 ) -> list[ValidationViolation]:
-    from provisa.compiler.view_expand import parse_marked  # noqa: PLC0415
-
-    try:
-        # REQ-039: an error is reported against the statement without its view marks.
-        written = parse_marked(sql, read=READ)
-    except Exception as exc:
-        return [ValidationViolation("V000", f"SQL parse error: {exc}")]
+    # REQ-913: the tree, read as a parse of its text reads it; the copy is judged.
+    written = built_as_read(sql.copy())
     flatten_leftmost_join_groups(written)  # as stage 2 does: a leftmost group is the flat join
     _qualified_calls_as_calls(written)
     _view_command_columns(written, view_commands or {})
@@ -208,6 +336,38 @@ def _validate_sql(
                 seen.add(key)
                 violations.append(v)
     return violations
+
+
+# The FROM items a parse gives a TableAlias, never a bare identifier.
+_ALIASED_RELATIONS = (exp.Table, exp.Subquery, exp.Unnest, exp.Lateral, exp.Values, exp.CTE)
+
+
+def relation_aliases_as_read(tree: exp.Expr) -> None:  # REQ-913
+    """Each relation's alias in ``tree`` held as a parse holds it: a built tree may carry it as a
+    bare identifier (SQLGlot's ``alias_`` on a table, as the Cypher translator builds its FROM
+    items), which writes the same text but which a parse of that text reads as a TableAlias, the
+    node the scope checks name a relation by.
+
+    A scalar subquery a select list names is no relation: SQLGlot's ``alias_`` (``.as_``) holds
+    its name on the subquery itself, where a parse of ``(SELECT ...) AS x`` holds an Alias over the
+    subquery, the node every stage reads a result column's name from (name_as_postgres renamed
+    the built one ``?column?``)."""
+    # Innermost first: an outer projection is rebuilt over its inner ones already read.
+    for node in reversed(list(tree.find_all(exp.Subquery, bfs=False))):
+        alias = node.args.get("alias")
+        if (
+            alias is None
+            or node.arg_key != "expressions"
+            or not isinstance(node.parent, exp.Select)
+        ):
+            continue
+        name = alias.this if isinstance(alias, exp.TableAlias) else alias
+        node.set("alias", None)
+        node.replace(exp.Alias(this=node.copy(), alias=name))
+    for node in tree.find_all(*_ALIASED_RELATIONS):
+        alias = node.args.get("alias")
+        if isinstance(alias, exp.Identifier):
+            node.set("alias", exp.TableAlias(this=alias))
 
 
 def _qualified_calls_as_calls(tree: exp.Expr) -> None:  # REQ-039, REQ-2167
@@ -301,9 +461,6 @@ def _violations(
     # _check_registered_relations through ctx.tables; its columns are judged by the same rule.
     field_named = {name: meta.table_id for name, meta in ctx.tables.items()}
     violations += _check_column_visibility(tree, gov_ctx, cte_names_set, field_named)
-    # On its own copy: it prunes joins in place, and the checks after it judge the statement as
-    # written -- a pruned join's alias is still in scope, its columns still governed (REQ-039).
-    violations += _check_dag(tree.copy(), gov_ctx, cte_names_set)
     violations += _check_masked_in_predicate(tree, gov_ctx, cte_names_set)
     violations += _check_masked_in_xmltable(tree, gov_ctx, cte_names_set)
     violations += _check_xml_mappings(tree)
@@ -443,7 +600,7 @@ def _command_table_reads(tbl: exp.Table, command: dict) -> list[tuple[exp.Table,
             continue
         value = values[i]
         named = (
-            sqlglot.parse_one(value.this, into=exp.Table, dialect="postgres")
+            exp.to_table(value.this, dialect="postgres")
             if isinstance(value, exp.Literal) and value.is_string
             else exp.table_(value.sql(dialect="postgres"))
         )
@@ -501,7 +658,7 @@ def _check_registered_relations(  # REQ-001, REQ-266
         if view_commands and view_command(tbl, view_commands) is not None:
             continue  # REQ-2249: its table arguments are judged as the view's inputs
         if not isinstance(target, exp.Identifier):
-            fn = target.sql(dialect="postgres").split("(", 1)[0] if target is not None else "?"
+            fn = pg_call_name(target).upper() if isinstance(target, exp.Func) else "?"
             violations.append(
                 ValidationViolation("V006", f"Table function {fn!r} is not a governed relation")
             )
@@ -598,6 +755,17 @@ def _from_tables(
     return results
 
 
+def _tables_outside_subqueries(clause: exp.Expr) -> list[exp.Table]:
+    """The tables of a FROM item or join that no subquery in it holds. The walk stops at each
+    subquery: descending into it read the whole statement below the clause, once per call -- a
+    Cypher MATCH (n) is a derived table holding one arm per label (REQ-349)."""
+    return [
+        node
+        for node in clause.walk(prune=lambda n: isinstance(n, exp.Subquery))
+        if isinstance(node, exp.Table)
+    ]
+
+
 def _inside_subquery(node: exp.Expr, stop: exp.Expr) -> bool:
     cur = node.parent
     while cur is not None and cur is not stop:
@@ -682,16 +850,10 @@ def _alias_map(
     all_tables: list[exp.Table] = []
     if from_clause:
         all_tables += [
-            t
-            for t in from_clause.find_all(exp.Table)
-            if not _inside_subquery(t, select) and t.name not in cte_names_set
+            t for t in _tables_outside_subqueries(from_clause) if t.name not in cte_names_set
         ]
     for join in select.args.get("joins") or []:
-        all_tables += [
-            t
-            for t in join.find_all(exp.Table)
-            if not _inside_subquery(t, select) and t.name not in cte_names_set
-        ]
+        all_tables += [t for t in _tables_outside_subqueries(join) if t.name not in cte_names_set]
     for tbl in all_tables:
         tid = _resolve_table_id(tbl, gov_ctx)
         if tid is not None:
@@ -776,6 +938,7 @@ def computed_joins(
     from sqlglot import exp as _exp
 
     from provisa.compiler.join_guard import registered_form
+    from provisa.compiler.sql_types import hole_column, json_key_side
 
     type_to_meta = {meta.type_name: meta for meta in ctx.tables.values()}
     computed: set[tuple[int, int, str, str]] = set()
@@ -784,7 +947,9 @@ def computed_joins(
         src = type_to_meta.get(type_name)
         if not src:
             continue
-        target_side = registered_form(jm.target_expr or f'{{alias}}."{jm.target_column}"')
+        target_side = registered_form(
+            jm.target_expr if jm.target_expr is not None else hole_column(jm.target_column)
+        )
         if jm.source_constant is not None:
             literal = (
                 _exp.Literal.string(jm.source_constant)
@@ -798,11 +963,9 @@ def computed_joins(
         if jm.source_expr is not None:
             source_side = registered_form(jm.source_expr)
         elif jm.source_json_key is not None:
-            source_side = registered_form(
-                f"JSON_EXTRACT_SCALAR({{alias}}.\"{jm.source_column}\", '$.{jm.source_json_key}')"
-            )
+            source_side = registered_form(json_key_side(jm.source_column, jm.source_json_key))
         elif jm.target_expr is not None:
-            source_side = registered_form(f'{{alias}}."{jm.source_column}"')
+            source_side = registered_form(hole_column(jm.source_column))
         else:
             continue  # a plain column pair: approved_joins
         computed.add((src.table_id, jm.target.table_id, source_side, target_side))
@@ -1028,8 +1191,8 @@ def _scope_columns(select: exp.Select) -> list[exp.Column]:  # REQ-039
     in_view = _in_view_body(select)
     return [
         col
-        for col in select.find_all(exp.Column)
-        if _nearest_scope(col) is select
+        for col in _own_scope_nodes(select)
+        if isinstance(col, exp.Column)
         and not (isinstance(col.this, exp.Star) and id(col) in list_items)
         and (not in_view or _in_select_list(col, select))
     ]
@@ -1184,7 +1347,7 @@ def _source_columns(item: exp.Expr) -> set[str]:
         fn = item.this
         if fn is None:
             return set(listed)
-        fn_name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+        fn_name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         ordinality = {"ordinality"} if item.args.get("ordinality") else set()
         record = _RECORD_FUNCTION_COLUMNS.get(fn_name)
         if record is not None:
@@ -1208,9 +1371,19 @@ def _scope_relations(scope: exp.Expr) -> list[exp.Expr]:
     statement's target -- not those of a SELECT nested in it, which is its own scope."""
     return [
         node
-        for node in scope.find_all(*_RELATIONS)
-        if node is not scope and _nearest_scope(node) is scope
+        for node in _own_scope_nodes(scope)
+        if node is not scope and isinstance(node, _RELATIONS)
     ]
+
+
+def _own_scope_nodes(scope: exp.Expr) -> Iterator[exp.Expr]:
+    """The nodes whose nearest scope is ``scope`` (and ``scope`` itself, first), with each nested
+    scope node but nothing below it. The walk stops at a nested scope rather than reading the
+    whole statement under ``scope`` and filtering by each node's nearest scope: a statement's
+    outer SELECT over a union of one arm per label (a Cypher MATCH (n), REQ-349) was read whole
+    for each column a scope resolves, and a model of some hundred tables spent its request
+    timeout here."""
+    return scope.walk(prune=lambda n: n is not scope and isinstance(n, _SCOPES))
 
 
 def _nearest_scope(node: exp.Expr) -> exp.Expr | None:
@@ -1408,7 +1581,7 @@ def _relation_names_by_scope(tree: exp.Expr) -> dict[int, set[str]]:
             fn = node.this if isinstance(node, exp.Table) else node
             if fn is None:
                 continue
-            name = fn.sql(dialect="postgres").split("(", 1)[0].rsplit(".", 1)[-1].lower()
+            name = pg_call_name(fn) if isinstance(fn, exp.Func) else fn.name.lower()
         scope = node.find_ancestor(*_SCOPES)
         if name and scope is not None:
             names.setdefault(id(scope), set()).add(name)
@@ -1437,123 +1610,6 @@ def _no_relation_violation(col: exp.Column) -> ValidationViolation:
         f"Column {written}: {col.table!r} names no relation in scope (a column is qualified by "
         f"its relation's name or alias as the FROM clause writes it)",
     )
-
-
-# --------------------------------------------------------------------------- #
-# V004 – Cycle pruning (back-edges removed in-place, no violation raised)     #
-# --------------------------------------------------------------------------- #
-
-
-def _check_dag(
-    tree: exp.Expr,
-    gov_ctx: GovernanceContext,
-    cte_names_set: frozenset[str] = frozenset(),
-) -> list[ValidationViolation]:
-    """Prune back-edges from cyclic join graphs rather than rejecting them.
-
-    When a cycle is detected the join(s) that close it are removed in-place and
-    any SELECT-list columns that referenced the pruned table are replaced with
-    NULL so the rest of the query remains valid.
-    """
-    for select in tree.find_all(exp.Select):
-        am = _alias_map(select, gov_ctx, cte_names_set)
-        joins = select.args.get("joins") or []
-
-        # Build (src_id, tgt_id) → join-node mapping alongside the flat edge list.
-        edge_join: list[tuple[int, int, exp.Join]] = []
-        for join in joins:
-            on_expr = join.args.get("on")
-            if on_expr is None:
-                continue
-            for tbl in join.find_all(exp.Table):
-                if _inside_subquery(tbl, select) or tbl.name in cte_names_set:
-                    continue
-                tgt_tid = _resolve_table_id(tbl, gov_ctx)
-                if tgt_tid is None:
-                    continue
-                for lt, rt in ((p[0], p[2]) for p in _extract_eq_pairs(on_expr)):
-                    lt_id = am.get(lt)
-                    rt_id = am.get(rt)
-                    if lt_id is None or rt_id is None:
-                        continue
-                    src_id = lt_id if rt_id == tgt_tid else rt_id
-                    edge_join.append((src_id, tgt_tid, join))
-
-        edges = [(s, t) for s, t, _ in edge_join]
-        back = _back_edges(edges)
-        if not back:
-            continue
-
-        # Collect join nodes that correspond to back-edges and remove them.
-        pruned_joins: set[int] = set()
-        for src_id, tgt_id, join_node in edge_join:
-            if (src_id, tgt_id) in back:
-                pruned_joins.add(id(join_node))
-
-        pruned_tids: set[int] = set()
-        for src_id, tgt_id, join_node in edge_join:
-            if id(join_node) in pruned_joins:
-                pruned_tids.add(tgt_id)
-
-        select.set("joins", [j for j in joins if id(j) not in pruned_joins])
-
-        # Replace SELECT-list columns that reference pruned tables with NULL.
-        tid_to_alias: dict[int, str] = {v: k for k, v in am.items()}
-        pruned_aliases = {tid_to_alias[t] for t in pruned_tids if t in tid_to_alias}
-        if pruned_aliases:
-            new_exprs = []
-            for expr in select.expressions:
-                col = expr.this if isinstance(expr, exp.Alias) else expr
-                if isinstance(col, exp.Column) and (col.table or "") in pruned_aliases:
-                    alias = expr.alias if isinstance(expr, exp.Alias) else col.name
-                    new_exprs.append(exp.alias_(exp.null(), alias))
-                else:
-                    new_exprs.append(expr)
-            select.set("expressions", new_exprs)
-
-    return []
-
-
-def _back_edges(edges: list[tuple[int, int]]) -> set[tuple[int, int]]:
-    """Return the set of back-edges that form cycles (iterative DFS)."""
-    from collections import defaultdict
-
-    if not edges:
-        return set()
-
-    children: dict[int, list[int]] = defaultdict(list)
-    nodes: set[int] = set()
-    for src, tgt in edges:
-        children[src].append(tgt)
-        nodes.add(src)
-        nodes.add(tgt)
-
-    visited: set[int] = set()
-    in_stack: set[int] = set()
-    back: set[tuple[int, int]] = set()
-
-    for start in nodes:
-        if start in visited:
-            continue
-        # Iterative DFS: stack holds (node, iterator-over-children, entered-stack)
-        stack: list[tuple[int, object, bool]] = [(start, iter(children[start]), True)]
-        while stack:
-            node, it, entering = stack[-1]
-            if entering:
-                visited.add(node)
-                in_stack.add(node)
-                stack[-1] = (node, it, False)
-            try:
-                child = next(it)  # type: ignore[call-overload]
-                if child not in visited:
-                    stack.append((child, iter(children[child]), True))
-                elif child in in_stack:
-                    back.add((node, child))
-            except StopIteration:
-                in_stack.discard(node)
-                stack.pop()
-
-    return back
 
 
 # --------------------------------------------------------------------------- #

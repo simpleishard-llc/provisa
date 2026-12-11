@@ -25,15 +25,16 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from psycopg import pq
 
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
 from provisa.federation import duckdb_pg_xml as xml
 from provisa.compiler import xml_mapping
-from provisa.pgwire.catalog_pg17_overloads import FUNCTION_OVERLOADS
+from provisa.pgcatalog_core.pg17_overloads import FUNCTION_OVERLOADS
 from provisa.compiler.xml_mapping import Column
 from provisa.transpiler.pg_xml import XmlFunctionRefused
 from provisa.transpiler.transpile import transpile
 from tests.unit.pgwire.pg17_xml_answers import CURSOR, PUBLISHED, SCALAR
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
+from provisa.pgwire.client_statement import ClientStatement
 
 # ruff: noqa: F811 -- the fixtures are conn and pgwire of the module they are imported from
 
@@ -798,7 +799,7 @@ def _row_result() -> Any:
         column_names=["id", "name", "price"],
         column_types=["integer", "text", "decimal(10,2)"],
     )
-    return ProvisaQueryResult(stream, "SELECT id, name, price FROM orders")
+    return ProvisaQueryResult(stream, ClientStatement("SELECT id, name, price FROM orders"))
 
 
 def test_query_to_xml_maps_a_row_results_rows():
@@ -843,7 +844,7 @@ def test_a_passthroughs_datarow_messages_are_not_mapped_as_rows():
         column_names=["id"],
         column_types=["integer"],
     )
-    result = ProvisaQueryResult(passthrough, "SELECT id FROM orders")
+    result = ProvisaQueryResult(passthrough, ClientStatement("SELECT id FROM orders"))
     reads = _SessionReads(_OneResult(result))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="passthrough's DataRow messages"):
         reads.rows("SELECT id FROM orders")
@@ -851,9 +852,13 @@ def test_a_passthroughs_datarow_messages_are_not_mapped_as_rows():
 
 def test_a_statement_of_xml_and_money_describes_each_column_as_its_own_type():
     sql = "SELECT xpath('/a', '<a/>'::xml), '$1'::money"
-    assert [column.oid for column in result_casts(sql)] == [143, 790]
-    assert [c.oid for c in result_casts("SELECT p FROM (SELECT '$1'::money AS p) s")] == [790]
-    assert [c.oid for c in result_casts("SELECT p FROM (SELECT '<a/>'::xml AS p) s")] == [142]
+    assert [column.oid for column in statement_casts(ClientStatement(sql))] == [143, 790]
+    assert [
+        c.oid for c in statement_casts(ClientStatement("SELECT p FROM (SELECT '$1'::money AS p) s"))
+    ] == [790]
+    assert [
+        c.oid for c in statement_casts(ClientStatement("SELECT p FROM (SELECT '<a/>'::xml AS p) s"))
+    ] == [142]
 
 
 def test_a_money_column_is_written_as_cash_out_writes_it():
@@ -867,7 +872,7 @@ def test_a_money_column_is_written_as_cash_out_writes_it():
         column_names=["id", "m"],
         column_types=["integer", "money"],
     )
-    result = ProvisaQueryResult(stream, "SELECT id, m FROM t")
+    result = ProvisaQueryResult(stream, ClientStatement("SELECT id, m FROM t"))
     reads = _SessionReads(_OneResult(result))  # type: ignore[arg-type]
     document = xml_mapping._query_to_xml(reads, "SELECT id, m FROM t", True, True, "")
     assert [line for line in document.split("\n") if "<m>" in line] == [
@@ -886,7 +891,7 @@ def test_a_money_array_column_writes_each_element_as_cash_out_writes_it():
         column_names=["id", "m"],
         column_types=["integer", "money[]"],
     )
-    result = ProvisaQueryResult(stream, "SELECT id, m FROM t")
+    result = ProvisaQueryResult(stream, ClientStatement("SELECT id, m FROM t"))
     reads = _SessionReads(_OneResult(result))  # type: ignore[arg-type]
     document = xml_mapping._query_to_xml(reads, "SELECT id, m FROM t", True, True, "")
     assert [line for line in document.split("\n") if "<m>" in line] == [

@@ -25,6 +25,7 @@ from typing import Any
 
 import pytest
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from tests.helpers import config_write_grants
 
@@ -287,8 +288,8 @@ def test_a_lane_repointed_to_its_own_database_reads_it_through_the_engine(boot):
             "host": "127.0.0.1",
             "port": pg_port,
             "database": boot.database,
-            "username": "provisa",
-            "password": os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            **source_login.credentials(),
         },
     )
     assert status == 200, body

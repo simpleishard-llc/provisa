@@ -52,6 +52,8 @@ def _junction(rel_type: str = "KIND_OF") -> JunctionMapping:
         type_name="GlossaryTermEdge",
         source_columns=("from_term_id",),
         target_columns=("to_term_id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         type_column="rel_type",
         type_value=rel_type,
         attributes={"note": "note"},
@@ -133,6 +135,8 @@ def test_label_from_junction_table_name() -> None:
         type_name="GlossaryTermEdge",
         source_columns=("a",),
         target_columns=("b",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         label_source="table",
     )
     assert junction_rel_type(via) == "GLOSSARY_TERM_EDGES"
@@ -146,6 +150,8 @@ def test_label_from_fixed_alias() -> None:
         type_name="T",
         source_columns=("a",),
         target_columns=("b",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         label_source="fixed",
         label_fixed="isA",
     )
@@ -160,6 +166,8 @@ def test_missing_nomination_is_a_declaration_error() -> None:
         type_name="T",
         source_columns=("a",),
         target_columns=("b",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
     )
     with pytest.raises(ValueError, match="no label source"):
         junction_rel_type(via)
@@ -485,6 +493,8 @@ def _composite_label_map() -> CypherLabelMap:
         type_name="GlossaryTermEdge",
         source_columns=("from_domain", "from_term_id"),
         target_columns=("to_domain", "to_term_id"),
+        source_types=(("integer", "integer"), ("integer", "integer")),
+        target_types=(("integer", "integer"), ("integer", "integer")),
         label_source="table",
     )
     rm = RelationshipMapping(
@@ -635,6 +645,8 @@ def test_a_junction_read_through_another_relation_is_named_by_its_registered_nam
         ),
         source_columns=("from_term_id",),
         target_columns=("to_term_id",),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         type_column="rel_type",
         type_value="KIND_OF",
         label_source="column",

@@ -30,7 +30,7 @@ languages.py): Python's interpreter and wheels, Node's runtime and packages, Go'
 for the image's platform with the code linked in.
 """
 
-# Requirements: REQ-2098, REQ-2200
+# Requirements: REQ-2098, REQ-2200, REQ-2323
 from __future__ import annotations
 
 import importlib
@@ -321,7 +321,15 @@ FRONT_PROGRAMS = ("front.py", "residual.py", "duckdb_sql.py", "pgfront.py", "pgc
 FRONT_MODULES = {"engine_memory.py": "core/engine_memory.py"}
 #: Provisa's own modules the PostgreSQL protocol (buenavista) imports, relative to the provisa
 #: package: placed in the front end's ``provisa`` package, under the names it imports them by.
-PROTOCOL_MODULES = ("pgwire/catalog_pg17.py", "transpiler/pg_literals.py")
+#: REQ-532: the shared PostgreSQL catalog core, which the front end's catalog (pgcatalog.py) reads
+#: as Provisa's own catalog does; standard library and sqlglot only.
+PROTOCOL_MODULES = (
+    "pgcatalog_core/pg17.py",
+    "pgcatalog_core/types.py",
+    "pgcatalog_core/relations.py",
+    "pgcatalog_core/statements.py",
+    "pgcatalog_core/array_text.py",
+)
 #: REQ-2194: where the Linux provisa wheels are (PROVISA_WHEELHOUSE, else the build cache's
 #: ``wheels``): the front end writes its DataRows and binary COPY with the encoders
 #: (provisa._encoders) compiled into the wheel for the image's architecture.
@@ -406,7 +414,8 @@ def _front(
     uv = uv_executable()
     lib = workdir / "frontlib"
     lib.mkdir(parents=True)
-    with tempfile.TemporaryDirectory(prefix="provisa-image-front-") as scratch:
+    # uv's scratch is the build's own, in its working directory (REQ-2323).
+    with tempfile.TemporaryDirectory(prefix="front-uv-", dir=workdir) as scratch:
         env = uv_install_env(plan, Path(scratch))
         requirements = here / "front_requirements.txt"
         run(

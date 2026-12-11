@@ -24,8 +24,7 @@ import { Alert, Button, SegmentedControl, Text, Textarea, TextInput } from "@man
 import { Select } from "../../components/Select";
 import { MultiSelect } from "../../components/MultiSelect";
 import { useMetrics } from "../../hooks/useAdminQueries";
-import { metricDimensionTables } from "../sql/sqlHelpers";
-import type { MutationResult, RegisteredTable, Relationship } from "../../types/admin";
+import type { MutationResult, RegisteredTable } from "../../types/admin";
 import { DERIVED_SOURCE_ID } from "../../types/admin";
 import { buildTableUpdateInput } from "./helpers";
 import {
@@ -42,8 +41,6 @@ type DefinitionMode = "sql" | "metrics";
 interface ViewDefinitionFormProps {
   /** Non-null = editing this registered view's definition; null = creating a view. */
   editing: RegisteredTable | null;
-  tables: RegisteredTable[];
-  relationships: Relationship[];
   domainHints: string[];
   updateTable: (input: Record<string, unknown>) => Promise<MutationResult>;
   /**
@@ -58,8 +55,6 @@ interface ViewDefinitionFormProps {
 
 export function ViewDefinitionForm({
   editing,
-  tables,
-  relationships,
   domainHints,
   updateTable,
   onContinue,
@@ -89,24 +84,22 @@ export function ViewDefinitionForm({
   const [openedAs] = useState(name);
   usePanelDirty(state !== openedWith, openedAs || name);
 
-  // Valid dimensions: columns of tables referenced by the chosen metrics' expressions,
-  // plus tables one registered-relationship hop away (mirrors the server's resolution).
+  // Valid dimensions: each chosen metric's dimensions as the server states them (REQ-1319), a
+  // spec naming each by its bare column name, as the view's output column.
   const dimensionOptions = useMemo(() => {
     const seen = new Map<string, string>(); // bare column name → "table.column" label
     for (const metricName of selectedMetrics) {
       const metric = metrics.find((m) => m.name === metricName);
       if (!metric) continue;
-      for (const tbl of metricDimensionTables(metric, tables, relationships)) {
-        for (const col of tbl.columns) {
-          if (!seen.has(col.columnName))
-            seen.set(col.columnName, `${tbl.tableName}.${col.columnName}`);
-        }
+      for (const dim of metric.dimensions) {
+        const column = dim.slice(dim.indexOf(".") + 1);
+        if (!seen.has(column)) seen.set(column, dim);
       }
     }
     // Keep already-selected dimensions selectable when editing an existing spec.
     for (const dim of selectedDims) if (!seen.has(dim)) seen.set(dim, dim);
     return [...seen.entries()].map(([id, label]) => ({ id, label }));
-  }, [selectedMetrics, selectedDims, metrics, tables, relationships]);
+  }, [selectedMetrics, selectedDims, metrics]);
 
   const handleSaveMetrics = async () => {
     setMsg("");

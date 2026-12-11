@@ -280,6 +280,20 @@ async def test_saving_a_new_openapi_table_is_judged_by_the_key_fetches_its_spec_
     )
     monkeypatch.setattr(_landing_ttl, "_stored_type", _stored)
     monkeypatch.setattr(app.state, "openapi_specs", {"svc": {"spec": spec}}, raising=False)
+    # An engine with no code host for OpenAPI lands the table, so the key fetch decides; one that
+    # attaches it refuses the flag for that (REQ-1865, amended 2026-12-07).
+    from provisa.federation.engine import build_duckdb_engine
+
+    engine = build_duckdb_engine()
+    engine.scan_connectors.pop("openapi")
+    monkeypatch.setattr(app.state, "federation_engine", engine)
+
+    async def _stored_reach(_conn, source_id, source_type):
+        return SimpleNamespace(
+            id=source_id, type=SimpleNamespace(value=source_type), mapping={}, federation_hints={}
+        )
+
+    monkeypatch.setattr(_landing_ttl, "_stored_reach", _stored_reach)
     refused = await _landing_ttl.row_materialize_save_refusal(
         None, "svc", "getUser", True, ["id"], table
     )

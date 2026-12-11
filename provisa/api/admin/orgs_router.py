@@ -18,12 +18,15 @@ import asyncio
 import concurrent.futures
 import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel
 from sqlalchemy import and_, delete as _delete, func, select, update
 
 from provisa.core import model_change
+from provisa.api.admin.last_platform_admin import is_root_org, refuse_last_platform_admin
 from provisa.api.errors import ApiError
 from provisa.core.connection_loop import spawn_background
 from provisa.core.database import Database
@@ -45,6 +48,7 @@ from provisa.core.schema_admin import (
     orgs,
     user_org_memberships,
 )
+from provisa.api.admin._platform_guard import platform_rights
 from provisa.security.rights import can_act_cross_org
 
 log = logging.getLogger(__name__)
@@ -57,25 +61,14 @@ _provisioning_tasks: set[concurrent.futures.Future[None]] = set()
 
 
 def _require_platform_admin(request: Request) -> None:  # REQ-042, REQ-125, REQ-1297
-    """Raise 403 unless the caller holds ``cross_org`` — the right over org lifecycle (REQ-1337).
-    Dev mode (anonymous) is allowed."""
+    """Raise 403 unless the caller acts with ``cross_org`` — the right over org lifecycle
+    (REQ-1337), read by :func:`platform_rights` from the roles the request ACTS as (REQ-1602),
+    never every role held. Dev mode (anonymous) is allowed."""
     identity = getattr(request.state, "identity", None)
     if identity is None or getattr(identity, "user_id", "anonymous") == "anonymous":
         return  # dev mode — no auth configured
-    if not can_act_cross_org(_platform_capabilities(identity)):
+    if not can_act_cross_org(platform_rights(identity)):
         raise ApiError(403, "orgs.platform_admin_required", "platform_admin required")
-
-
-def _platform_capabilities(identity) -> set[str]:  # REQ-1327, REQ-1337
-    """The rights ``identity`` holds as judged by the DEPLOYMENT org's role definitions, where the
-    platform grants live -- what every other surface reads ``cross_org`` from. These routes need no
-    org named, so a request may be bound to none; read from the bound org's definitions
-    (``state.roles``), the gate itself failed "No active org bound" and answered 500 where it owed
-    the list or a 403 (#187)."""
-    from provisa.api.app import state as _app_state
-    from provisa.security.rights import capabilities_for_claims
-
-    return capabilities_for_claims(getattr(identity, "roles", []) or [], _app_state.platform_roles)
 
 
 def _caller_user_id(request: Request) -> str | None:
@@ -398,6 +391,11 @@ async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  
     Rebuilding it here is what keeps "who runs org acme" answerable the moment acme exists.
     ``dropping``: an org whose schema is dropped with the rebuild, in its transaction
     (refresh_org_registry_view).
+
+    The view's registration (its row in root's registered_tables and its columns) is root's model,
+    so the refresh is a change of root's model and commits as one (REQ-1524): it joins the scope
+    its caller has open (a request, the sandbox reap, a provisioning that commits itself) and opens
+    its own when called with none (destroy_org called on its own).
     """
     from provisa.api.app import state
     from provisa.core.request_context import reset_current_org, set_current_org
@@ -405,9 +403,30 @@ async def _refresh_root_registry_view(*, dropping: str | None = None) -> None:  
 
     token = set_current_org(state.org_id)
     try:
-        await seed_org_registry_view(dropping=dropping)
+        label = (
+            f"the org registry view no longer names {dropping}"
+            if dropping is not None
+            else "the org registry view refreshed"
+        )
+        async with model_change.scope(label):
+            await seed_org_registry_view(dropping=dropping)
     finally:
         reset_current_org(token)
+
+
+async def _drop_from_registry_view(org_id: str) -> None:  # REQ-1301
+    """Take an org that is going out of root's registry view before its schema is dropped.
+
+    A sandbox-tier org (a demo template, a visitor sandbox) was never in the view (amended
+    2026-12-08), so its reap leaves the view as it is: deprovision_org drops its schema with nothing
+    naming it. Any other org's schema goes in the transaction that makes the view without it
+    (refresh_org_registry_view), so the view is never missing.
+    """
+    from provisa.core.org_ids import is_sandbox_tier_org
+
+    if is_sandbox_tier_org(org_id):
+        return
+    await _refresh_root_registry_view(dropping=org_id)
 
 
 async def on_its_region_lane(org_id: str, rt: "OrgRuntime") -> "OrgRuntime":  # REQ-1922
@@ -734,7 +753,7 @@ async def org_status(org_id: str, request: Request):  # REQ-1266
         raise ApiError(404, "orgs.not_found", "Org not found")
     record = dict(row._mapping)
     if user_id not in (None, "anonymous") and record["created_by"] not in (None, user_id):
-        if not can_act_cross_org(_platform_capabilities(identity)):
+        if not can_act_cross_org(platform_rights(identity)):
             raise ApiError(403, "orgs.view_not_permitted", "Not permitted to view this org")
     return record
 
@@ -771,6 +790,14 @@ async def set_org_tier(org_id: str, body: OrgTierBody, request: Request):  # REQ
             raise ApiError(400, "orgs.unknown_tier", str(exc)) from exc
     if not await write_org_tier(org_id, body.tier):
         raise ApiError(404, "orgs.not_found", "Org not found")
+    # REQ-2284: the org's next statement runs in its new tier's Trino resource group.
+    from provisa.api.app import state as _app_state
+
+    for key in _app_state.org_registry.env_keys(org_id):
+        held = _app_state.org_registry.get(key)
+        if held is not None:
+            held.tier = body.tier
+            held.tier_read = True
     return {"id": org_id, "tier": body.tier}
 
 
@@ -1115,9 +1142,16 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
 
     REQ-1312: billing/usage records and audit entries are not touched. Tenant rows die with the
     schema; membership, invite and auto-join opt-out rows cascade from the registry row.
+
+    REQ-2293: the deletion is recorded on the platform's administrative trail -- the deployment
+    org's -- because the org's own trail is dropped with its schema. The entry names the org, the
+    actor and (its created_at) the time, and is written only once the org is gone: a refused
+    delete leaves the org whole and records nothing.
     """
 
     from provisa.api.admin.invites_router import _require_org_admin_rights
+    from provisa.api.app import state as _app_state
+    from provisa.core.org_membership import record_admin_action
 
     await _require_org_admin_rights(request, org_id)  # REQ-1327
     if org_id == "root":
@@ -1125,7 +1159,7 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
         raise ApiError(400, "orgs.cannot_delete_root", "Cannot delete the root org")
     async with _admin_pool().acquire() as conn:
         found = await conn.execute_core(
-            select(orgs.c.id, orgs.c.provisioning_state).where(orgs.c.id == org_id)
+            select(orgs.c.id, orgs.c.provisioning_state, orgs.c.name).where(orgs.c.id == org_id)
         )
         row = found.fetchone()
         if row is None:
@@ -1141,8 +1175,59 @@ async def delete_org(org_id: str, request: Request, confirm: str | None = None):
                 ),
                 org=org_id,
             )
+    org_name = row[2]
     await destroy_org(org_id)
+    # REQ-2293: the platform trail is the deployment org's model store, where the platform grants
+    # live (state.platform_model_db); the deleted org's own trail no longer exists.
+    platform_db = _app_state.platform_model_db
+    assert platform_db is not None
+    await record_admin_action(
+        platform_db,
+        org_id=_app_state.org_id,
+        action="delete_org",
+        # Dev mode (no auth configured) has no signed-in caller; its actor is "anonymous", as
+        # every admin-trail entry records it (remove_member, and _require_org_admin_rights's pass).
+        actor_id=_caller_user_id(request) or "anonymous",
+        subject_id=org_id,
+        detail={"org_id": org_id, "org_name": org_name},
+    )
     return {"deleted": org_id}
+
+
+@asynccontextmanager
+async def _runtime_quiesced(org_id: str, env: str) -> AsyncIterator[None]:  # REQ-2006
+    """Held while one environment's schemas of an org being destroyed are dropped: its runtime's
+    rebuild lock, taken once its after-answer pass has run. The runtime is evicted already, so no
+    rebuild starts for it now; one the config watcher began before the eviction finishes first.
+    Dropped under a running rebuild, the rebuild's notify-trigger install (CREATE OR REPLACE
+    FUNCTION in the org's schema) and DROP SCHEMA ... CASCADE deadlocked on the catalog."""
+    from provisa.api import build_after_answer
+    from provisa.api.app import _rebuild_lock
+    from provisa.api.org_runtime import runtime_key
+    from provisa.core.request_context import (
+        reset_current_env,
+        reset_current_org,
+        set_current_env,
+        set_current_org,
+    )
+
+    # The lock is the runtime's, keyed by the org and environment bound (``_rebuild_lock``).
+    org_token = set_current_org(org_id)
+    env_token = set_current_env(env)
+    try:
+        lock = _rebuild_lock()
+    finally:
+        reset_current_env(env_token)
+        reset_current_org(org_token)
+    async with lock:
+        # The pass of the last build published, started here if its build has not started it yet,
+        # and awaited either way: none of its writes meets the drop.
+        key = runtime_key(org_id, env)
+        build_after_answer.start(key)
+        running = build_after_answer.draining(key)
+        if running is not None:
+            await asyncio.wrap_future(running)
+        yield
 
 
 async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
@@ -1213,15 +1298,19 @@ async def destroy_org(org_id: str) -> None:  # REQ-1300, REQ-1312, REQ-2006
     # and the org's background reads asking for tables just dropped (REQ-2006).
     # REQ-1488: the org's environments go with it — each holds its own runtime under its own key.
     _app_state.org_registry.invalidate_org(org_id)
-    # Every environment's schemas on the control plane, then the org's own (prod, role, ACL).
+    # Every environment's schemas on the control plane, then the org's own (prod, role, ACL), each
+    # dropped holding its runtime's rebuild lock once its after-answer pass has run (REQ-2006).
     for env in envs:
         if env != PROD:
-            await deprovision_org(_pool(), org_id, env=env)
-    # REQ-1301: the registry view names the org's schema, and the schema's drop (CASCADE) takes the
-    # view with it. Both happen in one transaction with the view made again without the org, so no
-    # session ever finds it missing; deprovision_org then drops what else the org holds.
-    await _refresh_root_registry_view(dropping=org_id)
-    await deprovision_org(_pool(), org_id, redis_url=_redis_url())
+            async with _runtime_quiesced(org_id, env):
+                await deprovision_org(_pool(), org_id, env=env)
+    async with _runtime_quiesced(org_id, PROD):
+        # REQ-1301: the registry view names the org's schema, and the schema's drop (CASCADE)
+        # takes the view with it. Both happen in one transaction with the view made again without
+        # the org, so no session ever finds it missing; deprovision_org then drops what else the
+        # org holds. A sandbox's reap leaves the view alone: it never named the sandbox.
+        await _drop_from_registry_view(org_id)
+        await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     # What this process holds for it, kept by its id, its schemas or its users (REQ-2006).
     from provisa.core.org_forget import forget_org
 
@@ -1279,7 +1368,7 @@ async def retry_provisioning(org_id: str, request: Request):  # REQ-1315
     _app_state.org_registry.invalidate_org(org_id)  # REQ-1488: environments go with the org
     # REQ-1301: its schema goes with the registry view made again without it, in one transaction,
     # so the view is never missing (destroy_org).
-    await _refresh_root_registry_view(dropping=org_id)
+    await _drop_from_registry_view(org_id)
     await deprovision_org(_pool(), org_id, redis_url=_redis_url())
     task = spawn_background(
         _provision_org_task(org_id, bool(seeded_demo), created_by, bool(iso_engine)),
@@ -1353,6 +1442,9 @@ async def remove_member(org_id: str, user_id: str, request: Request):  # REQ-130
 
     await _require_org_admin(request, org_id)
     model_db = await _org_model_db(org_id)
+    if is_root_org(org_id):
+        # REQ-2291: leaving the root org takes platform_admin with it; refused by name first.
+        await refuse_last_platform_admin(user_id)
     await require_held_roles_removable(request, model_db, user_id)  # REQ-1327
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
@@ -1396,6 +1488,9 @@ async def leave_org(org_id: str, request: Request):  # REQ-1306
     if user_id is None:
         raise ApiError(401, "orgs.auth_required_leave", "Authentication required to leave an org")
     model_db = await _org_model_db(org_id)
+    if is_root_org(org_id):
+        # REQ-2291: the last platform_admin cannot leave the root org either.
+        await refuse_last_platform_admin(user_id)
     try:
         await assert_not_last_org_admin(model_db, user_id, org_id)
     except LastOrgAdminError as exc:

@@ -89,6 +89,7 @@ async def _complete(db, key, *, next_refresh_at=None):
             store="store-a",
             next_refresh_at=next_refresh_at,
             now=now,
+            kept_for_good=False,
         )
 
 

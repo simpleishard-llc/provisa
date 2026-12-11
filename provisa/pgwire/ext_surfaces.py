@@ -27,14 +27,12 @@ silently ignored. The only vector index is the one Provisa keeps on a replica (R
 from __future__ import annotations
 
 import os
-import re
 from dataclasses import dataclass, field
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import SqlglotError
 
 from provisa.core.ir_types import SUBTYPES
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.pg_syntax import NegativeInnerProduct
 
 _ENV_VAR = "PROVISA_PGWIRE_EXT_SURFACES"
@@ -172,16 +170,20 @@ def surface_typeinfo() -> dict[int, tuple]:
 
 # pgvector ANN index access methods a client cannot create. A client asking for an ANN
 # index is rejected, never silently accepted (which would falsely claim one was built).
-_ANN_INDEX_RE = re.compile(r"\bUSING\s+(ivfflat|hnsw)\b", re.IGNORECASE)
+_ANN_INDEX_METHODS = frozenset({"ivfflat", "hnsw"})
 
 
-def reject_unimplemented(sql: str, keys: frozenset[str]) -> None:
-    """Raise if *sql* asks for a capability an enabled surface does not implement."""
-    if "pgvector" in keys:
-        m = _ANN_INDEX_RE.search(sql)
-        if m:
+def reject_unimplemented(tree: exp.Expr, keys: frozenset[str]) -> None:
+    """Raise if the statement ``tree`` asks for a capability an enabled surface does not
+    implement: read on the index's USING access method."""
+    if "pgvector" not in keys:
+        return
+    for params in tree.find_all(exp.IndexParameters):
+        using = params.args.get("using")
+        method = using.name.lower() if using is not None else ""
+        if method in _ANN_INDEX_METHODS:
             raise ValueError(
-                f"pgvector surface does not create a {m.group(1).lower()} index; "
+                f"pgvector surface does not create a {method} index; "
                 "Provisa keeps the vector index on a table's replica. "
                 "Remove the USING clause (a plain index or none)."
             )
@@ -285,23 +287,23 @@ _MAPPERS = {
 }
 
 
-def rewrite_surface_operators(sql: str) -> str:
-    """Rewrite enabled-surface operators/functions to engine equivalents.
+def rewrite_surface_operators(statement: ClientStatement) -> ClientStatement:
+    """``statement`` with its enabled-surface operators/functions rewritten to engine equivalents,
+    read and written on its tree, read where it arrived (REQ-913): never parsed here.
 
-    Rejects loudly any request for an unimplemented capability. When no surface is
-    enabled, returns *sql* unchanged (passthrough).
+    Rejects loudly any request for an unimplemented capability. When no surface is enabled, or
+    the statement's text could not be read, returns ``statement`` itself (passthrough).
     """
     keys = enabled_surface_keys()
     if not keys:
-        return sql
-    reject_unimplemented(sql, keys)
+        return statement
+    tree = statement.tree()
+    if tree is None:
+        return statement  # the pipeline's own reading refuses it, as it refuses any
+    reject_unimplemented(tree, keys)
     mappers = [_MAPPERS[k] for k in keys if k in _MAPPERS]
     if not mappers:
-        return sql
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except SqlglotError:
-        return sql
+        return statement
 
     def _transform(node: exp.Expression) -> exp.Expression:
         for mapper in mappers:
@@ -310,4 +312,5 @@ def rewrite_surface_operators(sql: str) -> str:
                 return new
         return node
 
-    return tree.transform(_transform).sql(dialect="postgres")
+    # A copy: the statement's tree is shared by every step that reads it.
+    return statement.written(tree.transform(_transform))

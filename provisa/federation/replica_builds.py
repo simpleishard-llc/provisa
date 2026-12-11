@@ -131,7 +131,8 @@ async def _model_row(state: Any, key: ReplicaKey) -> tuple[Any, Any, list[Any]]:
         (
             t
             for t in await registered_tables(state)
-            if (t.source_id, t.schema_name, t.table_name) == key
+            # REQ-1921: a calling region's replica of a homed table is of the table its key names.
+            if (t.source_id, t.schema_name, t.table_name) == key[:3]
         ),
         None,
     )
@@ -169,7 +170,12 @@ def _prior_hash(state: Any, record: Any) -> str | None:
 async def build_replica(state: Any, key: ReplicaKey, progress: Progress) -> BuildOutcome:
     """Build the replica of the table ``key`` names, in the org and environment ``state``
     serves: read its source as the source allows, write the engine's store through its write
-    face, replace the replica atomically. Returns what the build did."""
+    face, replace the replica atomically. Returns what the build did. A calling region's replica
+    of a homed table is built governed for that region (``calling_region_build``, REQ-1921)."""
+    if replica_state.calling_region(key) is not None:
+        from provisa.federation.calling_region_build import build_for_calling_region
+
+        return await build_for_calling_region(state, key, progress)
     from provisa.events.app_wiring import build_adapter_loaders, build_keyed_adapter_loaders
     from provisa.events.land_lock import land_lock
     from provisa.events.nodes import source_node
@@ -483,6 +489,24 @@ def _next_refresh_at(state: Any) -> Any:
     return due
 
 
+def _kept_for_good(state: Any) -> Any:
+    """Whether the table a replica is built for never expires (REQ-2031): its reads move onto
+    its replica, and off its source for good, once its first build lands in this store
+    (``replica_state.mark_first_completion``). False for a table that left the model while it
+    was built: it has no route to move."""
+
+    async def kept(key: ReplicaKey) -> bool:
+        from provisa.federation.role_ttl import never_expires
+
+        try:
+            source, table, _sources = await _model_row(state, key)
+        except ReplicaTableGone:
+            return False
+        return never_expires(table, source)
+
+    return kept
+
+
 def _deferred_until(state: Any) -> Any:
     """When a build of a replica that stands in this store may run, when it may not run now: a
     load-protected table's refresh runs only while its off-peak window is open (REQ-1141).
@@ -551,6 +575,11 @@ async def run_build(state: Any, key: ReplicaKey, progress: Progress) -> BuildOut
     from provisa.events import queue
     from provisa.events.nodes import source_node
 
+    if replica_state.calling_region(key) is not None:
+        # REQ-1921: a calling region's replica of a homed table is a governed copy for that
+        # region, not the table: its build says nothing of the table's freshness and ripples
+        # to nothing that reads the table.
+        return await build_replica(state, key, progress)
     node = source_node(*key)
     try:
         outcome = await build_replica(state, key, progress)
@@ -620,6 +649,8 @@ async def group_of(state: Any, key: ReplicaKey) -> list[ReplicaKey] | None:
     of a group whose siblings are not declared or have no replica."""
     from provisa.federation.registry_view import registered_tables
 
+    if replica_state.calling_region(key) is not None:
+        return None  # REQ-1921: governed for its calling region, built on its own
     try:
         source, table, _sources = await _model_row(state, key)
     except ReplicaTableGone:
@@ -865,6 +896,7 @@ async def _land_units(
     from provisa.federation.change_group import TableChanges
     from provisa.federation.mail_units import METHOD, Part, ReplicaUnitJob
     from provisa.federation.replica_hot import _row_count
+    from provisa.federation.role_ttl import never_expires
 
     engine = state.federation_engine
     store = store_identity(state)
@@ -909,7 +941,7 @@ async def _land_units(
     async def first_write() -> None:
         now = datetime.now(UTC)
         async with state.tenant_db.acquire() as conn:
-            for key, (_src, _table, args, _address) in prepared.items():
+            for key, (src, table, args, _address) in prepared.items():
                 if first[key]:
                     await replica_state.record_partial(
                         conn,
@@ -918,6 +950,7 @@ async def _land_units(
                         now=now,
                         definition_hash=hashes[key],
                         built_columns=[[name, ir_type] for name, ir_type in args.columns],
+                        kept_for_good=never_expires(table, src),
                     )
 
     async def mailbox_done(done: int) -> None:
@@ -976,7 +1009,8 @@ async def _land_units(
         built[name] = BuildOutcome(
             # What the replica holds now, counted where it is read: a pass that applies a few
             # changes writes few rows, and the table's size is not that.
-            rows_copied=await _row_count(state, key),
+            # A group builds tables' own replicas: never a calling region's (``group_of``).
+            rows_copied=await _row_count(state, (key[0], key[1], key[2])),
             method=METHOD,
             # The pass's last parts may have landed after the last event posted for them: the
             # completion posts once more for a pass that wrote anything.
@@ -993,7 +1027,11 @@ async def _indexed_replica(state: Any, key: ReplicaKey) -> tuple[Any, Any, Any, 
     source, table, _sources = await _model_row(state, key)
     backend = state.federation_engine.engine.backend
     address = backend.replica_address(
-        state, source_id=source.id, schema_name=table.schema_name, table_name=table.table_name
+        state,
+        source_id=source.id,
+        schema_name=table.schema_name,
+        table_name=table.table_name,
+        for_region=replica_state.calling_region(key),  # REQ-1921: a calling region's own
     )
     return source, table, address, backend.replica_indexer(state, address=address)
 
@@ -1011,12 +1049,20 @@ async def plan_indexes(state: Any, key: ReplicaKey, landed_at: datetime) -> None
     args = resolve_landing_args(
         source, table, platform=state.federation_engine.engine.backend.dialect
     )
-    pk = list(args.pk_columns or ())
+    columns = args.columns
+    region = replica_state.calling_region(key)
+    if region is not None:
+        # REQ-1921: a calling region's replica holds the columns its rules serve it.
+        from provisa.federation.calling_region_build import rules_for
+
+        columns = rules_for(state, table, region, args.columns).columns
+    kept = {name for name, _ in columns}
+    pk = [c for c in args.pk_columns or () if c in kept]
     # The relationships are the model's (its store); the plan is this store's replica state.
     async with state.model_db.acquire() as conn:
         joins = await replica_indexes.join_columns(conn, key, pk)
     specs = replica_indexes.plan(
-        f"{address.schema}.{address.table}", [name for name, _ in args.columns], pk, joins
+        f"{address.schema}.{address.table}", [name for name, _ in columns], pk, joins
     )
     async with state.tenant_db.acquire() as conn:
         await replica_indexes.record_plan(conn, key, landed_at, specs)
@@ -1058,6 +1104,7 @@ def make_runner(state: Any, org_id: str, platform_url: str) -> ReplicaRunner:
         source_cap=_source_cap(state),
         permits=state.live_permit_store,
         next_refresh_at=_next_refresh_at(state),
+        kept_for_good=_kept_for_good(state),
         store=lambda: store_identity(state),
         retry=replica_state.retry_policy,
         housekeeping=lambda locks, org: drop_retired(state, locks, org),

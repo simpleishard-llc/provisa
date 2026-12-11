@@ -1028,8 +1028,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
         </div>
         <ViewDefinitionForm
           editing={editingViewDef}
-          tables={tables}
-          relationships={relationships}
           domainHints={domainHints}
           updateTable={updateTable}
           onContinue={startCreating}
@@ -1067,8 +1065,6 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
     ) : showViewForm && viewsOnly ? (
       <ViewDefinitionForm
         editing={null}
-        tables={tables}
-        relationships={relationships}
         domainHints={domainHints}
         updateTable={updateTable}
         onContinue={startCreating}
@@ -1651,7 +1647,11 @@ export function TablesPage({ viewsOnly = false }: { viewsOnly?: boolean } = {}) 
                                       productId}
                                   </Badge>
                                 ))}
-                                <TagControl objectType="table" tableId={t.id} />
+                                <TagControl
+                                  objectType="table"
+                                  tableId={t.id}
+                                  domainId={t.domainId}
+                                />
                               </Group>
                             </Table.Td>
                             <Table.Td style={{ color: "var(--text-muted)", fontSize: "0.85rem" }}>

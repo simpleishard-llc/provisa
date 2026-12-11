@@ -104,7 +104,8 @@ def _read(source_type: str, query: str) -> str:
     then each snapshot table read at its reference's recorded time."""
     from graphql import validate
 
-    from provisa.mv.time_travel import lift, read_snapshots
+    from tests.sql_text import lift
+    from tests.sql_text import read_snapshots
 
     schema, ctx = _snapshot_ctx(source_type)
     document = parse(query)

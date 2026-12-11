@@ -21,6 +21,7 @@
     "piiInherited": "此欄位是 PII，因為它表示 {{term}}。",
     "piiUnmarkTerm": "取消標記 {{term}}",
     "piiMoveColumn": "移動欄位…",
-    "piiOpenTerm": "開啟「{{term}}」"
+    "piiOpenTerm": "開啟「{{term}}」",
+    "technicalViaDomain": "透過其域 {{domain}} 為技術性"
   }
 }

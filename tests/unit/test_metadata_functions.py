@@ -29,7 +29,7 @@ from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.api._pg_catalog_views import CATALOG_VIEWS
 from provisa.api.app_loaders import _META_TABLES
 from provisa.pgwire.catalog import classify
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.security.rights import (
     META_CATALOG_ROW_SCOPES,
@@ -74,6 +74,7 @@ from provisa.transpiler.metadata_views import (
 )
 from provisa.transpiler.transpile import transpile
 from tests.rules import holds, mentions, rule_of
+from provisa.pgwire.client_statement import ClientStatement
 
 _VIEWS = ("table_details", "column_details", "table_keys")
 _FACTS = CatalogFacts("analyst", privileges=((16385, "SELECT"),))
@@ -640,7 +641,8 @@ def _relation_wheres(governed: str) -> dict[str, exp.Expression]:
 )
 def test_a_scope_survives_governance_on_an_aliased_read(view, column):
     """The predicate reaches the statement a role sends, on the alias it reads the view by."""
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     ctx = _meta_context(view)
     gov = build_governance_context(
@@ -662,7 +664,8 @@ def test_a_scope_survives_governance_on_an_aliased_read(view, column):
 
 def test_a_scope_is_qualified_on_a_join_of_two_views():
     """Unqualified, ``oid`` would be ambiguous on the join every client writes."""
-    from provisa.compiler.stage2 import apply_governance, build_governance_context
+    from provisa.compiler.stage2 import build_governance_context
+    from tests.sql_text import apply_governance
 
     ctx = _meta_context("catalog_pg_class", "catalog_pg_namespace")
     gov = build_governance_context(
@@ -778,7 +781,7 @@ def test_no_catalog_view_is_in_the_proto_or_a_cypher_label():
 )
 def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     with pytest.raises(MetadataFunctionRefused):
-        refuse_server_reads(sql)
+        refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 @pytest.mark.parametrize(
@@ -790,12 +793,12 @@ def test_the_admin_terminal_refuses_a_function_that_reads_the_server(sql):
     ],
 )
 def test_a_statement_that_only_holds_the_word_is_not_refused(sql):
-    refuse_server_reads(sql)
+    refuse_server_reads(sqlglot.parse_one(sql, read="postgres"))
 
 
 def test_no_form_calls_a_function_the_admin_terminal_refuses():
     for form in (*FORMS.values(), *RELATION_FORMS.values()):
-        refuse_server_reads(form.sql)
+        refuse_server_reads(sqlglot.parse_one(form.sql, read="postgres"))
 
 
 def test_every_function_with_a_form_reads_no_server():
@@ -819,7 +822,7 @@ def test_every_function_with_a_form_reads_no_server():
     ],
 )
 def test_a_visibility_function_is_the_catalogs(name):
-    assert classify(f"SELECT {name}(1)") == "INTERCEPT"
+    assert classify(ClientStatement(f"SELECT {name}(1)")) == "INTERCEPT"
     assert (name, 1) in FORMS
 
 
@@ -839,7 +842,7 @@ def test_a_visibility_function_is_the_catalogs(name):
     ],
 )
 def test_a_privilege_function_is_the_catalogs(call):
-    assert classify(f"SELECT {call}") == "INTERCEPT"
+    assert classify(ClientStatement(f"SELECT {call}")) == "INTERCEPT"
 
 
 @pytest.mark.parametrize(
@@ -852,7 +855,7 @@ def test_a_privilege_function_is_the_catalogs(call):
     ],
 )
 def test_a_cast_sends_no_statement_to_the_catalog(sql):
-    assert classify(sql) == "PASS_THROUGH"
+    assert classify(ClientStatement(sql)) == "PASS_THROUGH"
 
 
 def test_a_type_only_postgresql_has_is_what_the_engine_holds_it_as():

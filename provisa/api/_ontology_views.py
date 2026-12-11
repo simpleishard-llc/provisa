@@ -20,6 +20,7 @@ are from ``*_meta`` views. Dialect-neutral, as meta's are (provisa.api._meta_vie
 from __future__ import annotations
 
 from provisa.compiler.ontology_classes import DEFINITION_TABLES
+from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, EXCLUDING_TAG
 from provisa.sparql_query.vocabulary import OWL, RDF, RDFS, SKOS, xsd_of_sql
 
 
@@ -43,8 +44,11 @@ ONTOLOGY_BASE_TABLE: dict[str, str | None] = {
 
 #: REQ-1387: the edges grounding follows, as common table expressions every view that walks the
 #: term graph starts from, so grounding has one definition in SQL: ``in_service`` (the terms a
-#: chain passes through), ``rooted`` (in-service terms holding a column or a whole table) and
+#: chain passes through), ``rooted`` (in-service terms holding a column, a column value or a whole
+#: table) and
 #: ``conducting_edges`` (a, b, hop). Read after ``WITH RECURSIVE``; it ends with a comma.
+#: REQ-2281 rule 2: only confirmed edges conduct.
+#: REQ-2385: a value ref (glossary_term_value_refs) roots its term, as a column ref does.
 GROUNDING_EDGES_CTES = """in_service AS (
             SELECT id FROM glossary_terms
             WHERE retired = FALSE AND deprecated = FALSE AND deprecation_asserted = FALSE
@@ -53,7 +57,10 @@ GROUNDING_EDGES_CTES = """in_service AS (
             SELECT r.term_id AS id
             FROM (SELECT term_id FROM glossary_term_refs
                   UNION
-                  SELECT class_term_id FROM registered_tables WHERE class_term_id IS NOT NULL) r
+                  SELECT class_term_id FROM registered_tables WHERE class_term_id IS NOT NULL
+                  -- a value ref is data for its term, as a column ref is.
+                  UNION
+                  SELECT term_id FROM glossary_term_value_refs) r
             JOIN in_service s ON s.id = r.term_id
         ),
         -- Each conducting edge as (a, b): b is directly above a on a path down to data. A kind,
@@ -70,6 +77,8 @@ GROUNDING_EDGES_CTES = """in_service AS (
             JOIN in_service sb ON sb.id = e.to_term_id
             WHERE e.rel_type IN ('KIND_OF', 'PART_OF', 'VALID_VALUE_OF', 'SYNONYM_OF')
               AND e.from_term_id <> e.to_term_id
+              -- A proposed edge conducts nothing until a steward confirms it.
+              AND e.status = 'confirmed'
             UNION ALL
             SELECT e.to_term_id, e.from_term_id, 0
             FROM glossary_term_edges e
@@ -79,6 +88,28 @@ GROUNDING_EDGES_CTES = """in_service AS (
               AND e.from_term_id <> e.to_term_id
         ),
 """
+
+_BUILT_IN_TECHNICAL_SQL = ", ".join(f"'{d}'" for d in sorted(BUILT_IN_TECHNICAL_DOMAINS))
+
+
+def _technical_domain_sql(domain_id: str) -> str:
+    """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain ``domain_id`` is technical --
+    provisa.core.ontology_exclusion.technical_domains in SQL: built in, or tagged technical."""
+    return f"""({domain_id} IN ({_BUILT_IN_TECHNICAL_SQL})
+                OR EXISTS (SELECT 1 FROM tag_assignments xt
+                           WHERE xt.object_type = 'domain'
+                             AND xt.base_tag_id = '{EXCLUDING_TAG}'
+                             AND xt.domain_id = {domain_id}))"""
+
+
+def _in_ontology_sql(term_id: str) -> str:
+    """REQ-1375, REQ-2141 (amended 2026-12-08): the term ``term_id`` is not one the ontology leaves
+    out -- provisa.core.glossary.term_excluded_from_ontology in SQL: it has no domain, or one that
+    is not technical (_domains_ontology, the one rule for a term's domains)."""
+    return f"""(NOT EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id})
+                 OR EXISTS (SELECT 1 FROM _domains_ontology xd WHERE xd.term_id = {term_id}
+                            AND NOT {_technical_domain_sql("xd.domain_id")}))"""
+
 
 ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-1591: each term's domains by the one rule (provisa.core.repositories.glossary.
@@ -126,6 +157,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # retired and export_excluded are COLUMNS, never predicates — ontology is an internal surface and
     # withholding is the export's job; a view that filtered them would disagree with the admin
     # surface it mirrors.
+    # entity_kind: REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM).
     "_terms": f"""
         CREATE OR REPLACE VIEW _terms_ontology AS
         WITH RECURSIVE {GROUNDING_EDGES_CTES}        grounded AS (
@@ -147,7 +179,14 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         ),
         -- A class term grounded in several tables is a curation gap until same-entity
         -- relationships join them all -- every one reached from one of them (identity.py's
-        -- identity_gap_ids is the same rule).
+        -- identity_gap_ids is the same rule). A parameterized table (one with a parameter
+        -- column) is never joined one row to one row, so it is no part of the gap.
+        identity_tables AS (
+            SELECT id, class_term_id FROM registered_tables
+            WHERE class_term_id IS NOT NULL
+              AND id NOT IN (SELECT table_id FROM table_columns
+                             WHERE native_filter_type IS NOT NULL)
+        ),
         same_entity_edges AS (
             SELECT r.source_table_id AS a, r.target_table_id AS b
             FROM relationships r WHERE r.same_entity
@@ -156,13 +195,12 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
             FROM relationships r WHERE r.same_entity
         ),
         identity_reach (term_id, table_id) AS (
-            SELECT class_term_id, MIN(id) FROM registered_tables
-            WHERE class_term_id IS NOT NULL GROUP BY class_term_id
+            SELECT class_term_id, MIN(id) FROM identity_tables GROUP BY class_term_id
             UNION
             SELECT ir.term_id, se.b
             FROM identity_reach ir
             JOIN same_entity_edges se ON se.a = ir.table_id
-            JOIN registered_tables gt ON gt.class_term_id = ir.term_id AND gt.id = se.b
+            JOIN identity_tables gt ON gt.class_term_id = ir.term_id AND gt.id = se.b
         )
         SELECT t.id, t.name, t.definition, t.calculation_method,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
@@ -183,7 +221,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                     WHEN t.approved THEN 'approved'
                     ELSE 'draft' END AS status,
                t.status_reason, t.retire_on,
-               CASE WHEN (SELECT COUNT(*) FROM registered_tables r WHERE r.class_term_id = t.id)
+               CASE WHEN (SELECT COUNT(*) FROM identity_tables r WHERE r.class_term_id = t.id)
                          > (SELECT COUNT(*) FROM identity_reach ir WHERE ir.term_id = t.id)
                     THEN TRUE ELSE FALSE END AS identity_gap,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = t.id) AS term_domains,
@@ -192,7 +230,11 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
                CASE WHEN EXISTS (SELECT 1 FROM registered_tables r WHERE r.class_term_id = t.id)
                     THEN TRUE ELSE FALSE END AS is_class,
                CASE WHEN EXISTS (SELECT 1 FROM glossary_term_refs r WHERE r.term_id = t.id)
-                    THEN TRUE ELSE FALSE END AS is_property
+                    THEN TRUE ELSE FALSE END AS is_property,
+               -- The kind in the term's entity block (resolved or keyed); NULL for a term
+               -- that is no entity.
+               (SELECT e.kind FROM entities e
+                WHERE e.term_id = t.id AND NOT e.retired) AS entity_kind
         FROM glossary_terms t
     """,
     "_term_refs": """
@@ -205,16 +247,21 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         FROM glossary_term_refs r
         JOIN registered_tables rt ON rt.id = r.table_id
     """,
+    # REQ-2281 rule 2 (confirmed edges only) and rule 3 (alias appended last).
     "_term_edges": """
         CREATE OR REPLACE VIEW _term_edges_ontology AS
         SELECT e.id, e.from_term_id, e.to_term_id, e.rel_type,
                f.name AS from_term, t.name AS to_term,
                e.tenant_id,
                (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.from_term_id) AS from_term_domains,
-               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains
+               (SELECT MAX(x.term_domains) FROM _domains_ontology x WHERE x.term_id = e.to_term_id) AS to_term_domains,
+               -- Last, so CREATE OR REPLACE VIEW only appends a column.
+               e.alias
         FROM glossary_term_edges e
         JOIN glossary_terms f ON f.id = e.from_term_id
         JOIN glossary_terms t ON t.id = e.to_term_id
+        -- A proposed edge is in the model only once a steward confirms it.
+        WHERE e.status = 'confirmed'
     """,
     # user_id is the only identity data in the glossary set. It is exposed and governed by the
     # ordinary column visibility rule rather than omitted — a governance query that cannot name
@@ -228,14 +275,18 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
     # REQ-2163: the ontology stated as RDFS/OWL/SKOS, one triple a row, for SPARQL to lower its
     # RDFS/OWL/SKOS patterns to (SQL's alone: no GraphQL field, no Cypher label). A subject is a
     # term, named by its name (the answer writes its IRI); an object is a term, an IRI or a literal.
-    # A retired term states nothing. Class terms are owl:Class and Property terms owl:*Property; a
+    # A retired term states nothing, nor one the ontology leaves out (REQ-2141, amended
+    # 2026-12-08). Class terms are owl:Class and Property terms owl:*Property; a
     # kind-of edge from a Class is rdfs:subClassOf, from a Property rdfs:subPropertyOf. A
     # Property's rdfs:domain is the Class term of each table it binds a column of, and also (as
     # object_table_id, which SPARQL answers as the table's class IRI for the tables its role reads)
     # each such table's own class. It is an
     # owl:ObjectProperty when every column it binds is a many-to-one key to a table with a Class,
     # whose Class is then its rdfs:range; otherwise an owl:DatatypeProperty ranging over its
-    # columns' xsd types. Every term has its name as skos:prefLabel and its definition, when it
+    # columns' xsd types. A row of rdfs:domain or rdfs:range is one member of the property's one
+    # domain or range, so ?p rdfs:range ?r lists them; the RDF export states them as one union
+    # (an owl:unionOf class, or an rdfs:Datatype owl:unionOf for datatypes), never as several
+    # rdfs:range statements (provisa.sparql_query.rdf_export.range_triples). Every term has its name as skos:prefLabel and its definition, when it
     # has one, as skos:definition. REQ-1385: a term's IRI is built from its name; one an import
     # gave it (glossary_terms.iri) is stated equivalent to it.
     "_axioms": f"""
@@ -244,7 +295,8 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
             -- iri: the IRI an ontology import gave the term, stated equivalent below.
             SELECT o.id, o.name, o.definition, o.is_class, o.is_property, o.term_domains,
                    o.tenant_id, g.iri
-            FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id WHERE NOT o.retired
+            FROM _terms_ontology o JOIN glossary_terms g ON g.id = o.id
+            WHERE NOT o.retired AND {_in_ontology_sql("o.id")}
         ),
         bound AS (
             SELECT r.term_id, rt.class_term_id AS domain_term_id, tc.data_type,
@@ -333,7 +385,7 @@ ONTOLOGY_TABLE_VIEWS: dict[str, str] = {
         CREATE OR REPLACE VIEW _closure_ontology AS
         WITH RECURSIVE t AS (
             SELECT id, name, is_class, is_property, term_domains, tenant_id
-            FROM _terms_ontology WHERE NOT retired
+            FROM _terms_ontology o WHERE NOT retired AND {_in_ontology_sql("o.id")}
         ),
         kinds (predicate, sub_id, sup_id) AS (
             SELECT CASE WHEN f.is_class THEN '{RDFS}subClassOf' ELSE '{RDFS}subPropertyOf' END,

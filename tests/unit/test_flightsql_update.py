@@ -49,13 +49,14 @@ def served(monkeypatch):
         request.setdefault("role", "anonymous")
         return body()
 
-    async def _govern(sql, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
+    async def _govern(statement, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
+        sql = statement.text
         governed.append((sql, role_id))
         if sql.startswith("SELECT"):
             return QueryResult(rows=[(1,), (2,)], column_names=["n"])  # a registered function's
         return types.SimpleNamespace(sql=sql)
 
-    async def _describe(sql, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
+    async def _describe(statement, role_id, *, as_of=None):  # noqa: ARG001  # pgwire's signature
         return types.SimpleNamespace(shape=None, governed=None)  # a write has no result columns
 
     def _verify(plan):
@@ -127,7 +128,7 @@ def test_a_statement_answered_rows_counts_them(served):
 
 
 def test_a_refused_statement_is_the_callers_error(served, monkeypatch):
-    async def _refuse(sql, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
+    async def _refuse(statement, role_id, state, **kwargs):  # noqa: ARG001  # the pipeline's signature
         raise PermissionError("seller may not delete from sales.orders")
 
     monkeypatch.setattr("provisa.pgwire._pipeline.govern_batch_final_plan_with_fn", _refuse)

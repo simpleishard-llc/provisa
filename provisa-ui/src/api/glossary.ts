@@ -96,14 +96,36 @@ export interface GlossaryRef {
 export interface GlossaryEdge {
   term_id: number;
   rel_type: GlossaryRelType;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO edge's optional entity edge
+   * name, upper snake case: the Cypher relationship name and the entity map's label. */
+  alias?: string | null;
+  /** REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind until a
+   * steward confirms it; every edge a person states is confirmed. */
+  status?: GlossaryEdgeStatus;
   name: string;
   // REQ-1591: the related term's domains, which tell related terms of one name apart
   domains: string[];
 }
 
+export type GlossaryEdgeStatus = "proposed" | "confirmed" | "rejected";
+
+/** REQ-2281 rule 2: a proposal a steward rejected, read only on the term's rejected list.
+ * ``direction`` is the side this term is on: "out" when it is the edge's from term. */
+export interface GlossaryRejectedEdge extends GlossaryEdge {
+  direction: "out" | "in";
+}
+
 export interface GlossaryExpert {
   user_id: string;
   kind: GlossaryExpertKind;
+}
+
+/** One row of a term's uncovered counts (REQ-2281 rule 8). */
+export interface UncoveredWith {
+  term_id: number;
+  name: string;
+  count: number;
+  relationships: string[];
 }
 
 export interface GlossaryTermDetail extends GlossaryTermSummary {
@@ -112,6 +134,12 @@ export interface GlossaryTermDetail extends GlossaryTermSummary {
   command_refs: CommandColumnRef[];
   edges_out: GlossaryEdge[];
   edges_in: GlossaryEdge[];
+  /** REQ-2281 rule 8: per other term, the live count of table relationships between the two that
+   * no term edge covers, rolled up from narrower terms; ``relationships`` lists those whose tables
+   * the caller reads. */
+  uncovered: UncoveredWith[];
+  /** REQ-2281 rule 2: the rejected proposals either side of the term, to restore. */
+  edges_rejected: GlossaryRejectedEdge[];
   experts: GlossaryExpert[];
   // REQ-2145: the tags on the term (pii), which every column it holds carries.
   tags: { tag_id: string; reason: string | null }[];
@@ -435,18 +463,84 @@ export async function moveGlossaryRef(
   return (await res.json()) as { source_term_removed: boolean };
 }
 
+/** REQ-1387 (amended 2026-12-07, COVERAGE STATES): ground a described, uncovered column in a new
+ * draft Property term whose definition is the column's description, for a steward to confirm. */
+export async function draftTermFromDescription(body: {
+  table_id: number;
+  column_name: string;
+}): Promise<{ id: number; name: string }> {
+  const res = await fetch(`${API_BASE}/admin/glossary/refs/draft-from-description`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await mutationError(res, "draftTermFromDescription");
+  return (await res.json()) as { id: number; name: string };
+}
+
 export async function addGlossaryEdge(
   termId: number,
   toTermId: number,
   relType: GlossaryRelType,
+  alias: string | null = null,
 ): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
   });
   if (!res.ok) throw await mutationError(res, "addGlossaryEdge");
 }
+
+/** REQ-2281 rule 3 (amended 2026-12-03): the term edge types whose entity edges an alias names. */
+export const ALIASED_EDGE_TYPES: readonly GlossaryRelType[] = ["PART_OF", "RELATED_TO"];
+
+/** REQ-2281 rule 3: an edge alias is a Cypher relationship name, upper snake case. */
+export const EDGE_ALIAS = /^[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*$/;
+
+/** Name a PART_OF or RELATED_TO edge's entity edges, or with null serve them under its type. */
+export async function setGlossaryEdgeAlias(
+  termId: number,
+  toTermId: number,
+  relType: GlossaryRelType,
+  alias: string | null,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/alias`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType, alias }),
+  });
+  if (!res.ok) throw await mutationError(res, "setGlossaryEdgeAlias");
+}
+
+// REQ-2281 rule 2: one steward act on a term edge's status.
+async function moveGlossaryEdge(
+  act: "confirm" | "reject" | "restore",
+  op: string,
+  termId: number,
+  toTermId: number,
+  relType: GlossaryRelType,
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/edges/${act}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ to_term_id: toTermId, rel_type: relType }),
+  });
+  if (!res.ok) throw await mutationError(res, op);
+}
+
+/** REQ-2281 rule 2 (amended 2026-12-03): confirm a term edge a table relationship's kind
+ * proposed; its type stays as proposed. */
+export const confirmGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("confirm", "confirmGlossaryEdge", termId, toTermId, relType);
+
+/** REQ-2281 rule 2: reject a proposed term edge; it stays rejected and is never proposed again. */
+export const rejectGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("reject", "rejectGlossaryEdge", termId, toTermId, relType);
+
+/** REQ-2281 rule 2: restore a rejected term edge to a proposal. */
+export const restoreGlossaryEdge = (termId: number, toTermId: number, relType: GlossaryRelType) =>
+  moveGlossaryEdge("restore", "restoreGlossaryEdge", termId, toTermId, relType);
 
 // The relationship type is part of an edge's identity, so retyping is its own endpoint —
 // the server does the delete and the insert together rather than the UI doing both.
@@ -531,19 +625,80 @@ export type FindingKind =
   | "retirement_blocked"
   | "no_data"
   | "approved_not_grounded"
-  | "path_pending";
+  | "path_pending"
+  // REQ-2385: the ungrounded side of a binary antonym pair, suggested at the column's other value.
+  | "antonym_value"
+  // REQ-2385: a value ref whose column ref was dropped or moved.
+  | "orphaned_value_ref";
 
-export interface GlossaryFinding {
-  kind: FindingKind;
+/** REQ-2141: two of a class's tables to declare the same entity, each end by its key. */
+export interface SameEntityPair {
+  source: string;
+  source_table_id: number;
+  source_column: string;
+  target: string;
+  target_table_id: number;
+  target_column: string;
+}
+
+/** An unlinked_tables finding's params: its tables, and what joins them all -- the relationships
+ * joining two of them that are not the same entity, to mark so, and a pair for each group of
+ * tables those leave apart, to declare. */
+export type UnlinkedTablesParams = {
+  tables: string;
+  table_ids: string;
+  relationships: string[];
+  pairs: SameEntityPair[];
+};
+
+interface FindingOf<K extends FindingKind, P> {
+  kind: K;
   code: string;
   message: string;
-  params: Record<string, string>;
+  params: P;
 }
+
+/** A finding whose params are the words its message names. */
+export type PlainFinding = FindingOf<
+  Exclude<FindingKind, "unlinked_tables">,
+  Record<string, string>
+>;
+
+export type GlossaryFinding = PlainFinding | FindingOf<"unlinked_tables", UnlinkedTablesParams>;
 
 export interface TermFindings {
   term_id: number;
   term: string;
   findings: GlossaryFinding[];
+}
+
+/** REQ-2385: bind the term to one value of a table's column (a value ref). */
+export async function bindGlossaryTermValue(
+  termId: number,
+  body: { table_id: number; column_name: string; value: string },
+): Promise<void> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/values`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (!res.ok) throw await mutationError(res, "bindGlossaryTermValue");
+}
+
+/** REQ-2385: take the term off one value of a table's column. */
+export async function unbindGlossaryTermValue(
+  termId: number,
+  ref: { table_id: number; column_name: string; value: string },
+): Promise<void> {
+  const q = new URLSearchParams({
+    table_id: String(ref.table_id),
+    column_name: ref.column_name,
+    value: ref.value,
+  });
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/values?${q}`, {
+    method: "DELETE",
+  });
+  if (!res.ok) throw await mutationError(res, "unbindGlossaryTermValue");
 }
 
 export async function fetchGlossaryFindings(): Promise<TermFindings[]> {
@@ -648,8 +803,12 @@ export interface OntologyDrift {
   counts: { lost: number; gained: number; new: number } | null;
 }
 
-export async function fetchOntologyDrift(): Promise<OntologyDrift> {
-  const res = await fetch(`${API_BASE}/admin/glossary/drift`);
+// REQ-2259 (amended 2026-12-04): Context Health narrows the drift by the navbar's selection
+// (useViewDomains); null asks for no narrowing, as the Ontology quality report reads it.
+export async function fetchOntologyDrift(
+  domains: ReadonlySet<string> | null = null,
+): Promise<OntologyDrift> {
+  const res = await fetch(`${API_BASE}/admin/glossary/drift${selectedDomainsQuery(domains)}`);
   if (!res.ok) throw await mutationError(res, "fetchOntologyDrift");
   return res.json();
 }
@@ -668,13 +827,38 @@ export async function listTermTables(termId: number): Promise<GlossaryTermTable[
   return res.json();
 }
 
-export async function groundTermTable(termId: number, tableId: number): Promise<void> {
+/** REQ-2141 (amended 2026-12-05): whether a term can be a table's Class -- the table is keyed
+ * (declared or inferred) and every column the term holds is its key or a reference to it -- and
+ * the columns that block it: those the caller reads, and how many it does not. */
+export interface ClassTable {
+  table_id: number;
+  keyed: boolean;
+  groundable: boolean;
+  blocking: { table_id: number; column_name: string }[];
+  unread: number;
+}
+
+export async function listClassTables(termId: number): Promise<ClassTable[]> {
+  const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/class-tables`);
+  if (!res.ok) throw await mutationError(res, "listClassTables");
+  return res.json();
+}
+
+/** Ground a term in a table. ``release``: the term's columns that leave it with the grounding,
+ * held by no term (REQ-2141 amended 2026-12-07); a release that takes tags off columns is refused
+ * (TagLossRefused) until each lost tag is confirmed. */
+export async function groundTermTable(
+  termId: number,
+  tableId: number,
+  release: { table_id: number; column_name: string }[] = [],
+  resolve: TagLossResolution = {},
+): Promise<void> {
   const res = await fetch(`${API_BASE}/admin/glossary/terms/${termId}/tables`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ table_id: tableId }),
+    body: JSON.stringify({ table_id: tableId, release, ...resolve }),
   });
-  if (!res.ok) throw await mutationError(res, "groundTermTable");
+  if (!res.ok) throw await moveRefusal(res, "groundTermTable");
 }
 
 /** REQ-1159 (amended 2026-11-25): a command's output column, which a term is the meaning of. */

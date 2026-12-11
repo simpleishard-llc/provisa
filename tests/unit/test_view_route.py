@@ -27,10 +27,12 @@ import pytest
 import sqlglot
 from sqlglot import exp
 
+from tests.sql_text import entry_statement
 from provisa.compiler.directives import NO_CACHE_HINT
 from provisa.compiler.sql_gen import TableMeta
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _decision, _Source
 
@@ -86,7 +88,9 @@ def _state(*, kept: bool) -> SimpleNamespace:
     state.role_build_inputs = {"withdrawn_tables": []}
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.federation_engine = _Source(lambda sql, params: [])
     return state
 
@@ -117,7 +121,7 @@ async def _plan(monkeypatch, *, kept: bool):
         _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_decision("DIRECT"))
     ):
         return await _pipeline._govern_and_route_compiled(
-            'SELECT "id" FROM "sales"."order_totals"',
+            entry_statement('SELECT "id" FROM "sales"."order_totals"'),
             "analyst",
             state=state,
             cache_hint=NO_CACHE_HINT,

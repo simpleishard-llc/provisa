@@ -137,7 +137,10 @@ _TERM, _EITHER, _LITERAL = "term", "either", "literal"
 _AXIOM_OBJECTS = {
     f"{RDFS}subClassOf": _TERM,
     f"{RDFS}subPropertyOf": _TERM,
-    f"{RDFS}domain": _EITHER,  # a Class term, or a table class a term-bound column is of
+    # A Class term, or a table class a term-bound column is of: one row per member of the
+    # property's domain, so ?p rdfs:domain ?c lists its classes (REQ-2163, amended 2026-12-07:
+    # the RDF export states them as one owl:unionOf domain, provisa.sparql_query.rdf_export).
+    f"{RDFS}domain": _EITHER,
     f"{RDFS}range": _EITHER,
     f"{SKOS}prefLabel": _LITERAL,
     f"{SKOS}definition": _LITERAL,
@@ -803,7 +806,10 @@ def _negated_member(arg: Any) -> tuple[Any, bool]:
 
 def _path_expr(path: Any, vocab: Vocabulary) -> PathExpr:
     if isinstance(path, URIRef):
-        return EdgeStep(_edge_type(str(path), vocab))
+        # REQ-2163 (amended 2026-12-09): an object property's term is the edge of every
+        # relationship its key columns join on, any one of them a step.
+        steps = tuple(EdgeStep(t) for t in _edge_types(str(path), vocab))
+        return steps[0] if len(steps) == 1 else AltPath(steps)
     if isinstance(path, InvPath):
         return _inverse(_path_expr(path.arg, vocab))
     if isinstance(path, SequencePath):
@@ -819,18 +825,22 @@ def _path_expr(path: Any, vocab: Vocabulary) -> PathExpr:
         for inverse in (False, True):
             iris = [str(iri) for iri, inv in members if inv == inverse]
             if iris:
-                names = tuple(_edge_type(iri, vocab) for iri in iris if iri in vocab.edges)
+                names = tuple(
+                    t for iri in iris if iri in vocab.edges for t in _edge_types(iri, vocab)
+                )
                 sets.append(NegatedEdges(names, inverse=inverse))
         # !(a|^b) is either: an edge forward that is not a, or one backward that is not b.
         return sets[0] if len(sets) == 1 else AltPath(tuple(sets))
     raise SparqlRefused(f"The property path {path} is not supported")
 
 
-def _edge_type(iri: str, vocab: Vocabulary) -> str:
+def _edge_types(iri: str, vocab: Vocabulary) -> list[str]:
+    """The relationship types the edge predicate ``iri`` reads: one for a relationship's own,
+    one per relationship for an object property's term (REQ-2163, amended 2026-12-09)."""
     edges = vocab.edges.get(iri)
     if not edges:
         raise SparqlRefused(f"<{iri}> is no edge predicate, and a property path walks edges")
-    return edges[0].rel_type
+    return list(dict.fromkeys(ep.rel_type for ep in edges))
 
 
 def _inverse(path: PathExpr) -> PathExpr:
@@ -845,22 +855,30 @@ def _inverse(path: PathExpr) -> PathExpr:
     return RepeatPath(_inverse(path.body), path.min, path.max)
 
 
-def _ends(path: PathExpr, vocab: Vocabulary) -> tuple[set[str], set[str]]:
+def _ends(path: PathExpr, vocab: Vocabulary, lm: Any) -> tuple[set[str], set[str]]:
     """The labels a path can start and end at."""
     if isinstance(path, EdgeStep | NegatedEdges):
         every = [ep for eps in vocab.edges.values() for ep in eps]
         if isinstance(path, EdgeStep):
             eps = [ep for ep in every if ep.rel_type == path.rel_type]
         else:
-            eps = [ep for ep in every if ep.rel_type not in path.rel_types]
+            # REQ-2376: every type but some is a wildcard -- each edge's ends within the domains
+            # the domain filter selects (path_expr reads the same relationships).
+            eps = [
+                ep
+                for ep in every
+                if ep.rel_type not in path.rel_types
+                and lm.wildcard_reaches(ep.source)
+                and lm.wildcard_reaches(ep.target)
+            ]
         starts, ends = {ep.source for ep in eps}, {ep.target for ep in eps}
         return (ends, starts) if path.inverse else (starts, ends)
     if isinstance(path, SeqPath):
-        return _ends(path.parts[0], vocab)[0], _ends(path.parts[-1], vocab)[1]
+        return _ends(path.parts[0], vocab, lm)[0], _ends(path.parts[-1], vocab, lm)[1]
     if isinstance(path, AltPath):
-        pairs = [_ends(o, vocab) for o in path.options]
+        pairs = [_ends(o, vocab, lm) for o in path.options]
         return set().union(*(a for a, _ in pairs)), set().union(*(b for _, b in pairs))
-    starts, ends = _ends(path.body, vocab)
+    starts, ends = _ends(path.body, vocab, lm)
     if path.min == 0:
         return starts | ends, starts | ends
     return starts, ends
@@ -960,7 +978,7 @@ class _Lowering:
             sv = self._subject_node(s, named, keys)
             if isinstance(p, Path):
                 path = _path_expr(p, self.vocab)
-                starts, ends = _ends(path, self.vocab)
+                starts, ends = _ends(path, self.vocab, self._lm)
                 allow(sv, starts)
                 allow(self._subject_node(o, named, keys), ends)
                 continue
@@ -1000,8 +1018,13 @@ class _Lowering:
             allow(var, labels)
         graphs = self._graphs_of(group, named, keys)
         # A subject nothing constrains names no class, so it is no request for one whose subjects
-        # the role cannot name.
-        everything = {label for label in self.vocab.classes_of if self._node(label).key_readable}
+        # the role cannot name. REQ-2376: nor is it a reference to any -- an unbound predicate or
+        # class is a wildcard, reaching only the domains the domain filter selects.
+        everything = {
+            label
+            for label in self.vocab.classes_of
+            if self._node(label).key_readable and self._lm.wildcard_reaches(label)
+        }
         # REQ-2135 (amended 2026-11-23): a node of a named graph is a session node of it; a node
         # of the default graph is a model row or a session node of no named graph.
         session_labels = session.labels if session is not None else frozenset()
@@ -1131,8 +1154,15 @@ class _Lowering:
                         conditions.append(Literal(False, "boolean"))  # it did not match
                 continue
             if iri in self.vocab.edges:
-                rel_type = self.vocab.edges[iri][0].rel_type
-                edges.append((sv, RelPattern(None, [rel_type], None, None, "right"), node(o)))
+                ov = node(o)
+                # The relationship joining the two labels as assigned (_holds): an object
+                # property's term is the edge of several (REQ-2163, amended 2026-12-09).
+                rel_type = next(
+                    ep.rel_type
+                    for ep in self.vocab.edges[iri]
+                    if ep.source == labels[sv] and ep.target == labels[ov]
+                )
+                edges.append((sv, RelPattern(None, [rel_type], None, None, "right"), ov))
                 continue
             cp = self._column(iri, labels[sv])
             value = self._value_of(sv, labels[sv], cp.prop, iri, unwinds)
@@ -1391,10 +1421,13 @@ class _Lowering:
         if value_only:
             return out
         out[:0] = [(Predicate(RDF_TYPE, constant=c), None) for c in self.vocab.classes_of[label]]
+        # REQ-2376: the edge a variable predicate stands for is a hop no predicate names -- its
+        # target within the domains the domain filter selects. An object a class or predicate
+        # names (``object_label``, above) is governed by the role alone.
         out += [
             (Predicate(iri, rel_type=ep.rel_type), ep.target)
             for iri, ep in self.vocab.edges_of.get(label, [])
-            if self._node(ep.target).key_readable
+            if self._node(ep.target).key_readable and self._lm.wildcard_reaches(ep.target)
         ]
         return out
 

@@ -25,8 +25,10 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+import sqlglot
 
 from provisa.api import search_commands
+from provisa.api.errors import ApiError
 from provisa.api.flight.catalog import CatalogColumn, CatalogTable
 from provisa.api.mcp import chat as chat_mod
 from provisa.api.mcp import tools
@@ -144,13 +146,13 @@ async def test_no_selection_lists_every_schema_the_role_reaches():
 
 async def test_a_selection_never_lists_tables_outside_it():
     state = _state(["*"])
-    with pytest.raises(ValueError, match="Unknown schema"):
+    with pytest.raises(ApiError, match="Domain .* not found"):
         await _tool(state, "list_tables", {"schema": "crm"}, ["sales"])
 
 
 async def test_a_selection_never_describes_a_table_outside_it():
     state = _state(["*"])
-    with pytest.raises(ValueError, match="Table not found"):
+    with pytest.raises(ApiError, match="Table .* not found"):
         await _tool(state, "describe_table", {"schema": "crm", "table": "customers"}, ["sales"])
 
 
@@ -167,7 +169,7 @@ async def test_a_described_table_names_no_key_into_a_domain_outside_the_selectio
 async def test_a_selection_never_names_fields_of_a_table_outside_it():
     state = _state(["*"])
     for name in ("graphql_field_names", "cypher_field_names"):
-        with pytest.raises(ValueError, match="Table not found"):
+        with pytest.raises(ApiError, match="Table .* not found"):
             await _tool(state, name, {"schema": "crm", "table": "customers"}, ["sales"])
 
 
@@ -240,6 +242,7 @@ async def test_the_compiled_pipeline_refuses_a_table_outside_the_selection():
                 ctx=None,
                 gov_ctx=None,
                 governed_sql="SELECT 1",
+                governed_tree=sqlglot.parse_one("SELECT 1", read="postgres"),  # REQ-913
                 compiled_tree=None,
                 table_ids=(2,),
                 views_read=(),
@@ -274,7 +277,7 @@ async def test_run_sql_in_a_chat_runs_within_the_selection(monkeypatch):
     assert selected_domains.current() is None  # unbound once the call returns
 
 
-async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
+async def test_a_selection_lists_only_metrics_within_it():
     state = _state(["*"])
     metric = SimpleNamespace(
         name="revenue",
@@ -285,15 +288,48 @@ async def test_a_selection_lists_only_metrics_within_it(monkeypatch):
         expression="SUM(customers.id)",
         visible_to=["analyst"],
     )
-    state.config.metrics = [metric]
-    monkeypatch.setattr(
-        "provisa.compiler.metric_expand.metric_reference_tables", lambda _n, _e: ["customers"]
-    )
+    state.metrics = {metric.name: metric}  # the registry the build publishes
+    # The tables and relationships the build publishes: a listed metric's dimensions (REQ-1319).
+    state.tables = [
+        {
+            "id": 1,
+            "table_name": "orders",
+            "columns": [{"column_name": "id", "is_primary_key": True}],
+        },
+        {"id": 2, "table_name": "customers", "columns": []},
+    ]
+    state.relationships = []
+    state.contexts["analyst"].physical_to_sql = {}
     from provisa.api.metric_commands import list_metrics
 
     with selected_domains.within(frozenset({"sales"})):
         assert await list_metrics({}, state, "analyst") == []
     assert [m["name"] for m in await list_metrics({}, state, "analyst")] == ["revenue"]
+
+
+async def test_a_selection_resolves_metric_references_the_role_cannot_see():
+    state = _state(["*"])
+
+    def _metric(name: str, expression: str, visible_to: list[str]) -> SimpleNamespace:
+        return SimpleNamespace(
+            name=name,
+            description="",
+            ai_context="",
+            datatype="decimal",
+            from_fact=None,
+            expression=expression,
+            visible_to=visible_to,
+        )
+
+    hidden = _metric("hidden_total", "SUM(customers.id)", ["steward"])
+    ratio = _metric("ratio", "metric('hidden_total') * 2", ["analyst"])
+    # The registry the build publishes holds both; the role sees only the ratio.
+    state.metrics = {hidden.name: hidden, ratio.name: ratio}
+    from provisa.api.metric_commands import visible_metrics
+
+    with selected_domains.within(frozenset({"sales"})):
+        assert visible_metrics(state, "analyst") == []
+    assert visible_metrics(state, "analyst") == [ratio]
 
 
 # -- the chat request ---------------------------------------------------------------------------

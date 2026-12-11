@@ -132,3 +132,30 @@ def test_no_relationship_makes_breed_name_a_key_of_pets_or_assignments(path):
     assert not keyed & {("pets", "breed_name"), ("assignments", "breed_name")}, (
         f"{path}: breed_name is a replica key of {sorted(keyed)}"
     )
+
+
+@pytest.mark.parametrize("path", _CONFIGS)
+def test_a_seeded_relationship_the_config_also_declares_states_what_the_config_states(path):
+    """The boot seed upserts its rows after the config has loaded, so a seed row with a config
+    relationship's id replaces it. The seed stated no alias for ``shelter-assignments-to-employees``
+    while both demo configs name it ASSIGNMENT_EMPLOYEE, so once /ready waited for the seed, every
+    Cypher read of ``[:ASSIGNMENT_EMPLOYEE]`` was refused as an unknown relationship type."""
+    from provisa.api.app_startup import _DEMO_GRAPHQL_RELATIONSHIPS
+
+    declared = {r["id"]: r for r in yaml.safe_load(Path(path).read_text())["relationships"]}
+    compared = 0
+    for rel_id, src, tgt, src_col, tgt_col, cardinality, alias, kind in _DEMO_GRAPHQL_RELATIONSHIPS:
+        if rel_id not in declared:
+            continue
+        compared += 1
+        cfg = declared[rel_id]
+        assert (src, tgt, src_col, tgt_col, cardinality, alias, kind) == (
+            cfg["source_table_id"],
+            cfg["target_table_id"],
+            cfg["source_column"],
+            cfg["target_column"],
+            cfg["cardinality"],
+            cfg.get("alias"),
+            cfg["relation_kind"],
+        ), f"{path}: the seed's {rel_id} differs from the config's"
+    assert compared, f"{path}: no seeded relationship is also declared by the config"

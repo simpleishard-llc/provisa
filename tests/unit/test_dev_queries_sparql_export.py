@@ -65,7 +65,14 @@ async def _export(ctx, query: str) -> list[tuple]:
         sparql, why = await dev_queries._compile_sparql_for_result(
             cypher, error, ctx, state, "org_admin"
         )
-        out.append((make_semantic_sql(root.sql, ctx), root.params, sparql, why))
+        out.append(
+            (
+                make_semantic_sql(root.statement_tree.copy(), ctx).sql(dialect="postgres"),
+                root.params,
+                sparql,
+                why,
+            )
+        )
     return out
 
 
@@ -73,7 +80,7 @@ def _sparql_rows(con, ctx, lm, vocab, sparql: str) -> list[tuple]:
     compiled = compile_sparql(sparql, vocab, lm)
     sql, _, graph_vars = cypher_to_sql(compiled.ast, lm, {})
     sql = apply_graph_rewrites(sql, graph_vars, lm)
-    semantic = make_semantic_sql(sql.sql(dialect="postgres"), ctx)
+    semantic = make_semantic_sql(sql, ctx).sql(dialect="postgres")
     cur = con.execute(sqlglot.transpile(semantic, read="postgres", write="duckdb")[0])
     names = [d[0] for d in cur.description]
     rows = assemble_rows(take_cut([dict(zip(names, r)) for r in cur.fetchall()], []), graph_vars)

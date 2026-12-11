@@ -12,17 +12,44 @@
 // names its chip and its fix. A term with any finding is To review; a plain draft is not one.
 
 import type { ComboboxData } from "@mantine/core";
-import type { GlossaryTermSummary } from "../../api/glossary";
+import type { TFunction } from "i18next";
+import {
+  bindGlossaryTermValue,
+  unbindGlossaryTermValue,
+  type GlossaryTermSummary,
+  type PlainFinding,
+  type UnlinkedTablesParams,
+} from "../../api/glossary";
+import { detailHref } from "../list/useDetailParam";
+import { sameEntityAddHref } from "../relationships/relationship-types";
+import type { FindingFix } from "../lifecycle/ToReview";
 
 export const toReview = (term: Pick<GlossaryTermSummary, "findings">): boolean => term.findings > 0;
 
-/** The table names in an unlinked_tables finding's ``tables`` (``source.schema.table, …``): what
- * the Relationships page's search finds them by. */
-export const tableNames = (tables: string): string =>
-  tables
-    .split(", ")
-    .map((t) => t.slice(t.lastIndexOf(".") + 1))
-    .join(" ");
+/** REQ-2141: an unlinked_tables finding's fixes, one per relationship that joins its tables as the
+ * same entity: each relationship joining two of them that is not, opened in edit to mark it so, and
+ * each pair of tables those leave apart, opened in + Relationship filled to declare it. */
+export function unlinkedTablesFixes(
+  params: UnlinkedTablesParams,
+  navigate: (to: string) => void,
+  t: TFunction,
+): FindingFix[] {
+  return [
+    ...params.relationships.map((id) => ({
+      label: t("glossaryTab.findingFix_mark_same_entity", { relationship: id }),
+      run: () => navigate(detailHref("relationships", id, undefined, { edit: "1" })),
+      testId: `glossary-finding-fix-mark-${id}`,
+    })),
+    ...params.pairs.map((pair) => ({
+      label: t("glossaryTab.findingFix_declare_same_entity", {
+        source: pair.source,
+        target: pair.target,
+      }),
+      run: () => navigate(sameEntityAddHref(pair)),
+      testId: `glossary-finding-fix-declare-${pair.source_table_id}-${pair.target_table_id}`,
+    })),
+  ];
+}
 
 /** The domains the steward is working in (the navbar's selection, where one is made) that the options offer. */
 export function defaultFindDomains(
@@ -33,4 +60,28 @@ export function defaultFindDomains(
   return [...viewDomains].filter((d) =>
     options.some((o) => (typeof o === "string" ? o : "value" in o && o.value) === d),
   );
+}
+
+/** REQ-2385: a value finding's fix. Accepting an antonym_value suggestion writes the ordinary
+ * value ref; an orphaned_value_ref is unbound. ``act`` runs it and reads the term again. */
+export function valueFindingFix(
+  f: PlainFinding,
+  termId: number,
+  act: (fn: () => Promise<void>) => Promise<void>,
+  t: TFunction,
+): FindingFix {
+  const ref = {
+    table_id: Number(f.params.table_id),
+    column_name: f.params.column_name,
+    value: f.params.value,
+  };
+  const accept = f.kind === "antonym_value";
+  return {
+    label: t(`glossaryTab.findingFix_${f.kind}`, { value: ref.value }),
+    run: () =>
+      void act(() =>
+        accept ? bindGlossaryTermValue(termId, ref) : unbindGlossaryTermValue(termId, ref),
+      ),
+    testId: accept ? "glossary-finding-fix-bind-value" : "glossary-finding-fix-unbind-value",
+  };
 }

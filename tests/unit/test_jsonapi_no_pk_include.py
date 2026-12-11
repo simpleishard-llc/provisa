@@ -29,6 +29,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from tests.sql_text import entry_parts
 from provisa.compiler import naming as _naming
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
@@ -189,9 +190,8 @@ def client(monkeypatch, answer):
     state.source_dialects = {"shelter-sqlite": "sqlite"}
 
     async def _fake_govern(
-        sql,
+        statement,
         role_id,
-        exec_params=None,
         state=None,
         deliver=None,
         buffered=False,
@@ -200,6 +200,7 @@ def client(monkeypatch, answer):
         serve_cached,
         sdl_joins,
     ):
+        sql, exec_params = entry_parts(statement)
         answer.setdefault("statements", []).append((sql, exec_params))
         return SimpleNamespace(_is_count="COUNT(*)" in sql)
 

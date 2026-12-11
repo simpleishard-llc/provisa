@@ -39,6 +39,8 @@ from tests.integration.test_pg_engine_landing_never_writes_source_e2e import (
     _SourceAndEngine,
 )
 
+from tests import source_login
+
 pytestmark = [pytest.mark.integration]
 
 pytest.importorskip("duckdb")
@@ -131,7 +133,7 @@ def _read(srv) -> httpx.Response:
 #: reference in the form a save left before credentials were kept as typed, its secret still in
 #: the vault. To the resolver the last two are the same thing: a reference in a field.
 _PASSWORD_FIELDS = [
-    pytest.param("provisa", None, id="a-value"),
+    pytest.param(source_login.password(), None, id="a-value"),
     pytest.param("${secret:my_shop_password}", "my_shop_password", id="the-operators-own-secret"),
     pytest.param("${secret:source_src_password}", "source_src_password", id="saved-the-former-way"),
 ]
@@ -169,11 +171,11 @@ def test_a_source_created_through_the_admin_api_is_replicated_and_read(
         try:
             srv.start()
             if secret is not None:
-                _create_secret(srv, secret, "provisa")
+                _create_secret(srv, secret, source_login.password())
             _admin(
                 srv,
                 'createSource(input: {id: "src", type: "postgresql", host: "127.0.0.1", '
-                f'port: {pg.source_port}, database: "shop", username: "provisa", '
+                f'port: {pg.source_port}, database: "shop", username: "{source_login.USER}", '
                 f'password: "{typed}"}})',
             )
             # Saving the source put nothing in the vault and took nothing out of it.

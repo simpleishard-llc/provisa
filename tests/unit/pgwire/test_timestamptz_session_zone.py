@@ -153,11 +153,11 @@ def served(seen_formats: list[Any]) -> Iterator[None]:
     state.multitenancy = False
     state.admin_db = None
 
-    async def pipeline(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def pipeline(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
         seen_formats.append(wire_formats)
         return EngineResult(rows=list(_ROWS), column_names=["c"], column_types=["timestamptz"])
 
-    async def describe(sql, role_id, *, as_of=None):
+    async def describe(statement, role_id, *, as_of=None):
         from provisa.pgwire._pipeline import _Described
 
         return _Described([("c", "timestamptz")], None)

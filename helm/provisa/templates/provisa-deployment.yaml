@@ -78,6 +78,52 @@ spec:
                 -c "SELECT 1" > /dev/null 2>&1; do
                 echo "waiting for postgres..."; sleep 3
               done
+        # REQ-2387: the source login (provisa_source) the PostgreSQL sources sign in as, applied at
+        # every start as the control-plane login: the chart's copy of db/source_login.sql, with the
+        # schemas the chart's init.sql makes for the sources (public, analytics). Its password is
+        # the operator's Secret's source-pg-password; a Secret without that key stops the pod
+        # (CreateContainerConfigError naming the key), and a failing statement fails this container.
+        - name: source-login
+          image: pgvector/pgvector:pg16-trixie
+          securityContext:
+            allowPrivilegeEscalation: false
+            runAsNonRoot: true
+            runAsUser: 999
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PGPASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provisa.credentialsSecret" . }}
+                  key: pg-password
+            - name: PROVISA_SOURCE_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provisa.credentialsSecret" . }}
+                  key: source-pg-password
+          command:
+            - psql
+            - -X
+            - -q
+            - -v
+            - ON_ERROR_STOP=1
+            - -v
+            - source_schemas=public,analytics
+            - -h
+            - {{ .Release.Name }}-postgresql
+            - -p
+            - "{{ .Values.postgresql.port }}"
+            - -U
+            - {{ .Values.postgresql.username }}
+            - -d
+            - {{ .Values.postgresql.database }}
+            - -f
+            - /source-login/source_login.sql
+          volumeMounts:
+            - name: source-login
+              mountPath: /source-login
+              readOnly: true
       containers:
         - name: provisa
           image: "{{ .Values.provisa.image.repository }}:{{ .Values.provisa.image.tag }}"
@@ -125,6 +171,13 @@ spec:
                 secretKeyRef:
                   name: {{ include "provisa.credentialsSecret" . }}
                   key: pg-password
+            # REQ-2387: the source login's password, which the sales-pg and analytics-pg sources
+            # sign in with (provisa-configmap.yaml).
+            - name: PROVISA_SOURCE_PG_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "provisa.credentialsSecret" . }}
+                  key: source-pg-password
             # REQ-1494: the deployment's fake key, which the platform stores as its own at its first
             # start and the engine reads from the same Secret.
             - name: PROVISA_FAKE_KEY
@@ -343,6 +396,9 @@ spec:
         - name: config
           configMap:
             name: {{ .Release.Name }}-config
+        - name: source-login
+          configMap:
+            name: {{ .Release.Name }}-source-login
         {{- if .Values.provisa.folderEncryption.enabled }}
         - name: fuse
           hostPath:

@@ -17,24 +17,27 @@
   detected on (an accepted decision).
 * ``GET /admin/context/tags/lost`` -- the tag losses confirmed this period (REQ-2145), for Context
   Health's Tags lost card.
+* ``GET /admin/context/coverage`` -- the ontology coverage of the non-technical columns in four
+  states (REQ-1387, COVERAGE STATES), for Context Health's Coverage card.
 
 All are gated on ``glossary_read``. Only the tables and columns the caller reads are named
 (:func:`provisa.api.admin.read_rights.reader_for_request`, REQ-2152); one it does not is counted
 and never named. Editing stays where it is: the tags in Admin, the decisions in the table editor.
 """
 
-# Requirements: REQ-2259
+# Requirements: REQ-2259, REQ-1387
 
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Annotated, Any, cast
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from sqlalchemy import func, select
 
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin._platform_guard import _require_right
+from provisa.api.admin.view_domains import in_view, selection
 from provisa.security.rights import Capability
 
 if TYPE_CHECKING:
@@ -243,10 +246,13 @@ def awaiting_by_table(
 
 
 @router.get("/classification/awaiting")
-async def classification_awaiting(request: Request) -> dict:
+async def classification_awaiting(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
     """REQ-2259 (Context Health): the detections of each table's latest measured profile run that
     no one has accepted or rejected, counted per table the caller reads; a detection on a column
-    it does not read is counted, never named. A table never profiled has no detections."""
+    it does not read is counted, never named. A table never profiled has no detections. Amended
+    2026-12-04: only the tables of the navbar's selected ``domains``."""
     _require_glossary_read(request)
     require_active_org_id(request)
     from sqlalchemy import text
@@ -262,6 +268,7 @@ async def classification_awaiting(request: Request) -> dict:
     )
 
     reader = reader_for_request(request)
+    selected = selection(domains)
     pool = await _pool()
     suggested: list[dict] = []
     async with pool.acquire() as conn:
@@ -270,11 +277,12 @@ async def classification_awaiting(request: Request) -> dict:
             r.id: r
             for r in (
                 await _conn.execute_core(
-                    select(rt.c.id, rt.c.source_id, rt.c.schema_name, rt.c.table_name).where(
-                        rt.c.retired.is_(False)
-                    )
+                    select(
+                        rt.c.id, rt.c.source_id, rt.c.schema_name, rt.c.table_name, rt.c.domain_id
+                    ).where(rt.c.retired.is_(False))
                 )
             ).fetchall()
+            if in_view(selected, {r.domain_id})
         }
         # The result relations that exist: a table a profiler has not run on has none.
         relations = (
@@ -359,17 +367,20 @@ def losses_this_period(
 
 
 @router.get("/tags/lost")
-async def tags_lost(request: Request) -> dict:
+async def tags_lost(request: Request, domains: Annotated[list[str] | None, Query()] = None) -> dict:
     """REQ-2259 (Context Health), REQ-2145: the tag losses confirmed this period -- since the
     period the grounding drift is measured from (:func:`provisa.core.term_drift.period_cutoff`)
     -- newest first. A loss on a column the caller reads is named; one on a column it does not is
-    counted in ``hidden``, never named. ``count`` is both."""
+    counted in ``hidden``, never named. ``count`` is both. Amended 2026-12-04: only the losses on
+    tables of the navbar's selected ``domains``; a loss whose table is gone has no domain to be
+    selected by, so it is counted only with no narrowing."""
     _require_glossary_read(request)
     require_active_org_id(request)
     from datetime import UTC, datetime
 
     from provisa.api.admin.read_rights import reader_for_request
     from provisa.core.schema_org import glossary_tag_losses as gtl
+    from provisa.core.schema_org import registered_tables as rt
     from provisa.core.term_drift import period_cutoff
 
     reader = reader_for_request(request)
@@ -387,15 +398,90 @@ async def tags_lost(request: Request) -> dict:
                     gtl.c.term_name,
                     gtl.c.confirmed_by,
                     gtl.c.confirmed_at,
+                    rt.c.domain_id,
                 )
+                .select_from(gtl.outerjoin(rt, rt.c.id == gtl.c.table_id))
                 .where(gtl.c.confirmed_at >= cutoff)
                 .order_by(gtl.c.confirmed_at.desc(), gtl.c.id.desc())
             )
         ).fetchall()
-    named, hidden = losses_this_period([dict(r._mapping) for r in rows], reader.column)
+    selected = selection(domains)
+    viewed = [
+        dict(r._mapping)
+        for r in rows
+        if selected is None or (r.domain_id is not None and in_view(selected, {r.domain_id}))
+    ]
+    named, hidden = losses_this_period(viewed, reader.column)
     return {
         "cutoff": cutoff.isoformat(),
         "count": len(named) + hidden,
         "losses": named,
+        "hidden": hidden,
+    }
+
+
+def uncovered_named(
+    rows: "Iterable[Any]", readable: ColumnReadable
+) -> tuple[list[dict], int]:  # REQ-1387
+    """The uncovered columns of ``rows`` (provisa.core.column_coverage.ColumnCoverage) the caller
+    reads, named, and the number it does not, counted."""
+    named: list[dict] = []
+    hidden = 0
+    for r in rows:
+        if r.state != "uncovered":
+            continue
+        if not readable(r.table_id, r.column):
+            hidden += 1
+            continue
+        named.append(
+            {
+                "tableId": r.table_id,
+                "tableRef": r.table_ref,
+                "column": r.column,
+                "described": r.described,
+            }
+        )
+    return named, hidden
+
+
+#: The operator's coverage target (provisa.core.settings_catalog).
+COVERAGE_TARGET = "context_health.coverage_target"
+
+
+@router.get("/coverage")
+async def column_coverage_in_context(
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+) -> dict:
+    """REQ-1387 (amended 2026-12-07, COVERAGE STATES): the four coverage counts of the
+    non-technical columns of tables of the navbar's selected ``domains`` -- covered, provisional,
+    not modeled, and uncovered described and undescribed -- the coverage percentage (covered and
+    provisional over the columns that are not not-modeled; null when there is none), the
+    operator's target (null unless set), and the uncovered columns: named where the caller reads
+    them, the rest counted in ``hidden``."""
+    _require_glossary_read(request)
+    require_active_org_id(request)
+    from provisa.api.admin.read_rights import reader_for_request
+    from provisa.core import settings_registry
+    from provisa.core.column_coverage import column_coverage, tally
+
+    reader = reader_for_request(request)
+    selected = selection(domains)
+    pool = await _pool()
+    async with pool.acquire() as conn:
+        rows = await column_coverage(cast("Connection", conn))
+    viewed = [r for r in rows if in_view(selected, {r.domain_id})]
+    counts = tally(viewed)
+    named, hidden = uncovered_named(viewed, reader.column)
+    return {
+        "counts": {
+            "covered": counts.covered,
+            "provisional": counts.provisional,
+            "notModeled": counts.not_modeled,
+            "uncoveredDescribed": counts.uncovered_described,
+            "uncoveredUndescribed": counts.uncovered_undescribed,
+        },
+        "percent": counts.percent,
+        "target": settings_registry.value(COVERAGE_TARGET),
+        "uncovered": named,
         "hidden": hidden,
     }

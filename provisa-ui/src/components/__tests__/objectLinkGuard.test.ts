@@ -57,8 +57,6 @@ const NOT_YET_SWEPT: ReadonlySet<string> = new Set([
   "components/entitlements/EntitlementGrants.tsx: g.role_id",
   "components/PersonalAccessTokens.tsx: tok.env_name",
   // Context pages (context-pages-standard is rewriting them).
-  "components/admin/TermReadView.tsx: ref.source_id",
-  "components/admin/TermReadView.tsx: ref.domain_id",
   "pages/library/LibraryDetail.tsx: c.term",
   "pages/library/LibraryPage.tsx: d.source",
   // A metric names its term by name; the term's panel is opened by its id.

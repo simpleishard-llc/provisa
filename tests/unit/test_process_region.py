@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core import process_mode, process_region
 from provisa.core.regions import DEFAULT_REGION
 
@@ -30,10 +32,10 @@ _PLATFORM = {
 
 @pytest.fixture(autouse=True)
 def _restore():
-    mode, region = process_mode.mode(), process_region._region
+    mode, launch = process_mode.mode(), launch_state()
     yield
     process_mode.set_mode(mode)
-    process_region._region = region
+    restore_launch(launch)
 
 
 def test_with_no_platform_regions_a_node_runs_in_the_one_implicit_region():
@@ -95,7 +97,11 @@ def test_the_run_command_takes_the_mode_and_region(monkeypatch):
         return 0
 
     monkeypatch.setattr(cli, "_cmd_run", _run)
-    monkeypatch.delenv("PROVISA_MODE", raising=False)
-    monkeypatch.delenv("PROVISA_REGION", raising=False)
+    # cli.main writes both into os.environ. delenv of an absent name records no undo, so the
+    # names are first set (recording their prior state) and then removed: monkeypatch's teardown
+    # then takes away what cli.main wrote, and no later test in this worker inherits --region eu.
+    for name in ("PROVISA_MODE", "PROVISA_REGION"):
+        monkeypatch.setenv(name, "")
+        monkeypatch.delenv(name)
     assert cli.main(["run", "--mode", "query", "--region", "eu"]) == 0
     assert seen == {"mode": "query", "region": "eu"}

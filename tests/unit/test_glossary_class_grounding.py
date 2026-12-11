@@ -43,6 +43,7 @@ from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import table as table_repo
 from provisa.core.schema_org import (
     domains,
+    glossary_term_refs,
     glossary_terms,
     registered_tables,
     sources,
@@ -248,6 +249,7 @@ def test_listing_is_gated_on_read_and_curating_on_rw():
 
     gates = _endpoint_gates()
     assert gates["GET /terms/{term_id}/tables"] == "glossary_read"
+    assert gates["GET /terms/{term_id}/class-tables"] == "glossary_read"
     assert gates["POST /terms/{term_id}/tables"] == "glossary_rw"
     assert gates["DELETE /terms/{term_id}/tables/{table_id}"] == "glossary_rw"
 
@@ -441,7 +443,7 @@ async def test_a_term_that_owns_column_refs_cannot_ground_a_table(control_plane,
             "columns": "__derived__.s.accounts.note, __derived__.s.customers.note, "
             "__derived__.s.notes.id, __derived__.s.notes.note",
         }
-        assert "a term is either a Class, grounded in tables, or a Property" in err.value.detail
+        assert "not the table's key or a reference to it" in err.value.detail
         assert notified == []
         async with db.acquire() as conn:
             assert await glossary_repo.term_tables(conn, note["id"]) == []
@@ -507,10 +509,14 @@ async def test_the_check_reports_a_class_holding_non_key_refs_and_changes_nothin
         assert (entry["term_id"], entry["term"]) == (note["id"], "note")
         [finding] = [f for f in entry["findings"] if f["kind"] == "class_and_attribute"]
         assert finding["code"] == "glossary.finding.class_and_attribute"
+        # named as the UI names them (domain.table, domain.table.column), table ids beside them
         assert finding["params"] == {
-            "tables": "__derived__.s.customers",
-            "columns": "__derived__.s.accounts.note, __derived__.s.customers.note, "
-            "__derived__.s.notes.id, __derived__.s.notes.note",
+            "tables": "sales.customers",
+            "table_ids": str(ids["customers"]),
+            "columns": "sales.accounts.note, sales.customers.note, sales.notes.id, sales.notes.note",
+            "column_table_ids": (
+                f"{ids['accounts']}, {ids['customers']}, {ids['notes']}, {ids['notes']}"
+            ),
         }
         assert await glossary_router.list_findings(_request()) == found  # nothing changed
 
@@ -544,14 +550,14 @@ async def test_a_table_whose_concept_is_a_property_gets_no_class_and_is_reported
                 )
                 == []
             )
-        del keyed
         found = {
             e["term_id"]: e["findings"] for e in await glossary_router.list_findings(_request())
         }
         [finding] = [f for f in found[ids_note] if f["kind"] == "class_and_attribute"]
         assert finding["code"] == "glossary.finding.class_and_attribute_table"
-        assert finding["params"]["table"] == "__derived__.t.notes"
-        assert "__derived__.s.customers.note" in finding["params"]["columns"]
+        assert finding["params"]["table"] == "hr.notes"
+        assert finding["params"]["table_id"] == str(keyed.id)
+        assert "sales.customers.note" in finding["params"]["columns"].split(", ")
 
 
 # --- the export admits a class term by the tables it publishes --------------------------------
@@ -719,7 +725,10 @@ async def test_a_config_class_term_that_owns_column_refs_is_refused(cfg_db):
     async with cfg_db.acquire() as conn:
         with pytest.raises(ValueError, match="cfg.public.orders cannot have a class term") as err:
             await apply_config(config, conn)
-    assert "term 'booking' owns column refs (cfg.public.orders.booking)" in str(err.value)
+    assert (
+        "term 'booking' holds columns that are not the table's key or a reference to it "
+        "(cfg.public.orders.booking)"
+    ) in str(err.value)
 
 
 @pytest.mark.asyncio
@@ -990,6 +999,40 @@ async def test_a_primary_key_that_is_a_foreign_key_is_on_the_parents_class(
 
 
 @pytest.mark.asyncio
+async def test_a_unique_column_on_a_one_to_one_is_on_the_targets_class(control_plane, monkeypatch):
+    """REQ-2141 (amended 2026-12-07): a class's grounded columns include every foreign key
+    elsewhere that refers to its instances. The realcustomers case: billing.accounts.customer_id is
+    unique (an alternate key of accounts) and the source of a one-to-one to the CRM's customers, so
+    it is a ref to the customer class, never its own table's class, however often the
+    relationships are saved again (a server's first start saves its seed's relationships after the
+    sources' declared keys are read)."""
+    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.repositories import relationship as relationship_repo
+
+    async with _model(control_plane, monkeypatch) as db:
+        async with db.acquire() as conn:
+            wallets = _keyed("wallets", "id", "buyer_ref", "balance")
+            next(c for c in wallets.columns if c.name == "buyer_ref").is_alternate_key = True
+            await table_repo.upsert(conn, wallets)
+            assert await _class_of(conn, "wallets") == "wallet"
+            assert await _term_of(conn, "wallets", "buyer_ref") == "wallet"
+            is_buyer = Relationship(
+                id="wallet-is-buyer",
+                source_table_id="wallets",
+                target_table_id="buyers",
+                source_column="buyer_ref",
+                target_column="id",
+                cardinality=Cardinality.one_to_one,
+            )
+            for _ in range(2):
+                await relationship_repo.upsert(conn, is_buyer)
+                assert await _term_of(conn, "wallets", "buyer_ref") == "buyer"
+            assert await _term_of(conn, "wallets", "id") == "wallet"
+            # the target side of the one-to-one stays its own table's key
+            assert await _term_of(conn, "buyers", "id") == "buyer"
+
+
+@pytest.mark.asyncio
 async def test_sync_never_re_points_a_curated_class(control_plane, monkeypatch):
     async with _model(control_plane, monkeypatch) as db:
         async with db.acquire() as conn:
@@ -1118,3 +1161,663 @@ async def test_the_detail_says_whether_the_caller_may_change_the_term(control_pl
         # without glossary_rw nothing is curatable, whatever the term
         monkeypatch.setattr(glossary_router, "_holds_glossary_rw", lambda request: False)
         assert (await glossary_router.get_term(_request(), ids["ledger"]))["curatable"] is False
+
+
+# --- a term with row-reference columns can be grounded in a table (REQ-2141 amended 2026-12-05) --
+
+
+async def _table_id(conn, table: str) -> int:
+    row = (
+        await conn.execute_core(
+            select(registered_tables.c.id).where(
+                (registered_tables.c.table_name == table) & (registered_tables.c.schema_name == "m")
+            )
+        )
+    ).fetchone()
+    return row.id
+
+
+@asynccontextmanager
+async def _pets(control_plane, monkeypatch):
+    """A "pet" term holding pets.id and the columns referring to a pet's row -- a declared
+    many-to-one, a one-to-many's target, a junction's two keys and a key by name alone -- and one
+    value column, owners.pet, which made it a Property before pets had a Class."""
+    from provisa.core.models import Cardinality, Relationship
+    from provisa.core.repositories import relationship as relationship_repo
+
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            for table in (
+                _keyed("owners", "id", "pet"),  # a value column naming a pet, synced first
+                _keyed("pets", "id", "name"),
+                _keyed("visits", "id", "pet_id"),
+                _keyed("inquiries", "id", "pet_id"),
+                _keyed("pet_companions", "pet_id", "companion_pet_id", keys=()),
+                _keyed("adoptions", "id", "pet_id"),  # a key by its name alone
+            ):
+                await table_repo.upsert(conn, table)
+            for rel in (
+                Relationship(
+                    id="visit-pet",
+                    source_table_id="visits",
+                    target_table_id="pets",
+                    source_column="pet_id",
+                    target_column="id",
+                    cardinality=Cardinality.many_to_one,
+                ),
+                Relationship(
+                    id="pet-inquiries",
+                    source_table_id="pets",
+                    target_table_id="inquiries",
+                    source_column="id",
+                    target_column="pet_id",
+                    cardinality=Cardinality.one_to_many,
+                ),
+                Relationship(
+                    id="pet-companions",
+                    source_table_id="pets",
+                    target_table_id="pets",
+                    source_column="id",
+                    target_column="id",
+                    cardinality=Cardinality.one_to_many,
+                    via_table="pet_companions",
+                    via_source_column="pet_id",
+                    via_target_column="companion_pet_id",
+                    via_label_source="table",
+                ),
+            ):
+                await relationship_repo.upsert(conn, rel)
+            assert await _class_of(conn, "pets") is None  # "pet" holds owners.pet
+            pets = await _table_id(conn, "pets")
+            pet = await glossary_repo.get_term_by_ref(conn, pets, "id")
+            assert pet is not None and pet["name"] == "pet"
+        yield db, pet["id"], pets
+
+
+# What "pet" holds that refers to a pet's row: pets' key, the references to it, and pets.name,
+# the name of its own thing (REQ-1387 amended 2026-12-01).
+_PET_ROWS = [
+    "__derived__.m.adoptions.pet_id",
+    "__derived__.m.inquiries.pet_id",
+    "__derived__.m.pet_companions.pet_id",
+    "__derived__.m.pets.id",
+    "__derived__.m.pets.name",
+    "__derived__.m.visits.pet_id",
+]
+
+
+@pytest.mark.asyncio
+async def test_a_term_holding_a_value_column_is_refused_as_a_class_naming_it(
+    control_plane, monkeypatch
+):
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        async with db.acquire() as conn:
+            held = sorted(r["address"] for r in await _refs(conn, pet))
+        assert held == sorted([*_PET_ROWS, "__derived__.m.owners.pet"])
+        listed = await glossary_router.list_class_tables(_request(), pet)
+        [row] = [t for t in listed if t["table_id"] == pets]
+        assert row == {
+            "table_id": pets,
+            "keyed": True,
+            "groundable": False,
+            "blocking": [{"table_id": await _id_of("owners"), "column_name": "pet"}],
+            "unread": 0,
+        }
+        # REQ-2152: a caller not served owners.pet is told pets is blocked, and by no column
+        owners = await _id_of("owners")
+
+        class _Reader:
+            def column(self, table_id: int, column: "str | None") -> bool:
+                return (table_id, column) != (owners, "pet")
+
+        with monkeypatch.context() as m:
+            m.setattr("provisa.api.admin.read_rights.reader_for_request", lambda request: _Reader())
+            [row] = [
+                t
+                for t in await glossary_router.list_class_tables(_request(), pet)
+                if t["table_id"] == pets
+            ]
+        assert (row["groundable"], row["blocking"], row["unread"]) == (False, [], 1)
+        with pytest.raises(ApiError) as err:
+            await _ground(pet, pets)
+        assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_property")
+        assert err.value.params == {"term": "pet", "columns": "__derived__.m.owners.pet"}
+        assert "not the table's key or a reference to it" in err.value.detail
+
+
+@pytest.mark.asyncio
+async def test_a_term_whose_columns_all_refer_to_a_tables_rows_is_grounded_in_it(
+    control_plane, monkeypatch
+):
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        async with db.acquire() as conn:
+            owners = await _table_id(conn, "owners")
+            visits = await _table_id(conn, "visits")
+            favourite = await glossary_repo.create_abstract_term(
+                conn, "favourite pet", domains={"sales"}
+            )
+        await glossary_router.move_ref(
+            _with_json(
+                _request(),
+                {"table_id": owners, "column_name": "pet", "to_term_id": favourite},
+            )
+        )
+        listed = {
+            t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
+        }
+        # each answer is the grounding's own rule for that table, the runs it reuses included
+        async with db.acquire() as conn:
+            for table_id, row in listed.items():
+                columns = await glossary_repo._non_key_columns(
+                    conn, pet, also_grounding=(table_id,)
+                )
+                expected = [{"table_id": t, "column_name": c} for t, c, _ in columns]
+                assert row["blocking"] == (expected if row["keyed"] else []), table_id
+        assert listed[pets] == {
+            "table_id": pets,
+            "keyed": True,
+            "groundable": True,
+            "blocking": [],
+            "unread": 0,
+        }
+        # none of them refers to a visit's row; pets.name, which pets' first registration tagged an
+        # identifier, is a soft identifier of pet and never blocks it from being a table's Class
+        # (REQ-2141 amended 2026-12-07)
+        assert listed[visits]["groundable"] is False
+        assert [await _address_of(c) for c in listed[visits]["blocking"]] == [
+            a for a in _PET_ROWS if a != "__derived__.m.pets.name"
+        ]
+        await _ground(pet, pets)
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            held = sorted(r["address"] for r in await _refs(conn, pet))
+        # the junction's other key, a reference to pets, joins them on the Class; nothing else moved
+        assert held == sorted([*_PET_ROWS, "__derived__.m.pet_companions.companion_pet_id"])
+        async with db.acquire() as conn:
+            assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == favourite
+
+
+async def _ground_releasing(term_id: int, table_id: int, release: list[dict]) -> dict:
+    return await glossary_router.add_term_table(
+        _with_json(_request(), {"table_id": table_id, "release": release}), term_id
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_grounding_releases_the_terms_attribute_columns_in_one_change(
+    control_plane, monkeypatch
+):
+    """REQ-2141 (amended 2026-12-07): a term holding a value column is made a table's Class when
+    the grounding releases that column; the column is then held by no term."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        await _ground_releasing(pet, pets, [{"table_id": owners, "column_name": "pet"}])
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            assert await glossary_repo.get_term_by_ref(conn, owners, "pet") is None
+            held = sorted(r["address"] for r in await _refs(conn, pet))
+        assert held == sorted([*_PET_ROWS, "__derived__.m.pet_companions.companion_pet_id"])
+
+
+@pytest.mark.asyncio
+async def test_a_release_the_term_does_not_hold_or_of_a_key_is_refused_and_changes_nothing(
+    control_plane, monkeypatch
+):
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        visits = await _id_of("visits")
+        # owners.id is no column of "pet"
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": owners, "column_name": "id"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (400, "glossary.invalid")
+        # visits.pet_id refers to a pet's row: it comes with the table, never released by hand
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": visits, "column_name": "pet_id"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        # pets.id blocks "pet" as visits' Class, but a key is never released by hand
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(pet, visits, [{"table_id": pets, "column_name": "id"}])
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "visits") != "pet"
+            assert await _class_of(conn, "pets") is None
+            assert (await glossary_repo.get_term_by_ref(conn, owners, "pet"))["id"] == pet
+
+
+async def _id_of(table: str) -> int:
+    from provisa.api.admin.glossary_router import _pool
+
+    async with (await _pool()).acquire() as conn:
+        return await _table_id(conn, table)
+
+
+async def _address_of(column: dict) -> str:
+    from provisa.api.admin.glossary_router import _pool
+
+    async with (await _pool()).acquire() as conn:
+        row = (
+            await conn.execute_core(
+                select(registered_tables.c.table_name).where(
+                    registered_tables.c.id == column["table_id"]
+                )
+            )
+        ).fetchone()
+    return f"__derived__.m.{row.table_name}.{column['column_name']}"
+
+
+async def _refs(conn, term_id: int) -> list[dict]:
+    term = await glossary_repo.get_term(conn, term_id)
+    assert term is not None
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.table_name,
+            )
+        )
+    ).fetchall()
+    at = {r.id: f"{r.source_id}.{r.schema_name}.{r.table_name}" for r in rows}
+    return [{"address": f"{at[r['table_id']]}.{r['column_name']}"} for r in term["refs"]]
+
+
+@pytest.mark.asyncio
+async def test_an_ontology_definition_table_proposes_no_class(control_plane, monkeypatch):
+    """REQ-2163: the ontology schema's definition tables are the ontology, not instances of a
+    Class. Keyed, ``_closure`` would propose a draft Class "closure", which names the field
+    _closure takes and was refused in every org that read the ontology (Docker Image run
+    47685858884); neither its registration nor a re-settling of keys (a relationship saved,
+    rehome_keys) proposes one. A business table beside it keeps its own."""
+    from sqlalchemy.dialects.postgresql import insert as pg_insert
+
+    from provisa.security.rights import ONTOLOGY_DOMAIN_ID
+
+    async with _model(control_plane, monkeypatch) as db:
+        with control_plane.engine().begin() as c:
+            c.exec_driver_sql(f'SET LOCAL search_path TO "{SCHEMA}"')
+            c.execute(
+                pg_insert(domains)
+                .values(id=ONTOLOGY_DOMAIN_ID, description="")
+                .on_conflict_do_nothing()
+            )
+        async with db.acquire() as conn:
+            await table_repo.upsert(
+                conn,
+                Table(
+                    source_id="__derived__",
+                    domain_id=ONTOLOGY_DOMAIN_ID,
+                    schema_name="m",
+                    table_name="_closure",
+                    columns=[
+                        Column(name="id", data_type="text", visible_to=[], is_primary_key=True),
+                        Column(name="term_id", data_type="text", visible_to=[]),
+                    ],
+                    view_sql="SELECT 1",
+                ),
+            )
+            assert await _class_of(conn, "_closure") is None
+            closure = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(
+                        registered_tables.c.table_name == "_closure"
+                    )
+                )
+            ).scalar_one()
+            buyers = (
+                await conn.execute_core(
+                    select(registered_tables.c.id).where(registered_tables.c.table_name == "buyers")
+                )
+            ).scalar_one()
+            await glossary_repo.rehome_keys(conn, {closure, buyers})
+            assert await _class_of(conn, "_closure") is None
+            assert await _class_of(conn, "buyers") == "buyer"
+
+
+# --- a class holds its tables' identifiers (REQ-2141 amended 2026-12-07) -----------------------
+
+
+async def _tag_identifier(conn, table_id: int, column: str) -> None:
+    from provisa.core.models import TagAssignment
+    from provisa.core.repositories import tag as tag_repo
+
+    await tag_repo.assign(
+        conn,
+        TagAssignment(
+            tag_id="identifier", object_type="column", table_id=table_id, column_name=column
+        ),
+    )
+
+
+async def _untag_identifier(conn, table_id: int, column: str) -> None:
+    from provisa.core.repositories import tag as tag_repo
+
+    assert await tag_repo.unassign(conn, "identifier", f"column:{table_id}:{column}", "column")
+
+
+def test_the_identifier_rule_names_keys_and_tagged_columns_by_kind():
+    from provisa.core.class_identifiers import identifier_kinds
+
+    assert identifier_kinds(
+        primary=["id"],
+        alternate=["serial"],
+        unique_constraints=[
+            {"name": "u_tag", "columns": ["tag_no"]},
+            {"name": "u_pair", "columns": ["maker", "model"]},  # composite: no column is a key
+        ],
+        tagged=["name", "serial"],
+    ) == {"id": "key", "serial": "key", "tag_no": "key", "name": "identifier"}
+
+
+@pytest.mark.asyncio
+async def test_a_tables_keys_and_identifier_tagged_columns_follow_its_class(
+    control_plane, monkeypatch
+):
+    """An alternate key, a single-column unique constraint's column and an identifier-tagged
+    column are on the table's Class, held by no property term; removing the tag makes the column
+    an ordinary column again."""
+    from provisa.core.models import UniqueConstraint
+
+    async with _model(control_plane, monkeypatch) as db:
+        async with db.acquire() as conn:
+            collars = _keyed("collars", "id", "serial", "tag_no", "colour", "maker", "model")
+            next(c for c in collars.columns if c.name == "serial").is_alternate_key = True
+            collars.unique_constraints = [
+                UniqueConstraint(name="u_tag", columns=["tag_no"]),
+                UniqueConstraint(name="u_pair", columns=["maker", "model"]),
+            ]
+            await table_repo.upsert(conn, collars)
+            table = await _table_id(conn, "collars")
+            assert await _class_of(conn, "collars") == "collar"
+            for column in ("id", "serial", "tag_no"):
+                assert await _term_of(conn, "collars", column) == "collar", column
+            assert await _term_of(conn, "collars", "colour") == "colour"
+            assert await _term_of(conn, "collars", "maker") == "maker"
+            await _tag_identifier(conn, table, "colour")
+            assert await _term_of(conn, "collars", "colour") == "collar"
+            # not claimable by a property term
+            other = await glossary_repo.create_abstract_term(conn, "shade", domains={"sales"})
+            for column in ("serial", "tag_no", "colour"):
+                with pytest.raises(glossary_repo.KeyColumnDerived):
+                    await glossary_repo.move_ref(conn, table, column, other)
+            # the Class holding them can be the table's Class: none blocks it
+            collar = (await glossary_repo.get_term_by_ref(conn, table, "id"))["id"]
+            [row] = [
+                t for t in await glossary_repo.class_tables(conn, collar) if t["table_id"] == table
+            ]
+            assert (row["keyed"], row["blocking"]) == (True, [])
+            await _untag_identifier(conn, table, "colour")
+            assert await _term_of(conn, "collars", "colour") == "colour"
+            await glossary_repo.move_ref(conn, table, "colour", other)
+            assert await _term_of(conn, "collars", "colour") == "shade"
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_tagged_name_comes_with_its_table_and_is_never_released(
+    control_plane, monkeypatch
+):
+    """The maintainer's case: pets.name carries the identifier tag, though it is not declared
+    unique. It follows pets' Class, never blocks "pet" from being it, and a release of it is
+    refused as a key's is."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, pets, "name")
+            assert await glossary_repo.is_key_column(conn, pets, "name")
+        owners = await _id_of("owners")
+        listed = {
+            t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
+        }
+        assert listed[pets]["blocking"] == [{"table_id": owners, "column_name": "pet"}]
+        with pytest.raises(ApiError) as err:
+            await _ground_releasing(
+                pet,
+                pets,
+                [
+                    {"table_id": owners, "column_name": "pet"},
+                    {"table_id": pets, "column_name": "name"},
+                ],
+            )
+        assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        await _ground_releasing(pet, pets, [{"table_id": owners, "column_name": "pet"}])
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            assert await _term_of(conn, "pets", "name") == "pet"
+            favourite = await glossary_repo.create_abstract_term(
+                conn, "pet label", domains={"sales"}
+            )
+            with pytest.raises(glossary_repo.KeyColumnDerived):
+                await glossary_repo.move_ref(conn, pets, "name", favourite)
+
+
+# --- identifiers in other tables are refs to a class (REQ-2141 amended 2026-12-07, "pet_name") ---
+
+
+@asynccontextmanager
+async def _visits(control_plane, monkeypatch):
+    """pets (Class "pet") and visits (Class "visit"), whose chip identifies a pet once tagged."""
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            await table_repo.upsert(conn, _keyed("pets", "id", "name"))
+            await table_repo.upsert(conn, _keyed("visits", "id", "chip", "note"))
+            ids = {t: await _table_id(conn, t) for t in ("pets", "visits")}
+            ids["pet"] = (await glossary_repo.get_term_by_ref(conn, ids["pets"], "id"))["id"]
+            assert await _class_of(conn, "pets") == "pet"
+            assert await _class_of(conn, "visits") == "visit"
+        yield db, ids
+
+
+async def _move(table_id: int, column: str, to_term_id: int) -> dict:
+    body = {"table_id": table_id, "column_name": column, "to_term_id": to_term_id}
+    return await glossary_router.move_ref(_with_json(_request(), body))
+
+
+@pytest.mark.asyncio
+async def test_an_identifier_tagged_column_of_another_table_moves_into_a_class_as_a_ref(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, ids["visits"], "chip")
+            assert await _term_of(conn, "visits", "chip") == "visit"  # its own table's identifier
+        await _move(ids["visits"], "chip", ids["pet"])
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "chip") == "pet"
+            # sync and a re-settle of keys leave it on the class that holds it
+            await glossary_repo.resync_table_refs(conn, ids["visits"])
+            await glossary_repo.rehome_keys(conn, {ids["visits"], ids["pets"]})
+            assert await _term_of(conn, "visits", "chip") == "pet"
+            # the ref blocks nothing and is no role conflict
+            listed = {t["table_id"]: t for t in await glossary_repo.class_tables(conn, ids["pet"])}
+            assert listed[ids["pets"]]["blocking"] == []
+            conflicts = await glossary_repo.role_conflicts(conn)
+            assert [t["term"] for t in conflicts["terms"]] == []
+
+
+@pytest.mark.asyncio
+async def test_an_untagged_column_of_another_table_is_refused_by_a_class(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        for column in ("note", "chip"):
+            with pytest.raises(ApiError) as err:
+                await _move(ids["visits"], column, ids["pet"])
+            assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_class")
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "note") == "note"
+            assert await _term_of(conn, "visits", "chip") == "chip"
+
+
+@pytest.mark.asyncio
+async def test_removing_the_identifier_tag_releases_a_ref_to_an_ordinary_column(
+    control_plane, monkeypatch
+):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            await _tag_identifier(conn, ids["visits"], "chip")
+        await _move(ids["visits"], "chip", ids["pet"])
+        async with db.acquire() as conn:
+            await _untag_identifier(conn, ids["visits"], "chip")
+            assert await _term_of(conn, "visits", "chip") == "chip"
+            assert await glossary_repo.term_role(conn, ids["pet"]) == "class"
+
+
+@pytest.mark.asyncio
+async def test_a_key_column_stays_unclaimable_by_another_class(control_plane, monkeypatch):
+    async with _visits(control_plane, monkeypatch) as (db, ids):
+        async with db.acquire() as conn:
+            visit = (await glossary_repo.get_term_by_ref(conn, ids["visits"], "id"))["id"]
+            await _tag_identifier(conn, ids["visits"], "id")  # a key tagged is still a key
+        for table, column, into in (("visits", "id", ids["pet"]), ("pets", "id", visit)):
+            with pytest.raises(ApiError) as err:
+                await _move(ids[table], column, into)
+            assert (err.value.status_code, err.value.code) == (409, "glossary.key_column_derived")
+        async with db.acquire() as conn:
+            assert await _term_of(conn, "visits", "id") == "visit"
+            assert await _term_of(conn, "pets", "id") == "pet"
+
+
+# --- a projecting view is another definition of its Class (REQ-2141 amended 2026-12-07) ---------
+
+
+def _view(name: str, sql: str, *columns: str) -> Table:
+    return Table(
+        source_id="__derived__",
+        domain_id="sales",
+        schema_name="m",
+        table_name=name,
+        columns=[Column(name=c, data_type="text", visible_to=[]) for c in columns],
+        view_sql=sql,
+    )
+
+
+_DIM_PET = _view("dim_pet", 'SELECT "id", "name" FROM "sales"."pets"', "id", "name")
+
+
+@pytest.mark.asyncio
+async def test_a_view_projecting_a_tables_key_unchanged_has_it_as_its_own_key(
+    control_plane, monkeypatch
+):
+    from provisa.core.class_identifiers import projected_keys, table_identifiers
+
+    async with _surface(control_plane, monkeypatch) as (db, _ids, _notified):
+        async with db.acquire() as conn:
+            await table_repo.upsert(conn, _keyed("pets", "id", "name"))
+            await table_repo.upsert(conn, _keyed("visits", "id", "pet_id"))
+            for view in (
+                _DIM_PET,
+                # computed from the key: not the key unchanged
+                _view("pet_scores", 'SELECT "id" + 1 AS "id" FROM "sales"."pets"', "id"),
+                # a join repeats a pet's row: its id is no key of the view
+                _view(
+                    "pet_visits",
+                    'SELECT p."id" FROM "sales"."pets" p JOIN "sales"."visits" v '
+                    'ON v."pet_id" = p."id"',
+                    "id",
+                ),
+                # renamed, still the key unchanged
+                _view("pet_ids", 'SELECT "id" AS "pet_ref" FROM "sales"."pets"', "pet_ref"),
+            ):
+                await table_repo.upsert(conn, view)
+            pets = await _table_id(conn, "pets")
+            dim_pet = await _table_id(conn, "dim_pet")
+            assert await projected_keys(conn, dim_pet) == {"id": (pets, "id")}
+            assert await glossary_repo.table_key(conn, dim_pet) == {"id"}
+            assert (await table_identifiers(conn, dim_pet)).get("id") == "key"
+            assert await glossary_repo.table_key(conn, await _table_id(conn, "pet_ids")) == {
+                "pet_ref"
+            }
+            for name in ("pet_scores", "pet_visits"):
+                table_id = await _table_id(conn, name)
+                assert await projected_keys(conn, table_id) == {}, name
+                assert "id" not in await table_identifiers(conn, table_id), name
+
+
+@pytest.mark.asyncio
+async def test_a_class_is_grounded_in_its_table_while_holding_its_projections_key(
+    control_plane, monkeypatch
+):
+    """The maintainer's case: "pet" holds dim_pet.id, pets.id unchanged, and is grounded in pets;
+    dim_pet.id stays on it, and dim_pet has it as its Class too."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        async with db.acquire() as conn:
+            favourite = await glossary_repo.create_abstract_term(
+                conn, "favourite pet", domains={"sales"}
+            )
+            await table_repo.upsert(conn, _DIM_PET)
+            dim_pet = await _table_id(conn, "dim_pet")
+            # a draft class gives way: the screenshot's dim_pet had none of its own
+            await conn.execute_core(
+                registered_tables.update()
+                .where(registered_tables.c.id == dim_pet)
+                .values(class_term_id=None, class_term_derived=False)
+            )
+            if (await glossary_repo.get_term_by_ref(conn, dim_pet, "id"))["id"] != pet:
+                await conn.execute_core(
+                    glossary_term_refs.update()
+                    .where(
+                        (glossary_term_refs.c.table_id == dim_pet)
+                        & (glossary_term_refs.c.column_name == "id")
+                    )
+                    .values(term_id=pet)
+                )
+        await glossary_router.move_ref(
+            _with_json(
+                _request(), {"table_id": owners, "column_name": "pet", "to_term_id": favourite}
+            )
+        )
+        listed = {
+            t["table_id"]: t for t in await glossary_router.list_class_tables(_request(), pet)
+        }
+        assert (listed[pets]["groundable"], listed[pets]["blocking"]) == (True, [])
+        assert listed[dim_pet]["keyed"] is True  # by pets.id, projected unchanged
+        await _ground(pet, pets)
+        async with db.acquire() as conn:
+            assert await _class_of(conn, "pets") == "pet"
+            # dim_pet, keyed by its projection of pets.id, takes its draft Class from the concept
+            assert await _class_of(conn, "dim_pet") == "pet"
+            assert (await glossary_repo.get_term_by_ref(conn, dim_pet, "id"))["id"] == pet
+
+
+@pytest.mark.asyncio
+async def test_a_column_no_grounded_table_keys_or_refers_by_still_blocks_a_class(
+    control_plane, monkeypatch
+):
+    """A view's column computed from pets' key is neither a key nor a reference to a pet's row: a
+    "pet" holding it is refused as pets' Class, naming it."""
+    async with _pets(control_plane, monkeypatch) as (db, pet, pets):
+        owners = await _id_of("owners")
+        async with db.acquire() as conn:
+            favourite = await glossary_repo.create_abstract_term(
+                conn, "favourite pet", domains={"sales"}
+            )
+            await table_repo.upsert(
+                conn, _view("pet_scores", 'SELECT "id" + 1 AS "score" FROM "sales"."pets"', "score")
+            )
+            scores = await _table_id(conn, "pet_scores")
+        await glossary_router.move_ref(
+            _with_json(
+                _request(), {"table_id": owners, "column_name": "pet", "to_term_id": favourite}
+            )
+        )
+        await glossary_router.move_ref(
+            _with_json(_request(), {"table_id": scores, "column_name": "score", "to_term_id": pet})
+        )
+        with pytest.raises(ApiError) as err:
+            await _ground(pet, pets)
+        assert (err.value.status_code, err.value.code) == (409, "glossary.term_is_property")
+        assert err.value.params == {"term": "pet", "columns": "__derived__.m.pet_scores.score"}

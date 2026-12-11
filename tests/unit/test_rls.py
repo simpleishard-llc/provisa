@@ -15,7 +15,6 @@ import pytest
 from provisa.compiler.rls import (
     RLSContext,
     build_rls_context,
-    _inject_where,
     _qualify_filter,
 )
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
@@ -23,6 +22,18 @@ from provisa.security.row_filters import resolve_table_rules
 from tests.helpers import governed_for_role
 from tests.rules import rules_of
 from tests.governed_pg import assert_same_answer, governed_database
+
+
+def _inject_where(sql: str, clause: str) -> str:
+    """The statement with ``clause`` ANDed into its WHERE, as text (REQ-913: the stage itself
+    takes and returns the tree)."""
+    import sqlglot
+
+    from provisa.compiler import rls
+
+    return rls._inject_where(sqlglot.parse_one(sql, read="postgres"), clause).sql(
+        dialect="postgres"
+    )
 
 
 @pytest.fixture(scope="module")
@@ -341,7 +352,8 @@ class TestSessionTermCast:  # REQ-1686
         assert "CAST" not in sql
 
     def test_governance_stage_applies_the_cast(self):
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext()
         gov.table_map["albums"] = 7

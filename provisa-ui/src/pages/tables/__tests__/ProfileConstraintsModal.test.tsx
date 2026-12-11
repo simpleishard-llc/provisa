@@ -27,6 +27,8 @@ const api = vi.hoisted(() => ({
   createExpectationCheck: vi.fn(),
 }));
 vi.mock("../../../api/profiler", () => api);
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: "steward" }) }));
 
 import { ProfileConstraintsModal } from "../ProfileConstraintsModal";
@@ -57,6 +59,7 @@ const ACCEPTED = {
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
+  toast.notifySuccess.mockReset();
   api.fetchProfileRuns.mockResolvedValue([{ run_id: "r1", status: "succeeded" }]);
   api.fetchProfileRun.mockResolvedValue({ runs: [], constraints: [PROPOSAL] });
   api.fetchConstraints.mockResolvedValue({ decisions: [ACCEPTED], checkers: [] });
@@ -124,7 +127,11 @@ describe("ProfileChecksBar", () => {
     });
     render(<ProfileChecksBar tableId={7} />);
     fireEvent.click(screen.getByTestId("create-drift-check"));
-    expect(await screen.findByTestId("profile-checks-notice")).toHaveTextContent("drift_checks");
+    // REQ-2386: a success is a toast; the inline notice is for a refusal only.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(expect.stringContaining("drift_checks")),
+    );
+    expect(screen.queryByTestId("profile-checks-notice")).toBeNull();
     expect(api.createDriftCheck).toHaveBeenCalledWith(7, null);
   });
 });

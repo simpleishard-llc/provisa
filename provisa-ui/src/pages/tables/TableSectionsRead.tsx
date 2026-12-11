@@ -114,7 +114,9 @@ export function IdentityRead({
   // surface's Explore editor with a query that reads it, run at once; drawn as a relationship's
   // detail panel draws its links (amended 2026-11-22).
   const surfaces = useRelationshipSurfaces(actingRole ?? null);
-  const queryLinks = actingRole ? tableQueryLinks(table, surfaces) : [];
+  const queryLinks = actingRole
+    ? tableQueryLinks(table, surfaces, (tool, args) => t("commandQuery.mcpAsk", { tool, args }))
+    : [];
   const naming = table.gqlNamingConvention
     ? namingConventionLabel(t, table.gqlNamingConvention)
     : t("tablesPage.inheritSource");
@@ -372,7 +374,11 @@ export function QueryRead({
     actingRole && table.enableAggregates ? actingRole : null,
   );
   const aggregateLinks =
-    actingRole && table.enableAggregates ? tableAggregateLinks(table, surfaces) : [];
+    actingRole && table.enableAggregates
+      ? tableAggregateLinks(table, surfaces, (tool, args) =>
+          t("commandQuery.mcpAsk", { tool, args }),
+        )
+      : [];
   const fields: DetailField[] = [
     { label: t("tableEditForm.enableAggregatesLabel"), value: yesNo(t, table.enableAggregates) },
     { label: t("tableEditForm.enableGroupByLabel"), value: yesNo(t, table.enableGroupBy) },

@@ -11,6 +11,7 @@ cuts short included. A timed-out request never leaves a cursor open on the runti
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import threading
 from typing import Any
 
@@ -96,11 +97,12 @@ def _duckdb() -> tuple[Any, _Conn]:
     rt = object.__new__(DuckDBFederationRuntime)
     rt._con = conn = _Conn()
     rt._catalog_gate = _CatalogGate()
-    rt._refresh_store_relations = lambda sql: sql  # type: ignore[method-assign]
+    rt._stored_reads = lambda tree: False  # type: ignore[method-assign]
     rt._dbx_relations = {}  # REQ-1867: no in-place Databricks relation is attached
     rt._dbx_lock = threading.Lock()
     rt._unreachable = {}  # no source set aside as unreachable
-    rt._rewrite_clickhouse_relations = lambda sql, params, **kw: (sql, False)  # type: ignore[method-assign]
+    rt._ch_relations = {}  # REQ-899: no ClickHouse relation is read over HTTP
+    rt._ch_lock = threading.Lock()
     return rt, conn
 
 
@@ -108,7 +110,7 @@ def _duckdb() -> tuple[Any, _Conn]:
 def test_a_duckdb_stream_cut_by_the_deadline_closes_its_cursor_and_frees_the_gate(read):
     rt, conn = _duckdb()
     with pytest.raises(DeadlinePassed):
-        getattr(rt, read)("SELECT 1")
+        getattr(rt, read)(duck("SELECT 1"))
     assert [c.closed for c in conn.cursors] == [True]
     with rt._catalog_gate.write():  # no reader left holding the gate
         pass
@@ -159,6 +161,7 @@ async def test_a_sqlalchemy_materialized_read_that_fails_closes_its_cursor():
     conn.dbapi_connection = object()  # type: ignore[attr-defined]
     rt = object.__new__(SqlAlchemyFederationRuntime)
     rt._con = conn
+    rt._con_lock = threading.Lock()  # type: ignore[attr-defined]
     rt._open_side_conn = lambda: None  # type: ignore[method-assign]
     with pytest.raises(DeadlinePassed):
         await rt.run("SELECT 1")

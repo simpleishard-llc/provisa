@@ -11,11 +11,29 @@
 // REQ-2259: Context Health's cards, each built only from a signal already specified and each
 // number linked to the page it counts, drawn as a link only for a viewer holding that page's right.
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import { Alert, Card, Group, Loader, Stack, Text, Title } from "@mantine/core";
+import {
+  Alert,
+  Button,
+  Card,
+  Code,
+  Divider,
+  Group,
+  Loader,
+  Progress,
+  Stack,
+  Text,
+  Title,
+} from "@mantine/core";
 import { EntityLink, EntityPageLink } from "../../components/EntityLink";
-import { fetchOntologyDrift, listGlossaryTerms, type OntologyDrift } from "../../api/glossary";
+import {
+  draftTermFromDescription,
+  fetchOntologyDrift,
+  listGlossaryTerms,
+  type OntologyDrift,
+} from "../../api/glossary";
+import { notifySuccess } from "../../lib/notifySuccess";
 import {
   matchesTermFilters,
   NO_TERM_FILTERS,
@@ -24,13 +42,24 @@ import {
 } from "../../components/admin/termListFilters";
 import {
   fetchClassificationAwaiting,
+  fetchColumnCoverage,
+  fetchRelationshipConsistency,
+  fetchSuspiciousRelationships,
   fetchTagsLost,
   type AwaitingTable,
+  type ConsistencyTermEdge,
+  type CoverageCounts,
+  type RelationshipConsistency,
+  type ScheduledRelationshipChecks,
+  type SuspiciousRelationship,
   type TagLoss,
 } from "../../api/contextViews";
+import { RelationshipListCount } from "../../components/relationships/RelationshipListCount";
 import {
+  fetchEntities,
   fetchEntityBlocks,
   fetchEntityVetoes,
+  type EntityKind,
   fetchUnresolvableTables,
   type VetoedPair,
   type VetoedRow,
@@ -39,6 +68,7 @@ import { fetchReviewsDue, type DocumentReviewsDue } from "../../api/referenceLib
 import { fetchReview, fetchSyncing, type SyncEntry } from "../../api/syncing";
 import { detailHref } from "../../components/list/useDetailParam";
 import { REVIEWS_DUE_PARAM } from "../library/libraryParts";
+import { inViewDomains, useViewDomains } from "../../lib/viewDomains";
 
 /** A read a card shows: loading, its value, or the server's refusal in words. */
 type Read<T> =
@@ -61,6 +91,18 @@ function useRead<T>(load: () => Promise<T>, seq = 0): Read<T> {
     };
   }, [load, seq]);
   return held === null || held.seq !== seq ? { state: "loading" } : held.read;
+}
+
+/** REQ-2259 (amended 2026-12-04): ``load`` of the navbar's narrowing (useViewDomains; null for
+ * none), read again whenever the narrowing or ``seq`` changes: every card counts only the selected
+ * domains, and clearing the filter counts everything the role reads. */
+function useViewRead<T>(
+  load: (within: ReadonlySet<string> | null) => Promise<T>,
+  seq = 0,
+): Read<T> {
+  const within = useViewDomains();
+  const bound = useCallback(() => load(within), [load, within]);
+  return useRead(bound, seq);
 }
 
 function HealthCard({
@@ -138,9 +180,9 @@ const TERM_COUNTS = {
 
 type TermCount = keyof typeof TERM_COUNTS;
 
-async function termCounts(): Promise<Record<TermCount, number>> {
-  // Every status, as the Ontology page's list reads them.
-  const terms = await listGlossaryTerms("", true);
+async function termCounts(within: ReadonlySet<string> | null): Promise<Record<TermCount, number>> {
+  // Every status, as the Ontology page's list reads them, of the domains in view.
+  const terms = await listGlossaryTerms("", true, within === null ? null : [...within]);
   const counted = (key: TermCount) =>
     terms.filter((term) => matchesTermFilters(term, { ...NO_TERM_FILTERS, ...TERM_COUNTS[key] }))
       .length;
@@ -162,7 +204,7 @@ const TERM_ROWS: { key: TermCount; label: string; testId: string }[] = [
 /** Terms visible to agents, approved and reaching data, approved but reaching none, drafts. */
 export function TermsCard({ seq }: { seq: number }) {
   const { t } = useTranslation();
-  const read = useRead(termCounts, seq);
+  const read = useViewRead(termCounts, seq);
   return (
     <HealthCard title={t("contextHealth.termsTitle")} testId="health-terms">
       <Body read={read} testId="health-terms">
@@ -184,12 +226,167 @@ export function TermsCard({ seq }: { seq: number }) {
   );
 }
 
+/** The height the uncovered columns list keeps, its rows scrolling inside it. */
+const UNCOVERED_HEIGHT = 200;
+
+/** REQ-1387 (COVERAGE STATES): the four counts, the uncovered split in two, in the card's order. */
+const COVERAGE_ROWS: { key: keyof CoverageCounts; label: string; testId: string }[] = [
+  { key: "covered", label: "contextHealth.coverageCovered", testId: "covered" },
+  { key: "provisional", label: "contextHealth.coverageProvisional", testId: "provisional" },
+  { key: "notModeled", label: "contextHealth.coverageNotModeled", testId: "not-modeled" },
+  {
+    key: "uncoveredDescribed",
+    label: "contextHealth.coverageUncoveredDescribed",
+    testId: "uncovered-described",
+  },
+  {
+    key: "uncoveredUndescribed",
+    label: "contextHealth.coverageUncoveredUndescribed",
+    testId: "uncovered-undescribed",
+  },
+];
+
+/** REQ-1387 (amended 2026-12-07, COVERAGE STATES): the ontology's coverage of the non-technical
+ * columns in view -- covered, provisional, not modeled, uncovered described and undescribed -- the
+ * percentage, compared with the operator's target only when one is set, and the uncovered columns,
+ * each linked to its column. A described one is offered, to a holder of glossary_rw
+ * (``canDraft``), as a draft property term whose definition is its description, in one action;
+ * the steward confirms the draft as any other. The card is read again whenever ``seq`` changes. */
+export function CoverageCard({
+  canDraft,
+  seq,
+  onDrafted,
+}: {
+  canDraft: boolean;
+  seq: number;
+  onDrafted: () => void;
+}) {
+  const { t } = useTranslation();
+  const read = useViewRead(fetchColumnCoverage, seq);
+  const [drafting, setDrafting] = useState<string | null>(null);
+  const [draftError, setDraftError] = useState<string | null>(null);
+  const draft = async (tableId: number, column: string) => {
+    setDrafting(`${tableId}.${column}`);
+    setDraftError(null);
+    try {
+      const term = await draftTermFromDescription({ table_id: tableId, column_name: column });
+      notifySuccess(t("contextHealth.coverageDrafted", { name: term.name }));
+      onDrafted();
+    } catch (e) {
+      setDraftError(message(e));
+    } finally {
+      setDrafting(null);
+    }
+  };
+  return (
+    <HealthCard title={t("contextHealth.coverageTitle")} testId="health-coverage">
+      <Body read={read} testId="health-coverage">
+        {({ counts, percent, target, uncovered, hidden }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.coveragePercent")}</Text>
+              <Text size="sm" fw={600} data-testid="health-coverage-percent">
+                {percent === null ? t("contextHealth.coverageNone") : `${percent}%`}
+              </Text>
+            </Group>
+            {percent !== null && (
+              <Progress
+                value={percent}
+                size="sm"
+                color={target !== null && percent < target ? "orange" : "teal"}
+                aria-label={t("contextHealth.coveragePercent")}
+              />
+            )}
+            {target !== null && (
+              <Text
+                size="xs"
+                c={percent !== null && percent < target ? "orange" : "dimmed"}
+                data-testid="health-coverage-target"
+              >
+                {t("contextHealth.coverageTarget", { target })}
+              </Text>
+            )}
+            <Text size="xs" c="dimmed">
+              {t("contextHealth.coverageHelp")}
+            </Text>
+            {COVERAGE_ROWS.map((row) => (
+              <Group key={row.key} justify="space-between" wrap="nowrap" gap="sm">
+                <Text size="sm">{t(row.label)}</Text>
+                <Text size="sm" fw={600} data-testid={`health-coverage-${row.testId}`}>
+                  {counts[row.key]}
+                </Text>
+              </Group>
+            ))}
+            {uncovered.length > 0 && (
+              <div
+                style={{ maxHeight: UNCOVERED_HEIGHT, overflowY: "auto" }}
+                data-testid="health-coverage-uncovered"
+              >
+                <Stack gap={2}>
+                  {uncovered.map((c) => (
+                    <Group
+                      key={`${c.tableId}.${c.column}`}
+                      justify="space-between"
+                      wrap="nowrap"
+                      gap="sm"
+                    >
+                      <Text size="xs" truncate="end">
+                        <EntityLink
+                          kind="column"
+                          id={c.column}
+                          table={c.tableId}
+                          testId={`health-coverage-column-${c.tableId}-${c.column}`}
+                        >
+                          {`${c.tableRef}.${c.column}`}
+                        </EntityLink>
+                      </Text>
+                      <Group gap="xs" wrap="nowrap">
+                        <Text size="xs" c="dimmed">
+                          {c.described
+                            ? t("contextHealth.coverageDescribed")
+                            : t("contextHealth.coverageUndescribed")}
+                        </Text>
+                        {canDraft && c.described && (
+                          <Button
+                            size="compact-xs"
+                            variant="light"
+                            loading={drafting === `${c.tableId}.${c.column}`}
+                            disabled={drafting !== null}
+                            onClick={() => void draft(c.tableId, c.column)}
+                            data-testid={`health-coverage-draft-${c.tableId}-${c.column}`}
+                          >
+                            {t("contextHealth.coverageDraftTerm")}
+                          </Button>
+                        )}
+                      </Group>
+                    </Group>
+                  ))}
+                </Stack>
+              </div>
+            )}
+            {draftError !== null && (
+              <Alert color="red" p="xs" data-testid="health-coverage-draft-error">
+                {draftError}
+              </Alert>
+            )}
+            {hidden > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-coverage-hidden">
+                {t("contextViews.hiddenPlaces", { count: hidden })}
+              </Text>
+            )}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
 /** REQ-1386: the grounding drift since the previous period, as the Ontology quality report has it. */
 const DRIFT_REPORT = detailHref("reports", "ontology_quality");
 
 export function DriftCard() {
   const { t } = useTranslation();
-  const read = useRead<OntologyDrift>(fetchOntologyDrift);
+  const read = useViewRead<OntologyDrift>(fetchOntologyDrift);
   return (
     <HealthCard title={t("contextHealth.driftTitle")} testId="health-drift">
       <Body read={read} testId="health-drift">
@@ -233,7 +430,9 @@ const total = (rows: { awaiting: number }[], hidden: number) =>
 /** Classification detections no one has accepted or rejected, per table the viewer reads. */
 export function ClassificationCard() {
   const { t } = useTranslation();
-  const read = useRead<{ tables: AwaitingTable[]; hidden: number }>(fetchClassificationAwaiting);
+  const read = useViewRead<{ tables: AwaitingTable[]; hidden: number }>(
+    fetchClassificationAwaiting,
+  );
   return (
     <HealthCard title={t("contextHealth.classificationTitle")} testId="health-classification">
       <Body read={read} testId="health-classification">
@@ -276,7 +475,7 @@ export function ClassificationCard() {
 /** REQ-2208: the documents whose citations hold review items. */
 export function DocumentsCard() {
   const { t } = useTranslation();
-  const read = useRead<{ documents: DocumentReviewsDue[] }>(fetchReviewsDue);
+  const read = useViewRead<{ documents: DocumentReviewsDue[] }>(fetchReviewsDue);
   return (
     <HealthCard title={t("contextHealth.documentsTitle")} testId="health-documents">
       <Body read={read} testId="health-documents">
@@ -351,7 +550,7 @@ function TagLossRow({ loss, index }: { loss: TagLoss; index: number }) {
  * listed when on a column the viewer reads, the rest counted. */
 export function TagsLostCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchTagsLost);
+  const read = useViewRead(fetchTagsLost);
   return (
     <HealthCard title={t("contextHealth.tagsLostTitle")} testId="health-tags-lost">
       <Body read={read} testId="health-tags-lost">
@@ -383,18 +582,26 @@ export function TagsLostCard() {
 type Waiting =
   { kind: "none" } | { kind: "count"; total: number } | { kind: "failed"; error: string };
 
-async function waitingOf(entry: SyncEntry): Promise<Waiting> {
+async function waitingOf(entry: SyncEntry, within: ReadonlySet<string> | null): Promise<Waiting> {
   if (entry.type !== "data_catalog" || entry.role === null) return { kind: "none" };
   try {
-    return { kind: "count", total: (await fetchReview(entry.id)).total };
+    return { kind: "count", total: (await fetchReview(entry.id, within)).total };
   } catch (e) {
     return { kind: "failed", error: message(e) };
   }
 }
 
-async function syncRows(): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
+/** The entries working with a domain in view (an entry of no domain under every narrowing), each
+ * with its differences of the domains in view waiting (REQ-2259, amended 2026-12-04). */
+async function syncRows(
+  within: ReadonlySet<string> | null,
+): Promise<{ entry: SyncEntry; waiting: Waiting }[]> {
   const { entries } = await fetchSyncing();
-  return Promise.all(entries.map(async (entry) => ({ entry, waiting: await waitingOf(entry) })));
+  return Promise.all(
+    entries
+      .filter((entry) => inViewDomains(within, entry.domains))
+      .map(async (entry) => ({ entry, waiting: await waitingOf(entry, within) })),
+  );
 }
 
 const SYNC = "/context/sync";
@@ -422,7 +629,7 @@ function LastRun({ entry }: { entry: SyncEntry }) {
  * viewer holding Context Sync's right: every read behind it asks it. */
 export function SyncCard() {
   const { t } = useTranslation();
-  const read = useRead(syncRows);
+  const read = useViewRead(syncRows);
   return (
     <HealthCard title={t("contextHealth.syncTitle")} testId="health-sync">
       <Body read={read} testId="health-sync">
@@ -496,7 +703,7 @@ function VetoRow({ veto, index }: { veto: VetoedPair; index: number }) {
  * and both identifiers, listed when in a domain the viewer reaches; the rest counted. */
 export function VetoesCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchEntityVetoes);
+  const read = useViewRead(fetchEntityVetoes);
   return (
     <HealthCard title={t("contextHealth.vetoesTitle")} testId="health-vetoes">
       <Body read={read} testId="health-vetoes">
@@ -528,7 +735,7 @@ export function VetoesCard() {
  * rest counted. */
 export function OversizedBlocksCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchEntityBlocks);
+  const read = useViewRead(fetchEntityBlocks);
   return (
     <HealthCard title={t("contextHealth.blocksTitle")} testId="health-blocks">
       <Body read={read} testId="health-blocks">
@@ -567,12 +774,293 @@ export function OversizedBlocksCard() {
   );
 }
 
+/** A finding's offending value or cycle as text: a cycle's rows joined by arrows. */
+function sampleText(value: unknown): string {
+  return Array.isArray(value) ? value.map(String).join(" → ") : String(value);
+}
+
+function SuspiciousRow({ item, index }: { item: SuspiciousRelationship; index: number }) {
+  const { t } = useTranslation();
+  return (
+    <Stack gap={0} data-testid={`health-relationships-finding-${index}`}>
+      <Text size="sm" fw={500}>
+        {t(`contextHealth.relationshipsCheck_${item.check}`, {
+          name: item.name,
+          kinds: item.kinds.join(", "),
+          count: item.count,
+        })}
+      </Text>
+      <Group gap="xs">
+        {item.relationships.map((rid) => (
+          <EntityLink
+            key={rid}
+            kind="relationship"
+            id={rid}
+            testId={`health-relationships-finding-${index}-${rid}`}
+          >
+            {rid}
+          </EntityLink>
+        ))}
+      </Group>
+      {item.sample.length > 0 && (
+        <Text size="xs" c="dimmed">
+          {item.sample.map(sampleText).join("; ")}
+          {item.count > item.sample.length &&
+            ` ${t("contextHealth.relationshipsMore", { count: item.count - item.sample.length })}`}
+        </Text>
+      )}
+    </Stack>
+  );
+}
+
+/** A term edge the consistency counts list: its two terms linked, its type between them. */
+function TermEdgeRow({ edge, testId }: { edge: ConsistencyTermEdge; testId: string }) {
+  return (
+    <Text size="xs" data-testid={testId}>
+      <EntityLink kind="term" id={edge.from_term_id}>
+        {edge.from_name}
+      </EntityLink>{" "}
+      <Code>{edge.rel_type}</Code>{" "}
+      <EntityLink kind="term" id={edge.to_term_id}>
+        {edge.to_name}
+      </EntityLink>
+    </Text>
+  );
+}
+
+/** A counted signal of the consistency section: its label and its number, unlinked. */
+function CountLine({ label, count, testId }: { label: string; count: number; testId: string }) {
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm">
+      <Text size="sm">{label}</Text>
+      <Text size="sm" fw={600} data-testid={testId}>
+        {count}
+      </Text>
+    </Group>
+  );
+}
+
+/** REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the findings the
+ * latest scheduled run counted, every check together, or that none has run yet. */
+function ScheduledChecksRow({ scheduled }: { scheduled: ScheduledRelationshipChecks | null }) {
+  const { t, i18n } = useTranslation();
+  if (scheduled === null)
+    return (
+      <Text size="xs" c="dimmed" data-testid="health-relationships-scheduled-none">
+        {t("contextHealth.relationshipsScheduledNone")}
+      </Text>
+    );
+  const when = new Date(scheduled.ran_at).toLocaleString(i18n.language);
+  const total = Object.values(scheduled.counts).reduce((sum, n) => sum + n, 0);
+  return (
+    <Group justify="space-between" wrap="nowrap" gap="sm">
+      <Text size="sm">{t("contextHealth.relationshipsScheduled", { when })}</Text>
+      <Text size="sm" fw={600} data-testid="health-relationships-scheduled">
+        {total}
+      </Text>
+    </Group>
+  );
+}
+
+function TermEdgeList({
+  label,
+  edges,
+  testId,
+}: {
+  label: string;
+  edges: ConsistencyTermEdge[];
+  testId: string;
+}) {
+  return (
+    <Stack gap={2}>
+      <CountLine label={label} count={edges.length} testId={`${testId}-total`} />
+      {edges.map((edge, i) => (
+        <TermEdgeRow key={i} edge={edge} testId={`${testId}-${i}`} />
+      ))}
+    </Stack>
+  );
+}
+
+/** REQ-2281 rules 7 and 8: the uncovered table relationships per pair of terms, counted at the
+ * most specific pair and summed for broader concepts, each count opening its list; the term edges
+ * no table relationship states; the term edges between entities with no entity edges; what waits
+ * on approval; and the keyed entities, counted as keyed. */
+function ConsistencySection({ c }: { c: RelationshipConsistency }) {
+  const { t } = useTranslation();
+  const T = "health-consistency";
+  const listed = [
+    ...new Set(c.uncovered.pairs.filter((p) => p.specific).flatMap((p) => p.relationships)),
+  ];
+  return (
+    <Stack gap={6} data-testid={T}>
+      <Divider />
+      <Stack gap={2}>
+        <Group justify="space-between" wrap="nowrap" gap="sm">
+          <Text size="sm">{t("contextHealth.relationshipsUncovered")}</Text>
+          <RelationshipListCount
+            count={c.uncovered.count}
+            relationships={listed.sort()}
+            testId={`${T}-uncovered-total`}
+          />
+        </Group>
+        {c.uncovered.pairs.map((p) => {
+          const key = `${p.terms[0]}-${p.terms[1]}`;
+          return (
+            <Group key={key} justify="space-between" wrap="nowrap" gap="sm" pl="sm">
+              <Text size="xs" truncate="end" data-testid={`${T}-pair-${key}`}>
+                {t(
+                  p.specific
+                    ? "contextHealth.relationshipsPair"
+                    : "contextHealth.relationshipsPairRolledUp",
+                  {
+                    from: p.names[0],
+                    to: p.names[1],
+                  },
+                )}
+              </Text>
+              <RelationshipListCount
+                count={p.count}
+                relationships={p.relationships}
+                testId={`${T}-pair-${key}-count`}
+              />
+            </Group>
+          );
+        })}
+      </Stack>
+      <TermEdgeList
+        label={t("contextHealth.relationshipsUnstated")}
+        edges={c.unstated}
+        testId={`${T}-unstated`}
+      />
+      <TermEdgeList
+        label={t("contextHealth.relationshipsNoEntityEdges")}
+        edges={c.no_entity_edges}
+        testId={`${T}-no-entity-edges`}
+      />
+      <Group justify="space-between" wrap="nowrap" gap="sm">
+        <Text size="sm">{t("contextHealth.relationshipsWaiting")}</Text>
+        <RelationshipListCount
+          count={c.waiting.count}
+          relationships={c.waiting.relationships}
+          testId={`${T}-waiting`}
+        />
+      </Group>
+      <TermEdgeList
+        label={t("contextHealth.relationshipsProposed")}
+        edges={c.proposed}
+        testId={`${T}-proposed`}
+      />
+      <Stack gap={2}>
+        <CountLine
+          label={t("contextHealth.relationshipsKeyed")}
+          count={c.keyed.length}
+          testId={`${T}-keyed-total`}
+        />
+        {c.keyed.length > 0 && (
+          <Text size="xs" c="dimmed" data-testid={`${T}-keyed`}>
+            {c.keyed.join(", ")}
+          </Text>
+        )}
+      </Stack>
+    </Stack>
+  );
+}
+
+async function relationshipHealth(within: ReadonlySet<string> | null) {
+  const [checks, consistency] = await Promise.all([
+    fetchSuspiciousRelationships(within),
+    fetchRelationshipConsistency(within),
+  ]);
+  return { ...checks, consistency };
+}
+
+/** REQ-2371 (amended 2026-12-03): the suspicious relationships -- a Cypher name whose
+ * relationships disagree on kind, a lookup whose keys do not hold, a cycle in a hierarchy, a child
+ * with two parents in a many-to-one hierarchy, a one-to-one whose values repeat -- each linking to
+ * its relationships; the data checks over what the viewer does not read are counted. REQ-2281
+ * rules 7 and 8: then the consistency counts (:func:`ConsistencySection`). */
+export function SuspiciousRelationshipsCard() {
+  const { t } = useTranslation();
+  const read = useViewRead(relationshipHealth);
+  return (
+    <HealthCard title={t("contextHealth.relationshipsTitle")} testId="health-relationships">
+      <Body read={read} testId="health-relationships">
+        {({ suspicious, unread, scheduled, consistency }) => (
+          <Stack gap={4}>
+            <Group justify="space-between" wrap="nowrap" gap="sm">
+              <Text size="sm">{t("contextHealth.relationshipsCount")}</Text>
+              <Text size="sm" fw={600} data-testid="health-relationships-total">
+                {suspicious.length}
+              </Text>
+            </Group>
+            <ScheduledChecksRow scheduled={scheduled} />
+            {suspicious.map((item, i) => (
+              <SuspiciousRow key={i} item={item} index={i} />
+            ))}
+            {unread > 0 && (
+              <Text size="xs" c="dimmed" data-testid="health-relationships-unread">
+                {t("contextHealth.relationshipsUnread", { count: unread })}
+              </Text>
+            )}
+            <ConsistencySection c={consistency} />
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
+/** REQ-2281 (amended 2026-12-03): the entities by kind. A keyed entity is recognized by its
+ * authoritative source's key, with no matching step, so it is counted as keyed, never as unresolved
+ * or suspicious. */
+const ENTITY_KINDS: { kind: EntityKind; label: string }[] = [
+  { kind: "resolved", label: "contextHealth.entitiesResolved" },
+  { kind: "keyed", label: "contextHealth.entitiesKeyed" },
+];
+
+/** The entities of the domains in view -- an entity's are its class term's (REQ-2281, amended
+ * 2026-12-04) -- by kind. The list is every entity, so it is narrowed here. */
+async function entityKindCounts(
+  within: ReadonlySet<string> | null,
+): Promise<Record<EntityKind, number>> {
+  const { entities } = await fetchEntities();
+  const viewed = entities.filter((e) => inViewDomains(within, e.domains));
+  return {
+    resolved: viewed.filter((e) => e.kind === "resolved").length,
+    keyed: viewed.filter((e) => e.kind === "keyed").length,
+  };
+}
+
+export function EntitiesCard() {
+  const { t } = useTranslation();
+  const read = useViewRead(entityKindCounts);
+  return (
+    <HealthCard title={t("contextHealth.entitiesTitle")} testId="health-entities">
+      <Body read={read} testId="health-entities">
+        {(counts) => (
+          <Stack gap={4}>
+            {ENTITY_KINDS.map(({ kind, label }) => (
+              <CountRow
+                key={kind}
+                label={t(label)}
+                count={counts[kind]}
+                href="/context/entities"
+                testId={`health-entities-${kind}`}
+              />
+            ))}
+          </Stack>
+        )}
+      </Body>
+    </HealthCard>
+  );
+}
+
 /** REQ-2281 (amended 2026-12-02): each table feeding an entity whose rows cannot be located,
  * having no key, declared or inferred -- unresolvable until it declares one -- listed when in a
  * domain the viewer reaches; the rest counted. */
 export function UnresolvableCard() {
   const { t } = useTranslation();
-  const read = useRead(fetchUnresolvableTables);
+  const read = useViewRead(fetchUnresolvableTables);
   return (
     <HealthCard title={t("contextHealth.unresolvableTitle")} testId="health-unresolvable">
       <Body read={read} testId="health-unresolvable">

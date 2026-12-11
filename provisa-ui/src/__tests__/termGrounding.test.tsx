@@ -153,7 +153,6 @@ describe("the term list's chips", () => {
     ["glossary-role-1", "Property", "Tag", { ref_count: 1 }, "blue"],
     ["glossary-role-1", "Concept", "Lightbulb", {}, "gray"],
     ["glossary-review-1", "To review", "Eye", { table_count: 2, findings: 1 }, "orange"],
-    ["glossary-status-1", "Draft", "PencilLine", { status: "draft" }, "gray"],
   ];
   it.each(cases)("%s %s renders the %s icon with its name and tip", async (id, word, icon, over, colour) => {
     render(<TermListBadges term={{ ...SUMMARY, ...over } as typeof SUMMARY} />);
@@ -165,6 +164,20 @@ describe("the term list's chips", () => {
     if (!(word === "Concept")) expect(chip.style.color).toContain(`-${colour}-6`);
     fireEvent.mouseEnter(chip);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(new RegExp(`^${word}`));
+  });
+});
+
+describe("a draft in the term list", () => {
+  // REQ-1387 (amended 2026-12-07, COVERAGE STATES): draft status is shown only where it is sought
+  // (the counts, the To review filter, the term's Status line); a list row carries no Draft badge.
+  it("carries no Draft badge", () => {
+    render(<TermListBadges term={{ ...SUMMARY, status: "draft" } as typeof SUMMARY} />);
+    expect(screen.queryByTestId("glossary-status-1")).toBeNull();
+  });
+
+  it("keeps the word of a deprecated term", () => {
+    render(<TermListBadges term={{ ...SUMMARY, status: "deprecated" } as typeof SUMMARY} />);
+    expect(screen.getByTestId("glossary-status-1")).toBeInTheDocument();
   });
 });
 

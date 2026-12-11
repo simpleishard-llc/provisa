@@ -24,6 +24,7 @@ import pytest
 
 from provisa.codesource import attach, pgwire_sidecar
 from provisa.codesource.languages import ATTACHED_CODE_TYPES, BUILTIN_TYPES
+from provisa.codesource.manifest import Anonymous, Field, Scalar
 from provisa.federation import codehost_connectors
 from provisa.federation.clickhouse_connectors import ClickHouseCodeHostConnector
 from provisa.federation.codehost_connectors import (
@@ -126,6 +127,7 @@ def _table(source_type: str, **changed) -> dict:
         "schema_name": source_type,
         "table_name": "list_pets",
         "cache_ttl": None,
+        "arguments": None,
         "columns": [
             {"column_name": "id", "native_filter_type": None},
             {"column_name": "_nf_limit", "native_filter_type": "query_arg"},
@@ -134,11 +136,33 @@ def _table(source_type: str, **changed) -> dict:
     }
 
 
+def _row(*names: str) -> Anonymous:
+    """An export's row type: a field of each of ``names``, as its code declares it."""
+    return Anonymous(tuple(Field(n, Scalar("bigint"), True) for n in names))
+
+
 def _state(source_type, connector, *, floored=False, kept=False, source_ttl=None):
     key = ("api-src", source_type, "list_pets")
+    if connector is not None:
+        # The schema build named the source to the attach with its code, whose sidecar serves
+        # ``list_pets`` as a table (REQ-2267, amended 2026-12-04: a query is not attached).
+        list_pets = SimpleNamespace(
+            name="list_pets",
+            kind="table",
+            parameters=(SimpleNamespace(name="limit", required=False),),
+            returns=_row("id"),
+        )
+        prepared = SimpleNamespace(
+            source_id="api-src", manifest=SimpleNamespace(exports=[list_pets])
+        )
+        connector.remember_dev(
+            "acme", {"api-src": codehost_connectors.DevSource(prepared, source_type)}
+        )
     return SimpleNamespace(
         source_types={"api-src": source_type},
-        runtime_sources={"api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING)}},
+        runtime_sources={
+            "api-src": {"type": source_type, "mapping": dict(_BUILTIN_MAPPING), "base_url": None}
+        },
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(
                 scan_connectors={} if connector is None else {source_type: connector}
@@ -176,7 +200,6 @@ def test_a_builtins_table_is_attached_not_landed(connector_class, source_type):
     [
         {"floored": True},  # the operator's settings put it on its replica
         {"kept": True},  # it never expires and has landed
-        {"ttl": 300},  # it declares a landing TTL above 0
         {"no_attach": True},  # an engine with no CodeHost attach
     ],
 )
@@ -185,7 +208,15 @@ def test_a_builtins_table_is_landed_by_the_code_table_rules(source_type, landed)
     state = _state(
         source_type, connector, floored=landed.get("floored", False), kept=landed.get("kept", False)
     )
-    assert not attach.attached(state, _table(source_type, cache_ttl=landed.get("ttl")))
+    assert not attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_a_ttl_above_zero_is_attached(source_type):
+    """REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): its TTL holds its attached
+    reads' answers in the fetch cache; it lands nothing."""
+    state = _state(source_type, DuckDBCodeHostConnector(source_type))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -195,9 +226,9 @@ def test_a_builtins_table_with_ttl_zero_is_attached(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_source_ttl_above_zero_lands_its_tables(source_type):
+def test_a_source_ttl_above_zero_keeps_its_tables_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=300)
-    assert not attach.attached(state, _table(source_type))
+    assert attach.attached(state, _table(source_type))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -207,9 +238,9 @@ def test_a_table_ttl_of_zero_overrides_a_source_ttl(source_type):
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
-def test_a_table_ttl_above_zero_wins_over_a_source_ttl_of_zero(source_type):
+def test_a_table_ttl_above_zero_over_a_source_ttl_of_zero_stays_attached(source_type):
     state = _state(source_type, DuckDBCodeHostConnector(source_type), source_ttl=0)
-    assert not attach.attached(state, _table(source_type, cache_ttl=300))
+    assert attach.attached(state, _table(source_type, cache_ttl=300))
 
 
 @pytest.mark.parametrize("source_type", BUILTINS)
@@ -221,6 +252,20 @@ def test_no_ttl_at_either_level_is_live(source_type):
 # -- the schema build names each built-in source to the attach -------------------------------------
 
 
+@pytest.fixture()
+def saved(tmp_path, monkeypatch):
+    """The org's folder ready on this node, as every build of its runtime makes it before the
+    schema build (REQ-1992: app._load_and_build, the org runtime build, the sandbox open), with
+    the code ``api-src``'s save wrote in it (builtin.write): ``_BUILTIN_MAPPING`` records it."""
+    from provisa.codesource import builtin
+    from provisa.core import org_files
+
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+    org_files.folder("acme").mkdir(parents=True)
+    (builtin.code_directory("acme", "api-src") / "source.py").write_text("# as its save wrote\n")
+
+
+@pytest.mark.usefixtures("saved")
 @pytest.mark.parametrize("source_type", BUILTINS)
 async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type, monkeypatch):
     asked: list = []
@@ -245,6 +290,29 @@ async def test_the_schema_build_names_a_builtin_source_with_its_code(source_type
     assert connector.dev_source("api-src").schemas == source_type
 
 
+@pytest.mark.parametrize("source_type", BUILTINS)
+async def test_a_schema_build_before_the_org_folder_is_ready_is_refused_by_name(
+    source_type, tmp_path, monkeypatch
+):
+    """A built-in's code is read from its org's folder, which the runtime's build makes ready
+    before its schema build: a schema build without it is refused by name, nothing written
+    elsewhere and nothing prepared."""
+    from provisa.core import org_files
+
+    async def _context_for(_state):
+        return "ctx"
+
+    async def _prepare(*_a):
+        raise AssertionError("nothing is prepared without the org's folder")
+
+    monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr("provisa.codesource.source.context_for", _context_for)
+    monkeypatch.setattr("provisa.codesource.source.prepare", _prepare)
+    with pytest.raises(org_files.OrgFolderUnavailable):
+        await attach.prepare(_state(source_type, DuckDBCodeHostConnector(source_type)))
+    assert not org_files.folder("acme").exists()
+
+
 # -- the API cache of an attached built-in -------------------------------------------------------
 
 
@@ -263,3 +331,101 @@ def test_the_api_cache_of_an_attached_builtin_is_in_the_store_not_its_attach(mon
     )
     assert source_read_catalog(state, "api-src") == "postgresql"
     assert source_read_catalog(state, "pg-src") == "org_acme__pg_src"
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+@pytest.mark.parametrize("source_ttl", [None, 0, 3600])
+def test_a_builtins_table_that_requires_a_parameter_is_read_through_its_endpoint_path(
+    source_type, source_ttl
+):
+    """A by-id read whose row type no plain list answers is generated as a table of its own,
+    its required parameter a required input. Its statement's calls are bound by REQ-1986 (one per
+    value of an IN, per key a join keeps, its refusals and its cap), which an attach -- the
+    engine handing the sidecar only its pushed equalities -- cannot give: it is a parameterised
+    read, never attached, at any TTL (REQ-2267, amended 2026-12-04, A QUERY IS NOT ATTACHED)."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector, source_ttl=source_ttl)
+    by_id = SimpleNamespace(
+        name="get_pet_by_id",
+        kind="table",
+        parameters=(SimpleNamespace(name="petId", required=True),),
+        returns=_row("id"),
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(by_id)
+    table = _table(
+        source_type,
+        id=8,
+        table_name="get_pet_by_id",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {
+                "column_name": "_nf_petId",
+                "native_filter_type": "path_param",
+                "native_filter_required": True,
+            },
+        ],
+    )
+    state.tables.append(table)
+    assert not attach.attached(state, table)
+    # Its parameter is bound by the statement (REQ-1986), not left to the engine's attach.
+    assert attach.parameters(state, [7, 8]) == {"_nf_limit"}
+    # The plain list beside it stays attached.
+    assert attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_with_a_registered_column_its_code_does_not_serve_is_not_attached(
+    source_type,
+):
+    """The demo's remote ``Schedule`` type holds ``employee``, an object, and no ``employee_id``;
+    the model registers ``schedules.employee_id`` read as ``employee_id: employee { id }``. The
+    built-in's code is written from the endpoint's schema, so its row -- the sidecar's catalog of
+    the table -- has no ``employee_id``, and every attached read of the registered column failed
+    (``Binder Error: Values list "schedules" does not have a column named "employee_id"``). Such a
+    table is no table the code serves: it is read through its endpoint path, which selects every
+    registered column as registered (``executor.with_registered_columns``)."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector)
+    schedules = SimpleNamespace(
+        name="schedules", kind="table", parameters=(), returns=_row("id", "employee")
+    )
+    connector.dev_source("api-src").prepared.manifest.exports.append(schedules)
+    table = _table(
+        source_type,
+        id=9,
+        table_name="schedules",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {
+                "column_name": "employee_id",
+                "native_filter_type": None,
+                "gql_selection": "employee_id: employee { id }",
+            },
+        ],
+    )
+    state.tables.append(table)
+    assert not attach.attached(state, table)
+    assert not attach.builtin_serves_as_table(state, "api-src", "schedules")
+    # The plain list beside it, every registered column of which its row holds, stays attached.
+    assert attach.attached(state, _table(source_type))
+
+
+@pytest.mark.parametrize("source_type", BUILTINS)
+def test_a_builtins_table_whose_row_holds_every_registered_column_is_attached(source_type):
+    """A registered column named as its row's field in another spelling (``petName`` for
+    ``pet_name``) is the same column of the sidecar's catalog, which names it in sql form."""
+    connector = DuckDBCodeHostConnector(source_type)
+    state = _state(source_type, connector)
+    pets = SimpleNamespace(name="pets", kind="table", parameters=(), returns=_row("id", "petName"))
+    connector.dev_source("api-src").prepared.manifest.exports.append(pets)
+    table = _table(
+        source_type,
+        id=10,
+        table_name="pets",
+        columns=[
+            {"column_name": "id", "native_filter_type": None},
+            {"column_name": "pet_name", "native_filter_type": None},
+        ],
+    )
+    state.tables.append(table)
+    assert attach.attached(state, table)

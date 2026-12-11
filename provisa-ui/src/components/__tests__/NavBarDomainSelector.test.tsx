@@ -43,6 +43,20 @@ vi.mock("../../context/AuthContext", () => ({
   }),
 }));
 
+// REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): which domains are technical is the server's
+// to say: meta, ontology and ops built in, and any a person tagged.
+const technical = vi.hoisted(() => ({ domains: ["meta", "ontology", "ops"] }));
+vi.mock("../../hooks/useTagQueries", () => ({
+  useTechnicalScope: () => ({
+    technicalScope: {
+      domains: technical.domains,
+      builtInDomains: ["meta", "ontology", "ops"],
+      removedTableIds: [],
+    },
+    loaded: true,
+  }),
+}));
+
 vi.mock("../../context/subnavExtraSlot", () => ({
   useSubnavExtraSlot: () => ({ setNode: () => {} }),
 }));
@@ -78,6 +92,21 @@ describe("the navbar's domain selector", () => {
       expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
     },
   );
+
+  // REQ-2259, REQ-2281 (amended 2026-12-04): the Context pages that take the navbar filter offer it.
+  it.each(["/context/health", "/context/glossary", "/context/entities", "/context/documents"])(
+    "is offered on the Context page %s",
+    (path) => {
+      renderWithProviders(<NavBar />, { initialEntries: [path] });
+      expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
+    },
+  );
+
+  // REQ-1319 (amended 2026-12-04): both Metrics pages narrow by the metrics' derived domains.
+  it.each(["/metrics", "/context/metrics"])("is offered on the Metrics page %s", (path) => {
+    renderWithProviders(<NavBar />, { initialEntries: [path] });
+    expect(screen.getByTestId("navbar-domain-trigger")).toBeInTheDocument();
+  });
 
   it("is not offered where the selection narrows nothing", () => {
     renderWithProviders(<NavBar />, { initialEntries: ["/docs"] });
@@ -117,5 +146,48 @@ describe("the navbar's domain selector", () => {
     ]);
     expect(within(menu).getByTestId("navbar-domain-system-label")).toHaveTextContent("System");
     expect(trigger).toHaveTextContent("Domains (2/7)");
+  });
+
+  // REQ-2141 (amended 2026-12-08): no internal domain is part of the ontology, so a Context page's
+  // picker offers none, and counts only what it offers; a Data page keeps the System group.
+  it.each(["/context/ontology", "/context/glossary", "/context/health"])(
+    "offers no internal domain on the Context page %s",
+    async (path) => {
+      renderWithProviders(<NavBar />, { initialEntries: [path] });
+      const trigger = screen.getByTestId("navbar-domain-trigger");
+      expect(trigger).toHaveTextContent("Domains (1/4)");
+      await userEvent.click(trigger);
+      expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+      for (const id of ["meta", "ontology", "ops"]) {
+        expect(screen.queryByTestId(`navbar-domain-item-${id}`)).toBeNull();
+      }
+      // Entities is part of the ontology: offered, in the System group.
+      expect(screen.getAllByTestId("navbar-domain-item-entities")).not.toHaveLength(0);
+    },
+  );
+
+  // REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain a person tagged technical leaves the
+  // Context pages' picker as the built-in ones do, and stays on a Data page.
+  it("offers no domain tagged technical on a Context page", async () => {
+    technical.domains = ["meta", "ontology", "ops", "finance"];
+    try {
+      renderWithProviders(<NavBar />, { initialEntries: ["/context/glossary"] });
+      const trigger = screen.getByTestId("navbar-domain-trigger");
+      expect(trigger).toHaveTextContent("Domains (1/3)");
+      await userEvent.click(trigger);
+      expect(await screen.findAllByTestId("navbar-domain-item-hr")).not.toHaveLength(0);
+      expect(screen.queryByTestId("navbar-domain-item-finance")).toBeNull();
+    } finally {
+      technical.domains = ["meta", "ontology", "ops"];
+    }
+  });
+
+  it("keeps the internal domains on a Data page", async () => {
+    renderWithProviders(<NavBar />, { initialEntries: ["/tables"] });
+    const trigger = screen.getByTestId("navbar-domain-trigger");
+    expect(trigger).toHaveTextContent("Domains (2/7)");
+    await userEvent.click(trigger);
+    expect(await screen.findByTestId("navbar-domain-system-label")).toBeInTheDocument();
+    expect(screen.getAllByTestId("navbar-domain-item-ops")).not.toHaveLength(0);
   });
 });

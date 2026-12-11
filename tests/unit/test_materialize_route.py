@@ -20,8 +20,10 @@ from __future__ import annotations
 from unittest.mock import MagicMock
 
 import pytest
+import sqlglot
 
 from provisa.executor.redirect import Delivery, RedirectConfig, run_materialize
+from tests.bound_statements import physical_bound
 
 
 def _cfg(endpoint_url: str = "http://minio:9000") -> RedirectConfig:
@@ -46,8 +48,8 @@ class TestExecutePlanMaterializeTerminal:
 
         handle = {"sink": "object-store", "redirect_url": "http://x/f.parquet", "row_count": 42}
 
-        async def _fake_run_materialize(state, physical_sql, delivery, params):
-            assert physical_sql == "SELECT 1"
+        async def _fake_run_materialize(state, physical, delivery, values):
+            assert physical.sql() == "SELECT 1"
             assert isinstance(delivery, Delivery)
             return handle
 
@@ -60,6 +62,7 @@ class TestExecutePlanMaterializeTerminal:
             source_id="s",
             dialect="postgres",
             physical_sql="SELECT 1",
+            physical_tree=sqlglot.parse_one("SELECT 1"),
             materialize=Delivery(output_format="parquet", config=_cfg()),
             stamp=_mint_stamp(),
         )
@@ -112,7 +115,7 @@ class TestSinkTierSelection:
             "row_count": 7,
         }
         handle = await run_materialize(
-            state, "SELECT 1", Delivery(output_format="parquet", config=_cfg()), None
+            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg()), []
         )
         assert handle["sink"] == "object-store"
         assert handle["row_count"] == 7
@@ -126,8 +129,8 @@ class TestSinkTierSelection:
 
         calls: list[tuple] = []
 
-        def _write(state, physical_sql, fmt, params, ttl):
-            calls.append((physical_sql, fmt, params, ttl))
+        def _write(state, statement, fmt, ttl):
+            calls.append((statement.text, fmt, statement.values, ttl))
             return {"sink": "local", "redirect_url": "/data/redirect-file/x", "row_count": 3}
 
         monkeypatch.setattr(local_results, "write", _write)
@@ -140,8 +143,8 @@ class TestSinkTierSelection:
 
         calls: list[tuple] = []
 
-        def _upload(state, physical_sql, fmt, params, config):
-            calls.append((physical_sql, fmt, params, config.ttl))
+        def _upload(state, statement, fmt, config):
+            calls.append((statement.text, fmt, statement.values, config.ttl))
             return {"sink": "object-store", "redirect_url": "https://signed", "row_count": 3}
 
         monkeypatch.setattr(rd, "_upload_result", _upload)
@@ -157,11 +160,12 @@ class TestSinkTierSelection:
         uploads = self._uploads(monkeypatch)
         state = MagicMock()
         state.federation_engine.writes_result.return_value = False
+        state.federation_engine.bound.side_effect = physical_bound
         handle = await run_materialize(
-            state, "SELECT 1", Delivery(output_format="parquet", config=_cfg()), [5]
+            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg()), [5]
         )
         assert handle["sink"] == "object-store"
-        assert uploads == [("SELECT 1", "parquet", [5], 3600)]
+        assert uploads == [("SELECT 1", "parquet", (5,), 3600)]
         assert local == []
         state.federation_engine.ctas_redirect.assert_not_called()
 
@@ -172,7 +176,7 @@ class TestSinkTierSelection:
         uploads = self._uploads(monkeypatch)
         state = MagicMock()
         state.federation_engine.writes_result.side_effect = lambda fmt: fmt == "parquet"
-        await run_materialize(state, "SELECT 1", Delivery(output_format="csv", config=_cfg()), None)
+        await run_materialize(state, _SELECT_1, Delivery(output_format="csv", config=_cfg()), [])
         assert [c[1] for c in uploads] == ["csv"]
         assert local == []
         state.federation_engine.ctas_redirect.assert_not_called()
@@ -194,7 +198,7 @@ class TestSinkTierSelection:
             ttl=60,
         )
         await run_materialize(
-            state, "SELECT 1", Delivery(output_format="parquet", config=config), None
+            state, _SELECT_1, Delivery(output_format="parquet", config=config), []
         )
         assert [c[1] for c in calls] == ["parquet"]
         state.federation_engine.ctas_redirect.assert_not_called()
@@ -217,10 +221,14 @@ class TestSinkTierSelection:
             "row_count": 2,
         }
         handle = await run_materialize(
-            state, "SELECT 1", Delivery(output_format="parquet", config=_cfg(endpoint_url="")), None
+            state, _SELECT_1, Delivery(output_format="parquet", config=_cfg(endpoint_url="")), []
         )
         assert handle["sink"] == "object-store"
         assert calls == []
+
+
+#: The physical statement a delivery is asked for (``EngineRuntime.physical_tree``, REQ-913).
+_SELECT_1 = sqlglot.parse_one("SELECT 1")
 
 
 def _pipeline_redirect_module():
@@ -259,10 +267,9 @@ class _RecordingConn:
 
 def test_the_ctas_statement_is_sent_with_its_bound_values():
     from provisa.executor.trino_write import execute_ctas_redirect
-    from provisa.transpiler.transpile import transpile
 
-    select = transpile(
-        "SELECT a FROM c.s.t WHERE id = $1 OR parent = $1 LIMIT $2", "trino", generated=False
+    select = sqlglot.parse_one(
+        "SELECT a FROM c.s.t WHERE id = $1 OR parent = $1 LIMIT $2", read="postgres"
     )
     conn = _RecordingConn()
     out = execute_ctas_redirect(conn, select, "parquet", [7, 500])
@@ -277,7 +284,7 @@ def test_a_ctas_statement_with_no_values_is_sent_as_is():
     from provisa.executor.trino_write import execute_ctas_redirect
 
     conn = _RecordingConn()
-    execute_ctas_redirect(conn, "SELECT a FROM c.s.t", "parquet", None)
+    execute_ctas_redirect(conn, sqlglot.parse_one("SELECT a FROM c.s.t"), "parquet", [])
     ((sql, params),) = conn.cur.executed
     assert sql.endswith("AS SELECT a FROM c.s.t") and params is None
 
@@ -293,12 +300,7 @@ async def test_run_materialize_hands_the_bound_values_to_the_engine(monkeypatch)
     monkeypatch.setattr(redirect, "schedule_s3_cleanup", lambda prefix, config: None)
     state = MagicMock()
     state.federation_engine.ctas_redirect.return_value = {"s3_prefix": "s3a://b/x", "row_count": 9}
-    await run_materialize(
-        state,
-        "SELECT a FROM t WHERE id = @1",
-        Delivery(output_format="parquet", config=_cfg()),
-        [7],
-    )
-    state.federation_engine.ctas_redirect.assert_called_once_with(
-        "SELECT a FROM t WHERE id = @1", "parquet", [7]
-    )
+    physical = sqlglot.parse_one("SELECT a FROM t WHERE id = $1", read="postgres")
+    await run_materialize(state, physical, Delivery(output_format="parquet", config=_cfg()), [7])
+    # REQ-913: the tree goes to the engine, written around with the values at execute time.
+    state.federation_engine.ctas_redirect.assert_called_once_with(physical, "parquet", [7])

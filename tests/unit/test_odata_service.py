@@ -61,9 +61,10 @@ from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, build_table_path_map, generate_schema
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
-from provisa.compiler.sql_validator import validate_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from tests.sql_text import entry_parts, lower_to_catalog_physical
+from tests.sql_text import validate_sql
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.core.limits import http_transport_for_path
 from provisa.fakes import digest as digest_mod
 from provisa.fakes.duckdb_functions import register
@@ -275,7 +276,9 @@ class _Pipeline:
             "(2, NULL, NULL, NULL, NULL, FALSE, NULL)"
         )
 
-    async def govern(self, sql, role_id, *, exec_params=None, state=None, **_kwargs):
+    async def govern(self, statement, role_id, *, state=None, **_kwargs):
+
+        sql, exec_params = entry_parts(statement)
         ctx = self.surfaces[role_id].context
         gov = build_governance_context(
             role_id,

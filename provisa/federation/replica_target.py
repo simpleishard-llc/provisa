@@ -29,12 +29,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 import pyarrow as pa
+import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
 from provisa.federation.data_replicator import TargetCaps, TargetLoad, TargetWrite
+from provisa.federation.pg_quoting import pg_create_schema, pg_table
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.transpiler.form_templates import fill
+from provisa.federation.sql_nodes import drop_table
+from provisa.federation.sql_nodes import schema as schema_node
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 log = logging.getLogger(__name__)
 
@@ -244,7 +253,7 @@ class ClickHouseStoreTarget:
         columns: list[tuple[str, str]],
         pk_columns: list[str],
     ) -> None:
-        from provisa.federation.clickhouse_store import _lit, ensure_namespace
+        from provisa.federation.clickhouse_store import ensure_namespace, system_rows
 
         self._backend = backend
         self._run = run
@@ -255,7 +264,7 @@ class ClickHouseStoreTarget:
         self._build = build_table_name(table)
         self._begun = False
         ensure_namespace(backend, schema)
-        rows, _ = backend.query(f"SELECT engine FROM system.databases WHERE name = {_lit(schema)}")
+        rows = system_rows(backend, "databases", "engine", name=schema)
         self.database_engine = str(rows[0][0]) if rows else ""
         self.caps = TargetCaps(
             frozenset({TargetWrite.BULK_BATCH}),
@@ -264,16 +273,13 @@ class ClickHouseStoreTarget:
         )
 
     def _table_engine(self, name: str) -> str | None:
-        from provisa.federation.clickhouse_store import _lit
+        from provisa.federation.clickhouse_store import system_rows
 
-        rows, _ = self._backend.query(
-            "SELECT engine FROM system.tables WHERE database = "
-            f"{_lit(self._database)} AND name = {_lit(name)}"
-        )
+        rows = system_rows(self._backend, "tables", "engine", database=self._database, name=name)
         return str(rows[0][0]) if rows else None
 
     def _begin(self) -> None:
-        from provisa.federation.clickhouse_store import create_ddl, qualified
+        from provisa.federation.clickhouse_store import create_ddl, drop_table_ddl, qualified
         from provisa.federation.replica_guard import ReplicaTargetError
 
         standing = self._table_engine(self._table)
@@ -284,7 +290,7 @@ class ClickHouseStoreTarget:
                 "build the replica at",
             )
         build = (self._database, self._build)
-        self._backend.command(f"DROP TABLE IF EXISTS {qualified(build)}")
+        self._backend.command(drop_table_ddl(build))
         self._backend.command(create_ddl(build, self._columns, self._pk))
 
     async def begin(self) -> None:
@@ -301,15 +307,19 @@ class ClickHouseStoreTarget:
         )
 
     def _swap(self) -> None:
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_quoting import ch_ident
+        from provisa.federation.clickhouse_store import drop_table_ddl
 
-        build = qualified((self._database, self._build))
-        replica = qualified((self._database, self._table))
+        build = ch_ident(self._database, self._build)
+        replica = ch_ident(self._database, self._table)
         if self._table_engine(self._table) is None:
-            self._backend.command(f"RENAME TABLE {build} TO {replica}")
+            # REQ-913: writer, SQLGlot reads RENAME TABLE only as a command; names are ch_ident.
+            self._backend.command("RENAME TABLE " + build + " TO " + replica)
             return
-        self._backend.command(f"EXCHANGE TABLES {build} AND {replica}")
-        self._backend.command(f"DROP TABLE IF EXISTS {build}")  # the previous rows
+        # REQ-913: writer, SQLGlot reads EXCHANGE TABLES only as a command; names are ch_ident.
+        exchange = "EXCHANGE TABLES " + build + " AND " + replica
+        self._backend.command(exchange)
+        self._backend.command(drop_table_ddl((self._database, self._build)))  # the previous rows
 
     async def swap(self) -> None:
         await self._run(self._swap)
@@ -317,24 +327,24 @@ class ClickHouseStoreTarget:
 
     async def drop(self) -> None:
         """Remove the replica and any build table left beside it."""
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_store import drop_table_ddl
         from provisa.federation.replica_guard import require_replicas_schema
 
         require_replicas_schema(self._database, self._table, action="drop the replica at")
 
         def _drop() -> None:
             for name in (self._build, self._table):
-                self._backend.command(f"DROP TABLE IF EXISTS {qualified((self._database, name))}")
+                self._backend.command(drop_table_ddl((self._database, name)))
 
         await self._run(_drop)
 
     async def abort(self) -> None:
-        from provisa.federation.clickhouse_store import qualified
+        from provisa.federation.clickhouse_store import drop_table_ddl
 
         if self._begun:
             self._begun = False
-            build = qualified((self._database, self._build))
-            await self._run(lambda: self._backend.command(f"DROP TABLE IF EXISTS {build}"))
+            build = drop_table_ddl((self._database, self._build))
+            await self._run(lambda: self._backend.command(build))
 
 
 #: How a finished build replaces the replica, per SQLAlchemy dialect.
@@ -572,14 +582,20 @@ class SqlAlchemyStoreTarget:
         names = [name for name, _ in self._columns]
         data = [tuple(_driver_value(row.get(name)) for name in names) for row in coerced]
         if self.load_method == LOAD_ODBC_ARRAY:
-            quote = self._sa.dialect.identifier_preparer.quote_identifier
+            from provisa.core.source_registry import engine_dialect
+            from provisa.federation.sql_nodes import placeholders
+            from provisa.federation.sql_nodes import table as table_node
+
+            dialect = engine_dialect(self._sa.dialect.name)
+            if dialect is None:
+                raise ValueError(f"the store {self._sa.dialect.name!r} has no SQLGlot dialect")
+            values = exp.Values(expressions=[placeholders(len(names))])
+            target = schema_node(table_node(self._schema, self._build), names)
             cursor = raw.cursor()
             try:
                 cursor.fast_executemany = True
                 cursor.executemany(
-                    f"INSERT INTO {quote(self._schema)}.{quote(self._build)} "
-                    f"({', '.join(quote(name) for name in names)}) "
-                    f"VALUES ({', '.join('?' * len(names))})",
+                    exp.Insert(this=target, expression=values).sql(dialect),
                     data,
                 )
             finally:
@@ -835,19 +851,53 @@ def _pg_index_vectors(cur: Any, schema: str, table: str, vectors: list[str]) -> 
     and a search names the same cast (``similarity._lowered_distance``). A replica with no
     vector in a column has nothing to index; vectors of two lengths in one column fail the
     build."""
-    replica = f"{_q(schema)}.{_q(table)}"
+    from provisa.federation.pg_quoting import pg_table
+
     for column in vectors:
-        cur.execute(
-            f"SELECT array_length({_q(column)}, 1) FROM {replica} "
-            f"WHERE {_q(column)} IS NOT NULL LIMIT 1"
+        vector = exp.column(column, quoted=True)
+        length = (
+            exp.select(
+                exp.Anonymous(this="array_length", expressions=[vector, exp.Literal.number(1)])
+            )
+            .from_(pg_table(schema, table))
+            .where(exp.Not(this=exp.Is(this=vector.copy(), expression=exp.null())))
+            .limit(1)
         )
+        cur.execute(length.sql("postgres", normalize_functions=False))
         found = cur.fetchone()
         if found is None:
             continue
-        cur.execute(
-            f"CREATE INDEX {_q(_hnsw_index_name(table, column))} ON {replica} "
-            f"USING hnsw ((CAST({_q(column)} AS vector({int(found[0])}))) vector_cosine_ops)"
-        )
+        cur.execute(_hnsw_index(schema, table, column, int(found[0])))
+
+
+def _pg_drop(schema: str, table: str) -> str:
+    """``DROP TABLE IF EXISTS "schema"."table"``, written for PostgreSQL."""
+    from provisa.federation.pg_quoting import pg_table
+
+    return drop_table(pg_table(schema, table)).sql("postgres")
+
+
+def _hnsw_index(schema: str, table: str, column: str, length: int) -> str:
+    """``CREATE INDEX "name" ON "schema"."table" USING hnsw ((CAST("column" AS vector(n)))
+    vector_cosine_ops)``: SQLGlot's Index node, written for PostgreSQL."""
+    from provisa.federation.pg_quoting import pg_table
+
+    as_vector = exp.Cast(
+        this=exp.column(column, quoted=True),
+        to=exp.DataType(
+            this=exp.DataType.Type.VECTOR,
+            expressions=[exp.DataTypeParam(this=exp.Literal.number(length))],
+        ),
+    )
+    keyed = exp.Ordered(
+        this=exp.Opclass(this=exp.Paren(this=as_vector), expression=exp.table_("vector_cosine_ops"))
+    )
+    index = exp.Index(
+        this=exp.to_identifier(_hnsw_index_name(table, column), quoted=True),
+        table=pg_table(schema, table),
+        params=exp.IndexParameters(using=exp.var("hnsw"), columns=[keyed]),
+    )
+    return exp.Create(this=index, kind="INDEX").sql("postgres", normalize_functions=False)
 
 
 def _pg_swap(
@@ -863,20 +913,27 @@ def _pg_swap(
     (``PostgresIndexer``, REQ-2015): the replica is read from the commit on. An index build
     still running on the table this swap replaces is cancelled first -- it belonged to that
     table, and its lock would hold the DROP until it finished."""
-    replica = f"{_q(schema)}.{_q(table)}"
     cur.execute(
         "SELECT pg_cancel_backend(pid) FROM pg_stat_activity "
         "WHERE pid <> pg_backend_pid() AND position(%s in query) > 0",
-        (f"/* {_INDEX_BUILD_MARK}{schema}.{table} */",),
+        (_index_build_mark(schema, table),),
     )
-    cur.execute(f"DROP TABLE IF EXISTS {replica}")
-    cur.execute(f"ALTER TABLE {_q(schema)}.{_q(build)} RENAME TO {_q(table)}")
+    cur.execute(_pg_drop(schema, table))
+    renamed = exp.AlterRename(this=exp.table_(exp.to_identifier(table, quoted=True)))
+    cur.execute(
+        exp.Alter(this=pg_table(schema, build), kind="TABLE", actions=[renamed]).sql("postgres")
+    )
     _pg_index_vectors(cur, schema, table, vectors)
 
 
 #: The comment an index build's statement carries, naming its replica: what a swap of that
 #: replica finds the build by (``_pg_swap``).
 _INDEX_BUILD_MARK = "provisa replica index: "
+
+
+def _index_build_mark(schema: str, table: str) -> str:
+    """The comment an index build of ``schema.table`` carries."""
+    return f"{_INDEX_BUILD_MARK}{schema}.{table}"
 
 
 class PostgresIndexer:
@@ -901,17 +958,29 @@ class PostgresIndexer:
 
         from provisa.federation.replica_indexes import DuplicateKey, IndexBuildAbandoned
 
-        replica = f"{_q(self._schema)}.{_q(self._table)}"
-        index = f"{_q(self._schema)}.{_q(spec.name)}"
-        cols = ", ".join(_q(c) for c in spec.columns)
-        mark = f"/* {_INDEX_BUILD_MARK}{self._schema}.{self._table} */"
+        replica = pg_table(self._schema, self._table)
+        drop_index = exp.Drop(
+            tables=[pg_table(self._schema, spec.name)], kind="INDEX", exists=True, concurrently=True
+        ).sql("postgres")
+        build = exp.Create(
+            this=exp.Index(
+                this=exp.to_identifier(spec.name, quoted=True),
+                table=replica.copy(),
+                params=exp.IndexParameters(columns=column_nodes(spec.columns)),
+            ),
+            kind="INDEX",
+            unique=spec.primary,
+            concurrently=True,
+        )
+        # The comment names the replica, for a swap of it to find this build by (_pg_swap).
+        build.add_comments([_index_build_mark(self._schema, self._table)])
         with psycopg.connect(self._dsn, autocommit=True) as con:
             cur: Any = con.cursor()
             if (
                 spec.primary
                 and cur.execute(
                     "SELECT 1 FROM pg_constraint WHERE conrelid = %s::regclass AND contype = 'p'",
-                    (replica,),
+                    (replica.sql("postgres"),),
                 ).fetchone()
             ):
                 return
@@ -924,45 +993,53 @@ class PostgresIndexer:
             if valid is not None and valid[0] and not spec.primary:
                 return
             if valid is not None:
-                cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
-            unique = "UNIQUE " if spec.primary else ""
+                cur.execute(drop_index)
             try:
-                cur.execute(
-                    f"{mark} CREATE {unique}INDEX CONCURRENTLY {_q(spec.name)} "
-                    f"ON {replica} ({cols})"
-                )
+                cur.execute(build.sql("postgres"))
             except psycopg.errors.UniqueViolation as exc:
-                cur.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {index}")
+                cur.execute(drop_index)
                 raise DuplicateKey(spec.columns, str(exc).splitlines()[0]) from exc
             except psycopg.errors.QueryCanceled as exc:
                 # A landing's swap of this replica cancelled it (_pg_swap); what it left is on a
                 # table that is gone.
                 raise IndexBuildAbandoned(spec.name) from exc
             if spec.primary:
+                key = _q(spec.name)
+                # REQ-913: writer, SQLGlot cannot parse PRIMARY KEY USING INDEX; names quoted here.
                 cur.execute(
-                    f"ALTER TABLE {replica} ADD CONSTRAINT {_q(spec.name)} "
-                    f"PRIMARY KEY USING INDEX {_q(spec.name)}"
+                    f"ALTER TABLE {replica.sql('postgres')} ADD CONSTRAINT {key} "
+                    f"PRIMARY KEY USING INDEX {key}"
                 )
+
+
+#: The server's content hash of a build table (``pg_statement_copy``): its row count and the two
+#: halves of each row's md5 summed, a form authored once as PostgreSQL.
+_CONTENT_HASH = (
+    "SELECT count(*), "
+    "coalesce(sum(('x' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0), "
+    "coalesce(sum(('x' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0) "
+    "FROM (SELECT md5(ROW(__cols)::text) AS h FROM __t) AS hashed"
+)
 
 
 def pg_statement_copy(
     cur: Any,
     *,
-    source_relation: str,
+    source_relation: exp.Table,
     schema: str,
     table: str,
     columns: list[tuple[str, str]],
     prior_hash: str | None,
-    projection: str = "*",
-    where: str = "",
+    projection: "Sequence[exp.Expr]" = (exp.Star(),),
+    where: exp.Expr | None = None,
 ) -> tuple[int, str, bool]:
     """Build the replica ``schema.table`` from ``source_relation`` as PostgreSQL's own statements,
     in one transaction on ``cur``'s connection: fill a build table with ``INSERT ... SELECT``,
     hash its content, and swap it in — unless the hash equals ``prior_hash``, in which case the
     transaction is rolled back and the replica left as it was. No row leaves the server.
 
-    ``source_relation`` is the already-quoted relation the engine reads the source through (its
-    postgres_fdw foreign table). Returns ``(rows copied, content hash, changed)``.
+    ``source_relation`` is the relation the engine reads the source through (its postgres_fdw
+    foreign table), a table node. Returns ``(rows copied, content hash, changed)``.
 
     The content hash is computed by the server: each row's md5 over its text form, the two
     halves summed, with the row count. Summing does not depend on order. It is the same kind
@@ -970,37 +1047,45 @@ def pg_statement_copy(
     of a row, the other Provisa's — so it is prefixed and only ever compared with the hash of
     this replica's previous engine-side build.
 
-    ``where`` is the table's landing filter (REQ-2062), `` WHERE ...``, or ``""``.
-    ``projection`` is the select list over ``source_relation`` when it is not the columns by
-    name: a natively array, struct or map column read as the JSON PostgreSQL produces
-    (REQ-1965)."""
+    ``where`` is the table's landing filter (REQ-2062) as a predicate tree, or None.
+    ``projection`` is the select list over ``source_relation`` (nodes) when it is not ``*``: a
+    natively array, struct or map column read as the JSON PostgreSQL produces (REQ-1965). The
+    INSERT ... SELECT is built as one tree and written once for PostgreSQL (REQ-913)."""
     from provisa.federation.replica_guard import require_pg_replica_table, require_replicas_schema
 
     require_replicas_schema(schema, table, action="build the replica at")
     build = build_table_name(table)
     ddl, _ = _pg_build_ddl(schema, build, columns)
-    names = ", ".join(_q(name) for name, _ in columns)
-    target = f"{_q(schema)}.{_q(build)}"
+    names = [name for name, _ in columns]
+    # ``*`` reads the columns by name, in the build table's order.
+    by_name = len(projection) == 1 and isinstance(projection[0], exp.Star)
+    selected = column_nodes(names) if by_name else [node.copy() for node in projection]
+    read = exp.select(*selected).from_(source_relation.copy())
+    if where is not None:
+        # Every name in the filter quoted: a column named as a keyword of PostgreSQL's SQL is read
+        # as that keyword unquoted (core.landing_filter), and each is a column's own name.
+        filtered = where.copy()
+        for name in filtered.find_all(exp.Identifier):
+            name.set("quoted", True)
+        read = read.where(filtered)
+    fill_build = exp.Insert(this=schema_node(pg_table(schema, build), names), expression=read)
     vectors = vector_columns(columns)
     cur.execute("BEGIN")
     try:
-        cur.execute(f"CREATE SCHEMA IF NOT EXISTS {_q(schema)}")
+        cur.execute(pg_create_schema(schema))
         if vectors:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")  # REQ-424
         require_pg_replica_table(cur, schema, table, action="build the replica at")
-        cur.execute(f"DROP TABLE IF EXISTS {target}")
+        cur.execute(_pg_drop(schema, build))
         cur.execute(ddl)
-        selected = names if projection == "*" else projection
-        cur.execute(
-            f"INSERT INTO {target} ({names}) SELECT {selected} FROM {source_relation}{where}"
-        )
+        cur.execute(fill_build.sql("postgres"))
         copied = cur.rowcount
-        cur.execute(
-            "SELECT count(*), "
-            "coalesce(sum(('x' || substr(h, 1, 16))::bit(64)::bigint::numeric), 0), "
-            "coalesce(sum(('x' || substr(h, 17, 16))::bit(64)::bigint::numeric), 0) "
-            f"FROM (SELECT md5(ROW({names})::text) AS h FROM {target}) hashed"
+        hashed = fill(
+            _CONTENT_HASH,
+            cols=column_nodes([name for name, _ in columns]),
+            t=pg_table(schema, build),
         )
+        cur.execute(hashed.sql("postgres"))
         count, low, high = cur.fetchone()
         content_hash = f"pg:{count:x}:{low}:{high}"
         if content_hash == prior_hash:
@@ -1087,16 +1172,20 @@ class PostgresStoreTarget:
             shield.settle()
             self._conn = psycopg.connect(self._dsn)  # not autocommit: one transaction to the swap
         cur = self._cur = self._conn.cursor()
-        cur.execute(f"CREATE SCHEMA IF NOT EXISTS {_q(self._schema)}")
+        cur.execute(pg_create_schema(self._schema))
         if self._vectors:
             cur.execute("CREATE EXTENSION IF NOT EXISTS vector")  # REQ-424
         # Whatever stands at the replica's name must be nothing or an ordinary table: the swap
         # replaces it, and a view or a foreign table there would be a way into a source.
         require_pg_replica_table(cur, self._schema, self._table, action="build the replica at")
-        cur.execute(f"DROP TABLE IF EXISTS {_q(self._schema)}.{_q(self._build)}")
+        cur.execute(_pg_drop(self._schema, self._build))
         cur.execute(ddl)
-        names = ", ".join(_q(name) for name, _ in self._columns)
-        self._copy_cm = cur.copy(f"COPY {_q(self._schema)}.{_q(self._build)} ({names}) FROM STDIN")
+        copy_in = exp.Copy(
+            this=schema_node(pg_table(self._schema, self._build), [n for n, _ in self._columns]),
+            kind=True,
+            files=[exp.to_identifier("STDIN")],
+        )
+        self._copy_cm = cur.copy(copy_in.sql("postgres"))
         self._copy = self._copy_cm.__enter__()
 
     async def write(self, batch: pa.RecordBatch, rows: list[dict]) -> None:
@@ -1146,7 +1235,7 @@ class PostgresStoreTarget:
         try:
             cur: Any = conn.cursor()
             for name in (self._build, self._table):
-                cur.execute(f"DROP TABLE IF EXISTS {_q(self._schema)}.{_q(name)}")
+                cur.execute(_pg_drop(self._schema, name))
             conn.commit()
         finally:
             with shield.lock:

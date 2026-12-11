@@ -403,3 +403,94 @@ class TestTheOrgIsNamed:
         assert sent[0].full_url == "http://x.invalid/admin/orgs/acme/environments"
         assert sent[0].get_header("X-org-provisa") == "acme"
         assert sent[0].get_header("Authorization") == "Bearer t"
+
+
+class TestBind:
+    """REQ-2298: the CLI binds an environment's sources through the route a bind in the UI uses,
+    so the binding rules (REQ-1491, REQ-1942) are the server's however the bind was invoked."""
+
+    BOUND = {"source": "orders", "binding": "own", "refreshed": None}
+
+    def test_bind_to_own_connection_sends_it_to_the_binding_route(self, api, monkeypatch, capsys):
+        seen, answers = api
+        answers.append(self.BOUND)
+        monkeypatch.setenv("ORDERS_PW", "s3cret")
+        code = _run(
+            "bind", "--org", "acme", "--env", "staging", "--source", "orders",
+            "--binding", "own", "--host", "db.staging", "--port", "5432",
+            "--database", "orders", "--username", "app", "--password-env", "ORDERS_PW",
+        )  # fmt: skip
+        assert code == 0
+        assert seen == [
+            (
+                "PUT",
+                "/admin/orgs/acme/environments/staging/sources/orders/binding",
+                {
+                    "binding": "own",
+                    "host": "db.staging",
+                    "port": 5432,
+                    "database": "orders",
+                    "username": "app",
+                    "password": "s3cret",
+                },
+            )
+        ]
+        out = capsys.readouterr().out
+        assert "orders" in out and "staging" in out and "own" in out
+        assert "s3cret" not in out
+
+    def test_bind_to_a_file_path_sends_only_the_path(self, api):
+        seen, answers = api
+        answers.append(self.BOUND)
+        code = _run(
+            "bind", "--org", "acme", "--env", "staging", "--source", "orders",
+            "--binding", "own", "--path", "/data/orders.parquet",
+        )  # fmt: skip
+        assert code == 0
+        assert seen[0][2] == {"binding": "own", "path": "/data/orders.parquet"}
+
+    def test_copied_and_unbound_carry_no_connection(self, api):
+        seen, answers = api
+        answers.extend([dict(self.BOUND, binding="copied"), dict(self.BOUND, binding="unbound")])
+        for binding in ("copied", "unbound"):
+            code = _run(
+                "bind", "--org", "acme", "--env", "staging", "--source", "orders",
+                "--binding", binding,
+            )  # fmt: skip
+            assert code == 0
+        assert [body for _, _, body in seen] == [{"binding": "copied"}, {"binding": "unbound"}]
+
+    def test_json_is_the_answer_itself(self, api, capsys):
+        _, answers = api
+        answers.append(self.BOUND)
+        code = _run(
+            "bind", "--org", "acme", "--env", "staging", "--source", "orders",
+            "--binding", "unbound", "--json",
+        )  # fmt: skip
+        assert code == 0
+        assert json.loads(capsys.readouterr().out) == self.BOUND
+
+    def test_a_refused_bind_exits_non_zero_naming_the_rule(self, api, capsys):
+        _, answers = api
+        body = {
+            "detail": "'prod' inherits from nothing: its sources are its own.",
+            "code": "environments.prod_immutable",
+            "params": {"org": "acme", "env": "prod"},
+        }
+        answers.append(cli.ApiRefused("PUT", "/x", 409, json.dumps(body)))
+        code = _run(
+            "bind", "--org", "acme", "--env", "prod", "--source", "orders", "--binding", "copied"
+        )
+        assert code == 1
+        assert "environments.prod_immutable" in capsys.readouterr().err
+
+    def test_an_unset_password_variable_refuses_before_any_call(self, api, monkeypatch, capsys):
+        seen, _ = api
+        monkeypatch.delenv("ORDERS_PW", raising=False)
+        code = _run(
+            "bind", "--org", "acme", "--env", "staging", "--source", "orders",
+            "--binding", "own", "--host", "h", "--password-env", "ORDERS_PW",
+        )  # fmt: skip
+        assert code == 1
+        assert seen == []
+        assert "ORDERS_PW" in capsys.readouterr().err

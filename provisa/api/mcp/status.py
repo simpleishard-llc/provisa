@@ -25,8 +25,9 @@ call is refused until one is named).
 from __future__ import annotations
 
 import os
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from provisa.api.admin.capabilities import has_capability_request, require_capability_request
 from provisa.api.mcp.column_state import DESCRIBE_TABLE
 from provisa.api.engine_error_names import client_text
@@ -191,8 +192,14 @@ async def mcp_chat_status(request: Request):  # REQ-1804
 
 
 @router.post("/admin/mcp/search-catalog")
-async def mcp_search_catalog(request: Request):  # REQ-1008
+async def mcp_search_catalog(  # REQ-1008, REQ-2376
+    request: Request, domains: Annotated[list[str] | None, Query()] = None
+):
     """Browser-callable wrapper over the MCP ``search_catalog`` tool.
+
+    ``domains`` (repeated): the navbar domain filter's selection. A search is a wildcard, so it
+    reaches only those domains and the system domains (REQ-2376); a request sending none is
+    narrowed by nothing.
 
     The MCP transport speaks the MCP protocol; the UI Explore page needs plain
     HTTP, so this exposes the same governed tool. Role comes from
@@ -204,6 +211,7 @@ async def mcp_search_catalog(request: Request):  # REQ-1008
     from provisa.api import search_commands
     from provisa.api.app import state
     from provisa.api.mcp import tool_commands
+    from provisa.security.selected_domains import wildcards_within
 
     body = await request.json()
     role = getattr(request.state, "role", None) or body.get("role") or ""
@@ -211,9 +219,9 @@ async def mcp_search_catalog(request: Request):  # REQ-1008
     k = int(body.get("k", 5))
     try:
         # REQ-1008: the system command provisa.search_catalog, as the caller.
-        results = search_commands.catalog_from_rows(
-            await tool_commands.call(state, role, "search_catalog", {"query": query, "k": k})
-        )
+        with wildcards_within(None if domains is None else frozenset(domains)):
+            rows = await tool_commands.call(state, role, "search_catalog", {"query": query, "k": k})
+        results = search_commands.catalog_from_rows(rows)
     except PermissionError as exc:
         raise HTTPException(status_code=403, detail=str(exc))
     except ValueError as exc:

@@ -57,12 +57,19 @@ vi.mock("../ontologyCypher", async (importOriginal) => ({
   termsCypherGraph: async () => ({
     label: "Ontology:Terms",
     links: ["KIND_OF", "PART_OF", "RELATED_TO"],
-    otherLinks: [],
     columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
     columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
     tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
     products: { type: "PRODUCT", label: "Meta:DataProducts" },
     domains: { type: "IN_DOMAIN", label: "Meta:Domains" },
+    // Each label's properties as the server serves them (snake_case here).
+    properties: {
+      "Ontology:Terms": ["id", "name", "term_domains"],
+      "Meta:TableColumns": ["column_key", "domain_id"],
+      "Meta:RegisteredTables": ["id", "domain_id", "table_name"],
+      "Meta:DataProducts": ["id", "domain_id", "name"],
+      "Meta:Domains": ["id"],
+    },
   }),
 }));
 vi.mock("../../../api/lineage", () => ({
@@ -100,6 +107,9 @@ beforeEach(() => {
   wire.read = server(WORLD).read;
 });
 
+/** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): the domains no meta element drawn is in. */
+const INTERNAL = "['entities', 'meta', 'ontology', 'ops']";
+
 describe("a product's graph with the rest of the model and a node focused, at All hops", () => {
   it("opens as the Cypher query from the focus, its menu enabled", async () => {
     render(
@@ -136,12 +146,16 @@ describe("a product's graph with the rest of the model and a node focused, at Al
         "WHERE t.id IN [15, 16] " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
         "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        `WHERE NOT ct.domain_id IN ${INTERNAL} ` +
         "OPTIONAL MATCH (a)-[:REFERENCED_BY]->(pc:Meta:TableColumns)" +
         "<-[:TABLE_COLUMNS]-(pt:Meta:RegisteredTables)-[rp:PRODUCT]->(p:Meta:DataProducts) " +
+        `WHERE NOT pt.domain_id IN ${INTERNAL} AND NOT p.domain_id IN ${INTERNAL} ` +
         "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
+        `WHERE NOT g.domain_id IN ${INTERNAL} ` +
         "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
-        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
-        "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..1]-(b) WHERE u.id IN [15, 16] } " +
+        `WHERE NOT gt.domain_id IN ${INTERNAL} AND NOT gp.domain_id IN ${INTERNAL} ` +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..1]-(b:Ontology:Terms) WHERE u.id IN [15, 16] } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct, pt, rp, p, rg, g, gt, rgp, gp",
     );
   });

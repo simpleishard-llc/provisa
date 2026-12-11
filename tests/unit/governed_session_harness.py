@@ -19,7 +19,8 @@ from typing import Any
 
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import ValidationViolation, validate_sql
+from provisa.compiler.sql_validator import ValidationViolation
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.cypher.parser import parse_cypher
 from provisa.ephemeral import seam

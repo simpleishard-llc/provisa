@@ -278,14 +278,21 @@ class Prepared:
 
 @dataclass(frozen=True)
 class Context:
-    """What preparing a source needs from the process: where caches live, the organisation's
-    package registries (resolved), its uploads, and the egress allow-list."""
+    """What preparing a source needs from the process: where the machine-wide runtimes and
+    dependency caches live, the organisation's package registries (resolved), its uploads, the
+    egress allow-list, and where its code bundles are installed (REQ-2323: the org's own,
+    :func:`provisa.codesource.install.org_bundles`)."""
 
     cache_root: Path
     registries: list["Resolved"]
     egress: list[str]
     admin_db: "Database"
     org_id: str
+    #: REQ-1375 (amended 2026-12-09): the org's model store, where a prepare applies the tags of
+    #: tables waiting for their code's first read. None only for the standalone connector CLI
+    #: (cli_connector), which has no control plane and so no registered table.
+    model_db: "Database | None"
+    bundles: Path
 
 
 _prepared: dict[tuple[str, str, str], Prepared] = {}  # org, source, content hash
@@ -338,7 +345,17 @@ async def prepare(source_id: str, source_type: str, mapping: dict, ctx: Context)
     """The source made ready: installed (from its cache when it is there), read, and how its
     worker starts. Kept for the process by source and recorded content hash; a source being
     saved (no hash recorded yet) is prepared afresh, and the hash it reports is the one to
-    record."""
+    record. REQ-1375 (amended 2026-12-09): its tables registered without their code read (the
+    seed, a rebuild) take their ``@table`` tags here, once."""
+    ready = await _prepare(source_id, source_type, mapping, ctx)
+    if ctx.model_db is not None:  # None: the connector CLI, which registers no table (Context)
+        from provisa.codesource.table import apply_at_first_read
+
+        await apply_at_first_read(ctx.model_db, ctx.org_id, source_id, ready.manifest)
+    return ready
+
+
+async def _prepare(source_id: str, source_type: str, mapping: dict, ctx: Context) -> Prepared:
     config = config_of(source_type, mapping)
     if config.code["kind"] == DIRECTORY:
         # REQ-2121: what is in the directory now; prepared afresh once it has changed.
@@ -402,6 +419,9 @@ def forget(source_id: str) -> None:
     with _lock:
         for key in [k for k in _prepared if k[1] == source_id]:
             del _prepared[key]
+    from provisa.codesource.table import forget_settled
+
+    forget_settled(source_id)
     from provisa.codesource.pgwire_sidecar import stop_sidecar
 
     stop_sidecar(source_id)  # REQ-2267: its PostgreSQL face, before the workers it calls
@@ -410,6 +430,7 @@ def forget(source_id: str) -> None:
 
 async def context_for(state: Any) -> Context:  # the app state
     """The process's context for preparing a source of the organisation bound to the request."""
+    from provisa.codesource.install import org_bundles
     from provisa.core.package_registries import resolved
     from provisa.core.request_context import require_current_org
     from provisa.runtime_deps.pgwire_bundles import default_cache_root
@@ -421,4 +442,6 @@ async def context_for(state: Any) -> Context:  # the app state
         egress=list(state.udf_egress_allowlist),
         admin_db=state.admin_db,
         org_id=org_id,
+        model_db=state.model_db,
+        bundles=org_bundles(org_id),
     )

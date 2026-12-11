@@ -12,58 +12,72 @@
 when the client declared none: by the statement's own cast of the placeholder (``$1::int``),
 else a bigint. Flight SQL's prepared statements answer the same (REQ-2175)."""
 
-# Requirements: REQ-2175
+# Requirements: REQ-2175, REQ-913
 
 from __future__ import annotations
 
-import re
 from collections.abc import Callable, Container
 
-#: A cast's type name as the PostgreSQL type oid a placeholder takes from it; any other name is
-#: text.
+import sqlglot.expressions as exp
+
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
+
+_DType = exp.DataType.Type
+#: A cast's type as the PostgreSQL type oid a placeholder takes from it; any other type is text.
 _CAST_OID = {
-    "text": 25,
-    "varchar": 25,
-    "int": 23,
-    "int4": 23,
-    "int8": 20,
-    "bigint": 20,
-    "bool": 16,
-    "float8": 701,
+    _DType.TEXT: 25,
+    _DType.VARCHAR: 25,
+    _DType.INT: 23,
+    _DType.BIGINT: 20,
+    _DType.BOOLEAN: 16,
+    _DType.DOUBLE: 701,
 }
 #: A placeholder the statement casts nowhere: a bigint.
 _UNCAST_OID = 20
 _TEXT_OID = 25
 _VARCHAR_OID = 1043
-#: A string literal: a ``$1`` in one ('$10'::money) is its text, no placeholder.
-_LITERAL = re.compile(r"'(?:[^']|'')*'")
 
 
-#: What ``spaced_placeholders`` reads past, then a ``$N`` with a character straight before it.
-_JOINED_PLACEHOLDER = re.compile(
-    r"""'(?:[^']|'')*'|"(?:[^"]|"")*"|\$(?P<tag>[A-Za-z_]\w*)?\$.*?\$(?P=tag)?\$|(?<=[^\s(])\$\d+""",
-    re.DOTALL,
-)
+def placeholder_indices(tree: exp.Expr | None) -> set[int]:
+    """The N of each ``$N`` placeholder of the statement ``tree`` (a ``$1`` in a string literal,
+    ``'$10'::money``, is its text); none for a statement that could not be read."""
+    if tree is None:
+        return set()
+    return {int(p.name) for p in tree.find_all(exp.Parameter) if p.name.isdigit()}
 
 
-def spaced_placeholders(sql: str) -> str:
-    """``sql`` with a space before each ``$N`` a character is joined to. sqlglot reads ``$1,$`` as
-    the start of a dollar quote, whose tag PostgreSQL does not let start with a digit. A string, a
-    quoted name and a dollar quote are left as written."""
-    return _JOINED_PLACEHOLDER.sub(
-        lambda m: f" {m[0]}" if m[0][1:].isdigit() else m[0],
-        sql,
-    )
+@kept_per_text
+def placeholder_numbers(statement: ClientStatement) -> frozenset[int]:
+    """The N of each ``$N`` placeholder ``statement`` names, read on its tree. Kept per text:
+    asked at every Describe and Bind, where each request (asyncpg's Parse/Describe/Bind/Execute)
+    arrives as a new read of the same text -- a repeat answered from the response cache parses
+    nothing (REQ-1897)."""
+    return frozenset(placeholder_indices(statement.tree()))
 
 
-def placeholder_oids(sql: str) -> list[int]:
-    """The type oid of each placeholder ``$1`` .. ``$n`` of ``sql`` (none when it has none)."""
-    sql = _LITERAL.sub("''", sql)
-    indices = {int(m) for m in re.findall(r"\$(\d+)", sql)}
-    if not indices:
-        return []
-    cast = {int(m): _CAST_OID.get(t.lower(), 25) for m, t in re.findall(r"\$(\d+)::(\w+)", sql)}
-    return [cast.get(i, _UNCAST_OID) for i in range(1, max(indices) + 1)]
+def placeholder_count(statement: ClientStatement) -> int:
+    """The highest ``$N`` ``statement`` names, read on its tree: the parameters it takes."""
+    return max(placeholder_numbers(statement), default=0)
+
+
+@kept_per_text
+def _placeholder_oids(statement: ClientStatement) -> tuple[int, ...]:
+    tree = statement.tree()
+    indices = placeholder_indices(tree)
+    if tree is None or not indices:
+        return ()
+    cast: dict[int, int] = {}
+    for param in tree.find_all(exp.Parameter):
+        parent = param.parent
+        if isinstance(parent, exp.Cast) and parent.this is param and param.name.isdigit():
+            cast[int(param.name)] = _CAST_OID.get(parent.to.this, _TEXT_OID)
+    return tuple(cast.get(i, _UNCAST_OID) for i in range(1, max(indices) + 1))
+
+
+def placeholder_oids(statement: ClientStatement) -> list[int]:
+    """The type oid of each placeholder ``$1`` .. ``$n`` of ``statement`` (none when it has none),
+    read on its tree: a placeholder's cast (``$1::int``) is its type. Each caller its own list."""
+    return list(_placeholder_oids(statement))
 
 
 def resolved_oids(

@@ -24,7 +24,13 @@ from sqlalchemy import text
 from provisa.core import secrets_store
 from provisa.core.database import Database, create_engine_from_url
 from provisa.core.db import init_schema
-from tests.unit.test_config_load_stores_references import SECRETS, assert_no_value_is_stored
+from tests.unit.test_config_load_stores_references import (
+    SECRETS,
+    assert_no_value_is_stored,
+    # The launch's platform database and settings, autouse here as in the SQLite scan: a load
+    # writes each declared built-in source's code in its org's context (REQ-2267).
+    launched,  # noqa: F401
+)
 
 SCHEMA_SQL = Path(__file__).resolve().parents[2] / "provisa" / "core" / "schema.sql"
 

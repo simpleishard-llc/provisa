@@ -31,11 +31,12 @@ from provisa.executor.result import QueryResult
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
 from provisa.mv.preflight import Decision
 from provisa.mv.preflight_eval import evaluate_streams, make_rows_evaluator, make_streams_evaluator
+from tests.helpers import RendersTrees
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
     """A real DuckDB engine shim: ``execute_engine`` runs the count probe; ``execute_engine_stream``
     hands back DuckDB's native lazy Arrow reader (``fetch_record_batch``) so nothing is materialized;
     ``supports`` / ``require`` advertise the declared capabilities."""
@@ -50,18 +51,17 @@ class _DuckEngine:
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql: str, *a, **k) -> QueryResult:
+    async def execute_engine(self, statement, *a, **k) -> QueryResult:
+        sql = self.ran(statement)
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=cols)
 
-    def execute_engine_stream(self, sql: str, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.stream_calls.append(sql)
         # A cursor of its own per stream, as each engine runtime opens one (run_arrow_stream):
         # DuckDB refuses a second query on a connection whose result is still open, and a check

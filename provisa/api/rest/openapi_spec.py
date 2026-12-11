@@ -37,7 +37,7 @@ from graphql import (
 from provisa.api._query_helpers import native_arguments
 from provisa.api.rest.generator import _agg_fields_map
 from provisa.api.role_surface import role_surface
-from provisa.api.command_fields import CommandField, command_fields
+from provisa.api.command_fields import FILTER_ARGS, CommandField, command_fields
 from provisa.compiler.type_map import BigInt, JSONScalar
 
 _WHERE_OPS = ["eq", "neq", "gt", "gte", "lt", "lte", "like"]
@@ -190,26 +190,35 @@ def _command_read_parameters(cf: CommandField) -> list[dict[str, Any]]:
         "required": ["field"],
         "properties": {"field": column, "direction": {"$ref": "#/components/schemas/Direction"}},
     }
-    parameters: list[dict[str, Any]] = [
-        {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1}},
-        {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}},
-        {
-            "name": "filter",
-            "in": "query",
-            "content": {"application/json": {"schema": {"type": "array", "items": filter_item}}},
-        },
-        {
-            "name": "orderBy",
-            "in": "query",
-            "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
-        },
-    ]
+    # REQ-1986 (BASE OBJECTS): a read that offers no standard clauses lists only its arguments.
+    parameters: list[dict[str, Any]] = (
+        []
+        if not any(name in cf.field.args for name in FILTER_ARGS)
+        else [
+            {"name": "limit", "in": "query", "schema": {"type": "integer", "minimum": 1}},
+            {"name": "offset", "in": "query", "schema": {"type": "integer", "minimum": 0}},
+            {
+                "name": "filter",
+                "in": "query",
+                "content": {
+                    "application/json": {"schema": {"type": "array", "items": filter_item}}
+                },
+            },
+            {
+                "name": "orderBy",
+                "in": "query",
+                "content": {"application/json": {"schema": {"type": "array", "items": order_item}}},
+            },
+        ]
+    )
     for name, arg in cf.arguments.items():
         parameters.append(
             {
                 "name": name,
                 "in": "query",
-                "required": isinstance(arg.type, GraphQLNonNull),
+                # REQ-2168: an argument that declares no default is required (the binder,
+                # action_exec.bind_named_args, refuses a call that leaves it out).
+                "required": arg.default_value is Undefined,
                 "schema": _argument_schema(arg),
             }
         )
@@ -895,6 +904,10 @@ SWAGGER_UI_HTML = """\
         // location is about:srcdoc, and the history entry a deep link writes on opening an
         // operation is refused there (SecurityError on pushState).
         deepLinking: false,
+        // Tags start collapsed: an operation renders when its tag is opened. With every tag open,
+        // Swagger UI 5.34 rendered the first few operations of a 198-operation document and no
+        // more (it renders 144 at once, not 145), so most of the model was missing from the page.
+        docExpansion: "none",
         tryItOutEnabled: true,
         requestInterceptor: (req) => {
           withIdentity(req.headers);

@@ -112,7 +112,6 @@
       "missing_role_id": "role_id ontbreekt",
       "missing_x_provisa_role_header": "X-Provisa-Role-header ontbreekt",
       "missing_x_role_header": "X-Role-header ontbreekt",
-      "mixed_action_and_table_queries": "Actievelden kunnen niet worden gecombineerd met tabelquery's",
       "mixed_action_table_mutation": "Actievelden kunnen niet worden gecombineerd met tabelmutaties",
       "no_accessible_schema_for_role": "Geen toegankelijk schema voor rol",
       "no_api_endpoint_for_table": "Geen API-endpoint geregistreerd voor tabel '{{table}}'",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Schema-buildcache nog niet gereed",
       "sql_generation_failed": "Kon na 3 pogingen geen geldige SQL genereren: {{error}}",
       "table_not_found": "Tabel '{{table}}' niet gevonden",
-      "unknown_action_field": "Onbekend actieveld: '{{field}}'",
+      "unknown_command_field": "Onbekend opdrachtveld: '{{field}}'",
       "unknown_command": "Onbekende opdracht '{{name}}'",
       "write_not_admitted": "De rol '{{role}}' mag deze schrijfbewerking niet uitvoeren: een schrijfbewerking vereist het schrijfrecht, schrijftoegang tot elke kolom die wordt geschreven en rijen die het rijfilter van de rol toelaat.",
       "write_not_supported": "'{{table}}' accepteert geen {{operation}}: de bron kan het niet uitvoeren",
@@ -388,6 +387,7 @@
       "invalid_calendar": "ongeldige kalender: {{error}}",
       "invalid_cardinality": "Ongeldige kardinaliteit: '{{cardinality}}'",
       "invalid_relation_kind": "Ongeldige relatiesoort: '{{kind}}'",
+      "hierarchical_one_to_one": "Relatie '{{relationship}}' is één-op-één en kan dus niet hiërarchisch zijn: geen van beide uiteinden is de één-kant die de ouder is.",
       "invalid_off_peak_window": "ongeldig dalurenvenster: {{error}}",
       "load_protection_gate_required": "{{who}}: belastingbescherming vereist minstens één verversingsvoorwaarde. Stel een daluurvenster, een cache_ttl-cadans of een pollend change_signal (probe/ttl_probe) in",
       "metric_deleted": "Metric '{{metric}}' verwijderd",
@@ -579,7 +579,9 @@
       "table_name_reserved": "De tabelnaam '{{table}}' is gereserveerd: de commando's van een domein worden onder 'commands' aangeboden. Registreer de tabel onder een andere naam of alias.",
       "domain_stewards_saved": "Stewards van domein '{{domain}}' opgeslagen",
       "table_has_dependents": "Tabel '{{name}}' wordt nog gelezen of genoemd door andere objecten: trek ze eerst in of wijzig ze",
-      "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn."
+      "file_types_differ": "Het patroon {{glob}} komt overeen met bestanden van meer dan één type ({{types}}); de bestanden van één tabel moeten allemaal van hetzelfde type zijn.",
+      "table_not_in_graphql": "{{table}} is in het gecompileerde GraphQL-schema van geen enkele rol beschikbaar",
+      "table_not_in_cypher": "{{table}} is niet beschikbaar in het gecompileerde Cypher-grafenschema"
     },
     "secrets": {
       "env_reference_object_locked": "Dit object is van de beheerder: het leest de eigen omgeving van de server en kan hier niet worden gewijzigd. Voeg in plaats daarvan een eigen object toe.",
@@ -663,6 +665,7 @@
       "attribute_not_found": "Gebruiker '{{user}}' heeft geen kenmerk '{{name}}'",
       "last_org_admin": "{{user}} is de laatste organisatiebeheerder van: {{orgs}}. Bevorder eerst in elk daarvan een andere organisatiebeheerder, of verwijder de organisatie.",
       "last_platform_admin": "{{user}} is de laatste platformbeheerder van deze installatie. Ken de rol eerst aan een andere gebruiker toe.",
+      "last_platform_admin_expiry": "Een vervaldatum op de platformbeheerderstoekenning van {{user}} kan deze installatie zonder platformbeheerder laten. Ken de rol eerst zonder vervaldatum aan een andere gebruiker toe.",
       "no_active_org": "Er is geen organisatie aan dit verzoek gekoppeld. Meld u eerst aan bij een organisatie.",
       "no_fields_to_update": "Geen velden om bij te werken",
       "self_role_change": "Een gebruiker kan de eigen rol niet wijzigen. Vraag een andere beheerder.",
@@ -821,7 +824,7 @@
       "not_found": "Geen afgeleide rol van {{name}}"
     },
     "glossary": {
-      "term_is_property": "De term '{{term}}' heeft kolomverwijzingen ({{columns}}) en is dus een Eigenschap; hij kan geen tabel verankeren. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
+      "term_is_property": "De term '{{term}}' bevat kolommen die niet de sleutel van de tabel zijn en geen verwijzing ernaar ({{columns}}), dus hij kan de tabel niet verankeren: die kolommen maken hem een Eigenschap.",
       "term_is_class": "De term '{{term}}' verankert tabellen ({{tables}}) en is dus een Klasse; hij kan geen kolomverwijzing hebben. Een term is een Klasse, verankerd in tabellen, of een Eigenschap, met kolomverwijzingen, nooit allebei.",
       "abstract_is_derived": "'Abstract' kan niet worden ingesteld: het volgt uit de verankering. Een term zonder kolomverwijzingen en zonder verankerde tabellen is een Concept.",
       "key_column_derived": "Deze kolom is een sleutel; hij volgt de klasse van zijn tabel. {{table}}.{{column}} blijft bij '{{class}}' en wordt niet met de hand verplaatst.",
@@ -842,7 +845,10 @@
         "no_data": "Dit ontwerpconcept is met geen enkele term verbonden die data bevat.",
         "approved_not_grounded": "Deze term is goedgekeurd maar bereikt geen data, dus geen agent ziet hem.",
         "path_pending": "Verankerd · pad wacht op goedkeuring: hij bereikt data alleen via termen die nog niet zijn goedgekeurd.",
-        "path_pending_approve": "Verankerd · pad wacht op goedkeuring: goedkeuring van {{approve}} verankert hem."
+        "path_pending_approve": "Verankerd · pad wacht op goedkeuring: goedkeuring van {{approve}} verankert hem.",
+        "antonym_value": "Het antoniem {{antonym}} is gekoppeld aan {{column}} = '{{antonym_value}}'. De kolom bevat over {{rows}} rijen precies {{values}} en geen null, dus deze term kan {{column}} = '{{value}}' zijn.",
+        "orphaned_value_ref_dropped": "Deze term is gekoppeld aan {{column}} = '{{value}}', maar de kolom is niet meer aan een term gekoppeld.",
+        "orphaned_value_ref_moved": "Deze term is gekoppeld aan {{column}} = '{{value}}', maar de kolom betekent nu {{column_term}}, waarvan deze term geen geldige waarde is."
       },
       "term_not_approved": "Alleen een goedgekeurde term kan worden afgeschaft; deze is {{status}}.",
       "term_not_draft": "Alleen een ontwerpterm kan worden goedgekeurd; deze is {{status}}.",
@@ -852,7 +858,10 @@
       "impact_action": "Voor die actie bestaat geen voorbeeld.",
       "impact_table_required": "Een koppeling noemt een tabel, of een van zijn kolommen.",
       "name_taken": "Er bestaat al een term met de naam '{{name}}' in domein {{domain}}. Kies een andere naam of plaats de term in een ander domein.",
-      "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam."
+      "name_taken_unscoped": "Er bestaat al een term met de naam '{{name}}' zonder domein, dus hij geldt voor elk domein. Kies een andere naam.",
+      "column_covered": "Kolom {{column}} verankert al een term, dus uit de beschrijving wordt geen concept gemaakt.",
+      "column_excluded": "Kolom {{column}} is gelabeld als technisch of niet gemodelleerd en heeft dus geen term.",
+      "column_undescribed": "Kolom {{column}} heeft geen beschrijving om een term uit op te stellen."
     },
     "table": {
       "requires_parameters": "De tabel {{table}} kan niet worden geteld of geprofileerd: ze vereist {{parameters}}. Geef elk een waarde om de rijen te lezen."
@@ -1018,6 +1027,26 @@
       "invalid": "De kolomregel is ongeldig: {{reason}}",
       "not_found": "Geen kolomregel {{rule}}",
       "tag_not_found": "Tag {{tag}} niet gevonden"
+    },
+    "commands": {
+      "argument_required": "{{argument}} is vereist",
+      "positive_integer_required": "{{argument}} moet een positief geheel getal zijn",
+      "nl_rate_limited": "Limiet voor NL-query's overschreden: probeer het over {{seconds}} s opnieuw",
+      "argument_not_one_of": "{{argument}} is een van {{choices}}, niet '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Kolom(men) {{columns}} staan niet in het resultaat; het resultaat heeft {{available}}",
+      "columns_not_numeric": "Kolom(men) {{columns}} zijn niet numeriek",
+      "too_few_columns": "{{command}} heeft {{needed}} of meer kolommen nodig in {{argument}}; {{given}} opgegeven",
+      "too_few_rows": "{{command}} heeft {{needed}} of meer volledige rijen nodig; het resultaat heeft {{rows}}",
+      "logistic_target_not_binary": "Een logistisch doel heeft twee waarden; '{{target}}' heeft er {{values}}",
+      "too_few_groups": "compare heeft twee of meer groepen van '{{group}}' met een waarde van '{{value}}' nodig",
+      "group_too_small": "Elke groep heeft 2 of meer waarden nodig; {{groups}} heeft er minder"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} heeft geen rol met de capability metric_owner en kan daarom niet als eigenaar van metric {{metric}} worden aangewezen. Ken eerst zo'n rol toe.",
+      "owners_change_refused": "Alleen een organisatiebeheerder of een huidige eigenaar van metric {{metric}} kan de eigenaren ervan wijzigen.",
+      "edit_refused": "Alleen een organisatiebeheerder of een eigenaar van metric {{metric}} kan deze bewerken of buiten gebruik stellen."
     }
   }
 }

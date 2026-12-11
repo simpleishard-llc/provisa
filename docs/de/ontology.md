@@ -2,7 +2,7 @@
 
 Die Ontologie ist ein lebendiges Vokabular über Ihrem Datenmodell. Jede physische Spalte löst sich zu einem Begriff auf, und Spalten mit derselben Bedeutung teilen sich einen Begriff, wie unterschiedlich sie auch geschrieben sind. Jeder Begriff kann eine Definition, typisierte Beziehungen zu anderen Begriffen, eine Liste von Fachexperten und Tags wie `pii` tragen, die jede Spalte mit dieser Bedeutung übernimmt.
 
-Sie ist ein Graph aus Konzepten, ihren Definitionen und den Beziehungen zwischen ihnen. Provisa bildet ihn auf die Tabellen und Spalten ab, die die Werte enthalten, und kann deshalb Fragen zu Ihren Daten beantworten. Ein Begriff ist ein Entwurf, bis ein Steward ihn freigibt, und ob er Daten erreicht, wird aus dem Graphen ermittelt. Die Ontologie ist von den Metriken getrennt: Ein Begriff sagt, was ein Konzept ist, eine Metrik sagt, wie eine Zahl berechnet wird.
+Sie ist ein Graph aus Konzepten, ihren Definitionen und den Beziehungen zwischen ihnen. Provisa bildet ihn auf die Tabellen und Spalten ab, die die Werte enthalten, und kann deshalb Fragen zu Ihren Daten beantworten. Ein Begriff ist ein Entwurf, bis ein Steward ihn freigibt, und ob er Daten erreicht, wird aus dem Graphen ermittelt. Die Ontologie ist von den Metriken getrennt. Ein Begriff sagt, was ein Konzept ist, und eine Metrik sagt, wie eine Zahl berechnet wird.
 
 Dieses gemeinsame Vokabular verbindet die Sprache des Fachbereichs mit den physischen Daten. Ein KI-Agent, der weiß, dass „customer“ jede Spalte mit einer Kundenkennung bezeichnet, muss nicht raten, welche von `cust_id`, `customerId` und `CUSTOMER_KEY` die richtige ist. Alle lösen sich zum selben Begriff auf, und der Begriff trägt die Definition.
 
@@ -32,11 +32,21 @@ Ein Fremdschlüssel funktioniert ebenso. Jede Spalte der Mehrseite einer deklari
 
 Provisa platziert Schlüsselreferenzen allein durch Ableitung, sobald eine Tabelle synchronisiert wird, sich eine Beziehung ändert oder sich die Klasse einer Tabelle ändert. Eine Schlüsselspalte können Sie nicht von Hand verschieben, und die Ablehnung nennt die Spalte, ihre Tabelle und ihre Klasse. Verankern Sie eine Tabelle in einem anderen Begriff, folgen ihre Schlüssel sofort.
 
+### Bezeichnerspalten, die eine Klasse beansprucht {: #identifier-columns-a-class-claims }
+
+Eine Spalte mit dem Bezeichner-Tag benennt eine Instanz, ohne ein deklarierter Schlüssel zu sein. `pets.name` ist so eine Spalte: Der Name eines Haustiers identifiziert ein Haustier, auch wenn zwei Haustiere ihn teilen können. Ist eine getaggte Spalte weder Schlüssel noch Fremdschlüssel, darf jede Klasse sie beanspruchen, aus jeder Tabelle.
+
+Wo sie landet, entscheidet, was sie ist. In einer der eigenen Tabellen der Klasse ist die beanspruchte Spalte ein Bezeichner der Klasse. In jeder anderen Tabelle ist sie ein Verweis auf die Klasse: `visits.pet_name`, beansprucht von `pet`, sagt, um welches Haustier es bei einem Besuch geht. Das Bearbeitungsformular beschriftet jede als **Bezeichner** oder **Bezeichner-Verweis**.
+
+Um eine zu beanspruchen, öffnen Sie die Klasse im Bearbeitungsformular und wählen sie unter **Bezeichnerspalten beanspruchen**, das nur mit Bezeichner getaggte Spalten anbietet. **Zu Begriff verschieben** neben einer Bezeichnerspalte bietet nur Klassen an. Eine ungetaggte Wertspalte auf eine Klasse zu verschieben wird abgelehnt, mit Nennung der Klasse und ihrer Tabellen.
+
+Entfernen Sie das Bezeichner-Tag, verlässt die Spalte die Klasse. Eine Eigenschaft kann sie dann aufnehmen.
+
 ### Dieselbe Entität in mehreren Tabellen {: #the-same-entity-in-several-tables }
 
-Instanzen aus verschiedenen Tabellen sind verschieden, bis Sie etwas anderes sagen. Beschreiben `customers` und `crm_contacts` beide denselben Kunden, markieren Sie die Beziehung zwischen ihnen als **dieselbe Entität**. Sie muss zwei Tabellen verbinden, die dieselbe Klasse verankert, eins zu eins, über einen Schlüssel jeder Tabelle: den Primärschlüssel oder eine deklarierte Unique-Bedingung.
+Instanzen aus verschiedenen Tabellen sind standardmäßig verschieden. Provisa leitet dieselbe Entität automatisch für jede Beziehung ab, die eins zu eins, direkt und von der Art Identität ist, an beiden Enden in derselben Klasse verankert ist und über einen Schlüssel jeder Tabelle verbindet. Sie bestätigen die Art; die Dieselbe-Entität-Aussage folgt daraus.
 
-Solange auf einer Tabelle eine Dieselbe-Entität-Beziehung besteht, kann ihre Klasse weder entzogen noch ersetzt werden. Heben Sie zuerst die Markierung der Beziehung auf.
+Das Beziehungsdetail zeigt dieselbe Entität als schreibgeschützte abgeleitete Eigenschaft. Erfüllt eine Eins-zu-eins-Beziehung die Voraussetzungen nicht, nennt es die nicht erfüllte Bedingung: eine andere Klasse an einem Ende oder eine andere Art als Identität.
 
 Eine Klasse, die in mehreren Tabellen verankert ist, die nicht alle durch Dieselbe-Entität-Beziehungen verbunden sind, wird unter **Zu prüfen** als *unverbundene Tabellen* gemeldet.
 
@@ -52,13 +62,60 @@ Eine Verankerung übernimmt eine Rolle: Name, Kennung, Surrogat oder Attribut. E
 
 Eine Spalte, die ein Fremdschlüssel auf die eigene Hub-Zeile der Entität ist, erhält keine Rolle. Die Entitätsseite listet sie als Verweis auf, über die Beziehung, die den Schlüssel trägt.
 
-### Identitäts- und Assoziationsbeziehungen {: #identity-and-association-relationships }
+### Alias-Spalten {: #alias-columns }
 
-Eine Beziehung zwischen zwei Tabellen hat eine Art. **Identität** besagt, dass die Quellspalte dasselbe benennt wie die Zielspalte. **Assoziation** besagt, dass die Beziehung zwei verschiedene Dinge miteinander in Beziehung setzt. Provisa schlägt für jede Beziehung eine Art vor, und der Vorschlag bleibt unbestätigt, bis Sie eine wählen. Die Auswahl bestätigt ihn, und ein Speichern ohne Auswahl behält den Vorschlag.
+Eine Alias-Verankerung enthält weitere Namen des Namens in derselben Zeile. Jeder Alias wird nach den Namensregeln der Entität normalisiert und wie ein Name abgeglichen.
 
-### Beziehungstypen zwischen Entitäten {: #relationship-types-between-entities }
+- Eine Spalte mit Text-Arrays wird als Liste gelesen: Jedes Element ist ein Alias.
+- Eine Textspalte nimmt ein optionales Trennzeichen. Jeder Wert wird an genau diesem Text geteilt, jedes Stück wird getrimmt, und leere Stücke entfallen. Ohne Trennzeichen ist jeder Wert ein Alias.
 
-Ein Entitätsbeziehungstyp benennt, wie zwei Entitäten zueinander in Beziehung stehen. Sein Name ist ein Cypher-Beziehungstyp: eine Verbalphrase in Großbuchstaben mit Unterstrichen, gelesen von der Von-Entität zur Zu-Entität, etwa `PARENT_OF` oder `EMPLOYS`. Sein Inverses benennt dieselbe Beziehung, gelesen von der Zu-Entität zur Von-Entität, etwa `CHILD_OF` oder `EMPLOYED_BY`. Eine Cypher-Abfrage trifft auf beide Namen.
+### Entitätseinstellungen {: #entity-settings }
+
+Eine Entität ist kein eigenes Objekt. Sie ist ein Klassenbegriff, der als Entität markiert ist.
+
+Die Entitätseinstellungen des Begriffs enthalten die Art der Entität, die Verankerungsrollen, die maßgebliche Quelle, Aliasse und negative Aliasse, Normalisierungsregeln, Schwellenwerte und die Einstellung Geschlossen. Sie werden mit dem Begriff gespeichert und versioniert, mit ihm exportiert und mit ihm in Umgebungsbranches und Demo-Bundles übernommen. In `config.yaml` stehen sie unter dem Schlüssel `entity:` des Begriffs. Wird ein Begriff außer Dienst gestellt oder gelöscht, gehen seine Entitätseinstellungen mit.
+
+#### Aufgelöste und verschlüsselte Entitäten {: #resolved-and-keyed-entities }
+
+Ein Begriff wird zur Entität, sobald er mindestens eine Namens- oder Kennungsverankerung hat. Das ist eine **aufgelöste** Entität: Provisa gleicht Datensätze quellenübergreifend über diese Werte ab, eine Hub-Zeile pro eindeutigem realem Ding.
+
+Eine **verschlüsselte** Entität hat keine Kennung. Der Steward erklärt eine Quelle für maßgeblich; ihr Primärschlüssel wird zur Identität der Entität, eine Hub-Zeile pro Zeile der maßgeblichen Quelle, ohne quellenübergreifenden Abgleichschritt. Eine andere Quelle schließt sich einer verschlüsselten Entität nur über eine Beziehung zur maßgeblichen Tabelle oder über einen Namen an, der einer ihrer Zeilen entspricht. Verschlüsselte Entitäten erhalten Entitätskanten aus Begriffskanten wie jede aufgelöste Entität.
+
+Kontextzustand zählt verschlüsselte Entitäten gesondert und meldet sie nie als nicht aufgelöst oder verdächtig.
+
+### Beziehungsarten {: #relationship-kinds }
+
+Jede registrierte Beziehung hat eine Art. Provisa schlägt eine aus der Kardinalität der Beziehung vor. Ein Steward bestätigt oder ändert sie mit demselben Recht wie die Beziehung selbst.
+
+| Art | Was sie besagt | Inferenz |
+| --- | --- | --- |
+| **Identität** | Die verweisende Spalte benennt dasselbe wie die referenzierte Spalte. Eine Zuordnungstabelle, eine Gleichheitszuordnung oder ein Fremdschlüssel, bei dem die verweisende Zeile diese Entität _ist_. | Äquivalenz: symmetrisch und transitiv. Eine Kette von Identitätsbeziehungen benennt ein Ding. Abfrageplanung und natürliche Sprache behandeln den Join als ein Subjekt. |
+| **Lookup** | Viele zu eins auf den Schlüssel der referenzierten Tabelle; die referenzierte Zeile beschreibt einen Wert der verweisenden Zeile. Eine Statuscode-Tabelle, eine Länder-Referenztabelle. | Die Spalten der referenzierten Zeile werden zu Attributen der verweisenden Entität; der Join vervielfacht nie Zeilen. |
+| **Hierarchisch** | Die Eins-Seite ist das Elternteil und die Viele-Seite das Kind, gleich in welcher Richtung der Fremdschlüssel deklariert ist. Viele-zu-viele-Hierarchien stützen sich auf eine Junction. Jede Hierarchie ist transitiv und azyklisch; Viele-zu-eins-Hierarchien haben zudem genau ein Elternteil. | Vorfahren und Nachfahren in beliebiger Tiefe. Eine Eins-zu-eins-Beziehung kann nicht hierarchisch sein und wird namentlich abgelehnt. |
+| **Verwandt** | Zwei verschiedene Dinge, ohne strukturelle Bedeutung über die Kante hinaus. | Nichts über den Join selbst hinaus. |
+
+Die Kardinalität sagt Provisa, welche Art vorzuschlagen ist. Eine eins zu eins verweisende Spalte schlägt Identität vor: Die Zeilen beschreiben dasselbe an zwei Orten. Eine Viele-zu-eins-Spalte, ein Self-Join und jeder Junction- oder Shared-Dimension-Vorschlag schlagen verwandt oder hierarchisch vor. Die Erkennung schlägt immer eine Art vor; jede bestehende Beziehung ohne Art erhält beim Start ihre vorgeschlagene Art, unbestätigt.
+
+Die Artprüfungen laufen, wenn Sie Kontextzustand öffnen, und nach Zeitplan. Sie suchen Beziehungen, deren Art den Daten widerspricht: einen Lookup-Schlüssel, der sich wiederholt oder fehlt, eine Hierarchie mit Zyklen oder ein Kind mit zwei Elternteilen in einer Viele-zu-eins-Hierarchie, und gleichnamige Tabellenbeziehungen, die sich in der Art widersprechen. Jeder Befund nennt die Beziehung.
+
+#### Aus Beziehungsarten vorgeschlagene Begriffskanten {: #term-edges-proposed-from-relationship-kinds }
+
+Eine Tabellenbeziehung zwischen zwei verankerten Tabellen schlägt eine Glossarkante zwischen ihren Begriffen vor. Die Art bestimmt den Typ:
+
+| Art | Vorgeschlagene Kante |
+| --- | --- |
+| Hierarchisch | `PART_OF`: Der Begriff der Eins-Seite ist das Ganze |
+| Verwandt | `RELATED_TO` |
+| Lookup | `VALID_VALUE_OF` |
+| Identität | Keine: Sie löst sich zu einem Subjekt auf |
+
+Wie viele Tabellenbeziehungen dieselbe Paarung auch ausdrücken, die beiden Begriffe teilen sich eine Kante je Typ. Ein Steward bestätigt oder verwirft den Vorschlag in der Kantenliste des Begriffs; die Bestätigung hält fest, wer wann entschieden hat. Ein Steward wählt nie einen Begriffskantentyp für eine einzelne Tabellenbeziehung: Das übernimmt die Art.
+
+#### Entitätskarte {: #entity-map }
+
+Die Seite Entitäten beginnt mit einer Karte der als Entitäten markierten Begriffe, verbunden durch die `PART_OF`- und `RELATED_TO`-Kanten zwischen ihnen. Jede Kante zeigt ihren Alias, wenn einer gesetzt ist. Das Aufklappen einer Entität führt zu ihren verankerten Begriffen, dann zu deren Spalten und Tabellen.
+
+Die Karte ist das Entitätsschema. Entitätsdatensätze öffnen sich aus dem Panel einer Hub-Zeile oder aus einer Cypher-Abfrage unter dem Label `Entity`.
 
 ## Wie Begriffe abgeleitet werden {: #how-terms-are-derived }
 
@@ -115,9 +172,9 @@ Eine Definition allein gibt nichts frei. Geben Sie einen Begriff frei, sobald se
 
 ## Verankerung {: #grounding }
 
-Die Verankerung sagt, ob ein Begriff Daten erreicht. Niemand setzt sie: Provisa ermittelt sie aus den Beziehungen des Begriffs, jedes Mal wenn sich der Graph ändert.
+Die Verankerung sagt, ob ein Begriff Daten erreicht. Niemand setzt sie. Provisa ermittelt sie aus den Beziehungen des Begriffs, jedes Mal wenn sich der Graph ändert.
 
-Die Verankerung eines Begriffs blickt seine eigenen Pfade zu den Daten hinunter. Ein Pfad führt vom Begriff über seine Beziehungen zum ersten Begriff, der eine Spalte oder eine Tabelle hält: dem Begriff am Datenende, der die Bindung hält. Nur die Begriffe strikt zwischen den beiden Enden zählen. Der Begriff selbst zählt nie gegen seine eigene Verankerung, und ebenso wenig etwas über ihm.
+Die Verankerung eines Begriffs blickt seine eigenen Pfade zu den Daten hinunter. Ein Pfad führt vom Begriff über seine Beziehungen zum ersten Begriff, der eine Spalte oder eine Tabelle hält, dem Begriff am Datenende, der die Bindung hält. Nur die Begriffe strikt zwischen den beiden Enden zählen. Der Begriff selbst zählt nie gegen seine eigene Verankerung, und ebenso wenig etwas über ihm.
 
 | Verankerung | Markierung | Bedeutung |
 | --- | --- | --- |
@@ -212,6 +269,14 @@ Beziehungen sind gerichtet. Die UI zeigt sowohl ausgehende Kanten (dieser Begrif
 
 Die Kanten liegen in einer assoziativen Tabelle, die als Junction-Beziehung deklariert ist. Ihre Spalte für den Beziehungstyp ist der Diskriminator, sodass jeder Typ oben ein eigener Cypher-Beziehungstyp zwischen zwei Begriffsknoten ist. Nichts daran ist ontologiespezifisch: Sie wird so deklariert, wie Sie eine Junction über Ihren eigenen Tabellen deklarieren würden, und derselbe Code liest sie.
 
+### Alias einer Begriffskante {: #term-edge-alias }
+
+Eine Begriffskante kann einen optionalen Alias tragen: einen Namen nach Cypher-Konvention, gelesen von ihrem Von-Begriff zu ihrem Zu-Begriff. Eine `RELATED_TO`-Kante von `company` zu `person` könnte zum Beispiel den Alias `EMPLOYS` tragen. Entitätskanten zwischen Hub-Zeilen dieser beiden Begriffe werden dann unter `EMPLOYS` statt unter `RELATED_TO` bereitgestellt.
+
+Bedeutung und Inferenz ergeben sich allein aus dem Typ der Kante. `PART_OF` ist hierarchisch, ob sein Alias `SUBSIDIARY_OF` lautet oder anders. Der Alias ist ein Name, den Sie Abfrageautoren zeigen; er ändert nichts daran, wie Provisa den Graphen durchläuft.
+
+Ein Steward fügt einen Alias im Bearbeitungsformular des Begriffs hinzu. Die Entitätskarte zeigt jede Kante mit ihrem Alias, wenn einer gesetzt ist.
+
 ## Ein Glossar aufbauen, das verankert {: #building-a-glossary-that-grounds }
 
 Ein Begriff hilft einem Agenten nur, wenn er verankert ist, wenn also ein Pfad aus Beziehungen von ihm zu einer Spalte oder Tabelle führt. Agenten sehen nur die Begriffe auf solchen Pfaden, wie [Was ein Agent sieht](#what-an-agent-sees) beschreibt. Ein verankerter Begriff sagt Ihnen, wo seine Daten liegen. Ein nicht verankerter benennt eine Idee und überlässt es Ihnen, die Daten selbst zu finden.
@@ -258,7 +323,7 @@ Den meisten Verwandt-mit-Paaren fehlt ein Begriff dazwischen. Ein neuer Begriff 
 
 Folgen Sie der Verankerung in jeder Zeile nach unten. In den ersten beiden Formen erreicht Kuchen über den neuen Begriff die Daten von Kerzen. In den letzten drei ist der neue Begriff das breitere Ende beider Kanten, er erreicht also die Daten beider. Weder Kuchen noch Kerzen erreicht die des anderen.
 
-Manchmal existiert der Begriff dazwischen schon, und Sie müssen nur die Typen der Verknüpfungen ändern. Die mitgelieferte Tierheim-Demo hat ein Konzept, `shift coverage`, definiert als Zeitfenster und Ort, an dem ein Mitarbeiter zur Arbeit eingeteilt ist. Seine Teile `shift start`, `shift end` und `schedule location` halten je eine Spalte. Mit Verwandt mit an sie geknüpft, erreichte shift coverage keine Daten. Seit jeder der drei als Teil von shift coverage verknüpft ist, ist es über alle drei Spalten verankert. Das ist ein gemeinsames Ganzes, und das Ganze war die ganze Zeit da.
+Manchmal existiert der Begriff dazwischen schon, und Sie müssen nur die Typen der Verknüpfungen ändern. Die mitgelieferte Tierheim-Demo hat ein Konzept, `shift coverage`, definiert als Zeitfenster und Ort, an dem ein Mitarbeiter zur Arbeit eingeteilt ist. Seine Teile `shift start`, `shift end` und `schedule location` halten je eine Spalte. Mit Verwandt mit an sie geknüpft, erreichte shift coverage keine Daten. Seit jeder der drei als Teil von shift coverage verknüpft ist, ist es über alle drei Spalten verankert. Das ist ein gemeinsames Ganzes, das die ganze Zeit da war.
 
 ### Die engste Form bevorzugen {: #prefer-the-tightest-shape }
 
@@ -298,6 +363,8 @@ Der Bericht **Ontology quality** misst das Glossar aus dem Modell, nach Domäne 
 
 Jede Zeile verlinkt auf ihren Begriff, und jede Platzhalterzeile auf die Verwandt-mit-Verknüpfungen dieses Begriffs zur Prüfung. Wie jeder Bericht liest er über die gesteuerte Pipeline unter Ihrer Rolle, und Sie können ihn exportieren.
 
+Die Drift wird unter dem Bericht angezeigt und aus der Versionshistorie des Modells berechnet, statt aus einer Sicht gelesen zu werden, daher wird sie nicht mit den Zeilen des Berichts exportiert. Der vorige Zeitraum ist der letzte volle Kalendermonat: Die Basislinie ist der letzte Commit auf dem Branch der Umgebung am oder vor dem Ersten des Vormonats (UTC), und sie wird mit dem aktuellen Modell verglichen. Ein Begriff, der zur Basislinie vorhanden war und zwischen verankert, verankert mit auf Freigabe wartendem Pfad und nicht verankert gewechselt hat, erscheint als verloren oder gewonnen, und ein Begriff, der damals nicht existierte, als neu. Begriffe werden nach Namen abgeglichen, sodass eine Umbenennung als ein verlorener und ein neuer Begriff erscheint. Hat der Branch keinen so alten Commit, zeigt die Drift keine Historie an, nicht null. Nur Begriffe, die Sie lesen können, werden aufgeführt, und ein inzwischen gelöschter Begriff wird nur aufgeführt, wenn Ihr Zugriff keine Domänenbeschränkung hat.
+
 ## Konzepte {: #concepts }
 
 Ein Konzept hat keine eigenen Spalten oder Tabellen. Verwenden Sie eines für eine fachliche Idee, die mehrere konkrete Begriffe umspannt, und verknüpfen Sie es dann mit den Begriffen, die Daten halten. `revenue` könnte zum Beispiel ein Konzept sein, mit `PART_OF`-Kanten von `order amount`, `adjustment amount` und `refund amount`.
@@ -321,7 +388,7 @@ Eine Spalte, die über ihren Begriff PII ist, kann nicht für sich allein entmar
 
 ### Verschiebungen, die Tags verlieren {: #moves-that-lose-tags }
 
-Eine Spalte auf einen anderen Begriff zu verschieben kann ihr ein Tag nehmen: `customers.email` von `customer email` (markiert mit `pii`) auf einen unmarkierten Begriff zu verschieben, ließe die E-Mail-Spalte ungeschützt. Jede Verschiebung durch einen Menschen wird vorher geprüft. Das umfasst das Beanspruchen oder Verschieben einer Spalte, das Außerdienststellen eines Begriffs sowie das Speichern oder Löschen einer Beziehung, die Schlüsselspalten neu zuordnet.
+Eine Spalte auf einen anderen Begriff zu verschieben kann ihr ein Tag nehmen. `customers.email` von `customer email` (markiert mit `pii`) auf einen unmarkierten Begriff zu verschieben, ließe die E-Mail-Spalte ungeschützt. Jede Verschiebung durch einen Menschen wird vorher geprüft. Das umfasst das Beanspruchen oder Verschieben einer Spalte, das Außerdienststellen eines Begriffs sowie das Speichern oder Löschen einer Beziehung, die Schlüsselspalten neu zuordnet.
 
 Würde eine Spalte `pii` ganz verlieren, wird die Verschiebung abgelehnt, bis Sie entscheiden. Die UI zeigt eine Zusammenfassung dessen, was jede verschobene Spalte verliert und gewinnt, Verluste zuerst.
 
@@ -357,13 +424,13 @@ Beziehungskanten werden nur veröffentlicht, wenn beide Endbegriffe veröffentli
 
 ### Einen Begriff vom Export ausschließen {: #excluding-a-term-from-export }
 
-Manche Spalten tragen Technik, etwa ETL-Batch-Kennungen, Zeilenversionen und Ingestions-Zeitstempel. Ein aus einer solchen Spalte abgeleiteter Begriff kann eine zutreffende Definition haben und trotzdem kein Fachvokabular sein. Die Einstellung **Vom Metadaten-Export ausschließen** hält den Begriff und alle auf ihm endenden Beziehungskanten aus den Katalogen zurück, in die Provisa veröffentlicht. Die Spalten selbst werden weiterhin als Assets exportiert.
+Manche Spalten tragen Pipeline-Buchhaltung, etwa ETL-Batch-Kennungen, Zeilenversionen und Ingestions-Zeitstempel. Ein aus einer solchen Spalte abgeleiteter Begriff kann eine zutreffende Definition haben und trotzdem kein Fachvokabular sein. Die Einstellung **Vom Metadaten-Export ausschließen** hält den Begriff und alle auf ihm endenden Beziehungskanten aus den Katalogen zurück, in die Provisa veröffentlicht. Die Spalten selbst werden weiterhin als Assets exportiert.
 
 Entscheidend ist, ob der Fachbereich das Wort verwendet. Eine ETL-Batch-Kennung hat eine klare Bedeutung, die für Engineers in die Ontologie gehört, aber nicht in einen Fachkatalog neben `customer` und `revenue`.
 
 ## Arbeiten mit der Ontologie {: #working-with-the-ontology }
 
-Öffnen Sie **Ontologie** in der Navigationsleiste. Das linke Panel listet jeden Begriff mit seiner Rolle, seinem Status, sofern er nicht freigegeben ist, und seinem Verankerungs-Chip. Die Filter **Status** und **Verankerung** schränken die Liste nach beidem ein, das Kästchen **Veraltet** blendet veraltete Begriffe ein oder aus, **Zu prüfen** beschränkt sie auf Begriffe mit Befunden, und **Verwandt mit** beschränkt sie auf Begriffe mit einer Verwandt-mit-Verknüpfung. Klicken Sie auf einen Begriff, um sein Panel zu öffnen.
+Öffnen Sie **Context** in der Navigationsleiste und dann **Ontologie**. Das linke Panel listet jeden Begriff mit seiner Rolle, seinem Status, sofern er nicht freigegeben ist, und seinem Verankerungs-Chip. Die Filter **Status** und **Verankerung** schränken die Liste nach beidem ein, das Kästchen **Veraltet** blendet veraltete Begriffe ein oder aus, **Zu prüfen** beschränkt sie auf Begriffe mit Befunden, und **Verwandt mit** beschränkt sie auf Begriffe mit einer Verwandt-mit-Verknüpfung. Klicken Sie auf einen Begriff, um sein Panel zu öffnen.
 
 Das Panel zeigt Rolle, Status und Verankerung des Begriffs nebeneinander, und für eine Eigenschaft ihre PII-Markierung mit der Anzahl der abgedeckten Spalten. Ein Begriff mit gedämpftem ⏚ nennt die Entwürfe, deren Freigabe ihn verankern würde. Ein veralteter oder außer Dienst gestellter Begriff zeigt, wer seinen Status geändert hat und warum. Ein Begriff mit Befunden öffnet sich mit einem Abschnitt **Zu prüfen**: Klicken Sie auf einen Befund, um zu sehen, was gefunden wurde, und die Aktion, die ihn behebt.
 
@@ -377,9 +444,9 @@ Freigeben, Außerdienststellen und Binden eines Begriffs ändern jeweils, was Da
 
 **Bearbeiten** öffnet den ganzen Begriff als ein Formular. Speichern wendet alle Änderungen zusammen an.
 
-- **Benennen** Sie den Begriff um, um seinen Wortlaut zu ändern, ohne seine Spalten zu verschieben.
-- **Fügen Sie eine Definition hinzu**, indem Sie eine eintippen, oder klicken Sie auf die KI-Entwurfsschaltfläche, um einen Ausgangspunkt aus dem Namen des Begriffs, seinen Spalten und seinen Beziehungen zu erzeugen. Der Entwurf wird erst gespeichert, wenn Sie das Formular speichern.
-- **Beanspruchen Sie Spalten**, um Spalten von anderen Begriffen auf diesen zu verschieben, oder wählen Sie **Zu Begriff verschieben** neben einer seiner eigenen Spalten. Jede Spalte gehört zu einem Begriff. Schlüsselspalten folgen ihrer Klasse und können nicht verschoben werden.
+- **Benennen** Sie den Begriff um, um seinen Wortlaut zu ändern, ohne seine Spalten zu verschieben. Der Name eines Begriffs muss in jeder seiner Domänen eindeutig sein; das Anlegen oder Umbenennen eines Begriffs wird nur abgelehnt, wenn ein anderer Begriff mit demselben Namen bereits zu einer seiner Domänen gehört. Zwei Begriffe dürfen denselben Namen tragen, wenn sie zu verschiedenen Domänen gehören.
+- **Fügen Sie eine Definition hinzu**, indem Sie eine eintippen, oder klicken Sie auf die KI-Entwurfsschaltfläche, um einen Ausgangspunkt zu erzeugen. Der Assistent erhält die Beschreibung und den Typ jeder gebundenen Spalte, den Namen und die Beschreibung ihrer Tabelle und einige Beispielwerte, die unter Ihrer Rolle über den gesteuerten Pfad gelesen werden, mit angewendeten Maskierungen und Schwärzungen und keinen für eine sensible Spalte. Er erhält außerdem die Definitionen verwandter Begriffe, die eine haben. Der Entwurf definiert das Geschäftskonzept, nicht die Spalte, und wird erst gespeichert, wenn Sie das Formular speichern. Kann die Tabelle einer gebundenen Spalte nicht für Beispiele gelesen werden, weil ihre Quelle nicht erreichbar ist oder Ihre Rolle sie nicht lesen darf, entwirft der Assistent ohne die Beispiele dieser Tabelle und nennt die Tabellen, die keine geliefert haben.
+- **Beanspruchen Sie Spalten**, um Spalten von anderen Begriffen auf diesen zu verschieben, oder wählen Sie **Zu Begriff verschieben** neben einer seiner eigenen Spalten. Jede Spalte gehört zu einem Begriff. Schlüsselspalten folgen ihrer Klasse und können nicht verschoben werden. Eine Klasse beansprucht stattdessen mit Bezeichner getaggte Spalten, unter **Bezeichnerspalten beanspruchen**, wie [Bezeichnerspalten, die eine Klasse beansprucht](#identifier-columns-a-class-claims) beschreibt.
 - **Verankern Sie Tabellen** in einer Klasse, oder entfernen Sie sie.
 - **Markieren Sie PII** an einer Eigenschaft.
 - **Fügen Sie eine Beziehung hinzu** und wählen Sie ihren Typ. Ändern Sie den Typ einer bestehenden Kante an Ort und Stelle, statt sie zu löschen und neu hinzuzufügen.
@@ -387,9 +454,39 @@ Freigeben, Außerdienststellen und Binden eines Begriffs ändern jeweils, was Da
 
 Neben Bearbeiten bietet das Panel die Statusaktionen, die der Begriff erlaubt: **Freigeben** für einen definierten Entwurf, **Als veraltet markieren** für einen freigegebenen Begriff, **Außer Dienst stellen** für jeden Begriff in Betrieb und **Wiederherstellen** für einen veralteten oder außer Dienst gestellten.
 
-Im ✨-Menü füllt **Definitionen** jede leere Definition in einem Durchgang und überschreibt nie den Text eines Menschen. **Beziehungen** fügt typisierte Kanten über die Begriffsliste hinzu; Vorschläge, die unbekannte Begriffe, zweimal denselben Begriff oder einen unbekannten Typ nennen, werden verworfen. Jedes Verwandt mit, das es hinzufügt, wird zur Prüfung gelistet, wie [Wie der Beziehungsassistent wählt](#how-the-relationship-assistant-chooses) beschreibt.
+Im ✨-Menü füllt **Definitionen** jede leere Definition in einem Durchgang und überschreibt nie den Text eines Menschen. **Beziehungen** fügt typisierte Kanten über die Begriffsliste hinzu; Vorschläge, die unbekannte Begriffe, zweimal denselben Begriff oder einen unbekannten Typ nennen, werden verworfen. Jedes Verwandt mit, das es hinzufügt, wird zur Prüfung gelistet, wie [Wie der Beziehungsassistent wählt](#how-the-relationship-assistant-chooses) beschreibt. Beide Assistenten arbeiten innerhalb der Domänen, die im Domänenfilter gerade ausgewählt sind: Was sie lesen, vorschlagen und schreiben, ist auf diese Domänen beschränkt.
 
-Das Banner **Entwurf** an einem Begriff sagt Ihnen, ob er noch eine Definition braucht (aliasieren Sie die Spalte oder fügen Sie eine hinzu) oder nur Ihre Freigabe. Ein eigenes Banner sagt, wenn ein Begriff keine Daten erreicht: Verknüpfen Sie ihn mit einem Begriff, der Daten hat.
+Das Banner **Entwurf** an einem Begriff sagt Ihnen, ob er noch eine Definition braucht (aliasieren Sie die Spalte oder fügen Sie eine hinzu) oder nur Ihre Freigabe. Ein eigenes Banner sagt, wenn ein Begriff keine Daten erreicht. Verknüpfen Sie ihn mit einem Begriff, der Daten hat.
+
+### Begriffe in Dokumenten und Tabellen finden {: #finding-terms-in-documents-and-tables }
+
+**Find terms** im ✨-Menü schlägt neue Begriffe aus einer Quelle vor, in der Ihre Organisation ihre Definitionen bereits schreibt. Jeder Vorschlag landet als Entwurf in einer Prüfwarteschlange, mit den Passagen, aus denen er stammt. Nichts wird Teil der Ontologie, bevor Sie es annehmen. Sie brauchen das Recht, das Glossar zu kuratieren.
+
+Wählen Sie, woher die Begriffe kommen, und dann die Domänen, in denen Sie arbeiten. Die neuen Begriffe werden in diese Domänen gelegt.
+
+| Quelle | Was gelesen wird | KI-Modell |
+| --- | --- | --- |
+| **Ein Dokument**, aus der Referenzbibliothek | Ein Dokument, das bereits in der Bibliothek ist | Ja |
+| **Ein Dokument**, als neue Datei | PDF, Word (`.docx`), Markdown, HTML, reiner Text oder eCFR-XML. Es kommt als vorgeschlagen in die Referenzbibliothek | Ja |
+| **Ein Dokument**, als URL | Eine Seite oder Datei, über `http` oder `https` ausgeliefert, einmal abgerufen. Es kommt als vorgeschlagen in die Referenzbibliothek | Ja |
+| **Eine Tabelle**, Begriffe und Definitionen | Eine Zeile pro Begriff: eine Begriffsspalte und eine Definitionsspalte | Nein |
+| **Eine Tabelle**, zu lesender Text | Eine Passage pro Zeile: eine ID-Spalte und eine Textspalte | Ja |
+
+**Dokumente.** Das KI-Modell liest die Passagen des Dokuments nach den Konzepten, die es definiert und verwendet, etwa Geschäftskonzepte, Rollen, Richtlinien und Vorschriften. Es schlägt nie eine benannte Person oder Firma vor. Varianten eines Konzepts werden zu Synonymen eines Kandidaten. Die Definition eines Kandidaten erhält das Abzeichen **Defined in the document**, wenn eine Passage ihn ausdrücklich definiert, oder **Synthesized**, wenn sie aus mehreren Passagen gewonnen wird. Eine auf eCFR veröffentlichte Vorschrift kann direkt aus ihrer XML-API gelesen werden, zitiert nach Abschnitt und nach jedem definierten Begriff:
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Eine Tabelle mit Begriffen und Definitionen.** Verwenden Sie dies für ein Datenwörterbuch, ein als Zeilen geführtes Geschäftsglossar oder jede registrierte Tabelle, die einen Begriff bereits mit seiner Definition paart. Wählen Sie ihre Domäne, die Tabelle, die Begriffsspalte und die Definitionsspalte. Kein Modell wird gefragt, daher muss keines gesetzt sein, und nichts zählt gegen das KI-Budget Ihrer Rolle. Jede Zeile wird als Begriff angeboten, dessen Definition das Abzeichen **Defined in the table** erhält. Zeilen, die denselben Begriff nennen, werden zu einem Kandidaten: Die Definition der ersten Zeile ist seine Definition, und die anderen werden als unterstützende Passagen behalten. Der Scan ist beendet, sobald Sie ihn starten.
+
+**Eine Tabelle mit Text.** Verwenden Sie dies für Dokumentation, die als Zeilen geführt wird, etwa Richtlinientexte oder Wissensdatenbank-Artikel. Wählen Sie die Domäne, die Tabelle, eine ID-Spalte und eine Textspalte. Das Modell liest jede Zeile als eine Passage, und jeder Vorschlag zitiert die Zeilen, aus denen er stammt, mit ihrer ID. Lassen Sie transaktionalen Text wie Support-Tickets weg. Er definiert selten einen Begriff.
+
+In beiden Fällen wird eine Tabelle so gelesen, wie Ihre handelnde Rolle sie liest, sodass ihre Zeilenregeln und Maskierungen gelten und kein Text, den Sie nicht lesen dürfen, das Modell erreicht. Ein Tabellenscan fügt der Referenzbibliothek nichts hinzu. Schneidet ein Zeilenlimit den Lesevorgang ab, wird der Scan abgelehnt und nennt das Limit, denn ein Scan eines Teils einer Tabelle würde Zeilen auslassen, ohne es zu sagen.
+
+**Das Modell und sein Budget.** Ein Scan, der Text liest, verwendet das KI-Modell, das Ihre Organisation für **Find terms** unter **Admin → AI Models** gewählt hat. Bis eines gewählt ist, wird der Scan abgelehnt, und die Meldung sagt, wo es zu setzen ist. Ein Textscan zählt gegen das KI-Budget Ihrer Rolle, und eine Tabelle, deren Zeilen nicht ins Budget passen würden, wird vor dem Start des Scans abgelehnt. Ein laufender Scan zeigt sein Modell und seinen Fortschritt, und **Cancel scan** hält ihn an.
+
+**Prüfen.** Die Prüfwarteschlange jedes Scans listet jeden Kandidaten als neuen Begriff, als Duplikat eines bestehenden Begriffs oder als anderen Namen für einen. **Accept** fügt einen neuen Begriff hinzu, **Merge** führt einen Kandidaten in den Begriff zusammen, dem er entspricht, und **Reject** verwirft ihn. **Accept selected** entscheidet viele auf einmal, so wie jeder es vorschlägt. **Propose relationships** lässt danach den Beziehungsassistenten über die Ontologie laufen, einschließlich der eben angenommenen Begriffe. **Scan again** liest das Dokument oder die Tabelle erneut. Frühere Entscheidungen bleiben bestehen, und der neue Scan zeigt nur, was die Ontologie noch nicht enthält und was zu ihren Begriffen passt.
 
 ## Die Ontologie abfragen {: #querying-the-ontology }
 
@@ -399,7 +496,7 @@ Die Ontologie ist ein Schema, das Sie abfragen können, namens `ontology`, neben
 |---|---|
 | `_terms` | Begriff, mit seinem Status, seiner Verankerung, seiner Definition und ob er eine Klasse, eine Eigenschaft oder beides ist |
 | `_term_refs` | Bindung einer Eigenschaft an eine Spalte, mit der Tabelle und Domäne der Spalte |
-| `_term_edges` | Beziehung zwischen zwei Begriffen |
+| `_term_edges` | Beziehung zwischen zwei Begriffen, mit ihrem Alias, wenn einer gesetzt ist |
 | `_domains` | Domäne, zu der ein Begriff gehört |
 | `_experts` | Einem Begriff zugewiesener Experte oder Autor |
 | `_axioms` | Aussage der Ontologie in RDFS, OWL und SKOS |
@@ -448,6 +545,16 @@ Eine Eigenschaft funktioniert ebenso: `?x ?p ?v . ?p rdfs:subPropertyOf* term:am
 
 Dieselben Aussagen sind Zeilen von `ontology._axioms` in SQL, und die Art-von-Paare, über jede Tiefe geschlossen, sind Zeilen von `ontology._closure`. GraphQL, Cypher und die anderen Abfragesprachen bieten diese beiden Tabellen nicht an.
 
+### Domänenfilter und Platzhalter {: #domain-filter-and-wildcards }
+
+Der Domänenfilter in der oberen Leiste jeder Abfrageoberfläche wählt die Domänen, in denen eine Sitzung arbeitet. Er hat zwei verschiedene Wirkungen, je nachdem, wie Sie auf Objekte verweisen.
+
+Ein Platzhalter (ein Cypher-Knoten- oder -Beziehungsmuster ohne Label oder Typ, ein Pfad variabler Länge (`[*]` oder `[*1..n]`), ein SPARQL-Tripel mit ungebundenem Prädikat oder ungebundener Klasse, eine Suche oder eine Schema- oder Katalogauflistung) erreicht nur die Objekte in Ihren ausgewählten Domänen (Systemdomänen eingeschlossen). Was Ihre Rolle in anderen Domänen lesen darf, bleibt außerhalb des Bereichs.
+
+Ein expliziter Verweis (ein benanntes Label, ein Beziehungstyp, eine Tabelle, eine Spalte, eine Klasse oder ein Prädikat) erreicht alles, was Ihre Rolle lesen darf, unabhängig davon, welche Domänen ausgewählt sind. Der Filter erweitert den Zugriff nie; er schränkt nur ein, was Platzhalter erreichen.
+
+Eine vom Produkt erzeugte Abfrage enthält keine Platzhalter. Wenn Sie eine Ansicht als Abfrage öffnen oder wenn Polly oder die Oberfläche für natürliche Sprache eine schreibt, wird jedes Label, jeder Beziehungstyp, jede Tabelle und jedes Prädikat zum Zeitpunkt der Erzeugung aus der Ansicht oder dem Filter expandiert. Die Abfrage liefert jedem, dessen Rolle diese Namen lesen darf, dasselbe Ergebnis, unabhängig von seinem Domänenfilter.
+
 ## Siehe auch {: #see-also }
 
 - [Metadaten-Export](metadata-export.md) behandelt, wie Begriffe und Beziehungen in externe Datenkataloge veröffentlicht werden.
@@ -467,7 +574,7 @@ Fünf Views legen den Inhalt des Glossars offen:
 | --- | --- |
 | `_terms` | Jeder Begriff: sein Name, seine Rolle (Klasse, Eigenschaft, Konzept), Definition, Status und Verankerung. |
 | `_term_refs` | Jede Bindung von Begriff an Spalte: der Begriffsname, die Quelle, die Tabelle und die Spalte. |
-| `_term_edges` | Jede Beziehungskante: Quellbegriff, Kantentyp und Zielbegriff. |
+| `_term_edges` | Jede Beziehungskante: Quellbegriff, Kantentyp, Zielbegriff und Alias, wenn einer gesetzt ist. |
 | `_domains` | Domänenzugehörigkeit: der Begriffsname und jede Domäne, zu der er gehört. |
 | `_experts` | Expertenzuweisungen: der Begriffsname, die Benutzer-ID und die Rolle (`expert` oder `author`). |
 
@@ -479,7 +586,7 @@ Eine **Begriffsbindung**, also ein an eine Spalte gebundener Begriff, festgehalt
 
 Jeder Klassenbegriff, der nicht außer Dienst gestellt ist, wird zu einer View im Schema `ontology`, benannt nach diesem Begriff, mit Unterstrichen statt Leerzeichen. Eine in einer Tabelle verankerte Klasse ergibt eine View; eine in mehreren Tabellen verankerte Klasse ergibt die Vereinigung dieser Tabellen.
 
-In einer Vereinigungs-View erscheinen die Zeilen jeder Quelltabelle. Die Spalte `_source_table` gibt an, aus welcher Tabelle jede Zeile stammt: Sie hält den qualifizierten Namen der Tabelle, `domain.table`. Eine Eigenschaftsspalte, die eine Quelltabelle nicht bindet, ist für deren Zeilen `NULL`. Eine Eigenschaft, die an mehrere Spalten einer Tabelle gebunden ist, wird zu einer Array-Spalte.
+In einer Vereinigungs-View erscheinen die Zeilen jeder Quelltabelle. Die Spalte `_source_table` gibt an, aus welcher Tabelle jede Zeile stammt, indem sie den qualifizierten Namen der Tabelle, `domain.table`, enthält. Eine Eigenschaftsspalte, die eine Quelltabelle nicht bindet, ist für deren Zeilen `NULL`. Eine Eigenschaft, die an mehrere Spalten einer Tabelle gebunden ist, wird zu einer Array-Spalte.
 
 Jede Spalte in einer Klassen-View entspricht einer gebundenen Eigenschaft. Die View wird über dieselbe Pipeline gesteuert wie jeder andere Lesezugriff.
 

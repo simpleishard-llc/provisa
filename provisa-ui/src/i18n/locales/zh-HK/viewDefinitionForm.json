@@ -12,7 +12,7 @@
     "fieldMetrics": "指標",
     "fieldMetricsPlaceholder": "選取一個或多個已登記的指標",
     "fieldDimensions": "維度",
-    "fieldDimensionsPlaceholder": "指標所屬表格的欄（包括相距一個關係躍點的欄）",
+    "fieldDimensionsPlaceholder": "所選指標可按其分組的維度",
     "fieldFilters": "篩選條件",
     "fieldFiltersHelp": "每行一個 SQL 條件；各條件以 AND 結合。",
     "saveFailed": "儲存失敗"

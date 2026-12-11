@@ -26,6 +26,7 @@ import asyncio
 from types import SimpleNamespace
 
 import pytest
+from sqlglot import exp
 
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.entities.served import hub_table
@@ -34,6 +35,7 @@ from provisa.federation.clickhouse_quoting import ch_ident
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.engine import MaterializeStoreUnconfigured, build_clickhouse_engine
 from provisa.federation.runtime import EngineRuntime
+from tests.bound_statements import ch_authored  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -57,7 +59,8 @@ def clickhouse(chdb_runtime, no_store, monkeypatch):
     engine = build_clickhouse_engine()
     monkeypatch.setattr(engine.backend, "_runtime_for", lambda state: chdb_runtime)
     monkeypatch.setattr(engine.backend, "_store_runtime", lambda: chdb_runtime)
-    state = SimpleNamespace()
+    # The org serves no view: an engine read answers each view it names first (REQ-135).
+    state = SimpleNamespace(view_sql_map={})
     state.federation_engine = EngineRuntime(engine, state)
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     return state
@@ -105,14 +108,16 @@ def test_with_no_entity_in_service_startup_asks_no_store(clickhouse, model, monk
 def test_a_landed_table_is_answered_from_the_engines_own_tables(clickhouse, chdb_runtime):
     runtime = clickhouse.federation_engine
     db = "r516_b3_landed"
-    chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+    chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
     assert asyncio.run(runtime.landed_table_exists(schema=db, table="t")) is False
-    chdb_runtime.run_sync(f"CREATE DATABASE {ch_ident(db)}")
-    chdb_runtime.run_sync(f"CREATE TABLE {ch_ident(db, 't')} (k Int64) ENGINE = Memory")
+    chdb_runtime.run_sync(ch_authored(f"CREATE DATABASE {ch_ident(db)}"))
+    chdb_runtime.run_sync(
+        ch_authored(f"CREATE TABLE {ch_ident(db, 't')} (k Int64) ENGINE = Memory")
+    )
     try:
         assert asyncio.run(runtime.landed_table_exists(schema=db, table="t")) is True
     finally:
-        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+        chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
 
 
 def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_runtime, model):
@@ -124,40 +129,52 @@ def test_a_built_in_entitys_hub_is_found_built_in_clickhouse(clickhouse, chdb_ru
     address = clickhouse.federation_engine.replica_address(
         source_id=DERIVED_SOURCE_ID, schema_name=hub.schema_name, table_name=hub.table_name
     )
-    chdb_runtime.run_sync(f"CREATE DATABASE IF NOT EXISTS {ch_ident(address.schema)}")
+    chdb_runtime.run_sync(ch_authored(f"CREATE DATABASE IF NOT EXISTS {ch_ident(address.schema)}"))
     chdb_runtime.run_sync(
-        f"CREATE TABLE {ch_ident(address.schema, address.table)} (hub_key String) ENGINE = Memory"
+        ch_authored(
+            f"CREATE TABLE {ch_ident(address.schema, address.table)} (hub_key String) ENGINE = Memory"
+        )
     )
     try:
         assert _built(clickhouse) == {hub.id}
     finally:
-        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}")
+        chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}"))
 
 
-def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_runtime):
+def test_an_entity_refresh_on_clickhouse_runs_to_the_veto_pins(clickhouse, chdb_runtime):
     """Creating an entity on ClickHouse writes into the engine's own tables (no store DSN asked)
-    and its build is refused by the function ClickHouse has no form for: the name weights'
-    ``ln()`` (engine_refusals: its double precision differs from libm's). The refusal is the
-    entity's scan status, never a syntax error of PostgreSQL text sent as-is (``prepare``)."""
+    and its build runs its first pass: the name weights divide by the logarithm of a double
+    (GitHub #381), and each statement names the qualified columns it selects, so a stage table's
+    columns are the names the next statement reads. The second pass's pins stop it (#384)."""
     from provisa.entities.build import Grounding
     from provisa.entities.model import Entity
     from provisa.entities.plans import EntityPlan, GroundedColumn
     from provisa.entities.runner import EngineStore, ScanBook, refresh_plan
-    from provisa.transpiler.function_macros import FunctionRefused
 
     db = "r516_b3_src"
-    chdb_runtime.run_sync(f"CREATE DATABASE IF NOT EXISTS {ch_ident(db)}")
+    chdb_runtime.run_sync(ch_authored(f"CREATE DATABASE IF NOT EXISTS {ch_ident(db)}"))
     chdb_runtime.run_sync(
-        f"CREATE TABLE IF NOT EXISTS {ch_ident(db, 'customers')} (id Int32, email String) "
-        "ENGINE = Memory"
+        ch_authored(
+            f"CREATE TABLE IF NOT EXISTS {ch_ident(db, 'customers')} (id Int32, email String) "
+            "ENGINE = Memory"
+        )
     )
-    chdb_runtime.run_sync(f"INSERT INTO {ch_ident(db, 'customers')} VALUES (1, 'Bob@X.com')")
+    chdb_runtime.run_sync(
+        ch_authored(f"INSERT INTO {ch_ident(db, 'customers')} VALUES (1, 'Bob@X.com')")
+    )
     grounded = GroundedColumn(
         7,
         "pg",
         "public",
+        # REQ-2281 (amended 2026-12-02): the table's key locates the entity's rows.
         Grounding(
-            "crm", "customers", f'"{db}"."customers"', "email", "identifier", "email_address"
+            "crm",
+            "customers",
+            exp.table_("customers", db=db, quoted=True),
+            "email",
+            "identifier",
+            "email_address",
+            key_columns=("id",),
         ),
     )
     plan = EntityPlan(3, Entity(name="party"), [grounded], [])
@@ -168,15 +185,18 @@ def test_an_entity_refresh_on_clickhouse_is_refused_by_name(clickhouse, chdb_run
         return None
 
     try:
-        with pytest.raises(FunctionRefused, match=r"ln\(\) has no form on clickhouse"):
+        # GitHub #384: the lowering writes the veto pins' ordered STRING_AGG as
+        # groupConcat(sep)(x ORDER BY ...), which ClickHouse rejects; this asserts the build as
+        # far as that, and becomes the hub's assertion when #384 is fixed.
+        with pytest.raises(RuntimeError, match=r"Syntax error: failed at position \d+ \(ORDER\)"):
             asyncio.run(
                 refresh_plan(plan, store, book=book, now="2026-12-02 10:00:00", signals=_no_signal)
             )
         status = book.status("party")
-        assert status.state == "failed" and "ln() has no form on clickhouse" in (status.error or "")
+        assert status.state == "failed" and "(ORDER)" in (status.error or "")
     finally:
-        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(db)}")
+        chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(db)}"))
         address = clickhouse.federation_engine.replica_address(
             source_id=DERIVED_SOURCE_ID, schema_name="x", table_name="x"
         )
-        chdb_runtime.run_sync(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}")
+        chdb_runtime.run_sync(ch_authored(f"DROP DATABASE IF EXISTS {ch_ident(address.schema)}"))

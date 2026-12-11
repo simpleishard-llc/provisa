@@ -19,7 +19,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, cast
 
-from sqlalchemy import delete, select, update
+import sqlglot
+from sqlalchemy import delete, select
+from sqlglot import exp
 
 from provisa.compiler.naming import LabelClash, SqlAddressTaken
 from provisa.core.models import DERIVED_SOURCE_ID, SourceType
@@ -623,14 +625,15 @@ async def register_table(
                 if _conflict:
                     raise TableSaveRefused(MutationResult(success=False, message=_conflict))
                 if input.source_id == DERIVED_SOURCE_ID:
-                    await _conn.upsert(
-                        sources,
+                    from provisa.core.repositories import source as source_repo
+
+                    await source_repo.save_row(
+                        _conn,
                         {
                             "id": DERIVED_SOURCE_ID,
                             "type": SourceType.derived.value,  # REQ-2251
                             "description": "Provisa-managed virtual views — cross-source SQL views defined and published by the data team as governed data products",
                         },
-                        index_elements=["id"],
                         update_columns=[],
                     )
                 # REQ-1670/REQ-1683: a query-API table's query is checked before the row lands and
@@ -696,9 +699,15 @@ async def register_table(
 
                     # REQ-433: a removed source table registered again is that table restored.
                     await table_repo.restore_registered(_conn, model)
-                    # REQ-2170: the keys its source declares are recorded with the input's.
+                    from provisa.api.admin._query_api_registration import registration_manifest
+
+                    # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
+                    # (amended 2026-12-09): a code table's tags with the code it was checked against.
                     table_id = await table_repo.upsert(
-                        _conn, model, declared=await registration_keys(model)
+                        _conn,
+                        model,
+                        declared=await registration_keys(model),
+                        manifest=await registration_manifest(_conn, model),
                     )
                 except glossary_repo.TermIsClass as _class:
                     # REQ-2141: a column named for a class term is not claimed by it; REQ-2152: only
@@ -970,6 +979,22 @@ VIEW_DEPLOY_SOURCE_TYPES: frozenset[str] = frozenset(
 )
 
 
+def view_ddl(schema: str, view_name: str, physical_sql: str) -> exp.Create:  # REQ-913, REQ-2184
+    """``CREATE OR REPLACE VIEW "schema"."view_name" AS <query>``, the query the steward's SQL
+    (PostgreSQL, its tables named physically), built as a tree to be lowered for the source."""
+    # REQ-913: admin-rule -- the steward's view SQL, read once where it enters the deploy.
+    query = sqlglot.parse_one(physical_sql, read="postgres")
+    return exp.Create(
+        this=exp.Table(
+            this=exp.to_identifier(view_name, quoted=True),
+            db=exp.to_identifier(schema, quoted=True),
+        ),
+        kind="VIEW",
+        replace=True,
+        expression=query,
+    )
+
+
 def view_deploy_type_refusal(source_id: str, source_type: str) -> MutationResult | None:
     """The refusal naming a source whose type cannot host a deployed view, or None if it can."""
     if source_type in VIEW_DEPLOY_SOURCE_TYPES:
@@ -994,7 +1019,6 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
 
     from provisa.api.app import state
     from provisa.compiler.naming import domain_to_sql_name
-    from provisa.transpiler.transpile import transpile
 
     pool = await _get_pool()
     async with pool.acquire() as conn:
@@ -1100,17 +1124,18 @@ async def deploy_view_to_db(info: StrawberryInfo, table_id: int) -> MutationResu
             params={"source": target_source_id},
         )
 
-    dialect = state.source_pools.dialect_for(target_source_id) or "postgres"
-    native_sql = transpile(physical_sql, dialect, generated=False)  # REQ-2236: a steward's SQL
-
-    ddl = f'CREATE OR REPLACE VIEW "{target_schema}"."{view_name}" AS {native_sql}'
+    ddl = state.source_pools.bound(
+        target_source_id, view_ddl(target_schema, view_name, physical_sql), ()
+    )
     await state.source_pools.execute_ddl(target_source_id, ddl)
 
     async with pool.acquire() as conn:
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == table_id)
-            .values(source_id=target_source_id, schema_name=target_schema, view_sql=None)
+        from provisa.core.repositories import table as table_repo
+
+        await table_repo.update_values(
+            conn,
+            table_id,
+            {"source_id": target_source_id, "schema_name": target_schema, "view_sql": None},
         )
 
     await _rebuild_schemas()

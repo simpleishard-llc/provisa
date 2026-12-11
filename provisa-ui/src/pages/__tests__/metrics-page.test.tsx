@@ -109,6 +109,9 @@ const METRICS: Metric[] = [
     visibleTo: ["*"],
     fromFact: "orders",
     term: null,
+    dimensions: [],
+    domains: ["sales"],
+    owners: ["ana"],
   },
 ];
 
@@ -128,7 +131,9 @@ const TABLES: RegisteredTable[] = [
 ];
 
 // The page's export panel writes a dbt sources file for the role in use (REQ-1967).
-vi.mock("../../context/AuthContext", () => ({ useAuth: () => ({ role: { id: "analyst" } }) }));
+vi.mock("../../context/AuthContext", () => ({
+  useAuth: () => ({ role: { id: "analyst" }, domainAccess: ["*"] }),
+}));
 
 // Spread the real module: vmThreads + fileParallelism:false share one module registry, so a
 // replace-everything factory here leaks into other files and drops exports they need.
@@ -144,6 +149,12 @@ vi.mock("../../hooks/useAdminQueries", async (importOriginal) => ({
 vi.mock("../../api/glossary", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../api/glossary")>()),
   listGlossaryTerms: vi.fn(async () => [{ name: "net revenue" }, { name: "order" }]),
+}));
+
+// REQ-2342: the Owner field's one people search.
+vi.mock("../../api/entitlements", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../../api/entitlements")>()),
+  searchPeople: vi.fn(async () => [{ principal: "ben", name: "Ben", email: "ben@example.com" }]),
 }));
 
 import { MetricsPage } from "../MetricsPage";
@@ -201,6 +212,44 @@ describe("MetricsPage detail-then-edit", () => {
     expect(upsertMetric).toHaveBeenCalledWith(
       expect.objectContaining({ name: "revenue", term: "net revenue" }),
       false,
+    );
+  });
+
+  it("REQ-2342: the Owner field names people, read from the metric and saved with it", async () => {
+    upsertMetric.mockClear();
+    upsertMetric.mockResolvedValue({ success: true, message: "ok" });
+    render(<MetricsPage />);
+    await userEvent.click(screen.getByTestId("metrics-row-revenue"));
+    expect(screen.getByTestId("metric-owners-revenue")).toHaveTextContent("ana");
+    await userEvent.click(screen.getByTestId("metric-detail-edit-revenue"));
+    const owner = screen.getByTestId("metric-owner-input");
+    await userEvent.type(owner, "be");
+    const listboxId = owner.getAttribute("aria-controls");
+    const listbox = listboxId ? document.getElementById(listboxId) : null;
+    if (!listbox) throw new Error("No listbox for the Owner field");
+    await userEvent.click(
+      await within(listbox).findByRole("option", { name: "Ben · ben@example.com", hidden: true }),
+    );
+    await userEvent.click(screen.getByTestId("metric-save-button"));
+    // ana, read from the metric, is kept beside ben, picked.
+    expect(upsertMetric).toHaveBeenCalledWith(
+      expect.objectContaining({ name: "revenue", owners: ["ana", "ben"] }),
+      false,
+    );
+  });
+
+  it("REQ-2342: a new metric names no owner; its Owner field is edited once it exists", async () => {
+    upsertMetric.mockClear();
+    upsertMetric.mockResolvedValue({ success: true, message: "ok" });
+    render(<MetricsPage />);
+    await userEvent.click(screen.getByTestId("metrics-new-button"));
+    expect(screen.queryByTestId("metric-owner-input")).toBeNull();
+    await userEvent.type(screen.getByTestId("metric-name-input"), "margin");
+    await userEvent.type(screen.getByTestId("metric-expression-input"), "SUM(orders.qty)");
+    await userEvent.click(screen.getByTestId("metric-save-button"));
+    expect(upsertMetric).toHaveBeenCalledWith(
+      expect.not.objectContaining({ owners: expect.anything() }),
+      true,
     );
   });
 
@@ -335,6 +384,9 @@ describe("MetricsPage filter", () => {
     visibleTo: ["*"],
     fromFact: null,
     term: null,
+    dimensions: [],
+    domains: ["sales"],
+    owners: [],
   } as Metric;
 
   it("finds each metric by every text its row shows", async () => {

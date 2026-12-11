@@ -22,6 +22,8 @@ import {
   removeGlossaryEdge,
   removeGlossaryExpert,
   retypeGlossaryEdge,
+  setGlossaryEdgeAlias,
+  ALIASED_EDGE_TYPES,
   ungroundCommandColumn,
   ungroundTermTable,
   updateGlossaryTerm,
@@ -59,6 +61,10 @@ export interface TermDraft {
   domains: string[];
   /** A column of the term moved to another term: its key, and the term it moves to. */
   moves: Record<string, number>;
+  /** REQ-2141 (amended 2026-12-07): a column of the term released by a table picked as its Class:
+   * its key, and the table whose pick releases it. It leaves the term on Save, held by no term,
+   * unless it is moved instead; un-picking the table restores it. */
+  released: Record<string, number>;
   claims: Claim[];
   /** The tables the term is grounded in. */
   tables: number[];
@@ -76,6 +82,7 @@ export function draftOf(term: GlossaryTermDetail, tables: number[]): TermDraft {
     calculationMethod: term.calculation_method ?? "",
     domains: [...term.domains],
     moves: {},
+    released: {},
     claims: [],
     tables: [...tables],
     commandColumns: term.command_refs.map(commandColumnKey),
@@ -91,7 +98,8 @@ export function draftOf(term: GlossaryTermDetail, tables: number[]): TermDraft {
 export interface Change {
   field: "fields" | "columns" | "tables" | "relationships" | "experts";
   run: (resolve?: TagLossResolution) => Promise<{ termRemoved?: boolean } | void>;
-  moveTo?: number;
+  /** The term the change moves columns to; null when it releases them to no term. */
+  moveTo?: number | null;
 }
 
 const edgeKey = (from: number, to: number, rel: string) => `${from}>${to}:${rel}`;
@@ -111,19 +119,6 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
   if (Object.keys(patch).length > 0)
     out.push({ field: "fields", run: () => updateGlossaryTerm(term.id, patch) });
 
-  for (const c of draft.claims)
-    out.push({
-      field: "columns",
-      moveTo: term.id,
-      run: async (resolve) => {
-        await moveGlossaryRef({
-          table_id: c.table_id,
-          column_name: c.column_name,
-          to_term_id: term.id,
-          ...resolve,
-        });
-      },
-    });
   for (const ref of term.refs) {
     const to = draft.moves[columnKey(ref.table_id, ref.column_name)];
     if (to === undefined) continue;
@@ -142,12 +137,43 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
     });
   }
 
-  for (const id of draft.tables)
-    if (!tables.includes(id))
-      out.push({ field: "tables", run: () => groundTermTable(term.id, id) });
+  for (const id of draft.tables) {
+    if (tables.includes(id)) continue;
+    // REQ-2141 (amended 2026-12-07): the columns this pick releases, but those moved instead.
+    const release = term.refs
+      .filter((r) => {
+        const key = columnKey(r.table_id, r.column_name);
+        return draft.released[key] === id && draft.moves[key] === undefined;
+      })
+      .map((r) => ({ table_id: r.table_id, column_name: r.column_name }));
+    out.push(
+      release.length > 0
+        ? {
+            field: "tables",
+            moveTo: null,
+            run: (resolve) => groundTermTable(term.id, id, release, resolve),
+          }
+        : { field: "tables", run: () => groundTermTable(term.id, id) },
+    );
+  }
   for (const id of tables)
     if (!draft.tables.includes(id))
       out.push({ field: "tables", run: () => ungroundTermTable(term.id, id) });
+  // After the groundings: a claimed identifier column is taken only by a term that is a class
+  // (REQ-2141 amended 2026-12-07), and an attribute column only by one that is not.
+  for (const c of draft.claims)
+    out.push({
+      field: "columns",
+      moveTo: term.id,
+      run: async (resolve) => {
+        await moveGlossaryRef({
+          table_id: c.table_id,
+          column_name: c.column_name,
+          to_term_id: term.id,
+          ...resolve,
+        });
+      },
+    });
 
   const held = term.command_refs.map(commandColumnKey);
   for (const key of draft.commandColumns)
@@ -170,16 +196,45 @@ export function changes(term: GlossaryTermDetail, tables: number[], draft: TermD
   const now = edges(draft.edgesOut, draft.edgesIn);
   const gone = [...was].filter(([k]) => !now.has(k)).map(([, e]) => e);
   const added = [...now].filter(([k]) => !was.has(k)).map(([, e]) => e);
+  // REQ-2281 rule 3: each edge's alias, as stored and as drafted, by its key.
+  const aliases = (outgoing: GlossaryEdge[], incoming: GlossaryEdge[]) =>
+    new Map([
+      ...outgoing.map((e) => [edgeKey(term.id, e.term_id, e.rel_type), e.alias ?? null] as const),
+      ...incoming.map((e) => [edgeKey(e.term_id, term.id, e.rel_type), e.alias ?? null] as const),
+    ]);
+  const wasAlias = aliases(term.edges_out, term.edges_in);
+  const nowAlias = aliases(draft.edgesOut, draft.edgesIn);
+  // The alias the server holds once the edges are added, retyped and removed: a kept edge's own;
+  // a retyped edge's old one while its new type takes one (the server carries it); an added
+  // edge's drafted one.
+  const stored = new Map(
+    [...now.keys()].filter((k) => was.has(k)).map((k) => [k, wasAlias.get(k) ?? null] as const),
+  );
   // An edge between the same two terms whose type changed is retyped, not removed and re-added.
   for (const [from, to, rel] of gone) {
     const i = added.findIndex(([f, t]) => f === from && t === to);
     if (i >= 0) {
       const next = added.splice(i, 1)[0][2];
+      const carried = ALIASED_EDGE_TYPES.includes(next)
+        ? (wasAlias.get(edgeKey(from, to, rel)) ?? null)
+        : null;
+      stored.set(edgeKey(from, to, next), carried);
       out.push({ field: "relationships", run: () => retypeGlossaryEdge(from, to, rel, next) });
     } else out.push({ field: "relationships", run: () => removeGlossaryEdge(from, to, rel) });
   }
-  for (const [from, to, rel] of added)
-    out.push({ field: "relationships", run: () => addGlossaryEdge(from, to, rel) });
+  for (const [from, to, rel] of added) {
+    const alias = nowAlias.get(edgeKey(from, to, rel)) ?? null;
+    stored.set(edgeKey(from, to, rel), alias);
+    out.push({ field: "relationships", run: () => addGlossaryEdge(from, to, rel, alias) });
+  }
+  for (const [key, [from, to, rel]] of now) {
+    const alias = nowAlias.get(key) ?? null;
+    if (alias !== (stored.get(key) ?? null))
+      out.push({
+        field: "relationships",
+        run: () => setGlossaryEdgeAlias(from, to, rel, alias),
+      });
+  }
 
   for (const e of term.experts)
     if (!draft.experts.some((d) => d.user_id === e.user_id && d.kind === e.kind))

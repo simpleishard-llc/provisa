@@ -38,10 +38,13 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import ch  # noqa: E402
+from tests.bound_statements import ch_type_of  # noqa: E402
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple[Any, ...]]:
-    return list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    return list(runtime.run_sync(ch(sql)).iter_rows())
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
@@ -110,13 +113,11 @@ def test_a_jsonb_cast_is_described_as_its_type_on_clickhouse(runtime, sql, oid):
     """The type ClickHouse serves the answer as (a NULL too), described as PostgreSQL's."""
     from provisa.pgwire.server import _describe_casts, _sql_type_to_bvtype, _type_oid
 
-    ((served,),) = runtime.run_sync(
-        f"SELECT toTypeName(v) FROM ({transpile(sql, 'clickhouse', generated=False)})"
-    ).iter_rows()
+    ((served,),) = runtime.run_sync(ch_type_of(sql)).iter_rows()
     arrow = {"Nullable(String)": "string", "Nullable(Bool)": "bool"}[served]
     types: list[Any] = [_sql_type_to_bvtype(arrow)]
     oids: list[int | None] = [_type_oid(arrow)]
-    _describe_casts(sql, types, oids, [-1], [], [arrow])
+    _describe_casts(ClientStatement(sql), types, oids, [-1], [], [arrow])
     assert oids == [oid]
 
 

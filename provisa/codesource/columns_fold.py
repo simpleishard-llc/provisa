@@ -11,7 +11,7 @@
 """A registered column transform in a statement (REQ-2131): ``clean_address(raw_address)`` as an
 item of the select list stands for the function's output columns (``street, city, country``).
 
-Provisa applies it; no source or engine sees the call. After governance (:func:`fold`) each call
+Provisa applies it; no source or engine sees the call. After governance (:func:`fold_tree`) each call
 is admitted as any command is -- the role is assigned it and reaches its domain -- and its item is
 replaced by the call's input expressions, each under a name of its own, so the statement reads
 the inputs. As the rows are read (:func:`apply`), the inputs are handed to the function in
@@ -37,7 +37,6 @@ from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 #: The name a call's input column takes in the folded statement: call ``i``, input ``k``.
@@ -55,9 +54,10 @@ class ColumnsCall:
 
 @dataclass(frozen=True)
 class Folded:
-    """A governed statement with its column transforms' items replaced by their inputs."""
+    """A governed statement with its column transforms' items replaced by their inputs: ``tree``,
+    the statement (REQ-913)."""
 
-    sql: str
+    tree: exp.Expr  # pyright: ignore[reportPrivateImportUsage]
     calls: tuple[ColumnsCall, ...] = ()
 
 
@@ -68,14 +68,12 @@ def mentions(sql: str, transforms: Collection[str]) -> bool:
     return any(f"{name.lower()}(" in flat for name in transforms)
 
 
-def called(sql: str, transforms: Collection[str]) -> list[str]:
-    """The registered column transforms (of ``transforms``, their names) ``sql`` calls, by name,
-    in first use order."""
-    if not mentions(sql, transforms):
-        return []
+def called(tree: exp.Expr, transforms: Collection[str]) -> list[str]:
+    """The registered column transforms (of ``transforms``, their names) the statement ``tree``
+    (read, never changed: REQ-913) calls, by name, in first use order."""
     by_name = {name.lower(): name for name in transforms}
     names: list[str] = []
-    for node in sqlglot.parse_one(sql, read="postgres").find_all(exp.Anonymous):
+    for node in tree.find_all(exp.Anonymous):
         name = by_name.get(node.name.lower())
         if name is not None and name not in names:
             names.append(name)
@@ -96,21 +94,19 @@ def _refused(name: str, reason: str) -> Exception:
     return ColumnTransformRefused(name, reason)
 
 
-def fold(
-    governed_sql: str,
+def fold_tree(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     transforms: Mapping[str, dict],
     admit: Callable[[dict, str], None],
-) -> Folded:
-    """``governed_sql`` with each select-list call of a registered column transform replaced by its
-    input columns (see the module docstring). ``transforms`` are the registered column transforms by
-    name; ``admit(command, name)`` refuses a call the role may not make."""
-    if not mentions(governed_sql, transforms):
-        return Folded(governed_sql)
-    tree = sqlglot.parse_one(governed_sql, read="postgres")
+) -> Folded:  # REQ-913
+    """The governed statement ``tree`` with each select-list call of a registered column transform
+    replaced by its input columns (see the module docstring), in place: the ``Folded`` holds
+    ``tree`` itself. ``transforms`` are the registered column transforms by name;
+    ``admit(command, name)`` refuses a call the role may not make."""
     by_name = {name.lower(): name for name in transforms}
     found = [n for n in tree.find_all(exp.Anonymous) if n.name.lower() in by_name]
     if not found:
-        return Folded(governed_sql)
+        return Folded(tree)
     output = _output_select(tree)
     calls: list[ColumnsCall] = []
     for index, call in enumerate(found):
@@ -159,7 +155,7 @@ def fold(
         )
         outputs = tuple((c["name"], c["type"]) for c in command["output_columns"])
         calls.append(ColumnsCall(command=name, inputs=inputs, outputs=outputs))
-    return Folded(tree.sql(dialect="postgres"), tuple(calls))
+    return Folded(tree, tuple(calls))
 
 
 def reshape(shape: Sequence[tuple[str, Any]], calls: Sequence[ColumnsCall]) -> list:

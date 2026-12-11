@@ -237,7 +237,12 @@ def _gate(roles_held: list[str], monkeypatch) -> None:
     import provisa.api.app as app_mod
     from provisa.api.admin._platform_guard import require_deployment_settings
 
-    monkeypatch.setattr(app_mod, "state", types.SimpleNamespace(roles=SINGLE_TENANT_ROLES))
+    # The deployment check reads platform rights from the deployment org's definitions (REQ-1337).
+    monkeypatch.setattr(
+        app_mod,
+        "state",
+        types.SimpleNamespace(roles=SINGLE_TENANT_ROLES, platform_roles=SINGLE_TENANT_ROLES),
+    )
     identity = types.SimpleNamespace(user_id="u1", roles=roles_held, acting_roles=roles_held)
     request = types.SimpleNamespace(state=types.SimpleNamespace(identity=identity))
     require_deployment_settings(request)  # pyright: ignore[reportArgumentType]

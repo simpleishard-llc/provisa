@@ -71,6 +71,7 @@ from provisa.compiler.rls import (
     cast_session_terms,
     every_row,
 )
+from provisa.core.pg_data_type import pg_data_type
 from provisa.core.session_terms import resolve_session_terms
 from provisa.security.mutation_authz import ColumnNotWritable
 
@@ -362,7 +363,7 @@ def _preset_values(
         literal: exp.Expression = exp.Literal.string(str(raw))
         column_type = types.get(column)
         values[column] = (
-            exp.Cast(this=literal, to=exp.DataType.build(column_type)) if column_type else literal
+            exp.Cast(this=literal, to=pg_data_type(column_type)) if column_type else literal
         )
     return values
 
@@ -600,14 +601,17 @@ def _supplied(value: exp.Expression, params: list | None) -> exp.Expression | No
     return None
 
 
+def _deletes(when: exp.When) -> bool:
+    """Whether a MERGE's WHEN is THEN DELETE: SQLGlot holds the action as the word it reads."""
+    then = when.args["then"]
+    return isinstance(then, exp.Var) and then.name.upper() == "DELETE"
+
+
 def _merge_deletes(tree: exp.Merge) -> bool:
     """Whether a MERGE deletes: one of its WHENs, matched or not matched by source, is THEN
     DELETE."""
     whens = tree.args.get("whens")
-    return any(
-        w.args["then"].sql(dialect="postgres").upper() == "DELETE"
-        for w in (whens.expressions if whens is not None else [])
-    )
+    return any(_deletes(w) for w in (whens.expressions if whens is not None else []))
 
 
 #: The mark on a column admission adds to a MERGE's WHEN: the target's own, read by the rule the
@@ -648,7 +652,7 @@ def _narrow_merge_deletes(
     if not narrowing:
         return
     for when in tree.args["whens"].expressions:
-        if when.args["then"].sql(dialect="postgres").upper() != "DELETE":
+        if not _deletes(when):
             continue
         condition = when.args.get("condition")
         terms = [condition, *(n.copy() for n in narrowing)] if condition else narrowing
@@ -764,7 +768,7 @@ def admit_write(
         if (
             conflict is not None
             and conflict.args.get("action") is not None
-            and ("UPDATE" in conflict.sql(dialect="postgres").upper())
+            and conflict.args["action"].name.upper() == "DO UPDATE"
         ):
             update = _grant(gov, table_id, name, "update")
             set_columns = [

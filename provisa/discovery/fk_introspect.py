@@ -28,6 +28,9 @@ Alias naming follows Hasura convention:
 
 from __future__ import annotations
 
+from provisa.discovery.declared_keys import SQLITE_FOREIGN_KEYS
+from provisa.transpiler.catalog_read import catalog_statement
+
 # complexity-gate: allow-ble=3 reason="best-effort constraint introspection over a pluggable set of RDB drivers whose failure taxonomy is unbounded (unreachable source, missing information_schema/PRAGMA, transient driver error): govdata FK fetch, UNIQUE-constraint introspection (REQ-1093), and per-table FK auto-registration each log and return an empty/zero result so one source's metadata read never fails registration or the introspection of other tables"
 
 import logging
@@ -73,7 +76,8 @@ JOIN information_schema.key_column_usage       AS pk
 WHERE tc.constraint_type = 'FOREIGN KEY'
 """
 
-# Outbound: FKs defined ON this table → ref table (many-to-one)
+# Outbound: FKs defined ON this table → ref table (many-to-one). REQ-913: its two values are the
+# schema ($1) and the table ($2).
 _PG_OUTBOUND = (
     """
 SELECT
@@ -104,6 +108,7 @@ SELECT
 ORDER BY kcu.table_name, tc.constraint_name, kcu.ordinal_position
 """
 )
+
 
 #: Source types whose foreign keys are read by the PostgreSQL query above over a pooled driver.
 #: MySQL and MariaDB are not among them: they have no ``constraint_column_usage``, so the
@@ -160,7 +165,9 @@ async def _pg_fks(
     seen: set[tuple] = set()
     results: list[dict] = []
 
-    out_rows = await driver.execute(_PG_OUTBOUND, [schema_name, table_name])
+    out_rows = await driver.execute(
+        catalog_statement(_PG_OUTBOUND, "postgres", driver.bind_style, (schema_name, table_name))
+    )
     for row in out_rows.rows:
         fk_col, ref_tbl, ref_col = row
         key = (table_name, fk_col, ref_tbl, ref_col)
@@ -175,7 +182,9 @@ async def _pg_fks(
                 }
             )
 
-    in_rows = await driver.execute(_PG_INBOUND, [schema_name, table_name])
+    in_rows = await driver.execute(
+        catalog_statement(_PG_INBOUND, "postgres", driver.bind_style, (schema_name, table_name))
+    )
     for row in in_rows.rows:
         fk_tbl, fk_col, ref_col = row
         key = (fk_tbl, fk_col, table_name, ref_col)
@@ -200,7 +209,9 @@ async def _sqlite_fks(
 ) -> list[dict]:  # REQ-018, REQ-413
     """Return FK rows from SQLite PRAGMA foreign_key_list."""
     results: list[dict] = []
-    rows = await driver.execute(f'PRAGMA foreign_key_list("{table_name}")', [])
+    rows = await driver.execute(
+        catalog_statement(SQLITE_FOREIGN_KEYS, "sqlite", driver.bind_style, (table_name,))
+    )
     for row in rows.rows:
         # columns: id, seq, table, from, to, on_update, on_delete, match
         _id, _seq, ref_tbl, fk_col, ref_col = row[0], row[1], row[2], row[3], row[4]
@@ -241,7 +252,11 @@ async def introspect_fk_constraints(  # REQ-018, REQ-413
     if pg_driver is None:
         return []
     try:
-        rows = await pg_driver.execute(_PG_OUTBOUND, [schema_name, table_name])
+        rows = await pg_driver.execute(
+            catalog_statement(
+                _PG_OUTBOUND, "postgres", pg_driver.bind_style, (schema_name, table_name)
+            )
+        )
         return [
             {"column_name": r[0], "referenced_table": r[1], "referenced_column": r[2]}
             for r in rows.rows

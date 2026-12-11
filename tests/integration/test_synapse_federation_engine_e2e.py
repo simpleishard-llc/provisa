@@ -12,9 +12,10 @@ ATTACH connector exposes a view over ``OPENROWSET`` of an ADLS Parquet, read via
 Synapse OPENROWSET reads Azure storage only (ADLS/Blob), not S3/R2. (Serverless objects must live in a
 user database, not ``master`` -- the provisioned database is one.)
 
-The lane self-provisions: ``synapse_provision.synapse_lane`` creates a stamped resource group holding
-an ADLS Gen2 account (seeded with the Parquet this reads) and a serverless workspace, then deletes the
-group when the module's tests finish, so no Azure resource bills between runs. Set SYNAPSE_SQL_SERVER
+The lane self-provisions: ``synapse_provision.synapse_lane`` creates, inside FABRIC_RESOURCE_GROUP, a
+stamped ADLS Gen2 account (seeded with the Parquet this reads) and a serverless workspace whose Entra
+admin is the group SYNAPSE_CI_ADMIN_GROUP_ID / SYNAPSE_CI_ADMIN_GROUP_NAME names, then deletes both
+when the module's tests finish, so no Azure resource bills between runs. Set SYNAPSE_SQL_SERVER
 / SYNAPSE_DATABASE / SYNAPSE_ADLS_URL to point at a standing workspace instead. pyodbc + the Microsoft
 ODBC driver + an ``az login`` session are required."""
 

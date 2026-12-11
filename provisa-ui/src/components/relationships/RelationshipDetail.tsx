@@ -18,7 +18,7 @@ import { FormChecks, FormField, FormFooter, FormLayout } from "../form/FormLayou
 import { ActionIcon, Checkbox, Group, Text, TextInput, NumberInput } from "@mantine/core";
 import { Select } from "../Select";
 import { Pencil, ArrowLeftRight } from "lucide-react";
-import type { Relationship, ListedTable } from "../../types/admin";
+import { RELATION_KINDS, type Relationship, type ListedTable } from "../../types/admin";
 import type { TrackedFunction } from "../../api/actions";
 import { kindLabel, tableRef, type RelForm } from "./relationship-types";
 import { domainToSqlName } from "../../naming";
@@ -415,13 +415,15 @@ export function RelationshipDetail({
           </FormLayout>
           {/* REQ-2371: the steward's pick confirms the kind; until one is picked the Select shows
               the suggested kind, and a save keeps it as suggested. */}
-          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#identity-and-association-relationships">
+          <FormField size="medium" help={t("relationshipRow.relationKindHint")} docs="ontology/#relationship-kinds">
             <Select
               label={t("relationshipRow.relationKind")}
-              data={[
-                { value: "identity", label: t("relationshipRow.relationKindIdentity") },
-                { value: "association", label: t("relationshipRow.relationKindAssociation") },
-              ]}
+              data={RELATION_KINDS.map((k) => ({
+                value: k,
+                label: kindLabel(t, k),
+                // REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent.
+                disabled: k === "hierarchical" && editingRel.cardinality === "one-to-one",
+              }))}
               value={editingRel.relationKind || null}
               placeholder={
                 r.relationKindConfirmed

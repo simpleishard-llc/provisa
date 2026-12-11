@@ -75,6 +75,7 @@ tables:
 - source_id: code
   domain_id: security
   schema: public
+  class_term: repository
   table: repositories
   description: The company's repositories, who owns each and how exposed it is
   columns:
@@ -88,6 +89,7 @@ tables:
 - source_id: code
   domain_id: security
   schema: public
+  class_term: dependency
   table: dependencies
   description: Each repository's dependency manifest -- the packages it pins, by version
   columns:
@@ -99,6 +101,7 @@ tables:
 - source_id: code
   domain_id: security
   schema: public
+  class_term: dependabot alert
   table: dependabot_alerts
   enable_aggregates: true
   enable_group_by: true
@@ -118,6 +121,7 @@ tables:
 - source_id: govdata
   domain_id: security
   schema: cyber_vuln
+  class_term: cves
   table: vulnerabilities
   alias: cves
   # Only the CVEs the alerts name: the NVD holds every one ever published.
@@ -134,6 +138,7 @@ tables:
 - source_id: govdata
   domain_id: security
   schema: cyber_vuln
+  class_term: cve weakness
   table: vulnerability_cwes
   alias: cve_weaknesses
   landing_filter: cve_id IN ('CVE-2017-5638', 'CVE-2019-11358', 'CVE-2020-14343', 'CVE-2020-1938', 'CVE-2021-23337', 'CVE-2021-3129', 'CVE-2021-33503', 'CVE-2021-44228', 'CVE-2021-44906', 'CVE-2021-45046', 'CVE-2022-1471', 'CVE-2022-22817', 'CVE-2022-22965', 'CVE-2022-24785', 'CVE-2022-25845', 'CVE-2022-42889', 'CVE-2023-32681', 'CVE-2023-44487', 'CVE-2023-46604')
@@ -144,6 +149,7 @@ tables:
 - source_id: govdata
   domain_id: security
   schema: cyber_vuln
+  class_term: weakness
   table: cwe_catalog
   alias: weaknesses
   description: MITRE's catalog of software weaknesses (CWE)
@@ -155,6 +161,7 @@ tables:
 - source_id: govdata
   domain_id: security
   schema: cyber_vuln
+  class_term: kev
   table: kev_catalog
   alias: kev
   description: CISA's catalog of Known Exploited Vulnerabilities -- each CVE attackers are known to
@@ -208,13 +215,13 @@ views:
   - {name: cvss_v31_score, data_type: double, description: Its CVSS v3.1 base score, visible_to: [data_steward, security_analyst]}
   - {name: cvss_v31_severity, data_type: varchar, description: Its CVSS v3.1 severity, visible_to: [data_steward, security_analyst]}
 relationships:
-- {id: dependency-in-repository, relation_kind: association, alias: PINNED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependencies, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
-- {id: alert-in-repository, relation_kind: association, alias: RAISED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
-- {id: alert-about-cve, relation_kind: association, alias: ABOUT, graphql_alias: cve, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: cves, target_column: cve_id}
-- {id: alert-exploited, relation_kind: association, alias: EXPLOITED_AS, graphql_alias: kev, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: kev, target_column: cve_id}
+- {id: dependency-in-repository, relation_kind: hierarchical, alias: PINNED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependencies, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
+- {id: alert-in-repository, relation_kind: hierarchical, alias: RAISED_IN, graphql_alias: repository, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: repo_id, target_table_id: repositories, target_column: repo_id}
+- {id: alert-about-cve, relation_kind: related, alias: ABOUT, graphql_alias: cve, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: cves, target_column: cve_id}
+- {id: alert-exploited, relation_kind: related, alias: EXPLOITED_AS, graphql_alias: kev, cardinality: many-to-one, source_table_id: dependabot_alerts, source_column: cve_id, target_table_id: kev, target_column: cve_id}
 - {id: cve-exploited, relation_kind: identity, alias: EXPLOITED_AS, graphql_alias: kev, cardinality: one-to-one, source_table_id: cves, source_column: cve_id, target_table_id: kev, target_column: cve_id}
-- {id: cve-weakness, relation_kind: association, alias: INSTANCE_OF, graphql_alias: weaknesses, cardinality: one-to-many, source_table_id: cves, source_column: cve_id, target_table_id: cve_weaknesses, target_column: cve_id}
-- {id: weakness-of-catalog, relation_kind: association, alias: WEAKNESS, graphql_alias: weakness, cardinality: many-to-one, source_table_id: cve_weaknesses, source_column: cwe_id, target_table_id: weaknesses, target_column: cwe_id}
+- {id: cve-weakness, relation_kind: related, alias: INSTANCE_OF, graphql_alias: weaknesses, cardinality: one-to-many, source_table_id: cves, source_column: cve_id, target_table_id: cve_weaknesses, target_column: cve_id}
+- {id: weakness-of-catalog, relation_kind: related, alias: WEAKNESS, graphql_alias: weakness, cardinality: many-to-one, source_table_id: cve_weaknesses, source_column: cwe_id, target_table_id: weaknesses, target_column: cwe_id}
 # The vocabulary of vulnerability management: abstract terms, grounded through their edges in the
 # terms the model derives (cve, weakness, cvss v31 score, due date, severity).
 glossary_terms:

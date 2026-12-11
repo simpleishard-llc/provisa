@@ -74,6 +74,7 @@ tables:
 - source_id: pharmacy
   domain_id: pharma
   schema: public
+  class_term: manufacturer
   table: manufacturers
   description: The manufacturers the pharmacy buys from, with the name FDA's recall records give each
   columns:
@@ -83,6 +84,7 @@ tables:
 - source_id: pharmacy
   domain_id: pharma
   schema: public
+  class_term: product
   table: products
   description: The pharmacy's formulary, one row a product by its NDC product code
   columns:
@@ -97,6 +99,7 @@ tables:
 - source_id: pharmacy
   domain_id: pharma
   schema: public
+  class_term: stock
   table: stock
   description: The stock of each product at each of the pharmacy's sites
   columns:
@@ -107,6 +110,7 @@ tables:
 - source_id: govdata
   domain_id: pharma
   schema: health
+  class_term: drug shortage
   table: fda_drug_shortages
   alias: drug_shortages
   enable_aggregates: true
@@ -126,6 +130,7 @@ tables:
 - source_id: govdata
   domain_id: pharma
   schema: health
+  class_term: drug recall
   table: fda_drug_recalls
   alias: drug_recalls
   # The ongoing recalls only: what the demo asks of them.
@@ -145,6 +150,7 @@ tables:
 - source_id: govdata
   domain_id: pharma
   schema: health
+  class_term: medicaid utilization
   table: medicaid_drug_utilization
   alias: medicaid_utilization
   # 2023 and the formulary's products only: the table holds every NDC of every year.
@@ -231,11 +237,11 @@ views:
   - {name: prescriptions_2023, data_type: double, description: The prescriptions of it Medicaid paid for in 2023, visible_to: [data_steward, pharma_analyst]}
   - {name: risk, data_type: varchar, description: 'shortage and recall, shortage, recall or none', visible_to: [data_steward, pharma_analyst]}
 relationships:
-- {id: product-to-manufacturer, relation_kind: association, alias: MADE_BY, cardinality: many-to-one, source_table_id: products, source_column: manufacturer_id, target_table_id: manufacturers, target_column: manufacturer_id}
-- {id: stock-of-product, relation_kind: association, alias: STOCK_OF, cardinality: many-to-one, source_table_id: stock, source_column: product_ndc, target_table_id: products, target_column: product_ndc}
-- {id: product-in-shortage, relation_kind: association, alias: IN_SHORTAGE, cardinality: one-to-many, source_table_id: products, source_column: product_ndc, target_table_id: drug_shortages, target_column: product_ndc}
-- {id: manufacturer-recalls, relation_kind: association, alias: RECALLED_BY, cardinality: one-to-many, source_table_id: manufacturers, source_column: fda_firm_name, target_table_id: drug_recalls, target_column: recalling_firm}
-- {id: product-medicaid-use, relation_kind: association, alias: PRESCRIBED_AS, cardinality: one-to-many, source_table_id: products, source_column: product_ndc9, target_table_id: medicaid_utilization, target_column: product_ndc9}
+- {id: product-to-manufacturer, relation_kind: related, alias: MADE_BY, cardinality: many-to-one, source_table_id: products, source_column: manufacturer_id, target_table_id: manufacturers, target_column: manufacturer_id}
+- {id: stock-of-product, relation_kind: related, alias: STOCK_OF, cardinality: many-to-one, source_table_id: stock, source_column: product_ndc, target_table_id: products, target_column: product_ndc}
+- {id: product-in-shortage, relation_kind: related, alias: IN_SHORTAGE, cardinality: one-to-many, source_table_id: products, source_column: product_ndc, target_table_id: drug_shortages, target_column: product_ndc}
+- {id: manufacturer-recalls, relation_kind: related, alias: RECALLED_BY, cardinality: one-to-many, source_table_id: manufacturers, source_column: fda_firm_name, target_table_id: drug_recalls, target_column: recalling_firm}
+- {id: product-medicaid-use, relation_kind: related, alias: PRESCRIBED_AS, cardinality: one-to-many, source_table_id: products, source_column: product_ndc9, target_table_id: medicaid_utilization, target_column: product_ndc9}
 # The pharmacy's vocabulary: abstract terms, grounded through their edges in the terms the
 # formulary's and the public tables' columns derive (availability, classification, days of supply).
 glossary_terms:

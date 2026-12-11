@@ -303,7 +303,7 @@ async def test_deriving_the_table_takes_the_one_registered_for_the_operation(sta
 async def test_deriving_the_table_registers_it_as_register_table_proposes_it(state, monkeypatch):
     """None registered: registerTable registers the operation's table from the columns and the
     parameters the source offers for it."""
-    from provisa.api.admin import schema_mutation
+    from provisa.api.admin import schema_mutation_ops
     from provisa.api.admin._function_table import derive_table
     from provisa.api.admin.types import AvailableColumnType, MutationResult
 
@@ -325,7 +325,8 @@ async def test_deriving_the_table_registers_it_as_register_table_proposes_it(sta
     registered = AsyncMock(
         return_value=MutationResult(success=True, message="registered", params={"id": 7})
     )
-    monkeypatch.setattr(schema_mutation.Mutation, "register_table", registered)
+    # registerTable's own steps: the mutation registers an operation's table as its read.
+    monkeypatch.setattr(schema_mutation_ops, "register_table", registered)
     op = await _operation(state, "getOrderById")
     assert await derive_table(_request(), "api", "pets", op) == "openapi.getOrderById"
     assert registered.await_args is not None

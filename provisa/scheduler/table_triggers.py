@@ -35,8 +35,7 @@ from __future__ import annotations
 from typing import Any
 
 from provisa.core.connection_loop import spawn_background
-
-ReplicaKey = tuple[str, str, str]
+from provisa.federation.replica_state import ReplicaKey, TableKey, calling_region
 
 #: The change signal of a table its source's own change feed follows (PostgreSQL logical
 #: replication, MongoDB and Cosmos DB change streams, REQ-929): a write to it reaches its
@@ -46,17 +45,21 @@ FEED_SIGNAL = "native"
 
 def table_changed(state: Any, key: ReplicaKey, *, changes: list[dict] | None = None) -> None:
     """``key``'s table changed: each enabled trigger on its change fires, given the table and,
-    where the signal carried it, the batch."""
+    where the signal carried it, the batch. A calling region's replica of a homed table
+    (REQ-1921) is a governed copy for that region, not the table: its build is no change of the
+    table, which fires from its own replica or signal."""
+    if calling_region(key) is not None:
+        return
     table = ".".join(key)
     spawn_background(
         _fire(state, table, "change", {"table": table, "changes": changes}),
         name=f"triggers:change:{table}",
     )
     # REQ-2281: and the entities its columns feed are refreshed, as a view over it is.
-    spawn_background(_refresh_entities(key), name=f"entities:changed:{table}")
+    spawn_background(_refresh_entities((key[0], key[1], key[2])), name=f"entities:changed:{table}")
 
 
-async def _refresh_entities(key: ReplicaKey) -> None:
+async def _refresh_entities(key: TableKey) -> None:
     from provisa.api._entity_tables import refresh_fed_by
 
     await refresh_fed_by(key)

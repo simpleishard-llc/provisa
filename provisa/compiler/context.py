@@ -24,11 +24,16 @@ from provisa.compiler.naming import (
     relationship_field_name,
     unprefixed_field_name,
     lowered_catalog,
+    postgraphile_served,
 )
 from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
-from provisa.compiler.sql_rewrite import _sql_str_literal, semantic_table_name
+import sqlglot.expressions as exp
+from graphql import GraphQLEnumType
+
+from provisa.compiler.sql_nodes import str_value
+from provisa.compiler.sql_rewrite import semantic_table_name
 from provisa.compiler.sql_where import META_QUERY_NAME
 from provisa.core.ir_types import Subtype
 from provisa.security.rights import (
@@ -48,6 +53,8 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     JunctionMeta,
     TableMeta,
+    WhereValues,
+    hole_column,
     key_list,
     _TableInfoProto,  # noqa: F401  (used in type annotations)
 )
@@ -165,6 +172,16 @@ def _register_table_in_ctx(
             if registered_graphql_type(col_meta.data_type, col_meta.subtype) is GraphQLFloat:
                 ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
+    ctx.array_columns[t.table_id] = _typed_array_columns(t.visible_columns)
+    ctx.where_values[t.table_id] = _where_values(
+        [
+            (name, data_type, t.column_metadata[name.lower()].subtype)
+            for name, data_type in col_info
+        ],
+        si.enum_types,
+    )
+    if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
+        ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
     # REQ-1319: precompile each role-visible single-table metric into its physical inline
     # SQL, so _compile_aggregate_field/_compile_group_by_field select a metric exactly like
@@ -320,10 +337,34 @@ def _build_junction_meta(  # REQ-1586
         for col in via_info.visible_columns
         if col["column_name"] not in keys
     )
+
+    def column_type(table_id: int, column: str) -> str:
+        info = table_lookup[table_id]
+        return _lookup_column_type(
+            si,
+            table_id,
+            column,
+            catalog=lowered_catalog(si.source_catalogs, info.source_id),
+            schema=info.schema_name,
+            table=info.table_name,
+        )
+
+    def pair_types(
+        junction_keys: tuple[str, ...], end_id: int, end_column: str
+    ) -> tuple[tuple[str, str], ...]:
+        # Positionally, as the joins pair them (sql_where.junction_hop); unequal lengths are a
+        # malformed declaration and are refused.
+        return tuple(
+            (column_type(via_id, v), column_type(end_id, e))
+            for v, e in zip(junction_keys, key_list(end_column), strict=True)
+        )
+
     return JunctionMeta(
         table=via_meta,
         source_columns=src_keys,
         target_columns=tgt_keys,
+        source_types=pair_types(src_keys, rel["source_table_id"], rel["source_column"]),
+        target_types=pair_types(tgt_keys, rel["target_table_id"], rel["target_column"]),
         type_column=type_column,
         type_value=rel.get("via_type_value") or None,
         attributes=attributes,
@@ -474,6 +515,8 @@ def _register_relationship_joins(
             source_json_key=rel.get("source_json_key") or None,
             via=_build_junction_meta(si, rel, table_lookup, physical_map),
             registered=True,
+            # REQ-2371: a generated entity relationship carries no kind.
+            relation_kind=rel.get("relation_kind"),
         )
 
 
@@ -516,11 +559,11 @@ def _register_meta_synthetic_joins(
     ctx.unique_constraints.setdefault(meta_rt.table_id, []).append(
         (f"uq_registered_tables_{_QUERY_NAME}", ["domain_id", _QUERY_NAME])
     )
-    target_expr = f'({{alias}}."domain_id", {query_name_case(names, "{alias}")})'
+    target_expr = exp.Tuple(expressions=[hole_column("domain_id"), query_name_case(names)])
     for t in tables:
         if t.domain_id == "meta":
             continue
-        pair = f"({_sql_str_literal(t.domain_id)}, {_sql_str_literal(names[t.table_id])})"
+        pair = exp.Tuple(expressions=[str_value(t.domain_id), str_value(names[t.table_id])])
         ctx.joins[(t.type_name, "_meta")] = JoinMeta(
             source_column="__table_id__",
             target_column=_QUERY_NAME,
@@ -550,12 +593,31 @@ def _catalog_of(si: object, source_id: str, physical_name: str) -> str:  # objec
 _QUERY_NAME = META_QUERY_NAME
 
 
-def query_name_case(names: dict[int, str], alias: str) -> str:
-    """``CASE <alias>."id" WHEN <table id> THEN '<name as queried>' ... END``: a registration's
-    table_query_name, from the names this compilation gives the tables it holds (NULL for a
-    registration of a table it does not hold)."""
-    whens = " ".join(f"WHEN {tid} THEN {_sql_str_literal(n)}" for tid, n in sorted(names.items()))
-    return f'CASE {alias}."id" {whens} END' if whens else "CAST(NULL AS VARCHAR)"
+def query_name_case(names: dict[int, str]) -> exp.Expr:
+    """``CASE <alias hole>."id" WHEN <table id> THEN '<name as queried>' ... END``: a
+    registration's table_query_name, from the names this compilation gives the tables it holds
+    (NULL for a registration of a table it does not hold)."""
+    if not names:
+        return exp.Cast(this=exp.Null(), to=exp.DataType.build("VARCHAR"))
+    return exp.Case(
+        this=hole_column("id"),
+        ifs=[
+            exp.If(this=exp.Literal.number(tid), true=str_value(n))
+            for tid, n in sorted(names.items())
+        ],
+    )
+
+
+def _domain_table() -> exp.Expr:
+    """``CONCAT(<alias hole>."domain_id", '.', <alias hole>."table_name")``: a registration's or an
+    ops row's ``domain.table``, read under the alias each use fills."""
+    return exp.func(
+        "CONCAT",
+        hole_column("domain_id"),
+        exp.Literal.string("."),
+        hole_column("table_name"),
+        dialect="postgres",
+    )
 
 
 def _register_ops_synthetic_joins(
@@ -596,9 +658,9 @@ def _register_ops_synthetic_joins(
         if meta_rt:
             ctx.joins[(meta_rt.type_name, join_field)] = JoinMeta(
                 source_column="table_name",
-                source_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+                source_expr=_domain_table(),
                 target_column="table_name",
-                target_expr='CONCAT({alias}."domain_id", \'.\', {alias}."table_name")',
+                target_expr=_domain_table(),
                 source_column_type="text",
                 target_column_type="text",
                 target=ops_tgt,
@@ -635,6 +697,42 @@ def _epoch_columns(
             names = out.setdefault(key, {})
             names[phys.lower()] = spec
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = spec
+    return out
+
+
+def _where_values(  # REQ-221, REQ-2171
+    columns: Sequence[tuple[str, str, str | None]], enum_types: dict[str, GraphQLEnumType]
+) -> dict[str, WhereValues]:
+    """Each column ``(name, data_type, subtype)`` whose where value is not its value, by column
+    name: a source enum's (schema_inputs' where filter, by its registered type), its enum's
+    values; a money's, its amount."""
+    from provisa.compiler.enum_detect import resolve_column_type
+
+    out: dict[str, WhereValues] = {}
+    for name, data_type, subtype in columns:
+        enum = resolve_column_type(data_type, enum_types)
+        if enum is not None:
+            out[name] = WhereValues(
+                labels={value_name: value.value for value_name, value in enum.values.items()}
+            )
+        elif subtype == "money":
+            out[name] = WhereValues(money=True)
+    return out
+
+
+def _typed_array_columns(columns: Sequence[Mapping]) -> dict[str, str]:  # REQ-2398
+    """Each typed array column's IR array type (``integer[]``), by column name: a column natively
+    an array of a primitive at its source, as its hidden attributes record (REQ-1965)."""
+    from provisa.core.ir_arrays import column_array_type
+    from provisa.core.native_types import natively_nested
+
+    out: dict[str, str] = {}
+    for col in columns:
+        if not natively_nested(col.get("native_type")):
+            continue
+        typed = column_array_type(col.get("array_depth"), col.get("element_type"))
+        if typed is not None:
+            out[col["column_name"]] = typed.name
     return out
 
 

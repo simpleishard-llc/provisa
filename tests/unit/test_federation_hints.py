@@ -15,6 +15,7 @@ from __future__ import annotations
 import logging
 
 from provisa.compiler.hints import extract_hints
+from tests.bound_statements import authored
 
 
 class TestExtractHints:
@@ -87,7 +88,9 @@ class TestExecuteTrinoSessionHints:
 
         proxy = ProxyConnection()
         trino_backend().execute_sync(
-            backend_state(proxy), "SELECT id FROM orders", session_hints=session_hints
+            backend_state(proxy),
+            authored("SELECT id FROM orders", "trino"),
+            session_hints=session_hints,
         ).rows
         return proxy
 
@@ -178,6 +181,9 @@ class _Trino:
         self.engine_session_hints: dict = {}
         self.active_engine_endpoint = None
         self.active_isolated_org = None
+        # REQ-2284: AppState always carries the bound org and its tier (None: no tier set).
+        self.active_org_id = "org-1"
+        self.active_org_tier: str | None = None
         self.proxy = ProxyConnection(on_execute=self._answer)
         self.flight_client = self.proxy
 
@@ -205,7 +211,7 @@ class _Trino:
         hints = _engine_session_hints(self, sources, None, "SELECT 1", writes=False)
         self.proxy.sessions.clear()
         self.proxy.statements.clear()
-        trino_backend().execute_sync(self, "SELECT 1", session_hints=hints).rows
+        trino_backend().execute_sync(self, authored("SELECT 1", "trino"), session_hints=hints).rows
         (session,) = self.proxy.sessions
         return session["properties"]
 

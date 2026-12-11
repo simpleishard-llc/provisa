@@ -47,6 +47,11 @@ async def org(control_plane, monkeypatch):
     state = _state(control_plane.org())
     state.auth_config = dict(_FROM_PROVISA)
     state.admin_db = control_plane.platform
+    # AppState.org_id: the deployment's own org, which here is the one org of the control plane, and
+    # whose model store holds the platform grants (AppState.platform_model_db). The REQ-2291
+    # last-platform_admin check reads both on every root-org removal.
+    state.org_id = ORG
+    state.platform_model_db = state.model_db
     monkeypatch.setattr("provisa.api.app.state", state, raising=False)
     monkeypatch.setattr(runtime, "_role_context", lambda *_: _ctx())
 

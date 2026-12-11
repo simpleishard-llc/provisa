@@ -52,6 +52,21 @@ class TestCacheKey:
         assert _key("SELECT 1", [], "admin", wire_formats=[1]) != base
         assert _key("SELECT 1", [], "admin", as_of="TIMESTAMP '2026-01-01'") != base
 
+    def test_travel_times_are_their_own_dimension(self):
+        # REQ-1163: the governed text keeps a traveling reference; the times its references say
+        # are keyed beside it, as the request's as-of is.
+        sql = "SELECT e.total FROM banking.view_eod_totals AS e"
+        one = {"e": "@TIMESTAMP '2026-10-01 00:00:00.000000'"}
+        other = {"e": "@TIMESTAMP '2026-10-05 00:00:00.000000'"}
+        assert _key(sql, [], "r", travel=one) == _key(sql, [], "r", travel=dict(one))
+        assert _key(sql, [], "r", travel=one) != _key(sql, [], "r", travel=other)
+        assert _key(sql, [], "r", travel=one) != _key(sql, [], "r")
+        # A time said by a reference is not the request's as-of at that time.
+        assert _key(sql, [], "r", travel=one) != _key(sql, [], "r", as_of=one["e"])
+
+    def test_no_travel_keys_as_before(self):
+        assert _key("SELECT 1", [], "r", travel={}) == _key("SELECT 1", [], "r")
+
 
 class TestCacheKeyNormalization:  # REQ-864
     def test_whitespace_and_case_share_a_key(self):

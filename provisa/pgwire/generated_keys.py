@@ -27,12 +27,11 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import ParseError
 
 from provisa.executor.drivers.base import GeneratedColumn
 from provisa.executor.result import QueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 #: The ways a driver reports a generated value (``DirectDriver.generated_keys``).
 RETURNING, LAST_INSERT_ID = "returning", "last_insert_id"
@@ -95,20 +94,11 @@ def _name(identifier: exp.Expr) -> str:
     return identifier.name if identifier.args.get("quoted") else identifier.name.lower()
 
 
-def _insert(sql: str, dialect: str) -> exp.Insert | None:
-    try:
-        tree = sqlglot.parse_one(sql, read=dialect)
-    except ParseError:
+def inserted_table_of(tree: exp.Expr) -> tuple[str | None, str] | None:
+    """The (schema, table) the INSERT ``tree`` writes, None for any other statement."""
+    if not isinstance(tree, exp.Insert):
         return None
-    return tree if isinstance(tree, exp.Insert) else None
-
-
-def inserted_table(sql: str, dialect: str) -> tuple[str | None, str] | None:
-    """The (schema, table) an INSERT writes, None for any other statement."""
-    insert = _insert(sql, dialect)
-    if insert is None:
-        return None
-    target = insert.this
+    target = tree.this
     table = target.this if isinstance(target, exp.Schema) else target
     if not isinstance(table, exp.Table):
         return None
@@ -169,17 +159,14 @@ def _generating(
     return (None, every) if every is not None else None
 
 
-def returning_rewrite(
-    sql: str, columns: tuple[GeneratedColumn, ...]
-) -> tuple[str, GeneratedKey] | None:
-    """A PostgreSQL INSERT written to return the ``columns`` it makes the source generate, after
-    what the client's own RETURNING asks for, and how its result is read; None when no row
-    generates one.
+def returning_added(insert: exp.Expr, columns: tuple[GeneratedColumn, ...]) -> GeneratedKey | None:
+    """The PostgreSQL INSERT tree ``insert``, changed in place to return the ``columns`` it makes
+    the source generate, after what the client's own RETURNING asks for: how its result is read,
+    or None (``insert`` unchanged) when it is no INSERT or no row generates one.
 
-    An INSERT with ON CONFLICT is not rewritten: the source draws a value for a row it then skips
+    An INSERT with ON CONFLICT is not changed: the source draws a value for a row it then skips
     or updates, which nothing it returns shows, so the session's value is left as it was."""
-    insert = _insert(sql, "postgres")
-    if insert is None or insert.args.get("conflict") is not None:
+    if not isinstance(insert, exp.Insert) or insert.args.get("conflict") is not None:
         return None
     generating = _generating(insert, columns)
     if generating is None:
@@ -194,26 +181,27 @@ def returning_rewrite(
         insert.set("returning", exp.Returning(expressions=added))
     else:
         returning.set("expressions", [*returning.expressions, *added])
-    key = GeneratedKey(
+    return GeneratedKey(
         RETURNING,
         added=len(added),
         client_returns=returning is not None,
         rows=rows,
         every=every,
     )
-    return insert.sql(dialect="postgres"), key
 
 
-def answered_lastval(sql: str, value: int) -> str | None:
-    """``sql`` with each lastval() call answered by ``value``, the session's last generated
-    value; None when it calls none. A call that is a whole select item keeps the column name
+def answered_lastval(statement: ClientStatement, value: int) -> ClientStatement | None:
+    """``statement`` written with each lastval() call answered by ``value``, the session's last
+    generated value, read and written on its tree, read where it arrived (REQ-913): never parsed
+    here. None when it calls none. A call that is a whole select item keeps the column name
     PostgreSQL gives it."""
-    if _LASTVAL.search(sql) is None:
+    # REQ-913: walk-test, decides only whether the statement's tree is walked for lastval()
+    if _LASTVAL.search(statement.text) is None:
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return None
+    read = statement.tree()
+    if read is None:
+        return None  # the pipeline's own reading refuses it, as it refuses any
+    tree = read.copy()  # the statement's tree is shared by every step that reads it
     calls = [
         n for n in tree.find_all(exp.Anonymous) if n.name.lower() == "lastval" and not n.expressions
     ]
@@ -225,4 +213,4 @@ def answered_lastval(sql: str, value: int) -> str | None:
         if isinstance(node.parent, exp.Select) and node.arg_key == "expressions":
             answer = exp.alias_(answer, "lastval", quoted=True)
         node.replace(answer)
-    return tree.sql(dialect="postgres")
+    return statement.written(tree)

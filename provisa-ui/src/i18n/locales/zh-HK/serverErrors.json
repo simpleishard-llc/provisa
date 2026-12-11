@@ -112,7 +112,6 @@
       "missing_role_id": "缺少 role_id",
       "missing_x_provisa_role_header": "缺少 X-Provisa-Role 標頭",
       "missing_x_role_header": "缺少 X-Role 標頭",
-      "mixed_action_and_table_queries": "不可將動作欄位與資料表查詢混用",
       "mixed_action_table_mutation": "不可將動作欄位與資料表變更混用",
       "no_accessible_schema_for_role": "該角色沒有可存取的結構描述",
       "no_api_endpoint_for_table": "資料表「{{table}}」沒有已註冊的 API 端點",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "結構描述建置快取尚未就緒",
       "sql_generation_failed": "嘗試 3 次後仍無法產生有效的 SQL：{{error}}",
       "table_not_found": "找不到資料表「{{table}}」",
-      "unknown_action_field": "未知的動作欄位：「{{field}}」",
+      "unknown_command_field": "未知的命令欄位：「{{field}}」",
       "unknown_command": "未知命令「{{name}}」",
       "write_not_admitted": "角色 '{{role}}' 不能執行此寫入：寫入需要寫入權限、對所寫每一欄的寫入權限，以及該角色的行過濾器允許的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其資料來源無法執行",
@@ -388,6 +387,7 @@
       "invalid_calendar": "行事曆無效：{{error}}",
       "invalid_cardinality": "基數無效：「{{cardinality}}」",
       "invalid_relation_kind": "無效的關係類型：'{{kind}}'",
+      "hierarchical_one_to_one": "關係 '{{relationship}}' 是一對一的，因此不能是層級關係：它的兩端都不是作為父項的一方。",
       "invalid_off_peak_window": "離峰時段無效：{{error}}",
       "load_protection_gate_required": "{{who}}：負載保護最少需要一個重新整理閘門。請設定非繁忙時段、cache_ttl 週期或探測型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指標「{{metric}}」已刪除",
@@ -579,7 +579,9 @@
       "table_name_reserved": "表名 '{{table}}' 為保留名稱：域的指令在 'commands' 下提供。請使用其他名稱或別名註冊該表。",
       "domain_stewards_saved": "已儲存網域 '{{domain}}' 的數據管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他物件讀取或引用：請先停用或修改這些物件",
-      "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。"
+      "file_types_differ": "模式 {{glob}} 符合多於一種類型的檔案（{{types}}）；同一個表的檔案必須全部屬於同一種類型。",
+      "table_not_in_graphql": "{{table}} 未在任何角色的已編譯 GraphQL 結構描述中公開",
+      "table_not_in_cypher": "{{table}} 未在已編譯的 Cypher 圖結構描述中公開"
     },
     "secrets": {
       "env_reference_object_locked": "此物件屬於營運方：它讀取伺服器自身的環境，無法在此更改。請改為新增您自己的物件。",
@@ -663,6 +665,7 @@
       "attribute_not_found": "使用者 '{{user}}' 沒有屬性 '{{name}}'",
       "last_org_admin": "{{user}} 是以下機構的最後一位機構管理員：{{orgs}}。請先在每個機構中提升另一位機構管理員，或刪除該機構。",
       "last_platform_admin": "{{user}} 是此部署的最後一位平台管理員。請先將該角色授予其他使用者。",
+      "last_platform_admin_expiry": "為 {{user}} 的平台管理員授權設定到期時間可能會使此部署沒有平台管理員。請先將該角色以無到期時間的方式授予其他使用者。",
       "no_active_org": "此請求未綁定任何機構。請先登入某個機構。",
       "no_fields_to_update": "沒有可更新的欄位",
       "self_role_change": "使用者不可更改自己的角色。請要求另一位管理員處理。",
@@ -821,7 +824,7 @@
       "not_found": "沒有從 {{name}} 派生的角色"
     },
     "glossary": {
-      "term_is_property": "詞彙「{{term}}」擁有欄位引用（{{columns}}），因此是屬性，不能關聯到表。詞彙要麼是關聯到表的類，要麼是擁有欄位引用的屬性，絕不會同時是兩者。",
+      "term_is_property": "詞彙「{{term}}」包含既不是該表的鍵、也不是對它的引用的欄位（{{columns}}），因此不能關聯到該表：這些欄位使其成為屬性。",
       "term_is_class": "詞彙「{{term}}」關聯到表（{{tables}}），因此是類，不能擁有欄位引用。詞彙要麼是關聯到表的類，要麼是擁有欄位引用的屬性，絕不會同時是兩者。",
       "abstract_is_derived": "「抽象」不能設定：它由關聯情況推導而來。沒有欄位引用、也沒有關聯表的詞彙是概念。",
       "key_column_derived": "此欄位是鍵；它跟隨其表的類。{{table}}.{{column}} 保留在「{{class}}」上，不能手動移動。",
@@ -842,7 +845,10 @@
         "no_data": "此草稿概念未連接到任何持有資料的術語。",
         "approved_not_grounded": "此術語已批准，但未到達任何資料，因此沒有智能體能看到它。",
         "path_pending": "已錨定 · 路徑待批准：它只經過尚未批准的術語到達資料。",
-        "path_pending_approve": "已錨定 · 路徑待批准：批准 {{approve}} 後它即錨定。"
+        "path_pending_approve": "已錨定 · 路徑待批准：批准 {{approve}} 後它即錨定。",
+        "antonym_value": "其反義詞 {{antonym}} 綁定到 {{column}} = '{{antonym_value}}'。該欄在 {{rows}} 列中恰好包含 {{values}}，且沒有 null，因此此術語可能是 {{column}} = '{{value}}'。",
+        "orphaned_value_ref_dropped": "此術語綁定到 {{column}} = '{{value}}'，但該欄已不再綁定到任何術語。",
+        "orphaned_value_ref_moved": "此術語綁定到 {{column}} = '{{value}}'，但該欄現在表示 {{column_term}}，而此術語不是它的有效值。"
       },
       "term_not_approved": "只有已批准的術語才能棄用；此術語為 {{status}}。",
       "term_not_draft": "只有草稿術語才能批准；此術語為 {{status}}。",
@@ -852,7 +858,10 @@
       "impact_action": "此操作沒有預覽。",
       "impact_table_required": "綁定指定一張表或其中的一欄。",
       "name_taken": "網域 {{domain}} 中已存在名為「{{name}}」的術語。請選擇其他名稱，或將該術語放入其他網域。",
-      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。"
+      "name_taken_unscoped": "已存在名為「{{name}}」且無網域的術語，因此它適用於所有網域。請選擇其他名稱。",
+      "column_covered": "欄位 {{column}} 已關聯到一個詞彙，因此不會根據其描述建立草稿。",
+      "column_excluded": "欄位 {{column}} 被標記為技術或不建模，因此不擁有詞彙。",
+      "column_undescribed": "欄位 {{column}} 沒有可用於起草詞彙的描述。"
     },
     "table": {
       "requires_parameters": "無法對資料表 {{table}} 計數或產生概要：它需要 {{parameters}}。請為每個參數提供值以讀取其資料列。"
@@ -1018,6 +1027,26 @@
       "invalid": "欄位規則無效：{{reason}}",
       "not_found": "沒有欄位規則 {{rule}}",
       "tag_not_found": "找不到標籤 {{tag}}"
+    },
+    "commands": {
+      "argument_required": "必須提供 {{argument}}",
+      "positive_integer_required": "{{argument}} 必須是正整數",
+      "nl_rate_limited": "已超出 NL 查詢速率限制：請在 {{seconds}} 秒後重試",
+      "argument_not_one_of": "{{argument}} 取值為 {{choices}} 之一，而不是 '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "欄 {{columns}} 不在結果中；結果包含 {{available}}",
+      "columns_not_numeric": "欄 {{columns}} 不是數值類型",
+      "too_few_columns": "{{command}} 需要在 {{argument}} 中提供 {{needed}} 個或更多欄；已提供 {{given}} 個",
+      "too_few_rows": "{{command}} 需要 {{needed}} 行或更多完整行；結果有 {{rows}} 行",
+      "logistic_target_not_binary": "邏輯迴歸目標有兩個值；'{{target}}' 有 {{values}} 個",
+      "too_few_groups": "compare 需要兩個或更多帶有 '{{value}}' 值的 '{{group}}' 分組",
+      "group_too_small": "每個分組需要 2 個或更多值；{{groups}} 不足"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} 沒有擁有 metric_owner 能力的角色，因此不能被指定為指標 {{metric}} 的擁有者。請先授予其此類角色。",
+      "owners_change_refused": "只有組織管理員或指標 {{metric}} 的現任擁有者可以更改其擁有者。",
+      "edit_refused": "只有組織管理員或指標 {{metric}} 的擁有者可以編輯或停用它。"
     }
   }
 }

@@ -44,35 +44,46 @@ vi.mock("../../../api/metaGraph", async (importOriginal) => ({
 const GRAPH: TermsGraph = {
   label: "Ontology:Terms",
   links: ["KIND_OF", "PART_OF", "RELATED_TO"],
-  otherLinks: [],
   columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
   columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
   tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
   products: { type: "PRODUCT", label: "Meta:DataProducts" },
   domains: null,
+  // Each label's properties as the server serves them (snake_case here).
+  properties: {
+    "Ontology:Terms": ["id", "name", "term_domains"],
+    "Meta:TableColumns": ["column_key", "domain_id"],
+    "Meta:RegisteredTables": ["id", "domain_id", "table_name"],
+    "Meta:DataProducts": ["id", "domain_id", "name"],
+  },
 };
 const NONE = TERMS_ONLY;
+/** REQ-2143 (amended 2026-12-07, NO INTERNAL DOMAINS): the domains no meta element drawn is in. */
+const INTERNAL = "['entities', 'meta', 'ontology', 'ops']";
 
-// The hop to a linked term names no type when every link type is kept and no other type joins two
-// terms; otherwise the shorter of the kept types and the untyped hop leaving the rest out. A walk of
-// several hops stays typed: untyped, it runs through every label's relationships.
+// REQ-2376: a query the product writes has no wildcard. The hop to a linked term names the link
+// types the view keeps, all of them or some, never no type: a hop of no type reaches only the
+// domains the navbar filter selects, so the query would answer less than the view drew.
 describe("the hop over the term links", () => {
   const MANY: TermsGraph = {
     ...GRAPH,
     links: ["ANTONYM_OF", "DERIVED_FROM", "KIND_OF", "PART_OF", "RELATED_TO", "REPLACES"],
   };
   const hop = (q: string) => q.slice(q.indexOf("OPTIONAL MATCH (a)-[r"), q.indexOf(" RETURN"));
+  const every = "ANTONYM_OF|DERIVED_FROM|KIND_OF|PART_OF|RELATED_TO|REPLACES";
 
-  it("names no type when the view keeps every link type", () => {
+  it("names every link type when the view keeps every one", () => {
     expect(hop(drawnCypher(MANY, [1, 2], [], NONE))).toBe(
-      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) WHERE b.id IN [1, 2]",
+      `OPTIONAL MATCH (a)-[r:${every}]->(b:Ontology:Terms) WHERE b.id IN [1, 2]`,
     );
     const walk = allHopsCypher(MANY, [7], 1, [], NONE);
-    expect(hop(walk)).toContain("OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) WHERE EXISTS {");
-    expect(walk).toContain("-[:ANTONYM_OF|DERIVED_FROM|KIND_OF|PART_OF|RELATED_TO|REPLACES*0..1]-");
+    expect(hop(walk)).toContain(
+      `OPTIONAL MATCH (a)-[r:${every}]->(b:Ontology:Terms) WHERE EXISTS {`,
+    );
+    expect(walk).toContain(`-[:${every}*0..1]-`);
   });
 
-  it("writes the untyped hop leaving out the types filtered out when that is shorter", () => {
+  it("names the kept types, never a hop of no type leaving the rest out", () => {
     expect(
       hop(
         drawnCypher(
@@ -83,27 +94,20 @@ describe("the hop over the term links", () => {
         ),
       ),
     ).toBe(
-      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
-        "WHERE NOT type(r) IN ['RELATED_TO'] AND b.id IN [1, 2]",
+      "OPTIONAL MATCH (a)-[r:ANTONYM_OF|DERIVED_FROM|KIND_OF|PART_OF|REPLACES]->(b:Ontology:Terms) " +
+        "WHERE b.id IN [1, 2]",
     );
-  });
-
-  it("writes the kept types when that is shorter", () => {
     expect(hop(drawnCypher(MANY, [1, 2], ["KIND_OF", "PART_OF"], NONE))).toBe(
       "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) WHERE b.id IN [1, 2]",
     );
-    // One kept type of two: the NOT clause is longer than the type it would save.
-    const g: TermsGraph = { ...GRAPH, links: ["A", "B"] };
-    expect(hop(drawnCypher(g, [1], ["A"], NONE))).toBe(
-      "OPTIONAL MATCH (a)-[r:A]->(b:Ontology:Terms) WHERE b.id IN [1]",
-    );
   });
 
-  it("keeps out a type that is not a term link but joins two terms", () => {
-    expect(hop(drawnCypher({ ...MANY, otherLinks: ["REPLACED_BY"] }, [1, 2], [], NONE))).toBe(
-      "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
-        "WHERE NOT type(r) IN ['REPLACED_BY'] AND b.id IN [1, 2]",
-    );
+  it("writes no hop, walk or node without its type or label", () => {
+    for (const depth of [0, 1, 3]) {
+      const q = allHopsCypher(MANY, [7, 8], depth, [], { ...NONE, columns: true });
+      expect(q).not.toMatch(/-\[[a-z]*\]-|-\[[a-z]*\*/);
+      expect(q).not.toMatch(/\((?:t|u|b)\)/);
+    }
   });
 });
 
@@ -111,8 +115,8 @@ describe("allHopsCypher", () => {
   it("walks a focus's term links to the walk's depth, answering terms and links once", () => {
     expect(allHopsCypher(GRAPH, [7], 4, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(a:Ontology:Terms) " +
-        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
-        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(b) } " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF|RELATED_TO*0..4]-(b:Ontology:Terms) } " +
         "RETURN DISTINCT a, r, b",
     );
   });
@@ -121,8 +125,8 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [16, 15], 2, [], NONE)).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(a:Ontology:Terms) " +
         "WHERE t.id IN [15, 16] " +
-        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
-        "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(b) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms)-[:KIND_OF|PART_OF|RELATED_TO*0..2]-(b:Ontology:Terms) " +
         "WHERE u.id IN [15, 16] } RETURN DISTINCT a, r, b",
     );
   });
@@ -131,7 +135,7 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [7], 3, ["PART_OF", "KIND_OF", "TRANSLATION_OF"], NONE)).toBe(
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(a:Ontology:Terms) " +
         "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF]->(b:Ontology:Terms) " +
-        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(b) } " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF|PART_OF*0..3]-(b:Ontology:Terms) } " +
         "RETURN DISTINCT a, r, b",
     );
   });
@@ -139,12 +143,12 @@ describe("allHopsCypher", () => {
   it("reads the roots and the links between them at no hop (no search, no focus)", () => {
     expect(allHopsCypher(GRAPH, [2, 1], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
-        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
         "WHERE b.id IN [1, 2] RETURN DISTINCT a, r, b",
     );
     expect(allHopsCypher(GRAPH, [7], 0, [], NONE)).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) " +
-        "OPTIONAL MATCH (a)-[r]->(b:Ontology:Terms) " +
+        "OPTIONAL MATCH (a)-[r:KIND_OF|PART_OF|RELATED_TO]->(b:Ontology:Terms) " +
         "WHERE b.id IN [7] RETURN DISTINCT a, r, b",
     );
   });
@@ -181,8 +185,9 @@ describe("allHopsCypher", () => {
       "MATCH (t:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(a:Ontology:Terms) " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
         "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        `WHERE NOT ct.domain_id IN ${INTERNAL} ` +
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) " +
-        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(b) } " +
+        "WHERE EXISTS { MATCH (u:Ontology:Terms {id: 44})-[:KIND_OF*0..4]-(b:Ontology:Terms) } " +
         "RETURN DISTINCT a, r, b, rc, c, rt, ct",
     );
   });
@@ -191,9 +196,11 @@ describe("allHopsCypher", () => {
     const shown: Shown = { ...NONE, tables: true, products: true, within: ["sales", "hr"] };
     expect(allHopsCypher(GRAPH, [2, 1], 0, ["PART_OF"], shown)).toBe(
       "MATCH (a:Ontology:Terms) WHERE a.id IN [1, 2] " +
-        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) WHERE g.domain_id IN ['hr', 'sales'] " +
+        "OPTIONAL MATCH (a)-[rg:GROUNDS]->(g:Meta:RegisteredTables) " +
+        `WHERE NOT g.domain_id IN ${INTERNAL} AND g.domain_id IN ['hr', 'sales'] ` +
         "OPTIONAL MATCH (a)-[:GROUNDS]->(gt:Meta:RegisteredTables)-[rgp:PRODUCT]->(gp:Meta:DataProducts) " +
-        "WHERE gt.domain_id IN ['hr', 'sales'] " +
+        `WHERE NOT gt.domain_id IN ${INTERNAL} AND gt.domain_id IN ['hr', 'sales'] ` +
+        `AND NOT gp.domain_id IN ${INTERNAL} AND gp.domain_id IN ['hr', 'sales'] ` +
         "OPTIONAL MATCH (a)-[r:PART_OF]->(b:Ontology:Terms) WHERE b.id IN [1, 2] " +
         "RETURN DISTINCT a, r, b, rg, g, gt, rgp, gp",
     );
@@ -203,7 +210,8 @@ describe("allHopsCypher", () => {
     expect(allHopsCypher(GRAPH, [7], 2, ["ANTONYM_OF"], { ...NONE, columns: true })).toBe(
       "MATCH (a:Ontology:Terms {id: 7}) " +
         "OPTIONAL MATCH (a)-[rc:REFERENCED_BY]->(c:Meta:TableColumns)" +
-        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) RETURN DISTINCT a, rc, c, rt, ct",
+        "<-[rt:TABLE_COLUMNS]-(ct:Meta:RegisteredTables) " +
+        `WHERE NOT ct.domain_id IN ${INTERNAL} RETURN DISTINCT a, rc, c, rt, ct`,
     );
   });
 
@@ -220,7 +228,7 @@ describe("allHopsCypher", () => {
       const q = allHopsCypher(GRAPH, [3, 9], depth, ["KIND_OF"], NONE);
       expect(q).toContain(
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
-          `MATCH (u:Ontology:Terms)-[:KIND_OF*0..${depth}]-(b) WHERE u.id IN [3, 9] }`,
+          `MATCH (u:Ontology:Terms)-[:KIND_OF*0..${depth}]-(b:Ontology:Terms) WHERE u.id IN [3, 9] }`,
       );
     }
   });
@@ -237,14 +245,14 @@ describe("allHopsCypher", () => {
       "MATCH (t:Ontology:Terms {id: 7})-[:KIND_OF*0..2]-(a:Ontology:Terms) " +
         `WHERE ${kept("a")} ` +
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
-        `MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF*0..2]-(b) WHERE ${kept("b")} } ` +
+        `MATCH (u:Ontology:Terms {id: 7})-[:KIND_OF*0..2]-(b:Ontology:Terms) WHERE ${kept("b")} } ` +
         "RETURN DISTINCT a, r, b",
     );
     expect(allHopsCypher(GRAPH, [2, 1], 1, ["KIND_OF"], within)).toBe(
       "MATCH (t:Ontology:Terms)-[:KIND_OF*0..1]-(a:Ontology:Terms) " +
         `WHERE t.id IN [1, 2] AND ${kept("a")} ` +
         "OPTIONAL MATCH (a)-[r:KIND_OF]->(b:Ontology:Terms) WHERE EXISTS { " +
-        `MATCH (u:Ontology:Terms)-[:KIND_OF*0..1]-(b) WHERE u.id IN [1, 2] AND ${kept("b")} } ` +
+        `MATCH (u:Ontology:Terms)-[:KIND_OF*0..1]-(b:Ontology:Terms) WHERE u.id IN [1, 2] AND ${kept("b")} } ` +
         "RETURN DISTINCT a, r, b",
     );
     // With no domain kept, every term the walk reaches.
@@ -281,10 +289,12 @@ describe("termsCypherGraph", () => {
       ok: true,
       json: async () => ({
         node_labels: [
-          { label: "Meta:TableColumns", table_id: 9 },
-          { label: "Meta:RegisteredTables", table_id: 8 },
-          { label: "Meta:DataProducts", table_id: 7 },
-          { label: "Ontology:Terms", table_id: 41 },
+          { label: "Meta:TableColumns", table_id: 9, properties: ["columnKey", "domainId"] },
+          { label: "Meta:RegisteredTables", table_id: 8, properties: ["id", "domainId"] },
+          { label: "Meta:DataProducts", table_id: 7, properties: ["id", "domainId"] },
+          { label: "Ontology:Terms", table_id: 41, properties: ["id", "termDomains"] },
+          // A label the view draws nothing of: its properties are not the graph's.
+          { label: "Sales:Orders", table_id: 3, properties: ["id"] },
         ],
         relationship_types: [
           {
@@ -346,18 +356,59 @@ describe("termsCypherGraph", () => {
     expect(await termsCypherGraph("analyst")).toEqual({
       label: "Ontology:Terms",
       links: ["KIND_OF", "RELATED_TO"],
-      // The key from a term to a term (not a row of the term edges junction) is another type
-      // joining two terms: an untyped hop would take it too.
-      otherLinks: ["REPLACED_BY"],
       columns: { type: "REFERENCED_BY", label: "Meta:TableColumns" },
       columnTable: { type: "TABLE_COLUMNS", label: "Meta:RegisteredTables" },
       tables: { type: "GROUNDS", label: "Meta:RegisteredTables" },
       products: { type: "PRODUCT", label: "Meta:DataProducts" },
       domains: null,
+      properties: {
+        "Meta:TableColumns": ["columnKey", "domainId"],
+        "Meta:RegisteredTables": ["id", "domainId"],
+        "Meta:DataProducts": ["id", "domainId"],
+        "Ontology:Terms": ["id", "termDomains"],
+      },
     });
     expect(fetchMock).toHaveBeenCalledWith("/data/graph-schema", {
       headers: { "X-Provisa-Role": "analyst" },
     });
+  });
+});
+
+// A column is read by the property its label serves it under, which the deployment's naming
+// convention spells: under camelCase, domainId and termDomains. A condition on the column's own
+// name (g.domain_id) is null in Cypher, so every grounding was dropped, and the SPARQL export
+// refused the read ("M__RegisteredTables has no property domain_id", nightly 2026-12-09).
+describe("a condition on a meta element's domain", () => {
+  const CAMEL: TermsGraph = {
+    ...GRAPH,
+    properties: {
+      "Ontology:Terms": ["id", "name", "termDomains"],
+      "Meta:TableColumns": ["columnKey", "domainId"],
+      "Meta:RegisteredTables": ["id", "domainId", "tableName"],
+      "Meta:DataProducts": ["id", "domainId", "name"],
+    },
+  };
+
+  it("reads each end's domain by the property its label serves", () => {
+    const shown: Shown = { ...NONE, tables: true, columns: true, products: true, within: ["hr"] };
+    const q = allHopsCypher(CAMEL, [2, 1], 1, ["PART_OF"], shown);
+    for (const v of ["ct", "pt", "p", "g", "gt", "gp"]) {
+      expect(q).toContain(`NOT ${v}.domainId IN ${INTERNAL}`);
+      expect(q).toContain(`${v}.domainId IN ['hr']`);
+    }
+    expect(q).toContain("a.termDomains CONTAINS '|hr|'");
+    expect(q).not.toContain("domain_id");
+    expect(q).not.toContain("term_domains");
+  });
+
+  it("refuses a label that serves no such property", () => {
+    const bare: TermsGraph = {
+      ...CAMEL,
+      properties: { ...CAMEL.properties, "Meta:RegisteredTables": ["id"] },
+    };
+    expect(() => drawnCypher(bare, [1], [], { ...NONE, tables: true })).toThrow(
+      "Meta:RegisteredTables serves 0 properties for domain_id, not one",
+    );
   });
 });
 

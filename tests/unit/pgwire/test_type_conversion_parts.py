@@ -25,9 +25,10 @@ from unittest.mock import MagicMock
 import duckdb
 import pytest
 
-from provisa.pgwire.cast_types import result_casts
-from provisa.transpiler.pg_literals import array_elements
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgcatalog_core.array_text import array_elements
 from provisa.transpiler.transpile import transpile_to_duckdb
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _duck(sql: str):
@@ -95,7 +96,7 @@ def test_an_untyped_null_result_column_is_text_and_only_there():
 
 def test_a_cast_carries_its_typmod():
     def typing(sql: str):
-        (cast,) = result_casts(sql) or (None,)
+        (cast,) = statement_casts(ClientStatement(sql)) or (None,)
         assert cast is not None
         return cast.oid, cast.typmod
 
@@ -103,12 +104,12 @@ def test_a_cast_carries_its_typmod():
     assert typing("SELECT 'x'::character varying(20) AS v") == (1043, 24)
     assert typing("SELECT 1::numeric(5) AS v") == (1700, (5 << 16) + 4)
     assert typing("SELECT 1::numeric AS v") == (1700, -1)
-    assert result_casts("SELECT 1 AS v, 'x'::text AS w") == (None, None)
-    assert result_casts("SELECT * FROM t") is None
+    assert statement_casts(ClientStatement("SELECT 1 AS v, 'x'::text AS w")) == (None, None)
+    assert statement_casts(ClientStatement("SELECT * FROM t")) is None
 
 
 def test_a_character_value_is_cut_and_padded_to_its_length():
-    (cast,) = result_casts("SELECT 'abcd'::char(3) AS v") or (None,)
+    (cast,) = statement_casts(ClientStatement("SELECT 'abcd'::char(3) AS v")) or (None,)
     assert cast is not None and cast.coerce is not None
     assert cast.coerce("abcd") == "abc"
     assert cast.coerce("a") == "a  "
@@ -185,8 +186,8 @@ def _state():
 def _answer(sql: str):
     from provisa.pgwire.catalog import answer, classify
 
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "testrole", _state())
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "testrole", _state())
 
 
 @pytest.mark.parametrize(

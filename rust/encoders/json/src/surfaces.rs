@@ -19,7 +19,7 @@ pub struct Written {
 }
 
 /// The root keys that hold relationships: each path's first name.
-fn relationship_keys(p: &Plan) -> Vec<u32> {
+pub(crate) fn relationship_keys(p: &Plan) -> Vec<u32> {
     let mut keys = Vec::new();
     for path in &p.paths {
         if !keys.contains(&path.full_parts[0]) {
@@ -29,7 +29,7 @@ fn relationship_keys(p: &Plan) -> Vec<u32> {
     keys
 }
 
-fn count_joined(t: &Tree, o: u32, keys: &[u32], counts: &mut [u64]) {
+pub(crate) fn count_joined(t: &Tree, o: u32, keys: &[u32], counts: &mut [u64]) {
     for (i, k) in keys.iter().enumerate() {
         if let Some(&(_, v)) = t.objs[o as usize].iter().find(|e| e.0 == *k) {
             counts[i] += match v {
@@ -351,6 +351,7 @@ fn truthy(t: &Tree, v: V) -> bool {
             }
         }
         V::Float(f) => f != 0.0,
+        V::Float4(f) => f != 0.0,
         V::Obj(o) => !t.objs[o as usize].is_empty(),
         V::Arr(a) => !t.arrs[a as usize].is_empty(),
         V::Json(_) => true,

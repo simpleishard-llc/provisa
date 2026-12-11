@@ -67,9 +67,9 @@ Authentifizierungsoptionen: `none`, `bearer` (Authorization-Header), `basic` (Ba
 
 Wenn eine OBJECT-typisierte Spalte einer governance-pflichtigen Tabelle auf einen anderen governance-pflichtigen Typ verweist, unterliegt diese Spalte gleichzeitig drei Regeln:
 
-1. **Vom GQL-Abruf ausgeschlossen** — das Feld wird beim Abrufen der Zeilen der übergeordneten Tabelle nicht angefragt.
-2. **Von der SDL ausgeschlossen** — das Feld erscheint nicht am übergeordneten Typ im generierten Schema.
-3. **Nur über eine deklarierte Beziehung zugänglich** — ein Data Steward muss einen JOIN zwischen den beiden materialisierten, governance-pflichtigen Tabellen registrieren. Ohne diesen fehlt das Feld schlicht; es gibt keinen Blob-Fallback.
+1. **Vom GQL-Abruf ausgeschlossen.** Das Feld wird beim Abrufen der Zeilen der übergeordneten Tabelle nicht angefragt.
+2. **Von der SDL ausgeschlossen.** Das Feld erscheint nicht am übergeordneten Typ im generierten Schema.
+3. **Nur über eine deklarierte Beziehung zugänglich.** Ein Data Steward muss einen JOIN zwischen den beiden materialisierten, governance-pflichtigen Tabellen registrieren. Ohne diesen fehlt das Feld; es gibt keinen Blob-Fallback.
 
 OBJECT-Typen, die NICHT als Wurzel-Query-Felder erreichbar sind (Inline-Typen wie `ContactInfo` oder `Address`), folgen anderen Regeln: Sie werden als `jsonb`-Blob-Spalten abgerufen und erscheinen in der SDL als verschachtelte Objektfelder. Unterfelder sind über `->>`-Extraktion in SQL zugänglich.
 
@@ -81,7 +81,7 @@ OBJECT-Typen, die NICHT als Wurzel-Query-Felder erreichbar sind (Inline-Typen wi
 
 **Mutationen.** Ein Mutation-Feld wird einzeln als Command der Art `source_operation` registriert. Seine Argumente sind jeweils als `json` typisiert und werden als typisierte Variablen an den externen Dienst übergeben; die Antwort ist das JSON, das der externe Dienst zurückgibt, ohne `return_schema`. Siehe [Schreiboperation einer externen Quelle](commands.md#a-remote-sources-write-operation).
 
-**Aktualisierung.** POST an `/admin/sources/graphql-remote/{id}/refresh`. Führt eine erneute Introspektion des externen Schemas durch und bringt die bereits registrierten Tabellen auf den Stand dieses Schemas. Es fügt weder eine Tabelle noch eine Spalte hinzu: Eine Tabelle oder Spalte, die das Schema hinzugewonnen hat, bleibt im Angebot, und eine Spalte, die das Schema verloren hat, wird entfernt. Bestehende Governance-Regeln (RLS, Maskierung) bleiben erhalten.
+**Aktualisierung.** POST an `/admin/sources/graphql-remote/{id}/refresh`. Dies führt eine erneute Introspektion des externen Schemas durch und bringt die bereits registrierten Tabellen auf den Stand dieses Schemas. Es fügt weder eine Tabelle noch eine Spalte hinzu. Eine Tabelle oder Spalte, die das Schema hinzugewonnen hat, bleibt im Angebot, und eine Spalte, die das Schema verloren hat, wird entfernt. Bestehende Governance-Regeln (RLS, Maskierung) bleiben erhalten.
 
 **Einschränkungen.**
 
@@ -108,8 +108,9 @@ Zwei Antworten veranlassen den Executor zu einem erneuten Versuch:
 
 - **Seite zu schwer.** Antwortet der externe Dienst mit 502 oder 504, wird dieselbe Seite in halber Größe erneut angefragt, bis hinunter auf eine Zeile.
 - **Ratenbegrenzung mit Wartezeit.** Antwortet der externe Dienst mit 403 oder 429 und einem `Retry-After` von höchstens 120 Sekunden, wartet der Executor so lange und sendet die Anfrage erneut, mit bis zu drei Versuchen. Eine Ablehnung ohne `Retry-After` oder mit einer längeren Wartezeit wird als Fehler ausgelöst. Das gilt für jeden Lesevorgang, ob Connection oder nicht.
+- **Gedrosselt nach Abfragekosten.** Ein Quellentyp kann die Fehlercodes deklarieren, die sein externer Dienst zurückgibt, wenn seine Ratenbegrenzung für eine Abfrage zu wenig übrig hat (Shopifys `THROTTLED`, siehe unten). Der Executor wartet dann, bis die Begrenzung wiederhergestellt hat, was die Abfrage kostet, so wie `extensions.cost` der Antwort es angibt: die angefragten Kosten abzüglich des Verfügbaren, geteilt durch die Wiederherstellungsrate. Es gelten dieselben Grenzen von 120 Sekunden und drei Versuchen; eine Antwort ohne Kostenangabe oder eine, die nach dem letzten Versuch noch gedrosselt ist, lässt den Lesevorgang mit Namen scheitern.
 
-Jeder andere Fehler in der Antwort lässt den Lesevorgang scheitern, sofern der Quellentyp nichts anderes festlegt (siehe GitHub unten). Eine Connection, deren übergeordnetes Objekt null zurückgab, hat keine Zeilen.
+Der Code eines Fehlers wird aus seinem `type` (GitHub) oder aus `extensions.code` gelesen, wo die GraphQL-Spezifikation ihn ablegt (Shopify). Jeder andere Fehler in der Antwort lässt den Lesevorgang scheitern, sofern der Quellentyp nichts anderes festlegt (siehe GitHub unten). Eine Connection, deren übergeordnetes Objekt null zurückgab, hat keine Zeilen.
 
 ---
 
@@ -156,6 +157,28 @@ GitLab ist ein gewöhnlicher Quellentyp und wird auf dieselbe Weise wie GitHub h
 
 **Tokenprüfung.** GitLab beantwortet ein unbekanntes Token mit einem leeren Ergebnis statt mit einem Fehler. Provisa wertet das als abgelehntes Token und fügt die Quelle nicht hinzu.
 
+### Shopify
+
+Shopify ist ein gewöhnlicher Quellentyp über die Admin-GraphQL-API eines Shops, hinzugefügt und registriert wie GitHub: Fügen Sie eine Quelle vom Typ **Shopify** hinzu und registrieren Sie dann die gewünschten Tabellen aus dem Schema `graphql`. Das Standardpräfix der Tabellennamen ist `shopify`.
+
+**Die Quelle hinzufügen.**
+
+1. Öffnen Sie „Sources“ und fügen Sie eine Quelle vom Typ **Shopify** hinzu.
+2. Geben Sie den Shopnamen ein: den Teil der Admin-Adresse des Shops vor `.myshopify.com`, etwa `my-store`. Nur Kleinbuchstaben, Ziffern und Bindestriche werden angenommen; alles andere wird abgelehnt, bevor Provisa etwas sendet.
+3. Behalten Sie die API-Version oder geben Sie eine andere in der Form `YYYY-MM` ein. Sie ist mit `2026-10` vorbelegt, der neuesten stabilen Version zum Zeitpunkt, als Provisas Kopie des Schemas erstellt wurde. Die angebotenen Tabellen sind die dieser Kopie, egal welche Version Sie eingeben.
+4. Geben Sie ein Admin-API-Zugriffstoken für den Shop ein (das Token einer Custom App, `shpat_…`). Es wird unverändert im Header `X-Shopify-Access-Token` gesendet, nicht als Bearer-Token.
+5. Speichern. Provisa sendet eine Abfrage nach dem Namen des Shops an `https://<store>.myshopify.com/admin/api/<version>/graphql.json`. Ein Token, das der Shop ablehnt, lässt das Hinzufügen mit der Meldung von Shopify scheitern.
+
+Das Hinzufügen der Quelle registriert keine Tabellen. Ihre Tabellen sind Relay-Connections wie `shopify__products` und `shopify__orders`, die per Cursor seitenweise gelesen werden.
+
+**Abfragekosten.** Shopify bepreist jede Abfrage und lehnt eine ab, die über 1.000 Punkte kostet. Wenn Sie eine Tabelle registrieren, sendet Provisa ihre Abfrage mit den gewählten Spalten einmal an den Shop, mit der Seitengröße, die Lesevorgänge verwenden (`graphql_remote.max_list_items`, standardmäßig 100). Bepreist Shopify sie über der Grenze, wird die Tabelle nicht registriert, und das Ergebnis enthält Shopifys Zahlen: `Table 'shopify__orders' was not registered with the columns selected: Query cost is 1850, which exceeds the single query max cost limit (1000). Choose fewer columns.` Spalten mit verschachtelten Objekten kosten am meisten. Eine Seite, die Shopify während eines Lesevorgangs noch über der Grenze bepreist, wird mit halber Größe erneut angefragt.
+
+**Zugriffsbereiche.** Ein Feld außerhalb der Zugriffsbereiche der App (`ACCESS_DENIED`, etwa der Kunde einer Bestellung ohne `read_customers`) wird bei der Registrierung aus der Tabelle weggelassen, und das Ergebnis nennt es.
+
+**Drosselung.** Jeder Shop hat einen Eimer an Abfragepunkten, der sich mit fester Rate auffüllt. Hat der Eimer zu wenig übrig, antwortet Shopify mit `THROTTLED` samt den Kosten der Abfrage und der Auffüllrate; Provisa wartet so lange und fragt erneut, wie oben bei den Wiederholungen des Executors beschrieben. Eine Registrierung, die der Shop weiter drosselt, wird mit `schema.remote_throttled` abgelehnt; versuchen Sie es später erneut.
+
+**Funktionsweise (Betreiber).** Das Schema wird mit Provisa ausgeliefert. Es wird ohne Shop oder Token aus der öffentlichen Kopie der Admin-API für die festgelegte Version auf shopify.dev entnommen, durch `scripts/bake_graphql_brand_schema.py shopify`; der Wechsel auf eine neuere Version ist ein neuer Bake und eine Änderung an `SHOPIFY_API_VERSION` in `provisa/graphql_remote/brands.py`.
+
 ---
 
 ### gRPC Remote Schema
@@ -185,9 +208,9 @@ Proto-Dateien können auch als lokale Pfade angegeben werden. Importpfade für a
 
 **Was die Quelle anbietet.** Jede `rpc`-Methode im Proto wird anhand von drei Signalen in Prioritätsreihenfolge als Query oder Mutation klassifiziert:
 
-1. **`method_overrides`** in der Registrierungs-Payload — `{"MethodName": "query"}` oder `{"MethodName": "mutation"}` hat Vorrang vor allem anderen.
-2. **`server_streaming: true`** — der Server sendet einen Stream von Nachrichten; immer eine virtuelle Tabelle (sofern die Ausgabe kein Skalar ist).
-3. **Die Ausgabemeldung besitzt ein wiederholtes Feld vom Typ Message** — z. B. wird `ListOrdersResponse { repeated Order items; }` als Listen-Wrapper behandelt und zu einer virtuellen Tabelle. Wiederholte skalare Felder (z. B. `repeated string tags`) lösen dies nicht aus, denn es handelt sich um Array-Eigenschaften einer einzelnen Entität, nicht um Zeilenquellen.
+1. **`method_overrides`** in der Registrierungs-Payload. `{"MethodName": "query"}` oder `{"MethodName": "mutation"}` hat Vorrang vor allem anderen.
+2. **`server_streaming: true`.** Der Server sendet einen Stream von Nachrichten; immer eine virtuelle Tabelle (sofern die Ausgabe kein Skalar ist).
+3. **Die Ausgabemeldung besitzt ein wiederholtes Feld vom Typ Message.** Z. B. wird `ListOrdersResponse { repeated Order items; }` als Listen-Wrapper behandelt und zu einer virtuellen Tabelle. Wiederholte skalare Felder (z. B. `repeated string tags`) lösen dies nicht aus, denn es handelt sich um Array-Eigenschaften einer einzelnen Entität, nicht um Zeilenquellen.
 
 Methoden, die keinem dieser Signale entsprechen (unäres RPC mit Rückgabe einer einzelnen Entitätsmeldung oder jede skalare Ausgabe) werden zu nachverfolgten Funktionen.
 
@@ -211,7 +234,7 @@ Mutation-Methoden sind angebotene Commands und werden in `available_mutations` g
 | Verschachtelte Message | `jsonb` |
 | Enum | `text` |
 
-**Beziehungen bei der Registrierung.** `relationships` funktioniert genau wie beim GQL-Adapter: Es deklariert FK/PK-Join-Pfade, gespeichert als manuell deklarierte Beziehungen (ohne Flag `remote_managed`). Eine Aktualisierung lässt sie unverändert.
+**Beziehungen bei der Registrierung.** `relationships` funktioniert genau wie beim GQL-Adapter. Es deklariert FK/PK-Join-Pfade, gespeichert als manuell deklarierte Beziehungen (ohne Flag `remote_managed`). Eine Aktualisierung lässt sie unverändert.
 
 **Query-Methoden.** Felder der Ausgabemeldung werden zu Tabellenspalten. Felder der Eingabemeldung werden sowohl zu GraphQL-Argumenten, die an den externen Aufruf übergeben werden, *als auch* als Spalten mit dem Präfix `_nf_` und `native_filter_type: "grpc_input"` registriert, derselbe Mechanismus, den GQL und OpenAPI für die Injektion nativer Filter verwenden.
 
@@ -223,7 +246,7 @@ Server-Streaming-Methoden sammeln alle gestreamten Meldungen in einer Liste, bev
 
 **Kanalverwaltung.** Pro registrierter Quelle wird ein `grpc.aio.Channel` im Anwendungszustand gespeichert und für nachfolgende Anfragen wiederverwendet. Der alte Kanal wird geschlossen, bevor bei einer Aktualisierung ein neuer geöffnet wird.
 
-**Aktualisierung.** POST an `/admin/grpc-remote/refresh/{source_id}`. Lädt das Proto erneut vom gespeicherten Pfad, kompiliert die Stubs neu und bringt die bereits registrierten Tabellen mit den Spalten, mit denen jede registriert wurde, auf den Stand des Protos. Es registriert keine neue Tabelle; eine dem Proto hinzugefügte Query-Methode bleibt im Angebot. Alternativ: PUT an `/admin/grpc-remote/{source_id}/proto` mit neuem `proto_text`, um das Proto inline zu aktualisieren.
+**Aktualisierung.** POST an `/admin/grpc-remote/refresh/{source_id}`. Dies lädt das Proto erneut vom gespeicherten Pfad, kompiliert die Stubs neu und bringt die bereits registrierten Tabellen mit den Spalten, mit denen jede registriert wurde, auf den Stand des Protos. Es registriert keine neue Tabelle; eine dem Proto hinzugefügte Query-Methode bleibt im Angebot. Alternativ: PUT an `/admin/grpc-remote/{source_id}/proto` mit neuem `proto_text`, um das Proto inline zu aktualisieren.
 
 **Einschränkungen.**
 
@@ -253,7 +276,7 @@ Server-Streaming-Methoden sammeln alle gestreamten Meldungen in einer Liste, bev
 
 Priorität der Klassifizierung: `operation_overrides` (Payload) hat Vorrang vor `x-provisa-kind` (Spezifikationserweiterung), was wiederum Vorrang vor der GET-Heuristik hat. `operation_overrides` ist der empfohlene Override-Pfad; `x-provisa-kind` ist für Fälle gedacht, in denen die Spezifikation selbst die Klassifizierung tragen soll.
 
-**Beziehungen bei der Registrierung.** `relationships` funktioniert wie bei den anderen Adaptern: gespeichert als manuell deklarierte Beziehungen und bei einer Aktualisierung behalten.
+**Beziehungen bei der Registrierung.** `relationships` funktioniert wie bei den anderen Adaptern, gespeichert als manuell deklarierte Beziehungen und bei einer Aktualisierung behalten.
 
 **Benennung von Tabellen.** Tabellen verwenden die `operationId` der Operation. Ist keine `operationId` definiert, erzeugt Provisa einen Slug aus `{method}_{path}`. Ein Alias wird abgeleitet, indem das führende Verb-Segment entfernt und das Substantiv in den Singular gesetzt wird (`findPetsByStatus` → `pet_by_status`).
 
@@ -276,7 +299,7 @@ Priorität der Klassifizierung: `operation_overrides` (Payload) hat Vorrang vor 
 
 **Zwischenspeicherung von Antworten.** Ergebnisse von GET-Operationen werden von `pg_cache.py` in PostgreSQL zwischengespeichert. Jede Kombination von Anfrageparametern erhält eine eigene `_params_hash`-Gruppe. Zeilen eines bestimmten Hash werden ersetzt, sobald der TTL abläuft. Endpunkte mit Pfadparameter (`/pets/{id}`) überspringen den anfänglichen Massenabruf. Die Cache-Tabelle wird für die Schema-Introspektion leer erstellt und anschließend anfragenweise pro Primärschlüssel befüllt.
 
-**Aktualisierung.** POST an `/admin/openapi/refresh/{source_id}`. Parst die Spezifikation erneut über `_load_and_register`, das nichts registriert: Es fügt weder eine Tabelle noch eine Spalte hinzu. Bestehende Governance-Regeln bleiben erhalten. Eine registrierte Tabelle behält ihre Spalten; sie wird über die Operation der aktualisierten Spec gelesen.
+**Aktualisierung.** POST an `/admin/openapi/refresh/{source_id}`. Dies parst die Spezifikation erneut über `_load_and_register`, das nichts registriert und weder eine Tabelle noch eine Spalte hinzufügt. Bestehende Governance-Regeln bleiben erhalten. Eine registrierte Tabelle behält ihre Spalten; sie wird über die Operation der aktualisierten Spec gelesen.
 
 **Einschränkungen.**
 
@@ -294,11 +317,11 @@ Eine aus einer beliebigen Remote-Schema-Quelle registrierte Tabelle ist eine vol
 
 **Sicherheitsmodell.** Alle fünf Governance-Schichten gelten:
 
-1. Domänenzugriffskontrolle — die `domain_id` der Tabelle steuert, welche Rollen sie sehen können.
-2. Sicherheit auf Zeilenebene (RLS) — auf der Tabelle konfigurierte Zeilenfilter werden unabhängig von der Schnittstelle in jede Abfrage injiziert.
-3. Spaltensichtbarkeit — die `visible_to`-Liste jeder Spalte steuert die Feldfreigabe pro Rolle.
-4. Spaltenmaskierung — Maskierungsregeln werden in Stufe 2 der Governance-Pipeline angewendet.
-5. Prädikatschutz — maskierte Spalten werden in WHERE- und HAVING-Klauseln abgelehnt.
+1. Domänenzugriffskontrolle: Die `domain_id` der Tabelle steuert, welche Rollen sie sehen können.
+2. Sicherheit auf Zeilenebene (RLS): Auf der Tabelle konfigurierte Zeilenfilter werden unabhängig von der Schnittstelle in jede Abfrage injiziert.
+3. Spaltensichtbarkeit: Die `visible_to`-Liste jeder Spalte steuert die Feldfreigabe pro Rolle.
+4. Spaltenmaskierung: Maskierungsregeln werden in Stufe 2 der Governance-Pipeline angewendet.
+5. Prädikatschutz: Maskierte Spalten werden in WHERE- und HAVING-Klauseln abgelehnt.
 
 Ad-hoc-Abfragen gegen externe Tabellen sind allein aufgrund der Rechte des Benutzers erlaubt. Der Zugriff folgt überall demselben rechtebasierten Modell (Tabellen- und Spaltenrechte plus genehmigte Beziehungen), ohne Governance-Modus pro Tabelle.
 

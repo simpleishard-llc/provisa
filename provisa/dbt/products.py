@@ -28,10 +28,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
-from sqlalchemy import update
 
-from provisa.core.repositories.table import load_columns
-from provisa.core.schema_org import table_columns
+from provisa.core.repositories.table import load_columns, update_column_values
 from provisa.dbt.manifest import DbtManifest, DbtModel, DbtNode, DbtOwner
 
 #: The product's custom properties that say which models it came from and what dbt holds of them.
@@ -176,8 +174,4 @@ async def promise_columns(conn: Any, model: DbtModel, table_id: int) -> None:
     }
     required = [held[c.name.casefold()] for c in model.columns if c.required]
     if required:
-        await conn.execute_core(
-            update(table_columns)
-            .where(table_columns.c.table_id == table_id, table_columns.c.column_name.in_(required))
-            .values(not_null=True)
-        )
+        await update_column_values(conn, table_id, required, {"not_null": True})

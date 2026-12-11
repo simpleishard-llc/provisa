@@ -442,7 +442,7 @@ def test_with_no_open_and_no_use_in_the_window_the_vm_is_stopped(monkeypatch):
 
 
 def test_an_open_sandbox_keeps_the_vm_up_however_long_since_its_last_request(monkeypatch):
-    """REQ-2006: a sandbox is open until it is reaped (sandbox.idle_ttl, an hour, with no request),
+    """REQ-2006: a sandbox is open until it is reaped (sandbox.idle_ttl, 30 minutes, with no request),
     and the VM stopped after half an hour with no request: a visitor who came back to their open
     sandbox met the tier starting again (sandbox.starting). Stopped only once none is open."""
     from datetime import UTC, datetime, timedelta

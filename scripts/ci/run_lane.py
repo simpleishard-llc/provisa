@@ -15,7 +15,9 @@ together in one Docker host's memory. The large lanes are cut into file shards s
 runner and finishes in reasonable time; the shards partition the lane: each file runs in exactly
 one shard. The core lane's shards are planned from each file's measured time
 (lane_file_seconds.json, refreshed by lane_durations.py fold): as many shards as it takes for none
-to hold more than its target (SHARD_TARGET_S). A core file that alone holds more than a core shard's
+to hold more than its target (SHARD_TARGET_S), but never more than the runners a full run leaves
+the lane (runner_share); a lane held to its share has its shards' target raised to what they hold
+(shard_target_s). A core file that alone holds more than a core shard's
 target runs in the core_long lane, a shard to itself. The app lane's shard is every Nth test file
 of its paths, in sorted order.
 
@@ -92,6 +94,11 @@ MEASURED_AS = {"core": "core", "core_long": "core"}
 HEADROOM_S = 15 * 60
 #: The account's concurrent jobs: a full run's lanes must fit beside one another.
 RUNNERS = 40
+#: The warehouse lane's UI job, a job of a full run beside the live lanes themselves.
+WAREHOUSE_UI_JOBS = 1
+#: The order the planned lanes take the runners a full run leaves them: core_long's shards are its
+#: files, one or two to a shard, so it takes its own first and core is packed into the rest.
+PLANNED_ORDER = ("core_long", "core")
 
 
 def recorded_seconds(lane_name: str) -> dict[str, float]:
@@ -164,11 +171,13 @@ LANES: dict[str, Lane] = {
     # against the maintainer's domain (maintainer 2026-11-26), never nightly.
     # The live QuickBooks test is in no CI lane at all: its sandbox company is the maintainer's own.
     # Nor is the live Shopify test: its dev store is the maintainer's own too.
+    # Nor is the Purview end-to-end test: Purview is not tested against the real service (REQ-2119,
+    # maintainer 2026-12-10), so no run creates or uses a Purview account.
     "warehouse": Lane(
         ("tests/integration", "tests/steps"),
         "requires_warehouse and not requires_salesforce and not requires_athena and not requires_servicenow "
         "and not requires_microsoft_365 and not requires_google_workspace and not requires_quickbooks "
-        "and not requires_shopify and not requires_polly_bakeoff",
+        "and not requires_shopify and not requires_polly_bakeoff and not requires_purview",
         clear_addopts=True,
     ),
     # The live Salesforce org: on demand only (workflow_dispatch, include_salesforce), its own job.
@@ -249,7 +258,9 @@ def shard_load(files: list[str], seconds: dict[str, float]) -> float:
 def planned_shards(lane_name: str) -> int:
     """The fewest shards of the lane none of which holds more than it can (capacity_s): with its
     session start, no more than its target. A file that alone holds more cannot be planned: a core
-    one goes to core_long (CORE_LONG); one over core_long's own capacity is refused, naming it."""
+    one goes to core_long (CORE_LONG); one over core_long's own capacity is refused, naming it.
+    Never more than the lane's runner share: a full run fits the account's runners (RUNNERS), and
+    a lane held to its share has its target raised to what its shards hold (shard_target_s)."""
     files, seconds = lane_files(lane_name), recorded_seconds(lane_name)
     target = capacity_s(lane_name)
     over = [f for f in files if seconds.get(f, UNMEASURED_S) > target]
@@ -261,13 +272,48 @@ def planned_shards(lane_name: str) -> int:
     total = max(1, -(-int(shard_load(files, seconds)) // target))
     while max(shard_load(s, seconds) for s in pack(files, seconds, total)) > target:
         total += 1
-    return total
+    return min(total, runner_share(lane_name))
+
+
+def fixed_jobs() -> int:
+    """The jobs of a full run beside the planned lanes' shards: every other suite lane "all" runs,
+    the own jobs, every live lane and the warehouse lane's UI job."""
+    unplanned = sum(
+        shards
+        for name, (shards, _) in SUITE.items()
+        if name not in SHARD_TARGET_S and name not in ON_DEMAND
+    )
+    return unplanned + len(OWN_JOBS) + len(LIVE) + WAREHOUSE_UI_JOBS
+
+
+def runner_share(lane_name: str) -> int:
+    """The most shards a planned lane may take: the runners a full run leaves after the fixed jobs
+    and the planned lanes before it (PLANNED_ORDER), less one for each planned lane after it. One
+    that leaves a planned lane no runner is refused, naming it."""
+    planned = [name for name in PLANNED_ORDER if name in LANES]
+    free = RUNNERS - fixed_jobs()
+    for name in planned[: planned.index(lane_name)]:
+        free -= planned_shards(name)
+    share = free - (len(planned) - planned.index(lane_name) - 1)
+    if share < 1:
+        raise ValueError(f"lane {lane_name}: a full run's other jobs take all {RUNNERS} runners")
+    return share
+
+
+def shard_target_s(lane_name: str) -> int:
+    """The test time a planned lane's shard is given: its target (SHARD_TARGET_S), or, when the
+    lane is held to its runner share and its shards hold more, their largest load and session
+    start, in whole minutes."""
+    files, seconds = lane_files(lane_name), recorded_seconds(lane_name)
+    load = max(shard_load(s, seconds) for s in pack(files, seconds, planned_shards(lane_name)))
+    held = SESSION_START_S + -(-int(load) // 60) * 60
+    return max(SHARD_TARGET_S[lane_name], held)
 
 
 def planned_timeout(lane_name: str) -> int:
     """A planned lane's job limit, minutes: its shard target and headroom (the lane budget), one
     test's bound, and the job's other steps."""
-    return (SHARD_TARGET_S[lane_name] + HEADROOM_S + TEST_TIMEOUT_S + JOB_STEPS_S) // 60
+    return (shard_target_s(lane_name) + HEADROOM_S + TEST_TIMEOUT_S + JOB_STEPS_S) // 60
 
 
 # The suite job's matrix: lane -> (file shards, timeout minutes). cluster, warehouse and salesforce
@@ -310,6 +356,7 @@ NO_CI_LANE: dict[str, str] = {
     "requires_quickbooks": "by hand, against the maintainer's own QuickBooks sandbox company",
     "requires_shopify": "by hand, against the maintainer's own Shopify dev store",
     "requires_fabric": "nowhere until the CI service principal has Admin on the Fabric workspace (maintainer 2026-11-11)",
+    "requires_purview": "nowhere: Purview is not tested against the real service (REQ-2119, maintainer 2026-12-10)",
 }
 
 
@@ -803,7 +850,7 @@ def main(argv: list[str]) -> int:
 
 
 # The planned lanes' matrix entries, from their measured time.
-for _lane in SHARD_TARGET_S:
+for _lane in PLANNED_ORDER:
     if _lane in LANES:
         SUITE[_lane] = (planned_shards(_lane), planned_timeout(_lane))
 SUITE = {name: SUITE[name] for name in ("core", "core_long", *SUITE) if name in SUITE}

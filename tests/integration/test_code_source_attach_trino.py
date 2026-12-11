@@ -33,6 +33,7 @@ import httpx
 import pytest
 import yaml
 
+from tests import source_login
 from tests.integration.test_code_sources_e2e import (
     build_provisa_wheel,
     _admin,
@@ -102,8 +103,9 @@ def _config(path) -> None:
                         "host": "localhost",
                         "port": "${env:PG_PORT:-5432}",
                         "database": "provisa",
-                        "username": "provisa",
-                        "password": "${env:PG_PASSWORD}",
+                        # REQ-2387: the source signs in as the source login, not the control plane's.
+                        "username": source_login.USER,
+                        "password": "${env:" + source_login.PASSWORD_ENV + "}",
                     }
                 ],
                 "tables": [

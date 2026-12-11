@@ -5,20 +5,22 @@ metadata:
 data:
   provisa.yaml: |
     sources:
+      # REQ-2387: the source login (templates/source-login-configmap.yaml), never the control
+      # plane's own.
       - id: sales-pg
         type: postgresql
         host: {{ .Release.Name }}-postgresql
         port: {{ .Values.postgresql.port }}
         database: {{ .Values.postgresql.database }}
-        username: {{ .Values.postgresql.username }}
-        password: ${env:PG_PASSWORD}
+        username: provisa_source
+        password: ${env:PROVISA_SOURCE_PG_PASSWORD}
       - id: analytics-pg
         type: postgresql
         host: {{ .Release.Name }}-postgresql
         port: {{ .Values.postgresql.port }}
         database: {{ .Values.postgresql.database }}
-        username: {{ .Values.postgresql.username }}
-        password: ${env:PG_PASSWORD}
+        username: provisa_source
+        password: ${env:PROVISA_SOURCE_PG_PASSWORD}
       {{- if .Values.mongodb.enabled }}
       - id: reviews-mongo
         type: mongodb

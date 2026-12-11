@@ -65,6 +65,7 @@ def _governed(sql: str = _MERGE, table_ids=(1, 2)):
         table_ids=table_ids,
         views_read=(),
         governed_semantic=sql,
+        tree=sqlglot.parse_one(sql, read="postgres"),
         schema_generation=(None, None),
         stamp="governed",
         travel=Travel(),
@@ -292,7 +293,7 @@ def _gov():
 
 def _replace(pg, raw: str, tables=_TABLES):
     """``raw`` governed, its USING read on PostgreSQL, then its second step run there."""
-    from provisa.compiler.stage2 import apply_governance
+    from tests.sql_text import apply_governance
 
     governed = apply_governance(raw, _gov())
     two = _pipeline._TwoStepWrite(
@@ -366,7 +367,7 @@ def _whole_gov():
 
 def _sent(raw: str, state=_PG):
     """``raw`` governed, then as route_governed sends it whole to its target's source."""
-    from provisa.compiler.stage2 import apply_governance
+    from tests.sql_text import apply_governance
 
     governed = _governed(apply_governance(raw, _whole_gov()), table_ids=(1, 3))
     return governed, _pipeline._carried_merge(governed, 1, state)

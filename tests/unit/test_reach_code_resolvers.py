@@ -94,10 +94,7 @@ def test_registry_entries_carry_the_dev_live_face():
     assert engines["duckdb"]["dev_live_source_types"] == []
 
 
-@pytest.mark.parametrize("source_type", [CODE_TYPE, BUILTIN_TYPE])
-def test_pg_without_the_identity_directory_reads_built_sources_by_refusal_dev_live(
-    monkeypatch, source_type
-):
+def test_pg_without_the_identity_directory_reads_built_sources_by_refusal_dev_live(monkeypatch):
     """A pg engine sharing no identity directory refuses a built source by name
     (``refuse_built``): live in dev mode alone, and named as needing the directory."""
     from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
@@ -105,10 +102,26 @@ def test_pg_without_the_identity_directory_reads_built_sources_by_refusal_dev_li
 
     monkeypatch.delenv(PG_FILES_ENV, raising=False)
     monkeypatch.delenv(PG_FILES_AT_ENV, raising=False)
-    assert source_type not in live_source_types("pg")
-    assert source_type in dev_live_source_types("pg")
-    assert source_type in identity_gated_source_types("pg")
-    assert source_type in reachable_source_types("pg")
+    assert CODE_TYPE not in live_source_types("pg")
+    assert CODE_TYPE in dev_live_source_types("pg")
+    assert CODE_TYPE in identity_gated_source_types("pg")
+    assert CODE_TYPE in reachable_source_types("pg")
+
+
+def test_pg_without_the_identity_directory_reads_a_builtin_type_live(monkeypatch):
+    """A built-in code source (OData, OpenAPI, remote GraphQL) is written into a server-owned code
+    directory and served by a sidecar Provisa spawns (REQ-2267, amended 2026-11-24 and
+    2026-11-30): never a built source, so the identity directory a built source needs does not
+    gate it, and a pg engine reads it live without one."""
+    from provisa.federation.codehost_connectors import PG_FILES_AT_ENV, PG_FILES_ENV
+    from provisa.federation.engine import identity_gated_source_types
+
+    monkeypatch.delenv(PG_FILES_ENV, raising=False)
+    monkeypatch.delenv(PG_FILES_AT_ENV, raising=False)
+    assert BUILTIN_TYPE in live_source_types("pg")
+    assert BUILTIN_TYPE not in dev_live_source_types("pg")
+    assert BUILTIN_TYPE not in identity_gated_source_types("pg")
+    assert BUILTIN_TYPE in reachable_source_types("pg")
 
 
 @pytest.mark.parametrize("source_type", [CODE_TYPE, BUILTIN_TYPE])

@@ -16,7 +16,7 @@ is addressed to it. A table is served from its replica when the engine cannot re
 place, or when the operator's setting says its reads come from the replica.
 
 ``replica_routes`` turns that decision into the published map a lowered statement is rewritten
-with (``replica_address.address_replicas``).
+with (``replica_address.addressed_replicas``).
 """
 
 # Requirements: REQ-826, REQ-1912, REQ-1141, REQ-030, REQ-238
@@ -352,9 +352,8 @@ async def _registry(state: Any) -> _Registry:
         kept: frozenset[tuple[str, str, str]] = frozenset()
         if never:  # the store is asked only then: a deployment with none may have no store
             here = store_identity(state)
-            kept = frozenset(
-                r.key for r in await read_all(conn) if r.key in never and r.exists_in(here)
-            )
+            built = {r.key for r in await read_all(conn) if r.exists_in(here)}
+            kept = frozenset(key for key in never if key in built)
     by_source: dict[str, set[tuple[str, str, str]]] = {}
     for reg in registered:
         by_source.setdefault(reg["source_id"], set()).add(_replica_key(reg))
@@ -606,6 +605,7 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
     # store, which the engine names (backend.region_read_address) and attaches when a read finds
     # it built. A region that keeps none (its engine reads the source in place) leaves the table
     # to be read in place here too (REQ-1921): it has no route.
+    from provisa.core import process_region
     from provisa.federation.replica_converge import builds_here, home_region
 
     for reg in registry.registered:
@@ -627,6 +627,8 @@ async def replica_routes(state: Any) -> ReplicaRoutes:
             schema_name=reg["schema_name"],
             table_name=reg["table_name"],
             region=home,
+            # REQ-1921: this calling region's own replica of the homed table, in home's store.
+            for_region=process_region.region(),
         )
         route = ReplicaRoute(
             source_id=src.id,

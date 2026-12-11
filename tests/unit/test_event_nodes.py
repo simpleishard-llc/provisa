@@ -23,6 +23,7 @@ from __future__ import annotations
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
 
 from provisa.events import supervisor
 from provisa.events.boot import specs_from_config
@@ -50,9 +51,11 @@ def _row(table_id: int, source_id: str, table: str = "orders", **more) -> dict:
 
 
 def _view(view_id: str, sql: str | None, *, target: str, source_tables=(), inputs=(), **more):
+    # A view with SQL carries it as a tree too (MVDefinition.tree, REQ-913), the form its readers read.
     return SimpleNamespace(
         id=view_id,
         sql=sql,
+        tree=sqlglot.parse_one(sql, read="postgres") if sql else None,
         source_tables=list(source_tables),
         inputs=list(inputs),
         target_catalog="mat_store",
@@ -93,7 +96,7 @@ def _model(views=(), rows=None):
 
 
 def _src(sid: str):
-    return SimpleNamespace(id=sid, type=SimpleNamespace(value="openapi"), change_signal="ttl")
+    return SimpleNamespace(id=sid, type=SimpleNamespace(value="grpc_remote"), change_signal="ttl")
 
 
 def _tbl(sid: str):

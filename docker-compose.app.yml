@@ -83,6 +83,9 @@ services:
       PG_DATABASE: "${CONFIG_DB_NAME:-provisa}"
       PG_USER: "${CONFIG_DB_USER:-provisa}"
       PG_PASSWORD: "${CONFIG_DB_PASSWORD:?the control-plane database password: the launcher sets it}"
+      # REQ-2387: what the shipped config's PostgreSQL source (pet-store-pg) signs in with: the
+      # source login db/source_login.sql creates, never the control plane's own.
+      PROVISA_SOURCE_PG_PASSWORD: "${PROVISA_SOURCE_PG_PASSWORD:?the source login's PostgreSQL password: the launcher sets it}"
       # Control-plane SQLAlchemy URIs — the single chokepoint that reads the DB
       # connection (REQ-837). PLATFORM_DATABASE_URL has no fallback and the app
       # aborts at startup without it; the tenant default points at localhost, which
@@ -139,6 +142,9 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      # REQ-2387: the source login pet-store-pg signs in as, applied at this start.
+      postgres-source-login:
+        condition: service_completed_successfully
       trino:
         condition: service_healthy
 

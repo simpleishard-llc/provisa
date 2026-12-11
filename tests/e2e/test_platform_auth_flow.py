@@ -532,7 +532,9 @@ class TestPlatformAdminHasZeroDataPlane:
         assign = await client.post(
             f"/admin/users/{ids['opsbot']}/assignments",
             json={"role_id": "platform_admin", "domain_id": "*"},
-            headers=_in_org("founder", org1),
+            # Conferring a platform right is the platform administrator's act, and a held
+            # control-plane role acts only when the request names it (REQ-2060).
+            headers={**_in_org("founder", org1), "X-Provisa-Role": "platform_admin"},
         )
         assert assign.status_code == 200, assign.text
 
@@ -629,7 +631,8 @@ class TestPlatformAdminHasZeroDataPlane:
 
     async def test_the_bootstrap_administrator_keeps_both_planes(self, client):
         # founder holds platform_admin AND org_admin (the claim seats both): the same calls pass,
-        # each on the org_admin right it names, and the control plane still answers.
+        # each on the org_admin right it names, and the control plane still answers when the
+        # request names platform_admin (REQ-2060: a held control-plane role acts only when named).
         founder = _in_org("founder", _ctx["org1"])
 
         read = await client.post(
@@ -645,7 +648,9 @@ class TestPlatformAdminHasZeroDataPlane:
         text = await client.get("/admin/audit/queries/999999999/text", headers=founder)
         assert text.status_code == 404, text.text
 
-        orgs = await client.get("/admin/orgs/", headers=_basic("founder"))
+        orgs = await client.get(
+            "/admin/orgs/", headers={**_basic("founder"), "X-Provisa-Role": "platform_admin"}
+        )
         assert orgs.status_code == 200, orgs.text
 
     async def test_a_role_definition_is_held_to_the_capability_vocabulary(self, client):

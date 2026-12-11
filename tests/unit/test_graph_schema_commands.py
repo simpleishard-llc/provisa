@@ -98,6 +98,7 @@ def test_each_command_the_role_may_use_is_listed_with_its_names():
                 "cypher": "enrich_set",
                 "mcp": "enrich_set",
                 "rest": "enrich_set",
+                "grpc": "enrich_set",
             },
         },
         {
@@ -107,7 +108,13 @@ def test_each_command_the_role_may_use_is_listed_with_its_names():
             "graphql_root": "Mutation",
             "graphql_field": "sales__moveRows",
             # Renamed in SQL, excluded from Cypher (REQ-2168).
-            "names": {"sql": "move_them", "cypher": None, "mcp": "move_rows", "rest": "move_rows"},
+            "names": {
+                "sql": "move_them",
+                "cypher": None,
+                "mcp": "move_rows",
+                "rest": "move_rows",
+                "grpc": "move_rows",
+            },
         },
         {
             "command": "apoc_convert_to_float",
@@ -121,6 +128,7 @@ def test_each_command_the_role_may_use_is_listed_with_its_names():
                 "cypher": "apoc.convert.toFloat",
                 "mcp": None,
                 "rest": None,
+                "grpc": None,
             },
         },
     ]
@@ -129,3 +137,43 @@ def test_each_command_the_role_may_use_is_listed_with_its_names():
 def test_a_table_field_is_no_command():
     schema = GraphQLSchema(query=GraphQLObjectType("Query", {"plain": GraphQLField(GraphQLString)}))
     assert served_commands(schema, _state(), "analyst") == []
+
+
+def test_grpc_names_a_command_by_its_graphql_binding():
+    """gRPC's CallCommand binds a command by its GraphQL binding (endpoint_grpc_proxy), not its
+    registered name: provisa.list_schemas is called there as provisa_list_schemas."""
+    list_schemas = {
+        "name": "provisa.list_schemas",
+        "domain_id": "meta",
+        "kind": "query",
+        "impl_kind": "builtin",
+        "visible_to": ["analyst"],
+        "language_bindings": {"graphql": {"name": "provisa_list_schemas"}},
+    }
+    schema = GraphQLSchema(
+        query=GraphQLObjectType("Query", {"provisa_list_schemas": _field(list_schemas)})
+    )
+    [served] = served_commands(schema, _state(list_schemas), "analyst")
+    assert served["names"]["grpc"] == "provisa_list_schemas"
+    assert served["names"]["rest"] == "provisa.list_schemas"
+
+
+def test_a_system_commands_mcp_name_is_its_tool_face():
+    """provisa.list_schemas excludes its MCP binding because the list_schemas tool is its MCP face
+    (core/system_commands.yaml): MCP calls it as that tool."""
+    list_schemas = {
+        "name": "provisa.list_schemas",
+        "domain_id": "meta",
+        "kind": "query",
+        "impl_kind": "builtin",
+        "visible_to": ["analyst"],
+        "language_bindings": {
+            "graphql": {"name": "provisa_list_schemas"},
+            "mcp": {"exclude": True},
+        },
+    }
+    schema = GraphQLSchema(
+        query=GraphQLObjectType("Query", {"provisa_list_schemas": _field(list_schemas)})
+    )
+    [served] = served_commands(schema, _state(list_schemas), "analyst")
+    assert served["names"]["mcp"] == "list_schemas"

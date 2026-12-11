@@ -443,6 +443,24 @@ async def test_the_route_tells_only_the_terms_the_caller_reads(monkeypatch):
     assert told["counts"] == {"lost": 1, "gained": 0, "new": 1}
 
 
+async def test_the_route_tells_only_the_terms_of_the_navbar_selection(monkeypatch):
+    """REQ-2259 (amended 2026-12-04): Context Health's drift card counts the terms of the selected
+    domains only; a term that no longer exists has no domain to select it by, so it is told only
+    with no selection; clearing the selection tells everything the caller reads."""
+    _wired(monkeypatch, allowed=None)
+    _live_terms(
+        monkeypatch,
+        {"amount": 7, "payroll": 8, "fresh": 9},
+        {7: {"sales"}, 8: {"hr"}, 9: {"sales", "hr"}},
+    )
+    _drifted(monkeypatch, _FOUND)
+    hr = await glossary_router.ontology_drift(_REQUEST, domains=["hr"])
+    assert [t["name"] for t in hr["terms"]] == ["payroll", "fresh"]
+    assert hr["counts"] == {"lost": 1, "gained": 0, "new": 1}
+    cleared = await glossary_router.ontology_drift(_REQUEST, domains=None)
+    assert [t["name"] for t in cleared["terms"]] == ["amount", "payroll", "gone", "fresh"]
+
+
 async def test_the_route_says_no_history_rather_than_narrowing_nothing(monkeypatch):
     _wired(monkeypatch, allowed=frozenset({"sales"}))
     none = {

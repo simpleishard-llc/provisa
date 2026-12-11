@@ -132,6 +132,10 @@ Argumentos: `sourceId`, `domainId`, `schemaName`, `tableName`, `cacheTtl`, `repl
 
 Artefatos que uma renomeação de alias ou exclusão de coluna pendente quebraria. É consultivo: a interface de administração mostra isso antes de salvar e o administrador decide. Deve ser chamado *antes* de salvar, porque os dependentes foram escritos contra o nome exposto que a coluna carrega atualmente.
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+As formas pelas quais `role` alcança uma tabela registrada, cada uma pronta para copiar: `graphql` (uma consulta para as suas primeiras linhas), `sql` (a instrução que um cliente SQL executa), `pgwire` (a string de conexão para esse cliente), `rest` (a leitura REST) e `mcp` (a chamada da ferramenta `run_sql`), e `draft`, verdadeiro quando a tabela é um rascunho. Todo nome vem do esquema compilado do papel. `pgwire` é nulo quando o listener do pgwire não foi iniciado, e `rest` é nulo quando a superfície REST não está montada. Os dois são nulos quando a implantação não nomeia uma origem pública (`mail.base_url`). Quem chama deve ter `role`, ou ter `access_config`. Um conjunto de papéis separados por vírgula é lido como o seu meta-papel, como `compileQuery` o lê. Uma tabela que o esquema do papel não serve é recusada. Um rascunho só é servido a um papel que tem o registro de tabelas no domínio do rascunho (tido pelo próprio papel, por um papel que ele herda ou por um membro de um meta-papel, como os direitos são tidos); o org_admin o tem em todo domínio. Para qualquer outro papel, um rascunho é recusado como qualquer tabela que não lhe é servida.
+
 ---
 
 ### Relacionamentos {: #relationships }
@@ -320,13 +324,18 @@ Hash SHA-256 do estado atual do esquema (domínios, IDs de tabela, IDs de relaci
 
 ### Auxiliares de IA {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-Usa o LLM configurado para gerar uma descrição de uma a duas frases para uma tabela registrada. Salve a tabela primeiro; chamar isso em uma tabela não salva retorna uma mensagem instrucional.
+Usa o LLM configurado para gerar uma descrição de uma a duas frases de uma tabela. Nomeie a tabela de uma de duas formas:
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- `tableId` sozinho, para uma tabela registrada.
+- `sourceId`, `schemaName`, `tableName` e `columns` juntos, para uma tabela ainda não registrada. O formulário Register table e o editor de tabelas os enviam enquanto uma tabela está sendo criada.
 
-Usa o LLM configurado para gerar uma descrição de uma frase para uma única coluna.
+Qualquer outra combinação de argumentos é recusada com uma mensagem que nomeia os argumentos dados ou ausentes. Quem chama precisa de `table_registration` e deve poder ler a fonte: uma fonte aberta a domínios nomeados é lida por quem alcança um deles. Um `tableId` que não corresponde a nenhuma tabela registrada retorna uma mensagem instrucional.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+Usa o LLM configurado para gerar uma descrição de uma frase de uma única coluna. A tabela é nomeada como em `generateTableDescription`, e valem os mesmos direitos. O prompt lista as outras colunas da tabela a partir de `columns`, ou das colunas da tabela registrada quando `tableId` é dado.
 
 ---
 
@@ -397,6 +406,10 @@ Executa `ANALYZE` em todas as tabelas registradas de uma fonte. Melhora as decis
 #### `registerTable(input: TableInput!) → MutationResult`
 
 Registra uma nova tabela (ou exibição) em um domínio, com cada configuração que a entrada leva, entre elas `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` e `draft`, em uma transação: se qualquer uma for recusada, nada é registrado. Requer a capacidade `table_registration` e participação no domínio de destino; levar `writeGrants` requer também `masking_config` nele. Um chamador sem `create_relationship` que envia uma exibição entra na fila como solicitação de criação para um detentor de direitos aprovar.
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+Registra várias tabelas em uma só ação. Cada entrada é registrada por `registerTable`, com os mesmos direitos e verificações de registrá-la sozinha. Cada resultado nomeia a sua tabela (`tableName`) e traz a resposta do registro dessa tabela (`result`). Uma tabela que uma verificação recusa recebe essa recusa como resultado, e `registerTables` ainda registra as outras.
 
 #### `updateTable(input: TableInput!) → MutationResult`
 
@@ -753,7 +766,7 @@ O input principal de registro de tabela. Campos-chave além do básico:
 | `gqlNamingConvention` | Convenção de nomes GraphQL da tabela; `null` herda. Omitida, uma tabela nova herda e uma atualização mantém a armazenada |
 | `roleTtl` | A lista inteira de papel para TTL, `[{ role, ttl }]` |
 | `replicate` | Quando a tabela é servida pela sua réplica; `null` herda o valor da fonte |
-| `writeGrants` | O conjunto inteiro de permissões de escrita da tabela; requer `masking_config` |
+| `writeGrants` | O conjunto inteiro de restrições de escrita da tabela; requer `masking_config` |
 | `draft` | `false` libera a tabela; caso contrário um registro começa como rascunho |
 | `cacheTtl` | O Cache TTL próprio da tabela; `null` não tem um próprio |
 | `pagination` | A paginação declarada da tabela; `null` não declara nenhuma |

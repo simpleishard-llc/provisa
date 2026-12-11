@@ -17,11 +17,15 @@ accepts.
     build_wheels.py sums [--archives <dir>]           # the wheel sums to pin, after a bump
     build_wheels.py extract <wheel-dir> <platform-tag> <dest>
                                                       # the archive of one wheel, both sums checked
+    build_wheels.py index <wheel-dir> <dest>          # a local pip index of a run's wheels
 
 ``build`` and ``sums`` read each archive from ``--archives`` when it is given, else download it
 from python-build-standalone's release (this build is the one place that reaches it), and refuse
 an archive whose SHA-256 is not the pinned one. ``extract`` is the Windows installer's
-(packaging/windows/build-sfx.ps1): it takes the wheel this release's run built.
+(packaging/windows/build-sfx.ps1): it takes the wheel this release's run built. ``index`` is the
+release's connector block's (REQ-1989, amended 2026-12-08: a release installs the files its own run
+built, from a local pip index named by PIP_INDEX_URL, never from PyPI): it checks every pinned wheel
+of the run's artifact against its pinned sum and writes a PEP 503 index of them.
 """
 
 from __future__ import annotations
@@ -29,6 +33,7 @@ from __future__ import annotations
 import argparse
 import base64
 import hashlib
+import html
 import importlib.util
 import io
 import sys
@@ -166,6 +171,39 @@ def extract(wheel_dir: Path, platform_tag: str, dest: Path) -> int:
     return 0
 
 
+def index(wheel_dir: Path, dest: Path) -> int:
+    """A PEP 503 simple index at ``dest`` serving exactly the pinned wheels in ``wheel_dir``, each
+    checked against its pinned sum. Refuses a missing wheel, a wheel of another sum and any file
+    it does not pin, before anything is written."""
+    pins = load_pins()
+    pinned = {wheel.filename: wheel for wheel in pins.WHEELS.values()}
+    present = {path.name for path in wheel_dir.iterdir()}
+    problems = [f"{name}: not a pinned wheel" for name in sorted(present - set(pinned))]
+    problems += [f"{name}: missing from {wheel_dir}" for name in sorted(set(pinned) - present)]
+    checked: dict[str, bytes] = {}
+    for name in sorted(set(pinned) & present):
+        data = (wheel_dir / name).read_bytes()
+        found = hashlib.sha256(data).hexdigest()
+        if found != pinned[name].wheel_sha256:
+            problems.append(f"{name}: SHA-256 {found}, not the pinned {pinned[name].wheel_sha256}")
+        checked[name] = data
+    if problems:
+        raise SystemExit("\n".join(f"[python-runtime] ERROR: {line}" for line in problems))
+    project = dest / pins.PROJECT
+    project.mkdir(parents=True)
+    anchors = []
+    for name, data in checked.items():
+        (project / name).write_bytes(data)
+        href = html.escape(f"{name}#sha256={pinned[name].wheel_sha256}")
+        anchors.append(f'<a href="{href}">{html.escape(name)}</a><br/>')
+        print(f"[python-runtime] indexed {name} {pinned[name].wheel_sha256}")
+    page = "<!DOCTYPE html>\n<html><body>\n{}\n</body></html>\n"
+    (project / "index.html").write_text(page.format("\n".join(anchors)), encoding="utf-8")
+    root = f'<a href="{pins.PROJECT}/">{pins.PROJECT}</a>'
+    (dest / "index.html").write_text(page.format(root), encoding="utf-8")
+    return 0
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     commands = parser.add_subparsers(dest="command", required=True)
@@ -178,11 +216,16 @@ def main(argv: list[str]) -> int:
     taken.add_argument("wheel_dir", type=Path)
     taken.add_argument("platform_tag")
     taken.add_argument("dest", type=Path)
+    indexed = commands.add_parser("index")
+    indexed.add_argument("wheel_dir", type=Path)
+    indexed.add_argument("dest", type=Path)
     args = parser.parse_args(argv)
     if args.command == "build":
         return build(args.dest, args.archives)
     if args.command == "sums":
         return sums(args.archives)
+    if args.command == "index":
+        return index(args.wheel_dir, args.dest)
     return extract(args.wheel_dir, args.platform_tag, args.dest)
 
 

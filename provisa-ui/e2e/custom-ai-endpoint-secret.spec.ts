@@ -79,7 +79,10 @@ test.describe("custom AI endpoint via a Secrets-vault key, verified through /exp
     const saveBtn = page.getByTestId("ai-models-save");
     await saveBtn.click();
     await expect(saveBtn).not.toHaveAttribute("data-loading", "true", { timeout: 15000 });
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible({ timeout: 15000 });
+    // REQ-2386: the save is confirmed by a green toast (a Mantine notification, role alert).
+    await expect(page.getByRole("alert").getByText("Saved.", { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
 
     await page.reload();
     await expect(page.getByTestId(`ai-models-endpoint-${existingRows}-id`)).toHaveValue(
@@ -101,7 +104,10 @@ test.describe("custom AI endpoint via a Secrets-vault key, verified through /exp
     await page.getByTestId("ai-model-mcp_chat").fill("openai/gpt-4o-mini");
     await saveBtn.click();
     await expect(saveBtn).not.toHaveAttribute("data-loading", "true", { timeout: 15000 });
-    await expect(page.getByText("Saved.", { exact: true })).toBeVisible({ timeout: 15000 });
+    // REQ-2386: the save is confirmed by a green toast (a Mantine notification, role alert).
+    await expect(page.getByRole("alert").getByText("Saved.", { exact: true })).toBeVisible({
+      timeout: 15000,
+    });
 
     // -- 3. Type into /explore's chat surface and get a real turn, with a real tool call. -------
     // The Explore group opens on its entry page; its subnav then leads to /explore.

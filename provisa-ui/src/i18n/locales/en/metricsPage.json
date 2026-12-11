@@ -21,7 +21,10 @@
       "field": {
         "visibleTo": "Visible to",
         "dependentViews": "Dependent metric views"
-      }
+      },
+      "noDimensions": "None",
+      "noDomains": "None",
+      "noOwners": "None"
     },
     "createTitle": "New Metric",
     "editTitle": "Edit Metric",
@@ -49,7 +52,15 @@
     "purposeBody": "A metric is the business definition of a measure: an aggregate over one fact table. You define it once here, and it appears in SQL, GraphQL, the explore canvas, views built from metrics, and interchange export.",
     "purposeAdd": "Define it once so consumers cannot drift by re-implementing the arithmetic. A view built from a metric regenerates whenever the metric changes, so the number stays the same everywhere.",
     "purposeAria": "About metrics",
-    "detailPanel": "Metric details"
+    "detailPanel": "Metric details",
+    "queryLink": "Query {{name}} in {{surface}}",
+    "fieldDimensions": "Dimensions",
+    "queryGrain": "Group by (optional)",
+    "queryGrainHint": "Pick none for one total row",
+    "fieldDomains": "Domains",
+    "needsEveryDomain": "Editing it needs the edit right in every one of its domains; you lack {{domains}}",
+    "fieldOwner": "Owner",
+    "fieldOwnerHint": "Only an org admin or a current owner changes it"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remove metric {{metricName}}",

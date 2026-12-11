@@ -13,6 +13,7 @@ control plane is copied between environments, exported, and read by the admin AP
 from __future__ import annotations
 
 import contextlib
+from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
@@ -65,6 +66,19 @@ _SPEC = {
         }
     },
 }
+
+
+@pytest.fixture(autouse=True)
+def launched(monkeypatch, control_plane):
+    """The process state a launch holds before it loads a configuration (``startup_seed`` binds
+    the platform database, ``app._load_and_build`` the deployment's settings): a load writes each
+    declared built-in source's code in this organisation's context (REQ-2267), which reads the
+    organisation's package registries from the platform database."""
+    from provisa.api.app import state
+    from provisa.core.models import GraphQLRemoteConfig
+
+    monkeypatch.setattr(state, "admin_db", control_plane.platform)
+    monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
 
 
 @pytest.fixture
@@ -190,7 +204,8 @@ async def assert_no_value_is_stored(db: Database, tmp_path, schema: str) -> None
     async with db.acquire() as conn:
         await apply_config(_config(str(spec)), conn)
     stored = await _everything_stored(db)
-    assert stored["sources.id"].split() == ["pg", "petstore", "graph", "kg"]  # the load happened
+    # The load happened. The select is unordered, so the ids are compared as a set.
+    assert sorted(stored["sources.id"].split()) == ["graph", "kg", "petstore", "pg"]
     leaked = sorted(
         f"{where} holds the value of {name}"
         for where, text in stored.items()

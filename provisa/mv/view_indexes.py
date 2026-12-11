@@ -88,15 +88,17 @@ def _class_keys(mv: "MVDefinition", held: list[str], served: Any) -> list[tuple[
     """REQ-2163: the indexes of a view of a Class's union: ``_source_table`` with each member's
     key. Nothing for a view reading no Class, or not keeping ``_source_table``."""
     from provisa.compiler.ontology_classes import SOURCE_TABLE_COLUMN
-    from provisa.mv.view_read import views_read
+    from provisa.compiler.view_expand import parsed_view, read_views
 
     classes = served.class_tables
-    sql = mv.semantic_sql or mv.sql
-    if SOURCE_TABLE_COLUMN not in held or not classes or sql is None:
+    if SOURCE_TABLE_COLUMN not in held or not classes or (mv.semantic_sql or mv.sql) is None:
         return []
+    # REQ-913: the view as defined, a tree: its definition in the model's terms -- the Class
+    # tables it names -- where it has one, else the tree its SQL is (MVDefinition.tree).
+    tree = parsed_view(mv.semantic_sql) if mv.semantic_sql else mv.tree
     tables = {table["id"]: table for table in served.tables}
     found: list[tuple[str, ...]] = []
-    for view in views_read(sql, dict.fromkeys(classes, "")):
+    for view in sorted(read_views(tree, classes)):
         for binding in classes[view]["class_bindings"]:
             key = _member_key(binding, tables[binding["table_id"]])
             if key is not None:

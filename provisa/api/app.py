@@ -51,6 +51,7 @@ from provisa.api.data.signal import router as signal_router
 from provisa.api.data.redirect_unwrap import router as redirect_unwrap_router
 from provisa.api.data.endpoint_dev import router as dev_router
 from provisa.api.data.endpoint_explain import router as explain_router
+from provisa.api.data.endpoint_convert import router as convert_router
 from provisa.api.data.endpoint_grpc_proxy import router as grpc_proxy_router
 from provisa.api.data.sdl import router as sdl_router
 from provisa.api._ontology_views import ONTOLOGY_TABLE_ALIAS
@@ -273,10 +274,6 @@ class AppState:
     # SchedulerHolder: one worker of this node's region runs its region's jobs (REQ-1922); the
     # deployment's own holder when the platform declares no regions.
     _region_holder: Any | None = None
-    global_gql_naming_convention: str = (
-        "apollo_graphql"  # runtime override; set via updateNamingConvention
-    )
-    global_sql_naming_convention: str = "snake"
     otel_compact_cron: str = "* * * * *"  # cron for Parquet→Iceberg compaction
     otel_compact_batch_size: int = 1000  # rows per INSERT batch during compaction
     otel_compact_file_chunk: int = 50  # Parquet files processed per compaction chunk
@@ -471,6 +468,17 @@ class AppState:
     def active_org_id(self) -> str:
         """The org id the current work is bound to; refused when none is bound (REQ-1266)."""
         return require_current_org()
+
+    @property
+    def active_org_tier(self) -> str | None:
+        """REQ-2284: the active org's tier (None: no tier set), which names its Trino resource
+        group. Refused for a runtime whose tier was never read from the platform registry."""
+        rt = self._active_runtime()
+        if not rt.tier_read:
+            raise RuntimeError(
+                f"the tier of org {rt.org_id!r} was not read when its runtime was built"
+            )
+        return rt.tier
 
     @property
     def active_isolated_org(self) -> str | None:
@@ -1674,6 +1682,13 @@ async def _load_and_build(
     from provisa.core import org_files
 
     await org_files.prepare(state.org_id, state.admin_db, _stop_org_servers)
+    # REQ-2284: the deployment org's tier, which names its Trino resource group, read before any
+    # of its statements runs (its runtime is built at AppState's creation, before the registry).
+    from provisa.core.org_tier import read_org_tier
+
+    _boot_rt = state._default_runtime()
+    _boot_rt.tier = await read_org_tier(state.org_id)
+    _boot_rt.tier_read = True
     state.shared_federation_engine.engine.temp_org = state.org_id
 
     _mark("pg-pool")
@@ -1931,6 +1946,14 @@ async def _load_and_build(
             # The org-prefixed catalog names the seed's registrations resolve under (REQ-1266).
             _populate_source_catalog_names(_seed_file)
             _seeded_now = await seed_config(_seed_file, conn, _seed_engine)
+        if _seeded_now:
+            # REQ-1327: the file's naming is the seeded org's own, in its settings, which every
+            # node that builds the org reads; re-read so this boot's schema build is named by it.
+            from provisa.api.model_reload import load_org_settings as _reload_org_settings
+            from provisa.core.org_settings import write_declared_naming
+
+            await write_declared_naming(conn, _seed_file)
+            await _reload_org_settings(state._default_runtime())
         domain_policy.configure(_seed_file.naming.use_domains, _seed_file.naming.default_domain)
 
         # A stored source's password is a ${secret:NAME} reference the org's vault resolves. From
@@ -2496,13 +2519,13 @@ async def _bind_region_stores(org_id: str, env: str, *, initialise: bool) -> Non
     from provisa.core.region_stores import bind_foreign_regions
 
     state._active_runtime().foreign_regions = await bind_foreign_regions(
-        org_id, env, state.model_db, pool_size=cp.pool_max, max_overflow=cp.max_overflow
+        org_id, env, state.model_db, pool_size=cp.pool_min, max_overflow=cp.max_overflow
     )
     state.model_db, state.tenant_db, state.record_db = await bind_region_stores(
         org_id,
         env,
         OrgStores(state.model_db, state.tenant_db, state.record_db),
-        pool_size=cp.pool_max,
+        pool_size=cp.pool_min,
         max_overflow=cp.max_overflow,
         schema_sql=(Path(__file__).parent.parent / "core" / "schema.sql").read_text(),
         initialise=initialise,
@@ -2803,12 +2826,17 @@ async def _build_org_runtime(
         else:
             forget(org_id)
 
+    from provisa.core.org_tier import read_org_tier
+
     rt = OrgRuntime(
         org_id=org_id,
         env=env,
         ephemeral=ephemeral,
         data_mode=data_mode,
         mutation_handling=mutation_handling,
+        # REQ-2284: names the Trino resource group the org's statements run in.
+        tier=await read_org_tier(org_id),
+        tier_read=True,
     )
     if carried_views:
         # REQ-2006: registered fresh as the schema build registers them (app_rebuild): the
@@ -3089,6 +3117,16 @@ async def _build_org_runtime(
                             from provisa.api.demo_templates import write_declared_settings
 
                             await write_declared_settings(state.model_db, seed)
+                        else:
+                            # REQ-1327: a demo organisation is its configuration, its naming too:
+                            # the file's naming is the org's own settings, as at the default org's
+                            # seed, so every node builds the org with one schema.
+                            from provisa.core.org_settings import write_declared_naming
+
+                            await write_declared_naming(conn, seed)
+                        from provisa.api.model_reload import load_org_settings as _reload
+
+                        await _reload(rt)
                     async with bound_to_request_org():
                         org_config = await store_config(state.raw_config, conn)
                     unbound: set[str] = set()
@@ -3334,6 +3372,16 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
 
     _rt = state._active_runtime()
 
+    # REQ-1914: the ``model`` and ``build`` stamps this copy is loaded at are the env's own, read
+    # from its schema BEFORE its model, as a full build reads them (_rebuild_schemas_impl): each
+    # schema keeps its own stamps (config_stamp), so PROD's are not the env's. Recorded with
+    # PROD's model stamp and no build stamp, the config watcher found every cloned env behind its
+    # stored stamps and rebuilt it in full a moment after the sandbox opened (REQ-2006).
+    from provisa.core import config_stamp as _config_stamp
+
+    assert state.model_db is not None
+    _stamps = await _config_stamp.read(state.model_db)
+
     # --- Read env-specific source data from this env's model DB ---
     # runtime_sources is NOT safe to copy from PROD: for test_synthetic envs the source row
     # carries an env-specific synthetic store path that differs from PROD's SQLite path.
@@ -3468,8 +3516,9 @@ async def _install_cloned_env_schema(prod_rt: "OrgRuntime") -> None:
     )
     _rt.source_binding_env = env_source_binding_env
     _rt.runtime_sources = env_runtime_sources
-    # REQ-1914: carry the same model stamp as PROD (same model).
-    _rt.model_stamp = prod_rt.model_stamp
+    # REQ-1914: the env's own stamps, read above before its model.
+    _rt.model_stamp = _stamps[_config_stamp.MODEL]
+    _rt.build_stamp = _stamps[_config_stamp.BUILD]
 
     # --- Schema versioning ---
     with _schema_version_guard:
@@ -4587,9 +4636,11 @@ async def _rewire_lifecycle() -> None:
     # idempotency via state.poll_jobs_registered — it registers a poll job ONLY for a node that
     # doesn't already have one, appending its processor into the SAME list object the running tick
     # job's closure already holds, rather than re-deriving/re-walking every other source's spec.
-    from provisa.events.app_wiring import wire_new_poll_jobs
+    from provisa.events.app_wiring import retire_unwired_nodes, wire_new_poll_jobs
 
     try:
+        # A table deleted or a view retired leaves the loop before the new nodes join it.
+        await retire_unwired_nodes(state=state, log=logging.getLogger(__name__))
         await wire_new_poll_jobs(state=state, log=logging.getLogger(__name__))
     except RuntimeNotBuilt as gone:
         # The runtime this rebuild is for was dropped while it ran (a change of the
@@ -4639,7 +4690,22 @@ def _boot_generation(launch: str | None) -> str | None:  # REQ-1900
 
 
 async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
-    """Everything the boot writes to the control plane and the engine's shared catalogs."""
+    """Everything the boot writes to the control plane and the engine's shared catalogs: the
+    deployment's (:func:`_deployment_boot`), then the hosted sandbox org's or, on the sandbox tier,
+    its demo templates'."""
+    await _deployment_boot(log)
+
+    # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
+    # registry and the org runtime are up, so a redemption never arrives at an org that is
+    # missing.
+    await _seed_sandbox_org(log)
+
+
+async def _deployment_boot(log: logging.Logger) -> None:  # REQ-1900, REQ-2006
+    """The deployment's once-per-launch work: its identity provider's configuration, the default
+    org's model laid out, seeded and built, its install settings and its graphql demo. On the
+    sandbox tier under a supervisor this runs once for the tier, at the supervisor's start
+    (:func:`boot_sandbox_tier`), and in none of its children (REQ-2006, amended 2026-12-08)."""
     from provisa.api.setup_router import (
         _idp_override,
         _seed_idp_accounts,
@@ -4679,10 +4745,73 @@ async def _once_per_launch(log: logging.Logger) -> None:  # REQ-1900
 
     await _auto_register_graphql_demo(log)
 
-    # REQ-1598: the org the public "Try it Out" invite admits visitors to. Seeded after the
-    # registry and the org runtime are up, so a redemption never arrives at an org that is
-    # missing.
-    await _seed_sandbox_org(log)
+
+#: What :func:`_boot` did with the once-per-launch work: did it, found another worker of the
+#: launch had, or left it to the sandbox tier's supervisor (a sandbox child, REQ-2006).
+BOOT_APPLIED = "applied"
+BOOT_FOUND_COMPLETE = "found complete"
+BOOT_LEFT_TO_THE_TIER = "left to the tier"
+
+
+async def _boot(log: logging.Logger, launch: str | None, platform_url: str) -> str:
+    """This process's boot, bound to the deployment's org (``state.org_id``): the once-per-launch
+    work unless it is done, then the per-worker half. Answers which (``BOOT_*``).
+
+    REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the boot
+    lock does the once-per-launch work under it and records its generation complete; every other
+    worker takes the lock only to read that record, then does its per-worker half with no lock
+    held -- all of them at the same time. A process outside a launch (no launch id) has no
+    generation and does the whole boot under the lock. Waiting for the lock blocks this thread,
+    which at startup has nothing else to serve."""
+    from provisa.api.sandbox_tier import own_org
+    from provisa.core.boot_lock import control_plane_boot_lock
+
+    if own_org() is not None:
+        # REQ-2006 (amended 2026-12-08): a demo template's or a visitor sandbox's own process
+        # builds its own org only. The deployment boot -- the default org's schema laid out, the
+        # built-in sources seeded, the org registry view rebuilt -- ran once for the tier at its
+        # supervisor's start (boot_sandbox_tier), so the child takes no boot lock and writes none
+        # of it: under the lock every child waited on every other child's boot, and a child's
+        # start grew with the number of demos and sandboxes running. It builds this process
+        # (the per-worker half), then its own org's work: its template, or its demo's embedding
+        # models (_seed_sandbox_org).
+        async with model_change.scope("boot"):
+            await _load_and_build(apply=False)
+            await _seed_sandbox_org(log)
+        return BOOT_LEFT_TO_THE_TIER
+    scope = state.org_id
+    with control_plane_boot_lock(platform_url) as lock:
+        found = lock.completed(scope, _boot_generation(launch))
+        if not found:
+            # REQ-1524: what the boot writes to the model is one change, committed at its end.
+            async with model_change.scope("boot"):
+                await _once_per_launch(log)
+            # Computed again: the work above may have rewritten the config file (the auth
+            # section), and the generation the other workers compute is of the file as it now
+            # stands.
+            lock.mark_completed(scope, _boot_generation(launch))
+    if not found:
+        return BOOT_APPLIED
+    async with model_change.scope("boot"):
+        await _load_and_build(apply=False)
+    return BOOT_FOUND_COMPLETE
+
+
+async def boot_sandbox_tier(log: logging.Logger, platform_url: str) -> None:  # REQ-2006
+    """The sandbox tier's deployment boot, run once at its supervisor's start, before any child
+    starts (provisa/api/sandbox_tier_boot.py; REQ-2006, amended 2026-12-08): under the boot lock,
+    the deployment's once-per-launch work (:func:`_deployment_boot`). Not the demo templates': each
+    is its own process's. Bound to the deployment's org (``state.org_id``)."""
+    from provisa.api.sandbox_tier import own_org, serves_sandboxes
+    from provisa.core.boot_lock import control_plane_boot_lock
+
+    if not serves_sandboxes() or own_org() is not None:
+        raise RuntimeError(
+            "The sandbox tier's deployment boot runs in a process of the tier serving no one org"
+        )
+    with control_plane_boot_lock(platform_url):
+        async with model_change.scope("boot"):
+            await _deployment_boot(log)
 
 
 @asynccontextmanager
@@ -4727,13 +4856,8 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
 
     start_audit_writer()
     try:
-        # REQ-1900: `--workers N` runs this in N processes at once. The first worker to take the
-        # boot lock does the once-per-launch work under it and records its generation complete;
-        # every other worker takes the lock only to read that record, then does its per-worker
-        # half with no lock held — all of them at the same time. A process outside a launch (no
-        # launch id) has no generation and does the whole boot under the lock. Waiting for the
-        # lock blocks this thread, which at startup has nothing else to serve.
-        from provisa.core.boot_lock import control_plane_boot_lock, expected_workers, launch_id
+        # REQ-1900: the once-per-launch work and the per-worker half (_boot).
+        from provisa.core.boot_lock import expected_workers, launch_id
         from provisa.core.config_loader import load_control_plane
 
         _cp = load_control_plane(config_path_str())
@@ -4747,25 +4871,9 @@ async def lifespan(_app: FastAPI):  # pyright: ignore[reportUnusedParameter, rep
         # A launcher that names a launch names its worker count with it; one without the other
         # fails here, at boot, rather than in the first /health request.
         expected_workers()
-        with control_plane_boot_lock(_cp.resolved_platform_url()) as _boot:
-            _applied_elsewhere = _boot.completed(_scope, _boot_generation(_launch))
-            if not _applied_elsewhere:
-                # REQ-1524: what the boot writes to the model is one change, committed at its end.
-                async with model_change.scope("boot"):
-                    await _once_per_launch(_log)
-                # Computed again: the work above may have rewritten the config file (the auth
-                # section), and the generation the other workers compute is of the file as it now
-                # stands.
-                _boot.mark_completed(_scope, _boot_generation(_launch))
-        if _applied_elsewhere:
-            async with model_change.scope("boot"):
-                await _load_and_build(apply=False)
-        _log.warning(
-            "startup phase %-20s %s pid=%d",
-            "once-per-launch",
-            "found complete" if _applied_elsewhere else "applied",
-            os.getpid(),
-        )
+        _outcome = await _boot(_log, _launch, _cp.resolved_platform_url())
+        _applied_elsewhere = _outcome != BOOT_APPLIED
+        _log.warning("startup phase %-20s %s pid=%d", "once-per-launch", _outcome, os.getpid())
     except Exception:
         _log.exception("Startup failed during _load_and_build")
         raise
@@ -5899,11 +6007,16 @@ def create_app() -> FastAPI:
     app.add_middleware(EgressMeterMiddleware)
 
     app.include_router(data_router)
+    # REQ-2397: GraphQL over WebSocket (graphql-transport-ws) at /data/graphql, beside its POST.
+    from provisa.api.data.subscription_ws import router as graphql_ws_router
+
+    app.include_router(graphql_ws_router)
     app.include_router(redirect_unwrap_router)
     app.include_router(redirect_file_router)  # REQ-1191
     app.include_router(signal_router)  # REQ-1149: the signal change signal's webhook
     app.include_router(dev_router)
     app.include_router(explain_router)  # REQ-2222
+    app.include_router(convert_router)  # REQ-2377
     app.include_router(grpc_proxy_router)
     app.include_router(sdl_router)
 
@@ -6100,6 +6213,11 @@ def create_app() -> FastAPI:
     )
 
     app.include_router(context_views_router)
+    from provisa.api.admin.relationship_checks_router import (  # REQ-2371
+        router as relationship_checks_router,
+    )
+
+    app.include_router(relationship_checks_router)
     from provisa.api.admin.term_finding_router import (  # REQ-2179
         router as term_finding_router,
     )
@@ -6342,7 +6460,8 @@ def create_app() -> FastAPI:
     @app.api_route("/ready", methods=["GET", "HEAD"])
     async def readiness(response: Response):  # noqa: F841  # pyright: ignore[reportUnusedFunction]
         # Readiness = the boot warmup probe has run (store attached, engine terminal warm), so the
-        # first real query is not cold. 503 while warming holds traffic (and the launcher's browser
+        # first real query is not cold, and the boot's background work has ended (REQ-1900: the
+        # graphql-demo registration and its schema build, app_startup._READY_AFTER). 503 while warming holds traffic (and the launcher's browser
         # open) until then. Distinct from /live (process up) and /health (dependencies reachable).
         if not state.is_warm:
             response.status_code = 503

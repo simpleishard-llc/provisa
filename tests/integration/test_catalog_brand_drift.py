@@ -36,6 +36,7 @@ import httpx
 import pytest
 import pytest_asyncio
 import yaml
+from tests import source_login
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -135,8 +136,9 @@ def _config(spec_path: str, api: str) -> dict:
                 "host": os.environ.get("PG_HOST", "localhost"),
                 "port": int(os.environ.get("PG_PORT", "5432")),
                 "database": os.environ.get("PG_DATABASE", "provisa"),
-                "username": os.environ.get("PG_USER", "provisa"),
-                "password": os.environ.get("PG_PASSWORD", "provisa"),
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": source_login.password(),
             },
             {"id": "om", "type": "openapi", "path": spec_path, "base_url": f"{api}/api"},
         ],
@@ -197,6 +199,9 @@ async def _shop(create: bool) -> None:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         if create:
             await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+            # REQ-2387: its source signs in as the source login, which this schema is opened to.
+            for statement in source_login.grant_statements(_SCHEMA):
+                await conn.execute(statement)
             await conn.execute(
                 f"CREATE TABLE {_SCHEMA}.customers (id int PRIMARY KEY, email text, phone text)"
             )
@@ -249,11 +254,25 @@ async def test_the_columns_the_catalog_calls_personal_and_provisa_does_not_mask(
         resp = await client.post(
             "/data/sql", json={"sql": _DRIFT}, headers={"X-Provisa-Role": _ROLE}
         )
-    assert resp.status_code == 200, f"{resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
-    body = resp.json()
-    rows = body["data"]["sql"]
+        assert resp.status_code == 200, f"{resp.text}\n{srv.dump_stderr_debug()[-6000:]}"
+        body = resp.json()
+        rows = body["data"]["sql"]
+        if [(r["table_name"], r["column_name"]) for r in rows] != [("customers", "email")]:
+            # what each side of the join answered, for the failure below
+            sides = {}
+            for sql in (
+                "SELECT name, columns FROM catalog.list_tables",
+                "SELECT r.schema_name, r.table_name, c.column_name, c.masks"
+                " FROM meta.registered_tables r JOIN meta.table_columns c ON c.table_id = r.id"
+                f" WHERE r.schema_name = '{_SCHEMA}'",
+            ):
+                side = await client.post(
+                    "/data/sql", json={"sql": sql}, headers={"X-Provisa-Role": _ROLE}
+                )
+                sides[sql] = side.text
+            body = json.dumps({"answer": body, "sides": sides, "asked": catalog.asked}, indent=1)
     assert [(r["table_name"], r["column_name"]) for r in rows] == [("customers", "email")], body
     # the catalog was read to its end, the second page by the cursor the first answered
     reads = [q.get("after") for q in catalog.asked]
     assert reads[-2:] == [None, "cGFnZS0y"], catalog.asked
-    assert all(q["fields"] == "columns,tags" for q in catalog.asked), catalog.asked
+    assert all(q.get("fields") == "columns,tags" for q in catalog.asked), json.dumps(catalog.asked)

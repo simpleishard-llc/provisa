@@ -11,6 +11,7 @@ source capability auto-detection, and REQ-423 cosine_similarity UDF."""
 
 from __future__ import annotations
 
+import sqlglot
 import asyncio
 import types
 
@@ -403,6 +404,11 @@ def replica_served_table_on_duckdb(shared_data):
     # The embedded store file, read through a per-statement copy (REQ-1999), as
     # tests/unit/test_vector_replica_index.py's runtime says.
     runtime._attached_store_dsn = "duckdb:///store.duckdb"
+    runtime._unreachable = {}  # no source set aside as unreachable
+    runtime._dbx_relations = {}  # no in-place Databricks table
+    runtime._dbx_lock = threading.Lock()
+    runtime._ch_relations = {}  # no ClickHouse table read over HTTP
+    runtime._ch_lock = threading.Lock()
     runtime._store_broker = _ReplicaBroker(200)
     shared_data["runtime"] = runtime
 
@@ -410,7 +416,10 @@ def replica_served_table_on_duckdb(shared_data):
 @when("a top-k cosine_similarity search is executed")
 def top_k_search_executed(shared_data):
     import sqlglot
+    import sqlglot.expressions as exp
 
+    from provisa.transpiler.bind_style import DIALECT
+    from provisa.transpiler.transpile import Lowered
     from provisa.vector.similarity import index_top_k, lower
 
     governed = (
@@ -418,14 +427,23 @@ def top_k_search_executed(shared_data):
         'FROM "org_acme_replicas"."src__public__docs" AS "d" '
         'ORDER BY cosine_similarity("d"."vec", $1, \'mini\', 3) DESC LIMIT 3'
     )
-    searched, used = index_top_k(governed, frozenset({_REPLICA}))
+    # index_top_k changes the statement's tree in place; lower takes and returns a tree (REQ-913).
+    tree = sqlglot.parse_one(governed, read="postgres")
+    used = index_top_k(tree, frozenset({_REPLICA}))
     shared_data["approximate"] = used
-    duck = lower(sqlglot.transpile(searched, read="postgres", write="duckdb")[0], "duckdb")
-    runtime = shared_data["runtime"]
-    duck = runtime._refresh_store_relations(
-        duck.replace('"org_acme_replicas"', '"mat_store"."org_acme_replicas"').replace("$1", "?")
+    searched = tree.sql(dialect="postgres")
+    duck_tree = sqlglot.parse_one(
+        sqlglot.transpile(searched, read="postgres", write="duckdb")[0], read="duckdb"
     )
-    params = ["[1, 2, 0]"] * duck.count("?")
+    tree = lower(duck_tree, "duckdb")
+    for table in tree.find_all(exp.Table):
+        if table.db == "org_acme_replicas":
+            table.set("catalog", exp.to_identifier("mat_store", quoted=True))
+    runtime = shared_data["runtime"]
+    # The text and values the engine's runtime runs it as, its store reads renamed to their
+    # local copies (DuckDBFederationRuntime._prepared).
+    statement = Lowered(tree, "duckdb").bound(DIALECT, ["[1, 2, 0]"])
+    duck, params, _ = runtime._prepared(statement, deadline_s=None)
     shared_data["plan"] = runtime._con.execute("EXPLAIN " + duck, params).fetchall()[0][1]
     shared_data["rows"] = runtime._con.execute(duck, params).fetchall()
 
@@ -447,12 +465,17 @@ def index_answers_and_warns(shared_data):
 
 
 class _ProbedDriver:
-    """A connected PostgreSQL driver whose pg_extension probe answers ``rows``."""
+    """A connected PostgreSQL driver whose pg_extension probe answers ``rows``: it takes a
+    statement written from its tree in the PostgreSQL driver's bind style (REQ-913)."""
+
+    from tests.bound_statements import style_of as _style_of
+
+    bind_style = _style_of("postgresql")
 
     def __init__(self, rows):
         self.rows = rows
 
-    async def execute(self, sql, params=None):
+    async def execute(self, statement):
         return types.SimpleNamespace(rows=self.rows)
 
 
@@ -498,7 +521,8 @@ def assert_native_vector_detection(shared_data):
 
 @given("a query using cosine_similarity(column, query_vector)")
 def cosine_similarity_query(shared_data):
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     gov = GovernanceContext()
     gov.role_id = "analyst"
@@ -522,8 +546,9 @@ def compile_for_native_source(shared_data):
     shared_data["snowflake_sql"] = transpile(governed, "snowflake", generated=False)
     # REQ-863 dialect_supports: a source whose dialect lacks the call fails the gate, and the
     # statement routes to the engine.
-    shared_data["mysql_to_engine"] = unsupported(governed, "mysql") == SIMILARITY
-    shared_data["pg_to_engine"] = unsupported(governed, "postgres") is not None
+    tree = sqlglot.parse_one(governed, read="postgres")
+    shared_data["mysql_to_engine"] = unsupported(governed, tree, "mysql") == SIMILARITY
+    shared_data["pg_to_engine"] = unsupported(governed, tree, "postgres") is not None
     shared_data["engine_sql"] = transpile(governed, "duckdb", generated=False)
 
 

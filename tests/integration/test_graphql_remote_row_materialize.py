@@ -9,21 +9,23 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""Integration: a remote GraphQL table replicated row by row fetches the rows a statement names,
-by their key, in one request (REQ-1865).
+"""Integration: a remote GraphQL table the engine attaches is read by key in one request, and the
+request's answer is kept for the table's TTL (REQ-2267, amended 2026-12-07); row_materialize is
+refused for it (REQ-1865, amended 2026-12-07).
 
 The remote is the test's own: a GraphQL server in this process, Hasura-shaped -- ``albums`` takes
 ``where: {id: {_in: [...]}}``, ``tracks`` takes no filter -- that keeps every request it is sent.
-A real isolated server (DuckDB engine, which reaches no remote GraphQL source in place; its own
-Postgres control plane) is given the remote over the admin API, and the tables are registered
-there as a steward registers them.
+A real isolated server (DuckDB engine, which attaches a remote GraphQL source through its code
+source's pgwire sidecar; its own Postgres control plane) is given the remote over the admin API,
+and the tables are registered there as a steward registers them.
 
 A statement naming two albums by key is answered with exactly those rows, fetched in one request
-asking for those keys; the answer is the one the same rows give when the whole table is landed;
-a second read within the table's TTL sends nothing. A table whose remote has no field fetching
-its rows by key is refused row_materialize by name when it is registered."""
+asking for those keys; a second read within the table's TTL sends nothing; the table registered
+again is read by the same keyed request, never whole. Saving row_materialize on a table of the
+attached source is refused with that reason; a table whose remote has no field fetching its rows
+by key is refused it for that, by name."""
 
-# Requirements: REQ-1865
+# Requirements: REQ-1865, REQ-2267
 
 from __future__ import annotations
 
@@ -187,9 +189,27 @@ def _sql(srv, sql: str) -> list[dict]:
     return resp.json()["data"]["sql"]
 
 
+def _keyed(reads: list[dict]) -> list[list[int] | None]:
+    """The keys each request read ``albums`` by; None for a request for the whole table."""
+    wheres = [(r.get("variables") or {}).get("where") for r in reads]
+    return [None if w is None else sorted(w["id"]["_in"]) for w in wheres]
+
+
+def _model_stamp(srv) -> dict:
+    """The ``model`` stamp the server's runtime was loaded at and the one its control plane
+    holds (REQ-1914)."""
+    resp = httpx.get(f"{srv.base_url}/health", timeout=30)
+    assert resp.status_code == 200, resp.text
+    return resp.json()["config"]["model"]
+
+
 def test_the_rows_named_by_key_are_fetched_in_one_request_and_kept_for_the_ttl(server, remote):
-    registered = _register(server, "hasura", "albums", row_materialize=True, name="title")
+    registered = _register(server, "hasura", "albums", row_materialize=False, name="title")
     assert registered["success"], registered
+    # The registration's build wrote nothing to the model: the runtime is loaded at the stamp the
+    # control plane holds, so no reload moves it between the reads below.
+    stamp = _model_stamp(server)
+    assert stamp["loaded"] == stamp["stored"], stamp
     remote.reads.clear()  # registration offers the table to the remote once
 
     sql = "SELECT id, title FROM albums WHERE id IN (1, 3) ORDER BY id"
@@ -197,21 +217,33 @@ def test_the_rows_named_by_key_are_fetched_in_one_request_and_kept_for_the_ttl(s
     assert first == [{"id": 1, "title": "Let It Be"}, {"id": 3, "title": "Revolver"}], (
         f"remote reads: {remote.reads}\n{server.dump_stderr_debug()[-6000:]}"
     )
-    (fetch,) = remote.reads  # one request, for exactly the keys named
-    assert sorted(fetch["variables"]["where"]["id"]["_in"]) == [1, 3]
+    # one request, for exactly the keys named
+    assert _keyed(remote.reads) == [[1, 3]], f"remote reads: {remote.reads}"
 
     assert _sql(server, sql) == first
-    assert len(remote.reads) == 1, "a read within the table's TTL asked the remote again"
+    assert len(remote.reads) == 1, (
+        f"a read within the table's TTL asked the remote again: {remote.reads}"
+    )
+    assert _model_stamp(server) == stamp, "a read moved the model stamp"
 
-    # The same rows, from the whole table landed: the table updated to be read whole.
-    whole = _register(server, "hasura", "albums", row_materialize=False, name="title")
-    assert whole["success"], whole
+    # The table registered again (row_materialize still unset): a read of other keys is one
+    # request for exactly those keys, never a read of the whole table.
+    again = _register(server, "hasura", "albums", row_materialize=False, name="title")
+    assert again["success"], again
     remote.reads.clear()
-    assert _sql(server, sql) == first
-    # The registration's landing reconcile and the read may each land the table: every request is
-    # for the whole table, none for keys.
-    assert remote.reads, "the whole table was never read from the remote"
-    assert all("where" not in (r.get("variables") or {}) for r in remote.reads), remote.reads
+    other = _sql(server, "SELECT id, title FROM albums WHERE id = 2")
+    assert other == [{"id": 2, "title": "Abbey Road"}]
+    assert _keyed(remote.reads) == [[2]], f"remote reads: {remote.reads}"
+
+
+def test_row_materialize_on_a_table_of_the_attached_source_is_refused_with_that_reason(server):
+    refused = _register(server, "hasura", "albums", row_materialize=True, name="title")
+    assert refused["success"] is False, refused
+    assert refused["code"] == "schema.row_materialize_attached", refused
+    assert refused["message"] == (
+        "albums: row_materialize is ignored for a code source the engine attaches: the engine "
+        "reads source 'hasura' live through its code host"
+    )
 
 
 def test_a_table_its_remote_cannot_fetch_by_key_is_refused_by_name(server):

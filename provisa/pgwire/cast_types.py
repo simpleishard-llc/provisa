@@ -34,7 +34,9 @@ from buenavista.core import BVType
 from provisa.core.ir_types import interval_parts, interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.federation.duckdb_pg_xml import xml_out
-from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.pgcatalog_core.pg17 import TYPES
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
+from provisa.transpiler.node_names import pg_type_name
 from provisa.transpiler.pg_forms_json import jsonb_out
 from provisa.transpiler.pg_held_types import HELD_AS
 from provisa.transpiler.pg_type_literals import interval_text
@@ -137,7 +139,7 @@ def _cast_type(data_type: Any) -> CastType | None:  # noqa: PLR0911 -- one retur
     if isinstance(data_type, exp.ObjectIdentifier) and data_type.name.lower() == "oid":
         integers = frozenset({BVType.SMALLINT, BVType.INTEGER, BVType.BIGINT, BVType.OID})
         return CastType(26, -1, BVType.OID, integers)
-    return _HELD_AS_TEXT.get(data_type.sql(dialect="postgres").lower())
+    return _HELD_AS_TEXT.get(pg_type_name(data_type, sized=True))
 
 
 def _to_decimal(value: Any) -> Any:
@@ -505,7 +507,7 @@ _CALLED_INTERVAL = CastType(
 
 def _row_type(name: str) -> CastType | None:
     """A relation's composite type, which a populate function returns; held as its text."""
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
 
     for oid, (_, typname, _, typtype, *_) in TYPES.items():
         if typname == name and typtype == "c":
@@ -636,24 +638,18 @@ def _xmltable_columns(tree: Any) -> dict[str, CastType | None]:
     return {column.name: _xmltable_column(column) for column in table.this.args["columns"]}
 
 
-@functools.lru_cache(maxsize=4096)
-def result_casts(sql: str) -> tuple[CastType | None, ...] | None:
-    """For each result column of ``sql`` (a single SELECT), the type its root cast gives it, or
-    None for a column that is not such a cast; None for a statement that is not a single SELECT
-    or that does not parse as PostgreSQL."""
-    import sqlglot
+def tree_casts(tree: Any, said: str) -> tuple[CastType | None, ...] | None:  # REQ-913
+    """For each result column of the statement ``tree`` (``said`` its text; a single SELECT), the
+    type its root cast gives it, or None for a column that is not such a cast; None for a
+    statement that is not a single SELECT."""
     import sqlglot.expressions as exp
-    from sqlglot.errors import ParseError
 
     from provisa.transpiler.pg_money import names_money, statement_columns
 
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
-        return None  # not PostgreSQL's grammar: the engine's own types describe it
     if not isinstance(tree, exp.Select):
         return None
-    columns = statement_columns(tree) if names_money(sql) else None
+    # REQ-913: walk-test, decides only whether the money columns are walked
+    columns = statement_columns(tree) if names_money(said) else None
     out: list[CastType | None] = []
     xmltable = _xmltable_columns(tree) or _jsonb_columns(tree)
     for select in tree.selects:
@@ -665,21 +661,37 @@ def result_casts(sql: str) -> tuple[CastType | None, ...] | None:
     return tuple(out)
 
 
-@functools.lru_cache(maxsize=4096)
-def declared_casts(sql: str) -> tuple[CastType | None, ...] | None:  # REQ-2167
-    """``result_casts``, with a root cast it leaves to the engine's own type given the type it
-    declares: a result column whose rows hold NULL alone on an engine that types no column has no
-    engine type to describe it, and is described as the statement declares it."""
-    import sqlglot
+@kept_per_text
+def statement_casts(statement: ClientStatement) -> tuple[CastType | None, ...] | None:  # REQ-913
+    """:func:`tree_casts` of the client's statement, read on its one tree and kept per text: every
+    Describe and Execute of a statement asks, a repeat answered from the response cache included
+    (REQ-1897), and only the first reads the tree. A text sqlglot cannot tokenize raises its
+    error; one PostgreSQL's grammar (as sqlglot reads it) does not hold has none, and the engine's
+    own types describe it."""
+    from sqlglot.errors import TokenError
+
+    error = statement.error()
+    if isinstance(error, TokenError):
+        raise error
+    tree = statement.tree()
+    return None if tree is None else tree_casts(tree, statement.text)
+
+
+@kept_per_text
+def declared_casts(statement: ClientStatement) -> tuple[CastType | None, ...] | None:  # REQ-2167
+    """:func:`statement_casts`, with a root cast it leaves to the engine's own type given the type
+    it declares: a result column whose rows hold NULL alone on an engine that types no column has
+    no engine type to describe it, and is described as the statement declares it. Read on the
+    statement's one tree, kept per text (REQ-913)."""
     import sqlglot.expressions as exp
 
     from provisa.pgwire.function_types import argument_type
 
-    casts = result_casts(sql)
+    casts = statement_casts(statement)
     if casts is None or None not in casts:
         return casts
-    tree = sqlglot.parse_one(sql, read="postgres")
-    assert isinstance(tree, exp.Select)  # result_casts answered: a single SELECT
+    tree = statement.required()
+    assert isinstance(tree, exp.Select)  # statement_casts answered: a single SELECT
     selects = tree.selects
     if len(selects) != len(casts):
         return casts  # a star's columns: only the engine knows them

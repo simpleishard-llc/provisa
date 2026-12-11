@@ -12,6 +12,7 @@ import types
 
 import pytest
 
+from provisa.transpiler.bind_style import PYFORMAT
 from provisa.vector.capability import detect_vector_capability
 from provisa.vector.providers import (
     EmbeddingError,
@@ -69,7 +70,11 @@ class TestProviders:
     async def test_get_provider_resolves_three_backends(self):
         from provisa.vector.providers import (
             HuggingFaceLocalProvider,
+        )
+        from provisa.vector.providers import (
             OllamaProvider as _Ol,
+        )
+        from provisa.vector.providers import (
             OpenAICompatibleProvider as _Oa,
         )
 
@@ -235,8 +240,9 @@ class TestProviders:
                 captured["headers"] = headers
                 return _Resp()
 
-        import httpx
         from contextlib import asynccontextmanager
+
+        import httpx
 
         @asynccontextmanager
         async def fake_bound_to_request_org():
@@ -293,12 +299,14 @@ class TestProviders:
 class _Driver:
     """A connected direct driver whose probe answers ``rows``."""
 
+    bind_style = PYFORMAT  # psycopg's (PostgreSQLDriver.bind_style)
+
     def __init__(self, rows):
         self.rows = rows
         self.asked: list[str] = []
 
-    async def execute(self, sql, params=None):
-        self.asked.append(sql)
+    async def execute(self, statement):
+        self.asked.append(statement.text)
         return types.SimpleNamespace(rows=self.rows)
 
 
@@ -512,6 +520,7 @@ class TestCapabilityIsDetectedWhenASourceConnects:  # REQ-422
         class _Fake:
             names_own_destination = False  # REQ-2191: the DirectDriver default
             dialect = None  # REQ-2191: the type names its dialect
+            bind_style = PYFORMAT  # the probe is written for psycopg's binding
 
             def __init__(self, rows):
                 self.rows = rows

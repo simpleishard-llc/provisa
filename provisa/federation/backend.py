@@ -29,8 +29,12 @@ import logging
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
+from provisa.transpiler.bind_style import DIALECT, BindStyle, BoundStatement
+
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator, Sequence
+
+    import sqlglot.expressions as exp
 
     from provisa.executor.result import QueryResult, ResultStream
     from provisa.executor.session import EngineSession, StoreBrokerSession
@@ -90,7 +94,7 @@ class EngineBackend:
     def unreconciled(self) -> dict[tuple[str, str], BaseException]:
         """(source_id, table_name) -> why its replica could not be reconciled (REQ-826). A read
         that names such a table is refused where its tables are addressed
-        (``replica_address.address_replicas``) — per table: a sibling table of the same source
+        (``replica_address.addressed_replicas``) — per table: a sibling table of the same source
         is read as usual."""
         return self._unreconciled
 
@@ -116,34 +120,76 @@ class EngineBackend:
             )
         return dialect
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
-        """Transpile governed PostgreSQL-dialect SQL to the engine's physical dialect. Native
-        engines use the plain SQLGlot transpile to their dialect; the Trino backend overrides with
-        its dialect-specific rewrite pipeline. Callers reach this through the seam so they never
-        hardcode a specific engine's dialect. ``generated``: see ``transpiler.transpile``."""
-        from provisa.transpiler.transpile import transpile
+    def statement(self, pg_sql: str) -> exp.Expr:
+        """``pg_sql``, governed PostgreSQL-dialect SQL, as the tree :meth:`lower_physical` lowers
+        (REQ-913): read as PostgreSQL. An engine whose lowering reads some call as its own form
+        reads it so here (DuckDB's)."""
+        import sqlglot
 
-        return transpile(pg_sql, self.dialect, generated=generated, engine_kind=self.engine_kind)
+        # REQ-913: client-statement -- the statement as a caller of the engine seam holds it,
+        # read once where it enters; every step after this reads and writes the tree.
+        return sqlglot.parse_one(pg_sql, read="postgres")
 
-    def transpile_typed(self, pg_sql: str, column_types: Any, *, generated: bool) -> str:
-        """``transpile_physical`` for an engine whose dialect writes a construct by its operands'
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """Governed PostgreSQL-dialect SQL lowered to the engine's physical tree, ready for the one
+        render (:meth:`render_physical`). Native engines take the plain lowering to their dialect;
+        the Trino backend its own pipeline, headed by its routines' writer node. A tree ``pg``
+        (:meth:`statement`) is this call's and is changed in place. ``generated``: see
+        ``transpiler.transpile``."""
+        from provisa.transpiler.transpile import lowered
+
+        return lowered(pg, self.dialect, generated=generated, engine_kind=self.engine_kind)
+
+    def lower_typed(self, pg: str | exp.Expr, column_types: Any, *, generated: bool) -> exp.Expr:
+        """:meth:`lower_physical` for an engine whose dialect writes a construct by its operands'
         types (``typed_columns.TYPED_DIALECTS``: Db2, SAP HANA), handed the registered
-        ``column_types`` of the tables ``pg_sql`` reads (REQ-2236)."""
-        from provisa.transpiler.transpile import transpile
+        ``column_types`` of the tables ``pg`` reads (REQ-2236)."""
+        from provisa.transpiler.transpile import lowered
 
-        return transpile(
-            pg_sql,
+        return lowered(
+            pg,
             self.dialect,
             column_types=column_types,
             generated=generated,
             engine_kind=self.engine_kind,
         )
 
-    def exact_reads(self, state: Any, physical_sql: str) -> str:
-        """``physical_sql`` with each read an engine would round at its source made exact there
-        (REQ-2167). An engine whose reads keep a source's values as they are changes nothing."""
+    def render_physical(self, tree: exp.Expr) -> str:
+        """The engine's physical tree written in its dialect: the one render (REQ-913)."""
+        from provisa.transpiler.transpile import written
+
+        return written(tree, self.dialect)
+
+    #: How the engine's driver takes a statement's values (REQ-913): a native runtime binds each
+    #: parameter as its dialect writes it, the values a list.
+    bind_style: BindStyle = DIALECT
+
+    def bound_physical(
+        self,
+        tree: exp.Expr,
+        values: Sequence[object],  # object-ok: the statement's bound values
+        *,
+        wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    ) -> BoundStatement:
+        """The engine's physical tree written for its driver with ``values`` (``$1`` first), in
+        the engine's :attr:`bind_style`, ``wrap`` (a ``bind_style`` tree wrapper) applied first:
+        the one render with values (REQ-913). ``tree`` is not changed."""
+        from provisa.transpiler.transpile import Lowered
+
+        return Lowered(tree, self.dialect).bound(self.bind_style, values, wrap=wrap)
+
+    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
+        """:meth:`lower_physical`, rendered: for a statement no read routes (an ops view written
+        by hand). Callers reach the engine through ``EngineRuntime.transpile_physical``, which
+        addresses what a statement reads first."""
+        return self.render_physical(self.lower_physical(pg_sql, generated=generated))
+
+    def exact_reads(self, state: Any, physical: exp.Expr) -> exp.Expr:
+        """The physical tree with each read an engine would round at its source made exact there
+        (REQ-2167), changed in place. An engine whose reads keep a source's values as they are
+        changes nothing."""
         del state
-        return physical_sql
+        return physical
 
     @property
     def has_otel_catalog(self) -> bool:
@@ -210,11 +256,14 @@ class EngineBackend:
         schema_name: str,
         table_name: str,
         region: str | None = None,
+        for_region: str | None = None,
     ) -> ReplicaAddress:
         """Where the replica of a source table is written in this engine's store (REQ-1912): the
         replicas schema of the org and environment being served, under the one replica name. The
         same on every engine — no engine places a replica at its table's registered address.
-        ``region`` names another region's replica: where that region wrote it (REQ-1922)."""
+        ``region`` names another region's replica: where that region wrote it (REQ-1922).
+        ``for_region`` names the calling region whose replica of a homed table it is, in the home
+        region's store (REQ-1921)."""
         from provisa.federation.replica_address import active_org_id, replica_address
 
         return replica_address(
@@ -223,6 +272,7 @@ class EngineBackend:
             schema_name=schema_name,
             table_name=table_name,
             region=region,
+            for_region=for_region,
         )
 
     def export_view_address(
@@ -694,12 +744,16 @@ class EngineBackend:
         return True
 
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
-        """Run the statement with its bound values (``params``) and have the engine write the
-        result to the results object store: ``{s3_prefix, row_count}`` (REQ-1194). An engine
-        declares the formats it writes in ``result_formats``; one that declares none has no
-        such write."""
+        """Run the physical statement with its bound values and have the engine write the result
+        to the results object store: ``{s3_prefix, row_count}`` (REQ-1194). The statement is
+        written around its tree at execute time (REQ-913). An engine declares the formats it
+        writes in ``result_formats``; one that declares none has no such write."""
         raise NotImplementedError(
             f"engine {self.engine.name!r} does not write results to an object store"
         )
@@ -710,9 +764,9 @@ class EngineBackend:
     local_result_formats: frozenset[str] = frozenset()
 
     def write_result_file(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None, path: str
+        self, state: Any, statement: BoundStatement, output_format: str, path: str
     ) -> int:
-        """Run the statement with its bound values and have the engine write the result to
+        """Run the statement (written with its values) and have the engine write the result to
         ``path``, a file in the org's folder on this host; the rows written (REQ-1195). An engine
         declares the formats it writes in ``local_result_formats``."""
         raise NotImplementedError(f"engine {self.engine.name!r} does not write result files")
@@ -980,8 +1034,7 @@ class EngineBackend:
     async def execute(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
         fresh: bool = False,
@@ -1005,8 +1058,7 @@ class EngineBackend:
     def execute_sync(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
     ) -> ResultStream:
@@ -1014,23 +1066,21 @@ class EngineBackend:
             f"live ENGINE-terminal execution for engine {self.engine.name!r} is not wired"
         )
 
-    def describe_sync(
-        self, state: Any, sql: str, params: list | None = None
-    ) -> ResultStream | None:
+    def describe_sync(self, state: Any, statement: BoundStatement) -> ResultStream | None:
         """Describe a statement's result shape without running it (REQ-589). ``None``: this
         engine has no describe-without-running (Trino, the Arrow warehouse engines — the pgwire
         Describe then runs the statement, as it did before)."""
-        del state, sql, params
+        del state, statement
         return None
 
     # -- engine-specific transports (Arrow) ------------------------------------
 
-    def execute_arrow(self, state: Any, sql: str, params: list | None = None):
+    def execute_arrow(self, state: Any, statement: BoundStatement):
         raise NotImplementedError(
             f"engine {self.engine.name!r} does not implement an Arrow transport"
         )
 
-    def execute_stream(self, state: Any, sql: str, params: list | None = None):
+    def execute_stream(self, state: Any, statement: BoundStatement):
         raise NotImplementedError(
             f"engine {self.engine.name!r} does not implement an Arrow stream transport"
         )
@@ -1065,27 +1115,23 @@ class TrinoBackend(EngineBackend):
 
         return frozenset(OPS_TABLES)
 
-    def transpile_physical(self, pg_sql: str, *, generated: bool) -> str:
+    def lower_physical(self, pg: str | exp.Expr, *, generated: bool) -> exp.Expr:
+        """Trino's physical tree, headed by the writer node that writes the routines it calls
+        ahead of it (``pg_forms_geometric.RoutinesHead``)."""
         from provisa.federation.trino_connectors import trino_utc_wall_columns
-        from provisa.transpiler.transpile import (
-            rewrite_instants_for_trino,
-            rewrite_prometheus_labels_for_trino,
-            transpile_to_trino,
-        )
+        from provisa.transpiler.pg_forms_geometric import RoutinesHead
+        from provisa.transpiler.transpile import trino_lowered
 
         from provisa.api.app import state
-        from provisa.transpiler.pg_forms_geometric import around
 
-        def rewritten(sql: str) -> str:
-            # REQ-2050: an instant Trino reads as a plain TIMESTAMP is an output at UTC with its zone.
-            sql = rewrite_instants_for_trino(sql, trino_utc_wall_columns(state))
-            label_columns = getattr(state, "prometheus_label_columns", None)
-            if label_columns:
-                sql = rewrite_prometheus_labels_for_trino(sql, label_columns)
-            return sql
-
-        # REQ-2171: a geometric form's routines are kept as written, ahead of the statement.
-        return around(transpile_to_trino(pg_sql, generated=generated), rewritten)
+        # REQ-2050: an instant Trino reads as a plain TIMESTAMP is an output at UTC with its zone.
+        tree = trino_lowered(
+            pg,
+            generated=generated,
+            utc_wall=trino_utc_wall_columns(state),
+            label_columns=getattr(state, "prometheus_label_columns", None),
+        )
+        return RoutinesHead(this=tree)
 
     def _store_catalog_named(self, state: Any, name: str, dsn: str) -> str:
         """Register (once per process) and return the catalog Trino reads the store ``dsn`` under
@@ -1147,7 +1193,7 @@ class TrinoBackend(EngineBackend):
             STATE,
             region_stores,
             store_catalog,
-            view_selects,
+            view_trees,
         )
 
         bound = region_stores(state)
@@ -1158,7 +1204,14 @@ class TrinoBackend(EngineBackend):
             self._store_catalog_named(
                 state, store_catalog(side, db), db.engine.url.render_as_string(hide_password=False)
             )
-        views = view_selects(model_schema, record, held, dialect="trino")
+        from provisa.federation.sql_nodes import create_schema, create_view, table as table_node
+
+        views = {
+            name: create_view(table_node(CATALOG, model_schema, name), select, replace=True).sql(
+                "trino"
+            )
+            for name, select in view_trees(model_schema, record, held).items()
+        }
         defined: set[tuple[str, frozenset]] = self.__dict__.setdefault("_region_ops_defined", set())
         key = (model_schema, frozenset(views.items()))
         if key in defined:
@@ -1169,13 +1222,12 @@ class TrinoBackend(EngineBackend):
                     f"no Trino terminal to define {CATALOG!r} on; the engine is not bound"
                 )
             cur = conn.cursor()
+            # REQ-913: writer, SQLGlot has no CREATE CATALOG node; CATALOG is a constant name.
+            define_catalog = "CREATE CATALOG IF NOT EXISTS " + CATALOG + " USING memory"
             for statement in (
-                f"CREATE CATALOG IF NOT EXISTS {CATALOG} USING memory",
-                f'CREATE SCHEMA IF NOT EXISTS "{CATALOG}"."{model_schema}"',
-                *(
-                    f'CREATE OR REPLACE VIEW "{CATALOG}"."{model_schema}"."{name}" AS {select}'
-                    for name, select in views.items()
-                ),
+                define_catalog,
+                create_schema(table_node(CATALOG, model_schema)).sql("trino"),
+                *views.values(),
             ):
                 cur.execute(statement)
                 cur.fetchall()
@@ -1427,8 +1479,35 @@ class TrinoBackend(EngineBackend):
 
     result_formats = frozenset({"parquet", "orc"})
 
+    def bound_physical(
+        self,
+        tree: exp.Expr,
+        values: Sequence[object],  # object-ok: the statement's bound values
+        *,
+        wrap: Callable[[exp.Expr], exp.Expr] | None = None,
+    ) -> BoundStatement:
+        """REQ-913: the statement as Trino runs it over Flight -- inside ``EXECUTE IMMEDIATE ...
+        USING`` with its values written as the Trino client's literals
+        (``trino_flight.render_param``), so none is sent beside it; a statement with no values is
+        written as itself."""
+        from provisa.executor.trino_flight import render_param
+        from provisa.transpiler.bind_style import execute_immediate, trino_execute_immediate
+        from provisa.transpiler.transpile import Lowered
+
+        inner = wrap
+
+        def immediate(t: exp.Expr) -> exp.Expr:
+            return execute_immediate(t if inner is None else inner(t))
+
+        style = trino_execute_immediate(render_param)
+        return Lowered(tree, self.dialect).bound(style, values, wrap=immediate)
+
     def ctas_redirect(
-        self, state: Any, physical_sql: str, output_format: str, params: list | None
+        self,
+        state: Any,
+        physical: exp.Expr,
+        output_format: str,
+        values: Sequence[object],  # object-ok: the statement's bound values
     ) -> dict:
         from provisa.executor import redirect, trino_write
 
@@ -1437,9 +1516,7 @@ class TrinoBackend(EngineBackend):
         # that order (neither is done at boot). Either failing raises to this redirect.
         redirect.ensure_results_bucket_sync(redirect.RedirectConfig.from_env())
         trino_write.ensure_results_schema(state.engine_conn)
-        return trino_write.execute_ctas_redirect(
-            state.engine_conn, physical_sql, output_format, params
-        )
+        return trino_write.execute_ctas_redirect(state.engine_conn, physical, output_format, values)
 
     # -- source lifecycle ------------------------------------------------------
 
@@ -1593,8 +1670,7 @@ class TrinoBackend(EngineBackend):
     async def execute(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
         fresh: bool = False,
@@ -1617,8 +1693,7 @@ class TrinoBackend(EngineBackend):
             carrying_zone(
                 lambda: execute_trino_flight(
                     transport,
-                    sql,
-                    params,
+                    statement,
                     context=context,
                     span_attrs=span_attrs,
                     extra_table_attrs=extra_table_attrs,
@@ -1629,8 +1704,7 @@ class TrinoBackend(EngineBackend):
     def execute_sync(
         self,
         state: Any,
-        sql: str,
-        params: list | None = None,
+        statement: BoundStatement,
         *,
         session_hints: dict[str, str] | None = None,
     ) -> ResultStream:
@@ -1640,8 +1714,7 @@ class TrinoBackend(EngineBackend):
 
         return execute_trino_flight_sync(
             self._flight_transport(state),
-            sql,
-            params,
+            statement,
             context=self._flight_context(state, session_hints, None),
         )
 
@@ -1660,8 +1733,12 @@ class TrinoBackend(EngineBackend):
             raise RuntimeError(f"engine {self.engine.name!r} connection not available")
         hints = dict(session_hints or {})
         hints.setdefault("query_max_execution_time", f"{_trino_query_timeout()}s")
+        from provisa.federation.trino_lifecycle import statement_source
+
         return TrinoContext(
-            source=kwargs["source"],
+            # REQ-2284: the active org and its tier, per statement (the bound kwargs' source is the
+            # terminal's, the deployment org's on the shared engine).
+            source=statement_source(state),
             catalog=kwargs.get("catalog"),
             schema=kwargs.get("schema"),
             properties={**state.engine_session_hints, **hints},
@@ -1737,22 +1814,20 @@ class TrinoBackend(EngineBackend):
         state.flight_clients[shard] = (gen, client)
         return client
 
-    def execute_arrow(self, state: Any, sql: str, params: list | None = None):
+    def execute_arrow(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_arrow
 
         return execute_trino_flight_arrow(
             self._flight_transport(state),
-            sql,
-            params,
+            statement,
             context=self._flight_context(state, None, None),
         )
 
-    def execute_stream(self, state: Any, sql: str, params: list | None = None):
+    def execute_stream(self, state: Any, statement: BoundStatement):
         from provisa.executor.trino_flight import execute_trino_flight_stream
 
         return execute_trino_flight_stream(
             self._flight_transport(state),
-            sql,
-            params,
+            statement,
             context=self._flight_context(state, None, None),
         )

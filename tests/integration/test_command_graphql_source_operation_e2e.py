@@ -41,6 +41,12 @@ _RUN = uuid.uuid4().hex[:8]
 _SOURCE = f"gql-cmd-{_RUN}"
 _DOMAIN = f"gql_cmd_{_RUN}"
 _URL = f"https://gql-cmd-{_RUN}.example.com/graphql"
+# Command names are org-wide (the default config's parameterized table animal_breed is already a
+# function of that name), and a source operation's read is named by the source's name for the
+# operation (REQ-1986, ONE FIELD): so the remote names its operations for the run.
+_BREEDS_OP = f"animal_breeds_{_RUN}"
+_BREED_CMD = f"animal_breed_{_RUN}"
+_KEEPER_CMD = f"keeper_{_RUN}"
 
 
 @strawberry.type
@@ -60,15 +66,15 @@ _BREEDS = [Breed(name="beagle", species="dog"), Breed(name="tabby", species="cat
 
 @strawberry.type
 class Query:
-    @strawberry.field(description="Every breed")
+    @strawberry.field(name=_BREEDS_OP, description="Every breed")
     def animal_breeds(self) -> list[Breed]:
         return _BREEDS
 
-    @strawberry.field(description="Care requirements for one breed")
+    @strawberry.field(name=_BREED_CMD, description="Care requirements for one breed")
     def animal_breed(self, name: str) -> Optional[Breed]:
         return next((b for b in _BREEDS if b.name == name), None)
 
-    @strawberry.field(description="One keeper")
+    @strawberry.field(name=_KEEPER_CMD, description="One keeper")
     def keeper(self, id: int) -> Optional[Keeper]:
         return Keeper(id=id, name=f"keeper {id}")
 
@@ -108,7 +114,7 @@ async def client():
                 assert resp.status_code == 200, resp.text
                 yield c
                 # A derived table goes with its function (REQ-1986): the commands first.
-                for name in (f"keeper_{_RUN}", f"breed2_{_RUN}"):
+                for name in (_KEEPER_CMD, _BREED_CMD):
                     gone = await c.delete(f"/admin/actions/functions/{name}")
                     assert gone.status_code == 200, gone.text
                 from tests.helpers import retire_tables_of_source
@@ -149,21 +155,19 @@ async def test_the_form_offers_the_read_it_saves(client):
     )
     assert resp.status_code == 200, resp.text
     names = {f["name"] for f in resp.json()["data"]["availableFunctions"]}
-    assert {"animal_breed", "keeper"} <= names
+    assert {_BREED_CMD, _KEEPER_CMD} <= names
 
 
 async def test_a_read_whose_plain_list_is_unregistered_is_refused_by_name(client):
-    resp = await client.post(
-        "/admin/actions/functions", json=_form(f"breed_{_RUN}", "animal_breed")
-    )
+    resp = await client.post("/admin/actions/functions", json=_form(_BREED_CMD, _BREED_CMD))
     assert resp.status_code == 422, resp.text
     assert resp.json()["code"] == "functions.plain_list_unregistered", resp.text
 
 
 async def test_a_read_with_no_plain_list_saves(client):
-    resp = await client.post("/admin/actions/functions", json=_form(f"keeper_{_RUN}", "keeper"))
+    resp = await client.post("/admin/actions/functions", json=_form(_KEEPER_CMD, _KEEPER_CMD))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": f"keeper_{_RUN}"}
+    assert resp.json() == {"success": True, "name": _KEEPER_CMD}
 
 
 async def test_a_read_whose_plain_list_is_registered_saves(client):
@@ -172,7 +176,7 @@ async def test_a_read_whose_plain_list_is_registered_saves(client):
         json={
             "query": f"""mutation {{ registerTable(input: {{
                 sourceId: "{_SOURCE}", domainId: "{_DOMAIN}", schemaName: "graphql",
-                tableName: "animal_breeds",
+                tableName: "{_BREEDS_OP}",
                 columns: [{{ name: "name", visibleTo: ["org_admin"] }},
                           {{ name: "species", visibleTo: ["org_admin"] }}]
             }}) {{ success message code }} }}"""
@@ -181,8 +185,6 @@ async def test_a_read_whose_plain_list_is_registered_saves(client):
     assert reg.status_code == 200, reg.text
     assert "errors" not in reg.json(), reg.text
     assert reg.json()["data"]["registerTable"]["success"], reg.text
-    resp = await client.post(
-        "/admin/actions/functions", json=_form(f"breed2_{_RUN}", "animal_breed")
-    )
+    resp = await client.post("/admin/actions/functions", json=_form(_BREED_CMD, _BREED_CMD))
     assert resp.status_code == 200, resp.text
-    assert resp.json() == {"success": True, "name": f"breed2_{_RUN}"}
+    assert resp.json() == {"success": True, "name": _BREED_CMD}

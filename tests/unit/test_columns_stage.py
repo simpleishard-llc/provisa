@@ -26,7 +26,7 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.codesource.columns_fold import fold
+from provisa.codesource.columns_fold import fold_tree
 from provisa.codesource.columns_stage import classify, holds, stage
 
 pytestmark = pytest.mark.unit
@@ -40,12 +40,31 @@ TRANSFORMS = {"enrich": ENRICH}
 STAND_IN = "length(note) AS score"  # what enrich(note) gives, as SQL
 
 
+def _tree(sql: str) -> sqlglot.exp.Expr:
+    """The governed statement ``sql`` as the pipeline hands it to the stage: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
+def fold(sql: str, transforms, admit):
+    """:func:`fold_tree` of the statement ``sql``, parsed here as it enters (REQ-913)."""
+    return fold_tree(_tree(sql), transforms, admit)
+
+
+def _pg(tree: sqlglot.exp.Expr) -> str:
+    return tree.sql(dialect="postgres")
+
+
 def _classified(sql: str, cte: str = "c", computed=frozenset({"score"})):
     return classify(sqlglot.parse_one(sql, read="postgres"), cte, set(computed))
 
 
+def _sql(nodes) -> tuple[str, ...]:
+    """Each node of the statement's tree as PostgreSQL writes it."""
+    return tuple(n.sql(dialect="postgres") for n in nodes)
+
+
 def _known(sql: str) -> dict[str, str]:
-    return {c.sql: c.known for c in _classified(sql).conditions}
+    return {c.node.sql(dialect="postgres"): c.known for c in _classified(sql).conditions}
 
 
 # -- classified before it is staged -----------------------------------------------------------------
@@ -54,8 +73,10 @@ def _known(sql: str) -> dict[str, str]:
 def test_a_condition_on_literals_is_known_in_advance():
     got = _classified("WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c WHERE c.id > 3")
     assert got.restricted == "filter"
-    assert [(c.sql, c.known) for c in got.conditions] == [("c.id > 3", "advance")]
-    assert got.pushed == ("c.id > 3",)
+    assert [(c.node.sql(dialect="postgres"), c.known) for c in got.conditions] == [
+        ("c.id > 3", "advance")
+    ]
+    assert _sql(got.pushed) == ("c.id > 3",)
 
 
 def test_a_bound_parameter_and_a_session_variable_are_known_in_advance():
@@ -71,10 +92,16 @@ def test_a_join_key_is_known_from_the_other_relation():
         "SELECT * FROM c JOIN orders AS o ON c.id = o.customer_id WHERE o.total > 100"
     )
     assert got.restricted == "join"
-    assert [(c.sql, c.known) for c in got.conditions] == [("c.id = o.customer_id", "join")]
+    assert [(c.node.sql(dialect="postgres"), c.known) for c in got.conditions] == [
+        ("c.id = o.customer_id", "join")
+    ]
     assert got.join is not None
-    assert (got.join.column, got.join.other, got.join.key) == ("id", "o", "o.customer_id")
-    assert got.join.conditions == ("o.total > 100",)
+    assert (got.join.column, got.join.other, got.join.key.sql(dialect="postgres")) == (
+        "id",
+        "o",
+        "o.customer_id",
+    )
+    assert _sql(got.join.conditions) == ("o.total > 100",)
 
 
 def test_an_exists_is_a_join_known_from_its_relation():
@@ -83,7 +110,7 @@ def test_an_exists_is_a_join_known_from_its_relation():
         "WHERE EXISTS (SELECT 1 FROM orders AS o WHERE o.customer_id = c.id AND o.total > 100)"
     )
     assert got.restricted == "join"
-    assert got.join is not None and got.join.conditions == ("o.total > 100",)
+    assert got.join is not None and _sql(got.join.conditions) == ("o.total > 100",)
 
 
 def test_a_condition_on_a_computed_column_is_known_only_after_the_transform():
@@ -92,7 +119,7 @@ def test_a_condition_on_a_computed_column_is_known_only_after_the_transform():
     )
     assert got.restricted == "filter"
     assert [c.known for c in got.conditions] == ["computed"]
-    assert got.pushed == ()
+    assert _sql(got.pushed) == ()
 
 
 def test_in_a_mixed_and_only_the_conjuncts_known_in_advance_are_pushed():
@@ -107,7 +134,7 @@ def test_in_a_mixed_and_only_the_conjuncts_known_in_advance_are_pushed():
         "SELECT * FROM c JOIN orders AS o ON c.id = o.customer_id "
         "WHERE c.region = 'EU' AND c.score > 5 AND o.total > 100"
     ) == {"c.id = o.customer_id": "join", "c.region = 'EU'": "advance", "c.score > 5": "computed"}
-    assert got.pushed == ("c.region = 'EU'",)
+    assert _sql(got.pushed) == ("c.region = 'EU'",)
 
 
 def test_a_cte_nothing_restricts_is_neither():
@@ -134,9 +161,9 @@ def test_no_rewrite_is_made_across_an_outer_join_an_aggregate_or_a_limit(outer):
 
 def test_a_statement_with_ctes_and_no_transform_is_left_untouched():
     sql = "WITH c AS (SELECT id FROM t) SELECT * FROM c WHERE c.id > 3"
-    assert not holds(sql, TRANSFORMS)
-    assert stage(sql, TRANSFORMS, lambda command, name: None) is None
-    assert fold(sql, TRANSFORMS, lambda command, name: None).sql == sql
+    assert not holds(_tree(sql), TRANSFORMS)
+    assert stage(_tree(sql), TRANSFORMS, lambda command, name: None) is None
+    assert _pg(fold(sql, TRANSFORMS, lambda command, name: None).tree) == sql
 
 
 @pytest.mark.parametrize(
@@ -151,7 +178,7 @@ def test_a_statement_with_ctes_and_no_transform_is_left_untouched():
 def test_a_call_anywhere_but_a_select_list_item_is_still_refused_by_name(sql):
     from provisa.codesource.columns import ColumnTransformRefused
 
-    assert not holds(sql, TRANSFORMS)
+    assert not holds(_tree(sql), TRANSFORMS)
     with pytest.raises(ColumnTransformRefused, match="enrich"):
         fold(sql, TRANSFORMS, lambda command, name: None)
 
@@ -159,7 +186,7 @@ def test_a_call_anywhere_but_a_select_list_item_is_still_refused_by_name(sql):
 def test_each_call_in_a_cte_is_admitted_as_the_command_it_is():
     admitted: list = []
     stage(
-        "WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c",
+        _tree("WITH c AS (SELECT id, enrich(note) FROM t) SELECT * FROM c"),
         TRANSFORMS,
         lambda command, name: admitted.append(name),
     )
@@ -186,18 +213,18 @@ def _as_sql(sql: str) -> str:
 
 def _staged_answer(db, sql: str) -> tuple[list, int]:
     """The statement's answer run staged, and how many rows the staged step enriched."""
-    staged = stage(sql, TRANSFORMS, lambda command, name: None)
+    staged = stage(_tree(sql), TRANSFORMS, lambda command, name: None)
     assert staged is not None
     enriched = 0
     for s in staged.stages:
-        body = s.body
-        if s.key_read is not None:
-            keys = [r[0] for r in db.execute(s.key_read).fetchall()]
+        body = s.body_tree
+        if s.key_read_tree is not None:
+            keys = [r[0] for r in db.execute(_pg(s.key_read_tree)).fetchall()]
             body = s.restricted(keys)
-        rows = db.execute(_as_sql(body)).fetchall()
+        rows = db.execute(_as_sql(_pg(body))).fetchall()
         enriched += len(rows)
-        db.execute(f"CREATE TEMP TABLE {s.table} AS {_as_sql(body)}")
-    return sorted(db.execute(staged.outer).fetchall()), enriched
+        db.execute(f"CREATE TEMP TABLE {s.table} AS {_as_sql(_pg(body))}")
+    return sorted(db.execute(_pg(staged.outer_tree)).fetchall()), enriched
 
 
 STATEMENTS = {
@@ -265,17 +292,20 @@ def test_staged_the_statement_answers_as_written_enriching_only_the_rows_it_can_
 # -- run by the pipeline --------------------------------------------------------------------------
 
 
-async def _staged_run(monkeypatch, governed_sql: str, answers, *, params=None, embed=False):
+async def _staged_run(
+    monkeypatch, governed_sql: str, answers, *, params=None, embed=False, parses=None
+):
     """``governed_sql`` run staged by the pipeline, its routing, execution and landing stood in for:
     ``answers(sql)`` answers each read. What each read was routed with, what was landed and
-    dropped, what was admitted, and the statement's answer."""
+    dropped, what was admitted, and the statement's answer. ``parses``, a list, collects each SQL
+    text parsed while the staged statement runs (REQ-913)."""
     import dataclasses
     from types import SimpleNamespace
 
     from provisa.compiler import temp_tables
     from provisa.pgwire import _pipeline
 
-    staged = stage(governed_sql, TRANSFORMS, lambda command, name: None)
+    staged = stage(_tree(governed_sql), TRANSFORMS, lambda command, name: None)
     assert staged is not None
     governed = SimpleNamespace(
         role_id="analyst",
@@ -321,14 +351,16 @@ async def _staged_run(monkeypatch, governed_sql: str, answers, *, params=None, e
     if embed:
         from provisa.vector import embed_fn
 
-        async def fold(sql, _registry, _provider):
-            folded = re.sub(r"embed\(c\.note\)", "c.note AS __e", sql, flags=re.IGNORECASE)
-            return SimpleNamespace(sql=folded, rows=[0])
+        async def fold_tree(tree, _registry, _provider):
+            for call in list(tree.find_all(sqlglot.exp.Anonymous)):
+                if call.name.lower() == "embed":
+                    call.replace(sqlglot.exp.alias_(call.expressions[0].copy(), "__e", copy=False))
+            return SimpleNamespace(tree=tree, rows=[0])
 
         async def registry(_state):
             return None
 
-        monkeypatch.setattr(embed_fn, "fold", fold)
+        monkeypatch.setattr(embed_fn, "fold_tree", fold_tree)
         monkeypatch.setattr(_pipeline, "vector_registry", registry)
     state = SimpleNamespace(
         column_transforms=TRANSFORMS,
@@ -337,6 +369,16 @@ async def _staged_run(monkeypatch, governed_sql: str, answers, *, params=None, e
         ),
     )
     plan = _pipeline._staged_plan(governed, staged, params=params, as_of=None, audit=None)
+    if parses is not None:
+        from sqlglot.parser import Parser
+
+        parse = Parser.parse
+
+        def counted(self, raw_tokens, sql=None):
+            parses.append(sql)
+            return parse(self, raw_tokens, sql)
+
+        monkeypatch.setattr(Parser, "parse", counted)
     token = temp_tables.bind(temp_tables.TempSession())
     try:
         out.answer = await _pipeline._run_staged(plan, state)
@@ -385,6 +427,20 @@ async def test_each_step_is_a_read_of_the_governed_statement_run_in_order(monkey
     assert run.admitted == [("analyst", "enrich")]
     assert [n for n, _, _ in run.landed] == run.dropped == [step.table]
     assert run.answer.rows == [(7, 3)]
+
+
+@pytest.mark.asyncio
+async def test_each_read_is_handed_on_as_a_tree_and_nothing_is_parsed_again(monkeypatch):
+    """REQ-913: the staged statement's trees are folded, renumbered and routed as trees; no read
+    is written as text and parsed again, and the staged statement is not changed by a run."""
+    parses: list = []
+    run = await _staged_run(monkeypatch, JOINED, _joined_answers([7, 9]), parses=parses)
+    assert parses == []
+    assert all(isinstance(r.tree, sqlglot.exp.Select) for r in run.reads)
+    assert all(r.governed_semantic == _pg(r.tree) for r in run.reads)
+    (step,) = run.staged.stages
+    assert "enrich" in _pg(step.body_tree).lower()  # each read folds a copy
+    assert "enrich" not in _pg(run.staged.outer_tree).lower()
 
 
 @pytest.mark.asyncio
@@ -441,7 +497,7 @@ async def test_an_embed_call_is_folded_with_the_read_it_is_in(monkeypatch):
 def test_an_insert_whose_cte_holds_a_transform_is_refused_saying_so(sql):
     from provisa.codesource.columns import ColumnTransformRefused
 
-    assert stage(sql, TRANSFORMS, lambda command, name: None) is None
+    assert stage(_tree(sql), TRANSFORMS, lambda command, name: None) is None
     with pytest.raises(ColumnTransformRefused, match="INSERT ... SELECT") as refused:
         fold(sql, TRANSFORMS, lambda command, name: None)
     assert "common table expression" in str(refused.value)
@@ -450,12 +506,13 @@ def test_an_insert_whose_cte_holds_a_transform_is_refused_saying_so(sql):
 def test_each_read_is_given_only_the_parameters_it_uses_renumbered():
     from provisa.codesource.columns_stage import own_params
 
-    sql, given = own_params(
-        "SELECT id FROM t WHERE region = $3 AND id > $1 OR id = $3", ["a", "b", "c"]
-    )
-    assert sql == "SELECT id FROM t WHERE region = $2 AND id > $1 OR id = $2"
+    tree = _tree("SELECT id FROM t WHERE region = $3 AND id > $1 OR id = $3")
+    out, given = own_params(tree, ["a", "b", "c"])
+    assert out is tree  # REQ-913: renumbered in place, never written as text
+    assert _pg(out) == "SELECT id FROM t WHERE region = $2 AND id > $1 OR id = $2"
     assert given == ["a", "c"]
-    assert own_params("SELECT id FROM t", ["a"]) == ("SELECT id FROM t", [])
+    plain = _tree("SELECT id FROM t")
+    assert own_params(plain, ["a"]) == (plain, [])
 
 
 # -- a stage's columns, typed from the model -------------------------------------------------------
@@ -468,7 +525,7 @@ TYPES = {
 def _typed(sql: str, landed=None):
     from provisa.codesource.columns_stage import stage_columns
 
-    return stage_columns(sql, lambda ref: {**TYPES, **(landed or {})}.get(ref), TRANSFORMS)
+    return stage_columns(_tree(sql), lambda ref: {**TYPES, **(landed or {})}.get(ref), TRANSFORMS)
 
 
 def test_a_stages_inputs_are_typed_by_their_table_and_its_outputs_by_the_transform():

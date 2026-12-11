@@ -25,6 +25,7 @@ from types import SimpleNamespace
 import pytest
 
 from provisa.core.models import SourceType
+from tests.bound_statements import pg  # noqa: E402
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_warehouse]
 
@@ -80,10 +81,10 @@ def test_the_pg_engine_reads_a_motherduck_table_pg_duckdb_synced(runtime):
     source = _motherduck("md-sample", "nyc", "taxi")
     runtime.attach_source(source)
     view = f'"{live_view_schema(source.catalog, source.schema_name)}"."taxi"'
-    rows = runtime.run_sync(f"SELECT count(*) FROM {view}").rows
+    rows = runtime.run_sync(pg(f"SELECT count(*) FROM {view}")).rows
     assert rows[0][0] > 0
     # pg_duckdb's sync created the table in the schema of its naming, where the attach found it
-    synced = runtime.run_sync("SELECT to_regclass('\"ddb$sample_data$nyc\".taxi') IS NOT NULL")
+    synced = runtime.run_sync(pg("SELECT to_regclass('\"ddb$sample_data$nyc\".taxi') IS NOT NULL"))
     assert synced.rows[0][0] is True
 
 
@@ -94,7 +95,7 @@ def test_another_table_of_the_database_is_read_on_the_same_sign_in(runtime):
     movies = _motherduck("md-movies", "kaggle", "movies")
     runtime.attach_source(movies)
     view = f'"{live_view_schema(movies.catalog, movies.schema_name)}"."movies"'
-    rows = runtime.run_sync(f"SELECT count(*) FROM {view}").rows
+    rows = runtime.run_sync(pg(f"SELECT count(*) FROM {view}")).rows
     assert rows[0][0] > 0
 
 

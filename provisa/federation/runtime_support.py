@@ -529,10 +529,10 @@ async def run_async(
     return await loop.run_in_executor(None, carrying_zone(lambda: run_sync(sql, params)))
 
 
-async def run_async_materialized(
-    run_sync: Callable[[str, list | None], ResultStream],
+async def run_async_materialized[P: (list, dict[str, object])](
+    run_sync: Callable[[str, P | None], ResultStream],
     sql: str,
-    params: list | None = None,
+    params: P | None = None,
 ) -> QueryResult:
     """Async entry for a runtime whose ``run_sync`` STREAMS (Snowflake/Databricks/BigQuery/ClickHouse/
     MSSQL, built on ``stream_rows_from_arrow``). Drains the stream to a full ``QueryResult`` ON THE

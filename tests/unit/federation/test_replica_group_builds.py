@@ -45,6 +45,7 @@ def _table(name):
         landing_filter=None,
         live=None,
         row_materialize=False,
+        cache_ttl=None,
         columns=[_col("id", "bigint", pk=True), _col("name", "text")],
     )
 

@@ -20,6 +20,7 @@ separate objects, and the state of a table whose replica could not be reconciled
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import sqlite3
 from types import SimpleNamespace
 
@@ -224,7 +225,7 @@ async def test_duckdb_reads_a_table_live_at_its_name_and_its_replica_at_its_addr
     replica = f'mat_store."{_REPLICA[0]}"."{_REPLICA[1]}"'
 
     async def _rows(relation: str) -> int:
-        return (await runtime.run(f"SELECT COUNT(*) FROM {relation}")).rows[0][0]
+        return (await runtime.run(duck(f"SELECT COUNT(*) FROM {relation}"))).rows[0][0]
 
     runtime.attach_source(source)
     assert await _rows(physical) == 5  # live
@@ -251,11 +252,8 @@ async def test_a_table_whose_replica_cannot_be_reconciled_is_not_read(monkeypatc
     from provisa.federation import replica_routing
     from provisa.federation.engine import build_engine
     from provisa.federation.native_backend import NativeEngineBackend
-    from provisa.federation.replica_address import (
-        ReplicaRoute,
-        ReplicaRoutes,
-        address_replicas,
-    )
+    from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+    from tests.helpers import addressed_sql as address_replicas
 
     refused = ReplicaTargetError(
         '"org_acme_replicas"."src__public__orders"', "foreign table", "reconcile the replica at"

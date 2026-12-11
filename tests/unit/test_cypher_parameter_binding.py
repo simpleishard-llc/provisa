@@ -30,7 +30,7 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from provisa.compiler.nf_extractor import bind_parameters
+from tests.sql_text import bind_parameters
 from provisa.core.parameter_binding import (
     ParameterBindingRefused,
     ParameterByEqualityOnly,
@@ -171,6 +171,8 @@ def _write_map() -> CypherLabelMap:
             type_name="adoptions",
             source_columns=("owner_id",),
             target_columns=("pet_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             attributes={"since": "since"},
         ),
     )
@@ -196,8 +198,8 @@ class _Surface:
         self.calls.append(cypher)
         return ["_id"], [["1"]]
 
-    async def write(self, sql: str, bound: list):
-        self.calls.append(sql)
+    async def write(self, statement, bound: list):
+        self.calls.append(statement.sql(dialect="postgres"))
         return [], [], 1
 
 

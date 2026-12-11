@@ -24,8 +24,9 @@ from __future__ import annotations
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from tests.sql_text import validate_sql
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 
 _ROLE = {"id": "teller", "capabilities": [], "domain_access": ["*"]}

@@ -28,6 +28,14 @@ from __future__ import annotations
 # The request-deadline clock a test moves itself (tests/deadline_clock.py).
 from tests.deadline_clock import deadline_clock  # noqa: F401
 
+# The one way a test launches the process in a region (tests/region_launch.py).
+from tests.region_launch import region_launch  # noqa: F401
+
+# The one launch guard and the one process-mode guard, shared with the integration lane
+# (tests/region_launch.py). The launch guard is imported first so it is torn down last.
+from tests.region_launch import _no_test_leaves_the_launch_changed  # noqa: F401
+from tests.region_launch import _no_test_leaves_the_process_mode_changed  # noqa: F401
+
 
 import sys  # noqa: E402
 

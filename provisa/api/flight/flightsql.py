@@ -207,23 +207,41 @@ def read_prepared_handle(handle: bytes) -> tuple[str, pa.Table | None]:
 
 
 def bound_statements(query: str, parameters: pa.Table | None) -> list[str]:
-    """``query`` once per parameter row, its ``$N`` placeholders written as that row's SQL
-    literals, as pgwire writes a bound statement's before governing it; ``query`` itself when
-    nothing is bound."""
-    from provisa.compiler.params import substitute_positional_placeholders
-    from provisa.compiler.sql_literals import sql_literal
+    """``query`` once per parameter row, each ``$N`` parameter node of its tree written as that
+    row's PostgreSQL literal node, as pgwire binds a statement before governing it (REQ-913: a
+    ``$1`` inside a string literal or a comment is text); ``query`` itself when nothing is
+    bound. A parameter with no value in the row is refused by name."""
+    import sqlglot
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.params import ParametersDoNotFit
+    from provisa.compiler.sql_literals import literal_expr
 
     if parameters is None or parameters.num_columns == 0:
         return [query]
     names = parameters.column_names
-    return [
-        substitute_positional_placeholders(
-            query,
-            [row[name] for name in names],
-            lambda i, row=row: sql_literal(row[names[i - 1]], "postgres"),
-        )
-        for row in parameters.to_pylist()
-    ]
+    # REQ-913: client-statement -- the prepared statement as the client wrote it, read once.
+    tree = sqlglot.parse_one(query, read="postgres")
+
+    def written(row: dict[str, object]) -> str:
+        values = [row[name] for name in names]
+
+        def bind(node: exp.Expr) -> exp.Expr:
+            if not isinstance(node, exp.Parameter):
+                return node
+            number = node.this
+            if not (isinstance(number, exp.Literal) and number.is_int):
+                raise ParametersDoNotFit(f"parameter {node.sql(dialect='postgres')} has no number")
+            index = int(number.this)
+            if not 1 <= index <= len(values):
+                raise ParametersDoNotFit(
+                    f"placeholder ${index} has no value ({len(values)} value(s) were bound)"
+                )
+            return literal_expr(values[index - 1])
+
+        return tree.copy().transform(bind, copy=False).sql(dialect="postgres")
+
+    return [written(row) for row in parameters.to_pylist()]
 
 
 def bound_statement(query: str, parameters: pa.Table | None) -> str:
@@ -364,12 +382,13 @@ _PARAMETER_ARROW = {
 def parameter_schema(query: str) -> pa.Schema:
     """``query``'s parameters: one per ``$N`` placeholder, named for it and typed as pgwire's
     ParameterDescription types it."""
+    from provisa.pgwire.client_statement import ClientStatement
     from provisa.pgwire.parameters import placeholder_oids
 
     return pa.schema(
         [
             pa.field(f"${i}", _PARAMETER_ARROW[oid])
-            for i, oid in enumerate(placeholder_oids(query), 1)
+            for i, oid in enumerate(placeholder_oids(ClientStatement(query)), 1)
         ]
     )
 

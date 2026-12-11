@@ -27,10 +27,17 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read_sql
+from provisa.mv.bitemporal import BitemporalSpec, as_of_view_map, parse_as_of, view_read
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+from tests.sql_text import semantic_statement
+from tests.sql_text import unnarrowed_view_bodies
+
+
+def _read_sql(log: str, spec, as_of=None, dialect: str = "duckdb") -> str:
+    """The view read over ``log`` (a table reference), written for ``dialect``."""
+    return view_read(exp.to_table(log), spec, as_of).sql(dialect=dialect)
+
 
 pytestmark = pytest.mark.unit
 
@@ -38,7 +45,9 @@ LOG = '"mat_store"."org_default_mv_cache"."mv_bt_view"'
 DEFINITION = "SELECT id, business_date, amount FROM sales.orders"
 # REQ-2109: every bitemporal view's reads travel on its valid time.
 SPEC = BitemporalSpec(key=("id",), mode="delta", valid_column="business_date")
-CURRENT = view_read_sql(LOG, SPEC)
+LOG_TABLE = exp.to_table(LOG)
+# The view map's entry, as the schema build writes it (app_rebuild).
+CURRENT = _read_sql(LOG, SPEC, dialect="postgres")
 STATEMENT = "SELECT id, amount FROM bt_view"
 
 
@@ -60,7 +69,7 @@ def _state() -> SimpleNamespace:
     return SimpleNamespace(
         mv_registry=registry,
         source_catalogs={},  # the default org: its views lowered under __derived__
-        bitemporal_view_reads={"bt_view": (LOG, SPEC)},
+        bitemporal_view_reads={"bt_view": (LOG_TABLE, SPEC)},
         role_build_inputs={
             "withdrawn_tables": [],
         },  # no table is out of service
@@ -92,7 +101,7 @@ def test_a_current_read_keeps_the_views_reference_through_governance():
 def test_a_current_read_is_answered_from_the_logs_current_state_not_its_raw_rows():
     state = _state()
     bodies = unnarrowed_view_bodies(STATEMENT, {"bt_view": CURRENT}, state)
-    assert bodies == {"bt_view": CURRENT}
+    assert bodies == {"bt_view": view_read(LOG_TABLE, SPEC)}
     assert bodies["bt_view"] != f"SELECT * FROM {LOG}"  # the log's every version
 
 

@@ -47,7 +47,7 @@ from provisa.api.admin._dev_shared import detect_target
 from provisa.api.errors import ApiError
 from provisa.api.error_answer import error_answer
 from provisa.core import domain_policy
-from provisa.compiler.sql_rewrite import rewrite_semantic_to_physical
+from provisa.compiler.sql_rewrite import lowered_to_physical
 from provisa.compiler.sql_validator import GovernanceRefused
 from provisa.security.rights import Capability, InsufficientRightsError, check_capability
 from provisa.compiler.complexity import ComplexityLimitExceeded
@@ -307,12 +307,10 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
     """A JSON answer's rows (each a dict of its columns, a registered column written as its
     registered type), its columns and their types.
 
-    On a response-cache hit they are the bytes kept beside its entry (``orjson.Fragment`` each,
-    written as they are), or encoded once from the Arrow entry and kept (REQ-1867, ENCODED
+    On a response-cache hit they are the bytes kept beside its entry (``json_response.Fragment``
+    each, written as they are), or encoded once from the Arrow entry and kept (REQ-1867, ENCODED
     RESPONSES); otherwise the values, encoded with the response."""
-    import orjson
-
-    from provisa.api.json_response import dumps
+    from provisa.api.json_response import Fragment, dumps
     from provisa.cache import encoded
     from provisa.core.statement_warnings import raised
 
@@ -329,7 +327,7 @@ async def _json_answer(result, state) -> tuple[Any, Any, Any]:  # REQ-1867, REQ-
             encoded.warnings_since(raised_before),
         )
         await encoded.keep(state, entry, field, kept)
-    rows, columns, types = (orjson.Fragment(p) for p in kept.parts)
+    rows, columns, types = (Fragment(p) for p in kept.parts)
     return rows, columns, types
 
 
@@ -1170,8 +1168,9 @@ async def _run_sql_generation_loop(
                 last_error = checked_error
                 continue
         else:
-            normalized = rewrite_semantic_to_physical(last_sql, ctx)
-            violations = validate_sql(normalized, ctx, gov_ctx, role_obj, raw_tables)
+            # REQ-913: the statement's tree, lowered, is judged; it is never written back to text.
+            physical = lowered_to_physical(tree.copy(), ctx)
+            violations = validate_sql(physical, ctx, gov_ctx, role_obj, raw_tables)
             if violations:
                 last_error = "; ".join(f"[{v.code}] {v.message}" for v in violations)
                 continue
@@ -1287,10 +1286,15 @@ async def nl_to_sql_endpoint(  # REQ-354, REQ-355, REQ-356, REQ-357, REQ-358, RE
             error=str(last_error),
         )
 
+    from provisa.cypher.sql_to_cypher_helpers import UnresolvedRelationship
     from provisa.nl.runner import best_effort_cypher_for_sql
 
     assert last_sql is not None
-    cypher = best_effort_cypher_for_sql(last_sql, ctx, role_id, state)
+    try:
+        cypher = best_effort_cypher_for_sql(last_sql, ctx, role_id, state)
+    except UnresolvedRelationship as exc:
+        # REQ-464: a join no one relationship type resolves has no Cypher form; it says so by name.
+        return {"sql": last_sql, "cypher": None, "cypher_error": str(exc), "attempts": attempt}
 
     return {"sql": last_sql, "cypher": cypher, "attempts": attempt}
 
@@ -1357,9 +1361,10 @@ async def unified_query_endpoint(  # REQ-001, REQ-267, REQ-345
     x_provisa_stats: str | None = Header(None),
     x_provisa_trace: str | None = Header(None),  # REQ-1910: forwarded to the GraphQL endpoint
 ):
-    """Execute a GraphQL, SQL, or Cypher query; auto-detected from syntax.
+    """Execute a GraphQL, SQL, Cypher or SPARQL query; auto-detected from syntax.
 
-    Returns { columns, rows } for Cypher/SQL.
+    Returns { columns, rows } for Cypher/SQL, and for a SPARQL SELECT (REQ-2070) one row per
+    solution and one column per projected variable.
     Returns { data } for GraphQL (native format).
 
     The three targets are called as plain functions, so FastAPI resolves no parameter of theirs:
@@ -1371,6 +1376,11 @@ async def unified_query_endpoint(  # REQ-001, REQ-267, REQ-345
     role_id = _resolve_role_id(raw_request, x_provisa_role, request)
 
     target = detect_target(request.query)
+
+    if target == "sparql":  # REQ-2070
+        from provisa.api.rest.sparql_router import sparql_table
+
+        return await sparql_table(request.query, raw_request)
 
     if target == "cypher":
         from provisa.api.rest.cypher_router import CypherRequest, cypher_query

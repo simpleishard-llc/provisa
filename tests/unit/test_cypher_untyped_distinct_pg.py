@@ -34,7 +34,7 @@ from provisa.cypher.parser import parse_cypher
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap, JunctionMapping, NodeMapping, RelationshipMapping
 from provisa.gql.translator import cypher_to_sql
-from provisa.transpiler.transpile import rewrite_json_object_to_build_object, transpile
+from provisa.transpiler.transpile import transpile
 
 _LINKS = ("KIND_OF", "PART_OF", "RELATED_TO")
 _TABLE_IDS = {"Terms": 1, "Domains": 2, "TableColumns": 3}
@@ -71,6 +71,8 @@ def _junction(
         type_name=table.title(),
         source_columns=(src,),
         target_columns=(tgt,),
+        source_types=(("integer", "integer"),),
+        target_types=(("integer", "integer"),),
         type_column=type_column,
         type_value=rel_type if type_column else None,
         attributes={},
@@ -150,9 +152,7 @@ def _semantic(query: str) -> str:
 
 def _postgres(query: str) -> str:
     """The pg engine's form (PgBackend.transpile_physical)."""
-    return rewrite_json_object_to_build_object(
-        transpile(_semantic(query), "postgres", generated=True)
-    )
+    return transpile(_semantic(query), "postgres", generated=True, json_build_object=True)
 
 
 def _distinct_select(sql: str) -> exp.Select:

@@ -15,6 +15,6 @@
     "cycleFeedback": "(toegestaan: overschrijdt een gematerialiseerde grens)",
     "cycleError": "(geen materialisatiegrens: waarschijnlijk een ontwerpfout)",
     "emptyTitle": "Niets om te tonen",
-    "emptyBody": "Geen lineage gevonden. Volledige lineage omvat de geregistreerde views, en er is er nog geen gedefinieerd. Registreer een view (Afgeleid → Views) of analyseer hierboven een query om de lineage ervan te zien."
+    "emptyBody": "Geen lineage gevonden. Volledige lineage omvat de geregistreerde views, en er is er nog geen gedefinieerd. Registreer een view (Data → Views) of analyseer hierboven een query om de lineage ervan te zien."
   }
 }

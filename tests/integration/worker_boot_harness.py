@@ -44,6 +44,7 @@ from pathlib import Path
 import sqlalchemy as sa
 import yaml
 
+from tests import source_login
 from tests.integration.mcp_pin import pinned_roles, principal_env, seat_principal
 from provisa.core.port_lease import lease_ports
 
@@ -63,7 +64,7 @@ _TRANSPORTS = ("http", "pgwire", "flight", "grpc", "bolt", "mcp", "airport")
 FLIGHT_QUERY = "SELECT id, region FROM sales.orders"
 
 
-def _config(pg_host: str, pg_port: int, database: str, pg_user: str = "provisa") -> dict:
+def _config(pg_host: str, pg_port: int, database: str) -> dict:
     return {
         "sources": [
             {
@@ -72,8 +73,10 @@ def _config(pg_host: str, pg_port: int, database: str, pg_user: str = "provisa")
                 "host": pg_host,
                 "port": pg_port,
                 "database": database,
-                "username": pg_user,
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's
+                # (create_database opens the launch's database to it).
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         "domains": [{"id": "sales", "description": "boot harness"}],
@@ -180,9 +183,15 @@ class WorkerBoot:
         admin = sa.create_engine(self._admin_url, isolation_level="AUTOCOMMIT")
         with admin.connect() as conn:
             conn.execute(sa.text(f'CREATE DATABASE "{self.database}"'))
+            # REQ-2387: the launch's source signs in as the source login, not the control plane's.
+            conn.execute(
+                sa.text(f'GRANT CONNECT ON DATABASE "{self.database}" TO {source_login.USER}')
+            )
         admin.dispose()
         own = sa.create_engine(self.url, isolation_level="AUTOCOMMIT")
         with own.connect() as conn:
+            for statement in source_login.grant_statements("public"):
+                conn.execute(sa.text(statement))
             conn.execute(
                 sa.text("CREATE TABLE public.orders (id integer PRIMARY KEY, region text)")
             )
@@ -198,7 +207,7 @@ class WorkerBoot:
     def start(self) -> None:
         host, port, user, password = self._pg
         cfg_path = Path(self.data_dir) / "provisa.yaml"
-        config = {**_config(host, port, self.database, user), **self._extra_config}
+        config = {**_config(host, port, self.database), **self._extra_config}
         cfg_path.write_text(yaml.safe_dump(config))
         redirect = self._redirect_endpoint or f"http://127.0.0.1:{self._dead_port}"
         env = {

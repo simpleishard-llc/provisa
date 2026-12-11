@@ -54,11 +54,26 @@ that one process.
   ``sandbox.template_builds_at_once`` at a time, each by its own process, which this supervisor
   starts when its turn comes (provisa/sandbox_template_order.py).
 - **Idle.** A sandbox's process no request has asked for (``PUT /children/<org>``) for
-  ``sandbox.idle_ttl`` seconds is stopped; a template's is kept, a sandbox's open starts from it.
+  ``sandbox.idle_ttl`` seconds is stopped. A prepared template's process is stopped too (REQ-2006,
+  amended 2026-12-08) when no sandbox of its demo is open and no request has asked for it for the
+  same ``sandbox.idle_ttl``: each held ~0.9 GB and its control-database connections. A sandbox is
+  open from its template's open of it, which names its demo (``PUT /children/<org>?demo=<name>``),
+  until it is closed or reaped (``DELETE /children/<org>``); its process stopped idle keeps it
+  open. The process designated for the tier's once-only work and a template still being
+  prepared are kept. Opening a demo whose template's process is stopped starts it again, as any
+  child's first ``PUT`` does, before the template's process copies the sandbox: concurrent opens
+  wait on the one start, and one that fails to start is refused by name
+  (``sandbox.process_failed``).
 - **Once for the tier.** The work a single tier process did once -- reaping the sandboxes past
   their expiry or of an earlier release, and suspending the VM when the tier is idle -- runs once
   a minute in one process the supervisor designates (the first ready template's), given the
   supervisor's last use of any child (:class:`Housekeeping`); no other child runs it.
+- **Deployment boot.** At its start, before it serves or starts a child, it runs the tier's
+  deployment boot to its end in a process of its own (provisa/api/sandbox_tier_boot.py,
+  :meth:`Supervisor.boot_tier`): the default org's schema laid out, the built-in sources seeded,
+  the org registry view rebuilt, the configuration applied -- once for the tier. A child builds
+  its own org only and takes no boot lock (REQ-2006, amended 2026-12-08), so its start does not
+  grow with the number of children running.
 - **Settings.** It reads the operator's stored settings from the tier's control plane
   (:func:`bind_stored_settings`): ``sandbox.template_builds_at_once`` and ``sandbox.idle_ttl`` as
   set on the settings page. At its start, before it serves or starts a child, it brings the
@@ -67,7 +82,11 @@ that one process.
 - **Telemetry.** Each child keeps its trace records in a folder of its own, named by its org,
   under the tier's (``PROVISA_TELEMETRY_DIR``): every server compacts its telemetry folder, and
   servers sharing one compacted each other's files. A sandbox's folder goes with its sandbox
-  (``DELETE /children/<org>``); a process stopped idle keeps it.
+  (``DELETE /children/<org>``); a process stopped idle keeps it. Each housekeeping pass removes
+  every child's trace records of the days older than ``sandbox.telemetry_retention_days``, a
+  whole day's folder at a time (:meth:`Supervisor.prune_telemetry`): a template is never
+  discarded, and its records grew the sandbox VM's disk by some 200 MB a day each until it filled
+  (2026-12-05).
 - **Connector servers.** A child's pgwire servers -- a dev-mode code source's sidecar
   (provisa/codesource/pgwire_sidecar.py), a connector's Calcite server
   (provisa/federation/pgwire_replica.py) -- listen on ports of its own block: the deployment's
@@ -103,7 +122,7 @@ import shutil
 import socket
 import sys
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -113,7 +132,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 
 from provisa.core.org_ids import TEMPLATE_PREFIX, is_org_id, is_sandbox_tier_org, is_template_org
 from provisa.core.sandbox_pg_budget import BUDGET_ENV, CHILD_POOL_ENV, child_pool
@@ -210,6 +229,9 @@ class Child:
     queued: int = 0
     #: When its process was last started (monotonic seconds); None while it waits to start.
     started_at: float | None = None
+    #: How long its last start took, from its process's start to its ``/live`` answering, in
+    #: seconds; None until a start of it has been ready.
+    start_s: float | None = None
     #: Whether it holds one of the starts at once (:meth:`Supervisor._start_queued`).
     starting: bool = False
     #: Each start of its process: a start's readiness watch releases its own start only.
@@ -291,6 +313,9 @@ class Supervisor:
         self._started_at = clock()
         #: When any child was last asked for, or this supervisor started: wall-clock seconds.
         self._used_at = self._started_at
+        #: Each open sandbox's demo, as its template's open named it, until the sandbox is closed
+        #: or reaped (:meth:`discard`): its process stopped idle keeps it.
+        self._sandbox_demos: dict[str, str] = {}
 
     @property
     def key(self) -> str:
@@ -301,14 +326,16 @@ class Supervisor:
         """Each org with a child, ready or not, and its port."""
         return {org: c.port for org, c in self._children.items()}
 
-    def routes(self) -> dict[str, dict[str, int | None | bool]]:
-        """Each org with a child, its port, pid, readiness and whether it waits to start."""
+    def routes(self) -> dict[str, dict[str, int | float | None | bool]]:
+        """Each org with a child, its port, pid, readiness, whether it waits to start and how long
+        its last start took (``start_s``)."""
         return {
             org: {
                 "port": c.port,
                 "pid": c.pid,
                 "ready": c.ready.is_set(),
                 "queued": org in self._queue,
+                "start_s": c.start_s,
             }
             for org, c in self._children.items()
         }
@@ -359,18 +386,28 @@ class Supervisor:
             "queued": self.queue_place(org),
         }
 
-    async def ensure(self, org: str, *, background: bool = False) -> Child:
+    async def ensure(self, org: str, *, background: bool = False, demo: str | None = None) -> Child:
         """The ready child serving ``org``, started if it has none. ``background``: asked for by
         the templates' order, not by a request from outside the supervisor; such a child starts
-        after every other waiting to start, until a request asks for it."""
+        after every other waiting to start, until a request asks for it. ``demo``: the demo a
+        sandbox's template opens it from (the sandbox is open from now until :meth:`discard`);
+        given for a sandbox only."""
         if not is_sandbox_tier_org(org):
             raise SupervisorError(
                 400, "sandbox.not_sandbox_org", f"Org {org!r} is not served by the sandbox tier"
+            )
+        if demo is not None and is_template_org(org):
+            raise SupervisorError(
+                400,
+                "sandbox.demo_of_template",
+                f"Org {org!r} is a demo's template; only a sandbox is opened from a demo",
             )
         refused = self._admit(org)
         if refused is not None:
             raise SupervisorError(404, "sandbox.unknown_org", refused)
         async with self._lock:
+            if demo is not None:
+                self._sandbox_demos[org] = demo
             child = self._children.get(org)
             if child is None:
                 if len(self._children) >= self._max:
@@ -464,19 +501,42 @@ class Supervisor:
         """When any child was last asked for, or this supervisor started."""
         return datetime.fromtimestamp(self._used_at, UTC)
 
-    async def stop_idle(self, idle_s: float) -> list[str]:
-        """Stop each sandbox's process not asked for in ``idle_s`` seconds; those stopped. A
-        template's is kept: a sandbox's open starts from it."""
+    def open_sandboxes(self, demo: str) -> set[str]:
+        """The sandboxes of ``demo`` open now: opened from its template and not yet closed or
+        reaped, their processes running or stopped idle."""
+        return {org for org, of in self._sandbox_demos.items() if of == demo}
+
+    async def stop_idle(self, idle_s: float, *, prepared: Collection[str]) -> list[str]:
+        """Stop each process not asked for in ``idle_s`` seconds; those stopped. A sandbox's, and
+        a template's of a demo in ``prepared`` (its template ready, not being prepared) with no
+        sandbox of it open (REQ-2006, amended 2026-12-08): opening the demo starts it again
+        (:meth:`ensure`). The process designated for the tier's once-only work
+        (:meth:`housekeeper`) is kept."""
         now = self._clock()
+        keeper = self.housekeeper()
         idle = [
             org
             for org, child in self._children.items()
-            if not is_template_org(org) and now - child.used_at >= idle_s
+            if now - child.used_at >= idle_s
+            and (not is_template_org(org) or self._template_idle(org, child, prepared, keeper))
         ]
         stopped = [org for org in idle if await self.stop(org)]
         for org in stopped:
             log.warning("sandbox process for %s idle for %ds; stopped", org, int(idle_s))
         return stopped
+
+    def _template_idle(
+        self, org: str, child: Child, prepared: Collection[str], keeper: int | None
+    ) -> bool:
+        """Whether template ``org``'s process may be stopped idle: its template prepared, no
+        sandbox of its demo open, and it is not the designated process."""
+        demo = org[len(TEMPLATE_PREFIX) :]
+        return (
+            demo in prepared
+            and child.ready.is_set()
+            and child.port != keeper
+            and not self.open_sandboxes(demo)
+        )
 
     def housekeeper(self) -> int | None:
         """The port of the process designated for the tier's once-only work: the first ready
@@ -521,9 +581,46 @@ class Supervisor:
         deleted; whether it had a child."""
         folder = self.telemetry_folder(org)
         stopped = await self.stop(org)
+        self._sandbox_demos.pop(org, None)
         if folder.exists():  # a folder of an earlier start of the tier, or none ever written
             shutil.rmtree(folder)
         return stopped
+
+    def prune_telemetry(self, days: int, today: date) -> list[str]:
+        """Remove each child's trace records of the days more than ``days`` days before
+        ``today``, one whole day's folder at a time; the folders removed. Every org folder under
+        the tier's is pruned, a stopped child's too: its records are kept with it otherwise."""
+        # Here, not at the module's top: the supervisor's process keeps out of the observability
+        # package's imports (pyarrow) until a pass prunes.
+        from provisa.observability.native_traces import prune_days
+
+        before = today - timedelta(days=days)
+        removed: list[str] = []
+        # The tier's folder is made by the first child's start (_spawn): a pass before it has
+        # nothing to prune.
+        if not self._telemetry_root.is_dir():
+            return removed
+        for org in sorted(self._telemetry_root.iterdir()):
+            # A child's traces folder, as native_traces.traces_dir names it under the child's
+            # PROVISA_TELEMETRY_DIR; prune_days passes over one not yet written.
+            removed += prune_days(str(org / "parquet" / "traces"), before)
+        return removed
+
+    async def boot_tier(self, command: Sequence[str]) -> None:
+        """Run the tier's deployment boot (``command``: :func:`boot_command`) to its end, once,
+        before any child starts (REQ-2006, amended 2026-12-08): a process of the tier serving no
+        one org, in the environment its children are started in. None of the children does that
+        work at its start, so a child's start does not grow with the children running. A boot
+        that fails stops the supervisor's start, naming its exit code."""
+        if self._children:
+            raise RuntimeError("The tier's deployment boot runs before any child starts")
+        env = {**self._env, "PROVISA_SANDBOX_TIER": "true"}
+        started = time.monotonic()
+        process = await asyncio.create_subprocess_exec(*command, env=env)
+        code = await process.wait()
+        if code != 0:
+            raise RuntimeError(f"The sandbox tier's deployment boot exited with {code}")
+        log.warning("sandbox tier's deployment boot done in %.1fs", time.monotonic() - started)
 
     async def stop_all(self) -> None:
         for org in list(self._children):
@@ -581,7 +678,8 @@ class Supervisor:
             while process.returncode is None and not child.stopping:
                 if await self._probe(child.port):
                     if generation == child.generation and child.started_at is not None:
-                        self._start_times.append(time.monotonic() - child.started_at)
+                        child.start_s = time.monotonic() - child.started_at
+                        self._start_times.append(child.start_s)
                     child.ready.set()
                     child.failures = 0
                     return
@@ -722,7 +820,8 @@ async def _terminate(process: asyncio.subprocess.Process | None) -> None:
 
 class Housekeeping:
     """The tier's once-only work under process-per-sandbox: each pass stops the sandboxes'
-    processes idle past ``idle_s()``, then has the designated process (:meth:`Supervisor.housekeeper`)
+    processes idle past ``idle_s()``, removes the children's trace records older than
+    ``telemetry_days()`` days (:meth:`Supervisor.prune_telemetry`), then has the designated process (:meth:`Supervisor.housekeeper`)
     reap the sandboxes past their expiry or of an earlier release and suspend the VM when the tier
     is idle, given when any child was last asked for and whether templates are being prepared."""
 
@@ -732,18 +831,33 @@ class Housekeeping:
         *,
         idle_s: Callable[[], float],
         busy: Callable[[], bool],
+        prepared: Callable[[], Collection[str]],
         housekeep: Callable[[int, dict], Awaitable[dict]],
+        telemetry_days: Callable[[], int],
+        today: Callable[[], date] = lambda: datetime.now(UTC).date(),
     ) -> None:
         """``idle_s``: the sandbox idle limit, read at each pass. ``busy``: whether templates are
-        being prepared or wait to be. ``housekeep``: post the pass's body to the process on a port."""
+        being prepared or wait to be. ``housekeep``: post the pass's body to the process on a port.
+        ``telemetry_days``: the trace records' retention in days, read at each pass.
+        ``prepared``: the demos whose templates are ready (TemplateOrder.ready), read at each
+        pass: only their processes may be stopped idle. ``today``:
+        the UTC date a trace record's day folder is named by (ops_schema.trace_row)."""
         self._supervisor = supervisor
         self._idle_s = idle_s
         self._busy = busy
+        self._prepared = prepared
         self._housekeep = housekeep
+        self._telemetry_days = telemetry_days
+        self._today = today
 
     async def step(self) -> dict | None:
         """One pass; the designated process's answer, None when no process is designated."""
-        await self._supervisor.stop_idle(self._idle_s())
+        await self._supervisor.stop_idle(self._idle_s(), prepared=self._prepared())
+        pruned = await asyncio.to_thread(
+            self._supervisor.prune_telemetry, self._telemetry_days(), self._today()
+        )
+        if pruned:
+            log.warning("removed %d day folders of the sandbox tier's trace records", len(pruned))
         port = self._supervisor.housekeeper()
         if port is None:
             log.warning("no demo template's process is ready; the tier's reaper waits for one")
@@ -825,6 +939,12 @@ def uvicorn_command(org: str, port: int) -> list[str]:
     if tls is not None:
         argv += ["--ssl-certfile", tls[0], "--ssl-keyfile", tls[1]]
     return argv
+
+
+def boot_command() -> list[str]:
+    """The tier's deployment boot (provisa/api/sandbox_tier_boot.py), run once by
+    :meth:`Supervisor.boot_tier` at the supervisor's start."""
+    return [sys.executable, "-m", "provisa.api.sandbox_tier_boot"]
 
 
 def child_url(port: int) -> str:
@@ -914,7 +1034,14 @@ def housekeeping(supervisor: Supervisor, order: TemplateOrder) -> Housekeeping:
             "POST", port, HOUSEKEEP_PATH, supervisor.key, body, timeout=HOUSEKEEP_S * 5
         )
 
-    return Housekeeping(supervisor, idle_s=_stored_idle_ttl, busy=order.busy, housekeep=_post)
+    return Housekeeping(
+        supervisor,
+        idle_s=_stored_idle_ttl,
+        busy=order.busy,
+        prepared=order.ready,
+        housekeep=_post,
+        telemetry_days=_stored_telemetry_days,
+    )
 
 
 async def bind_stored_settings(platform_url: str, org_id: str) -> None:
@@ -936,6 +1063,14 @@ def _stored_idle_ttl() -> float:
 
     deployment_settings.reload()
     return float(settings_registry.value("sandbox.idle_ttl"))
+
+
+def _stored_telemetry_days() -> int:
+    """``sandbox.telemetry_retention_days`` as stored now: a live setting, read at each pass."""
+    from provisa.core import deployment_settings, settings_registry
+
+    deployment_settings.reload()
+    return int(settings_registry.value("sandbox.telemetry_retention_days"))
 
 
 #: The tier's work beside serving, made at the app's start: the templates' order and the tier's
@@ -963,7 +1098,7 @@ def build_app(supervisor: Supervisor, tier: Tier | None = None) -> Starlette:
             # waiting (its process, started now, waits for its turn).
             order.prefer(org[len(TEMPLATE_PREFIX) :])
         try:
-            child = await supervisor.ensure(org)
+            child = await supervisor.ensure(org, demo=request.query_params.get("demo"))
             supervisor.note_use(org)
         except SupervisorError as exc:
             return JSONResponse(
@@ -1057,6 +1192,9 @@ def deployment_app() -> Starlette:
         # The settings page's values, as the tier's processes read them (REQ-1913: every operator
         # setting is honoured from its UI), from the plane once it is up: uvicorn calls this
         # factory inside its event loop, so the plane is brought up at the app's start.
+        # REQ-2006 (amended 2026-12-08): the deployment boot, once for the tier, before any
+        # child starts; no child does it.
+        await supervisor.boot_tier(boot_command())
         plane = load_control_plane(config_path_str())
         await bind_stored_settings(plane.resolved_platform_url(), plane.resolved_org_id())
         at_once = int(settings_registry.value("sandbox.template_builds_at_once"))

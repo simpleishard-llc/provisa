@@ -18,7 +18,6 @@ Returns None when the SQL cannot be represented as a Cypher pattern query.
 
 from __future__ import annotations
 
-import re
 import string
 from dataclasses import dataclass
 from typing import cast
@@ -31,9 +30,10 @@ from provisa.cypher.sql_to_cypher_helpers import (
     UntranslatableSubquery,
     _resolve_label,
     _rel_type_from_on,
+    CypherText,
     _src_alias_from_on,
-    _sql_to_cypher_expr,
-    outside_strings,
+    cypher_expr,
+    is_true,
     rel_pattern,
 )
 from provisa.cypher.sql_to_cypher_junction import (
@@ -128,6 +128,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
 
     Returns:
         Cypher string, or None if the SQL cannot be translated.
+
+    Raises:
+        UnresolvedRelationship: a join pair no one relationship type resolves (REQ-464). The
+            statement has no Cypher form, and the refusal names the pair for the caller to report.
     """
     from provisa.compiler.naming import domain_to_sql_name
 
@@ -141,6 +145,10 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     # A relationship's condition, compiled as the row's key IN its related rows' keys
     # (sql_where.RelationshipConditions.exists), is the EXISTS it states.
     tree = cast(exp.Select, tree.transform(_relationship_exists))
+    if tree.args.get("having") is not None:
+        # REQ-2377: a group's condition has no form in the RETURN this writes; dropping it would
+        # return every group, so the statement has no Cypher form.
+        return None
 
     if params:
         # The Cypher stands on its own -- it is run as written, with no parameters of its own --
@@ -176,6 +184,8 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
         )
 
     sql_base_alias = from_tbl.alias or from_tbl.name
+    if not tree.args.get("joins"):
+        _qualify_own_columns(tree, sql_base_alias)
 
     # A to-many field over a junction is the relationships it holds beside the root's row.
     fields = junction_fields(
@@ -272,24 +282,17 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             return hop, sql_a
         raise refused or UntranslatableSubquery(f"junction {tbl.sql()} beside no row")
 
-    def _remap(text: str) -> str:
-        """Replace verbose SQL aliases with short Cypher aliases and sql_col names with cypher prop
-        names, outside the text's string literals."""
-        return outside_strings(text, _remap_code)
+    prop_lookup: dict[str, dict[str, str]] = {
+        alias_map[sql_a]: pm for sql_a, pm in alias_prop_map.items() if sql_a in alias_map
+    }
 
-    def _remap_code(text: str) -> str:
-        for sql_a in sorted(alias_map, key=len, reverse=True):
-            text = re.sub(rf"\b{re.escape(sql_a)}\b", alias_map[sql_a], text)
-        prop_lookup: dict[str, dict[str, str]] = {
-            alias_map[sql_a]: pm for sql_a, pm in alias_prop_map.items() if sql_a in alias_map
-        }
-
-        def _col_sub(m: re.Match) -> str:
-            node_alias, sql_col = m.group(1), m.group(2)
-            return f"{node_alias}.{prop_lookup.get(node_alias, {}).get(sql_col, sql_col)}"
-
-        text = re.sub(r"(\b\w+)\.(\w+)\b", _col_sub, text)
-        return text
+    def _remap(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """A transform reading a qualified column as its node's property: its verbose SQL alias
+        the short Cypher variable, its sql_col name the cypher prop name."""
+        if not isinstance(node, exp.Column) or not node.table or node.args.get("db"):
+            return node
+        short = alias_map.get(node.table, node.table)
+        return exp.column(prop_lookup.get(short, {}).get(node.name, node.name), table=short)
 
     # --- Build MATCH pattern ---
     required_path = _node(base_alias, base_label)
@@ -422,31 +425,27 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             sql_a: (alias_map[sql_a], alias_label[sql_a])
             for sql_a in [sql_base_alias] + [seg[3] for seg in join_segments if not seg[0]]
         }
-        patterns: dict[str, str] = {}
 
         def _pattern_for(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             if isinstance(node, exp.Exists):
-                key = f"__exists_{len(patterns)}"
-                patterns[key] = _exists_pattern(
-                    node,
-                    scope,
-                    domain_to_label,
-                    join_to_rel,
-                    src_tgt_to_rel,
-                    _prop_map_for_label,
-                    _junction_of,
-                )
-                return exp.column(key)
-            if isinstance(node, exp.In):
-                # SQL's IN (a, b) is Cypher's IN [a, b].
-                key = f"__in_{len(patterns)}"
-                patterns[key] = _remap(
-                    _cypher_in(
+                return CypherText(
+                    this=_exists_pattern(
                         node,
-                        lambda e: e.copy().transform(_qualified).sql(dialect="postgres"),
+                        scope,
+                        domain_to_label,
+                        join_to_rel,
+                        src_tgt_to_rel,
+                        _prop_map_for_label,
+                        _junction_of,
                     )
                 )
-                return exp.column(key)
+            if isinstance(node, exp.In):
+                # SQL's IN (a, b) is Cypher's IN [a, b].
+                return CypherText(
+                    this=_cypher_in(
+                        node, lambda e: cypher_expr(e.transform(_qualified).transform(_remap))
+                    )
+                )
             return _qualified(node)
 
         def _qualified(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
@@ -460,12 +459,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             condition = where_expr.this.copy().transform(_pattern_for)
         except UntranslatableSubquery:
             return None
-        where_sql = _remap(_sql_to_cypher_expr(condition.sql(dialect="postgres")))
-        for key, pattern in patterns.items():
-            where_sql = outside_strings(
-                where_sql, lambda t, k=key, p=pattern: re.sub(rf"\b{k}\b", lambda _m: p, t)
-            )
-        cypher_lines.insert(1, f"WHERE {where_sql}")
+        cypher_lines.insert(1, f"WHERE {cypher_expr(condition.transform(_remap))}")
 
     if fields:
         # The root's rows are picked before its junction field's rows are set beside them, as the
@@ -516,6 +510,7 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             array_agg_return,
             alias_label=alias_label,
             flat_labels=flat,
+            call_vars=call_vars,
         )
         cypher_lines.append(f"RETURN {', '.join(return_items)}" if return_items else "RETURN *")
 
@@ -526,11 +521,9 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
             alias_prop_map,
             default_sql_alias,
             cypher_lines,
-            _remap,
+            lambda node: _call_value(_remap(node), call_vars),
         )
 
-    if call_vars:
-        _read_call_values(cypher_lines, call_vars)
     if fields:
         return "\n".join(cypher_lines)  # its LIMIT is the roots', above
     _append_skip_limit(
@@ -544,15 +537,32 @@ def semantic_sql_to_cypher(  # REQ-345, REQ-347, REQ-351, REQ-355
     return "\n".join(cypher_lines)
 
 
-def _read_call_values(cypher_lines: list[str], call_vars: dict[str, dict[str, str]]) -> None:
-    """After the CALL blocks, a picked field's property is the value its CALL returned by name."""
-    last_call = max(i for i, line in enumerate(cypher_lines) if line.startswith("CALL {"))
-    for i in range(last_call + 1, len(cypher_lines)):
-        line = cypher_lines[i]
-        for short, named in call_vars.items():
-            for prop, var in named.items():
-                line = re.sub(rf"\b{re.escape(short)}\.{re.escape(prop)}\b", var, line)
-        cypher_lines[i] = line
+def _qualify_own_columns(tree: exp.Select, alias: str) -> None:
+    """Each unqualified column of ``tree``'s own clauses (not a nested query's), in a statement
+    of one table, qualified by that table's ``alias``: it is the only relation it can name, and
+    the RETURN, WHERE and ORDER BY this writes read a node's property only through its variable
+    (REQ-2377: ``SUM(amount)`` is ``SUM(a.amount)``). A select-list alias an ORDER BY names is
+    left as written."""
+    aliases = {e.alias for e in tree.expressions if isinstance(e, exp.Alias)}
+    for col in list(tree.find_all(exp.Column)):
+        if col.table or col.find_ancestor(exp.Select) is not tree:
+            continue
+        if not isinstance(col.this, exp.Identifier) or col.name in aliases:
+            continue
+        col.set("table", exp.to_identifier(alias))
+
+
+def _call_value(
+    node: exp.Expression,  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    call_vars: dict[str, dict[str, str]],
+) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """A transform for what the statement reads after the CALL blocks: a picked field's property
+    (``short.prop``) is the value its CALL returned by name."""
+    if isinstance(node, exp.Column) and not node.args.get("db"):
+        var = call_vars.get(node.table, {}).get(node.name)
+        if var is not None:
+            return exp.column(var)
+    return node
 
 
 # --- Extracted helpers for semantic_sql_to_cypher ---
@@ -673,42 +683,32 @@ def _exists_pattern(
     )
     inner_scope = {**scope, inner: (var, label)}
     rest = [c for c in conjuncts if c is not correlation]
-    nested: dict[str, str] = {}
 
     def _cypher(n: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(n, exp.Exists):
-            key = f"__exists_{var}_{len(nested)}"
-            nested[key] = _exists_pattern(
-                n,
-                inner_scope,
-                domain_to_label,
-                join_to_rel,
-                src_tgt_to_rel,
-                prop_map_for_label,
-                junction_of,
+            return CypherText(
+                this=_exists_pattern(
+                    n,
+                    inner_scope,
+                    domain_to_label,
+                    join_to_rel,
+                    src_tgt_to_rel,
+                    prop_map_for_label,
+                    junction_of,
+                )
             )
-            return exp.column(key)
         if isinstance(n, exp.In):
-            key = f"__in_{var}_{len(nested)}"
-            nested[key] = _cypher_in(
-                n, lambda e: e.copy().transform(_cypher).sql(dialect="postgres")
-            )
-            return exp.column(key)
+            return CypherText(this=_cypher_in(n, lambda e: cypher_expr(e.transform(_cypher))))
         if isinstance(n, exp.Column) and n.table in inner_scope:
             v, lbl = inner_scope[n.table]
             return exp.column(prop_map_for_label(lbl).get(n.name, n.name), table=v)
         return n
 
-    conditions = []
-    for c in rest:
-        text = _sql_to_cypher_expr(c.copy().transform(_cypher).sql(dialect="postgres"))
-        if text.strip("() ").lower() != "true":
-            conditions.append(text)
+    conditions = [c.transform(_cypher) for c in rest]
     body = f"MATCH ({outer_var}){rel}({var}:{label})"
-    if conditions:
-        body += " WHERE " + " AND ".join(conditions)
-    for key, pattern in nested.items():
-        body = re.sub(rf"\b{key}\b", lambda _m, p=pattern: p, body)
+    kept = [cypher_expr(c) for c in conditions if not is_true(c)]
+    if kept:
+        body += " WHERE " + " AND ".join(kept)
     return "EXISTS { " + body + " }"
 
 
@@ -724,7 +724,7 @@ def _bound_literal(node: exp.Expression, params: list) -> exp.Expression:  # pyr
     if isinstance(value, (int, float)):
         return exp.Literal.number(value)
     if isinstance(value, str):
-        # Written as Cypher writes a string by _sql_to_cypher_expr, whatever its characters.
+        # Written as Cypher writes a string by cypher_expr, whatever its characters.
         return exp.Literal.string(value)
     raise UntranslatableSubquery(f"parameter value {value!r}")
 
@@ -833,8 +833,8 @@ def _build_label_to_rel(
     """Build label → many and (src_label, tgt_label) → rel_type lookups.
 
     A pair carrying two different relationship types maps to None: the ordered pair no longer
-    identifies one edge, so :func:`rel_pattern` emits an anonymous one rather than picking
-    whichever the iteration happened to reach last.
+    identifies one edge, so :func:`rel_pattern` refuses it (UnresolvedRelationship) rather than
+    picking whichever the iteration happened to reach last.
     """
     label_to_many: dict[str, bool] = {}
     src_tgt_to_rel: dict[tuple[str, str], str | None] = {}
@@ -878,15 +878,21 @@ def _unwrap_from_table(
         ):
             return None
     outer_alias = from_tbl.alias or inner_alias
-    picks = [k for k in ("order", "offset", "limit") if inner.args.get(k) is not None]
-    if picks and any(tree.args.get(k) is not None for k in ("where", "order", "offset", "limit")):
-        # The wrapper picks its rows before the statement filters or picks again.
-        return None
 
     def _outer(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
         if isinstance(node, exp.Column) and node.table in ("", inner_alias):
             return exp.column(node.name, table=outer_alias, quoted=True)
         return node
+
+    picks = [k for k in ("order", "offset", "limit") if inner.args.get(k) is not None]
+    if picks and _orders_within(inner, tree, _outer):
+        # REQ-2399: the statement orders the wrapper's rows by the wrapper's own order, then by the
+        # root key as its tiebreak. The wrapper's pick is one of the rows that order picks first,
+        # so the statement's order picks the same rows: the wrapper's order gives way to it.
+        picks = [k for k in picks if k != "order"]
+    elif picks and any(tree.args.get(k) is not None for k in ("where", "order", "offset", "limit")):
+        # The wrapper picks its rows before the statement filters or picks again.
+        return None
 
     inner_where = inner.args.get("where")
     if inner_where is not None:
@@ -901,6 +907,18 @@ def _unwrap_from_table(
     return inner_tbl
 
 
+def _orders_within(inner: exp.Select, tree: exp.Select, outer) -> bool:
+    """Whether ``tree`` only orders ``inner``'s rows, by an order that starts with ``inner``'s
+    own (REQ-2399's root-key tiebreak follows it): no condition, offset or limit of its own."""
+    if any(tree.args.get(k) is not None for k in ("where", "offset", "limit")):
+        return False
+    order = tree.args.get("order")
+    if order is None:
+        return False
+    own = [o.transform(outer) for o in (inner.args.get("order") or exp.Order()).expressions]
+    return own == order.expressions[: len(own)]
+
+
 def _resolve_lateral_inner_lim(
     inner_select: exp.Select,
     params: list | None,
@@ -911,7 +929,7 @@ def _resolve_lateral_inner_lim(
         return None
     _lim_expr = getattr(inner_lim_node, "expression", None)
     if isinstance(_lim_expr, exp.Literal):
-        return int(_lim_expr.sql())
+        return int(_lim_expr.this)
     if isinstance(_lim_expr, exp.Parameter) and params:
         _idx = int(_lim_expr.name) - 1
         return int(params[_idx])
@@ -1169,7 +1187,8 @@ def _append_order_by(
     cypher_lines: list[str],
     remap_fn,
 ) -> None:
-    """Append ORDER BY clause to cypher_lines if present."""
+    """Append ORDER BY clause to cypher_lines if present. ``remap_fn`` is the transform reading
+    a key's columns as the properties it orders by."""
     order = tree.args.get("order")
     if not order:
         return
@@ -1180,7 +1199,7 @@ def _append_order_by(
             prop = alias_prop_map.get(default_sql_alias, {}).get(col_expr.name, col_expr.name)
             col_sql = f"{alias_map[default_sql_alias]}.{prop}"
         else:
-            col_sql = remap_fn(_sql_to_cypher_expr(col_expr.sql(dialect="postgres")))
+            col_sql = cypher_expr(col_expr.transform(remap_fn))
         direction = " DESC" if o.args.get("desc") else ""
         order_items.append(f"{col_sql}{direction}")
     cypher_lines.append(f"ORDER BY {', '.join(order_items)}")
@@ -1190,7 +1209,7 @@ def _resolve_limit_expr(lim_node: exp.Expression) -> str:  # pyright: ignore[rep
     lim_expr = getattr(lim_node, "expression", None)
     if isinstance(lim_expr, exp.Parameter):
         return "25"
-    return lim_expr.sql() if lim_expr is not None else "25"
+    return cypher_expr(lim_expr) if lim_expr is not None else "25"
 
 
 def _append_skip_limit(
@@ -1204,7 +1223,7 @@ def _append_skip_limit(
     offset = tree.args.get("offset")
     limit = tree.args.get("limit")
     if offset:
-        cypher_lines.append(f"SKIP {offset.expression.sql()}")
+        cypher_lines.append(f"SKIP {cypher_expr(offset.expression)}")
 
     if node_only:
         cypher_lines.append(
@@ -1231,6 +1250,7 @@ def _build_return(
     array_agg_return: dict[str, str | list[str]] | None = None,
     alias_label: dict[str, str] | None = None,
     flat_labels: bool = False,
+    call_vars: dict[str, dict[str, str]] | None = None,
 ) -> list[str]:
     """Convert SELECT expressions to RETURN items.
 
@@ -1241,12 +1261,15 @@ def _build_return(
     For aliases in array_agg_return (output_alias → collect(short.prop) or list[str]),
     emit the collect() form or expand the flat list directly.
     When flat_labels=True, root Column items are aliased as label__prop.
+    A picked field's property (call_vars: short_alias → {cypher_prop → var}) is the value its
+    CALL returned by name.
     """
     am = alias_map or {}
     apm = alias_prop_map or {}
     ca = collected_aliases or {}
     aar = array_agg_return or {}
     al = alias_label or {}
+    cv = call_vars or {}
 
     def _short(sql_tbl: str) -> str:
         return am.get(sql_tbl, sql_tbl)
@@ -1254,10 +1277,16 @@ def _build_return(
     def _prop(sql_tbl: str, sql_col: str) -> str:
         return apm.get(sql_tbl, {}).get(sql_col, sql_col)
 
-    def _aliased(text: str) -> str:
-        for sql_a in sorted(am, key=len, reverse=True):
-            text = re.sub(rf"\b{re.escape(sql_a)}\b", am[sql_a], text)
-        return text
+    def _aliased(node: exp.Expression) -> exp.Expression:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """A transform naming a column's table by its short Cypher variable."""
+        if isinstance(node, exp.Column) and node.table in am and not node.args.get("db"):
+            node = node.copy()
+            node.set("table", exp.to_identifier(am[node.table]))
+        return _call_value(node, cv)
+
+    def _ref(tbl: str, cypher_prop: str) -> str:
+        var = cv.get(tbl, {}).get(cypher_prop)
+        return var if var is not None else f"{tbl}.{cypher_prop}"
 
     items: list[str] = []
     for expr in select_exprs:
@@ -1280,12 +1309,12 @@ def _build_return(
                     lbl = al.get(raw_tbl)
                     lbl_prefix = lbl.lower() if lbl else tbl
                     items.append(
-                        f"{tbl}.{cypher_prop} AS {lbl_prefix}__{cypher_prop}"
+                        f"{_ref(tbl, cypher_prop)} AS {lbl_prefix}__{cypher_prop}"
                         if tbl
                         else cypher_prop
                     )
                 else:
-                    items.append(f"{tbl}.{cypher_prop}" if tbl else cypher_prop)
+                    items.append(_ref(tbl, cypher_prop) if tbl else cypher_prop)
         elif isinstance(expr, exp.Alias):
             if expr.alias in aar:
                 val = aar[expr.alias]
@@ -1294,11 +1323,7 @@ def _build_return(
                 else:
                     items.append(f"{val} AS {expr.alias}")
             else:
-                raw = outside_strings(
-                    _sql_to_cypher_expr(expr.this.sql(dialect="postgres")), _aliased
-                )
-                items.append(f"{raw} AS {expr.alias}")
+                items.append(f"{cypher_expr(expr.this.transform(_aliased))} AS {expr.alias}")
         else:
-            raw = outside_strings(_sql_to_cypher_expr(expr.sql(dialect="postgres")), _aliased)
-            items.append(raw)
+            items.append(cypher_expr(expr.transform(_aliased)))
     return items or ["*"]

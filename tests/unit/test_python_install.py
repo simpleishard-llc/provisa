@@ -234,7 +234,7 @@ def _ensure(tmp_path, code, runner, registries=(INDEX, EXTRA)):
         registries=list(registries),
         python=Path("/rt/python/bin/python3.12"),
         uv=Path("/rt/uv/uv"),
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
         run=runner,
     )
 
@@ -320,7 +320,7 @@ def test_a_wheels_dependencies_install_from_a_lockfile_given_beside_the_package(
         registries=[INDEX],
         python=Path("/rt/python/bin/python3.12"),
         uv=Path("/rt/uv/uv"),
-        cache_root=tmp_path / "cache",
+        bundles=tmp_path / "cache" / "code-bundles",
         lockfile=beside,
         http=index,
         run=runner,
@@ -340,7 +340,7 @@ def test_a_wheels_dependencies_with_no_lockfile_beside_it_are_refused_saying_to_
             registries=[INDEX],
             python=Path("/rt/python"),
             uv=Path("/rt/uv"),
-            cache_root=tmp_path / "cache",
+            bundles=tmp_path / "cache" / "code-bundles",
             http=index,
             run=_Runner(),
         )

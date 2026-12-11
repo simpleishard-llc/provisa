@@ -64,9 +64,11 @@ def test_delta_connector_identity():
 
 def test_details_emits_delta_scan_view_over_source_path():
     details = DuckDBDeltaConnector().details(_src("orders", path="s3://bucket/orders"))
-    assert details == {
-        "view_ddl": "CREATE VIEW \"orders\" AS SELECT * FROM delta_scan('s3://bucket/orders')"
-    }
+    assert list(details) == ["view_ddl"]
+    assert (
+        details["view_ddl"].sql("duckdb", normalize_functions=False)
+        == "CREATE VIEW \"orders\" AS SELECT * FROM delta_scan('s3://bucket/orders')"
+    )
 
 
 def test_details_emits_s3_secret_ddl_when_credentials_present():

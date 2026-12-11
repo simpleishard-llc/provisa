@@ -102,6 +102,8 @@ def _decorations(sdk) -> list:
         sdk.table(),
         sdk.table(loader=True),
         sdk.table(loader=10),
+        sdk.table(tags=["technical"]),
+        sdk.table(loader=10, tags=("a", "b")),
         sdk.stream,
         sdk.command,
         sdk.command(insert="t"),

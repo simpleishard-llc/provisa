@@ -23,6 +23,7 @@
     "piiInherited": "Этот столбец — PII, потому что его значение — {{term}}.",
     "piiUnmarkTerm": "Снять отметку с {{term}}",
     "piiMoveColumn": "Переместить столбец…",
-    "piiOpenTerm": "Открыть «{{term}}»"
+    "piiOpenTerm": "Открыть «{{term}}»",
+    "technicalViaDomain": "Технический через свой домен {{domain}}"
   }
 }

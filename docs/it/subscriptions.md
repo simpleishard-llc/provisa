@@ -14,7 +14,7 @@ Le subscription hanno come target una **tabella registrata**:
 
 ### Installazione automatica dei trigger PostgreSQL {: #postgresql-trigger-auto-installation }
 
-All'avvio, Provisa installa automaticamente trigger `AFTER INSERT OR UPDATE OR DELETE` su tutte le tabelle PostgreSQL **preapprovate**. Questi trigger richiamano `pg_notify('provisa_{table}', ...)` in modo che le DML non elaborate (non solo le mutazioni di Provisa) vengano rilevate dalle subscription.
+All'avvio, Provisa installa automaticamente trigger `AFTER INSERT OR UPDATE OR DELETE` su tutte le tabelle PostgreSQL **preapprovate**. Questi trigger richiamano `pg_notify('provisa_{table}', ...)` in modo che le subscription rilevino sia le DML non elaborate sia le mutazioni di Provisa.
 
 Se l'installazione del trigger non riesce (ad esempio per privilegi insufficienti, perché il ruolo del database deve essere proprietario della tabella), Provisa passa al polling basato su watermark per quella tabella, purché sia configurato un `watermark_column`. Viene registrato un avviso nel log.
 
@@ -67,11 +67,11 @@ La consegna viene selezionata tramite `live.strategy` nella configurazione della
 
 ### LISTEN/NOTIFY
 
-Provisa emette `LISTEN <channel>` su una connessione PG persistente. Le mutazioni di Provisa attivano automaticamente `NOTIFY`. I writer esterni devono richiamare `NOTIFY <channel>, '<payload>'` dopo ogni scrittura. Non è richiesta infrastruttura aggiuntiva.
+Provisa emette `LISTEN <channel>` su una connessione PG persistente. Le mutazioni di Provisa attivano automaticamente `NOTIFY`. I writer esterni devono richiamare `NOTIFY <channel>, '<payload>'` dopo ogni scrittura. Non occorre alcuna infrastruttura aggiuntiva.
 
 ### Polling
 
-Provisa riesegue periodicamente la query di origine, selezionando solo le righe in cui `watermark_column > last_watermark`. Le differenze vengono emesse come eventi SSE. Il polling non è in grado di rilevare le eliminazioni definitive (hard delete): una riga rimossa non lascia alcun watermark che avanzi. Per rendere visibile un'eliminazione, utilizzare un'eliminazione logica (soft delete) (ad esempio impostando un flag `deleted_at`) che incrementi la colonna watermark; l'eliminazione arriva quindi come evento di aggiornamento che porta con sé il marcatore di eliminazione logica.
+Provisa riesegue periodicamente la query di origine, selezionando solo le righe in cui `watermark_column > last_watermark`. Le differenze vengono emesse come eventi SSE. Il polling non è in grado di rilevare le eliminazioni definitive (hard delete), perché una riga rimossa non lascia alcun watermark che avanzi. Per rendere visibile un'eliminazione, utilizzare un'eliminazione logica (soft delete) (ad esempio impostando un flag `deleted_at`) che incrementi la colonna watermark; l'eliminazione arriva quindi come evento di aggiornamento che porta con sé il marcatore di eliminazione logica.
 
 Configurazione del polling della tabella (in `provisa.yaml`):
 
@@ -89,7 +89,7 @@ tables:
 
 ### Debezium CDC
 
-Richiede un connettore Debezium in esecuzione che scriva su Kafka. Provisa consuma il topic Kafka e inoltra gli eventi di modifica ai client SSE connessi.
+Occorre un connettore Debezium in esecuzione che scriva su Kafka. Provisa consuma il topic Kafka e inoltra gli eventi di modifica ai client SSE connessi.
 
 Il trasporto CDC viene configurato una sola volta per origine in un blocco `cdc`; i topic vengono derivati come `{topic_prefix}.{schema}.{table}` e non vengono mai ripetuti per tabella. Ogni tabella seleziona quindi `strategy: debezium`:
 
@@ -140,7 +140,7 @@ Un registry non disponibile o che rifiuta le credenziali viene rifiutato all'avv
 | `bearer` | `schema_registry_token` | `Authorization: Bearer <token>` (un token statico) |
 | `mtls` | `schema_registry_client_cert`, `schema_registry_client_key` | Il certificato client, nell'handshake TLS |
 
-`schema_registry_ca` è facoltativo con ogni metodo: un bundle di CA di cui fidarsi quando il certificato del registry non è firmato da un'autorità pubblica.
+`schema_registry_ca` è facoltativo con ogni metodo. È un bundle di CA di cui fidarsi quando il certificato del registry non è firmato da un'autorità pubblica.
 
 La password e il token seguono il contratto dei segreti. Un valore digitato nel modulo della sorgente viene memorizzato nel vault dell'organizzazione e la sorgente conserva un riferimento `${secret:NAME}`; un riferimento scritto in un file di configurazione (`${env:...}`, `${secret:...}`) viene conservato così com'è. Il certificato, la chiave e il bundle di CA sono file che il processo server di Provisa apre, indicati con percorso assoluto.
 

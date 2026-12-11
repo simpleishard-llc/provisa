@@ -25,7 +25,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.region_launch import EU_US
+
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 from sqlalchemy import insert, select, update
 from provisa.core.schema_org import materialized_views as DEFINITIONS
 from provisa.core.schema_org import mv_build_state as MVT
@@ -229,7 +231,7 @@ async def test_renew_lease_extends_only_for_owner(store):
 # -- the refresh loop consults the shared row, not the per-instance registry -------------------
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Records SQL; answers the count/introspection probes refresh_mv issues."""
 
     # The engine it stands for names a catalog in its SQL (REQ-1730).
@@ -242,10 +244,13 @@ class _FakeEngine:
     # The engine seam names its SQL dialect; refresh resolves a view's settings in it.
     dialect = "duckdb"
 
-    def engine_physical(self, sql):
-        return sql  # this stand-in reads every table where the statement names it
+    def engine_physical(self, tree) -> str:
+        return tree.sql(
+            dialect="postgres"
+        )  # this stand-in reads every table where the statement names it
 
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(self.count,)], column_names=[])
@@ -317,12 +322,11 @@ async def _org_db(control_plane, org_id):
 
 @pytest.mark.asyncio
 async def test_each_region_builds_its_own_copy_of_a_view_against_its_own_state(
-    control_plane, monkeypatch
+    control_plane, monkeypatch, region_launch
 ):
     """REQ-1922: one view definition in the model; each region's fleet claims, builds and records
     its own copy in its own state store, naming the region — eu building it neither blocks nor
     reports for us."""
-    from provisa.core import process_region
 
     from provisa.mv import governed_build
 
@@ -332,18 +336,20 @@ async def test_each_region_builds_its_own_copy_of_a_view_against_its_own_state(
 
     # What the build reads is test_mv_governed_build's; here, who claims and records it.
     async def _select(view, _engine):
-        return view.sql
+        import sqlglot
+
+        return sqlglot.parse_one(view.sql, read="postgres")  # its physical tree (REQ-913)
 
     monkeypatch.setattr(governed_build, "view_build_sql", _select)
 
     async def _build(region, state, writer):
-        monkeypatch.setattr(process_region, "_region", region)
+        region_launch(EU_US, requested=region)
         reg = MVRegistry()
         reg.register(mv)
         await refresh_mv(_FakeEngine(count=3), mv, reg, store=model, writer=writer, ledger=state)
 
     # eu holds a live claim on its copy: us still claims and builds its own.
-    monkeypatch.setattr(process_region, "_region", "eu")
+    region_launch(EU_US, requested="eu")
     await ensure_mv_row(model, eu, mv)
     assert await claim_refresh(eu, MV_ID, INST_A, target_input_version=None) is True
     await _build("us", us, INST_B)
@@ -357,11 +363,10 @@ async def test_each_region_builds_its_own_copy_of_a_view_against_its_own_state(
 
 @pytest.mark.asyncio
 async def test_a_view_naming_another_region_is_never_claimed_or_recorded_here(
-    control_plane, monkeypatch
+    control_plane, monkeypatch, region_launch
 ):
     """REQ-1921: a refresh on a us node of a view naming eu is refused before anything is claimed
     or written to us's state, with the reason as the view's error."""
-    from provisa.core import process_region
 
     model = control_plane.org()
     us = await _org_db(control_plane, "us")
@@ -369,7 +374,7 @@ async def test_a_view_naming_another_region_is_never_claimed_or_recorded_here(
     mv.region = "eu"
     reg = MVRegistry()
     reg.register(mv)
-    monkeypatch.setattr(process_region, "_region", "us")
+    region_launch(EU_US, requested="us")
     engine = _FakeEngine(count=3)
     await refresh_mv(engine, mv, reg, store=model, writer=INST_A, ledger=us)
     assert engine.sqls == []

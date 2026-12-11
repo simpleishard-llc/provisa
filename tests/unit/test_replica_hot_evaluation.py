@@ -25,6 +25,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core import settings_registry
 from provisa.core.models import Source, SourceType
 from provisa.federation import replica_hot, replica_state
@@ -37,6 +39,7 @@ from provisa.federation.replica_hot import (
     evaluate,
     evaluation_loop,
 )
+from tests.helpers import RendersTrees
 
 pytestmark = pytest.mark.unit
 
@@ -74,20 +77,23 @@ def _reg(table_id: int, name: str, **settings) -> SimpleNamespace:
     return SimpleNamespace(**row)
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """The engine runtime's two calls the size check makes. ``rows`` per table; a table mapped
     to an exception fails its count."""
+
+    dialect = "postgres"
 
     def __init__(self, rows: dict[str, object]) -> None:
         self.engine = build_engine("trino")
         self.rows = rows
         self.sent: list[str] = []
 
-    async def read_ref(self, table) -> str:
+    async def read_key(self, table) -> tuple[str, str, str]:
         """The registered table (its identity) at its address on this engine."""
-        return f'"{table.source_id}"."{table.schema_name}"."{table.table_name}"'
+        return (table.source_id, table.schema_name, table.table_name)
 
-    async def execute_engine(self, sql: str, *_a, **_k):
+    async def execute_engine(self, statement, *_a, **_k):
+        sql = self.ran(statement)
         self.sent.append(sql)
         answer = self.rows[sql.rsplit('"', 2)[1]]
         if isinstance(answer, BaseException):
@@ -171,6 +177,7 @@ async def _promote(world, key=ORDERS, *, built: bool = False) -> None:
                 store="store-a",
                 next_refresh_at=None,
                 now=datetime.now(UTC),
+                kept_for_good=False,
             )
 
 
@@ -463,9 +470,9 @@ async def test_an_evaluation_that_fails_is_logged_and_the_loop_goes_on(world, mo
 def _region():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     yield process_region
-    process_region._region = was
+    restore_launch(was)
 
 
 _PLATFORM = {

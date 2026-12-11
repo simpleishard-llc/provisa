@@ -22,14 +22,13 @@ import pytest
 
 from provisa.executor.pool import SourcePool
 from provisa.jdbc_source.url import MissingDialect
+from tests import source_login
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio]
 
 _HOST = os.environ.get("PG_HOST", "localhost")
 _PORT = int(os.environ.get("PG_PORT", "5432"))
 _DB = os.environ.get("PG_DATABASE", "provisa")
-_USER = os.environ.get("PG_USER", "provisa")
-_PASSWORD = os.environ.get("PG_PASSWORD", "provisa")
 _SCHEMA = "jdbc_source_e2e"
 
 
@@ -37,22 +36,66 @@ def _hints(scheme: str) -> dict[str, str]:
     return {"url": f"{scheme}://{_HOST}:{_PORT}/{_DB}", "sql_dialect": "postgres"}
 
 
+async def _control_plane(*statements: str) -> None:
+    """Run ``statements`` as the control plane's login: the source login makes no schema."""
+    import asyncpg
+
+    conn = await asyncpg.connect(
+        host=_HOST,
+        port=_PORT,
+        database=_DB,
+        user=os.environ.get("PG_USER", "provisa"),
+        password=os.environ.get("PG_PASSWORD", "provisa"),
+    )
+    try:
+        for statement in statements:
+            await conn.execute(statement)
+    finally:
+        await conn.close()
+
+
 async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -> None:
     pool = SourcePool()
-    await pool.add("gsql", "jdbc", "", 0, "", _USER, _PASSWORD, extra=_hints("postgresql+psycopg2"))
+    # REQ-2387: the source signs in as the source login, not the control plane's; the control
+    # plane's login makes the schema and opens it to the source login.
+    await _control_plane(
+        f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE",
+        f"CREATE SCHEMA {_SCHEMA}",
+        *source_login.grant_statements(_SCHEMA),
+    )
+    login = source_login.credentials()
+    await pool.add(
+        "gsql",
+        "jdbc",
+        "",
+        0,
+        "",
+        login["username"],
+        login["password"],
+        extra=_hints("postgresql+psycopg2"),
+    )
     try:
         assert pool.dialect_for("gsql") == "postgres"
         assert pool.vector_capability("gsql") is None  # nothing is checked on connect
-        await pool.execute("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
-        await pool.execute("gsql", f"CREATE SCHEMA {_SCHEMA}")
         await pool.execute(
-            "gsql", f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)"
+            "gsql",
+            pool.bound(
+                "gsql", f"CREATE TABLE {_SCHEMA}.orders (id integer PRIMARY KEY, region text)", ()
+            ),
         )
         await pool.execute(
-            "gsql", f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'east'), (2, 'west'), (3, 'east')"
+            "gsql",
+            pool.bound(
+                "gsql",
+                f"INSERT INTO {_SCHEMA}.orders VALUES (1, 'east'), (2, 'west'), (3, 'east')",
+                (),
+            ),
         )
         result = await pool.execute(
-            "gsql", f"SELECT id FROM {_SCHEMA}.orders WHERE region = $1 ORDER BY id", ["east"]
+            "gsql",
+            pool.bound(
+                "gsql", f"SELECT id FROM {_SCHEMA}.orders WHERE region = $1 ORDER BY id", ["east"]
+            ),
         )
         assert result.rows == [(1,), (3,)]
         driver = pool.get("gsql")
@@ -63,8 +106,8 @@ async def test_a_postgresql_url_reads_lists_and_writes_in_its_chosen_dialect() -
             ("region", "TEXT"),
         ]
     finally:
-        await pool.execute("gsql", f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await pool.close_all()
+        await _control_plane(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
 
 
 async def test_a_scheme_whose_driver_is_not_shipped_fails_naming_the_package() -> None:
@@ -76,8 +119,9 @@ async def test_a_scheme_whose_driver_is_not_shipped_fails_naming_the_package() -
             "",
             0,
             "",
-            _USER,
-            _PASSWORD,
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            source_login.USER,
+            source_login.password(),
             extra=_hints("postgresql+pg8000"),
         )
     assert not pool.has("gsql8000")

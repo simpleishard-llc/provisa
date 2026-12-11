@@ -3,11 +3,12 @@
     "role": {
       "name": "名前",
       "identifier": "識別子",
-      "attribute": "属性"
+      "attribute": "属性",
+      "alias": "別名",
+      "key": "権威キー"
     },
     "none": "ソースではない",
-    "noSuggestion": "ロールなし",
-    "keyLocates": "テーブルの整数キー: テーブルの行を特定するもので、紐付けにはなりません。",
+    "undecided": "未決定",
     "columnOf": "{{term}} に紐付け · {{type}} · 候補：{{suggested}}",
     "typeUnknown": "型不明",
     "kindLabel": "識別子の種類",
@@ -15,11 +16,16 @@
     "kindHelp": "lei や email_address など同じ種類の値は、ソース間で完全一致します。整数列は数値コードの種類のみを取ります。",
     "kindNone": "一致する既知の種類はありません",
     "createKind": "種類 {{kind}} を作成",
-    "attributeLabel": "属性名",
-    "attributeHelp": "ハブ行がこの値を保持する名前。",
-    "survivorshipLabel": "選択方法",
+    "separatorLabel": "区切り文字",
+    "separatorPlaceholder": "なし: 値ごとに 1 つの別名",
+    "separatorHelp": "各値は同じ行の名前の別名のリストで、このテキストどおりに分割されます。各要素の前後の空白は除去され、空の要素は捨てられます。各値が 1 つの別名の場合は空のままにします。",
+    "aliasReadAs": "読み取り方",
+    "aliasList": "リスト: 要素ごとに 1 つの別名",
+    "aliasListHelp": "この列はテキストの配列を保持します。各要素は同じ行の名前の別名です。",
     "references": "{{relationship}} を介して {{entity}} を参照 ({{table_name}}.{{column_name}})",
     "referencesHelp": "外部キー: そのリレーションシップを介してエンティティのハブ行を参照し、ロールを持ちません。",
-    "noGroundings": "この用語は、読み取れる列に紐付いていません。"
+    "noGroundings": "この用語は、読み取れる列に紐付いていません。",
+    "noSuggestion": "ロールなし",
+    "keyLocates": "テーブルのキー: テーブルの行を特定します。権威キーにすると、エンティティはキー付きになり、行ごとに1つのエンティティレコードになります。"
   }
 }

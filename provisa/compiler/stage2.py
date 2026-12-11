@@ -17,7 +17,6 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.cte_utils import physical_tables
@@ -126,12 +125,16 @@ class GovernanceContext:  # REQ-263, REQ-264, REQ-265
     # column (by physical name) -> that JSON column and the keys into it (sql_types.stored_path).
     # The governed relation reads such a table as its source stores it (_read_stored).
     stored_paths: dict[int, dict[str, tuple[str, list[str]]]] = field(default_factory=dict)
+    # REQ-2378: per table, its computed columns in their order, each with its expression over the
+    # table's physical columns (compiler.computed_expand.expanded). The governed relation projects
+    # each one the role is served every input of, computed from the inputs as the role reads them.
+    computed_columns: dict[int, list[tuple[str, exp.Expr]]] = field(default_factory=dict)  # pyright: ignore[reportPrivateImportUsage]
     # REQ-039, REQ-1942: the write the statement last governed with this context, admitted (its
     # grant's rows and the role's U or D rule in its WHERE) as the role wrote it, before what it
     # reads was moved over the governed relation; None for a read. A Reversible environment keeps
     # a write by reading its rows as a governed read of its own (pgwire/kept_mutations), which
-    # this form gives it.
-    admitted_write: str | None = None
+    # this form gives it, as its tree (REQ-913: read on its tree, never its text parsed again).
+    admitted_write: exp.Expr | None = None  # pyright: ignore[reportPrivateImportUsage]
 
     def __setattr__(self, name: str, value: Any) -> None:
         from provisa.compiler.rls import GrantMap, RuleMap, rule_maps
@@ -496,6 +499,17 @@ def build_governance_context(  # REQ-002, REQ-005, REQ-040, REQ-263, REQ-265, RE
             and extracts_paths(_source_type_by_tid[table_id], tbl.get("table_name", str(table_id)))
         ):
             gov.stored_paths[table_id] = {n: stored_path(n, p) for n, p in paths.items()}
+        # REQ-2378: a table dict built with no computed columns (Table.computed_columns defaults
+        # to none; fetch_tables always reads them) has none.
+        computed = tbl.get("computed_columns")
+        if computed:
+            from provisa.compiler.computed_expand import expanded
+
+            gov.computed_columns[table_id] = expanded(
+                tbl.get("table_name", str(table_id)),
+                computed,
+                [c["column_name"] for c in cols if not c.get("native_filter_type")],
+            )
         embeddings = {
             c["column_name"]: c["embedding_model"]
             for c in cols
@@ -1140,7 +1154,8 @@ def _governed_relation(
     for k in ("alias", *attached):
         stand.set(k, None)
     stand.set("alias", _table_alias(alias))
-    holder = exp.select("*").from_(stand)
+    # The holder and its copy of the table are this relation's own: built uncopied.
+    holder = exp.select("*", copy=False).from_(stand, copy=False)
     stand = holder.args["from_"].this
 
     members = _differing_members(tid, gov_ctx)
@@ -1157,6 +1172,9 @@ def _governed_relation(
     projections: list[exp.Expr] = []  # pyright: ignore[reportPrivateImportUsage]
     columns: list[tuple[str, str]] = []
     hidden: set[str] = set()
+    # REQ-2378: each projected column's value as the role reads it, by physical name: what a
+    # computed column of the table is computed from.
+    read_as: dict[str, exp.Expr] = {}  # pyright: ignore[reportPrivateImportUsage]
     names = iter(renamed)
     for physical, dtype in gov_ctx.all_columns.get(tid, []):
         served = _served(gov_ctx, tid, physical)
@@ -1177,10 +1195,29 @@ def _governed_relation(
         if entry is not None and not _is_fake(entry[0]):
             rule, mask_type = entry
             value = mask_expression(rule, value, mask_type)
-        projections.append(exp.alias_(value, out, quoted=True))
+        projections.append(exp.alias_(value, out, quoted=True, copy=False))
         columns.append((out, physical))
+        read_as[physical] = value
         if not served:
             hidden.add(physical)
+    for name, expression in _computed_named(tbl, alias, tid, gov_ctx):
+        computed = _computed_value(expression, read_as, hidden, tid, name, view_body)
+        if computed is None:
+            continue
+        value, unserved = computed
+        as_named = next(names, None)
+        out = (
+            name
+            if as_named is None
+            else as_named.name
+            if as_named.quoted
+            else as_named.name.lower()
+        )
+        projections.append(exp.alias_(value, out, quoted=True, copy=False))
+        columns.append((out, name))
+        read_as[name] = value
+        if unserved:
+            hidden.add(name)
     extra = list(names)
     if extra:
         raise ValueError(
@@ -1193,7 +1230,7 @@ def _governed_relation(
         raise PermissionError(f"no column of {alias} is visible to this role")
     for name in _parameters_named(tbl, alias, tid, gov_ctx):
         projections.append(
-            exp.alias_(exp.column(name, table=alias, quoted=True), name, quoted=True)
+            exp.alias_(exp.column(name, table=alias, quoted=True), name, quoted=True, copy=False)
         )
         columns.append((name, name))
         _pass_up_chain(source, name)
@@ -1203,9 +1240,17 @@ def _governed_relation(
         real = f"__real_{sql_name}" if members is not None and physical in members else sql_name
         carried_keys[physical] = _key_name(physical)
         projections.append(
-            exp.alias_(exp.column(real, table=alias, quoted=True), _key_name(physical), quoted=True)
+            exp.alias_(
+                exp.column(real, table=alias, quoted=True),
+                _key_name(physical),
+                quoted=True,
+                copy=False,
+            )
         )
-    body = exp.select(*projections).from_(source)
+    # Every projection and the SELECT were built here, for this relation alone: the builders
+    # take them as they are, uncopied (``source`` is never copied by ``from_``). A value kept in
+    # ``read_as`` is read again only through ``projected``, which copies it.
+    body = exp.select(*projections, copy=False).from_(source, copy=False)
     if current is None:
         row_filter = _row_filter(gov_ctx, tid, alias)
         if row_filter is not None:
@@ -1225,6 +1270,53 @@ def _governed_relation(
         _read_stored(relation.this, tbl, tid, gov_ctx)
     tbl.replace(relation)
     return relation
+
+
+def _computed_named(
+    tbl: exp.Table, alias: str, tid: int, gov_ctx: GovernanceContext
+) -> list[tuple[str, exp.Expr]]:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2378
+    """The computed columns of table ``tid`` the statement holding ``tbl`` reads: each it names,
+    under ``alias`` or unqualified, or every one where it reads a star (``*``, ``alias.*``). One it
+    does not read is not projected, so it is neither computed nor judged where it is computed
+    (transpiler.computed_pushdown)."""
+    computed = gov_ctx.computed_columns.get(tid)
+    if not computed:
+        return []
+    root = tbl.root()
+    if any(not isinstance(star.parent, exp.Count) for star in root.find_all(exp.Star)):
+        return computed
+    alias_folded = alias.lower()
+    named = {
+        c.name.lower()
+        for c in root.find_all(exp.Column)
+        if not c.table or c.table.lower() == alias_folded
+    }
+    return [(name, tree) for name, tree in computed if name.lower() in named]
+
+
+def _computed_value(
+    expression: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    read_as: dict[str, exp.Expr],  # pyright: ignore[reportPrivateImportUsage]
+    hidden: set[str],
+    tid: int,
+    name: str,
+    view_body: bool,
+) -> tuple[exp.Expr, bool] | None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-2378
+    """Computed column ``name`` of table ``tid`` as its governed relation projects it: its
+    ``expression`` over each input's value as the role reads it (``read_as``, masked where the
+    input is), marked (transpiler.computed_pushdown) for the router and EXPLAIN, and whether the
+    reader is not served it (an input is hidden, read only inside a view body). None where an
+    input is not in the relation: the role is not served it, outside a view body."""
+    from provisa.compiler.computed_expand import projected
+    from provisa.transpiler.computed_pushdown import mark
+
+    value = projected(expression, read_as.get)
+    if value is None:
+        return None
+    unserved = any(c.name in hidden for c in expression.find_all(exp.Column))
+    if unserved and not view_body:
+        return None
+    return mark(value, tid, name), unserved
 
 
 def _read_stored(body: exp.Expr, tbl: exp.Table, tid: int, gov_ctx: GovernanceContext) -> None:  # pyright: ignore[reportPrivateImportUsage]  # REQ-151, REQ-152
@@ -1825,13 +1917,17 @@ def _judge_view_selects(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # 
                     col.replace(null)
 
 
-def unmark_views(sql: str) -> str:  # REQ-039
-    """``sql`` -- a statement whose views were expanded marked (``view_read.semantic_statement``)
-    -- without the marks: the text every use other than governance reads, so the mark is never
-    logged, audited or keyed on."""
-    from provisa.compiler.view_expand import parse_marked
+def unmark_views(tree: exp.Expr) -> str:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """``tree`` -- a statement whose views were expanded marked (``view_read.semantic_trees``) --
+    without the marks, as text: the text every use other than governance reads, so the mark is
+    never logged, audited or keyed on. ``tree`` is read, never changed: its copy is unmarked."""
+    return unmarked_tree(tree).sql(dialect="postgres")
 
-    return _unmark_views(parse_marked(sql)).sql(dialect="postgres")
+
+def unmarked_tree(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`unmark_views` of a statement tree (``view_read.semantic_trees``), as a tree: a new
+    statement without the marks; ``tree`` is read, never changed."""
+    return _unmark_views(tree.copy())
 
 
 def _unmark_views(tree: exp.Expr) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -2183,7 +2279,7 @@ def _read_key_partner(
     side: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
 ) -> tuple[exp.Column, exp.Select] | None:
     """For ``side``, the key a relationship's grouped read is joined back by
-    (``sql_selection.rel_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
+    (``sql_selection.grouped_read``: ``t1.k AS "_key0"``, LEFT JOIN ... ON r."_key0" = t0.k), the
     column of the statement around the read it equals and the SELECT that joins the read; None
     for any other column. The read numbers its rows in a derived table (READ_ROWS) or is that
     SELECT itself."""
@@ -2837,7 +2933,7 @@ def _govern_write(
         if kept.args.get("where") is not None:
             terms.append(kept.args["where"].this)
         kept.set("where", exp.Where(this=exp.and_(*terms)))
-    gov_ctx.admitted_write = kept.sql(dialect="postgres")
+    gov_ctx.admitted_write = kept
     if admitted is not write:
         if write is tree:
             tree = admitted
@@ -2917,39 +3013,61 @@ def _govern_returning(tree: exp.Expr, gov_ctx: GovernanceContext) -> None:  # py
     returning.set("expressions", governed)
 
 
-def govern_fragment(sql: str, gov_ctx: GovernanceContext) -> str:
-    """``sql`` — a read that becomes part of a larger statement (a view's body) — with the
+def govern_fragment(tree: exp.Expr, gov_ctx: GovernanceContext) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
+    """``tree`` — a read that becomes part of a larger statement (a view's body) — with the
     role's row filters, masks and column visibility applied. No row cap and no sampling: those
-    bound the statement the fragment is put into."""
-    return _govern_selects(sqlglot.parse_one(sql, read="postgres"), gov_ctx).sql(dialect="postgres")
+    bound the statement the fragment is put into.
+
+    The fragment is returned without governance's marks, as its text would read: what is put
+    into it (a view's body, in place of the view's table) is the administrator's, and the
+    statement it becomes part of is governed again, every table of that body under the reader's
+    rules. Left marked, everything inside the view's governed relation -- the body put in
+    included -- would read as governance's own and be passed over, its tables read with no
+    row rule."""
+    governed = _govern_selects(tree, gov_ctx)
+    for node in governed.walk():
+        node.meta.pop(_GOVERNED, None)
+        node.meta.pop(_RELATION, None)
+    return governed
 
 
 def apply_governance(
-    sql: str,
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     session_vars: dict[str, str] | None = None,
     params: list | None = None,
 ) -> str:  # REQ-002, REQ-038, REQ-263, REQ-264, REQ-266, REQ-267
-    """Apply governance (RLS, masking, visibility, LIMIT) to raw SQL — and, to a data write, its
-    admission (compiler/write_admission.py: the write right and the role's write grant for the
-    operation -- its columns, presets, rows and check, REQ-2074).
+    """Apply governance (RLS, masking, visibility, LIMIT) to the statement ``tree`` — and, to a
+    data write, its admission (compiler/write_admission.py: the write right and the role's write
+    grant for the operation -- its columns, presets, rows and check, REQ-2074).
 
     ``session_vars`` are the request's session variables and ``params`` its bound values; a
     write's row-filter check reads both. A read's are resolved by the pipeline after this stage.
 
-    Returns governed SQL string: the statement read once and written once (:func:`govern`).
+    Returns the governed SQL string: the statement governed as a tree and written once
+    (:func:`governed_tree`).
     """
     from provisa.observability.stage_trace import trace_stage
 
-    trace_stage("govern.in", sql)
-    # REQ-913: the statement as the client (or a compiler stage) wrote it, read once here.
-    from provisa.compiler.view_expand import marks_withheld, parse_marked
-
-    with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
-        tree = parse_marked(sql)
-        governed = govern(tree, gov_ctx, session_vars, params).sql(dialect="postgres")
+    governed = governed_tree(tree, gov_ctx, session_vars, params).sql(dialect="postgres")
     trace_stage("govern.out", governed)
     return governed
+
+
+def governed_tree(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    gov_ctx: GovernanceContext,
+    session_vars: dict[str, str] | None = None,
+    params: list | None = None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-039, REQ-913
+    """:func:`apply_governance` of the statement ``tree`` -- one whose views may be expanded in
+    it, marked (REQ-039; ``view_read.semantic_trees``) -- as a tree: the governed statement the
+    pipeline carries on. ``tree`` is governed in place, its ``govern.in`` traced by its caller as
+    :func:`govern`'s callers trace theirs."""
+    from provisa.compiler.view_expand import marks_withheld
+
+    with marks_withheld():  # REQ-039: an error governing a marked statement names no mark
+        return govern(tree, gov_ctx, session_vars, params)
 
 
 def govern(
@@ -3046,17 +3164,13 @@ def _effective_ceiling(tree, gov_ctx: GovernanceContext):  # REQ-005, REQ-263, R
     return min(candidates, key=lambda c: c.limit) if candidates else None
 
 
-def apply_row_cap(sql: str, cap: int | None) -> str:  # REQ-005
-    """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None)."""
-    return sql if cap is None else _apply_limit_ceiling(sql, cap)
-
-
-def _apply_limit_ceiling(sql: str, ceiling: int) -> str:
-    """:func:`_limit_ceiling` on a statement given as text (a compiled statement); one already
-    within the ceiling is returned byte-identical."""
-    tree = sqlglot.parse_one(sql, read="postgres")
-    bounded = _limit_ceiling(tree.copy(), ceiling)
-    return sql if bounded == tree else bounded.sql(dialect="postgres")
+def apply_row_cap(
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
+    cap: int | None,
+) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]  # REQ-005, REQ-913
+    """Inject or cap a query's LIMIT to ``cap`` (no-op when ``cap`` is None), in place; the
+    statement returned is a new root where a subquery is put round it (:func:`_limit_ceiling`)."""
+    return tree if cap is None else _limit_ceiling(tree, cap)
 
 
 def _limit_ceiling(tree: exp.Expr, ceiling: int) -> exp.Expr:  # pyright: ignore[reportPrivateImportUsage]
@@ -3087,17 +3201,14 @@ def _limit_ceiling(tree: exp.Expr, ceiling: int) -> exp.Expr:  # pyright: ignore
 
 
 def extract_sources(
-    sql: str,
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
 ) -> set[str]:
-    """Parse SQL and return source_ids involved (for routing).
+    """The source_ids the governed statement ``tree`` reads (for routing); read, never changed.
 
     Matches table names against the CompilationContext to find source_ids.
     """
-    # Parse failure must fail loud: a swallowed error mis-routes by yielding no sources.
-    tree = sqlglot.parse_one(sql, read="postgres")
-
     sources: set[str] = set()
     for tbl in physical_tables(tree):
         tid = _table_id_for_node(tbl, gov_ctx)
@@ -3111,8 +3222,8 @@ def extract_sources(
     return sources
 
 
-def reduce_sources_for_routing(  # REQ-863
-    sql: str,
+def reduce_sources_for_routing(  # REQ-863, REQ-913
+    tree: exp.Expr,  # pyright: ignore[reportPrivateImportUsage]
     gov_ctx: GovernanceContext,
     ctx: CompilationContext,
     inlined_table_names: set[str],
@@ -3127,10 +3238,9 @@ def reduce_sources_for_routing(  # REQ-863
     A source is dropped only when every one of its tables referenced by the query was inlined or
     pruned; a source with any remaining live table stays. ``inlined_table_names`` are physical
     optimizer-side names; the query may carry the same tables under semantic names, so identity is
-    reconciled through ``table_id`` (table_map keys both name forms to the same id).
+    reconciled through ``table_id`` (table_map keys both name forms to the same id). ``tree`` is
+    the governed statement, read, never changed.
     """
-    tree = sqlglot.parse_one(sql, read="postgres")
-
     inlined_tids: set[int] = set()
     unresolved: set[str] = set()
     for nm in inlined_table_names:

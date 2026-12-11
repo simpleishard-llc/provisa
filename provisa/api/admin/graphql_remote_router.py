@@ -23,6 +23,7 @@ from __future__ import annotations
 
 from provisa.security import sandbox_egress  # REQ-2006
 import logging
+import re
 from typing import TYPE_CHECKING, Any
 
 from fastapi import APIRouter, Request
@@ -108,6 +109,46 @@ async def _resolved_credential(value: str) -> str:
     return await resolved_credential(value)
 
 
+def _credential_field(auth: dict | None) -> str | None:
+    """The field of ``auth`` its credential is in; None for an auth that carries none."""
+    from provisa.graphql_remote.discovered import AUTH_CREDENTIAL
+
+    return None if not auth else AUTH_CREDENTIAL.get(auth.get("type", "none"))
+
+
+async def _auth_resolved(auth: dict | None) -> dict | None:
+    """``auth`` as a call is made with it: its credential what its reference names, read now."""
+    field = _credential_field(auth)
+    if auth is None or field is None or not auth.get(field):
+        return auth
+    return {**auth, field: await _resolved_credential(auth[field])}
+
+
+def _vault_name(source_id: str) -> str:
+    """The org vault name a source's credential entered as a value is kept under."""
+    return "SOURCE_" + re.sub(r"[^A-Za-z0-9]", "_", source_id).upper() + "_CREDENTIAL"
+
+
+async def _auth_held(source_id: str, auth: dict | None) -> dict | None:
+    """REQ-2267 (amended 2026-12-09, CODE AT SAVE WITH ITS CREDENTIAL): ``auth`` as the source
+    holds it. A credential entered as a value is moved into the org's vault and the auth holds
+    only its reference (``${secret:NAME}``); a reference entered stays as entered. Anything else
+    in the field (an empty value, a reference of another kind) is left as entered, and the code's
+    write refuses it by name (codesource.credentials.held_as_reference)."""
+    from provisa.core.secrets_store import put_in_request_org
+
+    field = _credential_field(auth)
+    if auth is None or field is None:
+        return auth
+    value = auth.get(field)
+    if not isinstance(value, str) or not value or "${" in value:
+        return auth
+    reference = await put_in_request_org(
+        _vault_name(source_id), value, description=f"The credential of source {source_id}"
+    )
+    return {**auth, field: reference}
+
+
 _AUTH_SECRET_KEYS = frozenset({"token", "password"})
 
 
@@ -147,13 +188,16 @@ async def _persist_source(  # REQ-307, REQ-1923
     *,
     cache_ttl: int | None,
     setup: dict[str, str] | None = None,
+    mapping: dict,
 ) -> None:
-    """Write the ``sources`` row. The credential is kept as entered (a value, or a reference the
-    operator typed) and resolved where it is used; the namespace, the auth scheme and the brand ride in
-    ``federation_hints``. ``cache_ttl`` is the source's cache TTL when the caller declared one: the
+    """Write the ``sources`` row. ``auth`` is the source's as it holds it (:func:`_auth_held`):
+    its credential a reference, resolved where it is used; the namespace, the auth scheme and the
+    brand ride in ``federation_hints``. ``cache_ttl`` is the source's cache TTL when the caller declared one: the
     clock its landed tables refresh on (REQ-1907); None leaves the row's as it is. ``setup``:
     the values a brand's setup was given, kept in ``brand_setup`` (Source.brand_setup) so the
-    source's form shows them again."""
+    source's form shows them again. ``mapping``: the source's mapping with its built-in code
+    recorded (:func:`_recorded_mapping`)."""
+    from provisa.core.repositories import source as source_repo
     from provisa.core.repositories.source import owned_if_reconnected
     from provisa.graphql_remote.brands import BRAND_HINT, NAMESPACE_HINT
 
@@ -173,19 +217,57 @@ async def _persist_source(  # REQ-307, REQ-1923
         "description": description,
         "federation_hints": hints,
         "brand_setup": setup or {},
-        "password_ref": secret or "",  # as entered: a value, or a reference the operator typed
+        "password_ref": secret,  # REQ-2267: a reference, never the value
+        "mapping": mapping,
     }
     if cache_ttl is not None:
         row["cache_ttl"] = cache_ttl
     values = await owned_if_reconnected(conn, row)
-    await conn.upsert(
-        sources,
+    await source_repo.save_row(
+        conn,
         values,
-        index_elements=["id"],
         update_columns=[
             c for c in values if c not in ("id", "type", "host", "port", "database", "dialect")
         ],
     )
+
+
+async def _recorded_mapping(
+    model_db: Any, source_id: str, url: str, auth: dict | None, brand_id: str | None
+) -> dict:
+    """REQ-2267, REQ-1914: the source's mapping -- its stored one, {} for a new source -- with its
+    built-in code written and recorded, as every save of a built-in source records it
+    (``record_code``). Recorded here, the save stores it: the schema build that follows finds the
+    code recorded and writes nothing to the model, so the ``model`` stamp it loads at is the one
+    the control plane holds. Refused by name (422) when the code cannot be written.
+
+    ``auth``: the source's as it holds it (:func:`_auth_held`), recorded in the mapping so the
+    code declares its credential's reference and reads it at each call. ``brand_id``: a branded
+    source's brand (REQ-1923), recorded so its code is written from the brand's shipped schema,
+    never by introspecting the endpoint (REQ-2267, amended 2026-12-09)."""
+    from provisa.api.admin._code_source_registration import record_code
+    from provisa.graphql_remote.brands import BRAND_HINT
+
+    async with model_db.acquire() as conn:
+        row = (
+            await conn.execute_core(select(sources.c.mapping).where(sources.c.id == source_id))
+        ).fetchone()
+    mapping = dict(row.mapping or {}) if row is not None else {}
+    # The mapping says what the source is as saved now: its auth and its brand, or neither.
+    for key, value in (("auth", auth), (BRAND_HINT, brand_id)):
+        if value is None:
+            mapping.pop(key, None)
+        else:
+            mapping[key] = value
+    refusal = await record_code(source_id, "graphql_remote", mapping, url, base_url=None)
+    if refusal is not None:
+        raise ApiError(
+            422,
+            refusal.code or "graphql_remote.code_refused",
+            refusal.message,
+            source=source_id,
+        )
+    return mapping
 
 
 async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceRequest") -> dict:
@@ -240,20 +322,23 @@ async def _register_branded_source(request: Request, body: "GraphQLRemoteSourceR
     namespace = body.namespace or brand.namespace
     if state.model_db is None:
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")
+    # REQ-2267: a credential entered as a value goes to the org's vault, and the source holds its
+    # reference; the code is written from the brand's shipped schema, with no call to the remote.
+    held = await _auth_held(body.source_id, brand.auth(token))
+    mapping = await _recorded_mapping(state.model_db, body.source_id, url, held, brand.id)
     async with state.model_db.acquire() as conn:
-        # The row keeps the credential as entered: a literal goes to the vault, a reference
-        # stays a reference.
         await _persist_source(
             request,
             body.source_id,
             url,
             body.description,
             namespace,
-            brand.auth(token),
+            held,
             brand.id,
             conn,
             cache_ttl=_declared_cache_ttl(body),
             setup=setup,
+            mapping=mapping,
         )
     state.graphql_remote_sources[body.source_id] = {
         "source_id": body.source_id,
@@ -618,8 +703,10 @@ async def register_graphql_remote_source(
     # The row keeps the endpoint as written; a ``${env:...}`` reference is read at what it names,
     # as boot resolves a config-declared path (app_loaders).
     url = await _resolved_credential(body.url)
+    # Introspected with the credential as entered: its value, or what its reference names.
+    called = await _auth_resolved(body.auth)
     try:
-        schema = await introspect_schema(url, body.auth)
+        schema = await introspect_schema(url, called)
         offered, _, _ = map_schema(
             schema, body.namespace, body.source_id, body.domain_id, only=set()
         )
@@ -633,6 +720,11 @@ async def register_graphql_remote_source(
 
     if state.model_db is None:
         raise ApiError(503, "graphql_remote.database_not_connected", "Database not connected")
+    # REQ-2267: a credential entered as a value goes to the org's vault, and the source holds its
+    # reference. The row keeps the endpoint as written, and the code is written from it as the
+    # build reads it, introspected with the credential the reference names.
+    held = await _auth_held(body.source_id, body.auth)
+    mapping = await _recorded_mapping(state.model_db, body.source_id, body.url, held, None)
     async with state.model_db.acquire() as _conn:
         await _persist_source(
             request,
@@ -640,10 +732,11 @@ async def register_graphql_remote_source(
             body.url,
             body.description,
             body.namespace,
-            body.auth,
+            held,
             None,
             _conn,
             cache_ttl=_declared_cache_ttl(body),
+            mapping=mapping,
         )
         if body.domain_id:
             from provisa.core.repositories import domain as domain_repo
@@ -655,7 +748,7 @@ async def register_graphql_remote_source(
         "url": url,
         "namespace": body.namespace,
         "domain_id": body.domain_id,
-        "auth": body.auth,
+        "auth": called,
         "cache_ttl": body.cache_ttl,
         "field_overrides": body.field_overrides or {},
         # Kept so the picker and each table registration read it without asking the remote again.

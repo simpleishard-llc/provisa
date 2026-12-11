@@ -31,6 +31,8 @@
     },
     "overCap": "This view holds {{count}} nodes, over the {{cap}} the graph draws. Select fewer domains, or use the filter.",
     "overCapDomains": "Select domains",
-    "overCapFilter": "Filter"
+    "overCapFilter": "Filter",
+    "includeParameterized": "Include parameterized tables",
+    "parameterizedHidden": "Parameterized tables hidden: {{n}}"
   }
 }

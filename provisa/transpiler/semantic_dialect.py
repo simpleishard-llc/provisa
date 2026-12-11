@@ -30,18 +30,28 @@ writes. A PostgreSQL target writes its own (``transpile.postgres_array_filters``
 
 from __future__ import annotations
 
+import re
+from typing import Any
+
 from sqlglot import exp
 from sqlglot.dialects.bigquery import BigQuery
 from sqlglot.dialects.clickhouse import ClickHouse
-from sqlglot.dialects.dialect import rename_func
+from sqlglot.dialects.dialect import Dialect, rename_func
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.dialects.presto import Presto
 from sqlglot.dialects.spark import Spark
 from sqlglot.dialects.trino import Trino
+from sqlglot.errors import ParseError
 from sqlglot.generator import Generator
+from sqlglot.parser import Parser
 
 from provisa.core.pg_error import raising
 from provisa.transpiler.pg_literals import duckdb_year_of_era
+from provisa.transpiler.sqlglot_nodes import (  # noqa: F401 -- REQ-2242
+    ContainedByOrEqual,
+    ContainsOrEqual,
+    DialectForm,
+)
 
 
 Postgres.Generator.TRANSFORMS[exp.TryCast] = Generator.trycast_sql
@@ -74,10 +84,38 @@ def _trino_extract_year(self: Trino.Generator, expression: exp.Extract) -> str:
     if expression.name.upper() != "YEAR":
         return _trino_extract(self, expression)
     year = self.func("YEAR", expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {year} <= 0 THEN {year} - 1 ELSE {year} END"
 
 
 Trino.Generator.TRANSFORMS[exp.Extract] = _trino_extract_year
+
+#: Trino's decimal literal (Decimals.parse): a sign, integral digits, a fraction.
+_TRINO_DECIMAL_LITERAL = re.compile(r"[+-]?(?P<zeros>0*)(?P<integral>\d*)(?:\.(?P<fraction>\d*))?")
+
+
+def _trino_decimal_literal(parser: Parser, this: exp.Expr, to: exp.DataType) -> exp.Cast:
+    """DECIMAL 'n' on Trino is decimal(p,s) of its digits (DECIMAL '1.50' is decimal(3,2)), but
+    sqlglot reads it as CAST('n' AS DECIMAL), which Trino types decimal(38,0): the literal's own
+    precision and scale go into the type, so the statement written again answers Trino's type."""
+    if to.expressions or not isinstance(this, exp.Literal) or not this.is_string:
+        return parser.expression(exp.Cast(this=this, to=to))
+    digits = _TRINO_DECIMAL_LITERAL.fullmatch(this.name)
+    if digits is None or not (digits["zeros"] or digits["integral"] or digits["fraction"]):
+        raise ParseError(f"'{this.name}' is not a valid decimal literal")
+    scale = len(digits["fraction"] or "")
+    # Trino: a literal of no significant digits (DECIMAL '0') is decimal(1,0).
+    precision = max(len(digits["integral"]) + scale, 1)
+    return parser.expression(
+        exp.Cast(this=this, to=exp.DataType.build(f"DECIMAL({precision}, {scale})"))
+    )
+
+
+Trino.Parser.TYPE_LITERAL_PARSERS = {
+    **Trino.Parser.TYPE_LITERAL_PARSERS,
+    exp.DType.DECIMAL: _trino_decimal_literal,
+}
+
 #: The names that have one spelling on ClickHouse: its other functions take any case.
 for _function, _name in (
     (exp.Cbrt, "cbrt"),
@@ -96,6 +134,7 @@ def _split_part(self: Generator, expression: exp.SplitPart) -> str:
     delimiter = self.sql(expression.args["delimiter"])
     part = self.sql(expression.args["part_index"])
     # An Array cannot be Nullable, so the parts are of the value with its NULL taken out first.
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"if(isNull({value}), NULL, "
         f"splitByString(assumeNotNull({delimiter}), assumeNotNull({value}))[{part}])"
@@ -155,6 +194,7 @@ ClickHouse.Generator.TRANSFORMS[exp.LogicalOr] = rename_func("max")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayAppend] = rename_func("arrayPushBack")
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPrepend] = rename_func("arrayPushFront")
 #: array_position: the first index of the value, NULL where it is not there (indexOf's 0).
+# REQ-913: writer a dialect generator transform writes this node once at final emission
 ClickHouse.Generator.TRANSFORMS[exp.ArrayPosition] = lambda self, e: (
     f"nullIf(indexOf({self.sql(e.this)}, {self.sql(e.expression)}), 0)"
 )
@@ -314,59 +354,42 @@ Postgres.Generator.TRANSFORMS[exp.ArrayFilter] = lambda self, e: self.func(
 )
 
 
-class ContainedByOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a <<= b``: an address within or equal to a network."""
-
-
-class ContainsOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
-    """PostgreSQL's ``a >>= b``: a network containing or equal to an address."""
-
-
-def _reads_containment(parser: type) -> None:
+def containment_after(parser: Any) -> type[exp.Binary] | None:
     """REQ-2171: ``<<=`` and ``>>=`` read as their own operators (they tokenize as ``<`` ``<=``
-    and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them."""
+    and ``>`` ``>=``, which sqlglot refused). ``<<`` and ``>>`` read as sqlglot reads them.
+    The operator at the parser's position, consumed, or None. Provisa's PostgreSQL and DuckDB
+    parsers' ``_parse_bitwise`` (provisa.transpiler.sqlglot_ext) loops on it in its own frame:
+    a reading of each operand through a helper's frames costs Python's recursion limit a frame
+    per nesting level, and the deepest macro forms are read near it."""
     from sqlglot.tokens import TokenType
 
-    parse_bitwise = parser._parse_bitwise
-
-    def _parse_bitwise_with_containment(self) -> exp.Expr | None:
-        this = parse_bitwise(self)
-        while True:
-            if self._match_pair(TokenType.LT, TokenType.LTE):
-                this = self.expression(
-                    ContainedByOrEqual(this=this, expression=parse_bitwise(self))
-                )
-            elif self._match_pair(TokenType.GT, TokenType.GTE):
-                this = self.expression(ContainsOrEqual(this=this, expression=parse_bitwise(self)))
-            else:
-                return this
-
-    parser._parse_bitwise = _parse_bitwise_with_containment
+    if parser._match_pair(TokenType.LT, TokenType.LTE):
+        return ContainedByOrEqual
+    if parser._match_pair(TokenType.GT, TokenType.GTE):
+        return ContainsOrEqual
+    return None
 
 
-_reads_containment(Postgres.Parser)
 Postgres.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")
 Postgres.Generator.TRANSFORMS[ContainsOrEqual] = lambda self, e: self.binary(e, ">>=")
 
 # DuckDB's inet extension has the same two operators, which its statements are read back with.
 from sqlglot.dialects.duckdb import DuckDB  # noqa: E402
 
-_reads_containment(DuckDB.Parser)
 DuckDB.Generator.TRANSFORMS[ContainedByOrEqual] = lambda self, e: self.binary(e, "<<=")
 DuckDB.Generator.TRANSFORMS[ContainsOrEqual] = lambda self, e: self.binary(e, ">>=")
 
 
-def _keyword_lambda_sql(
+def keyword_lambda_sql(
     self: Generator, expression: exp.Lambda, arrow_sep: str = "->", wrap: bool = True
 ) -> str:
     """DuckDB 2.0 binds a lambda only in its keyword form, ``LAMBDA x, y : body`` (the arrow form
     is a binder error there), so every lambda written for DuckDB takes it, however it was built.
     It is sqlglot's own spelling of a lambda read with the keyword (its ``colon`` form), written
-    here without marking the tree."""
+    here without marking the tree. Provisa's DuckDB generator's ``lambda_sql``
+    (provisa.transpiler.dialects)."""
     return "LAMBDA " + Generator.lambda_sql(self, expression, arrow_sep=":", wrap=False)
 
-
-DuckDB.Generator.lambda_sql = _keyword_lambda_sql  # type: ignore[method-assign]
 
 _duckdb_extract = DuckDB.Generator.extract_sql
 
@@ -423,9 +446,14 @@ def _clickhouse_cast(self: Generator, expression: exp.Cast) -> str:
     """A NULL cast to an array type as a bare NULL: ClickHouse has no NULL of an array (an Array is
     never Nullable), and its multiIf takes a NULL beside an array (run 43410717058: a server
     function's form of a NULL argument, pg_blocking_pids(NULL), failed on the cast)."""
-    if isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY):
+    if _clickhouse_bare_null(expression):
         return "NULL"
     return self.cast_sql(expression)
+
+
+def _clickhouse_bare_null(expression: exp.Cast) -> bool:
+    """Whether ClickHouse is given ``expression`` as a bare NULL (:func:`_clickhouse_cast`)."""
+    return isinstance(expression.this, exp.Null) and expression.to.is_type(exp.DataType.Type.ARRAY)
 
 
 ClickHouse.Generator.TRANSFORMS[exp.Cast] = _clickhouse_cast
@@ -460,31 +488,60 @@ def _decided(condition: exp.Expr) -> bool | None:
     return None
 
 
-def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
-    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
-    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
-    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+def _clickhouse_folded(expression: exp.Case) -> tuple[bool, exp.Expr | None]:
+    """How ClickHouse is given ``expression`` (:func:`_clickhouse_case`): (True, the CASE to write)
+    where a row decides it, else (False, the branch the statement's NULLs choose, None for NULL)."""
     if expression.this is not None:
-        return self.case_sql(expression)
+        return True, expression
     ifs = list(expression.args.get("ifs") or [])
     for at, branch in enumerate(ifs):
         decided = _decided(branch.this)
         if decided is None:
             if at == 0:
-                return self.case_sql(expression)
+                return True, expression
             if _drops_an_aggregate(expression, ifs[at:]):
-                return self.case_sql(expression)
+                return True, expression
             rest = expression.copy()
             rest.set("ifs", [b.copy() for b in ifs[at:]])
-            return self.case_sql(rest)
+            return True, rest
         if decided:
             if _drops_an_aggregate(expression, [branch.args["true"]]):
-                return self.case_sql(expression)
-            return self.sql(branch.args["true"])
+                return True, expression
+            return False, branch.args["true"]
     default = expression.args.get("default")
     if _drops_an_aggregate(expression, [default] if default is not None else []):
-        return self.case_sql(expression)
-    return self.sql(default) if default is not None else "NULL"
+        return True, expression
+    return False, default
+
+
+def clickhouse_written(node: exp.Expr) -> exp.Expr:
+    """What ClickHouse's generator writes ``node`` as, where it is a CASE the statement's NULLs
+    decide (:func:`_clickhouse_case`): the chosen branch, or a NULL; a NULL where it is a NULL of
+    an array (:func:`_clickhouse_cast`); ``node`` otherwise."""
+    while isinstance(node, (exp.Case, exp.Cast, exp.Paren)):
+        if isinstance(node, exp.Paren):
+            node = node.this
+            continue
+        if isinstance(node, exp.Cast):
+            return exp.null() if type(node) is exp.Cast and _clickhouse_bare_null(node) else node
+        as_case, written = _clickhouse_folded(node)
+        if as_case:
+            return node
+        if written is None:
+            return exp.null()
+        node = written
+    return node
+
+
+def _clickhouse_case(self: Generator, expression: exp.Case) -> str:
+    """A CASE whose first conditions the statement's NULLs decide, as the branch they choose:
+    ClickHouse folds each branch's constants, a throw among them, whichever is chosen (run
+    43410717058: pg_ls_dir(NULL) raised its refusal of a path)."""
+    as_case, written = _clickhouse_folded(expression)
+    if as_case:
+        assert isinstance(written, exp.Case)
+        return self.case_sql(written)
+    return self.sql(written) if written is not None else "NULL"
 
 
 def _drops_an_aggregate(case: exp.Case, kept: list[exp.Expr]) -> bool:
@@ -552,6 +609,7 @@ def _duckdb_joined(self: DuckDB.Generator, expression: exp.ArrayToString) -> str
     elements = self.sql(expression.this)
     if _filtered(expression.this):  # this form read and written again
         return self.func("ARRAY_TO_STRING", expression.this, expression.expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"ARRAY_TO_STRING(LIST_FILTER({elements}, LAMBDA _e : _e IS NOT NULL), "
         f"{self.sql(expression.expression)})"
@@ -570,6 +628,7 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
         or (isinstance(constant, exp.Literal) and constant.is_string)
     ):
         return _duckdb_joined(self, expression)
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return (
         f"CASE WHEN {self.sql(separator)} IS NULL THEN NULL "
         f"ELSE {_duckdb_joined(self, expression)} END"
@@ -577,6 +636,23 @@ def _duckdb_strict_array_to_string(self: DuckDB.Generator, expression: exp.Array
 
 
 DuckDB.Generator.TRANSFORMS[exp.ArrayToString] = _duckdb_strict_array_to_string
+
+
+_duckdb_regexp_like = DuckDB.Generator.regexplike_sql
+
+
+def _duckdb_strict_regexp_like(self: DuckDB.Generator, expression: exp.RegexpLike) -> str:
+    """regexp_like is strict in its flags: NULL flags answer NULL (REQ-2236), where DuckDB's
+    REGEXP_MATCHES refuses NULL options. Any other flags are DuckDB's options, as sqlglot writes
+    them."""
+    flags = expression.args.get("flag")
+    constant = flags.this if isinstance(flags, exp.Cast) else flags
+    if isinstance(constant, exp.Null):
+        return self.sql(exp.cast(exp.null(), exp.DataType.Type.BOOLEAN))
+    return _duckdb_regexp_like(self, expression)
+
+
+DuckDB.Generator.TRANSFORMS[exp.RegexpLike] = _duckdb_strict_regexp_like
 
 
 def _duckdb_regexp_matches(self: DuckDB.Generator, expression: exp.RegexpCount) -> str:
@@ -626,7 +702,26 @@ def _duckdb_regexp_count(self: DuckDB.Generator, expression: exp.RegexpCount) ->
         return written
     held = self.sql(start)
     refused = raising("22023", f"'invalid value for parameter \"start\": ' || {held}")
+    # REQ-913: writer a dialect generator transform writes this node once at final emission
     return f"CASE WHEN {held} < 1 THEN {refused} ELSE {written} END"
 
 
 DuckDB.Generator.TRANSFORMS[exp.RegexpCount] = _duckdb_regexp_count
+
+
+def _dialect_form_sql(self: Generator, e: DialectForm) -> str:
+    """A :class:`DialectForm`, written: each hole its argument as the form's dialect writes it."""
+    dialect = Dialect.get_or_raise(e.args["dialect"])
+    written = {
+        held.alias: dialect.generate(held.this, identify=e.args["identify"])
+        for held in e.expressions
+    }
+    # REQ-913: writer -- a dialect form SQLGlot cannot write, written once at final emission
+    return e.this.format(**written)
+
+
+# Every dialect writes it: those loaded now, and (through the base generator's table, which a
+# dialect's own copies when it is defined) any loaded later.
+Generator.TRANSFORMS[DialectForm] = _dialect_form_sql
+for _dialect in Dialect.classes.values():
+    _dialect.generator_class.TRANSFORMS[DialectForm] = _dialect_form_sql

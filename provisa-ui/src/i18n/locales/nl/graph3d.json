@@ -120,6 +120,7 @@
     "openAsQueryNoSparql": "Deze query heeft geen SPARQL-vorm.",
     "openAsQuerySparqlRoots": "Elke root van deze query is een eigen SPARQL-query: open de GraphQL om ze een voor een te lezen.",
     "status_approved": "Goedgekeurd",
+    "lane_entity": "Entiteiten",
     "lane_term": "Termen",
     "lane_column": "Kolommen",
     "lane_table": "Tabellen",

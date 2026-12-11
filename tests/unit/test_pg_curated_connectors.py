@@ -131,7 +131,7 @@ def test_pg_duckdb_delta_is_scan_via_delta_scan():
     assert c.reads_in_place is True
     assert c._reader == "delta_scan"
     d = c.details(_src("lake", SourceType.delta_lake, path="s3://bucket/tbl"))
-    assert d["scan"].startswith("delta_scan('s3://bucket/tbl'")
+    assert d["scan"].sql("postgres", normalize_functions=False) == "delta_scan('s3://bucket/tbl')"
 
 
 @pytest.mark.asyncio

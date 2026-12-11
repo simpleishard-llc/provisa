@@ -20,34 +20,39 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+from sqlglot import exp
 
-from provisa.entities.blocking import effective_keys, parse_key, phonetic_sql, validate_keys
+from provisa.entities.blocking import effective_keys, parse_key, phonetic_expr, validate_keys
 from provisa.entities.build import (
     FOUND_SOURCE,
+    AliasList,
     MAX_ROUNDS,
     BuildTargets,
     Exclusion,
     Grounding,
     Resolution,
-    _lit,
     broader_statements,
-    hub_key_sql,
+    hub_key_expr,
+    node_expr,
     observation_select,
     observation_store_statements,
     transpiled,
+    vocabulary_aliases,
 )
 from provisa.entities.model import Entity, EntityRefused
+from provisa.entities.sql_tree import lit, query
 from provisa.entities.weights import DECLARED_M, NameWeight, explain
 
 TARGETS = BuildTargets(
-    hub_ref=lambda entity: f'"hub_{entity}"',
-    link_ref=lambda domain: f'"links_{domain}"',
-    stage_ref=lambda name: f'"stage_{name}"',
-    obs_ref=lambda domain: f'"obs_{domain}"',
-    values_ref=lambda entity: f'"values_{entity}"',
-    veto_ref=lambda domain: f'"vetoes_{domain}"',
-    weights_ref=lambda domain: f'"weights_{domain}"',
-    blocks_ref=lambda domain: f'"blocks_{domain}"',
+    obs_ref=lambda domain: exp.table_(f"obs_{domain}", quoted=True),
+    veto_ref=lambda domain: exp.table_(f"vetoes_{domain}", quoted=True),
+    aliases_ref=lambda domain: exp.table_(f"aliases_{domain}", quoted=True),
+    hub_table=lambda entity: exp.table_(f"hub_{entity}", quoted=True),
+    link_table=lambda domain: exp.table_(f"links_{domain}", quoted=True),
+    stage_table=lambda name: exp.table_(f"stage_{name}", quoted=True),
+    values_table=lambda entity: exp.table_(f"values_{entity}", quoted=True),
+    weights_table=lambda domain: exp.table_(f"weights_{domain}", quoted=True),
+    blocks_table=lambda domain: exp.table_(f"blocks_{domain}", quoted=True),
 )
 PARTY = Entity(name="party")
 
@@ -57,15 +62,21 @@ PARTY = Entity(name="party")
 KEYS: dict[str, tuple[str, ...]] = {
     "accounts": ("id",),
     "clients": ("cname",),
+    "companies": ("id",),
     "contacts": ("id",),
     "crm": ("cname",),
     "customers": ("id",),
     "filings": ("filer", "lei"),
     "gleif": ("lei",),
+    "lei_records": ("id",),
+    "notes": ("id",),
     "orders": ("order_id",),
     "people": ("email",),
+    "persons": ("id",),
     "registry": ("lei",),
+    "returns": ("rid",),
     "staff": ("email",),
+    "suppliers": ("id",),
     "t": ("c",),
     "u": ("c",),
     "vendors": ("vname",),
@@ -78,7 +89,7 @@ def _g(domain, table, column, role, key_space=None, **kw) -> Grounding:
     return Grounding(
         domain_id=domain,
         table_name=table,
-        table_ref=f'"{table}"',
+        table_ref=exp.table_(table, quoted=True),
         column_name=column,
         role=role,
         key_space=key_space,
@@ -116,16 +127,20 @@ def _refresh(
     entity=PARTY,
     domains=None,
     found=(),
+    alias_lists=(),
 ):
     """One refresh, as the runner runs it: each domain's observations (of ``domains``, or every
-    one), then the resolution of every feeding domain's."""
+    one), then the resolution of every feeding domain's. A domain holding an alias list feeds it."""
     listed = list(groundings)
-    feeding = sorted({g.domain_id for g in listed})
+    lists = list(alias_lists)
+    feeding = sorted({g.domain_id for g in listed} | {a.domain_id for a in lists})
     for d in feeding if domains is None else sorted(domains):
         _run(
             con,
             observation_store_statements(
-                entity, TARGETS.obs_ref(d), observation_select(entity, listed, d)
+                entity,
+                exp.table_(f"obs_{d}", quoted=True),
+                observation_select(entity, listed, d, lists),
             ),
         )
     resolution = Resolution(entity, listed, list(exclusions), TARGETS, feeding, now=at, found=found)
@@ -134,13 +149,13 @@ def _refresh(
         _run(con, statements)
         for _ in range(MAX_ROUNDS):
             _run(con, resolution.step())
-            [(moved,)] = con.execute(transpiled([resolution.changed_sql()], "duckdb")[0]).fetchall()
+            [(moved,)] = con.execute(transpiled([resolution.changed()], "duckdb")[0]).fetchall()
             _run(con, resolution.advance())
             if moved == 0:
                 break
         else:
             raise resolution.not_converged()
-        statements = resolution.next_pass()
+        statements = resolution.next_stage()
     _run(con, resolution.finish())
 
 
@@ -202,8 +217,9 @@ def test_the_key_is_the_same_on_every_engine_and_every_refresh(con):
     _refresh(con, at="2026-11-30 11:00:00")
     assert _hub(con)[0][0] == first
     # The key is the entity and the component's least node hashed, nothing the engine minted.
-    node = "'i|email_address|bob@x.com'"
-    expected = con.execute(f"SELECT {hub_key_sql('party', node, dialect='duckdb')}").fetchone()
+    node = node_expr("identifier", "email_address", lit("bob@x.com"))
+    [sql] = transpiled([query([hub_key_expr("party", node)])], "duckdb")
+    expected = con.execute(sql).fetchone()
     assert expected is not None and expected[0] == first
 
 
@@ -241,6 +257,24 @@ def test_equal_normalized_names_resolve_to_one_hub_row_at_a_lower_score(con):
     assert _links(con, "crm") == [("customers", "name", "Alphabet Inc.", key, score, "name")]
     assert _links(con, "ap") == [("vendors", "vname", "ALPHABET", key, score, "name")]
     assert _values(con, "name") == [(key, None, "alphabet", False, None)]
+
+
+def test_names_in_other_scripts_resolve_by_their_own_letters(con):
+    # A name in another script is a name: two different ones are two hub rows, never one row
+    # merged under an empty or suffix-only fold, and each keeps its own spelling.
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('トヨタ Inc'), ('中国银行 Inc'), ('Газпром')")
+    _refresh(con, [_g("ap", "vendors", "vname", "name")])
+    assert sorted(d for _k, d, *_ in _hub(con)) == ["Газпром", "トヨタ Inc", "中国银行 Inc"]
+
+
+def test_an_accented_name_resolves_with_its_plain_spelling(con):
+    con.execute("UPDATE customers SET name = 'Société Générale SA'")
+    con.execute("CREATE TABLE vendors (vname VARCHAR)")
+    con.execute("INSERT INTO vendors VALUES ('SOCIETE GENERALE')")
+    _refresh(con, [_g("crm", "customers", "name", "name"), _g("ap", "vendors", "vname", "name")])
+    [(key, *_)] = _hub(con)
+    assert _values(con, "name") == [(key, None, "societe generale", False, None)]
 
 
 def test_a_name_reaching_an_identified_row_scores_below_the_identifier(con):
@@ -456,6 +490,20 @@ def test_an_attribute_survives_by_its_own_rule(con):
     assert (value, reason) == ("gold", "survivorship:most_recent")
 
 
+def test_an_attribute_observation_feeds_the_values_but_is_never_a_link(con):
+    # REQ-2281 (amended 2026-12-07): links record only what resolved a row; an attribute feeds
+    # survivorship and the values table.
+    con.execute("ALTER TABLE customers ADD COLUMN tier VARCHAR")
+    con.execute("UPDATE customers SET tier = 'gold'")
+    groundings = [
+        _g("crm", "customers", "email", "identifier", "email_address"),
+        _g("crm", "customers", "tier", "attribute", "tier", survivorship="most_complete"),
+    ]
+    _refresh(con, groundings)
+    assert [(k, v) for _key, k, v, _ref, _why in _values(con, "attribute")] == [("tier", "gold")]
+    assert {(t, c) for t, c, *_ in _links(con, "crm")} == {("customers", "email")}
+
+
 def test_one_attribute_stated_by_two_rules_is_refused_by_name():
     with pytest.raises(EntityRefused) as refused:
         Resolution(
@@ -570,6 +618,342 @@ def test_a_column_adds_formatting_rules(con):
     assert {v[2] for v in _values(con, "identifier")} == {"bobxcom", "bobxxcom"}
 
 
+# -- REQ-2281 (amended 2026-12-03): aliases from a sibling column of the name ----------------------
+
+
+def _companies(con, aliases_type: str = "VARCHAR", rows=()):
+    """``companies`` (crm): its key, a name and an alias column of ``aliases_type``; ``orders``
+    (sales): names as another domain writes them."""
+    con.execute(f"CREATE TABLE companies (id INTEGER, cname VARCHAR, aka {aliases_type})")
+    for key, row in enumerate(rows, start=1):
+        con.execute("INSERT INTO companies VALUES (?, ?, ?)", [key, *row])
+    con.execute("CREATE TABLE orders (order_id INTEGER, buyer VARCHAR)")
+
+
+def _alias_groundings(**alias_kw):
+    return [
+        _g("crm", "companies", "cname", "name"),
+        _g("crm", "companies", "aka", "alias", **alias_kw),
+        _g("sales", "orders", "buyer", "name"),
+    ]
+
+
+def _buyers(con, *names):
+    for key, n in enumerate(names, start=1):
+        con.execute("INSERT INTO orders VALUES (?, ?)", [key, n])
+
+
+def _alias_hub(con, domain, table, value):
+    """The hub key the link of ``value`` in ``table`` (domain ``domain``) resolved to."""
+    keys = {k for t, _c, raw, k, _s, _m in _links(con, domain) if t == table and raw == value}
+    assert len(keys) == 1, keys
+    return keys.pop()
+
+
+def _column_aliases(con, domain="crm"):
+    return con.execute(
+        "SELECT alias, canonical, source_column, raw_value, conflict "
+        f"FROM \"aliases_{domain}\" WHERE entity = 'party' ORDER BY alias, canonical"
+    ).fetchall()
+
+
+def test_a_text_alias_column_value_is_an_alias_of_the_name_in_its_row(con):
+    _companies(con, rows=[("International Business Machines", "IBM")])
+    _buyers(con, "IBM")
+    _refresh(con, _alias_groundings())
+    assert _alias_hub(con, "sales", "orders", "IBM") == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert len(_hub(con)) == 1
+    assert _column_aliases(con) == [("ibm", "international business machines", "aka", "IBM", False)]
+    # An alias column's value is no node and no link of its own.
+    assert [r for r in _links(con, "crm") if r[1] == "aka"] == []
+
+
+def test_an_array_alias_column_gives_one_alias_per_element(con):
+    _companies(
+        con, "VARCHAR[]", rows=[("International Business Machines", ["IBM", "Big Blue", None])]
+    )
+    _buyers(con, "Big Blue", "IBM")
+    _refresh(con, _alias_groundings(array=True))
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _alias_hub(con, "sales", "orders", "Big Blue") == ibm
+    assert _alias_hub(con, "sales", "orders", "IBM") == ibm
+    assert [a for a, *_ in _column_aliases(con)] == ["big blue", "ibm"]
+
+
+def test_a_separator_splits_the_text_each_piece_trimmed_and_empty_pieces_dropped(con):
+    _companies(con, rows=[("International Business Machines", " IBM ;Big Blue;; ; ")])
+    _buyers(con, "Big Blue", "IBM")
+    _refresh(con, _alias_groundings(separator=";"))
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _alias_hub(con, "sales", "orders", "Big Blue") == ibm
+    assert _alias_hub(con, "sales", "orders", "IBM") == ibm
+    assert [(a, raw) for a, _c, _col, raw, _x in _column_aliases(con)] == [
+        ("big blue", "Big Blue"),
+        ("ibm", "IBM"),
+    ]
+
+
+def test_a_separator_is_a_literal_never_a_pattern(con):
+    _companies(con, rows=[("Acme Rockets", "Acme.ACME Labs")])
+    _refresh(con, _alias_groundings(separator="."))
+    assert [a for a, *_ in _column_aliases(con)] == ["acme", "acme labs"]
+
+
+def test_a_stewards_alias_overrides_a_column_alias_of_the_same_alias(con):
+    _companies(con, rows=[("International Business Machines", "IBM"), ("IBM Corporation", None)])
+    _buyers(con, "IBM")
+    entity = Entity(name="party", aliases={"ibm": "ibm"})
+    _refresh(con, _alias_groundings(), entity=entity)
+    # The steward said IBM is the name IBM (the name rules strip the legal suffix of
+    # "IBM Corporation"): the column's alias of International Business Machines is not read.
+    assert _alias_hub(con, "sales", "orders", "IBM") == _alias_hub(
+        con, "crm", "companies", "IBM Corporation"
+    )
+    assert _alias_hub(con, "sales", "orders", "IBM") != _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert _column_aliases(con) == []
+
+
+def test_a_negative_alias_excludes_a_column_alias(con):
+    _companies(con, rows=[("International Business Machines", "IBM; Big Blue")])
+    _buyers(con, "Big Blue")
+    entity = Entity(name="party", negative_aliases=frozenset({"big blue"}))
+    _refresh(con, _alias_groundings(separator=";"), entity=entity)
+    assert [a for a, *_ in _column_aliases(con)] == ["ibm"]
+    assert _links(con, "sales") == []
+
+
+def test_an_alias_mapped_to_two_names_resolves_to_neither_and_is_listed(con):
+    _companies(con, rows=[("Acme Industries", "ACME"), ("Acme Labs", "ACME")])
+    _buyers(con, "Acme")
+    _refresh(con, _alias_groundings())
+    acme = _alias_hub(con, "sales", "orders", "Acme")
+    assert acme not in {
+        _alias_hub(con, "crm", "companies", "Acme Industries"),
+        _alias_hub(con, "crm", "companies", "Acme Labs"),
+    }
+    assert len(_hub(con)) == 3
+    assert _column_aliases(con) == [
+        ("acme", "acme industries", "aka", "ACME", True),
+        ("acme", "acme labs", "aka", "ACME", True),
+    ]
+
+
+def test_a_source_row_is_keyed_without_its_alias_column(con):
+    _companies(con, rows=[("Acme Industries", "ACME")])
+    _refresh(con, _alias_groundings())
+    [(key,)] = con.execute(
+        "SELECT DISTINCT row_key FROM \"obs_crm\" WHERE source_column = 'cname'"
+    ).fetchall()
+    con.execute("UPDATE companies SET aka = 'Acme Inc'")
+    _refresh(con, _alias_groundings())
+    assert con.execute(
+        "SELECT DISTINCT row_key FROM \"obs_crm\" WHERE source_column = 'cname'"
+    ).fetchall() == [(key,)]
+
+
+def test_the_vocabulary_holds_column_aliases_under_the_stewards(con):
+    rows = [
+        {"alias": "ibm", "canonical": "international business machines", "conflict": False},
+        {"alias": "acme", "canonical": "acme industries", "conflict": True},
+        {"alias": "acme", "canonical": "acme labs", "conflict": True},
+        {"alias": "blue", "canonical": "international business machines", "conflict": False},
+        {"alias": "big co", "canonical": "big company", "conflict": False},
+    ]
+    entity = Entity(
+        name="party",
+        aliases={"big co": "bigco holdings"},
+        negative_aliases=frozenset({"blue"}),
+    )
+    assert vocabulary_aliases(entity, rows) == {
+        "ibm": "international business machines",
+        "big co": "bigco holdings",
+    }
+
+
+# -- REQ-2281 (amended 2026-12-08): aliases from an alias list, a pair of columns of one table -------
+
+
+def _nicknames(con, rows, *, scored: bool = True):
+    """``nicknames`` (ref): a canonical name, an alias of it and (``scored``) a score per row."""
+    score = ", conf DOUBLE" if scored else ""
+    con.execute(f"CREATE TABLE nicknames (canon VARCHAR, nick VARCHAR{score})")
+    for row in rows:
+        con.execute(f"INSERT INTO nicknames VALUES ({', '.join('?' for _ in row)})", list(row))
+
+
+def _list(score_column=None, cutoff=None) -> AliasList:
+    return AliasList(
+        domain_id="ref",
+        table_name="nicknames",
+        table_ref=exp.table_("nicknames", quoted=True),
+        canonical_column="canon",
+        alias_column="nick",
+        score_column=score_column,
+        cutoff=cutoff,
+    )
+
+
+def _named_groundings():
+    return [_g("crm", "companies", "cname", "name"), _g("sales", "orders", "buyer", "name")]
+
+
+def _ibm(con, *nick_rows, scored=True):
+    _companies(con, rows=[("International Business Machines", None), ("Acme Labs", None)])
+    _buyers(con, "IBM")
+    _nicknames(con, nick_rows, scored=scored)
+
+
+def _buyer_link(con):
+    [(_t, _c, _raw, key, score, match)] = [r for r in _links(con, "sales") if r[2] == "IBM"]
+    return key, score, match
+
+
+def test_a_listed_alias_matches_as_its_canonical_name_at_the_name_rung(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    ibm = _alias_hub(con, "crm", "companies", "International Business Machines")
+    assert _buyer_link(con)[0] == ibm
+    [rung] = con.execute(
+        "SELECT DISTINCT rung FROM \"links_sales\" WHERE raw_value = 'IBM'"
+    ).fetchall()
+    assert rung == ("name",)
+    # The list's rows are no records: no hub row, node or link of their own.
+    assert len(_hub(con)) == 2
+    assert _links(con, "ref") == []
+    assert _column_aliases(con, "ref") == [
+        ("ibm", "international business machines", "nick", "IBM", False)
+    ]
+
+
+def test_with_no_score_column_every_row_counts_and_scores_one(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    unlisted = con.execute(
+        "SELECT score FROM \"links_crm\" WHERE raw_value = 'International Business Machines'"
+    ).fetchall()
+    assert _buyer_link(con)[1] == unlisted[0][0]
+
+
+def test_a_listed_alias_caps_the_score_of_the_link_it_makes(con):
+    """The link scores the lower of the alias score and the match score: the alias's where it is
+    lower, the match's where the alias scores higher."""
+    for alias_score in (0.3, 0.99):
+        for table in ("companies", "orders", "nicknames"):
+            con.execute(f"DROP TABLE IF EXISTS {table}")
+        _ibm(con, ("International Business Machines", "IBM", alias_score))
+        _refresh(con, _named_groundings(), alias_lists=[_list("conf")])
+        key, score, match = _buyer_link(con)
+        assert key == _alias_hub(con, "crm", "companies", "International Business Machines")
+        assert match == "name"
+        # The canonical row's own link is not reached through the alias: it scores the match.
+        [(matched,)] = con.execute(
+            "SELECT score FROM \"links_crm\" WHERE raw_value = 'International Business Machines'"
+        ).fetchall()
+        assert 0.3 < matched < 0.99
+        assert score == pytest.approx(min(alias_score, matched))
+
+
+def test_a_pair_below_the_cutoff_or_without_a_score_gives_no_alias(con):
+    _ibm(
+        con,
+        ("International Business Machines", "IBM", 0.4),
+        ("Acme Labs", "Acme", None),
+        ("Acme Labs", "ACME Laboratories", 0.9),
+    )
+    _refresh(con, _named_groundings(), alias_lists=[_list("conf", cutoff=0.5)])
+    assert _buyer_link(con)[0] != _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+    assert [a for a, *_ in _column_aliases(con, "ref")] == ["acme laboratories"]
+
+
+def test_a_cutoff_keeps_a_pair_at_the_cutoff(con):
+    _ibm(con, ("International Business Machines", "IBM", 0.5))
+    _refresh(con, _named_groundings(), alias_lists=[_list("conf", cutoff=0.5)])
+    assert _buyer_link(con)[0] == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+
+
+def test_a_stewards_alias_overrides_a_listed_alias(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    con.execute("INSERT INTO companies VALUES (3, 'IBM Corporation', NULL)")
+    entity = Entity(name="party", aliases={"ibm": "ibm"})
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(con, "crm", "companies", "IBM Corporation")
+    assert _column_aliases(con, "ref") == []
+
+
+def test_a_typed_alias_wins_where_an_alias_table_names_another_canonical(con):
+    """REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): the table says IBM is International
+    Business Machines, the typed entry says IBM is Acme Labs. The typed entry wins in matching and
+    in what the text scanner's vocabulary reads; the table's row is not listed."""
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    entity = Entity(name="party", aliases={"ibm": "acme labs"})
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(con, "crm", "companies", "Acme Labs")
+    assert _column_aliases(con, "ref") == []
+    column = [
+        {"alias": a, "canonical": n, "conflict": x}
+        for a, n, _c, _r, x in _column_aliases(con, "ref")
+    ]
+    assert vocabulary_aliases(entity, column) == {"ibm": "acme labs"}
+
+
+def test_a_negative_alias_is_never_a_listed_alias(con):
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    entity = Entity(name="party", negative_aliases=frozenset({"ibm"}))
+    _refresh(con, _named_groundings(), entity=entity, alias_lists=[_list()])
+    assert [r for r in _links(con, "sales") if r[2] == "IBM"] == []
+    assert _column_aliases(con, "ref") == []
+
+
+def test_a_listed_alias_of_two_canonical_names_resolves_to_neither_and_is_listed(con):
+    _companies(con, rows=[("Acme Industries", None), ("Acme Labs", None)])
+    _buyers(con, "Acme")
+    _nicknames(con, [("Acme Industries", "ACME"), ("Acme Labs", "ACME")], scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    acme = _alias_hub(con, "sales", "orders", "Acme")
+    assert acme not in {
+        _alias_hub(con, "crm", "companies", "Acme Industries"),
+        _alias_hub(con, "crm", "companies", "Acme Labs"),
+    }
+    assert _column_aliases(con, "ref") == [
+        ("acme", "acme industries", "nick", "ACME", True),
+        ("acme", "acme labs", "nick", "ACME", True),
+    ]
+
+
+def test_a_listed_alias_and_a_column_alias_of_different_names_conflict(con):
+    _companies(con, rows=[("Acme Industries", "ACME"), ("Acme Labs", None)])
+    _buyers(con, "Acme")
+    _nicknames(con, [("Acme Labs", "ACME")], scored=False)
+    _refresh(con, _alias_groundings(), alias_lists=[_list()])
+    assert [(a, n, x) for a, n, _c, _r, x in _column_aliases(con)] == [
+        ("acme", "acme industries", True)
+    ]
+    assert [(a, n, x) for a, n, _c, _r, x in _column_aliases(con, "ref")] == [
+        ("acme", "acme labs", True)
+    ]
+
+
+def test_an_observation_table_standing_without_the_list_columns_gains_them(con):
+    con.execute(
+        'CREATE TABLE "obs_sales" (entity TEXT, row_key TEXT, source_ref TEXT, source_table TEXT, '
+        "source_column TEXT, role TEXT, key_space TEXT, raw_value TEXT, norm_value TEXT, "
+        "seen_at TIMESTAMP)"
+    )
+    _ibm(con, ("International Business Machines", "IBM"), scored=False)
+    _refresh(con, _named_groundings(), alias_lists=[_list()])
+    assert _buyer_link(con)[0] == _alias_hub(
+        con, "crm", "companies", "International Business Machines"
+    )
+
+
 # -- incremental refresh ---------------------------------------------------------------------------
 
 
@@ -597,7 +981,9 @@ def test_every_statement_reaches_trino_through_provisas_transpiler():
     names = [_g("crm", "customers", "name", "name")]
     select = observation_select(PARTY, names, "crm")
     assert select is not None
-    sql = transpiled(observation_store_statements(PARTY, '"obs_crm"', select), "trino")
+    sql = transpiled(
+        observation_store_statements(PARTY, exp.table_("obs_crm", quoted=True), select), "trino"
+    )
     assert all("'g'" not in s for s in sql)
     assert any("REGEXP_REPLACE" in s.upper() for s in sql)
 
@@ -1210,9 +1596,7 @@ def test_turning_fuzzy_matching_off_clears_the_reported_blocks(con, blocked):
     ],
 )
 def test_the_phonetic_key_codes_a_name_by_sound(con, name, key):
-    [(got,)] = con.execute(
-        transpiled([f"SELECT {phonetic_sql(_lit(name))}"], "duckdb")[0]
-    ).fetchall()
+    [(got,)] = con.execute(transpiled([query([phonetic_expr(lit(name))])], "duckdb")[0]).fetchall()
     assert got == key
 
 
@@ -1256,3 +1640,368 @@ def test_the_blocking_statements_reach_trino_and_postgres():
         assert any("HAVING COUNT(*) <= 50" in s for s in sql)
         assert any("HAVING COUNT(*) > 50" in s for s in sql)
         assert all("'g'" not in s for s in sql) or dialect == "postgres"
+
+
+# -- REQ-2281 (amended 2026-12-04): deterministic methods first, fuzzy last -----------------------
+#
+# Resolution is a ladder: (1) identity relationships, (2) crosswalks, (3) global identifiers,
+# (4) an authoritative key, (5) exact normalized names and aliases; a record a rung resolves is
+# offered to no later rung and is never a fuzzy candidate; only records no rung resolves reach (6)
+# probabilistic matching.
+
+
+def _people(con, table: str, rows: list[tuple]) -> None:
+    con.execute(f'CREATE TABLE "{table}" (id INTEGER, pname VARCHAR, email VARCHAR, lei VARCHAR)')
+    for row in rows:
+        con.execute(f'INSERT INTO "{table}" VALUES (?, ?, ?, ?)', list(row))
+
+
+def _p(domain, table, column, role, key_space=None, **kw) -> Grounding:
+    return _g(domain, table, column, role, key_space, key_columns=("id",), **kw)
+
+
+def test_rung_1_an_identity_relationship_resolves_its_rows_and_no_later_rung_sees_them(con):
+    # Two CRM people named Acme Corp, each joined by an identity relationship to a note row of
+    # their own: rung 1 resolves each pair, so the equal names (rung 5) never merge them.
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE notes (id INTEGER, person_id INTEGER, note VARCHAR)")
+    con.execute("INSERT INTO notes VALUES (10, 1, 'first'), (11, 2, 'second')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _p(
+            "crm",
+            "notes",
+            "note",
+            "attribute",
+            "note",
+            survivorship="most_complete",
+            locators=(("person_id", space),),
+        ),
+    ]
+    _refresh(con, groundings)
+    assert len(_hub(con)) == 2
+    # Each note is an attribute of its own person's hub row (an attribute is never a link,
+    # REQ-2281 amended 2026-12-07); each person's name links exactly.
+    notes = {v: key for key, _k, v, _ref, _why in _values(con, "attribute")}
+    assert notes["first"] != notes["second"]
+    assert {(r[1], r[5]) for r in _links(con, "crm")} == {("pname", "exact")}
+    assert {r[3] for r in _links(con, "crm")} == set(notes.values())
+
+
+def test_rung_2_a_crosswalk_ties_key_spaces_and_no_later_rung_sees_its_rows(con):
+    # Each CRM person is crosswalked to an LEI; GLEIF's records join the crosswalked hub rows
+    # through their LEIs (a later rung reaching a resolved hub row), and the two people, resolved
+    # by the crosswalk, never merge on their equal names.
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, lei VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (1, 'LEI-1'), (2, 'LEI-2')")
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Corp')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _g("mdm", "xwalk", "lei", "identifier", "lei", locators=(("crm_id", space),)),
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+    ]
+    _refresh(con, groundings)
+    assert len(_hub(con)) == 2
+    one, two = _hub_of(con, "ref", "LEI-1"), _hub_of(con, "ref", "LEI-2")
+    assert one != two
+    assert {r[3] for r in _links(con, "mdm") if r[2] == "LEI-1"} == {one}
+    assert {r[3] for r in _links(con, "mdm") if r[2] == "LEI-2"} == {two}
+    assert {r[3] for r in _links(con, "crm")} == {one, two}
+
+
+def test_rung_3_an_identifier_resolves_its_rows_and_no_later_rung_sees_them(con):
+    # The CRM and HR rows share an email; AP's and GLEIF's share an LEI. Each pair is one hub row
+    # by its identifier, and the name all four hold never merges the two (different domains and
+    # kinds, so no veto is involved).
+    _people(con, "people", [(1, "Acme Corp", "a@x.com", None)])
+    _people(con, "staff", [(1, "ACME CORP", "A@X.COM", None)])
+    _people(con, "suppliers", [(1, "Acme Corp", None, "LEI-9")])
+    _people(con, "lei_records", [(1, "Acme Corp", None, "LEI-9")])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("crm", "people", "pname", "name"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("hr", "staff", "pname", "name"),
+        _p("ap", "suppliers", "lei", "identifier", "lei"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("ref", "lei_records", "lei", "identifier", "lei"),
+        _p("ref", "lei_records", "pname", "name"),
+    ]
+    _refresh(con, groundings)
+    assert len(_hub(con)) == 2
+    by_email = _hub_of(con, "crm", "a@x.com")
+    by_lei = _hub_of(con, "ap", "LEI-9")
+    assert by_email != by_lei
+    assert _hub_of(con, "hr", "A@X.COM") == by_email
+    assert _hub_of(con, "ref", "LEI-9") == by_lei
+
+
+def test_rung_5_equal_names_resolve_and_only_the_unresolved_row_is_a_fuzzy_candidate(con):
+    # The CRM and AP rows share a normalized name: resolved at rung 5, neither is ever a fuzzy
+    # candidate. HR's near spelling no rung resolves, so it alone reaches probabilistic matching.
+    _people(con, "people", [(1, "Acme Widgets", None, None)])
+    _people(con, "suppliers", [(1, "acme widgets", None, None)])
+    _people(con, "staff", [(1, "Acme Widget", None, None)])
+    groundings = [
+        _p("crm", "people", "pname", "name"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("hr", "staff", "pname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", fuzzy_threshold=0.8))
+    hubs = _by_display(con)
+    assert set(hubs) == {"Acme Widgets", "Acme Widget"}
+    assert _hub_of(con, "crm", "Acme Widgets") == _hub_of(con, "ap", "acme widgets")
+    assert _fuzzy(con, "crm") == []
+    assert _fuzzy(con, "ap") == []
+    assert _fuzzy(con, "hr") == [("Acme Widget", "Acme Widgets")]
+
+
+def test_a_row_an_identifier_resolved_is_never_a_fuzzy_candidate(con):
+    _people(con, "people", [(1, "Acme Widgets", "a@x.com", None)])
+    _people(con, "staff", [(1, "Acme Widgets", "a@x.com", None)])
+    _people(con, "suppliers", [(1, "Acme Widget", None, None)])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("crm", "people", "pname", "name"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("hr", "staff", "pname", "name"),
+        _p("ap", "suppliers", "pname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert _fuzzy(con, "crm") == []
+    assert _fuzzy(con, "hr") == []
+    assert _fuzzy(con, "ap") == [("Acme Widget", "Acme Widgets")]
+
+
+def test_only_unresolved_rows_are_candidates_of_a_name_too_common_to_merge(con, common):
+    # Two rows sharing an email are resolved at rung 3; their name is too common to merge, yet
+    # neither becomes a scored candidate. The unresolved John Smiths still do.
+    _people(con, "people", [(1, "John Smith", "js@x.com", None)])
+    _people(con, "staff", [(1, "John Smith", "js@x.com", None)])
+    groundings = [
+        *common,
+        _p("hr", "people", "email", "identifier", "email_address"),
+        _p("hr", "people", "pname", "name"),
+        _p("pay", "staff", "email", "identifier", "email_address"),
+        _p("pay", "staff", "pname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", name_frequency_threshold=0.2))
+    resolved = _hub_of(con, "hr", "js@x.com")
+    assert _hub_of(con, "pay", "js@x.com") == resolved
+    assert [r for r in _links(con, "hr") if r[5] == "candidate"] == []
+    assert [r for r in _links(con, "pay") if r[5] == "candidate"] == []
+    ap_candidates = {r[3] for r in _links(con, "ap") if r[5] == "candidate"}
+    assert resolved in ap_candidates
+
+
+def test_a_closed_entitys_row_links_by_its_earliest_rung(con):
+    # The filing reaches LEI-2's canonical hub row through an identity relationship (rung 1) and
+    # LEI-1's through its LEI (rung 3): it links by the earlier rung.
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Alpha'), ('LEI-2', 'Beta')")
+    con.execute("CREATE TABLE returns (rid INTEGER, reg_lei VARCHAR, lei VARCHAR)")
+    con.execute("INSERT INTO returns VALUES (1, 'LEI-2', 'LEI-1')")
+    space = "registry.lei"
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei", locators=(("lei", space),)),
+        _g("reg", "registry", "legal_name", "name", locators=(("lei", space),)),
+        _g(
+            "tax",
+            "returns",
+            "lei",
+            "identifier",
+            "lei",
+            key_columns=("rid",),
+            locators=(("reg_lei", space),),
+        ),
+    ]
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, groundings, entity=entity)
+    [link] = _links(con, "tax")
+    assert link[3] == _hub_of(con, "reg", "LEI-2")
+    assert link[5] == "exact"
+
+
+# -- REQ-2281 (amended 2026-12-04, A HIGHER-CONFIDENCE MATCH IS FINAL; THE RUNG IS RECORDED) -------
+#
+# Each link stores the rung that resolved its record beside its score: an identifier (with its key
+# space), a row locator (identity relationship or crosswalk, with its space), an authoritative key
+# (with its table), a name match or a probabilistic match; a record alone in its hub row is
+# unresolved. An exact identifier match is told from an exact name match by its rung.
+
+
+def _rungs(con, domain, entity="party"):
+    return con.execute(
+        "SELECT source_column, raw_value, match, rung, rung_key_space "
+        f"FROM \"links_{domain}\" WHERE entity = '{entity}' ORDER BY source_column, raw_value, "
+        "match, rung"
+    ).fetchall()
+
+
+def _every_link_has_a_rung(con, *domains):
+    for d in domains:
+        [(missing,)] = con.execute(
+            f'SELECT COUNT(*) FROM "links_{d}" WHERE rung IS NULL'
+        ).fetchall()
+        assert missing == 0, d
+
+
+def test_a_row_locator_records_the_locator_rung_and_its_space(con):
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE notes (id INTEGER, person_id INTEGER, note VARCHAR)")
+    con.execute("INSERT INTO notes VALUES (10, 1, 'first'), (11, 2, 'second')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _p(
+            "crm",
+            "notes",
+            "note",
+            "attribute",
+            "note",
+            survivorship="most_complete",
+            locators=(("person_id", space),),
+        ),
+    ]
+    _refresh(con, groundings)
+    assert {r[3:] for r in _rungs(con, "crm")} == {("locator", space)}
+
+
+def test_a_crosswalk_records_the_locator_rung_and_its_other_key_space_the_identifier_rung(con):
+    _people(con, "persons", [(1, "Acme Corp", None, None), (2, "Acme Corp", None, None)])
+    con.execute("CREATE TABLE xwalk (crm_id INTEGER, lei VARCHAR)")
+    con.execute("INSERT INTO xwalk VALUES (1, 'LEI-1'), (2, 'LEI-2')")
+    con.execute("CREATE TABLE gleif (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO gleif VALUES ('LEI-1', 'Acme Corp'), ('LEI-2', 'Acme Corp')")
+    space = "persons.id"
+    groundings = [
+        _p("crm", "persons", "pname", "name", locators=(("id", space),)),
+        _g("mdm", "xwalk", "lei", "identifier", "lei", locators=(("crm_id", space),)),
+        _g("ref", "gleif", "lei", "identifier", "lei"),
+        _g("ref", "gleif", "legal_name", "name"),
+    ]
+    _refresh(con, groundings)
+    assert {r[3:] for r in _rungs(con, "crm")} == {("locator", space)}
+    assert {r[3:] for r in _rungs(con, "mdm")} == {("locator", space)}
+    assert {r[3:] for r in _rungs(con, "ref")} == {("identifier", "lei")}
+
+
+def test_an_identifier_records_the_identifier_rung_naming_its_key_space(con):
+    _people(con, "people", [(1, "Acme Corp", "a@x.com", None)])
+    _people(con, "staff", [(1, "ACME CORP", "A@X.COM", None)])
+    _people(con, "suppliers", [(1, "Acme Corp", None, "LEI-9")])
+    _people(con, "lei_records", [(1, "Acme Corp", None, "LEI-9")])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("crm", "people", "pname", "name"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("hr", "staff", "pname", "name"),
+        _p("ap", "suppliers", "lei", "identifier", "lei"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("ref", "lei_records", "lei", "identifier", "lei"),
+        _p("ref", "lei_records", "pname", "name"),
+    ]
+    _refresh(con, groundings)
+    for d in ("crm", "hr"):
+        assert {r[3:] for r in _rungs(con, d)} == {("identifier", "email_address")}
+    for d in ("ap", "ref"):
+        assert {r[3:] for r in _rungs(con, d)} == {("identifier", "lei")}
+
+
+def test_an_exact_identifier_match_is_told_from_an_exact_name_match(con):
+    # The CRM and HR rows are one hub row by their email, the AP and Ref rows by their equal
+    # name: the rung each link records tells the identifier match from the name match.
+    _people(con, "people", [(1, "Alpha", "a@x.com", None)])
+    _people(con, "staff", [(1, "Beta", "a@x.com", None)])
+    _people(con, "suppliers", [(1, "Gamma", None, None)])
+    _people(con, "lei_records", [(1, "gamma", None, None)])
+    groundings = [
+        _p("crm", "people", "email", "identifier", "email_address"),
+        _p("hr", "staff", "email", "identifier", "email_address"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("ref", "lei_records", "pname", "name"),
+    ]
+    _refresh(con, groundings)
+    assert _rungs(con, "crm") == [("email", "a@x.com", "exact", "identifier", "email_address")]
+    [(column, raw, _match, rung, space)] = _rungs(con, "ap")
+    assert (column, raw, rung, space) == ("pname", "Gamma", "name", None)
+
+
+def test_equal_names_record_the_name_rung_and_the_rest_unresolved_or_probabilistic(con):
+    _people(con, "people", [(1, "Acme Widgets", None, None)])
+    _people(con, "suppliers", [(1, "acme widgets", None, None)])
+    _people(con, "staff", [(1, "Acme Widget", None, None)])
+    groundings = [
+        _p("crm", "people", "pname", "name"),
+        _p("ap", "suppliers", "pname", "name"),
+        _p("hr", "staff", "pname", "name"),
+    ]
+    _refresh(con, groundings, entity=Entity(name="party", fuzzy_threshold=0.8))
+    assert {r[2:] for r in _rungs(con, "crm")} == {("name", "name", None)}
+    assert {r[2:] for r in _rungs(con, "ap")} == {("name", "name", None)}
+    # HR's row no rung resolved: its own link is unresolved, its fuzzy candidate probabilistic.
+    assert {r[2:] for r in _rungs(con, "hr")} == {
+        ("exact", "unresolved", None),
+        ("fuzzy", "probabilistic", None),
+    }
+
+
+def test_a_name_too_common_to_merge_is_a_probabilistic_candidate(con, common):
+    _refresh(con, common, entity=Entity(name="party", name_frequency_threshold=0.2))
+    rungs = {(r[2], r[3]) for d in ("crm", "ap") for r in _rungs(con, d)}
+    assert ("candidate", "probabilistic") in rungs
+    assert all(rung == "probabilistic" for match, rung in rungs if match == "candidate")
+
+
+def test_a_closed_entitys_row_records_the_earliest_rung_it_linked_by(con):
+    con.execute("CREATE TABLE registry (lei VARCHAR, legal_name VARCHAR)")
+    con.execute("INSERT INTO registry VALUES ('LEI-1', 'Alpha'), ('LEI-2', 'Beta')")
+    con.execute("CREATE TABLE returns (rid INTEGER, reg_lei VARCHAR, lei VARCHAR)")
+    con.execute("INSERT INTO returns VALUES (1, 'LEI-2', 'LEI-1'), (2, NULL, 'LEI-1')")
+    space = "registry.lei"
+    groundings = [
+        _g("reg", "registry", "lei", "identifier", "lei", locators=(("lei", space),)),
+        _g("reg", "registry", "legal_name", "name", locators=(("lei", space),)),
+        _g(
+            "tax",
+            "returns",
+            "lei",
+            "identifier",
+            "lei",
+            key_columns=("rid",),
+            locators=(("reg_lei", space),),
+        ),
+    ]
+    entity = Entity("party", canonical=("registry.lei",), closed=True)
+    _refresh(con, groundings, entity=entity)
+    # Return 1 reaches LEI-2 through the identity relationship first; return 2 reaches LEI-1
+    # through its LEI alone.
+    rungs = con.execute('SELECT rung, rung_key_space FROM "links_tax" ORDER BY rung').fetchall()
+    assert rungs == [("identifier", "lei"), ("locator", space)]
+
+
+def test_a_closed_entitys_unmatched_row_is_probabilistic_with_a_candidate_else_unresolved(
+    con, reference
+):
+    con.execute("INSERT INTO crm VALUES ('Betta AG', 'Germany')")
+    entity = Entity("party", identifier_rules=WITH_QID, canonical=CANONICAL, closed=True)
+    _refresh(con, reference, entity=entity)
+    rungs = {r[1]: r[2:] for r in _rungs(con, "crm") if r[0] == "cname"}
+    assert rungs["Betta AG"] == ("unmatched", "probabilistic", None)
+    assert rungs["Delta LLC"] == ("unmatched", "unresolved", None)
+    assert rungs["ALPHABET INC"] == ("name", "name", None)
+    # The canonical rows sharing an LEI are resolved by it; Beta GmbH and Gamma Corp stand alone.
+    ref = {r[1]: r[3:] for r in _rungs(con, "ref") if r[0] in ("legal_name", "label")}
+    assert ref["Alphabet Inc."] == ref["Alphabet"] == ("identifier", "lei")
+    assert ref["Beta GmbH"] == ref["Gamma Corp"] == ("unresolved", None)
+
+
+def test_every_link_records_a_rung(con, common):
+    entity = Entity(name="party", name_frequency_threshold=0.2, fuzzy_threshold=0.5)
+    _refresh(con, common, entity=entity)
+    _every_link_has_a_rung(con, "crm", "ap")

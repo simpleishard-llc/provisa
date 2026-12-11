@@ -29,6 +29,7 @@ from provisa.pg_extensions.external_install import (
     TargetFacts,
     install,
     apply_preload,
+    create_extensions,
     preload_sql,
     preload_with,
     read_facts,
@@ -38,7 +39,8 @@ from provisa.pg_extensions.external_install import (
 
 
 def _bundle(root: Path, os_: str, arch: str, pg_major: str, *, corrupt: bool = False) -> Path:
-    tree = root / f"{os_}-{arch}"
+    # scripts/ci/build_pg_extensions.sh's names: <os>-<arch> for 16, <os>-<arch>-pg<major> otherwise.
+    tree = root / (f"{os_}-{arch}" if pg_major == "16" else f"{os_}-{arch}-pg{pg_major}")
     (tree / "lib").mkdir(parents=True)
     (tree / "share" / "extension").mkdir(parents=True)
     artifacts = []
@@ -124,6 +126,16 @@ class TestSelection:
         assert "PostgreSQL 16 on darwin-arm64" in str(refused.value)
         assert "PostgreSQL 16 on linux-x64" in str(refused.value)
 
+    def test_each_major_on_a_platform_gets_its_own_tree(self, tmp_path):
+        _bundle(tmp_path, "linux", "x64", "16")
+        _bundle(tmp_path, "linux", "x64", "17")
+        assert select_bundle(tmp_path, TargetFacts(17, "linux-x64", "/l", "/s")) == (
+            tmp_path / "linux-x64-pg17"
+        )
+        assert select_bundle(tmp_path, TargetFacts(16, "linux-x64", "/l", "/s")) == (
+            tmp_path / "linux-x64"
+        )
+
     def test_another_platform_is_refused(self, tmp_path):
         _bundle(tmp_path, "linux", "x64", "16")
         with pytest.raises(BundleUnavailable, match="linux-arm64"):
@@ -201,3 +213,25 @@ class TestPreloadSql:
             "ALTER SYSTEM SET shared_preload_libraries = "
             "'pg_stat_statements', 'pg_duckdb', 'pg_analytics'"
         )
+
+
+class TestCreateExtensions:
+    """pg_analytics and parquet_fdw both define parquet_fdw_handler(); pg_analytics goes into its own
+    schema so both can be created in one database (REQ-898)."""
+
+    def test_pg_analytics_own_schema_others_plain(self):
+        statements: list[str] = []
+
+        class _T:
+            def run(self, cmd):
+                statements.append(cmd[-1])
+                return ""
+
+        outcome = create_extensions(_T(), "u", "d", ["parquet_fdw", "pg_analytics", "pg_duckdb"])
+        assert outcome == {"parquet_fdw": None, "pg_analytics": None, "pg_duckdb": None}
+        assert statements == [
+            'CREATE EXTENSION IF NOT EXISTS "parquet_fdw"',
+            'CREATE SCHEMA IF NOT EXISTS "pg_analytics"; '
+            'CREATE EXTENSION IF NOT EXISTS "pg_analytics" SCHEMA "pg_analytics" CASCADE',
+            'CREATE EXTENSION IF NOT EXISTS "pg_duckdb"',
+        ]

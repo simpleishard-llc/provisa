@@ -1,0 +1,13 @@
+{
+  "name": "provisa-bench-apollo",
+  "private": true,
+  "type": "module",
+  "description": "Apollo Server 5 with resolvers over Prisma for the perf bench's competitor comparison (REQ-2396)",
+  "dependencies": {
+    "@apollo/server": "5.5.4",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
+    "graphql": "16.15.0",
+    "prisma": "7.10.1"
+  }
+}

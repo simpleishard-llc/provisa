@@ -284,7 +284,11 @@ def _guard(identity, roles=SEEDED_ROLES, *, monkeypatch=None):
     import provisa.api.app as app_mod
     from provisa.api.admin._platform_guard import require_platform_settings
 
-    monkeypatch.setattr(app_mod, "state", type("S", (), {"roles": roles})())
+    # platform_settings is a platform right, read from the deployment org's definitions
+    # (REQ-1337); the registry under test is that org's.
+    monkeypatch.setattr(
+        app_mod, "state", type("S", (), {"roles": roles, "platform_roles": roles})()
+    )
     return require_platform_settings(_Request(identity))  # pyright: ignore[reportArgumentType]
 
 

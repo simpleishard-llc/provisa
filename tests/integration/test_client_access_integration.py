@@ -44,6 +44,7 @@ import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 import pytest_asyncio
+from tests import source_login
 from tests.integration.conftest import no_replica_routes
 
 # The middleware here is built without the wiring, so it serves its own default org, root; the app
@@ -150,6 +151,10 @@ def _make_app_state_with_orders():
         }
     }
     state.masking_rules = {}
+    # The org registers no commands: a bare MagicMock lookup would answer every root field as a
+    # tracked command (REQ-205), and a query field would be read as a command call.
+    state.tracked_functions = {}
+    state.tracked_webhooks = {}
     state.source_types = {"test-pg": "postgresql"}
     state.source_dialects = {"test-pg": "postgres"}
     from provisa.executor.result import QueryResult
@@ -266,7 +271,7 @@ class TestGraphQLEndpoint:
                         json={"query": "{ orders { id region amount } }", "role": "admin"},
                     )
         # GraphQL always returns 200 unless parse failure
-        assert resp.status_code == 200
+        assert resp.status_code == 200, resp.text
 
     async def test_graphql_introspection_returns_schema(self):
         """REQ-043: introspection query lists registered types."""
@@ -460,8 +465,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -501,8 +507,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)
@@ -545,8 +552,9 @@ class TestRESTAutoGenEndpoint:
             host=os.environ.get("PG_HOST", "localhost"),
             port=int(os.environ.get("PG_PORT", "5432")),
             database=os.environ.get("PG_DATABASE", "provisa"),
-            user=os.environ.get("PG_USER", "provisa"),
-            password=os.environ.get("PG_PASSWORD", "provisa"),
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            user=source_login.USER,
+            password=source_login.password(),
         )
         state.source_pools = source_pool
         _wire_audit_plane(state, rest_audit_plane)

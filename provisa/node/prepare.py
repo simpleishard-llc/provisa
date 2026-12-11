@@ -43,7 +43,7 @@ def prepare(
         expected_hash=config.content_hash,
         registries=ctx.registries,
         runtime_executable=executable,
-        cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
     manifest = read_bundle(

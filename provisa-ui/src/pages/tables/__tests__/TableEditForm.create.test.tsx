@@ -18,6 +18,8 @@ import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "../../../test-utils/render";
 
 // The table's class term reads the meta domain as the user: its own tests (termGrounding) hold it.
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 vi.mock("../TableClassTerm", () => ({ TableClassTerm: () => <span>class term</span> }));
 vi.mock("../../../api/admin", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../../api/admin")>()),
@@ -144,8 +146,9 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
         }),
       ),
     );
-    expect(await screen.findByTestId("write-grants-saved")).toHaveTextContent(
-      "Kept: saved with the table.",
+    // REQ-2386: the keep is confirmed by a toast, not an inline banner.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith("Kept: saved with the table."),
     );
   });
 
@@ -188,6 +191,26 @@ describe("TableEditForm creating a table (REQ-2109)", () => {
       "trade_date",
       "updated_at",
     ]);
+  });
+
+  // REQ-2400: aggregates are on by default for a registered table; the Query section turns
+  // them off, and the registration then carries them off.
+  it("registers a table with aggregates on unless the form turns them off", () => {
+    expect(draft.enableAggregates).toBe(true);
+    expect(registrationInput(draft, REGISTRATION, null)).toMatchObject({
+      enableAggregates: true,
+    });
+    const setEditingTable = renderForm(draft, null, "query");
+    const box = screen.getByLabelText("Enable Aggregates");
+    expect(box).toBeChecked();
+    fireEvent.click(box);
+    expect(setEditingTable).toHaveBeenCalledWith(
+      expect.objectContaining({ enableAggregates: false }),
+    );
+    const off = { ...draft, enableAggregates: false };
+    expect(registrationInput(off, REGISTRATION, null)).toMatchObject({
+      enableAggregates: false,
+    });
   });
 
   it("sends no write grants when the form set none: they are governance of their own", () => {

@@ -21,10 +21,12 @@ The catalog path exposes the semantic layer as a read-only JDBC catalog.
 
 from __future__ import annotations
 
+import sqlglot
 from provisa.api.flight.redaction import redact_errors as _redact_errors
 
 from provisa.api.role_surface import role_surface
 
+import contextvars
 import functools
 import inspect
 import json
@@ -63,6 +65,7 @@ from provisa.otel_compat import get_tracer as _get_tracer
 from provisa.otel_compat import in_request_span as _in_request_span
 from provisa.otel_compat import request_span as _request_span
 from provisa.security.high_security import high_security_wire_reject
+from provisa.sparql_query.detect import is_sparql
 from provisa.fakes.read_sql import reads_fakes
 from provisa.transpiler.router import Route, decide_route
 
@@ -80,6 +83,11 @@ if TYPE_CHECKING:
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# REQ-2070: the identity a ticket's caller was authenticated as (None on a deployment that
+# authenticates nobody), bound by _as_ticket_caller for the ticket's body: a SPARQL read runs in
+# that principal's graph session. A minted call's body (_as_minted_caller) binds none.
+_ticket_identity: contextvars.ContextVar[Any] = contextvars.ContextVar("flight_ticket_identity")
 
 # REQ-1882 (amended 2026-09-29): the entire request runs on its handler thread. pyarrow.flight
 # serves each RPC on a gRPC handler thread (recycled between calls — thread-local state does not
@@ -173,6 +181,47 @@ def _is_sql(query: str) -> bool:
 def _is_cypher(query: str) -> bool:
     return bool(
         _CYPHER_PREFIX.match(query, _after_leading_comments(_CYPHER_LEADING_COMMENTS, query))
+    )
+
+
+def _sparql_refusal(response: Any) -> Exception:  # REQ-2070
+    """A SPARQL refusal (a graph surface's ApiError response) as Flight answers a refusal: a
+    permission refusal as unauthorized, every other one as the server error naming it."""
+    detail = str(json.loads(bytes(response.body))["detail"])
+    if response.status_code == 403:
+        return flight.FlightUnauthorizedError(detail)  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    return _flight_error(detail)
+
+
+def _sparql_column(cells: list[Any]) -> "pa.Array":  # REQ-2070
+    """One projected variable's cells (sparql_router.plain_value) as an Arrow column: boolean when
+    every bound cell is a boolean, int64 when every one is an integer, float64 when every one is a
+    number, null-typed when none is bound, and otherwise text -- a variable binding terms of more
+    than one kind -- each cell its term's lexical form. An unbound cell is null."""
+    bound = [c for c in cells if c is not None]
+    if not bound:
+        return pa.nulls(len(cells))
+    if all(isinstance(c, bool) for c in bound):
+        return pa.array(cells, type=pa.bool_())
+    if not any(isinstance(c, bool) for c in bound):
+        if all(isinstance(c, int) for c in bound):
+            return pa.array(cells, type=pa.int64())
+        if all(isinstance(c, (int, float)) for c in bound):
+            return pa.array(cells, type=pa.float64())
+    return pa.array(
+        [
+            None if c is None else ("true" if c else "false") if isinstance(c, bool) else str(c)
+            for c in cells
+        ],
+        type=pa.string(),
+    )
+
+
+def _sparql_table(columns: list[str], rows: list[list[Any]]) -> "pa.Table":  # REQ-2070
+    """A SPARQL SELECT's table (sparql_router.select_table) as Arrow: one column per projected
+    variable, in projection order (:func:`_sparql_column`)."""
+    return pa.Table.from_arrays(
+        [_sparql_column([row[i] for row in rows]) for i in range(len(columns))], names=columns
     )
 
 
@@ -403,8 +452,12 @@ async def _affected(sql: str, role_id: str, state: Any) -> int:  # REQ-2175
     pgwire's command tag reads it (``server._write_tag``)."""
     from provisa.executor.result import QueryResult
     from provisa.pgwire import _pipeline
+    from provisa.pgwire.client_statement import ClientStatement
 
-    result = await _pipeline.govern_batch_final_plan_with_fn(sql, role_id, state, deliver=None)
+    # REQ-913: the statement read once where it arrives, handed on as read
+    result = await _pipeline.govern_batch_final_plan_with_fn(
+        ClientStatement(sql), role_id, state, deliver=None
+    )
     if not isinstance(result, QueryResult):
         _pipeline.require_governed_plan(result)  # REQ-1176: verified before the engine executes
         result = await _pipeline._execute_plan(result, state)
@@ -1081,15 +1134,20 @@ class ProvisaFlightServer(
         names in Arrow (the protocol's dataset schema is a best guess, and may be absent)."""
         from provisa.compiler.result_shape import UnderivableColumn
         from provisa.pgwire._pipeline import describe_pgwire_statement
+        from provisa.pgwire.client_statement import ClientStatement
 
         request = self._caller_request(context, query)
 
         def _describe() -> list[tuple[str, str]] | None:
             if not request.get("role"):
                 raise _flight_error("role is required")
+            # REQ-913: the statement read once where it arrived; the pipeline is handed the
+            # reading of its tree as written, not the text to parse again, and asks it only where
+            # it keeps the statement governed no longer.
+            arrived = ClientStatement(query)
             try:
                 described = self._run_on_loop(
-                    describe_pgwire_statement(query, str(request["role"]))
+                    describe_pgwire_statement(arrived, str(request["role"]))
                 )
             except UnderivableColumn:
                 return None
@@ -1567,7 +1625,11 @@ class ProvisaFlightServer(
             user_id = identity.user_id if identity is not None else ANONYMOUS_USER
             with principal:
                 with audit_identity_scope(user_id, "flight"):
-                    return self._in_flight_session(request, body)
+                    held_identity = _ticket_identity.set(identity)
+                    try:
+                        return self._in_flight_session(request, body)
+                    finally:
+                        _ticket_identity.reset(held_identity)
         finally:
             # REQ-1905: do_get is over on this handler thread; a stream it returned binds the
             # deadline again around each batch it pulls (provisa/api/flight/deadline.py).
@@ -1588,6 +1650,7 @@ class ProvisaFlightServer(
         only while the call is live. On return ``request["role"]`` is the role ``body`` ran as."""
         from provisa.audit.context import audit_identity_scope
         from provisa.core.request_context import reset_current_org, set_current_org
+        from provisa.pgwire.client_statement import ClientStatement
         from provisa.pgwire.minted import CallTokenRefused
 
         call_id = request.get("call")
@@ -1614,7 +1677,8 @@ class ProvisaFlightServer(
         try:
             request["role"] = self._minted_role(call)
             try:
-                scope.check(str(query))
+                # REQ-913: the ticket's statement, read where it arrives
+                scope.check(ClientStatement(str(query)))
             except CallTokenRefused as exc:
                 raise flight.FlightUnauthorizedError(str(exc)) from exc  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
             with scope.bound(), audit_identity_scope(call.user_id, "flight"):
@@ -1944,6 +2008,9 @@ class ProvisaFlightServer(
             source_types=self._state.source_types,
             source_dialects=self._state.source_dialects,
             statement=compiled.sql,
+            # REQ-913: client-statement -- the GraphQL compiler hands its statement as text
+            # (CompiledQuery.sql), read once here for the route's gates.
+            tree=sqlglot.parse_one(compiled.sql, read="postgres"),
             source_dsns=getattr(self._state, "source_dsns", None),
             operator_floor=operator_floor(self._state, compiled.table_ids),
             reads_fakes=reads_fakes(compiled.sql),  # REQ-1494
@@ -2031,22 +2098,18 @@ class ProvisaFlightServer(
 
             sql_ast = apply_graph_rewrites(sql_ast, graph_vars, label_map)
 
-            try:
-                sql_str = sql_ast.sql(dialect="postgres")
-            except Exception as exc:
-                raise _flight_error(f"Cypher SQL render failed: {exc}", exc) from exc
-
             from provisa.compiler.sql_rewrite import make_semantic_sql
 
             translation = CypherTranslation(
-                semantic_sql=make_semantic_sql(sql_str, ctx),
+                # REQ-913: the translator's tree, which the pipeline governs as it is.
+                semantic=make_semantic_sql(sql_ast, ctx),
                 ordered_params=tuple(ordered_params),
                 param_names=tuple(param_names),
                 graph_vars=graph_vars,
             )
             kept.record(translation)
 
-        semantic_sql, graph_vars = translation.semantic_sql, translation.graph_vars
+        graph_vars = translation.graph_vars
         try:
             resolved_params = translation.bind(params)
         except CypherParamError as exc:
@@ -2055,9 +2118,8 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    semantic_sql,
+                    translation.statement(resolved_params),
                     role_id,
-                    exec_params=resolved_params or None,
                     state=self._state,
                     # REQ-544: the Cypher request's own `// @provisa cache` opt-in.
                     cache_hint=cache_hint_for("cypher", query_text),
@@ -2137,9 +2199,10 @@ class ProvisaFlightServer(
                 _permits = acquire_plan_permits(self._state, plan)
                 # REQ-1882: the sync engine terminal runs on this handler thread (not a raw cursor,
                 # and not a second thread).
+                from provisa.pgwire._pipeline import engine_statement
+
                 res = engine.execute_engine_sync(
-                    physical_sql,
-                    resolved_params or [],
+                    engine_statement(plan, engine),
                     authorization=plan_authorization(plan),
                 )
                 # REQ-1897: write-through to the raw-SQL response cache (stored as the drain ends,
@@ -2211,11 +2274,56 @@ class ProvisaFlightServer(
             refuse_definition_text(query_text)
         except DefinitionNotAvailable as exc:
             raise _flight_error(str(exc), exc) from exc
+        # REQ-2070: before Cypher and SQL -- a SPARQL SELECT opens as a SQL statement does.
+        if is_sparql(query_text):
+            return self._do_get_sparql(request)
         if _is_cypher(query_text):
             return self._do_get_cypher(request)
         if _is_sql(query_text):
             return self._do_get_sql_governed(request)
         return self._do_get_graphql(request)
+
+    def _do_get_sparql(
+        self, request: dict[str, object]
+    ) -> (
+        flight.RecordBatchStream | flight.GeneratorStream
+    ):  # REQ-2070  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+        """A SPARQL SELECT's solutions as Arrow, the table /data/query answers it with
+        (sparql_router.select_table): read in the caller's graph session under its role through the
+        one pipeline, one column per projected variable (:func:`_sparql_table`). ASK and CONSTRUCT
+        are refused by name, as on /data/query."""
+        from fastapi.responses import Response
+
+        from provisa.api import graph_session
+        from provisa.api.rest.sparql_router import _surface_of, select_table
+
+        if not request.get("role"):
+            raise _flight_error("role is required")
+        role_id = str(request["role"])
+        try:
+            identity = _ticket_identity.get()
+        except LookupError as exc:
+            raise flight.FlightUnauthorizedError(  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+                "a minted session only runs statements that read its tables"
+            ) from exc
+        # REQ-2176: an unsecured caller's graph session is the anonymous principal's, as Bolt's is.
+        principal = (
+            (graph_session.ANONYMOUS, [])
+            if identity is None
+            else graph_session.principal(self._state, identity)
+        )
+        surface = _surface_of(self._state, role_id)
+        if isinstance(surface, Response):
+            raise _sparql_refusal(surface)
+        # A ticket carries no HTTP headers: the query's own `# @provisa cache` comment is its
+        # response-cache opt-in (REQ-544), as a SQL ticket's comment is.
+        answered = self._run_on_loop(
+            select_table(str(request["query"]), {}, principal, surface, role_id, self._state)
+        )
+        if isinstance(answered, Response):
+            raise _sparql_refusal(answered)
+        columns, rows = answered
+        return self._license_stream(_sparql_table(columns, rows), role_id)  # REQ-1137
 
     def _license_stream(self, table: "pa.Table", role_id: str, warnings: Any = ()):  # REQ-1137
         """Return a Flight stream for ``table``, attaching the license nag as app_metadata on the
@@ -2301,10 +2409,15 @@ class ProvisaFlightServer(
             require_governed_plan,
             streams_from_terminal,
         )
+        from provisa.pgwire.client_statement import ClientStatement
 
         sql = str(request.get("query", ""))
         role_id = str(request.get("role", "org_admin"))
         delivery = _ticket_delivery(request, role_id)
+        # REQ-913: the statement read once where it arrived; the pipeline is handed the reading
+        # of its tree as written, not the text to parse again, and asks it only where it keeps
+        # the statement governed no longer (read off the loop, prepared.prepare_front_end).
+        arrived = ClientStatement(sql)
 
         # REQ-1156: a `SELECT fn(...)` naming a registered command invokes it through the single
         # governed executor, matching pgwire/MCP — otherwise commands are dark over Flight SQL.
@@ -2316,7 +2429,7 @@ class ProvisaFlightServer(
             # looked up in the response cache before it is routed.
             result = self._run_on_loop(
                 govern_batch_final_plan_with_fn(
-                    sql,
+                    arrived,
                     role_id,
                     self._state,
                     serve_cached=True,
@@ -2415,8 +2528,7 @@ class ProvisaFlightServer(
                         return self._state.federation_engine.execute_native_stream(
                             self._state.source_pools,
                             plan.source_id,
-                            plan.sql,
-                            plan.exec_params or [],
+                            plan.bound_statement(self._state.source_pools),
                             run=current_connection_loop().run,
                         )
 
@@ -2501,12 +2613,13 @@ class ProvisaFlightServer(
             raise
 
     async def _native_read_in_slot(self, plan, params: list):  # REQ-1905
-        """A buffered read of the plan's own source, holding a stream slot for the read. Called by
-        the response cache only on a MISS, so a HIT takes no slot."""
+        """A buffered read of the plan's own source with ``params``, holding a stream slot for the
+        read. Called by the response cache only on a MISS, so a HIT takes no slot."""
         release = self._acquire_stream_slot()
         try:
+            pools = self._state.source_pools
             return await self._state.federation_engine.execute_native(
-                self._state.source_pools, plan.source_id, plan.sql, params
+                pools, plan.source_id, plan.bound_statement(pools, params)
             )
         finally:
             release()
@@ -2568,8 +2681,11 @@ class ProvisaFlightServer(
             release()
             raise
         try:
-            arrow_schema, batch_gen = self._state.federation_engine.execute_engine_stream(
-                plan.physical_sql, params
+            from provisa.pgwire._pipeline import engine_statement
+
+            engine = self._state.federation_engine
+            arrow_schema, batch_gen = engine.execute_engine_stream(
+                engine_statement(plan, engine, params)
             )
             if plan.columns is not None:
                 # REQ-2131: the engine reads the calls' input columns; each batch of 1000 rows goes
@@ -2611,10 +2727,10 @@ class ProvisaFlightServer(
         try:
             plan = self._run_on_loop(
                 _govern_and_route_compiled(
-                    compiled.sql,
+                    # The bound values ride on the statement: part of the plan (and so of its
+                    # cache key, REQ-1897).
+                    compiled.pipeline_statement(),
                     role_id,
-                    # The bound values are part of the plan (and so of its cache key, REQ-1897).
-                    exec_params=list(compiled.params) or None,
                     state=self._state,
                     # REQ-544: the GraphQL request's own @cached opt-in.
                     cache_hint=cache_hint_for("graphql", str(request.get("query", ""))),

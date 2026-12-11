@@ -14,6 +14,7 @@ a new source_type becomes reachable with no code change, and that descriptor typ
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 import sqlite3
 import textwrap
@@ -37,6 +38,7 @@ from provisa.federation.custom_connectors import (  # noqa: E402
 from provisa.federation.duckdb_runtime import DuckDBFederationRuntime  # noqa: E402
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime  # noqa: E402
 from provisa.federation.engine import build_pg_engine  # noqa: E402
+from tests.bound_statements import ch_authored  # noqa: E402
 
 scenarios("../features/REQ-1177.feature")
 scenarios("../features/REQ-1178.feature")
@@ -126,7 +128,7 @@ def _duckdb_attach(cc_ctx, tmp_path, monkeypatch):
 def _duckdb_attach_rows(cc_ctx):
     rt, src = cc_ctx["duckdb_attach"]
     assert rt._engine.reachable("ducklake")
-    res = rt.run_sync(f"SELECT id, kind FROM {_phys(src)} ORDER BY id")
+    res = rt.run_sync(duck(f"SELECT id, kind FROM {_phys(src)} ORDER BY id"))
     assert [r[0] for r in res.rows] == [1, 2, 3]
     assert res.rows[0][1] == "shipped"
 
@@ -176,7 +178,7 @@ def _duckdb_scan(cc_ctx, tmp_path, monkeypatch):
 def _duckdb_scan_rows(cc_ctx):
     rt, src = cc_ctx["duckdb_scan"]
     assert rt._engine.reachable("excel")
-    res = rt.run_sync(f"SELECT id, name FROM {_phys(src)} ORDER BY id")
+    res = rt.run_sync(duck(f"SELECT id, name FROM {_phys(src)} ORDER BY id"))
     assert [r[0] for r in res.rows] == [1, 2]
     assert res.rows[1][1] == "bob"
 
@@ -285,7 +287,9 @@ def _ch_sqlite_rows(cc_ctx):
     rt = cc_ctx["ch_ootb"]
     assert rt._engine.reachable("sqlite")
     rows = rt.run_sync(
-        f'SELECT "name" FROM {_phys_ch(cc_ctx["ch_src"])} WHERE "qty" >= 20 ORDER BY "id"'
+        ch_authored(
+            f'SELECT "name" FROM {_phys_ch(cc_ctx["ch_src"])} WHERE "qty" >= 20 ORDER BY "id"'
+        )
     )
     assert [r[0] for r in rows.rows] == ["gear", "cog"]
 
@@ -327,7 +331,7 @@ def _ch_config_driven(cc_ctx, tmp_path, monkeypatch):
 def _ch_config_rows(cc_ctx):
     rt, src = cc_ctx["ch_custom"]
     assert rt._engine.reachable("sqlite_custom")
-    rows = rt.run_sync(f'SELECT "id", "name" FROM {_phys_ch(src)} ORDER BY "id"')
+    rows = rt.run_sync(ch_authored(f'SELECT "id", "name" FROM {_phys_ch(src)} ORDER BY "id"'))
     assert [(r[0], r[1]) for r in rows.rows] == [(1, "sprocket"), (2, "gear"), (3, "cog")]
 
 
@@ -342,7 +346,7 @@ def _ch_absent_fails_loud(cc_ctx):
     rt = cc_ctx["ch_custom"][0]
 
     async def _fetch(sql):  # a rows-returning probe over the live embedded engine
-        return rt.run_sync(sql).rows
+        return rt.run_sync(ch_authored(sql)).rows
 
     loop = asyncio.new_event_loop()
     try:

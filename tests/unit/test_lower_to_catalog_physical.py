@@ -19,7 +19,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+from tests.sql_text import lower_to_catalog_physical
 
 _META = TableMeta(
     table_id=3,

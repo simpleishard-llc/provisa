@@ -19,6 +19,7 @@ from unittest.mock import MagicMock
 
 from provisa.pgwire.server import _substitute_params
 from provisa.pgwire.catalog import answer, classify
+from provisa.pgwire.client_statement import ClientStatement
 
 
 # ---------------------------------------------------------------------------
@@ -71,35 +72,40 @@ def _empty_state():
 
 class TestParamSubstitution:
     def test_no_params_unchanged(self):
-        assert _substitute_params("SELECT 1", None) == "SELECT 1"
+        assert _substitute_params(ClientStatement("SELECT 1"), None).text == "SELECT 1"
 
     def test_single_str_param(self):
-        assert _substitute_params("SELECT $1", ["hello"]) == "SELECT 'hello'"
+        assert _substitute_params(ClientStatement("SELECT $1"), ["hello"]).text == "SELECT 'hello'"
 
     def test_int_param(self):
-        assert _substitute_params("SELECT $1", [42]) == "SELECT 42"
+        assert _substitute_params(ClientStatement("SELECT $1"), [42]).text == "SELECT 42"
 
     def test_none_param(self):
-        assert _substitute_params("SELECT $1", [None]) == "SELECT NULL"
+        assert _substitute_params(ClientStatement("SELECT $1"), [None]).text == "SELECT NULL"
 
     def test_bool_param(self):
-        assert _substitute_params("SELECT $1", [True]) == "SELECT TRUE"
+        assert _substitute_params(ClientStatement("SELECT $1"), [True]).text == "SELECT TRUE"
 
     def test_multi_params(self):
         # A statement, as PostgreSQL binds one: $N is bound on its tree (REQ-2167).
-        bound = _substitute_params("SELECT * FROM t WHERE a = $1 AND b = $2", ["x", 5])
+        bound = _substitute_params(
+            ClientStatement("SELECT * FROM t WHERE a = $1 AND b = $2"), ["x", 5]
+        ).text
         assert bound == "SELECT * FROM t WHERE a = 'x' AND b = 5"
 
     def test_large_index_first(self):
         # $10 is its own parameter, not $1 followed by 0: each binds its own value.
         params = [f"p{i}" for i in range(1, 11)]
-        result = _substitute_params("SELECT $1, $10", params)
+        result = _substitute_params(ClientStatement("SELECT $1, $10"), params).text
         assert "$10" not in result
         assert "$1" not in result
         assert result == "SELECT 'p1', 'p10'"
 
     def test_sql_injection_escaped(self):
-        assert _substitute_params("SELECT $1", ["O'Brien"]) == "SELECT 'O''Brien'"
+        assert (
+            _substitute_params(ClientStatement("SELECT $1"), ["O'Brien"]).text
+            == "SELECT 'O''Brien'"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -109,22 +115,22 @@ class TestParamSubstitution:
 
 class TestCatalogScalars:
     def test_current_user(self):
-        result = answer("SELECT current_user", "alice", _empty_state())
+        result = answer(ClientStatement("SELECT current_user"), "alice", _empty_state())
         assert result.rows == [("alice",)]
 
     def test_current_database(self):
-        result = answer("SELECT current_database()", "alice", _empty_state())
+        result = answer(ClientStatement("SELECT current_database()"), "alice", _empty_state())
         assert result.rows == [("provisa",)]
 
     def test_version(self):
-        result = answer("SELECT version()", "alice", _empty_state())
+        result = answer(ClientStatement("SELECT version()"), "alice", _empty_state())
         assert "PostgreSQL" in result.rows[0][0]
 
     def test_classify_current_user(self):
-        assert classify("SELECT current_user") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT current_user")) == "INTERCEPT"
 
     def test_classify_current_database(self):
-        assert classify("SELECT current_database()") == "INTERCEPT"
+        assert classify(ClientStatement("SELECT current_database()")) == "INTERCEPT"
 
 
 # ---------------------------------------------------------------------------
@@ -134,16 +140,16 @@ class TestCatalogScalars:
 
 class TestCatalogTxnFix:
     def test_start_transaction_intercepted(self):
-        assert classify("START TRANSACTION") == "INTERCEPT"
+        assert classify(ClientStatement("START TRANSACTION")) == "INTERCEPT"
 
     def test_savepoint_intercepted(self):
-        assert classify("SAVEPOINT sp1") == "INTERCEPT"
+        assert classify(ClientStatement("SAVEPOINT sp1")) == "INTERCEPT"
 
     def test_release_intercepted(self):
-        assert classify("RELEASE SAVEPOINT sp1") == "INTERCEPT"
+        assert classify(ClientStatement("RELEASE SAVEPOINT sp1")) == "INTERCEPT"
 
     def test_show_transaction_isolation(self):
-        result = answer("SHOW TRANSACTION ISOLATION LEVEL", "u", _empty_state())
+        result = answer(ClientStatement("SHOW TRANSACTION ISOLATION LEVEL"), "u", _empty_state())
         assert result.rows == [("read committed",)]
 
 
@@ -154,7 +160,7 @@ class TestCatalogTxnFix:
 
 class TestPgAm:
     def test_pg_am_returns_rows(self):
-        result = answer("SELECT * FROM pg_catalog.pg_am", "u", _empty_state())
+        result = answer(ClientStatement("SELECT * FROM pg_catalog.pg_am"), "u", _empty_state())
         amnames = [r[1] for r in result.rows]
         assert "btree" in amnames
 
@@ -171,8 +177,9 @@ class TestWireParamBinding:
         captured = {}
 
         async def _mock_pipeline(
-            sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None
+            statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None
         ):
+            sql = statement.text
             captured["sql"] = sql
             captured["params"] = params
             from provisa.executor.result import QueryResult

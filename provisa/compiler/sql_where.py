@@ -18,12 +18,13 @@ sql_selection.
 from __future__ import annotations
 
 import fnmatch as _fnmatch
+import json as _json
 import re as _re
 from collections.abc import Mapping
-from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
+import sqlglot.expressions as exp
 from graphql import (
     BooleanValueNode,
     EnumValueNode,
@@ -36,24 +37,33 @@ from graphql import (
     VariableNode,
 )
 
-from provisa.compiler.naming import compiled_operator, compiled_order_direction
+from provisa.compiler.naming import (
+    compiled_logical,
+    compiled_operator,
+    compiled_order_direction,
+)
 from provisa.compiler.params import ParamCollector
-from provisa.compiler.sql_literals import sql_literal
+from provisa.compiler.sql_literals import literal_expr
+from provisa.compiler.sql_nodes import (
+    _VIRTUAL_COLS,
+    Hop,
+    all_of,
+    col,
+    join_sides,
+    param,
+    str_value,
+    table_node,
+)
 from provisa.compiler.sql_types import (
     CompilationContext,
     JoinMeta,
     StatementSources,
+    WhereValues,
+    is_json_type,
     key_list,
 )
-from provisa.compiler.sql_rewrite import (
-    _join_column_expr,
-    _q,
-    _sql_str_literal,
-    _table_ref,
-)
+from provisa.compiler.sql_rewrite import join_equality, join_operand
 
-
-_VIRTUAL_COLS = frozenset({"_name_", "_domain_"})
 #: meta.registered_tables' virtual column: each registration's table name as queried, the value
 #: its table's _name_ holds (compiler.context._register_meta_synthetic_joins).
 META_QUERY_NAME = "table_query_name"
@@ -85,21 +95,21 @@ def native_args(args: dict, standard: frozenset[str], names: Mapping[str, str]) 
     return {_parameter_of(k, names): v for k, v in args.items() if k not in standard}
 
 
-def native_arg_conditions(api_args: dict, alias: str | None = None) -> list[str]:  # REQ-1986
+def native_arg_conditions(  # REQ-1986, REQ-913
+    api_args: dict, alias: str | None = None
+) -> list[exp.Expr]:
     """Each parameter (by name, from ``native_args``) as ``_nf_<name> = <literal>`` -- the
     predicate nf_extractor takes back out of the statement before the engine runs it, and the
     SQL/CQL preview shows."""
-    conditions = []
+    conditions: list[exp.Expr] = []
     for k, v in api_args.items():
-        col = _q(f"_nf_{k}")
-        quoted_col = f"{_q(alias)}.{col}" if alias else col
         if isinstance(v, bool):
-            lit = "TRUE" if v else "FALSE"
+            value: exp.Expr = exp.Boolean(this=v)
         elif isinstance(v, (int, float)):
-            lit = str(v)
+            value = exp.Literal.number(v)
         else:
-            lit = sql_literal(v, "postgres")
-        conditions.append(f"{quoted_col} = {lit}")
+            value = literal_expr(v)
+        conditions.append(exp.EQ(this=col(f"_nf_{k}", alias), expression=value))
     return conditions
 
 
@@ -143,14 +153,13 @@ _ISO_DATE_RE = _re.compile(
 
 def _timestamp_literal_or_param(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
-    collector,
-) -> str:  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
-    """Return a TIMESTAMP literal if val is an ISO date, otherwise a parameter.
+    collector: ParamCollector,
+) -> exp.Expr:
+    """A TIMESTAMP literal if val is an ISO date, otherwise a parameter.
 
     Accepts: 2000-01-01, 2000-01-01T00:00:00, 2000-01-01 00:00:00,
              2000-01-01T00:00:00Z, 2000-01-01T00:00:00+05:30
-    With timezone → TIMESTAMP '...' WITH TIME ZONE
-    Without → TIMESTAMP '...'
+    With a zone, its name follows the value in the literal (Z is UTC): TIMESTAMP '... UTC'.
     """
     if isinstance(val, str) and _ISO_DATE_RE.match(val):
         normalized = val.replace("T", " ")
@@ -161,16 +170,11 @@ def _timestamp_literal_or_param(
             base = normalized[: tz_match.start()].strip()
             if tz == "Z":
                 tz = "UTC"
-            return f"TIMESTAMP '{base} {tz}'"
-        return f"TIMESTAMP '{normalized}'"
-    return collector.add(val)
+            normalized = f"{base} {tz}"
+        return exp.Cast(this=exp.Literal.string(normalized), to=exp.DataType.build("TIMESTAMP"))
+    return param(collector, val)
 
 
-# A comparison value that arrives as text for a column whose registered type is one of these
-# compares as that type: it is bound and cast to it in the statement. A text literal coerces to
-# these implicitly on some engines; a bound text value does not on all (Trino has no varchar to
-# timestamp, timestamptz, date or uuid comparison). The cast is the model's typing, so it is
-# written in the semantic SQL; the native stage spells it per engine.
 _TEXT_BOUND_CASTS = {
     "timestamp": "TIMESTAMP",
     "datetime": "TIMESTAMP",
@@ -192,6 +196,24 @@ def text_cast(data_type: str | None) -> str | None:
     if data_type is None:
         return None
     return _TEXT_BOUND_CASTS.get(_TYPE_PRECISION_RE.sub("", data_type.lower()).strip())
+
+
+def _value_type(data_type: str | None) -> exp.DataType | None:
+    """The type a text value compared with a column of registered ``data_type`` is cast to, or
+    None when the column takes the value as it is: ``text_cast``'s, and for a type naming none of
+    the IR's (a composite, an enum or a domain a design names by the source's own name) that name.
+    PostgreSQL reads a value compared with a composite as an anonymous record, which it cannot
+    take; cast to the column's type, it is read as the composite's text (REQ-2398, Hasura's _eq)."""
+    named = text_cast(data_type)
+    if named is not None:
+        return exp.DataType.build(named)
+    if data_type is None:
+        return None
+    from provisa.core.ir_types import is_ir_type
+
+    if is_ir_type(data_type):
+        return None
+    return exp.DataType.build(data_type, dialect="postgres", udt=True)
 
 
 def exact_decimal_value(
@@ -226,192 +248,240 @@ def decimal_digits(val: str) -> Decimal:
 
 def _comparison_value(
     val: object,  # object-ok: truly-any payload — caller may pass str, int, float, bool, None
-    collector,
-    cast_type: str | None,
-) -> str:
-    """The SQL a comparison value is compared as: bound and cast to ``cast_type`` when it is text
-    for a typed column, else as ``_timestamp_literal_or_param`` reads it."""
+    collector: ParamCollector,
+    cast_type: exp.DataType | None,
+) -> exp.Expr:
+    """What a comparison value is compared as: bound and cast to ``cast_type`` when it is text
+    for a typed column, else as ``_timestamp_literal_or_param`` reads it. A value already written
+    as an expression (a money's amount, ``_money_amount``) is compared as it is."""
+    if isinstance(val, exp.Expr):
+        return val
     if cast_type is None or not isinstance(val, str):
         return _timestamp_literal_or_param(val, collector)
-    if cast_type.startswith("TIMESTAMP"):
+    if cast_type.is_type(exp.DataType.Type.TIMESTAMP, exp.DataType.Type.TIMESTAMPTZ):
         # ISO 8601's 'T' separator is not accepted by every engine's text-to-timestamp cast.
         val = _ISO_T_SEPARATOR_RE.sub(r"\1 ", val)
-    return f"CAST({collector.add(val)} AS {cast_type})"
+    return exp.Cast(this=param(collector, val), to=cast_type.copy())
 
 
 def _compile_virtual_col_filter(
     vv: str,
     filter_obj: dict,
-) -> list[str]:
+) -> list[exp.Expr]:
     """Compile filter predicates for a virtual column against its compile-time value."""
-    parts: list[str] = []
+    held: list[bool] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
         if op == "eq":
-            parts.append("TRUE" if vv == str(val) else "FALSE")
+            held.append(vv == str(val))
         elif op == "neq":
-            parts.append("TRUE" if vv != str(val) else "FALSE")
+            held.append(vv != str(val))
         elif op == "gt":
-            parts.append("TRUE" if vv > str(val) else "FALSE")
+            held.append(vv > str(val))
         elif op == "gte":
-            parts.append("TRUE" if vv >= str(val) else "FALSE")
+            held.append(vv >= str(val))
         elif op == "lt":
-            parts.append("TRUE" if vv < str(val) else "FALSE")
+            held.append(vv < str(val))
         elif op == "lte":
-            parts.append("TRUE" if vv <= str(val) else "FALSE")
+            held.append(vv <= str(val))
         elif op == "in":
-            parts.append("TRUE" if vv in [str(v) for v in val] else "FALSE")
-        elif op == "like":
+            held.append(vv in [str(v) for v in val])
+        elif op == "nin":  # REQ-2398
+            held.append(vv not in [str(v) for v in val])
+        elif op in ("like", "nlike"):
             pattern = str(val).replace("%", "*").replace("_", "?")
-            parts.append("TRUE" if _fnmatch.fnmatch(vv, pattern) else "FALSE")
-        elif op == "ilike":  # REQ-2136
+            held.append(_fnmatch.fnmatch(vv, pattern) is (op == "like"))
+        elif op in ("ilike", "nilike"):  # REQ-2136, REQ-2398
             pattern = str(val).lower().replace("%", "*").replace("_", "?")
-            parts.append("TRUE" if _fnmatch.fnmatchcase(vv.lower(), pattern) else "FALSE")
+            held.append(_fnmatch.fnmatchcase(vv.lower(), pattern) is (op == "ilike"))
         elif op == "is_null":
-            parts.append("FALSE")
-    return parts
+            held.append(False)
+        else:
+            # REQ-2398: an operator with no exact answer here (a POSIX or SIMILAR TO pattern, read
+            # by PostgreSQL's own engine) is refused by name: dropping it would read wider.
+            raise ValueError(f"operator {name!r} is not offered on a virtual column")
+    return [exp.Boolean(this=h) for h in held]
+
+
+#: Each comparison operator's node.
+_COMPARISONS: dict[str, type[exp.Binary]] = {
+    "eq": exp.EQ,
+    "neq": exp.NEQ,
+    "gt": exp.GT,
+    "gte": exp.GTE,
+    "lt": exp.LT,
+    "lte": exp.LTE,
+}
+
+
+def _similar_are(op: str, pattern: str) -> str:
+    """The ARE PostgreSQL matches for SIMILAR TO ``pattern`` (REQ-2398); a pattern PostgreSQL
+    rejects, or one no engine's regex can express, is refused naming ``op``."""
+    from provisa.transpiler import are_re2
+
+    try:
+        return are_re2.similar_to(pattern)
+    except are_re2.AreError as error:
+        raise ValueError(f"operator {op!r}: {error.message}") from None
+    except are_re2.NoForm as missing:
+        raise ValueError(f"operator {op!r} has no form of {missing.why}") from None
+
+
+#: REQ-2398: each pattern operator beyond like and ilike -> its node and whether it is negated.
+#: SIMILAR TO is ~ of the ARE PostgreSQL writes of its pattern (``_similar_are``).
+_PATTERN_MATCHES: dict[str, tuple[type[exp.Binary], bool]] = {
+    "similar": (exp.RegexpLike, False),
+    "nsimilar": (exp.RegexpLike, True),
+    "regex": (exp.RegexpLike, False),
+    "iregex": (exp.RegexpILike, False),
+    "nregex": (exp.RegexpLike, True),
+    "niregex": (exp.RegexpILike, True),
+}
+
+#: REQ-2398: jsonb's top-level key tests: ?, ?| and ?&.
+_KEY_TESTS: dict[str, type[exp.Binary]] = {
+    "has_key": exp.JSONBContainsTopKey,
+    "has_keys_any": exp.JSONBContainsAnyTopKeys,
+    "has_keys_all": exp.JSONBContainsAllTopKeys,
+}
+
+
+def _require_jsonb(column: exp.Expr, op: str, data_type: str | None) -> None:
+    """Refuse jsonb operator ``op`` on a column that is no JSON column (REQ-2398). The schema
+    offers it on jsonb alone (``type_map.JSONBFilter``); a jsonb column's registered type is
+    jsonb, or json with jsonb its subtype."""
+    if not is_json_type(data_type):
+        raise ValueError(
+            f"operator {op!r} takes a jsonb column; {column.sql(dialect='postgres')} is "
+            f"{data_type or 'of no registered type'}"
+        )
+
+
+def _array_value(
+    val: object,  # object-ok: a list of the array's elements, nested to its depth
+    collector: ParamCollector,
+) -> exp.Expr:
+    """A list of a where's array comparison as an ARRAY of its elements, each bound."""
+    if isinstance(val, list):
+        return exp.Array(expressions=[_array_value(v, collector) for v in val])
+    return param(collector, val)
+
+
+def _containment(  # REQ-2398
+    column: exp.Expr,
+    op: str,
+    val: object,  # object-ok: a JSON value, or a list of the array's elements
+    collector: ParamCollector,
+    data_type: str | None,
+    array_type: str | None,
+) -> exp.Expr:
+    """``column @> value`` (contains) or ``column <@ value`` (contained_in): of a typed array, the
+    list cast to the column's IR array type; of a jsonb column, the JSON value as jsonb.
+
+    An array's is written as the catalog function of its operator (arraycontains,
+    arraycontained), the name the polyfill grid holds each engine's exact form or refusal of
+    (REQ-2236): NULL elements are never equal, as in PostgreSQL."""
+    if array_type is not None:
+        if not isinstance(val, list):
+            raise ValueError(f"operator {op!r} on an array column takes a list")
+        value = exp.cast(
+            _array_value(val, collector), exp.DataType.build(array_type, dialect="postgres")
+        )
+        name = "arraycontains" if op == "contains" else "arraycontained"
+        return exp.Anonymous(this=name, expressions=[column.copy(), value])
+    _require_jsonb(column, op, data_type)
+    node = exp.ArrayContainsAll if op == "contains" else exp.ArrayContainedBy
+    value = exp.cast(
+        literal_expr(_json.dumps(val, separators=(",", ":"))),
+        exp.DataType.build("JSONB", dialect="postgres"),
+    )
+    return node(this=column.copy(), expression=value)
 
 
 def _compile_column_filter(
-    col: str,
+    column: exp.Expr,
     filter_obj: dict,
     collector: ParamCollector,
     data_type: str | None = None,
-) -> list[str]:
-    """Compile filter predicates for a physical column expression. ``data_type`` is the column's
-    registered type when known: a text value compared with a typed column is cast to its type
-    (``text_cast``)."""
-    cast_type = text_cast(data_type)
-    parts: list[str] = []
+    array_type: str | None = None,
+) -> list[exp.Expr]:
+    """Compile filter predicates on ``column`` (a column or an aggregate of one). ``data_type``
+    is its registered type when known: a text value compared with a typed column is cast to its
+    type (``text_cast``). ``array_type`` is a typed array column's IR array type (REQ-2398), to
+    which a list it is compared with is cast. Each predicate takes its own copy of ``column``."""
+    cast_type = _value_type(data_type)
+    parts: list[exp.Expr] = []
     for name, val in filter_obj.items():
         op = compiled_operator(name)  # REQ-194: Hasura's _eq is eq
-        if op in ("eq", "neq", "gt", "gte", "lt", "lte"):
+        if op in ("eq", "neq") and is_json_type(data_type):
+            # A jsonb column's equality (type_map.JSONBFilter, Hasura's _eq and _neq): of the
+            # JSON value as jsonb, which compares documents, not their text.
+            value = exp.cast(
+                literal_expr(_json.dumps(val, separators=(",", ":"))),
+                exp.DataType.build("JSONB", dialect="postgres"),
+            )
+            parts.append(_COMPARISONS[op](this=column.copy(), expression=value))
+        elif op in _COMPARISONS:
             val = exact_decimal_value(val, data_type)
+            rhs = _comparison_value(val, collector, cast_type)
+            parts.append(_COMPARISONS[op](this=column.copy(), expression=rhs))
         elif op == "in":
             val = [exact_decimal_value(v, data_type) for v in val]
-        if op == "eq":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} = {rhs}")
-        elif op == "neq":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} != {rhs}")
-        elif op == "gt":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} > {rhs}")
-        elif op == "gte":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} >= {rhs}")
-        elif op == "lt":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} < {rhs}")
-        elif op == "lte":
-            rhs = _comparison_value(val, collector, cast_type)
-            parts.append(f"{col} <= {rhs}")
-        elif op == "in":
-            placeholders = [
-                collector.add(v)
+            values = [
+                v
+                if isinstance(v, exp.Expr)
+                else param(collector, v)
                 if cast_type is None or not isinstance(v, str)
                 else _comparison_value(v, collector, cast_type)
                 for v in val
             ]
-            parts.append(f"{col} IN ({', '.join(placeholders)})")
-        elif op == "like":
-            placeholder = collector.add(val)
-            parts.append(f"{col} LIKE {placeholder}")
-        elif op == "ilike":  # REQ-2136: LIKE with case ignored, in every engine's SQL
-            placeholder = collector.add(val)
-            parts.append(f"LOWER({col}) LIKE LOWER({placeholder})")
+            parts.append(exp.In(this=column.copy(), expressions=values))
+        elif op == "nin":  # REQ-2398: NOT IN; of no value, every row (Hasura's NOT (c = ANY('{}')))
+            if not val:
+                parts.append(exp.Boolean(this=True))
+                continue
+            (in_list,) = _compile_column_filter(column, {"in": val}, collector, data_type)
+            parts.append(exp.Not(this=exp.Paren(this=in_list)))
+        elif op in ("like", "nlike"):
+            like = exp.Like(this=column.copy(), expression=param(collector, val))
+            parts.append(like if op == "like" else exp.Not(this=like))
+        elif op in ("ilike", "nilike"):  # REQ-2136: LIKE with case ignored, in every engine's SQL
+            ilike = exp.Like(
+                this=exp.Lower(this=column.copy()),
+                expression=exp.Lower(this=param(collector, val)),
+            )
+            parts.append(ilike if op == "ilike" else exp.Not(this=ilike))
+        elif op in _PATTERN_MATCHES:  # REQ-2398
+            node, negated = _PATTERN_MATCHES[op]
+            pattern = str(val)
+            if op in ("similar", "nsimilar"):
+                # PostgreSQL's own reading of SIMILAR TO: ~ of the ARE it writes of the pattern
+                # (similar_escape_internal), so every engine matches it by its regex form.
+                pattern = _similar_are(op, pattern)
+            # The pattern is a literal: each engine's form of a PostgreSQL pattern is translated
+            # from its text when the statement is written (transpiler.polyfill.regex).
+            matched = node(this=column.copy(), expression=literal_expr(pattern))
+            parts.append(exp.Not(this=matched) if negated else matched)
+        elif op in ("contains", "contained_in"):  # REQ-2398: @> and <@
+            parts.append(_containment(column, op, val, collector, data_type, array_type))
+        elif op in _KEY_TESTS:  # REQ-2398: jsonb's ?, ?| and ?&
+            _require_jsonb(column, op, data_type)
+            keys: exp.Expr = (
+                literal_expr(str(val))
+                if op == "has_key"
+                else exp.cast(
+                    exp.Array(expressions=[literal_expr(str(k)) for k in val]),
+                    exp.DataType.build("TEXT[]", dialect="postgres"),
+                )
+            )
+            parts.append(_KEY_TESTS[op](this=column.copy(), expression=keys))
         elif op == "is_null":
-            parts.append(f"{col} IS NULL" if val else f"{col} IS NOT NULL")
+            parts.append(exp.Is(this=column.copy(), expression=exp.Null(), negate=not val))
         else:
             # A condition this compiler does not know (a relationship's, where none is taken) is
             # refused: dropping it would read wider than asked.
-            raise ValueError(f"unsupported condition {op!r} on {col}")
+            raise ValueError(f"unsupported condition {op!r} on {column.sql(dialect='postgres')}")
     return parts
-
-
-def join_exprs(  # REQ-2136
-    join_meta: JoinMeta,
-    source_alias: str,
-    target_alias: str,
-    ctx: CompilationContext,
-    source_table_id: int,
-) -> tuple[str, str]:
-    """The two sides of a relationship's join condition: its source's value (a column of
-    ``source_alias``, an expression, a constant or a virtual column) and its target's."""
-    if join_meta.source_expr is not None:
-        src = join_meta.source_expr.replace("{alias}", _q(source_alias))
-    elif join_meta.source_constant is not None:
-        src = (
-            _sql_str_literal(join_meta.source_constant)
-            if isinstance(join_meta.source_constant, str)
-            else str(join_meta.source_constant)
-        )
-    elif join_meta.source_column in _VIRTUAL_COLS:
-        _svc = (ctx.virtual_columns.get(source_table_id) or {}).get(join_meta.source_column, "")
-        src = _sql_str_literal(_svc)
-    elif join_meta.source_json_key:
-        src = (
-            f"CAST({_q(source_alias)}.{_q(join_meta.source_column)} AS JSON)"
-            f"->>'{join_meta.source_json_key}'"
-        )
-    else:
-        src = _join_column_expr(
-            source_alias,
-            join_meta.source_column,
-            join_meta.source_column_type,
-            join_meta.target_column_type,
-        )
-    if join_meta.target_expr is not None:
-        tgt = join_meta.target_expr.replace("{alias}", _q(target_alias))
-    elif join_meta.target_column in _VIRTUAL_COLS:
-        _tvc = (ctx.virtual_columns.get(join_meta.target.table_id) or {}).get(
-            join_meta.target_column, ""
-        )
-        tgt = _sql_str_literal(_tvc)
-    else:
-        tgt = _join_column_expr(
-            target_alias,
-            join_meta.target_column,
-            join_meta.target_column_type,
-            join_meta.source_column_type,
-        )
-    return src, tgt
-
-
-@dataclass(frozen=True)
-class JunctionHop:  # REQ-1586
-    """A junction-backed relationship's two hops, as a join emitter writes them: its target rows
-    read under ``target_alias`` are joined to the junction's rows (``via_ref``) on ``to_target``
-    (and the junction's type, where it carries several), and those junction rows are correlated
-    with the source's row on ``to_source``. Each target row is reached once per junction row
-    naming it, as Cypher reaches it once per edge. ``joined`` holds exactly when a target row
-    was reached: a target key column, never null where the junction's equality matched it."""
-
-    via_ref: str
-    to_target: str
-    to_source: str
-    joined: str
-    #: Each junction column the source's row is matched on, with the source's value it equals
-    #: (``to_source``'s pairs): the key a grouped read of the target is joined back by.
-    source_keys: tuple[tuple[str, str], ...]
-    #: The junction's own rows of this relationship's type; None where it carries one type.
-    type_filter: str | None = None
-
-    def _on_via(self, condition: str) -> str:
-        return condition if self.type_filter is None else f"{condition} AND {self.type_filter}"
-
-    def from_clause(self, target_from: str) -> str:
-        """``target_from`` (the target under its alias) with the junction joined to it."""
-        return f"{target_from} JOIN {self.via_ref} ON {self._on_via(self.to_target)}"
-
-    def left_joins(self, target_from: str) -> str:
-        """The junction left-joined to the source's row, then ``target_from`` to the junction:
-        a source row with no junction row keeps its row, as a left join keeps one."""
-        return (
-            f"LEFT JOIN {self.via_ref} ON {self._on_via(self.to_source)}"
-            f" LEFT JOIN {target_from} ON {self.to_target}"
-        )
 
 
 def junction_hop(  # REQ-1586
@@ -420,20 +490,27 @@ def junction_hop(  # REQ-1586
     target_alias: str,
     use_catalog: bool,
     sources: StatementSources,
-) -> JunctionHop | None:
+) -> Hop | None:
     """``join_meta``'s two hops through its junction, the junction added to ``sources`` (so it
     is governed and routed as every table the statement reads); None for a relationship with no
-    junction. The junction's keys pair positionally with the relationship's own (``key_list``);
-    keys of unequal length are a malformed declaration and are refused."""
+    junction. The junction is read under ``<target_alias>_via``. Its keys pair positionally with
+    the relationship's own (``key_list``); keys of unequal length are a malformed declaration and
+    are refused."""
     via = join_meta.via
     if via is None:
         return None
     sources.add_table(via.table)
     via_alias = f"{target_alias}_via"
-    va, ta, sa = _q(via_alias), _q(target_alias), _q(source_alias)
+    # REQ-1586: each pair cast as a foreign-key join's columns are (join_equality), where its two
+    # types are not implicitly coercible: a keyed entity's integer key against its link row's text.
     to_target = [
-        f"{va}.{_q(v)} = {ta}.{_q(t)}"
-        for v, t in zip(via.target_columns, key_list(join_meta.target_column), strict=True)
+        join_equality(col(v, via_alias), via_type, col(t, target_alias), key_type)
+        for v, t, (via_type, key_type) in zip(
+            via.target_columns,
+            key_list(join_meta.target_column),
+            via.target_types,
+            strict=True,
+        )
     ]
     type_filter = None
     if via.type_column:
@@ -442,17 +519,33 @@ def junction_hop(  # REQ-1586
                 f"junction {via.table.table_name!r} has type column {via.type_column!r} "
                 "but the relationship names no type value"
             )
-        type_filter = f"{va}.{_q(via.type_column)} = {_sql_str_literal(via.type_value)}"
+        type_filter = exp.EQ(
+            this=col(via.type_column, via_alias), expression=str_value(via.type_value)
+        )
+    # Each pair's two sides, cast as join_equality casts them, so the grouped read keyed by the
+    # junction's side joins back to the source's side as the hop itself joined them.
     source_keys = tuple(
-        (f"{va}.{_q(v)}", f"{sa}.{_q(s)}")
-        for v, s in zip(via.source_columns, key_list(join_meta.source_column), strict=True)
+        (
+            join_operand(col(v, via_alias), via_type, key_type),
+            join_operand(col(s, source_alias), key_type, via_type),
+        )
+        for v, s, (via_type, key_type) in zip(
+            via.source_columns,
+            key_list(join_meta.source_column),
+            via.source_types,
+            strict=True,
+        )
     )
-    to_source = [f"{v} = {s}" for v, s in source_keys]
-    return JunctionHop(
-        via_ref=f"{_table_ref(via.table, use_catalog)} {va}",
-        to_target=" AND ".join(to_target),
-        to_source=" AND ".join(to_source),
-        joined=f"{ta}.{_q(key_list(join_meta.target_column)[0])} IS NOT NULL",
+    to_source = [exp.EQ(this=v.copy(), expression=s.copy()) for v, s in source_keys]
+    return Hop(
+        via=table_node(via.table, use_catalog, via_alias),
+        to_target=all_of(to_target),
+        to_source=all_of(to_source),
+        joined=exp.Is(
+            this=col(key_list(join_meta.target_column)[0], target_alias),
+            expression=exp.Null(),
+            negate=True,
+        ),
         source_keys=source_keys,
         type_filter=type_filter,
     )
@@ -490,16 +583,16 @@ class RelationshipConditions:  # REQ-2136
         collector: ParamCollector,
         alias: str,
         table_id: int,
-    ) -> str:
+    ) -> exp.Expr:
         self.counter[0] += 1
         inner = f"w{self.counter[0]}"
         target = join_meta.target
         self.sources.add_table(target)
-        src, tgt = join_exprs(join_meta, alias, inner, self.ctx, table_id)
+        src, tgt = join_sides(join_meta, alias, inner, self.ctx, table_id)
         deeper = RelationshipConditions(
             self.ctx, target.type_name, self.use_catalog, self.sources, self.counter
         )
-        cond = _compile_where(
+        cond = _where_parts(
             where,
             collector,
             inner,
@@ -508,15 +601,23 @@ class RelationshipConditions:  # REQ-2136
             self.ctx.exposed_to_physical,
             deeper,
             self.ctx.aggregate_columns,
+            self.ctx.array_columns,
+            self.ctx.postgraphile_tables,
+            self.ctx.where_values,
         )
-        target_from = f"{_table_ref(target, self.use_catalog)} {_q(inner)}"
+        target_from = table_node(target, self.use_catalog, inner)
         # REQ-1586: a junction-backed relationship's related rows are those its junction names.
         hop = junction_hop(join_meta, alias, inner, self.use_catalog, self.sources)
         if hop is not None:
-            return (
-                f"EXISTS (SELECT 1 FROM {hop.from_clause(target_from)}"
-                f" WHERE {hop.to_source} AND ({cond}))"
+            related = exp.Select(
+                expressions=[exp.Literal.number(1)],
+                from_=exp.From(this=target_from),
+                joins=hop.from_joins(),
+                where=exp.Where(
+                    this=exp.And(this=hop.to_source.copy(), expression=exp.Paren(this=all_of(cond)))
+                ),
             )
+            return exp.Exists(this=related)
         # The related rows' keys, not a correlated EXISTS: uncorrelated, PostgreSQL plans the
         # subquery once and hashes it. A correlated EXISTS it plans twice (as EXISTS and as the
         # hashed IN it may become), and each nested condition twice within each, so the ontology
@@ -525,13 +626,72 @@ class RelationshipConditions:  # REQ-2136
         # matches them) and a null source key is FALSE (COALESCE), so NOT keeps the row as NOT
         # EXISTS does. ``cond`` is its conditions ANDed (_compile_where), so it needs no parens --
         # each level of nesting is a level of the parser's recursion too.
-        return (
-            f"COALESCE({src} IN (SELECT {tgt} FROM {target_from}"
-            f" WHERE {tgt} IS NOT NULL AND {cond}), FALSE)"
+        keys = exp.Select(
+            expressions=[tgt.copy()],
+            from_=exp.From(this=target_from),
+            where=exp.Where(
+                this=all_of([exp.Is(this=tgt, expression=exp.Null(), negate=True), *cond])
+            ),
+        )
+        return exp.Coalesce(
+            this=exp.In(this=src, query=exp.Subquery(this=keys)),
+            expressions=[exp.Boolean(this=False)],
         )
 
 
-def _compile_where(
+#: The operators of an enum's or a money's filter that take its values.
+_VALUE_OPERATORS = frozenset({"eq", "neq", "gt", "gte", "lt", "lte", "in", "nin"})
+
+
+def _enum_label(
+    value: object,  # object-ok: a where value as the request gave it
+    labels: Mapping[str, str],
+    column: str,
+) -> object:  # object-ok: the label, or the value refused
+    """The label of an enum column's ``value`` (REQ-221). A GraphQL request writes a value by its
+    enum value's name (``SAD``), which stands for its label (``sad``); the REST surface hands its
+    filter over already coerced (``_query_helpers.request_variables``), as the label itself. Any
+    other value names no label of the enum and is refused."""
+    if isinstance(value, str):
+        if value in labels:
+            return labels[value]
+        if value in labels.values():
+            return value
+    raise ValueError(f"{value!r} is no value of the enum of column {column!r}")
+
+
+def _money_amount(
+    value: object,  # object-ok: a where value as the request gave it
+    column: str,
+) -> exp.Expr:
+    """A money column's where value, its amount (REQ-2171), as money's input of its digits: a
+    money compares with money only (PostgreSQL has no money = double precision), and money's
+    input reads the digits as numeric's cast to money rounds them, on every dialect
+    (transpiler.pg_money)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{value!r} is no amount of the money column {column!r}")
+    digits = format(Decimal(repr(value)), "f") if isinstance(value, float) else str(value)
+    return exp.Cast(this=literal_expr(digits), to=exp.DataType.build("MONEY", dialect="postgres"))
+
+
+def _valued(filter_obj: dict, form: WhereValues, column: str) -> dict:
+    """A column's filter with each of its values as ``form`` says the column's value is named:
+    an enum's label (:func:`_enum_label`), a money's amount as money (:func:`_money_amount`)."""
+    labels = form.labels
+    out = dict(filter_obj)
+    for name, val in filter_obj.items():
+        if compiled_operator(name) not in _VALUE_OPERATORS or val is None:
+            continue
+        one = (
+            (lambda v, labels=labels: _enum_label(v, labels, column))
+            if labels is not None
+            else (lambda v: _money_amount(v, column))
+        )
+        out[name] = [one(v) for v in val] if isinstance(val, list) else one(val)
+    return out
+
+
+def _where_parts(
     where_obj: dict,
     collector: ParamCollector,
     alias: str | None,
@@ -540,65 +700,64 @@ def _compile_where(
     exposed_to_physical: dict | None = None,
     relationships: RelationshipConditions | None = None,
     column_types: dict[int, list[tuple[str, str]]] | None = None,
-) -> str:
-    """Compile a where input object to a SQL WHERE clause fragment. A relationship's condition is
-    compiled only where ``relationships`` is given (a root field's where, its rows aliased);
-    elsewhere it is refused, never dropped. ``column_types`` is the context's
-    ``aggregate_columns``: each table's columns with their registered types, by which a text value
-    compared with a typed column is cast to its type."""
-    parts: list[str] = []
+    array_types: dict[int, dict[str, str]] | None = None,
+    postgraphile_tables: frozenset[int] = frozenset(),
+    where_values: dict[int, dict[str, WhereValues]] | None = None,
+) -> list[exp.Expr]:
+    """The conditions of a where input object, each one conjunct (TRUE alone for none): what
+    :func:`_compile_where` ANDs. A relationship's condition is compiled only where
+    ``relationships`` is given (a root field's where, its rows aliased); elsewhere it is refused,
+    never dropped. ``column_types`` is the context's ``aggregate_columns``: each table's columns
+    with their registered types, by which a text value compared with a typed column is cast to
+    its type. ``array_types`` is the context's ``array_columns``: each table's typed array columns
+    with their IR array types, to which a list compared with one is cast (REQ-2398).
+    ``postgraphile_tables`` is the context's: the tables whose filter combines by PostGraphile's
+    ``and`` / ``or`` / ``not`` (REQ-2398)."""
+    parts: list[exp.Expr] = []
     _e2p = exposed_to_physical or {}
     _types = dict(column_types.get(table_id, [])) if column_types and table_id is not None else {}
+    _arrays = array_types.get(table_id, {}) if array_types and table_id is not None else {}
+    _forms = where_values.get(table_id, {}) if where_values and table_id is not None else {}
 
+    def nested(sub: dict) -> list[exp.Expr]:
+        return _where_parts(
+            sub,
+            collector,
+            alias,
+            virtual_vals,
+            table_id,
+            exposed_to_physical,
+            relationships,
+            column_types,
+            array_types,
+            postgraphile_tables,
+            where_values,
+        )
+
+    combines_by_name = table_id in postgraphile_tables
     for key, value in where_obj.items():
+        if combines_by_name:
+            key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
         if key == "_and":
-            sub_parts = [
-                _compile_where(
-                    sub,
-                    collector,
-                    alias,
-                    virtual_vals,
-                    table_id,
-                    exposed_to_physical,
-                    relationships,
-                    column_types,
-                )
-                for sub in value
-            ]
+            conjuncts = [part for sub in value for part in nested(sub)]
             # None to hold: every row (REQ-2136, a where built from a view's state can be empty).
-            parts.append(f"({' AND '.join(sub_parts)})" if sub_parts else "TRUE")
+            parts.append(exp.Paren(this=all_of(conjuncts)) if conjuncts else exp.Boolean(this=True))
             continue
         if key == "_or":
-            sub_parts = [
-                _compile_where(
-                    sub,
-                    collector,
-                    alias,
-                    virtual_vals,
-                    table_id,
-                    exposed_to_physical,
-                    relationships,
-                    column_types,
-                )
-                for sub in value
-            ]
-            # None of which to hold: no row.
-            parts.append(f"({' OR '.join(sub_parts)})" if sub_parts else "FALSE")
+            alternatives = [all_of(nested(sub)) for sub in value]
+            if not alternatives:
+                # None of which to hold: no row.
+                parts.append(exp.Boolean(this=False))
+                continue
+            either = alternatives[0]
+            for alternative in alternatives[1:]:
+                either = exp.Or(this=either, expression=alternative)
+            parts.append(exp.Paren(this=either))
             continue
 
         if key == "_not":
             # Plain SQL NOT, as Hasura's: a comparison with a null stays null and keeps no row.
-            inner = _compile_where(
-                value,
-                collector,
-                alias,
-                virtual_vals,
-                table_id,
-                exposed_to_physical,
-                relationships,
-                column_types,
-            )
-            parts.append(f"NOT ({inner})")
+            parts.append(exp.Not(this=exp.Paren(this=all_of(nested(value)))))
             continue
 
         join_meta = relationships.join(key) if relationships is not None else None
@@ -614,12 +773,49 @@ def _compile_where(
             parts.extend(_compile_virtual_col_filter(vv, value))
             continue
 
-        # Column filter: map GQL name → physical name, then quote
+        # Column filter: map GQL name → physical name, quoted as a column of the rows' alias
         phys_key = _e2p.get((table_id, key), key) if table_id is not None else key
-        col = _q(phys_key) if alias is None else f"{_q(alias)}.{_q(phys_key)}"
-        parts.extend(_compile_column_filter(col, value, collector, _types.get(phys_key)))
+        if phys_key in _forms:
+            value = _valued(value, _forms[phys_key], key)
+        parts.extend(
+            _compile_column_filter(
+                col(phys_key, alias), value, collector, _types.get(phys_key), _arrays.get(phys_key)
+            )
+        )
 
-    return " AND ".join(parts) if parts else "TRUE"
+    return parts or [exp.Boolean(this=True)]
+
+
+def _compile_where(
+    where_obj: dict,
+    collector: ParamCollector,
+    alias: str | None,
+    virtual_vals: dict[str, str] | None = None,
+    table_id: int | None = None,
+    exposed_to_physical: dict | None = None,
+    relationships: RelationshipConditions | None = None,
+    column_types: dict[int, list[tuple[str, str]]] | None = None,
+    array_types: dict[int, dict[str, str]] | None = None,
+    postgraphile_tables: frozenset[int] = frozenset(),
+    where_values: dict[int, dict[str, WhereValues]] | None = None,
+) -> exp.Expr:  # REQ-913
+    """Compile a where input object to one condition: its conjuncts (:func:`_where_parts`) ANDed
+    as the reader nests them, TRUE for none."""
+    return all_of(
+        _where_parts(
+            where_obj,
+            collector,
+            alias,
+            virtual_vals,
+            table_id,
+            exposed_to_physical,
+            relationships,
+            column_types,
+            array_types,
+            postgraphile_tables,
+            where_values,
+        )
+    )
 
 
 # --- ORDER BY compilation ---
@@ -646,25 +842,43 @@ _REVERSED_DIRECTION = {
 }
 
 
-def _compile_order_by(
+#: Each direction as an ordered term holds it: (descending, nulls first), as the reader reads
+#: the written direction (ASC NULLS LAST is ASC; DESC NULLS FIRST is DESC).
+_ORDERED: dict[str, tuple[bool, bool]] = {
+    "asc": (False, False),
+    "desc": (True, True),
+    "asc_nulls_first": (False, True),
+    "asc_nulls_last": (False, False),
+    "desc_nulls_first": (True, True),
+    "desc_nulls_last": (True, False),
+}
+
+
+def _order_items(  # REQ-913
     order_by_list: list[dict],
     alias: str | None,
     table_id: int | None = None,
     exposed_to_physical: dict | None = None,
     reverse: bool = False,
-) -> str:
-    """Compile order_by input list to SQL ORDER BY clause.
+) -> list[exp.Ordered]:
+    """Compile an order_by input list to its ORDER BY terms.
 
     Hasura v2 format: each item is {column_name: direction} where direction
     is one of: asc, desc, asc_nulls_first, asc_nulls_last, desc_nulls_first,
-    desc_nulls_last. ``reverse`` writes each direction's reverse (REQ-218: a backward page).
+    desc_nulls_last. ``reverse`` takes each direction's reverse (REQ-218: a backward page).
     """
-    parts: list[str] = []
+    items: list[exp.Ordered] = []
     _e2p = exposed_to_physical or {}
 
-    def _dir(given: str) -> str:
+    def ordered(column: exp.Column, given: str) -> exp.Ordered:
         direction = compiled_order_direction(given)  # REQ-194: graphql-default's DESC is desc
-        return _REVERSED_DIRECTION.get(direction, direction) if reverse else direction
+        if reverse:
+            direction = _REVERSED_DIRECTION.get(direction, direction)
+        held = _ORDERED.get(direction)
+        if held is None:
+            raise ValueError(f"Unknown order direction: {given!r}")
+        desc, nulls_first = held
+        return exp.Ordered(this=column, desc=desc, nulls_first=nulls_first)
 
     for item in order_by_list:
         for col_name, direction in item.items():
@@ -672,20 +886,13 @@ def _compile_order_by(
                 # Nested relationship order-by: { rel_field: { col: dir } }
                 # Flatten one level — qualify with the relationship field name as alias.
                 for nested_col, nested_dir in direction.items():
-                    sql_dir = _DIRECTION_SQL.get(_dir(nested_dir))
-                    if sql_dir is None:
-                        raise ValueError(f"Unknown order direction: {nested_dir!r}")
-                    parts.append(f"{_q(col_name)}.{_q(nested_col)} {sql_dir}")
+                    items.append(ordered(col(nested_col, col_name), nested_dir))
                 continue
-            sql_dir = _DIRECTION_SQL.get(_dir(direction))
-            if sql_dir is None:
-                raise ValueError(f"Unknown order direction: {direction!r}")
             phys_col = (
                 _e2p.get((table_id, col_name), col_name) if table_id is not None else col_name
             )
-            col = _q(phys_col) if alias is None else f"{_q(alias)}.{_q(phys_col)}"
-            parts.append(f"{col} {sql_dir}")
-    return ", ".join(parts)
+            items.append(ordered(col(phys_col, alias), direction))
+    return items
 
 
 def where_names_relationship(  # REQ-2136
@@ -694,13 +901,18 @@ def where_names_relationship(  # REQ-2136
     type_name: str,
 ) -> bool:
     """Whether ``where`` (a where argument's value) states a relationship's condition, which
-    reads the field's rows under an alias."""
+    reads the field's rows under an alias. A combinator is looked into under Provisa's name or
+    PostGraphile's (REQ-2398); a column named as one is looked into too, finding no relationship
+    in its comparison."""
     if isinstance(where, list):
         return any(where_names_relationship(w, ctx, type_name) for w in where)
     if not isinstance(where, dict):
         return False
     return any(
-        (k in ("_and", "_or", "_not") and where_names_relationship(v, ctx, type_name))
+        (
+            compiled_logical(k) in ("_and", "_or", "_not")
+            and where_names_relationship(v, ctx, type_name)
+        )
         or (type_name, k) in ctx.joins
         for k, v in where.items()
     )
@@ -719,7 +931,7 @@ def _has_joins(field_node: FieldNode, ctx: CompilationContext, type_name: str) -
 
 # Args a LATERAL join applies when a relationship field is joined row by row.
 _LATERAL_FORCE_ARGS = frozenset({"where", "order_by", "offset", "distinct_on"})
-# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (rel_read) cannot
+# REQ-2174 (A CONNECTED ONTOLOGY GRAPH IS ONE QUERY): the args a grouped read (grouped_read) cannot
 # apply, so a field taking one is joined row by row. A grouped read applies a limit and a where
 # itself: a where no longer joins the field and its ancestors as rows, whose sibling lists
 # multiplied one another's rows (a depth-4 ontology neighbourhood never answered).
@@ -739,7 +951,7 @@ def _below_takes_lateral_args(
     field_node: FieldNode, ctx: CompilationContext, type_name: str
 ) -> bool:
     """Whether a relationship field anywhere below ``field_node`` (whose rows are of
-    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (rel_read)
+    ``type_name``) takes an argument only a LATERAL join applies: the grouped reads (grouped_read)
     apply a nested field's limit and where alone, so its ancestors are joined as the first level
     is (#285)."""
     if not field_node.selection_set:

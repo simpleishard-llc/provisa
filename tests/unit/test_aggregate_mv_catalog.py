@@ -21,8 +21,11 @@ from __future__ import annotations
 
 import duckdb
 import pytest
+import sqlglot
+from sqlglot import exp
 
-from provisa.mv.aggregate_catalog import derive_shape, rewrite_aggregate_query, rewrite_over
+from provisa.mv.aggregate_catalog import derive_shape
+from tests.sql_text import rewrite_aggregate_query, rewrite_over
 from provisa.mv.models import MVDefinition, MVStatus
 
 _RELATION = ("sales_pg", "public", "orders")
@@ -31,7 +34,11 @@ _VIEW_SQL = (
     'COUNT("amount") AS "n_amount", MIN("amount") AS "low", MAX("amount") AS "high" '
     'FROM "sales_pg"."public"."orders" GROUP BY "region", "status"'
 )
-_STORED = '"mat"."mv"."orders_rollup"'
+_STORED = exp.table_(
+    exp.to_identifier("orders_rollup", quoted=True),
+    db=exp.to_identifier("mv", quoted=True),
+    catalog=exp.to_identifier("mat", quoted=True),
+)
 _ROWS = [
     ("us", "open", 10),
     ("us", "open", 30),
@@ -42,8 +49,13 @@ _ROWS = [
 ]
 
 
+def _shape(sql: str):
+    """What the view defined by ``sql`` keeps, read from its tree as a view's is."""
+    return derive_shape(sqlglot.parse_one(sql, read="postgres"))
+
+
 def _rollup():
-    shape = derive_shape(_VIEW_SQL)
+    shape = _shape(_VIEW_SQL)
     assert shape is not None
     return shape
 
@@ -52,7 +64,7 @@ def _rollup():
 
 
 def test_a_single_table_group_by_of_storable_aggregates_is_a_rollup():
-    shape = derive_shape(_VIEW_SQL)
+    shape = _shape(_VIEW_SQL)
     assert shape is not None
     assert shape.relation == _RELATION
     assert shape.dims == {"region": "region", "status": "status"}
@@ -83,7 +95,7 @@ def test_a_single_table_group_by_of_storable_aggregates_is_a_rollup():
     ],
 )
 def test_anything_else_keeps_nothing_a_query_could_use(sql):
-    assert derive_shape(sql) is None
+    assert _shape(sql) is None
 
 
 # -- what is rewritten, checked against the table ------------------------------------------------
@@ -164,7 +176,7 @@ def test_a_query_the_view_cannot_answer_exactly_is_left_alone(sql):
 
 
 def test_avg_needs_a_stored_sum_and_count_of_its_column():
-    shape = derive_shape(
+    shape = _shape(
         'SELECT "region", SUM("amount") AS "t" FROM "sales_pg"."public"."orders" GROUP BY "region"'
     )
     assert (
@@ -207,3 +219,26 @@ def test_the_first_view_over_the_same_table_that_answers_is_used():
 
 def test_no_view_answers_when_none_holds_the_table():
     assert rewrite_aggregate_query('SELECT COUNT(*) FROM "public"."orders"', _RELATION, []) is None
+
+
+# -- the view's tree (REQ-913) --------------------------------------------------------------------
+
+
+def test_a_view_is_read_from_the_tree_schema_rebuild_lowered_it_to():
+    """Its shape is read from the tree it keeps, not from its SQL's text: a tree that says
+    otherwise than the text it was printed as is what answers."""
+    view = _mv("rollup", 'SELECT "id" FROM "sales_pg"."public"."orders"')
+    lowered = sqlglot.parse_one(_VIEW_SQL, read="postgres")
+    view.lower(lowered)
+    assert view.tree is lowered
+    hit = rewrite_aggregate_query('SELECT COUNT(*) FROM "public"."orders"', _RELATION, [view])
+    assert hit is not None and hit[1] is view
+
+
+def test_a_view_given_new_sql_is_read_from_that_sql():
+    view = _mv("rollup", 'SELECT "id" FROM "sales_pg"."public"."orders"')
+    view.lower(sqlglot.parse_one(_VIEW_SQL, read="postgres"))
+    view.sql = 'SELECT "id" FROM "sales_pg"."public"."orders"'
+    assert (
+        rewrite_aggregate_query('SELECT COUNT(*) FROM "public"."orders"', _RELATION, [view]) is None
+    )

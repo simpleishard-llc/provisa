@@ -20,28 +20,30 @@ from __future__ import annotations
 
 import dataclasses
 import datetime
-import functools
 import logging
 import re
 import threading
 from collections.abc import Mapping
 from typing import Any
 
-from provisa.pgwire.catalog_data import (
-    _CATALOG_TABLE_NAMES,
-    _INTERCEPT_SCHEMAS,
-)
+from provisa.pgcatalog_core.statements import CATALOG_NAMES, CATALOG_SCHEMAS, reads_catalog
 from provisa.pgwire.catalog_route import RESOLVED_REGS, CatalogRequest, address, next_txid
 from provisa.pgwire.cast_types import record_text
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.pgwire.catalog_data import (
     _KNOWN_SETTINGS,
     _TYPEINFO_COL_TYPES,
     _TYPEINFO_COLS,
     typeinfo,
 )
-from provisa.pgwire.catalog_pg17 import PROC_NAMES, TYPES
-from provisa.pgwire.constant_arguments import evaluable, is_constant_sql
-from provisa.pgwire.session_zone import SessionZone
+from provisa.pgcatalog_core.pg17 import PROC_NAMES, TYPES
+from provisa.pgwire.constant_arguments import evaluable_node, is_constant
+from provisa.pgwire.session_zone import (
+    SessionZone,
+    set_config_call,
+    set_config_text,
+    set_config_word,
+)
 from provisa.pgwire.catalog_server_answers import ANSWERED as _SERVER_ANSWERED
 from provisa.pgwire.catalog_server_answers import REWRITTEN
 from provisa.core.pg_error import PostgresError, from_engine, postgres_error
@@ -58,10 +60,7 @@ log = logging.getLogger(__name__)
 _SET_RE = re.compile(r"^\s*SET\b", re.IGNORECASE)
 _SHOW_RE = re.compile(r"^\s*SHOW\b", re.IGNORECASE)
 _SHOW_ZONE_RE = re.compile(r"^\s*SHOW\s+(?:\"?TimeZone\"?|TIME\s+ZONE)\s*$", re.IGNORECASE)
-_READS_ZONE_RE = re.compile(
-    r"^\s*SHOW\s+(?:ALL\b|\"?TimeZone\b|TIME\s+ZONE\b)|current_setting\s*\(\s*'timezone'",
-    re.IGNORECASE,
-)
+_SHOWS_ZONE_RE = re.compile(r"^\s*SHOW\s+(?:ALL\b|\"?TimeZone\b|TIME\s+ZONE\b)", re.IGNORECASE)
 _TXN_RE = re.compile(
     r"^\s*(BEGIN|START\s+TRANSACTION|START|COMMIT|END|ROLLBACK|ABORT|DISCARD|RESET|DEALLOCATE|SAVEPOINT|RELEASE)\b",
     re.IGNORECASE,
@@ -73,27 +72,74 @@ _SHOW_MIN_PARTS = 2
 _UNPARSED_CALL = re.compile(r"\b(convert|json_object)\s*\(")
 
 # REQ-2167: a statement that only sleeps, as PostgreSQL's pg_sleep(seconds) does, answering void.
-_PG_SLEEP_RE = re.compile(
-    r'^\s*SELECT\s+(?:pg_catalog\.)?"?(?P<name>pg_sleep(?:_for|_until)?)"?\s*\((?P<arg>.*)\)\s*'
-    r"(?:AS\s+(?P<alias>\w+))?\s*;?\s*$",
-    re.IGNORECASE | re.DOTALL,
+_SLEEP_CALLS = frozenset({"pg_sleep", "pg_sleep_for", "pg_sleep_until"})
+#: The functions a statement that only calls one (no argument, no alias) is answered here with.
+_SCALAR_CALLS = frozenset(
+    {
+        "current_user",
+        "session_user",
+        "current_database",
+        "current_schema",
+        "version",
+        "pg_backend_pid",
+        "pg_is_in_recovery",
+        "txid_current",
+        "pg_advisory_unlock_all",
+    }
 )
 
-_SCALAR_FN_RE = re.compile(
-    r"^\s*SELECT\s+(?:pg_catalog\.)?"
-    r"(current_user|session_user|current_database\(\)|current_schema\(\)|version\(\)"
-    r"|pg_backend_pid\(\)|pg_is_in_recovery\(\)|txid_current\(\)|pg_advisory_unlock_all\(\))\s*$",
-    re.IGNORECASE,
-)
 
-
-def _parse_typeinfo_oids(sql: str) -> list[int] | None:
-    """The OIDs asyncpg's type introspection asks for: the array its ``ANY($1::oid[])`` was bound
-    to, read on the tree (REQ-2167); None while the ``$1`` is unbound (Describe)."""
-    import sqlglot
+def _only_call(tree) -> tuple[str, Any, str] | None:
+    """What a statement that is only ``SELECT [pg_catalog.]f(...) [AS a]`` calls, read on its tree:
+    the function's name, its call and the alias (empty for none); None for any other statement."""
     import sqlglot.expressions as exp
 
-    for any_ in sqlglot.parse_one(sql, read="postgres").find_all(exp.Any):
+    if not isinstance(tree, exp.Select) or len(tree.selects) != 1:
+        return None
+    if any(tree.args.get(k) for k in tree.args if k != "expressions"):
+        return None
+    projection = tree.selects[0]
+    call = projection.unalias()
+    if isinstance(call, exp.Dot) and call.this.name.lower() == "pg_catalog":
+        call = call.expression
+    named = {
+        exp.CurrentUser: "current_user",
+        exp.SessionUser: "session_user",
+        exp.CurrentDatabase: "current_database",
+        exp.CurrentSchema: "current_schema",
+        exp.CurrentVersion: "version",
+    }.get(type(call))
+    if named is None and isinstance(call, exp.Anonymous):
+        named = call.name.lower()
+    return None if named is None else (named, call, projection.alias)
+
+
+def _scalar_call(tree) -> str | None:
+    """The scalar function (``_SCALAR_CALLS``) a statement only calls, with no argument and no
+    alias; None for any other statement."""
+    import sqlglot.expressions as exp
+
+    only = _only_call(tree)
+    if only is None:
+        return None
+    name, call, alias = only
+    if alias or name not in _SCALAR_CALLS:
+        return None
+    return None if isinstance(call, exp.Anonymous) and call.expressions else name
+
+
+def _sleep_call(tree) -> str | None:
+    """The sleep function a statement only calls; None for any other statement."""
+    only = _only_call(tree)
+    return only[0] if only is not None and only[0] in _SLEEP_CALLS else None
+
+
+def _parse_typeinfo_oids(statement: ClientStatement) -> list[int] | None:
+    """The OIDs asyncpg's type introspection asks for: the array its ``ANY($1::oid[])`` was bound
+    to, read on the tree (REQ-2167); None while the ``$1`` is unbound (Describe)."""
+    import sqlglot.expressions as exp
+
+    for any_ in statement.required().find_all(exp.Any):
         bound = any_.this
         while isinstance(bound, (exp.Cast, exp.Paren)):
             bound = bound.this
@@ -282,35 +328,34 @@ def _names_a_catalog_object(tree) -> bool:
     a read of meta, as to_regclass's is, or for a number the oid it is, then the engine's."""
     import sqlglot.expressions as exp
 
+    from provisa.transpiler.node_names import pg_type_name
+
     return any(
-        cast.to.sql(dialect="postgres").lower().removeprefix("pg_catalog.").removesuffix("[]")
+        pg_type_name(cast.to, sized=True).removeprefix("pg_catalog.").removesuffix("[]")
         in RESOLVED_REGS
         for cast in tree.find_all(exp.Cast)
     )
 
 
-@functools.lru_cache(maxsize=4096)
-def classify(sql: str) -> str:  # REQ-127, REQ-128, REQ-363
+@kept_per_text
+def classify(statement: ClientStatement) -> str:  # REQ-127, REQ-128, REQ-363
     """Return 'INTERCEPT' or 'PASS_THROUGH'. A function of the statement text alone — asked on
-    every execution of a statement, so the answer is kept per text (the parse is not repeated)."""
-    stripped = sql.strip()
+    every execution of a statement, so the answer is kept per text (kept_per_text). The tree read
+    is the statement's own, read where it arrived (REQ-913)."""
+    stripped = statement.text.strip()
+    # REQ-913: client-utility -- SET, SHOW and transaction control, read once as commands: sqlglot
+    # reads SHOW and SET TIME ZONE only as commands, and misreads START TRANSACTION and ABORT
     if _SET_RE.match(stripped) or _SHOW_RE.match(stripped) or _TXN_RE.match(stripped):
-        return "INTERCEPT"
-    if _SCALAR_FN_RE.match(stripped) or _PG_SLEEP_RE.match(stripped):
         return "INTERCEPT"
     try:
         import sqlglot.expressions as exp
-        import sqlglot
 
         # REQ-2167: read as the transpiler reads it; ``::cstring[]`` is no subscript (pg_syntax).
-        tree = sqlglot.parse_one(stripped, read="postgres")
-        for tbl in tree.find_all(exp.Table):
-            db = tbl.db.lower() if tbl.db else ""
-            tname = tbl.name.lower() if tbl.name else ""
-            if db in _INTERCEPT_SCHEMAS:
-                return "INTERCEPT"
-            if not db and tname in _CATALOG_TABLE_NAMES:
-                return "INTERCEPT"
+        tree = statement.required()
+        if _scalar_call(tree) is not None or _sleep_call(tree) is not None:
+            return "INTERCEPT"
+        if reads_catalog(tree):
+            return "INTERCEPT"
         for func in tree.find_all(exp.Anonymous):
             fn = func.name.lower()
             if "current_setting" in fn or "set_config" in fn:
@@ -344,12 +389,15 @@ def classify(sql: str) -> str:  # REQ-127, REQ-128, REQ-363
                 return "INTERCEPT"
     except Exception:
         lower = stripped.lower()
+        # REQ-913: client-statement -- a statement sqlglot cannot read has no tree; it is routed by
+        # the names it mentions to the catalog database, whose own parser reads it
         if _UNPARSED_CALL.search(lower) and " from " not in lower:
             return "INTERCEPT"  # REQ-2167: sqlglot reads it as syntax; the catalog DB as a call
-        for name in _CATALOG_TABLE_NAMES:
+        for name in CATALOG_NAMES:
+            # REQ-913: client-statement -- unreadable by sqlglot, routed by name (as above)
             if re.search(r"\b" + re.escape(name) + r"\b", lower):
                 return "INTERCEPT"
-        for schema in _INTERCEPT_SCHEMAS:
+        for schema in CATALOG_SCHEMAS:
             if schema in lower:
                 return "INTERCEPT"
     return "PASS_THROUGH"
@@ -360,8 +408,10 @@ def _handle_show(sql: str, settings: Mapping[str, str]):
     from provisa.executor.result import QueryResult
 
     normalized = sql.strip().rstrip(";")
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if re.match(r"^\s*SHOW\s+TRANSACTION\s+ISOLATION\s+LEVEL\s*$", normalized, re.IGNORECASE):
         return QueryResult(rows=[("read committed",)], column_names=["transaction_isolation"])
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if _SHOW_ZONE_RE.match(normalized):
         return QueryResult(rows=[(settings["timezone"],)], column_names=["TimeZone"])
     parts = normalized.split()
@@ -426,38 +476,31 @@ def _handle_txid(sql: str):
     return QueryResult(rows=[(next_txid(),)], column_names=[col], column_types=["BIGINT"])
 
 
-_SET_CONFIG_VALUE_RE = re.compile(
-    r"set_config\"?\s*\(\s*'(?P<name>(?:[^']|'')*)'(?:::\w+)?\s*,\s*'(?P<value>(?:[^']|'')*)'",
-    re.IGNORECASE,
-)
-
-
-def _set_config_value(sql: str, settings: Mapping[str, str]) -> str | None:
-    """What set_config(name, value, is_local) answers: the value it set, as PostgreSQL does, and of
-    TimeZone the name it read that as."""
-    m = _SET_CONFIG_VALUE_RE.search(sql)
-    if m is None:
+def _set_config_value(call, settings: Mapping[str, str]) -> str | None:
+    """What set_config(name, value, is_local) answers (``call``, its node): the value it set, as
+    PostgreSQL does, and of TimeZone the name it read that as. None where the name or the value is
+    not a string literal."""
+    args = call.expressions
+    name = set_config_text(args[0]) if args else None
+    value = set_config_text(args[1]) if len(args) > 1 else None
+    if name is None or value is None:
         return None
-    if m.group("name").lower() == "timezone":
+    if name.lower() == "timezone":
         return settings["timezone"]
-    return m.group("value").replace("''", "'")
+    return value
 
 
-def _handle_current_setting(sql: str, settings: Mapping[str, str]):
+def _handle_current_setting(statement: ClientStatement, settings: Mapping[str, str]):
     """Answer a statement that is only SELECT current_setting('x') [AS a] [, set_config(...) [AS b]]
     without DuckDB. Any other statement that mentions current_setting is None: the catalog read
-    answers it with the rest of the statement intact (REQ-2167, REQ-2204)."""
-    import sqlglot
-    import sqlglot.errors
+    answers it with the rest of the statement intact (REQ-2167, REQ-2204). A statement that cannot
+    be read is None too."""
     import sqlglot.expressions as exp
     from provisa.executor.result import QueryResult
 
-    if "current_setting" not in sql.lower():
+    if "current_setting" not in statement.text.lower():
         return None
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except sqlglot.errors.SqlglotError:
-        return None
+    tree = statement.tree()
     if not isinstance(tree, exp.Select) or any(
         tree.args.get(k) for k in tree.args if k not in ("expressions", "kind")
     ):
@@ -477,7 +520,7 @@ def _handle_current_setting(sql: str, settings: Mapping[str, str]):
             values.append(settings.get(args[0].name.lower(), ""))
         elif fn == "set_config" and names:  # only after a current_setting
             names.append(alias or "set_config")
-            values.append(_set_config_value(call.sql(dialect="postgres"), settings))
+            values.append(_set_config_value(call, settings))
         else:
             return None
     return QueryResult(rows=[tuple(values)], column_names=names)
@@ -493,19 +536,21 @@ def _is_string_literal(node) -> bool:
 _NAMED_VALUES = frozenset({"regclass", "regnamespace"})
 
 
-def _pg_types(sql: str, names: list[str]) -> list[str]:
+def _pg_types(statement: ClientStatement, names: list[str]) -> list[str]:
     """Each column's type as PostgreSQL 17 declares it, by position or else by name; "" for one it
-    does not."""
+    does not. Read on the statement's one tree (REQ-913)."""
     from provisa.pgwire.catalog_types import result_types
 
-    declared = result_types(sql)
+    declared = result_types(statement)
     if len(declared) == len(names):
         return [pg_type for _, pg_type in declared]
     by_name = dict(reversed(declared))
     return [by_name.get(name, "") for name in names]
 
 
-def _declared_types(sql: str, names: list[str], served: list[str]) -> list[str]:  # REQ-2167
+def _declared_types(
+    statement: ClientStatement, names: list[str], served: list[str]
+) -> list[str]:  # REQ-2167
     """Each column's type as PostgreSQL 17 declares it where the served value has that type's
     wire form (a catalog column served as text that PostgreSQL declares name keeps its text, sent
     as name); otherwise the type it is served with. Columns pair up by position, or by name where
@@ -513,7 +558,7 @@ def _declared_types(sql: str, names: list[str], served: list[str]) -> list[str]:
     from provisa.pgwire.catalog_types import CATALOG_TYPE_OIDS
     from provisa.pgwire.server import same_wire_form
 
-    pg_types = _pg_types(sql, names)
+    pg_types = _pg_types(statement, names)
     return [
         pg_type
         if pg_type
@@ -547,27 +592,45 @@ def _constant_evaluator():
         return _EVALUATOR
 
 
-def _handle_pg_sleep(match: re.Match[str]):  # REQ-2167
+def _handle_pg_sleep(statement: ClientStatement, name: str):  # REQ-2167
     """pg_sleep(seconds), pg_sleep_for(interval) or pg_sleep_until(timestamp with time zone):
     sleeps that long and answers void (empty text); strict, so a NULL argument answers NULL
     without sleeping. A sleep longer than the request has left ends with
     the request's timeout."""
-    import sqlglot
+    import sqlglot.expressions as exp
+    from sqlglot.errors import SqlglotError
 
     from provisa.executor.result import QueryResult
 
-    arg = match["arg"]
-    if not is_constant_sql(arg):
-        raise NotImplementedError(
-            f"{match['name']}: an argument that is not a constant expression is not supported"
-        )
-    arg = evaluable(arg)
+    refused = NotImplementedError(
+        f"{name}: an argument that is not a constant expression is not supported"
+    )
+    try:
+        # The sleep is answered here and never enters the pipeline.
+        tree = statement.required()
+    except SqlglotError as exc:
+        raise refused from exc
+    if not isinstance(tree, exp.Select) or len(tree.selects) != 1:
+        raise refused
+    column = tree.selects[0].alias or name
+    call = tree.selects[0].unalias()
+    if isinstance(call, exp.Dot):
+        call = call.expression
+    args = call.expressions if isinstance(call, exp.Anonymous) else []
+    if len(args) != 1 or not is_constant(args[0]):
+        raise refused
+    arg = exp.Paren(this=evaluable_node(args[0]))
     seconds = {
-        "pg_sleep": f"CAST(({arg}) AS DOUBLE PRECISION)",
-        "pg_sleep_for": f"EXTRACT(EPOCH FROM ({arg}))",
-        "pg_sleep_until": f"EXTRACT(EPOCH FROM ({arg})) - EXTRACT(EPOCH FROM NOW())",
-    }[match["name"]]
-    seconds_sql = sqlglot.transpile(f"SELECT {seconds}", read="postgres", write="duckdb")[0]
+        "pg_sleep": lambda: exp.cast(
+            arg, exp.DataType.build("DOUBLE PRECISION", dialect="postgres")
+        ),
+        "pg_sleep_for": lambda: exp.Extract(this=exp.var("EPOCH"), expression=arg),
+        "pg_sleep_until": lambda: exp.Sub(
+            this=exp.Extract(this=exp.var("EPOCH"), expression=arg),
+            expression=exp.Extract(this=exp.var("EPOCH"), expression=exp.CurrentTimestamp()),
+        ),
+    }[name]()
+    seconds_sql = exp.Select(expressions=[seconds]).sql(dialect="duckdb")
     con = _constant_evaluator().cursor()
     try:
         ((seconds,),) = con.execute(seconds_sql).fetchall()
@@ -585,7 +648,7 @@ def _handle_pg_sleep(match: re.Match[str]):  # REQ-2167
         request_deadline.check()
     return QueryResult(
         rows=[(None if seconds is None else "",)],
-        column_names=[match["alias"] or match["name"]],
+        column_names=[column],
         column_types=["void"],
     )
 
@@ -614,7 +677,29 @@ class CatalogSession:
     queries: int = 0
 
 
-def _session_settings(sql: str, session: CatalogSession | None) -> Mapping[str, str]:
+def _reads_zone(statement: ClientStatement) -> bool:
+    """Whether ``statement`` reads TimeZone: a SHOW of it (or of ALL), or current_setting('timezone')
+    read on its tree."""
+    import sqlglot.expressions as exp
+
+    # REQ-913: client-utility -- SHOW is read only as a command, once
+    if _SHOWS_ZONE_RE.match(statement.text):
+        return True
+    if "current_setting" not in statement.text.lower():  # REQ-913: walk-test, spares the walk
+        return False
+    tree = statement.tree()
+    return tree is not None and any(
+        fn.name.lower() == "current_setting"
+        and fn.expressions
+        and _is_string_literal(fn.expressions[0])
+        and fn.expressions[0].name.lower() == "timezone"
+        for fn in tree.find_all(exp.Anonymous)
+    )
+
+
+def _session_settings(
+    statement: ClientStatement, session: CatalogSession | None
+) -> Mapping[str, str]:
     """The settings as this session has them, what it set itself over the server's. A statement
     that reads TimeZone in a session whose zone cannot be told is refused; any other is
     answered."""
@@ -622,7 +707,7 @@ def _session_settings(sql: str, session: CatalogSession | None) -> Mapping[str, 
     own = (session.client_settings if session is not None else None) or {}
     if zone is None:
         return {**_KNOWN_SETTINGS, **own}
-    if _READS_ZONE_RE.search(sql):
+    if _reads_zone(statement):
         return {**_KNOWN_SETTINGS, **own, "timezone": zone.named()}
     return {
         **_KNOWN_SETTINGS,
@@ -631,25 +716,24 @@ def _session_settings(sql: str, session: CatalogSession | None) -> Mapping[str, 
     }
 
 
-#: A set_config whose name, value and is_local are constants.
-_SET_CONFIG_CALL_RE = re.compile(
-    r"set_config\"?\s*\(\s*'(?P<name>(?:[^']|'')*)'(?:::\w+)?\s*,\s*"
-    r"'(?P<value>(?:[^']|'')*)'(?:::\w+)?\s*,\s*(?P<local>\w+)(?:::\w+)?\s*\)",
-    re.IGNORECASE,
-)
-
-
-def _keep_set_config(sql: str, session: CatalogSession | None) -> None:
-    """A set_config(name, value, false) is the session's from then on, as PostgreSQL keeps it;
-    one local to a transaction ends with it, and TimeZone is the session zone's to keep."""
+def _keep_set_config(call, session: CatalogSession | None) -> None:
+    """A set_config(name, value, false) (``call``, its node) is the session's from then on, as
+    PostgreSQL keeps it; one local to a transaction ends with it, and TimeZone is the session
+    zone's to keep."""
     if session is None or session.client_settings is None:
         return
-    m = _SET_CONFIG_CALL_RE.search(sql)
-    if m is None or m["local"].lower() not in ("false", "f", "off"):
+    args = call.expressions
+    if len(args) != 3:
         return
-    name = m["name"].replace("''", "'").lower()
-    if name != "timezone":
-        session.client_settings[name] = m["value"].replace("''", "'")
+    name, value, local = (
+        set_config_text(args[0]),
+        set_config_text(args[1]),
+        set_config_word(args[2]),
+    )
+    if name is None or value is None or local is None or local.lower() not in ("false", "f", "off"):
+        return
+    if name.lower() != "timezone":
+        session.client_settings[name.lower()] = value
 
 
 def _list_session(cur, role_id: str, session: CatalogSession, sql: str) -> None:
@@ -676,12 +760,13 @@ _VECTOR_OIDS = frozenset({22, 30})
 
 
 def _catalog_request(
-    sql: str, role_id: str, state, session: CatalogSession | None
+    statement: ClientStatement, role_id: str, state, session: CatalogSession | None
 ) -> CatalogRequest:
     from provisa.pgwire.catalog_facts import role_facts, row_counts
     from provisa.pgwire.catalog_data import served_database_name
     from provisa.transpiler.metadata_facts import catalog_facts
 
+    sql = statement.text.strip().rstrip(";")
     held = getattr(state, "pg_source_enums", None)
     enums = tuple(held.values()) if isinstance(held, dict) else ()
     connection: dict[str, str] = {}
@@ -702,7 +787,7 @@ def _catalog_request(
         facts=role_facts(role_id, state)
         if "_privilege" in sql.lower()
         else catalog_facts(role_id, {}),
-        settings=_session_settings(sql, session),
+        settings=_session_settings(statement, session),
         pid=session.pid if session is not None else 0,
         session={
             **connection,
@@ -779,9 +864,10 @@ def _served_type(oid: int) -> str:
     return entry[-1] if entry is not None else "text"
 
 
-def _as_declared(sql: str, result):
-    """``result`` with its columns of the statement as the client wrote it: a catalog relation's
-    columns are PostgreSQL 17's types, which a view holds as what it can."""
+def _as_declared(statement: ClientStatement, result):
+    """``result`` with its columns of the statement as the client wrote it (read on its one tree,
+    REQ-913): a catalog relation's columns are PostgreSQL 17's types, which a view holds as what it
+    can."""
     from provisa.executor.result import QueryResult
 
     # An engine answered a statement that reads no table: its own column types, no oids.
@@ -790,10 +876,10 @@ def _as_declared(sql: str, result):
     )
     if len(served) != len(result.column_names):
         served = ["text"] * len(result.column_names)
-    col_types = _declared_types(sql, result.column_names, served)
+    col_types = _declared_types(statement, result.column_names, served)
     if not result.rows or all(v is None for row in result.rows for v in row):
         # REQ-2171: a NULL has no form of its own, so it is what PostgreSQL declares it.
-        col_types = [d or c for d, c in zip(_pg_types(sql, result.column_names), col_types)]
+        col_types = [d or c for d, c in zip(_pg_types(statement, result.column_names), col_types)]
     oids = result.column_type_oids or ()
     vectors = [i for i, oid in enumerate(oids) if oid in _VECTOR_OIDS]
     procs = [i for i, oid in enumerate(oids) if oid == _REGPROC_OID]
@@ -848,33 +934,32 @@ def _with_own_oids(result, oids, served: list[str]):
     return result
 
 
-def _unbound(sql: str) -> str:
-    """``sql`` with each $N NULL, on the tree (REQ-2167): a ``$1`` in a string literal is its
-    text."""
-    if "$" not in sql:
-        return sql
-    import sqlglot
+def _unbound(statement: ClientStatement) -> ClientStatement:
+    """``statement`` with each $N NULL, on its tree (REQ-2167): a ``$1`` in a string literal is
+    its text."""
+    if "$" not in statement.text:
+        return statement
     import sqlglot.expressions as exp
 
     def null(node: exp.Expr) -> exp.Expr:
         unbound = isinstance(node, exp.Parameter) and node.name.isdigit()
         return exp.Null() if unbound else node
 
-    tree = sqlglot.parse_one(sql, read="postgres")
-    written = tree.transform(null)
-    return sql if written == tree else written.sql(dialect="postgres")
+    return statement.written(statement.required().transform(null))
 
 
-def _read_meta(sql: str, role_id: str, state, session: CatalogSession | None, run):
+def _read_meta(
+    statement: ClientStatement, role_id: str, state, session: CatalogSession | None, run
+):
     """The statement as a read of the meta domain, governed as any read is (REQ-2190): ``run``
     takes the coroutine onto the connection's loop."""
     from provisa.pgwire._pipeline import _execute_plan, govern_catalog_plan
 
-    request = _catalog_request(sql, role_id, state, session)
+    sql = statement.text.strip().rstrip(";")
+    request = _catalog_request(statement, role_id, state, session)
     # A $N a value was not bound for (Describe of an unbound statement): any value describes it.
-    bare = _unbound(sql)
     try:
-        addressed, asked = address(bare, request)
+        addressed, asked = address(_unbound(statement), request)
     except MetadataFunctionRefused as exc:
         raise PostgresError("0A000", str(exc)) from exc
     if asked is not None:
@@ -886,7 +971,7 @@ def _read_meta(sql: str, role_id: str, state, session: CatalogSession | None, ru
         return await _execute_plan(plan)
 
     try:
-        return _as_declared(sql, run(read()))
+        return _as_declared(statement, run(read()))
     except Exception as exc:
         answered = postgres_error(exc) or from_engine(exc)
         if answered is not None:
@@ -895,26 +980,37 @@ def _read_meta(sql: str, role_id: str, state, session: CatalogSession | None, ru
         raise
 
 
-def answer(sql: str, role_id: str, state, session: CatalogSession | None = None, *, run=None):
+def answer(
+    statement: ClientStatement,
+    role_id: str,
+    state,
+    session: CatalogSession | None = None,
+    *,
+    run=None,
+):
     """Return a QueryResult for intercepted catalog/SET/SHOW queries (REQ-532). ``session`` is the
     connection asking, which pg_stat_activity lists; a statement with none lists no session.
-    ``run`` runs a coroutine to completion on the connection's own loop."""
+    ``run`` runs a coroutine to completion on the connection's own loop. ``statement`` is read
+    where it arrived (REQ-913): each answer below that reads it by its tree reads that one."""
     from provisa.executor.result import QueryResult
 
-    stripped = sql.strip().rstrip(";")
+    stripped = statement.text.strip().rstrip(";")
 
+    # REQ-913: client-utility -- SET and transaction control, read once as commands (classify)
     if _TXN_RE.match(stripped) or _SET_RE.match(stripped):
         return QueryResult(rows=[], column_names=[])
 
-    settings = _session_settings(stripped, session)
+    settings = _session_settings(statement, session)
+    # REQ-913: client-utility -- SHOW is read only as a command, once
     if _SHOW_RE.match(stripped):
         return _handle_show(stripped, settings)
 
-    sleep = _PG_SLEEP_RE.match(stripped)
-    if sleep:
-        return _handle_pg_sleep(sleep)
+    tree = statement.tree()
+    sleep = _sleep_call(tree)
+    if sleep is not None:
+        return _handle_pg_sleep(statement, sleep)
 
-    if _SCALAR_FN_RE.match(stripped):
+    if _scalar_call(tree) is not None:
         result = _handle_scalar(stripped, role_id, state)
         if result is not None:
             return result
@@ -926,16 +1022,18 @@ def answer(sql: str, role_id: str, state, session: CatalogSession | None = None,
             return result
 
     if "current_setting" in stripped.lower():
-        result = _handle_current_setting(stripped, settings)
+        result = _handle_current_setting(statement, settings)
         if result is not None:
             return result
 
     if "set_config" in stripped.lower() and "current_setting" not in stripped.lower():
         from provisa.executor.result import QueryResult
 
-        _keep_set_config(stripped, session)
+        call = set_config_call(statement.tree())
+        if call is not None:
+            _keep_set_config(call, session)
         return QueryResult(
-            rows=[(_set_config_value(stripped, settings),)],
+            rows=[(None if call is None else _set_config_value(call, settings),)],
             column_names=["set_config"],
             column_types=["VARCHAR"],
         )
@@ -944,7 +1042,7 @@ def answer(sql: str, role_id: str, state, session: CatalogSession | None = None,
     # return schema-only. During execute, return rows from _TYPEINFO for the requested OIDs
     # so asyncpg can cache types and stop introspecting.
     if "typeinfo_tree" in stripped.lower():
-        oids = _parse_typeinfo_oids(stripped)
+        oids = _parse_typeinfo_oids(statement)
         if oids is None:
             # Describe phase: $1 still present — return schema, 0 rows
             return QueryResult(
@@ -952,4 +1050,4 @@ def answer(sql: str, role_id: str, state, session: CatalogSession | None = None,
             )
         return _handle_typeinfo_tree(oids)
 
-    return _read_meta(stripped, role_id, state, session, run)
+    return _read_meta(statement, role_id, state, session, run)

@@ -27,6 +27,7 @@ from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.context import build_context
 from provisa.executor.direct import execute_direct
 from provisa.executor.pool import SourcePool
+from tests import source_login
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -112,8 +113,9 @@ async def mut_pool():
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        user=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        user=source_login.USER,
+        password=source_login.password(),
     )
     yield sp
     await sp.close_all()
@@ -160,7 +162,9 @@ class TestInsertMutation:
         assert m.mutation_type == "insert"
 
         try:
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # INSERT ... RETURNING returns the inserted row
             assert len(result.rows) == 1
 
@@ -204,7 +208,9 @@ class TestInsertMutation:
             m = mutations[0]
             assert m.mutation_type == "update"
 
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # UPDATE ... RETURNING returns updated rows
             assert len(result.rows) >= 1
             amount_idx = result.column_names.index("amount")
@@ -243,7 +249,9 @@ class TestInsertMutation:
         m = mutations[0]
         assert m.mutation_type == "delete"
 
-        result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+        result = await execute_direct(
+            mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+        )
         # DELETE ... RETURNING * returns deleted rows
         assert len(result.rows) >= 1
 
@@ -288,7 +296,9 @@ class TestInsertMutation:
             assert "ON CONFLICT" in m.sql
             assert "DO UPDATE" in m.sql
 
-            result = await execute_direct(mut_pool, "sales-pg", m.sql, m.params)
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", m.sql, m.params)
+            )
             # RETURNING clause returns the upserted row
             assert len(result.rows) >= 1
         finally:
@@ -297,7 +307,7 @@ class TestInsertMutation:
     async def test_mutation_respects_column_preset(self, mut_pool, tenant_db):
         """A write grant's literal preset (REQ-2074) is added to the INSERT where it is admitted,
         and the row lands with it."""
-        from provisa.compiler.stage2 import apply_governance
+        from tests.sql_text import apply_governance
         from tests.write_governance import write_governance
 
         async with tenant_db.acquire() as conn:
@@ -320,7 +330,9 @@ class TestInsertMutation:
         )
         governed = apply_governance(sql, gov, {}, [cid, pid, 55.55])
         try:
-            result = await execute_direct(mut_pool, "sales-pg", governed, [cid, pid, 55.55])
+            result = await execute_direct(
+                mut_pool, "sales-pg", mut_pool.bound("sales-pg", governed, [cid, pid, 55.55])
+            )
             assert len(result.rows) == 1
             assert result.rows[0][result.column_names.index("region")] == _TEST_REGION
         finally:

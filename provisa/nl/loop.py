@@ -32,6 +32,8 @@ from typing import TYPE_CHECKING
 from provisa.nl.prompt import NlTarget, build_prompt
 
 if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
     from provisa.gql.label_map import CypherLabelMap
     from graphql import GraphQLSchema
 
@@ -136,15 +138,20 @@ def make_cypher_compiler(  # REQ-464
 ) -> Callable[[str], CompileResult]:
     """Return a compiler callable that validates Cypher syntax. With the role's ``label_map``, an
     unbound name that is a bound variable's property is offered as it in the refusal the model is
-    given back (REQ-778)."""
+    given back (REQ-778). A query naming no label or type where it reaches one is refused with how
+    to name it (REQ-2376: a generated query has no wildcard)."""
+    from provisa.cypher.named_references import wildcard_problem
     from provisa.cypher.parser import CypherParseError, parse_cypher
 
     def _compile(query: str) -> CompileResult:
         try:
-            parse_cypher(query, label_map)
-            return CompileResult(valid=True)
+            ast = parse_cypher(query, label_map)
         except CypherParseError as exc:
             return CompileResult(valid=False, error=str(exc))
+        problem = wildcard_problem(ast)
+        if problem is not None:
+            return CompileResult(valid=False, error=problem)
+        return CompileResult(valid=True)
 
     return _compile
 
@@ -207,8 +214,6 @@ def make_sql_compiler() -> Callable[[str], CompileResult]:  # REQ-464
     """Return a compiler callable that validates SQL syntax and GROUP BY semantics via sqlglot."""
     import sqlglot
 
-    from provisa.nl.sql_group_by import check_distinct_json_agg, check_group_by_semantics
-
     def _compile(query: str) -> CompileResult:
         try:
             parsed = sqlglot.parse(query, dialect="postgres")
@@ -218,9 +223,22 @@ def make_sql_compiler() -> Callable[[str], CompileResult]:  # REQ-464
             return CompileResult(valid=False, error=str(exc))
 
         for stmt in parsed:
-            error = check_group_by_semantics(stmt) or check_distinct_json_agg(stmt)
-            if error:
-                return CompileResult(valid=False, error=error)
+            if stmt is None:  # an empty statement between semicolons
+                return CompileResult(valid=False, error="Empty or unparseable SQL")
+            checked = check_sql_tree(stmt)
+            if not checked.valid:
+                return checked
         return CompileResult(valid=True)
 
     return _compile
+
+
+def check_sql_tree(stmt: "exp.Expr") -> CompileResult:  # REQ-464, REQ-913
+    """The GROUP BY and DISTINCT-json_agg checks of :func:`make_sql_compiler`, on a statement's
+    tree: a statement the compiler built is checked as the tree it is, never re-read from text."""
+    from provisa.nl.sql_group_by import check_distinct_json_agg, check_group_by_semantics
+
+    error = check_group_by_semantics(stmt) or check_distinct_json_agg(stmt)
+    if error:
+        return CompileResult(valid=False, error=error)
+    return CompileResult(valid=True)

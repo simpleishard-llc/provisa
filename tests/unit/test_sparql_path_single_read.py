@@ -21,6 +21,7 @@ plane."""
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 
 import pytest
@@ -102,6 +103,8 @@ def _model() -> CypherLabelMap:
                 type_name="TermEdge",
                 source_columns=("from_term_id",),
                 target_columns=("to_term_id",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
                 type_column="rel_type",
                 type_value=t,
             ),
@@ -211,7 +214,7 @@ def runtime():
 def test_five_hops_over_the_control_plane_answer_within_memory(control_plane, runtime):
     _seed_term_graph(control_plane, 6)
     _define_ontology_relations(runtime, control_plane)
-    rows = runtime.run_sync(_open_as_sparql_sql(depth=5)).rows
+    rows = runtime.run_sync(duck(_open_as_sparql_sql(depth=5))).rows
     # Every term is reached: terms 1 to 5 each with its one link to the next, term 6 with none.
     assert len(rows) == 6
     assert sum(1 for row in rows if row[1] is None) == 1

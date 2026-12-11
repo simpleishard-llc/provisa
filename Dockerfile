@@ -61,6 +61,14 @@ FROM scratch AS pyodide-downloads
 # (.github/actions/duckdb-ext-wheels); a release with every platform's (build-duckdb-extensions).
 FROM scratch AS duckdb-ext-wheels
 
+# The pgwire connector bundles the build's own run already staged (REQ-294, REQ-1989 amended
+# 2026-11-24). Empty here, so a plain `docker build` stages them from the Maven repository. A build
+# given `--build-context pgwire-bundles=DIR` has DIR in this stage's place, and the stage step takes
+# each bundle DIR holds from it (stage_pgwire_bundles' seed) and asks the repository for none of
+# them: CI fills DIR with .github/actions/pgwire-bundles, once per pin (Docker Image run
+# 48075348789 fetched all of them from repo1.maven.org inside the build and was refused with 429).
+FROM scratch AS pgwire-bundles
+
 # Stage 2: install Python deps from pre-built wheels (stays on builder layer only)
 FROM python:3.12-slim AS installer
 WORKDIR /app
@@ -207,7 +215,13 @@ ENV PROVISA_RUNTIME_DEPS_CACHE=/opt/provisa/runtime-deps
 # The third-party duckdb-extension-* wheels come from the index pip is configured for in every build.
 # Neither source holding a wheel stops the build by name (stage_duckdb_extensions.pip_download).
 RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \
-    PIP_FIND_LINKS=/duckdb-ext-wheels python -m provisa.runtime_deps.stage_assets
+    --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \
+    PIP_FIND_LINKS=/duckdb-ext-wheels PROVISA_PGWIRE_BUNDLE_SEED=/pgwire-bundles \
+    python -m provisa.runtime_deps.stage_assets
+# REQ-2006: the runtimes a Python or Node code source's host runs with (pyarrow; node, apache-arrow,
+# typescript), in the image's cache: the demo templates are prepared by this image under the build
+# runner's uid, which cannot write this root-owned cache, and a demo node fetches nothing at run time.
+RUN python -m provisa.runtime_deps.stage_code_runtimes
 # REQ-2194: the wheel itself, kept for the code images this server builds: their PostgreSQL
 # front end writes its rows with the encoders the wheel carries (codesource/image_build.py takes
 # them from the wheel for the image's architecture, and refuses a build it has no wheel for).
@@ -245,6 +259,7 @@ COPY --from=ui-build /build/provisa-ui/dist/ ./static/
 # — NOT /app/demo, which docker-compose.app.yml bind-mounts (./demo) and would shadow.
 COPY config/capabilities.yaml config/pg_extension_catalog.yaml config/custom_connectors.yaml \
      config/provisa-install.yaml config/provisa-install-base.yaml \
+     config/provisa-control-plane-base.yaml \
      config/provisa-sandbox-regions.yaml ./config/
 COPY config/pgbouncer/ ./config/pgbouncer/
 COPY demo/files/pet_store.sqlite demo/files/inquiries.sqlite ./config/demo/files/

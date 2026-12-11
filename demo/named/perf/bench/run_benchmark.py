@@ -1351,6 +1351,10 @@ def run_all(
     for q in QUERIES:
         if query_ids is not None and q.id not in query_ids:
             continue
+        # A cold_key query takes a fresh key every sample: a cached pass can never hit and only adds
+        # write-through, so it runs in the nocache pass alone (maintainer 2026-12-10).
+        if q.cold_key is not None and not no_cache:
+            continue
         for method, text in (
             ("sql", q.sql),
             ("cypher", q.cypher),

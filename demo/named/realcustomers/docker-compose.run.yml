@@ -48,7 +48,7 @@ services:
       - ./dump/postgres:/dumps:ro
       - ./dump/load-postgres.sh:/docker-entrypoint-initdb.d/10-load.sh:ro
       - ./run/reader.sql:/docker-entrypoint-initdb.d/20-reader.sql:ro
-      - ./db/99-init-complete.sh:/docker-entrypoint-initdb.d/99-complete.sh:ro
+      - ./db/init-complete.sh:/docker-entrypoint-initdb.d/99-complete.sh:ro
     healthcheck:
       test: ["CMD-SHELL", "test -f /var/lib/postgresql/data/.provisa-init-complete && pg_isready -U postgres -d support"]
       interval: 2s

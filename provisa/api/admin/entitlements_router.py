@@ -58,6 +58,7 @@ from pydantic import AwareDatetime, BaseModel
 from provisa.api.admin._platform_guard import require_roles_removable
 from provisa.api.admin._guards import require_active_org_id
 from provisa.api.admin.capabilities import _resolved_capabilities, require_capability_request
+from provisa.api.admin.last_platform_admin import refuse_expiring_platform_admin
 from provisa.api.errors import ApiError
 from provisa.auth import role_grants
 from provisa.core.org_membership import record_admin_action
@@ -817,6 +818,10 @@ async def _end_grant(
     (``rights.check_role_grant``): REQ-1327 (amended 2026-11-16), ending org_admin needs org_admin.
     """
     require_roles_removable(request, [role_id])
+    # REQ-2291: an end on the last platform_admin's grant would lapse the deployment to zero.
+    await refuse_expiring_platform_admin(
+        getattr(request.state, "active_org_id", None), principal, [role_id], ends_at
+    )
     db = _db(state)
     async with db.acquire() as conn:
         ended = await role_grants.end_grant(conn, principal, role_id, ends_at)

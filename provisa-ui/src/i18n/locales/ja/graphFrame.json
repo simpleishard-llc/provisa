@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "クエリをコピー",
+    "edgeLegend": "線のスタイル",
+    "edgeLegendLookup": "ルックアップ",
     "running": "実行中…",
     "metaCount": "{{nodes}} ノード · {{edges}} リレーション",
     "metaCountElapsed": "{{nodes}} ノード · {{edges}} リレーション · {{elapsed}}ms",

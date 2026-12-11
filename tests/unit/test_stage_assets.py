@@ -18,7 +18,13 @@ from pathlib import Path
 
 import pytest
 
-from provisa.runtime_deps import maven_bundles, pgwire_bundles, stage_assets, stage_pgwire_bundles
+from provisa.runtime_deps import (
+    maven_bundles,
+    pgwire_bundle_digests,
+    pgwire_bundles,
+    stage_assets,
+    stage_pgwire_bundles,
+)
 from provisa.runtime_deps.pgwire_bundles import BundleResolver, BundleSpec, BundleUnavailable
 
 _REPO = Path(__file__).resolve().parents[2]
@@ -195,13 +201,19 @@ def test_the_native_launchers_export_the_directories_the_command_fills():
 def test_the_images_are_built_with_the_assets_inside_them(dockerfile):
     """provisa is /app in the final image, not site-packages: -I could not import it. Both images'
     RUN gives pip a find-links directory, the duckdb-ext-wheels stage, which a build's own run fills
-    with the provisa-duckdb-ext wheels it built (empty, the Pages index is the only source)."""
+    with the provisa-duckdb-ext wheels it built (empty, the Pages index is the only source), and
+    the bundle stager a seed, the pgwire-bundles stage, which a CI build fills with the bundles its
+    pgwire-bundles action primed (empty, the Maven repository is the only source)."""
     text = (_REPO / dockerfile).read_text()
     assert " python -m provisa.runtime_deps.stage_assets\n" in text
     assert "\nFROM scratch AS duckdb-ext-wheels\n" in text
+    assert "\nFROM scratch AS pgwire-bundles\n" in text
     assert (
         "RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \\\n"
-        "    PIP_FIND_LINKS=/duckdb-ext-wheels python -m provisa.runtime_deps.stage_assets\n"
+        "    --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \\\n"
+        "    PIP_FIND_LINKS=/duckdb-ext-wheels"
+        f" {stage_pgwire_bundles.SEED_ENV}=/pgwire-bundles \\\n"
+        "    python -m provisa.runtime_deps.stage_assets\n"
     ) in text
     assert text.count("provisa.runtime_deps.stage_assets") == 1
     assert "--except" not in text and "-I -m provisa.runtime_deps" not in text
@@ -300,9 +312,6 @@ def _published(tmp_path: Path, version: str) -> Path:
         base.mkdir(parents=True)
         out = base / f"{artifact}-{version}.tar.gz"
         built.rename(out)
-        (base / f"{out.name}.sha256").write_text(
-            hashlib.sha256(out.read_bytes()).hexdigest() + "\n"
-        )
 
     shared = tmp_path / "shared.tar.gz"
     with tarfile.open(shared, "w:gz") as tar:
@@ -328,11 +337,22 @@ def _published(tmp_path: Path, version: str) -> Path:
 
 
 def _serve(monkeypatch, repo: Path) -> None:
-    def download(url: str, out: Path) -> None:
+    """Serve ``repo`` as the Maven repository, each tarball in it pinned by its SHA-256 as
+    ``bump_engine_release`` pins the published ones; the download checks the pin it is given."""
+    for tarball in repo.rglob("*.tar.gz"):
+        monkeypatch.setitem(
+            pgwire_bundle_digests.BUNDLE_SHA256,
+            tarball.name,
+            hashlib.sha256(tarball.read_bytes()).hexdigest(),
+        )
+
+    def download(url: str, out: Path, expected: str) -> None:
         local = repo / url.removeprefix("https://maven.test/")
         if not local.is_file():
             raise BundleUnavailable(f"{url}: HTTP 404")
-        out.write_bytes(local.read_bytes())
+        body = local.read_bytes()
+        assert hashlib.sha256(body).hexdigest() == expected, url
+        out.write_bytes(body)
 
     monkeypatch.setenv(maven_bundles.REPOSITORY_ENV, "https://maven.test")
     monkeypatch.setattr(maven_bundles, "_download", download)
@@ -360,6 +380,12 @@ def test_a_bundle_fetched_from_maven_is_whole_and_shares_its_files_on_disk(tmp_p
 
 def test_a_bundle_absent_from_the_repository_fails_naming_it(tmp_path, monkeypatch):
     _serve(monkeypatch, tmp_path / "empty")
+    for artifact in ("pgwire-shared-linux-x86_64", "pgwire-file-linux-x86_64"):
+        monkeypatch.setitem(
+            pgwire_bundle_digests.BUNDLE_SHA256,
+            pgwire_bundles.maven_filename(artifact, "0.1.0"),
+            "0" * 64,
+        )
     with pytest.raises(BundleUnavailable, match="HTTP 404"):
         maven_bundles.download_maven_bundle(
             BundleSpec("file", "engine-v0.1.0", variant="linux-x86_64"),
@@ -378,9 +404,9 @@ def test_a_manifest_escaping_the_bundle_is_refused(tmp_path):
         maven_bundles._link_shared(root, tmp_path)
 
 
-def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
-    """httpx.stream serving the ``.sha256`` file (status, text) and, if given, the bundle bytes; a
-    request for the bundle when ``bundle`` is None fails the test."""
+def _stream_fake(monkeypatch, bundle=None):
+    """httpx.stream serving ``bundle`` for any URL and recording each URL asked for; any request
+    when ``bundle`` is None fails the test."""
     import httpx
 
     requested = []
@@ -390,7 +416,7 @@ def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
             self.url = url
             self.encoding = "utf-8"
             self.headers = {}
-            self.status_code = digest_status if url.endswith(".sha256") else 200
+            self.status_code = 200
 
         def __enter__(self):
             return self
@@ -398,41 +424,38 @@ def _stream_fake(monkeypatch, digest_status, digest_text, bundle=None):
         def __exit__(self, *_exc):
             return False
 
-        def read(self):
-            return digest_text.encode()
-
         def iter_bytes(self):
             yield bundle
 
     def stream(_method, url, **_k):
         requested.append(url)
-        if not url.endswith(".sha256"):
-            assert bundle is not None, "nothing is downloaded that cannot be verified"
+        assert bundle is not None, "nothing is downloaded that cannot be verified"
         return _Stream(url)
 
     monkeypatch.setattr(httpx, "stream", stream)
     return requested
 
 
-def test_a_download_is_refused_when_it_does_not_match_its_sha256(tmp_path, monkeypatch):
-    published = hashlib.sha256(b"what was published").hexdigest()
+def test_a_download_is_refused_when_it_does_not_match_its_pinned_sha256(tmp_path, monkeypatch):
+    pinned = hashlib.sha256(b"what was published").hexdigest()
     arrived = hashlib.sha256(b"not what was published").hexdigest()
-    _stream_fake(monkeypatch, 200, f"{published}  x.tar.gz", bundle=b"not what was published")
+    requested = _stream_fake(monkeypatch, bundle=b"not what was published")
     with pytest.raises(BundleUnavailable, match="has SHA-256") as err:
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
-    assert published in str(err.value) and arrived in str(err.value)
+        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x", pinned)
+    assert pinned in str(err.value) and arrived in str(err.value)
+    assert requested == ["https://m/x.tar.gz"]  # no .sha256 (REQ-1989)
+    assert not (tmp_path / "x").exists()
 
 
-def test_a_malformed_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    _stream_fake(monkeypatch, 200, "<html>rate limited</html>")
-    with pytest.raises(BundleUnavailable, match="does not hold a SHA-256 digest"):
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
-
-
-def test_a_missing_sha256_is_refused_before_the_download(tmp_path, monkeypatch):
-    _stream_fake(monkeypatch, 404, "Not Found")
-    with pytest.raises(BundleUnavailable, match=r"x\.tar\.gz\.sha256: HTTP 404"):
-        maven_bundles._download("https://m/x.tar.gz", tmp_path / "x")
+def test_a_tarball_with_no_pinned_sha256_is_refused_before_any_request(tmp_path, monkeypatch):
+    requested = _stream_fake(monkeypatch)
+    monkeypatch.setenv(maven_bundles.REPOSITORY_ENV, "https://m")
+    with pytest.raises(BundleUnavailable, match="no SHA-256 is pinned for"):
+        maven_bundles.download_maven_bundle(
+            BundleSpec("file", "engine-v0.0.1", variant="linux-x86_64"),
+            tmp_path / "out" / "pgwire-file",
+        )
+    assert requested == []
 
 
 def test_a_bundle_without_its_launcher_is_refused_and_not_moved_into_place(tmp_path, monkeypatch):
@@ -480,3 +503,103 @@ def test_the_coordinates_are_per_connector_and_platform():
     assert maven_bundles.artifact_url("pgwire-file-macos-arm64", "0.1.0", "https://r") == (
         "https://r/io/simpleishard/pgwire-file-macos-arm64/0.1.0/pgwire-file-macos-arm64-0.1.0.tar.gz"
     )
+
+
+# ---- a seed: bundles another job already staged (REQ-294, REQ-1989 amended 2026-11-24) -------------
+
+
+def _runner_cache(tmp_path: Path, monkeypatch, connectors=("file", "jira")) -> Path:
+    """A runtime-deps cache as a CI runner's pgwire-bundles action leaves it: staged from Maven
+    (each tarball checked against its pinned SHA-256), connectors hard-linked into the shared store."""
+    version = pgwire_bundles.RELEASE_TAG.removeprefix("engine-v")
+    _serve(monkeypatch, _published(tmp_path / "published", version))
+    cache = tmp_path / "runner-cache"
+    resolver = BundleResolver(cache_root=cache, downloader=maven_bundles.download_maven_bundle)
+    for connector in connectors:
+        resolver.resolve(BundleSpec(connector))
+    return cache
+
+
+def _only(*connectors: str) -> list[str]:
+    return stage_pgwire_bundles._excepted(list(connectors))
+
+
+def _refuse(spec: BundleSpec, _dest: Path) -> None:
+    raise AssertionError(f"{spec.artifact_name} was fetched though the seed holds it")
+
+
+def test_a_seeded_bundle_is_staged_from_the_seed_and_nothing_is_fetched(tmp_path, monkeypatch):
+    """The image build mounts the bundles the run's pgwire-bundles action primed (Docker Image run
+    48075348789 fetched all 18 from repo1.maven.org inside the build and was refused with 429)."""
+    monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
+    seed = _runner_cache(tmp_path, monkeypatch)
+    image = tmp_path / "image-cache"
+    staged = stage_pgwire_bundles.stage(
+        image, downloader=_refuse, excepted=_only("file", "jira"), seed=seed
+    )
+    assert staged == ["pgwire-file", "pgwire-jira"]
+    release = image / pgwire_bundles.RELEASE_TAG
+    first, second = release / "pgwire-file", release / "pgwire-jira"
+    assert (first / "jre/libjvm").read_bytes() == _JRE
+    assert (first / "bin/pgwire-file").stat().st_mode & 0o777 == 0o755
+    # Each shared file is still held once: the seed's hard links are kept, not copied apart.
+    assert (first / "jre/libjvm").stat().st_ino == (second / "jre/libjvm").stat().st_ino
+    store = release / f".shared-{pgwire_bundles.bundle_variant()}"
+    assert (first / "jre/libjvm").stat().st_ino in {p.stat().st_ino for p in store.rglob("*")}
+    # And not the seed's own files: the image's copy is its own.
+    assert (first / "jre/libjvm").stat().st_ino != (
+        seed / pgwire_bundles.RELEASE_TAG / "pgwire-file" / "jre/libjvm"
+    ).stat().st_ino
+    pgwire_bundles.verify_staged(image, excepted=_only("file", "jira"))
+
+
+def test_a_bundle_the_seed_does_not_hold_is_fetched(tmp_path, monkeypatch):
+    """A seed that lacks a bundle (no context given: the Dockerfile's empty stage) leaves it to the
+    repository, as REQ-294 stages any directory not already filled."""
+    monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
+    seed = _runner_cache(tmp_path, monkeypatch, connectors=("file",))
+    fetched: list[str] = []
+
+    def downloader(spec: BundleSpec, dest: Path) -> None:
+        fetched.append(spec.connector)
+        maven_bundles.download_maven_bundle(spec, dest)
+
+    image = tmp_path / "image-cache"
+    stage_pgwire_bundles.stage(
+        image, downloader=downloader, excepted=_only("file", "jira"), seed=seed
+    )
+    assert fetched == ["jira"]
+    empty = tmp_path / "empty-seed"
+    empty.mkdir()
+    fetched.clear()
+    stage_pgwire_bundles.stage(
+        tmp_path / "plain", downloader=downloader, excepted=_only("file"), seed=empty
+    )
+    assert fetched == ["file"]
+
+
+def test_a_seed_staged_for_another_platform_is_refused(tmp_path, monkeypatch):
+    """A bundle's directory does not name its platform: only the seed's shared store does. An
+    arm64 image given an x86_64 runner's bundles would run binaries it cannot execute."""
+    monkeypatch.setattr(pgwire_bundles, "named_bundle_dir", lambda _connector: None)
+    seed = _runner_cache(tmp_path, monkeypatch, connectors=("file",))
+    release = seed / pgwire_bundles.RELEASE_TAG
+    (release / f".shared-{pgwire_bundles.bundle_variant()}").rename(release / ".shared-other-os")
+    with pytest.raises(BundleUnavailable, match="another platform"):
+        stage_pgwire_bundles.stage(
+            tmp_path / "image-cache", downloader=_refuse, excepted=_only("file"), seed=seed
+        )
+
+
+def test_the_command_takes_its_seed_from_the_environment(tmp_path, monkeypatch):
+    seen: list[Path | None] = []
+    monkeypatch.setenv("PROVISA_RUNTIME_DEPS_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setattr(
+        stage_pgwire_bundles, "stage", lambda _root, *, excepted, seed: seen.append(seed) or []
+    )
+    monkeypatch.setattr(stage_pgwire_bundles, "verify_staged", lambda _root, excepted: None)
+    monkeypatch.delenv(stage_pgwire_bundles.SEED_ENV, raising=False)
+    assert stage_pgwire_bundles.main([]) == 0
+    monkeypatch.setenv(stage_pgwire_bundles.SEED_ENV, str(tmp_path / "seed"))
+    assert stage_pgwire_bundles.main([]) == 0
+    assert seen == [None, tmp_path / "seed"]

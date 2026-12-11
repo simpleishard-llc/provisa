@@ -26,6 +26,7 @@
     "namingConventionHasura": "Hasura (snake_case)",
     "namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
     "namingConventionApollo": "Apollo (camelCase)",
+    "namingConventionPostGraphile": "PostGraphile (camelCase)",
     "sqlNamingConvention": "מוסכמת שמות ל-SQL",
     "sqlNamingConventionHint": "רישיות שחלה על שמות במישור ה-SQL, שהממשקים pgwire,‏ Bolt ו-SQL סמנטי מבצעים עליו שאילתות. היא מוגדרת בנפרד מהמוסכמה של GraphQL, כך ששינוי שם במישור אחד לא משפיע על השני.",
     "domainMode": "מצב דומיין",

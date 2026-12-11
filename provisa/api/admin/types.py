@@ -368,6 +368,7 @@ class TagAssignmentType:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2208 (CITATIONS PER ASSIGNMENT): the assignment's canonical key, its own citations, whether
     # one of them changed or is gone, and whether it lacks the citation its tag requires.
     object_key: str | None = None
@@ -420,6 +421,12 @@ class WriteGrantType:  # REQ-2074
 class UniqueConstraintType:  # REQ-1093
     name: str
     columns: list[str]
+
+
+@strawberry.type
+class ComputedColumnType:  # REQ-2378
+    name: str
+    expression: str
 
 
 @strawberry.type
@@ -585,6 +592,8 @@ class RegisteredTableType:  # REQ-013, REQ-014, REQ-016, REQ-135
     unique_constraints: list[UniqueConstraintType] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: its computed columns, each a scalar SQL expression over the row's own columns.
+    computed_columns: list[ComputedColumnType] = strawberry.field(default_factory=list)
     api_endpoint: str | None = None
     # Why the table's OpenAPI source names no endpoint: its document could not be read.
     api_endpoint_error: str | None = None
@@ -872,6 +881,10 @@ class TableColumnType:  # REQ-040, REQ-041, REQ-393, REQ-399
     is_primary_key: bool = False
     is_foreign_key: bool = False
     is_alternate_key: bool = False
+    # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): a view's column projecting a
+    # key of the one table it reads unchanged (dim_pet.id from pets.id) is a key of the view,
+    # derived from its lineage (provisa.core.class_identifiers.projected_keys).
+    is_projected_key: bool = False
     scope: str = "domain"
     # REQ-1360: metadata-only discoverability flags — set when the owning table has
     # enable_aggregates/enable_group_by AND this column is eligible per the same
@@ -955,6 +968,10 @@ class AvailableTableType:  # REQ-533
     # REQ-1986: the parameters a read of it must give (path parameters, required arguments), by
     # the name a caller gives each; the picker lists a table with any apart, as a lookup.
     required_parameters: list[str] = strawberry.field(default_factory=list)
+    # REQ-1986 (amended 2026-12-08): an operation offered as a command that is a read of its
+    # source, registered only under the source's name for it; the Commands page fills that name
+    # in and it cannot be edited.
+    source_read: bool = False
 
 
 @strawberry.type
@@ -1083,8 +1100,8 @@ class RelationshipType:  # REQ-019, REQ-020, REQ-158, REQ-413
     refresh_interval: int
     target_function_name: str | None
     function_arg: str | None
-    # REQ-2371: identity or association -- the suggested kind until relation_kind_confirmed says
-    # a steward confirmed or changed it.
+    # REQ-2371: identity, lookup, hierarchical or related -- the suggested kind until
+    # relation_kind_confirmed says a steward confirmed or changed it.
     relation_kind: str
     relation_kind_confirmed: bool
     alias: str | None = None
@@ -1440,6 +1457,7 @@ class TagAssignmentInput:  # REQ-1377
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08): a "domain" assignment's
     # REQ-2145: on a column, put the tag on the column's term instead, so it covers every column
     # with the same meaning, those to come included.
     also_term: bool = False
@@ -1464,6 +1482,18 @@ class TagTargetInput:  # REQ-2208
     rls_rule_id: int | None = None
     role_id: str | None = None
     metric_name: str | None = None
+    domain_id: str | None = None  # REQ-1375 (amended 2026-12-08)
+
+
+@strawberry.type
+class TechnicalScopeType:  # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS)
+    """What the ontology leaves out by domain: every technical domain, those that carry technical
+    built in and immutable, and the tables of a technical domain a person brought back by taking
+    technical off them."""
+
+    domains: list[str]
+    built_in_domains: list[str]
+    removed_table_ids: list[int]
 
 
 @strawberry.input
@@ -1513,6 +1543,12 @@ class ColumnInput:  # REQ-040, REQ-041, REQ-393, REQ-399
 class UniqueConstraintInput:  # REQ-1093
     name: str
     columns: list[str]
+
+
+@strawberry.input
+class ComputedColumnInput:  # REQ-2378
+    name: str
+    expression: str
 
 
 @strawberry.input
@@ -1570,6 +1606,9 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     unique_constraints: list[UniqueConstraintInput] = strawberry.field(
         default_factory=list
     )  # REQ-1093
+    # REQ-2378: the table's computed columns, checked against its columns when it is saved. Left
+    # out, a registration declares none and an update keeps the stored ones; [] clears them.
+    computed_columns: list[ComputedColumnInput] | None = strawberry.UNSET
     view_sql: str | None = None
     # REQ-1921: the region the table's data lives in. Left out, a new table starts in its
     # source's region, else the connected one (a view: the connected one); null = no region.
@@ -1642,7 +1681,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
     modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
-    enable_aggregates: bool = False
+    enable_aggregates: bool = True  # REQ-2400: on by default for a registered table
     enable_group_by: bool = False
     discover: bool = False  # REQ-252: infer columns from the live NoSQL source at registration
     live: LiveDeliveryConfigInput | None = None  # REQ-565: live delivery config
@@ -1693,8 +1732,10 @@ class RelationshipInput:  # REQ-019, REQ-020, REQ-158, REQ-413
     disable_cypher: bool = False  # when True, exclude from Cypher graph edges
     # REQ-2141: mark the rows this edge joins as the same entity (repositories/identity.py).
     same_entity: bool = False
-    # REQ-2371: the kind a steward states, identity or association, which confirms it. None states
-    # none: a stored relationship keeps its kind, a new one is given the suggested kind.
+    # REQ-2371: the kind a steward states, identity, lookup, hierarchical or related, which
+    # confirms it. None states none: a stored relationship keeps its kind, a new one is given the
+    # suggested kind (a name already in use gives its kind). Hierarchical on a one-to-one is
+    # refused (schema.hierarchical_one_to_one).
     relation_kind: str | None = None
     # REQ-1586: junction declaration — the associative table this edge traverses, its two key
     # columns, an optional discriminator, and which source names the exposed Cypher type.
@@ -2033,6 +2074,14 @@ class MetricType:  # REQ-1317: a governed, named aggregate definition (grain bou
     visible_to: list[str] | None = None
     from_fact: str | None = None  # REQ-1320: set when auto-registered from a fact measure
     term: str | None = None  # REQ-2243: the glossary term the metric names
+    # REQ-1319: the dimensions it may be grouped by, as table.column, stated by the server once
+    # (compiler/metric_dimensions.py) for every surface to read.
+    dimensions: list[str] = strawberry.field(default_factory=list)
+    # REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads and through the
+    # metrics it references, theirs (domain_guard.derived_metric_domains); never declared.
+    domains: list[str] = strawberry.field(default_factory=list)
+    # REQ-2342: the people its Owner field names (metric_owner rows naming it, REQ-2219).
+    owners: list[str] = strawberry.field(default_factory=list)
 
 
 @strawberry.type
@@ -2056,6 +2105,8 @@ class MetricInput:  # REQ-1317
     # REQ-1317: None at create is the acting role and Viewer; the roles named otherwise.
     visible_to: list[str] | None = None
     term: str | None = None  # REQ-2243: the glossary term the metric names, by its name
+    # REQ-2342: the people its Owner field names; None keeps the people it names.
+    owners: list[str] | None = None
 
 
 @strawberry.input

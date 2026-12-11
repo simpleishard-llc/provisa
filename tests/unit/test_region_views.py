@@ -13,6 +13,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from sqlalchemy import insert
 
 from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
@@ -32,10 +34,10 @@ _REGIONS = {
 def node_in_us():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(_REGIONS, requested="us")
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 class _Backend:
@@ -164,7 +166,8 @@ def test_every_reader_is_served_from_its_regions_copy_never_its_inputs(
     """The copy holds what an administrator in its region may see; a reader here reads it with
     the view's own rules on it — not the view's SQL over inputs read here."""
     from provisa.compiler.stage2 import GovernanceContext
-    from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+    from tests.sql_text import semantic_statement
+    from tests.sql_text import unnarrowed_view_bodies
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
     view_sql_map = {"views.eu_sales": "SELECT * FROM sales.orders WHERE home = 'eu'"}
@@ -188,7 +191,7 @@ def test_a_readers_rules_are_not_held_to_the_inputs_of_another_regions_view(
     but not its inputs -- an insider reviewer reading EU mail scored in the EU -- was refused the
     view's own join and every input column it reads."""
     from provisa.compiler.stage2 import GovernanceContext
-    from provisa.mv.view_read import semantic_statement
+    from tests.sql_text import semantic_statement
 
     state = _state(eu_state_db, _Backend(), monkeypatch)
     view_sql_map = {

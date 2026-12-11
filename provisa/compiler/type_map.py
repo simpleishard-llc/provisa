@@ -22,7 +22,7 @@ from typing import cast
 
 from provisa.compiler.naming import to_pascal_case
 from provisa.core.ir_arrays import ArrayType, column_array_type
-from provisa.core.ir_types import SUBTYPES, element_subtype
+from provisa.core.ir_types import SUBTYPES, element_subtype, infinity_of
 
 from graphql import (
     GraphQLBoolean as _GraphQLBoolean,
@@ -50,9 +50,13 @@ def _iso_temporal(kind: str, value: object) -> str:  # object-ok: an engine's da
     """Date and time values are ALWAYS ISO 8601 strings in a GraphQL response — never a number. A
     driver's date/datetime renders with ``isoformat()`` (``2026-01-02T03:04:05``, not ``str()``'s
     space-separated form); engine text is already ISO. A number (an epoch offset in unknown units)
-    or anything else is a wrong type for this column and raises (a GraphQL field error)."""
+    or anything else is a wrong type for this column and raises (a GraphQL field error).
+    PostgreSQL's infinite date or timestamp is its own text, ``infinity`` or ``-infinity``
+    (ir_types.infinite_date), never the edge date the IR holds it at."""
     from datetime import date
 
+    if sign := infinity_of(value):
+        return "infinity" if sign > 0 else "-infinity"
     if isinstance(value, date):  # datetime is a date subclass
         return value.isoformat()
     if isinstance(value, str):
@@ -339,6 +343,8 @@ def registered_filter_type(data_type: str, subtype: str | None) -> GraphQLInputO
 
     if subtype is None and numeric_size(data_type) is not None:
         return DecimalFilter
+    if (subtype or data_type).lower().strip() == "jsonb":
+        return JSONBFilter  # REQ-2398: Hasura's jsonb operators, of jsonb alone as PostgreSQL's
     gql_type = column_type_to_graphql(subtype or data_type)
     scalar = gql_type.of_type if isinstance(gql_type, GraphQLList) else gql_type
     return FILTER_TYPE_MAP.get(scalar)  # type: ignore[arg-type]
@@ -407,6 +413,7 @@ def _filter_fields(scalar: GraphQLScalarType) -> dict[str, GraphQLInputField]:
         "eq": GraphQLInputField(scalar),
         "neq": GraphQLInputField(scalar),
         "in": GraphQLInputField(GraphQLList(GraphQLNonNull(scalar))),
+        "nin": GraphQLInputField(GraphQLList(GraphQLNonNull(scalar))),  # REQ-2398
         "is_null": GraphQLInputField(GraphQLBoolean),
     }
 
@@ -432,7 +439,23 @@ def _string_filter_fields(scalar: GraphQLScalarType) -> dict[str, GraphQLInputFi
         "like": GraphQLInputField(GraphQLString),
         # REQ-2136: LIKE with case ignored, the rule the UI's search matches by.
         "ilike": GraphQLInputField(GraphQLString),
+        # REQ-2398: Hasura v2's other pattern operators, each a PostgreSQL predicate.
+        **{op: GraphQLInputField(GraphQLString) for op in PATTERN_OPERATORS},
     }
+
+
+#: REQ-2398: the pattern operators beyond like and ilike, each a string pattern: NOT LIKE, NOT
+#: ILIKE, SIMILAR TO, its negation, and the POSIX matches ~, ~*, !~ and !~*.
+PATTERN_OPERATORS: tuple[str, ...] = (
+    "nlike",
+    "nilike",
+    "similar",
+    "nsimilar",
+    "regex",
+    "iregex",
+    "nregex",
+    "niregex",
+)
 
 
 StringFilter = GraphQLInputObjectType("StringFilter", lambda: _string_filter_fields(GraphQLString))
@@ -472,6 +495,57 @@ JSONFilter = GraphQLInputObjectType(
         "is_null": GraphQLInputField(GraphQLBoolean),
     },
 )
+
+#: REQ-2398: a jsonb column's comparisons, Hasura's jsonb_comparison_exp: equality of a JSON
+#: value (jsonb compares documents), containment either way (@>, <@) of one, and its top-level
+#: keys (?, ?|, ?&).
+JSONBFilter = cast(
+    GraphQLInputObjectType,
+    GraphQLInputObjectType(
+        "JSONBFilter",
+        lambda: {
+            "eq": GraphQLInputField(JSONScalar),
+            "neq": GraphQLInputField(JSONScalar),
+            "is_null": GraphQLInputField(GraphQLBoolean),
+            "contains": GraphQLInputField(JSONScalar),
+            "contained_in": GraphQLInputField(JSONScalar),
+            "has_key": GraphQLInputField(GraphQLString),
+            "has_keys_any": GraphQLInputField(GraphQLList(GraphQLNonNull(GraphQLString))),
+            "has_keys_all": GraphQLInputField(GraphQLList(GraphQLNonNull(GraphQLString))),
+        },
+    ),
+)
+
+#: REQ-2398: each typed array's filter, by its name: one instance per name in a process, as every
+#: other filter is one.
+_ARRAY_FILTERS: dict[str, GraphQLInputObjectType] = {}
+
+
+def array_filter_type(array_type: GraphQLList) -> GraphQLInputObjectType:
+    """A typed array column's comparisons (REQ-2398): containment either way (@>, <@) of a list
+    of the column's element type, as the column itself is declared (``typed_array_graphql_type``).
+    Named by its element and depth: ``IntArrayFilter``, ``IntArrayArrayFilter``."""
+    element: GraphQLList | GraphQLScalarType = array_type
+    depth = 0
+    while isinstance(element, GraphQLList):
+        element = element.of_type
+        depth += 1
+    name = f"{element.name}{'Array' * depth}Filter"
+    found = _ARRAY_FILTERS.get(name)
+    if found is None:
+        found = cast(
+            GraphQLInputObjectType,
+            GraphQLInputObjectType(
+                name,
+                lambda: {
+                    "is_null": GraphQLInputField(GraphQLBoolean),
+                    "contains": GraphQLInputField(array_type),
+                    "contained_in": GraphQLInputField(array_type),
+                },
+            ),
+        )
+        _ARRAY_FILTERS[name] = found
+    return found
 
 
 def _subtype_filter(scalar: GraphQLScalarType) -> GraphQLInputObjectType:

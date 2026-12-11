@@ -1,0 +1,208 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 5f7789f4-d9ac-40fa-b541-b0febede2960
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Provisa's own sqlglot expression classes, in one module (REQ-2242).
+
+sqlglot's compiled build (sqlglot[c]) refuses an interpreted subclass of its compiled expression
+classes, and of its traits (Binary, Func, Predicate) entirely: this module is compiled with
+sqlglot's modules in one mypyc build (scripts/build_sqlglot_compiled.py), so each class is a
+compiled subclass. On sqlglot's plain build it is plain Python, as every other module. It imports
+only sqlglot; each class is named by the module that writes or reads it, which imports it from
+here."""
+
+# Requirements: REQ-2242
+
+from __future__ import annotations
+
+from typing import ClassVar
+
+from sqlglot import exp
+
+# provisa.cypher.sql_to_cypher_helpers
+
+
+class CypherText(exp.Expression):
+    """Cypher already written for one part of an expression (a pattern predicate, a list, a
+    junction's property): set in the tree in that part's place, and written as it is."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+# provisa.federation.result_sink
+
+
+class DuckDBCopy(exp.Expression):
+    """DuckDB's ``COPY (statement) TO '<file>' (<options>)``: ``this`` the statement
+    (:class:`Statement`), ``file`` the string it is written to, ``options`` the COPY
+    options (``exp.CopyParameter``). SQLGlot writes DuckDB's options only as ``WITH (...)``."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "file": True, "options": True}
+
+
+class ServerParameter(exp.Expression):
+    """A ClickHouse server-side query parameter named by its author, written ``{name:Type}``:
+    ``this`` the name, ``kind`` the ClickHouse type. SQLGlot reads ``{name:Type}`` as a
+    placeholder, which the one render binds by number; this one is bound by its name."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "kind": True}
+
+
+# provisa.federation.clickhouse_runtime
+
+
+class StatementSettings(exp.Expression):
+    """A ClickHouse statement whose own node takes no SETTINGS clause (DDL, a mutation),
+    written with settings after it: ``this`` the statement (:class:`Statement`), ``expressions``
+    the settings (``name = value``)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expressions": True}
+
+
+# provisa.transpiler.bind_style
+
+
+class Statement(exp.Expression):
+    """A whole statement inside a wrapper, written as it is written at the root (its own
+    preprocessing, and on Trino its routine definitions ahead of it)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+class Form(exp.Expression):
+    """A column read through a form authored over ``{col}`` (a driver's in-database cast,
+    ``ir_types.landing_form``): ``form`` is the text, ``this`` the column node it is written
+    around."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "form": True}
+
+
+class FactoredAlias(exp.TableAlias):
+    """A subquery factoring's name and column list, written ``name (c0, c1)`` as the drivers'
+    factored selects write it."""
+
+
+class BareIdentifier(exp.Identifier):
+    """A name a driver's wrapper writes as it is, never quoted (the factored selects' relation
+    and column names), whatever the statement's own identifiers are written as."""
+
+
+class ResultProperty(exp.Property):
+    """A Trino table property written ``name = value``, as the CTAS redirect writes it."""
+
+
+class ExecuteImmediate(exp.Expression):
+    """Trino's ``EXECUTE IMMEDIATE '<statement>' USING <values>``: ``this`` is the statement
+    (:class:`Statement`), its parameters written ``?`` and its values as literals."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+class Explained(exp.Expression):
+    """A statement run as the engine's EXPLAIN of it: ``prefix`` is the dialect's EXPLAIN text
+    (``explain.explain_prefix``), ``this`` the statement (:class:`Statement`), ``analyze`` whether
+    the EXPLAIN runs it (EXPLAIN ANALYZE)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "prefix": True, "analyze": True}
+
+
+# provisa.transpiler.catalog_writers
+
+
+class ObjectOperation(exp.Expression):
+    """A Snowflake operation (``verb``, a key of catalog_writers.OBJECT_OPERATIONS) on one object
+    (``this``, its table node)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "verb": True}
+
+
+# provisa.transpiler.pg_forms_geometric
+
+
+class RoutinesHead(exp.Expression):
+    """A Trino statement (``this``) written after the routine definitions it calls (WITH FUNCTION
+    ...): the writer node at the root of an engine's physical tree. Its head is computed from its
+    own subtree when it is written, so a step that changes the statement changes its head."""
+
+    arg_types: ClassVar[dict[str, bool]] = {"this": True}
+
+
+# provisa.transpiler.pg_syntax
+
+
+class NegativeInnerProduct(exp.Expression, exp.Binary):  # REQ-423
+    """pgvector's ``a <#> b``."""
+
+
+# provisa.transpiler.semantic_dialect
+
+
+class ContainedByOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
+    """PostgreSQL's ``a <<= b``: an address within or equal to a network."""
+
+
+class ContainsOrEqual(exp.Expression, exp.Binary, exp.Predicate):  # REQ-2171
+    """PostgreSQL's ``a >>= b``: a network containing or equal to an address."""
+
+
+class DialectForm(exp.Expression):
+    """A dialect's own form SQLGlot cannot write (a JSON_TABLE, a regex pick, a stored value's
+    arithmetic): its text with ``{name}`` holes, each an argument node held under its alias, and
+    the dialect (and whether it quotes every identifier) its arguments are written in. The text is
+    written once, at emission (REQ-913: writer)."""
+
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "expressions": True,
+        "dialect": True,
+        "identify": True,
+    }
+
+
+# provisa.transpiler.xml_syntax
+
+
+class XmlParse(exp.Expression, exp.Func):
+    """XMLPARSE({DOCUMENT | CONTENT} value [{PRESERVE | STRIP} WHITESPACE])."""
+
+    _sql_names: ClassVar[list[str]] = ["XMLPARSE"]
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "document": True, "whitespace": False}
+
+
+class XmlPi(exp.Expression, exp.Func):
+    """XMLPI(NAME target [, value])."""
+
+    _sql_names: ClassVar[list[str]] = ["XMLPI"]
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expression": False}
+
+
+class XmlRoot(exp.Expression, exp.Func):
+    """XMLROOT(value, VERSION {expression | NO VALUE} [, STANDALONE {YES | NO | NO VALUE}])."""
+
+    _sql_names: ClassVar[list[str]] = ["XMLROOT"]
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "version": False, "standalone": False}
+
+
+class XmlSerialize(exp.Expression, exp.Func):
+    """XMLSERIALIZE({DOCUMENT | CONTENT} value AS type [[NO] INDENT])."""
+
+    _sql_names: ClassVar[list[str]] = ["XMLSERIALIZE"]
+    arg_types: ClassVar[dict[str, bool]] = {
+        "this": True,
+        "document": True,
+        "to": True,
+        "indent": False,
+    }
+
+
+class XmlExists(exp.Expression, exp.Func):
+    """XMLEXISTS(path PASSING [BY {REF | VALUE}] value [BY {REF | VALUE}])."""
+
+    _sql_names: ClassVar[list[str]] = ["XMLEXISTS"]
+    arg_types: ClassVar[dict[str, bool]] = {"this": True, "expression": True}

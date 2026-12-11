@@ -38,12 +38,15 @@ import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 REPO = Path(__file__).resolve().parents[1]
 BUNDLE_LISTS = ("sandbox-tier-bundles", "regions-tier-bundles")
 POLL_S = 10.0
-#: Where the sandbox VM keeps its demo bundles (packaging/linux/demo-stores/sandbox-vm.env.tpl).
+#: Where the sandbox VM keeps its demo bundles (packaging/linux/demo-stores/demo-stores.env), and
+#: the demo image's record of their versions there (provisa.core.demo_image.RECORD).
 BUNDLES_DIR = "/root/.provisa/sandbox-data/demo-bundles"
+RECORD = "demo-image.json"
 
 
 @dataclass(frozen=True)
@@ -73,13 +76,10 @@ def machines(coordinator: str, sandbox: str) -> list[Machine]:
         ),
         Machine(
             sandbox,
-            active=(
-                "docker.service",
-                "provisa.service",
-                "provisa-demo-stores.path",
-                "provisa-demo-stores.timer",
-            ),
-            not_failed=("provisa-demo-stores-boot.service",),
+            active=("docker.service", "provisa.service"),
+            # Oneshot (REQ-2006): inactive once it has started every demo's stores, failed when
+            # one did not start.
+            not_failed=("provisa-demo-stores.service",),
             containers=(
                 "compose-provisa-sandbox-1",
                 "compose-provisa-sandbox-regions-1",
@@ -182,11 +182,10 @@ def remote_command(machine: Machine) -> str:
             "sudo docker ps -a --filter label=com.provisa.demo --format "
             "'{{.Names}}\t{{.State}}\t{{.Status}}\t"
             '{{.Label "com.docker.compose.project"}}\t{{.Label "com.provisa.demo.shared"}}\'',
-            "echo '## versions'",
-            # Root's: the bundles directory is under /root. One line per file: demo, file, versions.
-            f"sudo find {BUNDLES_DIR} -mindepth 2 -maxdepth 2 \\( -name ready -o -name in-use \\) "
-            '-exec sh -c \'for f; do printf "%s\\t%s\\n" '
-            '"$(basename "$(dirname "$f")")" "$(tr "\\n" " " < "$f")"; done\' _ {} +',
+            "echo '## image'",
+            # Root's: the bundles directory is under /root. The versions the stores were started
+            # from: the demo image's record, as its demo stores unit copied it.
+            f"sudo cat {BUNDLES_DIR}/{RECORD}",
         ]
     return "\n".join(lines)
 
@@ -239,12 +238,21 @@ def machine_problems(machine: Machine, report: Report) -> list[str]:
     return problems
 
 
+def served_versions(report: Report) -> dict[str, set[str]]:
+    """Each demo's version the image's record names, as the machine printed it."""
+    printed = "\n".join(report.sections.get("image", []))
+    if not printed:
+        return {}
+    return {name: {version} for name, version in json.loads(printed)["demos"].items()}
+
+
 def _demo_store_problems(machine: str, report: Report) -> list[str]:
-    served: dict[str, set[str]] = {}
-    for line in report.sections.get("versions", []):
-        name, _, versions = line.partition("\t")
-        served.setdefault(name, set()).update(versions.split())
+    served = served_versions(report)
     problems: list[str] = []
+    if not served:
+        problems.append(
+            f"{machine}: no {RECORD} in {BUNDLES_DIR}: the demo image's bundles are not there"
+        )
     listed: set[str] = set()
     for line in report.sections.get("demo stores", []):
         container, state, status, project, shared = (line.split("\t") + [""] * 5)[:5]
@@ -335,7 +343,8 @@ def check(
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    # The module's docstring, above: present wherever this script runs.
+    parser = argparse.ArgumentParser(description=cast(str, __doc__).split("\n\n")[0])
     parser.add_argument("--site", default="https://cloud.provisa.dev")
     parser.add_argument("--timeout", type=float, default=1800.0)
     parser.add_argument("--coordinator", default="provisa-saas-coordinator")

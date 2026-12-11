@@ -170,6 +170,7 @@ import { useListSortGroup, type ListColumn } from "../components/list/useListSor
 import { KeptTablesNotice } from "../components/KeptTablesNotice";
 import { keptTablesOf } from "../lib/keptTables";
 import type { KeptTable } from "../lib/keptTables";
+import { notifySuccess } from "../lib/notifySuccess";
 import { SourceTypePicker, type PickerGroup } from "../components/SourceTypePicker";
 import { athenaHints } from "./sources/athena";
 
@@ -699,7 +700,6 @@ export function SourcesPage() {
   const [setup, setSetup] = useState<{ sourceId: string; step: number | null } | null>(null);
   // REQ-2262: the relationships the review after registration created, said on the source it
   // returns to.
-  const [related, setRelated] = useState<{ sourceId: string; count: number } | null>(null);
   const openCreated = async (id: string) => {
     const fresh = await refetchSources();
     const made = fresh.data?.sources.find((x) => x.id === id);
@@ -1663,7 +1663,7 @@ export function SourcesPage() {
           onOpen={(step) => setSetup({ sourceId: selectedSource.id, step })}
           onClose={() => setSetup(null)}
           onRelated={(count) => {
-            setRelated({ sourceId: selectedSource.id, count });
+            notifySuccess(t("yourData.relationshipsCreated", { count }));
             setSetup(null);
           }}
         />
@@ -1840,17 +1840,6 @@ export function SourcesPage() {
           <PanelBody>
             {/* While the form is open the panel's head is the form's: its Save and Cancel. */}
             {editingSourceId !== s.id && sourceActions(s)}
-            {related?.sourceId === s.id && (
-              <Alert
-                color="green"
-                variant="light"
-                withCloseButton
-                onClose={() => setRelated(null)}
-                data-testid="source-relationships-created"
-              >
-                {t("yourData.relationshipsCreated", { count: related.count })}
-              </Alert>
-            )}
             {/* REQ-2234: no setup strip for a source whose tables Provisa itself produces. */}
             {editingSourceId !== s.id && hasSetupFlow(s.type) && (
               <PanelStrip>
@@ -1863,7 +1852,9 @@ export function SourcesPage() {
                   onConnect={() => handleEdit(s)}
                   onOpen={(step) => setSetup({ sourceId: s.id, step })}
                   onClose={() => setSetup(null)}
-                  onRelated={(count) => setRelated({ sourceId: s.id, count })}
+                  onRelated={(count) =>
+                    notifySuccess(t("yourData.relationshipsCreated", { count }))
+                  }
                 />
               </PanelStrip>
             )}

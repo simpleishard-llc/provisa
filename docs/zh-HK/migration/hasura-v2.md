@@ -99,7 +99,7 @@ default:
 | **admin 角色** | 原樣帶過來 | `org_admin` | 持有涵蓋所有欄位和行的每項授權，並在每個匯入的欄位上被指名。 |
 | **Object relationship** | 原樣帶過來 | `relationships[]`，`cardinality: many-to-one` | 已批准。GraphQL 欄位是 Hasura relationship 的名稱。 |
 | **Array relationship** | 原樣帶過來 | `relationships[]`，`cardinality: one-to-many` | 已批准。GraphQL 欄位是 Hasura relationship 的名稱。 |
-| **繼承角色**（一個角色） | 原樣帶過來 | `roles[].parent_role_id` | 該角色成為父角色。 |
+| **繼承角色**（一個角色） | 原樣帶過來 | `roles[].parents` | 該角色成為父角色，並持有授予子角色的權限。其他每個匯入的角色都沒有父角色，只持有授予它的權限，因此它讀到的是 Hasura 授予它的內容，而不是任何標準角色的授權。 |
 | **繼承角色**（多個角色） | 對應 | 持有它們授權聯集的角色 | Provisa 角色只有一個父角色，因此聯集被明確寫在該角色上。 |
 | **Computed field** | 重做 | 檢視欄位 | 匯出指明函式，但不含其函式本體。報告給出需要新增的 `SELECT`。 |
 | **已追蹤的函式** | 原樣帶過來，否則重做 | `functions[]` 指令 | 預覽從資料庫讀取簽章。讀不到時，在 Commands 頁面新增該函式。 |
@@ -117,13 +117,13 @@ default:
 - 在多個欄位對上連接的 relationship 會被警告且不會建立，因為 Provisa 關係只在一個欄位對上連接。穿過它的行規則仍會轉換。
 - 僅由外鍵欄位宣告的 object relationship 透過反向的 array relationship 解析；沒有時會被警告。
 
-### 寫入授權 {: #write-grants }
+### 寫入限制 {: #write-restrictions }
 
 一條授權聲明某個角色透過一種操作可以向某張資料表寫入什麼。空的 `filter` 或 `check` 表示所有行（`TRUE`）。`set` 值 `X-Hasura-User-Id` 成為 `hasura_user_id` 的 `session` 預設；其他任何值成為 `literal` 預設。預設欄位不會同時出現在授權的欄位中。
 
 ### Action、已追蹤的函式和觸發器 {: #actions-tracked-functions-and-triggers }
 
-- **Action** 成為呼叫其處理程式的指令，對其權限所指名的角色可見（未指名任何角色時只對 `org_admin` 可見）。非同步 action 會被警告：指令等待處理程式的回應。
+- **Action** 成為呼叫其處理程式的指令，對其權限所指名的角色可見（未指名任何角色時只對 `org_admin` 可見）。非同步 action 會被警告，因為指令等待處理程式的回應。
 - 當預覽能從 PostgreSQL 數據來源讀取**已追蹤的函式**的參數和返回資料表時，它成為指令。離線時，以及對於缺失、被多載或返回匯入未註冊的資料表的任何函式，它轉入重做。
 - **Event 觸發器** 在其資料表的每次變更時觸發，每批一次，並發送資料表和已變更的行，而不是每行一個帶舊值和新值的事件。監聽少於全部三種操作的觸發器會被警告。
 
@@ -173,7 +173,7 @@ Event 觸發器變為一個針對其資料表變更的觸發器，呼叫同一�
 ### 自訂根欄位 {: #custom-root-fields }
 
 `select` 和 `select_by_pk` 根欄位名給出資料表別名。其他自訂根欄位
-（`select_aggregate`、`insert`、`update`、`delete`）按名稱報告：Provisa 把
+（`select_aggregate`、`insert`、`update`、`delete`）按名稱報告，因為 Provisa 把
 一張資料表作為一個欄位提供，聚合和寫入分別是它的 `_aggregate` 欄位和它的變更。
 
 ## 範例 {: #example }

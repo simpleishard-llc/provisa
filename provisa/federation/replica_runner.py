@@ -183,6 +183,7 @@ class ReplicaRunner:
         source_cap: Callable[[ReplicaKey], Awaitable[int | None]],
         permits: Any,
         next_refresh_at: Callable[[ReplicaKey, datetime], Awaitable[datetime | None]],
+        kept_for_good: Callable[[ReplicaKey], Awaitable[bool]],
         store: Callable[[], str],
         retry: Callable[[], build_state.RetryPolicy],
         housekeeping: Callable[[BuildLocks, str], Awaitable[Any]] | None = None,
@@ -208,6 +209,7 @@ class ReplicaRunner:
         self._source_cap = source_cap
         self._permits = permits
         self._next_refresh_at = next_refresh_at
+        self._kept_for_good = kept_for_good
         self._store = store
         self._retry = retry
         self._housekeeping = housekeeping
@@ -387,14 +389,15 @@ class ReplicaRunner:
         """Claim one build: the engine's slot, a replica's lock and row, its source's permit."""
         now = datetime.now(UTC)
         async with self._db.acquire() as conn:
-            keys = await build_state.candidates(
+            awaited, rest = await build_state.awaited_first(
                 conn, now=now, limit=_CANDIDATES_PER_PASS, retry=self._retry()
             )
-        if not keys:
+        if not awaited and not rest:
             return None
-        # Every runner sees the same oldest candidates; a shuffle keeps them from all trying
-        # the same one first.
-        random.shuffle(keys)
+        # REQ-2031: a build a read waits on is tried first, oldest wait first. Every runner sees
+        # the same oldest of the rest; a shuffle keeps them from all trying the same one first.
+        random.shuffle(rest)
+        keys = awaited + rest
         claim = self._locks.claim()
         job: _Job | None = None
         try:
@@ -601,6 +604,7 @@ class ReplicaRunner:
                         continue
                     now = datetime.now(UTC)
                     due = await self._next_refresh_at(key, now)
+                    kept = await self._kept_for_good(key)
                     async with self._db.acquire() as conn:
                         before = await build_state.read(conn, key)
                         await build_state.record_completed(
@@ -615,6 +619,7 @@ class ReplicaRunner:
                             notes=outcome.notes,
                             next_refresh_at=due,
                             now=now,
+                            kept_for_good=kept,
                         )
                     await self._planned(key, now)
                     self._landed(key, before, outcome)
@@ -685,6 +690,7 @@ class ReplicaRunner:
             else:
                 now = datetime.now(UTC)
                 due = await self._next_refresh_at(job.key, now)
+                kept = await self._kept_for_good(job.key)
                 async with self._db.acquire() as conn:
                     before = await build_state.read(conn, job.key)
                     await build_state.record_completed(
@@ -699,6 +705,7 @@ class ReplicaRunner:
                         notes=outcome.notes,
                         next_refresh_at=due,
                         now=now,
+                        kept_for_good=kept,
                     )
                 await self._planned(job.key, now)
                 self._landed(job.key, before, outcome)

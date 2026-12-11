@@ -25,6 +25,8 @@ const api = vi.hoisted(() => ({
   fetchClassificationKinds: vi.fn(),
 }));
 vi.mock("../../../api/profiler", () => api);
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 vi.mock("../../../context/AuthContext", () => ({ useAuth: () => ({ actingRoles: "steward" }) }));
 
 import { ProfileClassificationsModal } from "../ProfileClassificationsModal";
@@ -53,6 +55,7 @@ const CITY = {
 
 beforeEach(() => {
   Object.values(api).forEach((fn) => fn.mockReset());
+  toast.notifySuccess.mockReset();
   api.fetchProfileRuns.mockResolvedValue([{ run_id: "r1", status: "succeeded" }]);
   api.fetchProfileRun.mockResolvedValue({ runs: [], classifications: [SSN, CITY] });
   api.fetchClassifications.mockResolvedValue({ decisions: [] });
@@ -114,10 +117,13 @@ describe("ProfileClassificationsModal", () => {
         runId: "r1",
       }),
     );
-    const notice = await screen.findByTestId("classifications-notice");
-    expect(notice).toHaveTextContent("The column now means us social security number.");
-    expect(notice).toHaveTextContent("It is marked PII.");
-    expect(notice).toHaveTextContent("Suggested mask: SSN, last 4.");
+    // REQ-2386: the decision is confirmed by a toast; the inline notice is for a refusal only.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledTimes(1));
+    const said = toast.notifySuccess.mock.calls[0][0] as string;
+    expect(said).toContain("The column now means us social security number.");
+    expect(said).toContain("It is marked PII.");
+    expect(said).toContain("Suggested mask: SSN, last 4.");
+    expect(screen.queryByTestId("classifications-notice")).toBeNull();
   });
 
   it("says a key column keeps its Class term", async () => {
@@ -130,8 +136,10 @@ describe("ProfileClassificationsModal", () => {
     });
     render(<ProfileClassificationsModal tableId={7} tableName="customers" onClose={vi.fn()} />);
     fireEvent.click(await screen.findByTestId("classification-accept-0"));
-    expect(await screen.findByTestId("classifications-notice")).toHaveTextContent(
-      "The column keeps its Class term",
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(
+        expect.stringContaining("The column keeps its Class term"),
+      ),
     );
   });
 

@@ -233,6 +233,91 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+  # ---- The competitor comparison (REQ-2396): profile competitors ----
+  # Hasura v2 Community Edition and PostGraphile v5, each in its own container against the SAME
+  # bench PostgreSQL database Provisa reads (provisa_bench), each serving orders and order_items
+  # and their one relationship under its own default naming. bench/competitor_check.py applies
+  # Hasura's metadata (bench/competitors/hasura/metadata.json) and checks that every GraphQL form
+  # returns the same rows on them, on Provisa and on Apollo Server + Prisma (below). Response caching
+  # and telemetry are off in both.
+  hasura:
+    profiles: [competitors]
+    image: hasura/graphql-engine:v2.51.9
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      # Its metadata (hdb_catalog) lives in the bench database too: one database, as the product
+      # is installed against an existing one.
+      HASURA_GRAPHQL_DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      HASURA_GRAPHQL_ENABLE_CONSOLE: "false"
+      HASURA_GRAPHQL_DEV_MODE: "false"
+      HASURA_GRAPHQL_ENABLE_TELEMETRY: "false"
+      HASURA_GRAPHQL_ENABLED_LOG_TYPES: startup
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_HASURA_PORT:-28181}:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://localhost:8080/healthz || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+  postgraphile:
+    profiles: [competitors]
+    image: provisa-perf-postgraphile:5.2.2
+    build:
+      context: bench/competitors/postgraphile
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_POSTGRAPHILE_PORT:-25678}:5678"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://127.0.0.1:5678/graphql || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+  # Apollo Server 5 with hand-written resolvers over Prisma: the hand-written-resolver baseline,
+  # reported apart from the products that generate their API. At start it introspects the same
+  # database with `prisma db pull`, so (as for PostGraphile) the tables exist before it starts.
+  # No response cache is configured; Apollo's usage reporting and Prisma's telemetry are off.
+  apollo:
+    profiles: [competitors]
+    image: provisa-perf-apollo:5.5.4-prisma-7.10.1
+    build:
+      context: bench/competitors/apollo
+    restart: unless-stopped
+    labels:
+      <<: *demo-labels
+      com.provisa.demo.role: competitor
+    depends_on:
+      postgresql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      # The datasets whose relations Prisma's schema gets (relate.mjs): the seeder loads orders,
+      # as Hasura's default metadata.json expects. A stack loaded with the TLC trips sets tlc.
+      BENCH_DATASETS: orders
+      CHECKPOINT_DISABLE: "1"
+    ports:
+      - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_APOLLO_PORT:-24000}:4000"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null --post-data='{\"query\":\"{__typename}\"}' --header='Content-Type: application/json' http://127.0.0.1:4000/graphql || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
   seeder:
     build:
       context: .
@@ -347,10 +432,17 @@ services:
       POSTGRES_DB: provisa
       POSTGRES_USER: provisa
       POSTGRES_PASSWORD: provisa
+      # REQ-2387: the password of provisa_source, the login the config's PostgreSQL sources sign in
+      # with: db/source_login.sql creates it from this variable after init.sql (the operator's
+      # environment; three_device_run.sh refuses a run without it).
+      PROVISA_SOURCE_PG_PASSWORD: "${PROVISA_SOURCE_PG_PASSWORD}"
+      PROVISA_SOURCE_LOGIN_SCHEMAS: "source_schemas=public,analytics,pet_store"
     ports:
       - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_CONTROL_PLANE_PORT:-25634}:5432"
     volumes:
       - ../../../db/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+      - ../../../db/source_login_initdb.sh:/docker-entrypoint-initdb.d/source_login.sh:ro
+      - ../../../db/source_login.sql:/source_login.sql:ro
     command: ["postgres", "-c", "max_connections=1000"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U provisa -d provisa"]

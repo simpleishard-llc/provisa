@@ -74,26 +74,30 @@ DECLARED: list[Setting] = [
         card="limits",
         type="int",
         effect="live",  # read when a sandbox is opened and on each request it serves
-        # REQ-2006, REQ-1600: a sandbox no request has reached for this long is deleted.
+        # REQ-2006, REQ-1600: a sandbox no request has reached for this long is deleted. 30
+        # minutes is the design's default (maintainer, 2026-12-06): each open sandbox holds a
+        # process and its control-DB connections, and at an hour idle visitors' sandboxes added
+        # to the template processes' load until the control DB starved (2026-12-05).
         req="REQ-2006",
         env="PROVISA_SANDBOX_IDLE_TTL",
-        default=3600,
+        default=1800,
         min=300,
         unit="seconds",
     ),
     Setting(
-        key="sandbox.demo_stores_linger",
+        key="sandbox.telemetry_retention_days",
         card="limits",
         type="int",
-        effect="live",  # read when a demo's last sandbox closes
-        # REQ-2049: a demo's stores start at its first open and are taken down this long after
-        # its last sandbox closes, unless it is opened again first; the node cannot hold every
-        # demo's stores at once.
-        req="REQ-2049",
-        env="PROVISA_SANDBOX_DEMO_STORES_LINGER",
-        default=1800,
-        min=0,
-        unit="seconds",
+        effect="live",  # read at each pass of the supervisor's housekeeping (a minute apart)
+        # REQ-2006: each sandbox-tier process's trace records (its ops tables) are removed a day
+        # at a time once older than this; kept indefinitely, 25 templates' records grew the
+        # sandbox VM's disk ~5 GB a day until it filled (2026-12-05). 7 days is the design's
+        # stated default.
+        req="REQ-2006",
+        env="PROVISA_SANDBOX_TELEMETRY_RETENTION_DAYS",
+        default=7,
+        min=1,
+        unit="days",
     ),
     # REQ-2006: the AI models a sandbox's visitor uses -- Polly and every completion role (column
     # and table descriptions, relationship discovery, natural-language SQL, table selection), all

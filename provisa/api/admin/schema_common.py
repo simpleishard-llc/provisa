@@ -21,7 +21,7 @@ import logging
 from typing import TYPE_CHECKING, Optional, cast
 
 import strawberry
-from sqlalchemy import select, update
+from sqlalchemy import select
 from strawberry.types.info import Info as StrawberryInfo
 
 from provisa.core.schema_org import (
@@ -100,6 +100,7 @@ def _rebuild_relationship_input(payload: dict):
 def _rebuild_table_input(payload: dict):
     from provisa.api.admin.types import (
         ColumnInput,
+        ComputedColumnInput,
         TableInput,
         UniqueConstraintInput,
     )
@@ -109,6 +110,8 @@ def _rebuild_table_input(payload: dict):
     data["unique_constraints"] = [
         UniqueConstraintInput(**u) for u in payload.get("unique_constraints", [])
     ]  # REQ-1792: an MCP-proposed table can declare these; a GraphQL-queued view/table already did
+    if isinstance(payload.get("computed_columns"), list):  # REQ-2378: unset or null stays so
+        data["computed_columns"] = [ComputedColumnInput(**c) for c in payload["computed_columns"]]
     return TableInput(**data)
 
 
@@ -192,8 +195,6 @@ async def _another_govdata_source(pool, input: SourceInput) -> Optional[Mutation
     installed bundle, so one such source is served; a second is refused at save naming the one
     that exists, not started beside it. A retired one is not counted (REQ-2248)."""
     from sqlalchemy import select
-
-    from provisa.core.schema_org import sources
 
     async with pool.acquire() as conn:
         held = (
@@ -762,9 +763,9 @@ async def _upsert_source_with_domains(
             await source_repo.upsert(conn, model)
         _domains = [d for d in (input.allowed_domains or []) if d.strip()]
         if _domains:
-            await conn.execute_core(
-                update(sources).where(sources.c.id == input.id).values(allowed_domains=_domains)
-            )
+            from provisa.core.repositories import source as source_repo
+
+            await source_repo.update_values(conn, input.id, {"allowed_domains": _domains})
 
 
 def sandbox_destination_refusal(input: SourceInput) -> "MutationResult | None":

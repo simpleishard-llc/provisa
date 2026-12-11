@@ -21,7 +21,10 @@
       "field": {
         "visibleTo": "Visível para",
         "dependentViews": "Exibições de métricas dependentes"
-      }
+      },
+      "noDimensions": "Nenhuma",
+      "noDomains": "Nenhum",
+      "noOwners": "Nenhum"
     },
     "createTitle": "Nova métrica",
     "editTitle": "Editar métrica",
@@ -49,7 +52,15 @@
     "purposeBody": "Uma métrica é a definição de negócio de uma medida: um agregado sobre uma tabela de fatos. Você a define uma vez aqui, e ela aparece em SQL, GraphQL, no canvas de exploração, em exibições construídas a partir de métricas e na exportação de intercâmbio.",
     "purposeAdd": "Defina uma vez para que os consumidores não divirjam reimplementando a aritmética. Uma visão construída a partir de uma métrica é regerada sempre que a métrica muda, então o número permanece o mesmo em toda parte.",
     "purposeAria": "Sobre as métricas",
-    "detailPanel": "Detalhes da métrica"
+    "detailPanel": "Detalhes da métrica",
+    "queryLink": "Consultar {{name}} em {{surface}}",
+    "fieldDimensions": "Dimensões",
+    "queryGrain": "Agrupar por (opcional)",
+    "queryGrainHint": "Sem seleção, uma única linha de total",
+    "fieldDomains": "Domínios",
+    "needsEveryDomain": "Editá-la exige o direito de edição em cada um dos seus domínios; falta-lhe {{domains}}",
+    "fieldOwner": "Proprietário",
+    "fieldOwnerHint": "Somente um administrador da organização ou um proprietário atual pode alterá-lo"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Remover métrica {{metricName}}",

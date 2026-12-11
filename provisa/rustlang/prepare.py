@@ -13,7 +13,7 @@ once per code hash -- its functions read, and how its host starts
 (provisa/codesource/languages.py). Its entry is the directory of the crate its tables are in, the
 code's root when the source names none."""
 
-# Requirements: REQ-2227
+# Requirements: REQ-2227, REQ-2323
 from __future__ import annotations
 
 import tempfile
@@ -40,7 +40,10 @@ def prepare(
 
     entry = config.entry or "."
     toolchain = ensure_toolchain(ctx.cache_root, [static_target(host_triple())])
-    with tempfile.TemporaryDirectory(prefix="provisa-rust-reader-") as scratch:
+    # The reader's registry settings, beside the bundle: the org's folder for an org's bundle, the
+    # machine-wide bundle root for one of no org's (REQ-2323, amended 2026-12-09).
+    ctx.bundles.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="provisa-rust-reader-", dir=ctx.bundles) as scratch:
         setup = registry_setup(ctx.registries, Path(scratch))
         reader = ensure_reader(toolchain, ctx.cache_root, setup.args, setup.env)
     installed = ensure_installed(
@@ -52,6 +55,7 @@ def prepare(
         toolchain=toolchain,
         reader_binary=reader,
         cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
     manifest = read_code(

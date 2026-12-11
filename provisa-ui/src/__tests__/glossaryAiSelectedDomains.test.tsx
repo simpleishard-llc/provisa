@@ -76,6 +76,8 @@ const TERM = {
   command_refs: [],
   edges_out: [],
   edges_in: [],
+  edges_rejected: [],
+  uncovered: [],
   experts: [],
   tags: [],
   pending_on: [],
@@ -131,6 +133,7 @@ describe("the ontology's AI assistants ask for the selected domains", () => {
       <TermEditForm
         term={TERM}
         otherTermOptions={[]}
+        classTermIds={new Set()}
         relTypeOptions={[]}
         kindOptions={[]}
         memberOptions={[]}

@@ -163,7 +163,8 @@ def tier(monkeypatch, tmp_path):
         events.append(("file written", own_org()))
         return [{"mv_id": "mv_standings", "row_count": 32}]
 
-    async def _start(org_id):
+    async def _start(org_id, demo):
+        assert demo == DEMO_NAME
         # The supervisor starts the sandbox's process at the first ask, and answers its port at
         # every later one (the warm-up's).
         if "started" not in seen:
@@ -213,9 +214,6 @@ def tier(monkeypatch, tmp_path):
     async def _reap(org_id):
         events.append(("reaped", org_id))
 
-    async def _nothing(*args, **kwargs):
-        return None
-
     def _warm_tour(app, org_id, demo_name, headers):
         events.append(("tour warming", own_org()))
         seen["warm"] = (org_id, demo_name, headers)
@@ -225,7 +223,6 @@ def tier(monkeypatch, tmp_path):
     monkeypatch.setattr(demo_sandbox, "_prepare", _prepare)
     monkeypatch.setattr(demo_sandbox, "_finish", _finish)
     monkeypatch.setattr(demo_sandbox, "reap", _reap)
-    monkeypatch.setattr(demo_sandbox, "note_in_use", _nothing)
     value = demo_sandbox.settings_registry.value
     monkeypatch.setattr(
         demo_sandbox.settings_registry,

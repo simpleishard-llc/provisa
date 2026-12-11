@@ -24,6 +24,9 @@ import { Link, useNavigate } from "react-router-dom";
 import { SummaryMultiSelect } from "./SummaryMultiSelect";
 import { GRAPH_NODE_CAPS } from "../provisa-graph/cap";
 import { OverCapHint } from "../provisa-graph/OverCapHint";
+import { useWithoutParameterized } from "./useWithoutParameterized";
+import { HopsControl } from "./HopsControl";
+import { depthOf, depthValue } from "./hops";
 import { useDomainFilter } from "../../context/DomainFilterContext";
 import { AttractionSlider } from "../../pages/tables/profile3d/Attraction";
 import { ATTRACTION_MAX, ATTRACTION_MIN } from "../../pages/tables/profile3d/attractionState";
@@ -66,12 +69,13 @@ import {
 import type { GraphHover } from "./graphScene";
 import { GraphStage, type StageState } from "./GraphStage";
 import { LaneStage } from "./LaneStage";
-import { laneDiagram } from "./laneDiagram";
+import { entitiesOnly, laneDiagram } from "./laneDiagram";
 import { DimensionToggle } from "./DimensionToggle";
 import { LayoutToggle } from "./LayoutToggle";
 import { kindKey, shownKinds } from "./nodeLook";
 import { OpenAsQuery, type CypherOf } from "./OpenAsQuery";
 import type { QueryLanguage, ViewCypher } from "./useOntology";
+import { focusOptions, type FocusOption } from "./useFocusCatalog";
 import { termNode } from "./ontologyData";
 import { erdHref, nodeHref } from "./nodeHref";
 import { LayersMenu, TermsMenu } from "./OntologyMenus";
@@ -97,15 +101,8 @@ const NOT_IN_2D: ReadonlySet<LayerId> = new Set(["related", "lineage"]);
  * while chosen though the opening read, nearer the focus, found nothing in them. */
 const GROUNDING: ReadonlySet<LayerId> = new Set(["columns", "data"]);
 
-/** The depths a focus can be read to, in steps between terms; Infinity is All, the connected part
- * to its end (REQ-2174, amended 2026-11-12). */
-const DEPTHS = [1, 2, 3, 4, Infinity];
-
-/** A depth as the control and the remembered scope hold it: All as "all". */
 /** A term's node id's prefix (ontologyData.termNode). */
 const TERM_NODE = termNode(0).slice(0, -1);
-const depthValue = (d: number) => (d === Infinity ? "all" : String(d));
-const depthOf = (v: string) => (v === "all" ? Infinity : Number(v));
 
 export function GraphExplorer({
   data,
@@ -125,6 +122,7 @@ export function GraphExplorer({
   exportName,
   query,
   within = null,
+  entityMap = false,
   testId = "graph3d",
 }: {
   data: GraphData;
@@ -180,11 +178,18 @@ export function GraphExplorer({
     overview?: boolean;
     /** Told the tables expanded: the page reads a table's columns beyond those it read. */
     onExpanded?: (tables: ReadonlySet<string>) => void;
+    /** Every term and product the role may read within the navbar's domains (useFocusCatalog):
+     * the Focus filter offers them, not only those read for the neighbourhood drawn; null while
+     * it is being read. */
+    catalog?: FocusOption[] | null;
   };
   /** REQ-1723: the navbar's checked domains (useViewDomains), null for no narrowing. The graph
    * holds only what is in them; its own domain filter chooses among them, narrowing further and
    * never past them. */
   within?: ReadonlySet<string> | null;
+  /** REQ-2281 (amended 2026-12-03): the Entities map, the lane diagram flipped (laneDiagram's
+   * ``entities``), 2D only: the entities alone, or what a focus's hops reach. */
+  entityMap?: boolean;
   testId?: string;
 }) {
   const { t } = useTranslation();
@@ -248,7 +253,8 @@ export function GraphExplorer({
   // as it was: a change made during a tour holds for the tour alone.
   const touring = useContext(TourRunningContext);
   const [tourFlat, setTourFlat] = useState(true);
-  const flat = touring ? tourFlat : (saved.flat as boolean);
+  // The entity map is a lane diagram, drawn in 2D only.
+  const flat = entityMap || (touring ? tourFlat : (saved.flat as boolean));
   // A layer the graph always draws is on whatever was remembered (an old "ontology off" too).
   // REQ-2174 (2D SHOWS ONLY 2D CONTROLS): in 2D the lane diagram is the only layout and the
   // Layers control is not shown, so the preset's own layers are drawn.
@@ -456,6 +462,8 @@ export function GraphExplorer({
       ),
     [focusKey, queryOwnFocus],
   );
+  // REQ-2174 (amended 2026-12-05): parameterized tables are drawn on asking, a centre always.
+  const params = useWithoutParameterized(data, [...filters.focus, ...stated], testId);
   const shown = useMemo(() => {
     // The page's search, when it drives the focus: what it matches, by title or definition.
     const items = search === undefined ? null : searchItems(search);
@@ -482,7 +490,7 @@ export function GraphExplorer({
         ? { domains: [], edgeTypes: [], hiddenStatuses: [], tags: narrowed.tags, sensitivities: [] }
         : narrowed),
     };
-    const all = visibleGraph(data, on, narrowing, expanded, reachScope);
+    const all = visibleGraph(params.graph, on, narrowing, expanded, reachScope);
     // Lateral term edges are drawn on asking; they never place a node.
     const g = lateral
       ? all
@@ -502,6 +510,7 @@ export function GraphExplorer({
     return { nodes, edges: g.edges.filter((e) => kept.has(e.a) && kept.has(e.b)) };
   }, [
     data,
+    params.graph,
     on,
     filters,
     narrowed,
@@ -544,10 +553,12 @@ export function GraphExplorer({
   // and no layout is run, and the canvas says so (the stage below).
   const cap = GRAPH_NODE_CAPS[flat ? "ontology2d" : "ontology3d"];
   const foldedOver = folded.nodes.length > cap;
-  const lanes = useMemo(
-    () => (flat && !foldedOver ? laneDiagram(shown, data, expanded) : null),
-    [flat, foldedOver, shown, data, expanded],
-  );
+  const noFocus = filters.focus.length === 0;
+  const lanes = useMemo(() => {
+    if (!flat || foldedOver) return null;
+    if (!entityMap) return laneDiagram(shown, data, expanded);
+    return laneDiagram(noFocus ? entitiesOnly(shown) : shown, data, expanded, true);
+  }, [flat, foldedOver, shown, data, expanded, entityMap, noFocus]);
   const drawn = lanes?.graph ?? folded;
   const over = foldedOver || drawn.nodes.length > cap;
   const at = useMemo(
@@ -557,19 +568,18 @@ export function GraphExplorer({
         : layoutGraph(folded, layout, attraction),
     [folded, layout, attraction, flat, over],
   );
-  // What can be focused: the terms and products read, and -- the focus being the query's own, so
-  // what is read narrows to its neighbourhood -- those the controls choose from (query.all).
+  // What can be focused: every term and product the role may read (query.catalog), with the terms
+  // and products read -- the focus being the query's own, so what is read narrows to its
+  // neighbourhood -- and those the controls choose from (query.all).
   const queryAll = query?.all;
+  const catalog = query?.catalog;
   const focusable = useMemo(
     () =>
-      [
-        ...new Map(
-          (queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes])
-            .filter((n) => n.type === "product" || n.type === "term")
-            .map((n) => [n.id, { value: n.id, label: n.label }]),
-        ).values(),
-      ].sort((a, b) => a.label.localeCompare(b.label)),
-    [data, queryAll],
+      focusOptions(
+        catalog,
+        queryAll === undefined ? data.nodes : [...queryAll.nodes, ...data.nodes],
+      ),
+    [data, queryAll, catalog],
   );
 
   // A preset chooses its layers and its edge types afresh.
@@ -632,22 +642,7 @@ export function GraphExplorer({
     ? t("graph3d.hopsFrom", { focus: focusNode.label })
     : t("graph3d.hopsFromMatches");
   const depthControl = hasFocus && (
-    <Group gap={4} wrap="nowrap">
-      <Text size="xs" c="dimmed" data-testid={`${testId}-depth-label`}>
-        {hopsLabel}
-      </Text>
-      <SegmentedControl
-        size="xs"
-        value={depthValue(depth)}
-        onChange={(v) => setDepth(depthOf(v))}
-        data={DEPTHS.map((d) => ({
-          value: depthValue(d),
-          label: d === Infinity ? t("graph3d.hopsAll") : String(d),
-        }))}
-        aria-label={hopsLabel}
-        data-testid={`${testId}-depth`}
-      />
-    </Group>
+    <HopsControl testId={testId} label={hopsLabel} depth={depth} onChange={setDepth} />
   );
   // REQ-2174 (amended 2026-11-07): the tables related to those drawn, one step; the 3D view's.
   const relatedControl = !flat && offered.has("related") && (
@@ -749,6 +744,7 @@ export function GraphExplorer({
       <div className="g3d-panel" data-testid={testId}>
         <Group justify="flex-end" gap="xs" className="g3d-panel-bar">
           {depthControl}
+          {params.control}
           {relatedControl}
           <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
           {onExpand && <ExpandButton onClick={onExpand} testId={`${testId}-expand`} />}
@@ -768,8 +764,9 @@ export function GraphExplorer({
           aria-label={t("graph3d.preset")}
           data-testid={`${testId}-preset`}
         />
-        <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />
+        {!entityMap && <DimensionToggle flat={flat} onChange={setFlat} testId={testId} />}
         {depthControl}
+        {params.control}
         {restControl}
         {relatedControl}
         {/* A 2D graph is a lane diagram: it has one layout, no floor, never turns, and draws no

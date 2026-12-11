@@ -1,15 +1,16 @@
 # Curated, prebuilt PostgreSQL extension catalog (REQ-898).
 #
-# Names what is built and published: one provisa-pg-ext bundle per platform in each v<version>
-# release (.github/workflows/build-pg-extensions.yml, scripts/ci/build_pg_extensions.sh). Every
-# bundle holds every extension below, built against PostgreSQL 16 (pgserver's pinned major).
+# Names what is built and published: provisa-pg-ext bundles in each v<version> release
+# (.github/workflows/build-pg-extensions.yml, scripts/ci/build_pg_extensions.sh). A bundle row holds
+# every extension below unless it lists its own `extensions`.
 #
 # The resolver (provisa/pg_extensions/catalog.py) selects the bundle for THIS deployment's
 # (pg_major, platform) and FAILS LOUD when none is published — never a source build (project rule:
-# no silent fallback). A bundle's file is provisa-pg-ext-<os>-<arch>.tar.gz; catalog.py maps the
-# platform tag to <os>-<arch> (macos_arm64 -> darwin-arm64, manylinux_x86_64 -> linux-x64).
+# no silent fallback). A bundle's file is provisa-pg-ext-<os>-<arch>.tar.gz for PostgreSQL 16 and
+# provisa-pg-ext-<os>-<arch>-pg<major>.tar.gz for another major; catalog.py maps the platform tag to
+# <os>-<arch> (macos_arm64 -> darwin-arm64, manylinux_x86_64 -> linux-x64, ...).
 #
-# Extensions, PostgreSQL majors and platforms no build publishes are not listed until one does.
+# Extensions, PostgreSQL majors and platforms no release publishes are not listed until one does.
 
 schema_version: 2
 

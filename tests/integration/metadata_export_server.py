@@ -38,6 +38,7 @@ import yaml
 
 from provisa.core.db import SEEDED_ROLE_IDS, STANDARD_ROLE_RIGHTS, STANDARD_ROLES
 from provisa.security.rights import ORG_ADMIN_ROLE
+from tests import source_login
 
 SCHEMA = "mdx_e2e"
 SOURCE = "mdx-wh"
@@ -69,11 +70,11 @@ MEMBER_TTL = 3600
 GLOSSARY_TERM = "customer"
 GLOSSARY_DEFINITION = "A person or company that has placed at least one order."
 # REQ-2141/REQ-1389: a Class term grounded in the orders table, whose key orders.id puts its ref
-# on that Class (KEYS ON THE CLASS). Beside it, GLOSSARY_TERM is the Property orders.customer_id
-# derives; customers has no Class, so its key customers.id grounds that Property too. Each catalog
-# receives five assignments: the Class to orders and orders.id, the Property to customer_id,
-# customers.id, and customers.name (REQ-1387 amended 2026-12-01: name-like columns fold onto the
-# class term — customers.name normalizes to "customer" in its table context).
+# on that Class (KEYS ON THE CLASS). GLOSSARY_TERM is the Class the keyed customers table proposes
+# (TABLE PROPOSALS): it holds customers, its key customers.id, orders.customer_id (a <concept>_id
+# column whose concept is that Class's, amended 2026-12-02) and customers.name (REQ-1387 amended
+# 2026-12-01: name-like columns fold onto the class term). A catalog assigning terms to tables and
+# columns receives six assignments.
 CLASS_TERM = "order"
 CLASS_DEFINITION = "A customer's request to buy, placed once."
 # A view over orders, a member too: its column lineage is what a target's lineage holds.
@@ -117,6 +118,9 @@ async def seed_member_tables() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {SCHEMA}.customers (id int PRIMARY KEY, name text)")
         await conn.execute(
             f"CREATE TABLE {SCHEMA}.orders (id int PRIMARY KEY, customer_id int, "
@@ -181,8 +185,9 @@ def model_config(
                 "host": "${env:PG_HOST}",
                 "port": "${env:PG_PORT}",
                 "database": "${env:PG_DATABASE}",
-                "username": "${env:PG_USER}",
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         # REQ-2155: a standard role (analyst) is every org's already; a config declares only its own.
@@ -328,6 +333,11 @@ def model_config(
     }
     if not with_view:
         config["tables"] = [t for t in config["tables"] if t["table_name"] != VIEW]
+        # A product lists only registered members (REQ-1634): without the view, not the view.
+        for product_config in config["data_products"]:
+            product_config["tables"] = [
+                t for t in product_config["tables"] if t != f"__derived__.views.{VIEW}"
+            ]
     return config
 
 

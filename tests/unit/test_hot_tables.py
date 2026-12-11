@@ -30,6 +30,16 @@ from provisa.compiler.sql_literals import sql_literal
 from provisa.executor.result import QueryResult
 
 
+def _built(sql: str, **fields) -> CompiledQuery:
+    """A compiled query of ``sql`` as the compiler hands one over: its statement tree with it
+    (REQ-913, rewrite_hot_joins rewrites the tree)."""
+    import sqlglot
+
+    from provisa.compiler.sql_gen import compiled_statement
+
+    return compiled_statement(sqlglot.parse_one(sql, read="postgres"), **fields)
+
+
 class _FakeEngine:
     """Minimal EngineRuntime stand-in: load_table/count go through execute_engine."""
 
@@ -37,8 +47,10 @@ class _FakeEngine:
         self._rows = rows
         self._cols = column_names or []
 
-    def engine_physical(self, pg_sql):
-        return pg_sql  # an engine that addresses catalog.schema.table as written
+    def engine_physical(self, tree) -> str:
+        return tree.sql(
+            dialect="postgres"
+        )  # an engine that addresses catalog.schema.table as written
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -53,8 +65,10 @@ class _CountEngine:
     def __init__(self, counts):
         self._counts = counts
 
-    def engine_physical(self, pg_sql):
-        return pg_sql  # an engine that addresses catalog.schema.table as written
+    def engine_physical(self, tree) -> str:
+        return tree.sql(
+            dialect="postgres"
+        )  # an engine that addresses catalog.schema.table as written
 
     def address_replicas(self, sql):
         return sql  # this stand-in's tables are all read where the statement names them
@@ -339,7 +353,7 @@ class TestRewriteHotJoins:
         )
         mgr = self._make_manager({"countries": entry})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."order_id", "t1"."code" '
                 'FROM "public"."orders" "t0" '
@@ -366,7 +380,7 @@ class TestRewriteHotJoins:
     def test_no_rewrite_when_not_hot(self):
         mgr = self._make_manager({})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."id" FROM "public"."orders" "t0" '
                 'LEFT JOIN "public"."countries" "t1" '
@@ -395,7 +409,7 @@ class TestRewriteHotJoins:
             column_names=["id", "code"],
         )
         mgr = self._make_manager({"countries": entry})
-        compiled = CompiledQuery(
+        compiled = _built(
             sql=(
                 'SELECT "t0"."id" FROM "public"."orders" "t0" '
                 'LEFT JOIN "public"."countries" "t1" ON "t0"."country_id" = "t1"."id"'
@@ -420,7 +434,7 @@ class TestRewriteHotJoins:
         )
         mgr = self._make_manager({"countries": entry})
 
-        compiled = CompiledQuery(
+        compiled = _built(
             sql='SELECT "id", "name" FROM "public"."orders"',
             params=[],
             root_field="orders",
@@ -599,8 +613,8 @@ class TestDetectHotTablesByCount:
         from provisa.cache.hot_tables import detect_hot_tables_by_count
 
         class _BoomEngine:
-            def engine_physical(self, pg_sql):
-                return pg_sql
+            def engine_physical(self, tree) -> str:
+                return tree.sql(dialect="postgres")
 
             def address_replicas(self, sql):
                 return sql  # this stand-in's tables are all read where the statement names them
@@ -624,11 +638,14 @@ def _recording_runtime(engine_key: str, rows=((1, "a"),), columns=("id", "name")
 
     # A state with no registered table: no read is made exact at its source (exact_numeric).
     runtime = EngineRuntime(
-        build_engine(engine_key), SimpleNamespace(schema_build_cache={"tables": []})
+        build_engine(engine_key),
+        SimpleNamespace(schema_build_cache={"tables": []}, view_sql_map={}),
     )
     sent: list[str] = []
 
-    async def _execute_engine(sql, *_a, **_k):
+    async def _execute_engine(statement, *_a, **_k):
+        # What the engine terminal runs: the tree it was handed, written for its driver.
+        sql = runtime._statement(statement).text
         sent.append(sql)
         if "COUNT(*)" in sql:
             return QueryResult(rows=[(len(rows),)], column_names=["_c"])

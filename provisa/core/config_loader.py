@@ -27,9 +27,12 @@ from sqlalchemy import insert, select, update
 from provisa.codesource.languages import CODE_SOURCE_TYPES
 from provisa.core.repositories.identity import TableInIdentity
 from provisa.core.models import (
+    DERIVED_SOURCE_ID,
     ControlPlaneConfig,
     DataProduct,
     Domain,
+    Function,
+    FunctionArgument,
     STORED_MODEL,
     ProvisaConfig,
     Source,
@@ -45,6 +48,7 @@ from provisa.core.schema_org import (
     registered_tables,
 )
 from provisa.api_source.openapi_endpoint import normalize_op_id
+from provisa.core.nested_columns import settle_declared_columns
 from provisa.core.secrets import resolve_secrets
 from provisa.core import source_type_descriptor as std
 from provisa.security.rights import SYSTEM_ROLE_IDS
@@ -235,6 +239,7 @@ def views_as_tables(raw: dict) -> dict:
     (inline, and also materialized when it says so). Declared under ``views:``, a view used to be
     registered for refresh but never stored as a table, so nothing could read it. One spelling,
     one path: each entry becomes a table entry here, where the raw config is read."""
+    from provisa.core.glossary import VIEW_TABLE_PREFIX
     from provisa.core.models import DERIVED_SOURCE_ID
 
     views = raw.pop("views", None) or []
@@ -257,7 +262,7 @@ def views_as_tables(raw: dict) -> dict:
         entry: dict[str, Any] = {
             "source_id": DERIVED_SOURCE_ID,
             "schema": "views",
-            "table": f"view_{view['id'].replace('-', '_')}",
+            "table": f"{VIEW_TABLE_PREFIX}{view['id'].replace('-', '_')}",
         }
         entry.update({_VIEW_KEYS[k]: v for k, v in view.items() if k in _VIEW_KEYS})
         if entry.get("business_key") and entry.get("columns"):
@@ -301,7 +306,7 @@ def load_control_plane(config_path: str | Path | None) -> ControlPlaneConfig:  #
     config is loaded (the admin UI needs the DB on first start, possibly before a
     config file exists), so this is parsed independently of ``parse_config``. It
     is the config layer — env/secret resolution happens here, not in callers."""
-    from provisa.core.sandbox_pg_budget import this_child_pool
+    from provisa.core.sandbox_pg_budget import CHILD_POOL_STEADY, this_child_pool
 
     if config_path and Path(config_path).exists():
         # REQ-1669: a wrapper config that only ``includes:`` the real one carries its
@@ -313,9 +318,10 @@ def load_control_plane(config_path: str | Path | None) -> ControlPlaneConfig:  #
     pool = this_child_pool()
     if pool is None:
         return cp
-    # REQ-2006: a sandbox process's pools are its share of the tier's connections, with no
-    # overflow, so the tier's processes together stay under the server's limit.
-    return cp.model_copy(update={"pool_min": pool, "pool_max": pool})
+    # REQ-2006: a sandbox process's pools open at most its share of the tier's connections, so the
+    # tier's processes together stay under the server's limit, and keep only the steady few of it,
+    # the rest overflow, so an idle process holds little.
+    return cp.model_copy(update={"pool_min": CHILD_POOL_STEADY, "pool_max": pool})
 
 
 def parse_config_dict(data: dict, *, stored: bool = False) -> ProvisaConfig:  # REQ-250
@@ -480,10 +486,69 @@ def _as_written(resolved: Any, raw: Any) -> Any:
     return resolved
 
 
-async def _upsert_sources(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-012, REQ-250
+async def _record_builtin_code(config: ProvisaConfig) -> dict[str, dict]:  # REQ-2267, REQ-1914
+    """The mapping of each built-in source (OpenAPI, remote GraphQL, OData) the config declares,
+    by source id, with its code written and recorded as a save of it records it
+    (``codesource.builtin.write``). Recorded at the apply, the store holds it: the schema build
+    after the source's first table registration finds the code recorded and writes nothing to
+    the model, so the ``model`` stamp it loads at is the one the control plane holds. A built
+    source's code runs on its remote host and is not written here (REQ-2098).
+
+    A source whose code cannot be written now (its spec or endpoint unreachable) is logged by
+    name and stored as declared: REQ-2267 has an unreachable built-in source never stop a start,
+    and the schema build writes its code once it can (codesource.attach._prepare_dev)."""
+    from provisa.codesource.attach import seed_config_declared_builtin
+    from provisa.codesource.bundle import BundleRefused
+    from provisa.codesource.languages import BUILTIN_TYPES
+    from provisa.codesource.remote_sources import BUILT, mode_of
+
+    declared = [
+        src
+        for src in config.written.sources
+        if src.type.value in BUILTIN_TYPES and mode_of(src.mapping) != BUILT
+    ]
+    if not declared:
+        return {}
+    from provisa.api.app import state
+    from provisa.codesource.source import context_for, forget
+
+    ctx = await context_for(state)
+    recorded: dict[str, dict] = {}
+    for src in declared:
+        mapping = dict(src.mapping)
+        forget(src.id)  # whatever was prepared for the code an earlier apply or save wrote
+        try:
+            await seed_config_declared_builtin(
+                src.id,
+                src.type.value,
+                mapping,
+                src.path,
+                ctx,
+                state.config.graphql_remote,
+                base_url=src.base_url,
+            )
+        except BundleRefused as refused:
+            log.warning(
+                "source %r: its built-in code could not be written at the apply: %s; "
+                "the schema build writes it once it can",
+                src.id,
+                refused,
+            )
+            continue
+        recorded[src.id] = mapping
+    return recorded
+
+
+async def _upsert_sources(  # REQ-012, REQ-250, REQ-2267
+    conn: "Connection", config: ProvisaConfig, recorded: dict[str, dict]
+) -> None:
     """Add each source the config declares to the store, or replace its definition. Stored as
-    written: a credential's reference, never its value."""
+    written: a credential's reference, never its value. ``recorded``: the mappings of the
+    built-in sources whose code the apply recorded (:func:`_record_builtin_code`), stored in
+    place of the mapping as declared."""
     for src in config.written.sources:
+        if src.id in recorded:
+            src = src.model_copy(update={"mapping": recorded[src.id]})
         # REQ-1921: a configuration carries a withdrawn source as withdrawn; REQ-2262: and its
         # setup outcomes as the store held them.
         await source_repo.upsert(
@@ -632,6 +697,90 @@ def _validate_seeded_sources(config: ProvisaConfig) -> None:  # REQ-2251
             raise ValueError(f"source {src.id!r}: {refusal}")
 
 
+_LOCAL_MACHINE = "local machine"
+_LOOPBACK_NAMES = frozenset({"localhost", "127.0.0.1", "::1"})
+
+
+def _host_identities(host: str | None) -> frozenset[str]:  # REQ-2387
+    """What ``host`` names, as this process reaches it: the local machine for a loopback name or
+    address, a socket directory, or no host (libpq's local socket); otherwise the name itself and
+    every address it resolves to here, so a compose service name, its container name and its
+    address are one host."""
+    import ipaddress
+    import socket
+
+    name = (host or "").strip().strip("[]").lower()
+    if not name or name.startswith("/") or name in _LOOPBACK_NAMES:
+        return frozenset({_LOCAL_MACHINE})
+    identities = {name}
+    try:
+        infos = socket.getaddrinfo(name, None)
+    except socket.gaierror:
+        # REQ-2387: a name this process cannot resolve reaches no address from here, so it is
+        # compared by name alone; the source's own connection reports it as unreachable.
+        infos = []
+    for info in infos:
+        address = str(info[4][0])
+        identities.add(_LOCAL_MACHINE if ipaddress.ip_address(address).is_loopback else address)
+    return frozenset(identities)
+
+
+def control_plane_login() -> tuple[str | None, int, str | None, str | None]:  # REQ-2387
+    """(host, port, database, login) of this process's control-plane database."""
+    from provisa.core.config_location import config_path_str
+
+    host, port, database, user, _ = load_control_plane(config_path_str()).tenant_parts()
+    return host, port, database, user
+
+
+def control_plane_source_refusal(  # REQ-2387
+    plane: tuple[str | None, int, str | None, str | None],
+    source_id: str,
+    source_type: str,
+    host: str,
+    port: int,
+    database: str,
+    username: str,
+) -> str | None:
+    """The refusal of a PostgreSQL source that connects to the control plane's own database
+    (``plane``, :func:`control_plane_login`) as the control plane's login, or None. ``host``,
+    ``database`` and ``username`` may be references; they are resolved here, as the source's
+    connection resolves them."""
+    if source_type != "postgresql":
+        return None
+    cp_host, cp_port, cp_database, cp_user = plane
+    if (
+        port != cp_port
+        or resolve_secrets(database) != cp_database
+        or resolve_secrets(username) != cp_user
+    ):
+        return None
+    if not _host_identities(resolve_secrets(host)) & _host_identities(cp_host):
+        return None
+    return (
+        f"source {source_id!r} connects to the control plane's own database ({cp_database!r} on "
+        f"port {cp_port}) as the control plane's login {cp_user!r}; give the source its own "
+        "database or its own login"
+    )
+
+
+def _validate_control_plane_sources(config: ProvisaConfig) -> None:  # REQ-2387
+    """No PostgreSQL source the configuration declares is the control plane's database reached
+    with the control plane's login."""
+    postgresql = [src for src in config.sources if src.type.value == "postgresql"]
+    if not postgresql:
+        return
+    plane = control_plane_login()
+    for src in postgresql:
+        # The host, database and login are resolved by the check, as the source's connection
+        # resolves them (resolved_source); its other references are not read here.
+        refusal = control_plane_source_refusal(
+            plane, src.id, src.type.value, src.host, src.port, src.database, src.username
+        )
+        if refusal is not None:
+            raise ValueError(refusal)
+
+
 def _validate_neo4j_sources(config: ProvisaConfig) -> None:  # REQ-1668, REQ-1683
     """A neo4j source names host, port and database; a sparql source's host is its endpoint URL;
     a table under either carries the query it runs, and no other table carries one."""
@@ -734,6 +883,120 @@ def _validate_table_arguments(config: ProvisaConfig) -> None:  # REQ-2061, REQ-2
             )
 
 
+#: REQ-1986 (amended 2026-12-08): the source types whose config-declared parameterized table has
+#: its read derived at load, and whose config read is named as its operation.
+_READ_SOURCE_TYPES = frozenset({"openapi", "graphql_remote"})
+
+
+def _validate_read_names(config: ProvisaConfig) -> None:  # REQ-1986
+    """A read of an OpenAPI or remote GraphQL source has one name, its operation's (ONE FIELD,
+    BASE OBJECTS): a config read declared under another is refused, naming both."""
+    from provisa.compiler.operation_function import is_operation_function
+
+    types = {s.id: s.type.value for s in config.sources}
+    for func in config.functions:
+        if types.get(func.source_id) not in _READ_SOURCE_TYPES:
+            continue
+        if not is_operation_function(
+            {"impl_kind": func.impl_kind, "kind": func.kind, "returns": func.returns}
+        ):
+            continue
+        if normalize_op_id(func.name) != normalize_op_id(func.function_name):
+            raise ValueError(
+                f"function {func.name!r}: the read of operation {func.function_name!r} of source "
+                f"{func.source_id!r} is named as its operation, {func.function_name!r}, "
+                f"not {func.name!r}"
+            )
+
+
+def _openapi_operation_id(spec: dict, tbl: Table) -> str:
+    """The id of the operation of ``spec`` that ``tbl`` is read from, as its endpoint is matched
+    (:func:`provisa.api_source.openapi_endpoint.openapi_operation`); refused, naming the table,
+    when the spec has none."""
+    from provisa.openapi.mapper import parse_spec
+
+    queries, _ = parse_spec(spec)
+    wanted = normalize_op_id(tbl.table_name)
+    found = next((q for q in queries if normalize_op_id(q.operation_id) == wanted), None)
+    if found is None:
+        raise ValueError(
+            f"table {tbl.table_name!r} of openapi source {tbl.source_id!r} requires a parameter, "
+            "and its spec has no operation of its name to read it"
+        )
+    return found.operation_id
+
+
+def _registered_type(column: Any) -> str:
+    """A parameter's type, as its column is registered: the table is stored first, and the
+    repository refuses a column the config left untyped (REQ-1426)."""
+    assert column.data_type is not None, column.name
+    return column.data_type
+
+
+def derived_reads(config: ProvisaConfig, openapi_specs: dict[str, dict]) -> list[Function]:
+    """REQ-1986 (amended 2026-12-08): the read of each parameterized table of an OpenAPI or
+    remote GraphQL source that no config read returns, derived as Register Table derives it:
+    named as the table, its operation the source's for the table, its arguments the table's
+    parameters, its table on. ``config``'s tables carry the names they are registered under.
+
+    An OpenAPI table's operation is the spec's operation of its name. A remote GraphQL table is
+    the root field of its own name, which the source offers as the operation of the table's SQL
+    name (``graphql_remote.mapper``)."""
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import is_parameter, parameter_name, required_parameters
+    from provisa.executor.source_operation import OPERATION_SCHEMA
+
+    types = {s.id: s.type.value for s in config.sources}
+    declared = {
+        (f.source_id, normalize_op_id(f.returns))
+        for f in config.functions
+        if types.get(f.source_id) in _READ_SOURCE_TYPES and f.returns
+    }
+    derived: list[Function] = []
+    for tbl in config.tables:
+        source_type = types.get(tbl.source_id)
+        if source_type not in _READ_SOURCE_TYPES or not required_parameters(tbl.columns):
+            continue
+        returns = f"{tbl.schema_name}.{tbl.table_name}"
+        if (tbl.source_id, normalize_op_id(returns)) in declared:
+            continue
+        if source_type == "openapi":
+            spec = openapi_specs.get(tbl.source_id)
+            if not spec:
+                # REQ-1986: the table itself is loaded without an endpoint when its source's spec
+                # could not be read (_load_openapi_specs warns; _upsert_single_table skips its
+                # endpoint), so there is no operation to name its read by.
+                log.error(
+                    "openapi source %s: spec not read; the read of table %s is not derived",
+                    tbl.source_id,
+                    tbl.table_name,
+                )
+                continue
+            operation = _openapi_operation_id(spec, tbl)
+        else:
+            operation = apply_sql_name(tbl.table_name)
+        derived.append(
+            Function(
+                name=tbl.table_name,
+                source_id=tbl.source_id,
+                schema_name=OPERATION_SCHEMA[source_type],
+                function_name=operation,
+                returns=returns,
+                arguments=[
+                    FunctionArgument(name=parameter_name(c), type=_registered_type(c))
+                    for c in tbl.columns
+                    if is_parameter(c)
+                ],
+                domain_id=tbl.domain_id,
+                description=tbl.description,
+                kind="query",
+                impl_kind="source_operation",
+                exposed_as_table=True,
+            )
+        )
+    return derived
+
+
 async def _handle_neo4j_table(conn: "Connection", tbl: Table, src: Source) -> None:  # REQ-1668
     """Persist the config table's Cypher as an api_endpoints row (plus its api_sources row)."""
     from provisa.neo4j.persist import persist_neo4j_table
@@ -773,14 +1036,33 @@ async def _handle_sparql_table(conn: "Connection", tbl: Table, src: Source) -> N
     )
 
 
+async def _source_kind(conn: "Connection", tbl: Table, src: Source | None) -> str | None:
+    """The kind of ``tbl``'s source, whose spelling its declared column types are (REQ-1965):
+    the config's source, else the one the control plane holds (a source registered there only).
+    None for a derived view, which no source stores (REQ-1328)."""
+    if src is not None:
+        return src.type.value
+    if tbl.source_id == DERIVED_SOURCE_ID:
+        return None
+    row = await source_repo.get(conn, tbl.source_id)
+    if row is None:
+        raise ValueError(
+            f"table {tbl.table_name!r} names the source {tbl.source_id!r}, which is not declared "
+            "and not registered"
+        )
+    return row["type"]
+
+
 async def _upsert_single_table(
     conn: "Connection",
     engine: Any,
     tbl: Table,
     src: Source | None,
     openapi_specs: dict[str, dict],
+    foreign_keys: frozenset[str],
 ) -> None:
-    """Upsert one table and run source-type-specific post-upsert steps."""
+    """Upsert one table and run source-type-specific post-upsert steps. ``foreign_keys``:
+    :func:`config_foreign_keys` of the table."""
     if src and src.type.value == "openapi" and src.base_url:
         spec = openapi_specs.get(src.id, {})
         if spec:
@@ -789,8 +1071,16 @@ async def _upsert_single_table(
     # REQ-1426: data_type is design-time metadata — the config carries it and nothing infers it
     # here. A column that reaches this point untyped means the design was never completed; the
     # repository refuses it rather than persisting a hole the catalog renders as "unknown".
+    # REQ-1965: a column declared natively nested registers as json with its hidden attributes,
+    # as admin registration records it.
+    settle_declared_columns(tbl.columns, await _source_kind(conn, tbl, src))
     # REQ-1921: a configuration carries a withdrawn table as withdrawn.
-    await table_repo.upsert(conn, tbl, withdrawn=tbl.withdrawn)
+    await table_repo.upsert(
+        conn,
+        tbl,
+        withdrawn=tbl.withdrawn,
+        config_foreign_keys=foreign_keys,
+    )
 
     if src and src.type.value == "openapi" and src.base_url:
         spec = openapi_specs.get(src.id, {})
@@ -874,6 +1164,11 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     source-physical name — and MUST be normalized through the central naming authority so all
     data in the store follows one convention. Attach sources keep their source-physical name
     (it must match the real table). Never rename inline — always route through apply_sql_name.
+
+    A source read through its own SQL driver (Oracle on DuckDB, :func:`_read_by_its_name`) also
+    keeps the name declared: its table is a named object in the source, and the landing read
+    names it as registered, every Oracle identifier quoted (REQ-1730). The replica's own name in
+    the store is :func:`federation.replica_address.replica_table_name`'s (REQ-1912), not this one.
     """
     from provisa.compiler.naming import apply_sql_name
     from provisa.federation.strategy import engine_attaches
@@ -884,8 +1179,21 @@ def _settle_table_names(engine: Any, config: ProvisaConfig) -> None:  # REQ-471
     sources_by_id = {src.id: src for src in config.sources}
     for tbl in config.tables:
         src = sources_by_id.get(tbl.source_id)
-        if src is not None and not engine_attaches(engine, reach_type(src, engine)):
+        if src is None or _read_by_its_name(src.type.value):
+            continue
+        if not engine_attaches(engine, reach_type(src, engine)):
             tbl.table_name = apply_sql_name(tbl.table_name)
+
+
+def _read_by_its_name(source_type: str) -> bool:  # REQ-1730
+    """Whether a table of ``source_type`` is read from its source by the name it is registered
+    under: the type has a direct SQL driver of its own (``SourceDescriptor.driver`` or
+    ``sqlalchemy_driver``) and no adapter that fetches its rows (``adapter_fetch``), so its
+    landing is a SQL read of the table as named (``events.source_loader.direct_relation``)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    d = descriptor(source_type)
+    return bool(d.driver or d.sqlalchemy_driver) and not d.adapter_fetch
 
 
 async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
@@ -918,11 +1226,43 @@ async def _upsert_tables(  # REQ-013, REQ-016, REQ-251
     pending = [t for t in config.tables if _profile_result_pending(t)]
     for tbl in [t for t in config.tables if not _profile_result_pending(t)]:
         src = written_by_id.get(tbl.source_id)
-        await _upsert_single_table(conn, engine, await declared(tbl), src, openapi_specs)
+        await _upsert_single_table(
+            conn,
+            engine,
+            await declared(tbl),
+            src,
+            openapi_specs,
+            config_foreign_keys(config, tbl),
+        )
     await _resolve_profile_results(conn, config, required=True)
     for tbl in pending:
         src = written_by_id.get(tbl.source_id)
-        await _upsert_single_table(conn, engine, await declared(tbl), src, openapi_specs)
+        await _upsert_single_table(
+            conn,
+            engine,
+            await declared(tbl),
+            src,
+            openapi_specs,
+            config_foreign_keys(config, tbl),
+        )
+
+
+def config_foreign_keys(config: ProvisaConfig, tbl: Table) -> frozenset[str]:
+    """The columns of ``tbl`` that a relationship ``config`` declares makes foreign keys
+    (:func:`provisa.core.repositories.relationship.foreign_key_end`). REQ-2141 (amended
+    2026-12-08, VIEW CONCEPT AND EMPTIED TERMS): the table's first registration, which runs before
+    the relationships are saved, tags none of them. A relationship reaches a table by its alias,
+    else its table name (:func:`declared_table_names`)."""
+    name = tbl.alias or tbl.table_name
+    out: set[str] = set()
+    for rel in config.relationships:
+        end = rel_repo.foreign_key_end(rel)
+        if end is None:
+            continue
+        side, columns = end
+        if (rel.source_table_id if side == "source" else rel.target_table_id) == name:
+            out.update(columns)
+    return frozenset(out)
 
 
 def _profile_result_pending(tbl: Table) -> bool:  # REQ-2052
@@ -1036,10 +1376,8 @@ async def _rename_replaced_registrations(  # REQ-1919: DEMO ORGANISATIONS ARE TH
         if len(earlier) != 1:
             continue
         (row,) = earlier
-        await conn.execute_core(
-            update(registered_tables)
-            .where(registered_tables.c.id == row.id)
-            .values(schema_name=tbl.schema_name, table_name=tbl.table_name)
+        await table_repo.update_values(
+            conn, row.id, {"schema_name": tbl.schema_name, "table_name": tbl.table_name}
         )
         # The endpoint a remote table is served from is keyed by its source and table name
         # (table_repo.discard): it follows the table's name.
@@ -1325,15 +1663,11 @@ async def _load_after_tables(  # REQ-1919
 ) -> None:
     """The apply's steps after the tables: what refers to tables."""
 
-    # 6. Relationships (tables must exist first).
-    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
-
-    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
-    await _upsert_metrics(conn, config)
-
-    # 6.6 Tags (REQ-1373/REQ-1377): registry rows then assignments — tables and relationships
-    # must exist first so assignment FKs resolve. System tags are code-defined intrinsics
-    # (models.SYSTEM_TAGS) and never stored, so a config naming one upserts nothing.
+    # 5.9 Tags (REQ-1373/REQ-1377): registry rows, then the assignments on columns -- before the
+    # relationships, since a column the config tags identifier keeps the tag and is given no key
+    # by a relationship (REQ-2141, amended 2026-12-07: a tag the config sets is kept over the
+    # derived key). System tags are code-defined intrinsics (models.SYSTEM_TAGS) and never
+    # stored, so a config naming one upserts nothing.
     from provisa.core.models import SYSTEM_TAG_IDS, base_tag_id
 
     for tg in config.tags:
@@ -1343,7 +1677,18 @@ async def _load_after_tables(  # REQ-1919
             continue
         await tag_repo.upsert(conn, tg)
     for ta in config.tag_assignments:
-        if ta.object_type in ("term", "rls_rule"):
+        if ta.object_type == "column":
+            await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
+
+    # 6. Relationships (tables must exist first).
+    await _upsert_relationships(conn, config, defer_unregistered=defer_unregistered)
+
+    # 6.5 Metrics (REQ-1317/REQ-1320): governed metric definitions; fact-derived ones preserved.
+    await _upsert_metrics(conn, config)
+
+    # 6.6 The other tag assignments: relationships must exist first so assignment FKs resolve.
+    for ta in config.tag_assignments:
+        if ta.object_type in ("column", "term", "rls_rule"):
             continue  # REQ-2145: placed once the glossary has settled; REQ-2208: once rules are
         await tag_repo.assign(conn, await _resolve_tag_assignment_table(conn, ta))
 
@@ -1408,7 +1753,7 @@ async def _load_after_tables(  # REQ-1919
                     f"glossary term {gt.name!r} has an edge to {edge.to!r}, "
                     "which does not exist in this config or the catalog"
                 )
-            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type)
+            await glossary_repo.add_edge(conn, from_id, target_id, edge.rel_type, edge.alias)
 
     # 10.6 Class terms (REQ-2141): resolved by name, like the edges above, once every term the
     # config declares or derives exists and every table has its columns (a class needs a key).
@@ -1425,6 +1770,10 @@ async def _load_after_tables(  # REQ-1919
     # 10.8 Term statuses (REQ-2144): what the config asserts of each declared term's status,
     # once its edges, refs and class groundings make its admission what it will be.
     await _declare_term_statuses(conn, config)
+    # 10.9 Entities (REQ-2281, amended 2026-12-03): each term's entity block, once every table,
+    # term and term edge is in place, and before the settle, so a ref a grounding moves leaves its
+    # derived term to it.
+    await _declare_entities(conn, config)
 
     # 11. Glossary settle (REQ-1387): purged/replaced tables cascaded their term refs away
     # before the upserts above could relink them; runs LAST so a rename that re-registers the
@@ -1435,6 +1784,21 @@ async def _load_after_tables(  # REQ-1919
     for ta in config.tag_assignments:
         if ta.object_type == "term":
             await tag_repo.assign(conn, await _resolve_tag_assignment_term(conn, ta))
+
+
+async def _declare_entities(conn: "Connection", config: ProvisaConfig) -> None:  # REQ-2281
+    """Write the entity block of each term the configuration declares with one through the
+    entities store, the path the admin API takes (:func:`provisa.entities.declared.declare`); a
+    refusal names the entity. REQ-2281 (amended 2026-12-03): an entity is a property of its term."""
+    from provisa.entities.declared import declare
+
+    # Entity names are org-wide, though a term's name is unique only within its domains.
+    named = [t.name.strip().lower() for t in config.glossary_terms if t.entity is not None]
+    for twice in sorted({n for n in named if named.count(n) > 1}):
+        raise ValueError(f"entity {twice!r} is declared more than once")
+    for term in config.glossary_terms:
+        if term.entity is not None:
+            await declare(conn, term.name, term.entity)
 
 
 async def _resolve_tag_assignment_rule(
@@ -1561,11 +1925,14 @@ async def _declared_term_id(conn: "Connection", term: GlossaryTermConfig) -> int
 
 
 async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> None:
-    declared = [t for t in config.tables if t.class_term is not None]
-    if not declared:
-        return
-    for table in declared:
-        assert table.class_term is not None
+    """The class terms the config declares, settled together (REQ-2141 amended 2026-12-07): a
+    term is checked against every table the config grounds in it, whatever their order in the
+    file (glossary_repo.declare_class_terms)."""
+    groundings: dict[int, int] = {}
+    declaring: dict[str, list[str]] = {}  # each class term's name -> the tables declaring it
+    for table in config.tables:
+        if table.class_term is None:
+            continue
         address = f"{table.source_id}.{table.schema_name}.{table.table_name}"
         # REQ-1844: every term name in the catalog is lowercase. REQ-1591: the class term is
         # found from the table's domain, since a name is unique only within a domain.
@@ -1586,14 +1953,21 @@ async def _declare_class_terms(conn: "Connection", config: ProvisaConfig) -> Non
             )
         ).fetchone()
         assert row is not None, f"table {address} was upserted by this load"
-        try:
-            await glossary_repo.declare_class_term(conn, row.id, class_term_id)
-        except (
-            glossary_repo.TableHasNoPrimaryKey,
-            glossary_repo.TermIsProperty,
-            TableInIdentity,
-        ) as exc:
-            raise ValueError(f"table {address} cannot have a class term: {exc}") from exc
+        groundings[row.id] = class_term_id
+        declaring.setdefault(name, []).append(address)
+    if not groundings:
+        return
+    try:
+        await glossary_repo.declare_class_terms(conn, groundings)
+    except glossary_repo.TermIsProperty as exc:
+        tables = ", ".join(declaring[exc.term])
+        raise ValueError(f"table {tables} cannot have a class term: {exc}") from exc
+    except (
+        glossary_repo.TableHasNoPrimaryKey,
+        glossary_repo.TableExcludedFromOntology,  # REQ-2141 (amended 2026-12-08)
+        TableInIdentity,
+    ) as exc:
+        raise ValueError(f"table {exc.table} cannot have a class term: {exc}") from exc
 
 
 async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-1266, REQ-1919
@@ -1603,11 +1977,15 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     *,
     defer_unregistered: bool,
     replace: bool = False,
+    recorded: dict[str, dict],
 ) -> list[str]:
     """Add and update, through the model store, everything the config declares, within the
     caller's transaction. Nothing the config does not declare is removed; ``replace`` (a demo
     rebuild) takes each declared table's columns as declared (:func:`_upsert_tables`). ``engine`` decides only the names tables are
     registered under (REQ-471); no catalog is issued here (:func:`register_sources`).
+
+    ``recorded``: the built-in sources' mappings with their code recorded
+    (:func:`_record_builtin_code`), stored in place of their mappings as declared.
 
     Returns the source ids whose change feed could not be reached (REQ-1861).
     """
@@ -1625,7 +2003,7 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
         await region_repo.upsert_region(conn, selected)
 
     # 1. Sources, and the Kafka sources with their topics (REQ-147)
-    await _upsert_sources(conn, config)
+    await _upsert_sources(conn, config, recorded)
     from provisa.core.repositories import kafka_source as kafka_repo
 
     for spec in config.written.kafka_sources:
@@ -1693,8 +2071,10 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_probe_type(config)
     _validate_watermark_columns(config)
     _validate_seeded_sources(config)
+    _validate_control_plane_sources(config)
     _validate_neo4j_sources(config)
     _validate_table_arguments(config)
+    _validate_read_names(config)  # REQ-1986
     _validate_row_materialize(config)
     _validate_file_globs(config)
     _validate_delta(config)
@@ -1705,6 +2085,9 @@ async def _apply_in_txn(  # REQ-012, REQ-013, REQ-016, REQ-041, REQ-250, REQ-126
     _validate_landing_ttl(config)
     failed_feeds = await _check_change_feeds(config)
     await _upsert_tables(conn, engine, config, openapi_specs, replace=replace)
+    # REQ-1986 (amended 2026-12-08): a parameterized table with no read declared has its read
+    # derived, named as the table as registered, and registered with the config's own commands.
+    config.functions.extend(derived_reads(config, openapi_specs))
     await _load_after_tables(
         conn, config, refs_before=refs_before, defer_unregistered=defer_unregistered
     )
@@ -2354,6 +2737,22 @@ async def reset_model(conn: "Connection") -> None:  # REQ-1919
 
     # REQ-1591: taken before the tables go — a term's domains are derived from its refs.
     refs_before = await glossary_repo.before_ref_removal(conn)
+    # REQ-2281 (amended 2026-12-03): entities are declared in a configuration, and a steward's
+    # exclusions are an admin's; they go first, ahead of the terms they name.
+    from provisa.core.schema_org import (
+        entities,
+        entity_column_rules,
+        entity_exclusions,
+        entity_groundings,
+    )
+
+    for entity_table in (
+        entity_exclusions,
+        entity_column_rules,
+        entity_groundings,
+        entities,  # its aliases go with it (ON DELETE CASCADE)
+    ):
+        await conn.execute_core(delete(entity_table))
 
     seeded_sources = SEEDED_SOURCE_IDS - {DERIVED_SOURCE_ID}
     internal = select(registered_tables.c.id).where(
@@ -2564,6 +2963,9 @@ async def _apply(
     # REQ-1524: an apply is one model change, committed once its transaction has committed.
     # REQ-2188: a config load has no acting person, even when an admin's request starts it: what
     # it writes is the configuration's, and no role's U or D row rule holds it.
+    # REQ-2267: the built-in sources' code is written before the transaction, which no fetch of
+    # a spec or schema holds open.
+    recorded = await _record_builtin_code(config)
     async with model_change.scope(label):
         model_change.label(label)
         with unnarrowed():
@@ -2574,7 +2976,12 @@ async def _apply(
                 if reset:
                     await reset_model(conn)
                 failed = await _apply_in_txn(
-                    config, conn, engine, defer_unregistered=defer_unregistered, replace=replace
+                    config,
+                    conn,
+                    engine,
+                    defer_unregistered=defer_unregistered,
+                    replace=replace,
+                    recorded=recorded,
                 )
                 if carried_runs is not None:
                     from provisa.profiler.carry import load_runs  # noqa: PLC0415
@@ -2657,7 +3064,11 @@ async def dry_run_config(  # REQ-2222
                     await conn.advisory_xact_lock(7261748190)
                     before = await store_model(conn)
                     domain_policy.configure(config.naming.use_domains, config.naming.default_domain)
-                    failed = await _apply_in_txn(config, conn, engine, defer_unregistered=False)
+                    # A dry run writes no code (it leaves no trace outside its transaction):
+                    # each built-in source is stored as declared.
+                    failed = await _apply_in_txn(
+                        config, conn, engine, defer_unregistered=False, recorded={}
+                    )
                     await check_build(conn)
                     raise _RollBack(DryRun(model_changes(before, await store_model(conn)), failed))
             except _RollBack as rolled_back:

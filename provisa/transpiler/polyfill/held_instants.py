@@ -40,13 +40,13 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from decimal import Decimal
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.session_time_zone import current_zone
 from provisa.transpiler.polyfill import clocks, trino
 from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
+from provisa.transpiler.polyfill.templates import fill
 from provisa.transpiler.polyfill.trino_literals import days_from_civil
 
 FAMILY = "dates and timestamps outside 1900..2299 on ClickHouse"
@@ -266,6 +266,19 @@ def _raise(sqlstate: str, message: str) -> Refused:
     return Refused(Refusal(sqlstate, message), ruling=True)
 
 
+#: A timestamp answer of its microseconds from the epoch.
+_STAMP = "fromUnixTimestamp64Micro(toInt64(__micros), 'UTC')"
+#: Each answer's NULL, by the type it answers.
+_NULLS = {
+    "timestamp": "CAST(NULL AS Nullable(DateTime64(6, 'UTC')))",
+    "date": "CAST(NULL AS Nullable(Date32))",
+    "float": "CAST(NULL AS Nullable(Float64))",
+    "numeric": "CAST(NULL AS Nullable(Decimal(20, 0)))",
+    "integer": "CAST(NULL AS Nullable(Int32))",
+    "boolean": "CAST(NULL AS Nullable(Bool))",
+}
+
+
 def _form(text: str) -> exp.Expr:
     return replacement(text, _CLICKHOUSE, "f()").copy()
 
@@ -275,21 +288,22 @@ def _stamp(function: str, micros: Instant, checked: bool = True) -> exp.Expr:
     Int64 ends but one. ``checked``: one outside PostgreSQL's range raises 22008, as the function
     does (AdjustTimestampForTypmod checks none: its rounding may pass the range's end)."""
     if isinstance(micros, Infinite):
-        return _form(f"fromUnixTimestamp64Micro(toInt64({micros.sign * (2**63 - 1)}), 'UTC')")
+        return fill(_STAMP, _CLICKHOUSE, micros=micros.sign * (2**63 - 1))
     if checked and not PG_FIRST_US <= micros < PG_STAMP_END_US:
         raise _raise("22008", "timestamp out of range")
     if micros > HELD_LAST_US:
         raise _refused(
             f"{function}() of a timestamp past {HELD_LAST} has no exact form on clickhouse"
         )
-    return _form(f"fromUnixTimestamp64Micro(toInt64({micros}), 'UTC')")
+    return fill(_STAMP, _CLICKHOUSE, micros=micros)
 
 
 def _date(function: str, days: Instant) -> exp.Expr:
     """A date answer: a Date32 within 1900..2299; any other is held by no ClickHouse type."""
     if not isinstance(days, Infinite) and _DATE32[0] <= days <= _DATE32[1]:
         year, month, day = civil(days)
-        return _form(f"toDate32('{year:04d}-{month:02d}-{day:02d}')")
+        written = exp.Literal.string(f"{year:04d}-{month:02d}-{day:02d}")
+        return fill("toDate32(__day)", _CLICKHOUSE, day=written)
     raise _refused(
         f"{function}() of a date answer outside {_DATE32_BOUND} has no form on clickhouse"
     )
@@ -300,19 +314,23 @@ _DATE32_BOUND = "1900-01-01 .. 2299-12-31"
 
 def _float(value: float) -> exp.Expr:
     text = "inf" if value == float("inf") else "-inf" if value == float("-inf") else repr(value)
-    return _form(f"CAST('{text}' AS Nullable(Float64))")
+    return fill("CAST(__text AS Nullable(Float64))", _CLICKHOUSE, text=exp.Literal.string(text))
 
 
 def _numeric(value: Decimal) -> exp.Expr:
     _, digits, exponent = value.as_tuple()
     scale = max(0, -int(exponent))
-    return _form(
-        f"CAST('{value}' AS Nullable(Decimal({max(len(digits), scale + 1, 20)}, {scale})))"
+    return fill(
+        "CAST(__text AS Nullable(Decimal(__precision, __scale)))",
+        _CLICKHOUSE,
+        text=exp.Literal.string(str(value)),
+        precision=max(len(digits), scale + 1, 20),
+        scale=scale,
     )
 
 
 def _integer(value: int) -> exp.Expr:
-    return _form(f"CAST({value} AS Nullable(Int32))")
+    return fill("CAST(__value AS Nullable(Int32))", _CLICKHOUSE, value=value)
 
 
 def _boolean(value: bool) -> exp.Expr:
@@ -322,12 +340,7 @@ def _boolean(value: bool) -> exp.Expr:
 def _null(returns: str) -> exp.Expr:
     if returns == "time":
         return clocks.held_null()
-    types = {
-        "timestamp": "Nullable(DateTime64(6, 'UTC'))", "date": "Nullable(Date32)",
-        "float": "Nullable(Float64)", "numeric": "Nullable(Decimal(20, 0))",
-        "integer": "Nullable(Int32)", "boolean": "Nullable(Bool)",
-    }  # fmt: skip
-    return _form(f"CAST(NULL AS {types[returns]})")
+    return _form(_NULLS[returns])
 
 
 # --- PostgreSQL's rules ---------------------------------------------------------------------------
@@ -709,17 +722,19 @@ def held(node: exp.Expr, dialect: str) -> exp.Expr | None:
     return _answer(function, read)
 
 
-def folded(sql: str, tree: exp.Expr | None) -> exp.Expr | None:
-    """``tree`` (the parse of ``sql``, or None for it not yet parsed) with each call :func:`held`
+def folded(sql: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``sql`` its text) with each call :func:`held`
     answers in its ClickHouse form, read before any step reads an instant of it (zoned_instants
     writes date_trunc's ClickHouse form, which reads its value by ClickHouse's calendar); ``tree``
     as it was where no call is read. Each form is ClickHouse's SQL already (zoned_instants.WRITTEN),
     as a zoned form is."""
     from provisa.transpiler import zoned_instants  # it reads this package's families
 
-    if re.search(_MENTIONS, sql, re.IGNORECASE) is None:
+    if (
+        re.search(_MENTIONS, sql, re.IGNORECASE) is None
+    ):  # REQ-913: walk-test, decides only the walk
         return tree
-    parsed = tree if tree is not None else sqlglot.parse_one(sql, read="postgres")
+    parsed = tree
     wrote = False
     from provisa.transpiler.function_macros import RowRefused
 

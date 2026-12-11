@@ -19,6 +19,8 @@ from types import SimpleNamespace
 import pyarrow as pa
 import pytest
 
+from tests.bound_statements import authored
+
 # -- a DB-API cursor and a pool that record what the stream did ----------------------------------
 
 
@@ -96,7 +98,7 @@ def test_a_single_statement_driver_reads_a_batch_at_a_time_and_gives_the_connect
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         return stream.column_names, await _read_all(stream, 2)
 
     columns, rows = asyncio.run(run())
@@ -121,7 +123,7 @@ def test_a_single_statement_stream_closed_early_cancels_and_discards(path):
     driver = _single_statement(getattr(importlib.import_module(module), name), cursor)
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         await stream.fetch(1)
         await stream.close()
 
@@ -158,7 +160,7 @@ def test_exasol_reads_its_statement_a_batch_at_a_time_and_aborts_one_closed_earl
     driver._pool = pool  # pyright: ignore[reportAttributeAccessIssue]  # a recording stand-in
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         first = await stream.fetch(2)
         await stream.close()
         return stream.column_names, first
@@ -185,7 +187,7 @@ def test_a_sqlalchemy_source_streams_through_stream_results():
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t ORDER BY id")
+        stream = await driver.open_stream(authored("SELECT id FROM t ORDER BY id"))
         batches = []
         while batch := await stream.fetch(2):
             batches.append(batch)
@@ -209,7 +211,7 @@ def test_a_sqlalchemy_stream_closed_early_invalidates_its_connection():
     event.listen(driver._engine, "invalidate", lambda *a: invalidated.append(1))
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         await stream.fetch(1)
         await stream.close()
         await stream.close()  # idempotent
@@ -229,11 +231,11 @@ def test_duckdb_streams_a_batch_at_a_time_and_interrupts_one_closed_early():
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT range AS id FROM range(5)")
+        stream = await driver.open_stream(authored("SELECT range AS id FROM range(5)"))
         batches = []
         while batch := await stream.fetch(2):
             batches.append(batch)
-        early = await driver.open_stream("SELECT range AS id FROM range(1000)")
+        early = await driver.open_stream(authored("SELECT range AS id FROM range(1000)"))
         first = await early.fetch(3)
         await early.close()
         return stream.column_names, batches, first
@@ -264,7 +266,7 @@ def test_snowflake_streams_its_cursor_and_aborts_one_closed_early():
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         first = await stream.fetch(2)
         await stream.close()
         return first
@@ -293,11 +295,11 @@ def test_bigquery_reads_its_job_a_page_at_a_time_and_cancels_one_closed_early():
     cancelled: list[int] = []
     job = SimpleNamespace(result=lambda: _Result(), cancel=lambda: cancelled.append(1))
     driver = BigQueryDriver()
-    driver._client = SimpleNamespace(query=lambda sql: job)
+    driver._client = SimpleNamespace(query=lambda sql, job_config=None: job)
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         first = await stream.fetch(2)
         await stream.close()
         return stream.column_names, first
@@ -355,7 +357,7 @@ def test_clickhouse_reads_arrow_batches_as_asked_and_kills_one_closed_early(monk
     assert driver.supports_streaming
 
     async def run():
-        stream = await driver.open_stream("SELECT id FROM t")
+        stream = await driver.open_stream(authored("SELECT id FROM t"))
         first = await stream.fetch(3)
         await stream.close()
         return stream.column_names, first

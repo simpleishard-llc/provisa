@@ -94,16 +94,15 @@ def form_of(side: exp.Expr) -> str:
 
 
 @functools.lru_cache(maxsize=8192)
-def registered_form(template: str) -> str:
-    """A registered relationship's side, written with ``{alias}`` for its table, as
-    :func:`form_of` writes a statement's.
+def registered_form(side: exp.Expr) -> str:
+    """A registered relationship's side, a tree whose columns name their table by the alias hole
+    (``sql_types.hole_column``), as :func:`form_of` writes a statement's.
 
-    Kept by its text: the form is that text's alone, so a relationship saved with another side is
-    another text and its own form, and none can be served stale. Every statement's guard asks
-    for every registered relationship's (``sql_validator.computed_joins``), each a parse."""
-    import sqlglot
-
-    return form_of(sqlglot.parse_one(template.replace("{alias}", _ANY), read="postgres"))
+    Kept by the side's tree (equal trees hash alike): the form is that tree's alone, so a
+    relationship saved with another side is another tree and its own form, and none can be served
+    stale. Every statement's guard asks for every registered relationship's
+    (``sql_validator.computed_joins``)."""
+    return form_of(side)
 
 
 @dataclass(frozen=True)
@@ -785,6 +784,12 @@ def _orders_a_window(column: exp.Column, select: exp.Expr) -> bool:
     return False
 
 
+def _yields_no_row(query: exp.Expr) -> bool:
+    """Whether ``query`` is a SELECT whose WHERE is FALSE: no row of what it reads comes out."""
+    where = query.args.get("where") if isinstance(query, exp.Select) else None
+    return where is not None and isinstance(where.this, exp.Boolean) and where.this.this is False
+
+
 def _is_filter(query: exp.Expr) -> bool:
     """Whether ``query`` is the subquery of an IN / NOT IN / EXISTS / NOT EXISTS: one that
     decides which rows of the statement around it appear, and gives it none of its own."""
@@ -817,6 +822,17 @@ def _derived_side(scope: Scope, column: exp.Column) -> str | None:
             return None if isinstance(source, exp.Table) else column.sql(dialect="postgres")
         at = at.parent
     return None
+
+
+def _cast_column(side: exp.Expr) -> exp.Expr:
+    """``side``, or the column it casts: a join of two columns whose types are not implicitly
+    coercible casts each side (sql_rewrite.join_equality, REQ-1586), and that equality is the
+    relationship's own. Only a plain CAST of a plain column; anything else is ``side`` as it is."""
+    if type(side) is exp.Cast:
+        inner = side.this.unnest()
+        if isinstance(inner, exp.Column):
+            return inner
+    return side
 
 
 def _conjuncts(condition: exp.Expr | None) -> list[exp.Expr]:
@@ -876,6 +892,15 @@ def _unrelated_in(
         if _is_filter(scope.expression):
             for instance in resolver.choices(scope).reach:
                 filter_of.setdefault(instance, id(scope))
+    # REQ-603 (amended 2026-12-07): an instance read where no row comes out -- a query whose
+    # WHERE is FALSE, as a Cypher walk no relationship reaches reads its far end -- gives the
+    # statement none of its rows, so it is matched with nothing and combined with nothing.
+    unread = {
+        instance
+        for scope in scopes
+        if _yields_no_row(scope.expression)
+        for instance in resolver.choices(scope).reach
+    }
     by_query = {id(s.expression): s for s in scopes}
     edges: set[frozenset[int]] = set()  # registered pairings, by instance pair
     # Each set of instances combined, by the choice of union branches it may be (_Choice).
@@ -888,7 +913,7 @@ def _unrelated_in(
             found.append(item)
 
     def exempt(instance: int) -> bool:
-        return exempt_table(table_of[instance])
+        return instance in unread or exempt_table(table_of[instance])
 
     def pair(
         left: set[_Base],
@@ -977,6 +1002,19 @@ def _unrelated_in(
             edges.update(frozenset({a, b}) for a in held for b in held if a < b)
         elif len(held) >= 2:
             refuse(Unrelated(tables[0], tables[-1], NOT_EQUALITY))
+
+    def columns_paired(scope: Scope, condition: exp.Expr, left: exp.Expr, right: exp.Expr) -> bool:
+        """Whether ``condition`` equates two columns, ``left`` and ``right``, which pair() then
+        judges."""
+        if not (isinstance(left, exp.Column) and isinstance(right, exp.Column)):
+            return False
+        left_bases = resolver.resolve(scope, left)
+        right_bases = resolver.resolve(scope, right)
+        if not (left_bases and right_bases):
+            return False
+        sides = (_derived_side(scope, left), _derived_side(scope, right))
+        pair(left_bases, right_bases, condition if sides != (None, None) else None, sides)
+        return True
 
     for scope in scopes:
         own = resolver.choices(scope)
@@ -1109,21 +1147,8 @@ def _unrelated_in(
                 continue
             if isinstance(condition, exp.EQ):
                 left_side, right_side = condition.left.unnest(), condition.right.unnest()
-                if isinstance(left_side, exp.Column) and isinstance(right_side, exp.Column):
-                    left_bases = resolver.resolve(scope, left_side)
-                    right_bases = resolver.resolve(scope, right_side)
-                    if left_bases and right_bases:
-                        sides = (
-                            _derived_side(scope, left_side),
-                            _derived_side(scope, right_side),
-                        )
-                        pair(
-                            left_bases,
-                            right_bases,
-                            condition if sides != (None, None) else None,
-                            sides,
-                        )
-                        continue
+                if columns_paired(scope, condition, left_side, right_side):
+                    continue
                 # A registered relationship's own condition, where one side of it is computed.
                 left_one = one_instance(left_side)
                 right_one = one_instance(right_side)
@@ -1137,6 +1162,10 @@ def _unrelated_in(
                     if key in computed:
                         edges.add(frozenset({left_one, right_one}))
                         continue
+                # Two columns, a side cast as a join of mismatched types casts it (REQ-1586).
+                left_column, right_column = _cast_column(left_side), _cast_column(right_side)
+                if columns_paired(scope, condition, left_column, right_column):
+                    continue
             # Judged within each choice of union branch: a condition on a union's output touches
             # one instance per branch, and the branches are alternatives, never matched together.
             beyond = touching - reach

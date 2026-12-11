@@ -450,7 +450,8 @@ async def column_field_refusal(pool, input, columns: list) -> "MutationResult | 
                 select(sources.c.gql_naming_convention).where(sources.c.id == input.source_id)
             )
         ).scalar()
-    convention = table_conv or source_conv or None  # None: the deployment's (naming.configure)
+    # None: the org's (its naming settings, REQ-1327)
+    convention = table_conv or source_conv or None
     by_alias: dict[str, list[str]] = {}
     by_field: dict[str, list[str]] = {}
     for column in columns:
@@ -491,10 +492,17 @@ def land_transform_view(input) -> None:  # REQ-2131
     by Provisa when the view is built, through the build every materialized view has (read its
     inputs, call the function in batches, store the result), refreshed as its freshness declares,
     and read by the engine as a stored table. ``input`` is a registration or an edit."""
-    from provisa.api.app import state
-    from provisa.codesource.columns_fold import called
+    import sqlglot
 
-    if input.view_sql and called(input.view_sql, getattr(state, "column_transforms", None) or {}):
+    from provisa.api.app import state
+    from provisa.codesource.columns_fold import called, mentions
+
+    transforms = getattr(state, "column_transforms", None) or {}
+    if not input.view_sql or not mentions(input.view_sql, transforms):
+        return
+    # REQ-913: admin-rule -- the view's definition as its administrator submits it, read once here.
+    tree = sqlglot.parse_one(input.view_sql, read="postgres")
+    if called(tree, transforms):
         input.materialize = True
 
 
@@ -649,6 +657,7 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     from provisa.api.admin.types import MutationResult
     from provisa.core.ir_types import base_type
     from provisa.core.native_types import natively_nested
+    from provisa.core.nested_columns import NativelyNestedRefused, settle_natively_nested
     from provisa.core.repositories.table import stored_column_types
 
     if input.query_template:
@@ -689,24 +698,12 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
                 c.native_type = listed.native_type
                 c.native_platform = listed.native_platform
             continue
-        if (c.data_type or "").lower() != "json":
+        try:
+            settle_natively_nested(c, listed)
+        except NativelyNestedRefused as refused:
             return MutationResult(
-                success=False,
-                message=(
-                    f"Cannot register: column {c.name} is natively {listed.native_type} at its "
-                    f"source, so its type is json, not {c.data_type}."
-                ),
-                code="schema.column_natively_nested",
-                params={
-                    "column": c.name,
-                    "native_type": listed.native_type,
-                    "type": str(c.data_type),
-                },
+                success=False, message=str(refused), code=refused.code, params=refused.params
             )
-        c.array_depth = listed.array_depth
-        c.element_type = listed.element_type
-        c.native_type = listed.native_type
-        c.native_platform = listed.native_platform
     return None
 
 

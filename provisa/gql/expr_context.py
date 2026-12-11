@@ -365,7 +365,9 @@ class TranslatorExprContext:
         steps = self._t._path_steps.get(self._t._varlen_rel_vars.get(name, ""))
         if steps is not None:
             return exp.Cast(
-                this=exp.Array(expressions=self._t._step_edge_objects(steps[1])),
+                this=exp.Array(
+                    value_constructor=False, expressions=self._t._step_edge_objects(steps[1])
+                ),
                 to=exp.DataType.build("JSON[]", dialect="postgres"),
             )
         # A CALL-subquery return var is qualified with its CROSS JOIN LATERAL alias; otherwise a bare
@@ -802,10 +804,10 @@ class TranslatorExprContext:
                 ),
             )
         )
-        rows = exp.select(proj).from_(exp.alias_(exp.Subquery(this=items), alias))
+        rows = exp.select(proj).from_(exp.alias_(exp.Subquery(this=items), alias, table=True))
         if pred is not None:
             rows = rows.where(pred)
-        rows = rows.order_by(exp.column("_o", table=alias))
+        rows = rows.order_by(exp.Ordered(this=exp.column("_o", table=alias), nulls_first=False))
         return _anon("ARRAY", rows)
 
     def is_bound(self, name: str) -> bool:
@@ -953,7 +955,9 @@ class TranslatorExprContext:
                 raise CypherTranslateError("GROUP_CONCAT(DISTINCT ...) is not supported")
             text = exp.Cast(this=args[0], to=exp.DataType.build("VARCHAR"))
             return exp.GroupConcat(
-                this=exp.Order(this=text, expressions=[exp.Ordered(this=text.copy())]),
+                this=exp.Order(
+                    this=text, expressions=[exp.Ordered(this=text.copy(), nulls_first=False)]
+                ),
                 separator=args[1],
             )
         # Build the raw call; Cypher→engine renames/casts are applied once, post-lowering, by the same
@@ -985,8 +989,10 @@ class TranslatorExprContext:
         identity, value = found
         if fn == "count":
             if identity is None:
-                return exp.Count(this=exp.Star())
-            return exp.Count(this=exp.Distinct(expressions=[identity]) if distinct else identity)
+                return exp.Count(big_int=True, this=exp.Star())
+            return exp.Count(
+                big_int=True, this=exp.Distinct(expressions=[identity]) if distinct else identity
+            )
         if value is None:
             return None
         if identity is not None:
@@ -1087,10 +1093,12 @@ class TranslatorExprContext:
             if held is not None:
                 return held
             if nm is not None:
-                return exp.Array(expressions=[exp.Literal.string(nm.label)])
+                return exp.Array(
+                    value_constructor=False, expressions=[exp.Literal.string(nm.label)]
+                )
             # A node matched with no label: the label of the table its row is from.
             if var in t._domain_nodes:
-                return exp.Array(expressions=[_col("__label", var)])
+                return exp.Array(value_constructor=False, expressions=[_col("__label", var)])
             if var in t._all_rels_node_vars:
                 # An end of a read of every relationship: the label its JSON names, none where it
                 # names none (a session node with no label).
@@ -1104,11 +1112,12 @@ class TranslatorExprContext:
                         exp.If(
                             this=unlabelled,
                             true=exp.Cast(
-                                this=exp.Array(expressions=[]), to=exp.DataType.build("TEXT[]")
+                                this=exp.Array(value_constructor=False, expressions=[]),
+                                to=exp.DataType.build("TEXT[]"),
                             ),
                         )
                     ],
-                    default=exp.Array(expressions=[label]),
+                    default=exp.Array(value_constructor=False, expressions=[label]),
                 )
             return None
         if name == "keys":
@@ -1126,14 +1135,20 @@ class TranslatorExprContext:
                         # are those it holds set.
                         return self._set_keys(self._held_properties(var))
                     return exp.Array(
-                        expressions=[exp.Literal.string(k) for k in sorted(via_bound[1].attributes)]
+                        value_constructor=False,
+                        expressions=[
+                            exp.Literal.string(k) for k in sorted(via_bound[1].attributes)
+                        ],
                     )
                 return None
             if self._in_session(nm.catalog_name):
                 # REQ-2176: a session node's columns are its label's: the keys are those it holds
                 # set (a property removed, or another node's, is none of its).
                 return self._set_keys(self._held_properties(var))
-            return exp.Array(expressions=[exp.Literal.string(k) for k in sorted(nm.properties)])
+            return exp.Array(
+                value_constructor=False,
+                expressions=[exp.Literal.string(k) for k in sorted(nm.properties)],
+            )
         if name == "type":
             if var in t._all_rels_rel_vars:
                 # A read of every relationship: the type its row's edge names.
@@ -1180,7 +1195,8 @@ class TranslatorExprContext:
             to=exp.DataType.build("ARRAY<TEXT>"),
         )
         one = exp.Array(
-            expressions=[_anon("JSON_EXTRACT_SCALAR", checked, exp.Literal.string("$.label"))]
+            value_constructor=False,
+            expressions=[_anon("JSON_EXTRACT_SCALAR", checked, exp.Literal.string("$.label"))],
         )
         return exp.Case(
             ifs=[exp.If(this=exp.Is(this=element, expression=exp.Null()), true=exp.Null())],
@@ -1230,7 +1246,8 @@ class TranslatorExprContext:
         """The keys of a properties JSON object whose values are set (not null)."""
         key = exp.to_identifier("_k")
         path = exp.DPipe(
-            this=exp.DPipe(this=exp.Literal.string('$."'), expression=exp.column("_k")),
+            safe=True,
+            this=exp.DPipe(safe=True, this=exp.Literal.string('$."'), expression=exp.column("_k")),
             expression=exp.Literal.string('"'),
         )
         # Set: a value of any kind but null (each property keeps its type, a list one included,
@@ -1401,9 +1418,10 @@ class TranslatorExprContext:
                 to=exp.DataType.build("VARCHAR[]", dialect="postgres"),
             )
             own = exp.Array(
+                value_constructor=False,
                 expressions=[
                     _anon("JSON_EXTRACT_SCALAR", exp.column(var), exp.Literal.string("$.label"))
-                ]
+                ],
             )
             return exp.Coalesce(this=named, expressions=[own])
         alias, nm = info
@@ -1440,7 +1458,9 @@ class TranslatorExprContext:
             wanted = [self._t._lm.canonical_label(label) for label in labels]
             return exp.ArrayContainsAll(
                 this=held,
-                expression=exp.Array(expressions=[exp.Literal.string(w) for w in wanted]),
+                expression=exp.Array(
+                    value_constructor=False, expressions=[exp.Literal.string(w) for w in wanted]
+                ),
             )
         if nm is None:
             # A node of no one table: its domain's name holds of every row; any other label holds
@@ -1475,7 +1495,7 @@ class TranslatorExprContext:
             sub = exp.Subquery(
                 this=inner_select, alias=exp.TableAlias(this=exp.to_identifier("_cnt_sub"))
             )
-            counted = exp.select(exp.Count(this=exp.Star())).from_(sub)
+            counted = exp.select(exp.Count(big_int=True, this=exp.Star())).from_(sub)
             return exp.Subquery(this=counted)
         return _anon("ARRAY", inner_select)  # COLLECT
 
@@ -1614,7 +1634,11 @@ class TranslatorExprContext:
         for key, value in node.literal_entries:
             keys.append(exp.Literal.string(key))
             vals.append(_anon("to_json", ExprLowering(self).lower(value)))
-        return _anon("MAP", exp.Array(expressions=keys), exp.Array(expressions=vals))
+        return _anon(
+            "MAP",
+            exp.Array(value_constructor=False, expressions=keys),
+            exp.Array(value_constructor=False, expressions=vals),
+        )
 
     def resolve_pattern_comprehension(self, node: PatternComprehension) -> exp.Expression:
         # [ (src)-[:REL]->(tgt) WHERE p | proj ] → a correlated ARRAY subquery over the target table,
@@ -1637,7 +1661,7 @@ class TranslatorExprContext:
                 for ty in node.pattern.rels[0].types
             ]
             lowered = [self.resolve_pattern_comprehension(arm) for arm in arms]
-            return exp.ArrayConcat(this=lowered[0], expressions=lowered[1:])
+            return exp.ArrayConcat(null_propagation=False, this=lowered[0], expressions=lowered[1:])
         hop = _comprehension_hop(node.pattern)
         if hop is None:
             return self._comprehension_as_collect(node)
@@ -1673,7 +1697,9 @@ class TranslatorExprContext:
                 f"unresolved target node in pattern comprehension: {src_var}-[{rel_type or ''}]->{tgt_var}"
             )
         named = t._resolve_node_type([tgt_label])[0] if tgt_label else None
-        if not t._lm.end_reads(rel.target_label, named):
+        # REQ-2376: a hop of no type is a wildcard; its end reaches only the filter's selection.
+        reads = t._lm.end_reads if rel_type else t._lm.free_end_reads
+        if not reads(rel.target_label, named):
             # REQ-2135: an end no label names is no parameterized table; the embedded statement
             # reads what such an end may be.
             return self._comprehension_as_collect(node)

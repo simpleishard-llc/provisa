@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, Stack, Text } from "@mantine/core";
 import { Select } from "../Select";
 import { fetchSecurity, setSecurity, type SecurityState } from "../../api/security";
@@ -22,7 +23,7 @@ export function SecurityTab() {
   const [s, setS] = useState<SecurityState | null>(null);
   const [mode, setMode] = useState("standard");
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
 
   const load = () =>
@@ -41,11 +42,13 @@ export function SecurityTab() {
 
   const save = async () => {
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     try {
       const res = await setSecurity({ mode });
-      setMsg(res.restart_required ? t("securityTab.savedRestartRequired") : t("securityTab.saved"));
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("securityTab.savedRestartRequired"));
+      else notifySuccess(t("securityTab.saved"));
       load();
     } catch (e) {
       setError(String(e));
@@ -99,7 +102,7 @@ export function SecurityTab() {
       </Alert>
 
       <FormFooter onSave={save} saving={saving} saveProps={{ "data-testid": "security-save" }}>
-        {msg && <Text c="green">{msg}</Text>}
+        {restartMsg && <Text c="orange">{restartMsg}</Text>}
         {error && <Text c="red">{error}</Text>}
       </FormFooter>
     </Stack>

@@ -2,7 +2,7 @@
 
 ## Visão geral {: #overview }
 
-O Provisa é uma plataforma de virtualização de dados orientada por configuração: federação, métricas, ontologia e governança a partir de um único modelo, para pequenas equipes e grandes empresas. Ele fornece uma API unificada sobre fontes de dados heterogêneas com governança, segurança e otimização de desempenho. Clientes consultam via SQL, GraphQL ou Cypher; as três recebem a mesma governança.
+O Provisa é um plano de controle de dados: um compilador e um runtime que transformam as fontes, os motores e as ferramentas que você já tem em um data fabric governado e neutro em relação a fornecedores, on-premises, na nuvem ou abrangendo ambos sob um único modelo. Federação, métricas, ontologia e governança a partir de um único modelo, para pequenas equipes e grandes empresas. Ele fornece uma API unificada sobre fontes de dados heterogêneas com governança, segurança e otimização de desempenho. Clientes consultam via SQL, GraphQL ou Cypher; as três recebem a mesma governança.
 
 O modelo é o único lugar onde se acrescenta significado. Para ampliá-lo, você registra novas fontes de dados ou agregados na camada de virtualização de dados. Isso mantém uma separação limpa, porque nada pode acrescentar semântica fora da plataforma, e é isso que torna possível uma governança de dados de verdade. Quem impõe é o compilador: o catálogo de relacionamentos aprovados é a fonte da verdade, seja qual for a linguagem de consulta.
 
@@ -284,17 +284,19 @@ Você vê o SQL semântico de qualquer leitura GraphQL no painel Provisa da pág
 
 | Caminho | Transporte | Via | Quando usado |
 | ------ | ----------- | ----- | ----------- |
-| REST | cliente do motor de federação (HTTP :8080) | Consulta direta | Padrão, sempre disponível |
-| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Proxy Zaychik → JDBC | Quando o Zaychik está rodando |
+| REST | cliente do motor de federação (HTTP :8080) | Instrução direta | Provisionamento de catálogo e escritas |
+| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Proxy Zaychik → protocolo de cliente do Trino | Toda leitura |
 | CTAS | cliente do motor de federação (HTTP :8080) | Escrita direta, Iceberg para S3 | Redirecionamento Parquet/ORC |
 
 ### Proxy Zaychik Arrow Flight SQL {: #zaychik-arrow-flight-sql-proxy }
 
-O motor de federação não suporta nativamente o protocolo Arrow Flight SQL. O [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) é um proxy Java que implementa a interface gRPC Arrow Flight SQL, traduz requisições para consultas JDBC, e faz streaming dos resultados de volta como record batches Arrow.
+O motor de federação não suporta nativamente o protocolo Arrow Flight SQL. O [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) é um proxy Java que implementa a interface gRPC Arrow Flight SQL. A imagem do Provisa o modifica para executar cada instrução pelo protocolo de cliente do Trino e fazer streaming dos resultados de volta como record batches Arrow.
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
+
+O Trino entrega os resultados apenas como JSON, paginado ou em spool. O Zaychik os converte em Arrow uma vez, em Java, de modo que nenhum Python toca nas linhas; essa decodificação é o custo restante de uma leitura do Trino. Toda leitura do Trino no Provisa, de linhas ou Arrow, passa por este caminho.
 
 O servidor Flight do Provisa (porta 8815) se conecta ao Zaychik como um cliente ADBC, de modo que o Arrow trafega de ponta a ponta e os resultados nunca são materializados.
 
@@ -623,7 +625,7 @@ O campo de fornecedor aceita qualquer fornecedor compatível com `aisuite` (`ant
 
 **Registro de modelos vetoriais.** Uma lista de modelos de embedding (campos: `id`, `provider`, `dimensions`, opcionais `api_key_env` e `base_url`, flag `enabled`). Substituição de lista completa: toda entrada deve ter `id`, `provider`, e `dimensions`, ou a escrita é rejeitada com `400`.
 
-**Chaves de API.** A chave de API de LLM de cada fornecedor é guardada criptografada via `provisa.core.org_secrets` (veja abaixo). A resposta do `GET` só diz se há chave para cada fornecedor e nunca devolve o valor. Enviar uma string vazia para um fornecedor apaga a chave dele, e as chamadas de LLM para esse fornecedor voltam a usar a credencial da variável de ambiente do deployment.
+**Chaves de API.** A chave de API de LLM de cada fornecedor é guardada criptografada via `provisa.core.org_secrets` (veja abaixo). A resposta do `GET` só diz se há chave para cada fornecedor e nunca devolve o valor. Enviar uma string vazia para um fornecedor apaga a chave dele. Em uma instalação de uma organização, as chamadas a esse fornecedor passam então a usar a variável de ambiente do deployment. Em um servidor de várias organizações o fornecedor fica sem chave, e as suas chamadas são recusadas. Veja [De onde vem uma chave de IA](secrets.md#where-an-ai-key-comes-from).
 
 ## Segredos Criptografados por Organização {: #per-org-encrypted-secrets }
 
@@ -727,7 +729,21 @@ Toda tabela registrada recebe um campo raiz auto-gerado `{table}_aggregate` (`co
 
 ## Funções Herdadas {: #inherited-roles }
 
-Uma função nomeia no máximo um pai através de `parent_role_id`. Na construção em tempo de execução, `security/inheritance.py` percorre a cadeia de cada função do filho para cima e a incorpora às próprias cópias dos dados carregados da construção, de modo que toda busca posterior permanece indexada pelo id da função atuante. Capacidades e acesso a domínio são a união da cadeia. O `visible_to` de uma coluna, cada entrada da sua lista de máscaras, e o `visible_to` de uma métrica, função ou webhook valem para uma função quando a nomeiam ou nomeiam um ancestral. As permissões de escrita de uma tabela se resolvem por operação do mesmo modo: uma função sem permissão para uma operação assume a do ancestral mais próximo, a sua própria primeiro. O RLS se resolve por tabela com a filha tendo precedência: a função mais próxima na cadeia que tem uma regra para a tabela — sua própria regra de tabela antes da sua regra de domínio — fornece o único predicado que roda; a regra de um ancestral nunca é combinada com ela. Uma função herda o limite de taxa do pai quando não define um próprio. Um pai precisa existir, não pode ser a própria função e não pode fechar um ciclo; uma função da qual outras funções herdam não pode ser excluída até ser reatribuída a outro pai.
+Direitos e concessões se resolvem de formas diferentes em tempo de execução.
+
+Uma função nomeia, em ordem, as funções de que herda em `parents`. Na construção em tempo de execução, `security/inheritance.py` percorre os ancestrais de cada função em profundidade, nessa ordem, cada um uma vez, e os incorpora às próprias cópias dos dados carregados da construção, de modo que toda busca posterior permaneça indexada pelo id da função atuante.
+
+**Direitos.** Uma função tem o que lhe é dado, intersectado com a união do que as suas funções pai têm, para capacidades, domínios e regiões igualmente, por `effective_rights`. As capacidades de uma função padrão se somam às dos seus ancestrais em vez de intersectar.
+
+**Concessões.** O `visible_to` de uma coluna, e o `visible_to` de uma métrica, função ou webhook, vale para uma função filha quando qualquer entrada nomeia essa função filha ou qualquer função ancestral na cadeia da filha. `expand_grants` acrescenta a função filha a toda lista de concessões que nomeia um ancestral. A resolução das entradas de máscara é tratada à parte por `security/masking.resolve`, que percorre a mesma cadeia.
+
+**Filtros de linha.** O RLS se resolve por tabela: a regra própria da função filha (sua regra de tabela antes da sua regra de domínio) AND as regras que as suas funções pai resolvem, combinadas com OR. Uma função pai sem regra representa todas as linhas. As restrições de escrita se resolvem por operação do mesmo modo: suas colunas são unidas e suas condições de linha e de verificação combinadas com OR.
+
+**Propriedades.** Uma propriedade (limite de taxa, `max_rows`, um valor de sessão) vem da própria função ou, senão, do primeiro ancestral que a define, buscado em profundidade na ordem declarada dos pais.
+
+Uma função pai deve existir, ser nomeada uma vez, não ser a própria função e não fechar um ciclo. Uma função da qual outras funções herdam não pode ser excluída até que todas as funções filhas sejam reatribuídas a outro pai.
+
+As funções padrão são definidas em `core/standard_roles.yaml`, escritas em todo esquema de modelo a cada `init_schema` (`db.assert_standard_roles`) e recusadas pelas superfícies de administração e pelo carregador de configuração. Cada uma é um único trabalho: `viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin` e `platform_admin`. Uma requisição age com as funções que nomeia, cada uma verificada como atribuída no ambiente que a atende; várias funções agem como uma única meta-função, a união dos seus direitos (`security/meta_role.py`). Como funções e atribuições são linhas no esquema de cada ambiente, o que uma pessoa pode fazer em um ambiente vem apenas do que está atribuído ali, e nenhum ambiente substitui um direito. A função de sandbox que um visitante de "Try it Out" tem é uma união de funções padrão; o visitante lê as colunas de uma demo copiada pelas concessões que nomeiam `viewer` ou `data_steward`, que o sandbox herda.
 
 ## Hook de Aprovação ABAC {: #abac-approval-hook }
 
@@ -775,7 +791,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 O cache de respostas é por adesão a cada requisição: GraphQL usa a diretiva `@cached(ttl: Int)`, SQL e Cypher o comentário `cache`/`cache_ttl`, gRPC os metadados de chamada `x-provisa-cache` / `x-provisa-cache-ttl`. A dica vale em todo transporte que carrega a linguagem (Cypher sobre HTTP, Bolt e Arrow Flight; GraphQL sobre HTTP e Arrow Flight). Uma requisição sem dica nunca lê nem grava o cache, e nenhuma forma lê dados mais recentes do que as configurações de fonte e tabela do operador permitem. Veja [Cache](configuration.md#per-request-opt-in).
 
-## Permissões de escrita e presets em mutações {: #write-grants-and-presets-in-mutations }
+## Restrições de escrita e presets em mutações {: #write-restrictions-and-presets-in-mutations }
 
 Os `write_grants` de uma tabela indicam, por função e operação, quais colunas uma escrita pode nomear, quais linhas pode tocar e quais valores a própria permissão define. `compiler/write_admission.py` admite cada escrita na etapa de governança, de modo que GraphQL, SQL, Cypher e as demais superfícies recebem a mesma resposta: o direito `write`, a permissão da função para a operação, as colunas, os presets adicionados à instrução, o predicado `rows` combinado com AND no `WHERE` e o `check` avaliado sobre as novas linhas antes de qualquer coisa chegar a uma fonte. Os presets vêm de uma variável de sessão, de um literal ou do momento da escrita. A instrução não pode fornecer uma coluna com preset, então os presets não estão no tipo de entrada de mutação GraphQL gerado.
 

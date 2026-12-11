@@ -127,7 +127,9 @@ class _Tier:
         return int(route["pid"])
 
     def directory(self, demo: str) -> Path:
-        version = (self.bundles / demo / "ready").read_text().strip()
+        import json
+
+        version = json.loads((self.bundles / "demo-image.json").read_text())["demos"][demo]
         return self.bundles / demo / version
 
     def failed(self, why: str) -> AssertionError:
@@ -207,7 +209,7 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
         for demo in (_WALKED, _OTHER):
             print(registry.push(_bundle(demo, work / f"built-{demo}")))
         bundles = work / "data" / "demo-bundles"
-        synced = registry.sync(f"{_WALKED},{_OTHER}", bundles)
+        synced = registry.start_stores(f"{_WALKED},{_OTHER}", bundles)
         print(synced.stdout, synced.stderr)
         assert synced.returncode == 0, (synced.stdout, synced.stderr)
         config = work / "config.yaml"
@@ -233,7 +235,6 @@ def tier(tmp_path_factory, monkeypatch) -> Iterator[_Tier]:
                 # the second is prepared while the first's sandboxes open.
                 "PROVISA_DEMO_BUNDLES": f"{_WALKED},{_OTHER}",
                 "PROVISA_SANDBOX_TEMPLATE_BUILDS_AT_ONCE": "1",
-                "PROVISA_DEMO_REGISTRY": registry.url,
                 "PROVISA_DATA_DIR": str(work / "data"),
                 "PROVISA_LOGS_ALLOWED_ROOTS": str(bundles),
                 "PROVISA_SANDBOX_PORTS": f"{first}-{first + _PROCESSES - 1}",
@@ -314,6 +315,10 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
             }
             assert len(set(pids.values())) == 4, pids
             assert tier.pid(_template(_OTHER)) == other_template, "its preparation was restarted"
+            # REQ-2006 (amended 2026-12-08): each child's start, process start to /live, with
+            # the others running; none runs the deployment boot, so none waits on another's.
+            starts = {org: tier.routes()[org]["start_s"] for org in pids}
+            print(f"child start times (s), {len(pids)} children running: {json.dumps(starts)}")
             rss["sandbox idle"] = {org: _rss_mb(pids[org]) for org in sandboxes}
             breakdown["sandbox idle"] = memory_breakdown(pids[sandboxes[0]])
             print(f"{_OTHER}'s template was {during} once both sandboxes were open; pids {pids}")
@@ -349,6 +354,8 @@ def test_each_sandbox_and_template_runs_in_its_own_process_and_a_visitor_walks_t
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(rss, indent=2))
     (out.parent / "supervised-memory.json").write_text(json.dumps(breakdown, indent=2))
+    (out.parent / "supervised-start-times.json").write_text(json.dumps(starts, indent=2))
+    assert all(isinstance(s, float) and s > 0 for s in starts.values()), starts
     # The sandbox VM's budget per process (tests/integration/sandbox_rss.py): an idle or toured
     # process under CHILD_RSS_BUDGET_MB, a template's landing under LANDING_RSS_BUDGET_MB.
     over = {

@@ -128,6 +128,10 @@ class _Inline:
     """A view held only as SQL, read through by the views that name it."""
 
     def __init__(self, view_id: str, sql: str) -> None:
+        from provisa.compiler.view_expand import parsed_view
+
         self.id = view_id
         self.sql = sql
+        # REQ-913: its definition as a tree, the form a view's readers read (MVDefinition.tree).
+        self.tree = parsed_view(sql)
         self.source_tables: list[str] = []

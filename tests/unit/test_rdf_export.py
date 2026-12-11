@@ -11,15 +11,18 @@
 """The bulk RDF export (REQ-2165): a role that reads Customer with email masked exports class
 Customer as Turtle; the file declares Customer an owl:Class with its properties' domains and
 ranges, holds every instance the role reads with each email masked, and an export at the same
-as_recorded yields the same triples. Each CONSTRUCT query is compiled as /data/sparql compiles it,
+as_recorded yields the same triples. A property has one rdfs:domain: its class, or the
+owl:unionOf of its classes when several have it, and one rdfs:range: its range, or the union of
+its ranges when it has several (REQ-2163, amended 2026-12-07). Each CONSTRUCT query is compiled as /data/sparql compiles it,
 governed (masks applied) and run on DuckDB; the route's own wiring is run with its pipeline seam
 (answer_rows) answered by that model."""
 
-# Requirements: REQ-2165
+# Requirements: REQ-2163, REQ-2165
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 from types import SimpleNamespace
 
@@ -27,15 +30,18 @@ import duckdb
 import httpx
 import pytest
 import sqlglot
-from rdflib import Graph, Literal, URIRef
+from rdflib import BNode, Graph, Literal, URIRef
+from rdflib.collection import Collection
 from starlette.requests import Request
 
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical, make_semantic_sql
-from provisa.compiler.stage2 import apply_governance, build_governance_context
+from provisa.compiler.sql_rewrite import make_semantic_sql
+from tests.sql_text import lower_to_catalog_physical
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
 from provisa.gql.assembler import assemble_rows, take_cut
 from provisa.gql.graph_rewriter import apply_graph_rewrites
 from provisa.gql.label_map import CypherLabelMap
@@ -61,6 +67,7 @@ from provisa.sparql_query.vocabulary import (
     column_iri,
     column_types_of,
     table_class_iri,
+    term_iri,
 )
 
 BASE = "https://data.example.com"
@@ -109,17 +116,26 @@ def _meta(*names: tuple[str, str]) -> list[ColumnMetadata]:
 
 class Model:
     """The analyst's view of customers (email masked) and orders, governed and run on DuckDB as
-    the one pipeline runs a SPARQL statement."""
+    the one pipeline runs a SPARQL statement. ``tables``, ``relationships``, ``column_types`` and
+    ``rows`` (each table's DuckDB DDL and inserts) give another model the same way."""
 
-    def __init__(self) -> None:
-        self.tables = [
+    def __init__(
+        self,
+        tables: list[dict] | None = None,
+        relationships: list[dict] | None = None,
+        column_types: dict | None = None,
+        rows: list[str] | None = None,
+    ) -> None:
+        relationships = RELATIONSHIPS if relationships is None else relationships
+        self.tables = tables or [
             _table(CUSTOMERS, "customers", ["id", "name", "email"]),
             _table(ORDERS, "orders", ["id", "customer_id", "total"]),
         ]
         si = SchemaInput(
             tables=self.tables,
-            relationships=RELATIONSHIPS,
-            column_types={
+            relationships=relationships,
+            column_types=column_types
+            or {
                 CUSTOMERS: _meta(("id", "integer"), ("name", "varchar"), ("email", "varchar")),
                 ORDERS: _meta(("id", "integer"), ("customer_id", "integer"), ("total", "integer")),
             },
@@ -140,7 +156,7 @@ class Model:
             self.ctx,
             self.tables,
             ROLE,
-            RELATIONSHIPS,
+            relationships,
         )
         self.graph = CypherLabelMap.from_schema(
             self.ctx, domain_access=["*"], all_tables=self.tables
@@ -151,6 +167,10 @@ class Model:
         self.con = duckdb.connect()
         self.con.execute("ATTACH ':memory:' AS pg")
         self.con.execute("CREATE SCHEMA pg.public")
+        if rows is not None:
+            for statement in rows:
+                self.con.execute(statement)
+            return
         self.con.execute(
             "CREATE TABLE pg.public.customers (id INTEGER, name VARCHAR, email VARCHAR)"
         )
@@ -168,7 +188,7 @@ class Model:
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, self.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, self.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), self.ctx), graph_vars
+        return make_semantic_sql(sql, self.ctx).sql(dialect="postgres"), graph_vars
 
     def rows_of(self, lowered: tuple[str, dict]) -> list[dict]:
         sql, graph_vars = lowered
@@ -197,7 +217,12 @@ def _instance_plan(model: Model, scope: str, value: str | None):
     """The plan without the ontology queries, which read ontology._axioms (a control-plane table
     this DuckDB model does not hold)."""
     plan = plan_export(model.vocab, model.domains(), scope, value)  # type: ignore[arg-type]
-    return type(plan)([q for q in plan.queries if "/vocab/" in q], plan.declarations)
+    return dataclasses.replace(
+        plan,
+        queries=[q for q in plan.queries if "/vocab/" in q],
+        domain_query=None,
+        range_query=None,
+    )
 
 
 def _customer_export(model: Model) -> Graph:
@@ -227,6 +252,186 @@ def test_every_instance_the_role_reads_is_in_the_file_with_each_email_masked():
     assert not any(email in text for email in EMAILS)
 
 
+LEGAL_ID = term_iri(BASE, "Legal id")
+DOMAIN = URIRef(f"{RDFS}domain")
+
+
+def _ground(model: Model, *tables: str) -> Model:
+    """``model`` with the ``id`` column of each of ``tables`` bound to the Property term
+    "Legal id" (REQ-2163: one IRI shared by every class whose column binds it)."""
+    label = {CUSTOMER: model.vocab.classes[CUSTOMER][0], ORDER: model.vocab.classes[ORDER][0]}
+    grounding = Grounding(property_terms={(label[t], "id"): ("Legal id",) for t in tables})
+    model.vocab = build_vocabulary(
+        model.graph, BASE, column_types_of(model.graph, model.ctx), grounding
+    )
+    return model
+
+
+def _graph_of(model: Model, plan) -> Graph:
+    return Graph().parse(
+        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+
+
+def test_a_term_property_of_two_classes_has_one_domain_the_union_of_both():
+    """REQ-2163 (amended 2026-12-07): several rdfs:domain statements mean their intersection, so
+    a property two classes have states one domain, an owl:unionOf class over both."""
+    model = _ground(Model(), CUSTOMER, ORDER)
+    g = _graph_of(model, _instance_plan(model, "class", CUSTOMER))
+    (union,) = list(g.objects(URIRef(LEGAL_ID), DOMAIN))
+    assert isinstance(union, BNode)
+    assert (union, URIRef(RDF_TYPE), URIRef(f"{OWL}Class")) in g
+    (members,) = list(g.objects(union, URIRef(f"{OWL}unionOf")))
+    assert set(Collection(g, members)) == {URIRef(CUSTOMER), URIRef(ORDER)}
+
+
+def test_a_term_property_of_one_class_has_that_class_as_its_domain():
+    model = _ground(Model(), CUSTOMER)
+    g = _graph_of(model, _instance_plan(model, "class", CUSTOMER))
+    assert list(g.objects(URIRef(LEGAL_ID), DOMAIN)) == [URIRef(CUSTOMER)]
+
+
+def test_the_classes_the_ontology_states_join_the_vocabularys_in_the_one_domain():
+    """The ontology's rdfs:domain rows (ontology._axioms: the Class term of each table whose
+    column binds the term) join the vocabulary's classes in the one union."""
+    model = _ground(Model(), CUSTOMER)
+    party = term_iri(BASE, "Party")
+    plan = dataclasses.replace(
+        _instance_plan(model, "class", CUSTOMER), domain_query="ontology domains"
+    )
+
+    async def run(query: str) -> list[dict]:
+        if query == "ontology domains":
+            return [{"s": {"term": "Legal id"}, "p": {"iri": str(DOMAIN)}, "o": {"term": "Party"}}]
+        return await model.run(query)
+
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    (union,) = list(g.objects(URIRef(LEGAL_ID), DOMAIN))
+    (members,) = list(g.objects(union, URIRef(f"{OWL}unionOf")))
+    assert set(Collection(g, members)) == {URIRef(CUSTOMER), URIRef(party)}
+
+
+def test_a_scoped_export_states_the_whole_domain_and_the_same_document_each_time():
+    """A class-scoped export states the property's classes outside its scope too, and its union
+    is named from the property, so two exports are the same N-Triples."""
+    model = _ground(Model(), CUSTOMER, ORDER)
+    plan = plan_export(model.vocab, model.domains(), "class", CUSTOMER)
+    assert plan.domains[LEGAL_ID] == sorted([CUSTOMER, ORDER])
+    assert not any(p == str(DOMAIN) for _s, p, _o in plan.declarations)
+    assert plan.domain_query is not None and str(DOMAIN) in plan.domain_query
+    assert not any(str(DOMAIN) in q for q in plan.queries)
+    plan = _instance_plan(model, "class", CUSTOMER)
+
+    async def collect() -> bytes:
+        return b"".join([ntriples(b) async for b in batches(plan, model.run, BASE)])
+
+    first, second = asyncio.run(collect()), asyncio.run(collect())
+    assert sorted(first.splitlines()) == sorted(second.splitlines())
+
+
+RANGE = URIRef(f"{RDFS}range")
+AMOUNT = term_iri(BASE, "Amount")
+
+
+def _ground_columns(model: Model, term: str, *columns: tuple[str, str]) -> Model:
+    """``model`` with each (table class, column) of ``columns`` bound to the Property term
+    ``term``."""
+    grounding = Grounding(
+        property_terms={(model.vocab.classes[t][0], c): (term,) for t, c in columns}
+    )
+    model.vocab = build_vocabulary(
+        model.graph, BASE, column_types_of(model.graph, model.ctx), grounding
+    )
+    return model
+
+
+def _union_members(g: Graph, prop: str, predicate: URIRef, kind: str) -> set:
+    """The members of ``prop``'s one ``predicate``, a blank node of type ``kind`` that is their
+    owl:unionOf."""
+    (union,) = list(g.objects(URIRef(prop), predicate))
+    assert isinstance(union, BNode)
+    assert (union, URIRef(RDF_TYPE), URIRef(kind)) in g
+    (members,) = list(g.objects(union, URIRef(f"{OWL}unionOf")))
+    return set(Collection(g, members))
+
+
+def _with_ontology_ranges(model: Model, rows: list[tuple[str, dict]]):
+    """The customer export whose plan's rdfs:range query the ontology answers with ``rows``
+    (each a term's name and its range, as ontology._axioms states it)."""
+    plan = dataclasses.replace(
+        _instance_plan(model, "class", CUSTOMER), range_query="ontology ranges"
+    )
+
+    async def run(query: str) -> list[dict]:
+        if query == "ontology ranges":
+            return [{"s": {"term": s}, "p": {"iri": str(RANGE)}, "o": o} for s, o in rows]
+        return await model.run(query)
+
+    return plan, run
+
+
+def test_a_term_property_of_two_datatypes_has_one_range_their_datatype_union():
+    """REQ-2163 (amended 2026-12-07): several rdfs:range statements mean their intersection, so a
+    property whose values are of two datatypes states one range, an rdfs:Datatype owl:unionOf."""
+    model = _ground_columns(Model(), "Amount", (CUSTOMER, "name"), (ORDER, "total"))
+    g = _graph_of(model, _instance_plan(model, "class", CUSTOMER))
+    assert _union_members(g, AMOUNT, RANGE, f"{RDFS}Datatype") == {
+        URIRef(f"{XSD}string"),
+        URIRef(f"{XSD}integer"),
+    }
+
+
+def test_a_term_property_of_two_classes_has_one_range_their_owl_union():
+    """The ontology's rdfs:range rows (ontology._axioms: one per range) join in the one range: a
+    property ranging over two classes states an owl:unionOf class over both."""
+    model = Model()
+    plan, run = _with_ontology_ranges(
+        model, [("Owner", {"term": "Party"}), ("Owner", {"term": "Organization"})]
+    )
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    assert _union_members(g, term_iri(BASE, "Owner"), RANGE, f"{OWL}Class") == {
+        URIRef(term_iri(BASE, "Party")),
+        URIRef(term_iri(BASE, "Organization")),
+    }
+
+
+def test_a_property_of_one_range_states_that_range_alone():
+    """The vocabulary's range and the ontology's same range are one range, stated as is."""
+    model = _ground(Model(), CUSTOMER, ORDER)
+    plan, run = _with_ontology_ranges(model, [("Legal id", {"iri": f"{XSD}integer"})])
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    assert list(g.objects(URIRef(LEGAL_ID), RANGE)) == [URIRef(f"{XSD}integer")]
+    for prop in set(g.subjects(RANGE, None)):
+        assert len(list(g.objects(prop, RANGE))) == 1, prop
+
+
+def test_the_ranges_are_read_as_the_domains_are_and_stated_once():
+    """No declaration and no ontology query states a range of its own: the plan gathers the
+    vocabulary's ranges of every class (in scope or not) and reads the ontology's in
+    ``range_query``, which the route lowers with the plan's other queries."""
+    model = _ground_columns(Model(), "Amount", (CUSTOMER, "name"), (ORDER, "total"))
+    plan = plan_export(model.vocab, model.domains(), "class", CUSTOMER)
+    assert plan.ranges[AMOUNT] == sorted([f"{XSD}string", f"{XSD}integer"])
+    assert not any(p == str(RANGE) for _s, p, _o in plan.declarations)
+    assert plan.range_query is not None and str(RANGE) in plan.range_query
+    assert not any(str(RANGE) in q for q in plan.queries)
+    assert plan.range_query in plan.runs()
+
+
+def test_a_property_ranging_over_classes_and_datatypes_is_refused():
+    """No one rdfs:range states a property that is both an object and a datatype property."""
+    model = _ground(Model(), CUSTOMER)
+    plan, run = _with_ontology_ranges(model, [("Legal id", {"term": "Party"})])
+    with pytest.raises(ValueError, match="both classes and datatypes"):
+        asyncio.run(turtle(plan, run, BASE, model.vocab.prefixes))
+
+
 def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():
     model = Model()
     plan = _instance_plan(model, "class", ORDER)
@@ -239,6 +444,113 @@ def test_an_edge_out_of_the_class_is_exported_and_declared_an_object_property():
     assert len(edges) == 1
     _, edge, _ = edges[0]
     assert (edge, URIRef(f"{RDFS}range"), URIRef(CUSTOMER)) in g
+
+
+@pytest.mark.parametrize(
+    ("kind", "axioms"),
+    [
+        ("identity", {(f"{RDFS}subPropertyOf", f"{OWL}sameAs")}),
+        ("lookup", {(RDF_TYPE, f"{OWL}FunctionalProperty")}),
+        ("hierarchical", {(RDF_TYPE, f"{OWL}TransitiveProperty")}),
+        ("related", set()),
+        (None, set()),
+    ],
+)
+def test_an_edge_declares_what_its_relationships_kind_lets_a_reasoner_infer(
+    monkeypatch, kind, axioms
+):
+    """REQ-2371 (amended 2026-12-03, four kinds for inference): identity is equivalence, lookup
+    functional, hierarchical transitive; related states nothing beyond the edge."""
+    monkeypatch.setitem(RELATIONSHIPS[0], "relation_kind", kind)
+    plan = plan_export(Model().vocab, {}, "class", ORDER)
+    (edge,) = {s for s, p, o in plan.declarations if o == f"{OWL}ObjectProperty"}
+    inferred = {
+        (p, o)
+        for s, p, o in plan.declarations
+        if s == edge
+        and o not in (f"{OWL}ObjectProperty", CUSTOMER, ORDER)
+        and p not in (f"{RDFS}domain", f"{RDFS}range")
+    }
+    assert inferred == axioms
+
+
+STATUSES = 3
+
+
+def _lookup_model(declared_from_orders: bool = True) -> Model:
+    """Orders whose status code is a lookup onto statuses (its code ``id``, its ``label``),
+    declared from orders (many-to-one) or from statuses (one-to-many)."""
+    rel = (
+        {
+            "id": 2,
+            "source_table_id": ORDERS,
+            "target_table_id": STATUSES,
+            "source_column": "status_code",
+            "target_column": "id",
+            "cardinality": "many-to-one",
+            "alias": "status_of",
+            "relation_kind": "lookup",
+        }
+        if declared_from_orders
+        else {
+            "id": 2,
+            "source_table_id": STATUSES,
+            "target_table_id": ORDERS,
+            "source_column": "id",
+            "target_column": "status_code",
+            "cardinality": "one-to-many",
+            "alias": "orders_in",
+            "relation_kind": "lookup",
+        }
+    )
+    return Model(
+        tables=[
+            _table(ORDERS, "orders", ["id", "status_code", "total"]),
+            _table(STATUSES, "statuses", ["id", "label"]),
+        ],
+        relationships=[rel],
+        column_types={
+            ORDERS: _meta(("id", "integer"), ("status_code", "varchar"), ("total", "integer")),
+            STATUSES: _meta(("id", "varchar"), ("label", "varchar")),
+        },
+        rows=[
+            "CREATE TABLE pg.public.orders (id INTEGER, status_code VARCHAR, total INTEGER)",
+            "CREATE TABLE pg.public.statuses (id VARCHAR, label VARCHAR)",
+            "INSERT INTO pg.public.statuses VALUES ('S', 'Shipped'), ('P', 'Pending')",
+            "INSERT INTO pg.public.orders VALUES (8001, 'S', 90), (8002, 'P', 10), (8003, 'S', 5)",
+        ],
+    )
+
+
+@pytest.mark.parametrize("declared_from_orders", [True, False])
+def test_a_lookups_label_is_exported_as_a_datatype_property_of_the_referencing_class(
+    declared_from_orders,
+):
+    """REQ-2371 (amended 2026-12-03, a third kind, lookup): the ontology and SPARQL serve the
+    referenced label as a datatype property of the referencing class -- each order carries its
+    status's label, under a predicate of orders named by the lookup table and column; the lookup's
+    key is no label."""
+    model = _lookup_model(declared_from_orders)
+    plan = _instance_plan(model, "class", ORDER)
+    g = Graph().parse(
+        data=asyncio.run(turtle(plan, model.run, BASE, model.vocab.prefixes)), format="turtle"
+    )
+    label = URIRef(column_iri(BASE, "shop", "orders", "statuses.label"))
+    assert (label, URIRef(RDF_TYPE), URIRef(f"{OWL}DatatypeProperty")) in g
+    assert (label, URIRef(f"{RDFS}domain"), URIRef(ORDER)) in g
+    assert (label, URIRef(f"{RDFS}range"), URIRef(f"{XSD}string")) in g
+    orders = set(g.subjects(URIRef(RDF_TYPE), URIRef(ORDER)))
+    assert len(orders) == 3
+    by_order = {str(s).rsplit("/", 1)[-1]: str(o) for s, o in g.subject_objects(label)}
+    assert sorted(by_order.values()) == ["Pending", "Shipped", "Shipped"]
+    assert {s for s in g.subjects(label, None)} == orders
+    key = URIRef(column_iri(BASE, "shop", "orders", "statuses.id"))
+    assert not any(True for _ in g.triples((None, key, None)))
+
+
+def test_a_class_with_no_lookup_exports_no_lookup_label():
+    model = Model()
+    assert model.vocab.lookup_labels_of == {}
 
 
 def test_a_scope_the_role_reads_nothing_of_is_refused():
@@ -338,7 +650,7 @@ def routed(monkeypatch):
         assert compiled.ast is not None
         sql, _, graph_vars = cypher_to_sql(compiled.ast, read.graph, {})
         sql = apply_graph_rewrites(sql, graph_vars, read.graph)
-        return make_semantic_sql(sql.sql(dialect="postgres"), model.ctx), graph_vars
+        return make_semantic_sql(sql, model.ctx).sql(dialect="postgres"), graph_vars
 
     async def answer_rows(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
         calls.append(as_of)
@@ -394,3 +706,39 @@ def test_an_unknown_class_scope_is_refused_by_name(routed):
     response = _export(routed, {"scope": "class", "value": f"{BASE}/vocab/shop/nothing"})
     assert response.status_code == 404
     assert json.loads(bytes(response.body))["code"] == "sparql.export_scope_refused"
+
+
+def test_the_route_lowers_the_plans_domain_query_with_its_other_queries(routed, monkeypatch):
+    """The plan's rdfs:domain query is run by ``batches`` apart from ``queries``: the route lowers
+    every query the plan runs (``ExportPlan.runs``), so the export and the Graph Store load answer
+    it rather than fail looking it up. The DuckDB model holds no ontology._axioms, so the query
+    stands in with a column of the role's classes, as the ontology's rows stand in above."""
+    from provisa.sparql_query import rdf_export
+
+    stand_in = f"CONSTRUCT {{ ?s <{DOMAIN}> ?o }} WHERE {{ ?s <{_email()}> ?o }}"
+    ran: list[str] = []
+    answer_rows = routed.router.answer_rows
+
+    async def recording(query, lowered, role_id, state, *, cache_hint, serve_cached, as_of):
+        ran.append(query)
+        return await answer_rows(
+            query,
+            lowered,
+            role_id,
+            state,
+            cache_hint=cache_hint,
+            serve_cached=serve_cached,
+            as_of=as_of,
+        )
+
+    monkeypatch.setattr(routed.router, "answer_rows", recording)
+    monkeypatch.setattr(
+        rdf_export,
+        "plan_export",
+        lambda vocab, domains, scope, value=None: dataclasses.replace(
+            _instance_plan(routed.model, scope, value), domain_query=stand_in
+        ),
+    )
+    response = _export(routed, {"scope": "class", "value": CUSTOMER})
+    assert response.status_code == 200, bytes(response.body)
+    assert stand_in in ran

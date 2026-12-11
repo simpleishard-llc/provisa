@@ -8,7 +8,7 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import type { Response } from "@playwright/test";
+import type { Page, Response, Route } from "@playwright/test";
 
 /**
  * A response with its body, read the moment the response arrives. Chromium evicts a response body
@@ -27,4 +27,64 @@ export function withBody(arrival: Promise<Response>): Promise<ResponseWithBody> 
     const text = await response.text();
     return { response, text, json: <T>() => JSON.parse(text) as T };
   });
+}
+
+/** An answer read in the test process: its status and its body. */
+export interface Answer {
+  ok: boolean;
+  status: number;
+  text: string;
+}
+
+/** The answers to a page's POSTs to one endpoint, in the order they come. */
+export interface Answers {
+  /** The next answer not yet taken: ask before the action that sends its request. */
+  next(): Promise<Answer>;
+  /** Stop reading the endpoint's answers. */
+  stop(): Promise<void>;
+}
+
+/**
+ * Read every answer to the page's POSTs to a URL ending in `suffix` in the test process, through
+ * `route.fetch`, and hand the page the same answer. A body read through `Response.text()` comes
+ * from Chromium's inspector cache, which evicted a /data/sql answer even when read the moment it
+ * arrived (`withBody`, run 48560222032: "Request content was evicted from inspector cache"); a
+ * routed answer is read before the page has it, from no cache.
+ *
+ * Routed on the page's context, not the page: page routes run before context routes, so a test
+ * that sends the page's API calls to another backend with its own page route and
+ * `route.fallback({ url })` (source-to-query-olap-lake-trino.spec.ts routes them to the
+ * Trino-backed server) has its URL applied before this handler fetches. Routed on the page, the
+ * last route registered runs first: this handler fetched the original URL, the default backend
+ * answered, and the Trino lane's statements met V006 (run 48639180392).
+ */
+export async function answersTo(page: Page, suffix: string): Promise<Answers> {
+  const arrived: Answer[] = [];
+  const waiting: ((answer: Answer) => void)[] = [];
+  const matches = (url: URL) => url.pathname.endsWith(suffix);
+  const handler = async (route: Route) => {
+    const request = route.request();
+    if (request.method() !== "POST" || request.frame().page() !== page) {
+      await route.fallback();
+      return;
+    }
+    // No timeout of its own: the test's own deadline bounds the wait, as it bounds the page's.
+    const response = await route.fetch({ timeout: 0 });
+    const text = await response.text();
+    const answer = { ok: response.ok(), status: response.status(), text };
+    const waiter = waiting.shift();
+    if (waiter) waiter(answer);
+    else arrived.push(answer);
+    await route.fulfill({ response, body: text });
+  };
+  const context = page.context();
+  await context.route(matches, handler);
+  return {
+    next() {
+      const ready = arrived.shift();
+      if (ready) return Promise.resolve(ready);
+      return new Promise<Answer>((resolve) => waiting.push(resolve));
+    },
+    stop: () => context.unroute(matches, handler),
+  };
 }

@@ -13,8 +13,19 @@
 #
 # One leg of the release. Called by build-dmg.yml (the release orchestrator) on a tag, and by a
 # manual dry run of it. `version` is the release's tag; nothing here reads the pushed ref.
-# `publish` is false on a dry run: the connector's image is not built and the checkout's empty
-# block is uploaded as it is, so a dry run's packages carry the empty block.
+# Nothing here leaves the run, so no step waits on `publish`: a dry run builds the connector and
+# fills the block exactly as a release does (REQ-1989: the packaging dry run is the whole release
+# build, publishing nothing; 518's tag build 48242331380 failed in the block step a dry run had
+# skipped). The image's push is build-dmg.yml's publish-connector-image, gated on `publish`.
+#
+# The connector's image takes its CPython from the provisa-python-runtime wheel (REQ-2098), which
+# this same release publishes to PyPI only after every leg has passed (build-dmg.yml
+# publish-python-runtime-pypi). So this leg builds the wheels, once for the whole run
+# (package-python-runtime: the Windows installer and that PyPI upload take the same artifact), and
+# the block's image build pip-downloads its wheel from a local index of that artifact, each wheel
+# checked against its pinned sum (REQ-1989, amended 2026-12-08: a release installs the files its
+# own run built, from a local pip index through PIP_INDEX_URL, never from PyPI). Run 48210249720
+# asked PyPI for 3.12.14.20260924 here before any release had published it.
 name: "Release: platform connector block"
 
 on:
@@ -33,8 +44,37 @@ env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
 jobs:
+  # Maintainer 2026-12-01: runtime assets come from the registries. The pinned python-build-standalone
+  # archives (provisa/runtime_deps/python_runtime_wheels.py) have no registry home, so each goes into
+  # one platform wheel of provisa-python-runtime, built reproducibly to its pinned SHA-256: the
+  # connector block's image takes its Python from it (below), the Windows installer takes its own
+  # from this run's artifact, and build-dmg.yml's publish-python-runtime-pypi job uploads the wheels
+  # (skip-existing: their version moves only with the pin). CI never asks PyPI for them: its lanes
+  # build this commit's (.github/actions/python-runtime-wheels). The one fetch from
+  # python-build-standalone's GitHub release is here, each archive checked against its pinned sum.
+  package-python-runtime:
+    name: provisa-python-runtime wheels
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build the wheels
+        run: python3 packaging/python-runtime/build_wheels.py build dist-python-runtime
+
+      - name: Upload wheels
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-python-runtime-wheels
+          path: dist-python-runtime/
+          if-no-files-found: error
+          compression-level: 0
+
   platform-connectors:
     name: Platform connector block
+    needs: package-python-runtime
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -49,26 +89,37 @@ jobs:
 
       # The connector's image carries provisa._encoders from the Linux wheel of this very version.
       - name: Stamp the version
-        if: inputs.publish
         run: |
           sed -i 's/^version = .*/version = "${{ steps.meta.outputs.py_version }}"/' pyproject.toml
           sed -i 's/"provisa-notebook==[^"]*"/"provisa-notebook==${{ steps.meta.outputs.py_version }}"/' pyproject.toml
 
       - name: Set up Python
-        if: inputs.publish
         uses: ./.github/actions/setup-python
 
       - name: Build the Linux wheel the image's encoders come from
-        if: inputs.publish
         run: docker build --platform linux/amd64 --target provisa-wheel --output type=local,dest=wheelhouse .
 
+      # The image's CPython: this run's provisa-python-runtime wheels, never PyPI's.
+      - name: Download this run's provisa-python-runtime wheels
+        uses: actions/download-artifact@v4
+        with:
+          name: provisa-python-runtime-wheels
+          path: ${{ runner.temp }}/python-runtime-wheels
+
+      # Each wheel checked against its pinned sum, then served as a PEP 503 index; pip's
+      # --require-hashes checks the one it downloads again.
+      - name: Index this run's provisa-python-runtime wheels
+        run: python3 packaging/python-runtime/build_wheels.py index ${{ runner.temp }}/python-runtime-wheels ${{ runner.temp }}/python-runtime-index
+
       # Builds the connector's image to an OCI image layout and pushes nothing: the block names
-      # the digest its push will give (publish-connector-image pushes it). Only on publish.
+      # the digest its push will give (publish-connector-image pushes it, on publish only).
+      # PIP_INDEX_URL is the only index pip is given here (pip_download_wheel names none): uv,
+      # which installs the image's packages, reads its own settings, not pip's.
       - name: Build the Spark connector and fill the block
-        if: inputs.publish
         env:
           VERSION: ${{ inputs.version }}
           PROVISA_WHEELHOUSE: ${{ github.workspace }}/wheelhouse
+          PIP_INDEX_URL: file://${{ runner.temp }}/python-runtime-index
         run: |
           set -euo pipefail
           uv run provisa connector build "https://github.com/${GITHUB_REPOSITORY}.git" \
@@ -79,7 +130,6 @@ jobs:
           uv run python scripts/fill_platform_connectors.py block.yaml
 
       - name: Keep the image for its push
-        if: inputs.publish
         uses: actions/upload-artifact@v4
         with:
           name: spark-connector-image

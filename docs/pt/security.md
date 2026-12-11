@@ -4,17 +4,55 @@ Toda consulta passa pela mesma governança, seja qual for a linguagem em que é 
 
 As verificações acontecem em ordem. Uma requisição precisa passar por cada uma antes que a próxima seja examinada.
 
+O [Modelo de Acesso](access-model.md) explica como escopo, capacidades, restrições de leitura e restrições de escrita se combinam nos direitos de uma função.
+
+## Sete dimensões {: #seven-dimensions }
+
+Sete dimensões governam o acesso aos dados e aos recursos de processamento.
+
+| Dimensão | A pergunta que responde | Onde é definida |
+|-----------|---------------------|-----------------|
+| Capacidades | Quais recursos uma função pode usar? | [Modelo de direitos](#rights-model) |
+| Domínios | Quais tabelas e entradas de catálogo uma função alcança? | [Camada 2: Acesso por domínio](#layer-2-domain-access) |
+| Restrições de coluna e restrições de escrita | Quais colunas uma função pode ler ou escrever? | [Modelo de permissões de coluna](#column-permission-model) |
+| Escopos de coluna | Até onde uma coluna alcança além das funções nomeadas? | [Modelo de permissões de coluna](#column-permission-model) |
+| Máscaras | Que valor uma coluna que uma função lê mostra a ela? | [Mascaramento em nível de coluna](#column-level-masking) |
+| Regras de linha | Quais linhas de uma tabela alcançável uma função vê? | [Segurança em nível de linha (RLS)](#row-level-security-rls) |
+| Regiões | Onde os dados podem ser armazenados e processados? | [Residência de dados](#data-residency) |
+
+Quem detém esses direitos é definido pela forma como as funções são mantidas: atribuídas diretamente, derivadas de atributos do usuário ou montadas no momento da requisição como uma meta-função. Veja [Funções: concedidas, derivadas e meta](#roles-granted-derived-and-meta).
+
+Os fakes são uma proteção de um ambiente (um ambiente de teste serve colunas sensíveis falsificadas a todas as funções), não uma dimensão de acesso.
+
+### A identidade é a fronteira {: #identity-is-the-boundary }
+
+O Provisa nunca autoriza uma pessoa. Seu provedor de identidade prova quem alguém é. Depois disso, uma requisição carrega apenas suas funções e seus valores de atributo, mais a região por onde chegou. Toda restrição de coluna, restrição de escrita, máscara, regra de linha e decisão de residência é escrita contra apenas isso, de modo que uma regra continua funcionando quando as pessoas mudam de cargo.
+
+É também por isso que nenhuma restrição de leitura nomeia um indivíduo. Uma regra por pessoa precisa ser revista toda vez que o cargo dessa pessoa muda, e o número de regras cresce com o quadro de funcionários, não com o número de cargos. Direitos escritos contra funções e atributos crescem com a estrutura da organização. O que você concede a uma pessoa é uma função, ou um direito individual que seleciona dentro do teto da função. Veja [Restrições de leitura e concessões](access-model.md#read-constraints-and-grants).
+
+As funções vêm das reivindicações do provedor de identidade. Quando o provedor não as traz, elas vêm do armazenamento de atribuições do próprio Provisa (`assignments_source`, veja [Autenticação](#authentication)). Os valores de atributo vêm do provedor, e o registro próprio de uma organização sobre um membro pode sobrescrever um deles.
+
+Para pequenas equipes e desenvolvimento, o Provisa inclui um provedor de identidade mínimo. O provedor `basic` mantém contas locais, que você gerencia em Admin › Security › Local users. Ele substitui um provedor de identidade e não muda nada na autorização, então uma equipe pode começar com contas locais e depois passar para o provedor da sua organização sem mudar nenhuma regra.
+
+### Hierarquias e herança {: #hierarchies-and-inheritance }
+
+Capacidades e domínios formam hierarquias, cada uma com suas regras.
+
+Uma função detém a união das suas próprias capacidades, restrições de coluna, restrições de escrita e residência com as de todo ancestral. As regras de linha se compõem de outra forma. A regra própria de uma função prevalece e, quando ela não tem nenhuma, as regras de seus ancestrais são combinadas com OR. Acrescentar um pai nunca levanta uma regra de linha. Limites de taxa e propriedades semelhantes vêm da própria função ou do primeiro ancestral que define um, pesquisado em profundidade. O alcance de domínio não desce pelas funções; cada função nomeia o seu próprio alcance. Nada no modelo subtrai. Veja [Herança de funções](#role-inheritance).
+
+Conceder a uma função um domínio pai estende seu alcance a todo domínio abaixo dele, em qualquer profundidade, inclusive os domínios acrescentados depois. O alcance flui para baixo e nunca para cima. O filtro de linhas de um domínio pai é combinado com AND nas tabelas de cada domínio filho. As colunas `own-domain` são uma exceção: só as funções que receberam diretamente o domínio filho são servidas por elas, mesmo quando a restrição de coluna nomeia uma função que alcança esse domínio por meio de um pai. Veja [Hierarquia de domínios](access-model.md#domain-hierarchy).
+
 ## Modelo em camadas {: #layered-model }
 
 ### Camada 0 — Filtragem de introspecção {: #layer-0-introspection-filtering }
 
-Um papel vê apenas as tabelas que seu `domain_access` alcança e as colunas que suas regras `visible_to` permitem. O resto não existe para esse papel: não dá para consultar, autocompletar nem adivinhar. O esquema GraphQL, o catálogo SQL e o navegador de esquema do editor de consultas mostram todos a mesma visão restrita.
+Uma função vê apenas as tabelas que seu `domain_access` alcança e as colunas que suas regras `visible_to` permitem. O resto não existe para essa função, até onde ela pode saber. Não dá para consultar, autocompletar nem adivinhar. O esquema GraphQL, o catálogo SQL e o navegador de esquema do editor de consultas mostram todos a mesma visão reduzida.
 
 Veja [Visibilidade do esquema](#schema-visibility).
 
 ### Camada 1 — Acesso público {: #layer-1-public-access }
 
-Uma coluna publicada com o escopo `public` é servida a todos os papéis da organização, até a um cujo `domain_access` não alcança o domínio da tabela. Esse papel vê a tabela com as colunas públicas e mais nada. Nada é público até que quem registrou a tabela decida que é. Veja [Colunas públicas](#public-columns).
+Uma coluna publicada com o escopo `public` é servida a todas as funções da organização, até a uma cujo `domain_access` não alcança o domínio da tabela. Essa função vê a tabela com as colunas públicas e mais nada. Uma coluna com o escopo `listed` mostra o nome da sua tabela e o seu próprio nome no catálogo de toda função, e não serve nada. Nada é listado nem público até que quem registrou a tabela decida que é. Veja [Colunas públicas](#public-columns).
 
 ### Camada 2 — Acesso por domínio {: #layer-2-domain-access }
 
@@ -67,36 +105,30 @@ As camadas se somam. Um papel com acesso por domínio, filtros de linhas e colun
 
 ## Modelo de direitos {: #rights-model }
 
-Capacidades atribuídas de forma independente, com uma hierarquia de funções opcional via `parent_role_id`. `admin` concede tudo.
+Uma função detém capacidades, e uma capacidade abre um recurso: consultar, registrar fontes, editar o glossário, gerenciar verificações de qualidade de dados. O que o recurso então lê ou altera é limitado pelas restrições de leitura e pelas restrições de escrita da função. Nenhuma capacidade vai além delas, e nenhuma função é superusuária. Ignorar a governança de relacionamentos também é uma capacidade, detida pela função padrão Modeler, e o modo de alta segurança a ignora.
 
-| Capacidade | Descrição |
-| ----------- | ------------- |
-| `source_registration` | Registrar fontes de dados |
-| `table_registration` | Registrar tabelas e colunas |
-| `create_relationship` | Definir relacionamentos FK |
-| `access_config` | Configurar RLS e mascaramento |
-| `query_development` | Executar consultas |
-| `write` | Invocar mutações registradas (controle grosso; veja Autorização de mutações) |
-| `full_results` | Ignorar os limites de amostragem |
-| `ignore_relationships` | Ignorar a governança de relacionamentos (V002). Tida apenas por `modeler` entre as funções de sistema, e totalmente ignorada no modo de alta segurança |
-| `admin` | Superusuário — concede tudo |
+O Provisa fornece funções padrão, de Viewer até Org admin, e você cria suas próprias funções como filhas delas. Cada função padrão faz um trabalho. Developer cria o modelo e não escreve dados; Data writer escreve dados; Member admin gerencia os membros e suas funções. O [Modelo de Acesso](access-model.md#capabilities) lista cada função padrão e o que ela acrescenta.
+
+Você pode deter várias funções e, por padrão, age com a união delas. O que você pode fazer em um ambiente vem apenas das funções que lhe são atribuídas ali, de modo que a produção é restringida atribuindo funções mais estreitas nela. [Ambientes](environments.md#authorization) mostra como.
 
 ### Herança de funções {: #role-inheritance }
 
-Funções podem herdar de uma função pai via `parent_role_id`, definida na configuração ou na página Segurança como "Herda de". A cadeia é dobrada na inicialização: um filho tem a união das capacidades e do acesso a domínios dos seus ancestrais, cada concessão de coluna, métrica, função e webhook que nomeia um ancestral, e as regras RLS dos ancestrais por tabela, com precedência do filho. A função mais próxima na cadeia com uma regra para uma tabela fornece o predicado dessa tabela, e uma regra salva para o filho substitui a do pai para essa tabela.
+Direitos e listas de funções são herdados de maneiras diferentes.
 
-```yaml
-roles:
-  - id: basic_user
-    description: Queries the public domain.
-    capabilities: [query_development]
-    domain_access: [public]
-  - id: analyst
-    description: Analyses sales; reads full results.
-    capabilities: [full_results]
-    domain_access: [sales, analytics]
-    parent_role_id: basic_user   # inherits query_development + public domain
-```
+| | A função filha recebe |
+|---|---|
+| **Direitos** (capacidades, domínios, regiões) | O que é dado à filha, restringido ao que suas funções pai detêm |
+| **Listas de funções** (restrições de coluna, e as funções que uma métrica, função ou webhook nomeia) | Toda lista que nomeia uma função pai admite também a filha, ao lado das listas que nomeiam a filha |
+
+Uma função nomeia seus pais na página Segurança, em "Inherits from". Uma função pai que detém `query` e `export` pode dar a uma função filha apenas `query`. Essa filha detém `query`. Salvar `export` na função filha é recusado, nomeando esse direito, porque nenhum pai detém `export`. Uma função sem pais detém exatamente o que você lhe dá.
+
+Você só pode dar a uma função filha alcance a um domínio se você mesmo detém esse domínio.
+
+Os filtros de linha seguem a mesma lógica. O predicado de linha de uma função filha é a regra da própria filha AND o OR das regras de cada pai. Uma função pai sem regra de linha permite todas as linhas, então um único pai permissivo remove essa restrição para a função filha.
+
+As propriedades (limite de taxa, limite de linhas, variáveis de sessão) vêm primeiro da própria função. Quando uma função não define nenhuma, o primeiro ancestral que declara uma a fornece. Os pais são pesquisados em profundidade, na ordem em que foram declarados.
+
+Nada no modelo subtrai. Uma função que deva carecer de uma capacidade herdada precisa de pais mais estreitos. O [Modelo de Acesso](access-model.md#no-deny) trata de cada outro uso de uma negação.
 
 ## Funções: concedidas, derivadas e meta {: #roles-granted-derived-and-meta }
 
@@ -104,15 +136,23 @@ Três tipos de função trabalham juntos no modelo de acesso do Provisa. A pági
 
 ### Funções concedidas {: #granted-roles }
 
-Uma função concedida é atribuída diretamente a um usuário. Ela tem direitos: capacidades, acesso a domínios, entradas de mascaramento, filtros de linha. A herança (`parent_role_id`) dobra na inicialização os direitos de um ancestral no filho. Direitos só se somam; não há subtração. Para restringir um leitor, conceda a um composto que nomeie tanto a função quanto uma condição, ou coloque uma entrada de máscara antes da permissiva.
+Uma função concedida é atribuída diretamente a um usuário. Ela detém capacidades, acesso a domínios e filtros de linha. Quando uma função filha tem funções pai, a filha detém o que lhe é dado, restringido ao que as funções pai detêm. Uma função pai que detém um direito não o repassa automaticamente a uma função filha. O direito precisa ser dado explicitamente à filha, e à filha só podem ser dados direitos que ao menos um pai detenha. As listas de funções funcionam de outro modo. Uma restrição de coluna, métrica, função ou webhook que nomeia uma função pai admite também toda função filha. Nenhuma ação explícita é necessária. Uma função sem capacidades não pode fazer nada com os dados. Ela pode carregar um nome ou valores de sessão, ser nomeada por um comando, ou servir de pai que apenas listas de funções nomeiam.
+
+Para saber como as entradas de máscara são resolvidas pela cadeia de funções, veja [Mascaramento em nível de coluna](#column-level-masking).
 
 ### Atribuições que expiram e sem uso {: #expiring-and-unused-grants }
 
 Uma atribuição que o Provisa mantém pode terminar. Uma atribuição concedida com expiração deixa de ser mantida a partir desse instante, em cada solicitação. Uma função pode indicar `inactivity_days`: uma atribuição dessa função da qual nenhuma solicitação dependeu por mais tempo, contado a partir do mais recente entre o último uso e a criação, é removida. As funções que vêm das reivindicações ou dos mapeamentos de funções de um provedor de identidade são limitadas no tempo pelo provedor; defina lá a expiração delas. Funções derivadas e meta-funções nunca expiram.
 
-Uma solicitação dependeu de uma função quando essa função a atendeu sozinha ou, quando a solicitação atua como várias funções, quando à função é concedida uma tabela que a instrução leu. Atuar como «Todas» não conta como usada cada função mantida. O último uso de uma atribuição é registrado no máximo uma vez por dia.
+Uma solicitação dependeu de uma função quando essa função a atendeu sozinha ou, quando a solicitação atua como várias funções, quando uma restrição de coluna de uma tabela que a instrução leu nomeia a função. Atuar como «Todas» não conta como usada cada função mantida. O último uso de uma atribuição é registrado no máximo uma vez por dia.
 
 A cada 15 minutos, a varredura de cada organização exclui as atribuições expiradas e sem uso e registra cada uma no registro administrativo como `role.expired` ou `role.removed_inactive`. Onde o e-mail de saída está configurado, inclusive numa implantação com uma só organização, o titular e os administradores da organização recebem um e-mail `auth.role_grant_notice_days` dias (padrão 7) antes de uma atribuição terminar, e os administradores recebem um quando uma é removida; onde não há e-mail configurado, a entrada do registro é o comprovante. Esses avisos são enviados qualquer que seja a preferência de e-mail do usuário.
+
+### Concessões por endereço de e-mail {: #grants-by-email-address }
+
+Uma concessão de função pode nomear uma pessoa pelo endereço de e-mail em vez de pelo id de usuário. Cada login registra se o provedor de identidade verificou o endereço de e-mail da pessoa. Uma concessão por e-mail só se vincula a uma conta cujo endereço foi verificado pelo provedor de identidade no login. Um endereço digitado pelo titular de uma conta local, ou um que o provedor nunca verificou, não corresponde a ninguém. A concessão aguarda como concessão pendente até que uma pessoa entre com esse endereço verificado, e então se vincula.
+
+A concessão vai para a pessoa que o provedor de identidade avaliza. Quem controla um nome de usuário não controla automaticamente as concessões endereçadas ao e-mail desse nome.
 
 ### Funções derivadas {: #derived-roles }
 
@@ -120,9 +160,9 @@ Uma função derivada vem dos atributos de um usuário. A organização declara 
 
 A resolução dos atributos importa. O registro próprio da organização sobre um membro prevalece sobre o que o provedor de identidade fornece: quando os dois nomeiam o mesmo atributo, o valor da organização é usado e o do provedor é marcado como substituído.
 
-Funções derivadas não trazem direitos e nunca são atribuídas à mão. Uma lista de concessão, uma máscara ou uma regra de linha as nomeia exatamente como nomeia uma função concedida; uma requisição as nomeia em `X-Provisa-Role` e age como elas.
+Funções derivadas não trazem direitos e nunca são atribuídas à mão. Uma restrição de coluna, uma máscara ou uma regra de linha as nomeia exatamente como nomeia uma função concedida; uma requisição as nomeia em `X-Provisa-Role` e age como elas.
 
-Na página Funções, cada atributo declarado é uma função pai marcada como *derivada*, com suas funções de valor listadas abaixo à medida que seus valores aparecem. **+ Função → Derivada de um atributo** declara uma. O painel dela mostra o atributo, sua descrição, os valores vistos até agora e cada máscara, regra de linha e concessão que nomeia ela ou uma de suas funções de valor. Ela não tem controles de concessão. A descrição de uma função de valor é gerada: "Mantida quando o region do usuário é eu".
+Na página Funções, cada atributo declarado é uma função pai marcada como *derivada*, com suas funções de valor listadas abaixo à medida que seus valores aparecem. **+ Função → Derivada de um atributo** declara uma. O painel dela mostra o atributo, sua descrição, os valores vistos até agora e cada máscara, regra de linha e restrição de coluna que nomeia ela ou uma de suas funções de valor. Ela não tem controles para ser concedida. A descrição de uma função de valor é gerada: "Mantida quando o region do usuário é eu".
 
 Declare-as na configuração como uma lista:
 
@@ -132,7 +172,7 @@ derived_roles:
   description: The subsidiary a member works for; region__eu marks EU staff.
 ```
 
-Pense em um JWT: seus claims são fatos sobre a pessoa. Funções derivadas transformam fatos escolhidos em funções, para que uma concessão possa se dirigir a eles sem criar uma função por combinação.
+Pense em um JWT: seus claims são fatos sobre a pessoa. Funções derivadas transformam fatos escolhidos em funções, de modo que uma restrição de coluna possa endereçá-las sem criar uma função por combinação.
 
 ### Meta-funções {: #meta-roles }
 
@@ -140,33 +180,33 @@ Quando uma requisição nomeia mais de uma função, o Provisa monta uma meta-fu
 
 Os direitos são a união dos de cada membro. Os filtros de linha são o OR do filtro resolvido de cada membro; se algum membro que lê uma tabela não tem filtro, a meta-função também não tem. Sem filtro significa todas as linhas. Uma meta-função nunca é armazenada, listada nem exportada. Ela é remontada a partir dos seus membros quando o modelo muda.
 
-As colunas de cada linha são mascaradas e exibidas conforme os papéis cujo filtro de linhas admitiu essa linha: desses papéis, aplica-se a leitura menos restritiva da coluna, e um papel que não admitiu a linha não contribui em nada para como ela é lida. As máscaras se aplicam onde a tabela é lida, antes de qualquer join ou agregação, de modo que uma agregação lê os valores mascarados. As escritas são verificadas da mesma forma: uma coluna é escrita em uma linha apenas onde um papel que concede essa coluna admite a linha.
+As colunas de cada linha são mascaradas e exibidas conforme as funções cujo filtro de linhas admitiu essa linha. Dessas funções, aplica-se a leitura menos restritiva da coluna, e uma função que não admitiu a linha não contribui em nada para como ela é lida. As máscaras se aplicam onde a tabela é lida, antes de qualquer join ou agregação, de modo que uma agregação lê os valores mascarados. As escritas são verificadas da mesma forma: uma coluna é escrita em uma linha apenas onde uma função que detém uma restrição de escrita sobre essa coluna admite a linha.
 
-O registro de auditoria nomeia cada função atuante, não o id da meta-função. Como uma meta-função nunca é armazenada, ela não tem descrição própria: onde quer que uma seja mostrada, sua descrição é a de seus membros, cada id com a sua.
+O registro de auditoria nomeia cada função atuante, não o id da meta-função. Como uma meta-função nunca é armazenada, ela não tem descrição própria. Onde quer que uma seja mostrada, sua descrição é a de seus membros, cada id com a sua.
 
 ### Descrições {: #descriptions }
 
 Toda função e toda regra de linha diz para que serve. Uma revisão de acesso lê quem pode ver o quê e por quê. Uma função ou regra que ninguém sabe explicar é uma que ninguém pode revisar, então a descrição é obrigatória: uma função, uma função pai derivada ou uma regra de linha com descrição vazia é recusada pelo carregamento da configuração, pela API de administração e pela UI, com o motivo. As listas Funções e Regras de linha mostram cada descrição, e seus painéis de detalhe a mostram e editam.
 
-Uma função tem uma descrição, não uma por domínio. Uma função geral que não descreve suas responsabilidades dentro de um domínio específico significa que esse domínio precisa de uma função própria, geralmente uma filha da função geral (`parent_role_id`), que herda seus direitos e descreve o que faz ali.
+Uma função tem uma descrição, não uma por domínio. Uma função geral que não descreve suas responsabilidades dentro de um domínio específico significa que esse domínio precisa de uma função própria, geralmente uma filha da função geral, que herda seus direitos e descreve o que faz ali.
 
 ### Como uma requisição nomeia funções {: #how-a-request-names-roles }
 
 Um cliente envia uma função, ou um conjunto separado por vírgulas, em `X-Provisa-Role`. Cada função nomeada precisa ser tida. Uma função não atribuída à identidade é recusada pelo nome.
 
-Direitos e dados seguem apenas as funções com que a requisição age: ter uma função não é agir como ela. Uma função é essa função; duas ou mais agem como sua meta-função. Uma função atuante que trouxesse junto os direitos de cada função tida não significaria nada, então uma requisição recebe o menor privilégio e o registro de auditoria nomeia exatamente o que agiu.
+Direitos e dados seguem apenas as funções com que a requisição age. Ter uma função não é agir como ela. Uma função é essa função; duas ou mais agem como sua meta-função. Uma função atuante que trouxesse junto os direitos de cada função tida não significaria nada, então uma requisição recebe o menor privilégio e o registro de auditoria nomeia exatamente o que agiu.
 
-Funções derivadas nomeadas entram como qualificadores. Um qualificador não tem direitos, acesso a domínios, máscaras ou filtros de linha próprios, então não é membro dos direitos da meta-função: como membro sem máscaras, desmascararia toda coluna, e como membro que não lê nenhuma tabela, encerraria todo OR de filtros de linha. Ele entra só nas concessões: uma concessão ou entrada de máscara que nomeia `region__eu` alcança uma requisição que nomeia esse qualificador junto com uma função concedida.
+Funções derivadas nomeadas entram como qualificadores. Um qualificador não tem direitos, acesso a domínios, máscaras ou filtros de linha próprios, então não é membro dos direitos da meta-função. Como membro sem máscaras, desmascararia toda coluna, e como membro que não lê nenhuma tabela, encerraria todo OR de filtros de linha. Ele entra só nas listas de funções. Uma restrição de coluna ou entrada de máscara que nomeia `region__eu` alcança uma requisição que nomeia esse qualificador junto com uma função concedida.
 
 Um agente MCP nunca age além dos papéis que lhe foram dados. Um agente remoto só nomeia papéis que o principal do seu token detém. Um agente stdio local só nomeia papéis dentro do conjunto fixado em `mcp.role` (`PROVISA_MCP_ROLE`), e age como esse conjunto quando não nomeia nenhum; qualquer outro papel é recusado pelo nome. Um agente local age em nome do principal indicado em `mcp.principal` (`PROVISA_MCP_PRINCIPAL`), o id de usuário que o token de login dessa pessoa carrega, de modo que os direitos dessa pessoa restringem o papel fixado exatamente como restringem as consultas da mesma pessoa em qualquer outro cliente. Um servidor MCP local cuja configuração não indica nenhum principal recusa toda chamada, nomeando a configuração; um que indica um principal que não está na organização também recusa toda chamada.
 
-Um agente pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o agente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, concessão ou condição. O Provisa nunca diz a um agente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado": os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
+Um agente pergunta com qual função age por meio da ferramenta MCP `describe_role`. A resposta é essa função e para que ela serve (uma meta-função com cada um de seus membros), e as funções para as quais o agente pode mudar, cada uma com sua descrição. Ela nunca traz uma regra de linha, máscara, restrição de coluna ou condição. O Provisa nunca diz a um agente por que um resultado foi restringido, e um resultado não traz nenhum indicador de "filtrado", porque os dados de uma função são toda a sua visão, e um motivo para o que falta convidaria a sondá-lo.
 
 ### O que `+` significa {: #what-means }
 
 `+` aparece em dois lugares, com significado diferente em cada um.
 
-**Em uma entrada de concessão.** `analyst+region__eu` em uma lista `visible_to` ou `to` significa que o leitor tem todas elas: `analyst` E `region__eu` ao mesmo tempo. Uma entrada que não é um composto é uma função única. Entre as entradas de uma lista a regra é qualquer uma: um leitor tem a concessão se tiver qualquer entrada. E dentro, OU entre elas.
+**Em uma entrada de restrição.** `analyst+region__eu` em uma lista `visible_to` ou `to` significa que o leitor tem todas elas: `analyst` E `region__eu` ao mesmo tempo. Uma entrada que não é um composto é uma função única. Entre as entradas de uma lista a regra é qualquer uma: um leitor passa pela restrição se tiver qualquer entrada.
 
 **Em um id de meta-função.** `meta:analyst+engineer` é o identificador do servidor para a meta-função do conjunto {analyst, engineer}. Seus direitos são a união dos dois. Um cliente nunca nomeia diretamente o id da meta-função; ele nomeia as funções que tem, e o servidor monta a meta-função.
 
@@ -174,13 +214,13 @@ Um agente pergunta com qual função age por meio da ferramenta MCP `describe_ro
 
 Uma política baseada em atributos pergunta: "este usuário, com estes atributos, pode ver esta coluna?" O RBAC pergunta: "quais funções podem ver esta coluna?" Concessões compostas e funções derivadas as tornam a mesma pergunta.
 
-"Desmascarar este e-mail só para um analista na UE" é uma entrada de máscara `{to: [analyst+region__eu], mask: null}`. Qualquer leitor que tenha tanto a função `analyst` quanto a função derivada `region__eu` lê a coluna sem máscara. Sem linguagem de política. Sem uma função por combinação.
+"Desmascarar este e-mail só para um analista na UE" é uma entrada de máscara `{to: [analyst+region__eu], mask: null}`. Qualquer leitor que tenha tanto a função `analyst` quanto a função derivada `region__eu` lê a coluna sem máscara, sem linguagem de política e sem uma função por combinação.
 
-A troca é cálculo em vez de enumeração. Um catálogo de funções pequeno mantém a manutenção baixa, mas "quem pode ver este e-mail da UE?" vira uma resposta calculada: entradas compostas são avaliadas contra as atribuições e os claims de cada usuário. O Provisa consegue responder nas duas direções porque o modelo é uma única definição. A verificação de acesso do editor de colunas (`POST /admin/masks/check`) executa essa avaliação para um conjunto de funções escolhido.
+A troca é cálculo em vez de enumeração. Um catálogo de funções pequeno mantém a manutenção baixa, mas "quem pode ver este e-mail da UE?" vira uma resposta calculada. Entradas compostas são avaliadas contra as atribuições e os claims de cada usuário. O Provisa consegue responder nas duas direções porque o modelo é uma única definição. A verificação de acesso do editor de colunas (`POST /admin/masks/check`) executa essa avaliação para um conjunto de funções escolhido.
 
 ### Benefícios {: #benefits }
 
-- Uma regra de coluna ABAC vira uma entrada de concessão RBAC.
+- Uma regra de coluna ABAC vira uma entrada de restrição de coluna RBAC.
 - Um catálogo de funções pequeno em vez de uma função por combinação.
 - Uma única definição coordenando as regras de cada região.
 - Menor privilégio e um registro de auditoria exato por requisição.
@@ -206,30 +246,29 @@ Cada coluna tem um modelo de permissões que controla o acesso de leitura, escri
 
 ### Colunas públicas {: #public-columns }
 
-Toda coluna tem um `scope`, definido no arquivo do modelo, na API de administração ou na página Tabelas. Os três escopos são ordenados por quem atendem: `restricted`, depois `domain`, depois `public`. Um editor de tabela (`table_registration` no domínio da tabela) pode restringir o escopo de uma coluna. Ampliá-lo — de `restricted` para `domain` ou `public`, de `domain` para `public` — serve a coluna a mais funções e exige o direito que concedê-la exige: `column_grant` ou `access_config` no domínio da tabela. Uma coluna sendo registrada é comparada com `domain`, então registrá-la como `public` é uma ampliação. Em uma coluna com uma tag sensível, qualquer mudança de escopo exige `sensitive_data`. Uma mudança recusada nomeia a coluna e o direito.
+Toda coluna tem um `scope`, definido no arquivo do modelo, na API de administração ou na página Tabelas. O escopo diz até onde uma coluna alcança além do domínio da sua tabela, e só `visible_to` diz quem a lê. Em todo escopo, um `visible_to` vazio significa nenhuma função. Um editor de tabela pode restringir o escopo de uma coluna. Ampliá-lo serve a coluna a mais funções, então exige o direito que uma mudança de restrição de coluna exige. Uma coluna sendo registrada é comparada com `domain`, então registrá-la como `public` é uma ampliação. Em uma coluna com uma tag sensível, qualquer mudança de escopo exige o direito de governar dados sensíveis. Uma mudança recusada nomeia a coluna e o direito.
 
 | Escopo | Servida a |
 | ------- | ----------- |
-| `domain` (padrão) | As funções que alcançam o domínio da tabela, como diz `visible_to`. Um `visible_to` vazio é cada uma dessas funções. |
-| `public` | As mesmas funções, e também as que não alcançam o domínio da tabela. |
-| `restricted` | Apenas as funções que `visible_to` nomeia. Um `visible_to` vazio é ninguém. |
+| `domain` (padrão) | As funções que alcançam o domínio da tabela, como diz `visible_to`. Fora do domínio, a coluna não existe. |
+| `listed` | As mesmas funções. Toda função da organização também vê, no catálogo, o nome da tabela e o nome da coluna, e nada mais sobre ela. |
+| `public` | As mesmas funções, e também as que não alcançam o domínio da tabela, como diz `visible_to`. Toda função da organização vê os nomes e as descrições. |
 
 Publicar uma coluna remove a condição de domínio para essa coluna e nada mais:
 
 - Uma função fora do domínio recebe a tabela apenas com suas colunas públicas. As outras colunas da tabela, e as tabelas que não publicam nada, ficam fora do seu esquema, do seu catálogo e do seu SQL.
-- O próprio `visible_to` da coluna ainda decide quem: uma coluna pública concedida a uma função é pública só para essa função.
+- O próprio `visible_to` da coluna ainda decide quem: uma coluna pública restrita a uma função é pública só para essa função.
 - Máscaras, filtros de linha, limites de linha e a proteção de relacionamentos se aplicam como dentro do domínio. Sem filtro de linha para a função, as colunas publicadas são lidas sem filtro; um filtro de linha na tabela ou no seu domínio continua valendo.
 - Um relacionamento é servido quando as colunas das suas duas pontas são.
 - Uma coluna de parâmetro de uma tabela de API (um argumento de caminho ou de consulta) não é dado e não publica nada.
-- O domínio `ops` exige uma concessão explícita para cada coluna; nada nele é servido entre domínios, seja qual for o escopo.
 
 A regra é a mesma em toda superfície, porque cada uma lê o esquema compilado da função: GraphQL, SQL (HTTP, pgwire, Flight, JDBC), Cypher e Bolt, gRPC, REST e JSON:API, os catálogos de Flight e MCP e as listagens de administração. Um escopo que não é um dos três valores é recusado quando uma coluna é salva.
 
-### Permissões de escrita {: #write-grants }
+### Restrições de escrita {: #write-grants }
 
-`visible_to` controla a leitura de uma coluna (vazio significa que todas as funções podem ler). A escrita é controlada por tabela com `write_grants`, não por coluna. Por padrão, uma tabela não tem nenhuma permissão, então nenhuma função pode escrever nela.
+A leitura de uma coluna é controlada pela sua restrição de coluna (`visible_to`). A restrição é uma lista de permissão, e uma que não lista nenhuma função significa que nenhuma função pode ler a coluna. Registrar uma tabela coloca a função que registra e as funções de leitura padrão da sua organização no `visible_to` de cada coluna. As funções de leitura padrão são uma configuração da organização, Viewer a menos que você escolha outras, e mudá-la nunca reescreve uma coluna já registrada. A escrita é controlada por tabela com `write_grants`. Por padrão, uma tabela não tem nenhuma permissão, então nenhuma função pode escrever nela.
 
-Uma permissão de escrita indica o que uma função pode escrever em uma tabela por uma operação (`insert`, `update` ou `delete`):
+Uma restrição de escrita indica o que uma função pode escrever em uma tabela por uma operação (`insert`, `update` ou `delete`):
 
 | Campo | Finalidade |
 | ------- | --------- |
@@ -241,6 +280,8 @@ Uma permissão de escrita indica o que uma função pode escrever em uma tabela 
 Se você omitir `rows` ou `check`, a permissão assume o filtro de linhas de leitura da função sobre a tabela, de modo que uma função escreve as linhas que lê. `"TRUE"` significa todas as linhas.
 
 Uma única admissão decide cada escrita em cada superfície, nesta ordem: a função tem o direito `write`; tem uma permissão para a operação sobre a tabela; cada coluna que a instrução escreve está na permissão; os presets são adicionados; `rows` é combinado com AND no `WHERE`; e `check` é avaliado sobre as novas linhas antes de qualquer coisa ser enviada à fonte. Uma recusa nomeia a tabela, a função e a operação.
+
+Uma escrita que a restrição admite ainda exige o direito individual da pessoa à tabela e a cada coluna que ela nomeia, e é recusada caso contrário.
 
 Instruções mais amplas exigem permissões mais amplas. `TRUNCATE` exige uma permissão `delete` sobre todas as linhas. `MERGE` exige uma permissão `insert` e uma `update` sobre todas as linhas. `INSERT ... ON CONFLICT DO UPDATE` exige uma permissão `update` sobre todas as linhas sem presets. `COPY` exige uma permissão `insert` sem presets.
 
@@ -256,21 +297,19 @@ tables:
     table: employees
     columns:
       - name: id
-        visible_to: []                # all can read
+        visible_to: [hr, viewer]      # every role built on viewer can read
       - name: email
         visible_to: [admin, analyst, viewer]
         masks:
           - to: [admin]               # admin sees raw value (no mask)
-          - to: ["*"]                 # everyone else sees it masked
-            mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}
+          - mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}  # every other reader sees it masked
       - name: salary
         visible_to: [admin, hr]
         masks:
           - to: [admin, hr]           # admin and hr see real value
-          - to: ["*"]                 # all other visible roles see 0
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}  # every other reader sees 0
       - name: created_at
-        visible_to: []                # all can read
+        visible_to: [hr, viewer]      # every role built on viewer can read
     write_grants:
       - role: admin
         operation: update
@@ -290,13 +329,13 @@ Neste exemplo:
 
 - `email`: admin vê `alice@example.com` e pode atualizá-lo em qualquer linha; analyst e viewer veem `a***@example.com` e não podem escrever
 - `salary`: admin e hr veem o valor real; hr pode atualizá-lo nas linhas que hr pode ler, porque a permissão não indica `rows`; qualquer outra função visível vê `0`
-- `created_at`: todos podem lê-lo, nenhuma função o fornece, e um insert de hr o define como o momento da escrita
+- `created_at`: toda função construída sobre viewer pode lê-lo, nenhuma função o fornece, e um insert de hr o define como o momento da escrita
 
 ## Autorização de mutações {: #mutation-authorization }
 
-Uma mutação registrada (GraphQL remoto, OpenAPI, gRPC, Hasura) passa por duas verificações. O papel precisa ter a capacidade global `write`, e o comando precisa estar atribuído a ele por `visible_to`; uma lista vazia o atribui a todos os papéis. Um comando não tem lista `writable_by`, e a configuração recusa uma pelo nome.
+Uma mutação registrada (GraphQL remoto, OpenAPI, gRPC, Hasura) passa por duas verificações. A função precisa ter a capacidade global `write`, e o comando precisa estar atribuído a ela por `visible_to`; uma lista vazia não o atribui a nenhuma função. Um comando não tem lista `writable_by`, e a configuração recusa uma pelo nome.
 
-O que decide se algo é uma escrita é o seu contrato, não o que diz quem chama. Um `SELECT` que chama uma função do tipo mutação é tratado como escrita e passa pelas mesmas duas verificações, então você não consegue rodar uma mutação disfarçada de leitura. Marcar uma mutação como segura para leitura exige a capacidade `access_config` e fica registrado como decisão de governança. Nenhuma requisição pode se isentar.
+O que decide se algo é uma escrita é o seu contrato, não o que diz quem chama. Um `SELECT` que chama uma função do tipo mutação é tratado como escrita e passa pelas mesmas duas verificações, então você não consegue rodar uma mutação disfarçando-a de leitura. Marcar uma mutação como segura para leitura exige a capacidade `access_config` e fica registrado como decisão de governança. Nenhuma requisição pode se isentar.
 
 ## Visibilidade do esquema {: #schema-visibility }
 
@@ -316,11 +355,32 @@ rls_rules:
 
 O filtro entra com AND na cláusula `WHERE` da consulta, tanto em leituras quanto em `UPDATE` e `DELETE`.
 
-Um filtro lê a requisição por `current_setting('provisa.<name>')`. A requisição vincula `user_id` a partir da identidade conectada, `role` a partir do papel em ação e cada claim escalar do token, em minúsculas e com sublinhados no lugar de hífens. `provisa.user_id` é sempre a identidade conectada, e nenhum claim pode substituí-la.
+### Os direitos de uma regra {: #a-rules-rights }
+
+Toda regra tem um predicado e um conjunto de `rights`, qualquer um entre `R`, `U` e `D`, as três coisas que podem ser feitas a uma linha existente. Uma regra que não declara nenhum é uma regra `R`. Um direito está em no máximo uma regra de uma função sobre uma tabela, um domínio, uma tag ou uma ação, e um salvamento que o coloca em uma segunda é recusado pelo nome, seja qual for o caminho por onde veio. Duas regras podem compartilhar um predicado.
+
+```yaml
+rls_rules:
+  - table_id: orders
+    role_id: analyst
+    rights: [U, D]
+    filter: "owner_role IN (current_setting('provisa.acting_roles'))"
+    description: Analysts update only the orders their own role owns.
+```
+
+Uma regra apenas restringe. O R ou RW da função sobre o modelo é o teto, e RW inclui criar, que não tem linha a restringir. Cada direito se resolve em um predicado simples, de modo que uma leitura continua sendo um filtro empurrado para a fonte. As leituras compilam apenas as regras `R`. A regra `U` de uma função é combinada com AND no seu `UPDATE`, e a regra `D` no seu `DELETE`, ao lado da sua restrição de escrita. Uma regra `U` ou `D` em uma função que tem apenas R não faz nada. Uma função sem regra para um direito faz isso em toda linha que a sua permissão admite, então uma regra `U` não restringe uma exclusão. Uma regra de domínio e uma regra de tag chegam às suas tabelas como uma regra `R` chega, e uma função filha herda as regras de seus pais para o mesmo direito. As linhas de uma ação são apenas lidas, então a regra de uma ação contém apenas `R`. Um `TRUNCATE`, um `MERGE` e um `INSERT ... ON CONFLICT DO UPDATE` não podem carregar uma regra `U` ou `D`, então uma função que tem uma é impedida de executá-los, pelo nome.
+
+Objetos semânticos também são modelos. As tabelas de modelo do domínio meta e o `_terms` do domínio de ontologia aceitam regras `U` e `D`, e o armazenamento do modelo as aplica a toda escrita em um deles, seja qual for o caminho: GraphQL, REST ou MCP. A escrita é recusada pelo nome quando uma linha que ela toca está fora da regra, e nada é gravado. Um contrato pertence ao seu produto, então salvar um fica sujeito à regra de `data_products`. As colunas de uma regra são as do modelo, e uma coluna que apenas a sua view `*_meta` ou `*_ontology` tem é lida da view. Só uma pessoa é restringida: um carregamento de configuração, uma reconstrução, uma implantação e o agendador não têm pessoa atuante, e nenhuma regra os alcança.
+
+Um produto de dados é editado por um administrador da organização, que detém `data_product_rw` sem regra `U` nem `D`, ou pelo seu dono. Ninguém escreve uma regra para ser dono de um produto. Nomear uma função no campo Owner de um produto dá a essa função `data_product_rw` com regras `U` e `D` que leem `owner_role IN (current_setting('provisa.acting_roles'))`, e uma filha da função recebe o mesmo. Elas são calculadas a partir dos campos Owner, não armazenadas, então a página Segurança não as mostra nem as edita, e o campo Owner é como elas mudam. Uma função que não é dona de nenhum produto deixa de deter a concessão. Isso é só o padrão. Um administrador da organização pode dar a uma função própria `data_product_rw` sem regras, ou com uma regra sobre `domain_id`. Uma função que detém `data_product_rw` desse modo mantém sua concessão e suas próprias regras quando é nomeada dona.
+
+Um filtro lê a requisição por `current_setting('provisa.<name>')`. A requisição vincula `user_id` a partir da identidade conectada, `role` a partir da função em ação, `acting_roles` com as funções com que age e cada claim escalar do token, em minúsculas e com sublinhados no lugar de hífens. `provisa.user_id` é sempre a identidade conectada, e nenhum claim pode substituí-la.
+
+Uma requisição pode agir como várias funções, então `acting_roles` contém vários valores. Leia-o como um membro de uma lista `IN`, `owner_role IN (current_setting('provisa.acting_roles'))`, e ele se expande em um valor por função. Em qualquer outro lugar, são os ids das funções unidos por vírgulas. Ele contém as funções com que se age e seus ancestrais, então uma regra que nomeia uma função dona admite uma filha dela.
 
 As variáveis de sessão do Hasura mantêm o nome. `X-Hasura-User-Id` é `hasura_user_id`, lido do claim `x-hasura-user-id` do token (no nível superior ou dentro do objeto de claims do Hasura, como `https://hasura.io/jwt/claims`) ou do atributo `hasura_user_id` registrado para o membro. Assim, um filtro do Hasura importado sobre `X-Hasura-User-Id` lê `provisa.hasura_user_id`.
 
-Debaixo dos valores da requisição ficam os `session_vars` configurados do papel, que a requisição sobrescreve. Um papel que herda recebe as constantes dos antecessores sob as suas, e para cada nome vence o papel mais próximo. `user_id`, `role`, `region` e `org` vêm da requisição ou do nó e não podem ser configurados como constantes. No modo sem segurança, um cabeçalho `x-provisa-session-<name>` vincula `<name>`. Uma variável não vinculada em lugar nenhum é NULL, e um filtro sobre ela não encontra linhas.
+Debaixo dos valores da requisição ficam os `session_vars` configurados do papel, que a requisição sobrescreve. Um papel que herda recebe as constantes dos antecessores sob as suas, e para cada nome vence o papel mais próximo. `user_id`, `role`, `acting_roles`, `region` e `org` vêm da requisição ou do nó e não podem ser configurados como constantes. No modo sem segurança, um cabeçalho `x-provisa-session-<name>` vincula `<name>`. Uma variável não vinculada em lugar nenhum é NULL, e um filtro sobre ela não encontra linhas.
 
 Uma constante de papel funciona ao contrário de um papel derivado. Um papel derivado transforma em papel um valor que um membro tem. Uma constante de papel dá um valor a toda requisição feita como aquele papel, e uma regra de linhas o lê do mesmo jeito que lê um claim. A constante pode ser uma referência `${env:NAME}` ou `${secret:NAME}`, resolvida pelo mesmo resolvedor de qualquer outra referência quando uma consulta a usa. O modelo guarda a referência, nunca o valor, e uma referência que não resolve para nada faz a consulta falhar, nomeando a constante. Depois de resolvido, o valor faz parte da consulta: os registros do próprio Provisa ficam cobertos pela ocultação central, mas os logs próprios de uma fonte federada ficam fora do alcance do Provisa.
 
@@ -334,7 +394,7 @@ O mascaramento é definido como uma lista ordenada em cada coluna. A primeira en
 | `constant` | Qualquer | Valor literal (`NULL`, `0`, uma string personalizada) |
 | `truncate` | Data/Timestamp | `DATE_TRUNC(precision, col)` |
 
-Cada entrada tem uma lista `to` que nomeia os leitores a que se dirige, e uma `mask` opcional. Uma entrada sem `mask` significa sem máscara para esses leitores. `*` em `to` corresponde a qualquer leitor.
+Cada entrada tem uma lista `to` que nomeia os leitores a que se dirige, e uma `mask` opcional. Uma entrada sem `mask` significa sem máscara para esses leitores. A última entrada da lista pode omitir `to`; ela vale para todos os outros leitores, e uma lista tem no máximo uma entrada assim.
 
 A expressão de máscara é levada para a projeção SQL SELECT. O banco de dados retorna o valor mascarado; dados sem máscara nunca atravessam a rede para funções mascaradas. Colunas mascaradas também são bloqueadas em cláusulas `WHERE` e `HAVING` (proteção de predicados da camada 5) para impedir a dedução de valores por filtragem.
 
@@ -351,17 +411,15 @@ A expressão de máscara é levada para a projeção SQL SELECT. O banco de dado
 **Verificar o acesso.** `POST /admin/masks/check` aceita uma lista de máscaras e um conjunto opcional de funções, e retorna qual entrada se aplica para essas funções, mais as entradas que nenhum leitor consegue alcançar. Protegido por `masking_config`.
 
 ```yaml
-# email column: analyst+region__eu sees raw; everyone else sees masked
+# email column: analyst+region__eu sees raw; every other reader sees it masked
 masks:
   - to: [analyst+region__eu]          # composite: analyst AND in EU region
-  - to: ["*"]                         # all others
-    mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}
+  - mask: {type: regex, pattern: "(.).*@", replace: "$1***@"}  # every other reader
 
-# hire_date column: hr sees raw; all other visible roles see year only
+# hire_date column: hr sees raw; every other reader sees the year only
 masks:
   - to: [hr]
-  - to: ["*"]
-    mask: {type: truncate, precision: year}
+  - mask: {type: truncate, precision: year}
 ```
 
 ## Governança das respostas de ações {: #governing-action-responses }
@@ -371,10 +429,10 @@ O que uma função rastreada ou um webhook retorna é governado como as linhas d
 Valem três regras, na mesma ordem de uma tabela:
 
 - **Filtro de linhas.** A regra RLS do papel salva para a ação pelo nome (`upsertRlsRule` com `actionName`), ou a regra do domínio da ação quando ela não tem uma própria. O predicado é verificado contra o contrato ao ser salvo, como uma regra de tabela.
-- **Visibilidade de colunas.** Uma coluna do contrato que declara `visible_to` é retirada para qualquer papel que a lista deixe de fora. Uma coluna que não declara faz parte da forma pública da ação e permanece.
+- **Restrições de coluna.** Uma coluna do contrato que declara `visible_to` é retirada para qualquer papel que a lista deixe de fora. Uma coluna que não declara faz parte da forma pública da ação e permanece.
 - **Máscaras.** Uma coluna do contrato traz `masks`, a mesma lista ordenada de uma coluna de tabela.
 
-A herança de papéis resolve a cadeia para as três. Se uma resposta retornar uma coluna fora do contrato declarado, a chamada falha com 502 em vez de deixá-la passar sem governança. Uma ação que não declara colunas retorna um escalar, que não tem nada a vincular, e ele volta como está. A invocação de teste da administração informa quais filtros, exclusões e máscaras se aplicaram, e a instrução governada vai para o log de auditoria de consultas.
+A herança de papéis resolve a cadeia para as três. Se uma resposta retornar uma coluna fora do contrato declarado, a chamada falha com 502, de modo que nada passa sem governança. Uma ação que não declara colunas retorna um escalar, que não tem nada a vincular, e ele volta como está. A invocação de teste da administração informa quais filtros, exclusões e máscaras se aplicaram, e a instrução governada vai para o log de auditoria de consultas.
 
 ## Amostragem {: #sampling }
 
@@ -415,7 +473,7 @@ A lista vale em cada saída que o Provisa escreve:
 - as mensagens de erro que um cliente recebe por HTTP, pgwire, gRPC, Arrow Flight, MCP e Bolt. Um erro dentro de uma resposta bem-sucedida, como uma lista `errors` do GraphQL em uma resposta 200 ou o último frame de uma assinatura, é ocultado da mesma forma que um em uma resposta 400;
 - o texto que o Provisa envia a um modelo, como um prompt ou uma entrada de embedding, que leva o marcador simples.
 
-A telemetria e os erros de cliente não estão ligados a uma única organização quando são escritos, por isso são ocultados pelas regras de todas as organizações em conjunto. Dois erros passam sem ocultação: um corpo de erro HTTP maior que 1 MiB e o erro de um stream do Arrow Flight que falha depois de começar a enviar.
+As regras da sua organização se aplicam apenas ao texto que a sua organização produziu: seus spans, registros de log, entradas de auditoria e trilha administrativa, e o que as suas requisições enviam a clientes e modelos. Alguns registros não vêm de nenhuma organização, como uma linha escrita na inicialização. Esses recebem os padrões integrados, as regras da implantação e todo valor secreto que o Provisa guarda, de modo que nenhum segredo é escrito por falta de uma organização. Dois erros passam sem ocultação: um corpo de erro HTTP maior que 1 MiB e o erro de um stream do Arrow Flight que falha depois de começar a enviar.
 
 Uma fonte federada mantém os próprios logs, que o Provisa não escreve e não alcança. Os registros que uma fonte guarda das instruções que o Provisa lhe envia cabe a essa fonte proteger.
 
@@ -423,7 +481,7 @@ Uma fonte federada mantém os próprios logs, que o Provisa não escreve e não 
 
 As ferramentas de estatística do MCP (`describe`, `correlate`, `regress`, `compare`, `forecast`) executam o SQL que um agente define pelo pipeline governado com o papel do agente, então as regras de linha, o mascaramento e a ocultação se aplicam ao que analisam. As ferramentas de estatística devolvem apenas resultados, então as linhas por trás de uma análise nunca entram no contexto do modelo: minimização de dados por padrão.
 
-É o controle de acesso que limita o que um agente pode saber. Para manter identidades fora do alcance de um agente, conceda ao papel dele apenas as colunas que não identificam ninguém; um papel que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
+O controle de acesso é o que limita o que um agente pode saber. Para manter identidades fora do alcance de um agente, nomeie a função dele apenas nas restrições de colunas que não identificam ninguém; uma função que pode ler uma coluna pode agregá-la, e agregados sobre grupos pequenos ainda podem identificar pessoas.
 
 ## Cobertura de colunas sensíveis {: #sensitive-column-coverage }
 
@@ -431,7 +489,7 @@ A view `sensitive_coverage` no domínio meta lista cada coluna sensível da orga
 
 ## Julgamentos em revisão {: #judgments-under-review }
 
-As escolhas de governança dependem de julgamento, e um julgamento pode estar errado ou ficar desatualizado quando mudam os fatos em que se apoiava. Todo julgamento de governança pode levar um **porquê**: uma tag em um objeto, o valor fictício e a regra sintética de uma coluna, uma entrada de máscara, uma regra de linhas e uma permissão de escrita. Um porquê contém a razão em que se apoiou, o propósito, as bases nomeadas citadas e uma data de revisão, tudo opcional. Em uma atribuição de tag a razão é o próprio `reason` da atribuição; em uma regra de linhas o propósito é sua descrição obrigatória. O Provisa registra quem tomou a decisão, quando e com base em qual evidência de perfil: a última execução de perfil da tabela e um resumo dela. Ele registra isso a cada gravação que muda a decisão ou o seu porquê. Uma gravação que omite o porquê mantém o armazenado, e um arquivo de modelo leva cada porquê em um bloco `why:`.
+As escolhas de governança dependem de julgamento, e um julgamento pode estar errado ou ficar desatualizado quando mudam os fatos em que se apoiava. Todo julgamento de governança pode levar um **porquê**: uma tag em um objeto, o valor fictício e a regra sintética de uma coluna, uma entrada de máscara, uma regra de linhas e uma restrição de escrita. Um porquê contém a razão em que se apoiou, o propósito, as bases nomeadas citadas e uma data de revisão, tudo opcional. Em uma atribuição de tag a razão é o próprio `reason` da atribuição; em uma regra de linhas o propósito é sua descrição obrigatória. O Provisa registra quem tomou a decisão, quando e com base em qual evidência de perfil: a última execução de perfil da tabela e um resumo dela. Ele registra isso a cada gravação que muda a decisão ou o seu porquê. Uma gravação que omite o porquê mantém o armazenado, e um arquivo de modelo leva cada porquê em um bloco `why:`.
 
 As **bases nomeadas** são o contexto que os dados não conseguem mostrar: uma regulação, uma política, uma estratégia. Um julgamento as cita por id a partir de uma lista curta (`/admin/judgments/bases`). Quem tem `access_config` declara uma base alterada com uma nota, e todo julgamento que a cita e foi decidido antes fica desatualizado na hora.
 
@@ -461,7 +519,7 @@ Um limite de taxa limita quantas requisições uma função envia. O limite de c
 
 Toda instrução tem uma pontuação de complexidade: as relações que lê, seus joins, as colunas que seleciona (um `*` conta como as colunas que representa) e as consultas aninhadas nela. Uma relação lida de uma fonte de API remota (OpenAPI, GraphQL remoto, gRPC remoto) conta 10, porque cada leitura gasta um orçamento que o sistema remoto define para todos que usam essa fonte.
 
-O limite é `max_query_complexity` no `rate_limit` de uma função. A configuração de toda a organização `limits.max_query_complexity` é um teto para cada função: uma função pode definir um limite menor, e um maior não tem efeito. Nenhum dos dois é definido por padrão.
+O limite é `max_query_complexity` no `rate_limit` de uma função. A configuração de toda a organização `limits.max_query_complexity` é um teto para cada função. Uma função pode definir um limite menor, e um maior não tem efeito. Nenhum dos dois é definido por padrão.
 
 ```yaml
 roles:
@@ -517,7 +575,7 @@ Um `—` na tabela significa que o protocolo não tem campo de nome de usuário 
 
 ### Tokens de acesso pessoal {: #personal-access-tokens }
 
-Um token de acesso pessoal é um segredo bearer de longa duração que você cria para um cliente que não consegue fazer login interativo: um script, uma ferramenta de BI, um driver. Ele traz a própria organização e o próprio papel, e toda superfície o verifica com o mesmo validador, então nenhuma precisa saber o que ele é.
+Um token de acesso pessoal é um segredo bearer de longa duração que você cria para um cliente que não consegue fazer login interativo: um script, uma ferramenta de BI, um driver. Ele traz a própria organização e os seus escopos, as funções como as quais pode agir, e toda superfície o verifica com o mesmo validador, então nenhuma precisa saber o que ele é.Ele age apenas como um escopo que o seu dono ainda detém: sem nenhuma função nomeada, age como a primeira delas, e nomear qualquer outra é recusado como qualquer função não detida.
 
 Na rede, ele é `provisa_pat_` seguido de 43 caracteres base64 seguros para URL. O prefixo é o que manda um segredo apresentado para o armazenamento de tokens em vez do provedor de identidade, e deixa um token vazado fácil de achar em logs e repositórios.
 
@@ -636,11 +694,11 @@ Regras de linha e coluna escritas sobre a região do nó que responde (`current_
 
 ### Credenciais dos stores e onde eles escutam {: #store-credentials-and-where-the-stores-listen }
 
-Os stores incluídos não têm credenciais padrão. O control plane PostgreSQL, o Redis, o MinIO, a conta de administrador do Grafana e o segredo compartilhado do cluster Trino recebem cada um um valor gerado para a implantação:
+Os stores incluídos não têm credenciais padrão. O armazenamento de modelo PostgreSQL, o Redis, o MinIO, a conta de administrador do Grafana e o segredo compartilhado do cluster Trino recebem cada um um valor gerado para a implantação:
 
 - Os launchers (`provisa start`, os instaladores de desktop e de servidor) os geram uma vez e os mantêm em `~/.provisa/store-credentials.env` (modo 600). Um valor já presente no ambiente é usado como está, e um nó secundário, que usa os stores do primário, se recusa a iniciar sem os do primário.
 - Os módulos Terraform os geram com `random_password` e dão os mesmos valores a cada nó. Eles ficam no estado do Terraform, então proteja o estado como protegeria as senhas.
-- O chart Helm não define nenhum. Ele exige um Secret que você cria, nomeado por `credentials.existingSecret`, contendo `pg-password`, `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`.
+- O chart Helm não define nenhum. Ele exige um Secret que você cria, nomeado por `credentials.existingSecret`, contendo `pg-password`, `source-pg-password` (a senha de `provisa_source`, o login com que as fontes PostgreSQL do chart entram), `redis-password`, `minio-access-key`, `minio-secret-key`, `grafana-admin-password` e `trino-shared-secret`.
 
 O Redis exige a sua senha, e a senha do papel PostgreSQL é definida de novo a cada início, de modo que um volume criado antes acompanhe a senha atual da implantação. Os stores, o motor de federação e os serviços de telemetria publicam suas portas em um só endereço, `PROVISA_STORE_BIND_IP`: `127.0.0.1` em um nó isolado, ou o endereço privado do primário quando secundários se conectam a ele. A conta de administrador do Grafana usa a senha gerada; a stack compose deixa visitantes anônimos verem os painéis, e o chart Helm não admite visitante anônimo.
 
@@ -661,7 +719,7 @@ As camadas desktop e nativa executam o PostgreSQL embarcado. No macOS e no Linux
 
 ### Fontes em uma implantação compartilhada {: #sources-on-a-shared-deployment }
 
-Em uma implantação que abriga muitas organizações, as fontes de uma organização só podem alcançar endereços públicos: nunca a rede privada da plataforma, onde estão seu control plane, cache e armazenamento de objetos. A verificação se aplica quando uma fonte é salva, pela UI, pela API de administração ou por uma aplicação de configuração, e de novo a cada conexão e a cada redirecionamento HTTP. As fontes de um sandbox de demonstração são ainda presas ao endereço em que foram verificadas. A organização da própria implantação, cujas fontes o operador configura, não é restringida.
+Em uma implantação que abriga muitas organizações, as fontes de uma organização só podem alcançar endereços públicos: nunca a rede privada da plataforma, onde estão seu armazenamento de modelo, cache e armazenamento de objetos. A verificação se aplica quando uma fonte é salva, pela UI, pela API de administração ou por uma aplicação de configuração, e de novo a cada conexão e a cada redirecionamento HTTP. As fontes de um sandbox de demonstração são ainda presas ao endereço em que foram verificadas. A organização da própria implantação, cujas fontes o operador configura, não é restringida.
 
 ## Criptografia em repouso e as chaves da própria organização {: #encryption-at-rest-and-the-organizations-own-keys }
 

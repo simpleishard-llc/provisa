@@ -64,6 +64,10 @@ export const EMBEDDED_WORK_SURFACES: Readonly<
     surface: "the ontology and graph views",
     control: "a profile run's plots: terrain, relations map, joint cloud and drift strata",
   },
+  "pages/context/EntityMapTab.tsx": {
+    surface: "the ontology and graph views",
+    control: "the Entities map: the ontology graph flipped, entities linked to the tables that feed them",
+  },
   "components/SqlModelingModal.tsx": {
     surface: "the query editors",
     control: "the SQL modeling workbench's join canvas",

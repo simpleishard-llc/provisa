@@ -169,6 +169,10 @@ def wired(monkeypatch):
     monkeypatch.setattr(remote_sources, "_image_labels", labels)
     monkeypatch.setattr(remote_sources, "identity", identity)
     token = set_current_org("acme")
+    from provisa.core import org_files
+
+    # As acme's runtime build makes it ready: dialling its host writes its identity there (REQ-2323).
+    org_files.folder("acme").mkdir(parents=True, exist_ok=True)
     yield held
     reset_current_org(token)
 
@@ -395,6 +399,9 @@ async def test_an_unreadable_image_is_refused_naming_the_connector(monkeypatch):
 
     monkeypatch.setattr(remote_sources, "_labels_at_digest", unreachable)
     monkeypatch.setattr(remote_sources, "_registry_for", registry_for)
+    from provisa.core import org_files
+
+    await org_files.prepare("acme")  # REQ-2323: the image is read in the org's folder
     with pytest.raises(remote_sources.RemoteRefused) as refused:
         await remote_sources._image_labels(
             SimpleNamespace(admin_db=None), "acme", "crm", _row("e" * 64)
@@ -454,7 +461,7 @@ async def test_a_connector_source_repins_only_to_the_code_its_block_names(built_
 async def test_a_join_outside_create_is_refused():
     from provisa.api.admin._code_source_registration import record_code
 
-    refused = await record_code("crm_prod", "python", {"connector_join": {}})
+    refused = await record_code("crm_prod", "python", {"connector_join": {}}, base_url=None)
     assert refused is not None and refused.code == "codesource.connector_join_on_create"
 
 
@@ -483,6 +490,7 @@ async def test_an_edited_spark_cluster_is_held_to_what_a_join_holds_it_to():
             "org_defaults": {"cluster": "spark_cluster"},
             "settings": {"cluster": "spark.acme.test:15002"},
         },
+        base_url=None,
     )
     assert refused is not None and refused.code == "codesource.spark_cluster_address"
     assert "cluster: 'spark.acme.test:15002' is not a Spark Connect address" in refused.message

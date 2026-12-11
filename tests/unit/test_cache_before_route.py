@@ -26,8 +26,10 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.compiler.directives import NO_CACHE_HINT, CacheHint
+from provisa.transpiler.bind_style import DOLLAR
 from provisa.transpiler.router import Route
 from tests.unit.test_buffered_auto_threshold import _ControlPlane, _decision, _Source
 from tests.unit.test_response_cache_shared import FakeCacheStore
@@ -52,11 +54,13 @@ class _CountingStore(FakeCacheStore):
 @pytest.fixture
 def pipe(monkeypatch, bind_org):
     """The one pipeline over a stand-in state: a counting cache store, a control plane that fails
-    on any statement, and every route-stage function counted. The work is org-a's, the org the
-    stand-in serves, bound as every surface binds its org (REQ-1266)."""
-    bind_org("org-a")
-    import provisa.api.app as app_mod
+    on any statement, and every route-stage function counted. The work is org_a's, the org the
+    stand-in serves, bound as every surface binds its org (REQ-1266). An org id is letters, digits
+    and underscores (provisa.core.db._validate_org_id): it names the org's schema, role and folder."""
+    bind_org("org_a")
     import sqlglot.parser
+
+    import provisa.api.app as app_mod
     from provisa.api.data import materialization
     from provisa.pgwire import _pipeline, governed_plan
     from tests.unit.test_governed_sql_engine_internals import _state as gov_state
@@ -71,14 +75,16 @@ def pipe(monkeypatch, bind_org):
     state = gov_state(["*"])
     state.source_dialects = {"pg": "postgres"}
     state.source_catalogs = {"pg": "pg"}
-    state.source_pools = SimpleNamespace(source_ids=["pg"], has=lambda sid: sid == "pg")
+    state.source_pools = SimpleNamespace(
+        source_ids=["pg"], bind_style=lambda _sid: DOLLAR, has=lambda sid: sid == "pg"
+    )
     state.response_cache_store = _CountingStore()
     state.response_cache_default_ttl = 300
     state.source_cache = {}
     state.table_cache = {}
     state.settings_overrides = {}
     state.config = None  # as a first start reads it: no config declares a derived role (REQ-2057)
-    state.org_id = "org-a"
+    state.org_id = "org_a"
     state.model_stamp = 1
     state.tenant_db = None
     state.model_db = state.tenant_db
@@ -211,11 +217,13 @@ async def test_explain_delivery_and_writes_are_never_answered_from_the_cache(pip
 
 
 async def test_a_compiled_hit_does_no_route_work(pipe):
+    # The surface's statement, built once: the request hands the pipeline its tree (REQ-913).
+    statement = entry_statement(_PLAIN, [7])
+
     async def _compiled():
         plan = await pipe.mod._govern_and_route_compiled(
-            _PLAIN,
+            statement,
             "analyst",
-            exec_params=[7],
             state=pipe.state,
             cache_hint=_OPT_IN,
             serve_cached=True,
@@ -234,9 +242,8 @@ async def test_a_compiled_hit_does_no_route_work(pipe):
     assert len(pipe.state.federation_engine.statements) == 1
     # no opt-in: the same statement is routed and read
     plan = await pipe.mod._govern_and_route_compiled(
-        _PLAIN,
+        entry_statement(_PLAIN, [7]),
         "analyst",
-        exec_params=[7],
         # A copy of the stand-in of the same kind: it holds its roles' surfaces as the first does.
         state=type(pipe.state)(**{**vars(pipe.state), "model_db": None, "tenant_db": None}),
         cache_hint=NO_CACHE_HINT,

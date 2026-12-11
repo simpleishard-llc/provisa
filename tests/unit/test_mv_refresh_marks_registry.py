@@ -24,6 +24,8 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from tests.region_launch import EU_US
+
 from provisa.events import queue
 from provisa.events.app_wiring import registry_marking
 from provisa.events.processor import MVTableProcessor
@@ -112,11 +114,12 @@ class _Registry:
     ids=["replace", "delta", "bitemporal-seal", "unchanged", "error"],
 )
 @pytest.mark.asyncio
-async def test_the_registry_is_told_what_the_refresh_did(change, call, control_plane, monkeypatch):
+async def test_the_registry_is_told_what_the_refresh_did(
+    change, call, control_plane, region_launch
+):
     """Only a full replace knows the view's whole row count; a delta's rows are the delta's."""
-    from provisa.core import process_region
 
-    monkeypatch.setattr(process_region, "_region", "eu")
+    region_launch(EU_US, requested="eu")
     registry = _Registry()
     await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(
         _gold()
@@ -125,8 +128,7 @@ async def test_the_registry_is_told_what_the_refresh_did(change, call, control_p
 
 
 @pytest.mark.asyncio
-async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, monkeypatch):
-    from provisa.core import process_region
+async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, region_launch):
     from provisa.mv.models import MVStatus
     from provisa.mv.registry import MVRegistry
 
@@ -134,7 +136,7 @@ async def test_a_view_marked_refreshed_is_read_as_fresh(control_plane, monkeypat
     mv = _gold()
     registry.register(mv)
     assert mv.status != MVStatus.FRESH
-    monkeypatch.setattr(process_region, "_region", "eu")
+    region_launch(EU_US, requested="eu")
     await registry_marking(registry, control_plane.org(), control_plane.org(holds="state"))(mv)(
         ("replace", {"rows": 5, "landed": "x"})
     )
@@ -156,7 +158,7 @@ def _gold():
 
 
 @pytest.mark.asyncio
-async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane, monkeypatch):
+async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane, region_launch):
     """The sweep each model reload runs over a region's state store removes a view's build row
     when the model holds no definition of that view (integrity.prune_state_parts). The loop
     recorded its build on the build row alone, so the next reload -- the other region's node
@@ -164,12 +166,11 @@ async def test_a_build_the_loop_records_outlasts_the_regions_sweep(control_plane
     builds is the model's as the coordinated refresh's is: its definition is held there."""
     from sqlalchemy import select
 
-    from provisa.core import process_region
     from provisa.core.repositories.integrity import prune_state_parts
     from provisa.core.schema_org import mv_build_state
     from provisa.mv.registry import MVRegistry
 
-    monkeypatch.setattr(process_region, "_region", "eu")
+    region_launch(EU_US, requested="eu")
     model, state = control_plane.org(), control_plane.org(holds="state")
     await registry_marking(MVRegistry(), model, state)(_gold())(
         ("replace", {"rows": 5, "landed": "x"})

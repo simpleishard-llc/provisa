@@ -23,6 +23,7 @@ import pytest
 from provisa.pgwire.catalog import answer, classify
 
 from .test_catalog import _ColMeta, _TableMeta
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _grant(operation: str, presets: list[dict] | None = None, role: str = "analyst") -> dict:
@@ -80,8 +81,8 @@ def _state(capabilities: list[str], other_role_grant: bool = False) -> Any:
 
 
 def _rows(sql: str, state: Any) -> list[tuple]:
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "analyst", state).rows
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "analyst", state).rows
 
 
 def _dogs_oid(state: Any) -> int:

@@ -12,6 +12,7 @@
 // cannot reach comes back as a count, never named.
 
 import { requestFailed, serverMessage } from "../i18n/serverMessage";
+import { selectedDomainsQuery } from "./selectedDomains";
 
 const API_BASE = import.meta.env.VITE_API_BASE || "";
 
@@ -54,28 +55,40 @@ export type EntitySurvivorship = (typeof ENTITY_SURVIVORSHIP)[number];
 
 /** REQ-2281 (amended 2026-12-01): the role of each grounding of an entity's term
  * (provisa/entities/model.py ROLES). Amended 2026-12-02: there is no surrogate role; a row is
- * located by its table's key, and integer key columns are never groundings. */
-export const GROUNDING_ROLES = ["name", "identifier", "attribute"] as const;
+ * located by its table's key, and integer key columns are never groundings. Amended 2026-12-03: an
+ * alias column holds aliases of the name in the same row; ``key``, the authoritative key, is its
+ * table's key as a keyed entity's identity (amendment cddda6318b). Amended 2026-12-07 (ATTRIBUTES
+ * FROM THE TERM): no grounding is an attribute; an entity's attributes come from its term. */
+export const GROUNDING_ROLES = ["name", "identifier", "alias", "key"] as const;
 export type GroundingRole = (typeof GROUNDING_ROLES)[number];
 
-/** A confirmed grounding feeding an entity, in a domain the caller reaches. */
+/** A source feeding an entity, in a domain the caller reaches: a confirmed grounding, or
+ * (REQ-2281 amended 2026-12-07) an attribute derived from its term, role ``attribute``, or a
+ * table an identity relationship joins to its sources by a foreign identifier of its Class, role
+ * ``locator``. */
 export interface EntitySource {
   domain_id: string;
   table_id: number;
   table_name: string;
   column_name: string;
   term_id: number;
-  role: GroundingRole;
+  role: GroundingRole | "attribute" | "locator";
+  /** An identifier's kind, an attribute's name. */
   key_space: string | null;
+  /** An attribute's survivorship rule; null for a grounding. */
   survivorship: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): an alias column's separator; null: one alias per value. */
+  separator: string | null;
 }
 
-/** A role, its key space (an identifier's kind, an attribute's name; none for a name, REQ-2281
- * amended 2026-12-02) and an attribute's survivorship rule. */
+/** A role and its key space (an identifier's kind; none for a name, REQ-2281 amended
+ * 2026-12-02). */
 export interface GroundingRoleChoice {
   role: GroundingRole;
   key_space: string | null;
-  survivorship?: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): the literal an alias text column's values are split on; null:
+   * one alias per value. */
+  separator?: string | null;
 }
 
 /** A grounding of a term (or a narrower term), as Make an entity and the entity panel list it. */
@@ -89,17 +102,30 @@ export interface TermGrounding {
   data_type: string | null;
   /** The column holds integers: no name, and an identifier only of a numeric kind. */
   integer: boolean;
+  /** REQ-2281 (amended 2026-12-10): the column holds text, or arrays of text. A column that holds
+   * neither and is not an integer (a number, date, time, timestamp or boolean) takes no role but
+   * its table's authoritative key. */
+  text: boolean;
+  /** REQ-2281 (amended 2026-12-05): the column is a value kind (date, time, timestamp, interval,
+   * numeric, decimal, float, double, real, money, or named as one): Name and Alias are not offered
+   * for it, and Identifier only when the kind is an identifier kind. */
+  value_kind: boolean;
   /** The column is its table's key, declared or inferred: it locates the table's rows, and an
-   * integer key column is never a grounding (REQ-2281 amended 2026-12-02). */
+   * integer key column is a grounding only as an authoritative key (REQ-2281 amended 2026-12-03). */
   key: boolean;
   /** Its confirmed role; null: none confirmed, so it feeds nothing. */
   role: GroundingRole | null;
   key_space: string | null;
-  survivorship: EntitySurvivorship | null;
+  /** REQ-2281 (amended 2026-12-03): an alias column's separator. */
+  separator: string | null;
+  /** The column holds arrays of text: an alias column is read one alias per element. */
+  text_array: boolean;
   /** The role suggested from the column; null: none (an integer key column). */
   suggested: GroundingRoleChoice | null;
   source: boolean;
-  not_a_source: "role_unconfirmed" | "foreign_key" | null;
+  /** Why it is not a source: no role decided yet, a foreign key, or (REQ-2281 amended 2026-12-08)
+   * withdrawn -- a person set it Not a source, so it is never an attribute and feeds no build. */
+  not_a_source: "role_unconfirmed" | "foreign_key" | "withdrawn" | null;
   /** REQ-2281 (amended 2026-12-02): a foreign key references its entity through its relationship
    * and takes no role; null for every other grounding. */
   references: GroundingReference | null;
@@ -153,9 +179,13 @@ export interface EntityScan {
   error: string | null;
 }
 
+/** REQ-2281 (amended 2026-12-03): the kind in a term's entity block. */
+export type EntityKind = "resolved" | "keyed";
+
 export interface EntitySummary {
   name: string;
   term_id: number;
+  kind: EntityKind;
   definition: string | null;
   normalization: EntityNormalization;
   canonical: EntityCanonical[];
@@ -174,6 +204,9 @@ export interface EntitySummary {
   block_size_limit: number;
   owner: string | null;
   created_at: string | null;
+  /** REQ-2281 (amended 2026-12-04): its class term's domains, which the navbar Domains filter
+   * narrows the Entities page by. */
+  domains: string[];
   sources: EntitySource[];
   hidden_sources: number;
   scan: EntityScan;
@@ -185,6 +218,37 @@ export interface EntityAlias {
   negative: boolean;
   reason: string | null;
 }
+
+/** REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): an alias list as stored:
+ * a canonical column and an alias column of one table, and (AN ALIAS LIST MAY CARRY A SCORE) a
+ * numeric score column with a cutoff. */
+export interface EntityAliasListStored {
+  table_id: number;
+  canonical_column: string;
+  alias_column: string;
+  score_column: string | null;
+  cutoff: number | null;
+}
+
+/** An alias list as read: its columns' domain.table.column addresses where the reader reads its
+ * table's domain; one it cannot read is ``hidden`` and unnamed. */
+export type EntityAliasList = EntityAliasListStored &
+  (
+    | { hidden: true }
+    | {
+        hidden: false;
+        domain_id: string;
+        table_name: string;
+        canonical: string;
+        alias: string;
+        score: string | null;
+      }
+  );
+
+/** An alias list as an edit sends it: a held list unchanged, or a new one by its addresses. */
+export type EntityAliasListInput =
+  | EntityAliasListStored
+  | { canonical: string; alias: string; score: string | null; cutoff: number | null };
 
 export interface EntityExclusion {
   id: number;
@@ -201,21 +265,57 @@ export interface EntityExclusion {
   hidden?: boolean;
 }
 
+/** REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an attribute of an entity, derived
+ * from its term -- an attribute column of a Class it spans, named by the Property grounded in it
+ * where there is one -- with its survivorship rule and the columns holding it. */
+export interface EntityAttribute {
+  attribute: string;
+  survivorship: EntitySurvivorship;
+  columns: {
+    domain_id: string;
+    table_id: number;
+    table_name: string;
+    column_name: string;
+    term_id: number;
+  }[];
+  /** Columns holding it in domains the caller cannot read. */
+  hidden_columns: number;
+}
+
 export interface EntityDetail extends EntitySummary {
   can_edit: boolean;
+  /** REQ-2281 (amended 2026-12-07): none for an entity whose term is a Property or a Concept. */
+  attributes: EntityAttribute[];
   groundings: TermGrounding[];
   hidden_groundings: number;
   /** The identifier kinds a grounding's kind is chosen from. */
   kinds: IdentifierKind[];
   aliases: EntityAlias[];
+  /** REQ-2281 (amended 2026-12-08). */
+  alias_lists: EntityAliasList[];
   exclusions: EntityExclusion[];
 }
+
+/** REQ-2281 (amended 2026-12-04): the rung that resolved a link's record: a row locator (an
+ * identity relationship or a crosswalk), an identifier, an authoritative key, a name match, a
+ * probabilistic (scored candidate) match, or none (the record is alone in its hub row). */
+export type EntityRung =
+  | "locator"
+  | "identifier"
+  | "key"
+  | "name"
+  | "probabilistic"
+  | "unresolved";
 
 /** One link of an entity's references. */
 export interface EntityReferenceLink {
   raw_value: string;
   hub_key: string;
   score: number;
+  rung: EntityRung;
+  /** The key space the rung resolved in: an identifier's kind, a locator's space or an
+   * authoritative key's table; null for a name, probabilistic or unresolved rung. */
+  rung_key_space: string | null;
 }
 
 /** An entity's references the caller may see, by domain, table and column; the rest a count. */
@@ -259,10 +359,16 @@ export const fetchEntityReferences = (name: string) =>
   );
 
 /** Make the entity of a term, confirming the roles of the groundings listed as its sources; refused
- * by name when the term then has no name or identifier grounding. */
+ * by name when the term then has no name or identifier grounding. A keyed entity (REQ-2281 amended
+ * 2026-12-03) needs none: its one authoritative key grounding is its identity. */
 export const createEntity = (body: {
   term_id: number;
+  kind: EntityKind;
   sources: ({ table_id: number; column_name: string } & GroundingRoleChoice)[];
+  /** REQ-2281 (amended 2026-12-08): the groundings set Not a source, recorded as withdrawn. */
+  not_sources?: { table_id: number; column_name: string }[];
+  /** REQ-2281: the rules of each identifier kind the requirement states none for. */
+  normalization?: EntityNormalization;
 }) => call<{ name: string }>("createEntity", "/admin/entities", json(body));
 
 export const updateEntity = (
@@ -280,6 +386,10 @@ export const updateEntity = (
     block_size_limit?: number;
     canonical?: EntityCanonical[];
     closed?: boolean;
+    /** REQ-2281 (amended 2026-12-07): the rule per attribute name, replacing those chosen. */
+    attribute_survivorship?: Record<string, EntitySurvivorship>;
+    /** REQ-2281 (amended 2026-12-08): the alias lists, replacing the entity's. */
+    alias_lists?: EntityAliasListInput[];
   },
 ) =>
   call<{ name: string }>("updateEntity", `/admin/entities/${encodeURIComponent(name)}`, {
@@ -373,16 +483,16 @@ export interface UnresolvableTable {
   columns: string[];
 }
 
-export const fetchUnresolvableTables = () =>
+export const fetchUnresolvableTables = (domains: ReadonlySet<string> | null) =>
   call<{ tables: UnresolvableTable[]; hidden_count: number }>(
     "fetchUnresolvableTables",
-    "/admin/entities/unresolvable",
+    `/admin/entities/unresolvable${selectedDomainsQuery(domains)}`,
   );
 
-export const fetchEntityVetoes = () =>
+export const fetchEntityVetoes = (domains: ReadonlySet<string> | null) =>
   call<{ vetoes: VetoedPair[]; hidden_count: number }>(
     "fetchEntityVetoes",
-    "/admin/entities/vetoes",
+    `/admin/entities/vetoes${selectedDomainsQuery(domains)}`,
   );
 
 /** REQ-2374: a block of an entity's rows past its block size limit, never compared: its key as
@@ -398,8 +508,8 @@ export interface OversizedBlock {
 
 /** REQ-2374 (Context Health): every entity's blocks past its limit in the domains the caller
  * reaches; the others are counted in ``hidden_count``. */
-export const fetchEntityBlocks = () =>
+export const fetchEntityBlocks = (domains: ReadonlySet<string> | null) =>
   call<{ blocks: OversizedBlock[]; hidden_count: number }>(
     "fetchEntityBlocks",
-    "/admin/entities/blocks",
+    `/admin/entities/blocks${selectedDomainsQuery(domains)}`,
   );

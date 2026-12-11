@@ -43,9 +43,11 @@
     "sameEntityHint": "Les lignes jointes sont une même chose : un terme ancre les deux tables, jointes 1:1 sur des clés",
     "relationKind": "Type",
     "relationKindIdentity": "Identité",
-    "relationKindAssociation": "Association",
+    "relationKindLookup": "Recherche",
+    "relationKindHierarchical": "Hiérarchique",
+    "relationKindRelated": "Liée",
     "relationKindSuggested": "Suggéré : {{kind}}",
-    "relationKindHint": "Identité : la colonne source désigne la même chose que la colonne cible. Association : elle relie deux choses différentes. En choisir un le confirme.",
+    "relationKindHint": "Identité : la colonne source désigne la même chose que la colonne cible. Recherche : la ligne cible est une valeur de la ligne source, comme le libellé d'un code. Hiérarchique : la ligne du côté un est le parent de la ligne du côté plusieurs. Liée : deux choses différentes. En choisir une la confirme.",
     "cardinalityOneToOne": "un-à-un",
     "resolverNote": "Fait partie du resolver de code {{resolver}}. Sa vue des correspondances et ses trois relations sont modifiées et retirées ensemble.",
     "changeResolver": "Modifier le resolver de code",
@@ -64,6 +66,7 @@
       "grpc": "Lire {{name}} en gRPC",
       "jsonapi": "Lire {{name}} en JSON:API",
       "odata": "Lire {{name}} en OData",
+      "mcp": "Lire {{name}} en MCP",
       "surfaces": {
         "cypher": "Cypher",
         "sql": "SQL",
@@ -82,7 +85,8 @@
         "graphql": "Compter {{name}} en GraphQL",
         "rest": "Compter {{name}} en REST",
         "grpc": "Compter {{name}} en gRPC",
-        "jsonapi": "Compter {{name}} en JSON:API"
+        "jsonapi": "Compter {{name}} en JSON:API",
+        "mcp": "Compter {{name}} en MCP"
       }
     }
   }

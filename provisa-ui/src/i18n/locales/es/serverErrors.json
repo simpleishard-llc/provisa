@@ -112,7 +112,6 @@
       "missing_role_id": "Falta role_id",
       "missing_x_provisa_role_header": "Falta el encabezado X-Provisa-Role",
       "missing_x_role_header": "Falta el encabezado X-Role",
-      "mixed_action_and_table_queries": "No se pueden mezclar campos de acción con consultas de tabla",
       "mixed_action_table_mutation": "No se pueden mezclar campos de acción con mutaciones de tabla",
       "no_accessible_schema_for_role": "No hay esquema accesible para el rol",
       "no_api_endpoint_for_table": "No hay endpoint de API registrado para la tabla '{{table}}'",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "La caché de compilación de esquemas no está lista",
       "sql_generation_failed": "No se pudo generar SQL válido después de 3 intentos: {{error}}",
       "table_not_found": "No se encontró la tabla '{{table}}'",
-      "unknown_action_field": "Campo de acción desconocido: '{{field}}'",
+      "unknown_command_field": "Campo de comando desconocido: '{{field}}'",
       "unknown_command": "Comando desconocido: '{{name}}'",
       "write_not_admitted": "El rol '{{role}}' no puede realizar esta escritura: una escritura requiere el derecho de escritura, acceso de escritura a cada columna que escribe y filas que admita el filtro de filas del rol.",
       "write_not_supported": "'{{table}}' no admite {{operation}}: su origen no puede realizarlo",
@@ -388,6 +387,7 @@
       "invalid_calendar": "calendario no válido: {{error}}",
       "invalid_cardinality": "Cardinalidad no válida: '{{cardinality}}'",
       "invalid_relation_kind": "Tipo de relación no válido: '{{kind}}'",
+      "hierarchical_one_to_one": "La relación '{{relationship}}' es de uno a uno, por lo que no puede ser jerárquica: ninguno de sus extremos es el lado uno que es el padre.",
       "invalid_off_peak_window": "ventana de baja demanda no válida: {{error}}",
       "load_protection_gate_required": "{{who}}: la protección de carga requiere al menos una condición de actualización. Defina una ventana fuera de horas punta, una cadencia cache_ttl o un change_signal de sondeo (probe/ttl_probe)",
       "metric_deleted": "Métrica '{{metric}}' eliminada",
@@ -579,7 +579,9 @@
       "table_name_reserved": "El nombre de tabla '{{table}}' está reservado: los comandos de un dominio se sirven bajo 'commands'. Registre la tabla con otro nombre o alias.",
       "domain_stewards_saved": "Stewards del dominio '{{domain}}' guardados",
       "table_has_dependents": "La tabla '{{name}}' todavía es leída o referida por otros objetos: retírelos o cámbielos primero",
-      "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo."
+      "file_types_differ": "El patrón {{glob}} coincide con archivos de más de un tipo ({{types}}); los archivos de una tabla deben ser todos de un mismo tipo.",
+      "table_not_in_graphql": "{{table}} no está expuesta en el esquema GraphQL compilado de ningún rol",
+      "table_not_in_cypher": "{{table}} no está expuesta en el esquema de grafo Cypher compilado"
     },
     "secrets": {
       "env_reference_object_locked": "Este objeto es del operador: lee el entorno propio del servidor y no puede cambiarse aquí. Añada uno propio en su lugar.",
@@ -663,6 +665,7 @@
       "attribute_not_found": "El usuario '{{user}}' no tiene el atributo '{{name}}'",
       "last_org_admin": "{{user}} es el último administrador de organización de: {{orgs}}. Promueva a otro administrador en cada una, o elimine la organización, primero.",
       "last_platform_admin": "{{user}} es el último administrador de plataforma de este despliegue. Otorgue primero el rol a otro usuario.",
+      "last_platform_admin_expiry": "Una caducidad en la concesión de administrador de plataforma de {{user}} podría dejar este despliegue sin administrador de plataforma. Otorgue primero el rol sin caducidad a otro usuario.",
       "no_active_org": "No hay ninguna organización vinculada a esta solicitud. Inicie sesión primero en una organización.",
       "no_fields_to_update": "No hay campos para actualizar",
       "self_role_change": "Un usuario no puede cambiar su propio rol. Solicite a otro administrador.",
@@ -821,7 +824,7 @@
       "not_found": "No hay ningún rol derivado de {{name}}"
     },
     "glossary": {
-      "term_is_property": "El término '{{term}}' tiene referencias de columna ({{columns}}), así que es una Propiedad y no puede anclar una tabla. Un término es una Clase, anclada en tablas, o una Propiedad, con referencias de columna, nunca ambas.",
+      "term_is_property": "El término '{{term}}' tiene columnas que no son la clave de la tabla ni una referencia a ella ({{columns}}), así que no puede anclar la tabla: esas columnas lo convierten en una Propiedad.",
       "term_is_class": "El término '{{term}}' ancla tablas ({{tables}}), así que es una Clase y no puede tener una referencia de columna. Un término es una Clase, anclada en tablas, o una Propiedad, con referencias de columna, nunca ambas.",
       "abstract_is_derived": "«Abstracto» no se puede establecer: se deriva del anclaje. Un término sin referencias de columna ni tablas ancladas es un Concepto.",
       "key_column_derived": "Esta columna es una clave; sigue a la clase de su tabla. {{table}}.{{column}} permanece en '{{class}}' y no se mueve a mano.",
@@ -842,7 +845,10 @@
         "no_data": "Este concepto en borrador no está conectado a ningún término que contenga datos.",
         "approved_not_grounded": "Este término está aprobado pero no llega a ningún dato, por lo que ningún agente lo ve.",
         "path_pending": "Anclado · ruta pendiente de aprobación: solo llega a los datos a través de términos aún no aprobados.",
-        "path_pending_approve": "Anclado · ruta pendiente de aprobación: aprobar {{approve}} lo ancla."
+        "path_pending_approve": "Anclado · ruta pendiente de aprobación: aprobar {{approve}} lo ancla.",
+        "antonym_value": "Su antónimo {{antonym}} está vinculado a {{column}} = '{{antonym_value}}'. La columna contiene exactamente {{values}} y ningún nulo en {{rows}} filas, así que este término puede ser {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "Este término está vinculado a {{column}} = '{{value}}', pero la columna ya no está vinculada a ningún término.",
+        "orphaned_value_ref_moved": "Este término está vinculado a {{column}} = '{{value}}', pero la columna ahora significa {{column_term}}, del que este término no es un valor válido."
       },
       "term_not_approved": "Solo un término aprobado puede marcarse como obsoleto; este es {{status}}.",
       "term_not_draft": "Solo un término en borrador puede aprobarse; este es {{status}}.",
@@ -852,7 +858,10 @@
       "impact_action": "No hay vista previa para esa acción.",
       "impact_table_required": "Una vinculación nombra una tabla o una de sus columnas.",
       "name_taken": "Ya existe un término llamado '{{name}}' en el dominio {{domain}}. Elija otro nombre o ponga el término en otro dominio.",
-      "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre."
+      "name_taken_unscoped": "Ya existe un término llamado '{{name}}' sin dominio, por lo que alcanza todos los dominios. Elija otro nombre.",
+      "column_covered": "La columna {{column}} ya ancla un término, así que no se crea un borrador a partir de su descripción.",
+      "column_excluded": "La columna {{column}} está etiquetada como técnica o no modelada, así que no tiene término.",
+      "column_undescribed": "La columna {{column}} no tiene descripción a partir de la cual redactar un término."
     },
     "table": {
       "requires_parameters": "La tabla {{table}} no se puede contar ni perfilar: exige {{parameters}}. Dé un valor a cada uno para leer sus filas."
@@ -1018,6 +1027,26 @@
       "invalid": "La regla de columna no es válida: {{reason}}",
       "not_found": "No existe la regla de columna {{rule}}",
       "tag_not_found": "No se encontró la etiqueta {{tag}}"
+    },
+    "commands": {
+      "argument_required": "{{argument}} es obligatorio",
+      "positive_integer_required": "{{argument}} debe ser un entero positivo",
+      "nl_rate_limited": "Se superó el límite de consultas NL: vuelva a intentarlo en {{seconds}} s",
+      "argument_not_one_of": "{{argument}} es uno de {{choices}}, no '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "La(s) columna(s) {{columns}} no están en el resultado; el resultado tiene {{available}}",
+      "columns_not_numeric": "La(s) columna(s) {{columns}} no son numéricas",
+      "too_few_columns": "{{command}} necesita {{needed}} o más columnas en {{argument}}; se dieron {{given}}",
+      "too_few_rows": "{{command}} necesita {{needed}} o más filas completas; el resultado tiene {{rows}}",
+      "logistic_target_not_binary": "Un objetivo logístico tiene dos valores; '{{target}}' tiene {{values}}",
+      "too_few_groups": "compare necesita dos o más grupos de '{{group}}' con un valor de '{{value}}'",
+      "group_too_small": "Cada grupo necesita 2 o más valores; {{groups}} tiene menos"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} no tiene ningún rol con la capacidad metric_owner, por lo que no puede ser nombrado propietario de la métrica {{metric}}. Asígnele primero un rol así.",
+      "owners_change_refused": "Solo un administrador de la organización o un propietario actual de la métrica {{metric}} puede cambiar sus propietarios.",
+      "edit_refused": "Solo un administrador de la organización o un propietario de la métrica {{metric}} puede editarla o retirarla."
     }
   }
 }

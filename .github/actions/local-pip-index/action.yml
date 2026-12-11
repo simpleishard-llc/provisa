@@ -1,0 +1,48 @@
+name: Local pip index
+description: >-
+  REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): an install test installs the run's own
+  built files from a pip index on the runner, never from PyPI. Given the directory
+  scripts/ci/stage_local_registries.py pip-index laid out (the run's wheels and the third-party
+  wheels they need, with its SHA256SUMS), this checks every file against SHA256SUMS -- a missing,
+  unrecorded or changed file fails the job -- and serves it on 127.0.0.1. Output `url` is the
+  index's simple root: the install names it as PIP_INDEX_URL and UV_DEFAULT_INDEX, its only index.
+  It is not put in the job's environment, so a later step's own tooling keeps its own index.
+inputs:
+  dir:
+    description: The laid-out index (holding simple/ and SHA256SUMS).
+    required: true
+outputs:
+  url:
+    description: The index's simple root, http://127.0.0.1:<port>/simple/.
+    value: ${{ steps.serve.outputs.url }}
+runs:
+  using: composite
+  steps:
+    - name: Check the index against its recorded digests
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: python3 scripts/ci/stage_local_registries.py verify --root "$DIR"
+
+    - name: Serve the index on 127.0.0.1
+      id: serve
+      shell: bash
+      env:
+        DIR: ${{ inputs.dir }}
+      run: |
+        set -euo pipefail
+        port=$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
+        nohup python3 -m http.server --bind 127.0.0.1 --directory "$DIR" "$port" \
+          > "$RUNNER_TEMP/local-pip-index.log" 2>&1 &
+        url="http://127.0.0.1:${port}/simple/"
+        for _ in $(seq 1 30); do
+          if curl -fsS -o /dev/null "$url"; then
+            echo "url=$url" >> "$GITHUB_OUTPUT"
+            echo "serving $DIR at $url"
+            exit 0
+          fi
+          sleep 1
+        done
+        cat "$RUNNER_TEMP/local-pip-index.log"
+        echo "::error::the local pip index did not answer at $url within 30s"
+        exit 1

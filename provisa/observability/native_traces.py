@@ -29,14 +29,17 @@ import json
 import logging
 import os
 import re
+import shutil
 import time
 import uuid
 from contextlib import contextmanager
+from datetime import date
 from pathlib import Path
 from typing import Any, Callable, Iterator, Sequence
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+import sqlglot.expressions as exp
 
 from provisa.core.host_lock import FileLock
 from provisa.observability.ops_schema import (
@@ -147,7 +150,7 @@ def traces_dir() -> str:
     return os.path.join(telemetry_parquet_dir(), "traces")
 
 
-def traces_scan(root: str) -> str:
+def traces_scan(root: str) -> exp.Select:
     """The DuckDB scan the engine's ``otel.signals.traces`` view reads: every Parquet file under
     ``root``, the schema file included. A file being written is a dot-named ``.tmp`` until it is
     renamed into place, so the scan never reads one partly written.
@@ -165,23 +168,26 @@ def traces_scan(root: str) -> str:
     and the view reads each span once (DISTINCT ON its key, ``SPAN_KEY``: a batch's rows and their
     merged copy are the same spans, and a record landed for another org is another span of that
     org's)."""
-    schema = os.path.join(root, SCHEMA_FILE).replace("'", "''")
-    every = os.path.join(root, "**", "*.parquet").replace("'", "''")
-    key = ", ".join(SPAN_KEY)
-    return (
-        f"SELECT DISTINCT ON ({key}) * "
-        f"FROM read_parquet(['{schema}', '{every}'], hive_partitioning = false)"
+    files = exp.Array(
+        expressions=[
+            exp.Literal.string(os.path.join(root, SCHEMA_FILE)),
+            exp.Literal.string(os.path.join(root, "**", "*.parquet")),
+        ]
     )
+    no_hive = exp.EQ(this=exp.column("hive_partitioning"), expression=exp.false())
+    scan = exp.Table(this=exp.Anonymous(this="read_parquet", expressions=[files, no_hive]))
+    return exp.select(exp.Star()).from_(scan).distinct(*(exp.column(k) for k in SPAN_KEY))
 
 
-def signal_views(root: str, transpile: Callable[[str], str]) -> dict[str, str]:
-    """The views a native engine defines in ``otel.signals``, by name: ``traces`` over the Parquet
-    under ``root``, then each ops view over it (``OPS_SIGNAL_VIEWS``), its PostgreSQL SELECT
-    transpiled by ``transpile`` to the engine's SQL."""
+def signal_views(root: str, lower: Callable[[str], exp.Expr]) -> dict[str, exp.Expr]:
+    """The views a native engine defines in ``otel.signals``, by name, each its DuckDB tree:
+    ``traces`` over the Parquet under ``root``, then each ops view over it
+    (``OPS_SIGNAL_VIEWS``), its PostgreSQL SELECT lowered by ``lower`` to the engine's tree
+    (REQ-913)."""
     ensure_schema_file(root)
-    views = {"traces": traces_scan(root)}
+    views: dict[str, exp.Expr] = {"traces": traces_scan(root)}
     for name, _cols, select in OPS_SIGNAL_VIEWS:
-        views[name] = transpile(select)
+        views[name] = lower(select)
     return views
 
 
@@ -198,8 +204,12 @@ def _write_atomic(table: pa.Table, path: str) -> None:
     os.replace(tmp, path)
 
 
+#: A day's folder's name before its date (``_day_dir``).
+_DAY_PREFIX = "_date="
+
+
 def _day_dir(root: str, day: Any) -> str:
-    return os.path.join(root, f"_date={day.isoformat()}")
+    return os.path.join(root, f"{_DAY_PREFIX}{day.isoformat()}")
 
 
 @contextmanager
@@ -324,6 +334,42 @@ def landed_rows(spans: Sequence[Any]) -> list[dict]:
         if is_trace_record(row):
             rows.append(row)
     return rows
+
+
+def prune_days(root: str, before: date) -> list[str]:
+    """Remove each whole day's folder (``_date=YYYY-MM-DD``) of the folder at ``root`` dated
+    before ``before``; the folders removed. Nothing else under ``root`` is touched.
+
+    Called only by the sandbox tier's supervisor, for its children's folders
+    (provisa/sandbox_supervisor.py, ``sandbox.telemetry_retention_days``): every other deployment
+    keeps its rows indefinitely, as this module's compaction does. Runs under the folder's
+    compaction lock (``COMPACT_LOCK``), and removes only while no reader holds a lease
+    (``ReadLease``), under the readers gate: a query lists every day's files when it binds and
+    opens them as it runs. A pass that finds the lock held or a lease engaged removes nothing; the
+    next pass prunes."""
+    if not os.path.isdir(root):
+        return []
+    lock = FileLock(Path(root) / COMPACT_LOCK)
+    if not lock.try_acquire():
+        return []
+    try:
+        old = [
+            os.path.join(root, entry)
+            for entry in sorted(os.listdir(root))
+            if entry.startswith(_DAY_PREFIX)
+            and os.path.isdir(os.path.join(root, entry))
+            and date.fromisoformat(entry[len(_DAY_PREFIX) :]) < before
+        ]
+        if not old:
+            return []
+        with _readers_gate(root):
+            if _readers_active(root):
+                return []
+            for folder in old:
+                shutil.rmtree(folder)
+        return old
+    finally:
+        lock.release()
 
 
 def compact(

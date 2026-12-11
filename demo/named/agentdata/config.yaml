@@ -124,5 +124,5 @@ views:
   - {name: orders, data_type: bigint, description: The orders they placed, visible_to: [data_steward, shop_analyst]}
   - {name: revenue, data_type: decimal, description: What they came to in USD, visible_to: [data_steward, shop_analyst]}
 relationships:
-- {id: order-to-customer, relation_kind: association, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
-- {id: item-to-order, relation_kind: association, alias: LINE_OF, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}
+- {id: order-to-customer, relation_kind: related, alias: PLACED_BY, cardinality: many-to-one, source_table_id: orders, source_column: customer_id, target_table_id: customers, target_column: id}
+- {id: item-to-order, relation_kind: hierarchical, alias: LINE_OF, cardinality: many-to-one, source_table_id: order_items, source_column: order_id, target_table_id: orders, target_column: id}

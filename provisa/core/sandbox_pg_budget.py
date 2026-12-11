@@ -18,8 +18,10 @@ a child's startup included, is refused (``FATAL: sorry, too many clients already
 So the tier is given a fixed total (:data:`BUDGET_ENV`, set by the deployment beside the server's
 limit), and the supervisor divides it over the most children it runs: each child gets
 :func:`child_pool` connections for each of its pooled handles on the server, handed to it in
-:data:`CHILD_POOL_ENV`. A child's handles are sized from it with no overflow, so what a child can
-hold is :func:`child_connections` of it, and the children together never hold more than the total.
+:data:`CHILD_POOL_ENV`. That share is the most a handle opens: it keeps :data:`CHILD_POOL_STEADY`
+connections and opens the rest as overflow, closed again when returned. So what a child can hold is
+:func:`child_connections` of it, pool and overflow counted, and the children together never hold
+more than the total; an idle child holds :func:`idle_child_connections`.
 
 A pool smaller than what runs in a child at once is refused by name (:data:`CHILD_POOL_FLOOR`):
 on cloud a share of 2 left a retail open waiting on a connection the graph-session sweep held,
@@ -75,6 +77,21 @@ CHILD_POOL_USERS: dict[str, int] = {
 #: The least pool a child's handle is given: every user above at once.
 CHILD_POOL_FLOOR = sum(CHILD_POOL_USERS.values())
 
+#: The connections a child's handle keeps between uses (SQLAlchemy's ``pool_size``): an idle child's
+#: users are its background loops, each taking one for a moment in turn. The rest of the handle's
+#: pool is overflow (``max_overflow``), opened when users meet and closed when returned, so the
+#: tier's idle children hold this, not their whole share (sandbox-control-db-load: 31 idle
+#: templates held 1,116 of the control plane's connections).
+CHILD_POOL_STEADY = 2
+
+#: How long the engine's live attach of the control plane keeps a returned connection open unused.
+#: DuckDB's postgres pool keeps no steady few: it holds every connection a burst opened, up to its
+#: cap, until its reaper closes the idle ones (measured: a burst of 10 reads left 10 connections
+#: open, closed only 60-90 s later at the extension's defaults). The analogue of the other handles'
+#: overflow, closed when returned, is the shortest idle the reaper honours: it sweeps at most once
+#: a second, so an idle child's attach holds none of its share within about two seconds.
+CHILD_ATTACH_IDLE_MS = 1000
+
 
 def least_budget(children: int) -> int:
     """The least :data:`BUDGET_ENV` that gives each of ``children`` children the floor's pools."""
@@ -103,8 +120,21 @@ def _users() -> str:
 
 
 def child_connections(pool: int) -> int:
-    """The most connections a child given ``pool`` holds on the control-plane server."""
-    return CHILD_POOLS * pool + CHILD_SESSIONS
+    """The most connections a child given ``pool`` holds on the control-plane server: each handle's
+    steady connections and its overflow, and the sessions."""
+    return CHILD_POOLS * (CHILD_POOL_STEADY + child_overflow(pool)) + CHILD_SESSIONS
+
+
+def child_overflow(pool: int) -> int:
+    """The connections a handle given ``pool`` opens past :data:`CHILD_POOL_STEADY` when its users
+    meet (SQLAlchemy's ``max_overflow``)."""
+    return pool - CHILD_POOL_STEADY
+
+
+def idle_child_connections() -> int:
+    """The connections an idle child holds on the control-plane server: each handle's steady ones
+    and the sessions."""
+    return CHILD_POOLS * CHILD_POOL_STEADY + CHILD_SESSIONS
 
 
 def this_child_pool() -> int | None:

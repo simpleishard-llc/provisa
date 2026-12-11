@@ -26,9 +26,10 @@ from sqlglot import exp
 import pytest
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
-from provisa.compiler.view_expand import VIEW_MARK, expand_view_refs, marked_view, reads_view
+from provisa.compiler.view_expand import VIEW_MARK, marked_view, reads_view
+from tests.sql_text import expand_view_refs, statement_tree
 
 _ROLE = {"id": "teller", "capabilities": [], "domain_access": ["*"]}
 
@@ -96,7 +97,7 @@ def test_the_clients_own_call_stays_refused(forge):
 
 @pytest.mark.parametrize("forge", sorted(_FORGES))
 def test_a_reference_in_text_is_no_read_of_the_view(forge):
-    assert not reads_view(_FORGES[forge], "bank.v", unqualified=True)
+    assert not reads_view(statement_tree(_FORGES[forge]), "bank.v", unqualified=True)
     assert expand_view_refs(_FORGES[forge], _VIEWS) == _FORGES[forge]
 
 
@@ -108,12 +109,15 @@ def test_a_real_reference_beside_one_in_text_is_expanded_and_marked():
     marked = [s for s in tree.find_all(exp.Subquery) if marked_view(s.alias) is not None]
     assert [marked_view(s.alias) for s in marked] == ["bank.v"]
     assert tree.find(exp.Literal, bfs=False).this == "FROM bank.v"
-    assert reads_view("SELECT * FROM bank.v -- FROM bank.w", "bank.v", unqualified=True)
+    assert reads_view(
+        statement_tree("SELECT * FROM bank.v -- FROM bank.w"), "bank.v", unqualified=True
+    )
 
 
 def test_an_unmarked_reference_after_a_comment_is_expanded():
     sql = expand_view_refs("SELECT 1 -- FROM bank.v\nFROM bank.v", {"bank.v": "SELECT 1 AS one"})
-    assert sql == 'SELECT 1 -- FROM bank.v\nFROM (SELECT 1 AS one) "v"'
+    # The comment is kept as a comment; its text is no reference.
+    assert sql == 'SELECT 1 /* FROM bank.v */ FROM (SELECT 1 AS one) AS "v"'
 
 
 def test_a_marked_body_keeps_its_alias_and_qualified_columns_resolve():
@@ -140,7 +144,7 @@ def test_a_marked_body_keeps_its_alias_and_qualified_columns_resolve():
     ids=["escape_string", "dollar_tag", "dollar_bare", "nested_comment", "unicode_string"],
 )
 def test_a_reference_in_any_literal_or_comment_form_is_no_read(sql):
-    assert not reads_view(sql, "bank.v", unqualified=True)
+    assert not reads_view(statement_tree(sql), "bank.v", unqualified=True)
     assert expand_view_refs(sql, _VIEWS) == sql
     assert VIEW_MARK not in expand_view_refs(sql, _VIEWS, mark=True)
 
@@ -165,10 +169,22 @@ def _no_part_of_the_mark(text: str) -> None:
 
 
 def test_a_parse_error_of_a_marked_statement_names_no_mark():
+    # REQ-039, REQ-913: the server never reads a marked statement as text -- views are marked
+    # in the tree (view_read.semantic_trees) and every view stage after takes that tree -- so no
+    # parse error it reports can hold a mark: the reader of marked text is gone from it.
+    from provisa.compiler import view_expand
+
+    assert not hasattr(view_expand, "parse_marked")
+    assert not hasattr(view_expand, "statement_tree")
+    # A test states a marked statement as text through its own reader, which keeps the mark out
+    # of the error it reports too.
+    from provisa.compiler.sql_validator import READ
+    from tests.sql_text import parse_marked
+
     sql = f'SELECT * FROM (SELECT 1 AS one) AS "{VIEW_MARK}v" WHERE ((('
-    said = _violations(sql)
-    assert said and said[0].startswith("V000"), said
-    _no_part_of_the_mark(said[0])
+    with pytest.raises(sqlglot.errors.ParseError) as raised:
+        parse_marked(sql, read=READ)
+    _no_part_of_the_mark(str(raised.value))
 
 
 def test_a_governance_refusal_names_no_mark():
@@ -234,7 +250,7 @@ def test_a_cte_named_like_a_view_is_the_cte():
         dialect="postgres"
     )
     assert expand_view_refs(sql, _VIEWS) == sql
-    assert not reads_view(sql, "bank.v", unqualified=True)
+    assert not reads_view(statement_tree(sql), "bank.v", unqualified=True)
 
 
 def test_a_non_recursive_cte_reads_the_view_it_shadows_in_its_own_body():
@@ -249,10 +265,10 @@ def test_an_unquoted_name_folds_to_lower_case():
     for sql in ("SELECT * FROM bank.V", "select * from V", 'SELECT * FROM "bank"."v"'):
         marked = expand_view_refs(sql, _VIEWS, mark=True)
         assert VIEW_MARK in marked, sql
-        assert reads_view(sql, "bank.v", unqualified=True), sql
+        assert reads_view(statement_tree(sql), "bank.v", unqualified=True), sql
     for sql in ('SELECT * FROM "V"', 'SELECT * FROM bank."V"'):
         assert VIEW_MARK not in expand_view_refs(sql, _VIEWS, mark=True), sql
-        assert not reads_view(sql, "bank.v", unqualified=True), sql
+        assert not reads_view(statement_tree(sql), "bank.v", unqualified=True), sql
 
 
 def test_a_schema_keyed_view_is_read_only_under_its_schema_folded():
@@ -261,5 +277,9 @@ def test_a_schema_keyed_view_is_read_only_under_its_schema_folded():
     assert VIEW_MARK not in expand_view_refs("SELECT * FROM other.thing", views, mark=True)
     # An ontology Class is never read by its name alone (REQ-2163).
     assert VIEW_MARK not in expand_view_refs("SELECT * FROM thing", views, mark=True)
-    assert reads_view("SELECT * FROM ONTOLOGY.Thing", "ontology.thing", unqualified=False)
-    assert not reads_view("SELECT * FROM other.thing", "ontology.thing", unqualified=False)
+    assert reads_view(
+        statement_tree("SELECT * FROM ONTOLOGY.Thing"), "ontology.thing", unqualified=False
+    )
+    assert not reads_view(
+        statement_tree("SELECT * FROM other.thing"), "ontology.thing", unqualified=False
+    )

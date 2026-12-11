@@ -30,7 +30,7 @@ own way), never in the install; its certificate authority (REQ-2088) through ``C
 which registry stands in for crates.io in a config file in the install's own temporary directory.
 """
 
-# Requirements: REQ-2227, REQ-2088
+# Requirements: REQ-2227, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import json
@@ -227,6 +227,7 @@ def install_host(
     cargo_home: Path,
     dest: Path,
     target: str,
+    scratch_in: Path,
     run: CargoRunner = run_cargo,
 ) -> Manifest:
     """The code read and its host compiled for ``target`` at ``dest``; the manifest."""
@@ -234,7 +235,10 @@ def install_host(
     package = check_lockfile(crate, toolchain.version)["package"]["name"]
     document = read_document(reader_binary, crate, toolchain.version)
     manifest = read_manifest(document, RUST_RULES)
-    with tempfile.TemporaryDirectory(prefix="provisa-rust-install-") as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-rust-install-", dir=scratch_in) as scratch:
         setup = registry_setup(registries, Path(scratch))
         build.build_host(
             toolchain=toolchain,
@@ -262,6 +266,7 @@ def ensure_installed(
     toolchain: Toolchain,
     reader_binary: Path,
     cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: CargoRunner = run_cargo,
@@ -280,6 +285,7 @@ def ensure_installed(
             cargo_home=cargo_home,
             dest=host_binary(root),
             target=static_target(toolchain.host),
+            scratch_in=bundles,
             run=run,
         )
 
@@ -289,7 +295,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=install,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES,
     )

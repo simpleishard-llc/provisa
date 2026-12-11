@@ -58,6 +58,7 @@ def extract_hints(sql: str) -> tuple[str, dict[str, str]]:  # REQ-279, REQ-281
     session_props: dict[str, str] = {}
     cleaned = sql
 
+    # REQ-913: client-statement -- a hint is a comment the client wrote, which no tree holds.
     for block_match in _HINT_BLOCK_RE.finditer(sql):
         hint_text = block_match.group(1)
         for token_match in _HINT_TOKEN_RE.finditer(hint_text):
@@ -72,7 +73,7 @@ def extract_hints(sql: str) -> tuple[str, dict[str, str]]:  # REQ-279, REQ-281
             elif name == "BROADCAST_SIZE" and len(args) >= 2:
                 session_props["join_max_broadcast_table_size"] = args[1]
 
-        # Remove the hint comment from the SQL
+        # REQ-913: client-statement -- the client's hint comment taken out of its statement text.
         cleaned = cleaned.replace(block_match.group(0), "", 1)
 
     return cleaned.strip(), session_props

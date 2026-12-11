@@ -69,7 +69,7 @@ def test_create_engine_from_url_applies_it():
     assert "idle_in_transaction_session_timeout=60000" in _connect_args(engine)["options"]
 
 
-def test_set_role_idle_txn_timeout_alters_the_role_on_the_server_one_at_a_time(monkeypatch):
+def test_set_role_session_defaults_alters_the_role_on_the_server_one_at_a_time(monkeypatch):
     # Every environment's layout sets it (init_schema), and a sandbox's environments are laid out
     # at once: two ALTER ROLEs of one role at once fail "tuple concurrently updated" (testdata's
     # open on cloud-dev, 2026-11-30, answered 500). A server advisory lock serializes them.
@@ -89,9 +89,14 @@ def test_set_role_idle_txn_timeout_alters_the_role_on_the_server_one_at_a_time(m
         yield Conn()
 
     monkeypatch.setattr(database, "control_plane_lock_connection", fake_lock_connection)
-    database.set_role_idle_txn_timeout(URL)
+    database.set_role_session_defaults(URL)
     assert seen == [
         ("direct", URL),
         f"SELECT pg_advisory_lock({database.ROLE_SETTING_LOCK_KEY})",
         "ALTER ROLE CURRENT_USER SET idle_in_transaction_session_timeout = 60000",
+        # REQ-748: a statement reading the control plane's views on a JIT-on server spent seconds
+        # compiling each view's plan (release 517 integration run 48166136101: tag_instances
+        # 5.2s with JIT on, 0.007s off), whatever path reached it: a source that shares its
+        # database and login, the engine's attach, the admin terminal.
+        "ALTER ROLE CURRENT_USER SET jit = off",
     ]

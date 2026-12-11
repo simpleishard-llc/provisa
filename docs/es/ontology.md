@@ -2,7 +2,7 @@
 
 La ontología es un vocabulario vivo sobre su modelo de datos. Cada columna física se resuelve en un término, y las columnas que tienen el mismo significado comparten un término, por distinto que lo escriban. Cada término puede tener una definición, relaciones tipadas con otros términos, una lista de expertos en la materia y etiquetas como `pii` que lleva cada columna con ese significado.
 
-Es un grafo de conceptos, sus definiciones y las relaciones entre ellos. Provisa lo asigna a las tablas y columnas que contienen los valores, y eso le permite responder preguntas sobre sus datos. Un término es un borrador hasta que un steward lo aprueba, y si alcanza datos se deduce del grafo. La ontología está separada de las métricas: un término dice qué es un concepto, una métrica dice cómo se calcula un número.
+Es un grafo de conceptos, sus definiciones y las relaciones entre ellos. Provisa lo asigna a las tablas y columnas que contienen los valores, y eso le permite responder preguntas sobre sus datos. Un término es un borrador hasta que un steward lo aprueba, y si alcanza datos se deduce del grafo. La ontología está separada de las métricas. Un término dice qué es un concepto, y una métrica dice cómo se calcula un número.
 
 Ese vocabulario compartido conecta el lenguaje del negocio con los datos físicos. Un agente de IA que sabe que «customer» nombra cada columna con un identificador de cliente no tiene que adivinar cuál de `cust_id`, `customerId` y `CUSTOMER_KEY` es la correcta. Todas se resuelven en el mismo término, y el término lleva la definición.
 
@@ -32,13 +32,23 @@ Una clave foránea funciona igual. Cada columna del lado múltiple de una relaci
 
 Provisa coloca las referencias de clave solo por derivación, cada vez que una tabla se sincroniza, cambia una relación o cambia la clase de una tabla. No puede mover una columna de clave a mano, y el rechazo nombra la columna, su tabla y su clase. Ancle una tabla en otro término y sus claves la siguen de inmediato.
 
+### Columnas identificadoras que reclama una clase {: #identifier-columns-a-class-claims }
+
+Una columna con la etiqueta de identificador nombra una instancia sin ser una clave declarada. `pets.name` es una: el nombre de una mascota identifica a una mascota, aunque dos mascotas puedan compartirlo. Cuando una columna etiquetada no es ni una clave ni una clave foránea, cualquier clase puede reclamarla, desde cualquier tabla.
+
+Dónde cae determina lo que es. En una de las tablas propias de la clase, la columna reclamada es un identificador de la clase. En cualquier otra tabla es una referencia a la clase: `visits.pet_name`, reclamada por `pet`, indica de qué mascota trata una visita. El formulario de edición etiqueta cada una como **Identificador** o **Referencia de identificador**.
+
+Para reclamar una, abra la clase en el formulario de edición y elíjala en **Reclamar columnas identificadoras**, que ofrece solo columnas con la etiqueta de identificador. **Mover a término**, junto a una columna identificadora, ofrece solo clases. Mover a una clase una columna de valor sin etiqueta se rechaza, y el rechazo nombra la clase y sus tablas.
+
+Quite la etiqueta de identificador y la columna deja la clase. Entonces una propiedad puede contenerla.
+
 ### La misma entidad en varias tablas {: #the-same-entity-in-several-tables }
 
-Las instancias de tablas distintas son distintas hasta que usted diga lo contrario. Cuando `customers` y `crm_contacts` describen ambas a un mismo cliente, marque la relación que las une como **misma entidad**. Debe unir dos tablas que ancla la misma clase, uno a uno, sobre una clave de cada una: la clave primaria o una restricción de unicidad declarada.
+Las instancias de tablas distintas son distintas de forma predeterminada. Provisa deriva automáticamente la misma entidad para cualquier relación que sea uno a uno, directa, de tipo identidad, anclada en la misma clase en ambos extremos y unida sobre una clave de cada tabla. Usted confirma el tipo; el hecho de misma entidad se deriva de él.
 
-Mientras exista una relación de misma entidad sobre una tabla, su clase no puede retirarse ni reemplazarse. Desmarque primero la relación.
+El detalle de Relaciones muestra la misma entidad como una propiedad derivada de solo lectura. Cuando una relación uno a uno no cumple los requisitos, nombra la condición que falta: una clase distinta en un extremo, o un tipo distinto de identidad.
 
-Una clase anclada en varias tablas que las relaciones de misma entidad no unen todas se señala en **Por revisar** como *tablas no vinculadas*.
+Una clase anclada en varias tablas que las relaciones de misma entidad no conectan todas se señala en **Por revisar** como *tablas no vinculadas*.
 
 ### Entidades cerradas y fuentes canónicas {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +62,60 @@ Un anclaje toma un rol: nombre, identificador, subrogado o atributo. Un anclaje 
 
 Una columna que es una clave foránea hacia la propia fila del hub de la entidad no toma ningún rol. La página de la entidad la lista como referencia, a través de la relación que lleva la clave.
 
-### Relaciones de identidad y de asociación {: #identity-and-association-relationships }
+### Columnas de alias {: #alias-columns }
 
-Una relación entre dos tablas tiene un tipo. **Identidad** indica que la columna de origen nombra lo mismo que la columna de destino. **Asociación** indica que la relación vincula dos cosas distintas. Provisa sugiere un tipo para cada relación, y la sugerencia permanece sin confirmar hasta que usted elige uno. Elegir la confirma, y un guardado sin elección conserva la sugerencia.
+Un anclaje de alias contiene otros nombres del nombre en la misma fila. Cada alias se normaliza con las reglas de nombre de la entidad y se compara como un nombre.
 
-### Tipos de relación entre entidades {: #relationship-types-between-entities }
+- Una columna de matrices de texto se lee como lista: cada elemento es un alias.
+- Una columna de texto admite un separador opcional. Cada valor se divide en ese texto exacto, cada fragmento se recorta y se descartan los fragmentos vacíos. Sin separador, cada valor es un alias.
 
-Un tipo de relación de entidad nombra cómo se relacionan dos entidades. Su nombre es un tipo de relación de Cypher: una frase verbal en mayúsculas con guiones bajos, leída desde la entidad de origen hacia la entidad de destino, como `PARENT_OF` o `EMPLOYS`. Su inverso nombra la misma relación leída desde la entidad de destino hacia la de origen, como `CHILD_OF` o `EMPLOYED_BY`. Una consulta de Cypher coincide con cualquiera de los dos nombres.
+### Configuración de entidad {: #entity-settings }
+
+Una entidad no es un objeto aparte. Es un término de clase marcado como entidad.
+
+La configuración de entidad del término contiene el tipo de la entidad, los roles de anclaje, la fuente autoritativa, los alias y alias negativos, las reglas de normalización, los umbrales y la opción de cerrada. Se almacena y versiona con el término, se exporta con él y lo acompaña a las ramas de entorno y a los paquetes de demostración. En `config.yaml` está bajo la clave `entity:` del término. Retirar o eliminar un término se lleva consigo su configuración de entidad.
+
+#### Entidades resueltas y con clave {: #resolved-and-keyed-entities }
+
+Un término se convierte en entidad en cuanto tiene al menos un anclaje de nombre o de identificador. Esa es una entidad **resuelta**: Provisa empareja registros entre fuentes sobre esos valores, una fila del hub por cada cosa distinta del mundo real.
+
+Una entidad **con clave** no tiene identificador. El steward designa una fuente como autoritativa; su clave primaria pasa a ser la identidad de la entidad, una fila del hub por cada fila de la fuente autoritativa, sin paso de emparejamiento entre fuentes. Otra fuente se une a una entidad con clave solo mediante una relación con la tabla autoritativa o mediante un nombre que coincide con una de sus filas. Las entidades con clave obtienen aristas de entidad a partir de las aristas de término como cualquier entidad resuelta.
+
+Estado del contexto cuenta las entidades con clave por separado y nunca las señala como no resueltas ni sospechosas.
+
+### Tipos de relación {: #relationship-kinds }
+
+Toda relación registrada tiene un tipo. Provisa sugiere uno a partir de la cardinalidad de la relación. Un steward lo confirma o lo cambia con el mismo permiso que la propia relación.
+
+| Tipo | Qué indica | Inferencia |
+| --- | --- | --- |
+| **Identidad** | La columna que referencia nombra lo mismo que la columna referenciada. Una tabla de correspondencia, una asignación de igualdad o una clave foránea donde la fila que referencia _es_ esa entidad. | Equivalencia: simétrica y transitiva. Una cadena de relaciones de identidad nombra una sola cosa. La planificación de consultas y el lenguaje natural tratan la unión como un solo sujeto. |
+| **Referencia** | Muchos a uno sobre la clave de la tabla referenciada; la fila referenciada describe un valor de la fila que referencia. Una tabla de códigos de estado, una tabla de referencia de países. | Las columnas de la fila referenciada pasan a ser atributos de la entidad que referencia; la unión nunca multiplica filas. |
+| **Jerárquica** | El lado uno es el padre y el lado muchos es el hijo, sea cual sea el sentido en que se declara la clave foránea. Las jerarquías muchos a muchos se apoyan en una tabla de unión. Toda jerarquía es transitiva y acíclica; las jerarquías muchos a uno además tienen un solo padre. | Ancestros y descendientes a cualquier profundidad. Una relación uno a uno no puede ser jerárquica y se rechaza por su nombre. |
+| **Relacionada** | Dos cosas distintas, sin implicación estructural más allá de la arista. | Nada más allá de la propia unión. |
+
+La cardinalidad indica a Provisa qué tipo sugerir. Una columna que referencia uno a uno propone identidad: las filas describen lo mismo en dos lugares. Una columna muchos a uno, una autounión y toda propuesta de tabla de unión o de dimensión compartida sugieren relacionada o jerárquica. El descubrimiento siempre propone un tipo; a toda relación existente sin tipo se le asigna su tipo sugerido al arrancar, sin confirmar.
+
+Las comprobaciones de tipo se ejecutan cuando abre Estado del contexto y de forma programada. Buscan relaciones cuyo tipo contradice los datos: una clave de referencia que se repite o falta, una jerarquía con ciclos o un hijo con dos padres en una jerarquía muchos a uno, y relaciones de tabla con el mismo nombre que discrepan en el tipo. Cada hallazgo nombra la relación.
+
+#### Aristas de término propuestas a partir de los tipos de relación {: #term-edges-proposed-from-relationship-kinds }
+
+Una relación de tabla entre dos tablas ancladas propone una arista de glosario entre sus términos. El tipo decide la clase de arista:
+
+| Tipo | Arista propuesta |
+| --- | --- |
+| Jerárquica | `PART_OF`: el término del lado uno es el todo |
+| Relacionada | `RELATED_TO` |
+| Referencia | `VALID_VALUE_OF` |
+| Identidad | Ninguna: se resuelve en un solo sujeto |
+
+Por muchas relaciones de tabla que expresen el mismo par, los dos términos comparten una sola arista de cada tipo. Un steward confirma o rechaza la propuesta en la lista de aristas del término; confirmarla registra quién decidió y cuándo. Un steward nunca elige un tipo de arista de término para una relación de tabla concreta: lo hace el tipo de relación.
+
+#### Mapa de entidades {: #entity-map }
+
+La página Entidades empieza con un mapa de los términos marcados como entidades, unidos por las aristas `PART_OF` y `RELATED_TO` entre ellos. Cada arista muestra su alias cuando lo tiene. Al expandir una entidad se profundiza en sus términos anclados y, después, en sus columnas y tablas.
+
+El mapa es el esquema de entidades. Los registros de entidad se abren desde el panel de una fila del hub o desde una consulta Cypher bajo la etiqueta `Entity`.
 
 ## Cómo se derivan los términos {: #how-terms-are-derived }
 
@@ -115,9 +172,9 @@ Una definición por sí sola no aprueba nada. Apruebe un término cuando su defi
 
 ## Anclaje {: #grounding }
 
-El anclaje dice si un término alcanza datos. Nadie lo fija: Provisa lo calcula a partir de las relaciones del término cada vez que cambia el grafo.
+El anclaje dice si un término alcanza datos. Nadie lo fija. Provisa lo calcula a partir de las relaciones del término cada vez que cambia el grafo.
 
-El anclaje de un término mira hacia abajo por sus propias rutas hacia los datos. Una ruta va desde el término, por sus relaciones, hasta el primer término que contiene una columna o una tabla: el término del extremo de datos, que tiene la vinculación. Solo cuentan los términos estrictamente entre los dos extremos. El término mismo nunca cuenta contra su propio anclaje, ni tampoco nada por encima de él.
+El anclaje de un término mira hacia abajo por sus propias rutas hacia los datos. Una ruta va desde el término, por sus relaciones, hasta el primer término que contiene una columna o una tabla, el término del extremo de datos, que tiene la vinculación. Solo cuentan los términos estrictamente entre los dos extremos. El término mismo nunca cuenta contra su propio anclaje, ni tampoco nada por encima de él.
 
 | Anclaje | Marca | Significado |
 | --- | --- | --- |
@@ -212,6 +269,14 @@ Las relaciones tienen dirección. La UI muestra tanto las aristas salientes (est
 
 Las aristas viven en una tabla asociativa declarada como relación de unión. Su columna de tipo de relación es el discriminador, así que cada tipo de arriba es un tipo de relación Cypher distinto entre dos nodos de término. Nada de esto es propio de la ontología: se declara como declararía una unión sobre sus propias tablas, y el mismo código la lee.
 
+### Alias de arista de término {: #term-edge-alias }
+
+Una arista de término puede llevar un alias opcional: un nombre según la convención de Cypher, leído desde su término de origen hacia su término de destino. Por ejemplo, una arista `RELATED_TO` de `company` a `person` podría llevar el alias `EMPLOYS`. Las aristas de entidad entre filas del hub de esos dos términos se sirven entonces como `EMPLOYS` en lugar de `RELATED_TO`.
+
+El significado y la inferencia provienen solo del tipo de la arista. `PART_OF` es jerárquica tanto si su alias dice `SUBSIDIARY_OF` como cualquier otra cosa. El alias es un nombre que se muestra a quienes escriben consultas; no cambia nada en la forma en que Provisa recorre el grafo.
+
+Un steward añade un alias desde el formulario de edición del término. El mapa de entidades muestra cada arista por su alias cuando lo tiene.
+
 ## Construir un glosario que ancle {: #building-a-glossary-that-grounds }
 
 Un término solo ayuda a un agente cuando está anclado, es decir, cuando alguna ruta de relaciones lleva de él a una columna o una tabla. Los agentes solo ven los términos de esas rutas, como describe [Lo que ve un agente](#what-an-agent-sees). Un término anclado le dice dónde viven sus datos. Uno no anclado nombra una idea y le deja a usted encontrar los datos.
@@ -258,7 +323,7 @@ A la mayoría de los pares Relacionado con les falta un término intermedio. Un 
 
 Siga el anclaje hacia abajo en cada fila. En las dos primeras formas, tarta alcanza los datos de velas a través del término nuevo. En las tres últimas, el término nuevo es el extremo más amplio de ambas aristas, así que alcanza los datos de las dos. Ni tarta ni velas alcanza los de la otra.
 
-A veces el término intermedio ya existe y solo hace falta cambiar el tipo de los vínculos. La demo del refugio que se incluye tiene un concepto, `shift coverage`, definido como la franja y el lugar en que un miembro del personal tiene turno asignado. Sus partes `shift start`, `shift end` y `schedule location` contienen una columna cada una. Vinculado a ellas con Relacionado con, shift coverage no alcanzaba datos. Con cada una de las tres vinculada como Parte de shift coverage, queda anclado a través de las tres columnas. Es un todo común, y el todo estuvo ahí desde el principio.
+A veces el término intermedio ya existe y solo hace falta cambiar el tipo de los vínculos. La demo del refugio que se incluye tiene un concepto, `shift coverage`, definido como la franja y el lugar en que un miembro del personal tiene turno asignado. Sus partes `shift start`, `shift end` y `schedule location` contienen una columna cada una. Vinculado a ellas con Relacionado con, shift coverage no alcanzaba datos. Con cada una de las tres vinculada como Parte de shift coverage, queda anclado a través de las tres columnas. Es un todo común, que estuvo ahí desde el principio.
 
 ### Prefiera la forma más ajustada {: #prefer-the-tightest-shape }
 
@@ -298,6 +363,8 @@ El informe **Ontology quality** mide el glosario a partir del modelo, por domini
 
 Cada fila enlaza con su término, y cada fila de marcador de posición con los vínculos Relacionado con de ese término para revisarlos. Como todo informe, se lee a través del pipeline gobernado bajo su rol, y puede exportarlo.
 
+La deriva se muestra debajo del informe y se calcula a partir del historial de versiones del modelo en lugar de leerse de una vista, así que no se exporta con las filas del informe. El periodo anterior es el último mes natural completo: la base de comparación es el último commit de la rama del entorno en el primero del mes pasado o antes (UTC), y se compara con el modelo actual. Un término presente en la base de comparación que pasó entre anclado, anclado con su ruta pendiente de aprobación y no anclado aparece como perdido o ganado, y un término que entonces no existía aparece como nuevo. Los términos se emparejan por nombre, así que un cambio de nombre aparece como un término perdido y uno nuevo. Si la rama no tiene ningún commit tan antiguo, la deriva aparece como sin historial, no como cero. Solo se listan los términos que puede leer, y un término eliminado desde entonces se lista solo si su acceso no tiene límite de dominio.
+
 ## Conceptos {: #concepts }
 
 Un concepto no tiene columnas ni tablas propias. Use uno para una idea de negocio que abarca varios términos concretos, y conéctelo después con los términos que sí contienen datos. `revenue`, por ejemplo, podría ser un concepto, con aristas `PART_OF` desde `order amount`, `adjustment amount` y `refund amount`.
@@ -321,7 +388,7 @@ Una columna que es PII a través de su término no puede desmarcarse por sí sol
 
 ### Movimientos que pierden etiquetas {: #moves-that-lose-tags }
 
-Mover una columna a otro término puede quitarle una etiqueta: mover `customers.email` de `customer email` (etiquetado `pii`) a un término sin etiqueta dejaría sin protección la columna de correo electrónico. Cada movimiento que hace una persona se comprueba antes. Eso abarca reclamar o mover una columna, retirar un término, y guardar o eliminar una relación que reubica columnas de clave.
+Mover una columna a otro término puede quitarle una etiqueta. Mover `customers.email` de `customer email` (etiquetado `pii`) a un término sin etiqueta dejaría sin protección la columna de correo electrónico. Cada movimiento que hace una persona se comprueba antes. Eso abarca reclamar o mover una columna, retirar un término, y guardar o eliminar una relación que reubica columnas de clave.
 
 Cuando una columna dejaría de llevar `pii` por completo, el movimiento se rechaza hasta que usted decida. La UI muestra un resumen de lo que cada columna movida pierde y gana, primero las pérdidas.
 
@@ -357,13 +424,13 @@ Las aristas de relación se publican solo cuando se publican sus dos términos e
 
 ### Excluir un término de la exportación {: #excluding-a-term-from-export }
 
-Algunas columnas llevan fontanería, como identificadores de lote ETL, versiones de fila y marcas de tiempo de ingesta. Un término derivado de una columna así puede tener una definición exacta y aun así no ser vocabulario de negocio. El control **Excluir de la exportación de metadatos** retiene el término, y cualquier arista de relación que termine en él, de los catálogos en los que publica Provisa. Las columnas siguen exportándose como activos.
+Algunas columnas llevan datos auxiliares de la canalización, como identificadores de lote ETL, versiones de fila y marcas de tiempo de ingesta. Un término derivado de una columna así puede tener una definición exacta y aun así no ser vocabulario de negocio. El control **Excluir de la exportación de metadatos** retiene el término, y cualquier arista de relación que termine en él, de los catálogos en los que publica Provisa. Las columnas siguen exportándose como activos.
 
 Lo que cuenta es si el negocio usa la palabra. Un identificador de lote ETL tiene un significado claro que pertenece a la ontología para los ingenieros, pero no a un catálogo de negocio junto a `customer` y `revenue`.
 
 ## Trabajar con la ontología {: #working-with-the-ontology }
 
-Abra **Ontología** en la barra de navegación. El panel izquierdo lista cada término con su rol, su estado salvo que esté aprobado, y su chip de anclaje. Los filtros **Estado** y **Anclaje** reducen la lista por cada uno, la casilla **Obsoleto** muestra u oculta los términos obsoletos, **Por revisar** la reduce a los términos con hallazgos, y **Relacionado con** la reduce a los términos con un vínculo Relacionado con. Haga clic en un término para abrir su panel.
+Abra **Contexto** en la barra de navegación y luego **Ontología**. El panel izquierdo lista cada término con su rol, su estado salvo que esté aprobado, y su chip de anclaje. Los filtros **Estado** y **Anclaje** reducen la lista por cada uno, la casilla **Obsoleto** muestra u oculta los términos obsoletos, **Por revisar** la reduce a los términos con hallazgos, y **Relacionado con** la reduce a los términos con un vínculo Relacionado con. Haga clic en un término para abrir su panel.
 
 El panel muestra el rol, el estado y el anclaje del término uno al lado del otro, y para una propiedad su marca de PII con el número de columnas que cubre. Un término ⏚ atenuado nombra los borradores cuya aprobación lo anclaría. Un término obsoleto o retirado muestra quién cambió su estado y por qué. Un término con hallazgos se abre con una sección **Por revisar**: haga clic en un hallazgo para ver qué se encontró y la acción que lo corrige.
 
@@ -377,9 +444,9 @@ Aprobar, retirar y vincular un término cambian cada uno lo que alcanza datos. A
 
 **Editar** abre el término entero en un solo formulario. Guardar aplica todos los cambios juntos.
 
-- **Cambie el nombre** del término para cambiar su redacción sin mover sus columnas.
-- **Añada una definición** escribiéndola, o haga clic en el botón de borrador de IA para generar un punto de partida a partir del nombre del término, sus columnas y sus relaciones. El borrador no se guarda hasta que guarde el formulario.
-- **Reclame columnas** para mover columnas de otros términos a este, o elija **Mover a término** junto a una de sus propias columnas. Cada columna pertenece a un término. Las columnas de clave siguen a su clase y no pueden moverse.
+- **Cambie el nombre** del término para cambiar su redacción sin mover sus columnas. El nombre de un término debe ser único dentro de cada uno de sus dominios; crear o renombrar un término se rechaza solo cuando otro término con el mismo nombre ya pertenece a uno de sus dominios. Dos términos pueden llevar el mismo nombre cuando pertenecen a dominios distintos.
+- **Añada una definición** escribiéndola, o haga clic en el botón de borrador de IA para generar un punto de partida. Al asistente se le dan la descripción y el tipo de cada columna vinculada, el nombre y la descripción de su tabla, y unos pocos valores de muestra leídos como usted a través de la vía gobernada (con máscaras y ocultación aplicadas, y ninguno para una columna sensible). También se le dan las definiciones de los términos relacionados que tienen una. El borrador define el concepto de negocio, no la columna, y no se guarda hasta que guarde el formulario. Cuando no se puede leer la tabla de una columna vinculada para obtener muestras (su origen no es accesible, o su rol no puede leerla), el asistente redacta sin las muestras de esa tabla y nombra las tablas que no dieron ninguna.
+- **Reclame columnas** para mover columnas de otros términos a este, o elija **Mover a término** junto a una de sus propias columnas. Cada columna pertenece a un término. Las columnas de clave siguen a su clase y no pueden moverse. Una clase reclama en su lugar las columnas con etiqueta de identificador, en **Reclamar columnas identificadoras**, como describe [Columnas identificadoras que reclama una clase](#identifier-columns-a-class-claims).
 - **Ancle tablas** en una clase, o quítelas.
 - **Marque PII** en una propiedad.
 - **Añada una relación**, eligiendo su tipo. Cambie el tipo de una arista existente en el sitio en lugar de eliminarla y volver a añadirla.
@@ -387,9 +454,39 @@ Aprobar, retirar y vincular un término cambian cada uno lo que alcanza datos. A
 
 Junto a Editar, el panel ofrece las acciones de estado que permite el término: **Aprobar** un borrador definido, **Marcar obsoleto** un término aprobado, **Retirar** cualquier término en servicio, y **Restaurar** uno obsoleto o retirado.
 
-Desde el menú ✨, **Definiciones** rellena cada definición vacía en una pasada y nunca sobrescribe el texto de una persona. **Relaciones** añade aristas tipadas en toda la lista de términos; se descartan las propuestas que nombran términos desconocidos, el mismo término dos veces o un tipo no reconocido. Cada Relacionado con que añade se lista para revisión, como describe [Cómo elige el asistente de relaciones](#how-the-relationship-assistant-chooses).
+Desde el menú ✨, **Definiciones** rellena cada definición vacía en una pasada y nunca sobrescribe el texto de una persona. **Relaciones** añade aristas tipadas en toda la lista de términos; se descartan las propuestas que nombran términos desconocidos, el mismo término dos veces o un tipo no reconocido. Cada Relacionado con que añade se lista para revisión, como describe [Cómo elige el asistente de relaciones](#how-the-relationship-assistant-chooses). Ambos asistentes trabajan dentro de los dominios seleccionados en ese momento en el filtro de dominio: lo que leen, proponen y escriben se limita a esos dominios.
 
-El banner **Borrador** de un término le dice si aún necesita una definición (ponga un alias a la columna o añada una) o solo su aprobación. Un banner aparte dice cuándo un término no alcanza datos: relaciónelo con un término que tenga datos.
+El banner **Borrador** de un término le dice si aún necesita una definición (ponga un alias a la columna o añada una) o solo su aprobación. Un banner aparte dice cuándo un término no alcanza datos. Relaciónelo con un término que tenga datos.
+
+### Encontrar términos en documentos y tablas {: #finding-terms-in-documents-and-tables }
+
+**Find terms**, en el menú ✨, propone términos nuevos a partir de una fuente en la que su organización ya escribe sus definiciones. Cada propuesta llega a una cola de revisión como borrador, con los pasajes de los que procede. Nada se une a la ontología hasta que lo acepta. Necesita el derecho de curar el glosario.
+
+Elija de dónde vienen los términos y luego los dominios en los que trabaja. Los términos nuevos se colocan en esos dominios.
+
+| Fuente | Qué se lee | Modelo de IA |
+| --- | --- | --- |
+| **Un documento**, de la biblioteca de referencia | Un documento que ya está en la biblioteca | Sí |
+| **Un documento**, como archivo nuevo | PDF, Word (`.docx`), Markdown, HTML, texto sin formato o XML de eCFR. Se une a la biblioteca de referencia como propuesto | Sí |
+| **Un documento**, como URL | Una página o archivo servido por `http` o `https`, obtenido una vez. Se une a la biblioteca de referencia como propuesto | Sí |
+| **Una tabla**, Terms and definitions | Una fila por término: una columna de término y una columna de definición | No |
+| **Una tabla**, Text to read | Un pasaje por fila: una columna de ID y una columna de texto | Sí |
+
+**Documentos.** El modelo de IA lee los pasajes del documento en busca de los conceptos que define y usa, como conceptos de negocio, roles, políticas y normativas. Nunca propone una persona ni una empresa con nombre. Las variantes de un mismo concepto se convierten en sinónimos de un solo candidato. La definición de un candidato lleva la insignia **Defined in the document** cuando un pasaje la define de forma explícita, o **Synthesized** cuando se extrae de varios pasajes. Una normativa publicada en eCFR se puede leer directamente de su API XML, citada por sección y por cada término definido:
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Una tabla de términos y definiciones.** Úsela para un diccionario de datos, un glosario de negocio guardado como filas, o cualquier tabla registrada que ya empareje un término con su definición. Elija su dominio, la tabla, la columna de término y la columna de definición. No se consulta ningún modelo, así que no hace falta configurar ninguno y nada cuenta contra el presupuesto de IA de su rol. Cada fila se ofrece como un término cuya definición lleva la insignia **Defined in the table**. Las filas que nombran el mismo término se convierten en un candidato: la definición de la primera fila es su definición, y las demás se conservan como pasajes de apoyo. El análisis termina en cuanto lo inicia.
+
+**Una tabla de texto.** Úsela para documentación guardada como filas, como texto de políticas o artículos de una base de conocimiento. Elija el dominio, la tabla, una columna de ID y una columna de texto. El modelo lee cada fila como un pasaje, y cada propuesta cita las filas de las que procede por su ID. Deje fuera el texto transaccional, como los tickets de soporte. Rara vez define un término.
+
+En ambos casos una tabla se lee como la lee su rol activo, así que se aplican sus reglas de filas y sus máscaras, y ningún texto que usted no pueda leer llega al modelo. Un análisis de tabla no añade nada a la biblioteca de referencia. Si un límite de filas corta la lectura, el análisis se rechaza y nombra el límite, porque un análisis de parte de una tabla dejaría filas fuera sin decirlo.
+
+**El modelo y su presupuesto.** Un análisis que lee texto usa el modelo de IA que su organización eligió para **Find terms** en **Admin → AI Models**. Hasta que se elija uno, el análisis se rechaza y el mensaje indica dónde configurarlo. Un análisis de texto cuenta contra el presupuesto de IA de su rol, y una tabla cuyas filas no cabrían en el presupuesto se rechaza antes de que empiece el análisis. Un análisis en curso muestra su modelo y su progreso, y **Cancel scan** lo detiene.
+
+**Revisión.** La cola de revisión de cada análisis lista cada candidato como un término nuevo, un duplicado de un término existente, u otro nombre de uno. **Accept** añade un término nuevo, **Merge** integra un candidato en el término con el que coincide, y **Reject** lo descarta. **Accept selected** decide muchos a la vez, como cada uno propone. **Propose relationships** ejecuta después el asistente de relaciones sobre la ontología, incluidos los términos que acaba de aceptar. **Scan again** vuelve a leer el documento o la tabla. Las decisiones anteriores se mantienen, y el nuevo análisis muestra solo lo que la ontología aún no tiene y lo que coincide con sus términos.
 
 ## Consultar la ontología {: #querying-the-ontology }
 
@@ -399,7 +496,7 @@ La ontología es un esquema que puede consultar, llamado `ontology`, junto al es
 |---|---|
 | `_terms` | Término, con su estado, su anclaje, su definición y si es una clase, una propiedad o ambas |
 | `_term_refs` | Vinculación de una propiedad a una columna, con la tabla y el dominio de la columna |
-| `_term_edges` | Relación entre dos términos |
+| `_term_edges` | Relación entre dos términos, con su alias cuando lo tiene |
 | `_domains` | Dominio al que pertenece un término |
 | `_experts` | Experto o autor asignado a un término |
 | `_axioms` | Enunciado de la ontología en RDFS, OWL y SKOS |
@@ -448,6 +545,16 @@ Una propiedad funciona igual: `?x ?p ?v . ?p rdfs:subPropertyOf* term:amount` le
 
 Los mismos enunciados son filas de `ontology._axioms` en SQL, y los pares de tipo, cerrados a cualquier profundidad, son filas de `ontology._closure`. GraphQL, Cypher y los demás lenguajes de consulta no ofrecen estas dos tablas.
 
+### Filtro de dominio y comodines {: #domain-filter-and-wildcards }
+
+El filtro de dominio, en la barra superior de cada superficie de consulta, selecciona los dominios en los que trabaja una sesión. Tiene dos efectos distintos según cómo se haga referencia a los objetos.
+
+Un comodín (un patrón de nodo o de relación de Cypher sin etiqueta ni tipo, una ruta de longitud variable (`[*]` o `[*1..n]`), una tripleta SPARQL con un predicado o una clase sin vincular, una búsqueda, o un listado de esquema o de catálogo) alcanza solo los objetos de los dominios seleccionados (incluidos los dominios del sistema). Lo que su rol pueda leer en otros dominios queda fuera de alcance.
+
+Una referencia explícita (una etiqueta, un tipo de relación, una tabla, una columna, una clase o un predicado con nombre) alcanza lo que su rol pueda leer, independientemente de los dominios seleccionados. El filtro nunca amplía el acceso; solo restringe lo que alcanzan los comodines.
+
+Una consulta que genera el producto no contiene comodines. Cuando abre una vista como consulta, o cuando Polly o la superficie de lenguaje natural escribe una, cada etiqueta, tipo de relación, tabla y predicado se expande a partir de la vista o del filtro en el momento de generarla. La consulta devuelve el mismo resultado para cualquier persona cuyo rol pueda leer esos nombres, sea cual sea su filtro de dominio.
+
 ## Véase también {: #see-also }
 
 - [Exportación de metadatos](metadata-export.md) explica cómo se publican los términos y las relaciones en catálogos de datos externos.
@@ -467,7 +574,7 @@ Cinco vistas exponen el contenido del glosario:
 | --- | --- |
 | `_terms` | Cada término: su nombre, rol (clase, propiedad, concepto), definición, estado y anclaje. |
 | `_term_refs` | Cada vinculación de término a columna: el nombre del término, la fuente, la tabla y la columna. |
-| `_term_edges` | Cada arista de relación: término de origen, tipo de arista y término de destino. |
+| `_term_edges` | Cada arista de relación: término de origen, tipo de arista, término de destino y alias cuando lo tiene. |
 | `_domains` | Pertenencia a dominios: el nombre del término y cada dominio al que pertenece. |
 | `_experts` | Asignaciones de expertos: el nombre del término, el ID de usuario y el rol (`expert` o `author`). |
 
@@ -479,7 +586,7 @@ Una **vinculación de término**, es decir, un término vinculado a una columna 
 
 Cada término de clase que no está retirado se convierte en una vista del esquema `ontology` con el nombre de ese término, con los espacios sustituidos por guiones bajos. Una clase anclada en una tabla produce una vista; una clase anclada en varias tablas produce la unión de esas tablas.
 
-En una vista de unión aparecen las filas de cada tabla de origen. La columna `_source_table` identifica de qué tabla viene cada fila: contiene el nombre calificado de la tabla, `domain.table`. Una columna de propiedad que una tabla de origen no vincula es `NULL` para sus filas. Una propiedad vinculada a varias columnas de una misma tabla se convierte en una columna de matriz.
+En una vista de unión aparecen las filas de cada tabla de origen. La columna `_source_table` identifica de qué tabla viene cada fila, ya que contiene el nombre calificado de la tabla, `domain.table`. Una columna de propiedad que una tabla de origen no vincula es `NULL` para sus filas. Una propiedad vinculada a varias columnas de una misma tabla se convierte en una columna de matriz.
 
 Cada columna de una vista de clase corresponde a una propiedad vinculada. La vista se gobierna mediante el mismo pipeline que cualquier otra lectura.
 

@@ -869,7 +869,7 @@ views:
     visible_to: *id003
 relationships:
 - id: order-to-customer
-  relation_kind: association
+  relation_kind: related
   alias: PLACED_BY
   cardinality: many-to-one
   source_table_id: orders
@@ -877,7 +877,7 @@ relationships:
   target_table_id: customers
   target_column: id
 - id: invoice-to-order
-  relation_kind: association
+  relation_kind: related
   alias: BILLS
   cardinality: many-to-one
   source_table_id: invoices
@@ -885,7 +885,7 @@ relationships:
   target_table_id: orders
   target_column: id
 - id: opportunity-to-account
-  relation_kind: association
+  relation_kind: related
   alias: WITH
   cardinality: many-to-one
   source_table_id: opportunities
@@ -893,9 +893,9 @@ relationships:
   target_table_id: accounts
   target_column: Id
 - id: account-to-customer
-  relation_kind: association
+  relation_kind: identity
   alias: IS_CUSTOMER
-  cardinality: many-to-one
+  cardinality: one-to-one
   source_table_id: accounts
   source_column: CustomerNumber__c
   target_table_id: customers

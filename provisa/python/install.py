@@ -33,7 +33,7 @@ authority (REQ-2088) is trusted by the fetches through it and, through SSL_CERT_
 in the install's own temporary directory, by uv.
 """
 
-# Requirements: REQ-1993, REQ-2088
+# Requirements: REQ-1993, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -344,10 +344,18 @@ def install_commands(uv: Path, python: Path, root: Path, lock: Path) -> list[lis
 
 
 def _install(
-    root: Path, uv: Path, python: Path, registries: Sequence[Resolved], run: Runner
+    root: Path,
+    uv: Path,
+    python: Path,
+    registries: Sequence[Resolved],
+    run: Runner,
+    scratch_in: Path,
 ) -> None:
     lock = lockfile(root)
-    with tempfile.TemporaryDirectory(prefix="provisa-python-install-") as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-python-install-", dir=scratch_in) as scratch:
         home = Path(scratch)
         git = home / ".gitconfig"
         git.write_text(gitconfig(registries))
@@ -386,7 +394,7 @@ def ensure_installed(
     registries: Sequence[Resolved],
     python: Path,
     uv: Path,
-    cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: Runner = run_command,
@@ -398,9 +406,9 @@ def ensure_installed(
         source_id=source_id,
         runtime="python",
         fetch=lambda dest: fetch(code, registries, http, dest),
-        install=lambda root: _install(root, uv, python, registries, run),
+        install=lambda root: _install(root, uv, python, registries, run, scratch_in=bundles),
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES,
         usable=has_environment,

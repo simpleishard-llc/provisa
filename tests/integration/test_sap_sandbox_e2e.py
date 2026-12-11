@@ -70,7 +70,13 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     (tmp_path / "data" / "orgs" / "acme" / "code" / "builtin" / _SOURCE).mkdir(parents=True)
     ctx = code_source.Context(
-        cache_root=tmp_path / "cache", registries=[], egress=[], admin_db=None, org_id="acme"
+        cache_root=tmp_path / "cache",
+        registries=[],
+        egress=[],
+        admin_db=None,
+        org_id="acme",
+        model_db=None,
+        bundles=tmp_path / "cache" / "code-bundles",
     )
 
     async def _context(_state):
@@ -129,7 +135,7 @@ async def test_the_sandbox_lists_its_services_and_reads_sales_orders(api_key, sa
     )
     assert _preset_odata_brand_if_needed(form) is None
     mapping = json.loads(form.mapping_json)
-    refusal = await record_code(_SOURCE, "odata", mapping, form.path)
+    refusal = await record_code(_SOURCE, "odata", mapping, form.path, base_url=None)
     assert refusal is None, refusal and refusal.message
     source = SimpleNamespace(id=_SOURCE, type=SimpleNamespace(value="odata"), mapping=mapping)
 

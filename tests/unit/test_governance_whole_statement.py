@@ -20,7 +20,10 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance, govern_fragment
+import sqlglot
+
+from provisa.compiler.stage2 import GovernanceContext, govern_fragment
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskingRule, MaskType
 from tests.governed_pg import governed_database
 
@@ -208,7 +211,9 @@ def test_a_correlated_reference_to_an_outer_masked_column_is_masked(pg):
 def test_a_fragment_is_governed_without_a_row_cap(pg):
     gov = _gov()
     gov.limit_ceiling = 10
-    fragment = govern_fragment("SELECT id, email FROM sales.orders ORDER BY id", gov)
+    fragment = govern_fragment(
+        sqlglot.parse_one("SELECT id, email FROM sales.orders ORDER BY id", read="postgres"), gov
+    ).sql(dialect="postgres")
     assert "LIMIT" not in fragment
     assert pg.answer(fragment, _TABLES) == [(1, "***"), (3, "***")]
     assert apply_governance("SELECT id FROM sales.orders", gov).endswith("LIMIT 10")

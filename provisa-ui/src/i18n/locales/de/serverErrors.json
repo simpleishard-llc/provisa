@@ -112,7 +112,6 @@
       "missing_role_id": "role_id fehlt",
       "missing_x_provisa_role_header": "Header X-Provisa-Role fehlt",
       "missing_x_role_header": "Header X-Role fehlt",
-      "mixed_action_and_table_queries": "Aktionsfelder können nicht mit Tabellenabfragen kombiniert werden",
       "mixed_action_table_mutation": "Aktionsfelder können nicht mit Tabellenmutationen kombiniert werden",
       "no_accessible_schema_for_role": "Kein zugängliches Schema für diese Rolle",
       "no_api_endpoint_for_table": "Kein API-Endpunkt für Tabelle '{{table}}' registriert",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "Schema-Build-Cache noch nicht bereit",
       "sql_generation_failed": "Nach 3 Versuchen konnte kein gültiges SQL erzeugt werden: {{error}}",
       "table_not_found": "Tabelle '{{table}}' nicht gefunden",
-      "unknown_action_field": "Unbekanntes Aktionsfeld: '{{field}}'",
+      "unknown_command_field": "Unbekanntes Befehlsfeld: '{{field}}'",
       "unknown_command": "Unbekannter Befehl '{{name}}'",
       "write_not_admitted": "Die Rolle '{{role}}' darf diesen Schreibvorgang nicht ausführen: Ein Schreibvorgang erfordert das Schreibrecht, Schreibzugriff auf jede geschriebene Spalte und Zeilen, die der Zeilenfilter der Rolle zulässt.",
       "write_not_supported": "'{{table}}' nimmt kein {{operation}} an: seine Quelle kann es nicht ausführen",
@@ -388,6 +387,7 @@
       "invalid_calendar": "ungültiger Kalender: {{error}}",
       "invalid_cardinality": "Ungültige Kardinalität: '{{cardinality}}'",
       "invalid_relation_kind": "Ungültige Beziehungsart: '{{kind}}'",
+      "hierarchical_one_to_one": "Die Beziehung '{{relationship}}' ist eins-zu-eins und kann daher nicht hierarchisch sein: Keines ihrer Enden ist die Eins-Seite, die das Elternelement ist.",
       "invalid_off_peak_window": "ungültiges Nebenzeiten-Fenster: {{error}}",
       "load_protection_gate_required": "{{who}}: Lastschutz erfordert mindestens ein Aktualisierungs-Gate. Legen Sie ein Nebenzeitfenster, eine cache_ttl-Kadenz oder ein prüfendes change_signal (probe/ttl_probe) fest",
       "metric_deleted": "Metrik '{{metric}}' gelöscht",
@@ -579,7 +579,9 @@
       "table_name_reserved": "Der Tabellenname '{{table}}' ist reserviert: Die Commands einer Domäne werden unter 'commands' bereitgestellt. Registrieren Sie die Tabelle unter einem anderen Namen oder Alias.",
       "domain_stewards_saved": "Stewards der Domäne '{{domain}}' gespeichert",
       "table_has_dependents": "Die Tabelle '{{name}}' wird noch von anderen Objekten gelesen oder referenziert: Ziehen Sie diese zuerst zurück oder ändern Sie sie",
-      "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben."
+      "file_types_differ": "Das Muster {{glob}} trifft Dateien mehrerer Typen ({{types}}); die Dateien einer Tabelle müssen alle denselben Typ haben.",
+      "table_not_in_graphql": "{{table}} ist im kompilierten GraphQL-Schema keiner Rolle verfügbar",
+      "table_not_in_cypher": "{{table}} ist im kompilierten Cypher-Graphschema nicht verfügbar"
     },
     "secrets": {
       "env_reference_object_locked": "Dieses Objekt gehört dem Betreiber: Es liest die eigene Umgebung des Servers und kann hier nicht geändert werden. Legen Sie stattdessen ein eigenes an.",
@@ -663,6 +665,7 @@
       "attribute_not_found": "Benutzer '{{user}}' hat kein Attribut '{{name}}'",
       "last_org_admin": "{{user}} ist der letzte Organisationsadministrator von: {{orgs}}. Befördern Sie dort jeweils einen weiteren Organisationsadministrator oder löschen Sie die Organisation zuerst.",
       "last_platform_admin": "{{user}} ist der letzte Plattformadministrator dieser Bereitstellung. Weisen Sie die Rolle zuerst einem anderen Benutzer zu.",
+      "last_platform_admin_expiry": "Ein Ablaufdatum für die Plattformadministrator-Zuweisung von {{user}} könnte diese Bereitstellung ohne Plattformadministrator lassen. Weisen Sie die Rolle zuerst ohne Ablaufdatum einem anderen Benutzer zu.",
       "no_active_org": "An diese Anfrage ist keine Organisation gebunden. Melden Sie sich zuerst bei einer Organisation an.",
       "no_fields_to_update": "Keine Felder zu aktualisieren",
       "self_role_change": "Ein Benutzer kann seine eigene Rolle nicht ändern. Bitten Sie einen anderen Administrator.",
@@ -821,7 +824,7 @@
       "not_found": "Keine abgeleitete Rolle aus {{name}}"
     },
     "glossary": {
-      "term_is_property": "Der Begriff '{{term}}' hat Spaltenverweise ({{columns}}) und ist damit eine Eigenschaft; er kann keine Tabelle verankern. Ein Begriff ist entweder eine Klasse, in Tabellen verankert, oder eine Eigenschaft mit Spaltenverweisen, nie beides.",
+      "term_is_property": "Der Begriff '{{term}}' enthält Spalten, die weder der Schlüssel der Tabelle noch ein Verweis darauf sind ({{columns}}), daher kann er die Tabelle nicht verankern: Diese Spalten machen ihn zu einer Eigenschaft.",
       "term_is_class": "Der Begriff '{{term}}' verankert Tabellen ({{tables}}) und ist damit eine Klasse; er kann keinen Spaltenverweis haben. Ein Begriff ist entweder eine Klasse, in Tabellen verankert, oder eine Eigenschaft mit Spaltenverweisen, nie beides.",
       "abstract_is_derived": "„Abstrakt“ lässt sich nicht setzen: Es ergibt sich aus der Verankerung. Ein Begriff ohne Spaltenverweise und ohne verankerte Tabellen ist ein Konzept.",
       "key_column_derived": "Diese Spalte ist ein Schlüssel; sie folgt der Klasse ihrer Tabelle. {{table}}.{{column}} bleibt bei '{{class}}' und wird nicht von Hand verschoben.",
@@ -842,7 +845,10 @@
         "no_data": "Dieses Entwurfskonzept ist mit keinem Begriff verbunden, der Daten enthält.",
         "approved_not_grounded": "Dieser Begriff ist freigegeben, erreicht aber keine Daten, daher sieht ihn kein Agent.",
         "path_pending": "Verankert · Pfad wartet auf Freigabe: Er erreicht Daten nur über noch nicht freigegebene Begriffe.",
-        "path_pending_approve": "Verankert · Pfad wartet auf Freigabe: Die Freigabe von {{approve}} verankert ihn."
+        "path_pending_approve": "Verankert · Pfad wartet auf Freigabe: Die Freigabe von {{approve}} verankert ihn.",
+        "antonym_value": "Sein Antonym {{antonym}} ist an {{column}} = '{{antonym_value}}' gebunden. Die Spalte enthält über {{rows}} Zeilen genau {{values}} und keine Nullwerte, daher könnte dieser Begriff {{column}} = '{{value}}' sein.",
+        "orphaned_value_ref_dropped": "Dieser Begriff ist an {{column}} = '{{value}}' gebunden, aber die Spalte ist an keinen Begriff mehr gebunden.",
+        "orphaned_value_ref_moved": "Dieser Begriff ist an {{column}} = '{{value}}' gebunden, aber die Spalte bedeutet jetzt {{column_term}}, und dieser Begriff ist kein gültiger Wert davon."
       },
       "term_not_approved": "Nur ein freigegebener Begriff kann als veraltet markiert werden; dieser ist {{status}}.",
       "term_not_draft": "Nur ein Entwurf kann freigegeben werden; dieser ist {{status}}.",
@@ -852,7 +858,10 @@
       "impact_action": "Für diese Aktion gibt es keine Vorschau.",
       "impact_table_required": "Eine Bindung nennt eine Tabelle oder eine ihrer Spalten.",
       "name_taken": "Ein Begriff namens '{{name}}' existiert bereits in der Domäne {{domain}}. Wählen Sie einen anderen Namen oder legen Sie den Begriff in einer anderen Domäne ab.",
-      "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen."
+      "name_taken_unscoped": "Ein Begriff namens '{{name}}' existiert bereits ohne Domäne und gilt daher für jede Domäne. Wählen Sie einen anderen Namen.",
+      "column_covered": "Die Spalte {{column}} verankert bereits einen Begriff, daher wird aus ihrer Beschreibung kein Entwurf erstellt.",
+      "column_excluded": "Die Spalte {{column}} ist als technisch oder nicht modelliert markiert und hat daher keinen Begriff.",
+      "column_undescribed": "Die Spalte {{column}} hat keine Beschreibung, aus der ein Begriff entworfen werden kann."
     },
     "table": {
       "requires_parameters": "Die Tabelle {{table}} kann nicht gezählt oder profiliert werden: Sie verlangt {{parameters}}. Geben Sie jedem einen Wert, um ihre Zeilen zu lesen."
@@ -1018,6 +1027,26 @@
       "invalid": "Die Spaltenregel ist ungültig: {{reason}}",
       "not_found": "Keine Spaltenregel {{rule}}",
       "tag_not_found": "Tag {{tag}} nicht gefunden"
+    },
+    "commands": {
+      "argument_required": "{{argument}} ist erforderlich",
+      "positive_integer_required": "{{argument}} muss eine positive ganze Zahl sein",
+      "nl_rate_limited": "NL-Abfragelimit überschritten: in {{seconds}} s erneut versuchen",
+      "argument_not_one_of": "{{argument}} ist einer der Werte {{choices}}, nicht '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "Spalte(n) {{columns}} sind nicht im Ergebnis; das Ergebnis hat {{available}}",
+      "columns_not_numeric": "Spalte(n) {{columns}} sind nicht numerisch",
+      "too_few_columns": "{{command}} benötigt {{needed}} oder mehr Spalten in {{argument}}; {{given}} angegeben",
+      "too_few_rows": "{{command}} benötigt {{needed}} oder mehr vollständige Zeilen; das Ergebnis hat {{rows}}",
+      "logistic_target_not_binary": "Ein logistisches Ziel hat zwei Werte; '{{target}}' hat {{values}}",
+      "too_few_groups": "compare benötigt zwei oder mehr Gruppen von '{{group}}' mit einem Wert von '{{value}}'",
+      "group_too_small": "Jede Gruppe benötigt 2 oder mehr Werte; {{groups}} hat weniger"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} hat keine Rolle mit der Capability metric_owner und kann daher nicht als Eigentümer der Metrik {{metric}} benannt werden. Weisen Sie zuerst eine solche Rolle zu.",
+      "owners_change_refused": "Nur ein Org-Administrator oder ein aktueller Eigentümer der Metrik {{metric}} kann deren Eigentümer ändern.",
+      "edit_refused": "Nur ein Org-Administrator oder ein Eigentümer der Metrik {{metric}} kann sie bearbeiten oder stilllegen."
     }
   }
 }

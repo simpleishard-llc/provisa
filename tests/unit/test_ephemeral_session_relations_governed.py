@@ -29,7 +29,8 @@ import sqlglot.expressions as exp
 
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.sql_validator import READ, validate_sql
+from provisa.compiler.sql_validator import READ
+from tests.sql_text import validate_sql
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.compiler.temp_tables import TempSession, TempTable
 from provisa.ephemeral.store import anchor_table

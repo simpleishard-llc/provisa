@@ -33,7 +33,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from urllib.parse import urlencode
 
-import sqlglot
 from sqlglot import exp
 
 from provisa.api.odata.errors import QueryOptionRefused
@@ -271,11 +270,13 @@ def with_expansions(compiled: CompiledQuery, plans: tuple[Plan, ...]) -> Compile
         raise QueryOptionRefused(
             501, "not_implemented", "$expand of a table replicated row by row is not served"
         )
-    statement = sqlglot.parse_one(compiled.sql, read="postgres")
+    # REQ-913: the compiler's tree, never a parse of its text.
+    statement = compiled.statement_copy()
     assert isinstance(statement, exp.Select)
     params = list(compiled.params)
     _shape(statement, plans, params)
-    return replace(compiled, sql=statement.sql(dialect="postgres"), params=params)
+    sql = statement.sql(dialect="postgres")
+    return replace(compiled, sql=sql, params=params, built=(sql, statement))
 
 
 def page_link(

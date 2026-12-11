@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, MagicMock
 import fakeredis
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.cache import encoded
 from provisa.cache.middleware import check_cache
 from provisa.cache.store import CachedResult, RedisCacheStore
@@ -231,7 +232,7 @@ async def _held_entry(store) -> CachedResult:
 
 
 def _compiled() -> CompiledQuery:
-    return CompiledQuery(
+    return compiled_query(
         sql='SELECT "id", "name" FROM "sales"."orders"',
         params=[5],
         root_field="orders",

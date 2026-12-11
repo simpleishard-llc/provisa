@@ -37,6 +37,7 @@ import psycopg
 import pytest
 import yaml
 
+from tests import source_login
 from tests.integration.test_pg_engine_landing_never_writes_source_e2e import _SourceAndEngine
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_debezium]
@@ -223,8 +224,9 @@ def test_changes_reach_the_replica_through_the_debezium_stream(server):
         'createSource(input: {id: "shop_pg", type: "postgresql", '
         f'host: "{os.environ.get("PG_HOST", "localhost")}", port: {os.environ.get("PG_PORT", "5432")}, '
         f'database: "{os.environ.get("PG_DATABASE", "provisa")}", '
-        f'username: "{os.environ.get("PG_USER", "provisa")}", '
-        f'password: "{os.environ.get("PG_PASSWORD", "provisa")}", changeSignal: "debezium", '
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        f'username: "{source_login.USER}", '
+        f'password: "{source_login.password()}", changeSignal: "debezium", '
         # Served from its replica: the pg engine otherwise reads a PostgreSQL source in place,
         # through postgres_fdw, and keeps no replica for the stream to keep current (REQ-826).
         "replicate: 0, "

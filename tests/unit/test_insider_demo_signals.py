@@ -220,9 +220,9 @@ def _governed_violations(sql: str) -> list:
     from provisa.compiler.context import build_context
     from provisa.compiler.introspect import ColumnMetadata
     from provisa.compiler.schema_gen import SchemaInput
-    from provisa.compiler.sql_validator import validate_sql
+    from tests.sql_text import validate_sql
     from provisa.compiler.stage2 import build_governance_context
-    from provisa.compiler.view_expand import expand_view_refs
+    from tests.sql_text import expand_view_refs
     from provisa.core.config_loader import views_as_tables
     from provisa.core.models import config_table_name
 

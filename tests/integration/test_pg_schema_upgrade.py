@@ -496,7 +496,7 @@ _CREATE_ONLY = {
         "id scan_id ordinal name category sense definition definition_kind proposal match_term_id "
         "match_kind payload status term_id decided_by decided_at tenant_id"
     ),
-    "glossary_term_edges": "id from_term_id to_term_id rel_type tenant_id",
+    "glossary_term_edges": "id from_term_id to_term_id rel_type alias tenant_id",
     "glossary_term_experts": "id term_id user_id kind tenant_id",
     "glossary_term_refs": "id term_id table_id column_name tenant_id",
     "glossary_term_scans": (
@@ -505,6 +505,7 @@ _CREATE_ONLY = {
     ),
     "glossary_term_sources": "id term_id catalog catalog_ref sourced_at tenant_id",
     "glossary_term_statements": "id term_id ordinal kind statement tenant_id",
+    "glossary_term_value_refs": "id term_id table_id column_name value tenant_id",
     "glossary_term_vectors": "term_id embedding_model digest vector tenant_id",
     "glossary_terms": "id name definition deprecated tenant_id",
     "graph_sessions": "user_id generation stored tables graph roles assigned rights used_at",
@@ -588,6 +589,7 @@ _CREATE_ONLY = {
         "id source_table_id target_table_id source_column target_column cardinality confidence "
         "reasoning status scope rejection_reason created_at"
     ),
+    "relationship_check_runs": "id ran_at counts unread",
     "relationships": "id source_table_id target_table_id source_column target_column cardinality",
     "replica_build_log": (
         "id source_id schema_name table_name started_at finished_at outcome method rows_copied "
@@ -647,10 +649,6 @@ _CREATE_ONLY = {
         "id edge_type from_key to_key domain_id reason excluded_by excluded_at reversed "
         "reversal_reason reversed_by reversed_at tenant_id"
     ),
-    "entity_edge_types": (
-        "name from_entity to_entity inverse_name hierarchical transitive description "
-        "created_by created_at tenant_id"
-    ),
     "entity_exclusions": (
         "id entity hub_key domain_id table_name column_name raw_value reason excluded_by "
         "excluded_at reversed reversal_reason reversed_by reversed_at tenant_id"
@@ -658,13 +656,6 @@ _CREATE_ONLY = {
     "entity_groundings": (
         "table_id column_name term_id role key_space survivorship confirmed_by "
         "confirmed_at tenant_id"
-    ),
-    "entity_relationship_edge_log": (
-        "id relationship_id action edge_type score reason acted_by acted_at tenant_id"
-    ),
-    "entity_relationship_edges": (
-        "relationship_id state edge_type guess guess_confidence guess_error options "
-        "signals score auto_undone reason decided_by decided_at tenant_id"
     ),
     "entity_text_edges": (
         "id source_domain source_table_id source_table source_column section_id "
@@ -778,6 +769,7 @@ _CONSTRAINT_TABLES = (
     "catalog_bindings",
     "live_query_state",
     "relationships",
+    "replica_state",
     "scheduled_triggers",
     "tags",
 )
@@ -818,6 +810,10 @@ ALTER TABLE scheduled_triggers ADD CONSTRAINT scheduled_triggers_kind_fields CHE
     OR (kind = 'webhook' AND (url IS NOT NULL OR webhook_name IS NOT NULL))
 );
 ALTER TABLE scheduled_triggers ALTER COLUMN cron SET NOT NULL;
+
+ALTER TABLE replica_state DROP CONSTRAINT replica_state_pkey;
+ALTER TABLE replica_state ADD CONSTRAINT replica_state_pkey
+    PRIMARY KEY (source_id, schema_name, table_name);
 """
 
 

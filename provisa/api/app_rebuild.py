@@ -39,22 +39,36 @@ def compile_view_sql_to_physical(sql: str, ctx) -> str:
     catalog-qualified *physical* plan. Normalize first (sqlglot parse) so unquoted
     semantic refs resolve, then catalog-qualify — the exact rewrite the query path
     applies to inline views. Idempotent on already-physical SQL."""
-    from provisa.compiler.sql_rewrite import lower_to_catalog_physical
+    import sqlglot
 
-    return lower_to_catalog_physical(sql, ctx)
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+
+    # REQ-913: admin-rule -- a view's SQL as its administrator wrote it, read once here.
+    tree = sqlglot.parse_one(sql, read="postgres")
+    return lowered_to_catalog_physical(tree, ctx).sql(dialect="postgres")
 
 
 def compile_registry_mvs_to_physical(mv_registry, ctx) -> None:
-    """Rewrite every custom-SQL MV's semantic SQL to a physical plan in place.
+    """Lower every custom-SQL MV's semantic SQL to a physical plan in place, keeping the plan's
+    tree on the view (``MVDefinition.lower``) as its readers' form of it (REQ-913).
 
     Materialized user-view MVs carry semantic SQL (set in _register_user_views_in_state);
     their refresh executes mv.sql straight at the federation engine, which only knows
     physical catalogs. Without this compile the refresh fails with "schema <domain> does
     not exist". Join-pattern MVs (sql is None) are untouched — they build SQL at refresh.
+    The lowering is idempotent on an already-physical plan.
     """
     for mv in mv_registry.all():
         if mv.sql:
-            mv.sql = compile_view_sql_to_physical(mv.sql, ctx)
+            lower_mv_to_physical(mv, ctx)
+
+
+def lower_mv_to_physical(mv, ctx) -> None:
+    """Lower ``mv``'s SQL to a physical plan in place, keeping the plan's tree on the view
+    (``MVDefinition.lower``, REQ-913): its readers read that tree, never its text again."""
+    from provisa.compiler.sql_rewrite import lowered_to_catalog_physical
+
+    mv.lower(lowered_to_catalog_physical(mv.tree.copy(), ctx))
 
 
 async def _reconcile_live_engine(conn: "Connection") -> None:  # REQ-565, REQ-813
@@ -245,23 +259,23 @@ async def _register_user_views_in_state(
                 # REQ-1163: a bitemporal MV is served from its materialized append log — the read
                 # reconstructs CURRENT state (the live view SQL would carry no history). Point the
                 # inline-expansion entry at the reconstruction over the physical mv target.
-                from provisa.mv.bitemporal import view_read_sql
+                from provisa.mv.bitemporal import view_read
 
                 _tgt_cat, _tgt_schema = state.federation_engine.materialize_store_target(
                     state.active_org_id
                 )
-                from provisa.mv.models import stored_table_ref
+                from provisa.mv.store_sql import store_table
 
-                _mv_ref = stored_table_ref(
+                _mv_table = store_table(
                     _tgt_cat,
                     _tgt_schema,
                     f"mv_{_vr['table_name']}",
                     catalog_qualified=state.federation_engine.engine.catalog_qualified,
                 )
-                _view_map[_key] = view_read_sql(_mv_ref, _bt_spec)
+                _view_map[_key] = view_read(_mv_table, _bt_spec).sql(dialect="postgres")
                 # REQ-1163: remember (target, spec) so a request-level as-of can overlay an as-of
                 # reconstruction over this view's append log at query time.
-                _bt_reads[_key] = (_mv_ref, _bt_spec)
+                _bt_reads[_key] = (_mv_table, _bt_spec)
                 if _bt_spec.inherited is not None:
                     # REQ-2064, REQ-2109: it declared none of the times its reads answer.
                     from provisa.mv.bitemporal_inherit import with_inherited_read_columns
@@ -374,9 +388,10 @@ async def _register_user_views_in_state(
                             f"view {_mv_id} is registered but no model-wide view context exists to "
                             "lower its SQL against"
                         )
-                    _existing.sql = compile_view_sql_to_physical(_semantic_sql, state.view_context)
-                    _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.semantic_sql = _semantic_sql  # REQ-1921/1922
+                    _existing.sql = _semantic_sql
+                    lower_mv_to_physical(_existing, state.view_context)
+                    _existing.enabled = not _vr["withdrawn"]  # REQ-1921
                     _existing.region = _vr.get("region")  # REQ-1921
                     _existing.read_tables = read_table_names(_semantic_sql, state.tracked_functions)
                     _existing.preprocess = _vr.get("mv_preprocess")  # REQ-957
@@ -539,7 +554,7 @@ async def _finalize_rebuild_state(_rebuild_log: logging.Logger) -> None:
             )
         if state.view_sql_map:
             # REQ-1163: a bitemporal view's entry is already a PHYSICAL reconstruction over its append
-            # log (view_read_sql over the mv target) — do NOT re-qualify it, or the semantic→physical
+            # log (view_read over the mv target) — do NOT re-qualify it, or the semantic→physical
             # rewrite mangles the fully-qualified store ref (drops the schema). Only the ordinary
             # semantic view SQL needs compiling.
             _bt_views = getattr(state, "bitemporal_view_reads", {})

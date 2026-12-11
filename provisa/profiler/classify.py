@@ -45,6 +45,10 @@ FAMILIES = ("text", "numeric")
 # The fewest non-null values a column must have had sampled for a share to suggest anything: a
 # share over a handful of values says nothing of the column.
 MIN_TESTED = 10
+# The free-text name kinds (REQ-2147, amended 2026-12-07): a person's name never repeats as a
+# category's values do, so none of them passes on a column its profile shows as a category
+# (provisa.profiler.run.name_kinds_off_categories).
+NAME_KINDS = frozenset({"first_name", "last_name", "full_name"})
 
 
 @dataclass(frozen=True)
@@ -66,6 +70,9 @@ class Kind:
     mask_preset: str | None
     # REQ-2147 (amended 2026-11-25): an org admin's own kind, stored in the model, not shipped.
     custom: bool = False
+    # A kind read only from a whole value (the free-text name and address kinds): their shape
+    # matches any run of words, so searching for one inside a longer text says nothing.
+    whole_value_only: bool = False
 
     @property
     def reference(self) -> str | None:
@@ -289,6 +296,222 @@ def jwt(value: str) -> bool:
     return isinstance(decoded, dict) and "alg" in decoded
 
 
+# -- names and addresses (REQ-2147, amended 2026-12-05) --------------------------------------------
+#
+# Free text, decided in tiers from the cheapest: the kind's pattern (the value's shape: letters
+# only, two to four words for a full name), then rules on the words (a company suffix, a house
+# number), then lookups in the shipped reference lists. A value those leave undecided does not pass;
+# a column is judged on its share, never on one value.
+
+GIVEN_NAMES = "given_names"
+FAMILY_NAMES = "family_names"
+STREET_TYPES = "street_types"
+STREET_PREFIXES = "street_prefixes"
+STREET_ENDINGS = "street_endings"
+CITIES = "cities"
+
+# Words that make a name an organisation's, not a person's.
+_ORGANISATION_WORDS = frozenset(
+    (
+        "inc",
+        "incorporated",
+        "llc",
+        "llp",
+        "lp",
+        "ltd",
+        "limited",
+        "plc",
+        "corp",
+        "corporation",
+        "co",
+        "company",
+        "companies",
+        "gmbh",
+        "ag",
+        "kg",
+        "sa",
+        "sas",
+        "sarl",
+        "srl",
+        "spa",
+        "bv",
+        "nv",
+        "oy",
+        "ab",
+        "asa",
+        "kk",
+        "pty",
+        "pte",
+        "bhd",
+        "group",
+        "holdings",
+        "holding",
+        "bank",
+        "partners",
+        "associates",
+        "association",
+        "foundation",
+        "trust",
+        "university",
+        "college",
+        "institute",
+        "society",
+        "services",
+        "solutions",
+        "systems",
+        "technologies",
+        "industries",
+        "international",
+        "enterprises",
+        "ministry",
+        "department",
+        "agency",
+        "council",
+        "church",
+        "hospital",
+        "school",
+        "club",
+        "fund",
+        "the",
+        "and",
+        "&",
+        "of",
+    )
+)
+
+
+def _words(text: str) -> list[str]:
+    """``text`` normalised and split into words, commas dropped."""
+    return [w for w in normalise(text.replace(",", " ")).split() if w]
+
+
+def full_name_verdict(value: str) -> bool | None:
+    """True: a person's full name; False: not one; None: undecided. The words are the shape the
+    pattern matched: a given name then a family name, middle names or initials between, or the
+    family name first followed by a comma and the given names. A word of an organisation's name
+    decides False; words that also name a street, or only one of the two names known, leave the
+    value undecided; both names known decide True; neither known decides False."""
+    family_first = "," in value
+    if family_first:
+        family_part, _, given_part = value.partition(",")
+        given_words, family_words = _words(given_part), _words(family_part)
+        words = family_words + given_words
+    else:
+        words = _words(value)
+        given_words, family_words = words[:1], words[-1:]
+    if not 2 <= len(words) <= 4 or not given_words or not family_words:
+        return False
+    if any(w.strip(".") in _ORGANISATION_WORDS for w in words):
+        return False
+    if not family_first and _street(words):
+        return None  # Main Street, Rose Avenue: a street's name as often as a person's
+    given = given_words[0] in reference_list(GIVEN_NAMES)
+    family = family_words[-1] in reference_list(FAMILY_NAMES)
+    if given and family:
+        return True
+    if not given and not family:
+        return False
+    return None
+
+
+def full_name(value: str) -> bool:
+    """A person's full name (:func:`full_name_verdict`); an undecided value does not pass."""
+    return full_name_verdict(value) is True
+
+
+_HOUSE_NUMBER = re.compile(r"\d+[a-z]?(?:[-/]\d+[a-z]?)?")
+_DIRECTIONALS = frozenset(
+    (
+        "n",
+        "s",
+        "e",
+        "w",
+        "ne",
+        "nw",
+        "se",
+        "sw",
+        "n.",
+        "s.",
+        "e.",
+        "w.",
+        "north",
+        "south",
+        "east",
+        "west",
+        "northeast",
+        "northwest",
+        "southeast",
+        "southwest",
+    )
+)
+
+
+def _street(words: list[str]) -> bool:
+    """Whether ``words`` (normalised, no house number) name a street: a street-type word last
+    (Main St, Pennsylvania Avenue NW), a street word first (Rue de Rivoli, Calle Mayor), or a
+    compound ending (Hauptstraße, Keizersgracht) or its separate word (Berliner Straße) last."""
+    if not words or any(_HOUSE_NUMBER.fullmatch(w) for w in words):
+        return False
+    body = words[:-1] if len(words) > 1 and words[-1] in _DIRECTIONALS else words
+    if len(body) > 1 and body[0] in _DIRECTIONALS:
+        body = body[1:]
+    last = body[-1]
+    endings = reference_list(STREET_ENDINGS)
+    if len(body) > 1 and (last in reference_list(STREET_TYPES) or last in endings):
+        return True
+    if len(body) > 1 and body[0] in reference_list(STREET_PREFIXES):
+        return True
+    return any(len(last) > len(e) + 1 and last.endswith(e) for e in endings)
+
+
+def street_name(value: str) -> bool:
+    """A street's name, no house number (:func:`_street`)."""
+    return _street(_words(value))
+
+
+_UNIT = re.compile(
+    r"(?:,\s*|\s+)(?:apt|apartment|unit|suite|ste|fl|floor|rm|room|bldg|flat|#|piso|étage|whg)"
+    r"\.?\s*#?\s*[\w-]+$"
+)
+
+
+def street_address(value: str) -> bool:
+    """A house number and a street name, the number first (12 Rue de Rivoli) or last (Calle
+    Mayor 3, Hauptstraße 5), an apartment or unit after it allowed (Apt 4, Suite 100, #5)."""
+    words = _words(_UNIT.sub("", normalise(value)))
+    if len(words) < 2:
+        return False
+    if _HOUSE_NUMBER.fullmatch(words[0]) and _street(words[1:]):
+        return True
+    return bool(_HOUSE_NUMBER.fullmatch(words[-1])) and _street(words[:-1])
+
+
+# The postal code forms: US ZIP and ZIP+4, the 4 to 6 digits of most countries, the Dutch 1234 AB,
+# the UK and Canadian forms, the Polish 12-345 and the Japanese 123-4567.
+_POSTCODE = re.compile(
+    r"(?<!\w)(?:\d{5}-\d{4}|\d{4,6}|\d{4} ?[a-z]{2}|[a-z]{1,2}\d[a-z\d]? ?\d[a-z]{2}"
+    r"|[a-z]\d[a-z] ?\d[a-z]\d|\d{2}-\d{3}|\d{3}-\d{4})(?!\w)"
+)
+
+
+def _place(part: str) -> bool:
+    """Whether a part of an address after the street holds a postal code or is a known city."""
+    text = normalise(part)
+    if _POSTCODE.search(text):
+        return True
+    return text in reference_list(CITIES)
+
+
+def postal_address(value: str) -> bool:
+    """A street address (its unit on a part of its own allowed), then, after a comma or a line
+    break, a part holding a postal code or naming a known city."""
+    parts = [p.strip() for p in re.split(r"[,\n;]", value) if p.strip()]
+    for n in (1, 2):
+        if len(parts) > n and street_address(", ".join(parts[:n])):
+            return any(_place(p) for p in parts[n:])
+    return False
+
+
 CHECKS: dict[str, Callable[[str], bool]] = {
     f.__name__: f
     for f in (
@@ -307,6 +530,10 @@ CHECKS: dict[str, Callable[[str], bool]] = {
         br_cpf,
         uk_nhs_number,
         jwt,
+        full_name,
+        street_name,
+        street_address,
+        postal_address,
     )
 }
 
@@ -345,6 +572,7 @@ def _kind(entry: dict, *, custom: bool = False) -> Kind:
         term=entry["term"],
         mask_preset=entry.get("mask_preset"),
         custom=custom,
+        whole_value_only=bool(entry.get("whole_value_only", False)),
     )
     if kind.reference is not None:
         if pattern or contained or check or ignore:
@@ -548,7 +776,9 @@ def contained_hints(values: Sequence[str | None], kinds: tuple[Kind, ...]) -> li
     """The kinds found inside a text column's sampled ``values``, each with the share of values
     holding one. A kind the column classifies as by whole value (:func:`classify`) is that
     classification's and no hint; a reference kind is a whole value or nothing."""
-    usable = tuple(k for k in kinds if "text" in k.families and k.reference is None)
+    usable = tuple(
+        k for k in kinds if "text" in k.families and k.reference is None and not k.whole_value_only
+    )
     tested = [v for v in values if v is not None]
     if not usable or len(tested) < MIN_TESTED:
         return []

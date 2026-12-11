@@ -21,6 +21,7 @@ from provisa.transpiler.rows.base import _TRINO, Macro, _macro, strict
 #: A shape's functions. Trino's form is its geometry where a geometry function answers
 #: (REQ-2171: Trino uses its geometry, not inline arithmetic).
 _NOT_OPEN = "NOT starts_with(ltrim(CAST(value AS VARCHAR)), '(')"
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 _SHAPES: tuple[Macro, ...] = (
     _macro("area", "value", pg_forms.AREA, own={_TRINO: pg_forms.TRINO_AREA}),
     _macro("box_area", "value", pg_forms.BOX_AREA, own={_TRINO: pg_forms.TRINO_BOX_AREA}),

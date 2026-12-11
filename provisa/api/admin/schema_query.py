@@ -128,6 +128,7 @@ from provisa.api.admin.types import (
     TagAssignmentType,
     TagParamValueType,
     TagTargetInput,
+    TechnicalScopeType,
     TagType,
     OwnerFieldType,
     UserSummaryType,
@@ -425,7 +426,7 @@ async def _has_table_synthetic_relationships(conn: Any) -> list[RelationshipType
             function_arg=None,
             # REQ-2371: a table's rows and the row describing the table are different things;
             # the edge is built in, so its kind is fixed, not suggested.
-            relation_kind="association",
+            relation_kind="related",
             relation_kind_confirmed=True,
             alias="HAS_TABLE",
             graphql_alias=None,
@@ -612,6 +613,8 @@ async def _assignments_in_scope(conn, rows: list[dict], scope: frozenset[str]) -
             return row["document_id"] in document_domains and library_readable(
                 scope, document_domains[row["document_id"]]
             )
+        if kind == "domain":  # REQ-1375 (amended 2026-12-08): the domain itself
+            return reachable(row["domain_id"])
         if kind == "rls_rule":  # REQ-2208: the domains the rule decides rows in
             return row["rls_rule_id"] in rule_domains and all(
                 reachable(d) for d in rule_domains[row["rls_rule_id"]]
@@ -787,12 +790,31 @@ class Query:  # REQ-021, REQ-042
         (REQ-1317); fact-derived metrics carry ``from_fact`` (REQ-1320). Every caller sees the
         metrics its acting role is granted (``visible_to``; a meta-role by any member), the
         right that saves one included (REQ-2152)."""
+        from provisa.api.admin.domain_guard import derived_metric_domains
+        from provisa.compiler.metric_dimensions import metric_dimensions, served_dimensions
+        from provisa.core.models import Metric
         from provisa.core.repositories import metric as metric_repo
+        from provisa.core.repositories import relationship as relationship_repo
+        from provisa.core.repositories import table as table_repo
+        from provisa.entitlements.owners import METRICS, fields_of
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
             rows = await metric_repo.list_all(cast("Connection", conn))
+            tables = await table_repo.list_all(cast("Connection", conn))
+            relationships = await relationship_repo.list_all(cast("Connection", conn))
+            # REQ-2342: the people each metric's Owner field names.
+            owner_fields = await fields_of(cast("Connection", conn), METRICS)
+        # REQ-1319: each metric's dimensions, from the model, against every registered metric
+        # (a fact's sibling measures are never a dimension).
+        models = {
+            r["name"]: Metric(name=r["name"], expression=r["expression"], from_fact=r["from_fact"])
+            for r in rows
+        }
         rows = [r for r in rows if _sees_metric(info, r)]
+        scope = catalog_scope(info)
+        # REQ-1319 (amended 2026-12-04): each metric's domains, derived from the tables it reads.
+        table_domains = {t["table_name"]: t["domain_id"] for t in tables}
         return [
             MetricType(
                 name=r["name"],
@@ -800,9 +822,21 @@ class Query:  # REQ-021, REQ-042
                 datatype=r["datatype"],
                 description=r["description"],
                 ai_context=r["ai_context"],
-                visible_to=list(r["visible_to"]) if catalog_scope(info).governance else None,
+                visible_to=list(r["visible_to"]) if scope.governance else None,
                 from_fact=r["from_fact"],
                 term=r["term"],  # REQ-2243
+                # REQ-1958: named only by the columns the caller is answered.
+                dimensions=served_dimensions(
+                    metric_dimensions(models[r["name"]], tables, relationships, models.values()),
+                    tables,
+                    scope.lists_column,
+                ),
+                domains=sorted(
+                    derived_metric_domains(
+                        r["name"], r["expression"], r["from_fact"], models, table_domains
+                    )
+                ),
+                owners=list(owner_fields[r["name"]].people),
             )
             for r in rows
         ]
@@ -1137,7 +1171,7 @@ class Query:  # REQ-021, REQ-042
         it: the people and the roles with Provisa-held rows naming it (amended 2026-11-23). It is
         read with the right that reads the object's owners elsewhere: a product's on its page
         (data_product_read), a domain's or relationship's in the meta views (catalog_read).
-        ``kind``: data_product, domain or relationship."""
+        ``kind``: data_product, domain, relationship or metric (REQ-2342)."""
         from provisa.entitlements.owners import KINDS_BY_NAME, field_of
 
         _resolve_admin_context(info)
@@ -1278,6 +1312,41 @@ class Query:  # REQ-021, REQ-042
         ]
 
     @strawberry.field
+    async def technical_scope(self, info: StrawberryInfo) -> TechnicalScopeType:  # REQ-1375
+        """REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains, built in and
+        tagged, and the tables of one a person took technical off. Pickers leave the domains out
+        of the ontology's pages, and a table's tags show technical through its domain.
+
+        Answered by the domains the caller reaches, the rule tagAssignments reads the technical
+        tags by (REQ-2152): a domain tagged technical, and a removal on a table, only in a domain
+        the caller reaches; the built-in domains are a constant and always answered."""
+        from provisa.core.ontology_exclusion import BUILT_IN_TECHNICAL_DOMAINS, technical_domains
+
+        _resolve_admin_context(info)
+        scope = catalog_scope(info)
+        pool = await _get_pool()
+        async with pool.acquire() as conn:
+            domains = await technical_domains(cast("Connection", conn))
+            removed = (
+                await cast("Connection", conn).execute_core(
+                    select(registered_tables.c.id, registered_tables.c.domain_id).where(
+                        registered_tables.c.technical_removed
+                    )
+                )
+            ).fetchall()
+        return TechnicalScopeType(
+            domains=sorted(
+                d
+                for d in domains
+                if d in BUILT_IN_TECHNICAL_DOMAINS or scope.lists_domain(d, with_listed_table=False)
+            ),
+            built_in_domains=sorted(BUILT_IN_TECHNICAL_DOMAINS),
+            removed_table_ids=sorted(
+                r.id for r in removed if scope.lists_domain(r.domain_id, with_listed_table=False)
+            ),
+        )
+
+    @strawberry.field
     async def tag_assignments(self, info: StrawberryInfo) -> list[TagAssignmentType]:  # REQ-1377
         from provisa.core.repositories import tag as tag_repo
 
@@ -1318,6 +1387,7 @@ class Query:  # REQ-021, REQ-042
                 rls_rule_id=r.get("rls_rule_id"),  # REQ-2208
                 role_id=r.get("role_id"),
                 metric_name=r.get("metric_name"),
+                domain_id=r.get("domain_id"),  # REQ-1375 (amended 2026-12-08)
                 object_key=r["object_key"],  # REQ-2208
                 citations=[citation_type(c) for c in _cited(r)],
                 needs_review=any(c.needs_review for c in _cited(r)),
@@ -1851,7 +1921,11 @@ class Query:  # REQ-021, REQ-042
         if source_type == "openapi":
             await _ensure_openapi_spec(source_id)
         offered = await offered_operations(state, source_id)
-        return [AvailableTableType(name=op.name, comment=op.comment) for op in offered or []]
+        return [
+            # REQ-1986: a read of the source (one with a table) is named as its operation.
+            AvailableTableType(name=op.name, comment=op.comment, source_read=op.table is not None)
+            for op in offered or []
+        ]
 
     @strawberry.field
     async def available_columns(

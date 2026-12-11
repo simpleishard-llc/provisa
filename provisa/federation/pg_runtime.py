@@ -23,9 +23,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import contextlib
 import threading
 import time
-from typing import Any
+from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 import psycopg2
 import psycopg2.extensions
@@ -37,12 +39,36 @@ from provisa.core.ir_types import interval_value
 from provisa.core.pg_range import RANGE_TYPES
 from provisa.core.session_time_zone import carrying_zone, told_as
 from provisa.federation.land_guard import LandGuard
-from provisa.federation.pg_quoting import pg_ident, pg_lit
+import sqlglot.expressions as exp
+
+from provisa.federation.pg_quoting import (
+    drop_foreign_table_ddl,
+    fdw_server_ddl,
+    fdw_user_mapping_ddl,
+    import_foreign_schema_ddl,
+    pg_create_schema,
+    pg_ident,
+    pg_table,
+)
+from provisa.federation.sql_nodes import (
+    column,
+    create_view,
+    placeholders,
+    schema as schema_node,
+    select_all,
+    table as table_node,
+    table_function,
+)
 from provisa.executor.result import QueryResult, ResultStream, StreamingQueryResult
 from provisa.federation.engine import build_pg_engine
 from provisa.federation.runtime_support import _STREAM_BATCH_ROWS
 from provisa.transpiler.metadata_server_forms import RAISE_FUNCTIONS_SQL, SERVER_FORM_RAISE
 from provisa.transpiler.pg_type_literals import interval_fields
+from provisa.transpiler.bind_style import PYFORMAT, Statement
+from provisa.transpiler.transpile import Lowered, written
+
+if TYPE_CHECKING:
+    from provisa.transpiler.bind_style import BoundStatement
 
 _log = logging.getLogger(__name__)
 
@@ -103,32 +129,56 @@ class _WaitingThreadedPool(psycopg2.pool.ThreadedConnectionPool):
                 self._slots.release()
 
 
-def _psycopg2_exec_args(sql: str, params: list | None) -> tuple[str, dict[str, Any] | None]:
-    """Rewrite Postgres-native ``$1``/``$2`` positional placeholders to psycopg2's own
-    ``%(pN)s`` paramstyle, with a matching ``{"p1": ..., "p2": ...}`` dict.
+def _lowered_tree(statement: BoundStatement) -> exp.Expr:
+    """The lowered tree ``statement`` was written from (REQ-913)."""
+    tree = statement.lowered
+    if tree is None:
+        raise TypeError(
+            "the PostgreSQL runtime runs a statement written from its lowered tree; this one was "
+            "composed by a driver and has none"
+        )
+    return tree
 
-    The compiled pipeline (GraphQL/Cypher/Flight/gRPC — every compiled-surface transport shares
-    one physical-SQL construction) emits real Postgres wire-protocol placeholders, since that is
-    what pgwire/asyncpg both speak natively. This runtime's connection is psycopg2, whose DBAPI
-    paramstyle is ``%s``/``%(name)s`` — it has no notion of ``$N`` at all, so hitting ``cur.
-    execute(sql, params)`` with unconverted ``$1``/``$2`` text sends the literal characters
-    ``$1``/``$2`` straight through with nothing bound, and Postgres rejects it with "there is no
-    parameter $1" — confirmed live (GraphQL federated_join against the pg engine, the first
-    compiled query whose params survive un-inlined all the way to this runtime; every other
-    compiled query either carries no params or has them literal-substituted upstream). A named
-    dict (not positional ``%s``) is used because ``%s`` consumes params strictly in occurrence
-    order — a repeated ``$1`` reference would then need its value repeated in the tuple too,
-    which the caller's ``params`` list (ordered by first appearance, one entry per placeholder
-    NUMBER) does not guarantee; the dict form binds by number regardless of how many times or
-    where each ``$N`` appears."""
-    if not params:
-        return sql, None
-    import re
 
-    # With params bound psycopg2 %-formats the whole statement, so a literal % (LIKE 'a%') must be
-    # escaped before the placeholders are rewritten.
-    converted = re.sub(r"\$(\d+)", lambda m: f"%(p{m.group(1)})s", sql.replace("%", "%%"))
-    return converted, {f"p{i + 1}": v for i, v in enumerate(params)}
+def _psycopg2_args(
+    statement: BoundStatement, wrap: Callable[[exp.Expr], exp.Expr] | None = None
+) -> tuple[str] | tuple[str, list[object] | dict[str, object]]:
+    """What psycopg2 runs ``statement`` with, ``wrap`` (a tree wrapper) applied first (REQ-913).
+
+    The statement arrives written for the engine's own ``$N`` (the ADBC reader's binding).
+    psycopg2's paramstyle is ``%(name)s`` and it has no notion of ``$N``, so a statement with
+    values is written again from its lowered tree in psycopg2's pyformat style: each ``$N`` the
+    named ``%(pN)s`` (bound by number however often it appears), and, because psycopg2 then
+    %-formats the whole statement, each literal ``%`` doubled by the generator. A statement with
+    no values and no wrapper runs as it was written."""
+    if wrap is None and not statement.values:
+        return (statement.text,)
+    rewritten = Lowered(_lowered_tree(statement), "postgres").bound(
+        PYFORMAT, statement.values, wrap=wrap
+    )
+    return rewritten.args(PYFORMAT)
+
+
+def _described(tree: exp.Expr) -> exp.Expr:
+    """``SELECT * FROM (tree) AS _provisa_describe WHERE FALSE`` (REQ-589): the planner emits a
+    one-time false filter, so no row is produced and no input is scanned, while the portal's
+    description still carries every column's name and type OID."""
+    alias = exp.TableAlias(this=exp.to_identifier("_provisa_describe"))
+    relation = exp.Subquery(this=Statement(this=tree), alias=alias)
+    return exp.select(exp.Star()).from_(relation, copy=False).where(exp.false(), copy=False)
+
+
+def _csv_to_stdout(tree: exp.Expr) -> exp.Expr:
+    """``COPY (tree) TO STDOUT WITH (FORMAT csv, HEADER)`` (REQ-1195)."""
+    return exp.Copy(
+        this=exp.Subquery(this=Statement(this=tree)),
+        kind=False,
+        files=[exp.var("STDOUT")],
+        params=[
+            exp.CopyParameter(this=exp.var("FORMAT"), expression=exp.var("csv")),
+            exp.CopyParameter(this=exp.var("HEADER")),
+        ],
+    )
 
 
 # pg_type OID -> type name for the built-in types (their OIDs are fixed across every Postgres);
@@ -401,6 +451,27 @@ def _install_raise_function(con: Any) -> None:
         cur.close()
 
 
+def _analyze(relation: exp.Expr) -> str:
+    """``ANALYZE relation`` written for PostgreSQL (REQ-1900)."""
+    return written(exp.Analyze(tables=[relation.copy()]), "postgres")
+
+
+def pg_sql(node: exp.Expr) -> str:
+    """``node`` written for PostgreSQL, where the engine's driver executes it (REQ-913)."""
+    return node.sql("postgres")
+
+
+def _insert_values(schema: str, table: str, names: list[str]) -> exp.Insert:
+    """``INSERT INTO "schema"."table" ("a", ...) VALUES (%s, ...)``: one bound row."""
+    values = exp.Values(expressions=[placeholders(len(names))])
+    return exp.Insert(this=schema_node(pg_table(schema, table), names), expression=values)
+
+
+def _bound_equal(names: list[str]) -> exp.Expr:
+    """``"a" = %s AND "b" = %s ...``: each of ``names`` equal to a bound value."""
+    return exp.and_(*(exp.EQ(this=column(n), expression=exp.Placeholder()) for n in names))
+
+
 class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     # Class-level default so _get_adbc_pool's `self._adbc_pool is None` check is well-defined even
     # for an instance built via __new__ without __init__ running (the Arrow-transport unit tests
@@ -420,9 +491,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         self._raw_attached: set[str] = set()
         # Issue 254: the MotherDuck databases whose pg_duckdb sync this runtime saw settle.
         self._motherduck_settled: set[str] = set()
-        # REQ-1867: in-place Databricks views — quoted live view name -> (source, iceberg_scan
-        # arguments); re-pointed before every statement naming one (refresh_live_relations).
-        self._dbx_relations: dict[str, tuple[Any, str]] = {}
+        # REQ-1867: in-place Databricks views — quoted live view name -> (source, iceberg_scan's
+        # named arguments); re-pointed before every statement naming one (refresh_live_relations).
+        self._dbx_relations: dict[str, tuple[Any, Mapping[str, object]]] = {}
         self._dbx_lock = threading.Lock()
         # REQ-1922: the build of each other region's table this engine last imported.
         self._region_imports: dict[tuple[str, str, str], object] = {}
@@ -481,7 +552,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 self._motherduck_settled,
             )
         elif "attach_ddl" in details:  # postgres_fdw / sqlite_fdw — import a foreign schema
-            remote = pg_ident(details["local_schema"], source.table_name)
+            remote = table_node(details["local_schema"], source.table_name)
             # A connector that can import ONE table (postgres_fdw) is attached per table: the
             # foreign tables outlive this process, and a replica build imports one on its own
             # (replica_target.pg_statement_copy), so importing the whole schema again fails on the first table already
@@ -522,7 +593,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 # shared-loop fix moved it off the main thread (it stopped blocking OTHER
                 # concurrent requests, but this query's own call still paid the full re-ANALYZE
                 # cost every time).
-                cur.execute(f"ANALYZE {remote}")
+                cur.execute(_analyze(remote))
         elif (
             "server_ddl" in details
         ):  # file_fdw (csv) — per-table foreign table from column metadata
@@ -532,23 +603,25 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                     cur.execute(ddl)
                 self._raw_attached.add(source.id)
             cols = ", ".join(f"{pg_ident(n)} {t}" for n, t in source.columns)
-            ft = pg_ident(f"{details['server']}__{source.table_name}")
+            foreign_name = f"{details['server']}__{source.table_name}"
+            ft = pg_ident(foreign_name)
+            # REQ-913: writer, SQLGlot reads CREATE FOREIGN TABLE only as a command; names pg_ident.
             cur.execute(
                 f"CREATE FOREIGN TABLE IF NOT EXISTS {ft} ({cols}) "
                 f"SERVER {pg_ident(details['server'])} {details['table_options']}"
             )
-            remote = ft
+            remote = table_node(foreign_name)
             if first_attach:
-                cur.execute(f"ANALYZE {remote}")  # REQ-1900: see the postgres_fdw branch's comment
+                cur.execute(_analyze(remote))  # REQ-1900: see the postgres_fdw branch's comment
         else:
             raise KeyError(f"pg connector for {source.type.value!r} has no attach/server DDL")
         self._create_live_view(cur, source, remote)
 
-    def _create_live_view(self, cur: Any, source: Any, remote: str) -> None:
+    def _create_live_view(self, cur: Any, source: Any, remote: exp.Expr) -> None:
         """Expose ``remote`` (a relation expression) as the source's live view, at the name the
         engine route's physical SQL reads."""
         # REQ-1730: the ENGINE route's own physical SQL, on this catalog-incapable engine, folds
-        # catalog.schema into one schema segment (fold_catalog_into_schema, provisa/compiler/
+        # catalog.schema into one schema segment (catalog_folded_into_schema, provisa/compiler/
         # sql_rewrite.py) — "{source_to_catalog(source_id)}_{schema_name}" — because two sources
         # whose registered tables share a bare schema_name (e.g. two elasticsearch-type sources
         # both reporting "default") would otherwise collide once the catalog segment vanished.
@@ -582,10 +655,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 pg_kind_name(found[1]),
                 "create the live view at",
             )
-        cur.execute(
-            f"CREATE OR REPLACE VIEW {pg_ident(folded_schema, source.table_name)} "
-            f"AS SELECT * FROM {remote}"
-        )
+        target = table_node(folded_schema, source.table_name)
+        cur.execute(written(create_view(target, select_all(remote), replace=True), "postgres"))
 
     def _live_view_name(self, source: Any) -> str:
         """The live view's quoted ``"schema"."table"``, as the engine route's SQL names it."""
@@ -594,18 +665,34 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         return pg_ident(live_view_schema(source.catalog, source.schema_name), source.table_name)
 
     @staticmethod
-    def _scan_relation(scan: str, source: Any) -> str:
-        """A pg_duckdb reader as a relation with the registered table's named, typed columns: a
-        DuckDB table function exposes its columns through ``r['name']`` only (#244)."""
+    def _scan_relation(scan: exp.Expr, source: Any) -> exp.Subquery:
+        """A pg_duckdb reader (``scan``, a table function node) as a relation with the registered
+        table's named, typed columns: ``(SELECT CAST(r['name'] AS type) AS "name", ... FROM scan
+        AS r) AS _scan``. A DuckDB table function exposes its columns through ``r['name']`` only
+        (#244)."""
         if not source.columns:
             raise ValueError(
                 f"source {source.id!r} table {source.table_name!r}: a pg_duckdb scan needs the "
                 "table's registered columns"
             )
-        cols = ", ".join(f"r[{pg_lit(n)}]::{t} AS {pg_ident(n)}" for n, t in source.columns)
-        return f"(SELECT {cols} FROM {scan} r) AS _scan"
+        reader = exp.column("r")
+        items = [
+            exp.alias_(
+                exp.Cast(
+                    this=exp.Bracket(this=reader.copy(), expressions=[exp.Literal.string(name)]),
+                    to=exp.DataType.build(data_type, dialect="postgres", udt=True),
+                ),
+                exp.to_identifier(name, quoted=True),
+            )
+            for name, data_type in source.columns
+        ]
+        read = exp.Table(this=scan, alias=exp.TableAlias(this=exp.to_identifier("r")))
+        return exp.Subquery(
+            this=exp.select(*items).from_(read, copy=False),
+            alias=exp.TableAlias(this=exp.to_identifier("_scan")),
+        )
 
-    def _point_databricks_view(self, source: Any, scan_args: str) -> None:
+    def _point_databricks_view(self, source: Any, scan_args: Mapping[str, object]) -> None:
         """REQ-1867: resolve the Databricks table's current metadata pointer and the storage
         credentials Unity Catalog vends for it, store the credentials as pg_duckdb secrets (a
         ``duckdb`` foreign server per storage prefix, its secret parts in the user mapping), and
@@ -620,17 +707,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         for i, credential in enumerate(table.credentials):
             options = s3_secret_options(credential)
             server = f"_dbx_{source.id}_{i}"
-            cur.execute(
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} TYPE 's3' FOREIGN DATA WRAPPER duckdb"
-            )
+            cur.execute(fdw_server_ddl(server, "duckdb", server_type="s3"))
             self._set_server_options(
                 cur,
                 server,
                 {k.lower(): v for k, v in options.items() if k in ("SCOPE", "REGION")},
             )
-            cur.execute(
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
-            )
+            cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(
                 cur,
                 server,
@@ -640,13 +723,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                     if k in ("KEY_ID", "SECRET", "SESSION_TOKEN")
                 },
             )
-        self._create_live_view(
-            cur,
-            source,
-            self._scan_relation(
-                f"iceberg_scan({pg_lit(table.metadata_location)}{scan_args})", source
-            ),
-        )
+        scan = table_function("iceberg_scan", table.metadata_location, scan_args)
+        self._create_live_view(cur, source, self._scan_relation(scan, source))
 
     def refresh_live_relations(self, sql: str) -> None:
         """REQ-1867: before a statement runs, re-point every in-place Databricks view it names at
@@ -840,7 +918,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             try:
                 self._ensure_table(cur, schema, table, columns, pk)
                 if landing_shape == REPLACE:
-                    cur.execute(f"DELETE FROM {pg_ident(schema, table)}")
+                    cur.execute(pg_sql(exp.delete(pg_table(schema, table))))
                     self._insert_rows(cur, schema, table, names, rows)
                 elif landing_shape == APPEND:
                     if pk:
@@ -866,12 +944,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> None:
         if not rows:
             return
-        cols_sql = ", ".join(pg_ident(n) for n in names)
-        placeholders = ", ".join(["%s"] * len(names))
         values = [tuple(r.get(n) for n in names) for r in rows]
-        cur.executemany(
-            f"INSERT INTO {pg_ident(schema, table)} ({cols_sql}) VALUES ({placeholders})", values
-        )
+        cur.executemany(pg_sql(_insert_values(schema, table, names)), values)
 
     def _upsert_rows(
         self,
@@ -884,18 +958,25 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
     ) -> None:
         if not rows:
             return
-        cols_sql = ", ".join(pg_ident(n) for n in names)
-        placeholders = ", ".join(["%s"] * len(names))
-        conflict_cols = ", ".join(pg_ident(c) for c in pk)
         update_cols = [n for n in names if n not in pk]
-        set_sql = ", ".join(f"{pg_ident(n)} = EXCLUDED.{pg_ident(n)}" for n in update_cols)
-        do_update = f"DO UPDATE SET {set_sql}" if update_cols else "DO NOTHING"
-        values = [tuple(r.get(n) for n in names) for r in rows]
-        cur.executemany(
-            f"INSERT INTO {pg_ident(schema, table)} ({cols_sql}) VALUES ({placeholders}) "
-            f"ON CONFLICT ({conflict_cols}) {do_update}",
-            values,
+        conflict = exp.OnConflict(
+            conflict_keys=[exp.Ordered(this=column(c)) for c in pk],
+            action=exp.var("DO UPDATE" if update_cols else "DO NOTHING"),
+            expressions=[
+                exp.EQ(
+                    this=column(n),
+                    expression=exp.Column(
+                        this=exp.to_identifier(n, quoted=True), table=exp.to_identifier("EXCLUDED")
+                    ),
+                )
+                for n in update_cols
+            ]
+            or None,
         )
+        insert = _insert_values(schema, table, names)
+        insert.set("conflict", conflict)
+        values = [tuple(r.get(n) for n in names) for r in rows]
+        cur.executemany(pg_sql(insert), values)
 
     # -- engine-side replica build (the copy itself is replica_target.pg_statement_copy) ------
 
@@ -934,9 +1015,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             assert row is not None  # a scalar function: always exactly one row
             if row[0] is None:
                 cur.execute(
-                    f"IMPORT FOREIGN SCHEMA {pg_ident(details['remote_schema'])} "
-                    f"LIMIT TO ({pg_ident(table_name)}) FROM SERVER {pg_ident(details['server'])} "
-                    f"INTO {pg_ident(local)}"
+                    import_foreign_schema_ddl(
+                        details["remote_schema"], details["server"], local, [table_name]
+                    )
                 )
         finally:
             if not in_transaction:
@@ -990,26 +1071,23 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         names = [name for name, _ in columns]
         self._ensure_table(cur, schema, table, columns, pk_columns)
         counts: dict[str, Any] = {"upsert": 0, "delete": 0, "unchanged": []}
-        key_where = " AND ".join(f"{pg_ident(c)} = %s" for c in pk_columns)
+        target = pg_table(schema, table)
+        key_where = _bound_equal(pk_columns)
+        held_sql = pg_sql(select_all(target.copy()).where(key_where.copy()))
+        delete_by_key = pg_sql(exp.delete(target.copy()).where(key_where.copy()))
 
         def _held(row: dict) -> Any:
-            cur.execute(
-                f"SELECT * FROM {pg_ident(schema, table)} WHERE {key_where}",
-                tuple(row.get(c) for c in pk_columns),
-            )
+            cur.execute(held_sql, tuple(row.get(c) for c in pk_columns))
             return cur.fetchone()
 
         for match in delete_where or ():
-            where = " AND ".join(f"{pg_ident(c)} = %s" for c in match)
             cur.execute(
-                f"DELETE FROM {pg_ident(schema, table)} WHERE {where}", tuple(match.values())
+                pg_sql(exp.delete(target.copy()).where(_bound_equal(list(match)))),
+                tuple(match.values()),
             )
         for position, ev in enumerate(events):
             if ev.operation.lower() == "delete":
-                cur.execute(
-                    f"DELETE FROM {pg_ident(schema, table)} WHERE {key_where}",
-                    tuple(ev.row.get(c) for c in pk_columns),
-                )
+                cur.execute(delete_by_key, tuple(ev.row.get(c) for c in pk_columns))
                 counts["delete"] += 1
             else:
                 held = _held(ev.row) if report_unchanged else None
@@ -1135,21 +1213,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         cur.execute("SELECT pg_advisory_lock(%s)", (self._REGION_ATTACH_LOCK_KEY,))
         try:
             cur.execute("CREATE EXTENSION IF NOT EXISTS postgres_fdw")
-            cur.execute(
-                f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} FOREIGN DATA WRAPPER postgres_fdw "
-                "OPTIONS (updatable 'false')"
-            )
+            cur.execute(fdw_server_ddl(server, "postgres_fdw", [("updatable", "false")]))
             self._set_server_options(cur, server, options)
-            cur.execute(
-                f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
-            )
+            cur.execute(fdw_user_mapping_ddl(server))
             self._set_user_mapping(cur, server, user)
-            cur.execute(f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local)}")
-            cur.execute(f"DROP FOREIGN TABLE IF EXISTS {pg_ident(local, table)}")
-            cur.execute(
-                f"IMPORT FOREIGN SCHEMA {pg_ident(schema)} LIMIT TO ({pg_ident(table)}) "
-                f"FROM SERVER {pg_ident(server)} INTO {pg_ident(local)}"
-            )
+            cur.execute(pg_create_schema(local))
+            cur.execute(drop_foreign_table_ddl(local, table))
+            cur.execute(import_foreign_schema_ddl(schema, server, local, [table]))
         finally:
             cur.execute("SELECT pg_advisory_unlock(%s)", (self._REGION_ATTACH_LOCK_KEY,))
         return self.ensure_materialize_attached(), local, table
@@ -1205,6 +1275,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         its ``cursor()`` into the materialization store (this Postgres)."""
         return self._con
 
+    @property
+    def connection_lock(self) -> contextlib.AbstractContextManager[Any]:
+        """The lock the API-result cache terminal (``NativeEngineBackend.isolated_sync``) holds on
+        ``connection`` for its block: none, since run() holds no lock on ``connection`` either."""
+        return contextlib.nullcontext()
+
     # -- execution -------------------------------------------------------------
 
     def borrow_raw(self) -> Any:
@@ -1254,12 +1330,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             statements=statements,
         )
 
-    def write_result_csv(self, sql: str, params: list | None, path: str) -> int:
+    def write_result_csv(self, statement: BoundStatement, path: str) -> int:
         """REQ-1195: Postgres runs the statement and writes its result as CSV with a header line
-        (``COPY (query) TO STDOUT``), streamed into ``path`` -- a file in the org's folder on
-        Provisa's host, which a ``COPY ... TO '<file>'`` would put on the database's host
-        instead. The statement's values are bound into its text first (``mogrify``): COPY takes
-        none. Returns the rows written."""
+        (``COPY (query) TO STDOUT``, the statement's tree wrapped, :func:`_csv_to_stdout`),
+        streamed into ``path`` -- a file in the org's folder on Provisa's host, which a
+        ``COPY ... TO '<file>'`` would put on the database's host instead. COPY takes no values,
+        so psycopg2 binds them into the written statement (``mogrify``). Returns the rows
+        written."""
+        sql = statement.text
         self.refresh_live_relations(sql)  # REQ-1867
         shield = request_deadline.shielded()
         with shield.lock:
@@ -1269,9 +1347,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         try:
             _tell_zone(con, sql)
             cur = con.cursor()
-            query = cur.mogrify(*_psycopg2_exec_args(sql, params)).decode()
+            copy = cur.mogrify(*_psycopg2_args(statement, wrap=_csv_to_stdout)).decode()
             with open(path, "wb") as out, request_deadline.cancel_on_deadline(con.cancel):
-                cur.copy_expert(f"COPY ({query}) TO STDOUT WITH (FORMAT csv, HEADER)", out)
+                cur.copy_expert(copy, out)
             written = cur.rowcount
             cur.close()
             con.commit()
@@ -1284,8 +1362,9 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 self._read_pool.putconn(con, close=discard)
         return int(written)
 
-    def run_sync(self, sql: str, params: list | None = None) -> ResultStream:
-        """Execute governed physical SQL (a SELECT — transpiled by the backend seam) and STREAM it.
+    def run_sync(self, statement: BoundStatement) -> ResultStream:
+        """Execute ``statement`` (governed physical SQL written from its lowered tree by the
+        backend seam, REQ-913) and STREAM it.
 
         A psycopg2 default cursor buffers the entire result client-side on ``execute``, so ``fetchmany``
         alone would not bound memory. Genuine streaming needs a SERVER-SIDE (named) cursor, which holds
@@ -1300,6 +1379,13 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         portal from the autocommit write/cache connection and from other concurrent streams, same as
         the prior dedicated-connection isolation. Consumers that call ``.rows`` still get the full list
         — the buffering is then explicit at their call site (REQ-1217)."""
+        return self._stream(statement.text, _psycopg2_args(statement))
+
+    def _stream(
+        self, sql: str, args: tuple[str] | tuple[str, list[object] | dict[str, object]]
+    ) -> ResultStream:
+        """:meth:`run_sync` of ``args`` (what psycopg2 runs, :func:`_psycopg2_args`) for the
+        statement written ``sql``."""
         self.refresh_live_relations(sql)  # REQ-1867
         # Taking the connection and giving it back are each a section the request's deadline
         # does not interrupt (REQ-1905), so a timed-out read never leaves a pool slot taken.
@@ -1313,7 +1399,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             cur.itersize = _STREAM_BATCH_ROWS
             _read_as_postgresql_writes(cur)
             with request_deadline.cancel_on_deadline(read_con.cancel):
-                cur.execute(*_psycopg2_exec_args(sql, params))
+                cur.execute(*args)
                 # psycopg2 populates a NAMED cursor's ``.description`` only after the first FETCH,
                 # so peek one batch to force the portal and expose the columns before streaming.
                 first = cur.fetchmany(_STREAM_BATCH_ROWS)
@@ -1364,12 +1450,12 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             column_type_oids=oids,
         )
 
-    def describe_sync(self, sql: str, params: list | None = None) -> ResultStream:
-        """The statement's result shape without running it: behind a constant-false filter the
-        planner emits a one-time false filter, so no row is produced and no input is scanned, while
-        the portal's description still carries every column's name and type OID. Postgres keeps
+    def describe_sync(self, statement: BoundStatement) -> ResultStream:
+        """The statement's result shape without running it: its tree read behind a constant-false
+        filter (:func:`_described`), so no row is produced and no input is scanned, while the
+        portal's description still carries every column's name and type OID. Postgres keeps
         duplicate column names through ``SELECT *`` of a subquery. REQ-589."""
-        return self.run_sync(f"SELECT * FROM ({sql}) _provisa_describe WHERE false", params)
+        return self._stream(statement.text, _psycopg2_args(statement, wrap=_described))
 
     # -- Arrow transport (ADBC zero-copy) (REQ-1220) ---------------------------
 
@@ -1380,14 +1466,16 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             )
         return self._adbc_pool
 
-    def run_arrow(self, sql: str, params: list | None = None) -> Any:
+    def run_arrow(self, statement: BoundStatement) -> Any:
         """Execute governed physical SQL and return a ``pyarrow.Table`` via the ADBC PostgreSQL
         driver's native Arrow reader — Postgres rows are decoded straight into Arrow, so NO Python
         rows are materialized for the Flight/airport transport (zero-copy relative to the row path).
 
         The connection is BORROWED from ``self._adbc_pool`` (REQ-1895 — same fresh-connection-per-
         call cost as ``run_sync`` before pooling, isolated here from the engine's psycopg2
-        write/cache connection) and returned when the table is built, or discarded on failure."""
+        write/cache connection) and returned when the table is built, or discarded on failure.
+        ADBC binds the engine's own ``$N``, as the statement is written."""
+        sql = statement.text
         self.refresh_live_relations(sql)  # REQ-1867
         pool = self._get_adbc_pool()
         shield = request_deadline.shielded()
@@ -1397,7 +1485,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         try:
             cur = con.cursor()
             with request_deadline.cancel_on_deadline(cur.adbc_cancel):
-                cur.execute(sql, params or None)
+                cur.execute(sql, list(statement.values) or None)
                 table = cur.fetch_arrow_table()
         except BaseException:
             with shield.lock:
@@ -1409,13 +1497,14 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
             pool.putconn(con)
         return table
 
-    def run_arrow_stream(self, sql: str, params: list | None = None) -> tuple[Any, Any]:
+    def run_arrow_stream(self, statement: BoundStatement) -> tuple[Any, Any]:
         """Execute governed physical SQL and return ``(schema, batch_generator)`` for lazy
         record-batch streaming. ADBC's ``fetch_record_batch`` yields an Arrow ``RecordBatchReader``
         that pulls batches from the Postgres server on demand, so the full result never materializes
         — peak memory is bounded by one batch. The ADBC connection (from ``self._adbc_pool``,
         REQ-1895) returns to the pool when the generator drains or the consumer stops early, or is
         discarded on setup failure."""
+        sql = statement.text
         self.refresh_live_relations(sql)  # REQ-1867
         pool = self._get_adbc_pool()
         shield = request_deadline.shielded()
@@ -1425,7 +1514,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         try:
             cur = con.cursor()
             with request_deadline.cancel_on_deadline(cur.adbc_cancel):
-                cur.execute(sql, params or None)
+                cur.execute(sql, list(statement.values) or None)
                 reader = cur.fetch_record_batch()
             schema = reader.schema
         except BaseException:
@@ -1460,7 +1549,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
 
         return schema, _batches()
 
-    async def run(self, sql: str, params: list | None = None) -> QueryResult:
+    async def run(self, statement: BoundStatement) -> QueryResult:
         """Async variant: MATERIALIZES on the executor (unlike ``run_sync``), because a lazy
         server-side ``fetchmany`` pulled across the async boundary would block the event loop.
 
@@ -1475,6 +1564,8 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
         why. Borrowing from the pool isolates one call's overrun from every other call's attach
         or query work, exactly as REQ-1895 already isolates ``run_sync``'s reads from ``self._con``."""
         loop = asyncio.get_event_loop()
+        sql = statement.text
+        args = _psycopg2_args(statement)
 
         def _run() -> QueryResult:
             shield = request_deadline.shielded()
@@ -1486,7 +1577,7 @@ class PgFederationRuntime:  # REQ-825, REQ-840, REQ-904
                 cur = con.cursor()
                 _read_as_postgresql_writes(cur)
                 with request_deadline.cancel_on_deadline(con.cancel):
-                    cur.execute(*_psycopg2_exec_args(sql, params))
+                    cur.execute(*args)
                     cols = [d[0] for d in cur.description] if cur.description else []
                     rows = list(cur.fetchall()) if cur.description else []
                 # Each column's type, as the streamed read reports it (run_sync): known even for

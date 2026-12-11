@@ -100,7 +100,7 @@ secrets:
 
 ## Provisa 的內建儲存區 {: #provisas-built-in-store }
 
-未設定中央服務時預設使用它。`secrets_store` 中的每一列都存放一個加密的信封資料塊。`value` 欄是二進位的，解密金鑰位於程序環境中，在資料庫之外。一份沒有該部署主金鑰的控制平面副本，只有密文，別無他物。
+未設定中央服務時預設使用它。`secrets_store` 中的每一列都存放一個加密的信封資料塊。`value` 欄是二進位的，解密金鑰位於程序環境中，在資料庫之外。一份沒有該部署主金鑰的模型儲存庫副本，只有密文，別無他物。
 
 加密從來不是可選項。未設定程序級加密金鑰時，儲存會使用本機鑰匙圈。如果主機沒有可存放金鑰的鑰匙圈，儲存會拒絕寫入，值永遠不會以明文儲存。
 
@@ -173,6 +173,80 @@ vendor key field → ${secret:OPENAI_KEY}
 
 ---
 
+## AI 金鑰從哪裏來 {: #where-an-ai-key-comes-from }
+
+AI 呼叫所用的金鑰，取決於你的伺服器容納多少個組織。
+
+### 在多組織伺服器上 {: #on-a-server-of-many-organizations }
+
+設定 `multitenancy: true` 時，組織的 AI 只使用該組織儲存在 **Admin → AI Models** 下的金鑰。每個模型供應商的金鑰和 Jev 金鑰皆是如此，每種用途亦然，從模型選擇器的清單到關係探索、聊天助理、資料表搜尋和 MCP 工具。對於這台伺服器上的組織，Provisa 從不從伺服器的環境讀取 AI 金鑰。
+
+沒有為某個供應商儲存金鑰的組織，得不到該供應商的 AI。AI Models 頁面會顯示該供應商沒有金鑰。呼叫在送出任何內容之前，會以 HTTP 409 被拒絕：
+
+```json
+{
+  "detail": "anthropic has no API key. Add one under Admin, AI Models.",
+  "code": "ai.key_required",
+  "params": {"vendor": "anthropic"}
+}
+```
+
+資料表搜尋傳回相同的拒絕。
+
+位址和本機模型伺服器遵循同一規則。下面每一項拒絕都是 409，會指明端點或模型，並說明在哪裏修正。
+
+| 組織設定了甚麼 | 回應 | 修正 |
+|---|---|---|
+| 金鑰是裸變數名稱或 `${env:NAME}` 的 AI 端點 | `ai.endpoint_key_from_server` | 為該端點提供來自組織保管庫的 `${secret:NAME}` 金鑰 |
+| 位址是 `${env:NAME}` 的 AI 端點 | `ai.endpoint_address_from_server` | 寫入端點自己的位址 |
+| 金鑰是裸變數名稱或 `${env:NAME}` 的嵌入模型 | `ai.vector_model_key_from_server` | 為該模型提供 `${secret:NAME}` 金鑰 |
+| 位址是 `${env:NAME}` 的嵌入模型 | `ai.vector_model_address_from_server` | 寫入該模型自己的 `base_url` |
+| 沒有 `base_url` 的 Ollama 嵌入模型 | `ai.vector_model_local_server` | 為該模型提供你自己的 Ollama 的位址 |
+| 以 Ollama 或 LM Studio 作為供應商 | `ai.local_server_from_environment` | 以你自己模型伺服器的位址宣告一個 AI 端點 |
+| 以伺服器自己的雲端憑證連接的供應商，例如 Vertex AI 或 Bedrock | `ai.vendor_uses_server_credentials` | 選擇接受金鑰的供應商，或使用 AI 端點 |
+
+沙盒層級的端點是唯一的例外。它由營運者指派，其金鑰是部署組織保管庫中的一個密鑰，由 `sandbox.ai_api_key` 設定指名；請參閱[沙盒中的 AI](hosted-sandbox.md#ai-in-the-sandbox)。其他任何金鑰為環境變數的端點，都會以 `ai.endpoint_key_from_server` 被拒絕，包括在部署設定中宣告的端點。
+
+兩個供應商 SDK 在沒有被給予設定時，會從環境讀取設定：Anthropic 的和 OpenAI 的。Provisa 以這些 SDK 建構的每個用戶端，都給定了每一個值。這涵蓋 Anthropic、OpenAI，以及與 OpenAI 相容的供應商 DeepSeek、Nebius、SambaNova 和 Inception。每個用戶端都會得到金鑰、供應商自己的位址，而對於 OpenAI 用戶端，則沒有組織或專案標頭。它們的 SDK 不會從伺服器的環境讀取其中任何一項。本機 Hugging Face 模型下載時不使用伺服器的 `HF_TOKEN`。
+
+**給營運者。** 在多組織伺服器上，請不要設定 `ANTHROPIC_CUSTOM_HEADERS` 和 `OPENAI_CUSTOM_HEADERS`。無論給定甚麼，供應商的 SDK 都會送出這些標頭，因此只要其中一個已設定，經由該 SDK 的每次呼叫都會以 `ai.server_environment_sets` 被拒絕。
+
+### 在單一組織的安裝上 {: #on-an-install-of-one-organization }
+
+預設為 `multitenancy: false`。組織儲存的金鑰仍然優先。當它沒有儲存任何金鑰時，Provisa 會讀取部署中該供應商的環境變數：
+
+| 供應商 | 變數 |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Cohere | `CO_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Together | `TOGETHER_API_KEY` |
+| Fireworks | `FIREWORKS_API_KEY` |
+| Nebius | `NEBIUS_API_KEY` |
+| SambaNova | `SAMBANOVA_API_KEY` |
+| Inception | `INCEPTION_API_KEY` |
+| Jev | `TYPESAFEAI_API_KEY` |
+
+把該變數放進部署的 `.env`，則每次 Anthropic 呼叫都會使用它，直到管理員儲存了金鑰為止：
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+既沒有儲存的金鑰、也沒有該變數時，呼叫會得到同樣的 `ai.key_required` 拒絕。
+
+Ollama 和 LM Studio 不需要金鑰。Provisa 透過 `OLLAMA_API_URL` 或 `LMSTUDIO_API_URL` 中的位址，或伺服器自己的 localhost 連接它們。
+
+AI 端點的 `api_key_env` 按所寫的原樣讀取。裸名稱或 `${env:NAME}` 來自伺服器的環境；`${secret:NAME}` 來自組織的保管庫。
+
+無論哪種模式，金鑰解析不出任何內容的端點或嵌入模型都會以 `409` 被拒絕：端點為 `ai.endpoint_key_unset`，嵌入模型為 `ai.vector_model_key_unset`。訊息會指出未設定的欄位。
+
+---
+
 ## 部署本身的儲存區憑據 {: #the-deployments-own-store-credentials }
 
 Provisa 執行的各儲存區的密碼（PostgreSQL、Redis、MinIO、Grafana 管理員帳戶與 Trino 叢集的共用密鑰）在兩個保管庫中都不算密鑰。它們按部署產生並由部署保管：保存於 `~/.provisa/store-credentials.env`（權限 600）、Terraform 狀態，或 Helm chart 的 `credentials.existingSecret` 所指定的 Kubernetes Secret 中。參見[部署加固](security.md#deployment-hardening)。
@@ -187,5 +261,5 @@ Provisa 執行的各儲存區的密碼（PostgreSQL、Redis、MinIO、Grafana �
 
 ## 另見 {: #see-also }
 
-- [安全模型](security.md)——分層存取控制、身份驗證與審計記錄
-- [設定參考](configuration.md)——行程層級憑證的 `${env:VAR}` 語法
+- [安全模型](security.md)：分層存取控制、身份驗證與審計記錄
+- [設定參考](configuration.md)：行程層級憑證的 `${env:VAR}` 語法

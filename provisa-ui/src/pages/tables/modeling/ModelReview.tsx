@@ -40,6 +40,7 @@ import { PanelBody } from "../../../components/list/PanelBody";
 import { WizardStep, WizardFooter } from "./WizardFrame";
 import { ListPager } from "../../../components/list/ListTable";
 import { useListPage } from "../../../components/list/useListSortGroup";
+import { notifySuccess } from "../../../lib/notifySuccess";
 
 /** The plan's tables under their final names, ready to create. */
 function initialNames(plan: ModelPlan): Names {
@@ -124,29 +125,32 @@ function PrimitiveSummary({ table, names }: { table: PlannedTable; names: Names 
   );
 }
 
+/** The tables a plan made; the relationships made between them are listed, not counted. */
+const tablesMade = (rows: CreatedTable[]) =>
+  rows.filter((r) => r.status === "created" && r.primitive !== "relationship");
+
 function CreatedView({ rows, onDone }: { rows: CreatedTable[]; onDone: () => void }) {
   const { t } = useTranslation();
   const failed = rows.find((r) => r.status === "failed");
-  // The title counts tables; the relationships made between them are listed below it.
-  const made = rows.filter((r) => r.status === "created" && r.primitive !== "relationship");
   // REQ-2367: what was made pages through the shared list paging.
   const page = useListPage(rows, "wizard-created");
   return (
     <PanelBody data-testid="wizard-created">
-      <Alert
-        color={failed ? "red" : "green"}
-        title={
-          failed
-            ? t("modelingWizard.result.stopped", { name: failed.name })
-            : t("modelingWizard.result.created", { count: made.length })
-        }
-      >
-        <Stack gap={4}>
-          {failed?.message && <Text size="sm">{failed.message}</Text>}
+      {/* REQ-2386: a plan made in full is confirmed by a toast; one that stopped says so here. */}
+      {failed ? (
+        <Alert color="red" title={t("modelingWizard.result.stopped", { name: failed.name })}>
+          <Stack gap={4}>
+            {failed.message && <Text size="sm">{failed.message}</Text>}
+            <Text size="sm">{t("modelingWizard.result.draftNote")}</Text>
+            <Text size="sm">{t("modelingWizard.result.oneWay")}</Text>
+          </Stack>
+        </Alert>
+      ) : (
+        <>
           <Text size="sm">{t("modelingWizard.result.draftNote")}</Text>
           <Text size="sm">{t("modelingWizard.result.oneWay")}</Text>
-        </Stack>
-      </Alert>
+        </>
+      )}
       {page.rows.map((r) => (
         <Group key={r.id} gap="xs" wrap="nowrap" data-testid={`wizard-created-${r.id}`}>
           <Badge
@@ -234,26 +238,28 @@ export function ModelReview({
       return { success: res.success, message: serverMessage(res, res.message) };
     };
     try {
-      setRows(
-        await createPlan(plan, final, {
-          registerEntity: localized(registerEntity),
-          registerFact: localized(registerFact),
-          createRelationships: async (inputs) =>
-            (await createRelationships(inputs)).map(({ result }) => ({
-              success: result.success,
-              message: serverMessage(result, result.message),
-            })),
-          // Registration may give a table an alias; a relationship names the table by it.
-          virtualNames: async () => {
-            const read = (await refetchTables()) as { data?: { tables?: ListedTable[] } };
-            return Object.fromEntries(
-              (read.data?.tables ?? [])
-                .filter((tbl) => tbl.domainId === plan.domainId)
-                .map((tbl) => [tbl.tableName, tbl.alias ?? tbl.tableName]),
-            );
-          },
-        }),
-      );
+      const made = await createPlan(plan, final, {
+        registerEntity: localized(registerEntity),
+        registerFact: localized(registerFact),
+        createRelationships: async (inputs) =>
+          (await createRelationships(inputs)).map(({ result }) => ({
+            success: result.success,
+            message: serverMessage(result, result.message),
+          })),
+        // Registration may give a table an alias; a relationship names the table by it.
+        virtualNames: async () => {
+          const read = (await refetchTables()) as { data?: { tables?: ListedTable[] } };
+          return Object.fromEntries(
+            (read.data?.tables ?? [])
+              .filter((tbl) => tbl.domainId === plan.domainId)
+              .map((tbl) => [tbl.tableName, tbl.alias ?? tbl.tableName]),
+          );
+        },
+      });
+      setRows(made);
+      if (!made.some((r) => r.status === "failed")) {
+        notifySuccess(t("modelingWizard.result.created", { count: tablesMade(made).length }));
+      }
       onCreated();
     } finally {
       setBusy(false);

@@ -188,6 +188,12 @@ def entity_stage_name(entity_name: str, part: str) -> str:  # REQ-2361
     return f"{entity_name}__{part}"
 
 
+def store_scoped_table(schema: str, table: str) -> str:  # REQ-2361
+    """The name used to store a table in a staging or local-store area: ``schema__table``
+    (e.g. ``public__orders``)."""
+    return f"{schema}__{table}"
+
+
 # Pure string -> string, and asked for every column of every table each role's schema and context
 # name (a schema rebuild and a role's compile): a repeated name is answered from the memo.
 @functools.lru_cache(maxsize=65536)
@@ -408,9 +414,26 @@ def region_read_catalog(
 
 def live_view_schema(catalog: str, schema: str) -> str:  # REQ-1730
     """The one schema segment a catalog-incapable engine addresses ``catalog.schema`` under
-    (:func:`provisa.compiler.sql_rewrite.fold_catalog_into_schema`), and so the schema the engine
+    (:func:`provisa.compiler.sql_rewrite.catalog_folded_into_schema`), and so the schema the engine
     keeps a source's live view in."""
     return f"{catalog}_{schema}"
+
+
+def fold_catalogs(tree: Any) -> Any:  # REQ-1730, REQ-913
+    """The catalog fold on a statement's tree (``sql_rewrite.catalog_folded_into_schema`` delegates
+    here), in place: each table's catalog merged into its schema (:func:`live_view_schema`), for an engine
+    whose SQL names no catalog. A table with no catalog is untouched. Returns ``tree``."""
+    import sqlglot.expressions as exp
+
+    for tbl in tree.find_all(exp.Table):
+        catalog = tbl.args.get("catalog")
+        if catalog is None:
+            continue
+        schema = tbl.args.get("db")
+        merged = live_view_schema(catalog.name, schema.name) if schema is not None else catalog.name
+        tbl.set("catalog", None)
+        tbl.set("db", exp.to_identifier(merged, quoted=True))
+    return tree
 
 
 def org_prefixed_catalog(
@@ -464,6 +487,8 @@ _CONVENTION_ALIASES = {
     "hasura-default": "hasura_graphql",
     "graphql-default": "hasura_graphql_default",
     "graphql": "apollo_graphql",
+    # REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): PostGraphile's naming.
+    "postgraphile": "postgraphile_graphql",
 }
 
 
@@ -479,6 +504,7 @@ PRESET_CONVENTIONS: tuple[str, ...] = (
     "hasura_graphql",
     "hasura_graphql_default",
     "apollo_graphql",
+    "postgraphile_graphql",
 )
 
 #: REQ-194 (2026-11-22, Hasura shapes served): the presets whose tables are served in Hasura's
@@ -495,6 +521,20 @@ def hasura_convention_of(convention: str | None) -> str | None:  # REQ-194
     if convention is None:
         return None
     return HASURA_PRESETS.get(normalize_convention(convention))
+
+
+#: REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): the preset whose tables' filters are served
+#: under postgraphile-plugin-connection-filter's names, camelCase as PostGraphile names fields.
+POSTGRAPHILE_PRESET = "postgraphile_graphql"
+
+
+def postgraphile_served(convention: str | None, domain_id: str) -> bool:  # REQ-2398
+    """Whether a table of ``domain_id`` whose convention is ``convention`` (None: the active one)
+    is filtered in PostGraphile's connection-filter shapes. A system schema keeps Provisa's own
+    shapes, as it keeps them under a Hasura preset."""
+    if domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
+        return False
+    return normalize_convention(convention or active_gql_convention()) == POSTGRAPHILE_PRESET
 
 
 VALID_CONVENTIONS = frozenset(set(PRESET_CONVENTIONS) | set(_CONVENTION_ALIASES))
@@ -544,25 +584,28 @@ def _canonical_convention(convention: str) -> str:
     # camelCase.
     if convention in ("snake", "hasura_graphql"):
         return "snake_case"
-    return "camelCase"  # apollo_graphql, hasura_graphql_default
+    return "camelCase"  # apollo_graphql, hasura_graphql_default, postgraphile_graphql
 
 
 def mutation_style(convention: str) -> str:  # REQ-411, REQ-412
     """Return 'snake' or 'camel' mutation prefix style for a given convention."""
     if normalize_convention(convention) in ("snake", "hasura_graphql"):
         return "snake"
-    return "camel"  # apollo_graphql, hasura_graphql_default
+    return "camel"  # apollo_graphql, hasura_graphql_default, postgraphile_graphql
 
 
-# REQ-1327: the deployment's conventions: what an org with no convention of its own inherits. An
-# org's own convention is never written here; it is read below from the settings rows of the org
-# the compile is bound to.
+# REQ-1327: the module default conventions: what an org with no convention of its own is compiled
+# with. No node's configuration file is ever written here: an org's naming is its own settings
+# rows only (a file's naming reaches the org it seeds as those rows), read below from the org the
+# compile is bound to, so one org has one schema on every node.
 _gql_convention: str = "apollo_graphql"
 _sql_convention: str = "snake"
 
 
 def configure(gql: str = "apollo_graphql", sql: str = "snake") -> None:  # REQ-471
-    """Set the deployment's conventions, the base every org without its own inherits."""
+    """Set the module default conventions. The product never calls it: a node's file naming is
+    the naming of the org it seeds, held in that org's settings (REQ-1327). Tests that compile
+    without an org binding set it."""
     global _gql_convention, _sql_convention
     _gql_convention = normalize_convention(gql)
     _sql_convention = normalize_convention(sql)
@@ -604,13 +647,13 @@ def _held_conventions() -> tuple[str, str] | None:
 
 
 def active_gql_convention() -> str:  # REQ-471, REQ-1327
-    """The GraphQL convention of the org this compile is bound to, else the deployment's."""
+    """The GraphQL convention of the org this compile is bound to, else the module default."""
     held = _held_conventions()
     return held[0] if held is not None else _org_gql_convention()
 
 
 def active_sql_convention() -> str:  # REQ-1327
-    """The SQL convention of the org this compile is bound to, else the deployment's."""
+    """The SQL convention of the org this compile is bound to, else the module default."""
     held = _held_conventions()
     return held[1] if held is not None else _org_sql_convention()
 
@@ -1653,6 +1696,21 @@ HASURA_OPERATORS: tuple[str, ...] = (
     "is_null",
     "like",
     "ilike",
+    # REQ-2398: the rest of Hasura v2's comparison operators.
+    "nin",
+    "nlike",
+    "nilike",
+    "similar",
+    "nsimilar",
+    "regex",
+    "iregex",
+    "nregex",
+    "niregex",
+    "contains",
+    "contained_in",
+    "has_key",
+    "has_keys_any",
+    "has_keys_all",
 )
 
 
@@ -1662,15 +1720,73 @@ def hasura_operator(convention: str, op: str) -> str:  # REQ-194
     return hasura_argument_name(convention, f"_{op}")
 
 
-#: Each Hasura operator spelling, under either convention, to the operator the compiler reads.
+# ── REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): connection-filter names ───────────────
+#
+# A table in the PostGraphile preset is filtered as postgraphile-plugin-connection-filter names
+# its filter: each Provisa operator under the plugin's name, combined by and / or / not. Only the
+# plugin operators with a Provisa operator of the same predicate are served.
+
+#: Each Provisa operator (sql_where) with a connection-filter name, to that name.
+POSTGRAPHILE_OPERATORS: dict[str, str] = {
+    "eq": "equalTo",
+    "neq": "notEqualTo",
+    "gt": "greaterThan",
+    "gte": "greaterThanOrEqualTo",
+    "lt": "lessThan",
+    "lte": "lessThanOrEqualTo",
+    "in": "in",
+    "nin": "notIn",
+    "is_null": "isNull",
+    "like": "like",
+    "nlike": "notLike",
+    "ilike": "likeInsensitive",
+    "nilike": "notLikeInsensitive",
+    "similar": "similarTo",
+    "nsimilar": "notSimilarTo",
+    "contains": "contains",
+    "contained_in": "containedBy",
+    "has_key": "containsKey",
+    "has_keys_any": "containsAnyKeys",
+    "has_keys_all": "containsAllKeys",
+}
+
+#: The connection filter's combinators, to the where keys the compiler reads.
+POSTGRAPHILE_LOGICALS: dict[str, str] = {"and": "_and", "or": "_or", "not": "_not"}
+
+
+def postgraphile_filter_type(type_name: str) -> str:  # REQ-2398
+    """A PostGraphile-preset table's filter input type, as PostGraphile names it: ``ItemFilter``
+    of the table whose type is ``Item``."""
+    return f"{type_name}Filter"
+
+
+def postgraphile_comparison_type(provisa_filter: str) -> str:  # REQ-2398
+    """The comparison type, in the PostGraphile preset, of a column Provisa filters by
+    ``provisa_filter`` (``IntFilter``): ``PostGraphileIntFilter``. PostGraphile's own name for it
+    is Provisa's, which a schema serving both presets can hold only once."""
+    return f"PostGraphile{provisa_filter}"
+
+
+def compiled_logical(key: str) -> str:  # REQ-2398
+    """The where key the compiler reads for key ``key`` of a PostGraphile-preset table's filter:
+    ``and`` is ``_and``; a column's name is itself (the preset serves no column under a
+    combinator's name)."""
+    return POSTGRAPHILE_LOGICALS.get(key, key)
+
+
+#: Each Hasura operator spelling, under either convention, and each connection-filter name, to
+#: the operator the compiler reads. A connection-filter name that is not Provisa's own is no
+#: Provisa or Hasura operator's, so every preset's names are read by one map.
 _PROVISA_OPERATOR: dict[str, str] = {
-    hasura_operator(conv, op): op for conv in HASURA_CONVENTIONS for op in HASURA_OPERATORS
+    **{hasura_operator(conv, op): op for conv in HASURA_CONVENTIONS for op in HASURA_OPERATORS},
+    **{name: op for op, name in POSTGRAPHILE_OPERATORS.items()},
 }
 
 
-def compiled_operator(name: str) -> str:  # REQ-194
+def compiled_operator(name: str) -> str:  # REQ-194, REQ-2398
     """The operator the compiler reads for a where condition's operator ``name``: a Hasura
-    spelling (``_eq``, ``_isNull``) is its Provisa operator; any other name is itself."""
+    spelling (``_eq``, ``_isNull``) or a connection-filter name (``equalTo``) is its Provisa
+    operator; any other name is itself."""
     return _PROVISA_OPERATOR.get(name, name)
 
 

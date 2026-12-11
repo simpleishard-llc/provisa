@@ -46,6 +46,8 @@ from provisa.pgwire.cast_types import interval_of_text
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import intervals
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
+from tests.bound_statements import ch  # noqa: E402
 
 #: Each statement and PostgreSQL's text of its answer: a tuple for one of several rows, and
 #: ("error", SQLSTATE) for one PostgreSQL refuses.
@@ -300,7 +302,7 @@ def _stamp(value: datetime.datetime) -> str:
 
 
 def _ch_rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[Any]:
-    rows = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    rows = list(runtime.run_sync(ch(sql)).iter_rows())
     return [_stamp(r[0]) if isinstance(r[0], datetime.datetime) else r[0] for r in rows]
 
 
@@ -483,9 +485,9 @@ def test_pgwire_reads_an_interval_served_as_text():
     reads it back as the interval it is."""
     from buenavista.core import BVType
 
-    from provisa.pgwire.cast_types import result_casts
+    from provisa.pgwire.cast_types import statement_casts
 
-    (interval,) = result_casts("SELECT '1 day 02:03'::interval AS v") or (None,)
+    (interval,) = statement_casts(ClientStatement("SELECT '1 day 02:03'::interval AS v")) or (None,)
     assert interval is not None and interval.oid == 1186
     assert BVType.TEXT in interval.served_as
     assert interval.of_text is not None
@@ -566,7 +568,7 @@ def test_an_engine_error_is_never_the_answer(runtime):
     """Every statement here either answers or is refused by name on ClickHouse."""
     for sql, _ in PG:
         try:
-            written = transpile(sql, "clickhouse", generated=False)
+            written = ch(sql)
         except FunctionRefused:
             continue
         try:
@@ -682,7 +684,7 @@ def _described_oid(sql: str, served: Any) -> tuple[int, list[str]]:
     types: list[Any] = [served]
     oids: list[int | None] = [_TEXT_OID]
     coerce: list[Any] = []
-    _describe_casts(sql, types, oids, [-1], coerce)
+    _describe_casts(ClientStatement(sql), types, oids, [-1], coerce)
     (names,) = coercer_names(coerce, 1)
     return oids[0] or 0, names
 

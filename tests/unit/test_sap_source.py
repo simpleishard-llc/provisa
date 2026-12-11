@@ -63,7 +63,13 @@ def saving(tmp_path, monkeypatch):
     monkeypatch.setattr(org_files, "data_dir", lambda: tmp_path / "data")
     (tmp_path / "data" / "orgs" / "acme" / "code" / "builtin").mkdir(parents=True)
     ctx = code_source.Context(
-        cache_root=tmp_path / "cache", registries=[], egress=[], admin_db=None, org_id="acme"
+        cache_root=tmp_path / "cache",
+        registries=[],
+        egress=[],
+        admin_db=None,
+        org_id="acme",
+        model_db=None,
+        bundles=tmp_path / "cache" / "code-bundles",
     )
 
     async def _context(_state):
@@ -109,7 +115,7 @@ async def _saved(saving, monkeypatch, form: SimpleNamespace):
     assert refusal is None, refusal and refusal.message
     mapping = json.loads(form.mapping_json)
     (saving.code / _SOURCE).mkdir(exist_ok=True)
-    refusal = await record_code(_SOURCE, "odata", mapping, form.path)
+    refusal = await record_code(_SOURCE, "odata", mapping, form.path, base_url=None)
     assert refusal is None, refusal and refusal.message
     source = SimpleNamespace(id=_SOURCE, type=SimpleNamespace(value="odata"), mapping=mapping)
 
@@ -496,7 +502,7 @@ async def test_a_generic_odata_source_of_the_same_service_is_read_only(
 
     mapping = {"auth": _api_key_auth()}
     (saving.code / _SOURCE).mkdir(exist_ok=True)
-    assert await record_code(_SOURCE, "odata", mapping, gateway.service_root) is None
+    assert await record_code(_SOURCE, "odata", mapping, gateway.service_root, base_url=None) is None
     # No brand: no write is offered until the steward ticks one, and no client is sent.
     assert all(
         w == {"insert": False, "update": False, "delete": False} for w in mapping["writes"].values()

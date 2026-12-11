@@ -21,6 +21,7 @@ each function to avoid an app <-> app_startup import cycle.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import gc
 import logging
 import os
@@ -28,7 +29,6 @@ import os
 from provisa.federation.execution_auth import system_auth
 
 
-from provisa.core.schema_org import sources as _sources_t
 from provisa.api_source.models import ApiEndpoint as ApiEndpoint, ApiSource as ApiSource
 from provisa.core.config_location import config_path_str
 from provisa.api.admin.secret_redaction import redact_url_password  # REQ-1575
@@ -43,6 +43,12 @@ if TYPE_CHECKING:
 
 
 log = logging.getLogger(__name__)
+
+#: REQ-1900: the once-per-launch boot work this worker runs in the background (spawn_background)
+#: and readiness waits for: the graphql-demo registration and the schema build it ends with. Until
+#: it has ended, the demo source's tables and catalogs are not built, so /ready answers 503; a
+#: launcher or check that waits on /ready never reads the model mid-registration.
+_READY_AFTER: list[concurrent.futures.Future[None]] = []
 
 
 async def _warmup_readiness(_log: logging.Logger) -> None:
@@ -68,8 +74,10 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     try:
         if state.federation_engine.is_connected():
             state.federation_engine.cache_catalog()  # attach + boot-validate the store
+            import sqlglot.expressions as exp
+
             await state.federation_engine.execute_engine(
-                "SELECT 1", authorization=system_auth("startup warm-up")
+                exp.select(exp.Literal.number(1)), authorization=system_auth("startup warm-up")
             )  # warm the engine terminal
     except Exception:
         _log.exception("readiness warmup probe failed; serving anyway")
@@ -101,6 +109,11 @@ async def _warmup_readiness(_log: logging.Logger) -> None:
     # REQ-1911: what the boot built (the model, schemas, caches) lives as long as the worker, so it
     # moves to the permanent generation once, here: a full collection no longer walks it on every
     # request's behalf (the stall round measured each gen-2 pass at ~400 ms with it in the heap).
+    # REQ-1900: the boot's background work ends before the worker is ready, and before its heap
+    # is frozen (the build it ends with is part of what the boot built). Each future resolves
+    # when its work ends, failed or not (spawn_background logs a failure by name).
+    while _READY_AFTER:
+        await asyncio.wrap_future(_READY_AFTER.pop(0))
     gc.freeze()
     state.is_warm = True
     _log.warning("startup phase %-20s ready", "warmup")
@@ -144,14 +157,6 @@ def kept_sessions() -> list:  # REQ-2006
         *(holder.reconnect for holder in holders.values()),
         *reconnect_listeners(),
     ]
-
-
-def resume_signals() -> list:  # REQ-2006
-    """What this process tells of a resume: the node's demo stores, which it checks and restarts
-    what the suspend left unhealthy (provisa.core.demo_bundles.signal_resumed)."""
-    from provisa.core.demo_bundles import signal_resumed
-
-    return [signal_resumed]
 
 
 def _scheduler_holders(state: Any) -> "Holders":  # REQ-1900, REQ-1922
@@ -258,12 +263,11 @@ async def _start_background_tasks(_log: logging.Logger) -> None:
 
     # REQ-2006: the cloud's idle VMs are suspended, not stopped. Every worker sees its VM resume
     # and drops its pools of server connections and the sessions it keeps open then, so no
-    # request or listener waits on a connection that died while the VM slept; and signals the
-    # node's demo stores check (resume_signals).
+    # request or listener waits on a connection that died while the VM slept.
     from provisa import vm_resume
 
     state._resume_watch_task = spawn_long_lived(
-        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions, resume_signals)),
+        vm_resume.watch(vm_resume.Reconnect(resume_engines, kept_sessions)),
         name="resume-watch",
     )
 
@@ -1035,6 +1039,8 @@ async def _seed_demo_templates(_log: logging.Logger) -> None:  # REQ-2006
 # the raw employee object field -- keying on a column the config does not land refuses the startup
 # column-drop of the stale object field. No pets<->assignments breed_name row: either direction makes
 # breed_name a replica key and it repeats on both tables (pets reach assignments via animal_breeds).
+# A row whose id the demo config also declares replaces the config's after it loads, so it states
+# exactly what the config states, alias included (tests/unit/test_demo_relationship_keys.py).
 _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | None, str], ...] = (
     (
         "employees_to_assignments",
@@ -1044,7 +1050,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "one-to-many",
         None,
-        "association",
+        "related",
     ),
     (
         "pets-to-shelter-breed",
@@ -1054,7 +1060,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "name",
         "many-to-one",
         "BREED_INFO",
-        "association",
+        "related",
     ),
     (
         "shelter-breed-to-pets",
@@ -1064,7 +1070,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "breed_name",
         "one-to-many",
         "PETS_OF_BREED",
-        "association",
+        "related",
     ),
     (
         "shelter-assignments-to-employees",
@@ -1073,8 +1079,8 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "employee_id",
         "id",
         "many-to-one",
-        None,
-        "association",
+        "ASSIGNMENT_EMPLOYEE",
+        "related",
     ),
     (
         "gql_remote__graphql-demo__schedules__employee",
@@ -1084,7 +1090,7 @@ _DEMO_GRAPHQL_RELATIONSHIPS: tuple[tuple[str, str, str, str, str, str, str | Non
         "id",
         "many-to-one",
         "IS_EMPLOYEE",
-        "association",
+        "related",
     ),
 )
 
@@ -1134,8 +1140,10 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
             _demo_pool = state.model_db
             if _demo_pool is not None:
                 async with _demo_pool.acquire() as _conn:
-                    await _conn.upsert(
-                        _sources_t,
+                    from provisa.core.repositories import source as _source_repo
+
+                    await _source_repo.save_row(
+                        _conn,
                         {
                             "id": "graphql-demo",
                             "type": "graphql_remote",
@@ -1150,7 +1158,6 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
                                 "and animal assignment records managed by shelter operations"
                             ),
                         },
-                        index_elements=["id"],
                         update_columns=["path", "description"],
                     )
                     from provisa.core.repositories import domain as domain_repo
@@ -1235,8 +1242,11 @@ async def _auto_register_graphql_demo(_log: logging.Logger) -> None:
         async with model_change.scope("register graphql-demo"):
             await _register_graphql_demo()
 
-    # REQ-1882: introspects the demo service and rebuilds schemas — a background worker.
-    spawn_background(_register_graphql_demo_as_one_change(), name="graphql-demo-register")
+    # REQ-1882: introspects the demo service and rebuilds schemas — a background worker. REQ-1900:
+    # boot work, so readiness waits for it (_warmup_readiness).
+    _READY_AFTER.append(
+        spawn_background(_register_graphql_demo_as_one_change(), name="graphql-demo-register")
+    )
 
 
 async def _capture_config_boot_snapshot(_log: logging.Logger) -> None:

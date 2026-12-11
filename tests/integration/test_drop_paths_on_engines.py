@@ -25,6 +25,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from tests import source_login
+
 pytestmark = [
     pytest.mark.requires_trino,
     pytest.mark.integration,
@@ -54,6 +56,9 @@ async def _seed() -> None:
     try:
         await conn.execute(f"DROP SCHEMA IF EXISTS {_SCHEMA} CASCADE")
         await conn.execute(f"CREATE SCHEMA {_SCHEMA}")
+        # REQ-2387: its source signs in as the source login, which this schema is opened to.
+        for statement in source_login.grant_statements(_SCHEMA):
+            await conn.execute(statement)
         await conn.execute(f"CREATE TABLE {_SCHEMA}.pets (id int PRIMARY KEY, name text)")
         await conn.execute(f"CREATE TABLE {_SCHEMA}.users (id int PRIMARY KEY, name text)")
         await conn.execute(
@@ -124,17 +129,38 @@ async def _cypher(server, query: str) -> dict:
     return resp.json()
 
 
-async def _labels(server) -> dict[str, str]:
-    """Each table's label as the UI writes it: the sidebar's compound label."""
+async def _node_labels(server) -> list[dict]:
     async with httpx.AsyncClient(base_url=server.base_url, timeout=120.0) as client:
         resp = await client.get("/data/graph-schema", headers={"X-Provisa-Role": "org_admin"})
     assert resp.status_code == 200, resp.text
+    return resp.json()["node_labels"]
+
+
+def _written(n: dict) -> str:
+    """A label as the UI writes it: the sidebar's compound label."""
+    return f"{n['domain_label']}:{n['table_label']}" if n["domain_label"] else n["table_label"]
+
+
+async def _labels(server) -> dict[str, str]:
+    """Each model table's label. A system domain's label is no table of this model: the ontology
+    Class a table is grounded in shares its table label where the Class is named for the table
+    (staff's Class "Staff" is Ontology:Staff, REQ-2163), and is read by its qualified label
+    (_class_label)."""
     return {
-        n["table_label"].lower(): (
-            f"{n['domain_label']}:{n['table_label']}" if n["domain_label"] else n["table_label"]
-        )
-        for n in resp.json()["node_labels"]
+        n["table_label"].lower(): _written(n)
+        for n in await _node_labels(server)
+        if not n["system_domain"]
     }
+
+
+async def _class_label(server, table_label: str) -> str:
+    """The ontology Class named for a table (REQ-2163): a label no relationship reaches."""
+    (label,) = [
+        _written(n)
+        for n in await _node_labels(server)
+        if n["system_domain"] and n["table_label"] == table_label
+    ]
+    return label
 
 
 def _path_nodes(row: dict) -> list[dict]:
@@ -245,6 +271,41 @@ async def test_a_recursive_walk_goes_round_a_parameterized_table(server, pattern
         f"MATCH p = {pattern.format(staff=labels['staff'])}\nWHERE a.id = 3\nRETURN b.name AS s",
     )
     assert {r["s"] for r in body["rows"]} == {"Ana", "Ben"}
+
+
+async def test_a_walk_with_no_hop_reaches_each_start_alone(server):
+    """A range including zero hops: each start node is its own path, then the walk goes on."""
+    labels = await _labels(server)
+    body = await _cypher(
+        server,
+        f"MATCH p = (a:{labels['staff']})-[*0..4]->(b:{labels['staff']})\n"
+        "WHERE a.id = 3\nRETURN b.name AS s",
+    )
+    assert sorted(r["s"] for r in body["rows"]) == ["Ana", "Ben", "Cy"]
+
+
+async def test_a_walk_over_a_class_no_relationship_reaches_is_answered(server):
+    """REQ-603 (amended 2026-12-07): a walk between nodes of an ontology Class, which no
+    relationship reaches, is answered as Cypher answers it, never refused V002: no path of a hop
+    or more, and each node its own path of none."""
+    staff = await _class_label(server, "Staff")
+    every = await _cypher(server, f"MATCH (a:{staff}) RETURN count(*) AS n")
+    (row,) = every["rows"]
+    assert row["n"] == 4
+    for walk in (
+        f"MATCH p = allShortestPaths((a:{staff})-[*..4]->(b:{staff})) RETURN count(*) AS n",
+        f"MATCH p = (a:{staff})-[*1..4]->(b:{staff}) RETURN count(*) AS n",
+        f"MATCH (a:{staff})-[:BOSS*1..4]->(b:{staff}) RETURN count(*) AS n",
+    ):
+        assert (await _cypher(server, walk))["rows"] == [{"n": 0}], walk
+    alone = await _cypher(server, f"MATCH (a:{staff})-[*0..4]->(b:{staff}) RETURN count(*) AS n")
+    assert alone["rows"] == [{"n": 4}]
+    optional = await _cypher(
+        server,
+        f"MATCH (a:{staff}) OPTIONAL MATCH (a)-[*1..4]->(b:{staff}) "
+        "RETURN count(*) AS n, count(b) AS reached",
+    )
+    assert optional["rows"] == [{"n": 4, "reached": 0}]
 
 
 async def test_a_path_named_to_end_on_a_parameterized_table_is_refused_by_name(server):

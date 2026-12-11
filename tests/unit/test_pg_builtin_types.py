@@ -11,7 +11,7 @@
 """Every PostgreSQL 17 built-in type is a Provisa type or subtype (REQ-2171, THE TYPES ARE A
 SUPERSET OF POSTGRESQL'S), each read of one as PostgreSQL's canonical text.
 
-``catalog_pg17.TYPES`` is generated from a PostgreSQL 17 server, so a built-in type this file does
+``pg17.TYPES`` is generated from a PostgreSQL 17 server, so a built-in type this file does
 not place fails it."""
 
 # Requirements: REQ-2171
@@ -23,6 +23,7 @@ import struct
 
 import duckdb
 import pytest
+import sqlglot
 from graphql import GraphQLList, GraphQLNonNull, execute_sync, parse, print_schema
 
 from buenavista.postgres import BVTYPE_TO_OID
@@ -30,7 +31,7 @@ from tests.unit.pgwire import wire_cells as wire
 from provisa.api.admin.introspect import _pg_column_typing
 from provisa.compiler.context import build_context
 from provisa.compiler.introspect import ColumnMetadata
-from provisa.compiler.native_subtype import mark_subtype_reads
+from tests.sql_text import mark_subtype_reads
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
 from provisa.compiler.type_map import (
     FILTER_TYPE_MAP,
@@ -39,6 +40,7 @@ from provisa.compiler.type_map import (
     GraphQLFloat,
     GraphQLString,
     JSONScalar,
+    PATTERN_OPERATORS,
     Time,
     TimeFilter,
     column_type_to_graphql,
@@ -54,10 +56,11 @@ from provisa.core.ir_types import (
     to_ir,
     to_sqlalchemy,
 )
-from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes, address_replicas
+from provisa.federation.replica_address import ReplicaRoute, ReplicaRoutes
+from tests.helpers import addressed_sql as address_replicas
 from provisa.federation.residency import resolve_landing_args
 from provisa.pgwire.catalog_data import _PG_OID_ATTR_META, pg_type_rows
-from provisa.pgwire.catalog_pg17 import TYPES
+from provisa.pgcatalog_core.pg17 import TYPES
 from provisa.pgwire.catalog_populate import _physical_to_pg_name, _physical_to_pg_oid
 from provisa.pgwire.server import _sql_type_to_bvtype
 from provisa.transpiler.native_json import source_projection
@@ -282,12 +285,56 @@ def test_a_projected_subtyped_column_is_read_through_its_form_under_its_own_name
 
 
 def test_a_timetz_orders_as_its_own_type_not_as_its_text():
-    from provisa.compiler.native_subtype import mark_subtype_operations
+    from tests.sql_text import mark_subtype_operations
 
     sql = 'SELECT "h"."id" FROM "public"."hosts" AS "h" ORDER BY "h"."opened"'
     marked = mark_subtype_operations(sql, {("public", "hosts"): {"opened": "timetz"}})
     assert 'CAST("h"."opened" AS TIMETZ)' in transpile(marked, "duckdb", generated=False)
     assert 'CAST("h"."opened" AS TIMETZ)' in transpile(marked, "postgres", generated=False)
+
+
+def test_a_type_held_as_its_text_is_compared_by_its_text():
+    """REQ-2171: a regclass (or an xml, a pg_snapshot, a point) is declared a string and filtered
+    as one; PostgreSQL compares a regclass with an unknown as an oid, and gives a point no
+    equality. Its comparisons are of its text; a type with comparisons of its own (inet) keeps
+    them, and the select list is not a comparison."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "at": "point", "ip": "inet"}}
+    sql = (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE "h"."rel" = $1 '
+        'AND "h"."at" IN ($2, $3) AND LOWER("h"."rel") LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written == (
+        'SELECT "h"."rel" FROM "public"."hosts" AS "h" WHERE CAST("h"."rel" AS TEXT) = $1 '
+        'AND CAST("h"."at" AS TEXT) IN ($2, $3) AND LOWER(CAST("h"."rel" AS TEXT)) '
+        'LIKE LOWER($4) AND "h"."ip" = $5'
+    )
+    assert not mark_subtype_comparisons_tree(tree, tables)
+
+
+def test_a_type_held_as_its_text_is_compared_by_its_text_through_its_governed_relation():
+    """REQ-2171, REQ-039: Stage 2 reads a table through the role's governed relation, a derived
+    table under the table's name. A comparison of the relation's column, served as it is, is of
+    the table's column: by its text (PostgreSQL compares a regclass with an unknown as an oid). A
+    column the relation masks is not the table's column and is left as it is."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "kind": "regclass"}}
+    sql = (
+        'SELECT "id" FROM (SELECT "hosts"."id" AS "id", "hosts"."rel" AS "rel", '
+        '\'x\' AS "kind" FROM "public"."hosts" AS "hosts") AS "hosts" '
+        'WHERE "rel" = $1 AND "hosts"."rel" IN ($2) AND "kind" = $3'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written.endswith(
+        'WHERE CAST("rel" AS TEXT) = $1 AND CAST("hosts"."rel" AS TEXT) IN ($2) AND "kind" = $3'
+    )
 
 
 def test_a_clause_of_the_select_is_not_a_read():
@@ -298,7 +345,8 @@ def test_a_clause_of_the_select_is_not_a_read():
 def test_a_read_on_postgresql_is_the_column_itself():
     marked = mark_subtype_reads('SELECT "h"."ip" FROM "public"."hosts" AS "h"', _TABLES)
     assert READ_MARKER not in transpile(marked, "postgres", generated=False).lower()
-    assert resolve_reads("SELECT 1", "postgres") == "SELECT 1"
+    tree = sqlglot.parse_one("SELECT 1", read="postgres")
+    assert resolve_reads(tree.copy(), "postgres") == tree
 
 
 def test_a_replica_already_holds_the_text():
@@ -316,8 +364,8 @@ def test_a_replica_already_holds_the_text():
 
 def test_a_landing_reads_a_column_of_a_type_with_no_form_as_text():
     table = _table(("id", "integer", None), ("lsn", "text", "pg_lsn"), ("tz", "text", "timetz"))
-    assert source_projection(table.columns, "duckdb") == (
-        '"id", CAST("lsn" AS VARCHAR) AS "lsn", CAST("tz" AS VARCHAR) AS "tz"'
+    assert _select_list(table.columns, "duckdb") == (
+        '"id", CAST("lsn" AS TEXT) AS "lsn", CAST("tz" AS TEXT) AS "tz"'
     )
     args = resolve_landing_args(_source(), table, platform="duckdb")
     assert args.columns == [("id", "integer"), ("lsn", "text"), ("tz", "text")]
@@ -437,6 +485,9 @@ def test_every_scalar_a_column_can_be_has_a_filter():
             "lte",
             "like",
             "ilike",
+            # REQ-2398: Hasura v2's _nin and its pattern operators beyond like and ilike.
+            "nin",
+            *PATTERN_OPERATORS,
         }
     assert FILTER_TYPE_MAP[Time] is TimeFilter
     assert FILTER_TYPE_MAP[SUBTYPE_SCALARS["inet"]].name == "IPAddressFilter"
@@ -629,3 +680,9 @@ def test_a_timetz_of_differing_offsets_is_timetz_outs_text():
         ["t"],
     )
     assert column_values(batch.column(0)) == ["23:59:59.5-05", "12:30:45+02"]
+
+
+def _select_list(columns, dialect: str) -> str:
+    """native_json.source_projection's nodes, written in ``dialect``."""
+
+    return ", ".join(node.sql(dialect=dialect) for node in source_projection(columns, dialect))

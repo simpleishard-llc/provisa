@@ -352,58 +352,6 @@ def _edge(ids: dict[str, int], row: dict) -> tuple:
 _PERMIT = ("inspections", "permit_id", "building_permits", "permit_id")
 _ADDRESS = ("complaints_2026_08", "address", "building_permits", "address")
 
-#: The same-name column pairs of the five tables the model named none of: each is measured
-#: whatever the model answered (REQ-413, amended 2026-11-20), its Score its key match alone, no
-#: confidence stated (amended 2026-11-28), and listed under the threshold, in the order the run
-#: lists them. The shared-ceiling ones score above the neighborhood pairs the model named.
-_SAME_NAME_UNNAMED = [
-    (
-        ("building_permits", "neighborhood", "complaints_2026_08", "neighborhood"),
-        SHARED_CEILING,
-        "many-to-many",
-    ),
-    (
-        ("building_permits", "neighborhood", "complaints_2026_09", "neighborhood"),
-        SHARED_CEILING,
-        "many-to-many",
-    ),
-    (
-        ("complaints_2026_08", "status", "complaints_2026_09", "status"),
-        SHARED_CEILING,
-        "many-to-many",
-    ),
-    (
-        ("complaints_2026_08", "category", "complaints_2026_09", "category"),
-        SHARED_CEILING,
-        "many-to-many",
-    ),
-    (
-        ("complaints_2026_08", "neighborhood", "complaints_2026_09", "neighborhood"),
-        SHARED_CEILING,
-        "many-to-many",
-    ),
-]
-
-#: Unnamed, its key match (84 of the complaints' 219 addresses among the permits' 128: 0.3644)
-#: just above the Score of the address pair the model named (0.3641).
-_UNNAMED_ADDRESS = (
-    ("complaints_2026_09", "address", "building_permits", "address"),
-    None,
-    "many-to-one",
-)
-
-#: Measured after the address pair the model named: under it.
-_SAME_NAME_UNNAMED_LOW = [
-    (("complaints_2026_08", "address", "complaints_2026_09", "address"), None, "many-to-many"),
-    (("building_permits", "status", "complaints_2026_08", "status"), 0.0, "many-to-many"),
-    (("building_permits", "status", "complaints_2026_09", "status"), 0.0, "many-to-many"),
-    (
-        ("complaints_2026_08", "complaint_id", "complaints_2026_09", "complaint_id"),
-        0.0,
-        "one-to-one",
-    ),
-]
-
 #: The neighborhood pairs the model named, under the threshold.
 _NAMED_NEIGHBORHOODS = [
     (table, "neighborhood", "budget_2026__budget", "neighborhood")
@@ -413,11 +361,9 @@ _NAMED_NEIGHBORHOODS = [
 #: The one neighborhood pair the first run's reviewer marks not to be recommended again.
 _NOT_WANTED = _NAMED_NEIGHBORHOODS[0]
 
-#: Every pair of the five tables the first run's reviewer leaves undecided.
-_LEFT_ALONE = {
-    *_NAMED_NEIGHBORHOODS[1:],
-    *(edge for edge, _, _ in (*_SAME_NAME_UNNAMED, _UNNAMED_ADDRESS, *_SAME_NAME_UNNAMED_LOW)),
-}
+#: Every pair of the five tables the first run's reviewer leaves undecided. A pair the model did
+#: not name is never measured nor listed (REQ-413, amended 2026-12-10).
+_LEFT_ALONE = set(_NAMED_NEIGHBORHOODS[1:])
 
 
 def test_the_files_register_with_the_types_their_source_reports(files):
@@ -473,24 +419,28 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
     # The request says what a confidence states and where a suggestion is kept.
     assert "A relationship is suggested at 0.7 or more" in text
 
-    # Each pair is in the band, so admitted by its key match: the key relationship is the one
-    # suggestion, admitted on matching key values, stored with its Score, the hybrid of its key
-    # match and the model's 0.55 (REQ-413, amended 2026-11-28).
+    # REQ-413 (amended 2026-12-10): every pair the model named reaches the cutoff, so each is
+    # measured and kept on its Score, the hybrid of its key match and the model's confidence;
+    # only the key relationship reaches the threshold. A pair the model did not name is never
+    # measured, whatever its columns are named.
     semantics = report["semantics"]
-    assert (semantics["proposed"], semantics["suggested"]) == (5, 1)
-    assert semantics["below_threshold"] - semantics["zero_scored"] == 4
+    assert (semantics["proposed"], semantics["suggested"]) == (5, 5)
+    assert semantics["below_threshold"] == semantics["zero_scored"]
     assert semantics["invalid"] == 0
     assert semantics["scored"] == 0 and semantics["scored_below_threshold"] == 0
+    address_match = measured_score(75 / 215, 75 / 128, True, Scoring(CONTAINED_AT, SHARED_CEILING))
+    neighborhood = hybrid(SHARED_CEILING, 0.5, None)
     mine = [c for c in _candidates(instance) if c["scope"] == f"run:{run['id']}"]
     suggested = {_edge(files, c): c["confidence"] for c in mine}
-    assert suggested == {_PERMIT: hybrid(KEY_SCORE, 0.55, None)}
+    assert suggested == {
+        _PERMIT: hybrid(KEY_SCORE, 0.55, None),
+        **dict.fromkeys(_NAMED_NEIGHBORHOODS, neighborhood),
+        _ADDRESS: hybrid(address_match, 0.4, None),
+    }
 
-    # Nothing read is dropped: one table of the run's proposals, the highest Score first, each
-    # with its key match and the model's confidence beside it and why it is not suggested. Every
-    # same-name pair the model did not name is measured too (REQ-413, amended 2026-11-20); its
-    # confidence is empty and its Score is its key match (amended 2026-11-28).
+    # One table of the run's proposals, the highest Score first, each with its key match and the
+    # model's confidence beside it.
     listed = _proposals(instance, run["id"])
-    address_match = measured_score(75 / 215, 75 / 128, True, Scoring(CONTAINED_AT, SHARED_CEILING))
     rows = [
         (
             _edge(files, r),
@@ -502,37 +452,15 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
         )
         for r in listed
     ]
-    unnamed = {
-        edge for edge, _, _ in (*_SAME_NAME_UNNAMED, _UNNAMED_ADDRESS, *_SAME_NAME_UNNAMED_LOW)
-    }
-    # The key matches the expectation does not state (the address pairs) are read back.
-    measured = {row[0]: row[2] for row in rows}
-
-    def _unnamed(edge: tuple, match: float | None, cardinality: str) -> tuple:
-        match = measured[edge] if match is None else match
-        return (edge, None, match, match, cardinality, "below_threshold")
-
-    neighborhood = hybrid(SHARED_CEILING, 0.5, None)
     assert rows == [
         # 60 inspections, each of a different permit, all 60 among the 128 permits.
         (_PERMIT, 0.55, KEY_SCORE, hybrid(KEY_SCORE, 0.55, None), "one-to-one", None),
-        # The same-name pairs the model did not name at the shared ceiling, above the
-        # neighborhood pairs the model named at 0.5.
-        *(_unnamed(edge, match, cardinality) for edge, match, cardinality in _SAME_NAME_UNNAMED),
         # Six neighborhoods on every side, repeated in each file: a key of none. Scored alike,
         # they keep the order the call lists their tables in (by name).
         *(
-            (
-                (table, "neighborhood", "budget_2026__budget", "neighborhood"),
-                0.5,
-                SHARED_CEILING,
-                neighborhood,
-                "many-to-many",
-                "below_threshold",
-            )
-            for table in ("building_permits", "complaints_2026_08", "complaints_2026_09")
+            (edge, 0.5, SHARED_CEILING, neighborhood, "many-to-many", None)
+            for edge in _NAMED_NEIGHBORHOODS
         ),
-        _unnamed(*_UNNAMED_ADDRESS),
         # 75 of the complaints' 215 addresses are among the permits' 128, each permit's own.
         (
             _ADDRESS,
@@ -540,17 +468,12 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
             address_match,
             hybrid(address_match, 0.4, None),
             "many-to-one",
-            "below_threshold",
-        ),
-        *(
-            _unnamed(edge, match, cardinality)
-            for edge, match, cardinality in _SAME_NAME_UNNAMED_LOW
+            None,
         ),
     ]
-    assert all(0.0 <= measured[edge] < 0.7 for edge in unnamed)
     by_edge = {_edge(files, r): r for r in listed}
-    assert [_edge(files, r) for r in listed if r["admitted_on_key_values"]] == [_PERMIT]
-    assert (semantics["measured"], semantics["admitted"]) == (5 + len(unnamed), 1)
+    assert all(r["admitted_on_key_values"] for r in listed)
+    assert (semantics["measured"], semantics["admitted"]) == (5, 5)
     assert report["key_values"] == {
         "cutoff": 0.2,
         "sample_size": 10_000,
@@ -598,12 +521,12 @@ def test_a_run_over_the_files_suggests_their_key_and_lists_all_it_read(
         assert {"id": name, "sourceColumn": column, "targetColumn": column} in (
             registered["relationships"]
         )
-    # What was decided leaves the run's table; the two left alone are undecided. Scored under
-    # the threshold, they were never suggestions, so none is waiting.
+    # What was decided leaves the run's table; the two left alone are undecided, still waiting as
+    # the run's suggestions (REQ-413, amended 2026-12-10: kept on their Score, not ticked).
     remaining = _proposals(instance, run["id"])
     assert {_edge(files, r) for r in remaining} == _LEFT_ALONE
     waiting = {_edge(files, c) for c in _candidates(instance) if c["scope"] == f"run:{run['id']}"}
-    assert waiting == set()
+    assert waiting == _LEFT_ALONE
 
 
 def test_a_run_over_other_domains_says_which_and_compares_none_of_the_files(
@@ -622,14 +545,15 @@ def test_a_run_over_other_domains_says_which_and_compares_none_of_the_files(
     assert report["source_domains"] == ["pet-store", "shelter"]
     assert report["source_tables"] > 5
     # The model named no pair. What semantics lists is only what is found whatever the model
-    # answers: same-name pairs, measured (REQ-413, amended 2026-11-20), and junctions whose legs
-    # are found (REQ-1586). With one of them suggested, semantics did not come back empty.
+    # answers: junctions whose legs are found (REQ-1586); a same-name pair is no evidence and is
+    # never measured (REQ-413, amended 2026-12-10). With one of them suggested, semantics did not
+    # come back empty.
     semantics = report["semantics"]
     assert semantics["proposed"] == 0
     assert semantics["empty_reason"] == (None if semantics["suggested"] else "none_proposed")
     for r in _proposals(instance, run["id"]):
         if r["kind"] == "semantics":
-            assert r["via"] is not None or r["source_column"] == r["target_column"], r
+            assert r["via"] is not None, r
 
 
 def test_a_run_over_every_domain_reads_the_files_key_among_the_other_tables(
@@ -658,6 +582,5 @@ def test_a_run_over_every_domain_reads_the_files_key_among_the_other_tables(
     }
     # REQ-413 (amended 2026-11-18): a pair registered since (the key and the address) and one
     # marked not to be recommended again keep that decision and are not listed; the pairs left
-    # alone, the same-name ones among them (amended 2026-11-20), are scored under the threshold
-    # again.
-    assert read == {edge: ("below_threshold", True) for edge in _LEFT_ALONE}
+    # alone are measured and kept on their Score again (amended 2026-12-10).
+    assert read == {edge: (None, True) for edge in _LEFT_ALONE}

@@ -38,6 +38,7 @@ fragment ColumnFields on TableColumnType {
   isPrimaryKey
   isForeignKey
   isAlternateKey
+  isProjectedKey
   scope
   isImplicitMeasure
   isImplicitDimension
@@ -274,11 +275,20 @@ query OfferedTags($target: TagTargetInput!) {
   offeredTags(target: $target)
 }
 
+query TechnicalScope {
+  technicalScope {
+    domains
+    builtInDomains
+    removedTableIds
+  }
+}
+
 query TagAssignmentsQuery {
   tagAssignments {
     tagId
     objectType
     sourceId
+    domainId
     tableId
     columnName
     relationshipId
@@ -341,6 +351,10 @@ fragment ListedTableFields on RegisteredTableType {
     dimensions
     filters
   }
+  uniqueConstraints {
+    name
+    columns
+  }
 }
 
 # The registered tables without their columns, for the pages that name, count or pick tables and
@@ -368,6 +382,8 @@ query TableListQuery($includeWithdrawn: Boolean! = false) {
       requiredBySteward
       isPrimaryKey
       isForeignKey
+      isAlternateKey
+      isProjectedKey
     }
   }
 }
@@ -750,6 +766,9 @@ query MetricsQuery {
     visibleTo
     fromFact
     term
+    dimensions
+    domains
+    owners
   }
 }
 
@@ -953,6 +972,7 @@ query AvailableFunctions($sourceId: String!, $schemaName: String!) {
   availableFunctions(sourceId: $sourceId, schemaName: $schemaName) {
     name
     comment
+    sourceRead
   }
 }
 

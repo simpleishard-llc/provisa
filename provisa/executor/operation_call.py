@@ -8,10 +8,11 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""A source operation's function called on its own (REQ-1986): GraphQL, REST, MCP or a Cypher
-CALL name it as a command. It is read as SQL reads it, ``SELECT * FROM fn(name => $1, ...)``,
-each given argument bound as a parameter, through the one pipeline as the caller's role: the
-same relation as its table with those arguments assigned, governed as that table is."""
+"""A source operation's read called on its own (REQ-1986): GraphQL, REST, MCP or a Cypher CALL
+name it as a command. It is read through the one pipeline as the caller's role, each given
+argument bound as a parameter, governed as its table is. A read with its table on is read as
+that table, ``SELECT * FROM <table> WHERE <parameter> = $1 ...`` (ONE FIELD: it has no SQL
+function); any other is read as SQL calls it, ``SELECT * FROM fn(name => $1, ...)``."""
 
 # Requirements: REQ-1986
 
@@ -22,9 +23,14 @@ from typing import Any
 import sqlglot.expressions as exp
 
 
-def statement(fn: dict, given: list[str]) -> str:
-    """``SELECT * FROM <sql name>(<arg> => $1, ...)`` for the arguments ``given``, in order."""
+def statement(fn: dict, given: list[str], state: Any, role_id: str) -> str:
+    """The read of ``fn`` with the arguments ``given`` bound in order: its table with each bound
+    by equality when its table is on, else ``SELECT * FROM <sql name>(<arg> => $1, ...)``."""
+    from provisa.compiler.operation_function import has_table_form, table_read
     from provisa.core.command_bindings import offered_name
+
+    if has_table_form(fn):
+        return table_read(fn, given, getattr(state, "contexts")[role_id])
 
     call = exp.Anonymous(
         this=offered_name(fn, "sql"),
@@ -47,7 +53,7 @@ async def run(fn: dict, args: dict, state: Any, role_id: str | None) -> list[dic
         raise ValueError(f"function {fn['name']!r} runs as a role; none is bound")
     given = [name for name, value in args.items() if value is not None]
     plan = await _govern_and_route(
-        statement(fn, given), role_id, params=[args[n] for n in given] or None
+        statement(fn, given, state, role_id), role_id, params=[args[n] for n in given] or None
     )
     result = await _execute_plan(plan, state)
     return result_records(result)

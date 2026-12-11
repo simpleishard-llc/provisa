@@ -1538,14 +1538,19 @@ class _FakeDriverResult:
 
 
 class _FakePgDriver:
-    """Stands in for a live source pool driver at the client boundary."""
+    """Stands in for a live source pool driver at the client boundary: it takes a statement
+    written from its tree in the PostgreSQL driver's bind style (REQ-913)."""
+
+    from tests.bound_statements import style_of as _style_of
+
+    bind_style = _style_of("postgresql")
 
     def __init__(self, outbound, inbound):
         self._outbound = outbound
         self._inbound = inbound
 
-    async def execute(self, sql, params):
-        if "AND tc.table_name" in sql:  # outbound query
+    async def execute(self, statement):
+        if "ref_table" in statement.text:  # outbound query: it reads each FK's referenced table
             return _FakeDriverResult(self._outbound)
         return _FakeDriverResult(self._inbound)
 
@@ -1715,7 +1720,7 @@ def _req417_metadata(shared_data):
     rs = HasuraRemoteSchema(
         name="countries_api",
         definition={
-            "url": "https://countries.trevorblades.com/",
+            "url": "https://countries.example.com/",
             "headers": [{"name": "X-Api-Key", "value": "secret"}],
             "forward_client_headers": True,
             "timeout_seconds": 60,
@@ -1744,7 +1749,7 @@ def _req417_then(shared_data):
     # URL preserved — on ``path``, the field a graphql_remote source's endpoint is read from at
     # runtime (app_loaders._load_graphql_remote_sources_from_db; REQ-1681). ``base_url`` is the
     # OpenAPI sources' field and stays unset for a remote GraphQL source.
-    assert src.path == "https://countries.trevorblades.com/"
+    assert src.path == "https://countries.example.com/"
     assert src.base_url is None
     assert src.mapping["headers"] == {"X-Api-Key": "secret"}  # headers/auth preserved
     assert src.mapping["forward_client_headers"] is True
@@ -2002,11 +2007,18 @@ def _req635_list(shared_data):
         results: dict[str, list[str] | None] = {}
 
         # Relational (postgresql) — native schema names via the live driver.
-        class _PgPool:
+        from tests.bound_statements import Binds
+
+        class _PgPool(Binds):
+            """A pool of one PostgreSQL source: it binds as the PostgreSQL driver (REQ-913)."""
+
+            def __init__(self):
+                super().__init__("postgresql")
+
             def has(self, sid):
                 return True
 
-            async def execute(self, sid, sql):
+            async def execute(self, sid, statement):
                 return _FakeDriverResult([("public",), ("analytics",)])
 
         results["postgresql"] = await native_schemas(

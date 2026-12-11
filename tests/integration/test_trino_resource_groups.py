@@ -23,6 +23,7 @@ import uuid
 
 import pytest
 import trino
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -68,6 +69,16 @@ def test_the_engine_connection_lands_in_its_orgs_group():
     assert _group_of_a_statement(ENGINE_USER, engine_source("acme")) == "global.tenant-acme"
 
 
+@pytest.mark.parametrize("tier", ["free", "standard", "premium"])
+def test_a_tiered_orgs_statement_runs_in_its_tiers_group(tier):
+    """REQ-2284: the generated file's tier selectors expand on a real Trino."""
+    from provisa.federation.trino_lifecycle import ENGINE_USER, engine_source
+
+    assert _group_of_a_statement(ENGINE_USER, engine_source("acme", tier)) == (
+        f"global.tier-{tier}.tenant-acme"
+    )
+
+
 def test_an_engine_statement_naming_no_org_is_rejected():
     cur = _connect("provisa", "trino-python-client").cursor()
     with pytest.raises(trino.exceptions.TrinoQueryError) as rejected:
@@ -92,7 +103,10 @@ def test_the_arrow_flight_path_runs_in_its_one_shared_group():
         host="localhost", port=int(os.environ["ZAYCHIK_PORT"]), user="provisa"
     )
     try:
-        assert execute_trino_flight_arrow(conn, f"SELECT '{tag}' AS t", None).num_rows == 1
+        assert (
+            execute_trino_flight_arrow(conn, authored(f"SELECT '{tag}' AS t", "trino")).num_rows
+            == 1
+        )
     finally:
         conn.close()
     probe = _connect("itest", None).cursor()

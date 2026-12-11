@@ -833,7 +833,10 @@ def build_mcp_server(state: Any):
     async def search_terms(query: str, role: str | None = None, limit: int = 25) -> list[dict]:
         """Look up business-glossary terms by name or definition: each with its status, grounding,
         definition, physical refs, experts and paths down to data. Use to find which physical
-        fields mean a business concept (e.g. "order date") before writing SQL, and cite it."""
+        fields mean a business concept (e.g. "order date") before writing SQL, and cite it.
+        links_not_grounding: its links that do not ground it (ANTONYM_OF, RELATED_TO,
+        DERIVED_FROM, REPLACES, TRANSLATION_OF, PREFERRED_TERM_FOR) with the other term's id,
+        name and grounding: a lead, never a binding."""
         # REQ-1387: approved terms, and defined drafts on a path to data through an approved term,
         # are returned; grounded_pending when the path runs through terms not yet approved; an
         # undefined term appears only as an anonymous hop.
@@ -890,7 +893,8 @@ def build_mcp_server(state: Any):
     @_tool
     async def list_metrics(role: str | None = None) -> list[dict]:
         """List governed metrics: name, description, ai_context (its definition, for AI),
-        datatype, from_fact. Evaluate one with query_metric instead of writing its SQL."""
+        datatype, from_fact, dimensions (what it may be grouped by, as table.column). Evaluate one
+        with query_metric instead of writing its SQL."""
         # REQ-1319; REQ-1008: the system command provisa.list_metrics, called as the caller.
         return await tool_commands.call(state, _role(role), "list_metrics", {})
 
@@ -901,9 +905,9 @@ def build_mcp_server(state: Any):
         filters: str | None = None,
         role: str | None = None,
     ) -> list[dict]:
-        """Evaluate a governed metric by name, grouped by the dimensions you choose (none: one
-        grand-total row). Use instead of writing the aggregate in run_sql. filters: a SQL
-        boolean condition."""
+        """Evaluate a governed metric by name, grouped by the dimensions you choose from
+        list_metrics (none: one grand-total row). Use instead of writing the aggregate
+        in run_sql. filters: a SQL boolean condition."""
         # REQ-1319: reads the reserved ``metrics`` schema; the governed pipeline validates filters.
         # REQ-1008: the system command provisa.query_metric, called as the caller.
         return await tool_commands.call(
@@ -1257,7 +1261,7 @@ def build_mcp_server(state: Any):
         min_score: float | None = None,
         role: str | None = None,
     ) -> dict:
-        """Walk the entity graph from a hub key: type (or its inverse name) narrows it. Each
+        """Walk the entity graph from a hub key: type (its name, either way) narrows it. Each
         neighbor's confidence is the product of its path's scores; hidden edges are counted."""
         resolved = _role(role)
         return await entity_tools.entity_neighbors(
@@ -1307,11 +1311,12 @@ def build_mcp_server(state: Any):
         reason: str,
         grounding_role: str | None = None,
         key_space: str | None = None,
-        survivorship: str | None = None,
+        separator: str | None = None,
         role: str | None = None,
     ) -> dict:
         """Ask the column's stewards to ground it to an entity and confirm its grounding_role
-        (name, identifier, attribute)."""
+        (name, identifier, alias, key; an alias text column may state the separator its aliases
+        are split on). An entity's attributes come from its term, never from a grounding."""
         resolved = _role(role)
         return await entity_tools.request_entity_grounding(
             state,
@@ -1323,7 +1328,7 @@ def build_mcp_server(state: Any):
             reason,
             grounding_role=grounding_role,
             key_space=key_space,
-            survivorship=survivorship,
+            separator=separator,
             requested_by=_proposer(resolved),
         )
 
@@ -1348,8 +1353,8 @@ def build_mcp_server(state: Any):
         support: str | None = None,
         role: str | None = None,
     ) -> dict:
-        """Create, or fully replace, a data product by id; domain_id must exist. Status is kept
-        (new: draft); the publish/deprecate/retire/restore tools change it. owners: owner user
+        """Create or fully replace a data product by id; domain_id must exist. Status is kept
+        (new: draft); publish/deprecate/retire/restore change it. owners: owner user
         ids; owner_roles: roles whose every holder is an owner; either omitted is kept. Only an
         org admin or a current owner changes them."""
         resolved = _role(role)

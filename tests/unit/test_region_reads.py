@@ -9,10 +9,12 @@
 # permission from the copyright holder.
 
 """A table the org keeps in another region is read from its replica there, never live, and never
-built here (REQ-1922). A read is refused, naming the table and its region, while that replica is
-not built or that region's stores cannot be reached."""
+built here (REQ-1922). Each calling region reads its own replica of a homed table, recorded and
+addressed in the home region's store (REQ-1921). A read that finds it not built requests its build
+in the home region's store and waits for it as any replicated read does; only a home region whose
+stores cannot be reached refuses the read naming the table and its region."""
 
-# Requirements: REQ-1922
+# Requirements: REQ-1922, REQ-1921
 
 from __future__ import annotations
 
@@ -21,6 +23,8 @@ from datetime import UTC, datetime
 from types import SimpleNamespace
 
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
 from sqlalchemy import create_engine as sa_create_engine
 
 from provisa.core.database import Database
@@ -29,11 +33,37 @@ from provisa.federation import replica_state as replica_records
 from provisa.federation.query_residency import require_home_replica
 
 _KEY = ("crm", "public", "orders")
-_TABLE = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders")
+#: The replica the calling region us reads of the table homed in eu (REQ-1921).
+_US_KEY = replica_records.replica_key("crm", "public", "orders", for_region="us")
+_TABLE = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=None)
+#: The table with a read wait of its own of none: its read answers at once (REQ-2224).
+_NO_WAIT = SimpleNamespace(source_id="crm", schema_name="public", table_name="orders", read_wait=0)
+_PLATFORM = {
+    "regions": [
+        {"id": r, "description": f"The {r} region", "purposes": ["residency"]}
+        for r in ("eu", "us", "ap")
+    ]
+}
+
+
+def _launch_in(region: str) -> None:
+    from provisa.core import process_region
+
+    process_region.bind_launch(_PLATFORM, requested=region)
 
 
 @pytest.fixture
-def eu_state(control_plane) -> Database:
+def launched():
+    """The process's launch is restored after the test: a test launches it in a calling region."""
+
+    was = launch_state()
+    yield _launch_in
+    restore_launch(was)
+
+
+@pytest.fixture
+def eu_state(control_plane, launched) -> Database:
+    launched("us")  # the reads below are a calling region's: us reads tables homed in eu
     return control_plane.org(holds="state")
 
 
@@ -52,18 +82,19 @@ def _state(eu: Database) -> SimpleNamespace:
     )
 
 
-async def _built(db: Database) -> None:
+async def _built(db: Database, key: replica_records.ReplicaKey = _US_KEY) -> None:
     async with db.acquire() as conn:
-        await replica_records.request_build(conn, _KEY, replica_records.REASON_MODEL)
+        await replica_records.request_build(conn, key, replica_records.REASON_MODEL)
         await replica_records.record_completed(
             conn,
-            _KEY,
+            key,
             rows_copied=3,
             method="stream_batches",
             content_hash=None,
             store="eu-store",
             next_refresh_at=None,
             now=datetime.now(UTC),
+            kept_for_good=False,
         )
 
 
@@ -72,15 +103,54 @@ async def test_a_read_of_a_table_whose_home_replica_is_built_goes_ahead(eu_state
     await require_home_replica(_state(eu_state), _TABLE, "eu")
 
 
-async def test_a_read_is_refused_while_the_home_replica_is_not_built(eu_state):
-    with pytest.raises(HomeRegionUnavailable) as refused:
+async def test_a_read_of_an_unbuilt_home_replica_requests_it_in_the_home_store_and_waits(eu_state):
+    """REQ-1921 (58eff769a3): an unbuilt homed replica is no error. us's read asks for us's own
+    replica in eu's state store -- the home coordinator builds it -- and waits for it; past its
+    wait it answers that the build is running, never that the region is unavailable."""
+    with pytest.raises(replica_records.ReplicaBuilding) as building:
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+    assert building.value.replica == "crm.public.orders.us"
+    async with eu_state.acquire() as conn:
+        (record,) = await replica_records.read_all(conn)
+    assert record.key == _US_KEY  # (src, schema, table, calling region), in the home store
+    assert (record.build_state, record.requested_reason) == (
+        replica_records.REQUESTED,
+        replica_records.REASON_READ,
+    )
+
+
+async def test_a_read_waits_for_the_home_build_and_reads_it_once_it_lands(eu_state):
+    import asyncio
+
+    async def home_coordinator_builds() -> None:
+        while True:  # the home runner claims the request the read made, and completes it
+            async with eu_state.acquire() as conn:
+                record = await replica_records.read(conn, _US_KEY)
+            if record is not None and record.build_state == replica_records.REQUESTED:
+                break
+            await asyncio.sleep(0.05)
+        await _built(eu_state)
+
+    builder = asyncio.create_task(home_coordinator_builds())
+    record = await require_home_replica(_state(eu_state), _TABLE, "eu")
+    await builder
+    assert record.key == _US_KEY and record.exists
+
+
+async def test_a_failed_home_build_held_back_by_its_retry_refuses_the_read_with_its_error(
+    eu_state,
+):
+    async with eu_state.acquire() as conn:
+        await replica_records.request_build(conn, _US_KEY, replica_records.REASON_READ)
+        await replica_records.record_failed(
+            conn, _US_KEY, error="source refused", now=datetime.now(UTC)
+        )
+    with pytest.raises(replica_records.ReplicaBuildFailed, match="source refused"):
         await require_home_replica(_state(eu_state), _TABLE, "eu")
-    assert refused.value.code == "query.home_region_unavailable"
-    assert refused.value.params == {"table": "orders", "region": "eu"}
-    assert "is not built" in str(refused.value)
 
 
-async def test_a_read_is_refused_when_the_home_region_cannot_be_reached(control_plane):
+async def test_a_read_is_refused_when_the_home_region_cannot_be_reached(control_plane, launched):
+    launched("us")
     gone = Database(
         sa_create_engine(control_plane.pg.url("no_such_eu_state")),
         "org-state-eu",
@@ -220,7 +290,7 @@ async def test_a_table_kept_in_another_region_is_read_where_that_region_reads_it
     from provisa.core import process_region
     from provisa.core.models import Source, SourceType
     from provisa.federation.engine import build_engine
-    from provisa.federation.replica_address import address_replicas
+    from tests.helpers import addressed_sql as address_replicas
     from provisa.federation.replica_routing import replica_routes
     from tests.helpers import no_engine_store, no_promoted_tables
 
@@ -301,20 +371,23 @@ async def test_a_table_kept_in_another_region_is_read_where_that_region_reads_it
     registry = OrgRegistry()
     registry.set("acme", OrgRuntime(org_id="acme"))
     monkeypatch.setattr(app_mod.state, "org_registry", registry)
-    was = process_region._region
+    was = launch_state()
     org = set_current_org("acme")  # acme's routes, published with acme bound (REQ-1266)
     try:
         process_region.bind_launch(platform, requested="us")
         routes = await replica_routes(state)
     finally:
         reset_current_org(org)
-        process_region._region = was
+        restore_launch(was)
     sql = 'SELECT "o"."id" FROM "src"."public"."orders" AS "o"'
     if routed:
+        from provisa.federation.replica_address import replica_table_name
+
+        # Where eu wrote us's own replica: eu's replicas schema (REQ-1922, names carry the
+        # region), under the name of the replica us reads (REQ-1921).
+        mine = replica_table_name("src", "public", "orders", for_region="us")
         assert address_replicas(sql, routes) == (
-            # Where eu wrote it: eu's replicas schema (REQ-1922, names carry the region).
-            'SELECT "o"."id" FROM "region_eu"."org_acme_rg_eu_replicas"."src__public__orders" '
-            'AS "o"'
+            f'SELECT "o"."id" FROM "region_eu"."org_acme_rg_eu_replicas"."{mine}" AS "o"'
         )
         assert attached == ["eu"]
     else:
@@ -495,10 +568,11 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
     class _Backend:
         fail = False
 
-        def replica_address(self, state, *, source_id, schema_name, table_name, region):
-            # Where the home region wrote it.
+        def replica_address(self, state, *, source_id, schema_name, table_name, region, for_region):
+            # Where the home region wrote the calling region's replica.
             return SimpleNamespace(
-                schema=f"org_acme_rg_{region}_replicas", table="crm__public__orders"
+                schema=f"org_acme_rg_{region}_replicas",
+                table=f"crm__public__orders__for_{for_region}",
             )
 
         def attach_region_read(self, state, region, schema, table, build):
@@ -508,18 +582,17 @@ async def test_a_read_of_a_built_home_replica_attaches_it_and_an_unreachable_one
 
     backend = _Backend()
     await read_home_replica(_state(eu_state), backend, _TABLE, "eu")
-    assert attached == [("eu", "org_acme_rg_eu_replicas", "crm__public__orders")]
+    assert attached == [("eu", "org_acme_rg_eu_replicas", "crm__public__orders__for_us")]
     backend.fail = True
     with pytest.raises(HomeRegionUnavailable, match="cannot be reached"):
         await read_home_replica(_state(eu_state), backend, _TABLE, "eu")
 
 
 async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
-    eu_state, control_plane, monkeypatch
+    eu_state, control_plane, launched
 ):
     """The event loop is the view's one builder in eu; its build is recorded on eu's build row,
     which us reads before reading eu's copy (REQ-1922)."""
-    from provisa.core import process_region
     from provisa.core.request_context import current_org
     from provisa.events.app_wiring import registry_marking
     from provisa.federation.query_residency import read_home_view
@@ -546,7 +619,10 @@ async def test_a_view_the_event_loop_built_in_its_region_is_read_there_as_built(
     try:
         with pytest.raises(HomeRegionUnavailable, match="is not built"):
             await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
-        monkeypatch.setattr(process_region, "_region", "eu")  # the eu node's event loop builds it
+        # The eu node's event loop builds it. Bound through ``launched``, which restores the
+        # session's launch: a monkeypatch here would be undone after ``launched`` (the autouse
+        # fixtures set monkeypatch up first) and leave the process in us for later tests.
+        launched("eu")
         built = registry_marking(MVRegistry(), control_plane.org(), eu_state)(mv)
         await built(("replace", {"rows": 3, "landed": "x"}))
         await read_home_view(_state(eu_state), _Backend(), mv, "view_gold")
@@ -568,3 +644,119 @@ def test_the_pg_engine_refuses_a_store_it_cannot_import_from(dsn, refusal):
     runtime = PgFederationRuntime.__new__(PgFederationRuntime)
     with pytest.raises(RuntimeError, match=refusal):
         runtime.attach_region_table("eu", dsn, "org_acme_replicas", "orders")
+
+
+# -- REQ-1921: each calling region reads its own replica of a homed table, kept at home ----------
+
+
+async def test_two_calling_regions_have_their_own_replica_records_in_the_home_store(
+    eu_state, launched
+):
+    ap_key = replica_records.replica_key("crm", "public", "orders", for_region="ap")
+    await _built(eu_state)  # us's replica, built in eu
+    async with eu_state.acquire() as conn:
+        assert await replica_records.request_build(conn, ap_key, replica_records.REASON_READ)
+        us, ap = await replica_records.read(conn, _US_KEY), await replica_records.read(conn, ap_key)
+        own = await replica_records.read(conn, _KEY)
+        keys = {r.key for r in await replica_records.read_all(conn)}
+    assert keys == {_US_KEY, ap_key}  # two records, one per calling region; the table has none
+    assert own is None
+    assert (us.exists, us.build_state) == (True, replica_records.IDLE)
+    assert (ap.exists, ap.build_state) == (False, replica_records.REQUESTED)
+    assert replica_records.calling_region(us.key) == "us"
+    assert replica_records.calling_region(ap.key) == "ap"
+
+    await require_home_replica(_state(eu_state), _TABLE, "eu")  # us reads its own, built
+    launched("ap")
+    with pytest.raises(replica_records.ReplicaBuilding, match="crm.public.orders.ap"):
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")  # ap's is not built yet
+
+
+async def test_the_tables_own_replica_does_not_answer_a_calling_regions_read(eu_state):
+    await _built(eu_state, _KEY)
+    with pytest.raises(replica_records.ReplicaBuilding):
+        await require_home_replica(_state(eu_state), _NO_WAIT, "eu")
+    async with eu_state.acquire() as conn:
+        assert (await replica_records.read(conn, _US_KEY)).build_state == replica_records.REQUESTED
+
+
+def test_two_calling_regions_have_their_own_addresses_in_the_home_store_only(acme):
+    from provisa.federation.replica_address import replica_address
+
+    def _at(for_region):
+        return replica_address(
+            org_id="acme",
+            source_id="crm",
+            schema_name="public",
+            table_name="orders",
+            region="eu",
+            for_region=for_region,
+        )
+
+    us, ap = _at("us"), _at("ap")
+    # Both in eu's replicas store, the home region's; nothing in a calling region's own store.
+    assert us.schema == ap.schema == "org_acme_rg_eu_replicas"
+    assert us.table != ap.table
+    assert us.table.startswith("crm__public__orders__for_us__")
+    assert ap.table.startswith("crm__public__orders__for_ap__")
+    # Neither is the table's own replica, nor the own replica of a table named like it.
+    assert us.table != _at(None).table == "crm__public__orders"
+    own_named_alike = replica_address(
+        org_id="acme",
+        source_id="crm",
+        schema_name="public",
+        table_name="orders__for_us",
+        region="eu",
+    )
+    assert us.table != own_named_alike.table
+
+
+def test_a_long_calling_region_replica_name_stays_within_the_identifier_limit(acme):
+    from provisa.federation.replica_address import replica_table_name
+
+    long_table = "t" * 70
+    us = replica_table_name("crm", "public", long_table, for_region="us")
+    ap = replica_table_name("crm", "public", long_table, for_region="ap")
+    assert len(us.encode()) <= 63 and len(ap.encode()) <= 63
+    assert us != ap
+
+
+def test_a_table_naming_no_region_keeps_its_key_and_address(acme):
+    from provisa.federation.replica_address import replica_address, replica_table_name
+
+    assert replica_records.replica_key("crm", "public", "orders") == _KEY
+    assert replica_records.calling_region(_KEY) is None
+    assert replica_table_name("crm", "public", "orders") == "crm__public__orders"
+    assert replica_table_name("crm", "public", "Orders") == replica_table_name(
+        "crm", "public", "Orders", for_region=None
+    )
+    assert replica_address(
+        org_id="acme", source_id="crm", schema_name="public", table_name="orders"
+    ) == replica_address(
+        org_id="acme", source_id="crm", schema_name="public", table_name="orders", for_region=None
+    )
+    assert (
+        replica_address(
+            org_id="acme", source_id="crm", schema_name="public", table_name="orders"
+        ).table
+        == "crm__public__orders"
+    )
+    with pytest.raises(ValueError):
+        replica_records.replica_key("crm", "public", "orders", for_region="")
+
+
+async def test_a_table_naming_no_region_keeps_its_three_part_record(eu_state):
+    await _built(eu_state, _KEY)
+    async with eu_state.acquire() as conn:
+        (record,) = await replica_records.read_all(conn)
+        assert await replica_records.read(conn, _KEY) == record
+    assert record.key == _KEY
+    assert len(record.key) == 3
+
+
+def test_each_calling_regions_replica_has_a_lock_of_its_own():
+    from provisa.federation.replica_locks import replica_lock_name
+
+    ap_key = replica_records.replica_key("crm", "public", "orders", for_region="ap")
+    names = {replica_lock_name("acme", k) for k in (_KEY, _US_KEY, ap_key)}
+    assert len(names) == 3

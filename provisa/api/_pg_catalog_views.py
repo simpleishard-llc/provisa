@@ -14,7 +14,7 @@ the PostgreSQL catalog, and a client's relation is the view of its name, address
 stands, so there is nothing to populate.
 
 Every view has its relation's PostgreSQL 17 columns in PostgreSQL 17's order
-(catalog_pg17.RELATIONS), whatever the server's version, because each writes its own columns; only
+(pg17.RELATIONS), whatever the server's version, because each writes its own columns; only
 the reference relations read the server's catalog, pg_collation alone by a column that differs
 between versions. Two column types cannot be a view's or a value's as PostgreSQL has them, and are
 held as text: anyarray, a pseudo-type, and pg_node_tree, which takes no input. An information_schema
@@ -40,8 +40,8 @@ from provisa.pgwire.catalog_data import (
     _PG_SYSTEM_ROLES,
     PG_SYSTEM_ROLE_MEMBERS,
 )
-from provisa.pgwire.catalog_pg17 import RELATION_CLASS, RELATIONS, STATIC_ROWS, TYPES
-from provisa.pgwire.catalog_pg17_procs import (
+from provisa.pgcatalog_core.pg17 import RELATION_CLASS, RELATIONS, STATIC_ROWS, TYPES
+from provisa.pgcatalog_core.pg17_procs import (
     DESCRIPTIONS,
     PROCS,
     SYSTEM_CONSTRAINTS,
@@ -60,11 +60,10 @@ from provisa.transpiler.metadata_names import (
     table_convention_sql,
     without_domain_prefix_sql,
 )
+from provisa.pgcatalog_core.types import INFORMATION_SCHEMA_OID, PG_CATALOG_OID
 from provisa.transpiler.metadata_oids import (
     FIRST_FUNCTION_OID,
-    INFORMATION_SCHEMA_OID,
     OWNER_OID,
-    PG_CATALOG_OID,
     PUBLIC_OID,
     key_oid_sql,
     metric_oid_sql,
@@ -885,7 +884,7 @@ _FUNCTION_OID = f"{FIRST_FUNCTION_OID} + f.id"
 
 def _function_type_oid(declared: str) -> str:
     """The oid of :func:`_function_type`'s type, over a tracked function's declared type (SQL)."""
-    from provisa.pgwire.catalog_pg17 import TYPES
+    from provisa.pgcatalog_core.pg17 import TYPES
     from provisa.pgwire.function_catalog import _FN_TYPE_TO_SQL
 
     oid_of = {t[-1]: oid for oid, t in TYPES.items() if t[0] == "pg_catalog"}
@@ -898,6 +897,10 @@ def _function_type_oid(declared: str) -> str:
 _RETURNS_TABLE_ROWS = (
     "(f.impl_kind = 'source_operation' AND f.kind = 'query' AND COALESCE(f.returns, '') <> '')"
 )
+
+#: Over ``f``: whether it is a function SQL calls. A read with its table on is not: its one SQL
+#: form is its table (REQ-1986, ONE FIELD, compiler.operation_function.has_table_form).
+_SQL_FUNCTION = f"NOT ({_RETURNS_TABLE_ROWS} AND COALESCE(f.exposed_as_table, FALSE))"
 
 #: Joined to ``f``: ``ct``, the catalog_tables row of the table whose rows a source operation's
 #: function returns; NULL for every other function.
@@ -947,7 +950,7 @@ def _pg_proc() -> str:
                 "prosrc": "f.name",
                 SCOPE_COLUMN: "rt.id",
             },
-            f"FROM tracked_functions f {_RETURNED_TABLE}",
+            f"FROM tracked_functions f {_RETURNED_TABLE} WHERE {_SQL_FUNCTION}",
         ),
         _select(
             relation,
@@ -963,7 +966,7 @@ def _pg_proc() -> str:
     )
 
 
-#: The columns of a function PostgreSQL ships (catalog_pg17_procs.PROCS), by the array type each is
+#: The columns of a function PostgreSQL ships (pg17_procs.PROCS), by the array type each is
 #: unnested from: an array value is held as its text.
 _PROC_COLUMNS = (
     ("oid", "bigint[]"), ("proname", "text[]"), ("pronamespace", "bigint[]"),
@@ -1031,7 +1034,7 @@ def _is_routines() -> str:
                 "security_type": "'INVOKER'",
                 SCOPE_COLUMN: "rt.id",
             },
-            f"FROM tracked_functions f {_RETURNED_TABLE}",
+            f"FROM tracked_functions f {_RETURNED_TABLE} WHERE {_SQL_FUNCTION}",
         ),
     )
 
@@ -1052,7 +1055,7 @@ def _is_parameters() -> str:
                 "parameter_name": "a.argument ->> 'name'",
                 "data_type": _function_type("a.argument ->> 'type'"),
             },
-            f"FROM tracked_functions f CROSS JOIN LATERAL {_ARGUMENTS}",
+            f"FROM tracked_functions f CROSS JOIN LATERAL {_ARGUMENTS} WHERE {_SQL_FUNCTION}",
         ),
     )
 

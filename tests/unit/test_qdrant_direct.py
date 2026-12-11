@@ -23,8 +23,26 @@ from qdrant_client import QdrantClient, models
 
 from provisa.core.statement_warnings import collecting
 from provisa.federation.mail_write import WriteRefused
-from provisa.qdrant.direct import NotExpressible, QdrantDriver, analyse, condition, _columns
+from provisa.qdrant.direct import NotExpressible, QdrantDriver, _columns, analyse, condition
 from provisa.qdrant.fetch import QdrantConnection
+from provisa.transpiler.bind_style import TREE
+from tests.bound_statements import authored, bound
+
+
+def _qdrant(sql: str, values: list):
+    """``sql`` written for the Qdrant driver's tree binding, as the DIRECT terminal writes it."""
+    return bound(sql, values, style=TREE, dialect="qdrant")
+
+
+def _tree(sql: str):
+    """The governed statement as the route check reads it: a tree (REQ-913)."""
+    return sqlglot.parse_one(sql, read="postgres")
+
+
+def _unbound(sql: str):
+    """``sql`` with no values, written for the Qdrant driver as the DIRECT terminal writes it."""
+    return _qdrant(sql, [])
+
 
 _TABLE = {
     "id": 9,
@@ -188,7 +206,9 @@ def qdrant(monkeypatch):
 
 async def test_a_value_unequal_skips_points_that_hold_none(qdrant):
     driver, _ = qdrant
-    result = await driver.execute('SELECT "id" FROM "default"."docs" WHERE "lang" <> \'en\'', None)
+    result = await driver.execute(
+        _unbound('SELECT "id" FROM "default"."docs" WHERE "lang" <> \'en\'')
+    )
     assert result.rows == [(2,)]  # point 3 holds no lang: SQL's <> is not true for it
 
 
@@ -196,9 +216,10 @@ async def test_a_filtered_similarity_search_reads_the_nearest_matching_points(qd
     driver, _ = qdrant
     with collecting() as said:
         result = await driver.execute(
-            f'SELECT "id", "pages", {_SIM} AS s FROM "default"."docs" WHERE "pages" >= 3 '
-            f"ORDER BY {_SIM} DESC LIMIT 1",
-            None,
+            _unbound(
+                f'SELECT "id", "pages", {_SIM} AS s FROM "default"."docs" WHERE "pages" >= 3 '
+                f"ORDER BY {_SIM} DESC LIMIT 1"
+            ),
         )
     assert [r[:2] for r in result.rows] == [(2, 5)]  # point 1 is nearer but has 2 pages
     assert result.rows[0][2] == pytest.approx(0.9938, abs=1e-3)
@@ -207,7 +228,9 @@ async def test_a_filtered_similarity_search_reads_the_nearest_matching_points(qd
 
 async def test_a_key_read_is_one_retrieve(qdrant):
     driver, _ = qdrant
-    result = await driver.execute('SELECT "title" FROM "default"."docs" WHERE "id" = $1', [3])
+    result = await driver.execute(
+        _qdrant('SELECT "title" FROM "default"."docs" WHERE "id" = $1', [3])
+    )
     assert result.rows == [("c",)]
 
 
@@ -216,8 +239,10 @@ async def test_an_insert_writes_new_points_and_refuses_an_id_held(qdrant):
     model = type("M", (), {"id": "stub", "dimensions": 2})()
     with patch("provisa.qdrant.table.registered_model", AsyncMock(return_value=model)):
         done = await driver.execute(
-            'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES ($1, $2, $3)',
-            [7, "g", "[0.5, 0.5]"],
+            _qdrant(
+                'INSERT INTO "default"."docs" ("id", "title", "body_vec") VALUES ($1, $2, $3)',
+                [7, "g", "[0.5, 0.5]"],
+            )
         )
         assert done.rowcount == 1
         assert client.retrieve("docs", ids=[7], with_vectors=True)[0].vector == {
@@ -225,7 +250,7 @@ async def test_an_insert_writes_new_points_and_refuses_an_id_held(qdrant):
         }
         with pytest.raises(WriteRefused, match=r"already holds point\(s\) \[1\]"):
             await driver.execute(
-                'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\')', None
+                _unbound('INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\')')
             )
 
 
@@ -239,7 +264,9 @@ async def test_a_text_written_to_a_vector_is_embedded_by_the_columns_model(qdran
         ) as embedded,
     ):
         await driver.execute(
-            'INSERT INTO "default"."docs" ("id", "body_vec") VALUES (8, \'refund policy\')', None
+            _unbound(
+                'INSERT INTO "default"."docs" ("id", "body_vec") VALUES (8, \'refund policy\')'
+            )
         )
     embedded.assert_awaited_once()
     assert client.retrieve("docs", ids=[8], with_vectors=True)[0].vector == {
@@ -250,9 +277,10 @@ async def test_a_text_written_to_a_vector_is_embedded_by_the_columns_model(qdran
 async def test_an_upsert_replaces_the_columns_it_sets_and_keeps_the_rest(qdrant):
     driver, client = qdrant
     await driver.execute(
-        'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'renamed\'), (9, \'new\') '
-        'ON CONFLICT ("id") DO UPDATE SET "title" = EXCLUDED."title"',
-        None,
+        _unbound(
+            'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'renamed\'), (9, \'new\') '
+            'ON CONFLICT ("id") DO UPDATE SET "title" = EXCLUDED."title"'
+        ),
     )
     kept = client.retrieve("docs", ids=[1])[0].payload
     assert kept == {"title": "renamed", "lang": "en", "meta": {"pages": 2}}
@@ -271,14 +299,14 @@ async def test_another_conflict_clause_is_refused_by_name(qdrant, clause, reason
     driver, _ = qdrant
     with pytest.raises(WriteRefused, match=reason):
         await driver.execute(
-            f'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\') {clause}', None
+            _unbound(f'INSERT INTO "default"."docs" ("id", "title") VALUES (1, \'x\') {clause}')
         )
 
 
 async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdrant):
     driver, client = qdrant
     updated = await driver.execute(
-        'UPDATE "default"."docs" SET "lang" = \'fr\' WHERE "pages" >= 5', None
+        _unbound('UPDATE "default"."docs" SET "lang" = \'fr\' WHERE "pages" >= 5')
     )
     assert updated.rowcount == 2
     assert {p.id: p.payload.get("lang") for p in client.scroll("docs")[0]} == {
@@ -286,7 +314,9 @@ async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdr
         2: "fr",
         3: "fr",
     }
-    deleted = await driver.execute('DELETE FROM "default"."docs" WHERE "lang" = $1', ["fr"])
+    deleted = await driver.execute(
+        _qdrant('DELETE FROM "default"."docs" WHERE "lang" = $1', ["fr"])
+    )
     assert deleted.rowcount == 2
     assert [p.id for p in client.scroll("docs")[0]] == [1]
 
@@ -294,13 +324,13 @@ async def test_an_update_and_a_delete_act_on_the_points_their_filter_selects(qdr
 async def test_a_write_whose_condition_has_no_filter_form_is_refused(qdrant):
     driver, _ = qdrant
     with pytest.raises(WriteRefused, match="does not translate"):
-        await driver.execute('DELETE FROM "default"."docs" WHERE "title" LIKE \'a%\'', None)
+        await driver.execute(_unbound('DELETE FROM "default"."docs" WHERE "title" LIKE \'a%\''))
 
 
 async def test_the_route_check_names_why_a_read_is_the_engines(qdrant):
     driver, _ = qdrant
-    assert await driver.reason('SELECT "id" FROM "default"."docs" LIMIT 2', _TABLE) is None
-    said = await driver.reason('SELECT COUNT(*) FROM "default"."docs"', _TABLE)
+    assert await driver.reason(_tree('SELECT "id" FROM "default"."docs" LIMIT 2'), _TABLE) is None
+    said = await driver.reason(_tree('SELECT COUNT(*) FROM "default"."docs"'), _TABLE)
     assert said == "the statement aggregates"
 
 
@@ -318,9 +348,11 @@ def test_a_qdrant_read_is_planned_by_its_proxy_and_qdrant_runs_its_similarity():
 
 
 def _part(sql: str) -> str:
+    import sqlglot
+
     from provisa.federation.live_only import cut
 
-    return cut(sql, _TABLE).sql
+    return cut(sqlglot.parse_one(sql, read="postgres"), _TABLE).tree.sql(dialect="postgres")
 
 
 _COLUMNS = '"id", "title", "lang", "pages", "score", "body_vec"'
@@ -500,8 +532,11 @@ async def test_a_part_is_read_live_as_rows_for_the_engine(qdrant):
         answer = await read(
             _state(driver),
             cut(
-                f'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
-                f'WHERE d."pages" >= 3 ORDER BY {_SIM} DESC LIMIT 1) AS d',
+                sqlglot.parse_one(
+                    f'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
+                    f'WHERE d."pages" >= 3 ORDER BY {_SIM} DESC LIMIT 1) AS d',
+                    read="postgres",
+                ),
                 _TABLE,
             ),
         )
@@ -522,8 +557,11 @@ async def test_a_part_qdrant_cannot_state_is_refused_naming_the_table(qdrant):
 
     driver, _ = qdrant
     part = cut(
-        'SELECT d."id" FROM "default"."docs" AS d JOIN "pg"."orders" AS o ON o."doc_id" = d."id" '
-        "WHERE d.\"title\" LIKE 'a%'",
+        sqlglot.parse_one(
+            'SELECT d."id" FROM "default"."docs" AS d JOIN "pg"."orders" AS o '
+            'ON o."doc_id" = d."id" WHERE d."title" LIKE \'a%\'',
+            read="postgres",
+        ),
         _TABLE,
     )
     with pytest.raises(LiveReadRefused, match="'docs' is read live .*no Qdrant filter form"):
@@ -542,12 +580,12 @@ async def test_an_insert_in_its_physical_form_reads_the_aliased_targets_columns(
     # the physical rewrite aliases the target; sqlglot then keeps the column list on the alias
     driver, client = qdrant
     done = await driver.execute(
-        'INSERT INTO "default"."docs" AS "docs" ("id", "title") VALUES ($1, $2)', [8, "h"]
+        _qdrant('INSERT INTO "default"."docs" AS "docs" ("id", "title") VALUES ($1, $2)', [8, "h"])
     )
     assert done.rowcount == 1
     assert client.retrieve("docs", ids=[8])[0].payload == {"title": "h"}
     with pytest.raises(WriteRefused, match="names its columns"):
-        await driver.execute('INSERT INTO "default"."docs" VALUES (9, \'i\')', None)
+        await driver.execute(_unbound('INSERT INTO "default"."docs" VALUES (9, \'i\')'))
 
 
 async def test_a_search_table_is_the_engines_without_asking_qdrant(qdrant):
@@ -557,7 +595,7 @@ async def test_a_search_table_is_the_engines_without_asking_qdrant(qdrant):
     asked: list[str] = []
     real = driver.distance_of
     driver.distance_of = lambda collection: asked.append(collection) or real(collection)
-    said = await driver.reason('SELECT "id" FROM "default"."docs_search"', search)
+    said = await driver.reason(_tree('SELECT "id" FROM "default"."docs_search"'), search)
     assert said == "a search table is read under its arguments"
     assert asked == []
 
@@ -608,7 +646,88 @@ def test_a_governed_read_naming_a_hidden_column_is_still_the_engines():
 async def test_a_governed_read_runs_in_qdrant_and_returns_the_rows_its_row_rule_admits(qdrant):
     driver, _ = qdrant
     sql = f'SELECT d."id", d."title" FROM {_governed(rule=_ENGLISH)} WHERE d."pages" >= 1'
-    assert await driver.reason(sql, _TABLE) is None
-    result = await driver.execute(sql, None)
+    assert await driver.reason(_tree(sql), _TABLE) is None
+    result = await driver.execute(_unbound(sql))
     assert result.column_names == ["id", "title"]
     assert result.rows == [(1, "a")]
+
+
+async def test_execute_reads_the_statements_tree_and_parses_nothing(qdrant, monkeypatch):
+    # REQ-913 (connector-read-tree, option 1): the Qdrant driver takes the TREE bind style and
+    # reads statement.tree; its text is for the trace alone.
+    import sqlglot.parser
+
+    driver, client = qdrant
+    read = _qdrant('SELECT "title" FROM "default"."docs" WHERE "id" = $1', [3])
+    written = _qdrant('UPDATE "default"."docs" SET "lang" = $1 WHERE "id" = $2', ["fr", 3])
+
+    def refused(*_args, **_kwargs):
+        raise AssertionError("the Qdrant driver parsed its statement")
+
+    monkeypatch.setattr(sqlglot, "parse_one", refused)
+    monkeypatch.setattr(sqlglot, "parse", refused)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", refused)
+    assert (await driver.execute(read)).rows == [("c",)]
+    assert (await driver.execute(written)).rowcount == 1
+    assert client.retrieve("docs", ids=[3])[0].payload["lang"] == "fr"
+
+
+async def test_a_statement_with_no_tree_is_refused_by_the_qdrant_driver(qdrant):
+    driver, _ = qdrant
+    with pytest.raises(TypeError, match="no binding was sent to a tree driver"):
+        await driver.execute(authored('SELECT "id" FROM "default"."docs"'))
+
+
+async def test_a_live_read_leaves_its_parts_tree_unchanged(qdrant):
+    from provisa.federation.live_only import cut, read
+
+    driver, _ = qdrant
+    part = cut(
+        sqlglot.parse_one(
+            'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
+            'WHERE d."pages" >= 3) AS d',
+            read="postgres",
+        ),
+        _TABLE,
+    )
+    before = part.tree.copy()
+    answer = await read(_state(driver), part)
+    assert sorted(r["id"] for r in answer.rows) == [2, 3]
+    assert part.tree == before
+
+
+async def test_a_live_part_is_judged_and_read_from_its_tree_parsing_nothing(qdrant, monkeypatch):
+    """REQ-913: a live part's route check and its read take the part's tree; neither parses."""
+    import sqlglot.parser
+
+    from provisa.federation.live_only import cut, read
+
+    driver, _ = qdrant
+    part = cut(
+        sqlglot.parse_one(
+            'SELECT d."id" FROM (SELECT d."id" FROM "default"."docs" AS d '
+            'WHERE d."pages" >= 3) AS d',
+            read="postgres",
+        ),
+        _TABLE,
+    )
+    kept = part.tree.copy()
+
+    def refused(*_args, **_kwargs):
+        raise AssertionError("a live part was parsed")
+
+    monkeypatch.setattr(sqlglot, "parse_one", refused)
+    monkeypatch.setattr(sqlglot, "parse", refused)
+    monkeypatch.setattr(sqlglot.parser.Parser, "parse", refused)
+    assert await driver.reason(part.tree, _TABLE) is None
+    answer = await read(_state(driver), part)
+    assert sorted(r["id"] for r in answer.rows) == [2, 3]
+    assert part.tree == kept
+
+
+async def test_the_route_check_leaves_the_callers_tree_unchanged(qdrant):
+    driver, _ = qdrant
+    tree = _tree(f'SELECT d."id", d."title" FROM {_governed(rule=_ENGLISH)} WHERE d."pages" >= 1')
+    kept = tree.copy()
+    assert await driver.reason(tree, _TABLE) is None
+    assert tree == kept

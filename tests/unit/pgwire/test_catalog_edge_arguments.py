@@ -30,6 +30,7 @@ from provisa.pgwire.catalog import classify
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
 from provisa.transpiler.metadata_facts import catalog_facts
 from tests.unit.pgwire.test_type_conversions import conn, pgwire  # noqa: F401
+from provisa.pgwire.client_statement import ClientStatement
 
 TEXT = 25
 PAST_OID = "4294967296"  # 2^32: one past the greatest oid
@@ -115,7 +116,7 @@ _REQUEST = CatalogRequest(
 @pytest.mark.parametrize("call", _OID_CALLS)
 def test_an_oid_past_the_type_is_oidins_error(conn: Any, call: str):
     sql = _measured(call, oid=f"'{PAST_OID}'::oid")
-    assert classify(sql) == "INTERCEPT"  # the catalog answers it, on every engine
+    assert classify(ClientStatement(sql)) == "INTERCEPT"  # the catalog answers it, on every engine
     res = _run(conn, sql)
     assert res.status == pq.ExecStatus.FATAL_ERROR
     assert res.error_field(pq.DiagnosticField.SQLSTATE) == b"22003"
@@ -130,7 +131,7 @@ def test_the_oids_error_is_raised_as_the_statement_is_addressed(call: str):
     with pytest.raises(
         PostgresError, match=f'value "{PAST_OID}" is out of range for type oid'
     ) as e:
-        addressed_statement(_measured(call, oid=f"'{PAST_OID}'::oid"), _REQUEST)
+        addressed_statement(ClientStatement(_measured(call, oid=f"'{PAST_OID}'::oid")), _REQUEST)
     assert e.value.sqlstate == "22003"
 
 
@@ -150,10 +151,10 @@ def test_the_oids_error_is_raised_as_the_statement_is_addressed(call: str):
 def test_oidin_bounds(written: str, raises: bool):
     sql = f"SELECT pg_catalog.\"pg_get_ruledef\"('{written}'::oid) AS v"
     if not raises:
-        addressed_statement(sql, _REQUEST)
+        addressed_statement(ClientStatement(sql), _REQUEST)
         return
     with pytest.raises(PostgresError) as e:
-        addressed_statement(sql, _REQUEST)
+        addressed_statement(ClientStatement(sql), _REQUEST)
     assert (e.value.sqlstate, str(e.value)) == (
         "22003",
         f'value "{written}" is out of range for type oid',
@@ -166,12 +167,14 @@ def test_an_object_identifier_types_input_reads_digits_as_oidin_does(reg: str):
     with pytest.raises(
         PostgresError, match=f'value "{PAST_OID}" is out of range for type oid'
     ) as e:
-        addressed_statement(f"SELECT '{PAST_OID}'::{reg} AS v", _REQUEST)
+        addressed_statement(ClientStatement(f"SELECT '{PAST_OID}'::{reg} AS v"), _REQUEST)
     assert e.value.sqlstate == "22003"
 
 
 def test_an_oid_in_a_string_that_is_no_cast_is_text():
-    assert PAST_OID in addressed_statement(f"SELECT '{PAST_OID}'::text AS v", _REQUEST)
+    assert PAST_OID in addressed_statement(
+        ClientStatement(f"SELECT '{PAST_OID}'::text AS v"), _REQUEST
+    )
 
 
 @pytest.mark.parametrize("call", _NULL_CALLS)
@@ -179,7 +182,7 @@ def test_a_null_boolean_to_a_strict_function_is_null(conn: Any, call: str):
     given = _run(conn, _measured(call, flag="true::boolean"))
     assert _value(given) is not None  # the call has an answer, so NULL is the argument's
     sql = _measured(call, flag="NULL::boolean")
-    assert classify(sql) == "INTERCEPT"
+    assert classify(ClientStatement(sql)) == "INTERCEPT"
     res = _run(conn, sql)
     assert _value(res) is None
     assert res.ftype(0) == TEXT
@@ -203,13 +206,13 @@ def test_a_null_boolean_to_a_strict_function_is_null(conn: Any, call: str):
 )
 def test_a_constant_null_argument_of_a_strict_function_is_written_as_null(sql: str):
     """Strict in pg_proc, so NULL without the form: nothing is read for an answer that is NULL."""
-    assert addressed_statement(sql, _REQUEST) == "SELECT CAST(NULL AS TEXT) AS v"
+    assert addressed_statement(ClientStatement(sql), _REQUEST) == "SELECT CAST(NULL AS TEXT) AS v"
 
 
 def test_format_type_is_not_strict_and_keeps_its_form():
     """format_type(oid, NULL) is the type's name: pg_proc says it is not strict."""
     assert "CAST(NULL AS TEXT)" != addressed_statement(
-        "SELECT format_type(23, NULL) AS v", _REQUEST
+        ClientStatement("SELECT format_type(23, NULL) AS v"), _REQUEST
     ).removeprefix("SELECT ").removesuffix(" AS v")
 
 
@@ -224,5 +227,5 @@ def test_format_type_is_not_strict_and_keeps_its_form():
 def test_a_server_forms_null_is_of_the_type_its_engine_holds(sql: str):
     """A server form is strict in its own SQL, in a type every engine has: never PostgreSQL's
     name of a type an engine lacks."""
-    addressed = addressed_statement(sql, _REQUEST).upper()
+    addressed = addressed_statement(ClientStatement(sql), _REQUEST).upper()
     assert not any(named in addressed for named in ("PG_LSN", "REGCLASS", "ACLITEM"))

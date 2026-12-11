@@ -22,7 +22,7 @@ from __future__ import annotations
 import pyarrow as pa
 import pytest
 
-from tests.helpers import hold_registered_tables, build_through_a_stand_in_pipeline
+from tests.helpers import RendersTrees, hold_registered_tables, build_through_a_stand_in_pipeline
 
 from provisa.executor.result import QueryResult
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
@@ -45,7 +45,7 @@ _NON_SQL = (
 )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     """A minimal engine. The preflight count probe (contains ``_preflight``) returns ``violations``;
     the source-size probe (contains ``_probe``) returns ``size``. ``execute_engine_stream`` backs a
     per-input Arrow stream from ``arrow_rows``; ``caps`` gates the ARROW_STREAM requirement."""
@@ -61,13 +61,11 @@ class _Engine:
     # The engine seam names its SQL dialect; refresh resolves a view's settings in it.
     dialect = "duckdb"
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)
         if "_preflight" in sql:
             return QueryResult(rows=[(self.violations,)], column_names=["count"])
@@ -82,7 +80,8 @@ class _Engine:
         if cap not in self._caps:
             raise UnsupportedCapabilityError(self.name, cap)
 
-    def execute_engine_stream(self, sql, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.sqls.append(sql)  # per-input scan, e.g. SELECT * FROM "orders"
         return object(), iter(pa.Table.from_pylist(self.arrow_rows).to_batches())
 
@@ -126,7 +125,7 @@ async def test_sql_pushdown_abort_and_continue() -> None:
     v = await _evaluate_preflight(eng, _mv(preprocess=_ANY_NEG), "SELECT id, qty FROM orders")
     assert v.decision is Decision.ABORT and v.reason == "negative"
     # the probe was pushed down over the INPUT NODE (no per-row Python) — one count(*) over orders
-    assert any("_preflight" in s and "count(*)" in s and "orders" in s for s in eng.sqls)
+    assert any("_preflight" in s and "COUNT(*)" in s.upper() and "orders" in s for s in eng.sqls)
 
     eng2 = _Engine(violations=0)
     v2 = await _evaluate_preflight(eng2, _mv(preprocess=_ANY_NEG), "SELECT id, qty FROM orders")
@@ -187,7 +186,8 @@ async def test_arrow_stream_used_for_non_sql_check() -> None:
     batches = pa.Table.from_pylist([{"id": 1, "qty": 1}]).to_batches()
 
     class _StreamEngine(_Engine):
-        def execute_engine_stream(self, sql, *a, **k):
+        def execute_engine_stream(self, statement, *a, **k):
+            sql = self.ran(statement)
             self.sqls.append(sql)
             return object(), iter(batches)
 

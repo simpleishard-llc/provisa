@@ -10,11 +10,14 @@
 
 """What a curator should look at in the ontology (REQ-2146): findings, by term, each
 ``{kind, message, params}``. One function per kind, in :data:`FINDERS`; a kind is added by adding
-one. A plain draft -- a term not yet approved -- is not a finding: drafts are the ontology's
-ordinary state, and the term list already says which they are. A term reaching data only through
-drafts is (path_pending), naming the approval that grounds it."""
+one. Findings speak the logical model: a table is named domain.table and a column
+domain.table.column (:func:`glossary_repo.table_label`), as the entity form and Relationships name
+them, the table ids beside the names in params. A plain draft -- a term not yet approved -- is not
+a finding: drafts are the ontology's ordinary state, and the term list already says which they
+are. A term reaching data only through drafts is (path_pending), naming the approval that grounds
+it."""
 
-# Requirements: REQ-2146
+# Requirements: REQ-2146, REQ-2385
 
 from __future__ import annotations
 
@@ -27,7 +30,7 @@ from sqlalchemy import select
 from provisa.core.glossary import GROUNDED_PENDING, NOT_GROUNDED
 from provisa.core.repositories import glossary as glossary_repo
 from provisa.core.repositories import identity
-from provisa.core.schema_org import glossary_terms
+from provisa.core.schema_org import glossary_terms, relationships
 
 if TYPE_CHECKING:
     from provisa.core.database import Connection
@@ -44,20 +47,99 @@ def _finding(kind: str, message: str, *, case: str | None = None, **params: Any)
     return {"kind": kind, "code": code, "message": message, "params": params}
 
 
+def _named(key: str, items: list[dict], ids_key: str | None = None) -> dict[str, str]:
+    """Params naming ``items`` (each ``{name, table_id}``): ``key`` their names and ``ids_key``
+    (``table_ids`` by default) their table ids, in the same order."""
+    return {
+        key: ", ".join(i["name"] for i in items),
+        ids_key or "table_ids": ", ".join(str(i["table_id"]) for i in items),
+    }
+
+
+async def _candidate_relationships(conn: "Connection", table_ids: set[int]) -> list[dict]:
+    """The relationships joining two of ``table_ids`` directly (no junction), by
+    ``{id, source_table_id, target_table_id, same_entity}``, in id order."""
+    rows = await conn.execute_core(
+        select(
+            relationships.c.id,
+            relationships.c.source_table_id,
+            relationships.c.target_table_id,
+            relationships.c.same_entity,
+        )
+        .where(relationships.c.source_table_id.in_(sorted(table_ids)))
+        .where(relationships.c.target_table_id.in_(sorted(table_ids)))
+        .where(relationships.c.via_table_id.is_(None))
+        .order_by(relationships.c.id)
+    )
+    return [dict(r._mapping) for r in rows.fetchall()]
+
+
+def _groups(tables: list[dict], edges: list[dict]) -> list[list[dict]]:
+    """``tables`` (in name order) grouped by what ``edges`` join, each group in name order, the
+    groups in the order of their first table."""
+    group = {t["table_id"]: t["table_id"] for t in tables}
+
+    def root(table_id: int) -> int:
+        while group[table_id] != table_id:
+            table_id = group[table_id]
+        return table_id
+
+    for e in edges:
+        a, b = root(e["source_table_id"]), root(e["target_table_id"])
+        group[max(a, b)] = min(a, b)
+    out: dict[int, list[dict]] = {}
+    for t in tables:
+        out.setdefault(root(t["table_id"]), []).append(t)
+    return list(out.values())
+
+
+async def _key_column(conn: "Connection", table_id: int) -> str:
+    """A grounded table's key, as a relationship declares it: a class grounds only a keyed table
+    (REQ-2141), so there is one."""
+    return ",".join(sorted(await glossary_repo.table_key(conn, table_id)))
+
+
 async def unlinked_tables(conn: "Connection") -> dict[int, list[Finding]]:
     """A Class grounded in several tables that same-entity relationships do not all join
-    (REQ-2141)."""
+    (REQ-2141). A parameterized table is not listed: it is never joined as the same entity.
+    Beside the tables, what joins them all: ``relationships``, the ids of those joining two of
+    them that are not the same entity, to mark so; and ``pairs``, one for each group of tables
+    those leave apart, to declare, each end by its key."""
     out: dict[int, list[Finding]] = {}
     for term_id in await identity.identity_gap_ids(conn):
-        tables = [
-            f"{t['source_id']}.{t['schema_name']}.{t['table_name']}"
-            for t in await glossary_repo.term_tables(conn, term_id)
+        grounded = await glossary_repo.term_tables(conn, term_id)
+        parameterized = await identity.parameterized_ids(conn, [t["table_id"] for t in grounded])
+        tables = sorted(
+            (
+                {
+                    "name": glossary_repo.table_label(t["domain_id"], t["table_name"]),
+                    "table_id": t["table_id"],
+                }
+                for t in grounded
+                if t["table_id"] not in parameterized
+            ),
+            key=lambda t: t["name"],
+        )
+        joining = await _candidate_relationships(conn, {t["table_id"] for t in tables})
+        anchor, *apart = [g[0] for g in _groups(tables, joining)]
+        pairs = [
+            {
+                "source": anchor["name"],
+                "source_table_id": anchor["table_id"],
+                "source_column": await _key_column(conn, anchor["table_id"]),
+                "target": other["name"],
+                "target_table_id": other["table_id"],
+                "target_column": await _key_column(conn, other["table_id"]),
+            }
+            for other in apart
         ]
         out[term_id] = [
             _finding(
                 "unlinked_tables",
                 "the class is grounded in tables that same-entity relationships do not all join",
-                tables=", ".join(tables),
+                **_named("tables", tables),
+                relationships=[r["id"] for r in joining if not r["same_entity"]],
+                pairs=pairs,
             )
         ]
     return out
@@ -73,8 +155,8 @@ async def class_and_attribute(conn: "Connection") -> dict[int, list[Finding]]:
             _finding(
                 "class_and_attribute",
                 "the class also holds columns that are not its keys",
-                tables=", ".join(t["tables"]),
-                columns=", ".join(t["columns"]),
+                **_named("tables", t["tables"]),
+                **_named("columns", t["columns"], "column_table_ids"),
             )
         )
     for t in conflicts["tables"]:
@@ -85,7 +167,8 @@ async def class_and_attribute(conn: "Connection") -> dict[int, list[Finding]]:
                 "table has no class",
                 case="table",
                 table=t["table"],
-                columns=", ".join(t["columns"]),
+                table_id=str(t["table_id"]),
+                **_named("columns", t["columns"], "column_table_ids"),
             )
         )
     return out
@@ -197,6 +280,104 @@ async def path_pending(conn: "Connection") -> dict[int, list[Finding]]:
     return out
 
 
+async def antonym_value(conn: "Connection") -> dict[int, list[Finding]]:
+    """A suggestion to ground the ungrounded side of a binary antonym pair (REQ-2385). Two terms
+    linked ANTONYM_OF that are the only two VALID_VALUE_OF terms of one parent, the parent bound
+    whole to a column measured to hold exactly two values and no null, one of them bound to one of
+    the values and the other grounded nowhere: the other is suggested at the other value. The
+    finding only suggests; ANTONYM_OF itself grounds nothing (NARROWING_EDGE_TYPES), and accepting
+    writes the ordinary value ref."""
+    edges = await glossary_repo.term_edges(conn)
+    children: dict[int, set[int]] = {}
+    antonyms: set[frozenset[int]] = set()
+    for src, dst, rel in edges:
+        if rel == "VALID_VALUE_OF":
+            children.setdefault(dst, set()).add(src)
+        elif rel == "ANTONYM_OF":
+            antonyms.add(frozenset((src, dst)))
+    pairs = {
+        parent: tuple(sorted(kids))
+        for parent, kids in children.items()
+        if len(kids) == 2 and frozenset(kids) in antonyms
+    }
+    if not pairs:
+        return {}
+    grounding = await glossary_repo.grounding(conn)
+    out: dict[int, list[Finding]] = {}
+    for parent, (a, b) in pairs.items():
+        for ref in await glossary_repo.term_column_refs(conn, parent):
+            measured = await glossary_repo.two_valued_column(
+                conn, ref["table_id"], ref["column_name"]
+            )
+            if measured is None:
+                continue
+            held = await glossary_repo.column_value_refs(conn, ref["table_id"], ref["column_name"])
+            by_term = {term_id: value for value, term_id in held.items()}
+            for grounded, other in ((a, b), (b, a)):
+                value = by_term.get(grounded)
+                if value not in measured.values or other in by_term:
+                    continue
+                if grounding[other] != NOT_GROUNDED:
+                    continue
+                (free,) = (v for v in measured.values if v != value)
+                if free in held:
+                    continue
+                column = f"{ref['table']}.{ref['column_name']}"
+                out.setdefault(other, []).append(
+                    _finding(
+                        "antonym_value",
+                        f"the antonym {await glossary_repo.term_name(conn, grounded)} is bound to "
+                        f"{column} = {value!r}; the column holds exactly {measured.values[0]!r} "
+                        f"and {measured.values[1]!r} and no null over {measured.rows} rows, so "
+                        f"this term may be {column} = {free!r}",
+                        antonym=await glossary_repo.term_name(conn, grounded),
+                        column=column,
+                        table_id=str(ref["table_id"]),
+                        column_name=ref["column_name"],
+                        value=free,
+                        antonym_value=value,
+                        values=f"{measured.values[0]}, {measured.values[1]}",
+                        rows=str(measured.rows),
+                    )
+                )
+    return out
+
+
+async def orphaned_value_ref(conn: "Connection") -> dict[int, list[Finding]]:
+    """A value ref whose column ref was dropped or moved (REQ-2385): the column is no longer bound
+    whole, or is bound to a term this one is not VALID_VALUE_OF, so the value no longer reads as
+    a value of what the column means."""
+    out: dict[int, list[Finding]] = {}
+    for ref in await glossary_repo.orphaned_value_refs(conn):
+        column = f"{ref['table']}.{ref['column_name']}"
+        params = {
+            "column": column,
+            "table_id": str(ref["table_id"]),
+            "column_name": ref["column_name"],
+            "value": ref["value"],
+        }
+        if ref["column_term_id"] is None:
+            found = _finding(
+                "orphaned_value_ref",
+                f"the term is bound to {column} = {ref['value']!r}, but the column is no longer "
+                "bound to a term",
+                case="dropped",
+                **params,
+            )
+        else:
+            column_term = await glossary_repo.term_name(conn, ref["column_term_id"])
+            found = _finding(
+                "orphaned_value_ref",
+                f"the term is bound to {column} = {ref['value']!r}, but the column now means "
+                f"{column_term}, which this term is not a valid value of",
+                case="moved",
+                column_term=column_term,
+                **params,
+            )
+        out.setdefault(ref["term_id"], []).append(found)
+    return out
+
+
 FINDERS: dict[str, Finder] = {
     "unlinked_tables": unlinked_tables,
     "class_and_attribute": class_and_attribute,
@@ -205,6 +386,8 @@ FINDERS: dict[str, Finder] = {
     "no_data": no_data,
     "approved_not_grounded": approved_not_grounded,
     "path_pending": path_pending,
+    "antonym_value": antonym_value,
+    "orphaned_value_ref": orphaned_value_ref,
 }
 
 

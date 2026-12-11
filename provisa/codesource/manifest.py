@@ -221,6 +221,10 @@ class Export:
     handler: str | None = None
     #: REQ-2192: a table's primary key, its columns in order (``@key a,b``); empty, none declared.
     key: tuple[str, ...] = ()
+    #: REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags a table's ``@table``
+    #: metadata names (``@table tags=a,b,c``), applied at its first registration with origin
+    #: source; empty, none named.
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -244,6 +248,9 @@ CHANGE_PARTS = ("table", "key", "removed", "cursor")
 LOADER = "loader"
 #: REQ-2192: the tag a table declares its primary key with (``@key a,b``).
 KEY = "key"
+#: REQ-1375 (amended 2026-12-08): the one name a ``@table`` tag line's metadata gives a value to:
+#: ``@table tags=a,b,c``, the tags its source supplies for the table.
+TABLE_TAGS = "tags"
 #: What a @table or @stream function's two parameters are (Export.takes).
 INPUTS, CONTEXT = "inputs", "context"
 #: The read context's type, as Provisa's services give it (provisa_services, @provisa/services).
@@ -399,6 +406,7 @@ def manifest_json(manifest: Manifest) -> dict:
                 "change": None if e.change is None else _change_json(e.change),
                 "handler": e.handler,
                 "key": list(e.key),
+                "tags": list(e.tags),
             }
             for e in manifest.exports
         ],
@@ -471,6 +479,7 @@ def manifest_from_json(raw: dict) -> Manifest:
                 _change(e["change"]),
                 e["handler"],
                 tuple(e["key"]),
+                tuple(e["tags"]),
             )
         )
     types = {
@@ -713,6 +722,34 @@ def _loader(
         )
         return True, None
     return True, int(sizes[0])
+
+
+def _table_tags(mapper: _Mapper, name: str, entry: dict) -> tuple[str, ...]:
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags the table's ``@table``
+    metadata names (``@table tags=a,b,c``), in order. Metadata other than ``tags=``, tags named
+    twice, an empty one, or one tag named twice is a problem by name. Whether each tag exists is
+    asked when the table is registered."""
+    # Node's reader lists every tag under tag_arguments, a bare @table with no text.
+    stated = [t["text"] for t in entry.get("tag_arguments", []) if t["tag"] == TABLE and t["text"]]
+    if not stated:
+        return ()
+    if len(stated) > 1:
+        mapper.problems.append(f"{name}: @table names its tags once, not {len(stated)} times")
+        return ()
+    part, equals, value = stated[0].partition("=")
+    if part != TABLE_TAGS or not equals:
+        mapper.problems.append(
+            f"{name}: @table {stated[0]}: a @table's metadata is tags=a,b,c, the tags of its table"
+        )
+        return ()
+    found = value.split(",")
+    if any(not t for t in found):
+        mapper.problems.append(f"{name}: @table {stated[0]}: a tag is named, never empty")
+        return ()
+    if len(set(found)) != len(found):
+        mapper.problems.append(f"{name}: @table {stated[0]}: each tag is named once")
+        return ()
+    return tuple(found)
 
 
 def _key(mapper: _Mapper, name: str, keyed: list[str], row: Shape) -> tuple[str, ...]:
@@ -992,7 +1029,8 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                 problems.append(f"{name}: unknown tag @{argued['tag']}")
         # REQ-2249: a @change carries its arguments on its tag lines, which Python's, Go's and
         # Rust's readers list under tag_arguments alone.
-        stated = {t["tag"] for t in entry.get("tag_arguments", []) if t["tag"] == CHANGE}
+        # REQ-1375: a @table's metadata (``@table tags=a,b,c``) is carried there too.
+        stated = {t["tag"] for t in entry.get("tag_arguments", []) if t["tag"] in (CHANGE, TABLE)}
         kinds = sorted(PROVISA_TAGS.intersection(tags) | stated)
         if not kinds:
             continue  # untagged: ignored
@@ -1081,6 +1119,7 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                 continue
             row = _rows(mapper, name, element)
             loader, batch = _loader(mapper, name, entry, takes)
+            table_tags = _table_tags(mapper, name, entry)
             exports.append(
                 Export(
                     name,
@@ -1093,6 +1132,7 @@ def read_manifest(raw: dict, rules: Rules = NODE_RULES) -> Manifest:
                     takes=takes,
                     handler=handler,
                     key=_key(mapper, name, keyed, row),
+                    tags=table_tags,
                 )
             )
         elif kind == COLUMNS:

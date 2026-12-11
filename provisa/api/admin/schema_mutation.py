@@ -42,7 +42,7 @@ from provisa.api.admin.odata_source_admin import (
 )
 from provisa.api.admin.sap_source_admin import SapServicesInput, SapServiceType
 import strawberry
-from sqlalchemy import select, update
+from sqlalchemy import select
 from strawberry.types.info import Info as StrawberryInfo
 
 from provisa.core.schema_org import (
@@ -63,6 +63,7 @@ from provisa.compiler.sql_types import key_list
 from provisa.core.paging import stored_paging
 from provisa.security.sensitive import SENSITIVE_DATA
 from provisa.core.repositories import glossary as glossary_repo, rls as rls_repo
+from provisa.core.repositories import source as source_repo, table as table_repo
 from provisa.api.admin.capabilities import require_capability, require_right_in_domains
 from provisa.security.rights import ALL_DOMAINS
 from provisa.api.admin._retired_objects import restore as restore_retired
@@ -76,6 +77,7 @@ from provisa.api.admin.types import (
     ColumnAliasType,
     CompileQueryInput,
     CompileQueryResult,
+    ComputedColumnInput,
     DataProductInput,
     DomainInput,
     DqDryRunCheckType,
@@ -385,13 +387,29 @@ async def _relationship_beyond_reads(
                     code=f"schema.relationship_unknown_{end}",
                     params={"table": name},
                 )
-            if not set(key_list(columns)) <= served:
+            # REQ-1986: a parameter column is given, not read, and carries no grant of its own
+            # (provisa.compiler.schema_gen): a role served the table's rows may join on it.
+            if not set(key_list(columns)) <= served | await _parameter_columns(conn, row["id"]):
                 return MutationResult(
                     success=False,
                     message="a relationship joins only on columns the acting role can read",
                     code="schema.relationship_column_beyond_reads",
                 )
     return None
+
+
+async def _parameter_columns(conn: Any, table_id: int) -> set[str]:
+    """The parameter columns (REQ-1986, ``native_filter_type`` set) of table ``table_id``."""
+    from sqlalchemy import select
+
+    from provisa.core.schema_org import table_columns
+
+    rows = await conn.execute_core(
+        select(table_columns.c.column_name).where(
+            table_columns.c.table_id == table_id, table_columns.c.native_filter_type.is_not(None)
+        )
+    )
+    return {str(r.column_name) for r in rows.fetchall()}
 
 
 async def _relationship_tables(
@@ -613,6 +631,15 @@ def _owner_refusal(refused: Any, kind: str, object_id: str) -> MutationResult:
         params[refused.kind.holder] = refused.principal
     elif isinstance(refused, OwnerRoleRefused):
         params["role"] = refused.role_id
+    return MutationResult(success=False, message=str(refused), code=refused.code, params=params)
+
+
+def _metric_edit_refusal(refused: Any) -> MutationResult:
+    """An edit or retirement of a metric refused by name, nothing written: the caller is neither
+    an org admin nor one of its owners (REQ-2342, ``entitlements.owners.MetricEditRefused``)."""
+    params = {"metric": refused.name}
+    if refused.user_id is not None:
+        params["user"] = refused.user_id
     return MutationResult(success=False, message=str(refused), code=refused.code, params=params)
 
 
@@ -1287,7 +1314,16 @@ async def _save_metric(
         metric_domains,
         require_domains,
     )
+    from provisa.entitlements.owners import (
+        MetricEditRefused,
+        OwnerChangeRefused,
+        OwnerRefused,
+        require_may_edit_metric,
+        save_metric_owners,
+    )
 
+    changer = _changer(info)
+    owners_changed: set[str] = set()
     pool = await _get_pool()
     try:
         async with pool.acquire() as conn:
@@ -1312,12 +1348,35 @@ async def _save_metric(
                     code="schema.metric_not_found",
                     params={"metric": input.name},
                 )
-            require_domains(info, reads | (replaced or set()))
-            if named is None and not creating:
+            # REQ-2342: an org admin edits any metric; anyone else needs the edit right in every
+            # domain it reads and, to change one that exists, to be one of its owners: ownership
+            # adds to the domain right, never bypasses it.
+            if not (changer.org_admin and not creating):
+                require_domains(info, reads | (replaced or set()))
+            if not creating:
+                await require_may_edit_metric(cast("Connection", conn), input.name, changer)
                 stored = await metric_repo.get(cast("Connection", conn), input.name)
                 assert stored is not None  # replaced is not None: the metric exists
-                model = model.model_copy(update={"visible_to": list(stored["visible_to"])})
-            await metric_repo.upsert(cast("Connection", conn), model)
+                # REQ-1320: from_fact is server-owned -- only a fact's registration sets it, and
+                # MetricInput carries no such field -- so an update explicitly keeps the stored
+                # marker; a create is hand-authored, from_fact None.
+                kept: dict = {"from_fact": stored["from_fact"]}
+                if named is None:
+                    kept["visible_to"] = list(stored["visible_to"])
+                model = model.model_copy(update=kept)
+            async with cast("Connection", conn).transaction():
+                await metric_repo.upsert(cast("Connection", conn), model)
+                # REQ-2342: the Owner field names people; saving writes or ends their
+                # metric_owner rows naming it. Only an org admin or a current owner changes it.
+                owners_changed = await save_metric_owners(
+                    cast("Connection", conn),
+                    input.name,
+                    input.owners,
+                    changer=changer,
+                    set_by=changer.user_id,
+                )
+            if owners_changed:
+                await _reload_owner_rows(cast("Connection", conn), owners_changed)
             # REQ-1318: every registered view whose view_metrics spec references this
             # metric regenerates its stored view_sql against the UPDATED definition.
             # Free-hand view_sql born from inline metric() calls carries no stored
@@ -1325,6 +1384,10 @@ async def _save_metric(
             from provisa.api.admin._metric_views import regenerate_metric_views
 
             regenerated = await regenerate_metric_views(cast("Connection", conn), input.name)
+    except MetricEditRefused as refused:  # REQ-2342
+        return _metric_edit_refusal(refused)
+    except (OwnerRefused, OwnerChangeRefused) as refused:  # REQ-2342
+        return _owner_refusal(refused, "metric", input.name)
     except RetiredNameTaken as taken:  # REQ-2248
         return retired_name_result(taken)
     except ValueError as e:  # REQ-1317/1318: invalid expression / spec no longer compiles
@@ -1371,13 +1434,24 @@ def _relation_kind_problem(input: RelationshipInput) -> "MutationResult | None":
     if input.relation_kind is None:
         return None
     try:
-        RelationKind(input.relation_kind)
+        kind = RelationKind(input.relation_kind)
     except ValueError:
         return MutationResult(
             success=False,
             message=f"Invalid relationship kind: {input.relation_kind!r}",
             code="schema.invalid_relation_kind",
             params={"kind": input.relation_kind},
+        )
+    # REQ-2371 (amended 2026-12-03): a one-to-one has no one side to be the parent. The
+    # cardinality was checked first (_cardinality_problem).
+    from provisa.core.models import HierarchyRefused, hierarchy_refused
+
+    if hierarchy_refused(kind, input.cardinality):
+        return MutationResult(
+            success=False,
+            message=str(HierarchyRefused(input.id)),
+            code="schema.hierarchical_one_to_one",
+            params={"relationship": input.id},
         )
     return None
 
@@ -1619,15 +1693,17 @@ async def save_relationship(
                     ],
                     update_columns=["status", "confidence", "reasoning"],
                 )
-        from provisa.core.models import RelationKind
+        from provisa.core.models import EDGE_KINDS, RelationKind
 
         kind_after = await _relationship_kind(_conn, input.id)
+        # REQ-2371 (amended 2026-12-03): hierarchical and related relationships are entity edges
+        # under their own names, so a changed alias of one re-derives them too.
         rederive = (
             kind_after != kind_before
             or (
                 kind_after is not None
                 and kind_before is not None
-                and kind_after[0] == RelationKind.association.value
+                and RelationKind(kind_after[0]) in EDGE_KINDS
                 and kind_after[1] != kind_before[1]
             )
         ) and await _entities_grounded(_conn)
@@ -1884,6 +1960,7 @@ def _assignment_target_problem(model) -> "MutationResult | None":  # REQ-1377
         "rls_rule": model.rls_rule_id,  # REQ-2208
         "role": model.role_id,
         "metric": model.metric_name,
+        "domain": model.domain_id,  # REQ-1375 (amended 2026-12-08)
     }
     if model.object_type not in TAG_OBJECT_TYPES:
         return MutationResult(
@@ -1912,6 +1989,8 @@ _CURATING_RIGHT = {
     "section": "glossary_rw",
     "rls_rule": "masking_config",
     "role": "user_management",
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a domain's editor tags it.
+    "domain": "org_settings",
 }
 
 
@@ -1973,6 +2052,9 @@ async def _require_tag_assignment_right(  # REQ-1943, REQ-1944
         return
     if object_type == "role":
         require_capability(info, "user_management")
+        return
+    if object_type == "domain":  # REQ-1375 (amended 2026-12-08): the domain's editor
+        require_capability(info, "org_settings")
         return
     if object_type == "term":  # REQ-2145: what the term's columns are hidden by
         from provisa.core.repositories import glossary as glossary_repo
@@ -2041,6 +2123,7 @@ def _assignment_model(input: TagAssignmentInput) -> Any:
         rls_rule_id=input.rls_rule_id,
         role_id=input.role_id,
         metric_name=input.metric_name,
+        domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
     )
 
 
@@ -2485,6 +2568,8 @@ async def _store_with_citations(  # REQ-2208
                 await tag_repo.replace_assignment_citations(conn, model, places, _caller_id(info))
     except _AssignRefused as stopped:
         return stopped.result
+    except tag_repo.TechnicalBuiltIn as exc:  # REQ-1375 (amended 2026-12-08)
+        return MutationResult(success=False, message=str(exc), code=exc.code, params=exc.params)
     except library.LibraryRefused as exc:
         return MutationResult(
             success=False,
@@ -2538,6 +2623,7 @@ async def _refresh_config_tags() -> None:  # REQ-1373/1377
             rls_rule=r["rls_rule"],
             role_id=r["role_id"],
             metric_name=r["metric_name"],
+            domain_id=r["domain_id"],  # REQ-1375 (amended 2026-12-08)
             reason=r["reason"],
             expires_on=r["expires_on"],
         )
@@ -2787,6 +2873,32 @@ async def _refuse_over_source_limit(source_id: str) -> MutationResult | None:  #
     )
 
 
+def _control_plane_source_refusal(input: SourceInput) -> MutationResult | None:  # REQ-2387
+    """The refusal of a PostgreSQL source that is the control plane's own database reached with
+    its login, or None. Called inside the org's vault, where the form's references resolve."""
+    if input.type != "postgresql":
+        return None
+    from provisa.core.config_loader import control_plane_login, control_plane_source_refusal
+
+    refusal = control_plane_source_refusal(
+        control_plane_login(),
+        input.id,
+        input.type,
+        input.host,
+        input.port,
+        input.database,
+        input.username,
+    )
+    if refusal is None:
+        return None
+    return MutationResult(
+        success=False,
+        message=f"Source {input.id!r}: {refusal}",
+        code="schema.source_is_control_plane",
+        params={"source": input.id},
+    )
+
+
 def _refuse_soda_on_hosted_plane(source_type: str) -> MutationResult | None:  # REQ-1725
     """Refuse a ``soda`` source on the operator-hosted plane, or None elsewhere.
 
@@ -2966,6 +3078,25 @@ async def _publish_new_source(
     return said
 
 
+async def _publish_and_index(
+    info: StrawberryInfo, input: SourceInput, pool
+) -> MutationResult | None:  # REQ-464, REQ-2267
+    """Publish a source just created (:func:`_publish_new_source`), then start its catalog index.
+
+    The index walks the source as that build published it: a code source's tables are its code's
+    ``@table`` functions, read through the registry the build names it in. Walked before the
+    build, the registry of the previous schema version had no such source, the walk fell to the
+    engine's attach, and the attach of a dev-mode code source the build had not named raised
+    (``CodeHost.dev_source``). A draft table that raised leaves the source rebuilt for, so it is
+    indexed then too."""
+    from provisa.api.app import state
+
+    try:
+        return await _publish_new_source(info, input)
+    finally:
+        _fire_catalog_indexing(state, pool, input)
+
+
 def _column_alias(column: str) -> str | None:  # REQ-194
     """The alias the Register Table form gives a new table's column by default: its snake-case
     name (naming.ts toSnakeCase), or None where the column is already named so."""
@@ -3140,7 +3271,6 @@ async def _set_table_withdrawn(
     declares regions, by the caller's data_residency grant -- withdrawing needs the region the
     table is in covered, putting back the region named. So a move between regions passes through
     withdrawn, by a holder for each region; nothing is held or read anywhere in between."""
-    from sqlalchemy import update as _update
 
     from provisa.api.admin.code_resolver import held_by_set
     from provisa.core import model_change, model_uri
@@ -3211,11 +3341,7 @@ async def _set_table_withdrawn(
                     await region_repo.set_table_region(conn, table_id, region)
                 except ValueError as refused_region:
                     return _region_refused(refused_region, {"table": table_id, "region": region})
-            await conn.execute_core(
-                _update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(withdrawn=withdrawn)
-            )
+            await table_repo.update_values(conn, table_id, {"withdrawn": withdrawn})
     await _rebuild_schemas()
     if not withdrawn and row.materialize:
         # Put back: a materialized view is built now, as a newly saved one is.
@@ -3698,6 +3824,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 _egress_refusal = sandbox_destination_refusal(input)
                 if _egress_refusal is not None:
                     return _egress_refusal
+                # REQ-2387: before the connection that validates it is opened as that login.
+                _cp_refusal = _control_plane_source_refusal(input)
+                if _cp_refusal is not None:
+                    return _cp_refusal
                 await _add_source_pool(state, input)
         except Exception as _conn_err:
             logging.getLogger(__name__).exception(
@@ -3737,8 +3867,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _join_refusal = await join_connector(input.id, input.type, _mapping)  # REQ-2221
         if _join_refusal is not None:
             return _join_refusal
+        # A source created here is given no address of its own: SourceInput carries none (a
+        # configuration's is on its row, written into its code at its first build).
         _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-            input.id, input.type, _mapping, input.path
+            input.id, input.type, _mapping, input.path, base_url=None
         )
         if _code_refusal is not None:
             return _code_refusal
@@ -3849,14 +3981,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             start_when_saved(model)
         await _analyze_source_on_engine(state, pool, model, input)
 
-        _fire_catalog_indexing(state, pool, input)
-
         if input.type == "servicenow":  # REQ-1954: its APIs' OpenAPI source, kept beside it
             from provisa.api.admin._servicenow_companion import sync_companion
 
             async with pool.acquire() as _companion_conn:
                 await sync_companion(cast("Connection", _companion_conn), input.id)
-        said = await _publish_new_source(info, input)
+        said = await _publish_and_index(info, input, pool)
 
         if input.type == "data_profiler":  # REQ-1934: its schedule fires on the org's scheduler
             from provisa.api.admin.schema_mutation_ops import reschedule_org_triggers
@@ -4148,7 +4278,12 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             if _fixed_refusal is not None:
                 return _fixed_refusal
             _code_refusal = await record_code(  # REQ-1984, REQ-1993, REQ-2267
-                input.id, input.type, _stored_mapping, input.path
+                # REQ-1919: the form keeps the stored address (KEPT_ON_FORM_EDIT).
+                input.id,
+                input.type,
+                _stored_mapping,
+                input.path,
+                base_url=existing["base_url"],
             )
             if _code_refusal is not None:
                 return _code_refusal
@@ -4193,12 +4328,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     input.allowed_domains,
                     empty_is_all=True,
                 )
+            from provisa.core.secrets_store import bound_to_request_org
+
+            async with bound_to_request_org():  # REQ-1695: the form's references resolve here
+                _cp_refusal = _control_plane_source_refusal(input)  # REQ-2387
+            if _cp_refusal is not None:
+                return _cp_refusal
             await source_repo.upsert(_conn, model)
             if input.allowed_domains is not None:
-                await conn.execute_core(
-                    update(sources)
-                    .where(sources.c.id == input.id)
-                    .values(allowed_domains=input.allowed_domains)
+                await source_repo.update_values(
+                    conn, input.id, {"allowed_domains": input.allowed_domains}
                 )
 
         if input.type == "quickbooks":
@@ -4837,6 +4976,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
             reason=(input.reason or "").strip() or None,
             expires_on=(input.expires_on or "").strip() or None,
             why=input.why,  # REQ-2094
@@ -4958,6 +5098,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             rls_rule_id=input.rls_rule_id,  # REQ-2208
             role_id=input.role_id,
             metric_name=input.metric_name,
+            domain_id=input.domain_id,  # REQ-1375 (amended 2026-12-08)
         )
         problem = _assignment_target_problem(model)
         if problem is not None:
@@ -5012,9 +5153,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             "term": through["term"],
                         },
                     )
-            removed = await tag_repo.unassign(
-                cast("Connection", conn), input.tag_id, model.object_key(), model.object_type
-            )
+            try:
+                removed = await tag_repo.unassign(
+                    cast("Connection", conn), input.tag_id, model.object_key(), model.object_type
+                )
+            except tag_repo.TechnicalBuiltIn as exc:  # REQ-1375 (amended 2026-12-08)
+                return MutationResult(
+                    success=False, message=str(exc), code=exc.code, params=exc.params
+                )
         if not removed:
             return MutationResult(
                 success=False,
@@ -5188,6 +5334,16 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         if _no_domain is not None:
             return _no_domain
         require_capability(info, "table_registration", domain_id=input.domain_id)
+        from provisa.api.admin import _function_table as ft
+        from provisa.api.app import state as _state
+
+        # REQ-1986 (ONE FIELD): an operation's table that requires a parameter is registered as
+        # the operation's read, under the table's name; the table is the one derived from it.
+        operation = await ft.parameterized_operation(
+            _state, input.source_id, input.schema_name, input.table_name
+        )
+        if operation is not None:
+            return await ft.register_with_function(info, input, operation)
         return await _ops.register_table(info, input)
 
     @strawberry.mutation
@@ -5283,13 +5439,22 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         # REQ-1327 (amended 2026-11-14, item 2): authoring a metric asks create_view.
         require_capability(info, "create_view")
         from provisa.api.admin.domain_guard import metric_domains, require_domains
+        from provisa.entitlements.owners import MetricEditRefused, require_may_edit_metric
 
+        changer = _changer(info)
         pool = await _get_pool()
         async with pool.acquire() as conn:
             # REQ-1531: a metric is an object of every domain its expression reads from.
             domains = await metric_domains(cast("Connection", conn), name)
             if domains is not None:
-                require_domains(info, domains)
+                # REQ-2342: an org admin retires any metric; anyone else needs the edit right in
+                # every domain it reads and to be one of its owners.
+                if not changer.org_admin:
+                    require_domains(info, domains)
+                try:
+                    await require_may_edit_metric(cast("Connection", conn), name, changer)
+                except MetricEditRefused as refused:
+                    return _metric_edit_refusal(refused)
             try:
                 deleted = await metric_repo.delete(cast("Connection", conn), name)
             except metric_repo.MetricDeleteRefused as refused:
@@ -5360,6 +5525,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         _held = held_by_set(_stored, "table", input.table_name)  # REQ-2249
         if _held is not None:
             return _held
+        if _stored is not None and input.computed_columns is strawberry.UNSET:
+            # REQ-2378: an update that leaves the computed columns out keeps the stored ones,
+            # checked again against the columns it saves.
+            input.computed_columns = [
+                ComputedColumnInput(name=c["name"], expression=c["expression"])
+                for c in _stored["computed_columns"]
+            ]
         # REQ-957/964: reject a non-deterministic / unsafe preprocess hook at registration.
         from provisa.mv.preprocess import validate_preprocess
 
@@ -5379,7 +5551,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
         window_err = _parsed_off_peak(input.off_peak_window or None, input.off_peak_tz or "UTC")
         if window_err is not None:
             return window_err
-        model = _table_model_from_input(input, columns, input.alias)
+        try:
+            model = _table_model_from_input(input, columns, input.alias)
+        except ValueError as _map_err:  # REQ-1318, REQ-2378: a refused view spec or computed column
+            return MutationResult(success=False, message=str(_map_err))
         try:
             async with pool.acquire() as conn:
                 _conn = cast("Connection", conn)
@@ -5625,9 +5800,15 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             model = model.model_copy(update={"root_fields": _carried_root_fields})
                         from provisa.api.admin._declared_keys import registration_keys
 
-                        # REQ-2170: the keys its source declares are recorded with the input's.
+                        from provisa.api.admin._query_api_registration import registration_manifest
+
+                        # REQ-2170: the keys its source declares are recorded with the input's; REQ-1375
+                        # (amended 2026-12-09): a code table's tags with the code it was checked against.
                         table_id = await table_repo.upsert(
-                            _conn, model, declared=await registration_keys(model)
+                            _conn,
+                            model,
+                            declared=await registration_keys(model),
+                            manifest=await registration_manifest(_conn, model),
                         )
                         if _moved_from is not None and table_id is not None:
                             from provisa.api.admin.domain_guard import (
@@ -5785,13 +5966,13 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     if _oa_err is not None:
                         raise TableSaveRefused(_oa_err)
                     if table_id is not None:
-                        await _conn.execute_core(
-                            update(registered_tables)
-                            .where(registered_tables.c.id == table_id)
-                            .values(
-                                enable_aggregates=input.enable_aggregates,
-                                enable_group_by=input.enable_group_by,
-                            )
+                        await table_repo.update_values(
+                            _conn,
+                            table_id,
+                            {
+                                "enable_aggregates": input.enable_aggregates,
+                                "enable_group_by": input.enable_group_by,
+                            },
                         )
                     # REQ-020: a column change may invalidate a relationship's join field — flag
                     # any relationship whose join column on this table is no longer present.
@@ -6853,12 +7034,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 )
                 if _ttl_refusal is not None:
                     return _ttl_refusal
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(cache_enabled=cache_enabled, cache_ttl=cache_ttl)
+            changed = await source_repo.update_values(
+                conn, source_id, {"cache_enabled": cache_enabled, "cache_ttl": cache_ttl}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -6943,12 +7122,8 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                             code="dq.scan_interval_required",
                             params={"table": _t_row.table_name},
                         )
-            result = await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(cache_ttl=cache_ttl)
-            )
-            if (result.rowcount or 0) == 0:
+            changed = await table_repo.update_values(conn, table_id, {"cache_ttl": cache_ttl})
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Table {table_id} not found",
@@ -6980,12 +7155,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             refusal = await role_ttl_refusal(conn, role_ttl)
             if refusal is not None:
                 return refusal
-            result = await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(role_ttl={e.role: e.ttl for e in role_ttl})
+            changed = await table_repo.update_values(
+                conn, table_id, {"role_ttl": {e.role: e.ttl for e in role_ttl}}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Table {table_id} not found",
@@ -7070,9 +7243,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _refusal is not None:
                 return _refusal
-            await conn.execute_core(
-                update(sources).where(sources.c.id == source_id).values(replicate=replicate)
-            )
+            await source_repo.update_values(conn, source_id, {"replicate": replicate})
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
         # the next read routes under the new setting instead of a cached decision.
         await _rebuild_schemas()
@@ -7135,11 +7306,7 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _refusal is not None:
                 return _refusal
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(replicate=replicate)
-            )
+            await table_repo.update_values(conn, table_id, {"replicate": replicate})
         # A saved value must route: the floored tables and the replica routes are published by
         # the schema build.
         await _rebuild_schemas()
@@ -7340,14 +7507,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
             if _contradicted is not None:
                 return _contradicted
-            await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(
-                    load_protected=load_protected,
-                    off_peak_window=off_peak_window,
-                    off_peak_tz=off_peak_tz,
-                )
+            await source_repo.update_values(
+                conn,
+                source_id,
+                {
+                    "load_protected": load_protected,
+                    "off_peak_window": off_peak_window,
+                    "off_peak_tz": off_peak_tz,
+                },
             )
         # The operator floor routing reads (REQ-030) is keyed on the schema generation; bump it so
         # the next read routes under the new setting instead of a cached decision.
@@ -7449,14 +7616,14 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                     code="schema.replicate_contradicts_load_protected",
                     params={"table": str(table_id)},
                 )
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(
-                    load_protected=load_protected,
-                    off_peak_window=off_peak_window,
-                    off_peak_tz=off_peak_tz,
-                )
+            await table_repo.update_values(
+                conn,
+                table_id,
+                {
+                    "load_protected": load_protected,
+                    "off_peak_window": off_peak_window,
+                    "off_peak_tz": off_peak_tz,
+                },
             )
         # A saved value must route: the floored tables and the replica routes are published by
         # the schema build.
@@ -7519,12 +7686,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
 
         pool = await _get_pool()
         async with pool.acquire() as conn:
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(gql_naming_convention=stored_convention(gql_naming_convention))
+            changed = await source_repo.update_values(
+                conn, source_id, {"gql_naming_convention": stored_convention(gql_naming_convention)}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -7561,12 +7726,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
                 require_reach_of_added_domains(
                     info, held["allowed_domains"] or [], allowed_domains, empty_is_all=True
                 )
-            result = await conn.execute_core(
-                update(sources)
-                .where(sources.c.id == source_id)
-                .values(allowed_domains=allowed_domains)
+            changed = await source_repo.update_values(
+                conn, source_id, {"allowed_domains": allowed_domains}
             )
-            if (result.rowcount or 0) == 0:
+            if changed == 0:
                 return MutationResult(
                     success=False,
                     message=f"Source {source_id!r} not found",
@@ -7791,10 +7954,10 @@ class Mutation:  # REQ-012, REQ-013, REQ-016, REQ-042
             )
         pool = await _get_pool()
         async with pool.acquire() as conn:
-            await conn.execute_core(
-                update(registered_tables)
-                .where(registered_tables.c.id == table_id)
-                .values(mv_refresh_interval=refresh_interval, mv_allowed_lateness=allowed_lateness)
+            await table_repo.update_values(
+                conn,
+                table_id,
+                {"mv_refresh_interval": refresh_interval, "mv_allowed_lateness": allowed_lateness},
             )
         mv.refresh_interval = refresh_interval
         mv.allowed_lateness = allowed_lateness

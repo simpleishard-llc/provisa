@@ -27,6 +27,7 @@ A token ends with its call, and a process that dies mid-call leaves one that the
 from __future__ import annotations
 
 import datetime
+import functools
 import hashlib
 import secrets
 from collections.abc import Generator
@@ -41,6 +42,7 @@ from sqlalchemy import delete, insert, select
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
 from provisa.core.schema_admin import minted_call_tokens
+from provisa.pgwire.client_statement import ClientStatement
 
 TOKEN_PREFIX = "provisa_call_"
 _TOKEN_BYTES = 32
@@ -194,6 +196,8 @@ def _table_key(table: exp.Table) -> tuple[str, ...]:
 def _reference(ref: str) -> exp.Table:
     """``ref`` parsed as a table name and nothing more: no alias, no join, no function."""
     try:
+        # REQ-913: client-statement -- a call's table argument is a name its caller gives, not a
+        # statement any stage wrote: read where the call takes it (its key kept, table_key)
         table = sqlglot.parse_one(ref, into=exp.Table, dialect="postgres")
     except sqlglot.errors.SqlglotError as exc:
         raise CallTokenRefused(f"{ref!r} is not a table reference") from exc
@@ -203,8 +207,10 @@ def _reference(ref: str) -> exp.Table:
     return table
 
 
+@functools.lru_cache(maxsize=4096)
 def table_key(ref: str) -> tuple[str, ...]:
-    """A table reference as a call names it, as :func:`refuse_outside_call` compares names."""
+    """A table reference as a call names it, as :func:`refuse_outside_call` compares names. Kept
+    per reference: a minted session compares every statement it runs with its call's tables."""
     return _table_key(_reference(ref))
 
 
@@ -217,9 +223,41 @@ def read_statement(ref: str, columns: list[str]) -> str:
 
 
 def _refuse_session_statement(tree: exp.Expr) -> None:
-    text = tree.sql(dialect="postgres").lower()
-    if any(setting in text for setting in _PRINCIPAL_SETTINGS):
+    """Refuse a statement setting or resetting a principal setting: by the setting a SET names,
+    not by a value or another setting's name that says "role"."""
+    if any(name in _PRINCIPAL_SETTINGS for name in _settings_named(tree)):
         raise CallTokenRefused("a minted session cannot change the role its token is bound to")
+
+
+#: The words SET and RESET take before the setting: its scope.
+_SCOPE_WORDS = frozenset({"session", "local"})
+
+
+def _settings_named(tree: exp.Expr) -> list[str]:
+    """The settings a session statement sets or resets, lowercase (``role``, ``provisa.role``,
+    ``session authorization``); none for one that only reads (SHOW) or ends a transaction."""
+    if isinstance(tree, exp.Set):
+        named = []
+        for item in tree.expressions:
+            assignment = item.this if isinstance(item, exp.SetItem) else None
+            if isinstance(assignment, exp.EQ):
+                setting = assignment.this
+                parts = setting.parts if isinstance(setting, exp.Column) else [setting]
+                named.append(".".join(p.name for p in parts).lower())
+        return named
+    if not isinstance(tree, exp.Command) or tree.name.upper() not in ("SET", "RESET"):
+        return []
+    # REQ-913: client-utility SQLGlot reads SET ROLE, SET SESSION AUTHORIZATION and RESET only as
+    # a Command whose words follow the keyword; they are the client's statement, read once here.
+    said = tree.expression  # SET's words as a string, RESET's as a string literal
+    if said is None:
+        return []  # a bare RESET names no setting; PostgreSQL refuses its syntax
+    words = (said.name if isinstance(said, exp.Expr) else said).lower().split()
+    while words and words[0] in _SCOPE_WORDS and len(words) > 1:
+        words = words[1:]
+    if words[:1] == ["authorization"]:
+        return ["session authorization"]
+    return [words[0].strip('"')] if words else []
 
 
 def _cte_references(tree: exp.Expr) -> set[int]:
@@ -251,21 +289,26 @@ def _refuse_outside_tables(tree: exp.Expr, keys: set[tuple[str, ...]]) -> None:
             )
 
 
-def _parsed(sql: str) -> list[exp.Expr]:
-    try:
-        return [tree for tree in sqlglot.parse(sql, dialect="postgres") if tree is not None]
-    except sqlglot.errors.SqlglotError as exc:
-        raise CallTokenRefused("a minted session runs only statements it can read") from exc
+def _statements(statement: ClientStatement) -> list[exp.Expr]:
+    """Each statement ``statement`` holds, read on its tree, read where it arrived (REQ-913): never
+    parsed here. None for a text that holds none; refused for one that could not be read."""
+    error = statement.error()
+    if error is not None:
+        raise CallTokenRefused("a minted session runs only statements it can read") from error
+    tree = statement.tree()
+    if tree is None:
+        return []
+    return list(tree.expressions) if isinstance(tree, exp.Block) else [tree]
 
 
-def refuse_outside_call(sql: str, tables: tuple[str, ...], state: Any) -> None:
+def refuse_outside_call(statement: ClientStatement, tables: tuple[str, ...], state: Any) -> None:
     """Raise :class:`CallTokenRefused` for anything but a read of ``tables`` (and the catalog a
     driver reads), or a session statement. The AST decides; a statement that does not parse is
     refused, and no table the walk cannot place is let through."""
     from provisa.pgwire._pipeline import _calls_a_registered_command
 
     keys = {table_key(t) for t in tables}
-    for tree in _parsed(sql):
+    for tree in _statements(statement):
         if isinstance(tree, _SESSION_STATEMENTS):
             _refuse_session_statement(tree)
             continue
@@ -293,27 +336,27 @@ class CallScope:
         self._state = state
         self._checked: list[str] = []
 
-    def check(self, sql: str) -> None:
-        """Refuse ``sql`` unless the call is still live and the statement is within it."""
+    def check(self, statement: ClientStatement) -> None:
+        """Refuse ``statement`` unless the call is still live and the statement is within it."""
         from provisa.core.connection_loop import run_on_connection_loop
 
         if not run_on_connection_loop(self._store.live(self._token_hash), timeout=30):
             raise CallTokenRefused("the call this session was minted for has ended")
-        refuse_outside_call(sql, self.call.tables, self._state)
+        refuse_outside_call(statement, self.call.tables, self._state)
 
-    def check_all(self, statements: list[str]) -> None:
+    def check_all(self, statements: list[ClientStatement]) -> None:
         """Check a simple Query's statements before any of them runs: COPY and DO blocks are
         served on that path without passing :meth:`admit`, and the rest pass it once."""
-        for sql in statements:
-            self.check(sql)
-        self._checked = list(statements)
+        for statement in statements:
+            self.check(statement)
+        self._checked = [statement.text for statement in statements]
 
-    def admit(self, sql: str) -> None:
+    def admit(self, statement: ClientStatement) -> None:
         """What every statement of the connection passes, on either protocol."""
-        if sql in self._checked:
-            self._checked.remove(sql)
+        if statement.text in self._checked:
+            self._checked.remove(statement.text)
             return
-        self.check(sql)
+        self.check(statement)
 
     @contextmanager
     def bound(self) -> Generator[None, None, None]:

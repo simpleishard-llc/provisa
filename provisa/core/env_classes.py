@@ -75,6 +75,7 @@ CARRIED: frozenset[str] = frozenset(
         "glossary_terms",
         "judgment_bases",  # REQ-2094: the named bases judgments cite, as the glossary travels
         "glossary_term_refs",
+        "glossary_term_value_refs",  # REQ-2385: a term bound to one value of a column
         "glossary_term_edges",
         "glossary_term_experts",
         "glossary_term_statements",  # REQ-2237: what an imported ontology stated about a term
@@ -98,13 +99,11 @@ CARRIED: frozenset[str] = frozenset(
         # are bindings (IDENTITY_ONLY).
         "org_regions",
         # REQ-2281: an entity is a definition of the model, so it travels with its aliases, column
-        # rules, groundings, edge types and relationship edges, in foreign-key order.
+        # rules and groundings, in foreign-key order.
         "entities",
         "entity_aliases",
         "entity_column_rules",
         "entity_groundings",
-        "entity_edge_types",
-        "entity_relationship_edges",
     }
 )
 
@@ -289,6 +288,8 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "checker_latest_runs",
         # REQ-2158: its own members' latest declared-logical-type checks.
         "contract_type_checks",
+        # REQ-2371: its own relationships' latest scheduled kind checks.
+        "relationship_check_runs",
         # REQ-2147: its own scans for sensitive values inside text, and the hints they left.
         "profiler_sensitive_scans",
         "profiler_sensitive_hints",
@@ -305,7 +306,6 @@ NEVER_RUNTIME: frozenset[str] = frozenset(
         "entity_exclusions",
         "entity_edge_exclusions",
         "entity_text_edges",
-        "entity_relationship_edge_log",
         "text_entity_names",
     }
 )

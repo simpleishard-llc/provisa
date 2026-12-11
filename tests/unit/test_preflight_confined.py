@@ -45,6 +45,7 @@ from provisa.mv import hold_checks, preflight_services
 from provisa.mv.preflight import Decision, PreflightContractError, Verdict, run_preflight
 from provisa.mv.preflight_eval import evaluate_streams, make_rows_evaluator
 from provisa.security import sandbox_egress
+from tests.helpers import RendersTrees
 
 pytestmark = pytest.mark.unit
 
@@ -178,16 +179,15 @@ def _ctx(**fields) -> NodeContext:
     )
 
 
-class _Engine:
-    """An engine that streams ``batches`` for every input."""
+class _Engine(RendersTrees):
+    """An engine that streams ``batches`` for every input; its physical tree and rendering are
+    :class:`RendersTrees` (REQ-913)."""
 
     name = "test-engine"
+    dialect = "duckdb"
 
     def __init__(self, batches):
         self._batches = batches
-
-    def address_replicas(self, sql):
-        return sql
 
     def require(self, cap) -> None:
         assert cap is EngineCapability.ARROW_STREAM
@@ -774,7 +774,7 @@ if sys.platform == "darwin":
 
 
 def _host(monkeypatch, argv: list[str]) -> None:
-    """The sandbox answers with ``argv`` (given the socket's address last) as the host."""
+    """The sandbox answers with ``argv`` (given its connections' ``fd:N,...`` last) as the host."""
     monkeypatch.setattr(
         code_sandbox,
         "sandboxed",
@@ -815,9 +815,8 @@ async def test_a_launcher_that_refuses_to_confine_is_refused_with_what_it_said(
 _DIES_AT_ITS_FIRST_CALL = """
 import json, os, socket, struct, sys
 socks = []
-for _ in range(int(os.environ["PROVISA_HOST_CONNECTIONS"])):
-    sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    sock.connect(sys.argv[1])
+for fd in sys.argv[1].removeprefix("fd:").split(","):
+    sock = socket.socket(fileno=int(fd))
     hello = {"op": "hello", "protocol": 5, "code_hash": os.environ["PROVISA_CODE_HASH"],
              "exports": []}
     body = b"J" + json.dumps(hello).encode()

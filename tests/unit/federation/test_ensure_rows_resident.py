@@ -17,6 +17,8 @@ import types
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.compiler.pk_bounds import PkBound
 from provisa.core.models import Column, Source, Table
 from tests.role_state import RoleState
@@ -297,7 +299,7 @@ async def test_a_row_level_table_kept_in_another_region_is_never_fetched_into_th
     from provisa.core import process_region
     from provisa.federation.query_residency import ensure_rows_resident
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(
         {
             "regions": [
@@ -324,7 +326,7 @@ async def test_a_row_level_table_kept_in_another_region_is_never_fetched_into_th
         assert await ensure_rows_resident(state, [bound], reader_role=None) == []
         assert patched_registry.loader.calls == []
     finally:
-        process_region._region = was
+        restore_launch(was)
 
 
 _TWO_REGIONS = {
@@ -339,10 +341,10 @@ _TWO_REGIONS = {
 def node_in_us():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(_TWO_REGIONS, requested="us")
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 def _regional_table() -> types.SimpleNamespace:
@@ -442,14 +444,14 @@ def test_with_no_platform_regions_every_fetched_row_is_kept():
     from provisa.core import process_region
     from provisa.federation.region_rows import admit_rows
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(None, requested=None)
     try:
         state = _admin_ruled_state("unused", "home = current_setting('provisa.region')")
         batch = pa.Table.from_pylist([{"id": 1, "home": "eu"}])
         assert admit_rows(state, _regional_table(), batch) is batch
     finally:
-        process_region._region = was
+        restore_launch(was)
 
 
 @pytest.mark.asyncio
@@ -486,13 +488,19 @@ async def test_the_engine_fetch_carries_the_admission_predicate_in_its_own_diale
     class _Engine:
         dialect = "duckdb"
 
-        async def execute_engine(self, sql, *, authorization):
-            sent.append(sql)
+        def bound(self, physical, values, wrap=None):
+            from tests.bound_statements import physical_bound
+
+            return physical_bound(physical, values, self.dialect)
+
+        async def execute_engine(self, statement, *, authorization):
+            sent.append(statement.text)
             return types.SimpleNamespace(column_names=["id"], rows=[(2,)])
 
     loader = SourceRowLoader(_Engine())
     rows = await loader.load_keys(_source(), _table(), ["id"], [(1,), (2,)], admit="home = 'us'")
     assert rows == [{"id": 2}]
     assert sent == [
-        'SELECT * FROM "pg1"."public"."orders" WHERE ("id" IN (1, 2)) AND (home = \'us\')'
+        # REQ-913: the key match and the region's rule AND-ed as nodes, written once.
+        'SELECT * FROM "pg1"."public"."orders" WHERE "id" IN (1, 2) AND home = \'us\''
     ]

@@ -29,6 +29,7 @@ from pytest_bdd import given, scenarios, then, when
 from provisa.federation.runtime import EngineCapability, UnsupportedCapabilityError
 from provisa.mv.preflight import CONTINUE, Decision, Verdict
 from provisa.mv.preflight_eval import evaluate_streams
+from tests.helpers import RendersTrees
 
 scenarios("../features/REQ-1165-preflight-streaming.feature")
 
@@ -47,7 +48,9 @@ class _Ctx(SimpleNamespace):
         return Verdict(Decision.QUARANTINE, reason)
 
 
-class _DuckEngine:
+class _DuckEngine(RendersTrees):
+    """A real DuckDB engine; its physical tree and rendering are :class:`RendersTrees` (REQ-913)."""
+
     dialect = "duckdb"
 
     def __init__(self, con, caps=frozenset({EngineCapability.ARROW_STREAM})):
@@ -58,20 +61,19 @@ class _DuckEngine:
     # The engine it stands for names a catalog in its SQL (REQ-1730).
     engine = SimpleNamespace(catalog_qualified=True)
 
-    def engine_physical(self, sql):
-        return self.address_replicas(sql)
+    def engine_physical(self, tree):
+        return tree
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
-
-    async def execute_engine(self, sql, *a, **k):
+    async def execute_engine(self, statement, *a, **k):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         cur = self.con.execute(sql)
         cols = [d[0] for d in cur.description] if cur.description else []
         return QueryResult(rows=[tuple(r) for r in cur.fetchall()], column_names=cols)
 
-    def execute_engine_stream(self, sql, *a, **k):
+    def execute_engine_stream(self, statement, *a, **k):
+        sql = self.ran(statement)
         self.stream_calls.append(sql)
         reader = self.con.execute(sql).to_arrow_reader(1)
         return reader.schema, reader

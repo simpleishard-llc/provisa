@@ -28,6 +28,7 @@ import ssl
 import pytest
 
 from provisa.executor.drivers.exasol import ExasolDriver
+from tests.bound_statements import authored
 
 _AMD64 = platform.machine() in ("x86_64", "amd64")
 
@@ -47,6 +48,11 @@ _PASSWORD = "exasol"  # image default (verified: exasol/docker-db, github.com/ex
 _SCHEMA = "PROVISA"
 _TABLE = "DIRECT_DRIVER_WIDGETS"
 _WIDGETS = [(1, "Widget A"), (2, "Widget B"), (3, "Widget C")]
+
+
+def _exa(sql: str):
+    """The test's own Exasol SQL, written from its tree for the driver (REQ-913)."""
+    return authored(sql, "exasol", ExasolDriver.bind_style)
 
 
 def _served_fingerprint(host: str, port: int) -> str:
@@ -71,15 +77,15 @@ async def test_exasol_direct_driver_ddl_dml_select() -> None:
     driver.configure({"tls_fingerprint": _served_fingerprint(_HOST, _PORT)})
     await driver.connect(host=_HOST, port=_PORT, database="", user=_USER, password=_PASSWORD)
     try:
-        await driver.execute(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}")
-        await driver.execute(f"OPEN SCHEMA {_SCHEMA}")
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
-        await driver.execute(f"CREATE TABLE {_TABLE} (ID INTEGER, NAME VARCHAR(64))")
+        await driver.execute(_exa(f"CREATE SCHEMA IF NOT EXISTS {_SCHEMA}"))
+        await driver.execute(_exa(f"OPEN SCHEMA {_SCHEMA}"))
+        await driver.execute(_exa(f"DROP TABLE IF EXISTS {_TABLE}"))
+        await driver.execute(_exa(f"CREATE TABLE {_TABLE} (ID INTEGER, NAME VARCHAR(64))"))
         values = ", ".join(f"({wid}, '{name}')" for wid, name in _WIDGETS)
-        await driver.execute(f"INSERT INTO {_TABLE} VALUES {values}")
-        result = await driver.execute(f"SELECT ID, NAME FROM {_TABLE} ORDER BY ID")
+        await driver.execute(_exa(f"INSERT INTO {_TABLE} VALUES {values}"))
+        result = await driver.execute(_exa(f"SELECT ID, NAME FROM {_TABLE} ORDER BY ID"))
         assert result.column_names == ["ID", "NAME"]
         assert result.rows == _WIDGETS
     finally:
-        await driver.execute(f"DROP TABLE IF EXISTS {_TABLE}")
+        await driver.execute(_exa(f"DROP TABLE IF EXISTS {_TABLE}"))
         await driver.close()

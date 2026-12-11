@@ -52,10 +52,10 @@ zu jeder Ausgabe.
 
 Zusätzliche Ringe an einem Knoten:
 
-- **Oranger Ring** — eine finale Ausgabespalte des Statements.
-- **Doppelter Rahmen** — die Relation der Spalte ist eine materialisierte View (MV/CTAS-Snapshot).
-- **Roter Ring** — Mitglied eines als Fehler klassifizierten Zyklus.
-- **Gelber Ring** — Mitglied eines als Feedback-Loop klassifizierten Zyklus.
+- **Oranger Ring.** Eine finale Ausgabespalte des Statements.
+- **Doppelter Rahmen.** Die Relation der Spalte ist eine materialisierte View (MV/CTAS-Snapshot).
+- **Roter Ring.** Mitglied eines als Fehler klassifizierten Zyklus.
+- **Gelber Ring.** Mitglied eines als Feedback-Loop klassifizierten Zyklus.
 
 ### Benannte Transforms an Kanten {: #named-transforms-on-edges }
 
@@ -99,8 +99,8 @@ Die Lineage-Engine erkennt jeden gerichteten Zyklus und **klassifiziert** ihn. E
 
 | Klassifikation | Randfarbe | Bedeutung |
 | --- | --- | --- |
-| `feedback` | Gelb | Der Zyklus durchquert einen materialisierten Knoten — ein legaler, zeitversetzter Feedback-Loop. Der MV-Snapshot ist die Versionsgrenze, die ihn wohldefiniert macht. |
-| `error` | Rot | Keine Materialisierungsgrenze im Loop — eine zirkuläre Definition ohne stabile Auswertungsreihenfolge. Vermutlich ein Designfehler. |
+| `feedback` | Gelb | Der Zyklus durchquert einen materialisierten Knoten, was ihn zu einem legalen, zeitversetzten Feedback-Loop macht. Der MV-Snapshot ist die Versionsgrenze, die ihn wohldefiniert macht. |
+| `error` | Rot | Keine Materialisierungsgrenze im Loop, also eine zirkuläre Definition ohne stabile Auswertungsreihenfolge. Vermutlich ein Designfehler. |
 
 Ein `feedback`-Zyklus ist ein gültiges Muster. Eine Anreicherungs-MV, die eine abgeleitete Spalte in ihre eigene Quellrelation zurückführt, funktioniert, solange ein Knoten der Schleife materialisiert ist, denn der Snapshot trennt die beiden Hälften zeitlich. Ein `error`-Zyklus braucht das Urteil eines Operators. Meist verweisen dann zwei Views aufeinander ohne Snapshot dazwischen.
 
@@ -180,8 +180,7 @@ Query-Parameter:
 | `direction` | `upstream` \| `downstream` \| `both` | `both` | Richtung, in der von `focus` aus traversiert wird |
 | `depth` | Ganzzahl | unbegrenzt | Maximale Hop-Distanz von `focus` |
 
-Die Antwort hat dieselbe Form wie der Statement-Graph, mit einem zusätzlichen Feld `cycles`
-:
+Die Antwort hat dieselbe Form wie der Statement-Graph, mit einem zusätzlichen Feld `cycles`:
 
 ```json
 {
@@ -223,12 +222,12 @@ Die Sicht liest die Aktualisierungsdatensätze in `"ops"."traces"` und antwortet
 
 ## Eine Sicht, wie sie stand und wie sie erfasst wurde {: #a-view-as-it-stood-and-as-it-was-recorded }
 
-Ein einfacher Lesevorgang liefert den aktuellen Stand. Zwei Argumente der Sicht, dort geschrieben, wo die Anweisung sie nennt, lesen ihre Vergangenheit:
+Eine Sicht, die die Spalten ihrer Quelle als `business_key`, `valid_time` und `recorded_time` abbildet, behält jede Version, die sie je hatte. Jede Aktualisierung hängt an, und keine Version wird überschrieben, auf keinem Speicher. Ein einfacher Lesevorgang liefert den aktuellen Stand. Zwei Argumente der Sicht, dort geschrieben, wo die Anweisung sie nennt, lesen ihre Vergangenheit:
 
 - `as_of` liest die Sicht zu einem Zeitpunkt oder über einen Zeitraum: `"reproduce"."view_exposure"(as_of => '2026-09-30T12:00:00')`.
 - `as_recorded` liest sie so, wie Provisa sie zu einem Zeitpunkt erfasst hatte. Später erfasste Versionen bleiben außen vor, sodass eine später erfasste Korrektur die Wiedergabe der Vergangenheit nicht ändert.
 
-Stand 30. September, erfasst am 1. Oktober, ergibt den ursprünglichen Wert; erfasst am 5. Oktober ergibt die Korrektur. Der Audit-Eintrag jeder Anweisung hält beide Zeitpunkte fest (`as_of`, `as_recorded`), sodass sich ein Bericht so reproduzieren lässt, wie er zuerst erstellt wurde. [Sichten mit Historie](configuration.md#views-with-history-time-travel) beschreibt die drei Deklarationen mit Beispielen und jede Oberfläche, die die beiden Werte annimmt.
+Stand 30. September, erfasst am 1. Oktober, ergibt den ursprünglichen Wert; erfasst am 5. Oktober ergibt die Korrektur. Der Audit-Eintrag jeder Anweisung hält die Zeitpunkte fest, zu denen sie gelesen hat (`as_of`, `as_recorded`), sodass sich ein Bericht so reproduzieren lässt, wie er zuerst erstellt wurde. [Sichten mit Historie](configuration.md#views-with-history-time-travel) beschreibt die drei Deklarationen mit Beispielen und jede Oberfläche, die die beiden Werte annimmt.
 
 ## Was eine Spaltenumbenennung oder -löschung beeinträchtigen würde {: #what-a-column-rename-or-drop-would-break }
 

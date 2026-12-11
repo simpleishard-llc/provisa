@@ -304,15 +304,26 @@ relationships:
 - alias: ABOUT_PET
   cardinality: many-to-one
   id: fact_pet_inquiries__pet_id
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: fact_pet_inquiries
   target_column: id
   target_table_id: dim_pet
+# dim_pet projects pets' key unchanged: each dim_pet row is the same pet as the pets row with its id
+# (REQ-2141), so the two tables grounding pet are joined as one entity and leave no identity gap.
+- alias: SAME_PET
+  cardinality: one-to-one
+  id: dim-pet-same-as-pets
+  relation_kind: identity
+  same_entity: true
+  source_column: id
+  source_table_id: dim_pet
+  target_column: id
+  target_table_id: pets
 - alias: DETAIL
   cardinality: many-to-one
   id: find-pets-by-status-to-get-pet-by-id
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pet_by_status
   target_column: _nf_petId
@@ -320,7 +331,7 @@ relationships:
 - alias: HAS_PETS
   cardinality: many-to-one
   id: inquiries-to-pets
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: inquiries
   target_column: id
@@ -328,7 +339,7 @@ relationships:
 - alias: SUBMITTED_BY
   cardinality: many-to-one
   id: inquiries-to-users
-  relation_kind: association
+  relation_kind: related
   source_column: user_id
   source_table_id: inquiries
   target_column: id
@@ -336,15 +347,16 @@ relationships:
 - alias: FOR_PET
   cardinality: many-to-one
   id: order-to-find-pets-by-status
-  relation_kind: association
+  relation_kind: related
   source_column: petId
   source_table_id: order_by_id
   target_column: id
   target_table_id: pet_by_status
+# pet_by_status.name references pets.name (REQ-2141): one pet name is listed by many status rows.
 - alias: LISTED_AS
-  cardinality: many-to-one
+  cardinality: one-to-many
   id: pets-to-find-pets-by-status
-  relation_kind: association
+  relation_kind: related
   source_column: name
   source_table_id: pets
   target_column: name
@@ -352,7 +364,7 @@ relationships:
 - alias: HAS_INQUIRY
   cardinality: one-to-many
   id: pets-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: pet_id
@@ -360,7 +372,7 @@ relationships:
 - alias: BREED_INFO
   cardinality: many-to-one
   id: pets-to-shelter-breed
-  relation_kind: association
+  relation_kind: related
   source_column: breed_name
   source_table_id: pets
   target_column: name
@@ -374,7 +386,7 @@ relationships:
   cardinality: many-to-one
   graphql_alias: breed
   id: shelter-assignments-to-breeds
-  relation_kind: association
+  relation_kind: related
   source_column: breed_name
   source_table_id: assignments
   target_column: name
@@ -382,7 +394,7 @@ relationships:
 - alias: ASSIGNMENT_EMPLOYEE
   cardinality: many-to-one
   id: shelter-assignments-to-employees
-  relation_kind: association
+  relation_kind: related
   source_column: employee_id
   source_table_id: assignments
   target_column: id
@@ -390,7 +402,7 @@ relationships:
 - alias: PETS_OF_BREED
   cardinality: one-to-many
   id: shelter-breed-to-pets
-  relation_kind: association
+  relation_kind: related
   source_column: name
   source_table_id: animal_breeds
   target_column: breed_name
@@ -398,14 +410,14 @@ relationships:
 - alias: SUBMITTED
   cardinality: one-to-many
   id: users-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: users
   target_column: user_id
   target_table_id: inquiries
 - cardinality: one-to-many
   id: pets-bonded-pair
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -418,7 +430,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-littermate
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -431,7 +443,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-shares-enclosure
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -445,7 +457,7 @@ relationships:
 - alias: TREATED_BY
   cardinality: one-to-many
   id: pets-treated-by-vets
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -456,7 +468,7 @@ relationships:
   via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -468,11 +480,22 @@ relationships:
 - alias: HAS_EVENT
   cardinality: one-to-many
   id: bench-orders-events
-  relation_kind: association
+  relation_kind: hierarchical
   source_table_id: orders
   source_column: order_id
   target_table_id: order_events
   target_column: order_id
+# The graph store's Order nodes are the RDB's orders: generate_neo4j.py writes them with the same
+# order_id (the cross-source join key), so the two tables grounding order are one entity (REQ-2141).
+- alias: SAME_ORDER
+  cardinality: one-to-one
+  id: bench-orders-same-as-order-node
+  relation_kind: identity
+  same_entity: true
+  source_column: order_id
+  source_table_id: orders
+  target_column: order_id
+  target_table_id: Order
 - alias: HAS_DOC
   cardinality: one-to-one
   id: bench-orders-docs
@@ -484,7 +507,7 @@ relationships:
 - alias: HAS_ITEM
   cardinality: one-to-many
   id: bench-orders-items
-  relation_kind: association
+  relation_kind: hierarchical
   source_table_id: orders
   source_column: order_id
   target_table_id: order_items
@@ -492,7 +515,7 @@ relationships:
 - alias: PLACED
   cardinality: one-to-many
   id: bench-placed
-  relation_kind: association
+  relation_kind: related
   source_table_id: Customer
   source_column: customer_id
   target_table_id: Order
@@ -504,7 +527,7 @@ relationships:
 - alias: CONTAINS
   cardinality: one-to-many
   id: bench-contains
-  relation_kind: association
+  relation_kind: related
   source_table_id: Order
   source_column: order_id
   target_table_id: Product
@@ -663,6 +686,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward
@@ -684,6 +708,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreed
 - alias: animal_breeds
   columns:
@@ -707,6 +732,7 @@ tables:
     - pet_analyst
   - description: Breed name, unique across the shelter's catalogue
     name: name
+    is_primary_key: true
     data_type: varchar
     visible_to:
     - data_steward
@@ -728,6 +754,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: animal breed
   table: animalBreeds
 - columns:
   - description: Breed the employee is assigned to care for
@@ -909,6 +936,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet dimension — entity projection of the pet inventory (star-schema demo)
   domain_id: pet-store
   materialize: true
@@ -965,6 +993,7 @@ tables:
     - pet_analyst
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -980,6 +1009,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employee
 - columns:
   - data_type: jsonb
@@ -1023,6 +1053,7 @@ tables:
     - pet_analyst
   - description: Identifier of the shelter employee
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1037,6 +1068,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: employee
   table: employees
 - columns:
   - description: Identifier of the inquiry
@@ -1108,6 +1140,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_status
 - alias: pet_by_tags
   columns:
@@ -1125,6 +1158,7 @@ tables:
     - pet_analyst
   - description: Pet identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1157,6 +1191,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: find_pets_by_tags
 - alias: inventory
   columns:
@@ -1187,6 +1222,7 @@ tables:
     - pet_analyst
   - description: Order identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1225,6 +1261,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: order
   table: get_order_by_id
 - alias: pet_by_id
   columns:
@@ -1274,6 +1311,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: pet
   table: get_pet_by_id
 - alias: user_by_name
   columns:
@@ -1290,6 +1328,7 @@ tables:
     - pet_analyst
   - description: User identifier assigned by the Petstore API
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1325,10 +1364,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: petstore-api
+  class_term: user
   table: get_user_by_name
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -1359,7 +1400,7 @@ tables:
     - pet_analyst
   - description: When the inquiry was submitted
     name: submitted_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
@@ -1376,6 +1417,7 @@ tables:
   schema: default
   profiler_source_id: demo-profiler
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -1413,6 +1455,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet inventory — managed by the inventory department
   domain_id: pet-store
   enable_aggregates: true
@@ -1467,6 +1510,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1494,6 +1538,7 @@ tables:
   schema: pet_store
   profiler_source_id: demo-profiler
   source_id: pet-store-sqlite
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -1535,6 +1580,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -1563,6 +1609,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-sqlite
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -1660,6 +1707,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1687,6 +1735,7 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: scheduleByEmployee
 - columns:
   - description: Day of the week the shift falls on
@@ -1704,6 +1753,7 @@ tables:
     - pet_analyst
   - description: Identifier of the schedule entry
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - data_steward
@@ -1731,11 +1781,12 @@ tables:
   domain_id: shelter
   schema: graphql
   source_id: graphql-demo
+  class_term: schedule
   table: schedules
 - columns:
   - description: When the customer record was created
     name: created_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
@@ -1765,10 +1816,12 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
 - source_id: bench-postgresql
   domain_id: perf-bench
   schema: public
+  class_term: order
   table: orders
   description: Sales dept OLTP orders (26 cols) — see generate_postgres.py
   enable_aggregates: true
@@ -1934,6 +1987,7 @@ tables:
 - source_id: bench-postgresql
   domain_id: perf-bench
   schema: public
+  class_term: order item
   table: order_items
   description: Sales dept OLTP order line items (16 cols) — see generate_postgres.py
   enable_aggregates: true
@@ -2039,6 +2093,7 @@ tables:
 - source_id: bench-clickhouse
   domain_id: perf-bench
   schema: default
+  class_term: order event
   table: order_events
   description: Sales dept analytics event fact table (22 cols) — see generate_clickhouse.py
   enable_aggregates: true
@@ -2182,6 +2237,7 @@ tables:
 - source_id: bench-mongodb
   domain_id: perf-bench
   schema: provisa_bench
+  class_term: order doc
   table: order_docs
   description: Sales dept case-file doc-store orders — top-level + flattened nested fields, see generate_mongo.py
   row_materialize: true
@@ -2255,6 +2311,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: order
   table: bench_order_node
   alias: Order
   description: One row per Order node
@@ -2367,6 +2424,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: customer
   table: bench_customer_node
   alias: Customer
   description: One row per Customer node
@@ -2441,6 +2499,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: product
   table: bench_product_node
   alias: Product
   description: One row per Product node
@@ -2508,6 +2567,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: bench placed edge
   table: bench_placed_edge
   description: One row per PLACED edge (which customer placed which order)
   row_materialize: true
@@ -2531,6 +2591,7 @@ tables:
 - source_id: bench-neo4j
   domain_id: perf-bench
   schema: neo4j
+  class_term: bench contains edge
   table: bench_contains_edge
   description: 'One row per CONTAINS edge (order, product pair), keyed by the edge''s own surrogate id
     (REQ-1865: the prior flat shape had no natural single-column key -- order_id repeats per item, product_id
@@ -2578,6 +2639,11 @@ tables:
     - pet_analyst
     - org_admin_unguarded
 tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
 - tag_id: pii
   object_type: column
   table_ref: graphql-demo.graphql.employee

@@ -25,6 +25,8 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
+from provisa.core.pg_data_type import pg_data_type
+
 #: A row rule: a predicate over one relation's columns, carried as an expression (REQ-913).
 Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __all__
 
@@ -32,7 +34,7 @@ Rule = exp.Expr  # pyright: ignore[reportPrivateImportUsage]  # sqlglot omits __
 def read_rule(text: str) -> Rule:  # REQ-913
     """A row rule as written -- by an administrator, a stored row, a config file -- read once,
     where it enters the pipeline; from there on it is carried as this expression."""
-    # REQ-913: the one text step a row rule takes, reading what someone else wrote.
+    # REQ-913: admin-rule -- the one text step a row rule takes, reading what its author wrote.
     return sqlglot.parse_one(text, read="postgres")
 
 
@@ -355,7 +357,7 @@ def cast_session_terms(pred: Rule, column_types: dict[str, str]) -> None:  # REQ
             col_type = column_types.get(col.name)
             if not col_type:
                 continue
-            term.replace(exp.Cast(this=term.copy(), to=exp.DataType.build(col_type)))
+            term.replace(exp.Cast(this=term.copy(), to=pg_data_type(col_type)))
     for node in list(pred.find_all(exp.In)):
         col = node.this
         if not isinstance(col, exp.Column):
@@ -365,19 +367,17 @@ def cast_session_terms(pred: Rule, column_types: dict[str, str]) -> None:  # REQ
             continue
         for term in list(node.expressions):
             if _is_session_term(term):
-                term.replace(exp.Cast(this=term.copy(), to=exp.DataType.build(col_type)))
+                term.replace(exp.Cast(this=term.copy(), to=pg_data_type(col_type)))
 
 
-def _inject_where(sql: str, rls_clause: str | Rule) -> str:
-    """AND ``rls_clause`` into a query's WHERE (AST): parse, attach the predicate to the outer
-    SELECT — sqlglot places it before ORDER BY/LIMIT and merges an existing WHERE — reserialize.
-    A clause given as text is a rule entering, read once (:func:`as_rule`)."""
-    # REQ-913: ``sql`` is the statement a previous stage handed on as text; the stages exchange
-    # SQL text, so this stage reads it once here.
-    tree = sqlglot.parse_one(sql, read="postgres")
+def _inject_where(tree: exp.Expr, rls_clause: str | Rule) -> exp.Expr:
+    """AND ``rls_clause`` into a query's WHERE, in place: the predicate attached to the outer
+    SELECT — sqlglot places it before ORDER BY/LIMIT and merges an existing WHERE. The statement
+    returned is ``tree``. A clause given as text is a rule entering, read once
+    (:func:`as_rule`)."""
     select = tree if isinstance(tree, exp.Select) else tree.find(exp.Select)
     if select is None:
         raise ValueError("_inject_where: query has no SELECT to attach the predicate to")
     # where() ANDs the clause in, parenthesising an OR (sqlglot wraps a connective it combines).
     select.where(as_rule(rls_clause), copy=False)
-    return tree.sql(dialect="postgres")
+    return tree

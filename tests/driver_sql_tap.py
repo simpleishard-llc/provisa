@@ -104,24 +104,26 @@ def install(path: str) -> None:
     real_engine = EngineRuntime.execute_engine
     real_engine_sync = EngineRuntime.execute_engine_sync
 
-    async def execute(self, source_id, sql, params=None):  # type: ignore[no-untyped-def]
-        _write("source", sql, source_id, params)
-        return await real_execute(self, source_id, sql, params)
+    # REQ-913: a source terminal takes a BoundStatement written for its driver; an engine
+    # terminal a physical tree or a BoundStatement. Each wrapper records the text and values the
+    # terminal runs and hands the real terminal that same statement, so nothing is rendered twice.
+    async def execute(self, source_id, statement):  # type: ignore[no-untyped-def]
+        _write("source", statement.text, source_id, statement.values)
+        return await real_execute(self, source_id, statement)
 
-    async def open_stream(self, source_id, sql, params=None):  # type: ignore[no-untyped-def]
-        _write("source", sql, source_id, params)
-        return await real_open_stream(self, source_id, sql, params)
+    async def open_stream(self, source_id, statement):  # type: ignore[no-untyped-def]
+        _write("source", statement.text, source_id, statement.values)
+        return await real_open_stream(self, source_id, statement)
 
-    def address_replicas(self, sql):
-        return sql  # this stand-in's tables are all read where the statement names them
+    async def execute_engine(self, statement, **kwargs):  # type: ignore[no-untyped-def]
+        bound = self._statement(statement)
+        _write("engine", bound.text, None, bound.values)
+        return await real_engine(self, bound, **kwargs)
 
-    async def execute_engine(self, sql, params=None, **kwargs):  # type: ignore[no-untyped-def]
-        _write("engine", sql, None, params)
-        return await real_engine(self, sql, params, **kwargs)
-
-    def execute_engine_sync(self, sql, params=None, **kwargs):  # type: ignore[no-untyped-def]
-        _write("engine", sql, None, params)
-        return real_engine_sync(self, sql, params, **kwargs)
+    def execute_engine_sync(self, statement, **kwargs):  # type: ignore[no-untyped-def]
+        bound = self._statement(statement)
+        _write("engine", bound.text, None, bound.values)
+        return real_engine_sync(self, bound, **kwargs)
 
     SourcePool.execute = execute  # type: ignore[method-assign]
     SourcePool.open_stream = open_stream  # type: ignore[method-assign]

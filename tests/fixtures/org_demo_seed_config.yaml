@@ -7,8 +7,9 @@ sources:
     host: ${env:PG_HOST}
     port: ${env:PG_PORT}
     database: provisa
-    username: provisa
-    password: ${env:PG_PASSWORD}
+    # REQ-2387: the source login (tests/source_login.py), never the control plane's own.
+    username: provisa_source
+    password: ${env:PROVISA_SOURCE_PG_PASSWORD}
 
 domains:
   - id: sales-analytics

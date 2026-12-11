@@ -25,8 +25,9 @@ import pytest
 
 from provisa.compiler import temp_tables
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.sql_validator import ValidationViolation, validate_sql
-from provisa.compiler.stage2 import apply_governance
+from provisa.compiler.sql_validator import ValidationViolation
+from tests.sql_text import validate_sql
+from tests.sql_text import apply_governance
 from provisa.compiler.temp_tables import TempSession, TempTable, action_of
 from provisa.executor.result import QueryResult
 from provisa.pgwire import temp_exec
@@ -200,7 +201,7 @@ async def test_the_table_is_read_by_the_alias_the_statement_gives_it(store):
 async def test_the_platforms_own_statements_carry_none_of_the_clients_words(store):
     await store.run("UPDATE t SET note = (SELECT max(email) FROM public.customers) WHERE id = 1")
     await store.run("DELETE FROM t WHERE id IN (SELECT id FROM public.customers)")
-    assert set(store.system) == {'SELECT count(*) FROM "t"'}
+    assert set(store.system) == {'SELECT COUNT(*) FROM "t"'}
 
 
 async def test_a_read_that_did_not_give_every_row_of_the_table_changes_nothing(store):

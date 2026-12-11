@@ -9,9 +9,11 @@
 // permission from the copyright holder.
 
 // REQ-2281 (amended 2026-12-01): a grounding's role choice -- the role, the key space it takes (an
-// identifier's kind, an attribute's name; a name takes none) and an attribute's survivorship rule --
-// as GroundingRolesFields edits it and the server takes it. Amended 2026-12-02: there is no
-// surrogate role, and an integer key column is never a grounding.
+// identifier's kind; a name and an alias take none) and an alias text column's separator (amended
+// 2026-12-03) -- as GroundingRolesFields edits it and the server takes it. Amended 2026-12-02:
+// there is no surrogate role, and an integer key column is a grounding only as an authoritative key
+// (amended 2026-12-03). Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): no grounding is an
+// attribute; an entity's attributes come from its term.
 
 import {
   GROUNDING_ROLES,
@@ -25,25 +27,75 @@ import {
 export const groundingKey = (g: { table_id: number; column_name: string }) =>
   `${g.table_id}.${g.column_name}`;
 
-/** The choice a grounding starts at: its confirmed role, or (``suggest``) the suggested one, if
- * any. A foreign key takes no role. */
-export function initialChoice(g: TermGrounding, suggest: boolean): GroundingRoleChoice | null {
-  if (g.references !== null) return null;
-  if (g.role !== null)
-    return { role: g.role, key_space: g.key_space, survivorship: g.survivorship };
-  return suggest && g.suggested !== null ? { survivorship: null, ...g.suggested } : null;
+/** REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): the choice of a grounding nobody has
+ * decided on, apart from Not a source (``null``), which withdraws it. */
+export const UNDECIDED = "undecided";
+
+/** A grounding's choice as the role picker holds it: a role, Not a source (``null``), or
+ * undecided. */
+export type GroundingChoice = GroundingRoleChoice | null | typeof UNDECIDED;
+
+/** Whether nobody has decided grounding ``g``'s role: no role confirmed and not withdrawn. A
+ * foreign key takes no role. */
+export function isUndecided(g: TermGrounding): boolean {
+  return g.references === null && g.role === null && g.not_a_source !== "withdrawn";
 }
 
-/** REQ-2281 (amended 2026-12-02): the roles grounding ``g`` is offered. An integer key column
- * (its table's key, declared or inferred) is offered none: it locates its table's rows. Another
- * integer column is an attribute, and an identifier only when the org declares a numeric code
- * kind; never a name. */
+/** The choice a grounding starts at: its confirmed role; else Not a source once withdrawn, ahead
+ * of any suggestion, so a withdrawal is never re-grounded (REQ-2281, amended 2026-12-08); else
+ * (``suggest``) the suggested role, if any; else undecided. A foreign key takes no role. */
+export function initialChoice(g: TermGrounding, suggest: boolean): GroundingChoice {
+  if (g.references !== null) return null;
+  if (g.role !== null)
+    return { role: g.role, key_space: g.key_space, separator: g.separator };
+  if (g.not_a_source === "withdrawn") return null;
+  if (suggest && g.suggested !== null) return { ...g.suggested };
+  return UNDECIDED;
+}
+
+/** The role a choice confirms: none for Not a source and for undecided. */
+export function roleChoice(c: GroundingChoice): GroundingRoleChoice | null {
+  return c === UNDECIDED ? null : c;
+}
+
+/** REQ-2281 (amended 2026-12-02, 2026-12-05, 2026-12-10): the roles grounding ``g`` is offered.
+ * An integer key column (its table's key, declared or inferred) is offered only the authoritative
+ * key (amended 2026-12-03): otherwise it locates its table's rows. A text key column is also
+ * offered the authoritative key, and any other column never is. Another integer column is an
+ * identifier only when the org declares a numeric code kind; never a name, nor an alias (amended
+ * 2026-12-03: an alias column holds text or arrays of text). Any other column that does not hold
+ * text -- a number, date, time, timestamp or boolean column (amended 2026-12-10) -- takes no role
+ * but the authoritative key of its table, and is never offered Identifier. A text column named as
+ * a value (amended 2026-12-05) is offered no Name or Alias, and Identifier only when the org
+ * declares an identifier kind. No column is offered an attribute (amended 2026-12-07): an
+ * entity's attributes come from its term. */
 export function rolesFor(g: TermGrounding, kinds: IdentifierKind[]): GroundingRole[] {
-  if (!g.integer) return [...GROUNDING_ROLES];
-  if (g.key) return [];
-  return GROUNDING_ROLES.filter(
-    (r) => r === "attribute" || (r === "identifier" && kinds.some((k) => k.numeric)),
-  );
+  const key: GroundingRole[] = g.key ? ["key"] : [];
+  if (g.integer) {
+    if (g.key) return key;
+    return kinds.some((k) => k.numeric) ? ["identifier"] : [];
+  }
+  if (!g.text) return key;
+  if (g.value_kind) {
+    return [...(kinds.length > 0 ? (["identifier"] as GroundingRole[]) : []), ...key];
+  }
+  return [...GROUNDING_ROLES.filter((r) => r !== "key"), ...key];
+}
+
+/** REQ-2281 (amended 2026-12-10, ONLY COLUMNS THAT TAKE A ROLE): the groundings Make an entity
+ * lists -- those that can take a role (:func:`rolesFor`). A foreign key is not listed: the
+ * entity's page shows it under Referenced by. */
+export function listedGroundings(
+  groundings: TermGrounding[],
+  kinds: IdentifierKind[],
+): TermGrounding[] {
+  return groundings.filter((g) => g.references === null && rolesFor(g, kinds).length > 0);
+}
+
+/** REQ-2281 (amended 2026-12-03): the kind of entity a set of choices makes -- keyed when one of
+ * them is an authoritative key, else resolved. */
+export function kindOf(choices: (GroundingRoleChoice | null)[]): "resolved" | "keyed" {
+  return choices.some((c) => c !== null && c.role === "key") ? "keyed" : "resolved";
 }
 
 /** The kinds an identifier of grounding ``g`` is chosen from: a numeric code kind only, for an
@@ -95,36 +147,43 @@ export function nearKinds(kinds: IdentifierKind[], typed: string): IdentifierKin
     .map(({ k }) => k);
 }
 
-/** The choice for role ``role`` of grounding ``g``: the key space and rule the role takes. */
+/** The choice for role ``role`` of grounding ``g``: the key space the role takes. */
 export function choiceFor(g: TermGrounding, role: GroundingRole): GroundingRoleChoice {
   switch (role) {
     case "name":
-      return { role, key_space: null, survivorship: null };
+    case "key":
+      return { role, key_space: null };
+    case "alias":
+      return { role, key_space: null, separator: null };
     case "identifier":
       return {
         role,
         key_space: g.suggested?.role === "identifier" ? g.suggested.key_space : null,
-        survivorship: null,
       };
-    case "attribute":
-      return { role, key_space: g.column_name, survivorship: "most_complete" };
   }
 }
 
-/** A choice as the server takes it: a name has no key space. */
+/** A choice as the server takes it: a name and an alias have no key space, and only an alias
+ * states a separator -- a literal, kept as typed; an empty one states none. */
 export function cleanChoice(c: GroundingRoleChoice): GroundingRoleChoice {
   const key = c.key_space === null || c.key_space.trim() === "" ? null : c.key_space.trim();
+  const separator = c.separator === undefined || c.separator === "" ? null : c.separator;
   return {
     role: c.role,
-    key_space: c.role === "name" ? null : key,
-    survivorship: c.role === "attribute" ? (c.survivorship ?? null) : null,
+    key_space: c.role === "name" || c.role === "alias" || c.role === "key" ? null : key,
+    separator: c.role === "alias" ? separator : null,
   };
 }
 
-/** Whether two choices confirm the same thing. */
-export function sameChoice(a: GroundingRoleChoice | null, b: GroundingRoleChoice | null): boolean {
-  if (a === null || b === null) return a === b;
+/** Whether two choices are the same: the same role confirmed, both Not a source, or both
+ * undecided. */
+export function sameChoice(a: GroundingChoice, b: GroundingChoice): boolean {
+  if (a === null || b === null || a === UNDECIDED || b === UNDECIDED) return a === b;
   const x = cleanChoice(a);
   const y = cleanChoice(b);
-  return x.role === y.role && x.key_space === y.key_space && x.survivorship === y.survivorship;
+  return (
+    x.role === y.role &&
+    x.key_space === y.key_space &&
+    x.separator === y.separator
+  );
 }

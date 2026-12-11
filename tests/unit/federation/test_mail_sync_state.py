@@ -171,9 +171,16 @@ async def test_a_first_build_is_a_replica_once_its_first_part_has_landed(db):
             now=now,
             definition_hash="d1",
             built_columns=[["id", "text"]],
+            kept_for_good=False,
         )
         again = await replica_state.record_partial(
-            conn, key, store="store-a", now=now, definition_hash="d1", built_columns=[]
+            conn,
+            key,
+            store="store-a",
+            now=now,
+            definition_hash="d1",
+            built_columns=[],
+            kept_for_good=False,
         )
         await replica_state.record_parts(conn, key, done=1, total=40, unit="mailboxes", first=True)
         record = await replica_state.read(conn, key)
@@ -195,6 +202,7 @@ async def test_a_first_build_is_a_replica_once_its_first_part_has_landed(db):
             store="store-a",
             next_refresh_at=None,
             now=now,
+            kept_for_good=False,
         )
         done = await replica_state.read(conn, key)
         assert done.build_progress is None and not done.partial and done.build_state == "idle"
@@ -221,12 +229,19 @@ async def test_a_later_pass_over_a_replica_that_exists_is_not_partial(db):
             store="store-a",
             next_refresh_at=None,
             now=now,
+            kept_for_good=False,
         )
         await replica_state.request_build(conn, key, replica_state.REASON_REFRESH)
         await replica_state.claim(conn, key, holder="h:1", now=now, retry=retry)
         assert (
             await replica_state.record_partial(
-                conn, key, store="store-a", now=now, definition_hash="d", built_columns=[]
+                conn,
+                key,
+                store="store-a",
+                now=now,
+                definition_hash="d",
+                built_columns=[],
+                kept_for_good=False,
             )
             is False
         )

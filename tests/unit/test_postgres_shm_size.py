@@ -85,6 +85,13 @@ def _documents(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
     return docs
 
 
+def _runs_the_client_alone(service: dict) -> bool:
+    """A service of a PostgreSQL image whose command is psql runs no server, so no shared memory
+    (docker-compose.core.yml's postgres-source-login, REQ-2387)."""
+    command = service.get("command")
+    return isinstance(command, list) and bool(command) and command[0] == "psql"
+
+
 @pytest.fixture(scope="module")
 def postgres_services(tmp_path_factory) -> dict[str, dict]:
     """Every service that runs PostgreSQL, or raises a PostgreSQL service's connections."""
@@ -92,6 +99,8 @@ def postgres_services(tmp_path_factory) -> dict[str, dict]:
     for path, doc in _documents(tmp_path_factory).items():
         for name, service in (doc.get("services") or {}).items():
             service = service or {}
+            if _runs_the_client_alone(service):
+                continue
             if _is_postgres(str(service.get("image") or "")) or (
                 "max_connections=" in _command_text(service)
             ):
@@ -123,12 +132,12 @@ def test_every_postgres_service_has_shm_for_its_connections(postgres_services):
     assert not short, "\n".join(short)
 
 
-def test_the_cloud_control_db_has_its_1700_connections_shm(postgres_services):
-    """1700: the sandbox tier's 1440 (40 processes at the pool floor, sandbox_pg_budget) and the
+def test_the_cloud_control_db_has_its_2000_connections_shm(postgres_services):
+    """2000: the sandbox tier's 1728 (48 processes at the pool floor, sandbox_pg_budget) and the
     coordinator's and regions tier's processes (tests/unit/test_sandbox_supervisor_deploy.py)."""
     service = postgres_services[f"{_TFTPL}::control-db"]
-    assert "max_connections=1700" in _command_text(service)
-    assert _shm_bytes(service["shm_size"]) >= _required_bytes(1700)
+    assert "max_connections=2000" in _command_text(service)
+    assert _shm_bytes(service["shm_size"]) >= _required_bytes(2000)
 
 
 # --- PostgreSQL run outside compose: the Helm chart, CI service containers, the perf bench ---

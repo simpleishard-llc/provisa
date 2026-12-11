@@ -28,11 +28,16 @@ import asyncio
 from typing import Any
 
 import pyarrow as pa
+import sqlglot.expressions as exp
 
 from provisa.core import request_deadline
 from provisa.core.ir_arrow import arrow_schema, rows_to_batch
 from provisa.federation.data_replicator import TargetCaps, TargetLoad, TargetWrite
 from provisa.federation.replica_target import build_table_name
+from provisa.federation.sql_nodes import columns as column_nodes
+from provisa.federation.sql_nodes import create_schema, drop_table, insert_select, placeholders
+from provisa.federation.sql_nodes import schema as schema_node
+from provisa.federation.sql_nodes import table as table_node
 
 #: The Arrow type a ``numeric`` column is ingested as: Snowflake's NUMBER(38,9).
 _SNOWFLAKE_DECIMAL = pa.decimal128(38, 9)
@@ -101,7 +106,15 @@ class MssqlWarehouseStoreTarget:
         )
 
     def _ref(self, table: str) -> str:
-        return f"[{self._schema}].[{table}]"
+        return self._tsql(self._node(table))
+
+    def _node(self, table: str) -> exp.Table:
+        return table_node(self._schema, table)
+
+    @staticmethod
+    def _tsql(node: exp.Expr) -> str:
+        """``node`` written for SQL Server, where the warehouse executes it (REQ-913)."""
+        return node.sql("tsql")
 
     def _ddl(self, table: str) -> str:
         from provisa.federation.mssql_warehouse_runtime import _tsql_type
@@ -147,13 +160,13 @@ class MssqlWarehouseStoreTarget:
 
         names = [name for name, _ in self._columns]
         types = dict(self._columns)
-        collist = ", ".join(f"[{name}]" for name in names)
-        marks = ", ".join("?" * len(names))
+        values = exp.Values(expressions=[placeholders(len(names))])
+        insert = exp.Insert(this=schema_node(self._node(self._build), names), expression=values)
         cur = self._conn.cursor()
         try:
             cur.fast_executemany = True
             cur.executemany(
-                f"INSERT INTO {self._ref(self._build)} ({collist}) VALUES ({marks})",
+                self._tsql(insert),
                 [tuple(_coerce(row.get(name), types[name]) for name in names) for row in rows],
             )
             self._conn.commit()
@@ -174,16 +187,14 @@ class MssqlWarehouseStoreTarget:
                 if not self._exists(cur, self._table):
                     cur.execute(self._ddl(self._table))
                     conn.commit()
-                collist = ", ".join(f"[{name}]" for name, _ in self._columns)
+                names = [name for name, _ in self._columns]
                 # One transaction (the connection is not in autocommit): both statements commit
                 # together or not at all.
-                cur.execute(f"DELETE FROM {self._ref(self._table)}")
-                cur.execute(
-                    f"INSERT INTO {self._ref(self._table)} ({collist}) "
-                    f"SELECT {collist} FROM {self._ref(self._build)}"
-                )
+                cur.execute(self._tsql(exp.Delete(this=self._node(self._table))))
+                copy = insert_select(self._node(self._table), names, self._node(self._build))
+                cur.execute(self._tsql(copy))
                 conn.commit()
-                cur.execute(f"DROP TABLE {self._ref(self._build)}")
+                cur.execute(self._tsql(exp.Drop(tables=[self._node(self._build)], kind="TABLE")))
                 conn.commit()
                 self._begun = False
             finally:
@@ -339,7 +350,15 @@ class BigQueryStoreTarget:
         self._begun = False
 
     def _ref(self, table: str) -> str:
-        return f"`{self._project}.{self._dataset}.{table}`"
+        from provisa.federation.bigquery_store import qualified
+
+        return qualified((self._project, self._dataset, table))
+
+    def _drop_ddl(self, table: str) -> str:
+        """``DROP TABLE IF EXISTS`` the dataset's ``table``, written for BigQuery."""
+        from provisa.federation.bigquery_store import table_path
+
+        return drop_table(table_path(self._project, self._dataset, table)).sql("bigquery")
 
     def _begin(self) -> None:
         from google.cloud import bigquery, bigquery_storage_v1
@@ -350,7 +369,7 @@ class BigQueryStoreTarget:
         self._client.create_dataset(
             bigquery.Dataset(f"{self._project}.{self._dataset}"), exists_ok=True
         )
-        self._client.query(f"DROP TABLE IF EXISTS {self._ref(self._build)}").result()
+        self._client.query(self._drop_ddl(self._build)).result()
         self._client.query(
             create_ddl((self._project, self._dataset, self._build), self._columns, None)
         ).result()
@@ -436,18 +455,36 @@ class BigQueryStoreTarget:
             self._client.query(
                 create_ddl((self._project, self._dataset, self._table), self._columns, self._pk)
             ).result()
-            names = ", ".join(f"`{name}`" for name, _ in self._columns)
-            self._client.query(
-                f"MERGE {self._ref(self._table)} AS replica USING {self._ref(self._build)} AS build "
-                "ON FALSE WHEN NOT MATCHED BY SOURCE THEN DELETE "
-                f"WHEN NOT MATCHED BY TARGET THEN INSERT ({names}) VALUES ({names})"
-            ).result()
-            self._client.query(f"DROP TABLE IF EXISTS {self._ref(self._build)}").result()
+            self._client.query(self._replace_merge()).result()
+            self._client.query(self._drop_ddl(self._build)).result()
             self._begun = False
         finally:
             with shield.lock:
                 shield.settle()
                 self._close_writer()
+
+    def _replace_merge(self) -> str:
+        """``MERGE replica USING build ON FALSE``: every replica row deleted and every build row
+        inserted, in one statement, written for BigQuery."""
+        from provisa.federation.bigquery_store import table_path
+
+        names = [name for name, _ in self._columns]
+        insert = exp.Insert(
+            this=exp.Tuple(expressions=column_nodes(names)),
+            expression=exp.Tuple(expressions=column_nodes(names)),
+        )
+        merge = exp.Merge(
+            this=table_path(self._project, self._dataset, self._table).as_("replica"),
+            using=table_path(self._project, self._dataset, self._build).as_("build"),
+            on=exp.false(),
+            whens=exp.Whens(
+                expressions=[
+                    exp.When(matched=False, source=True, then=exp.var("DELETE")),
+                    exp.When(matched=False, source=False, then=insert),
+                ]
+            ),
+        )
+        return merge.sql("bigquery")
 
     async def swap(self) -> None:
         await asyncio.to_thread(self._swap)
@@ -458,7 +495,7 @@ class BigQueryStoreTarget:
             if self._begun:
                 self._begun = False
                 # The uncommitted stream goes with its table.
-                self._client.query(f"DROP TABLE IF EXISTS {self._ref(self._build)}").result()
+                self._client.query(self._drop_ddl(self._build)).result()
         finally:
             with shield.lock:
                 shield.settle()
@@ -466,7 +503,7 @@ class BigQueryStoreTarget:
 
     def _drop(self) -> None:
         for name in (self._build, self._table):
-            self._client.query(f"DROP TABLE IF EXISTS {self._ref(name)}").result()
+            self._client.query(self._drop_ddl(name)).result()
 
     async def drop(self) -> None:
         """Remove the replica and any build table left beside it."""
@@ -547,11 +584,9 @@ class DatabricksStoreTarget:
         with shield.lock:
             shield.settle()
             self._conn = self._connect()
-        self._execute(f"CREATE SCHEMA IF NOT EXISTS `{self._catalog}`.`{self._schema}`")
-        self._execute(
-            f"CREATE VOLUME IF NOT EXISTS "
-            f"`{self._catalog}`.`{self._schema}`.`{DATABRICKS_BUILD_VOLUME}`"
-        )
+        self._execute(create_schema(table_node(self._catalog, self._schema)).sql("databricks"))
+        volume = table_node(self._catalog, self._schema, DATABRICKS_BUILD_VOLUME)
+        self._execute(exp.Create(this=volume, kind="VOLUME", exists=True).sql("databricks"))
         volume_root = f"/Volumes/{self._catalog}/{self._schema}/{DATABRICKS_BUILD_VOLUME}"
         builds = {str(entry[1]).rstrip("/") for entry in self._execute(f"LIST '{volume_root}'")}
         if build_table_name(self._table) in builds:
@@ -587,26 +622,38 @@ class DatabricksStoreTarget:
             self._execute(f"REMOVE '{path}'")
 
     def _swap(self) -> None:
-        from provisa.federation.databricks_store import _create_ddl, _ddl_type, _qualified
+        from provisa.federation.databricks_store import _create_ddl, _ddl_type
 
         shield = request_deadline.shielded()
         try:
-            replica = _qualified(self._catalog, self._schema, self._table)
             self._execute(
                 _create_ddl(self._catalog, self._schema, self._table, self._columns, self._pk)
             )
+            target = table_node(self._catalog, self._schema, self._table)
             if self._staged:
-                names = ", ".join(f"`{name}`" for name, _ in self._columns)
-                projection = ", ".join(
-                    f"CAST(`{name}` AS {_ddl_type(ir_type)})" for name, ir_type in self._columns
+                names = [name for name, _ in self._columns]
+                projection = [
+                    exp.cast(
+                        exp.column(name, quoted=True),
+                        exp.DataType.build(_ddl_type(ir_type), dialect="databricks"),
+                    )
+                    for name, ir_type in self._columns
+                ]
+                # read_files is Databricks' table function over the staged Parquet directory.
+                files = exp.func(
+                    "read_files",
+                    exp.Literal.string(f"{self._dir}/"),
+                    exp.Kwarg(this=exp.var("format"), expression=exp.Literal.string("parquet")),
                 )
-                self._execute(
-                    f"INSERT OVERWRITE {replica} ({names}) SELECT {projection} "
-                    f"FROM read_files('{self._dir}/', format => 'parquet')"
+                query = exp.select(*projection).from_(files)
+                insert = exp.Insert(
+                    this=schema_node(target, names), expression=query, overwrite=True
                 )
+                self._execute(insert.sql("databricks", normalize_functions=False))
                 self._unstage()
             else:
-                self._execute(f"TRUNCATE TABLE {replica}")  # the source has no rows
+                # the source has no rows
+                self._execute(exp.TruncateTable(expressions=[target]).sql("databricks"))
         finally:
             with shield.lock:
                 shield.settle()
@@ -630,16 +677,13 @@ class DatabricksStoreTarget:
                 conn.close()
 
     def _drop(self) -> None:
-        from provisa.federation.databricks_store import _qualified
-
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             self._conn = self._connect()
         try:
-            self._execute(
-                f"DROP TABLE IF EXISTS {_qualified(self._catalog, self._schema, self._table)}"
-            )
+            target = table_node(self._catalog, self._schema, self._table)
+            self._execute(drop_table(target).sql("databricks"))
         finally:
             with shield.lock:
                 shield.settle()
@@ -727,18 +771,15 @@ class SnowflakeStoreTarget:
             cur.close()
 
     def _begin(self) -> None:
-        from provisa.federation.snowflake_store import qualified
-
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             self._conn = self._connect()
-        self._execute(f'CREATE SCHEMA IF NOT EXISTS "{self._database}"."{self._schema}"')
+        namespace = table_node(self._database, self._schema)
+        self._execute(_sf(create_schema(namespace)))
         # The driver's ingest names only the table: it lands in the session's schema.
-        self._execute(f'USE SCHEMA "{self._database}"."{self._schema}"')
-        self._execute(
-            f"DROP TABLE IF EXISTS {qualified((self._database, self._schema, self._build))}"
-        )
+        self._execute(_sf(exp.Use(kind=exp.var("SCHEMA"), this=namespace.copy())))
+        self._execute(_sf(drop_table(table_node(self._database, self._schema, self._build))))
 
     async def begin(self) -> None:
         from provisa.federation.replica_guard import require_replicas_schema
@@ -768,29 +809,35 @@ class SnowflakeStoreTarget:
 
     def _swap(self) -> None:
         from provisa.core.ir_types import to_ir
-        from provisa.federation.snowflake_store import create_ddl, ddl_type, qualified
+        from provisa.federation.snowflake_store import create_ddl, ddl_type
 
         shield = request_deadline.shielded()
         try:
             replica_parts = (self._database, self._schema, self._table)
-            replica = qualified(replica_parts)
-            build = qualified((self._database, self._schema, self._build))
+            replica = table_node(*replica_parts)
+            build = table_node(self._database, self._schema, self._build)
             self._execute(create_ddl(replica_parts, self._columns, self._pk))
             if self._ingested:
-                names = ", ".join(f'"{name}"' for name, _ in self._columns)
-                projection = ", ".join(
-                    f'PARSE_JSON("{name}")'
+                names = [name for name, _ in self._columns]
+                projection = [
+                    exp.ParseJSON(this=exp.column(name, quoted=True))
                     if to_ir(ir_type) == "json"
-                    else f'CAST("{name}" AS {ddl_type(ir_type)})'
+                    else exp.cast(
+                        exp.column(name, quoted=True),
+                        exp.DataType.build(ddl_type(ir_type), dialect="snowflake"),
+                    )
                     for name, ir_type in self._columns
+                ]
+                insert = exp.Insert(
+                    this=schema_node(replica, names),
+                    expression=exp.select(*projection).from_(build),
+                    overwrite=True,
                 )
-                self._execute(
-                    f"INSERT OVERWRITE INTO {replica} ({names}) SELECT {projection} FROM {build}"
-                )
-                self._execute(f"DROP TABLE IF EXISTS {build}")
+                self._execute(_sf(insert))
+                self._execute(_sf(drop_table(build.copy())))
                 self._ingested = False
             else:
-                self._execute(f"DELETE FROM {replica}")  # the source has no rows
+                self._execute(_sf(exp.Delete(this=replica)))  # the source has no rows
         finally:
             with shield.lock:
                 shield.settle()
@@ -801,8 +848,6 @@ class SnowflakeStoreTarget:
         await asyncio.to_thread(self._swap)
 
     def _abort(self) -> None:
-        from provisa.federation.snowflake_store import qualified
-
         shield = request_deadline.shielded()
         conn = self._conn
         if conn is None:
@@ -810,9 +855,8 @@ class SnowflakeStoreTarget:
         try:
             if self._ingested:
                 self._ingested = False
-                self._execute(
-                    f"DROP TABLE IF EXISTS {qualified((self._database, self._schema, self._build))}"
-                )
+                build = table_node(self._database, self._schema, self._build)
+                self._execute(_sf(drop_table(build)))
         finally:
             with shield.lock:
                 shield.settle()
@@ -820,17 +864,13 @@ class SnowflakeStoreTarget:
                 conn.close()
 
     def _drop(self) -> None:
-        from provisa.federation.snowflake_store import qualified
-
         shield = request_deadline.shielded()
         with shield.lock:
             shield.settle()
             self._conn = self._connect()
         try:
             for name in (self._build, self._table):
-                self._execute(
-                    f"DROP TABLE IF EXISTS {qualified((self._database, self._schema, name))}"
-                )
+                self._execute(_sf(drop_table(table_node(self._database, self._schema, name))))
         finally:
             with shield.lock:
                 shield.settle()
@@ -846,3 +886,8 @@ class SnowflakeStoreTarget:
 
     async def abort(self) -> None:
         await asyncio.to_thread(self._abort)
+
+
+def _sf(node: exp.Expr) -> str:
+    """``node`` written for Snowflake, where the warehouse executes it (REQ-913)."""
+    return node.sql("snowflake", normalize_functions=False)

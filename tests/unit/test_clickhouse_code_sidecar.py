@@ -72,6 +72,7 @@ _TABLE = {
     "schema_name": "default",
     "table_name": "scores",
     "cache_ttl": None,
+    "arguments": None,
     "columns": [],
 }
 
@@ -190,7 +191,9 @@ def test_push_nf_into_subqueries_moves_nf_condition_into_governed_subquery():
         'ON "r"."region" = "o"."region" '
         'WHERE "r"."_nf_tag" = \'joined\' AND "o"."region" = \'eu-west\''
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     tree = sqlglot.parse_one(result, read="clickhouse")
     # The inner subquery for alias r must carry the _nf_tag condition.
     for join in tree.args.get("joins") or []:
@@ -224,7 +227,9 @@ def test_push_nf_into_subqueries_handles_cte_wrapped_select():
         'WHERE "r"."_nf_tag" = \'joined\' AND "o"."region" = \'eu-west\''
         ") SELECT * FROM __result"
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     tree = sqlglot.parse_one(result, read="clickhouse")
     # The CTE body must carry the pushed condition.
     with_ = tree.args.get("with_")
@@ -263,7 +268,9 @@ def test_push_nf_into_subqueries_handles_insert_function_wrapper():
         'ON "r"."region" = "o"."region" '
         'WHERE "r"."_nf_tag" = \'joined\' AND "o"."region" = \'eu-west\''
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     tree = sqlglot.parse_one(result, read="clickhouse")
     assert isinstance(tree, exp.Insert), "result is not an INSERT"
     # Walk all subqueries inside the INSERT to find the one for alias r.
@@ -281,7 +288,7 @@ def test_push_nf_into_subqueries_handles_insert_function_wrapper():
 
 def test_push_nf_into_subqueries_keeps_the_statement_in_postgres_dialect():
     # REQ-2267: both callers (_pipeline route_governed and _engine_form) hand the result on to
-    # stages that read PostgreSQL (unalias_write_target, transpile_physical). Written as
+    # stages that read PostgreSQL (write_target_unaliased, transpile_physical). Written as
     # ClickHouse, a text cast became CAST(... AS Nullable(String)), which PostgreSQL reads as a
     # cast to an unknown type: the transpile then lost the type the statement says of the value.
     from provisa.compiler.sql_rewrite import push_nf_into_subqueries
@@ -293,7 +300,9 @@ def test_push_nf_into_subqueries_keeps_the_statement_in_postgres_dialect():
         'FROM (SELECT "region", "label", "_nf_tag" FROM "sidecar_db"."regions") AS "r" '
         'WHERE "r"."_nf_tag" = \'joined\' AND CAST("r"."region" AS TEXT) = $1'
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     casts = list(sqlglot.parse_one(result, read="postgres").find_all(exp.Cast))
     assert [c.to.this for c in casts] == [exp.DataType.Type.TEXT], result
     assert "$1" in result, result
@@ -312,7 +321,9 @@ def test_push_nf_into_subqueries_pushes_into_the_subquery_in_from():
         'ON "r"."region" = "o"."region" '
         'WHERE "r"."_nf_tag" = \'joined\' AND "o"."region" = \'eu-west\''
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     sub = sqlglot.parse_one(result, read="postgres").args["from_"].this
     inner_where = sub.this.args.get("where")
     assert inner_where is not None, result
@@ -333,7 +344,9 @@ def test_push_nf_into_subqueries_pushes_an_unqualified_condition_into_the_one_su
         '"regions"."_nf_tag" AS "_nf_tag" FROM "regions_src_default"."regions" AS "regions") '
         'AS "regions" WHERE "region" = $1 AND "_nf_tag" = \'joined\' LIMIT 100'
     )
-    result = push_nf_into_subqueries(sql)
+    result = push_nf_into_subqueries(sqlglot.parse_one(sql, read="postgres")).sql(
+        dialect="postgres"
+    )
     sub = sqlglot.parse_one(result, read="postgres").args["from_"].this
     assert isinstance(sub, exp.Subquery), result
     inner_where = sub.this.args.get("where")
@@ -345,6 +358,7 @@ def test_the_catalog_answers_current_setting_and_format_type_as_postgresql_does(
     import duckdb
 
     from provisa.codehost import pgcatalog
+    from provisa.pgcatalog_core import statements
 
     db = duckdb.connect()
     names = {
@@ -363,7 +377,7 @@ def test_the_catalog_answers_current_setting_and_format_type_as_postgresql_does(
 
     def answer(sql: str) -> list[tuple]:
         return db.execute(
-            pgcatalog.rewrite(pgcatalog.parse(sql), ("public",)).sql("duckdb")
+            pgcatalog.rewrite(statements.parse(sql), ("public",)).sql("duckdb")
         ).fetchall()
 
     assert answer("SELECT current_setting('server_version_num')::int") == [(160000,)]

@@ -30,6 +30,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 import yaml
+from tests import source_login
 
 pytestmark = [pytest.mark.integration]
 
@@ -69,6 +70,8 @@ def _seed_source() -> None:
         _pg(
             f'DROP SCHEMA IF EXISTS "{_SCHEMA}" CASCADE',
             f'CREATE SCHEMA "{_SCHEMA}"',
+            # REQ-2387: its source signs in as the source login, which this schema is opened to.
+            *source_login.grant_statements(_SCHEMA),
             f'CREATE TABLE "{_SCHEMA}".customers (id integer PRIMARY KEY, name varchar)',
             f"""INSERT INTO "{_SCHEMA}".customers VALUES (1, 'one'), (2, 'two'), (3, 'three')""",
             f'CREATE TABLE "{_SCHEMA}".orders (id integer PRIMARY KEY, customer_id integer, '
@@ -110,8 +113,9 @@ def _config(work: Path) -> Path:
                 "host": os.environ.get("PG_HOST", "localhost"),
                 "port": int(os.environ.get("PG_PORT", "5432")),
                 "database": os.environ.get("PG_DATABASE", "provisa"),
-                "username": os.environ.get("PG_USER", "provisa"),
-                "password": "${env:PG_PASSWORD}",
+                # REQ-2387: the source signs in as the source login, not the control plane's.
+                "username": source_login.USER,
+                "password": "${env:" + source_login.PASSWORD_ENV + "}",
             }
         ],
         # analyst holds no full_results, so its row ceiling is this limit: past both page bounds.

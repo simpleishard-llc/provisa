@@ -28,15 +28,25 @@ import { ListRow } from "../../components/list/ListTable";
 import { SortGroupTable } from "../../components/list/SortGroupTable";
 import { SplitPane } from "../../components/list/SplitPane";
 import { useRememberedDetail } from "../../components/list/useDetailParam";
-import { detailListOf, searchNarrowing, shownBy } from "../../components/list/leftOut";
+import {
+  detailListOf,
+  domainNarrowing,
+  searchNarrowing,
+  shownBy,
+} from "../../components/list/leftOut";
+import { WHOLE_ORG } from "../../components/admin/referenceScope";
+import { useDomainFilter } from "../../context/DomainFilterContext";
+import { useViewDomains } from "../../lib/viewDomains";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { useUrlFilter, useUrlTab } from "../../components/list/useUrlFilter";
 import { EntityEditForm } from "./EntityEditForm";
 import { EntityPanel, ScanStatus } from "./EntityPanel";
-import { EntityTypesTab } from "./EntityTypesTab";
-import { EdgeThresholdsForm, EntityEdgeReview } from "./EntityEdgeReview";
+import { EntityMapTab } from "./EntityMapTab";
 
-/** REQ-2281 (amended 2026-12-01): the Entities page's four tabs. */
-const ENTITY_TABS = ["entities", "types", "review", "settings"] as const;
+/** REQ-2281 (amended 2026-12-01): the Entities page's tabs; amended 2026-12-03, the map beside the
+ * list: the ontology graph flipped (EntityMap). Rule 11 (amended 2026-12-03): the Relationship
+ * types and Review tabs are retired. */
+const ENTITY_TABS = ["entities", "map", "settings"] as const;
 type EntityTab = (typeof ENTITY_TABS)[number];
 
 /** The domains feeding an entity, each once, in name order. */
@@ -67,13 +77,14 @@ function rowTexts(t: TFunction, e: EntitySummary): (string | null)[] {
 }
 
 /**
- * REQ-2281: Context > Entities. Amended 2026-12-01, four tabs: Entities (the list, and a
+ * REQ-2281: Context > Entities. Amended 2026-12-03, three tabs: Entities (the list, and a
  * deep-linked panel, ?entity=<name>, with the entity's term, groundings and roles, canonical
- * setting, normalization, aliases, exclusions, references and its edges, read only), Relationship
- * types (the closed list of edge types), Review (the entity relationship review: proposed edge types with their scores and the
- * thresholds), and Settings (text scanning and the review's thresholds). An entity is made
+ * setting, normalization, aliases, exclusions, references and its edges, read only), Map (the
+ * entity map, leading to the instance graph) and Settings (text scanning). An entity is made
  * from its term's panel on the Ontology page, never here: the empty list points there. The tab is
- * in the URL (?tab=).
+ * in the URL (?tab=). Amended 2026-12-04: no domain filter of its own -- the navbar Domains filter
+ * narrows the list and the map to the entities whose class term is in a selected domain, and
+ * clearing it shows every entity the role reads.
  */
 export function EntitiesPage() {
   const { t } = useTranslation();
@@ -105,15 +116,13 @@ export function EntitiesPage() {
         </Tabs.List>
       </Tabs>
       {tab === "entities" && <EntitiesTab search={search} setSearch={setSearch} />}
-      {tab === "types" && <EntityTypesTab />}
-      {tab === "review" && <EntityEdgeReview />}
+      {tab === "map" && <EntityMapTab />}
       {tab === "settings" && (
         // The setting takes its natural height and the page scrolls (.page-aux), as an open
         // form does: inside the sticky-head page it was clipped past the window's bottom.
         <Stack gap="md" mt="md" className="page-aux" data-testid="entities-settings">
           <TextScanLine />
           <TextScanSettingsForm />
-          <EdgeThresholdsForm />
         </Stack>
       )}
     </div>
@@ -126,9 +135,14 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
     null,
   );
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [editing, setEditing] = useState(false);
+  const within = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
   const narrowings = [
+    // An entity is in its class term's domains; a whole-org term's entity is in every domain.
+    domainNarrowing<EntitySummary>(t, within, ensureDomainChecked, (e) =>
+      e.domains.includes(WHOLE_ORG) ? [] : e.domains,
+    ),
     searchNarrowing<EntitySummary>(
       t,
       search,
@@ -149,6 +163,10 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
   // The detail last read; shown only while it is the entity the URL names.
   const [fetched, setFetched] = useState<EntityDetail | null>(null);
   const open = fetched !== null && fetched.name === detail.id ? fetched : null;
+  // The server's refusal of the detail last read (an entity whose stored aliases the store
+  // refuses), shown in the panel while it is the entity the URL names.
+  const [refused, setRefused] = useState<{ name: string; message: string } | null>(null);
+  const refusal = refused !== null && refused.name === detail.id ? refused.message : null;
 
   const load = () =>
     fetchEntities()
@@ -156,8 +174,11 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
       .catch((e) => setError(String(e)));
   const loadDetail = (name: string) =>
     fetchEntity(name)
-      .then(setFetched)
-      .catch((e) => setError(String(e)));
+      .then((d) => {
+        setRefused(null);
+        setFetched(d);
+      })
+      .catch((e) => setRefused({ name, message: e instanceof Error ? e.message : String(e) }));
 
   useEffect(() => {
     void load();
@@ -177,7 +198,7 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         onCancel={() => setEditing(false)}
         onSaved={async (requested) => {
           setEditing(false);
-          setMessage(
+          notifySuccess(
             requested > 0
               ? t("entitiesPage.savedRequested", { count: requested })
               : t("entitiesPage.saved"),
@@ -194,20 +215,20 @@ function EntitiesTab({ search, setSearch }: { search: string; setSearch: (v: str
         onEdit={() => setEditing(true)}
         onChanged={() => loadDetail(open.name)}
       />
+    ) : refusal !== null ? (
+      <Alert color="red" data-testid={`entity-detail-error-${detail.id}`}>
+        {refusal}
+      </Alert>
     ) : null;
 
   return (
     <>
-      <Text size="sm" c="dimmed" mt="md" mb="sm" data-testid="entities-intro">
-        {t("entitiesPage.intro")}
-      </Text>
       {error && <Alert color="red">{error}</Alert>}
-      {message && <Alert color="green">{message}</Alert>}
       <SplitPane
         outOfList={detail.outOfList}
         testId="entities-split"
         storageKey="provisa.entities.detailWidth"
-        title={open !== null ? open.name : ""}
+        title={open !== null ? open.name : refusal !== null ? (detail.id ?? "") : ""}
         onClose={() => {
           setEditing(false);
           detail.close();

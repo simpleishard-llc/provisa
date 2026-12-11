@@ -256,6 +256,8 @@ async def test_the_whole_request_saves_four_fakes_and_states_the_two_refusals(de
                     for table, column, fake in asked
                 ]
             ),
+            # blank, then blank again once asked to reply (chat._ANSWER_NOW)
+            SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
             SimpleNamespace(content=[_block(type="text", text="")], stop_reason="end_turn"),
         ],
     )
@@ -293,8 +295,8 @@ async def test_the_whole_request_saves_four_fakes_and_states_the_two_refusals(de
     [text] = [e["text"] for e in events if e["type"] == "text"]
     assert text == (
         "\n\n(The model returned no answer. These tool calls failed:\n"
-        "- set_column_fake: Error: 422: employee.contact: email() makes text; a JSON column takes "
+        "- set_column_fake: Error: employee.contact: email() makes text; a JSON column takes "
         "categories, sql, sql_group or sequence\n"
-        "- set_column_fake: Error: 422: employees.contact: email() makes text; a JSON column takes "
+        "- set_column_fake: Error: employees.contact: email() makes text; a JSON column takes "
         "categories, sql, sql_group or sequence)"
     )

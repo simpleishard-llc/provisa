@@ -207,23 +207,14 @@ class _Clock:
 
 
 def _free_ports(count: int) -> range:
-    import socket
+    """``count`` consecutive ports leased to this process (provisa/core/port_lease.py), below the
+    kernel's ephemeral range: a guessed range inside it was taken by the probe's own outbound
+    connection, which connected to itself (``illegal status line: GET /live``) and held the port
+    the child then failed to bind."""
+    from provisa.core.port_lease import lease_run
 
-    # Each test process from its own start: two xdist workers probing one range race for it.
-    for first in range(43000 + (os.getpid() % 1000) * 8, 60000, count):
-        sockets = []
-        try:
-            for port in range(first, first + count):
-                sock = socket.socket()
-                sock.bind(("127.0.0.1", port))
-                sockets.append(sock)
-        except OSError:
-            continue
-        finally:
-            for sock in sockets:
-                sock.close()
-        return range(first, first + count)
-    raise RuntimeError("no free port range")
+    first = lease_run(count)
+    return range(first, first + count)
 
 
 async def _probe(port: int) -> bool:
@@ -266,8 +257,8 @@ async def test_a_sandbox_process_idle_past_the_limit_is_stopped_by_the_superviso
     clock.now += 3000
     supervisor.note_use(SANDBOX_A)  # a request reached it
     clock.now += 700
-    assert await supervisor.stop_idle(3600) == [SANDBOX_B]
-    # A template's process is kept: a sandbox's open starts from it.
+    assert await supervisor.stop_idle(3600, prepared=set()) == [SANDBOX_B]
+    # A template's process still being prepared is kept.
     assert set(supervisor.routes()) == {TEMPLATE_A, SANDBOX_A}
     assert supervisor.last_used() == datetime.fromtimestamp(clock.now - 700, UTC)
 
@@ -282,7 +273,7 @@ async def test_the_supervisors_surface_counts_a_request_as_use(supervisor):
     transport = httpx.ASGITransport(app=build_app(supervisor))
     async with httpx.AsyncClient(transport=transport, base_url="http://supervisor") as client:
         assert (await client.put(f"/children/{SANDBOX_A}")).status_code == 200
-    assert await supervisor.stop_idle(3600) == [SANDBOX_B]
+    assert await supervisor.stop_idle(3600, prepared=set()) == [SANDBOX_B]
     assert supervisor.last_used() == datetime.fromtimestamp(clock.now, UTC)
 
 
@@ -299,7 +290,12 @@ async def test_the_tiers_once_only_work_runs_in_one_designated_process(superviso
 
     busy = {"now": False}
     keeping = sandbox_supervisor.Housekeeping(
-        supervisor, idle_s=lambda: 3600.0, busy=lambda: busy["now"], housekeep=_housekeep
+        supervisor,
+        idle_s=lambda: 3600.0,
+        busy=lambda: busy["now"],
+        prepared=set,
+        housekeep=_housekeep,
+        telemetry_days=lambda: 7,
     )
     started = supervisor.started().isoformat()
     supervisor.clock.now += 120  # the passes run a minute and more after the supervisor started
@@ -325,9 +321,157 @@ async def test_with_no_template_process_ready_nothing_is_designated(supervisor):
         raise AssertionError("a sandbox's own process is never designated")
 
     keeping = sandbox_supervisor.Housekeeping(
-        supervisor, idle_s=lambda: 3600.0, busy=lambda: False, housekeep=_housekeep
+        supervisor,
+        idle_s=lambda: 3600.0,
+        busy=lambda: False,
+        prepared=set,
+        housekeep=_housekeep,
+        telemetry_days=lambda: 7,
     )
     assert await keeping.step() is None
+
+
+# ── REQ-2006 (amended 2026-12-08): an idle template's process stops, an open starts it again ──
+
+TEMPLATE_C = "sbxtplworldcup"
+PREPARED = {"churn", "weblogs", "worldcup"}
+
+
+class _Starts:
+    """Each child's command, counting the starts of each org; an org in ``failing`` exits at
+    once with code 3."""
+
+    def __init__(self, script) -> None:
+        self.script = script
+        self.counts: dict[str, int] = {}
+        self.failing: set[str] = set()
+
+    def __call__(self, org: str, port: int) -> list[str]:
+        self.counts[org] = self.counts.get(org, 0) + 1
+        if org in self.failing:
+            return [sys.executable, "-c", "raise SystemExit(3)"]
+        return [sys.executable, str(self.script), str(port)]
+
+
+@pytest.fixture
+async def counted(tmp_path):
+    script = tmp_path / "child.py"
+    script.write_text(_CHILD)
+    starts = _Starts(script)
+    clock = _Clock()
+    made = Supervisor(
+        starts,
+        _free_ports(5),
+        _probe,
+        admit=lambda _org: None,
+        max_children=5,
+        telemetry_root=tmp_path / "telemetry",
+        pg_connections=5 * child_connections(CHILD_POOL_FLOOR),
+        starts_at_once=5,
+        ready_timeout_s=20.0,
+        restart_backoff_s=0.01,
+        env=dict(os.environ),
+        clock=clock,
+    )
+    made.clock = clock  # type: ignore[attr-defined]
+    made.starts = starts  # type: ignore[attr-defined]
+    try:
+        yield made
+    finally:
+        await made.stop_all()
+
+
+async def test_an_idle_prepared_template_with_no_sandbox_open_is_stopped(counted):
+    for org in (TEMPLATE_A, TEMPLATE_B, TEMPLATE_C):
+        await counted.ensure(org)
+    counted.clock.now += 3000
+    counted.note_use(TEMPLATE_C)  # an open reached it
+    counted.clock.now += 700
+    # TEMPLATE_A is the designated process (the first ready template's) and is kept; TEMPLATE_C
+    # was asked for 700 s ago.
+    assert await counted.stop_idle(3600, prepared=PREPARED) == [TEMPLATE_B]
+    assert set(counted.routes()) == {TEMPLATE_A, TEMPLATE_C}
+
+
+async def test_a_template_still_being_prepared_is_kept(counted):
+    for org in (TEMPLATE_A, TEMPLATE_B):
+        await counted.ensure(org)
+    counted.clock.now += 3700
+    assert await counted.stop_idle(3600, prepared={"churn"}) == []
+    assert set(counted.routes()) == {TEMPLATE_A, TEMPLATE_B}
+
+
+async def test_a_template_with_an_open_sandbox_is_kept_until_the_sandbox_closes(counted):
+    from provisa.sandbox_supervisor import build_app
+
+    for org in (TEMPLATE_A, TEMPLATE_B):
+        await counted.ensure(org)
+    transport = httpx.ASGITransport(app=build_app(counted))
+    async with httpx.AsyncClient(transport=transport, base_url="http://supervisor") as client:
+        # The template's open of the sandbox names its demo.
+        answer = await client.put(f"/children/{SANDBOX_A}", params={"demo": "weblogs"})
+        assert answer.status_code == 200
+        assert counted.open_sandboxes("weblogs") == {SANDBOX_A}
+        counted.clock.now += 3700
+        # The sandbox's process is stopped idle; the sandbox stays open, and its template kept.
+        assert await counted.stop_idle(3600, prepared=PREPARED) == [SANDBOX_A]
+        assert set(counted.routes()) == {TEMPLATE_A, TEMPLATE_B}
+        assert await counted.stop_idle(3600, prepared=PREPARED) == []
+        # Closed or reaped: its template is no longer kept for it.
+        assert (await client.delete(f"/children/{SANDBOX_A}")).status_code == 200
+    assert counted.open_sandboxes("weblogs") == set()
+    assert await counted.stop_idle(3600, prepared=PREPARED) == [TEMPLATE_B]
+
+
+async def test_a_template_is_never_opened_from_a_demo(counted):
+    from provisa.sandbox_supervisor import SupervisorError
+
+    with pytest.raises(SupervisorError) as refused:
+        await counted.ensure(TEMPLATE_B, demo="weblogs")
+    assert refused.value.code == "sandbox.demo_of_template"
+
+
+async def test_opening_a_demo_whose_template_was_stopped_starts_it_once(counted):
+    import asyncio
+
+    from provisa.sandbox_supervisor import build_app
+
+    for org in (TEMPLATE_A, TEMPLATE_B):
+        await counted.ensure(org)
+    counted.clock.now += 3700
+    assert await counted.stop_idle(3600, prepared=PREPARED) == [TEMPLATE_B]
+    assert counted.starts.counts[TEMPLATE_B] == 1
+    transport = httpx.ASGITransport(app=build_app(counted))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://supervisor", timeout=30.0
+    ) as client:
+        # Five visitors open the demo at once: each open asks for its template's process.
+        answers = await asyncio.gather(*(client.put(f"/children/{TEMPLATE_B}") for _ in range(5)))
+    assert [a.status_code for a in answers] == [200] * 5
+    assert len({(a.json()["port"], a.json()["pid"]) for a in answers}) == 1
+    assert counted.starts.counts[TEMPLATE_B] == 2  # started again once
+    assert await _probe(answers[0].json()["port"])  # ready before any open copies from it
+
+
+async def test_a_template_that_fails_to_start_again_fails_the_open_by_name(counted):
+    from provisa.sandbox_supervisor import MAX_RESTARTS, build_app
+
+    for org in (TEMPLATE_A, TEMPLATE_B):
+        await counted.ensure(org)
+    counted.clock.now += 3700
+    assert await counted.stop_idle(3600, prepared=PREPARED) == [TEMPLATE_B]
+    counted.starts.failing.add(TEMPLATE_B)
+    transport = httpx.ASGITransport(app=build_app(counted))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://supervisor", timeout=60.0
+    ) as client:
+        answer = await client.put(f"/children/{TEMPLATE_B}")
+    assert answer.status_code == 502
+    assert answer.json()["code"] == "sandbox.process_failed"
+    assert TEMPLATE_B in answer.json()["detail"]
+    assert "exit code 3" in answer.json()["detail"]
+    assert counted.starts.counts[TEMPLATE_B] == 1 + MAX_RESTARTS
+    assert TEMPLATE_B not in counted.routes()
 
 
 def test_the_templates_order_says_when_the_tier_is_at_work():
@@ -698,6 +842,9 @@ async def test_the_supervisor_prepares_as_many_templates_at_once_as_the_settings
         return seen["keeping"]
 
     monkeypatch.setattr(sandbox_supervisor, "housekeeping", _keeping)
+    # The tier's deployment boot, run at the supervisor's start, stood in for: it is
+    # test_sandbox_supervisor_boot.py's; this reads the settings the supervisor starts with.
+    monkeypatch.setattr(sandbox_supervisor, "boot_command", lambda: [sys.executable, "-c", ""])
     app = sandbox_supervisor.deployment_app()
     async with app.router.lifespan_context(app):
         assert seen["at_once"] == 5

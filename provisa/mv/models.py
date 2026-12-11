@@ -14,8 +14,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
+
+import sqlglot.expressions as exp
 
 from provisa.mv.bitemporal import BitemporalSpec
+from provisa.mv.store_sql import store_table
+
+if TYPE_CHECKING:
+    from sqlglot import exp
 
 # Requirements: REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ-235
 
@@ -91,6 +98,15 @@ class TableIdentity:  # REQ-939
     @property
     def label(self) -> str:
         return f"{self.source_id}/{self.schema_name}.{self.table_name}"
+
+
+def stored_table(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> exp.Table:
+    """:func:`stored_table_ref` as a table node, each part a quoted identifier (REQ-913)."""
+    return exp.Table(
+        this=exp.to_identifier(table, quoted=True),
+        db=exp.to_identifier(schema, quoted=True),
+        catalog=exp.to_identifier(catalog, quoted=True) if catalog_qualified else None,
+    )
 
 
 def stored_table_ref(catalog: str, schema: str, table: str, *, catalog_qualified: bool) -> str:
@@ -246,12 +262,55 @@ class MVDefinition:  # REQ-133, REQ-135, REQ-158, REQ-160, REQ-199, REQ-234, REQ
     # REQ-2131: the kept input columns its stored table holds, as read from the table, with the
     # (last_refresh_at, rules generation) they were read for (transform_view_rules).
     stored_rule_inputs: tuple[tuple[float | None, int], frozenset[str]] | None = None
+    # REQ-913: ``sql`` as a tree (:attr:`tree`): the physical plan schema rebuild lowers the view
+    # to, kept as it was built (:meth:`lower`). Cleared whenever ``sql`` is set.
+    _tree: exp.Expr | None = field(default=None, init=False, repr=False, compare=False)
 
     def __post_init__(self):
         if self.target_table is None:
             self.target_table = f"mv_{self.id.replace('-', '_')}"
         if self.tenant_id is not None:
             self.target_schema = f"{self.tenant_id}_mv"
+
+    def __setattr__(self, name: str, value: object) -> None:  # object-ok: any field's value
+        super().__setattr__(name, value)
+        if name == "sql":
+            # REQ-913: a tree is of the SQL it was built as; SQL set as text is read anew.
+            super().__setattr__("_tree", None)
+
+    @property
+    def tree(self) -> exp.Expr:  # REQ-913
+        """The view's SQL as a tree, the one form its readers read it in: the physical plan schema
+        rebuild lowered it to (:meth:`lower`), as built; SQL set as text (a definition being
+        registered, a rewrite) is read once, on first use. Read only: a reader that changes it
+        copies it first."""
+        if self.sql is None:
+            raise ValueError(
+                f"materialized view {self.id!r} has no SQL: a join-pattern view has no tree"
+            )
+        if self._tree is None:
+            from provisa.compiler.view_expand import parsed_view
+
+            super().__setattr__("_tree", parsed_view(self.sql))
+        assert self._tree is not None
+        return self._tree
+
+    def lower(self, tree: exp.Expr) -> None:  # REQ-913
+        """Set the view's SQL to ``tree``, the physical plan schema rebuild lowered it to, keeping
+        the tree as its readers' form of it (:attr:`tree`)."""
+        self.sql = tree.sql(dialect="postgres")
+        super().__setattr__("_tree", tree)
+
+    def stored_table(self) -> exp.Table:
+        """The table the view is stored in, as the engine names it (:meth:`stored_ref`), as a
+        table node: each part a quoted identifier."""
+        assert self.target_table is not None  # set by __post_init__
+        return store_table(
+            self.target_catalog,
+            self.target_schema,
+            self.target_table,
+            catalog_qualified=self.target_catalog_qualified,
+        )
 
     def stored_ref(self) -> str:
         """The table the view is stored in, as the engine names it."""

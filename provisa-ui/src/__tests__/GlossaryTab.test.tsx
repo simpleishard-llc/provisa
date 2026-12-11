@@ -46,6 +46,10 @@ vi.mock("../api/glossary", async (importOriginal) => ({
   generateAllGlossaryDefinitions: vi.fn(),
   generateGlossaryRelationships: vi.fn(),
   listTermTables: vi.fn(async () => []),
+  // REQ-2141: Revenue's value column blocks every table; a concept can be events' Class.
+  listClassTables: vi.fn(async (id: number) => [
+    { table_id: 11, keyed: true, groundable: id !== 1, blocking: [], unread: id === 1 ? 1 : 0 },
+  ]),
   groundTermTable: vi.fn(),
   ungroundTermTable: vi.fn(),
   fetchGlossaryFindings: vi.fn(async () => []),
@@ -267,18 +271,17 @@ const DANGLING: GlossaryTermSummary = {
 };
 
 // What every detail fixture below holds alike.
-const DETAIL_COMMON: Pick<
-  GlossaryTermDetail,
-  "command_refs" | "tags" | "pending_on" | "curatable" | "iri" | "entity" | "can_make_entity"
-> = {
+const DETAIL_COMMON = {
   command_refs: [],
+  uncovered: [],
   tags: [],
   pending_on: [],
   curatable: true,
   iri: null,
   entity: null,
   can_make_entity: false,
-};
+  edges_rejected: [],
+} satisfies Partial<GlossaryTermDetail>;
 
 const REVENUE_DETAIL: GlossaryTermDetail = {
   ...DETAIL_COMMON,
@@ -390,12 +393,12 @@ describe("GlossaryTab", () => {
     expect(within(revenue).queryByTestId("glossary-status-1")).toBeNull();
   });
 
-  it("badges a draft term Draft in the list", async () => {
+  // REQ-1387 (amended 2026-12-07, COVERAGE STATES): a list row carries no Draft badge.
+  it("leaves a draft term unbadged in the list", async () => {
     mockList.mockResolvedValue([REVENUE, DANGLING]);
     render(<GlossaryTab />);
-    expect(await screen.findByTestId("glossary-status-4")).toHaveAccessibleName(
-      t("glossaryTab.status_draft"),
-    );
+    await screen.findByTestId("glossary-item-4");
+    expect(screen.queryByTestId("glossary-status-4")).toBeNull();
   });
 
   it("deprecates a live term with a reason", async () => {
@@ -913,11 +916,11 @@ describe("GlossaryTab", () => {
 
   it("lets a property claim attribute columns, a concept do either, a class claim none", async () => {
     render(<GlossaryTab />);
-    // Revenue names a column (a property): no tables, and no key column to claim.
+    // Revenue names a value column (a property): no table (termEditClassGrounding.test.tsx says
+    // why), and no key column to claim.
     fireEvent.click(await screen.findByTestId("glossary-item-1"));
     await edit();
     expect(screen.getByTestId("glossary-grounded-tables-select")).toBeDisabled();
-    expect(screen.getByText(t("glossaryTab.groundDisabled"))).toBeInTheDocument();
     const listbox = await openSelect("glossary-claim-columns");
     const option = (label: string) =>
       within(listbox).getByText(label).closest('[role="option"]') as HTMLElement;
@@ -1048,7 +1051,7 @@ describe("GlossaryTab", () => {
             kind: "unlinked_tables",
             code: "glossary.finding.unlinked_tables",
             message: "unlinked",
-            params: { tables: "erp.public.orders, crm.public.deals" },
+            params: { tables: "", table_ids: "", relationships: ["orders-deals"], pairs: [] },
           },
           {
             kind: "tag_wrong_kind",
@@ -1070,8 +1073,8 @@ describe("GlossaryTab", () => {
     const chips = await screen.findByTestId("glossary-to-review");
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-0"));
-    fireEvent.click(screen.getByTestId("glossary-finding-fix-same-entity"));
-    expect(navigateTo).toHaveBeenCalledWith("/relationships?search=orders%20deals");
+    fireEvent.click(screen.getByTestId("glossary-finding-fix-mark-orders-deals")); // REQ-2141
+    expect(navigateTo).toHaveBeenCalledWith("/relationships?relationship=orders-deals&edit=1");
 
     fireEvent.click(within(chips).getByTestId("glossary-finding-1"));
     fireEvent.click(screen.getByTestId("glossary-finding-fix-unmark-pii"));

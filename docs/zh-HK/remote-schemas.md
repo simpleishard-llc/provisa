@@ -108,8 +108,9 @@ graphql_remote:
 
 - **頁面過重。** 當遠端服務回應 502 或 504 時，會以一半大小重新請求同一頁，最小降至一列。
 - **附等待時間的速率限制。** 當遠端服務回應 403 或 429，且 `Retry-After` 不超過 120 秒時，執行器會等待相應時間後重新發送請求，最多三次。沒有 `Retry-After`，或要求更長等待時間的拒絕，會作為錯誤擲出。此規則適用於每一次讀取，無論是否為連線。
+- **因查詢成本而被節流。** 來源類型可以宣告遠端在速率限制剩餘額度不足以支付某個查詢時傳回的錯誤代碼（Shopify 的 `THROTTLED`，見下文）。執行器隨後會等待，直到限制恢復了該查詢的成本，如回應的 `extensions.cost` 所述：即所需成本減去可用額度，再除以恢復速率。適用相同的 120 秒和三次嘗試的上限；沒有說明成本的回應，或在最後一次嘗試後仍被節流的回應，會以指名的方式令讀取失敗。
 
-回應中的任何其他錯誤都會使讀取失敗，除非來源類型另有規定（見下文 GitHub）。父層回傳 null 的連線沒有任何列。
+錯誤的代碼讀取自其 `type`（GitHub），或讀取自 GraphQL 規範放置它的 `extensions.code`（Shopify）。回應中的任何其他錯誤都會使讀取失敗，除非來源類型另有規定（見下文 GitHub）。父層回傳 null 的連線沒有任何列。
 
 ---
 
@@ -155,6 +156,30 @@ GitLab 是一種普通的來源類型，其新增與註冊方式與 GitHub 相�
 - 頁面大小是價格的一部分。它即 `graphql_remote.max_list_items`。
 
 **權杖檢查。** GitLab 對無法識別的權杖傳回空結果，而不是報錯。Provisa 會把這視為權杖被拒絕，不加入該數據來源。
+
+---
+
+### Shopify {: #shopify }
+
+Shopify 是建基於商店 Admin GraphQL API 的普通來源類型，其新增和註冊的方式與 GitHub 相同：新增類型為 **Shopify** 的數據來源，然後從結構描述 `graphql` 註冊你想要的資料表。預設的資料表名稱前綴是 `shopify`。
+
+**新增數據來源。**
+
+1. 打開 Sources，新增類型為 **Shopify** 的數據來源。
+2. 輸入商店名稱：商店管理位址中 `.myshopify.com` 之前的部分，例如 `my-store`。只接受小寫字母、數字和連字號；其他任何內容會在 Provisa 送出任何東西之前被拒絕。
+3. 保留 API 版本，或以 `YYYY-MM` 的形式輸入另一個版本。它預設填入 `2026-10`，即 Provisa 取得結構描述副本時最新的穩定版本。無論你輸入哪個版本，提供的資料表都是該副本中的資料表。
+4. 輸入商店的 Admin API 存取權杖（自訂應用程式的權杖，`shpat_…`）。它以裸值放在 `X-Shopify-Access-Token` 標頭中送出，而不是作為 bearer 權杖。
+5. 儲存。Provisa 會向 `https://<store>.myshopify.com/admin/api/<version>/graphql.json` 送出一個查詢商店名稱的查詢。商店拒絕的權杖會令新增失敗，並附上 Shopify 的訊息。
+
+新增數據來源不會註冊任何資料表。它的資料表是 Relay 連線，例如 `shopify__products` 和 `shopify__orders`，按游標一頁一頁地讀取。
+
+**查詢成本。** Shopify 為每個查詢定價，並拒絕定價超過 1,000 點的查詢。當你註冊資料表時，Provisa 會以讀取所用的頁面大小（`graphql_remote.max_list_items`，預設 100），把帶有你所選欄位的查詢向商店送出一次。如果 Shopify 將它定價超過上限，該資料表不會被註冊，結果會帶有 Shopify 的數字：`Table 'shopify__orders' was not registered with the columns selected: Query cost is 1850, which exceeds the single query max cost limit (1000). Choose fewer columns.` 巢狀物件欄位的成本最高。在讀取期間仍被 Shopify 定價超過上限的頁面，會以一半的大小重新請求。
+
+**存取範圍。** 超出應用程式存取範圍的欄位（`ACCESS_DENIED`，例如沒有 `read_customers` 時訂單的客戶）會在資料表註冊時被排除，並且結果會指出它。
+
+**節流。** 每間商店都有一個查詢點數桶，以固定速率補充。當桶中剩餘點數太少時，Shopify 會以 `THROTTLED` 回應，並附上該查詢的成本和桶的補充速度；Provisa 會等待相應時間再重新請求，如上文執行器的重試所述。商店持續節流的註冊會以 `schema.remote_throttled` 被拒絕；請稍後再試。
+
+**運作方式（給營運者）。** 結構描述隨 Provisa 一同提供。它不需要商店或權杖，由 `scripts/bake_graphql_brand_schema.py shopify` 從 shopify.dev 公開提供的、固定版本的 Admin API 副本取得；改用較新的版本，就是重新取得一次，並更改 `provisa/graphql_remote/brands.py` 中的 `SHOPIFY_API_VERSION`。
 
 ---
 
@@ -253,7 +278,7 @@ Mutation 方法是可提供的命令，計入 `available_mutations`；新增來�
 
 分類優先順序：`operation_overrides`（酬載）優先於 `x-provisa-kind`（規格擴充），而 `x-provisa-kind` 又優先於 GET 啟發式規則。`operation_overrides` 為建議的覆寫途徑；`x-provisa-kind` 則適用於須由規格本身承載分類資訊的情況。
 
-**註冊時的關係。** `relationships` 的作用與其他配接器相同：儲存為人手宣告的關係，重新整理時保留。
+**註冊時的關係。** `relationships` 的作用與其他配接器完全相同，儲存為人手宣告的關係，並在重新整理時保留。
 
 **資料表命名。** 資料表使用操作的 `operationId`。若未定義 `operationId`，Provisa 會將 `{method}_{path}` 轉為 slug。別名的推導方式為移除開頭的動詞片段並將名詞轉為單數（`findPetsByStatus` → `pet_by_status`）。
 
@@ -276,7 +301,7 @@ Mutation 方法是可提供的命令，計入 `available_mutations`；新增來�
 
 **回應快取。** GET 操作的結果會由 `pg_cache.py` 快取於 PostgreSQL 中。每種請求參數組合均擁有其專屬的 `_params_hash` 群組。當 TTL 到期時，特定雜湊值的資料列會被取代。帶路徑參數的端點（`/pets/{id}`）會略過初始批量擷取。快取資料表會先建立為空以供結構描述內省之用，再依主索引鍵於請求到達時逐步填入。
 
-**刷新。** 向 `/admin/openapi/refresh/{source_id}` 發送 POST 請求。透過 `_load_and_register` 重新解析規格，該函式不註冊任何內容：它不會新增任何資料表或欄位。既有的治理規則將予以保留。已註冊的表保留其欄位；它透過刷新後 spec 中的操作讀取。
+**刷新。** 向 `/admin/openapi/refresh/{source_id}` 發送 POST 請求。透過 `_load_and_register` 重新解析規格，該函式不註冊任何內容，也不會新增任何資料表或欄位。既有的治理規則將予以保留。已註冊的表保留其欄位；它透過刷新後 spec 中的操作讀取。
 
 **限制。**
 

@@ -1,0 +1,412 @@
+# Copyright (c) 2026 Kenneth Stott
+# Canary: 0e9ece43-4f7b-47f5-898f-22828ba014f9
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+
+"""Prepare every demo template for the demo image, inside the app image, and export each (REQ-2006).
+
+Run by the build job (scripts/demo_image.py prepare) in the app image the demo image is built from,
+so the templates are prepared and exported by the very code that imports them:
+
+    python -m provisa.api.demo_template_prepare prepare <work> --demos a,b --init-sql FILE --out DIR
+    python -m provisa.api.demo_template_prepare open <work> --demos a,b --init-sql FILE
+
+``<work>/data/demo-bundles`` holds the staged bundles with their record, each bundle's stores up
+and its ``stores.env`` written (scripts/demo_stores.py up-all, run by the build job beside this).
+A sandbox tier is started on a throwaway embedded control plane under ``<work>`` -- the tier's own
+preparation (provisa.api.demo_templates), nothing of its own -- and each demo's status is asked
+until every template is ready. A template that fails to prepare, or is not ready in ``--timeout``
+seconds, fails the run by name, and so the job and the image. The tier is then stopped, so its
+DuckDB stores are closed, and each template is exported into ``DIR/<demo>``
+(provisa.core.template_export).
+
+``open`` runs in the demo image once it is built: the tier starts on a fresh control plane, imports
+every template the image holds, and a sandbox of every demo is opened and closed again in turn, so
+no more than ``sandbox.max_concurrent`` are open at once; a demo that is not ready on its first
+status, or whose open or close is refused, fails the run by name.
+"""
+
+# Requirements: REQ-2006
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import contextlib
+import os
+import subprocess
+import sys
+import time
+from collections.abc import Callable
+from pathlib import Path
+
+import httpx
+import yaml
+
+from provisa.core.demo_image import TEMPLATES_ENV
+
+#: How much of the tier's log a failed run shows.
+_LOG_TAIL = 200
+#: How often an open waiting for a place asks the tier's status again.
+_PLACE_POLL_S = 5.0
+#: The refusals a demo's status gives that end its preparation: it failed. A demo image's tier
+#: that did not import a template refuses it for good (demo_templates.refuse_not_prepared).
+_FAILED = ("sandbox.demo_failed", "sandbox.demo_stores_failed", "sandbox.demo_not_prepared")
+
+
+class PrepareError(Exception):
+    """A template could not be prepared or exported; the message names it."""
+
+
+def _control_plane(work: Path, init_sql: Path) -> tuple[str, str, str]:
+    """A throwaway embedded control plane under ``work``: its host, port and URL."""
+    try:
+        out = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "provisa.core.control_plane_pg",
+                "start",
+                str(work / "cp"),
+                "--init-sql",
+                str(init_sql),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout
+    except subprocess.CalledProcessError as e:
+        raise PrepareError(
+            f"control_plane_pg start exited {e.returncode}: {e.stderr.strip() or '(no stderr)'}"
+        ) from e
+    found = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+    url = (
+        f"postgresql+psycopg://provisa:{found['PG_PASSWORD']}@/provisa"
+        f"?host={found['PG_HOST']}&port={found['PG_PORT']}"
+    )
+    return found["PG_HOST"], found["PG_PORT"], url
+
+
+def _config(work: Path) -> Path:
+    """The tier's deployment config: a duckdb tier of many orgs, as the sandbox tier runs."""
+    path = work / "config.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                "federation_engine": "duckdb",
+                "multitenancy": True,
+                "auth": {
+                    "provider": "basic",
+                    "jwt_secret": "demo-image-prepare-only-secret-not-a-deployment",
+                    "assignments_source": "provisa",
+                },
+                "naming": {"domain_prefix": False, "rules": []},
+                "cache": {"enabled": False},
+                "domains": [{"id": "ops", "description": "the demo image build's own"}],
+                "roles": [],
+                "sources": [],
+                "tables": [],
+            }
+        )
+    )
+    return path
+
+
+def _ports(count: int) -> list[int]:
+    from provisa.core.port_lease import lease_ports
+
+    return lease_ports(count)
+
+
+def _tail(log: Path) -> str:
+    return "\n".join(log.read_text(errors="replace").splitlines()[-_LOG_TAIL:])
+
+
+def _states(base: str, demos: list[str]) -> dict[str, str]:
+    """Each demo's template state as its status says; a refusal that ends it is ``failed: why``."""
+    states = {}
+    for name in demos:
+        answer = httpx.get(f"{base}/public/demos/{name}/status", timeout=60)
+        body = answer.json()
+        if answer.status_code == 200:
+            states[name] = body["state"]
+            continue
+        code = body.get("code")
+        if code in _FAILED:
+            states[name] = f"failed: {code}: {body.get('detail')}"
+        else:
+            states[name] = f"waiting ({answer.status_code} {code})"
+    return states
+
+
+@contextlib.contextmanager
+def _tier(work: Path, demos: list[str], url: str, host: str, port: str, *, from_image: bool):
+    """A sandbox tier serving ``demos`` from ``work/data`` on the control plane at ``url``, as a
+    process of its own, stopped on leaving: its base URL, process and log. ``from_image``: it
+    imports the templates the demo image holds (``PROVISA_DEMO_TEMPLATES``, which the image sets);
+    otherwise it prepares them itself."""
+    data = work / "data"
+    if not (data / "demo-bundles").is_dir():
+        raise PrepareError(f"{data / 'demo-bundles'} holds no staged bundles")
+    http, flight, grpc, pgwire, bolt = _ports(5)
+    env = {
+        **os.environ,
+        "ORG_ID": "demoimage",
+        "PROVISA_CONFIG": str(_config(work)),
+        "PROVISA_ENGINE": "duckdb",
+        "PROVISA_SANDBOX_TIER": "true",
+        "PROVISA_DEMO_BUNDLES": ",".join(demos),
+        "PROVISA_DATA_DIR": str(data),
+        "PROVISA_REDIS_EMBEDDED": "1",
+        "TENANT_DATABASE_URL": url,
+        "PLATFORM_DATABASE_URL": url,
+        "PG_HOST": host,
+        "PG_PORT": port,
+        "FLIGHT_PORT": str(flight),
+        "GRPC_PORT": str(grpc),
+        "PROVISA_PGWIRE_PORT": str(pgwire),
+        "PROVISA_BOLT_PORT": str(bolt),
+        "OTEL_SDK_DISABLED": "true",
+    }
+    if from_image:
+        if not env.get(TEMPLATES_ENV):
+            raise PrepareError(f"{TEMPLATES_ENV} is not set: this is not the demo image")
+    else:
+        # The templates are what this run makes: it imports none.
+        env.pop(TEMPLATES_ENV, None)
+    log = work / ("open.log" if from_image else "prepare.log")
+    with log.open("w") as out:
+        tier = subprocess.Popen(
+            [
+                sys.executable,
+                "-m",
+                "uvicorn",
+                "main:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                str(http),
+            ],
+            env=env,
+            stdout=out,
+            stderr=subprocess.STDOUT,
+        )
+    try:
+        yield f"http://127.0.0.1:{http}", tier, log
+    finally:
+        tier.terminate()
+        tier.wait(timeout=120)
+
+
+def _wait_ready(
+    base: str, tier: subprocess.Popen, log: Path, demos: list[str], timeout: float
+) -> None:
+    """Wait until every template of ``demos`` is ready; refused by name when one fails, the tier
+    exits, or one is not ready in ``timeout`` seconds."""
+    deadline = time.monotonic() + timeout
+    said: dict[str, str] = {}
+    while True:
+        if tier.poll() is not None:
+            raise PrepareError(f"the tier exited ({tier.returncode}):\n{_tail(log)}")
+        try:
+            states = _states(base, demos)
+        except httpx.TransportError:
+            # Not listening yet: the tier is still starting; its exit and the deadline end the wait.
+            states = dict.fromkeys(demos, "the tier is starting")
+        if states != said:
+            said = states
+            print(f"templates: {states}", flush=True)
+        failed = {name: state for name, state in states.items() if state.startswith("failed")}
+        if failed:
+            raise PrepareError(
+                "templates failed: "
+                + "; ".join(f"{name}: {state}" for name, state in sorted(failed.items()))
+                + f"\n{_tail(log)}"
+            )
+        if all(state == "ready" for state in states.values()):
+            return
+        if time.monotonic() > deadline:
+            waiting = sorted(name for name, state in states.items() if state != "ready")
+            raise PrepareError(
+                f"templates not ready in {timeout:.0f}s: {', '.join(waiting)}\n{_tail(log)}"
+            )
+        time.sleep(5)
+
+
+def prepare(work: Path, demos: list[str], init_sql: Path, out: Path, timeout: float) -> None:
+    """Prepare every template of ``demos`` with the tier's own preparation on a throwaway control
+    plane, stop the tier (closing its stores), and export each into ``out/<demo>``."""
+    host, port, url = _control_plane(work, init_sql)
+    try:
+        with _tier(work, demos, url, host, port, from_image=False) as (base, tier, log):
+            _wait_ready(base, tier, log, demos, timeout)
+        asyncio.run(export_all(url, demos, work / "data", out))
+    finally:
+        _stop_control_plane(work)
+
+
+def open_every_demo(work: Path, demos: list[str], init_sql: Path, timeout: float) -> None:
+    """In the demo image: start the tier on a fresh control plane, as a node does, and open a
+    sandbox of every demo. Each template must be ready on the first status asked (imported at the
+    start, never prepared here) and each open must answer with its visitor's token."""
+    host, port, url = _control_plane(work, init_sql)
+    try:
+        with _tier(work, demos, url, host, port, from_image=True) as (base, tier, log):
+            _wait_ready(base, tier, log, demos, timeout)
+            with httpx.Client(base_url=base) as client:
+                failed = open_each(client, demos, timeout)
+            if failed:
+                raise PrepareError("demos not opened: " + "; ".join(failed) + f"\n{_tail(log)}")
+    finally:
+        _stop_control_plane(work)
+
+
+def _wait_for_place(
+    client: httpx.Client,
+    name: str,
+    timeout: float,
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+) -> str | None:
+    """Wait until the tier has a place free for ``name``'s sandbox, as its status says; None when
+    one is free, else why not. A sandbox this run closed holds its place until the tier's reaper
+    deletes it, ``CLOSE_GRACE_S`` after its close, at the reaper's next minute (REQ-2065)."""
+    deadline = clock() + timeout
+    while True:
+        answer = client.get(f"/public/demos/{name}/status", timeout=60)
+        if answer.status_code != 200:
+            return f"status {answer.status_code} {answer.text[:500]}"
+        if answer.json()["places_free"] > 0:
+            return None
+        if clock() > deadline:
+            return f"no place free in {timeout:.0f}s"
+        sleep(_PLACE_POLL_S)
+
+
+def open_each(
+    client: httpx.Client,
+    demos: list[str],
+    timeout: float,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> list[str]:
+    """Open a visitor's sandbox of each demo in turn through the public route, then close it
+    through the route its visitor's tab closes it with (``POST /sandboxes/closing``, REQ-2065),
+    so the run never holds more than ``sandbox.max_concurrent`` places: each open first waits for
+    a place free (:func:`_wait_for_place`). The failures, each ``<demo>: <why>``; an open refused
+    for want of a place is one."""
+    failed = []
+    for name in demos:
+        why = _wait_for_place(client, name, timeout, clock, sleep)
+        if why is not None:
+            failed.append(f"{name}: {why}")
+            continue
+        answer = client.post(f"/public/demos/{name}", timeout=300)
+        opened = answer.json() if answer.status_code == 200 else {}
+        if not opened.get("token"):
+            failed.append(f"{name}: {answer.status_code} {answer.text[:500]}")
+            continue
+        print(f"demo {name}: opened", flush=True)
+        visitor = {"Authorization": f"Bearer {opened['token']}", "X-Org-Provisa": opened["org_id"]}
+        closed = client.post("/sandboxes/closing", headers=visitor, timeout=60)
+        if closed.status_code != 204:
+            failed.append(f"{name}: close answered {closed.status_code} {closed.text[:500]}")
+    return failed
+
+
+def _stop_control_plane(work: Path) -> None:
+    subprocess.run(
+        [sys.executable, "-m", "provisa.core.control_plane_pg", "stop", str(work / "cp")],
+        check=True,
+    )
+
+
+async def record_held(platform, org_id: str, folder: Path) -> dict[str, dict[str, int]]:
+    """Record the rows template ``org_id``'s store in ``folder`` holds now, with its tier stopped,
+    as the rows its readiness record says (demo_templates.record_ready): what the export carries
+    and the importing tier checks its store against (demo_templates.warm_ready). A template's
+    runtime keeps writing its store after it is recorded ready, until its tier stops -- a live
+    topic lands on, a replica the template does not wait for is built -- so the counts recorded
+    at ready are not the store exported. Refused by name for a template never recorded ready.
+    The counts recorded."""
+    from sqlalchemy import update
+
+    from provisa.api.demo_replicas import store_counts_at
+    from provisa.core.schema_admin import demo_template_readiness
+
+    counts = await asyncio.to_thread(store_counts_at, str(folder / "materialize.duckdb"), org_id)
+    async with platform.acquire() as conn:
+        done = await conn.execute_core(
+            update(demo_template_readiness)
+            .where(demo_template_readiness.c.template_org == org_id)
+            .values(replicas=counts["replicas"], views=counts["views"])
+        )
+    if done.rowcount != 1:
+        raise PrepareError(f"template {org_id} was never recorded ready")
+    return counts
+
+
+async def export_all(url: str, demos: list[str], data: Path, out: Path) -> list[str]:
+    """Export the template of each of ``demos`` from the control plane at ``url`` and the tier's
+    data directory ``data`` into ``out/<demo>``; the demos exported."""
+    from provisa.core.database import Database, create_engine_from_url
+    from provisa.core.org_ids import TEMPLATE_PREFIX
+    from provisa.core.template_export import export_template
+
+    engine = create_engine_from_url(url)
+    try:
+        platform = Database(engine, name="admin")
+        tenant = Database(engine, name="tenant")
+        out.mkdir(parents=True, exist_ok=False)
+        for name in demos:
+            org_id = f"{TEMPLATE_PREFIX}{name}"
+            await record_held(platform, org_id, data / "orgs" / org_id)
+            exported = await export_template(
+                platform, tenant, org_id, data / "orgs" / org_id, out / name
+            )
+            print(f"demo {name}: template exported ({exported.version})", flush=True)
+    finally:
+        engine.dispose()
+    return demos
+
+
+# REQ-2006
+_DESCRIPTION = "Prepare every demo template for the demo image, or open every demo in it."
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=_DESCRIPTION)
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("prepare", "open"):
+        c = sub.add_parser(command)
+        c.add_argument("work", type=Path)
+        c.add_argument("--demos", required=True, help="the demos, comma-separated")
+        c.add_argument("--init-sql", type=Path, required=True)
+        c.add_argument("--timeout", type=float, default=3600.0)
+        if command == "prepare":
+            c.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args(argv)
+    demos = [name.strip() for name in args.demos.split(",") if name.strip()]
+    if not demos:
+        parser.error("--demos names no demo")
+    try:
+        if args.command == "prepare":
+            prepare(args.work, demos, args.init_sql, args.out, args.timeout)
+            print(f"prepared and exported {len(demos)} templates into {args.out}")
+        else:
+            open_every_demo(args.work, demos, args.init_sql, args.timeout)
+            print(f"opened all {len(demos)} demos from the demo image")
+    except PrepareError as failed:
+        print(f"ERROR: {failed}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

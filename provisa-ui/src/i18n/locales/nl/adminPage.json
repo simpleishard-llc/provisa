@@ -26,6 +26,7 @@
     "namingConventionHasura": "Hasura (snake_case)",
     "namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
     "namingConventionApollo": "Apollo (camelCase)",
+    "namingConventionPostGraphile": "PostGraphile (camelCase)",
     "sqlNamingConvention": "SQL-naamgevingsconventie",
     "sqlNamingConventionHint": "Hoofdlettergebruik voor namen op het SQL-vlak, dat de pgwire-, Bolt- en semantische-SQL-interfaces bevragen. Dit wordt los van de GraphQL-conventie ingesteld, zodat hernoemen op het ene vlak het andere ongemoeid laat.",
     "domainMode": "Domeinmodus",

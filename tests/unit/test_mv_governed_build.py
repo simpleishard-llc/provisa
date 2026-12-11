@@ -12,7 +12,11 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
+from tests.helpers import engine_plan, RendersTrees
 import pytest
+
+from tests.region_launch import launch_state, restore_launch
+import sqlglot
 
 from provisa.mv.models import MVDefinition
 from provisa.transpiler.router import Route
@@ -29,13 +33,13 @@ _REGIONS = {
 def node_in():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
 
     def _bind(region):
         process_region.bind_launch(_REGIONS if region else None, requested=region)
 
     yield _bind
-    process_region._region = was
+    restore_launch(was)
 
 
 def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefinition:
@@ -50,11 +54,11 @@ def _view(semantic: str | None = "SELECT id, home FROM sales.orders") -> MVDefin
     )
 
 
-class _Engine:
+class _Engine(RendersTrees):
     dialect = "duckdb"
 
-    def engine_physical(self, sql: str) -> str:
-        return f"/*as the engine executes it*/ {sql}"
+    def engine_physical(self, tree) -> str:
+        return f"/*as the engine executes it*/ {tree.sql(dialect='postgres')}"
 
 
 @pytest.fixture
@@ -76,13 +80,7 @@ def pipeline(monkeypatch):
     async def _govern_and_route(sql, role_id, **kw):
         calls.routed.append((sql, role_id, kw))
         route = Route.ENGINE if kw.get("route_hint") == "engine" else calls.route
-        return SimpleNamespace(
-            route=route,
-            physical_sql="SELECT id, home FROM governed",
-            exec_params=None,
-            dialect="postgres",
-            columns=None,
-        )
+        return engine_plan("SELECT id, home FROM governed", route=route, dialect="postgres")
 
     async def _residency(_state, plan):
         calls.resident.append(plan.physical_sql)
@@ -122,7 +120,7 @@ async def test_a_regions_build_is_governed_by_the_pipeline_as_its_administrator(
         )
     ]
     assert pipeline.resident == ["SELECT id, home FROM governed"]
-    assert sql == "SELECT id, home FROM governed"
+    assert sql.sql() == "SELECT id, home FROM governed"
 
 
 @pytest.mark.asyncio
@@ -182,7 +180,7 @@ async def test_with_no_platform_regions_a_build_is_governed_the_same_way(pipelin
         )
     ]
     assert pipeline.resident == ["SELECT id, home FROM governed"]
-    assert sql == "SELECT id, home FROM governed"
+    assert sql.sql() == "SELECT id, home FROM governed"
     assert await view_build_rows(_view(), _Engine()) == [{"id": 1, "home": "us"}]
     assert pipeline.executed == ["SELECT id, home FROM governed"]
 
@@ -310,14 +308,15 @@ class _StagingEngine(_Engine):
 
     def __init__(self) -> None:
         self.landed: list[dict] = []
-        self.ran: list[str] = []
+        self.runs: list[str] = []
 
     async def land_source_table(self, **kw):
         self.landed.append(kw)
         return f"{kw['schema']}.{kw['table']}"
 
-    async def execute_engine(self, sql, **_kw):
-        self.ran.append(sql)
+    async def execute_engine(self, statement, **_kw):
+        sql = self.ran(statement)
+        self.runs.append(sql)
         return SimpleNamespace(column_names=["id", "home"], column_types=["INTEGER", "VARCHAR"])
 
 
@@ -346,10 +345,12 @@ async def test_a_single_source_build_runs_whole_at_its_source_and_stages_only_it
         }
     ]
     assert staged_table(view) == "mv_eu_orders__direct"
-    assert sql == 'SELECT * FROM "mat_store"."mv"."mv_eu_orders__direct"'
+    assert sql.sql() == 'SELECT * FROM "mat_store"."mv"."mv_eu_orders__direct"'
     # its lineage is read from its definition, which names what it derives from
     assert lineage_sql(view, sql) == view.sql
-    assert lineage_sql(view, "SELECT id, home FROM governed") == "SELECT id, home FROM governed"
+    # a build read through the engine is read from its own tree
+    read = sqlglot.parse_one("SELECT id, home FROM governed")
+    assert lineage_sql(view, read) is read
 
 
 @pytest.mark.asyncio
@@ -362,6 +363,6 @@ async def test_a_source_that_reports_no_types_takes_its_shape_from_the_engine(pi
     pipeline.route = Route.DIRECT
     engine = _StagingEngine()
     await view_build_sql(_view(), engine)
-    assert engine.ran == ["SELECT * FROM (SELECT id, home FROM governed) AS _shape LIMIT 0"]
+    assert engine.runs == ["SELECT * FROM (SELECT id, home FROM governed) AS _shape LIMIT 0"]
     assert pipeline.routed[-1][2]["route_hint"] == "engine"
     assert engine.landed[0]["columns"] == [("id", "integer"), ("home", "text")]

@@ -27,8 +27,11 @@ import json
 from datetime import datetime
 
 import pytest
+import sqlglot
 
 from provisa.cache.store import NoopCacheStore
+from tests.bound_statements import Binds, authored
+from tests.helpers import RendersTrees
 
 _otel_missing = importlib.util.find_spec("opentelemetry") is None
 _skip_otel = pytest.mark.skipif(_otel_missing, reason="opentelemetry SDK not installed")
@@ -55,7 +58,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -72,7 +75,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -92,7 +95,7 @@ class TestExecuteTrinoSpanEmission:
         conn = self._make_conn()
         execute_trino_flight(
             conn,
-            "SELECT 1",
+            authored("SELECT 1", "trino"),
             span_attrs={
                 "provisa.table": "pets",
                 "provisa.domain": "pet-store",
@@ -109,7 +112,7 @@ class TestExecuteTrinoSpanEmission:
         from provisa.executor.trino_flight import execute_trino_flight
 
         conn = self._make_conn()
-        execute_trino_flight(conn, "SELECT 1", span_attrs=None)
+        execute_trino_flight(conn, authored("SELECT 1", "trino"), span_attrs=None)
         spans = otel_spans.get_finished_spans()
         names = [s.name for s in spans]
         assert any("trino.execute" in n for n in names), (
@@ -129,14 +132,15 @@ class TestInsertOtelIceberg:
     def _make_engine(self, engine_cols: dict[str, str]):
         from provisa.executor.result import QueryResult
 
-        class _FakeEngine:
+        class _FakeEngine(RendersTrees):
             dialect = "trino"  # the OTel Iceberg tables are written through Trino
 
             def __init__(self, cols):
                 self._cols = cols
                 self.calls = []  # (sql, params)
 
-            def execute_engine_sync(self, sql, params=None, authorization=None):
+            def execute_engine_sync(self, statement, params=None, authorization=None):
+                sql = self.ran(statement)
                 self.calls.append((sql, params))
                 if "SHOW COLUMNS" in sql:
                     return QueryResult(
@@ -149,6 +153,7 @@ class TestInsertOtelIceberg:
     def test_extracts_table_name_from_span_attributes(self):
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -197,6 +202,7 @@ class TestInsertOtelIceberg:
     def test_extracts_query_text_from_span_attributes(self):
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -228,6 +234,7 @@ class TestInsertOtelIceberg:
         """If table_name column doesn't exist in Trino, no error raised."""
         pytest.importorskip("pyarrow")
         import pyarrow as pa
+
         from provisa.scheduler.jobs import _insert_otel_iceberg
 
         engine_cols = {
@@ -399,8 +406,9 @@ class TestSignalPartitionLayout:
                 return {}
 
         class _DescribingEngine(_FakeEngine):
-            def execute_engine_sync(self, sql, params=None, **kw):
-                super().execute_engine_sync(sql, params, **kw)
+            def execute_engine_sync(self, statement, params=None, **kw):
+                sql = self.ran(statement)
+                super().execute_engine_sync(statement, params, **kw)
                 from provisa.executor.result import QueryResult
 
                 if "SHOW COLUMNS" in sql:
@@ -486,7 +494,7 @@ class TestSignalPartitionLayout:
         assert dates == [datetime(2026, 8, 9), datetime(2026, 8, 11)]
 
 
-class _FakeEngine:
+class _FakeEngine(RendersTrees):
     """Records every statement the compactor sends, so commit count is observable."""
 
     dialect = "trino"  # the OTel Iceberg tables are written through Trino
@@ -494,7 +502,8 @@ class _FakeEngine:
     def __init__(self):
         self.statements: list[str] = []
 
-    def execute_engine_sync(self, sql, params=None, **kw):
+    def execute_engine_sync(self, statement, params=None, **kw):
+        sql = self.ran(statement)
         assert params is None, (
             "compaction inlines its literals; a parameterised statement is capped"
         )
@@ -587,20 +596,26 @@ class TestPipelineSpanAttributes:
     async def test_the_engine_terminal_forwards_the_plans_attrs(self):
         from provisa.executor.result import QueryResult
         from provisa.pgwire import _pipeline
-        from provisa.pgwire._pipeline import _Plan, _mint_stamp
+        from provisa.pgwire._pipeline import _mint_stamp, _Plan
         from provisa.transpiler.router import Route
 
         seen: dict = {}
 
-        class _Engine:
+        class _Engine(RendersTrees):
             dialect = "trino"
 
             def address_replicas(self, sql):
                 return sql  # this stand-in's tables are all read where the statement names them
 
             async def execute_engine(
-                self, sql, params=None, session_hints=None, span_attrs=None, authorization=None
+                self,
+                statement,
+                params=None,
+                session_hints=None,
+                span_attrs=None,
+                authorization=None,
             ):
+                self.ran(statement)
                 seen["span_attrs"] = span_attrs
                 return QueryResult(rows=[(1,)], column_names=["n"])
 
@@ -615,6 +630,7 @@ class TestPipelineSpanAttributes:
             source_id="pg",
             dialect="trino",
             physical_sql="SELECT 1",
+            physical_tree=sqlglot.parse_one("SELECT 1"),
             span_attrs=attrs,
             stamp=_mint_stamp(),
         )
@@ -637,13 +653,14 @@ class TestOtelStorageReclamation:
 
         calls: list[tuple[str, dict]] = []
 
-        class _Engine:
+        class _Engine(RendersTrees):
             has_otel_catalog = True  # Trino's runtime: the otel Iceberg catalog is its
+            dialect = "trino"
 
             def execute_engine_sync(
-                self, sql, params=None, *, session_hints=None, authorization=None
+                self, statement, params=None, *, session_hints=None, authorization=None
             ):
-                calls.append((sql, session_hints))
+                calls.append((self.ran(statement), session_hints))
 
         monkeypatch.setattr(app_module.state, "otel_snapshot_retention_hours", retention)
         monkeypatch.setattr(app_module.state, "federation_engine", _Engine())
@@ -705,11 +722,14 @@ class TestNonEngineTerminalsAreReported:
     without ever appearing in the report — the report read zero rows on a node that had served
     hundreds of audited queries."""
 
-    class _Pool:
+    class _Pool(Binds):
+        def __init__(self) -> None:
+            super().__init__("postgresql")
+
         def has(self, source_id):
             return True
 
-        async def execute(self, source_id, sql, params):
+        async def execute(self, source_id, statement):
             from provisa.executor.result import QueryResult
 
             return QueryResult(rows=[(1,)], column_names=["id"])
@@ -719,7 +739,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_direct_terminal_emits_an_attributed_query_span(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", "SELECT 1", None, self._ATTRS)
+        await execute_direct(self._Pool(), "pg", authored("SELECT 1", "trino"), self._ATTRS)
         target = next(
             (s for s in otel_spans.get_finished_spans() if s.name == "provisa.query.direct"), None
         )
@@ -730,7 +750,7 @@ class TestNonEngineTerminalsAreReported:
     async def test_unattributed_direct_execution_keeps_the_plain_span_name(self, otel_spans):
         from provisa.executor.direct import execute_direct
 
-        await execute_direct(self._Pool(), "pg", "SELECT 1")
+        await execute_direct(self._Pool(), "pg", authored("SELECT 1", "trino"))
         names = [s.name for s in otel_spans.get_finished_spans()]
         assert "direct.execute" in names
         assert "provisa.query.direct" not in names
@@ -740,7 +760,7 @@ class TestNonEngineTerminalsAreReported:
 
         captured: dict = {}
 
-        async def _fake(pool, source_id, sql, params=None, span_attrs=None):
+        async def _fake(pool, source_id, statement, span_attrs=None):
             captured["span_attrs"] = span_attrs
 
         runtime = EngineRuntime.__new__(EngineRuntime)
@@ -828,6 +848,7 @@ class TestNonEngineTerminalsAreReported:
             source_id="provisa-admin",
             dialect="postgres",
             span_attrs=self._ATTRS,
+            governed_tree=sqlglot.parse_one("SELECT 1 AS n", read="postgres"),
         )
         await _run_plan_terminal(plan, _State())
         target = next(

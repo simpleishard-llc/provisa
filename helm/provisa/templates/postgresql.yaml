@@ -127,6 +127,26 @@ data:
     CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }};
     CREATE SCHEMA IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }}_mv_cache;
     ALTER USER provisa SET search_path TO org_{{ .Values.provisa.env.ORG_ID }}, public;
+    -- The Iceberg JDBC catalog's metadata tables, where the app makes them at boot (the first
+    -- schema of the search_path above; provisa/core/trino_system_catalogs.py, the same DDL), made
+    -- here first: the source login the provisa deployment's init container applies before the app
+    -- starts withholds them from provisa_source by name (REQ-2387, files/source_login.sql).
+    CREATE TABLE IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }}.iceberg_tables (
+        catalog_name VARCHAR(255) NOT NULL,
+        table_namespace VARCHAR(255) NOT NULL,
+        table_name VARCHAR(255) NOT NULL,
+        metadata_location VARCHAR(1000),
+        previous_metadata_location VARCHAR(1000),
+        iceberg_type VARCHAR(5),
+        PRIMARY KEY (catalog_name, table_namespace, table_name)
+    );
+    CREATE TABLE IF NOT EXISTS org_{{ .Values.provisa.env.ORG_ID }}.iceberg_namespace_properties (
+        catalog_name VARCHAR(255) NOT NULL,
+        namespace VARCHAR(255) NOT NULL,
+        property_key VARCHAR(255),
+        property_value VARCHAR(1000),
+        PRIMARY KEY (catalog_name, namespace, property_key)
+    );
 
     CREATE TABLE IF NOT EXISTS customers (
         id SERIAL PRIMARY KEY,

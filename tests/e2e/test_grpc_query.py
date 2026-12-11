@@ -23,6 +23,7 @@ import grpc
 import grpc.aio
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.executor.result import QueryResult
 from provisa.grpc.server import ProvisaServicer
 from tests.role_state import RoleState
@@ -41,7 +42,13 @@ def _make_pb2_with_descriptor(type_name: str, fields: list[str]):
     body = " ".join(
         f"optional {_FIELD_TYPES.get(f, 'string')} {f} = {n};" for n, f in enumerate(fields, 1)
     )
-    pb2 = OrgDescriptor(f'syntax = "proto3"; package provisa.v1; message {type_name} {{ {body} }}')
+    from tests.conftest import deployment_org_on_this_node
+
+    # REQ-2323: protoc's files are made in the bound org's folder, as a request's are.
+    with deployment_org_on_this_node():
+        pb2 = OrgDescriptor(
+            f'syntax = "proto3"; package provisa.v1; message {type_name} {{ {body} }}'
+        )
     return pb2, getattr(pb2, type_name)
 
 
@@ -118,7 +125,7 @@ def _pipeline_patches(result, *, govern=None):
         ),
         patch(
             "provisa.api.generated_plan.compile_generated_graphql",
-            return_value=[SimpleNamespace(sql="SELECT id, amount FROM orders", params=[])],
+            return_value=[compiled_query("SELECT id, amount FROM orders", params=[])],
         ),
         govern_patch,
         patch(

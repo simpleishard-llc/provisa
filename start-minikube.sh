@@ -115,6 +115,7 @@ kubectl get namespace "$HELM_NAMESPACE" &>/dev/null || \
 if ! kubectl get secret provisa-credentials --namespace "$HELM_NAMESPACE" &>/dev/null; then
   kubectl create secret generic provisa-credentials --namespace "$HELM_NAMESPACE" \
     --from-literal=pg-password="$(openssl rand -hex 24)" \
+    --from-literal=source-pg-password="$(openssl rand -hex 24)" \
     --from-literal=redis-password="$(openssl rand -hex 24)" \
     --from-literal=minio-access-key=provisa \
     --from-literal=minio-secret-key="$(openssl rand -hex 24)" \

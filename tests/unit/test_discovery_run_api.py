@@ -49,7 +49,7 @@ from provisa.discovery.direction import Sampled
 from provisa.llm.client import Completion
 from provisa.profiler.classify import catalogue
 from provisa.profiler.run import ProfileError
-from provisa.discovery.runner import NOT_NAMED, SAME_NAME
+from provisa.discovery.runner import NOT_NAMED
 from tests.unit.discovery_answers import from_ids
 
 _REQUEST = cast(
@@ -70,9 +70,15 @@ _TABLES = (
     "relationship_candidates",
     "profiler_classifications",
     "glossary_term_refs",
+    # REQ-2385: the glossary graph reads value refs beside the column refs.
+    "glossary_term_value_refs",
     # REQ-1159: a term's domains include those of the commands whose output columns it means.
     "tracked_functions",
     "tracked_webhooks",
+    # REQ-2141: a column traces by lineage through a statement command's write (the edges the
+    # model build recorded) and through a reported OpenLineage job's column copy.
+    "lineage_edges",
+    "openlineage_run_datasets",
     "rls_rules",
     "roles",
     "data_products",
@@ -260,15 +266,12 @@ _TABLE_NAMES: dict[int, str] = {}
 
 def _named(proposals: list[dict]) -> list[dict]:
     """A run's listed proposals but the column pairs its model was asked about and did not name,
-    each scored zero (REQ-413, amended 2026-11-18), and the same-name pairs measured whatever the
-    model answered (amended 2026-11-20), whatever the measure adds to their reasoning: those are
-    asserted on their own."""
+    each scored zero (REQ-413, amended 2026-11-18): those are asserted on their own."""
     return [
         r
         for r in proposals
         # An answer element that made no proposal has no reasoning, and is kept.
-        if r["reasoning"] is None
-        or (r["reasoning"] != NOT_NAMED and not r["reasoning"].startswith(SAME_NAME))
+        if r["reasoning"] is None or r["reasoning"] != NOT_NAMED
     ]
 
 
@@ -1821,9 +1824,10 @@ async def test_a_run_keeps_every_proposal_it_read_with_why_it_was_left_out(monke
     assert run["status"] == "done", run
     report = run["report"]
     semantics = report["semantics"]
-    assert (semantics["proposed"], semantics["suggested"]) == (5, 1)
-    # The column pairs the model did not name are scored zero, below the threshold too.
-    assert semantics["below_threshold"] - semantics["zero_scored"] == 1
+    # REQ-413 (amended 2026-12-10): the pair half contained in a key is kept on its Score.
+    assert (semantics["proposed"], semantics["suggested"]) == (5, 2)
+    # The column pairs the model did not name are scored zero, below the threshold.
+    assert semantics["below_threshold"] == semantics["zero_scored"]
     assert semantics["invalid"] == 2
     assert semantics["not_comparable"] == 0 and semantics["scored"] == 0
     # REQ-413 (amended 2026-11-18): the semantic duplicate of the foreign key is its row.
@@ -1837,18 +1841,19 @@ async def test_a_run_keeps_every_proposal_it_read_with_why_it_was_left_out(monke
     assert [(r["kind"], r["left_out"], r["source_column"], r["target_table_id"]) for r in kept] == [
         ("foreign_keys", None, "region_id", 2),
         ("semantics", None, "customer_id", 2),
-        # Elements that made no proposal are read first; a proposal is judged once measured.
+        # REQ-413 (amended 2026-12-10): kept on its Score, under the threshold.
+        ("semantics", None, "customer_id", 3),
+        # Elements that made no proposal are read first.
         ("semantics", "unknown_column", None, None),
         ("semantics", "invalid_shape", None, None),
-        ("semantics", "below_threshold", "customer_id", 3),
     ]
     assert kept[0]["reasoning"] == (
         "Foreign key constraint; also proposed by the model at 90%: orders name their customer"
     )
-    assert kept[4]["confidence"] == 0.55 and kept[4]["reasoning"] == "orders name their customer"
-    assert kept[4]["score"] == _HALF_IN_A_KEY
-    assert json.loads(kept[2]["answer"])["target_table"] == "no such table"
-    assert json.loads(kept[3]["answer"]) == {"source_table": "orders"}
+    assert kept[2]["confidence"] == 0.55 and kept[2]["reasoning"] == "orders name their customer"
+    assert kept[2]["score"] == _HALF_IN_A_KEY
+    assert json.loads(kept[3]["answer"])["target_table"] == "no such table"
+    assert json.loads(kept[4]["answer"]) == {"source_table": "orders"}
 
     answered = await discovery.list_proposals(_REQUEST, run["id"])
     assert answered["threshold"] == 0.7
@@ -1857,7 +1862,7 @@ async def test_a_run_keeps_every_proposal_it_read_with_why_it_was_left_out(monke
     assert [(r["kind"], r["reason"], r["decidable"], r["confidence"]) for r in listed] == [
         ("foreign_keys", None, True, 1.0),
         ("semantics", None, True, 0.95),
-        ("semantics", "below_threshold", True, 0.55),
+        ("semantics", None, True, 0.55),
         ("semantics", "unknown_column", False, None),
         ("semantics", "invalid_shape", False, None),
     ]
@@ -1934,7 +1939,9 @@ async def test_applying_accepts_what_is_ticked_marks_what_is_not_wanted_and_leav
         ],
     )
     kept, undecided, below, low = listed
-    assert [r["reason"] for r in listed] == [None, None, "below_threshold", "below_threshold"]
+    # REQ-413 (amended 2026-12-10): each is measured and kept on its Score; the two under the
+    # threshold do not start ticked.
+    assert [r["reason"] for r in listed] == [None, None, None, None]
 
     done = await discovery.apply_decisions(
         _REQUEST,
@@ -2274,17 +2281,21 @@ async def test_each_proposed_pair_is_measured_as_the_runs_person_and_its_row_sho
     assert hood["cardinality"] == "many-to-many"
     assert hood["key_match"] == context.SHARED_CEILING and hood["confidence"] == 0.5
     assert hood["score"] == context.hybrid(context.SHARED_CEILING, 0.5, None)
-    assert hood["reason"] == "below_threshold"
+    # REQ-413 (amended 2026-12-10): kept on its Score, under the threshold.
+    assert hood["reason"] is None
     assert hood["decidable"] is True and hood["acceptable"] is True
     assert hood["dimension"] == {"name": "purchase_history", "reused": False}
     assert hood["measure"]["source_in_target"] == hood["measure"]["source"]["values"] == 3
     # The highest Score first: the hybrid.
     assert [r["source_column"] for r in listed] == ["permit_id", "hood"]
-    # The pair the measure keyed is stored as a suggestion with its measured cardinality and its
-    # Score.
-    assert [
+    # Each kept pair is stored as a suggestion with its measured cardinality and its Score
+    # (REQ-413, amended 2026-12-10: the shared hood pair is kept too).
+    assert sorted(
         (c["source_table_id"], c["cardinality"], c["confidence"]) for c in await _candidates(db)
-    ] == [(2, "many-to-one", context.hybrid(context.KEY_SCORE, 0.45, None))]
+    ) == [
+        (2, "many-to-one", context.hybrid(context.KEY_SCORE, 0.45, None)),
+        (3, "many-to-many", context.hybrid(context.SHARED_CEILING, 0.5, None)),
+    ]
 
 
 class _Made:
@@ -2466,11 +2477,11 @@ async def test_a_many_to_many_pair_is_accepted_as_a_shared_dimension_both_sides_
         (1, "hood", 4, "one-to-many", 101),
     }
     assert {e.graphql_alias for e in made.edges if not e.via_table} == {"neighborhood_dimension"}
-    # REQ-2371: a shared dimension is never identity: each side's edge is proposed association,
-    # and the junction-backed join between the sides is suggested association by the rule.
+    # REQ-2371: a shared dimension is never identity: each side's edge is proposed related,
+    # and the junction-backed join between the sides is suggested related by the rule.
     assert sorted((e.via_table != "", made.kinds[e.id]) for e in made.edges) == [
-        (False, RelationKind.association),
-        (False, RelationKind.association),
+        (False, RelationKind.related),
+        (False, RelationKind.related),
         (True, None),
     ]
     (joined,) = [e for e in made.edges if e.via_table]
@@ -2636,7 +2647,7 @@ async def test_accepting_a_junction_suggestion_creates_one_relationship_through_
         "customer_id",
         "store_id",
     )
-    # REQ-2371: junction-backed, so no kind is proposed: the rule suggests association.
+    # REQ-2371: junction-backed, so no kind is proposed: the rule suggests related.
     assert made.kinds == {"customers-stores": None}
     remaining = _named((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
     assert [r["via"] for r in remaining] == [None, None]
@@ -2796,14 +2807,14 @@ async def test_a_pair_with_a_table_that_requires_a_parameter_keeps_the_models_sc
     world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
     _city_values(world)
     world.reads.never_read.add("visits")
-    # In the band, so it is measured; no values are compared, so the model's score stands and
-    # holds it under the threshold.
+    # At the cutoff, so it is measured; no values are compared, so the model's score stands: kept,
+    # under the threshold (REQ-413, amended 2026-11-28 and 2026-12-10).
     run, listed = await _answered(world, [_suggestion((2, "permit_id"), (1, "permit_id"), 0.5)])
     assert run["status"] == "done", run
     assert world.reads.attempted == []  # the parameterized table is never read
     (row,) = listed
     assert row["measured"] is False and row["score"] == row["confidence"] == 0.5
-    assert row["reason"] == "below_threshold" and row["admitted_on_key_values"] is False
+    assert row["reason"] is None and row["admitted_on_key_values"] is False
     assert row["measure"]["source"]["unmeasured"] == "not_read"
     assert row["measure"]["target"]["distinct"] is True
     assert row["cardinality"] == "many-to-one" and row["reduced_information"] is True
@@ -2901,18 +2912,91 @@ async def test_a_run_takes_its_starters_threshold_records_it_and_tells_the_model
     await discovery.put_threshold(_REQUEST, discovery.ThresholdBody(threshold=0.9))
     answered = await discovery.list_proposals(_REQUEST, run["id"])
     assert answered["threshold"] == 0.9 and answered["kept_at"] == 0.5
-    # 0.55 is at or above the run's 0.5: kept on the model's confidence, never measured.
+    # REQ-413 (amended 2026-12-10): 0.55 is at or above the run's 0.5 and is measured too.
     (row,) = [r for r in _named(answered["proposals"]) if r["kind"] == "semantics"]
-    assert row["reason"] is None and row["measured"] is False
+    assert row["reason"] is None and row["measured"] is True
 
 
-# --- Key value overlap: a choice with Semantic, its cutoff and sample size (REQ-413) ---------------
+# --- Key value overlap: its cutoff and sample size, with Semantic or alone (REQ-413) ---------------
 
 
-def test_key_value_overlap_is_refused_without_semantic():
-    with pytest.raises(ApiError) as refused:
-        _scope(kinds=["foreign_keys", "key_values"]).spec("steward", None)
-    assert refused.value.code == "discovery.key_values_needs_semantics"
+def test_key_value_overlap_is_a_run_of_its_own_without_semantic():
+    # REQ-413 (amended 2026-12-10): a run where the key match is the only test is asked as such.
+    spec = _scope(kinds=["foreign_keys", "key_values"]).spec("steward", None)
+    assert spec.kinds == frozenset({"foreign_keys"})
+    assert spec.key_values is not None and spec.key_values.cutoff == _KEY_VALUES["measure_cutoff"]
+    alone = _scope(kinds=["key_values"]).spec("steward", None)
+    assert alone.kinds == frozenset() and alone.key_values is not None
+
+
+def _pairs(listed: list[dict]) -> dict[frozenset, dict]:
+    """Each listed column pair by its two columns, whichever way it was settled."""
+    return {
+        frozenset(
+            {(r["source_table_id"], r["source_column"]), (r["target_table_id"], r["target_column"])}
+        ): r
+        for r in listed
+        if r["source_table_id"] is not None
+    }
+
+
+async def test_a_key_match_only_run_measures_every_candidate_pair_and_its_key_match_is_its_score(
+    monkeypatch, tmp_path
+):
+    # REQ-413 (amended 2026-12-10, KEY VALUE OVERLAP ONLY PAST THE THRESHOLD): no model or Jev
+    # scores a pair, so every candidate pair is measured and its key match is its Score.
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _city(db)
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    _city_values(world)
+    world.measured.values[("inspections", "result")] = ["passed", "failed"] * 30
+    run = await _run(world, _scope(kinds=["key_values"]))
+    assert run["status"] == "done", run
+    assert world.model_calls == []
+    async with db.acquire() as _conn:
+        facts, _ = await gather.table_facts(discovery.state, cast(Any, _conn), [1, 2, 3], 5, None)
+    candidates = {
+        frozenset({(p.source.table_id, a.name), (p.target.table_id, b.name)})
+        for p in windows.table_pairs(facts, None)
+        for a, b in p.column_pairs()
+    }
+    assert frozenset({(2, "permit_id"), (1, "permit_id")}) in candidates
+    listed = _pairs((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
+    # Every candidate pair is listed, each measured on its data.
+    assert set(listed) == candidates
+    assert all(r["measured"] is True for r in listed.values())
+    assert run["report"]["key_values"]["measured"] == len(candidates)
+    permit = listed[frozenset({(2, "permit_id"), (1, "permit_id")})]
+    assert permit["confidence"] is None and permit["scored"] is None
+    assert permit["key_match"] == permit["score"] == context.KEY_SCORE
+    assert permit["reason"] is None
+    # A pair whose values do not match is ruled out on its key match.
+    ruled_out = listed[frozenset({(2, "result"), (1, "permit_id")})]
+    assert ruled_out["key_match"] == ruled_out["score"] < _KEY_VALUES["measure_cutoff"]
+    assert ruled_out["reason"] == "below_threshold"
+    kept = {pair for pair, r in listed.items() if r["reason"] is None}
+    assert run["suggestions"] == run["report"]["key_values"]["admitted"] == len(kept)
+
+
+async def test_two_surrogate_ids_matched_in_a_key_match_only_run_are_a_likely_coincidence(
+    monkeypatch, tmp_path
+):
+    # REQ-413 (amended 2026-11-28; 2026-12-10): no model names a pair of a key-match-only run, so
+    # two surrogate ids whose values only coincide are marked and never start ticked.
+    db = await _store(f"sqlite+pysqlite:///{tmp_path / 'store.db'}")
+    await _table(db, 1, "sales", "orders", [("id", "integer", True)])
+    await _table(db, 2, "crm", "customers", [("id", "integer", True)])
+    world = _World(monkeypatch, db, config=_ASSIGNED, api_keys={"openai": "k"})
+    world.measured.values = {
+        ("orders", "id"): list(range(1, 31)),
+        ("customers", "id"): list(range(1, 31)),
+    }
+    run = await _run(world, _scope(kinds=["key_values"]))
+    assert run["status"] == "done", run
+    listed = _pairs((await discovery.list_proposals(_REQUEST, run["id"]))["proposals"])
+    ids = listed[frozenset({(1, "id"), (2, "id")})]
+    assert ids["measured"] is True
+    assert ids["likely_coincidence"] is True
 
 
 _ALWAYS = {"threshold": 0.7, "samples_per_column": 5}
@@ -2968,8 +3052,6 @@ async def test_a_band_pair_whose_key_values_match_is_admitted_and_the_summary_st
     )
     assert run["status"] == "done", run
     by_source = {r["source_column"]: r for r in listed}
-    # A pair of differently named columns: a same-name pair is measured whatever its model
-    # confidence (REQ-413, amended 2026-11-20).
     permit, hood = by_source["permit_id"], by_source["result"]
     assert permit["reason"] is None and permit["admitted_on_key_values"] is True
     assert permit["key_match"] == context.KEY_SCORE and permit["confidence"] == 0.45
@@ -2983,9 +3065,9 @@ async def test_a_band_pair_whose_key_values_match_is_admitted_and_the_summary_st
         "contained_at": 0.95,
         "shared_ceiling": 0.6,
     }
-    # The permit pair, and the hood pair measured for its same name: a shared column, scored at
-    # the shared ceiling 0.6, under the threshold (REQ-413, amended 2026-11-20).
-    assert (report["semantics"]["measured"], report["semantics"]["admitted"]) == (2, 1)
+    # The permit pair alone: a pair the model did not name is never measured, whatever its
+    # columns are named (REQ-413, amended 2026-12-10).
+    assert (report["semantics"]["measured"], report["semantics"]["admitted"]) == (1, 1)
 
 
 async def test_without_key_value_overlap_a_band_pair_is_left_out_unmeasured(monkeypatch, tmp_path):

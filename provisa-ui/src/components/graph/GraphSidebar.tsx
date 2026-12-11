@@ -15,6 +15,7 @@ import { labelColor, labelTextColor } from "./graph-model";
 import { DatabaseIcon, HistoryIcon, StarIcon, ExportIcon, SlidersIcon } from "./GraphIcons";
 import { GraphViewSettings } from "./GraphViewSettings";
 import type { RelLineOverride } from "./graph-model";
+import type { Relationship } from "../../types/admin";
 import type { CountEntry, GraphCounts, SchemaNodeLabel, SchemaRel } from "./graph-schema-types";
 import type { Favorite } from "./graph-persistence";
 import {
@@ -23,7 +24,9 @@ import {
   type ContextMenuState,
   type RelContextMenuState,
 } from "./graph-context-menus";
+import { lookupRelTypes } from "./graph-lines";
 import { Tip } from "../Tip";
+import { chipQueries } from "./sidebarQueries";
 import { SplitHandle } from "../list/SplitHandle";
 import { getStored, setStored } from "../../lib/browserStorage";
 
@@ -52,6 +55,7 @@ interface SidebarProps {
   sizeByProperty: Record<string, string>;
   sizeMultiplier: Record<string, number>;
   relLineOverrides: Record<string, RelLineOverride>;
+  relationships: Relationship[];
   onHistorySelect: (q: string) => void;
   onLabelClick: (label: string) => void;
   onDomainClick: (domainId: string) => void;
@@ -119,6 +123,7 @@ export function Sidebar({
   sizeByProperty,
   sizeMultiplier,
   relLineOverrides,
+  relationships,
   onHistorySelect,
   onLabelClick,
   onDomainClick,
@@ -332,6 +337,9 @@ export function Sidebar({
     .sort((a, b) => a.node.tableLabel.localeCompare(b.node.tableLabel))
     .slice(nodeLabelsPage * SCHEMA_PAGE_SIZE, (nodeLabelsPage + 1) * SCHEMA_PAGE_SIZE);
   const paramNodeLabels = pagedNodeLabels.filter(({ node }) => node.nativeFilterColumns.length > 0);
+  // REQ-2376: what the chips run, each label and relationship type the sidebar lists named.
+  const queries = chipQueries(schemaNodeLabels, schemaRels, onPropertyKeyClick ? propertyKeys : []);
+  const { allNodes, allRels, types: typeQueries, keys: keyQueries } = queries;
 
   const renderNodeChip = ({
     node,
@@ -555,13 +563,12 @@ export function Sidebar({
                       </div>
                     )}
                     <div className="graph-label-item">
-                      <Tip
-                        text={uncounted(counts?.label_counts) ?? t("graphSidebar.matchAllNodes")}
-                      >
+                      <Tip text={uncounted(counts?.label_counts) ?? allNodes ?? undefined}>
                         <button
                           type="button"
                           className="graph-label-pill graph-label-pill--all"
                           onClick={() => onLabelClick("*")}
+                          disabled={allNodes === null}
                           data-testid="graph-all-nodes"
                         >
                           *(
@@ -729,13 +736,12 @@ export function Sidebar({
                       );
                       return [
                         <div key="__all__" className="graph-label-item">
-                          <Tip
-                            text={uncounted(counts?.rel_counts) ?? t("graphSidebar.matchAllRels")}
-                          >
+                          <Tip text={uncounted(counts?.rel_counts) ?? allRels ?? undefined}>
                             <button
                               type="button"
                               className="graph-label-pill graph-label-pill--all"
                               onClick={() => onRelClick("*")}
+                              disabled={allRels === null}
                               data-testid="graph-all-rels"
                             >
                               *(
@@ -750,10 +756,11 @@ export function Sidebar({
                         </div>,
                         ...paged.map(({ type }) => (
                           <div key={type} className="graph-label-item">
-                            <Tip text={`MATCH ()-[r:${type}]->() RETURN r LIMIT 25`}>
+                            <Tip text={typeQueries.get(type) ?? undefined}>
                               <button
                                 type="button"
                                 className="graph-rel-badge"
+                                disabled={!typeQueries.get(type)}
                                 onClick={() => onRelClick(type)}
                                 onContextMenu={(e) => handleRelRightClick(e, type)}
                               >
@@ -880,17 +887,11 @@ export function Sidebar({
                 {!propKeysCollapsed && (
                   <div className="graph-prop-key-list">
                     {[...propertyKeys].sort().map((k) => (
-                      <Tip
-                        key={k}
-                        text={
-                          onPropertyKeyClick
-                            ? `MATCH (n)\nWHERE n.${k} IS NOT NULL\nRETURN DISTINCT "node" AS entity, n.${k} AS ${k}\nLIMIT 25\nUNION ALL\nMATCH ()-[r]-()\nWHERE r.${k} IS NOT NULL\nRETURN DISTINCT "relationship" AS entity, r.${k} AS ${k}\nLIMIT 25`
-                            : undefined
-                        }
-                      >
+                      <Tip key={k} text={keyQueries.get(k) ?? undefined}>
                         <button
                           type="button"
-                          className={`graph-prop-key-tag${onPropertyKeyClick ? " graph-prop-key-tag--clickable" : ""}`}
+                          className={`graph-prop-key-tag${keyQueries.get(k) ? " graph-prop-key-tag--clickable" : ""}`}
+                          disabled={!keyQueries.get(k)}
                           onClick={() => onPropertyKeyClick?.(k)}
                         >
                           {k}
@@ -1044,6 +1045,7 @@ export function Sidebar({
         <RelContextMenu
           menu={relContextMenu}
           relLineOverrides={relLineOverrides}
+          lookups={lookupRelTypes(relationships)}
           onRelLineChange={onRelLineChange}
           onClose={() => setRelContextMenu(null)}
         />

@@ -57,13 +57,18 @@
       "noValues": "來源沒有值。",
       "modelScore": "模型評分：未有比較任何值。",
       "ruleForeignKeys": "由已宣告的外鍵產生：未比較任何值。",
-      "ruleKeyNames": "由配對的鍵名稱和類型產生：未比較任何值。"
+      "ruleKeyNames": "由配對的鍵名稱和類型產生：未比較任何值。",
+      "junction": {
+        "key_names": "經由 {{table}} 的兩個名稱配對：{{sourceLeg}}，{{targetLeg}}。",
+        "foreign_keys": "經由 {{table}} 的兩個已宣告外鍵：{{sourceLeg}}，{{targetLeg}}。",
+        "semantics": "經由 {{table}} 的兩個模型建議：{{sourceLeg}}，{{targetLeg}}。",
+        "reach": "{{source}} 的每一行經由 {{table}} 關聯到 {{target}} 的多行。"
+      }
     },
     "dimensionMade": "接受後會建立共用維度 {{name}}，兩欄都與其關聯。",
     "dimensionJoined": "接受後，兩欄都會關聯到共用維度 {{name}}。",
-    "through": "經由 {{table}}。",
     "twoDimensions": "其欄位已關聯到兩個不同的共用維度，因此無法接受。",
-    "admittedOnKeyValues": "因數據中鍵值相符而採納；測量結果顯示於模型置信度旁邊。",
+    "admittedOnKeyValues": "已按其數據測量：其鍵匹配與模型置信度一同計入評分。",
     "likelyCoincidence": "可能只是巧合：兩欄都是各自表格的代理 ID，而且模型沒有提出這對欄位，因此預設不勾選。",
     "keyMatchOnly": "僅憑鍵匹配得分，因此預設不勾選。",
     "hiddenByFilter_one": "篩選器隱藏了 {{count}} 行。",

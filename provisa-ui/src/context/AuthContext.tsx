@@ -52,6 +52,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     // REQ-2219: the owner capabilities, with no list; data_product_owner comes from its parent
     // data_product_owner (amended 2026-11-23).
     "relationship_owner",
+    "metric_owner", // REQ-2342
     "domain_steward",
     "term_owner",
     "judgment_basis_owner",
@@ -103,6 +104,7 @@ export const DEFAULT_ADMIN_ROLE: Role = {
     "command_execution", // REQ-870
     "data_product_owner", // REQ-2219
     "relationship_owner", // REQ-2219
+    "metric_owner", // REQ-2342
     "domain_steward", // REQ-2219
     "term_owner", // REQ-2219
     "judgment_basis_owner", // REQ-2219

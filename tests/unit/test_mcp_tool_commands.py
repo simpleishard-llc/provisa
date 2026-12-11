@@ -26,6 +26,7 @@ import pytest
 
 from provisa.api.mcp import tool_commands
 from provisa.executor.result import QueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 
 #: The data-change tools and the command each calls (docs/arch/mcp-tool-commands.md, job 4).
@@ -118,6 +119,7 @@ def _metric(name: str, visible_to: list[str]) -> SimpleNamespace:
         ai_context=f"what {name} means",
         datatype="decimal",
         from_fact="orders",
+        expression="SUM(orders.amount)",
         visible_to=visible_to,
     )
 
@@ -140,10 +142,25 @@ def state():
         meta_roles={},
         role_chains={},
         rls_contexts={},
-        config=SimpleNamespace(
-            metrics=[_metric("net_revenue", ["analyst"]), _metric("headcount", ["hr"])]
-        ),
-        contexts={"analyst": SimpleNamespace(tables={})},
+        # The metric registry the build publishes (fact-derived metrics included).
+        metrics={
+            m.name: m for m in (_metric("net_revenue", ["analyst"]), _metric("headcount", ["hr"]))
+        },
+        # The analyst's compiled context serves it no table (the catalog reads' cases rely on it),
+        # so no dimension is named to it (REQ-1958).
+        contexts={"analyst": SimpleNamespace(tables={}, physical_to_sql={})},
+        # The tables and relationships the build publishes: a metric's dimensions (REQ-1319).
+        tables=[
+            {
+                "id": 1,
+                "table_name": "orders",
+                "columns": [
+                    {"column_name": c, "is_primary_key": c == "id"}
+                    for c in ("id", "amount", "region")
+                ],
+            }
+        ],
+        relationships=[],
         roles={
             "analyst": {
                 "id": "analyst",
@@ -169,7 +186,7 @@ def state():
 async def _sql(sql: str, role: str, state) -> list[dict] | None:
     from provisa.pgwire.function_call import maybe_invoke_registered_function
 
-    result = await maybe_invoke_registered_function(sql, role, state)
+    result = await maybe_invoke_registered_function(ClientStatement(sql), role, state)
     if result is None:
         return None
     return [dict(zip(result.column_names, row)) for row in result.rows]
@@ -201,6 +218,7 @@ class TestListMetrics:
                     "ai_context": "what net_revenue means",
                     "datatype": "decimal",
                     "from_fact": "orders",
+                    "dimensions": [],
                 }
             ]
         )
@@ -241,8 +259,11 @@ class TestQueryMetric:
         assert pipeline == [(metric_sql("net_revenue", [], None), "analyst")]
 
     async def test_a_metric_not_granted_reads_as_unknown(self, state, pipeline):
-        with pytest.raises(ValueError, match="Unknown metric 'headcount'"):
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError, match="Metric 'headcount' not found") as refused:
             await tool_commands.call(state, "analyst", "query_metric", {"metric": "headcount"})
+        assert refused.value.status_code == 404
         assert pipeline == []
 
     async def test_a_role_without_the_command_is_refused_on_both(self, state, pipeline):
@@ -319,6 +340,114 @@ _STATS_CALLS = {
 }
 
 
+# tool, SQL call, MCP arguments, and the code the caller's error is refused with (400)
+_REFUSED_STATS = [
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,qty', 'kendall')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,qty", "method": "kendall"},
+        "commands.argument_not_one_of",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount", "method": "pearson"},
+        "stats.too_few_columns",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,nope', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,nope", "method": "pearson"},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales', 'amount,region', 'pearson')",
+        {"sql": "SELECT * FROM sales", "columns": "amount,region", "method": "pearson"},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "correlate",
+        "SELECT * FROM provisa.correlate('SELECT * FROM sales LIMIT 2', 'amount,qty', 'pearson')",
+        {"sql": "SELECT * FROM sales LIMIT 2", "columns": "amount,qty", "method": "pearson"},
+        "stats.too_few_rows",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'amount', 'qty', 'poisson')",
+        {"sql": "SELECT * FROM sales", "target": "amount", "features": "qty", "kind": "poisson"},
+        "commands.argument_not_one_of",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'amount', ' , ')",
+        {"sql": "SELECT * FROM sales", "target": "amount", "features": " , "},
+        "stats.too_few_columns",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'nope', 'qty')",
+        {"sql": "SELECT * FROM sales", "target": "nope", "features": "qty"},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'region', 'qty')",
+        {"sql": "SELECT * FROM sales", "target": "region", "features": "qty"},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales LIMIT 2', 'amount', 'qty')",
+        {"sql": "SELECT * FROM sales LIMIT 2", "target": "amount", "features": "qty"},
+        "stats.too_few_rows",
+    ),
+    (
+        "regress",
+        "SELECT * FROM provisa.regress('SELECT * FROM sales', 'qty', 'amount', 'logistic')",
+        {"sql": "SELECT * FROM sales", "target": "qty", "features": "amount", "kind": "logistic"},
+        "stats.logistic_target_not_binary",
+    ),
+    (
+        "compare",
+        "SELECT * FROM provisa.compare('SELECT * FROM sales WHERE region = ''east''', "
+        "'amount', 'region')",
+        {"sql": "SELECT * FROM sales WHERE region = 'east'", "value": "amount", "group": "region"},
+        "stats.too_few_groups",
+    ),
+    (
+        "compare",
+        "SELECT * FROM provisa.compare('SELECT * FROM sales LIMIT 3', 'amount', 'region')",
+        {"sql": "SELECT * FROM sales LIMIT 3", "value": "amount", "group": "region"},
+        "stats.group_too_small",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series', 't', 'y', 0)",
+        {"sql": "SELECT * FROM series", "time": "t", "value": "y", "horizon": 0},
+        "commands.positive_integer_required",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series', 't', 'nope', 3)",
+        {"sql": "SELECT * FROM series", "time": "t", "value": "nope", "horizon": 3},
+        "stats.columns_not_in_result",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT t, ''x'' AS y FROM series', 't', 'y', 3)",
+        {"sql": "SELECT t, 'x' AS y FROM series", "time": "t", "value": "y", "horizon": 3},
+        "stats.columns_not_numeric",
+    ),
+    (
+        "forecast",
+        "SELECT * FROM provisa.forecast('SELECT * FROM series LIMIT 3', 't', 'y', 3)",
+        {"sql": "SELECT * FROM series LIMIT 3", "time": "t", "value": "y", "horizon": 3},
+        "stats.too_few_rows",
+    ),
+]
+
+
 class TestStatistics:
     @pytest.mark.parametrize("tool", sorted(_STATS_CALLS))
     async def test_sql_and_mcp_answer_the_same_row_as_the_caller(self, state, duck, tool):
@@ -342,6 +471,23 @@ class TestStatistics:
         with pytest.raises(ApiError, match="Unknown command"):
             await tool_commands.call(state, role, tool, arguments)
         assert duck == []
+
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "code"), _REFUSED_STATS)
+    async def test_a_caller_error_is_a_named_400_on_both(
+        self, state, duck, tool, sql, arguments, code
+    ):
+        """An unknown method, a column not in the result or not numeric, too few columns, rows or
+        groups is the caller's error, answered by name (400), never a ValueError the surfaces
+        answer as HTTP 500 (REQ-1008)."""
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (400, code)
+        assert in_sql.value.params == in_mcp.value.params
 
 
 # -- the provisa namespace ----------------------------------------------------------------------
@@ -468,6 +614,53 @@ _SEARCHES = [
 ]
 
 
+# tool, SQL call, MCP arguments, and the status and code the caller's error is refused with
+_REFUSED_SEARCHES = [
+    (
+        "search_catalog",
+        "SELECT * FROM provisa.search_catalog('   ', 3)",
+        {"query": "   ", "k": 3},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_catalog",
+        "SELECT * FROM provisa.search_catalog('orders', 0)",
+        {"query": "orders", "k": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+    (
+        "search_terms",
+        "SELECT * FROM provisa.search_terms('', 10)",
+        {"query": "", "limit": 10},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_terms",
+        "SELECT * FROM provisa.search_terms('revenue', 0)",
+        {"query": "revenue", "limit": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+    (
+        "search_reference_library",
+        "SELECT * FROM provisa.search_reference_library('  ', 2)",
+        {"question": "  ", "k": 2},
+        400,
+        "commands.argument_required",
+    ),
+    (
+        "search_reference_library",
+        "SELECT * FROM provisa.search_reference_library('revenue?', 0)",
+        {"question": "revenue?", "k": 0},
+        400,
+        "commands.positive_integer_required",
+    ),
+]
+
+
 class TestSearchCommands:
     @pytest.mark.parametrize(("tool", "sql", "arguments", "seen"), _SEARCHES)
     async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
@@ -535,6 +728,36 @@ class TestSearchCommands:
             == _EXPLORE
         )
 
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "status", "code"), _REFUSED_SEARCHES)
+    async def test_a_caller_error_is_named_on_both(self, state, tool, sql, arguments, status, code):
+        """A blank search or a count below one is the caller's error, answered by name (4xx),
+        never a ValueError the surfaces answer as HTTP 500."""
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (status, code)
+
+    async def test_the_nl_rate_limit_is_a_named_429_on_both(self, state):
+        from unittest.mock import AsyncMock
+
+        from provisa.api.errors import ApiError
+
+        state.config = SimpleNamespace(nl=SimpleNamespace(rate_limit=5))
+        state.rate_limiter = SimpleNamespace(allow=AsyncMock(return_value=(False, 12.0)))
+        with pytest.raises(ApiError) as in_sql:
+            await _sql("SELECT * FROM provisa.generate_explore_queries('q')", "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(
+                state, "analyst", "generate_explore_queries", {"question": "q"}
+            )
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (429, "commands.nl_rate_limited")
+            assert refused.headers == {"Retry-After": "12"}
+
     async def test_sql_reads_a_listed_value_as_json_text(self, state, searched):
         import json
 
@@ -586,6 +809,7 @@ def changes(monkeypatch):
     bound in org ``acme``, and each change the command makes recorded instead of made."""
     from provisa.api import data_change_commands, graph_session
     from provisa.api.admin import environment_data_router, profiler_router, synthetic_router
+    from provisa.api.org_runtime import OrgRegistry
     from provisa.core.builtin_commands import declared
 
     functions = {}
@@ -635,6 +859,9 @@ def changes(monkeypatch):
         admin_db=None,
         roles=roles,
         contexts={r: SimpleNamespace(tables={}) for r in roles},
+        # client_text renders a command's message in the org's model names; ``acme`` has no
+        # model built, so its registry holds no runtime and the text is told unchanged.
+        org_registry=OrgRegistry(),
     )
     # the admin routes' own right checks read the app's roles
     monkeypatch.setattr("provisa.api.app.state", state)
@@ -1224,6 +1451,35 @@ _CATALOG_READS = [
 ]
 
 
+# tool, SQL call, MCP arguments, the code a name the caller does not read is refused with
+_UNKNOWN_NAMES = [
+    (
+        "list_tables",
+        "SELECT * FROM provisa.list_tables('ghost')",
+        {"schema": "ghost"},
+        "schema.domain_not_found",
+    ),
+    (
+        "describe_table",
+        "SELECT * FROM provisa.describe_table('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+    (
+        "graphql_field_names",
+        "SELECT * FROM provisa.graphql_field_names('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+    (
+        "cypher_field_names",
+        "SELECT * FROM provisa.cypher_field_names('sales', 'ghost')",
+        {"schema": "sales", "table": "ghost"},
+        "schema.table_not_found",
+    ),
+]
+
+
 class TestCatalogReads:
     @pytest.mark.parametrize(("tool", "sql", "arguments", "seen", "read"), _CATALOG_READS)
     async def test_sql_and_mcp_answer_the_same_rows_as_the_caller(
@@ -1253,6 +1509,26 @@ class TestCatalogReads:
             await tool_commands.call(state, role, tool, arguments)
         assert catalog == []
 
+    @pytest.mark.parametrize(("tool", "sql", "arguments", "code"), _UNKNOWN_NAMES)
+    async def test_an_unknown_name_is_the_caller_s_named_404_on_both(
+        self, state, monkeypatch, tool, sql, arguments, code
+    ):
+        """A schema or table the caller does not read is its error, answered by name (4xx),
+        never a ValueError the surfaces answer as HTTP 500."""
+        from provisa.api.errors import ApiError
+        from provisa.api.mcp import tools
+
+        async def nothing_served(_state, _role):
+            return []
+
+        monkeypatch.setattr(tools, "_catalog", nothing_served)
+        with pytest.raises(ApiError) as in_sql:
+            await _sql(sql, "analyst", state)
+        with pytest.raises(ApiError) as in_mcp:
+            await tool_commands.call(state, "analyst", tool, arguments)
+        for refused in (in_sql.value, in_mcp.value):
+            assert (refused.status_code, refused.code) == (404, code)
+
     def test_a_role_that_is_no_meta_role_has_no_members(self):
         from provisa.api import catalog_commands
 
@@ -1265,3 +1541,117 @@ class TestCatalogReads:
             "role": {"id": "a", "description": "d"},
             "can_switch_to": [],
         }
+
+
+# -- the MCP chat's call_command: a command's MCP tool, called by name (REQ-2246) -----------------
+
+
+async def _chat_call(state, role: str, name: str, arguments: dict) -> dict:
+    from provisa.api.mcp.chat import _dispatch_tool
+
+    return await _dispatch_tool(
+        state, role, "call_command", {"name": name, "arguments": arguments}, scope=None
+    )
+
+
+class TestChatCallsACommand:
+    def test_the_chat_offers_call_command(self):
+        from provisa.api.mcp.chat import _TOOLS
+
+        [spec] = [t for t in _TOOLS if t["name"] == "call_command"]
+        assert spec["input_schema"]["required"] == ["name", "arguments"]
+
+    def test_a_system_commands_mcp_name_is_its_tool_face(self):
+        from provisa.api.mcp import command_tools
+        from provisa.core.builtin_commands import declared
+
+        shipped = {f["name"]: f for f in declared()}
+        for tool, command in tool_commands.COMMAND_OF.items():
+            assert command_tools.mcp_name(shipped[command]) == tool
+
+    async def test_the_list_schemas_link_runs_in_the_chat_and_returns_rows(self, state, catalog):
+        """The Commands page's MCP link for provisa.list_schemas asks the chat to call
+        call_command with its MCP name, list_schemas: the chat answers its rows, as the caller."""
+        answer = await _chat_call(state, "analyst", "list_schemas", {})
+        assert answer == {
+            "rows": _SCHEMAS,
+            "row_count": len(_SCHEMAS),
+            "total_rows": len(_SCHEMAS),
+            "truncated": False,
+        }
+        assert catalog == [("list_schemas", "analyst")]
+
+    async def test_a_role_not_granted_the_command_is_refused(self, state, catalog):
+        from provisa.api.errors import ApiError
+
+        with pytest.raises(ApiError, match="Unknown command"):
+            await _chat_call(state, "outsider", "list_schemas", {})
+        assert catalog == []
+
+    async def test_a_registered_command_is_called_by_its_mcp_binding(self, state, monkeypatch):
+        from provisa.api.data import action_exec
+
+        state.tracked_functions["archive_orders"] = {
+            "name": "archive_orders",
+            "domain_id": "meta",
+            "kind": "mutation",
+            "impl_kind": "python",
+            "arguments": [{"name": "before", "type": "date"}],
+            "visible_to": ["analyst"],
+            "language_bindings": {"mcp": {"name": "archive_old_orders"}},
+        }
+        # a registered command needs command_execution (REQ-870)
+        state.roles["analyst"]["capabilities"].append("command_execution")
+        ran: list[tuple] = []
+
+        async def invoke(name, args, st, role):
+            ran.append((name, args, role))
+            return [{"archived": 3}]
+
+        monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
+        answer = await _chat_call(state, "analyst", "archive_old_orders", {"before": "2026-01-31"})
+        assert answer == {
+            "rows": [{"archived": 3}],
+            "row_count": 1,
+            "total_rows": 1,
+            "truncated": False,
+        }
+        assert ran == [("archive_orders", {"before": "2026-01-31"}, "analyst")]
+
+    async def test_a_command_result_is_capped_as_run_sql_caps_its_rows(self, state, monkeypatch):
+        """A command answering more rows than run_sql's cap (mcp.max_rows) gives the chat the
+        first rows up to the cap and run_sql's summary of the rest, never every row."""
+        from provisa.api.data import action_exec
+        from provisa.api.mcp import tools as mcp_tools
+
+        state.tracked_functions["all_orders"] = {
+            "name": "all_orders",
+            "domain_id": "meta",
+            "kind": "query",
+            "impl_kind": "python",
+            "arguments": [],
+            "visible_to": ["analyst"],
+            "language_bindings": {"mcp": {"name": "all_orders"}},
+        }
+        state.roles["analyst"]["capabilities"].append("command_execution")
+        rows = [{"id": i} for i in range(7)]
+
+        async def invoke(name, args, st, role):
+            return rows
+
+        monkeypatch.setattr(action_exec, "invoke_tracked_function", invoke)
+        monkeypatch.setattr(mcp_tools, "_max_rows", lambda: 3)
+        answer = await _chat_call(state, "analyst", "all_orders", {})
+        assert answer == {
+            "rows": rows[:3],
+            "row_count": 3,
+            "total_rows": 7,
+            "truncated": True,
+        }
+
+    async def test_a_name_no_tool_is_bound_to_is_refused_by_name(self, state):
+        from provisa.api.mcp.command_tools import UnknownTool
+
+        # the registered name of a command excluded from MCP is no tool
+        with pytest.raises(UnknownTool, match="provisa.list_schemas"):
+            await _chat_call(state, "analyst", "provisa.list_schemas", {})

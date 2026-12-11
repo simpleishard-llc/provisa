@@ -20,6 +20,7 @@ of those scans is a binary COPY from the attached control plane, and the stateme
 
 from __future__ import annotations
 
+from tests.bound_statements import duck
 import asyncio
 
 import pytest
@@ -101,6 +102,8 @@ def _model() -> CypherLabelMap:
                 type_name="TermEdge",
                 source_columns=("from_term_id",),
                 target_columns=("to_term_id",),
+                source_types=(("integer", "integer"),),
+                target_types=(("integer", "integer"),),
                 type_column="rel_type",
                 type_value=t,
             ),
@@ -193,6 +196,6 @@ def test_open_as_sparql_reads_the_term_edges_view_in_one_statement(control_plane
     # The statement's scans of the control plane run on DuckDB's threads; it is read several
     # times, as a protocol desync between them is a race.
     for _ in range(5):
-        rows = runtime.run_sync(sql).rows
+        rows = runtime.run_sync(duck(sql)).rows
         # Terms 1, 2 and 3 are reached, each with its one link to the next.
         assert len(rows) == 3

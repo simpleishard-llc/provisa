@@ -42,7 +42,7 @@ async def call_field(source_id: str, table_name: str, request: dict, variables: 
     read = Read(
         table={"source_id": source_id, "table_name": table_name},
         name=table_name,
-        statement="",
+        statement=None,  # a call made for its arguments alone (connector_contract.Read)
         source_id=source_id,
         arguments=variables,
         registration=request,

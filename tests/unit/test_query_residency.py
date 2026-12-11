@@ -23,6 +23,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core.database import Database
 from provisa.core.schema_org import replica_state as replica_state_table
 from provisa.federation import replica_state
@@ -172,6 +174,7 @@ class _Runner:
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    kept_for_good=False,
                 )
                 self.built.append(key)
 
@@ -261,6 +264,7 @@ async def _built(plane, table, *, at: datetime | None = None, store: str = STORE
             store=store,
             next_refresh_at=None,
             now=when,
+            kept_for_good=False,
         )
 
 
@@ -759,6 +763,7 @@ async def test_a_ttl_0_build_that_lands_just_after_the_read_looks_answers_the_re
                 store=STORE,
                 next_refresh_at=None,
                 now=datetime.now(UTC),
+                kept_for_good=False,
             )
         return record
 
@@ -950,6 +955,7 @@ async def test_the_engine_residency_step_puts_what_was_read_on_the_plan(monkeypa
         pk_bounds={},
         role_id="r",
         physical_sql="SELECT 1",
+        physical_tree=None,
         exec_params=[],
         sources={"s"},
         table_ids=(1,),
@@ -973,36 +979,40 @@ _PLATFORM = {
 def node_in_us():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
     process_region.bind_launch(_PLATFORM, requested="us")
     yield
-    process_region._region = was
+    restore_launch(was)
 
 
 @pytest.mark.asyncio
 async def test_a_table_its_region_keeps_a_replica_of_is_read_from_it_never_built_here(
     wiring, plane, node_in_us
 ):
-    """REQ-1922: a table naming eu, whose engine (Snowflake) cannot read the source in place and
-    so keeps a replica of it, read on a us node: read only from that replica — refused by name
-    while it is not built, never built here by the read, never read live."""
-    from provisa.core.region_stores import ForeignRegion, HomeRegionUnavailable
+    """REQ-1922, REQ-1921: a table naming eu, whose engine (Snowflake) cannot read the source in
+    place and so keeps a replica of it, read on a us node: read only from us's own replica in
+    eu -- its build requested in eu's store while it is not built, and waited for (here no wait:
+    the table's read wait is none, so the read answers that the build is running), never built
+    here by the read, never read live."""
+    from provisa.core.region_stores import ForeignRegion
 
     pets = _table("pets-db", "pets")
     pets.region = "eu"
+    pets.read_wait = 0
     state = _state([_source("pets-db")], [pets], _Backend(), plane)
     state.foreign_regions = {
         "eu": ForeignRegion(
             "eu", "postgresql://eu/db", plane, "snowflake", "postgresql://eu/db", "replicas"
         )
     }
-    with pytest.raises(HomeRegionUnavailable) as refused:
+    with pytest.raises(replica_state.ReplicaBuilding):
         await _ensure(state, {"pets-db"})
-    assert refused.value.code == "query.home_region_unavailable"
-    assert refused.value.params == {"table": "pets", "region": "eu"}
-    assert "is not built" in str(refused.value)
     assert wiring.built == [] and wiring.kicks == 0
-    assert await _record(plane, pets) is None
+    assert await _record(plane, pets) is None  # the table's own replica: none
+    us = replica_state.replica_key(*_key(pets), for_region="us")
+    async with plane.acquire() as conn:
+        requested = await replica_state.read(conn, us)
+    assert requested.build_state == replica_state.REQUESTED  # in eu's store, for eu to build
 
 
 @pytest.mark.asyncio
@@ -1126,8 +1136,9 @@ async def test_a_row_level_table_kept_in_another_region_lands_no_row_here(
         replica = replica_table_name("pets-db", "pet_store", "pets")
         landed = await pushdown_row_materialize(
             state,
-            f"SELECT o.id FROM owners o JOIN {replica} p ON p.owner_id = o.id",
-            "postgres",
+            _physical(
+                f'SELECT o.id FROM owners o JOIN "{replica}" p ON p.owner_id = o.id', "postgres"
+            ),
             reader_role=None,
         )
         assert landed == set()
@@ -1160,7 +1171,13 @@ async def _first_part_landed(plane, table) -> None:
             conn, _key(table), holder="test:1", retry=RetryPolicy(60, 3600), now=now
         )
         await replica_state.record_partial(
-            conn, _key(table), store=STORE, now=now, definition_hash=None, built_columns=None
+            conn,
+            _key(table),
+            store=STORE,
+            now=now,
+            definition_hash=None,
+            built_columns=None,
+            kept_for_good=False,
         )
         await replica_state.record_parts(
             conn, _key(table), done=1, total=40, unit="mailboxes", first=True
@@ -1204,6 +1221,7 @@ async def test_a_read_gated_on_freshness_waits_for_the_pass_that_is_filling_it(
                     store=STORE,
                     next_refresh_at=None,
                     now=datetime.now(UTC),
+                    kept_for_good=False,
                 )
 
         asyncio.get_running_loop().create_task(finish())
@@ -1233,6 +1251,20 @@ async def test_a_table_that_never_expires_and_has_not_landed_is_refused_and_noth
     assert refused.value.params == {"table": "pets-db.pet_store.pets"}
     assert await _record(plane, pets) is None  # no build was asked for
     assert wiring.kicks == 0
+
+
+@pytest.mark.asyncio
+async def test_a_table_that_never_expires_waits_on_its_requested_first_build(wiring, plane):
+    """REQ-2031 (amended 2026-12-08): a read of a never-expiring table before it lands waits on
+    the build the model asked for, then reads the replica -- an API table's as a database one's."""
+    pets = _table("pets-db", "pets", cache_ttl=-1)
+    state = _state([_source("pets-db")], [pets], _Backend(), plane)
+    async with plane.acquire() as conn:
+        await replica_state.request_build(conn, _key(pets), "model")
+    residency = await _residency(state, {"pets-db"})
+    assert residency.built == [("pets-db", "pets")] and _key(pets) in residency.replicas_read
+    assert wiring.built == [_key(pets)]
+    assert (await _record(plane, pets)).requested_reason == "model"
 
 
 @pytest.mark.asyncio
@@ -1267,3 +1299,11 @@ def test_a_never_expiring_replica_is_stale_only_until_it_lands():
     assert stale("pets-db") is False
     never = is_stale_of([src], {"pets-db": [table]}, {node: None}, 10**9, reader_role=None)
     assert never("pets-db") is True
+
+
+def _physical(sql: str, dialect: str):
+    """``sql`` as the engine's physical tree in ``dialect`` (``EngineRuntime.physical_tree``):
+    what the key pushdown probes (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read=dialect)

@@ -25,6 +25,9 @@ const auth = vi.hoisted(() => ({
   activeOrgId: "acme" as string | null,
 }));
 vi.mock("../context/AuthContext", () => ({ useAuth: () => auth }));
+// REQ-2386: a save or removal is confirmed with the success toast.
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../lib/notifySuccess", () => toast);
 vi.mock("../components/admin/MailTab", () => ({
   MailTab: () => <div data-testid="outgoing-mail-form" />,
 }));
@@ -64,6 +67,7 @@ const google = (over: Record<string, unknown> = {}) => ({
 const tid = (suffix: string) => `mail-platform-google_workspace${suffix}`;
 
 beforeEach(() => {
+  toast.notifySuccess.mockReset();
   auth.capabilities = ["org_settings"];
   auth.activeOrgId = "acme";
   list.mockReset().mockResolvedValue({ redirect_address: REDIRECT, platforms: [google()] });
@@ -196,7 +200,8 @@ describe("the organisation's mail platforms", () => {
         organisation_mailboxes: false,
       }),
     );
-    expect(await screen.findByTestId(tid("-said"))).toHaveTextContent(en.mailPlatforms.saved);
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith(en.mailPlatforms.saved));
+    expect(screen.queryByTestId(tid("-failure"))).toBeNull();
   });
 
   it.each(["the-secret-as-typed", "${secret:my_google_client}"])(
@@ -258,6 +263,7 @@ describe("the organisation's mail platforms", () => {
     render(<MailPlatformsSection />);
     fireEvent.click((await screen.findAllByTestId(tid("-remove")))[0]);
     await waitFor(() => expect(remove).toHaveBeenCalledWith("acme", "google_workspace"));
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith(en.mailPlatforms.removed));
   });
 
   it("shows a refusal beside the platform it concerns", async () => {
@@ -267,7 +273,8 @@ describe("the organisation's mail platforms", () => {
     fireEvent.change(screen.getByTestId(tid("-client-id")), { target: { value: "c" } });
     fireEvent.change(screen.getByTestId(tid("-client-secret")), { target: { value: "s" } });
     fireEvent.click(screen.getByTestId(tid("-save")));
-    expect(await screen.findByTestId(tid("-said"))).toHaveTextContent("needs client_secret");
+    expect(await screen.findByTestId(tid("-failure"))).toHaveTextContent("needs client_secret");
+    expect(toast.notifySuccess).not.toHaveBeenCalled();
   });
 
   it("shows Microsoft 365 by name with its tenant setting labelled and where its address goes", async () => {

@@ -42,6 +42,7 @@ from provisa.core.models import (
     DeclaredOffer,
     Domain,
     Function,
+    EntityBlockConfig,
     GlossaryTermConfig,
     GlossaryTermDeprecation,
     GlossaryTermRetirement,
@@ -56,6 +57,7 @@ from provisa.core.models import (
     TagAssignment,
     Webhook,
 )
+from provisa.core.registration_tags import MODEL, SOURCE
 from provisa.core.schema_org import (
     glossary_term_domains,
     glossary_term_edges,
@@ -248,8 +250,13 @@ def _named_by_member(
     return {**written, "profile_of": member, "kind": kind}
 
 
-async def _glossary_terms(conn: "Connection") -> list[dict[str, Any]]:
-    """The terms declared with domains of their own — the ones a configuration can state."""
+async def _glossary_terms(conn: "Connection", name_of: dict[int, str]) -> list[dict[str, Any]]:
+    """The terms declared with domains of their own — the ones a configuration can state — each
+    with its entity block when it is an entity (REQ-2281, amended 2026-12-03). ``name_of`` names
+    each registered table by its virtual name, as an entity block's groundings name it."""
+    from provisa.core.repositories import glossary as glossary_repo
+    from provisa.entities.declared import declared as declared_entities
+
     names = {
         r.id: r.name
         for r in (
@@ -265,6 +272,13 @@ async def _glossary_terms(conn: "Connection") -> list[dict[str, Any]]:
         )
     ).fetchall():
         declared.setdefault(r.term_id, []).append(r.domain_id)
+    # REQ-2281 (amended 2026-12-03): an entity is a property of its term, so the term of every
+    # entity is stated with its block; a term with no declared domains is stated in the ones it
+    # holds through its refs (REQ-1591), as a configuration declaring it would scope it.
+    blocks = await declared_entities(conn, name_of)
+    held = await glossary_repo.term_domains(conn)
+    for term_id in blocks.keys() - declared.keys():
+        declared[term_id] = sorted(held[term_id])
     edges: dict[int, list[GlossaryTermEdgeConfig]] = {}
     for r in (
         await conn.execute_core(
@@ -272,11 +286,15 @@ async def _glossary_terms(conn: "Connection") -> list[dict[str, Any]]:
                 glossary_term_edges.c.from_term_id,
                 glossary_term_edges.c.to_term_id,
                 glossary_term_edges.c.rel_type,
-            ).order_by(glossary_term_edges.c.id)
+                glossary_term_edges.c.alias,
+            )
+            # REQ-2281 rule 2: a proposed edge is not configuration; the kinds propose it again.
+            .where(glossary_term_edges.c.status == "confirmed")
+            .order_by(glossary_term_edges.c.id)
         )
     ).fetchall():
         edges.setdefault(r.from_term_id, []).append(
-            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type)
+            GlossaryTermEdgeConfig(to=names[r.to_term_id], rel_type=r.rel_type, alias=r.alias)
         )
     rows = (
         await conn.execute_core(
@@ -320,6 +338,8 @@ async def _glossary_terms(conn: "Connection") -> list[dict[str, Any]]:
                 domains=declared[r.id],
                 # By what names each edge, never its serial: the same model reads the same.
                 edges=sorted(edges.get(r.id, []), key=lambda e: (e.to, e.rel_type)),
+                # A term that is no entity has no block.
+                entity=(EntityBlockConfig.model_validate(blocks[r.id]) if r.id in blocks else None),
                 **_status(r),
             )
         )
@@ -497,6 +517,11 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
     for row in await tag_repo.list_assignments(conn):
         if row.get("table_id") is not None and int(row["table_id"]) in system:
             continue
+        # REQ-2141 (FIRST REGISTRATION TAGS): a tag the model applied, or the table's source
+        # supplied (REQ-1375 SOURCE-SUPPLIED TAGS), is applied again by its table's first
+        # registration, so the configuration carries only a person's.
+        if row["tag_origin"] in (MODEL, SOURCE):
+            continue
         fields = _fields(TagAssignment, row)
         fields.pop("table_id", None)  # a serial: the configuration names the table by table_ref
         fields.pop("term_id", None)  # a serial: the configuration names the term (REQ-2145)
@@ -544,7 +569,7 @@ async def store_model(conn: "Connection") -> dict[str, Any]:
             for row in await data_product_repo.list_all(conn)
             if row["domain_id"] not in ("meta", "ops", "ontology")
         ],
-        "glossary_terms": await _glossary_terms(conn),
+        "glossary_terms": await _glossary_terms(conn, name_of),
         "tables": [
             _named_by_member(_table(t, class_terms.get(int(t["id"]))), t, by_id)
             for t in tables

@@ -2068,8 +2068,8 @@
         "description": "Le vendite tengono i clienti nel <strong>CRM</strong>, la finanza in <strong>billing</strong>, l'assistenza in <strong>support</strong>. La stessa azienda compare spesso due o tre volte, scritta in modo diverso. Questo tour costruisce la risposta passo dopo passo: acquisire i dati, mettere in relazione le tabelle, nominare ciò che significano e risolvere i clienti."
       },
       "realcustomersRecap": {
-        "title": "Cosa ha visto",
-        "description": "Tre origini acquisite e lette dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, senza i timestamp di caricamento. Poi le schede si risolvono in clienti: le entità customer e document."
+        "title": "Cosa hai visto",
+        "description": "Tre sorgenti e i dati di riferimento di GLEIF acquisiti e letti dal vivo; relazioni con il loro tipo; termini per ciò che significano le tabelle, esclusi i timestamp di caricamento; i clienti risolti prima per identità, poi per LEI, poi per nome, con una corrispondenza a confidenza più alta definitiva, ciascuno con la sua controllante in GLEIF."
       },
       "realcustomersIngest": {
         "title": "Tre origini, lette dal vivo",
@@ -2117,7 +2117,7 @@
       },
       "realcustomersRecordsAnswer": {
         "title": "La domanda, posta alle schede",
-        "description": "Una riga per scheda CRM con il suo conto, le fatture non pagate e i ticket aperti. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee compaiono più volte: le schede non sono ancora i clienti."
+        "description": "Una riga per scheda CRM con il suo conto, le fatture non pagate e i ticket aperti. Northwind, Contoso, Adventure Works, Wide World e Fourth Coffee compaiono più volte, ogni scheda con il proprio conto di fatturazione."
       },
       "realcustomersGraphql": {
         "title": "Quanto viene fatturato a ogni conto",
@@ -2126,6 +2126,90 @@
       "realcustomersGraph": {
         "title": "Conto, scheda, ticket, documento",
         "description": "Ogni conto di fatturazione, la scheda CRM che è, i ticket aperti per quella scheda e i documenti archiviati con essi, come grafo."
+      },
+      "realcustomersEntity": {
+        "title": "L'entità: customer",
+        "description": "<strong>customer</strong> è anche un'entità: le impostazioni entità del suo termine nominano le colonne che la ancorano, ciascuna con il suo ruolo. Il nome del cliente nel CRM è il suo nome; il customer_id della fatturazione è un attributo, portato con la scheda a cui appartiene."
+      },
+      "realcustomersByEntity": {
+        "title": "La domanda, posta per entità",
+        "description": "La stessa domanda, una riga per cliente: ogni scheda CRM collegata al cliente a cui è stata risolta. IS_CUSTOMER ha risolto prima ogni scheda con il proprio conto di fatturazione, e una corrispondenza a confidenza più alta è definitiva: Northwind Traders e Northwind Traders Inc. restano due clienti, e nessuna corrispondenza per nome li unisce."
+      },
+      "realcustomersEntityGraph": {
+        "title": "Dalle schede ai clienti",
+        "description": "Ogni scheda CRM e il cliente a cui si risolve, come grafo: ogni scheda raggiunge il proprio nodo cliente, quello che condivide con il suo conto di fatturazione."
+      },
+      "realcustomersReference": {
+        "title": "Dati di riferimento: GLEIF",
+        "description": "<strong>gleif</strong> contiene dati di riferimento esterni all'azienda: un piccolo estratto delle persone giuridiche di GLEIF e delle loro controllanti dirette, fornito con la demo come file e registrato nel dominio <strong>reference</strong>. Ogni entità è identificata dal suo LEI, il Legal Entity Identifier."
+      },
+      "realcustomersGleifHierarchy": {
+        "title": "Le controllanti secondo GLEIF",
+        "description": "<strong>CONSOLIDATED_BY</strong> collega ogni entità GLEIF all'entità che la consolida direttamente, dal LEI della controllata al LEI della controllante. Il suo tipo è gerarchia: HSBC Bank USA risale attraverso HSBC USA Inc. e due holding fino a HSBC Holdings plc."
+      },
+      "realcustomersGlobalId": {
+        "title": "Il LEI, un identificativo globale",
+        "description": "Il <strong>lei</strong> del CRM e quello di GLEIF sono un unico identificativo: un record con un LEI si unisce esattamente al record GLEIF dell'azienda, prima che si confronti qualsiasi nome. La denominazione legale di GLEIF è il nome di riferimento, e le controllanti di GLEIF danno ai clienti una gerarchia, <strong>CHILD_OF</strong>."
+      },
+      "realcustomersLeiAnswer": {
+        "title": "Uniti per LEI o per nome",
+        "description": "Ogni record del CRM con il cliente in cui è stato risolto. HSBC Bank USA, N.A. e Nike portano un LEI, quindi ciascuno si unisce esattamente al record GLEIF, punteggio 1, anche se i nomi di HSBC differiscono. State Street Corporation non ne ha: si unisce al record GLEIF per nome. Tailspin Toys non compare in alcun estratto GLEIF e resta un record del solo CRM."
+      },
+      "gleifScenario": {
+        "title": "Chi possiede chi",
+        "description": "GLEIF, il sistema mondiale dei Legal Entity Identifier, assegna a ogni entità giuridica un LEI e registra quale entità ne consolida un'altra. Questa demo legge tutto in diretta dai dati governativi di AskAmerica: nulla viene copiato in Provisa."
+      },
+      "gleifEntities": {
+        "title": "Un nodo per LEI",
+        "description": "Ogni entità giuridica registrata da GLEIF, circa tre milioni e mezzo, è qui una riga e un nodo del grafo."
+      },
+      "gleifParents": {
+        "title": "Gli archi di proprietà",
+        "description": "Ogni riga è una controllata e la sua controllante: la controllante diretta, o la capogruppo al vertice del suo gruppo."
+      },
+      "gleifParentOf": {
+        "title": "Percorrere la proprietà",
+        "description": "Questa relazione percorre gli archi di controllo diretto dalla controllante alla controllata, così Cypher può seguire una catena di holding a qualsiasi profondità."
+      },
+      "gleifPollyCount": {
+        "title": "Quanto è grande GLEIF?",
+        "description": "Polly conta le entità giuridiche e le famiglie societarie, le capogruppo con entità sotto di sé, e mostra l'SQL eseguito. La risposta è stata generata alla costruzione della demo ed è salvata con essa."
+      },
+      "gleifPollyLargest": {
+        "title": "Le famiglie più grandi",
+        "description": "Poi, quali capogruppo hanno più controllate. Le grandi banche guidano la classifica."
+      },
+      "gleifPollyTree": {
+        "title": "L'albero di una famiglia",
+        "description": "Polly disegna l'albero di proprietà di HSBC Holdings plc, dalla holding attraverso ogni holding intermedia fino alle controllate."
+      },
+      "gleifPollyShared": {
+        "title": "Sorelle sotto una capogruppo",
+        "description": "Quali entità condividono la capogruppo con HSBC Bank USA: ogni entità della famiglia HSBC, a qualunque livello della catena."
+      },
+      "gleifFamilyGraph": {
+        "title": "La famiglia come grafo",
+        "description": "L'intero grafo non si può disegnare, quindi questa query Cypher risale SUBSIDIARY_OF da ogni controllata fino a HSBC Holdings plc: qualche centinaio di entità, fino a sette livelli, lette in diretta."
+      },
+      "gleifFamiliesSql": {
+        "title": "Tutte le famiglie in SQL",
+        "description": "Le stesse famiglie in SQL: ogni capogruppo e quante entità la indicano come vertice del proprio gruppo."
+      },
+      "gleifAliases": {
+        "title": "Ogni grafia delle fonti",
+        "description": "Ogni riga è un nome di organizzazione come lo scrivono i dati SEC, FEC, brevetti, sanità, ambiente, energia, trasporti o finanza pubblica, con il LEI GLEIF a cui corrisponde e un punteggio. GLEIF è la fonte canonica e queste grafie sono i suoi alias; un punteggio inferiore a 0,85 non è una corrispondenza affidabile."
+      },
+      "gleifRollup": {
+        "title": "Una capogruppo nei dati pubblici",
+        "description": "La famiglia di Alphabet Inc. come la nominano i record SEC, dei brevetti e FEC: ogni alias collegato al suo LEI e poi aggregato fino alla capogruppo ultima, così Google LLC e Verily contano sotto Alphabet. Letto in tempo reale."
+      },
+      "gleifExample": {
+        "title": "La risposta in GraphQL",
+        "description": "Di nuovo le famiglie più grandi, come query GraphQL sulla vista delle famiglie."
+      },
+      "gleifRecap": {
+        "title": "Cosa hai visto",
+        "description": "Un registro pubblico di milioni di entità, servito come grafo senza copiarlo: una sorgente letta in diretta, una relazione per percorrere la proprietà e risposte in Polly, Cypher, SQL e GraphQL."
       }
     },
     "status": {
@@ -2271,6 +2355,10 @@
       "realcustomers": {
         "title": "Clienti reali",
         "summary": "CRM, fatturazione e assistenza tengono ciascuno le proprie schede di un cliente; relazioni, termini ed entità le risolvono nei clienti che ha davvero."
+      },
+      "gleif": {
+        "title": "Chi possiede chi in GLEIF",
+        "summary": "Chi possiede chi tra le entità giuridiche del mondo? Tutto GLEIF, letto in diretta dai dati governativi, come grafo Cypher: le maggiori famiglie societarie e l'albero di proprietà di una famiglia, chiesti a Polly."
       }
     }
   }

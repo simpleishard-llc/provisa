@@ -35,6 +35,7 @@ from provisa.api.errors import ApiError
 from provisa.core.schema_org import registered_tables, tracked_functions
 
 if TYPE_CHECKING:
+    from provisa.api.admin.types import MutationResult, TableInput
     from provisa.core.database import Connection
     from provisa.executor.source_operation import Operation
 
@@ -128,12 +129,106 @@ async def plain_list_returned(
     )
 
 
-async def derive_table(request: Any, source_id: str, domain_id: str, operation: "Operation") -> str:
+async def parameterized_operation(
+    state: Any, source_id: str, schema_name: str, table_name: str
+) -> "Operation | None":
+    """The operation of ``source_id`` that requires a parameter and whose table Register Table
+    offers as ``schema_name.table_name``, or None when that table is no such operation's: what
+    Register Table registers as the operation's function (REQ-1986)."""
+    from provisa.executor.source_operation import offered_operations
+
+    source_type = (getattr(state, "source_types", None) or {}).get(source_id)
+    if source_type not in _TABLE_SCHEMA or _TABLE_SCHEMA[source_type] != schema_name:
+        return None
+    if source_type == "openapi":
+        from provisa.api.admin.schema_helpers import _ensure_openapi_spec
+
+        await _ensure_openapi_spec(source_id)
+    return next(
+        (
+            op
+            for op in await offered_operations(state, source_id) or []
+            if op.table is not None and _same_name(op.table, table_name)
+        ),
+        None,
+    )
+
+
+def is_operation_name(name: str, operation: "Operation") -> bool:
+    """Whether ``name`` names ``operation``'s read (REQ-1986): its table's name or, a base-type
+    read having no table, the source's name for the operation; the two are one name."""
+    return _same_name(name, operation.name)
+
+
+async def register_with_function(
+    info: Any, table: "TableInput", operation: "Operation"
+) -> "MutationResult":
+    """Register Table of ``table``, the table of ``operation``, which requires a parameter: its
+    function registered under the table's name, which Register Table does not ask for; the
+    table is the one derived from the function, the steward's column aliases and descriptions
+    carried in (REQ-1986, ONE FIELD)."""
+    from provisa.api.admin.actions_router import FunctionInput, register_function
+    from provisa.api.admin.types import MutationResult
+
+    body = FunctionInput(
+        name=table.table_name,
+        sourceId=table.source_id,
+        functionName=operation.name,
+        domainId=table.domain_id,
+        description=table.description,
+    )
+    try:
+        await register_function(info.context["request"], body, sent=table)
+    except ApiError as refusal:
+        return MutationResult(
+            success=False,
+            message=str(refusal.detail),
+            code=refusal.code,
+            params=refusal.params,
+        )
+    return MutationResult(
+        success=True,
+        message=f"Command {body.name!r} registered, returning {body.returns}",
+        code="schema.table_registered_as_command",
+        params={"command": body.name, "returns": body.returns},
+    )
+
+
+def _carry_steward_columns(derived: "TableInput", sent: "TableInput | None") -> None:
+    """The steward's alias and description of the table and of each column of ``sent`` (the
+    Register Table form) carried into ``derived``, the table derived from the function, by column
+    name. A parameter is named as the function's argument is; it takes no alias of its own."""
+    if sent is not None:
+        derived.alias = sent.alias
+        derived.description = sent.description
+    by_name = {c.name: c for c in (sent.columns if sent is not None else [])}
+    for column in derived.columns:
+        given = by_name.get(column.name)
+        if given is not None:
+            column.alias = given.alias
+            column.description = given.description
+        if column.native_filter_type is not None:
+            column.alias = None
+
+
+async def derive_table(
+    request: Any,
+    source_id: str,
+    domain_id: str,
+    operation: "Operation",
+    sent: "TableInput | None" = None,
+) -> str:
     """The table derived from the function of ``operation``, as ``schema.table``: the one already
-    registered for the operation, the retired one restored, or else registered by the registerTable
-    mutation from the columns and parameters the source offers, as Register Table proposes them."""
-    from provisa.api.admin.schema_helpers import _get_pool
-    from provisa.api.admin.schema_mutation import Mutation, default_table_input
+    registered for the operation, the retired one restored, or else registered from the columns
+    and parameters the source offers, as Register Table proposes them, with the column aliases
+    and descriptions of ``sent`` (the steward's Register Table form, when the function is
+    registered from it) carried in. It is registered by registerTable's own steps after its
+    domain refusal and rights check, not by the mutation, which registers an operation's table
+    as this function (:func:`register_with_function`)."""
+    from provisa.api.admin import schema_mutation_ops as _ops
+    from provisa.api.admin.capabilities import require_capability
+    from provisa.api.admin.schema_helpers import _get_pool, table_domain_refusal
+    from provisa.api.admin.schema_mutation import default_table_input
     from provisa.api.admin.schema_query import resolve_available_columns_metadata
     from provisa.api.app import state
     from provisa.core.repositories import table as table_repo
@@ -147,16 +242,16 @@ async def derive_table(request: Any, source_id: str, domain_id: str, operation: 
         if stored is not None:
             return _schema_table(stored)
     schema_name = _TABLE_SCHEMA[state.source_types[source_id]]
-    columns = await resolve_available_columns_metadata(source_id, schema_name, operation.table)
-    table = default_table_input(source_id, domain_id, schema_name, operation.table, columns)
-    for column in table.columns:
-        if column.native_filter_type is not None:
-            # A parameter is named as the function's argument is; it takes no alias of its own.
-            column.alias = None
+    table_name = sent.table_name if sent is not None else operation.table
+    columns = await resolve_available_columns_metadata(source_id, schema_name, table_name)
+    table = default_table_input(source_id, domain_id, schema_name, table_name, columns)
+    _carry_steward_columns(table, sent)
     info = types.SimpleNamespace(context={"request": request})
-    mutation = Mutation()
-    # REQ-1921: registered, it is live, in service with the function it derives from.
-    result = await mutation.register_table(info, table)  # pyright: ignore[reportCallIssue]
+    result = table_domain_refusal(table.domain_id, table.table_name, table.alias)
+    if result is None:
+        require_capability(info, "table_registration", domain_id=table.domain_id)  # pyright: ignore[reportArgumentType]
+        # REQ-1921: registered, it is live, in service with the function it derives from.
+        result = await _ops.register_table(info, table)  # pyright: ignore[reportArgumentType]
     if not result.success:
         raise ApiError(
             422,
@@ -164,7 +259,7 @@ async def derive_table(request: Any, source_id: str, domain_id: str, operation: 
             result.message,
             **(result.params or {}),
         )
-    return f"{schema_name}.{operation.table}"
+    return f"{schema_name}.{table_name}"
 
 
 async def refuse_hiding(request: Any, conn: "Connection", function_name: str, returns: str) -> int:

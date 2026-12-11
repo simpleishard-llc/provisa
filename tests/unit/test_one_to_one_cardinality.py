@@ -30,7 +30,7 @@ from provisa.compiler import naming as _naming
 from provisa.compiler.introspect import ColumnMetadata
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.schema_gen import SchemaInput, generate_schema
-from provisa.compiler.sql_selection import rel_read
+from provisa.compiler.sql_selection import col, grouped_read
 from provisa.compiler.sql_types import (
     CompilationContext,
     JoinMeta,
@@ -233,13 +233,13 @@ def _read(cardinality: str):
         target=target,
         cardinality=cardinality,
     )
-    return rel_read(
+    value, join, counter = grouped_read(
         fn,
         join,
         ctx,
         "t1",
-        '"t0"."order_id"',
-        '"t1"."order_id"',
+        col("order_id", "t0"),
+        col("order_id", "t1"),
         None,
         False,
         2,
@@ -247,6 +247,7 @@ def _read(cardinality: str):
         None,
         collector=ParamCollector(),
     )
+    return value.sql(dialect="postgres"), join.sql(dialect="postgres"), counter
 
 
 def test_rel_read_one_to_one_matches_many_to_one_shape():

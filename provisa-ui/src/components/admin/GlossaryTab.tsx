@@ -41,13 +41,14 @@ import { useScreenInputs } from "../../mcp/screenState";
 import { OntologyToggle, OntologyView } from "../graph3d/OntologyGraph";
 import { FilterInput } from "./FilterInput";
 import { TermEditForm } from "./TermEditForm";
+import { TermDetailTabs } from "./TermEntityTab";
 import { TermReadView } from "./TermReadView";
 import { TermHeadActions } from "./TermHeadActions";
 import { TermPanel } from "./TermPanel";
 import { TermListBadges } from "./TermRoleBadge";
 import { TermToReview, type FindingFix } from "./TermToReview";
 import { TermImpactPreview } from "./TermImpactPreview";
-import { defaultFindDomains, tableNames } from "./termFindings";
+import { defaultFindDomains, unlinkedTablesFixes, valueFindingFix } from "./termFindings";
 import { RelatedToFilter, RelatedToHint, RelatedToReviewModal } from "./relTypeGuide";
 import {
   linkedTermFilters,
@@ -86,6 +87,7 @@ import {
   ENTERPRISE_DOMAIN,
   onlyRelatedTo,
   orderRelTypes,
+  termRole,
   type RelatedToReview,
 } from "../../api/glossary";
 import { useCapability } from "../../hooks/useCapability";
@@ -592,6 +594,8 @@ export function GlossaryTab() {
     [],
   );
   const otherTermOptions = termOptions(terms.filter((term) => term.id !== detail?.id));
+  // REQ-2141 (amended 2026-12-07): the class terms, which an identifier column may move to.
+  const classTermIds = new Set(terms.filter((term) => termRole(term) === "class").map((x) => x.id));
   const statusOptions = (["draft", "approved", "deprecated", "retired"] as const).map((st) => ({
     value: st,
     label: t(`glossaryTab.status_${st}`),
@@ -876,59 +880,52 @@ export function GlossaryTab() {
                     not ground, so the pair may want a term between. Guidance, never a block. */}
                     {onlyRelatedTo(detail) && <RelatedToHint />}
 
-                    {!editing && (
-                      <TermToReview
-                        findings={findings}
-                        fixesOf={(f): FindingFix[] => {
-                          const edit: FindingFix = {
-                            label: t("glossaryTab.edit"),
-                            run: () => setEditing(true),
-                            testId: "glossary-finding-fix-edit",
-                          };
-                          switch (f.kind) {
-                            case "unlinked_tables":
-                              // Same-entity relationships are declared on the Relationships page,
-                              // found there by the tables' names.
-                              return [
-                                {
-                                  label: t("glossaryTab.findingFix_unlinked_tables"),
-                                  run: () =>
-                                    navigate(
-                                      `/relationships?search=${encodeURIComponent(tableNames(f.params.tables))}`,
-                                    ),
-                                  testId: "glossary-finding-fix-same-entity",
-                                },
-                              ];
-                            case "tag_wrong_kind":
-                              return canCurate
-                                ? f.params.tags.split(", ").map((tag) => ({
-                                    label: t("glossaryTab.findingUnmark", { tag }),
-                                    run: () =>
-                                      void act(async () => {
-                                        const r = await unassignTag({
-                                          tagId: tag,
-                                          objectType: "term",
-                                          termId: detail.id,
-                                        });
-                                        if (!r.success) throw refusalError(r);
-                                      }),
-                                    testId: `glossary-finding-fix-unmark-${tag}`,
-                                  }))
-                                : [];
-                            case "retirement_blocked":
-                              return canCurate
-                                ? [
-                                    {
-                                      label: t("glossaryTab.findingFix_retirement_blocked"),
-                                      run: () => setRetireOpen(true),
-                                      testId: "glossary-finding-fix-retire",
-                                    },
-                                  ]
-                                : [];
-                            case "path_pending":
-                              // REQ-1387: open each term whose approval grounds this one.
-                              return (f.params.approve ? f.params.approve.split(", ") : []).flatMap(
-                                (name) => {
+                    <TermDetailTabs entity={editing ? null : detail.entity}>
+                      {!editing && (
+                        <TermToReview
+                          findings={findings}
+                          fixesOf={(f): FindingFix[] => {
+                            const edit: FindingFix = {
+                              label: t("glossaryTab.edit"),
+                              run: () => setEditing(true),
+                              testId: "glossary-finding-fix-edit",
+                            };
+                            switch (f.kind) {
+                              case "unlinked_tables":
+                                // REQ-2141: one fix per relationship that joins the tables as
+                                // the same entity, existing or to declare (Relationships page).
+                                return unlinkedTablesFixes(f.params, navigate, t);
+                              case "tag_wrong_kind":
+                                return canCurate
+                                  ? f.params.tags.split(", ").map((tag) => ({
+                                      label: t("glossaryTab.findingUnmark", { tag }),
+                                      run: () =>
+                                        void act(async () => {
+                                          const r = await unassignTag({
+                                            tagId: tag,
+                                            objectType: "term",
+                                            termId: detail.id,
+                                          });
+                                          if (!r.success) throw refusalError(r);
+                                        }),
+                                      testId: `glossary-finding-fix-unmark-${tag}`,
+                                    }))
+                                  : [];
+                              case "retirement_blocked":
+                                return canCurate
+                                  ? [
+                                      {
+                                        label: t("glossaryTab.findingFix_retirement_blocked"),
+                                        run: () => setRetireOpen(true),
+                                        testId: "glossary-finding-fix-retire",
+                                      },
+                                    ]
+                                  : [];
+                              case "path_pending":
+                                // REQ-1387: open each term whose approval grounds this one.
+                                return (
+                                  f.params.approve ? f.params.approve.split(", ") : []
+                                ).flatMap((name) => {
                                   const term = terms.find((x) => x.name === name);
                                   return term
                                     ? [
@@ -941,45 +938,50 @@ export function GlossaryTab() {
                                         },
                                       ]
                                     : [];
-                                },
-                              );
-                            case "class_and_attribute":
-                            case "no_data":
-                            case "approved_not_grounded":
-                              return canCurate ? [edit] : [];
-                          }
-                        }}
-                      />
-                    )}
+                                });
+                              case "antonym_value": // REQ-2385
+                              case "orphaned_value_ref":
+                                return canCurate ? [valueFindingFix(f, detail.id, act, t)] : [];
+                              case "class_and_attribute":
+                              case "no_data":
+                              case "approved_not_grounded":
+                                return canCurate ? [edit] : [];
+                            }
+                          }}
+                        />
+                      )}
 
-                    {editing ? (
-                      <TermEditForm
-                        term={detail}
-                        otherTermOptions={otherTermOptions}
-                        relTypeOptions={relTypeOptions}
-                        kindOptions={kindOptions}
-                        memberOptions={memberOptions}
-                        domainOptions={addDomainOptions.map((o) =>
-                          typeof o === "string" ? { value: o, label: o } : o,
-                        )}
-                        domainsEnabled={domainsEnabled}
-                        relLabel={relLabel}
-                        navigateToTerm={navigateToTerm}
-                        onSaved={handleSaved}
-                        onCancel={() => setEditing(false)}
-                        onTermCreated={() => void refreshList()}
-                      />
-                    ) : (
-                      <TermReadView
-                        term={detail}
-                        relTypeOptions={relTypeOptions}
-                        otherTermOptions={otherTermOptions}
-                        relLabel={relLabel}
-                        navigateToTerm={navigateToTerm}
-                        canEdit={canCurate}
-                        onTagsChanged={() => void loadDetail(detail.id, true)}
-                      />
-                    )}
+                      {editing ? (
+                        <TermEditForm
+                          term={detail}
+                          otherTermOptions={otherTermOptions}
+                          classTermIds={classTermIds}
+                          relTypeOptions={relTypeOptions}
+                          kindOptions={kindOptions}
+                          memberOptions={memberOptions}
+                          domainOptions={addDomainOptions.map((o) =>
+                            typeof o === "string" ? { value: o, label: o } : o,
+                          )}
+                          domainsEnabled={domainsEnabled}
+                          relLabel={relLabel}
+                          navigateToTerm={navigateToTerm}
+                          onSaved={handleSaved}
+                          onCancel={() => setEditing(false)}
+                          onTermCreated={() => void refreshList()}
+                        />
+                      ) : (
+                        <TermReadView
+                          term={detail}
+                          relTypeOptions={relTypeOptions}
+                          otherTermOptions={otherTermOptions}
+                          relLabel={relLabel}
+                          navigateToTerm={navigateToTerm}
+                          canEdit={canCurate}
+                          onTagsChanged={() => void loadDetail(detail.id, true)}
+                          onEdgesChanged={() => void loadDetail(detail.id, true)}
+                        />
+                      )}
+                    </TermDetailTabs>
                   </TermHeadActions>
                 </TermPanel>
               )}

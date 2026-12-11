@@ -31,6 +31,7 @@ from __future__ import annotations
 import os
 
 import pytest
+from tests.bound_statements import authored
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -44,7 +45,7 @@ def test_trino_flight_arrow_round_trip():
 
     conn = create_flight_connection(host="localhost", port=_zaychik_port(), user="provisa")
     try:
-        table = execute_trino_flight_arrow(conn, "SELECT 1 AS x, 'hi' AS y", None)
+        table = execute_trino_flight_arrow(conn, authored("SELECT 1 AS x, 'hi' AS y", "trino"))
         assert table.num_rows == 1
         assert set(table.column_names) == {"x", "y"}
         assert table.to_pydict() == {"x": [1], "y": ["hi"]}
@@ -58,7 +59,7 @@ def test_trino_flight_multi_row_arrow():
     conn = create_flight_connection(host="localhost", port=_zaychik_port(), user="provisa")
     try:
         table = execute_trino_flight_arrow(
-            conn, "SELECT n FROM UNNEST(sequence(1, 5)) AS t(n) ORDER BY n", None
+            conn, authored("SELECT n FROM UNNEST(sequence(1, 5)) AS t(n) ORDER BY n", "trino")
         )
         assert table.num_rows == 5
         assert table.column("n").to_pylist() == [1, 2, 3, 4, 5]

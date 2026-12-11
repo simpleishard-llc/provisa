@@ -21,6 +21,7 @@
     "piiInherited": "Deze kolom is PII omdat ze {{term}} betekent.",
     "piiUnmarkTerm": "{{term}} niet meer markeren",
     "piiMoveColumn": "Kolom verplaatsen…",
-    "piiOpenTerm": "'{{term}}' openen"
+    "piiOpenTerm": "'{{term}}' openen",
+    "technicalViaDomain": "Technisch via zijn domein {{domain}}"
   }
 }

@@ -58,7 +58,7 @@ sources:
 | `pool_min` / `pool_max` | `1` / `5` | 连接池边界 |
 | `cache_enabled` | `true` | 切换此数据源下所有表的缓存 |
 | `cache_ttl` | `null` | 秒；`null` 表示继承全局默认值；`-1` 永不过期 |
-| `federation_hints` | `{}` | 每种连接器的扩展参数（dict[str,str]）；参见下方的类型参考。 |
+| `federation_hints` | `{}` | 每种连接器的扩展参数（dict[str,str]）；参见下方的类型参考。还保存引擎提示 `join`、`reorder` 和 `broadcast_size`，它们是发送到引擎会话的仅有的键。其他每个键都是数据源的驱动或连接器的设置，因此在这里放入原始的引擎会话属性不起作用。 |
 | `mapping` | `{}` | 用于 redis、elasticsearch、prometheus 的映射 DSL。 |
 | `allowed_domains` | `[]` | 将此数据源限制在特定的域 ID 内；为空表示不受限制 |
 | `description` | `""` | |
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`federation_hints` 中的 `secure` 用于在 HTTP 接口上启用 TLS。端口默认为 `8123`（明文）或 `8443`（当 `secure: "true"` 时）。`federation_hints` 中的 `schema` 会覆盖远程架构。
+`federation_hints` 中的 `secure` 用于在 HTTP 接口上启用 TLS。端口默认为 `8123`（明文）或 `8443`（当 `secure: "true"` 时）。`federation_hints` 中的 `schema` 会覆盖远程架构。在 `pg` 引擎上，ClickHouse 数据源通过 `pg_clickhouse` FDW 实时挂接；挂接使用数据源声明的端口作为 HTTP 接口端口（默认 8123，设置了 `secure` 时为 8443）。
 
 ```yaml
 sources:
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### 按组织覆盖 {: #per-org-override }
+
+上面的 `naming` 块设置部署范围的默认值。每个组织都可以在 Admin > Settings 中单独覆盖 `convention`、`domain_prefix` 和 `rules`。组织的值叠加在部署默认值之上：为某个组织设置 `convention` 后，其他所有组织原样继承部署的值。
+
 ### 域前缀 {: #domain-prefix }
 
 当 `domain_prefix: true` 时，所有 GraphQL 字段名和类型名都会以域 ID 为前缀，并用双下划线分隔：
@@ -645,9 +649,30 @@ tables:
 
 这可以防止不同域中同名表产生名称冲突，并使查询更具自说明性。
 
+### 词形变化 {: #inflection }
+
+命名权威中各处的单数和复数形式（关系字段、别名、术语表术语）都来自英语词典查询。词典认识的词采用其词典形式（`person` 变为 `people`，`loss` 变为 `losses`）。词典中没有的词采用基于规则的形式。
+
+当一个名词有多个被接受的复数时，规则形成的那个优先（`schema` 变为 `schemas`，`index` 变为 `indexes`，`maximum` 变为 `maximums`）。只有在没有任何规则形式被接受时，词频才在不规则形式之间决出胜负。当零复数和规则复数都被接受时，零复数优先（`fish` 保持 `fish`，`salmon` 保持 `salmon`）。
+
+词典是一部通用的英语名词形式词典，以兼容的许可证随 Provisa 一起提供。不会查询专业词表。
+
 ### 命名规则 {: #naming-rules }
 
 在生成 GraphQL 字段名时对表名应用的正则规则。按顺序应用，在唯一性解析之前执行。
+
+### 名称表 {: #names-table }
+
+每次模型构建之后，Provisa 都会物化一个 `model_names` 元表：每个模型对象在每个界面（SQL、GraphQL、Cypher、proto 和 PostgreSQL 约束名称）上面向客户端的名称，以及命名约定产生的任何命名问题（冲突、保留字、截断）。像查询其他元表一样查询它：
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+该表只覆盖最近一次构建。用它在切出发布版本之前审计命名，或确认约定的更改产生了您预期的效果。
 
 ## 表 {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-表默认没有任何写入授权，因此任何角色都不能写入它。一条授权给某个角色表上的一种操作（`insert`、`update` 或 `delete`）。一张表对每个角色和操作最多保存一条授权。
+### 列限制 {: #column-restrictions }
+
+列的 `visible_to` 是一个允许列表：其中指名的角色可以读取该列，基于其中任一角色构建的每个角色也可以。空列表不允许任何角色。注册时没有列表的列，起始为注册它的角色和您组织的默认读取角色。
+
+默认读取角色是一项组织设置。默认是 Viewer，因此基于 Viewer 构建的每个角色都会读取新列，直到您把 Viewer 从它的列表中取出。要更改该设置，请打开 **Admin → Domains → Settings → Default read roles** 并选择您组织的角色；不存在的角色会被按名称拒绝。该设置适用于您保存之后注册的列。已注册的列保留它们的列表。
+
+写入列表起初为空。表默认没有任何写入限制，因此任何角色都不能写入它。一条授权给某个角色表上的一种操作（`insert`、`update` 或 `delete`）。一张表对每个角色和操作最多保存一条授权。
 
 | 授权字段 | 含义 |
 | ----------- | ------- |
@@ -796,41 +824,67 @@ relationships:
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-带有 `parent_role_id` 的角色会继承父角色的能力（capabilities）、域访问权限、列和对象授权，以及行级安全（RLS）规则，子角色针对某张表自定义的 RLS 规则优先于父角色的规则。继承链在启动时被展平。
+带有 `parents` 的角色，持有的是它所列出内容中其父角色所持有的部分：它的能力、`domain_access` 和 `residency_values` 各自与其父角色所持有内容的并集取交集。因此请列出该角色应持有的全部内容，而不只是它新增的部分。没有父角色持有的权利会使加载失败，并指明角色和该权利，就像在角色表单中保存它一样。指名某个父角色的列限制和对象角色列表仍然允许子角色。参见[继承角色](#inherited-roles)。
+
+没有任何能力的角色什么也做不了，读取也不行，也不能运行任何命令。它可以带有名称或用于行规则的会话值，或者是仅由角色列表指名的父角色。
 
 ### 能力 {: #capabilities }
 
-| 能力 | 说明 |
+| 能力 | 允许什么 |
 | ----------- | ------------- |
-| `source_registration` | 注册数据源 |
-| `table_registration` | 注册表 |
-| `relationship_registration` | 定义关系 |
-| `security_config` | 配置行级安全（RLS）、脱敏 |
-| `query_development` | 执行查询 |
-| `full_results` | 绕过采样限制 |
-| `admin` | 全部能力 |
+| `catalog_read` | 读取 meta 域。Viewer 不持有它，因此角色通过在持有它的父角色（`developer`、`source_admin`、`security_admin` 或 `org_operator`，以及基于它们构建的角色）之下指名它来持有。没有它，角色只能看到它可以读取、写入或列出的表的核心元数据，且仅限 SQL。 |
+| `glossary_read` | 读取业务术语表。 |
+| `data_product_read` | 查看数据产品。 |
+| `usage` | 对受治理的数据运行查询。 |
+| `query_development` | 使用查询开发功能。读取数据不需要它。 |
+| `full_results` | 获得完整结果而不是样本。 |
+| `write` | 写入数据，前提是角色有写入限制。 |
+| `command_execution` | 在它所列的域中运行分配给该角色的命令。单独持有时，它不读取任何数据。meta 域的只读目录命令则需要 `catalog_read`。 |
+| `no_aggregations` | 取消角色的聚合查询。 |
+| `create_view` | 创建视图。 |
+| `approve_view` | 批准视图。 |
+| `create_relationship` | 定义表之间的关系。 |
+| `approve_relationship` | 批准关系。 |
+| `ignore_relationships` | 连接没有任何已批准关系覆盖的表。 |
+| `source_registration` | 注册数据源，并更改或移除它们。 |
+| `table_registration` | 从数据源注册表，并更改或移除它们。 |
+| `access_config` | 配置行规则和其他访问设置。 |
+| `column_grant` | 设置列限制。 |
+| `masking_config` | 配置列脱敏。 |
+| `sensitive_data` | 在每个环境中把列标记为敏感，并更改它们的隐藏方式。 |
+| `view_governance` | 查看目录的治理列：谁可以读取某列、它的脱敏和视图 SQL。 |
+| `user_management` | 管理组织的用户及其角色。 |
+| `assign_entitlements` | 在 `user_management` 所授予的范围内，设置成员的权益列表。 |
+| `glossary_rw` | 在角色的域内编辑术语表。 |
+| `org_glossary_rw` | 编辑组织中的任何术语表术语。 |
+| `data_product_rw` | 创建、编辑和删除数据产品。 |
+| `dq_read` | 读取数据质量检查及其结果。 |
+| `dq_rw` | 管理数据质量检查、期望和承诺。 |
+| `org_settings` | 读取并更改组织的设置。 |
+| `observability` | 查看性能、健康状况和追踪，并读取 ops 域。 |
+| `environment_switch` | 在生产以外的环境中工作。 |
+| `environment_owned_management` | 创建环境，并删除角色所拥有的环境。 |
+| `environment_management` | 创建和删除任何环境。 |
+| `environment_data` | 更改环境的数据选择，例如它的数据模式和数据源绑定。 |
+| `data_residency` | 为 `residency_values` 中的区域，设置表、数据源或物化视图的数据所在位置。 |
+| `platform_settings` | 读取并更改整个部署的设置。 |
+| `cross_org` | 在用户不是其成员的组织中行事。 |
 
 ## 行级安全（RLS）规则 {: #rls-rules }
 
@@ -1111,8 +1165,9 @@ tables:
 | GraphQL (`/data/graphql`, Arrow Flight) | 在操作上使用 `@cached`，可选 `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | 在语句中加入注释行 `-- @provisa cache=true` 或 `-- @provisa cache_ttl=60` |
 | Cypher（`/data/cypher`、Neo4j Query API、Bolt、Arrow Flight） | 在查询中加入注释行 `// @provisa cache=true` 或 `// @provisa cache_ttl=60` |
+| SPARQL（`/data/sparql`） | 在查询中加入注释行 `# @provisa cache=true` 或 `# @provisa cache_ttl=60` |
 | gRPC（以及 HTTP gRPC 代理） | 调用元数据（代理上为请求头）`x-provisa-cache: true` 或 `x-provisa-cache-ttl: 60` |
-| REST、JSON:API，以及作为文本中提示的替代方式：HTTP 上的 GraphQL、`/data/cypher`、Neo4j Query API | 请求头 `Cache-Control: max-age=60`（或 `max-stale=60`），或 `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST、JSON:API，以及作为文本中提示的替代方式：HTTP 上的 GraphQL、`/data/cypher`、`/data/sparql`、Neo4j Query API | 请求头 `Cache-Control: max-age=60`（或 `max-stale=60`），或 `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 非整数的 `ttl` 会使请求失败。在文本中和请求头中，或在两个请求头中两次声明选择启用且值不同的请求，会以 `400` 失败；不会偏向任何一个。`Cache-Control: no-cache` 或 `no-store` 表示不缓存，与没有请求头相同。
 
@@ -1338,11 +1393,11 @@ mutation {
 }
 ```
 
-在 PostgreSQL 中编译为 `SELECT DISTINCT ON (region) ...`。对于非 PG 方言，使用基于窗口函数的回退方案。
+在 PostgreSQL 中编译为 `SELECT DISTINCT ON (region) ...`。在没有 `DISTINCT ON` 的方言上，Provisa 用窗口函数写出相同的结果，这是对 PostgreSQL 行为的 polyfill。[polyfill 页面](conformance/polyfill/index.md)列出了每个引擎的 polyfill。
 
-## 写入授权的预设 {: #write-grant-presets }
+## 写入限制预设 {: #write-restriction-presets }
 
-写入授权在插入和更新时自行设置列。预设在授权的 `presets` 列表中声明，按角色和操作区分。
+写入限制在插入和更新时自行设置列。预设在授权的 `presets` 列表中声明，按角色和操作区分。
 
 ```yaml
 tables:
@@ -1375,31 +1430,44 @@ tables:
 
 ## 继承角色 {: #inherited-roles }
 
-角色可以通过 `parent_role_id` 继承自一个父角色。继承链在启动时被展平。子角色拥有其所有祖先角色能力和域访问权限的并集；授予某个祖先角色的列、指标、函数或 webhook 也会授予该子角色；祖先角色的行级安全（RLS）规则会按表逐一应用于子角色，遵循就近优先原则，子角色针对某张表的自有规则会替换父角色的规则。
+权利和角色列表的继承方式不同。
+
+| | 子角色得到 |
+|---|---|
+| **权利**（能力、域、区域） | 子角色被授予的内容，收窄到其父角色所持有的内容 |
+| **角色列表**（列限制，以及指标、函数或 webhook 所指名的角色） | 每个指名父角色的列表也允许子角色，与指名子角色的列表并列 |
+
+角色在 `parents` 中按顺序指明它所继承的角色。角色所持有的是授予它的内容，收窄到其父角色所持有内容的并集。没有父角色的角色恰好持有授予它的内容。父角色的收窄会影响它之下的每个子角色和孙角色。`"*"` 代表每个数据域：持有 `"*"` 的父角色接受子角色所列的任何域，列出 `"*"` 的子角色到达其父角色所到达的范围。列出某个域的父角色也持有域树中位于它之下的域。
+
+子角色只读取其父角色可以读取的行。子角色的行谓词是子角色自己的规则 AND 各父角色规则的 OR。没有行规则的父角色允许每一行。当子角色自己没有行规则时，子角色按其父角色的合并规则读取。结果是每个角色、权利和表一个普通谓词。
+
+Provisa 提供标准角色（`viewer`、`analyst`、`data_writer`、`developer`、`modeler`、`data_product_owner`、`data_steward`、`security_admin`、`dq_steward`、`source_admin`、`member_admin`、`org_operator`、`org_admin`、`platform_admin`，以及供 Try it Out 访客使用的 `sandbox`）。[访问模型](access-model.md#capabilities)列出了每一个所增加的内容。它们属于 Provisa，不能编辑，也不能在配置文件中声明；请用您自己的角色扩展其中之一，并在 `parents` 中指名它。
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-支持多级继承。子角色显式设置的能力和 domain_access 会与父角色的合并。父角色必须是已存在的角色，不能是自身，也不能形成循环；任何违反都会在保存时被拒绝。
+每个父角色必须是已存在的角色，只能指名一次，不能是角色自身，也不能形成环；任何违反都会在保存时被拒绝。
 
 ## 计划触发器 {: #scheduled-triggers }
 
@@ -1503,7 +1571,7 @@ Provisa 有两条相互独立的 OTLP 导出路径：您的内部 collector，�
 | `redact_sql_literals` | bool | `true` | 将 `db.statement` 中的字符串和数字字面值替换为 `?` |
 | `redact_attributes` | list[str] | `[]` | 从每个跨度中完全删除的属性键 |
 
-涂黑后的 `db.statement` 示例。当 `redact_sql_literals: true` 时，这个跨度属性：
+当 `redact_sql_literals: true` 时，这个跨度属性：
 
 ```yaml
 db.statement: SELECT * FROM orders WHERE region = 'us-west' AND amount > 500
@@ -1522,6 +1590,39 @@ db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 ### 端点协议探测 {: #endpoint-protocol-detection }
 
 Provisa 会根据端点 URL 的 scheme 选择 OTLP/HTTP 或 OTLP/gRPC。以 `http://` 或 `https://` 开头的 URL 使用 OTLP/HTTP，并自动附加 `/v1/traces`、`/v1/metrics`、`/v1/logs`。其他任何 scheme 都使用 `insecure=True` 的 OTLP/gRPC。
+
+### 把遥测发送到您自己的提供方 {: #sending-telemetry-to-your-own-provider }
+
+您可以把 Provisa 的遥测发送到 Datadog、Honeycomb、Grafana Cloud 或任何其他支持 OTLP 的提供方，同时保留 Provisa 自己的追踪表。哪种设置可行，取决于您的联邦引擎如何获得其追踪行。
+
+每个跨度还会进入一个不依赖任何导出器的进程内缓冲区。Admin > Observability 上的最近追踪列表读取该缓冲区，因此无论 `endpoint` 是什么，甚至没有设置，它都能工作。
+
+ops 的 `traces` 表是 `queries` 报告按 `trace_id` 连接的记录，用于阶段耗时、路由、引擎和缓存结果。有两条路径填充它：
+
+- **带有 `otel` 目录的引擎（Trino）。** 行只通过 Provisa 的 OpenTelemetry 收集器到达。它的 `otlphttp/parquet` 导出器写出 Parquet，压缩作业再把它加载到 Iceberg。请让 `observability.endpoint` 保持在该收集器上，并把您的提供方作为收集器管道中的另一个导出器加入。如果您让 `endpoint` 直接指向提供方，收集器就永远看不到这些跨度。`traces` 表不再被填充，`queries` 报告也会失去它的追踪连接。
+- **原生引擎（DuckDB）。** 无论 `endpoint` 是什么，Provisa 都自己写入 `traces` 行。您可以让 `endpoint` 指向您的提供方。如果您改为运行 `otlp2sql` 接收器（参见[部署](deployment.md#telemetry-backend-otlp2sql)），`endpoint` 必须保持在该接收器上。
+
+要把提供方添加到收集器，请在 `observability/otel-collector-config.yaml` 中再定义一个导出器，并把它列入 `traces` 管道中 `otlphttp/parquet` 的旁边：
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+在收集器的环境中设置 `YOUR_PROVIDER_API_KEY`，然后重启收集器。`traces` 管道运行 `filter/parquet_traces` 处理器，因此您的提供方收到的跨度与 `traces` 表相同：Provisa 自己的，不含控制平面的数据库语句跨度。要发送收集器收到的所有内容，请添加第二条管道，例如 `traces/provider`，它有 `otlp` 接收器、`batch` 处理器，并且只有提供方导出器。
+
+当设置了终结点而 `traces` 表十分钟内没有收到任何行时，Admin > Observability 会发出警告。如果 Provisa 一直空闲，这是预期的。否则，请检查该终结点是否是 Provisa 的收集器。
 
 ## 联邦引擎 {: #federation-engine }
 
@@ -1605,7 +1706,7 @@ PROVISA_ENGINE=duckdb   # or omit — this is the default
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 物化存储默认使用 `TENANT_DATABASE_URL`。
@@ -1668,13 +1769,28 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+其中一些数据库需要一个 SQLAlchemy 方言和一个驱动，基础安装不包含它们。每个都作为一个以其引擎键命名的 pip extra 提供，`all-drivers` 会安装全部：
+
+| 引擎键 | 安装 | 示例 `PROVISA_ENGINE_URL` |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+Firebird 还需要主机上有 Firebird 客户端库。如果所选键对应的 extra 缺失，构建引擎会失败，并给出指明要运行的命令的错误，例如 `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`。管理界面中的联邦引擎列表会把该键显示为不可用，并附带同样的提示。
+
 物化存储默认使用 `TENANT_DATABASE_URL`。
 
 ### 物化存储 {: #materialization-store }
 
 当数据源无法实时挂载（所选引擎没有对应的 ATTACH 连接器）时，它会落地到该引擎的物化存储中。解析顺序：显式的 `PROVISA_MATERIALIZE_URL` → 引擎声明的默认值 → 硬性报错（无静默回退）。
 
-DuckDB 将其嵌入式文件（`~/.provisa/materialize.duckdb`）声明为默认值。所有其他引擎默认使用 `TENANT_DATABASE_URL`（PostgreSQL）。可以用 `PROVISA_MATERIALIZE_URL` 覆盖任意引擎的默认值。
+`pg` 引擎的存储就是它所运行的数据库。其他引擎声明各自的默认值，最常见的是 `TENANT_DATABASE_URL`（PostgreSQL）。除 `pg` 之外的任何引擎都可以用 `PROVISA_MATERIALIZE_URL` 覆盖。在 `pg` 上，指名任何其他数据库的存储会使服务器在启动时停止。
 
 存储决定副本的索引对联接起什么作用：PostgreSQL 存储会为副本建立索引，在其中运行 SQL 的引擎会读取这些索引；而 DuckDB 则在每条语句的副本拷贝之上联接其内嵌文件中的副本。参见 [Replicas](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it)。
 
@@ -1767,7 +1883,9 @@ sources:
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | 允许从浏览器打开 Bolt WebSocket 的站点，逗号分隔；未设置时拒绝所有浏览器来源 |
 | `PROVISA_EXTRAS` | `firebase,vector` | 内置到应用镜像中的 pyproject extras；`scripts/provisa` 根据 `~/.provisa/config.yaml` 中的 `dq_checker` 推导 |
 | `PROVISA_DQ_CHECKER` | `none` | 仅供安装程序使用：`none`/`soda`/`gx`，在非交互模式下由 `first-launch.sh` 读取，并作为 `dq_checker` 写入 `config.yaml` |
-| `ANTHROPIC_API_KEY` | — | Claude API 密钥（发现用途） |
+| `HF_ENDPOINT` | `https://huggingface.co` | 本地嵌入模型下载所用的 Hugging Face 中心；在没有存储值时设置 `embedding.hub_endpoint`。参见[运行时设置](admin.md#runtime-settings) |
+| `ANTHROPIC_API_KEY` | — | 组织没有存储密钥时使用的 Anthropic 密钥，仅限单组织安装。其他供应商的变量：[AI 密钥从何而来](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | 在 `multitenancy: true` 时请保持未设置。供应商的 SDK 在每次调用中都会发送这些请求头，因此只要设置了其中任何一个，经过该 SDK 的每次调用都会以 `ai.server_environment_sets` 被拒绝 |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | 覆盖 `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | 覆盖 `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | 覆盖 `observability.log_level` |

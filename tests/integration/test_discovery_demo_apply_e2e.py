@@ -24,6 +24,7 @@ only in a run's result. Every registered relationship names the columns it joins
 
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Iterator
 from typing import Any
@@ -193,7 +194,29 @@ def test_after_applying_a_run_no_suggestion_waits_for_a_joined_pair(instance: In
             timeout=300,
         )
     )["results"]
-    assert all(r["ok"] for r in applied), applied
+    # The whole of each refusal and of what was ticked: a repr of the list is cut short.
+    assert all(r["ok"] for r in applied), json.dumps(
+        {
+            "applied": applied,
+            "ticked": [
+                {
+                    k: p.get(k)
+                    for k in (
+                        "id",
+                        "kind",
+                        "confidence",
+                        "score",
+                        "reasoning",
+                        "reduced_information",
+                    )
+                }
+                | {"edge": edge(p)}
+                for p in ticked
+            ],
+        },
+        indent=1,
+        default=str,
+    )
 
     waiting = _ok(
         httpx.get(f"{instance.url}/admin/discover/candidates", headers=_HEADERS, timeout=60)

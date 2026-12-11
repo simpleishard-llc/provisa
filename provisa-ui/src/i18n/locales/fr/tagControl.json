@@ -22,6 +22,7 @@
     "piiInherited": "Cette colonne est PII car elle signifie {{term}}.",
     "piiUnmarkTerm": "Démarquer {{term}}",
     "piiMoveColumn": "Déplacer la colonne…",
-    "piiOpenTerm": "Ouvrir « {{term}} »"
+    "piiOpenTerm": "Ouvrir « {{term}} »",
+    "technicalViaDomain": "Technique par son domaine {{domain}}"
   }
 }

@@ -112,7 +112,6 @@
       "missing_role_id": "חסר role_id",
       "missing_x_provisa_role_header": "חסרה כותרת X-Provisa-Role",
       "missing_x_role_header": "חסרה כותרת X-Role",
-      "mixed_action_and_table_queries": "לא ניתן לערבב שדות פעולה עם שאילתות טבלה",
       "mixed_action_table_mutation": "לא ניתן לערבב שדות פעולה עם מוטציות טבלה",
       "no_accessible_schema_for_role": "אין סכמה נגישה לתפקיד",
       "no_api_endpoint_for_table": "לא רשומה נקודת קצה של API עבור הטבלה '{{table}}'",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "מטמון בניית הסכמה אינו מוכן",
       "sql_generation_failed": "לא ניתן היה להפיק SQL תקין לאחר 3 ניסיונות: {{error}}",
       "table_not_found": "הטבלה '{{table}}' לא נמצאה",
-      "unknown_action_field": "שדה פעולה לא מוכר: '{{field}}'",
+      "unknown_command_field": "שדה פקודה לא מוכר: '{{field}}'",
       "unknown_command": "פקודה לא מוכרת '{{name}}'",
       "write_not_admitted": "התפקיד '{{role}}' אינו רשאי לבצע כתיבה זו: כתיבה דורשת את הרשאת הכתיבה, גישת כתיבה לכל עמודה שנכתבת, ושורות שמסנן השורות של התפקיד מתיר.",
       "write_not_supported": "'{{table}}' אינה מקבלת {{operation}}: המקור שלה אינו יכול לבצע זאת",
@@ -388,6 +387,7 @@
       "invalid_calendar": "לוח שנה לא תקין: {{error}}",
       "invalid_cardinality": "קרדינליות לא תקינה: '{{cardinality}}'",
       "invalid_relation_kind": "סוג קשר לא חוקי: '{{kind}}'",
+      "hierarchical_one_to_one": "הקשר '{{relationship}}' הוא אחד-לאחד, ולכן אינו יכול להיות היררכי: אף אחד מקצותיו אינו הצד האחד שהוא ההורה.",
       "invalid_off_peak_window": "חלון שפל לא תקין: {{error}}",
       "load_protection_gate_required": "{{who}}: הגנת עומס דורשת לפחות שער רענון אחד. יש להגדיר חלון שעות שפל, קצב cache_ttl או change_signal מתשאל (probe/ttl_probe)",
       "metric_deleted": "המדד '{{metric}}' נמחק",
@@ -579,7 +579,9 @@
       "table_name_reserved": "שם הטבלה '{{table}}' שמור: פקודות של דומיין מוגשות תחת 'commands'. רשמו את הטבלה בשם או בכינוי אחר.",
       "domain_stewards_saved": "ה-Stewards של התחום '{{domain}}' נשמרו",
       "table_has_dependents": "הטבלה '{{name}}' עדיין נקראת או מוזכרת על ידי אובייקטים אחרים: יש להוציא אותם משימוש או לשנות אותם תחילה",
-      "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג."
+      "file_types_differ": "התבנית {{glob}} תואמת קבצים מיותר מסוג אחד ({{types}}); כל הקבצים של טבלה אחת חייבים להיות מאותו סוג.",
+      "table_not_in_graphql": "{{table}} אינה חשופה בסכמת GraphQL המהודרת של אף תפקיד",
+      "table_not_in_cypher": "{{table}} אינה חשופה בסכמת הגרף Cypher המהודרת"
     },
     "secrets": {
       "env_reference_object_locked": "אובייקט זה שייך למפעיל: הוא קורא את סביבת השרת עצמו ואי אפשר לשנותו כאן. יש להוסיף אובייקט משלך במקומו.",
@@ -663,6 +665,7 @@
       "attribute_not_found": "למשתמש '{{user}}' אין מאפיין '{{name}}'",
       "last_org_admin": "{{user}} הוא מנהל הארגון האחרון של: {{orgs}}. יש לקדם תחילה מנהל ארגון נוסף בכל אחד מהם, או למחוק את הארגון.",
       "last_platform_admin": "{{user}} הוא מנהל הפלטפורמה האחרון של פריסה זו. יש להעניק תחילה את התפקיד למשתמש אחר.",
+      "last_platform_admin_expiry": "תפוגה בהענקת מנהל הפלטפורמה של {{user}} עלולה להשאיר פריסה זו ללא מנהל פלטפורמה. יש להעניק תחילה את התפקיד ללא תפוגה למשתמש אחר.",
       "no_active_org": "אין ארגון המקושר לבקשה זו. יש להתחבר תחילה לארגון.",
       "no_fields_to_update": "אין שדות לעדכון",
       "self_role_change": "משתמש אינו יכול לשנות את התפקיד של עצמו. פנו למנהל אחר.",
@@ -821,7 +824,7 @@
       "not_found": "אין תפקיד נגזר מתוך {{name}}"
     },
     "glossary": {
-      "term_is_property": "למונח '{{term}}' יש הפניות לעמודות ({{columns}}), ולכן הוא תכונה ואינו יכול לעגן טבלה. מונח הוא מחלקה, המעוגנת בטבלאות, או תכונה, שיש לה הפניות לעמודות, ולעולם לא שניהם.",
+      "term_is_property": "המונח '{{term}}' מחזיק עמודות שאינן המפתח של הטבלה ואינן הפניה אליו ({{columns}}), ולכן אינו יכול לעגן את הטבלה: עמודות אלה הופכות אותו לתכונה.",
       "term_is_class": "המונח '{{term}}' מעגן טבלאות ({{tables}}), ולכן הוא מחלקה ואינו יכול להחזיק הפניה לעמודה. מונח הוא מחלקה, המעוגנת בטבלאות, או תכונה, שיש לה הפניות לעמודות, ולעולם לא שניהם.",
       "abstract_is_derived": "לא ניתן להגדיר \"מופשט\": הוא נגזר מהעיגון. מונח ללא הפניות לעמודות וללא טבלאות מעוגנות הוא מושג.",
       "key_column_derived": "עמודה זו היא מפתח; היא הולכת אחרי המחלקה של הטבלה שלה. {{table}}.{{column}} נשארת ב-'{{class}}' ואינה מועברת ידנית.",
@@ -842,7 +845,10 @@
         "no_data": "מושג טיוטה זה אינו מחובר לאף מונח שמחזיק נתונים.",
         "approved_not_grounded": "מונח זה מאושר אבל אינו מגיע לנתונים, ולכן אף סוכן אינו רואה אותו.",
         "path_pending": "מעוגן · נתיב ממתין לאישור: הוא מגיע לנתונים רק דרך מונחים שעדיין לא אושרו.",
-        "path_pending_approve": "מעוגן · נתיב ממתין לאישור: אישור {{approve}} מעגן אותו."
+        "path_pending_approve": "מעוגן · נתיב ממתין לאישור: אישור {{approve}} מעגן אותו.",
+        "antonym_value": "ההפכי שלו, {{antonym}}, מקושר ל-{{column}} = '{{antonym_value}}'. העמודה מכילה בדיוק {{values}} וללא null לאורך {{rows}} שורות, ולכן מונח זה עשוי להיות {{column}} = '{{value}}'.",
+        "orphaned_value_ref_dropped": "מונח זה מקושר ל-{{column}} = '{{value}}', אבל העמודה כבר אינה מקושרת לאף מונח.",
+        "orphaned_value_ref_moved": "מונח זה מקושר ל-{{column}} = '{{value}}', אבל העמודה מציינת כעת את {{column_term}}, ומונח זה אינו ערך תקף שלו."
       },
       "term_not_approved": "רק מונח מאושר ניתן לסמן כמיושן; מונח זה {{status}}.",
       "term_not_draft": "רק מונח טיוטה ניתן לאשר; מונח זה {{status}}.",
@@ -852,7 +858,10 @@
       "impact_action": "אין תצוגה מקדימה לפעולה זו.",
       "impact_table_required": "קישור מציין טבלה או אחת מעמודותיה.",
       "name_taken": "מונח בשם '{{name}}' כבר קיים בתחום {{domain}}. בחר שם אחר, או הצב את המונח בתחום אחר.",
-      "name_taken_unscoped": "מונח בשם '{{name}}' כבר קיים ללא תחום, ולכן הוא חל על כל תחום. בחר שם אחר."
+      "name_taken_unscoped": "מונח בשם '{{name}}' כבר קיים ללא תחום, ולכן הוא חל על כל תחום. בחר שם אחר.",
+      "column_covered": "העמודה {{column}} כבר מעגנת מונח, ולכן לא נוצרת טיוטה מהתיאור שלה.",
+      "column_excluded": "העמודה {{column}} מתויגת כטכנית או כלא ממודלת, ולכן אין לה מונח.",
+      "column_undescribed": "לעמודה {{column}} אין תיאור שממנו אפשר ליצור טיוטת מונח."
     },
     "table": {
       "requires_parameters": "לא ניתן לספור או ליצור פרופיל לטבלה {{table}}: היא דורשת את {{parameters}}. תנו ערך לכל אחד מהם כדי לקרוא את השורות שלה."
@@ -1018,6 +1027,26 @@
       "invalid": "כלל העמודה אינו תקין: {{reason}}",
       "not_found": "אין כלל עמודה {{rule}}",
       "tag_not_found": "התג {{tag}} לא נמצא"
+    },
+    "commands": {
+      "argument_required": "{{argument}} הוא שדה חובה",
+      "positive_integer_required": "{{argument}} חייב להיות מספר שלם חיובי",
+      "nl_rate_limited": "חריגה ממגבלת קצב שאילתות NL: נסו שוב בעוד {{seconds}} שניות",
+      "argument_not_one_of": "{{argument}} הוא אחד מהערכים {{choices}}, לא '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "העמודה/ות {{columns}} אינן בתוצאה; בתוצאה יש {{available}}",
+      "columns_not_numeric": "העמודה/ות {{columns}} אינן מספריות",
+      "too_few_columns": "{{command}} דורש {{needed}} עמודות או יותר ב-{{argument}}; ניתנו {{given}}",
+      "too_few_rows": "{{command}} דורש {{needed}} שורות מלאות או יותר; בתוצאה יש {{rows}}",
+      "logistic_target_not_binary": "למטרה לוגיסטית יש שני ערכים; ל-'{{target}}' יש {{values}}",
+      "too_few_groups": "compare דורש שתי קבוצות או יותר של '{{group}}' עם ערך של '{{value}}'",
+      "group_too_small": "כל קבוצה דורשת 2 ערכים או יותר; ל-{{groups}} יש פחות"
+    },
+    "metric": {
+      "owner_not_eligible": "ל-{{owner}} אין תפקיד עם היכולת metric_owner, ולכן לא ניתן למנות אותו לבעלים של המדד {{metric}}. הקצו לו תפקיד כזה תחילה.",
+      "owners_change_refused": "רק מנהל הארגון או בעלים נוכחי של המדד {{metric}} רשאים לשנות את בעליו.",
+      "edit_refused": "רק מנהל הארגון או בעלים של המדד {{metric}} רשאים לערוך אותו או להוציא אותו משימוש."
     }
   }
 }

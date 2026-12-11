@@ -24,6 +24,7 @@ import json
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -255,7 +256,9 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         assert dockerfile.count("\nFROM scratch AS duckdb-ext-wheels\n") == 1, name
         stage = (
             "RUN --mount=type=bind,from=duckdb-ext-wheels,target=/duckdb-ext-wheels \\\n"
-            "    PIP_FIND_LINKS=/duckdb-ext-wheels python -m provisa.runtime_deps.stage_assets\n"
+            "    --mount=type=bind,from=pgwire-bundles,target=/pgwire-bundles \\\n"
+            "    PIP_FIND_LINKS=/duckdb-ext-wheels PROVISA_PGWIRE_BUNDLE_SEED=/pgwire-bundles \\\n"
+            "    python -m provisa.runtime_deps.stage_assets\n"
         )
         assert stage in dockerfile, name
         assert dockerfile.count("provisa.runtime_deps.stage_assets") == 1, name
@@ -267,12 +270,13 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
     assert called == {**called, "type": "boolean", "required": True}
     # Called from a release on its tag, it must not cancel the run "Release: cut" dispatches there.
     assert "${{ github.workflow }}" in extensions["concurrency"]["group"]
-    upload = next(
-        s
+    uploads = [
+        s["with"]["name"]
         for s in extensions["jobs"]["wheel"]["steps"]
         if s.get("uses", "").startswith("actions/upload-artifact")
-    )
-    assert upload["with"]["name"] == "provisa-duckdb-ext-wheels"
+    ]
+    # REQ-1989 (amended 2026-12-08): the wheels, and their recorded SHA-256 beside them.
+    assert uploads == ["provisa-duckdb-ext-wheels-sha256", "provisa-duckdb-ext-wheels"]
 
     jobs = yaml.safe_load((REPO / ".github" / "workflows" / "release-prebuilt.yml").read_text())[
         "jobs"
@@ -290,7 +294,7 @@ def test_a_release_app_image_stages_the_duckdb_extension_wheels_its_own_run_buil
         assert "if" not in download, job
         assert download["uses"].startswith("actions/download-artifact@"), job
         assert download["with"] == {
-            "name": upload["with"]["name"],
+            "name": "provisa-duckdb-ext-wheels",
             "path": "${{ runner.temp }}/duckdb-ext-wheels",
         }, job
         build = next(s for s in steps if "-t provisa/provisa:local" in (s.get("run") or ""))
@@ -348,7 +352,12 @@ def test_every_ci_image_build_is_given_this_commits_duckdb_extension_wheels():
 
     # The app image: docker-image.yml's build, and the AppImage's (release and NixOS).
     image = _workflow_jobs("docker-image.yml")["image"]["steps"]
-    [build] = [i for i, s in enumerate(image) if "docker build" in (s.get("run") or "")]
+    # The demo image's build (docker/demo.Dockerfile, REQ-2006) is FROM this one and stages none.
+    [build] = [
+        i
+        for i, s in enumerate(image)
+        if "docker build" in (s.get("run") or "") and "demo.Dockerfile" not in s["run"]
+    ]
     assert _action_step(image, "prime") < build
     assert '--build-context duckdb-ext-wheels="$PROVISA_DUCKDB_EXT_WHEELS"' in image[build]["run"]
     for workflow, job in (("release-linux.yml", "build-linux"), ("nixos.yml", "appimage-build")):
@@ -1047,16 +1056,129 @@ _RELEASE_PYPI = (
 )
 #: REQ-2225: the provisa wheel carries the platform connector block, so the release that attaches
 #: it waits for the image the block names, which the orchestrator pushes itself, after every leg.
-_RELEASE_IMAGE_PUSH = "publish-connector-image"
+#: REQ-2006: so is the demo image prebuilt built and kept in the run.
+_RELEASE_IMAGE_PUSHES = ("publish-connector-image", "publish-demo-image")
 #: REQ-2071: provisa pins provisa-notebook at its own version, so the server goes up after it.
 _RELEASE_PYPI_AFTER: dict[str, set[str]] = {"publish-provisa-pypi": {"publish-pypi"}}
-#: REQ-2269: legs that run on a dry run alone, so no publishing job waits for them.
-_RELEASE_DRY_RUN_ONLY = {"install-host"}
+#: REQ-2269: the install test, a leg run on a dry run and on a release alike, given only the
+#: version. REQ-1989 (amended 2026-12-08): every PyPI job needs it and the full-set gate green.
+_RELEASE_INSTALL_TEST = {"install-host"}
+_RELEASE_FULL_SET = "full-set"
+#: REQ-1989: the orchestrator's first job refuses a version that is not a release tag, in seconds,
+#: so a bad dispatch does not fail at the end of the two-hour build.
+_RELEASE_VERSION_CHECK = "version-check"
 #: Every orchestrator job that is not a leg.
-_RELEASE_OWN = (*_RELEASE_PYPI, _RELEASE_IMAGE_PUSH)
+_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_FULL_SET, _RELEASE_VERSION_CHECK)
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
 )
+
+
+def _version_check_step() -> dict:
+    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    assert _RELEASE_VERSION_CHECK in jobs, f"build-dmg.yml has no {_RELEASE_VERSION_CHECK} job"
+    steps = jobs[_RELEASE_VERSION_CHECK]["steps"]
+    assert len(steps) == 1, steps
+    return steps[0]
+
+
+def _run_version_check(version: str) -> subprocess.CompletedProcess:
+    step = _version_check_step()
+    assert step["env"] == {"VERSION": "${{ inputs.version }}"}
+    return subprocess.run(  # nosec B603 B607 - the step's own script, a fixed bash argv
+        ["bash", "-e", "-c", step["run"]],
+        env={"PATH": os.environ["PATH"], "VERSION": version},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_the_release_checks_its_version_first_and_every_job_waits_for_it():
+    """REQ-1989: a dry run dispatched with "0.1.0-alpha.519" (no leading v) failed only at the end
+    of the build. The version check is the orchestrator's first job, needs nothing, checks out
+    nothing, and every other job reaches it through its needs."""
+    jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
+    assert next(iter(jobs)) == _RELEASE_VERSION_CHECK
+    check = jobs[_RELEASE_VERSION_CHECK]
+    assert "needs" not in check and "if" not in check and "uses" not in check
+    assert check["permissions"] == {}
+    assert check["timeout-minutes"] <= 2
+
+    def needs(job: str) -> set[str]:
+        given = jobs[job].get("needs", [])
+        return {given} if isinstance(given, str) else set(given)
+
+    def reaches(job: str) -> set[str]:
+        seen: set[str] = set()
+        todo = list(needs(job))
+        while todo:
+            name = todo.pop()
+            if name not in seen:
+                seen.add(name)
+                todo.extend(needs(name))
+        return seen
+
+    for job in jobs:
+        if job == _RELEASE_VERSION_CHECK:
+            continue
+        assert _RELEASE_VERSION_CHECK in reaches(job), f"{job} does not wait for the version check"
+    # The jobs that need nothing else name it directly.
+    roots = {
+        job
+        for job in jobs
+        if job != _RELEASE_VERSION_CHECK and needs(job) <= {_RELEASE_VERSION_CHECK}
+    }
+    assert roots == {"platform-connectors", _RELEASE_FULL_SET}
+    for job in roots:
+        assert needs(job) == {_RELEASE_VERSION_CHECK}, job
+
+
+@pytest.mark.parametrize(
+    "version",
+    ["v0.1.0-alpha.519", "v0.1.0-beta.2", "v1.12.3-rc.10", "v2.0.0"],
+)
+def test_the_version_check_accepts_a_release_tag(version):
+    result = _run_version_check(version)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "::error::" not in result.stdout
+
+
+@pytest.mark.parametrize(
+    "version",
+    [
+        "0.1.0-alpha.519",
+        "",
+        "v0.1.0-alpha",
+        "v0.1-alpha.1",
+        "v0.1.0-gamma.1",
+        "v0.1.0-alpha.519 ",
+        "release/v0.1.0-alpha.519",
+        "main",
+    ],
+)
+def test_the_version_check_refuses_anything_else_naming_the_value(version):
+    result = _run_version_check(version)
+    assert result.returncode != 0
+    assert result.stdout.startswith("::error::"), result.stdout
+    assert f"'{version}'" in result.stdout
+
+
+def test_the_version_check_agrees_with_the_cut():
+    """The cut (scripts/release_cut_check.py) and the build accept the same tags."""
+    cut = _script("release_cut_check").VERSION
+    for version in (
+        "v0.1.0-alpha.519",
+        "v0.1.0-beta.2",
+        "v0.1.0-rc.1",
+        "v3.4.5",
+        "0.1.0-alpha.519",
+        "v0.1.0-alpha",
+        "v0.1.0-gamma.1",
+        "v0.1.0.1",
+    ):
+        accepted = _run_version_check(version).returncode == 0
+        assert accepted == bool(cut.match(version)), version
 
 
 def _release_legs() -> dict[str, tuple[str, dict]]:
@@ -1075,7 +1197,13 @@ def _release_legs() -> dict[str, tuple[str, dict]]:
 def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     jobs = yaml.safe_load(_RELEASE.read_text())["jobs"]
     pypi = {job: jobs.pop(job) for job in _RELEASE_PYPI}
-    image_push = jobs.pop(_RELEASE_IMAGE_PUSH)
+    image_pushes = {job: jobs.pop(job) for job in _RELEASE_IMAGE_PUSHES}
+    full_set = jobs.pop(_RELEASE_FULL_SET)
+    jobs.pop(_RELEASE_VERSION_CHECK)
+    assert full_set["if"] == _RELEASE_PUBLISH
+    # The install test runs on a release too: it takes the version alone.
+    for job in _RELEASE_INSTALL_TEST:
+        assert jobs.pop(job)["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
     given = {job: body["with"] for job, body in jobs.items()}
     first = next(iter(given.values()))
     assert set(first) == {"version", "publish"}
@@ -1088,21 +1216,38 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     assert trigger["workflow_dispatch"]["inputs"]["publish"]["default"] is False
     for body in jobs.values():
         assert "steps" not in body and body.get("secrets") != "inherit"
-    builds = set(jobs) - {"publish"} - _RELEASE_DRY_RUN_ONLY
-    # PyPI's jobs: a download of the run's dists and the upload, gated as the legs' publications
-    # are, holding only the OIDC token, after every build leg.
+    builds = set(jobs) - {"publish"}
+    gates = _RELEASE_INSTALL_TEST | {_RELEASE_FULL_SET}
+    # PyPI's jobs: the checkout of the digest check, a download of the run's dists, the check and
+    # the upload, gated as the legs' publications are and on the install test and the full set
+    # (REQ-1989, amended 2026-12-08), holding only the OIDC token and a read of the repository,
+    # after every build leg.
+    gated = (
+        _RELEASE_PUBLISH.removesuffix(" }}")
+        + " && "
+        + " && ".join(
+            f"needs.{gate}.result == 'success'"
+            for gate in (_RELEASE_FULL_SET, *_RELEASE_INSTALL_TEST)
+        )
+        + " }}"
+    )
     for job, body in pypi.items():
-        assert body["if"] == _RELEASE_PUBLISH, job
-        assert set(body["needs"]) == builds | _RELEASE_PYPI_AFTER.get(job, set()), job
-        assert body["permissions"] == {"id-token": "write"}, job
+        assert body["if"] == gated, job
+        assert set(body["needs"]) == builds | gates | _RELEASE_PYPI_AFTER.get(job, set()), job
+        assert body["permissions"] == {"contents": "read", "id-token": "write"}, job
         uses = [str(step.get("uses", "")) for step in body["steps"]]
-        assert uses == ["actions/download-artifact@v4", "pypa/gh-action-pypi-publish@release/v1"]
-    # The connector image's push: gated the same way, after every build leg, holding only what a
-    # push to the registry needs.
-    assert image_push["if"] == _RELEASE_PUBLISH
-    assert set(image_push["needs"]) == builds
-    assert image_push["permissions"] == {"contents": "read", "packages": "write"}
-    assert set(jobs["publish"]["needs"]) == builds | set(pypi) | {_RELEASE_IMAGE_PUSH}
+        assert [u for u in uses if u] == [
+            "actions/checkout@v4",
+            "actions/download-artifact@v4",
+            "pypa/gh-action-pypi-publish@release/v1",
+        ], job
+    # The connector and demo images' pushes: gated the same way, after every build leg, holding
+    # only what a push to the registry needs.
+    for job, image_push in image_pushes.items():
+        assert image_push["if"] == _RELEASE_PUBLISH, job
+        assert set(image_push["needs"]) == builds, job
+        assert image_push["permissions"] == {"contents": "read", "packages": "write"}, job
+    assert set(jobs["publish"]["needs"]) == builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES)
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1127,9 +1272,9 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
     # So is the connector image's push (REQ-2225).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
         if job in _RELEASE_PYPI:
-            assert body["if"] == _RELEASE_PUBLISH, job
+            assert body["if"].startswith(_RELEASE_PUBLISH.removesuffix(" }}") + " && "), job
             seen += sum("pypi-publish" in str(s.get("uses", "")) for s in body["steps"])
-        if job == _RELEASE_IMAGE_PUSH:
+        if job in _RELEASE_IMAGE_PUSHES:
             assert body["if"] == _RELEASE_PUBLISH, job
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
     assert seen >= 16, f"only {seen} publishing steps found: the pattern no longer matches them"
@@ -1618,7 +1763,7 @@ def test_the_reusable_workflows_are_checked_only_after_every_action_is():
     assert level_zero == {
         job for job, body in jobs.items() if str(body.get("name", "")).startswith("action / ")
     }
-    assert len(level_zero) == 19
+    assert len(level_zero) == 20
     assert jobs["level-1"]["needs"] == ["lane-results", "release-results"]
 
 
@@ -1775,6 +1920,51 @@ def test_focused_tests_passes_files_that_need_no_stack():
     assert done.returncode == 0 and done.stdout == ""
 
 
+def _missing_step():
+    job = yaml.safe_load((REPO / ".github/workflows/focused-tests.yml").read_text())["jobs"][
+        "python"
+    ]
+    steps = job["steps"]
+    step = next(s for s in steps if s.get("name") == "Refuse missing files")
+    names = [s.get("name") or s.get("uses") for s in steps]
+    # After the checkout it reads, before any setup or the run.
+    assert names.index("actions/checkout@v4") < steps.index(step) < names.index("Set up Python")
+    assert step["env"] == {"TESTS": "${{ inputs.python }}"}
+    return step["run"]
+
+
+def _missing(tests: str, cwd: Path):
+    import subprocess
+
+    return subprocess.run(
+        ["bash", "-c", _missing_step()],
+        env={"TESTS": tests, "PATH": "/usr/bin:/bin"},
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def test_focused_tests_refuses_a_missing_file_by_name(tmp_path):
+    """A named file missing on the branch fails the run by name: under xdist it otherwise empties
+    the whole collection into "no tests ran" (runs 48352683291, 48357918272)."""
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_a.py").write_text("")
+    done = _missing("tests/unit/test_a.py tests/unit/test_gone.py::test_one", tmp_path)
+    assert done.returncode == 1
+    assert "::error::tests/unit/test_gone.py does not exist on this branch" in done.stdout
+    assert "test_a.py" not in done.stdout
+
+
+def test_focused_tests_passes_files_that_exist(tmp_path):
+    (tmp_path / "tests/unit").mkdir(parents=True)
+    (tmp_path / "tests/unit/test_a.py").write_text("")
+    (tmp_path / "tests/unit/test_b.py").write_text("")
+    done = _missing("tests/unit/test_a.py tests/unit/test_b.py::test_c", tmp_path)
+    assert done.returncode == 0 and done.stdout == ""
+
+
 def test_the_microsoft_365_lane_reads_its_secrets_from_the_live_environment_and_checks_them():
     """The repository is at GitHub's 100-secret cap: the live lanes' secrets move to the `live`
     environment (maintainer 2026-11-10). The microsoft_365 job names that environment, reads the
@@ -1881,7 +2071,7 @@ def test_the_trino_and_swap_ui_lanes_install_plain_chromium(name):
     (job,) = [j for j in body["jobs"].values() if j.get("uses") == _LANE_WORKFLOW]
     assert job["with"]["ui"] == "chromium"
     # The lane mounts the plugin jars a job of the same run primed; its stack script fetches none.
-    assert job["with"]["trino-plugins"] is True and job["needs"] == ["trino-plugins"]
+    assert job["with"]["trino-plugins"] is True and "trino-plugins" in job["needs"]
 
 
 _MSSQL_ODBC = REPO / ".github" / "actions" / "mssql-odbc" / "action.yml"
@@ -2432,11 +2622,13 @@ def test_the_release_builds_both_sdks_and_attaches_them_to_the_draft():
         (ts, "sdk-typescript-dist", ("provisa-sdk-*.tgz",)),
     ):
         uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
-        assert [s["with"]["name"] for s in uploads] == [artifact]
         if artifact == "sdk-python-dist":
-            assert "if" not in uploads[0]
+            # Beside its recorded SHA-256, which publish-pypi checks it against (REQ-1989).
+            assert [s["with"]["name"] for s in uploads] == [f"{artifact}-sha256", artifact]
+            assert all("if" not in upload for upload in uploads)
             assert artifact in str(yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"])
         else:
+            assert [s["with"]["name"] for s in uploads] == [artifact]
             assert uploads[0]["if"] == "${{ !inputs.publish }}"
         assert not _LEAVES_THE_RUN.search("\n".join(str(s.get("run", "")) for s in job["steps"]))
         [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
@@ -2461,10 +2653,17 @@ def test_the_release_builds_provisa_pyspark_and_publishes_it_to_pypi_like_duckdb
     assert not _LEAVES_THE_RUN.search(runs)
     assert "pypi" not in runs.lower() and "twine" not in runs
     uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
-    assert [s["with"]["name"] for s in uploads] == ["provisa-pyspark-dist"]
-    assert "if" not in uploads[0]
+    # Beside its recorded SHA-256, which publish-pypi checks it against (REQ-1989).
+    assert [s["with"]["name"] for s in uploads] == [
+        "provisa-pyspark-dist-sha256",
+        "provisa-pyspark-dist",
+    ]
+    assert all("if" not in upload for upload in uploads)
     publish_pypi = yaml.safe_load(_RELEASE.read_text())["jobs"]["publish-pypi"]
-    pattern = str(publish_pypi["steps"][0]["with"]["pattern"])
+    [download] = [
+        s for s in publish_pypi["steps"] if s.get("uses") == "actions/download-artifact@v4"
+    ]
+    pattern = str(download["with"]["pattern"])
     assert "provisa-pyspark-dist" in pattern and "provisa-duckdb-ext-wheels" in pattern
     [attach] = [s for s in job["steps"] if "attach-release-assets" in str(s.get("uses", ""))]
     assert attach["if"] == "inputs.publish"
@@ -2611,8 +2810,206 @@ def test_the_nightly_on_main_runs_every_night_on_main_only():
     assert "workflow_dispatch" in workflow[True] and "push" not in workflow[True]
     assert workflow["permissions"] == {"contents": "write", "actions": "write"}
     assert workflow["concurrency"] == {"group": "nightly-main", "cancel-in-progress": False}
-    (job,) = workflow["jobs"].values()
-    assert job["if"] == "github.ref == 'refs/heads/main'"
+    jobs = workflow["jobs"]
+    assert set(jobs) == {"start", "coverage-map-plan", "coverage-map-shard", "coverage-map"}
+    assert jobs["start"]["if"] == "github.ref == 'refs/heads/main'"
+    # The map builds on whatever ref runs it: the night's commit, or a branch dispatched to try it.
+    assert all("github.ref" not in str(jobs[name].get("if", "")) for name in set(jobs) - {"start"})
+
+
+# --- the unit coverage map (nightly-main.yml coverage-map jobs, scripts/ci/unit_coverage_map.py) --
+
+
+def _coverage_map_script():
+    spec = importlib.util.spec_from_file_location(
+        "unit_coverage_map", REPO / "scripts" / "ci" / "unit_coverage_map.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _step_running(steps: list[dict], text: str) -> dict:
+    (step,) = [s for s in steps if text in str(s.get("run", ""))]
+    return step
+
+
+def test_the_nightly_runs_the_unit_suite_with_coverage_per_test_in_the_unit_shards():
+    jobs = yaml.safe_load(_NIGHTLY_MAIN.read_text())["jobs"]
+    unit = _workflow_jobs("unit-tests.yml")
+    shard = jobs["coverage-map-shard"]
+    # The same split as Unit Tests: its shard list, its seconds, its plugin, -n auto as there.
+    assert shard["strategy"]["matrix"]["shard"] == unit["shard"]["strategy"]["matrix"]["shard"]
+    assert shard["needs"] == "coverage-map-plan"
+    plan_run = _step_running(jobs["coverage-map-plan"]["steps"], "unit_shard.py timings")["run"]
+    unit_plan_run = _step_running(unit["plan"]["steps"], "unit_shard.py timings")["run"]
+    for line in unit_plan_run.splitlines():
+        assert line.strip() in plan_run
+    tests = _step_running(shard["steps"], "pytest")
+    run = " ".join(tests["run"].split())
+    assert "pytest -p unit_shard -p coverage_map_plugin tests/unit " in run and "-n auto" in run
+    assert "--cov=provisa" in run and "--cov-context=test" in run and "--no-cov" not in run
+    assert tests["env"]["PROVISA_UNIT_SHARD"] == "${{ matrix.shard }}/${{ strategy.job-total }}"
+    # A failing test fails the shard, and what ran still becomes the shard's part of the map.
+    part = _step_running(shard["steps"], "unit_coverage_map.py shard .coverage")
+    assert part["if"] == "${{ !cancelled() }}"
+    (upload,) = [s for s in shard["steps"] if str(s.get("uses", "")).startswith("actions/upload-")]
+    assert upload["if"] == "${{ !cancelled() }}"
+    assert upload["with"]["name"] == "coverage-map-part-${{ matrix.shard }}"
+
+
+def _import_coverage_map_plugin(core: str | None) -> subprocess.CompletedProcess:
+    """Import the plugin in its own interpreter: it changes coverage.py's Collector for good."""
+    env = {k: v for k, v in os.environ.items() if k != "COVERAGE_CORE"}
+    env["PYTHONPATH"] = str(REPO / "scripts" / "ci")
+    if core is not None:
+        env["COVERAGE_CORE"] = core
+    code = (
+        "import threading, coverage_map_plugin\n"
+        "from coverage.collector import Collector\n"
+        "lock = threading.Lock(); lock.acquire()\n"
+        "class C: data_lock = lock\n"
+        "Collector.lock_data(C())  # a held lock would block here\n"
+        "print('no lock taken')\n"
+    )
+    return subprocess.run(
+        [sys.executable, "-c", code], env=env, capture_output=True, text=True, timeout=60
+    )
+
+
+def test_the_map_run_drops_coverages_data_lock_for_the_c_tracer():
+    ran = _import_coverage_map_plugin(None)
+    assert ran.returncode == 0, ran.stderr
+    assert ran.stdout.strip() == "no lock taken"
+
+
+def test_the_map_run_refuses_a_coverage_core_other_than_the_c_tracer():
+    ran = _import_coverage_map_plugin("pytrace")
+    assert ran.returncode != 0
+    assert "the data lock is dropped only for the C tracer" in ran.stderr
+
+
+def test_the_map_run_scales_every_timeout_by_four_so_a_timeout_still_names_a_hang(tmp_path):
+    (tmp_path / "test_limits.py").write_text(
+        "import time, pytest\n"
+        "@pytest.mark.timeout(1)\n"
+        "def test_mark_crossed_once_passes():\n"
+        "    time.sleep(2)\n"
+        "@pytest.mark.timeout(1)\n"
+        "def test_mark_hang_still_fails():\n"
+        "    time.sleep(8)\n"
+        "def test_option_crossed_once_passes():\n"
+        "    time.sleep(2)\n"
+    )
+    env = {k: v for k, v in os.environ.items() if k not in ("COVERAGE_CORE", "PYTEST_ADDOPTS")}
+    env["PYTHONPATH"] = str(REPO / "scripts" / "ci")
+    ran = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-p",
+            "coverage_map_plugin",
+            "-p",
+            "no:cacheprovider",
+            "--timeout=1",
+            "-o",
+            "faulthandler_timeout=0",
+            "-q",
+            "-rA",
+            str(tmp_path),
+        ],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        cwd=tmp_path,
+    )
+    out = ran.stdout
+    assert "PASSED test_limits.py::test_mark_crossed_once_passes" in out, out
+    assert "PASSED test_limits.py::test_option_crossed_once_passes" in out, out
+    assert "FAILED test_limits.py::test_mark_hang_still_fails" in out and "Timeout" in out, out
+
+
+def test_the_unit_tests_run_takes_no_coverage():
+    unit = _workflow_jobs("unit-tests.yml")
+    run = _step_running(unit["shard"]["steps"], "pytest")["run"]
+    assert "--no-cov" in run and "--cov-context" not in run
+
+
+def test_the_nightly_publishes_the_unit_coverage_map_with_the_commit_it_was_built_at():
+    publish = yaml.safe_load(_NIGHTLY_MAIN.read_text())["jobs"]["coverage-map"]
+    assert publish["needs"] == "coverage-map-shard" and publish["if"] == "${{ !cancelled() }}"
+    download = next(s for s in publish["steps"] if "download-artifact" in str(s.get("uses", "")))
+    assert download["with"]["pattern"] == "coverage-map-part-*"
+    merge = _step_running(publish["steps"], "unit_coverage_map.py merge")
+    assert merge["env"]["SHA"] == "${{ github.sha }}"
+    assert 'merge "$SHA" unit-coverage-map.json parts/*/coverage-map-part.json' in merge["run"]
+    upload = next(s for s in publish["steps"] if "upload-artifact" in str(s.get("uses", "")))
+    assert upload["with"] == {
+        "name": "unit-coverage-map",
+        "path": "unit-coverage-map.json",
+        "if-no-files-found": "error",
+    }
+
+
+def _coverage_data(tmp_path: Path, lines: dict[str, dict[str, list[int]]]) -> Path:
+    """A coverage data file: {context: {absolute file: [line numbers]}}."""
+    from coverage import CoverageData
+
+    path = tmp_path / ".coverage"
+    data = CoverageData(basename=str(path))
+    for context, files in lines.items():
+        data.set_context(context)
+        data.add_lines(files)
+    data.write()
+    return path
+
+
+def test_a_shards_part_maps_each_provisa_file_to_the_test_files_that_ran_a_line(tmp_path):
+    cmap = _coverage_map_script()
+    root = tmp_path / "repo"
+    translator = str(root / "provisa" / "gql" / "translator.py")
+    secrets = str(root / "provisa" / "core" / "secrets_store.py")
+    helper = str(root / "tests" / "unit" / "helpers.py")
+    data = _coverage_data(
+        tmp_path,
+        {
+            # Module import at collection runs under no test: attributed to none.
+            "": {translator: [1, 2], secrets: [1]},
+            "tests/unit/test_gql.py::TestT::test_a[x]|run": {translator: [10], helper: [3]},
+            "tests/unit/test_gql.py::test_b|setup": {translator: [11]},
+            "tests/unit/test_secrets.py::test_c|run": {translator: [12], secrets: [5]},
+        },
+    )
+    assert cmap.shard_map(data, root) == {
+        "provisa/gql/translator.py": ["tests/unit/test_gql.py", "tests/unit/test_secrets.py"],
+        "provisa/core/secrets_store.py": ["tests/unit/test_secrets.py"],
+    }
+
+
+def test_the_map_merges_the_shards_parts_and_names_its_commit():
+    cmap = _coverage_map_script()
+    parts = [
+        {"provisa/a.py": ["tests/unit/test_1.py"], "provisa/b.py": ["tests/unit/test_2.py"]},
+        {"provisa/a.py": ["tests/unit/test_3.py", "tests/unit/test_1.py"]},
+    ]
+    assert cmap.merge("abc123", parts) == {
+        "sha": "abc123",
+        "files": {
+            "provisa/a.py": ["tests/unit/test_1.py", "tests/unit/test_3.py"],
+            "provisa/b.py": ["tests/unit/test_2.py"],
+        },
+    }
+
+
+def test_a_shard_with_no_provisa_line_under_a_test_fails_by_name(tmp_path, capsys):
+    cmap = _coverage_map_script()
+    data = _coverage_data(tmp_path, {"": {str(cmap.REPO / "provisa" / "x.py"): [1]}})
+    assert cmap.main(["shard", str(data), str(tmp_path / "part.json")]) == 1
+    assert "no provisa line ran under a test context" in capsys.readouterr().err
+    assert not (tmp_path / "part.json").exists()
 
 
 def test_the_nightly_pins_main_numbers_the_dry_run_and_starts_the_lanes_in_that_order():
@@ -2663,19 +3060,26 @@ def test_the_nightly_includes_every_lane_and_each_packaging_leg_with_publish_fal
 # --- the one-script Linux install, every night (REQ-2269) ----------------------------------------
 
 _INSTALL_LEG = REPO / ".github" / "workflows" / "release-install-host.yml"
-_INSTALL_ARTIFACTS = (
+#: The run's wheels: the local pip index job takes them, each with its recorded SHA-256 (REQ-1989,
+#: amended 2026-12-08), and the install host takes them from that index.
+_INSTALL_WHEELS = (
     "provisa-wheel-linux-x86_64-dist",
     "provisa-notebook-dist",
     "provisa-duckdb-ext-wheels",
+)
+_INSTALL_ARTIFACTS = (
     "trino-plugins",
     # REQ-2269 (amended 2026-11-26): Zaychik beside Trino, loaded from the amd64 core images.
     "core-images-amd64-tarball",
 )
 
 
+def _install_jobs() -> dict:
+    return yaml.safe_load(_INSTALL_LEG.read_text())["jobs"]
+
+
 def _install_job() -> dict:
-    (job,) = yaml.safe_load(_INSTALL_LEG.read_text())["jobs"].values()
-    return job
+    return _install_jobs()["install-host"]
 
 
 def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build_its_assets():
@@ -2687,14 +3091,10 @@ def test_the_packaging_lane_installs_with_install_host_after_the_legs_that_build
     leg = jobs["install-host"]
     assert leg["uses"] == "./.github/workflows/release-install-host.yml"
     assert set(leg["needs"]) == {"prebuilt", "packages"}
-    assert leg["with"] == {
-        "version": "${{ inputs.version || github.ref_name }}",
-        "publish": _RELEASE_PUBLISH,
-    }
-    # A dry run's leg: no publishing job waits on it, so a release (where it is skipped) still
-    # publishes.
-    for job in (_RELEASE_IMAGE_PUSH, "publish"):
-        assert "install-host" not in jobs[job]["needs"], job
+    assert leg["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
+    # On a release too (REQ-1989, amended 2026-12-08): every PyPI job and the undraft wait on it.
+    for job in (*_RELEASE_PYPI, "publish"):
+        assert "install-host" in jobs[job]["needs"], job
 
 
 def test_the_install_artifacts_are_ones_the_dry_run_uploads():
@@ -2724,7 +3124,7 @@ def test_the_install_artifacts_are_ones_the_dry_run_uploads():
         if str(s.get("uses", "")).startswith("actions/download-artifact@")
     ]
     assert downloads == ["trino-plugins"]
-    # core-images-amd64-tarball: the amd64 core image assets a dry run keeps in the run.
+    # core-images-amd64-tarball: the amd64 core image assets kept in the run, on a release too.
     zipped = [
         s
         for s in prebuilt["package-core-images-amd64"]["steps"]
@@ -2732,23 +3132,32 @@ def test_the_install_artifacts_are_ones_the_dry_run_uploads():
     ]
     assert [s["with"]["name"] for s in zipped] == ["core-images-amd64-tarball"]
     assert zipped[0]["with"]["path"] == "core-assets-amd64/"
-    assert zipped[0]["if"] == "${{ !inputs.publish }}"
+    assert "if" not in zipped[0]
     for step in _install_job()["steps"]:
         if str(step.get("uses", "")).startswith("actions/download-artifact@"):
-            assert step["with"]["pattern"] == "{" + ",".join(_INSTALL_ARTIFACTS) + "}"
+            assert step["with"].get("pattern", "{" + ",".join(_INSTALL_ARTIFACTS) + "}") == (
+                "{" + ",".join(_INSTALL_ARTIFACTS) + "}"
+            )
+    wheels = "{" + ",".join(f"{a},{a}-sha256" for a in _INSTALL_WHEELS) + "}"
+    for step in _install_jobs()["local-pip-index"]["steps"]:
+        if str(step.get("uses", "")).startswith("actions/download-artifact@"):
+            assert step["with"]["pattern"] == wheels
 
 
 def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_provisas():
     workflow = yaml.safe_load(_INSTALL_LEG.read_text())
     job = _install_job()
     assert job["runs-on"] == "ubuntu-latest"
-    assert job["if"] == "${{ !inputs.publish }}"
+    assert "if" not in job
     assert "container" not in job and "services" not in job
     steps = job["steps"]
     runs = [str(s.get("run", "")) for s in steps]
     install = next(i for i, r in enumerate(runs) if "scripts/install-host.sh" in r)
     # As a user runs it: the script itself, under sudo, for the version, from the release's files.
-    assert runs[install] == 'sudo scripts/install-host.sh --version "$VERSION" --assets-dir assets'
+    assert " ".join(runs[install].split()) == (
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh"
+        ' --version "$VERSION" --assets-dir assets'
+    )
     assert steps[install]["env"]["VERSION"] == "${{ inputs.version }}"
     assert "continue-on-error" not in steps[install]
     # Nothing of Provisa's is set up on the host before the script runs.
@@ -2766,9 +3175,49 @@ def test_the_install_leg_runs_install_host_on_a_clean_runner_before_anything_of_
     assert 'core_images_amd64_manifest_name=provisa-core-images-amd64-${TAG}.sha256"' in action
     # Dispatchable on its own, on the assets of a named dry run.
     dispatch = workflow[True]["workflow_dispatch"]["inputs"]
-    assert set(dispatch) == {"version", "run_id"}
-    assert all(spec["required"] for spec in dispatch.values())
-    assert set(workflow[True]["workflow_call"]["inputs"]) == {"version", "publish"}
+    assert set(dispatch) == {"version", "run_id", "overlay_python"}
+    assert dispatch["version"]["required"] and dispatch["run_id"]["required"]
+    assert set(workflow[True]["workflow_call"]["inputs"]) == {"version"}
+
+
+def test_a_dispatch_can_prove_a_python_fix_on_a_prior_runs_assets():
+    """A release fix is proven by installing an earlier dry run's assets with only the dispatched
+    ref's changed provisa/*.py files over its provisa wheel (maintainer 2026-12-06: do not rebuild
+    every asset). Off by default and never on the called leg; anything else changed under
+    provisa/ is refused, and the wheel's RECORD is rewritten by `wheel pack`."""
+    workflow = yaml.safe_load(_INSTALL_LEG.read_text())
+    spec = workflow[True]["workflow_dispatch"]["inputs"]["overlay_python"]
+    assert spec["type"] == "boolean" and spec["default"] is False
+    # The overlay is made where the local pip index is built (REQ-1989, amended 2026-12-08): after
+    # the run's wheels are checked and laid out, before the staged wheels' SHA-256 is recorded, so
+    # the overlaid wheel is the one the index serves and the install takes.
+    steps = _install_jobs()["local-pip-index"]["steps"]
+    runs = [str(s.get("run", "")) for s in steps]
+    (overlay,) = [i for i, s in enumerate(steps) if "overlay" in str(s.get("name", "")).lower()]
+    assert steps[overlay]["if"] == "inputs.run_id != '' && inputs.overlay_python"
+    laid_out = next(i for i, r in enumerate(runs) if "mkdir first-party" in r)
+    recorded = next(i for i, r in enumerate(runs) if "record --root first-party" in r)
+    assert laid_out < overlay < recorded
+    assert not any("overlay" in str(s.get("name", "")).lower() for s in _install_job()["steps"])
+    body = runs[overlay]
+    assert "--diff-filter=DR" in body and "grep -v '\\.py$'" in body
+    assert "wheel unpack" in body and "wheel pack" in body
+
+
+def test_the_install_leg_authenticates_install_host_through_sudo():
+    """install-host.sh's GitHub API requests carry the job token: unauthenticated they share the
+    runner IP's 60 an hour and answered 403 (run 47142281433). sudo resets the environment, so the
+    step names GITHUB_TOKEN in --preserve-env."""
+    steps = _install_job()["steps"]
+    (install,) = [s for s in steps if "scripts/install-host.sh" in str(s.get("run", ""))]
+    assert install["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    assert str(install["run"]).startswith(
+        "sudo --preserve-env=GITHUB_TOKEN,PIP_INDEX_URL,UV_DEFAULT_INDEX scripts/install-host.sh "
+    )
+    # The script sends the token to the API host only.
+    script = (REPO / "scripts" / "install-host.sh").read_text()
+    assert 'curl -H "Authorization: Bearer ${GITHUB_TOKEN}" "$@"' in script
+    assert "--location-trusted" not in script
 
 
 def test_the_install_leg_runs_the_smoke_checks_against_the_installed_host():
@@ -3316,10 +3765,14 @@ def test_the_nixos_lanes_have_what_an_app_image_build_takes():
         s.get("uses") == "./.github/actions/duckdb-ext-wheels" and s["with"] == {"phase": "prime"}
         for s in prime
     )
-    copy = names.index("Pyodide downloads and duckdb-ext wheels into the guest")
+    copy = names.index("Pyodide downloads, duckdb-ext wheels and pgwire bundles into the guest")
     assert boot < copy < names.index("Run lane")
     copied = steps[copy]["run"]
     assert '"$PROVISA_NOTEBOOK_DOWNLOADS"' in copied and '"$PROVISA_DUCKDB_EXT_WHEELS"' in copied
+    # The restored pgwire bundles go to the guest's runtime-deps cache (default_cache_root), where
+    # its stager finds them staged and asks Maven Central nothing.
+    assert '"$PROVISA_PGWIRE_BUNDLES"' in copied
+    assert "tar -C ~/.cache/provisa/runtime_deps -xf -" in copied
     run = steps[names.index("Run lane")]["run"]
     assert 'export PROVISA_NOTEBOOK_DOWNLOADS="$HOME/.cache/provisa-notebook-downloads"' in run
     assert 'export PROVISA_DUCKDB_EXT_WHEELS="$HOME/duckdb-ext-wheels"' in run
@@ -3533,6 +3986,19 @@ def test_ensure_release_defaults_keep_every_existing_callers_behaviour():
 _PGWIRE_BUNDLES = "./.github/actions/pgwire-bundles"
 # The lane prepare scripts that stage a pgwire bundle (stage_pgwire_bundles) on the runner.
 _STAGING_PREPARES = ("scripts/ci/lanes/suite-prepare.sh", "scripts/ci/lanes/ui-core-prepare.sh")
+# trino-stack-prepare.sh stages the sharepoint bundle with the sharepoint-cert argument and the
+# splunk bundle with pull-splunk; with placeholder-cert alone (the swap lane) it stages none.
+_TRINO_STACK_PREPARE = "scripts/ci/lanes/trino-stack-prepare.sh"
+_TRINO_STACK_STAGING_ARGS = ("sharepoint-cert", "pull-splunk")
+
+
+def _prepare_stages_a_bundle(prepare: str) -> bool:
+    if any(p in prepare for p in _STAGING_PREPARES):
+        return True
+    if _TRINO_STACK_PREPARE not in prepare:
+        return False
+    args = prepare.split(_TRINO_STACK_PREPARE, 1)[1].split()
+    return any(a in _TRINO_STACK_STAGING_ARGS for a in args)
 
 
 def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
@@ -3545,20 +4011,66 @@ def _pgwire_step(steps: list[dict], phase: str) -> list[int]:
 
 def _stages_a_bundle(step: dict) -> bool:
     text = f"{step.get('run') or ''}\n{step.get('uses') or ''}"
-    return "stage_pgwire_bundles" in text or any(p in text for p in _STAGING_PREPARES)
+    return "stage_pgwire_bundles" in text or _prepare_stages_a_bundle(text)
 
 
-@pytest.mark.parametrize(
-    "workflow", ["demo-bundles.yml", "integration-suite-lanes.yml", "ui-e2e-core.yml"]
+def _job_stages_a_bundle(job: dict) -> bool:
+    prepare = (job.get("with") or {}).get("prepare") or ""
+    if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
+        return True
+    return any(_stages_a_bundle(s) for s in job.get("steps") or [])
+
+
+# Every workflow with a job that stages a pgwire bundle, found from the workflows themselves: a
+# hand-kept list left ui-e2e-trino.yml and nixos.yml out, and each of their runs asked Maven
+# Central for the bundles (release 516 run 48560232545: HTTP 429). demo-bundles.yml stages through
+# its demo-bundle action and is named.
+_BUNDLE_STAGING_WORKFLOWS = sorted(
+    {
+        path.name
+        for path in (REPO / ".github" / "workflows").glob("*.yml")
+        if any(
+            _job_stages_a_bundle(job)
+            for job in (yaml.safe_load(path.read_text()).get("jobs") or {}).values()
+        )
+    }
+    | {"demo-bundles.yml"}
 )
+
+
+def test_the_bundle_staging_workflows_include_every_lane_that_stages_on_the_runner():
+    assert {
+        "demo-bundles.yml",
+        "integration-suite-lanes.yml",
+        "nixos.yml",
+        "ui-e2e-core.yml",
+        "ui-e2e-trino.yml",
+    } <= set(_BUNDLE_STAGING_WORKFLOWS)
+    assert "ui-e2e-swap-amd64.yml" not in _BUNDLE_STAGING_WORKFLOWS
+
+
+@pytest.mark.parametrize("workflow", _BUNDLE_STAGING_WORKFLOWS)
 def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
-    """REQ-294: Maven Central is asked for each pgwire bundle once per run, by one priming job
-    (.github/actions/pgwire-bundles, after the project's Python environment). Every job of the
-    workflow that stages a bundle (stage_pgwire_bundles, or a prepare script that runs it) needs
-    that job and restores its cache first, so the stager finds every bundle staged and fetches
-    none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with HTTP 429
-    (Demo bundles run 46896937727)."""
+    """REQ-294: Maven Central is asked for each pgwire bundle once per pin, by one priming job
+    (.github/actions/pgwire-bundles, after the project's Python environment), whose cache is keyed
+    by the pinned versions. Every job of the workflow that stages a bundle (stage_pgwire_bundles,
+    or a prepare script that runs it) needs that job and restores its cache first, so the stager
+    finds every bundle staged and fetches none: parallel jobs that each fetched
+    pgwire-shared-linux-x86_64 were refused with HTTP 429 (Demo bundles run 46896937727, release
+    516 run 48560232545)."""
     jobs = _workflow_jobs(workflow)
+    if "pgwire-bundles" not in jobs:
+        # A workflow with one staging job primes in that job, before it stages: there is no
+        # parallel job to share the bundles with (as polly-bakeoff.yml primes its Trino plugins).
+        [(name, job)] = [(n, j) for n, j in jobs.items() if _job_stages_a_bundle(j)]
+        steps = job["steps"]
+        [primed] = _pgwire_step(steps, "prime")
+        [setup] = [
+            i for i, s in enumerate(steps) if s.get("uses") == "./.github/actions/setup-python"
+        ]
+        stages = [i for i, s in enumerate(steps) if _stages_a_bundle(s)]
+        assert setup < primed < min(stages), name
+        return
     prime = jobs["pgwire-bundles"]["steps"]
     [primed] = _pgwire_step(prime, "prime")
     [setup] = [i for i, s in enumerate(prime) if s.get("uses") == "./.github/actions/setup-python"]
@@ -3568,7 +4080,7 @@ def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
         if name == "pgwire-bundles":
             continue
         prepare = (job.get("with") or {}).get("prepare") or ""
-        if job.get("uses") == LANE and any(p in prepare for p in _STAGING_PREPARES):
+        if job.get("uses") == LANE and _prepare_stages_a_bundle(prepare):
             staging.append(name)
             assert job["with"]["pgwire-bundles"] is True, name
             assert "pgwire-bundles" in job["needs"], name
@@ -3591,6 +4103,109 @@ def test_parallel_jobs_restore_the_pgwire_bundles_one_job_staged(workflow):
         assert restored < min(stages), name
         assert _pgwire_step(steps, "prime") == [], name
     assert staging, f"{workflow}: no job stages a pgwire bundle"
+
+
+_APP_DOCKERFILES = ("Dockerfile", "Dockerfile.dev")
+
+
+def _docker_build_commands(run: str) -> list[list[str]]:
+    """Each ``docker build`` command of a step's script, as its arguments."""
+    import shlex
+
+    joined = run.replace("\\\n", " ")
+    commands = []
+    for line in joined.splitlines():
+        if "docker build" not in line or line.lstrip().startswith("#"):
+            continue
+        tokens = shlex.split(line[line.index("docker build") :], comments=True)
+        commands.append(tokens[2:])
+    return commands
+
+
+def _stages_the_app_assets(args: list[str]) -> bool:
+    """A build of Dockerfile or Dockerfile.dev that reaches the stage running stage_assets: the
+    repository as its context and no --target (a --target provisa-wheel build stops before it)."""
+    if "--target" in args or not args or args[-1] != ".":
+        return False
+    for flag in ("-f", "--file"):
+        if flag in args and args[args.index(flag) + 1] not in _APP_DOCKERFILES:
+            return False
+    return True
+
+
+def _app_image_builds(steps: list[dict]) -> list[tuple[int, str]]:
+    """(index, the build-context text) of each step building the app image's staging stage."""
+    found = []
+    for i, step in enumerate(steps):
+        uses = step.get("uses") or ""
+        if uses.startswith("docker/build-push-action"):
+            spec = step.get("with") or {}
+            if (
+                spec.get("context", ".") == "."
+                and spec.get("file", "Dockerfile") in _APP_DOCKERFILES
+                and "target" not in spec
+            ):
+                found.append((i, spec.get("build-contexts") or ""))
+            continue
+        for args in _docker_build_commands(step.get("run") or ""):
+            if _stages_the_app_assets(args):
+                contexts = [args[j + 1] for j, a in enumerate(args) if a == "--build-context"]
+                found.append((i, "\n".join(contexts)))
+    return found
+
+
+def test_every_image_build_stages_the_pgwire_bundles_its_job_primed_or_restored():
+    """REQ-294, REQ-1989 (amended 2026-11-24): an image build takes the pgwire bundles from the
+    run's pgwire-bundles action (its cache, else the priming job's artifact) as the
+    ``pgwire-bundles`` build context, never from Maven Central inside the build. Docker Image run
+    48075348789 fetched every bundle's .sha256 and tarball from repo1.maven.org in its
+    stage_assets step on a shared runner IP and was refused with HTTP 429. A job that restores
+    needs the priming job; a job that primes sets up the project's Python first."""
+    building: set[str] = set()
+    for path in sorted((REPO / ".github" / "workflows").glob("*.yml")):
+        jobs = yaml.safe_load(path.read_text()).get("jobs") or {}
+        for name, job in jobs.items():
+            steps = job.get("steps") or []
+            builds = _app_image_builds(steps)
+            if not builds:
+                continue
+            building.add(path.name)
+            where = f"{path.name}:{name}"
+            primed = _pgwire_step(steps, "prime")
+            restored = _pgwire_step(steps, "restore")
+            assert len(primed + restored) == 1, where
+            [bundles] = primed + restored
+            needs = job.get("needs") or []
+            if restored:
+                assert "pgwire-bundles" in needs, where
+            else:
+                setup = [
+                    i
+                    for i, s in enumerate(steps)
+                    if s.get("uses") == "./.github/actions/setup-python"
+                ]
+                assert setup and setup[0] < bundles, where
+            for index, contexts in builds:
+                assert bundles < index, where
+                assert "pgwire-bundles=" in contexts, where
+                assert "PROVISA_PGWIRE_BUNDLES" in contexts, where
+    # Not vacuous: the workflows that build the app image are all found.
+    assert {"docker-image.yml", "integration-suite-lanes.yml", "release-prebuilt.yml"} <= building
+
+
+def test_the_pgwire_bundles_action_names_its_directory_for_an_image_build():
+    """The action exports the directory an image build mounts as its pgwire-bundles context, and
+    names the run's artifact by platform: release-prebuilt primes on an arm64 and an amd64 runner
+    in one run, and a restore must never take the other platform's bundles."""
+    action = yaml.safe_load((REPO / ".github/actions/pgwire-bundles/action.yml").read_text())
+    assert "dir" in action["outputs"]
+    steps = action["runs"]["steps"]
+    [exported] = [s for s in steps if "PROVISA_PGWIRE_BUNDLES=" in (s.get("run") or "")]
+    assert "GITHUB_ENV" in exported["run"]
+    [upload] = [s for s in steps if s.get("uses") == "actions/upload-artifact@v4"]
+    [download] = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert "runner.arch" in upload["with"]["name"] and "runner.os" in upload["with"]["name"]
 
 
 def test_the_lane_workflow_restores_the_pgwire_bundles_before_its_prepare_script():
@@ -3639,3 +4254,12 @@ def test_every_npm_package_installed_in_ci_carries_registry_fetch_retries():
         assert int(rc["fetch-retry-mintimeout"]) > 0, pkg
         assert int(rc["fetch-retry-maxtimeout"]) >= int(rc["fetch-retry-mintimeout"]), pkg
         assert int(rc["fetch-timeout"]) >= 60000, pkg
+
+
+def test_no_workflow_reaches_the_real_purview_service():
+    """REQ-2119 (amended 2026-12-10): Purview is not tested against the real service. No workflow
+    passes a Purview endpoint or account to a run, and the standing Purview cleanup workflow is
+    gone; the Purview end-to-end test is kept out of every lane by its marker (run_lane.NO_CI_LANE)."""
+    reaching = [w.name for w in WORKFLOWS if "purview" in w.read_text().lower()]
+    assert not reaching, reaching
+    assert not (REPO / ".github" / "workflows" / "purview-legacy-cleanup.yml").exists()

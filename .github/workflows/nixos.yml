@@ -567,9 +567,29 @@ jobs:
         with:
           phase: prime
 
+  # The pgwire connector bundles each lane's guest stages (REQ-294) are asked of Maven Central once
+  # per pin, here, and cached by their pins (.github/actions/pgwire-bundles). Each lane restores
+  # them on the runner and copies them into the guest's runtime-deps cache, so the guest's stager
+  # fetches none: parallel jobs that each fetched pgwire-shared-linux-x86_64 were refused with
+  # HTTP 429 (Demo bundles run 46896937727, release 516 run 48560232545).
+  pgwire-bundles:
+    name: pgwire bundles
+    needs: plan
+    if: needs.plan.outputs.any == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/setup-python
+        with:
+          cache: "true"
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: prime
+
   lane:
     name: ${{ matrix.lane }}${{ matrix.shard && format(' {0}', matrix.shard) || '' }}${{ matrix.alone && ' alone' || '' }}
-    needs: [plan, trino-plugins, duckdb-ext-wheels, zaychik-image]
+    needs: [plan, trino-plugins, duckdb-ext-wheels, zaychik-image, pgwire-bundles]
     if: needs.plan.outputs.any == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: ${{ matrix.timeout }}
@@ -601,15 +621,25 @@ jobs:
         with:
           phase: restore
 
+      # The bundles the pgwire-bundles job primed, for the guest's stager below (it finds each one
+      # staged and asks Maven Central nothing). Copied into the guest with the others.
+      - uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - uses: ./.github/actions/nixos-vm
 
-      - name: Pyodide downloads and duckdb-ext wheels into the guest
+      # One tar per directory: it keeps the launchers' executable bit and the hard links each
+      # pgwire bundle holds into its shared store.
+      - name: Pyodide downloads, duckdb-ext wheels and pgwire bundles into the guest
         run: |
           set -eo pipefail
           tar -C "$PROVISA_NOTEBOOK_DOWNLOADS" -cf - . \
             | ssh -F "$PROVISA_VM_SSH_CONFIG" vm 'mkdir -p ~/.cache/provisa-notebook-downloads && tar -C ~/.cache/provisa-notebook-downloads -xf -'
           tar -C "$PROVISA_DUCKDB_EXT_WHEELS" -cf - . \
             | ssh -F "$PROVISA_VM_SSH_CONFIG" vm 'mkdir -p ~/duckdb-ext-wheels && tar -C ~/duckdb-ext-wheels -xf -'
+          tar -C "$PROVISA_PGWIRE_BUNDLES" -cf - . \
+            | ssh -F "$PROVISA_VM_SSH_CONFIG" vm 'mkdir -p ~/.cache/provisa/runtime_deps && tar -C ~/.cache/provisa/runtime_deps -xf -'
 
       - name: Install dependencies
         run: |

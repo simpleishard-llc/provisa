@@ -26,11 +26,12 @@ import duckdb
 import pytest
 import sqlglot
 
-from provisa.compiler.native_subtype import mark_subtype_operations
+from tests.sql_text import mark_subtype_operations
 from provisa.core import pg_range
 from provisa.core.pg_error import PostgresError, from_engine
 from provisa.federation.duckdb_pg_functions import register
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.native_subtype import SubtypeOperationRefused
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb, transpile_to_trino
 from tests.unit import range_corpus as corpus
@@ -374,13 +375,13 @@ def test_a_multirange_compared_or_built_from_an_array_is_sql_or_refused_by_name(
     ],
 )
 def test_pgwire_describes_a_predicate_as_a_boolean_whatever_integer_the_engine_gives(sql):
-    (described,) = result_casts(sql)
+    (described,) = statement_casts(ClientStatement(sql))
     assert described.oid == 16
     assert (described.coerce(1), described.coerce(0), described.coerce(None)) == (True, False, None)
 
 
 def test_a_shift_of_integers_is_no_predicate():
-    (described,) = result_casts("SELECT 1 << 2 AS r")
+    (described,) = statement_casts(ClientStatement("SELECT 1 << 2 AS r"))
     assert described is None
 
 

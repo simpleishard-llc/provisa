@@ -26,6 +26,7 @@ checkout() {
   cd "$1" && git checkout -q "$2"
   git rev-parse HEAD > "$3"
   uv sync --frozen --extra dev -q
+  .venv/bin/python scripts/stage_duckdb_extensions.py
 }
 
 setup() {
@@ -47,6 +48,10 @@ round() {
   # round SRC_DIR OUT_NAME: the source's own harness on its own checkout
   cd "$1"
   . "$HOME/.cargo/env"
+  # The source login's password (REQ-2387), generated per round as a deployment's launcher does
+  # (scripts/dev-store-credentials.sh); a base ref from before REQ-2387 ignores it.
+  PROVISA_SOURCE_PG_PASSWORD=$(openssl rand -hex 24)
+  export PROVISA_SOURCE_PG_PASSWORD
   .venv/bin/python demo/named/perf/bench/harness_trial.py \
     --engine duckdb --engine pg --engine trino --output-dir ~/out/"$2" ${STAGE_SPANS:+--stage-spans}
 }

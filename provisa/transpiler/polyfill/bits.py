@@ -31,6 +31,7 @@ column's cast); an argument whose type is not said keeps what ClickHouse had."""
 
 from __future__ import annotations
 
+import functools
 import re
 from collections.abc import Callable
 
@@ -211,7 +212,9 @@ def _feature(name: str, summary: str, kinds: tuple[str, ...], form: str) -> Feat
 
 
 def _null_if_any(holes: str, answer: str) -> str:
+    # REQ-913: template bit string forms of constant pieces, authored once
     nulls = " OR ".join(f"${h} IS NULL" for h in holes)
+    # REQ-913: template bit string forms of constant pieces, authored once
     return f"if({nulls}, NULL, {answer})"
 
 
@@ -227,6 +230,7 @@ _COMPARED = {
 
 def _byte(hole: str) -> str:
     """The k-th byte (from 0) of a bit string, its bits past its length zeros."""
+    # REQ-913: template bit string forms of constant pieces, authored once
     return (
         f"arraySum(arrayMap((_c, _i) -> if(_c = '1', bitShiftLeft(1, 8 - _i), 0), "
         f"splitByString('', substring(rightPad(${hole}, toUInt64(intDiv(length(${hole}) + 7, 8) * 8), "
@@ -236,11 +240,13 @@ def _byte(hole: str) -> str:
 
 #: bitcmp, as varbit.c's bit_cmp: memcmp of the bytes over the shorter's (the difference of the
 #: first that differ), else the shorter first (-1 or 1).
+# REQ-913: template bit string forms of constant pieces, authored once
 _DIFFERENCE = (
     f"arrayFirst(_d -> _d != 0, arrayMap(_k -> toInt32({_byte('a')}) - toInt32({_byte('b')}), "
     "range(toUInt64(least(intDiv(length(ifNull($a, '')) + 7, 8), "
     "intDiv(length(ifNull($b, '')) + 7, 8))))))"
 )
+# REQ-913: template bit string forms of constant pieces, authored once
 _CMP = (
     "CAST("
     + _null_if_any(
@@ -251,6 +257,7 @@ _CMP = (
     + " AS Nullable(Int32))"
 )
 
+# REQ-913: template bit string forms of constant pieces, authored once
 COMPARISONS: tuple[Feature, ...] = (
     *(
         _feature(f"{prefix}{suffix}", summary, (_B, _B), f"CAST($a {op} $b AS Nullable(Bool))")
@@ -265,6 +272,7 @@ COMPARISONS: tuple[Feature, ...] = (
 
 
 def _characters(hole: str) -> str:
+    # REQ-913: template bit string forms of constant pieces, authored once
     return f"splitByString('', ifNull(${hole}, ''))"
 
 
@@ -272,6 +280,7 @@ def _bitwise(name: str, verb: str, op: str) -> Feature:
     sizes = ch_fail("22026", f"cannot {verb} bit strings of different sizes").format(
         condition="length($a) != length($b)"
     )
+    # REQ-913: template bit string forms of constant pieces, authored once
     each = (
         f"arrayStringConcat(arrayMap((_x, _y) -> toString({op}(toUInt8(_x), toUInt8(_y))), "
         f"{_characters('a')}, arrayResize({_characters('b')}, length({_characters('a')}), '0')))"
@@ -312,13 +321,17 @@ _NEW_BIT = ch_fail("22023", "new bit must be 0 or 1").format(condition="$c NOT I
 
 
 def _as_integer(bits: int, name: str, ch_type: str) -> str:
+    # REQ-913: template bit string forms of constant pieces, authored once
     past = ch_fail("22003", f"{name} out of range").format(condition=f"length($a) > {bits}")
+    # REQ-913: template bit string forms of constant pieces, authored once
     digits = f"splitByString('', if(length(ifNull($a, '')) > {bits}, '', ifNull($a, '')))"
+    # REQ-913: template bit string forms of constant pieces, authored once
     value = (
         f"arraySum(arrayMap((_c, _i) -> if(_c = '1', bitShiftLeft(toUInt64(1), "
         f"toUInt64(length({digits}) - _i)), toUInt64(0)), {digits}, arrayEnumerate({digits})))"
     )
     unsigned = "toUInt32" if bits == 32 else "toUInt64"
+    # REQ-913: template bit string forms of constant pieces, authored once
     return _checked(
         [past], _null_if_any("a", f"CAST(to{ch_type}({unsigned}({value})) AS Nullable({ch_type}))")
     )
@@ -336,6 +349,7 @@ def _of_bits(name: str, summary: str, kinds: tuple[str, ...], form: str) -> Feat
 
 
 _LENGTH = "CAST(length($a) AS Nullable(Int32))"
+# REQ-913: template bit string forms of constant pieces, authored once
 _BIT_CAST = _checked(
     [
         ch_fail("22026", "bit string length does not match type bit").format(
@@ -368,6 +382,7 @@ _VARBIT_CAST = _checked(
 )
 _FIRST = "greatest(toInt64($b), 1)"
 _NEGATIVE = ch_fail("22011", "negative substring length not allowed")
+# REQ-913: template bit string forms of constant pieces, authored once
 _SUBSTRING_3 = _checked(
     [_NEGATIVE.format(condition="toInt64($c) < 0")],
     _null_if_any(
@@ -376,6 +391,7 @@ _SUBSTRING_3 = _checked(
         f"toInt64(length($a)) + 1) - {_FIRST}, 0)))",
     ),
 )
+# REQ-913: template bit string forms of constant pieces, authored once
 _SUBSTRING_2 = _null_if_any("ab", f"substring($a, toUInt64({_FIRST}))")
 
 _PAST_INTEGER = ch_fail("22003", "integer out of range")
@@ -383,7 +399,9 @@ _PAST_INTEGER = ch_fail("22003", "integer out of range")
 
 def _overlaid(count: str) -> str:
     start = "toInt64($c)"
+    # REQ-913: template bit string forms of constant pieces, authored once
     end = f"{start} + toInt64({count})"
+    # REQ-913: template bit string forms of constant pieces, authored once
     return _checked(
         [
             _NEGATIVE.format(condition=f"{start} < 1"),
@@ -435,9 +453,12 @@ FUNCTIONS: tuple[Feature, ...] = (
 def _of_an_integer(width: int) -> str:
     """bitfromint4 or bitfromint8: the low bits of an integer, as many as the length says (1 for
     a length of 0 or less, or past VARBITMAXLEN), each bit past the integer's own its sign."""
+    # REQ-913: template bit string forms of constant pieces, authored once
     length = f"if(ifNull(toInt64($b), 1) <= 0 OR ifNull(toInt64($b), 1) > {_VARBITMAXLEN}, 1, toInt64($b))"
+    # REQ-913: template bit string forms of constant pieces, authored once
     held = f"toUInt64(least({length}, {_MOST_PADDED}))"
     past = ch_fail("0A000", f"bit() of a length past {_MOST_PADDED} has no form on clickhouse")
+    # REQ-913: template bit string forms of constant pieces, authored once
     each = (
         f"arrayStringConcat(arrayMap(_k -> if(_k >= {width}, if($a < 0, '1', '0'), "
         f"toString(bitTest($a, least(_k, {width - 1})))), arrayReverse(range({held}))))"
@@ -488,12 +509,14 @@ _AGGREGATED = {
 }
 
 
+@functools.cache
 def _aggregate_form(name: str) -> str:
     verb, bit = _AGGREGATED[name]
     sizes = ch_fail("22026", f"cannot {verb} bit strings of different sizes").format(
         condition="uniqExact(length($a)) > 1"
     )
     width = "length(arrayElement(groupArray($a), 1))"
+    # REQ-913: template bit string forms of constant pieces, authored once
     each = (
         f"arrayStringConcat(arrayMap((_i, _all) -> arrayJoinLess, range(1, toUInt64({width}) + 1), "
         f"arrayWithConstant(toUInt64({width}), groupArray($a))))"
@@ -501,6 +524,7 @@ def _aggregate_form(name: str) -> str:
         "arrayJoinLess",
         bit.replace("_g", "arrayMap(_x -> substring(_x, _i, 1), _all)"),
     )
+    # REQ-913: template bit string forms of constant pieces, authored once
     return f"if({sizes} = 0, if(count($a) > 0, {each}, NULL), NULL)"
 
 

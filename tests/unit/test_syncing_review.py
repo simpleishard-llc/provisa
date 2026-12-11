@@ -502,3 +502,54 @@ async def test_taking_a_catalogs_tag_is_refused_by_name(entry):
     assert caught.value.status_code == 400
     assert "taking a catalog's tag into Provisa is not supported yet" in str(caught.value)
     assert await _latest() == {}
+
+
+# --- the navbar Domains filter (REQ-2259, amended 2026-12-04) ---------------------------------
+
+
+async def _review_within(domains: list[str] | None) -> dict:
+    from provisa.api.admin.syncing_router import review_entry
+
+    return await review_entry(_request(), "mz", domains=domains)
+
+
+@pytest.mark.asyncio
+async def test_the_review_total_counts_only_the_selected_domains(entry, monkeypatch):
+    """A table's difference is its domain's, a term's its domains': a term spanning two domains
+    counts when either is selected, and clearing the selection counts every difference."""
+    import dataclasses
+
+    import provisa.api.metadata_export.publishing as sync_mod
+
+    base = _snapshot()
+    (term,) = base.glossary_terms
+    spanning = dataclasses.replace(
+        base, glossary_terms=[dataclasses.replace(term, domains=("finance", "hr"))]
+    )
+    monkeypatch.setattr(sync_mod, "build_snapshot", lambda config, **kwargs: spanning)
+    entry.catalog.values = _catalog_values(
+        description__wh_public_orders="Orders, as the catalog says",
+        term_definition__Order="A sale",
+    )
+
+    async def total(domains: list[str] | None) -> int:
+        return (await _review_within(domains))["total"]
+
+    assert await total(["sales"]) == 1
+    assert await total(["hr"]) == 1
+    assert await total(["finance", "sales"]) == 2
+    assert await total(["ops"]) == 0
+    assert await total(None) == 2
+    narrowed = await _review_within(["hr"])
+    assert [k["kind"] for k in narrowed["kinds"]] == [sv.TERM_DEFINITION]
+
+
+@pytest.mark.asyncio
+async def test_a_difference_of_no_domain_counts_under_every_selection(entry):
+    entry.catalog.values = _catalog_values(
+        description__wh_public_orders="Orders, as the catalog says",
+        term_definition__Order="A sale",
+    )
+    # The term has no domain; the table is sales'.
+    assert (await _review_within(["ops"]))["total"] == 1
+    assert (await _review_within(["sales"]))["total"] == 2

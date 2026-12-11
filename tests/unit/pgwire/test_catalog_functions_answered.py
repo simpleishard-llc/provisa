@@ -19,6 +19,7 @@ import pytest
 from unittest.mock import MagicMock
 
 from provisa.pgwire.catalog import answer, classify
+from provisa.pgwire.client_statement import ClientStatement
 
 
 def _state():
@@ -32,8 +33,8 @@ def _state():
 
 
 def _rows(sql: str) -> list[tuple]:
-    assert classify(sql) == "INTERCEPT", sql
-    return answer(sql, "testrole", _state()).rows
+    assert classify(ClientStatement(sql)) == "INTERCEPT", sql
+    return answer(ClientStatement(sql), "testrole", _state()).rows
 
 
 def _table_oid() -> int:
@@ -242,7 +243,7 @@ def test_a_function_named_with_wrong_arguments_is_postgresqls_undefined_function
     ("opclass", "method"), [("int4_ops", 403), ("text_ops", 403), ("int4_ops", 405)]
 )
 def test_an_operator_class_postgresql_ships_validates(opclass, method):
-    """REQ-2167: amvalidate validates an operator class PostgreSQL 17 ships (catalog_pg17_procs
+    """REQ-2167: amvalidate validates an operator class PostgreSQL 17 ships (pg17_procs
     OPCLASSES), on any engine; any other oid is PostgreSQL's cache lookup error."""
     assert _rows(
         'SELECT pg_catalog."amvalidate"((SELECT oid FROM pg_catalog.pg_opclass '

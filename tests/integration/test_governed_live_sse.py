@@ -33,6 +33,7 @@ from typing import Any, cast
 import pytest
 
 from provisa.core.request_context import reset_current_org, set_current_org
+from tests import source_login
 
 _CONFIG = os.path.abspath(
     os.path.join(os.path.dirname(__file__), "..", "fixtures", "governed_live_config.yaml")
@@ -109,6 +110,9 @@ async def two_orgs():
             async with state.tenant_db.acquire() as conn:
                 for schema, rows in _ORGS.values():
                     await conn.execute(f"CREATE SCHEMA {schema}")
+                    # REQ-2387: its source signs in as the source login, which this schema is opened to.
+                    for statement in source_login.grant_statements(schema):
+                        await conn.execute(statement)
                     await conn.execute(
                         f"CREATE TABLE {schema}.marks (id integer PRIMARY KEY, region varchar, "
                         "note varchar, ts integer)"

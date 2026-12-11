@@ -22,7 +22,7 @@ from concurrent.futures import ThreadPoolExecutor
 import pytest
 import sqlalchemy as sa
 
-from provisa.core.database import create_engine_from_url, pg_engine, set_role_idle_txn_timeout
+from provisa.core.database import create_engine_from_url, pg_engine, set_role_session_defaults
 
 pytestmark = [pytest.mark.integration]
 
@@ -75,8 +75,20 @@ def _plain_session_setting(pg) -> str:
 
 def test_server_side_default_binds_a_session_without_client_options(docker_postgres):
     # REQ-2006: a store behind PgBouncer gets the timeout from the role, not from `options`.
-    set_role_idle_txn_timeout(_url(docker_postgres))
+    set_role_session_defaults(_url(docker_postgres))
     assert _plain_session_setting(docker_postgres) == "1min"
+
+
+def test_server_side_default_turns_jit_off_for_a_session_without_client_options(docker_postgres):
+    # REQ-748: the control plane's views are not JIT compiled on any session its role opens (a
+    # colocated source's connection, the engine's attach), as the admin terminal's are not.
+    set_role_session_defaults(_url(docker_postgres))
+    engine = sa.create_engine(_url(docker_postgres), poolclass=sa.pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            assert conn.execute(sa.text("SHOW jit")).scalar() == "off"
+    finally:
+        engine.dispose()
 
 
 def test_pgbouncer_flagged_store_session_reports_one_minute(docker_postgres):
@@ -84,7 +96,7 @@ def test_pgbouncer_flagged_store_session_reports_one_minute(docker_postgres):
     direct = f"{docker_postgres['host']}:{docker_postgres['port']}"
     engine = create_engine_from_url(_url(docker_postgres) + f"?use_pgbouncer=true&direct={direct}")
     try:
-        set_role_idle_txn_timeout(engine)
+        set_role_session_defaults(engine)
         engine.dispose()  # pooled connections opened before the role setting do not carry it
         with engine.connect() as conn:
             assert (
@@ -100,6 +112,6 @@ def test_concurrent_role_settings_all_succeed(docker_postgres):
     # 2026-11-30).
     url = _url(docker_postgres)
     with ThreadPoolExecutor(max_workers=8) as pool:
-        for done in [pool.submit(set_role_idle_txn_timeout, url) for _ in range(32)]:
+        for done in [pool.submit(set_role_session_defaults, url) for _ in range(32)]:
             done.result()
     assert _plain_session_setting(docker_postgres) == "1min"

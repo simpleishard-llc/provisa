@@ -48,7 +48,7 @@ class _Raw:
 
     def execute(self, sql: str) -> None:
         self.statements.append(sql)
-        if sql.startswith("SELECT PIPELINE_NAME, STATE"):
+        if sql.startswith("SELECT PIPELINE_NAME, `STATE`"):
             self._rows = list(self.running.items())
         elif sql.startswith("START PIPELINE") and self._start_errno is not None:
             raise _Error(self._start_errno)

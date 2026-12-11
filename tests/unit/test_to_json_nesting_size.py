@@ -27,6 +27,11 @@ from provisa.transpiler.pg_forms_json import json_encoded
 from provisa.transpiler.transpile import transpile_to_duckdb
 
 
+def _after(sql: str) -> str:
+    """The DuckDB statement ``sql`` with each placeholder pg_functions.before_tree left written."""
+    return pg_functions.after_in(sqlglot.parse_one(sql, read="duckdb")).sql(dialect="duckdb")
+
+
 def _nested(depth: int) -> str:
     inner = "TO_JSON(x.a)"
     for _ in range(depth):
@@ -35,7 +40,7 @@ def _nested(depth: int) -> str:
 
 
 def test_a_nested_to_json_grows_by_a_constant_per_level():
-    sizes = [len(pg_functions.after(_nested(depth))) for depth in range(1, 8)]
+    sizes = [len(_after(_nested(depth))) for depth in range(1, 8)]
     steps = [b - a for a, b in zip(sizes, sizes[1:], strict=False)]
     assert max(steps) == min(steps), sizes
 
@@ -43,7 +48,7 @@ def test_a_nested_to_json_grows_by_a_constant_per_level():
 def test_a_to_json_the_json_form_already_tells_apart_is_not_told_again():
     said = json_encoded(sqlglot.parse_one("a", read="duckdb")).sql(dialect="duckdb")
     sql = f"SELECT {said} FROM x"
-    assert pg_functions.after(sql).count("TYPEOF") == 1
+    assert _after(sql).count("TYPEOF") == 1
 
 
 _MAP_LEVEL = "TO_JSON(MAP(ARRAY['a', 'b'], ARRAY[TO_JSON(x.t), {}]))"

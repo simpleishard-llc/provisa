@@ -136,6 +136,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet dimension — entity projection of the pet inventory (star-schema demo)
   domain_id: pet-store
   materialize: true
@@ -169,6 +170,7 @@ tables:
 - columns:
   - description: Identifier of the inquiry
     name: id
+    is_primary_key: true
     data_type: bigint
     visible_to:
     - data_steward
@@ -199,7 +201,7 @@ tables:
     - pet_analyst
   - description: When the inquiry was submitted
     name: submitted_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
@@ -216,6 +218,7 @@ tables:
   schema: default
   profiler_source_id: demo-profiler
   source_id: inquiries-sqlite
+  class_term: inquiry
   table: inquiries
 - columns:
   - description: Whether the pet is currently available for purchase
@@ -253,6 +256,7 @@ tables:
     visible_to:
     - data_steward
     - pet_analyst
+  class_term: pet
   description: Pet inventory — managed by the inventory department
   domain_id: pet-store
   enable_aggregates: true
@@ -307,6 +311,7 @@ tables:
 - columns:
   - description: Unique identifier for the vet
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -334,6 +339,7 @@ tables:
   schema: pet_store
   profiler_source_id: demo-profiler
   source_id: pet-store-sqlite
+  class_term: vet
   table: vets
 - columns:
   - description: Unique identifier for the visit
@@ -375,6 +381,7 @@ tables:
 - columns:
   - description: Unique identifier for the playgroup
     name: id
+    is_primary_key: true
     data_type: integer
     visible_to:
     - pet_analyst
@@ -403,6 +410,7 @@ tables:
   enable_group_by: true
   schema: pet_store
   source_id: pet-store-sqlite
+  class_term: playgroup
   table: playgroups
 - columns:
   - description: Unique identifier for the membership
@@ -480,7 +488,7 @@ tables:
 - columns:
   - description: When the customer record was created
     name: created_at
-    data_type: varchar
+    data_type: timestamp
     visible_to:
     - data_steward
     - pet_analyst
@@ -510,6 +518,7 @@ tables:
   domain_id: pet-store
   schema: default
   source_id: inquiries-sqlite
+  class_term: user
   table: users
   write_grants:
   - role: org_admin
@@ -534,15 +543,26 @@ relationships:
 - alias: ABOUT_PET
   cardinality: many-to-one
   id: fact_pet_inquiries__pet_id
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: fact_pet_inquiries
   target_column: id
   target_table_id: dim_pet
+# dim_pet projects pets' key unchanged: each dim_pet row is the same pet as the pets row with its id
+# (REQ-2141), so the two tables grounding pet are joined as one entity and leave no identity gap.
+- alias: SAME_PET
+  cardinality: one-to-one
+  id: dim-pet-same-as-pets
+  relation_kind: identity
+  same_entity: true
+  source_column: id
+  source_table_id: dim_pet
+  target_column: id
+  target_table_id: pets
 - alias: HAS_PETS
   cardinality: many-to-one
   id: inquiries-to-pets
-  relation_kind: association
+  relation_kind: related
   source_column: pet_id
   source_table_id: inquiries
   target_column: id
@@ -550,7 +570,7 @@ relationships:
 - alias: SUBMITTED_BY
   cardinality: many-to-one
   id: inquiries-to-users
-  relation_kind: association
+  relation_kind: related
   source_column: user_id
   source_table_id: inquiries
   target_column: id
@@ -558,7 +578,7 @@ relationships:
 - alias: HAS_INQUIRY
   cardinality: one-to-many
   id: pets-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: pet_id
@@ -566,14 +586,14 @@ relationships:
 - alias: SUBMITTED
   cardinality: one-to-many
   id: users-to-inquiries
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: users
   target_column: user_id
   target_table_id: inquiries
 - cardinality: one-to-many
   id: pets-bonded-pair
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -586,7 +606,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-littermate
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -599,7 +619,7 @@ relationships:
   via_label_source: column
 - cardinality: one-to-many
   id: pets-shares-enclosure
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -613,7 +633,7 @@ relationships:
 - alias: TREATED_BY
   cardinality: one-to-many
   id: pets-treated-by-vets
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -624,7 +644,7 @@ relationships:
   via_label_source: fixed
 - cardinality: one-to-many
   id: pets-in-playgroups
-  relation_kind: association
+  relation_kind: related
   source_column: id
   source_table_id: pets
   target_column: id
@@ -672,6 +692,11 @@ glossary_terms:
   - to: referral
     rel_type: PART_OF
 tag_assignments:
+# REQ-2141: a pet's name identifies a pet without being unique: a soft identifier, not a key.
+- tag_id: identifier
+  object_type: column
+  table_ref: pet-store-sqlite.pet_store.pets
+  column_name: name
 - tag_id: pii
   object_type: column
   table_ref: inquiries-sqlite.default.users

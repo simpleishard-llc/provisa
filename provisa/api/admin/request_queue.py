@@ -23,7 +23,7 @@ REQ-2216 names), ``events`` (Provisa sends no notice; a workflow tool subscribes
 or ``both``.
 """
 
-# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948
+# Requirements: REQ-2215, REQ-2216, REQ-2217, REQ-1327, REQ-1948, REQ-1022
 
 from __future__ import annotations
 
@@ -185,7 +185,7 @@ async def raise_request(  # REQ-2215, REQ-2216, REQ-2217
     return rid
 
 
-def notice_text(
+def notice_text(  # REQ-1022
     org_id: str,
     rid: int,
     *,
@@ -193,15 +193,28 @@ def notice_text(
     environment: str,
     requested_by: str | None,
     role_ids: list[str],
+    base_url: str,
 ) -> tuple[str, str]:
-    """The subject and body of the email telling a member of a new request."""
+    """The subject and body of the email telling a member of a new request, with its approve and
+    deny links (REQ-1022): each opens the request at the org's own host with that decision in
+    hand, for the signed-in member to make."""
+    from provisa.core.mail import request_decision_url
+
     who = requested_by or "an anonymous user"
     roles = ", ".join(role_ids)
     return (
         f"Request #{rid} ({request_type}) in {org_id} awaits a decision",
         f"{who} raised request #{rid} ({request_type}) for the {environment} environment of the "
-        f"organization {org_id}. It is addressed to the role(s) {roles}, which you hold. "
-        "Open Requests in Provisa to approve or reject it.",
+        f"organization {org_id}. It is addressed to the role(s) {roles}, which you hold.\n"
+        "\n"
+        "Approve:\n"
+        f"{request_decision_url(base_url, org_id, rid, 'approve')}\n"
+        "\n"
+        "Deny:\n"
+        f"{request_decision_url(base_url, org_id, rid, 'reject')}\n"
+        "\n"
+        "Each link opens the request in Provisa, where you confirm the decision after signing "
+        "in; a denial asks for its reason.\n",
     )
 
 
@@ -233,6 +246,7 @@ async def _notify(
         environment=environment,
         requested_by=requested_by,
         role_ids=role_ids,
+        base_url=state.config.mail.base_url,
     )
     for member in members:
         to = member["email"]

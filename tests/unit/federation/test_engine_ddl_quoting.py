@@ -44,6 +44,7 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.federation.duckdb_quoting import ado_dsn, ado_value, bigquery_dsn, firebird_url
 from provisa.federation.pg_quoting import pg_ident, pg_lit
 from provisa.federation.pg_runtime import PgFederationRuntime
+from provisa.federation.sql_nodes import select_all, table_function
 
 HOSTILE = [
     pytest.param("a'b", id="single-quote"),
@@ -233,7 +234,7 @@ def test_a_motherduck_synced_table_is_named_quoted(value):
 
     located = pg_motherduck._located(_Cur(), "ddb$shop", value)
     assert located is not None
-    _pg_one(f"SELECT * FROM {located}", value)
+    _pg_one(select_all(located).sql("postgres"), value)
 
 
 # -- PostgreSQL engine runtime (pg_runtime.py) ---------------------------------------------------
@@ -311,9 +312,9 @@ def test_a_file_fdw_foreign_table_and_its_columns_stay_names(value):
 @pytest.mark.parametrize("value", HOSTILE)
 def test_a_pg_duckdb_scan_column_stays_a_literal_and_a_name(value):
     relation = PgFederationRuntime._scan_relation(
-        "read_csv('/d/x.csv')", _source(columns=[(value, "text")])
+        table_function("read_csv", "/d/x.csv"), _source(columns=[(value, "text")])
     )
-    sql = f"SELECT * FROM {relation}"
+    sql = select_all(relation).sql("postgres")
     tokens = _tokens(sql, Postgres)
     assert not [t for t in tokens if t.token_type == TokenType.SEMICOLON]
     assert value in {t.text for t in tokens if t.token_type == TokenType.STRING}
@@ -771,91 +772,80 @@ _SQL_TEXT = re.compile(
 #: of the module, or a name of the engine's own. (module, function, expression).
 REVIEWED: frozenset[tuple[str, str, str]] = frozenset(
     {
-        # duckdb_extensions.py: an extension name of the registry; the module's repository constant
-        ("duckdb_extensions.py", "load_statement", "extension"),
-        (
-            "duckdb_extensions.py",
-            "load_statement",
-            "repository",
-        ),  # extension_repository(): EXTENSION_REPOSITORIES constant
+        # duckdb_extensions.py: the LOAD writer's identifier nodes, written by the generator
+        ("duckdb_extensions.py", "_load_extension_sql", "self.sql(node, 'this')"),
+        ("duckdb_extensions.py", "_load_extension_sql", "self.sql(repository)"),
         # connector_duckdb.py
-        ("connector_duckdb.py", "_attach_options", "kind"),  # "sqlite" or "duckdb", from the caller
-        ("connector_duckdb.py", "details", "_attach_options(source, 'sqlite')"),  # option keywords
-        ("connector_duckdb.py", "details", "_attach_options(source, 'duckdb')"),  # option keywords
-        ("connector_duckdb.py", "_scan_view_ddl", "scanner"),  # the connector's table function
-        ("connector_duckdb.py", "_s3_secret_ddl", "', '.join(clauses)"),  # clauses of lit()
-        (
-            "connector_duckdb.py",
-            "object_store_secret_ddl",
-            "', '.join(clauses)",
-        ),  # clauses of lit()
-        ("connector_duckdb.py", "object_store_secret_ddl", "name"),  # ident()
-        ("connector_duckdb.py", "details", "', '.join(options)"),  # snowflake: options of lit()
-        ("connector_duckdb.py", "details", "provider"),  # azure: keywords and lit()
         # duckdb_runtime.py
-        ("duckdb_runtime.py", "_point_databricks_view", "options"),  # DuckDB's option names, lit()
-        ("duckdb_runtime.py", "_point_databricks_view", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "_point_databricks_view", "scan_args"),  # the connector's constant
-        ("duckdb_runtime.py", "attach_source", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "attach_source", "remote"),  # ident()
-        ("duckdb_runtime.py", "attach_source", "renamed"),  # ident() pairs
-        ("duckdb_runtime.py", "attach_source", "scan"),  # the connector's scan: _scan_view_ddl
-        ("duckdb_runtime.py", "attach_region_ops", "select"),  # an ops view's own SELECT
-        ("duckdb_runtime.py", "attach_region_store", "store_type"),  # _ATTACH_TYPE_BY_SCHEME
-        ("duckdb_runtime.py", "ensure_materialize_attached", "store_type"),  # the same
-        ("duckdb_runtime.py", "ensure_materialize_attached", "self._MAT_STORE"),  # "mat_store"
-        ("duckdb_runtime.py", "_attach_motherduck_store", "self._MAT_STORE"),  # "mat_store"
-        ("duckdb_runtime.py", "_copy_store_table", "target"),  # _local_store_name: ident()
-        ("duckdb_runtime.py", "_copy_store_table", "_typed_back(arrow_tbl.schema)"),  # ident()
-        ("duckdb_runtime.py", "_index_replica_vectors", "target"),  # _local_store_name: ident()
-        ("duckdb_runtime.py", "_index_replica_vectors", "quoted"),  # ident()
-        ("duckdb_runtime.py", "introspect_columns", "phys"),  # _phys_name: ident()
-        ("duckdb_runtime.py", "introspect_columns", "target"),  # phys, or the ClickHouse read
-        ("duckdb_runtime.py", "describe_sync", "duck_sql"),  # the governed statement itself
         # connector_duckdb.py, PostgreSQL engine classes
-        ("connector_duckdb.py", "details", "pw"),  # pgwire bridge: ", password " + pg_lit()
         # pg_motherduck.py
         ("pg_motherduck.py", "_server", "clause"),  # option names from a fixed list, values bound
         ("pg_motherduck.py", "_server", "f' OPTIONS ({clause})' if clause else ''"),  # the same
         # pg_runtime.py
-        ("pg_runtime.py", "_apply_events", "key_where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_apply_events", "where"),  # pg_ident() = %s, values bound
-        ("pg_runtime.py", "_held", "key_where"),  # the same
-        ("pg_runtime.py", "_create_live_view", "remote"),  # a relation of pg_ident() / pg_lit()
         ("pg_runtime.py", "_create_table_ddl", "', '.join(col_defs)"),  # pg_ident() + to_physical
-        ("pg_runtime.py", "_insert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_insert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "cols_sql"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "conflict_cols"),  # pg_ident()
-        ("pg_runtime.py", "_upsert_rows", "do_update"),  # set_sql, or DO NOTHING
-        ("pg_runtime.py", "_upsert_rows", "placeholders"),  # "%s, %s, ..."
-        ("pg_runtime.py", "_upsert_rows", "set_sql"),  # pg_ident() = EXCLUDED.pg_ident()
-        ("pg_runtime.py", "_scan_relation", "cols"),  # r[pg_lit()]::<column type> AS pg_ident()
-        ("pg_runtime.py", "_scan_relation", "scan"),  # the connector's scan: reader(pg_lit())
         ("pg_runtime.py", "attach_source", "cols"),  # pg_ident() <column type>
         ("pg_runtime.py", "attach_source", "ft"),  # pg_ident()
         ("pg_runtime.py", "attach_source", "details['table_options']"),  # file_fdw: pg_lit()
-        ("pg_runtime.py", "describe_sync", "sql"),  # the governed statement itself
-        ("pg_runtime.py", "write_result_csv", "query"),  # the governed statement itself
         # clickhouse_connectors.py
-        ("clickhouse_connectors.py", "_clickhouse_file_engine", "creds"),  # ch_lit() pairs
         # clickhouse_runtime.py
         ("clickhouse_runtime.py", "attach_source", "clause"),  # the connector's, bind_table()
         ("clickhouse_runtime.py", "attach_source", "col_ddl"),  # ch_ident() <column type>
-        ("clickhouse_runtime.py", "attach_source", "phys"),  # ch_ident()
-        ("clickhouse_runtime.py", "attach_source", "remote"),  # ch_ident()
         ("clickhouse_runtime.py", "attach_source", "staged"),  # ch_ident()
-        ("clickhouse_runtime.py", "insert_arrow", "names"),  # ch_ident()
         ("clickhouse_runtime.py", "introspect_columns", "phys"),  # ch_ident()
         # custom_connectors.py: a template takes raw values; each placeholder is quoted by kind
-        ("custom_connectors.py", "details", "_pg_options(self._server_options, fields)"),  # pg_lit
         ("custom_connectors.py", "details", "_pg_options(self._table_options, fields)"),  # pg_lit
-        ("custom_connectors.py", "details", "_pg_options(self._user_mapping, fields)"),  # pg_lit
-        ("custom_connectors.py", "details", "scan"),  # _clause: lit() / ident() / int()
         # _clause: ch_lit() / ch_ident() / int()
         ("custom_connectors.py", "details", "_clause(self._engine_template, 'clickhouse', fields)"),
         # materialize_broker.py: table name from duckdb_tables() introspection and renamed dict
-        ("materialize_broker.py", "_into", "copy"),  # already SQL-quoted: '"{copy}"'
+        # databricks_store.py: the writer step of ALTER COLUMN SET/UNSET TAGS and UNSET TAGS,
+        # which SQLGlot reads only as a command: quoted SQLGlot nodes written for Databricks
+        ("databricks_store.py", "_column_tags", "_dbx(column_node(column))"),
+        ("databricks_store.py", "_column_tags", "_qualified(*parts)"),
+        ("databricks_store.py", "_column_tags", "clause"),  # _set_tags_clause / _unset_tags
+        ("databricks_store.py", "tag_statements", "_qualified(*parts)"),
+        ("databricks_store.py", "tag_statements", "_unset_tags(tag)"),
+        # snowflake_store.py: the writer step of a column's SET/UNSET TAG and an object's UNSET
+        # TAG, which SQLGlot reads only as a command: quoted SQLGlot nodes written for Snowflake,
+        # the object kind (TABLE/VIEW) and verb (MODIFY/ALTER) constants of the module
+        ("snowflake_store.py", "_column_tag", "_sf(column_node(column))"),
+        ("snowflake_store.py", "_column_tag", "clause"),  # _set_tag / _unset_tag
+        ("snowflake_store.py", "_column_tag", "kind"),
+        ("snowflake_store.py", "_column_tag", "qualified(parts)"),
+        ("snowflake_store.py", "_column_tag", "verb"),
+        ("snowflake_store.py", "_object_unset_tag", "clause"),  # _unset_tag
+        ("snowflake_store.py", "_object_unset_tag", "kind"),
+        ("snowflake_store.py", "_object_unset_tag", "qualified(parts)"),
+        # replica_target.py: the writer step of PRIMARY KEY USING INDEX, which SQLGlot cannot
+        # parse: the replica a table node written for PostgreSQL, the key _q() (pg_ident's rule)
+        ("replica_target.py", "_build", "key"),
+        ("replica_target.py", "_build", "replica.sql('postgres')"),
+        # mssql_warehouse_runtime.py: the writer step of OPENROWSET(BULK ...), which SQLGlot
+        # cannot write: the view a table node, the path and format literal nodes, for SQL Server
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql(view)"),
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql_lit(bulk_path)"),
+        ("mssql_warehouse_runtime.py", "attach_source", "_tsql_lit(d['format'])"),
+        # bigquery_runtime.py: a SQLGlot table node written for BigQuery (the writer step of DROP EXTERNAL TABLE)
+        ("bigquery_runtime.py", "detach_source", "name"),
+        # duckdb_quoting.py: the secret writer: TYPE and keys written by the code, values lit()
+        ("duckdb_quoting.py", "secret_ddl", "', '.join(clauses)"),
+        # the secret type, a keyword written by the caller
+        ("duckdb_quoting.py", "secret_ddl", "kind"),
+        # pg_quoting.py: the SQL/MED writers: option names written by the code, values pg_lit()
+        (
+            "pg_quoting.py",
+            "_pg_options",
+            "', '.join((key + ' ' + pg_lit(value) for key, value in options))",
+        ),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "_pg_options(options)"),
+        # an extension wrapper name written by the caller
+        ("pg_quoting.py", "fdw_server_ddl", "wrapper"),
+        # options of pg_lit()
+        ("pg_quoting.py", "fdw_user_mapping_ddl", "_pg_options(options)"),
+        # the server TYPE: empty, or TYPE and pg_lit()
+        ("pg_quoting.py", "fdw_server_ddl", "typed"),
+        # LIMIT TO and names of pg_ident(), or empty
+        ("pg_quoting.py", "import_foreign_schema_ddl", "only"),
     }
 )
 
@@ -943,83 +933,17 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("backend.py", "execute", "self.engine.name"),
         ("backend.py", "execute_sync", "self.engine.name"),
         ("backend.py", "prepare_region_ops", "CATALOG"),
-        ("backend.py", "prepare_region_ops", "model_schema"),
-        ("backend.py", "prepare_region_ops", "name"),
-        ("backend.py", "prepare_region_ops", "select"),
         ("backend.py", "refresh_landed_views", "PROVISA_ADMIN_CATALOG"),
         # bigquery_connectors.py
-        ("bigquery_connectors.py", "external_table_ddl", "dataset"),
-        ("bigquery_connectors.py", "external_table_ddl", "fmt"),
-        ("bigquery_connectors.py", "external_table_ddl", "project"),
-        ("bigquery_connectors.py", "external_table_ddl", "table"),
-        ("bigquery_connectors.py", "external_table_ddl", "uri"),
         ("bigquery_connectors.py", "external_table_ddl", "with_conn"),
         # bigquery_runtime.py
-        ("bigquery_runtime.py", "detach_source", "dataset"),
-        ("bigquery_runtime.py", "detach_source", "project"),
-        ("bigquery_runtime.py", "detach_source", "table"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._location.lower()"),
-        ("bigquery_runtime.py", "landed_table_exists", "self._project"),
         # bigquery_store.py
-        ("bigquery_store.py", "constraint_statements", "cols"),
-        ("bigquery_store.py", "constraint_statements", "edge.name"),
-        ("bigquery_store.py", "constraint_statements", "fq"),
-        ("bigquery_store.py", "constraint_statements", "name"),
-        ("bigquery_store.py", "constraint_statements", "qualified(holder)"),
-        ("bigquery_store.py", "constraint_statements", "qualified(referenced)"),
-        ("bigquery_store.py", "constraint_statements", "ref_cols"),
-        ("bigquery_store.py", "create_ddl", "cols"),
-        ("bigquery_store.py", "create_ddl", "constraint"),
-        ("bigquery_store.py", "create_ddl", "qualified(parts)"),
-        ("bigquery_store.py", "existing_foreign_keys", "dataset"),
-        ("bigquery_store.py", "existing_foreign_keys", "project"),
-        ("bigquery_store.py", "existing_primary_key", "dataset"),
-        ("bigquery_store.py", "existing_primary_key", "project"),
-        ("bigquery_store.py", "expose_view", "body"),
-        ("bigquery_store.py", "expose_view", "qualified(replica)"),
-        ("bigquery_store.py", "expose_view", "qualified(view)"),
-        ("bigquery_store.py", "reconcile_bigquery_native", "qualified(parts)"),
         # clickhouse_http_scan.py
-        ("clickhouse_http_scan.py", "_replacement", "cols"),
-        ("clickhouse_http_scan.py", "_replacement", "scan"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "', '.join(exprs)"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "_ch_ident(rel.database)"),
-        ("clickhouse_http_scan.py", "clickhouse_query", "_ch_ident(rel.table)"),
-        (
-            "clickhouse_http_scan.py",
-            "clickhouse_query",
-            "f' WHERE {' AND '.join(predicates)}' if predicates else ''",
-        ),
-        ("clickhouse_http_scan.py", "columns_query", "_ch_string(database)"),
-        ("clickhouse_http_scan.py", "columns_query", "_ch_string(table)"),
-        ("clickhouse_http_scan.py", "rewrite", "_duck_ident(alias)"),
-        ("clickhouse_http_scan.py", "rewrite", "replacement"),
         ("clickhouse_http_scan.py", "secret_ddl", "source_id"),
         # clickhouse_store.py
-        ("clickhouse_store.py", "create_ddl", "cols"),
-        ("clickhouse_store.py", "create_ddl", "order_clause"),
-        ("clickhouse_store.py", "create_ddl", "qualified(parts)"),
-        ("clickhouse_store.py", "ensure_namespace", "database"),
-        ("clickhouse_store.py", "existing_columns", "_lit(database)"),
-        ("clickhouse_store.py", "existing_columns", "_lit(table)"),
-        ("clickhouse_store.py", "land_clickhouse_native", "collist"),
-        ("clickhouse_store.py", "land_clickhouse_native", "fq"),
-        ("clickhouse_store.py", "land_clickhouse_native", "values"),
-        ("clickhouse_store.py", "reconcile_clickhouse_native", "qualified(parts)"),
         # codehost_connectors.py
-        ("codehost_connectors.py", "details", "DATABASE"),
-        ("codehost_connectors.py", "details", "USER"),
-        ("codehost_connectors.py", "details", "alias"),
         # REQ-2267: the host and port dialled (a built host's paired remote, or a sidecar's
         # engine endpoint), and the TLS settings naming the identity files Provisa wrote.
-        ("codehost_connectors.py", "details", "at.host"),
-        ("codehost_connectors.py", "details", "at.port"),
-        ("codehost_connectors.py", "details", "security"),
-        ("codehost_connectors.py", "details", "local_schema"),
-        ("codehost_connectors.py", "details", "options"),
-        ("codehost_connectors.py", "details", "quoted"),
-        ("codehost_connectors.py", "details", "schema"),
-        ("codehost_connectors.py", "details", "server"),
         # connector_base.py
         ("connector_base.py", "probe_pg_extension", "ext"),
         # connector_mssql.py
@@ -1029,252 +953,41 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("connector_mssql.py", "fetch_database_comment", "port"),
         ("connector_mssql.py", "fetch_database_comment", "username"),
         # connector_sqlite.py
-        ("connector_sqlite.py", "fetch_all_rows", "table"),
         # databricks_runtime.py
-        ("databricks_runtime.py", "attach_source", "catalog"),
-        ("databricks_runtime.py", "attach_source", "d['format']"),
-        ("databricks_runtime.py", "attach_source", "d['location']"),
-        ("databricks_runtime.py", "attach_source", "schema"),
-        ("databricks_runtime.py", "attach_source", "table"),
-        ("databricks_runtime.py", "detach_source", "catalog"),
-        ("databricks_runtime.py", "detach_source", "schema"),
-        ("databricks_runtime.py", "detach_source", "table"),
         # databricks_store.py
-        ("databricks_store.py", "_create_ddl", "_qualified(catalog, schema, table)"),
-        ("databricks_store.py", "_create_ddl", "cols"),
-        ("databricks_store.py", "_create_ddl", "constraint"),
-        ("databricks_store.py", "_ensure_namespace", "catalog"),
-        ("databricks_store.py", "_ensure_namespace", "schema"),
-        ("databricks_store.py", "_existing_columns", "catalog"),
-        ("databricks_store.py", "_land_via_copy_into", "collist"),
-        ("databricks_store.py", "_land_via_copy_into", "object_url"),
-        ("databricks_store.py", "_land_via_copy_into", "qualified"),
-        ("databricks_store.py", "comment_statements", "_lit(description)"),
-        ("databricks_store.py", "comment_statements", "column"),
-        ("databricks_store.py", "comment_statements", "fq"),
-        ("databricks_store.py", "constraint_statements", "_pk_name(target.replica[2])"),
-        ("databricks_store.py", "constraint_statements", "_q(holder)"),
-        ("databricks_store.py", "constraint_statements", "_q(referenced)"),
-        ("databricks_store.py", "constraint_statements", "cols"),
-        ("databricks_store.py", "constraint_statements", "column"),
-        ("databricks_store.py", "constraint_statements", "edge.name"),
-        ("databricks_store.py", "constraint_statements", "fq"),
-        ("databricks_store.py", "constraint_statements", "name"),
-        ("databricks_store.py", "constraint_statements", "ref_cols"),
-        ("databricks_store.py", "existing_comments", "_where(parts)"),
-        ("databricks_store.py", "existing_comments", "catalog"),
-        ("databricks_store.py", "existing_foreign_keys", "_where(parts)"),
-        ("databricks_store.py", "existing_foreign_keys", "catalog"),
-        ("databricks_store.py", "existing_primary_key", "_where(parts, 'c.')"),
-        ("databricks_store.py", "existing_primary_key", "catalog"),
-        ("databricks_store.py", "existing_tags", "catalog"),
-        ("databricks_store.py", "existing_tags", "where"),
-        ("databricks_store.py", "land_databricks_native", "collist"),
-        ("databricks_store.py", "land_databricks_native", "placeholders"),
-        ("databricks_store.py", "land_databricks_native", "qualified"),
-        ("databricks_store.py", "object_exists", "_where(parts)"),
-        ("databricks_store.py", "object_exists", "catalog"),
-        (
-            "databricks_store.py",
-            "reconcile_databricks_native",
-            "_qualified(catalog, schema, table)",
-        ),
-        ("databricks_store.py", "tag_statements", "_lit(value)"),
-        ("databricks_store.py", "tag_statements", "_q(target.replica)"),
-        ("databricks_store.py", "tag_statements", "column"),
-        ("databricks_store.py", "tag_statements", "fq"),
-        ("databricks_store.py", "tag_statements", "tag"),
         # delta.py
-        ("delta.py", "apply_sql_delta", "field_list"),
-        ("delta.py", "apply_sql_delta", "src"),
-        ("delta.py", "apply_sql_delta", "wm"),
-        ("delta.py", "source_max_watermark", "src"),
-        ("delta.py", "source_max_watermark", "wm"),
         # duckdb_extensions.py
-        ("duckdb_extensions.py", "load_staged", "extension"),
-        ("duckdb_extensions.py", "load_staged", "repository"),
-        # exact_numeric.py
-        ("exact_numeric.py", "_source_select", "_quoted(schema)"),
-        ("exact_numeric.py", "_source_select", "_quoted(table)"),
-        ("exact_numeric.py", "_source_select", "selected"),
-        ("exact_numeric.py", "exact_numeric_reads", "_quoted(table.alias_or_name)"),
-        ("exact_numeric.py", "exact_numeric_reads", "alias"),
-        ("exact_numeric.py", "exact_numeric_reads", "source_sql"),
         # mail_write.py
         ("mail_write.py", "_insert", "table"),
-        ("mail_write.py", "holds", "', '.join(('?' for _ in columns))"),
-        (
-            "mail_write.py",
-            "holds",
-            "', '.join((f''{name}' {_DUCK_TYPES[kind]}' for name, kind in columns))",
-        ),
-        ("mail_write.py", "holds", "predicate"),
         # materialize_broker.py
-        ("materialize_broker.py", "__init__", "_MAT_STORE_ALIAS"),
-        ("materialize_broker.py", "__init__", "_MEMORY_PATH"),
-        ("materialize_broker.py", "_counts", "_qualified(_MAT_STORE_ALIAS, schema, name)"),
-        ("materialize_broker.py", "_do", "_MAT_STORE_ALIAS"),
-        ("materialize_broker.py", "_do", "_qualified(_MAT_STORE_ALIAS, schema, build)"),
-        ("materialize_broker.py", "_do", "_qualified(_MAT_STORE_ALIAS, schema, table)"),
-        ("materialize_broker.py", "_do", "collist"),
-        ("materialize_broker.py", "_do", "cols"),
-        ("materialize_broker.py", "_do", "escaped"),
-        ("materialize_broker.py", "_do", "name"),
-        ("materialize_broker.py", "_do", "replica"),
-        ("materialize_broker.py", "_do", "schema"),
-        ("materialize_broker.py", "_do", "schema_part"),
-        ("materialize_broker.py", "_do", "table"),
-        ("materialize_broker.py", "_into", "_MAT_STORE_ALIAS"),
-        ("materialize_broker.py", "_into", "dst_schema"),
-        ("materialize_broker.py", "_into", "name"),
-        ("materialize_broker.py", "_into", "src_path"),
-        ("materialize_broker.py", "_into", "src_schema"),
         ("materialize_broker.py", "_with_store", "_MAT_STORE_ALIAS"),
-        ("materialize_broker.py", "_with_store", "db_path"),
-        ("materialize_broker.py", "_with_store", "mode"),
-        ("materialize_broker.py", "replica_abort", "_qualified(_MAT_STORE_ALIAS, schema, build)"),
-        ("materialize_broker.py", "zoned_times_as_text", "as_text"),
-        ("materialize_broker.py", "zoned_times_as_text", "relation"),
         # mssql_warehouse_runtime.py
-        ("mssql_warehouse_runtime.py", "_ensure_schema", "schema"),
-        ("mssql_warehouse_runtime.py", "_land", "collist"),
-        ("mssql_warehouse_runtime.py", "_land", "cols_ddl"),
-        ("mssql_warehouse_runtime.py", "_land", "fq"),
-        ("mssql_warehouse_runtime.py", "_land", "ph"),
-        ("mssql_warehouse_runtime.py", "_land", "schema"),
-        ("mssql_warehouse_runtime.py", "_land", "table"),
         ("mssql_warehouse_runtime.py", "_open", "driver_clause"),
         ("mssql_warehouse_runtime.py", "_open", "self._database"),
         ("mssql_warehouse_runtime.py", "_open", "self._server"),
         ("mssql_warehouse_runtime.py", "_reconcile", "cols_ddl"),
         ("mssql_warehouse_runtime.py", "_reconcile", "fq"),
-        ("mssql_warehouse_runtime.py", "attach_source", "bulk_path"),
-        ("mssql_warehouse_runtime.py", "attach_source", "d['format']"),
-        ("mssql_warehouse_runtime.py", "attach_source", "fq"),
-        ("mssql_warehouse_runtime.py", "detach_source", "schema"),
-        ("mssql_warehouse_runtime.py", "detach_source", "table"),
         # pgwire_replica.py
-        ("pgwire_replica.py", "adapter_columns", "only"),
-        ("pgwire_replica.py", "adapter_columns", "schema"),
-        ("pgwire_replica.py", "adapter_tables", "schema"),
-        ("pgwire_replica.py", "jira_fields", "FIELD_LIST"),
-        ("pgwire_replica.py", "jira_fields", "_quoted(issue_type)"),
-        ("pgwire_replica.py", "jira_fields", "_quoted(project_key)"),
-        ("pgwire_replica.py", "jira_fields", "schema"),
-        ("pgwire_replica.py", "jira_form_list", "FORM_LIST"),
-        ("pgwire_replica.py", "jira_form_list", "schema"),
-        ("pgwire_replica.py", "land_via_select", "schema"),
-        ("pgwire_replica.py", "land_via_select", "select"),
-        ("pgwire_replica.py", "land_via_select", "table"),
-        ("pgwire_replica.py", "land_via_select", "where"),
-        ("pgwire_replica.py", "land_via_select_keys", "col"),
-        ("pgwire_replica.py", "land_via_select_keys", "schema"),
-        ("pgwire_replica.py", "land_via_select_keys", "table"),
-        ("pgwire_replica.py", "servicenow_columns", "COLUMN_LIST"),
-        ("pgwire_replica.py", "servicenow_columns", "schema"),
-        ("pgwire_replica.py", "servicenow_columns", "table"),
-        ("pgwire_replica.py", "servicenow_table_list", "TABLE_LIST"),
-        ("pgwire_replica.py", "servicenow_table_list", "schema"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "TABLE_LIST"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "TRANSFORM_MAP_LIST"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "schema"),
-        ("pgwire_replica.py", "servicenow_transform_maps", "target"),
         # query_residency.py
-        ("query_residency.py", "home_view_read", "quoted_name(address)"),
         # replica_hot.py
-        ("replica_hot.py", "_row_count", "ref"),
-        # replica_source.py
-        ("replica_source.py", "batches", "self._projection"),
-        ("replica_source.py", "batches", "self._ref"),
-        ("replica_source.py", "batches", "self._where"),
         # replica_target.py
-        ("replica_target.py", "__init__", "_lit(schema)"),
-        ("replica_target.py", "_begin", "qualified(build)"),
-        ("replica_target.py", "_build", "_q(spec.name)"),
-        ("replica_target.py", "_build", "cols"),
-        ("replica_target.py", "_build", "index"),
-        ("replica_target.py", "_build", "mark"),
-        ("replica_target.py", "_build", "replica"),
-        ("replica_target.py", "_build", "unique"),
-        ("replica_target.py", "_drop", "qualified((self._database, name))"),
-        ("replica_target.py", "_pg_index_vectors", "_q(_hnsw_index_name(table, column))"),
-        ("replica_target.py", "_pg_index_vectors", "_q(column)"),
-        ("replica_target.py", "_pg_index_vectors", "replica"),
-        ("replica_target.py", "_pg_swap", "_q(build)"),
-        ("replica_target.py", "_pg_swap", "_q(schema)"),
-        ("replica_target.py", "_pg_swap", "_q(table)"),
-        ("replica_target.py", "_pg_swap", "replica"),
         ("replica_target.py", "_swap", "build"),
         ("replica_target.py", "_swap", "previous"),
         ("replica_target.py", "_swap", "quote(self._table)"),
         ("replica_target.py", "_swap", "replica"),
-        ("replica_target.py", "_table_engine", "_lit(name)"),
-        ("replica_target.py", "_table_engine", "_lit(self._database)"),
-        ("replica_target.py", "_write", "', '.join('?' * len(names))"),
-        ("replica_target.py", "_write", "', '.join((quote(name) for name in names))"),
-        ("replica_target.py", "_write", "quote(self._build)"),
-        ("replica_target.py", "_write", "quote(self._schema)"),
-        ("replica_target.py", "abort", "build"),
-        ("replica_target.py", "begin", "_q(self._build)"),
-        ("replica_target.py", "begin", "_q(self._schema)"),
-        ("replica_target.py", "begin", "names"),
-        ("replica_target.py", "drop", "_q(name)"),
-        ("replica_target.py", "drop", "_q(self._schema)"),
-        ("replica_target.py", "pg_statement_copy", "_q(schema)"),
-        ("replica_target.py", "pg_statement_copy", "names"),
-        ("replica_target.py", "pg_statement_copy", "selected"),
-        ("replica_target.py", "pg_statement_copy", "source_relation"),
-        ("replica_target.py", "pg_statement_copy", "target"),
-        ("replica_target.py", "pg_statement_copy", "where"),
         # replica_target_warehouse.py
-        (
-            "replica_target_warehouse.py",
-            "_abort",
-            "qualified((self._database, self._schema, self._build))",
-        ),
         ("replica_target_warehouse.py", "_abort", "self._ref(self._build)"),
-        ("replica_target_warehouse.py", "_begin", "DATABRICKS_BUILD_VOLUME"),
-        (
-            "replica_target_warehouse.py",
-            "_begin",
-            "qualified((self._database, self._schema, self._build))",
-        ),
-        ("replica_target_warehouse.py", "_begin", "self._catalog"),
-        ("replica_target_warehouse.py", "_begin", "self._database"),
         ("replica_target_warehouse.py", "_begin", "self._ref(self._build)"),
         ("replica_target_warehouse.py", "_begin", "self._schema"),
         ("replica_target_warehouse.py", "_ddl", "cols"),
         ("replica_target_warehouse.py", "_ddl", "self._ref(table)"),
-        (
-            "replica_target_warehouse.py",
-            "_drop",
-            "_qualified(self._catalog, self._schema, self._table)",
-        ),
-        ("replica_target_warehouse.py", "_drop", "qualified((self._database, self._schema, name))"),
         ("replica_target_warehouse.py", "_drop", "self._ref(name)"),
-        ("replica_target_warehouse.py", "_swap", "build"),
-        ("replica_target_warehouse.py", "_swap", "collist"),
-        ("replica_target_warehouse.py", "_swap", "names"),
-        ("replica_target_warehouse.py", "_swap", "projection"),
-        ("replica_target_warehouse.py", "_swap", "replica"),
-        ("replica_target_warehouse.py", "_swap", "self._dir"),
-        ("replica_target_warehouse.py", "_swap", "self._ref(self._build)"),
-        ("replica_target_warehouse.py", "_swap", "self._ref(self._table)"),
-        ("replica_target_warehouse.py", "_write", "collist"),
-        ("replica_target_warehouse.py", "_write", "marks"),
-        ("replica_target_warehouse.py", "_write", "self._ref(self._build)"),
         # result_sink.py
-        ("result_sink.py", "clickhouse_count", "_CH_S3"),
-        ("result_sink.py", "clickhouse_insert", "_CH_S3"),
-        ("result_sink.py", "clickhouse_insert", "select_sql"),
-        ("result_sink.py", "databricks_count", "target.directory_url"),
-        ("result_sink.py", "databricks_insert", "_quoted(target.directory_url)"),
-        ("result_sink.py", "databricks_insert", "select_sql"),
-        ("result_sink.py", "duckdb_copy", "_quoted(target.object_url)"),
-        ("result_sink.py", "duckdb_copy", "select_sql"),
-        ("result_sink.py", "duckdb_copy_file", "DUCKDB_FILE_FORMATS[output_format]"),
-        ("result_sink.py", "duckdb_copy_file", "_quoted(path)"),
-        ("result_sink.py", "duckdb_copy_file", "select_sql"),
+        # DuckDBCopy's writer (REQ-913): each piece is a node written by the dialect's generator --
+        # the statement, the file as a string literal, the options as COPY parameters.
+        ("result_sink.py", "_duckdb_copy_sql", "options"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'file')"),
+        ("result_sink.py", "_duckdb_copy_sql", "self.sql(node, 'this')"),
         ("result_sink.py", "duckdb_secret", "', '.join(parts)"),
         ("result_sink.py", "duckdb_secret", "DUCKDB_SECRET"),
         ("result_sink.py", "duckdb_secret", "_quoted(config.access_key)"),
@@ -1282,43 +995,8 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("result_sink.py", "duckdb_secret", "_quoted(config.secret_key)"),
         ("result_sink.py", "duckdb_secret", "_quoted(endpoint.netloc)"),
         ("result_sink.py", "duckdb_secret", "_quoted(f's3://{config.bucket}/results/')"),
-        ("result_sink.py", "snowflake_copy", "_identifier(integration)"),
-        ("result_sink.py", "snowflake_copy", "_quoted(target.directory_url)"),
-        ("result_sink.py", "snowflake_copy", "select_sql"),
         # session_rows.py
-        ("session_rows.py", "_do", "_MAT_STORE_ALIAS"),
-        ("session_rows.py", "_do", "_ident(name)"),
-        ("session_rows.py", "_do", "_ident(schema)"),
-        ("session_rows.py", "_do", "names"),
-        ("session_rows.py", "_do", "same"),
-        ("session_rows.py", "_do", "target"),
-        ("session_rows.py", "add_column", "_column_type(kind, _duckdb_dialect())"),
-        ("session_rows.py", "add_column", "_ident(column)"),
-        ("session_rows.py", "add_column", "_ident(schema)"),
-        ("session_rows.py", "add_column", "_ident(table)"),
-        ("session_rows.py", "add_column", "kind_sql"),
-        ("session_rows.py", "add_column", "self._table(schema, table)"),
-        ("session_rows.py", "drop_lookup_index", "_ident(schema)"),
-        ("session_rows.py", "drop_lookup_index", "name"),
-        ("session_rows.py", "index", "_ident(_index_name(table))"),
-        ("session_rows.py", "index", "_ident(schema)"),
-        ("session_rows.py", "index", "_ident(table)"),
-        ("session_rows.py", "index", "cols"),
-        ("session_rows.py", "index", "self._table(schema, table)"),
-        ("session_rows.py", "lookup_index", "_ident(_lookup_index_name(table, columns))"),
-        ("session_rows.py", "lookup_index", "_ident(schema)"),
-        ("session_rows.py", "lookup_index", "_ident(table)"),
-        ("session_rows.py", "lookup_index", "cols"),
-        ("session_rows.py", "lookup_index", "self._table(schema, table)"),
-        ("session_rows.py", "retype", "_column_type(kind, _duckdb_dialect())"),
-        ("session_rows.py", "retype", "_ident(column)"),
-        ("session_rows.py", "retype", "_ident(schema)"),
-        ("session_rows.py", "retype", "_ident(table)"),
-        ("session_rows.py", "retype", "kind_sql"),
-        ("session_rows.py", "retype", "self._table(schema, table)"),
         # singlestore_pipeline.py
-        ("singlestore_pipeline.py", "batches_since_query", "_literal(schema)"),
-        ("singlestore_pipeline.py", "batches_since_query", "since"),
         ("singlestore_pipeline.py", "file_pipeline_ddl", "_literal(store_path(origin.location))"),
         ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, link)"),
         ("singlestore_pipeline.py", "file_pipeline_ddl", "_qualified(schema, pipeline)"),
@@ -1347,12 +1025,6 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("singlestore_pipeline.py", "kafka_pipeline_ddl", "source"),
         ("singlestore_pipeline.py", "kafka_pipeline_ddl", "target_table"),
         ("singlestore_pipeline.py", "kafka_pipeline_ddl", "upsert"),
-        (
-            "singlestore_pipeline.py",
-            "kafka_pipelines_query",
-            "_literal(KAFKA_PIPELINE_PREFIX.replace('_', chr(92) + '_') + '%')",
-        ),
-        ("singlestore_pipeline.py", "kafka_pipelines_query", "_literal(schema)"),
         ("singlestore_pipeline.py", "object_store_link_ddl", "_json_literal(credentials)"),
         ("singlestore_pipeline.py", "object_store_link_ddl", "_qualified(schema, link)"),
         ("singlestore_pipeline.py", "object_store_link_ddl", "store"),
@@ -1361,162 +1033,21 @@ PENDING: frozenset[tuple[str, str, str]] = frozenset(
         ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(config)"),
         ("singlestore_pipeline.py", "s3_link_ddl", "_json_literal(credentials)"),
         ("singlestore_pipeline.py", "s3_link_ddl", "_qualified(schema, link)"),
-        ("singlestore_pipeline.py", "teardown", "_qualified(schema, link)"),
-        ("singlestore_pipeline.py", "teardown", "_qualified(schema, pipeline)"),
-        ("singlestore_pipeline.py", "teardown", "_qualified(schema, procedure)"),
         # snowflake_connectors.py
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "bare_endpoint"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "cred_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "database"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "endpoint_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "fmt"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "fq"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "pattern_clause"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "schema"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "stage_fq"),
-        ("snowflake_connectors.py", "stage_and_external_table_ddl", "url"),
+        # bigquery_connectors.py: the writer step of an external table's DDL (REQ-913): its name a
+        # quoted table node, its format and URIs literal nodes, each written for BigQuery
+        ("bigquery_connectors.py", "external_table_ddl", "name"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[0]"),
+        ("bigquery_connectors.py", "external_table_ddl", "options[1]"),
         # snowflake_runtime.py
         ("snowflake_runtime.py", "detach_source", "qualified(self._phys_parts(source))"),
-        ("snowflake_runtime.py", "resolve_snowflake_iceberg_metadata_location", "table"),
         # snowflake_store.py
-        ("snowflake_store.py", "col_tag", "_literal(value)"),
-        ("snowflake_store.py", "col_tag", "column"),
-        ("snowflake_store.py", "col_tag", "qualified(view)"),
-        ("snowflake_store.py", "col_tag", "tag_fq(tag)"),
-        ("snowflake_store.py", "comment_statements", "kind"),
-        ("snowflake_store.py", "comment_statements", "qualified(parts)"),
-        ("snowflake_store.py", "constraint_statements", "cols"),
-        ("snowflake_store.py", "constraint_statements", "edge.name"),
-        ("snowflake_store.py", "constraint_statements", "fq"),
-        (
-            "snowflake_store.py",
-            "constraint_statements",
-            "identifier(OWNED_PK_PREFIX + target.replica[2])",
-        ),
-        ("snowflake_store.py", "constraint_statements", "name"),
-        ("snowflake_store.py", "constraint_statements", "qualified(holder)"),
-        ("snowflake_store.py", "constraint_statements", "qualified(referenced)"),
-        ("snowflake_store.py", "constraint_statements", "ref_cols"),
-        ("snowflake_store.py", "create_ddl", "cols"),
-        ("snowflake_store.py", "create_ddl", "pk"),
-        ("snowflake_store.py", "create_ddl", "qualified(parts)"),
-        ("snowflake_store.py", "ensure_namespace", "database"),
-        ("snowflake_store.py", "ensure_namespace", "schema"),
-        ("snowflake_store.py", "existing_columns", "_literal(schema)"),
-        ("snowflake_store.py", "existing_columns", "_literal(table)"),
-        ("snowflake_store.py", "existing_columns", "database"),
-        ("snowflake_store.py", "existing_comments", "_literal(schema)"),
-        ("snowflake_store.py", "existing_comments", "_literal(table)"),
-        ("snowflake_store.py", "existing_comments", "database"),
-        ("snowflake_store.py", "existing_tags", "TAGS_SCHEMA"),
-        ("snowflake_store.py", "existing_tags", "_literal(qualified(parts))"),
-        ("snowflake_store.py", "existing_tags", "_literal(tags_database)"),
-        ("snowflake_store.py", "existing_tags", "tags_database"),
-        ("snowflake_store.py", "expose_view", "qualified(replica)"),
-        ("snowflake_store.py", "expose_view", "qualified(view)"),
-        ("snowflake_store.py", "key_tag_statements", "TAGS_SCHEMA"),
-        ("snowflake_store.py", "key_tag_statements", "column"),
-        ("snowflake_store.py", "key_tag_statements", "qualified(view)"),
-        ("snowflake_store.py", "key_tag_statements", "tag_fq(FK_TAG)"),
-        ("snowflake_store.py", "key_tag_statements", "tag_fq(PK_TAG)"),
-        ("snowflake_store.py", "key_tag_statements", "tag_fq(tag)"),
-        ("snowflake_store.py", "key_tag_statements", "tags_database"),
-        ("snowflake_store.py", "land_snowflake_native", "', '.join([row_ph] * len(chunk))"),
-        ("snowflake_store.py", "land_snowflake_native", "collist"),
-        ("snowflake_store.py", "land_snowflake_native", "fq"),
-        ("snowflake_store.py", "land_snowflake_native", "projection"),
-        ("snowflake_store.py", "land_snowflake_native", "verb"),
-        (
-            "snowflake_store.py",
-            "merge_snowflake_native",
-            "f'MERGE INTO {qualified(parts)} t USING (SELECT {placeholders}) s ({src_cols}) ON {on} ' + (f'WHEN MATCHED THEN UPDATE SET {update} ' if update else '')",
-        ),
-        (
-            "snowflake_store.py",
-            "merge_snowflake_native",
-            "f'WHEN MATCHED THEN UPDATE SET {update} ' if update else ''",
-        ),
-        ("snowflake_store.py", "merge_snowflake_native", "insert_vals"),
-        ("snowflake_store.py", "merge_snowflake_native", "on"),
-        ("snowflake_store.py", "merge_snowflake_native", "placeholders"),
-        ("snowflake_store.py", "merge_snowflake_native", "qualified(parts)"),
-        ("snowflake_store.py", "merge_snowflake_native", "src_cols"),
-        ("snowflake_store.py", "merge_snowflake_native", "update"),
-        ("snowflake_store.py", "model_tag_statements", "TAGS_SCHEMA"),
-        ("snowflake_store.py", "model_tag_statements", "kind"),
-        ("snowflake_store.py", "model_tag_statements", "qualified(parts)"),
-        ("snowflake_store.py", "model_tag_statements", "tag_fq(tag)"),
-        ("snowflake_store.py", "model_tag_statements", "tags_database"),
-        ("snowflake_store.py", "reconcile_snowflake_native", "qualified(parts)"),
-        ("snowflake_store.py", "view_reads", "_literal(schema)"),
-        ("snowflake_store.py", "view_reads", "_literal(table)"),
-        ("snowflake_store.py", "view_reads", "database"),
         # sqlalchemy_runtime.py
         ("sqlalchemy_runtime.py", "_ensure_schema", "ident"),
         # store_connection.py
-        ("store_connection.py", "_bulk_insert_rows", "collist"),
-        ("store_connection.py", "_bulk_insert_rows", "qualified"),
-        ("store_connection.py", "_bulk_insert_rows", "view_name"),
-        ("store_connection.py", "_unchanged_keys", "c"),
-        ("store_connection.py", "_unchanged_keys", "joined"),
-        ("store_connection.py", "_unchanged_keys", "keys"),
-        ("store_connection.py", "_unchanged_keys", "qualified"),
-        ("store_connection.py", "_unchanged_keys", "same"),
-        ("store_connection.py", "_unchanged_keys", "staged"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "keys_view"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "pk_list"),
-        ("store_connection.py", "apply_cdc_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "qualified"),
-        ("store_connection.py", "delete_where_duckdb_native", "where"),
-        (
-            "store_connection.py",
-            "ensure_row_cache_table_duckdb_native",
-            "_qualified(catalog, schema, table)",
-        ),
-        (
-            "store_connection.py",
-            "filter_fetched_at_duckdb_native",
-            "_qualified(catalog, schema, record)",
-        ),
-        ("store_connection.py", "land_duckdb_native", "qualified"),
-        ("store_connection.py", "persist_duckdb_native", "pk_list"),
-        ("store_connection.py", "persist_duckdb_native", "placeholders"),
-        ("store_connection.py", "persist_duckdb_native", "qualified"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "keys_view"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "pk_list"),
-        ("store_connection.py", "read_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "reconcile_duckdb_native", "_qualified(catalog, schema, table)"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "collist"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "pk_list"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "qualified"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "record"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "view"),
-        ("store_connection.py", "replace_filtered_rows_duckdb_native", "where_sql"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "qualified"),
-        ("store_connection.py", "tombstone_row_cache_duckdb_native", "where"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "collist"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "pk_list"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "qualified"),
-        ("store_connection.py", "upsert_arrow_duckdb_native", "view"),
         # store_scope.py
-        ("store_scope.py", "drop_env_store", "export"),
-        ("store_scope.py", "drop_env_store", "name"),
-        ("store_scope.py", "drop_env_store", "schema"),
-        ("store_scope.py", "drop_synthetic_schema", "schema"),
-        ("store_scope.py", "drop_synthetic_table", "quoted"),
-        ("store_scope.py", "drop_synthetic_table", "schema"),
-        ("store_scope.py", "drop_temp_schema", "catalog"),
-        ("store_scope.py", "drop_temp_schema", "schema"),
-        ("store_scope.py", "drop_temp_table", "catalog"),
-        ("store_scope.py", "drop_temp_table", "quoted"),
-        ("store_scope.py", "drop_temp_table", "schema"),
         # store_writer.py
-        ("store_writer.py", "reconcile_table", "quoted_schema"),
-        ("store_writer.py", "reconcile_table", "quoted_table"),
         # trino_connectors.py
-        ("trino_connectors.py", "_lake_post_create", "catalog_name"),
-        ("trino_connectors.py", "_lake_post_create", "location"),
-        ("trino_connectors.py", "_lake_post_create", "table"),
     }
 )
 

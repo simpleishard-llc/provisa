@@ -28,7 +28,7 @@ import pytest
 from tests.integration.test_demo_bundle_build_e2e import published_demo
 from tests.integration.test_demo_bundle_sandbox_e2e import (
     _publish,
-    _synced,
+    _started,
     _tier,
 )
 
@@ -70,7 +70,7 @@ def test_visitors_opening_a_demo_while_its_template_is_prepared_wait_for_it(
     named = work / "named"
     published_demo(named, "alpha")
     _publish(registry, named, work / "out", "e" * 40, ["ant", "ape"])
-    _synced(work, registry)
+    _started(work, registry)
     tier = _tier(work, registry)
     tier.start(timeout=240)
     try:

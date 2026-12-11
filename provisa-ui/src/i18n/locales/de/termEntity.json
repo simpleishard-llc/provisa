@@ -6,6 +6,12 @@
     "open": "Entität {{name}} öffnen",
     "intro": "Bestätigen Sie die Rolle jeder Spalte, in der der Begriff verankert ist. Jede Verankerung mit Rolle wird zur Quelle; mindestens ein Name oder eine Kennung ist nötig.",
     "loading": "Verankerungen des Begriffs werden geladen...",
-    "hidden": "Verankerungen in Domänen, die Sie nicht lesen können: {{count}}"
+    "hidden": "Verankerungen in Domänen, die Sie nicht lesen können: {{count}}",
+    "tabs": "Begriff und Entität",
+    "tabTerm": "Begriff",
+    "tabEntity": "Entität",
+    "kind_resolved": "Aufgelöste Entität",
+    "kind_keyed": "Verschlüsselte Entität",
+    "openMap": "Entitätenkarte öffnen"
   }
 }

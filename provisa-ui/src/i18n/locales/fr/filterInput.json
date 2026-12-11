@@ -2,6 +2,6 @@
   "filterInput": {
     "filter": "Filtrer",
     "clear": "Effacer",
-    "syntaxHint": "Utilise la syntaxe de recherche Google : chaque mot doit correspondre ; tapez or (le mot anglais, tel quel) entre des alternatives ; -mot exclut ; les \"guillemets\" gardent une expression entière."
+    "syntaxHint": "Utilise la syntaxe de recherche Google : chaque mot doit correspondre ; tapez or (le mot anglais, tel quel) entre des alternatives ; -mot exclut ; (…) regroupe des éléments et -(…) exclut un groupe ; les \"guillemets\" gardent une expression entière."
   }
 }

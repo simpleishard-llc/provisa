@@ -18,7 +18,7 @@ import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.federation.engine import build_engine
-from provisa.pgwire._pipeline import _resolve_session_settings
+from tests.helpers import resolved_session_sql
 
 GOVERNED = 'SELECT "id" FROM "orders" WHERE "tenant" = current_setting(\'provisa.tenant\', true)'
 HOSTILE = ["x\\' OR 1=1 --", "x' OR 1=1 --", "it's", "back\\slash"]
@@ -29,7 +29,7 @@ HOSTILE = ["x\\' OR 1=1 --", "x' OR 1=1 --", "it's", "back\\slash"]
 def test_a_session_value_is_one_value_of_its_one_comparison(engine, value):
     backend = build_engine(engine).backend
     physical = backend.transpile_physical(GOVERNED, generated=False)
-    resolved = _resolve_session_settings(physical, {"tenant": value}, backend.dialect)
+    resolved = resolved_session_sql(physical, {"tenant": value}, backend.dialect)
     (statement,) = [s for s in sqlglot.parse(resolved, read=backend.dialect) if s is not None]
     where = statement.args["where"].this
     assert isinstance(where, exp.EQ), resolved

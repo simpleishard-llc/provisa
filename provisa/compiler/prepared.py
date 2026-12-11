@@ -187,8 +187,10 @@ def _shape_digest_from_tree(tree: Any) -> str:
     has a tree in hand already (it must parse `raw_sql` regardless, to learn this call's own
     literal values — see module docstring), so hashing from it avoids a second, redundant parse of
     the same caller-authored SQL purely to compute a shape key."""
-    blanked = tree.copy().transform(_blank_literal)
-    return hashlib.sha256(blanked.sql(dialect="postgres").encode()).hexdigest()
+    # The one copy keeps the caller's tree unchanged; the copy is this call's own, blanked in
+    # place and written without the generator's copy, then dropped.
+    blanked = tree.copy().transform(_blank_literal, copy=False)
+    return hashlib.sha256(blanked.sql(dialect="postgres", copy=False).encode()).hexdigest()
 
 
 def _cache_key(shape_digest: str, role_id: str, generation: tuple[str, int]) -> str:
@@ -247,7 +249,9 @@ def _is_wrapped_sampling_query(tree: Any) -> bool:
     return isinstance(from_clause.this, exp.Subquery)
 
 
-def _metric_tables_from_state(state: object) -> Mapping[str, Any]:
+def metric_tables_from_state(state: object) -> Mapping[str, Any]:
+    """The table registry a metric expands against (expand_metric_query): each registered
+    table's name -> its id and column names."""
     return {
         t["table_name"]: {
             "id": t["id"],
@@ -274,7 +278,7 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
 
     from provisa.compiler.metric_expand import expand_metric_query
 
-    metric_tables = _metric_tables_from_state(state)
+    metric_tables = metric_tables_from_state(state)
     expanded = expand_metric_query(
         parsed_input, metric_registry, metric_tables, getattr(state, "relationships", [])
     )
@@ -288,13 +292,24 @@ async def _run_metric_expand(parsed_input: Any, state: object) -> tuple[Any, str
     return expanded, normalized_sql
 
 
-def _parse(raw_sql: str) -> Any:
+def _parse(raw_sql: str, parsed: Callable[[], Any] | None) -> Any:
     """``raw_sql``'s tree, its clauses refused when out of the order PostgreSQL takes them in,
-    which sqlglot's parser would otherwise put back in order unseen (REQ-264)."""
+    which sqlglot's parser would otherwise put back in order unseen (REQ-264).
+
+    Read as written (``sql_validator.READ``: a function by the name it is written with), the one
+    reading validation judges; the pipeline reads it as PostgreSQL does after validation
+    (``sql_validator.as_postgres``), from this same parse (REQ-913). ``parsed``: the reading of
+    that tree where the statement arrived (see :func:`prepare_front_end`), taken in place of a
+    parse; it answers None where it holds no tree of ``raw_sql``, which is parsed here."""
     from provisa.compiler.clause_order import refuse_out_of_order
+    from provisa.compiler.sql_validator import READ
 
     refuse_out_of_order(raw_sql)
-    return sqlglot.parse_one(raw_sql, read="postgres")
+    arrived = None if parsed is None else parsed()
+    if arrived is not None:
+        return arrived
+    # REQ-913: client-statement -- the client's statement, read once where it enters the pipeline.
+    return sqlglot.parse_one(raw_sql, read=READ)
 
 
 async def prepare_front_end(
@@ -304,13 +319,15 @@ async def prepare_front_end(
     # must not import (the exact layering violation this parameter's injection avoids below) —
     # only ever duck-typed via getattr, never a concrete attribute access on `state` itself.
     localize_inline_commands: Callable[[Any, str, object], Awaitable[bool]],
+    *,
+    parsed: Callable[[], Any] | None = None,
 ) -> PreparedFrontEnd:
     """Parse + localize-check + metric-expand `raw_sql` for `role_id`, using the cache when the
     same SQL SHAPE for the same role has already gone through this stage under the current schema
     generation and never found an inline command to localize.
 
     `raw_sql` is always parsed exactly once per call, hit or miss (see module docstring for why
-    that parse cannot itself be avoided). What a hit skips is the STRUCTURAL work after it: the
+    that parse cannot itself be avoided), here or, handed as ``parsed``, where it arrived. What a hit skips is the STRUCTURAL work after it: the
     localize-check re-walk, and — for a metric-expanded shape — `expand_metric_query`'s
     dimension-resolution/join-plan rebuild, whose result is spliced with this call's own
     WHERE/LIMIT/ORDER literals instead of being recomputed.
@@ -320,6 +337,12 @@ async def prepare_front_end(
     on, never the reverse (enforced by this repo's import-linter contracts) — `_pipeline.py` lives
     above this module, so this module cannot import it, only accept it as a parameter from a
     caller that already can.
+
+    ``parsed`` (REQ-913): the reading of `raw_sql`'s tree as written (``sql_validator.READ``)
+    where the statement arrived (``ClientStatement.reading``), asked here and nowhere before, so a
+    statement the pipeline keeps governed is never read: it answers the caller's own copy of the
+    tree, taken in place of this call's parse, so the statement is parsed once; None where it holds
+    no tree of `raw_sql`, which is parsed here. The caller hands it only with the text it reads.
     """
     generation = (
         getattr(state, "schema_boot_id", ""),
@@ -332,7 +355,7 @@ async def prepare_front_end(
     # default thread pool so the loop stays free to dispatch other work while this parse runs.
     # This is the one mandatory parse every call pays (see module docstring); it also supplies the
     # tree the shape digest below is hashed from, so no second parse is needed to key the cache.
-    parsed_input = await loop.run_in_executor(None, lambda: _parse(raw_sql))
+    parsed_input = await loop.run_in_executor(None, lambda: _parse(raw_sql, parsed))
     # Nothing is defined through a query protocol (provisa/compiler/definitions.py): a statement
     # that creates, alters or drops a relation is refused here, as soon as its kind is known and
     # before any of the pipeline's work on it.

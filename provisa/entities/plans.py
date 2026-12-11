@@ -22,12 +22,14 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from provisa.entities import store
-from provisa.entities.build import Exclusion, Grounding
+from provisa.entities.build import AliasList, Exclusion, Grounding
 from provisa.entities.graph import EdgeExclusion, EdgeSource, EdgeType
-from provisa.entities.model import Entity
+from provisa.entities.model import Entity, EntityRefused
 from provisa.entities.text.found import approved_values
 
 if TYPE_CHECKING:
+    from sqlglot import exp
+
     from provisa.core.database import Connection
 
 
@@ -59,6 +61,27 @@ class GroundedColumn:
 
 
 @dataclass(frozen=True)
+class ListedTable:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): an alias list feeding an
+    entity: its registered table (id, source and schema, what its change signal names: a change to
+    a list's table refreshes the entity like a change to its sources) and the list as a build
+    reads it."""
+
+    table_id: int
+    source_id: str
+    schema_name: str
+    alias_list: AliasList
+
+    @property
+    def domain_id(self) -> str:
+        return self.alias_list.domain_id
+
+    @property
+    def table_name(self) -> str:
+        return self.alias_list.table_name
+
+
+@dataclass(frozen=True)
 class EntityPlan:
     term_id: int
     entity: Entity
@@ -69,17 +92,31 @@ class EntityPlan:
     #: REQ-2282: a built-in text entity's approved names, (normalized, display), each resolved
     #: as one name observation (``build.found_observations``).
     found: tuple[tuple[str, str], ...] = ()
+    #: REQ-2281 (amended 2026-12-08): the entity's alias lists.
+    listed: tuple[ListedTable, ...] = ()
 
     @property
     def groundings(self) -> list[Grounding]:
         return [g.grounding for g in self.grounded]
 
     @property
+    def alias_lists(self) -> list[AliasList]:
+        return [a.alias_list for a in self.listed]
+
+    @property
+    def signalled(self) -> "list[GroundedColumn | ListedTable]":
+        """Every table whose change refreshes the entity: its sources' and its alias lists'."""
+        return [*self.grounded, *self.listed]
+
+    @property
     def domains(self) -> set[str]:
-        return {g.domain_id for g in self.grounded}
+        """The domains feeding the entity: its sources' and its alias lists'."""
+        return {g.domain_id for g in self.signalled}
 
 
-def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]]) -> Grounding:
+def _grounding(
+    row: dict, table_ref: "exp.Table", rules: dict[tuple[str, str], list[str]]
+) -> Grounding:
     return Grounding(
         domain_id=row["domain_id"],
         table_name=row["table_name"],
@@ -90,17 +127,73 @@ def _grounding(row: dict, table_ref: str, rules: dict[tuple[str, str], list[str]
         column_rules=tuple(rules.get((row["table_name"], row["column_name"]), [])),
         dating_column=row["watermark_column"],
         survivorship=row["survivorship"],
+        separator=row["separator"],
+        array=row["text_array"],
         key_columns=tuple(row["key_columns"]),
         locators=tuple(row["locators"]),
     )
 
 
+async def _listed_tables(
+    conn: "Connection",
+    entity: dict,
+    table_node: Callable[[dict], Awaitable["exp.Table"]],
+    rules: dict[tuple[str, str], list[str]],
+) -> tuple[ListedTable, ...]:
+    """Entity ``entity``'s alias lists as a build reads them. A list whose table is no longer
+    registered, is withdrawn or is parameterized is refused by name: a build
+    never reads it, and never builds without it unsaid."""
+    from provisa.entities.groundings import parameterized_tables
+
+    lists = entity["alias_lists"]
+    places = await store.alias_list_places(conn, lists)
+    needing = await parameterized_tables(conn, sorted(places))
+    out: list[ListedTable] = []
+    for a in lists:
+        place = places.get(int(a["table_id"]))
+        if place is None or place.withdrawn or place.id in needing:
+            raise EntityRefused(
+                f"Entity {entity['name']!r} has an alias list of table {a['table_id']} that a "
+                "build cannot read (no longer registered, withdrawn or parameterized); "
+                "remove the list",
+                "entity.alias_list_unreadable",
+                entity=entity["name"],
+                tableId=int(a["table_id"]),
+            )
+        ref = await table_node(
+            {
+                "source_id": place.source_id,
+                "schema_name": place.schema_name,
+                "table_name": place.table_name,
+            }
+        )
+        out.append(
+            ListedTable(
+                table_id=place.id,
+                source_id=place.source_id,
+                schema_name=place.schema_name,
+                alias_list=AliasList(
+                    domain_id=place.domain_id,
+                    table_name=place.table_name,
+                    table_ref=ref,
+                    canonical_column=a["canonical_column"],
+                    alias_column=a["alias_column"],
+                    score_column=a["score_column"],
+                    cutoff=a["cutoff"],
+                    canonical_rules=tuple(rules.get((place.table_name, a["canonical_column"]), [])),
+                    alias_rules=tuple(rules.get((place.table_name, a["alias_column"]), [])),
+                ),
+            )
+        )
+    return tuple(out)
+
+
 async def load_plans(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> list[EntityPlan]:
     """Every entity in service, and each built-in text entity holding a name
-    (:func:`builtin_plans`), as a build reads it. ``table_ref(row)`` is the SQL reference that
-    reads the row's table on the serving engine (its source, schema and table)."""
+    (:func:`builtin_plans`), as a build reads it. ``table_node(row)`` is the table node the
+    serving engine reads the row's table by (its source, schema and table; REQ-913)."""
     from provisa.entities.groundings import entity_sources, kind_of_closure
 
     rules = await store.column_rules(conn)
@@ -115,7 +208,7 @@ async def load_plans(
                 table_id=c["table_id"],
                 source_id=c["source_id"],
                 schema_name=c["schema_name"],
-                grounding=_grounding(c, await table_ref(c), rules),
+                grounding=_grounding(c, await table_node(c), rules),
             )
             for c in sources
             if c["entity"] == name
@@ -144,6 +237,7 @@ async def load_plans(
                 grounded,
                 exclusions,
                 broader,
+                listed=await _listed_tables(conn, row, table_node, rules),
             )
         )
     plans.extend(await builtin_plans(conn))
@@ -206,23 +300,24 @@ class EdgePlan:
 
 
 async def load_edge_plan(
-    conn: "Connection", table_ref: Callable[[dict], Awaitable[str]]
+    conn: "Connection", table_node: Callable[[dict], Awaitable["exp.Table"]]
 ) -> EdgePlan:
-    """The entity graph as a refresh reads it: every relationship whose edges follow from its
-    kind (REQ-2281, amended 2026-12-01, :mod:`provisa.entities.edge_derivation`), each of one
-    type."""
+    """The entity graph as a refresh reads it: every relationship stating edges under a confirmed
+    PART_OF or RELATED_TO term edge between its ends' entities (REQ-2281 rule 3,
+    :mod:`provisa.entities.edge_derivation`), each of one type. ``table_node(row)`` is the table
+    node the serving engine reads a relationship's source table by (REQ-913)."""
     from provisa.entities import graph_store
     from provisa.entities.edge_derivation import (
-        in_force,
+        derived_relationships,
         referenced_end,
         row_key_columns,
-        stating_relationships,
+        types_in_force,
     )
-    from provisa.entities.graph import typings
+    from provisa.entities.graph import Typing
     from provisa.entities.groundings import entity_sources
 
-    # REQ-2371 (amended 2026-12-02): the closed list and every association's own type.
-    types = await in_force(conn)
+    derived = await derived_relationships(conn)
+    types = types_in_force(derived)
     rules = await store.column_rules(conn)
     sources = await entity_sources(conn)
     named = {row["name"] for row in await store.list_entities(conn)}
@@ -231,35 +326,27 @@ async def load_edge_plan(
     for s in sources:
         feeding[s["entity"]].add(s["domain_id"])
     declared: list[DeclaredEdges] = []
-    for d in await stating_relationships(conn):
-        typed = tuple(
-            typings(
-                edge_type=d["edge_type"],
-                kind_column=d["kind_column"],
-                kind_map=d["kind_map"],
-                types=types,
-            )
+    for d in derived:
+        rel = d.relationship
+        typed = (Typing(d.edge_type, d.inverted),)
+        end = referenced_end(
+            sources, d.end_entity, rel["target_table_id"], rel["target_column"], rules
         )
-        row_entity, end_entity = typed[0].from_column_entity, typed[0].to_column_entity
-        end = referenced_end(sources, end_entity, d["target_table_id"], d["target_column"], rules)
         assert end is not None  # a stating relationship's end resolves (edge_derivation._ends)
         declared.append(
             DeclaredEdges(
-                table_id=d["table_id"],
-                source_id=d["source_id"],
-                schema_name=d["schema_name"],
+                table_id=rel["table_id"],
+                source_id=rel["source_id"],
+                schema_name=rel["schema_name"],
                 source=EdgeSource(
-                    id=d["id"],
-                    domain_id=d["domain_id"],
-                    table_name=d["table_name"],
-                    table_ref=await table_ref(d),
-                    fk_column=d["source_column"],
+                    id=d.id,
+                    domain_id=rel["domain_id"],
+                    table_name=rel["table_name"],
+                    table_ref=await table_node(dict(rel)),
+                    fk_column=rel["source_column"],
                     end=end,
                     typings=typed,
-                    row_columns=row_key_columns(sources, row_entity, d["table_id"]),
-                    kind_column=d["kind_column"],
-                    valid_from_column=d["valid_from_column"],
-                    valid_to_column=d["valid_to_column"],
+                    row_columns=row_key_columns(sources, d.row_entity, rel["table_id"]),
                 ),
             )
         )

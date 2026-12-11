@@ -30,10 +30,11 @@ from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.polyfill import Refusal, GRID, geometric, trino
 from provisa.transpiler.polyfill.notation import Rewrite
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 

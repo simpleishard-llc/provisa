@@ -18,8 +18,9 @@ org-wide. Its value sources are its term's groundings (:mod:`provisa.entities.gr
 term becomes an entity only once it has a name or identifier grounding (amended 2026-12-01).
 
 Aliases are stored normalized by the entity's name rules. The rules are one PostgreSQL expression
-(:func:`provisa.entities.normalize.normalize_sql`); the control plane is PostgreSQL (REQ-2014),
-so an alias is normalized by the same expression its values meet on the engine.
+built as a tree (:func:`provisa.entities.normalize.normalized_select`); the control plane is
+PostgreSQL (REQ-2014), so an alias is normalized by the same expression its values meet on the
+engine.
 """
 
 # Requirements: REQ-2281, REQ-2374
@@ -29,7 +30,9 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, literal_column, select, update
+from sqlglot import exp
+from sqlglot.errors import ParseError
 
 from provisa.core.schema_org import (
     entities,
@@ -38,11 +41,14 @@ from provisa.core.schema_org import (
     entity_exclusions,
     glossary_terms,
     registered_tables,
+    table_columns,
 )
 from provisa.entities.blocking import validate_keys
 from provisa.entities.model import (
     DEFAULT_BLOCK_SIZE_LIMIT,
     DISCLOSURES,
+    KEY_ROLE,
+    KINDS,
     SURVIVORSHIP,
     Entity,
     EntityRefused,
@@ -50,11 +56,14 @@ from provisa.entities.model import (
 from provisa.entities.normalize import (
     NAME_RULES,
     effective_rules,
-    normalize_sql,
+    normalize_expr,
+    normalized_select,
     validate_rules,
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from provisa.core.database import Connection
 
 
@@ -102,6 +111,14 @@ def _check_block_size_limit(limit: int) -> None:
         )
 
 
+def _check_kind(kind: str) -> None:
+    """REQ-2281 (amended 2026-12-03): an entity is resolved or keyed."""
+    if kind not in KINDS:
+        raise EntityRefused(
+            f"Kind {kind!r} is not one of {', '.join(KINDS)}", "entity.bad_kind", kind=kind
+        )
+
+
 def _check_survivorship(rule: str) -> None:
     if rule not in SURVIVORSHIP:
         raise EntityRefused(
@@ -145,14 +162,23 @@ async def create_entity(
     name_frequency_threshold: float | None = None,
     blocking_keys: "list[str] | None" = None,
     block_size_limit: int = DEFAULT_BLOCK_SIZE_LIMIT,
+    kind: str = "resolved",
     by: str | None,
 ) -> str:
     """Create the entity of glossary term ``term_id``; its name is the term's. Refused when the
     term does not exist or is retired, when an entity of that name exists (names are org-wide,
     and a term is one entity at most), or when the term has no text grounding, a name or an
-    identifier whose column is text (REQ-2281, amended 2026-12-02). Returns the entity's name."""
-    from provisa.entities.groundings import refuse_without_name_or_identifier
+    identifier whose column is text (REQ-2281, amended 2026-12-02). A keyed entity (amended
+    2026-12-03) needs none: it is refused unless the term has exactly one authoritative key
+    grounding, whose table becomes its one canonical source; a resolved one is refused with an
+    authoritative key grounding. Returns the entity's name."""
+    from provisa.entities.groundings import (
+        refuse_key_on_resolved,
+        refuse_without_authoritative_key,
+        refuse_without_name_or_identifier,
+    )
 
+    _check_kind(kind)
     stored = normalization_of(normalization or {})
     _check_disclosure(disclosure)
     _check_survivorship(survivorship)
@@ -195,7 +221,14 @@ async def create_entity(
             "entity.name_taken",
             name=taken.name,
         )
-    await refuse_without_name_or_identifier(conn, term_id)
+    canonical: list[dict] = []
+    if kind == "keyed":
+        key = await refuse_without_authoritative_key(conn, term_id)
+        # The authoritative source is the keyed entity's one canonical source.
+        canonical = [{"table_id": int(key["table_id"]), "column_name": key["column_name"]}]
+    else:
+        await refuse_without_name_or_identifier(conn, term_id)
+        await refuse_key_on_resolved(conn, term_id)
     await conn.execute_core(
         entities.insert().values(
             name=term.name,
@@ -207,8 +240,9 @@ async def create_entity(
             name_frequency_threshold=name_frequency_threshold,
             blocking_keys=keys,
             block_size_limit=block_size_limit,
-            canonical=[],
+            canonical=canonical,
             closed=False,
+            kind=kind,
             created_by=by,
             created_at=_now(),
         )
@@ -220,6 +254,8 @@ def _entity_row(row: Any) -> dict:
     out = dict(row._mapping)
     out["normalization"] = dict(out["normalization"] or {})
     out["canonical"] = list(out["canonical"] or [])
+    out["attribute_survivorship"] = dict(out["attribute_survivorship"])
+    out["alias_lists"] = list(out["alias_lists"])
     return out
 
 
@@ -269,12 +305,16 @@ async def update_entity(
     block_size_limit: int | None = None,
     canonical: "list[dict] | None" = None,
     closed: bool | None = None,
+    attribute_survivorship: "dict[str, str] | None" = None,
+    alias_lists: "list[dict] | None" = None,
 ) -> None:
     """Change an entity's normalization, disclosure, survivorship rule, fuzzy-matching threshold,
-    name frequency threshold, blocking keys, block size limit, canonical sources or whether it is
-    closed; None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off,
-    ``no_name_frequency`` lets every equal name merge, ``default_blocking`` blocks by the roles'
-    defaults (REQ-2374)."""
+    name frequency threshold, blocking keys, block size limit, canonical sources, whether it is
+    closed or the survivorship rule of each of its attributes (``attribute_survivorship``,
+    {attribute name: rule}, replacing the rules chosen before; REQ-2281 amended 2026-12-07) or its
+    alias lists (``alias_lists``, as :func:`check_alias_lists` returns them, replacing the lists
+    before; amended 2026-12-08); None leaves one as it is. ``no_fuzzy`` turns fuzzy matching off, ``no_name_frequency`` lets every
+    equal name merge, ``default_blocking`` blocks by the roles' defaults (REQ-2374)."""
     await _require(conn, name)
     values: dict[str, Any] = {}
     if normalization is not None:
@@ -306,6 +346,12 @@ async def update_entity(
         values["canonical"] = await _check_canonical(conn, name, canonical)
     if closed is not None:
         values["closed"] = bool(closed)
+    if attribute_survivorship is not None:
+        values["attribute_survivorship"] = await _check_attribute_survivorship(
+            conn, name, attribute_survivorship
+        )
+    if alias_lists is not None:
+        values["alias_lists"] = alias_lists
     if closed is not None or canonical is not None:
         held = await _require(conn, name)
         if values.get("closed", held["closed"]) and not values.get("canonical", held["canonical"]):
@@ -318,16 +364,49 @@ async def update_entity(
         await conn.execute_core(update(entities).where(entities.c.name == name).values(**values))
 
 
+async def _check_attribute_survivorship(
+    conn: "Connection", name: str, chosen: dict[str, str]
+) -> dict[str, str]:
+    """REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): a steward's survivorship rule per
+    attribute, each naming one of the entity's attributes (derived from its term,
+    :func:`provisa.entities.groundings.entity_attributes`) and one of :data:`SURVIVORSHIP`; anything
+    else is refused by name."""
+    from provisa.entities.groundings import entity_attributes
+
+    entity = await _require(conn, name)
+    held = {a["attribute"] for a in await entity_attributes(conn, entity["term_id"])}
+    for attribute, rule in chosen.items():
+        if attribute not in held:
+            raise EntityRefused(
+                f"Entity {name!r} has no attribute {attribute!r}: its attributes come from its "
+                "term",
+                "entity.unknown_attribute",
+                entity=name,
+                attribute=attribute,
+            )
+        _check_survivorship(rule)
+    return dict(sorted(chosen.items()))
+
+
 async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) -> list[dict]:
     """REQ-2281 (amended 2026-12-01): canonical sources are name and identifier groundings of the
-    entity, in precedence, each once. Anything else is refused by name."""
-    from provisa.entities.groundings import entity_sources
+    entity, in precedence, each once. Anything else is refused by name. A keyed entity's one
+    canonical source is its authoritative key (amended 2026-12-03), and nothing else."""
+    from provisa.entities.groundings import entity_kind, entity_sources
 
+    keyed = await entity_kind(conn, name) == "keyed"
+    roles = (KEY_ROLE,) if keyed else ("name", "identifier")
     sources = {
         (s["table_id"], s["column_name"]): s
         for s in await entity_sources(conn, name)
-        if s["role"] in ("name", "identifier")
+        if s["role"] in roles
     }
+    if keyed and [(int(i["table_id"]), str(i["column_name"])) for i in listed] != list(sources):
+        raise EntityRefused(
+            f"Entity {name!r} is keyed: its one canonical source is its authoritative key",
+            "entity.keyed_canonical",
+            entity=name,
+        )
     out: list[dict] = []
     for item in listed:
         key = (int(item["table_id"]), str(item["column_name"]))
@@ -351,8 +430,201 @@ async def _check_canonical(conn: "Connection", name: str, listed: list[dict]) ->
     return out
 
 
+async def _alias_list_column(
+    conn: "Connection", address: Any, readable: "frozenset[str] | None"
+) -> Any:
+    """The registered column at ``address`` (``domain.table.column``) a caller reaching
+    ``readable`` domains (None: every one) may read: its table's id, domain and name, its name and
+    its data type. A column of a withdrawn table, of a domain the caller cannot read, or none at
+    all, is refused by its address."""
+    text = address if isinstance(address, str) else ""
+    table_address, _, column = text.rpartition(".")
+    row = None
+    if table_address and column:
+        row = (
+            await conn.execute_core(
+                select(
+                    registered_tables.c.id,
+                    registered_tables.c.domain_id,
+                    registered_tables.c.table_name,
+                    table_columns.c.column_name,
+                    table_columns.c.data_type,
+                )
+                .join(table_columns, table_columns.c.table_id == registered_tables.c.id)
+                .where(
+                    (registered_tables.c.domain_id + "." + registered_tables.c.table_name)
+                    == table_address,
+                    table_columns.c.column_name == column,
+                    registered_tables.c.withdrawn.is_(False),
+                )
+            )
+        ).fetchone()
+    if row is None or (readable is not None and row.domain_id not in readable):
+        raise EntityRefused(
+            f"No column {address!r} you can read: an alias list names columns as "
+            "domain.table.column",
+            "entity.alias_list_column_not_found",
+            address=str(address),
+        )
+    return row
+
+
+def _numeric(data_type: str | None) -> bool:
+    """Whether a column of ``data_type`` holds numbers (an integer, decimal or floating type)."""
+    if data_type is None:
+        return False
+    try:
+        built = exp.DataType.build(data_type, dialect="postgres")
+    except ParseError:  # a type name no dialect parses is no numeric type
+        return False
+    return built.is_type(*exp.DataType.NUMERIC_TYPES)
+
+
+async def check_alias_lists(
+    conn: "Connection", name: str, listed: Any, readable: "frozenset[str] | None"
+) -> list[dict]:
+    """REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS; AN ALIAS LIST MAY CARRY
+    A SCORE): entity ``name``'s alias lists as stored, from ``listed``: each ``{"canonical",
+    "alias", "score", "cutoff"}``, its columns named ``domain.table.column`` among those a caller
+    reaching ``readable`` domains may read, or a list the entity holds already, unchanged (one in
+    a domain the caller cannot read is kept as stored). Refused by name: a column that does not
+    resolve, columns of two tables, the canonical column as its own alias, a parameterized table
+    (amended 2026-12-09), a score column that is not numeric, a cutoff without a score column
+    or outside 0 to 1, and a list given twice."""
+    from provisa.entities.groundings import parameterized_tables
+
+    entity = await _require(conn, name)
+    if not isinstance(listed, list):
+        raise EntityRefused(
+            "Alias lists are a list of {canonical, alias, score, cutoff}",
+            "entity.bad_alias_lists",
+        )
+    held = [dict(h) for h in entity["alias_lists"]]
+    out: list[dict] = []
+    for item in listed:
+        if not isinstance(item, dict):
+            raise EntityRefused(
+                "Alias lists are a list of {canonical, alias, score, cutoff}",
+                "entity.bad_alias_lists",
+            )
+        if "table_id" in item:
+            # A list the entity holds, sent back as stored (as one in a domain the caller cannot
+            # read is shown to it).
+            kept = {k: item.get(k) for k in _ALIAS_LIST_KEYS}
+            if kept not in held:
+                raise EntityRefused(
+                    f"Entity {name!r} holds no such alias list; name a new one by its columns",
+                    "entity.alias_list_not_held",
+                    entity=name,
+                )
+            stored = kept
+        else:
+            canonical = await _alias_list_column(conn, item.get("canonical"), readable)
+            alias = await _alias_list_column(conn, item.get("alias"), readable)
+            score = (
+                None
+                if item.get("score") is None
+                else await _alias_list_column(conn, item["score"], readable)
+            )
+            columns = [c for c in (canonical, alias, score) if c is not None]
+            if len({c.id for c in columns}) > 1:
+                raise EntityRefused(
+                    "An alias list's columns are of one table: "
+                    + ", ".join(f"{c.domain_id}.{c.table_name}.{c.column_name}" for c in columns),
+                    "entity.alias_list_tables_differ",
+                    entity=name,
+                )
+            if canonical.column_name == alias.column_name:
+                raise EntityRefused(
+                    f"Column {item.get('alias')!r} cannot be its own canonical column",
+                    "entity.alias_list_same_column",
+                    address=str(item.get("alias")),
+                )
+            parameters = (await parameterized_tables(conn, [canonical.id])).get(canonical.id)
+            if parameters:
+                raise EntityRefused(
+                    f"Table {canonical.table_name!r} is parameterized (by "
+                    f"{', '.join(parameters)}), so it cannot be an alias list",
+                    "entity.alias_list_requires_parameters",
+                    table=canonical.table_name,
+                    parameters=", ".join(parameters),
+                )
+            if score is not None and not _numeric(score.data_type):
+                raise EntityRefused(
+                    f"Score column {item['score']!r} is {score.data_type or 'of no known type'}, "
+                    "not numeric",
+                    "entity.alias_list_score_not_numeric",
+                    address=str(item["score"]),
+                    dataType=score.data_type,
+                )
+            cutoff = item.get("cutoff")
+            if cutoff is not None:
+                if score is None:
+                    raise EntityRefused(
+                        "A cutoff needs a score column to compare",
+                        "entity.alias_list_cutoff_without_score",
+                    )
+                if (
+                    isinstance(cutoff, bool)
+                    or not isinstance(cutoff, (int, float))
+                    or not (0 <= cutoff <= 1)
+                ):
+                    raise EntityRefused(
+                        f"A cutoff is a score from 0 to 1, not {cutoff!r}",
+                        "entity.alias_list_bad_cutoff",
+                        cutoff=str(cutoff),
+                    )
+            stored = {
+                "table_id": int(canonical.id),
+                "canonical_column": canonical.column_name,
+                "alias_column": alias.column_name,
+                "score_column": None if score is None else score.column_name,
+                "cutoff": None if cutoff is None else float(cutoff),
+            }
+        if stored in out:
+            raise EntityRefused(
+                f"Alias list {stored['alias_column']!r} of {stored['canonical_column']!r} is "
+                "given twice",
+                "entity.alias_list_repeated",
+                entity=name,
+            )
+        out.append(stored)
+    return out
+
+
+#: The keys of a stored alias list.
+_ALIAS_LIST_KEYS = ("table_id", "canonical_column", "alias_column", "score_column", "cutoff")
+
+
+async def alias_list_places(conn: "Connection", lists: list[dict]) -> dict[int, Any]:
+    """The registered tables of ``lists`` by id: domain, name, source and schema, and whether
+    withdrawn. A table no longer registered is absent."""
+    ids = sorted({int(a["table_id"]) for a in lists})
+    if not ids:
+        return {}
+    rows = (
+        await conn.execute_core(
+            select(
+                registered_tables.c.id,
+                registered_tables.c.domain_id,
+                registered_tables.c.table_name,
+                registered_tables.c.source_id,
+                registered_tables.c.schema_name,
+                registered_tables.c.withdrawn,
+            ).where(registered_tables.c.id.in_(ids))
+        )
+    ).fetchall()
+    return {r.id: r for r in rows}
+
+
+async def normalize_value(conn: "Connection", rules: "Iterable[str]", value: str) -> str | None:
+    """``value`` normalized by ``rules`` on the control plane; None when it normalizes to
+    nothing. The statement is built as a tree and rendered once in PostgreSQL (REQ-913)."""
+    return await conn.fetchval(normalized_select(rules).sql(dialect="postgres"), value)
+
+
 async def _normalized(conn: "Connection", rules: list[str], value: str) -> str:
-    out = await conn.fetchval(f"SELECT {normalize_sql('CAST($1 AS TEXT)', rules)}", value)
+    out = await normalize_value(conn, rules, value)
     if out is None:
         raise EntityRefused(
             f"{value!r} normalizes to nothing under the entity's rules", "entity.empty_value"
@@ -366,68 +638,189 @@ def _name_rules(entity: dict) -> list[str]:
     return list(entity["normalization"].get("name", NAME_RULES))
 
 
+async def _write_alias(
+    conn: "Connection", name: str, rules: list[str], alias: str, values: dict[str, Any]
+) -> None:
+    """Write ``alias`` of entity ``name`` as written, keyed by its fold under ``rules``.
+
+    REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT): an alias already written that the
+    entity's current rules fold the same is this alias and is replaced, so a change to the fold or
+    the rules leaves no row behind under the old fold."""
+    folded = await _normalized(conn, rules, alias)
+    async with conn.transaction():
+        await conn.execute_core(
+            delete(entity_aliases).where(
+                (entity_aliases.c.entity == name)
+                & entity_aliases.c.alias_text.is_not(None)
+                & (_fold("alias_text", rules) == folded)
+            )
+        )
+        await conn.upsert(
+            entity_aliases,
+            {"entity": name, "alias": folded, "alias_text": alias, **values, "created_at": _now()},
+            index_elements=["entity", "alias"],
+            update_columns=[
+                "alias_text",
+                "canonical",
+                "canonical_text",
+                "negative",
+                "reason",
+                "created_by",
+                "created_at",
+            ],
+        )
+
+
+def _fold(column: str, rules: list[str] | tuple[str, ...]) -> Any:
+    """``column`` of entity_aliases folded by ``rules``, as a SQL expression: the rules' tree
+    rendered once in PostgreSQL, the control plane's dialect (REQ-2014, REQ-913)."""
+    folded = normalize_expr(exp.column(column), rules)
+    return literal_column(folded.sql(dialect="postgres"))
+
+
 async def add_alias(
     conn: "Connection", name: str, alias: str, *, canonical: str, by: str | None
 ) -> None:
-    """Name ``alias`` matches as name ``canonical`` does; both are stored normalized by the
-    entity's name rules."""
+    """Name ``alias`` matches as name ``canonical`` does. Both are stored as written and folded by
+    the entity's name rules each time they are read (REQ-2281, amended 2026-12-04)."""
     entity = await _require(conn, name)
     rules = _name_rules(entity)
-    await conn.upsert(
-        entity_aliases,
+    await _write_alias(
+        conn,
+        name,
+        rules,
+        alias,
         {
-            "entity": name,
-            "alias": await _normalized(conn, rules, alias),
             "canonical": await _normalized(conn, rules, canonical),
+            "canonical_text": canonical,
             "negative": False,
             "reason": None,
             "created_by": by,
-            "created_at": _now(),
         },
-        index_elements=["entity", "alias"],
-        update_columns=["canonical", "negative", "reason", "created_by", "created_at"],
     )
 
 
 async def add_negative_alias(
     conn: "Connection", name: str, alias: str, *, reason: str, by: str | None
 ) -> None:
-    """``alias`` never matches entity ``name`` anywhere."""
+    """``alias`` never matches entity ``name`` anywhere. Stored as written, folded on read."""
     entity = await _require(conn, name)
-    await conn.upsert(
-        entity_aliases,
+    await _write_alias(
+        conn,
+        name,
+        _name_rules(entity),
+        alias,
         {
-            "entity": name,
-            "alias": await _normalized(conn, _name_rules(entity), alias),
             "canonical": None,
+            "canonical_text": None,
             "negative": True,
             "reason": _reason(reason),
             "created_by": by,
-            "created_at": _now(),
         },
-        index_elements=["entity", "alias"],
-        update_columns=["canonical", "negative", "reason", "created_by", "created_at"],
     )
 
 
 async def remove_alias(conn: "Connection", name: str, alias: str) -> bool:
+    """Remove the alias of entity ``name`` written ``alias``. A row stored before aliases kept
+    their own text is named by its stored text, the name its refusal gives it."""
     result = await conn.execute_core(
         delete(entity_aliases).where(
-            (entity_aliases.c.entity == name) & (entity_aliases.c.alias == alias)
+            (entity_aliases.c.entity == name)
+            & (
+                (entity_aliases.c.alias_text == alias)
+                | (entity_aliases.c.alias_text.is_(None) & (entity_aliases.c.alias == alias))
+            )
         )
     )
     return (result.rowcount or 0) > 0
 
 
+def _without_text_refused(name: str, rows: list[Any]) -> None:
+    """REQ-2281 (amended 2026-12-04): a row stored before aliases kept their own text has nothing
+    to fold; it is refused by name, never matched by a fold of a fold."""
+    stale = sorted(r.alias for r in rows if r.alias_text is None)
+    if stale:
+        raise EntityRefused(
+            f"Entity {name!r} has aliases stored before aliases kept their own text: "
+            f"{', '.join(repr(a) for a in stale)}; remove them and add them again, or reset the store",
+            "entity.alias_without_text",
+            entity=name,
+            aliases=", ".join(stale),
+        )
+
+
 async def aliases(conn: "Connection", name: str) -> list[dict]:
+    """Entity ``name``'s aliases and negative aliases as written."""
     rows = (
         await conn.execute_core(
             select(entity_aliases)
             .where(entity_aliases.c.entity == name)
-            .order_by(entity_aliases.c.alias)
+            .order_by(entity_aliases.c.alias_text)
         )
     ).fetchall()
-    return [dict(r._mapping) for r in rows]
+    _without_text_refused(name, rows)
+    return [
+        {
+            **{k: v for k, v in r._mapping.items() if k not in ("alias_text", "canonical_text")},
+            "alias": r.alias_text,
+            "canonical": r.canonical_text,
+        }
+        for r in rows
+    ]
+
+
+def folded_aliases(name: str, rows: list[Any]) -> tuple[dict[str, str], frozenset[str]]:
+    """Entity ``name``'s aliases (fold -> canonical fold) and negative aliases (folds), from rows
+    carrying ``alias_text``, ``negative``, ``alias_fold`` and ``canonical_fold``.
+
+    Two aliases written apart that the current rules fold together are one alias: they agree, or
+    the entity is refused naming both."""
+    _without_text_refused(name, rows)
+    held: dict[str, tuple[str | None, str]] = {}
+    for r in rows:
+        if r.alias_fold is None or (not r.negative and r.canonical_fold is None):
+            raise EntityRefused(
+                f"Alias {r.alias_text!r} of entity {name!r} folds to nothing under its name rules",
+                "entity.empty_value",
+                entity=name,
+                alias=r.alias_text,
+            )
+        meaning = None if r.negative else r.canonical_fold
+        if r.alias_fold in held and held[r.alias_fold][0] != meaning:
+            raise EntityRefused(
+                f"Aliases {held[r.alias_fold][1]!r} and {r.alias_text!r} of entity {name!r} fold "
+                f"together under its name rules but mean different things; remove one",
+                "entity.aliases_fold_together",
+                entity=name,
+                alias=r.alias_text,
+                other=held[r.alias_fold][1],
+            )
+        held[r.alias_fold] = (meaning, r.alias_text)
+    return (
+        {fold: meaning for fold, (meaning, _) in held.items() if meaning is not None},
+        frozenset(fold for fold, (meaning, _) in held.items() if meaning is None),
+    )
+
+
+async def _aliases_for_build(
+    conn: "Connection", name: str, rules: list[str]
+) -> tuple[dict[str, str], frozenset[str]]:
+    """Entity ``name``'s aliases folded by its current name ``rules`` (REQ-2281, amended
+    2026-12-04, AN ALIAS KEEPS ITS OWN TEXT)."""
+    rows = (
+        await conn.execute_core(
+            select(
+                entity_aliases.c.alias,
+                entity_aliases.c.alias_text,
+                entity_aliases.c.negative,
+                _fold("alias_text", rules).label("alias_fold"),
+                _fold("canonical_text", rules).label("canonical_fold"),
+            )
+            .where(entity_aliases.c.entity == name)
+            .order_by(entity_aliases.c.alias_text)
+        )
+    ).fetchall()
+    return folded_aliases(name, rows)
 
 
 def _reason(reason: str | None) -> str:
@@ -540,16 +933,17 @@ async def canonical_refs(conn: "Connection", canonical: list[dict]) -> tuple[str
 async def entity_for_build(conn: "Connection", name: str) -> Entity:
     """Entity ``name`` as a build reads it."""
     entity = await _require(conn, name)
-    listed = await aliases(conn, name)
+    rules = _name_rules(entity)
+    folded, negative = await _aliases_for_build(conn, name, rules)
     normalization = entity["normalization"]
     return Entity(
         name=name,
-        name_rules=tuple(_name_rules(entity)),
+        name_rules=tuple(rules),
         identifier_rules={
             kind: tuple(rules) for kind, rules in (normalization.get("identifier") or {}).items()
         },
-        aliases={a["alias"]: a["canonical"] for a in listed if not a["negative"]},
-        negative_aliases=frozenset(a["alias"] for a in listed if a["negative"]),
+        aliases=folded,
+        negative_aliases=negative,
         disclosure=entity["disclosure"],
         survivorship=entity["survivorship"],
         fuzzy_threshold=entity["fuzzy_threshold"],
@@ -559,4 +953,5 @@ async def entity_for_build(conn: "Connection", name: str) -> Entity:
         block_size_limit=int(entity["block_size_limit"]),
         canonical=await canonical_refs(conn, entity["canonical"]),
         closed=bool(entity["closed"]),
+        kind=entity["kind"],
     )

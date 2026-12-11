@@ -32,13 +32,23 @@ Une clé étrangère fonctionne de la même manière. Chaque colonne du côté m
 
 Provisa place les références de clés par dérivation seule, chaque fois qu'une table se synchronise, qu'une relation change ou que la classe d'une table change. Vous ne pouvez pas déplacer une colonne de clé à la main, et le refus nomme la colonne, sa table et sa classe. Ancrez une table sur un autre terme et ses clés suivent aussitôt.
 
+### Colonnes d'identifiant qu'une classe revendique {: #identifier-columns-a-class-claims }
+
+Une colonne portant l'étiquette d'identifiant désigne une instance sans être une clé déclarée. `pets.name` en est une : le nom d'un animal identifie un animal, même si deux animaux peuvent le partager. Lorsqu'une colonne étiquetée n'est ni une clé ni une clé étrangère, n'importe quelle classe peut la revendiquer, depuis n'importe quelle table.
+
+L'endroit où elle atterrit détermine ce qu'elle est. Dans l'une des propres tables de la classe, la colonne revendiquée est un identifiant de la classe. Dans toute autre table, c'est une réf. vers la classe : `visits.pet_name`, revendiquée par `pet`, indique de quel animal une visite parle. Le formulaire de modification libelle chacune **Identifiant** ou **Réf. d'identifiant**.
+
+Pour en revendiquer une, ouvrez la classe dans le formulaire de modification et choisissez-la sous **Revendiquer des colonnes d'identifiant**, qui ne propose que les colonnes étiquetées comme identifiant. **Déplacer vers un terme** à côté d'une colonne d'identifiant ne propose que des classes. Déplacer sur une classe une colonne de valeur non étiquetée est refusé, avec le nom de la classe et de ses tables.
+
+Retirez l'étiquette d'identifiant et la colonne quitte la classe. Une propriété peut alors la porter.
+
 ### La même entité dans plusieurs tables {: #the-same-entity-in-several-tables }
 
-Les instances de tables différentes sont distinctes jusqu'à ce que vous disiez le contraire. Quand `customers` et `crm_contacts` décrivent tous deux un même client, marquez la relation qui les joint comme **même entité**. Elle doit joindre deux tables que la même classe ancre, en un-à-un, sur une clé de chacune : la clé primaire ou une contrainte d'unicité déclarée.
+Les instances de tables différentes sont distinctes par défaut. Provisa dérive automatiquement la même entité pour toute relation qui est un-à-un, directe, de type identité, ancrée sur la même classe à ses deux extrémités et jointe sur une clé de chaque table. Vous confirmez le type ; le fait de même entité en découle.
 
-Tant qu'une relation de même entité existe sur une table, sa classe ne peut être ni retirée ni remplacée. Retirez d'abord la marque de la relation.
+Le détail des Relations affiche la même entité comme une propriété dérivée en lecture seule. Quand une relation un-à-un ne remplit pas les conditions, il nomme la condition non satisfaite : une classe différente à une extrémité, ou un type autre qu'identité.
 
-Une classe ancrée dans plusieurs tables que les relations de même entité ne joignent pas toutes est signalée sous **À examiner** comme *tables non reliées*.
+Une classe ancrée dans plusieurs tables que les relations de même entité ne relient pas toutes est signalée sous **À examiner** comme *tables non reliées*.
 
 ### Entités fermées et sources canoniques {: #closed-entities-and-canonical-sources }
 
@@ -52,13 +62,60 @@ Un ancrage prend un rôle : nom, identifiant, substitut ou attribut. Un ancrage 
 
 Une colonne qui est une clé étrangère vers la propre ligne du hub de l'entité ne prend aucun rôle. La page de l'entité la liste comme référence, par la relation qui porte la clé.
 
-### Relations d'identité et d'association {: #identity-and-association-relationships }
+### Colonnes d'alias {: #alias-columns }
 
-Une relation entre deux tables a un type. **Identité** signifie que la colonne source nomme la même chose que la colonne cible. **Association** signifie que la relation relie deux choses différentes. Provisa suggère un type pour chaque relation, et la suggestion reste non confirmée tant que vous n'en choisissez pas un. Le choix la confirme, et un enregistrement sans choix conserve la suggestion.
+Un ancrage d'alias contient d'autres noms du nom présent sur la même ligne. Chaque alias est normalisé par les règles de nom de l'entité et mis en correspondance comme un nom.
 
-### Types de relation entre entités {: #relationship-types-between-entities }
+- Une colonne de tableaux de texte est lue comme une liste : chaque élément est un alias.
+- Une colonne de texte accepte un séparateur facultatif. Chaque valeur est découpée sur ce texte exact, chaque morceau est rogné et les morceaux vides sont ignorés. Sans séparateur, chaque valeur est un alias.
 
-Un type de relation d'entité nomme la façon dont deux entités sont liées. Son nom est un type de relation Cypher : une locution verbale en majuscules avec des tirets bas, lue de l'entité d'origine vers l'entité cible, comme `PARENT_OF` ou `EMPLOYS`. Son inverse nomme la même relation lue de l'entité cible vers l'entité d'origine, comme `CHILD_OF` ou `EMPLOYED_BY`. Une requête Cypher correspond à l'un ou l'autre nom.
+### Paramètres d'entité {: #entity-settings }
+
+Une entité n'est pas un objet distinct. C'est un terme de classe marqué comme entité.
+
+Les paramètres d'entité du terme contiennent le type de l'entité, les rôles d'ancrage, la source de référence, les alias et alias négatifs, les règles de normalisation, les seuils et l'option fermée. Ils sont stockés et versionnés avec le terme, exportés avec lui et l'accompagnent dans les branches d'environnement et les paquets de démonstration. Dans `config.yaml`, ils se trouvent sous la clé `entity:` du terme. Retirer ou supprimer un terme emporte ses paramètres d'entité.
+
+#### Entités résolues et à clé {: #resolved-and-keyed-entities }
+
+Un terme devient une entité dès qu'il a au moins un ancrage de nom ou d'identifiant. C'est une entité **résolue** : Provisa apparie les enregistrements entre sources sur ces valeurs, une ligne du hub par chose distincte du monde réel.
+
+Une entité **à clé** n'a pas d'identifiant. L'intendant désigne une source comme source de référence ; sa clé primaire devient l'identité de l'entité, une ligne du hub par ligne de la source de référence, sans étape d'appariement entre sources. Une autre source ne rejoint une entité à clé que par une relation vers la table de référence ou par un nom qui correspond à l'une de ses lignes. Les entités à clé reçoivent des arêtes d'entité à partir des arêtes de terme comme toute entité résolue.
+
+Santé du contexte compte les entités à clé à part et ne les signale jamais comme non résolues ni suspectes.
+
+### Types de relation {: #relationship-kinds }
+
+Chaque relation enregistrée a un type. Provisa en suggère un à partir de la cardinalité de la relation. Un intendant le confirme ou le modifie avec le même droit que la relation elle-même.
+
+| Type | Ce qu'il indique | Inférence |
+| --- | --- | --- |
+| **Identité** | La colonne qui référence nomme la même chose que la colonne référencée. Une table de correspondance, une association d'égalité, ou une clé étrangère où la ligne qui référence _est_ cette entité. | Équivalence : symétrique et transitive. Une chaîne de relations d'identité nomme une seule chose. La planification des requêtes et le langage naturel traitent la jointure comme un seul sujet. |
+| **Référence** | Plusieurs-à-un sur la clé de la table référencée ; la ligne référencée décrit une valeur de la ligne qui référence. Une table de codes de statut, une table de référence des pays. | Les colonnes de la ligne référencée deviennent des attributs de l'entité qui référence ; la jointure ne multiplie jamais les lignes. |
+| **Hiérarchique** | Le côté un est le parent et le côté plusieurs est l'enfant, quel que soit le sens dans lequel la clé étrangère est déclarée. Les hiérarchies plusieurs-à-plusieurs s'appuient sur une table de jonction. Toute hiérarchie est transitive et acyclique ; les hiérarchies plusieurs-à-un ont en outre un seul parent. | Ancêtres et descendants à toute profondeur. Une relation un-à-un ne peut pas être hiérarchique et est refusée nommément. |
+| **Associée** | Deux choses différentes, sans implication structurelle au-delà de l'arête. | Rien au-delà de la jointure elle-même. |
+
+La cardinalité indique à Provisa quel type suggérer. Une colonne qui référence en un-à-un propose identité : les lignes décrivent la même chose à deux endroits. Une colonne plusieurs-à-un, une auto-jointure et toute proposition de jonction ou de dimension partagée suggèrent associée ou hiérarchique. La découverte propose toujours un type ; chaque relation existante sans type reçoit son type suggéré au démarrage, non confirmé.
+
+Les vérifications de type s'exécutent à l'ouverture de Santé du contexte et selon une planification. Elles recherchent les relations dont le type contredit les données : une clé de référence qui se répète ou qui manque, une hiérarchie avec des cycles ou un enfant à deux parents dans une hiérarchie plusieurs-à-un, et des relations de table de même nom qui divergent sur le type. Chaque constat nomme la relation.
+
+#### Arêtes de terme proposées à partir des types de relation {: #term-edges-proposed-from-relationship-kinds }
+
+Une relation de table entre deux tables ancrées propose une arête de glossaire entre leurs termes. Le type décide du type d'arête :
+
+| Type | Arête proposée |
+| --- | --- |
+| Hiérarchique | `PART_OF` : le terme du côté un est le tout |
+| Associée | `RELATED_TO` |
+| Référence | `VALID_VALUE_OF` |
+| Identité | Aucune : elle se résout en un seul sujet |
+
+Quel que soit le nombre de relations de table qui expriment la même paire, les deux termes partagent une seule arête d'un type donné. Un intendant confirme ou rejette la proposition dans la liste des arêtes du terme ; la confirmation enregistre qui a décidé et quand. Un intendant ne choisit jamais un type d'arête de terme pour une relation de table individuelle : c'est le type de relation qui le fait.
+
+#### Carte des entités {: #entity-map }
+
+La page Entités s'ouvre sur une carte des termes marqués comme entités, reliés par les arêtes `PART_OF` et `RELATED_TO` qui les joignent. Chaque arête affiche son alias quand il est défini. Déplier une entité permet de descendre dans ses termes ancrés, puis dans leurs colonnes et leurs tables.
+
+La carte est le schéma des entités. Les enregistrements d'entité s'ouvrent depuis le panneau d'une ligne du hub ou depuis une requête Cypher sous l'étiquette `Entity`.
 
 ## Comment les termes sont dérivés {: #how-terms-are-derived }
 
@@ -212,6 +269,14 @@ Les relations sont orientées. L'UI montre à la fois les arêtes sortantes (ce 
 
 Les arêtes résident dans une table associative déclarée comme relation de jonction. Sa colonne de type de relation est le discriminant, si bien que chaque type ci-dessus est un type de relation Cypher distinct entre deux nœuds de terme. Rien de tout cela n'est propre à l'ontologie : elle est déclarée comme vous déclareriez une jonction sur vos propres tables, et le même code la lit.
 
+### Alias d'arête de terme {: #term-edge-alias }
+
+Une arête de terme peut porter un alias facultatif : un nom selon la convention Cypher, lu de son terme d'origine vers son terme cible. Par exemple, une arête `RELATED_TO` de `company` vers `person` peut porter l'alias `EMPLOYS`. Les arêtes d'entité entre les lignes du hub de ces deux termes sont alors servies sous `EMPLOYS` plutôt que `RELATED_TO`.
+
+Le sens et l'inférence viennent du seul type de l'arête. `PART_OF` est hiérarchique, que son alias dise `SUBSIDIARY_OF` ou autre chose. L'alias est un nom présenté aux auteurs de requêtes ; il ne change rien à la façon dont Provisa parcourt le graphe.
+
+Un intendant ajoute un alias depuis le formulaire de modification du terme. La carte des entités affiche chaque arête par son alias quand il est défini.
+
 ## Construire un glossaire qui ancre {: #building-a-glossary-that-grounds }
 
 Un terme n'aide un agent que s'il est ancré, c'est-à-dire si un chemin de relations mène de lui à une colonne ou à une table. Les agents ne voient que les termes situés sur de tels chemins, comme le décrit [Ce que voit un agent](#what-an-agent-sees). Un terme ancré vous dit où vivent ses données. Un terme non ancré nomme une idée et vous laisse trouver les données vous-même.
@@ -298,6 +363,8 @@ Le rapport **Ontology quality** mesure le glossaire à partir du modèle, par do
 
 Chaque ligne renvoie à son terme, et chaque ligne d'espace réservé aux liens Lié à de ce terme, pour examen. Comme tout rapport, il se lit par le pipeline gouverné sous votre rôle, et vous pouvez l'exporter.
 
+La dérive s'affiche sous le rapport et est calculée à partir de l'historique des versions du modèle plutôt que lue depuis une vue, de sorte qu'elle n'est pas exportée avec les lignes du rapport. La période précédente est le dernier mois calendaire complet : la base de comparaison est le dernier commit de la branche de l'environnement au plus tard le premier du mois dernier (UTC), comparé au modèle actuel. Un terme présent à la base de comparaison qui est passé entre ancré, ancré avec son chemin en attente d'approbation, et non ancré apparaît comme perdu ou gagné, et un terme qui n'existait pas alors apparaît comme nouveau. Les termes sont appariés par nom, de sorte qu'un renommage apparaît comme un terme perdu et un terme nouveau. Si la branche n'a aucun commit aussi ancien, la dérive s'affiche comme sans historique, et non comme zéro. Seuls les termes que vous pouvez lire sont listés, et un terme supprimé depuis n'est listé que si votre accès n'a aucune limite de domaine.
+
 ## Concepts {: #concepts }
 
 Un concept n'a ni colonnes ni tables propres. Utilisez-en un pour une idée métier qui couvre plusieurs termes concrets, puis reliez-le aux termes qui contiennent des données. `revenue`, par exemple, pourrait être un concept, avec des arêtes `PART_OF` depuis `order amount`, `adjustment amount` et `refund amount`.
@@ -357,13 +424,13 @@ Les arêtes de relation ne sont publiées que si les deux termes d'extrémité l
 
 ### Exclure un terme de l'export {: #excluding-a-term-from-export }
 
-Certaines colonnes portent de la plomberie, comme des identifiants de lot ETL, des versions de ligne et des horodatages d'ingestion. Un terme dérivé d'une telle colonne peut avoir une définition exacte sans être pour autant du vocabulaire métier. Le contrôle **Exclure de l'export de métadonnées** retient le terme, ainsi que toute arête de relation qui aboutit sur lui, des catalogues vers lesquels Provisa publie. Les colonnes elles-mêmes s'exportent toujours comme actifs.
+Certaines colonnes portent de l'intendance du pipeline, comme des identifiants de lot ETL, des versions de ligne et des horodatages d'ingestion. Un terme dérivé d'une telle colonne peut avoir une définition exacte sans être pour autant du vocabulaire métier. Le contrôle **Exclure de l'export de métadonnées** retient le terme, ainsi que toute arête de relation qui aboutit sur lui, des catalogues vers lesquels Provisa publie. Les colonnes elles-mêmes s'exportent toujours comme actifs.
 
 Ce qui compte, c'est si le métier emploie le mot. Un identifiant de lot ETL a un sens clair qui a sa place dans l'ontologie pour les ingénieurs, mais pas dans un catalogue métier à côté de `customer` et `revenue`.
 
 ## Travailler avec l'ontologie {: #working-with-the-ontology }
 
-Ouvrez **Ontologie** dans la barre de navigation. Le panneau de gauche liste chaque terme avec son rôle, son statut sauf s'il est approuvé, et sa puce d'ancrage. Les filtres **Statut** et **Ancrage** restreignent la liste selon chacun, la case **Obsolète** affiche ou masque les termes obsolètes, **À examiner** la restreint aux termes ayant des constats, et **Lié à** la restreint aux termes ayant un lien Lié à. Cliquez sur un terme pour ouvrir son panneau.
+Ouvrez **Contexte** dans la barre de navigation, puis **Ontologie**. Le panneau de gauche liste chaque terme avec son rôle, son statut sauf s'il est approuvé, et sa puce d'ancrage. Les filtres **Statut** et **Ancrage** restreignent la liste selon chacun, la case **Obsolète** affiche ou masque les termes obsolètes, **À examiner** la restreint aux termes ayant des constats, et **Lié à** la restreint aux termes ayant un lien Lié à. Cliquez sur un terme pour ouvrir son panneau.
 
 Le panneau montre côte à côte le rôle, le statut et l'ancrage du terme, et pour une propriété sa marque PII avec le nombre de colonnes qu'elle couvre. Un terme ⏚ atténué nomme les brouillons dont l'approbation l'ancrerait. Un terme obsolète ou retiré montre qui a changé son statut et pourquoi. Un terme ayant des constats s'ouvre sur une section **À examiner** : cliquez sur un constat pour voir ce qui a été trouvé et l'action qui le corrige.
 
@@ -377,9 +444,9 @@ Approuver, retirer et lier un terme changent chacun ce qui atteint les données.
 
 **Modifier** ouvre le terme entier dans un seul formulaire. Enregistrer applique toutes les modifications ensemble.
 
-- **Renommez** le terme pour changer sa formulation sans déplacer ses colonnes.
-- **Ajoutez une définition** en la saisissant, ou cliquez sur le bouton de brouillon IA pour générer un point de départ à partir du nom du terme, de ses colonnes et de ses relations. Le brouillon n'est enregistré que lorsque vous enregistrez le formulaire.
-- **Revendiquez des colonnes** pour déplacer des colonnes d'autres termes vers celui-ci, ou choisissez **Déplacer vers un terme** à côté de l'une de ses propres colonnes. Chaque colonne appartient à un terme. Les colonnes de clé suivent leur classe et ne peuvent pas être déplacées.
+- **Renommez** le terme pour changer sa formulation sans déplacer ses colonnes. Le nom d'un terme doit être unique dans chacun de ses domaines ; créer ou renommer un terme n'est refusé que si un autre terme du même nom appartient déjà à l'un de ses domaines. Deux termes peuvent porter le même nom quand ils appartiennent à des domaines différents.
+- **Ajoutez une définition** en la saisissant, ou cliquez sur le bouton de brouillon IA pour générer un point de départ. L'assistant reçoit la description et le type de chaque colonne liée, le nom et la description de sa table, et quelques valeurs d'exemple lues en votre nom par le chemin gouverné (masques et expurgation appliqués, aucune pour une colonne sensible). Il reçoit aussi les définitions des termes liés qui en ont une. Le brouillon définit le concept métier, et non la colonne, et il n'est enregistré que lorsque vous enregistrez le formulaire. Lorsque la table d'une colonne liée ne peut pas être lue pour les exemples (sa source est injoignable, ou votre rôle ne peut pas la lire), l'assistant rédige sans les exemples de cette table et nomme les tables qui n'en ont fourni aucun.
+- **Revendiquez des colonnes** pour déplacer des colonnes d'autres termes vers celui-ci, ou choisissez **Déplacer vers un terme** à côté de l'une de ses propres colonnes. Chaque colonne appartient à un terme. Les colonnes de clé suivent leur classe et ne peuvent pas être déplacées. Une classe revendique plutôt les colonnes étiquetées comme identifiant, sous **Revendiquer des colonnes d'identifiant**, comme le décrit [Colonnes d'identifiant qu'une classe revendique](#identifier-columns-a-class-claims).
 - **Ancrez des tables** sur une classe, ou retirez-les.
 - **Marquez les PII** sur une propriété.
 - **Ajoutez une relation**, en choisissant son type. Changez le type d'une arête existante sur place au lieu de la supprimer et de la rajouter.
@@ -387,9 +454,39 @@ Approuver, retirer et lier un terme changent chacun ce qui atteint les données.
 
 À côté de Modifier, le panneau propose les actions de statut que le terme permet : **Approuver** un brouillon défini, **Marquer obsolète** un terme approuvé, **Retirer** tout terme en service, et **Restaurer** un terme obsolète ou retiré.
 
-Depuis le menu ✨, **Définitions** remplit chaque définition vide en une passe et n'écrase jamais le texte d'une personne. **Relations** ajoute des arêtes typées sur toute la liste des termes ; les propositions qui nomment des termes inconnus, deux fois le même terme ou un type non reconnu sont écartées. Chaque Lié à qu'il ajoute est listé pour examen, comme le décrit [Comment l'assistant de relations choisit](#how-the-relationship-assistant-chooses).
+Depuis le menu ✨, **Définitions** remplit chaque définition vide en une passe et n'écrase jamais le texte d'une personne. **Relations** ajoute des arêtes typées sur toute la liste des termes ; les propositions qui nomment des termes inconnus, deux fois le même terme ou un type non reconnu sont écartées. Chaque Lié à qu'il ajoute est listé pour examen, comme le décrit [Comment l'assistant de relations choisit](#how-the-relationship-assistant-chooses). Les deux assistants travaillent dans les domaines actuellement sélectionnés dans le filtre de domaine : ce qu'ils lisent, proposent et écrivent est limité à ces domaines.
 
-Le bandeau **Brouillon** sur un terme vous dit s'il lui faut encore une définition (donnez un alias à la colonne ou ajoutez-en une) ou seulement votre approbation. Un bandeau distinct indique quand un terme n'atteint aucune donnée : reliez-le à un terme qui a des données.
+Le bandeau **Brouillon** sur un terme vous dit s'il lui faut encore une définition (donnez un alias à la colonne ou ajoutez-en une) ou seulement votre approbation. Un bandeau distinct indique quand un terme n'atteint aucune donnée. Reliez-le à un terme qui a des données.
+
+### Trouver des termes dans des documents et des tables {: #finding-terms-in-documents-and-tables }
+
+**Find terms**, dans le menu ✨, propose de nouveaux termes à partir d'une source dans laquelle votre organisation écrit déjà ses définitions. Chaque proposition arrive dans une file d'examen sous forme de brouillon, avec les passages dont elle provient. Rien ne rejoint l'ontologie tant que vous ne l'avez pas acceptée. Vous avez besoin du droit de curer le glossaire.
+
+Choisissez d'où viennent les termes, puis les domaines dans lesquels vous travaillez. Les nouveaux termes sont placés dans ces domaines.
+
+| Source | Ce qui est lu | Modèle d'IA |
+| --- | --- | --- |
+| **Un document**, de la bibliothèque de référence | Un document déjà dans la bibliothèque | Oui |
+| **Un document**, comme nouveau fichier | PDF, Word (`.docx`), Markdown, HTML, texte brut ou XML eCFR. Il rejoint la bibliothèque de référence comme proposé | Oui |
+| **Un document**, comme URL | Une page ou un fichier servi en `http` ou `https`, récupéré une fois. Il rejoint la bibliothèque de référence comme proposé | Oui |
+| **Une table**, Termes et définitions | Une ligne par terme : une colonne de terme et une colonne de définition | Non |
+| **Une table**, Texte à lire | Un passage par ligne : une colonne d'ID et une colonne de texte | Oui |
+
+**Documents.** Le modèle d'IA lit les passages du document pour y trouver les concepts qu'il définit et utilise, comme des concepts métier, des rôles, des politiques et des réglementations. Il ne propose jamais une personne ou une entreprise nommée. Les variantes d'un même concept deviennent des synonymes d'un seul candidat. La définition d'un candidat porte le badge **Defined in the document** quand un passage la définit explicitement, ou **Synthesized** quand elle est tirée de plusieurs passages. Une réglementation publiée sur eCFR peut être lue directement depuis son API XML, citée par section et par chaque terme défini :
+
+```text
+https://www.ecfr.gov/api/versioner/v1/full/2026-10-15/title-31.xml?part=1010&section=1010.311
+```
+
+**Une table de termes et de définitions.** Utilisez-la pour un dictionnaire de données, un glossaire métier tenu sous forme de lignes, ou toute table enregistrée qui associe déjà un terme à sa définition. Choisissez son domaine, la table, la colonne de terme et la colonne de définition. Aucun modèle n'est sollicité : il n'est donc pas nécessaire d'en définir un, et rien n'est décompté du budget d'IA de votre rôle. Chaque ligne est proposée comme un terme dont la définition porte le badge **Defined in the table**. Les lignes qui nomment le même terme deviennent un seul candidat : la définition de la première ligne est sa définition, et les autres sont conservées comme passages de soutien. L'analyse se termine dès que vous la lancez.
+
+**Une table de texte.** Utilisez-la pour une documentation tenue sous forme de lignes, comme un texte de politique ou des articles de base de connaissances. Choisissez le domaine, la table, une colonne d'ID et une colonne de texte. Le modèle lit chaque ligne comme un passage, et chaque proposition cite les lignes dont elle provient par leur ID. Laissez de côté le texte transactionnel, comme les tickets de support. Il définit rarement un terme.
+
+Dans les deux cas, une table est lue comme votre rôle d'action la lit : ses règles de lignes et ses masques s'appliquent, et aucun texte que vous ne pouvez pas lire n'atteint le modèle. L'analyse d'une table n'ajoute rien à la bibliothèque de référence. Si une limite de lignes écourte la lecture, l'analyse est refusée et nomme la limite, car l'analyse d'une partie d'une table omettrait des lignes sans le dire.
+
+**Le modèle et son budget.** Une analyse qui lit du texte utilise le modèle d'IA que votre organisation a choisi pour **Find terms** sous **Admin → AI Models**. Tant qu'aucun n'est choisi, l'analyse est refusée et le message indique où le définir. Une analyse de texte est décomptée du budget d'IA de votre rôle, et une table dont les lignes ne tiendraient pas dans le budget est refusée avant le début de l'analyse. Une analyse en cours affiche son modèle et sa progression, et **Cancel scan** l'arrête.
+
+**Examen.** La file d'examen de chaque analyse liste chaque candidat comme un nouveau terme, un doublon d'un terme existant, ou un autre nom pour un terme existant. **Accept** ajoute un nouveau terme, **Merge** fond un candidat dans le terme auquel il correspond, et **Reject** l'écarte. **Accept selected** en décide plusieurs à la fois, comme chacun le propose. **Propose relationships** exécute ensuite l'assistant de relations sur l'ontologie, y compris les termes que vous venez d'accepter. **Scan again** relit le document ou la table. Les décisions antérieures restent valables, et la nouvelle analyse n'affiche que ce que l'ontologie ne contient pas encore et ce qui correspond à ses termes.
 
 ## Interroger l'ontologie {: #querying-the-ontology }
 
@@ -399,7 +496,7 @@ L'ontologie est un schéma que vous pouvez interroger, nommé `ontology`, à cô
 |---|---|
 | `_terms` | Terme, avec son statut, son ancrage, sa définition et s'il est une classe, une propriété ou les deux |
 | `_term_refs` | Liaison d'une propriété à une colonne, avec la table et le domaine de la colonne |
-| `_term_edges` | Relation entre deux termes |
+| `_term_edges` | Relation entre deux termes, avec son alias quand il est défini |
 | `_domains` | Domaine auquel appartient un terme |
 | `_experts` | Expert ou auteur assigné à un terme |
 | `_axioms` | Énoncé de l'ontologie en RDFS, OWL et SKOS |
@@ -448,6 +545,16 @@ Une propriété fonctionne de la même façon : `?x ?p ?v . ?p rdfs:subPropertyO
 
 Les mêmes énoncés sont des lignes de `ontology._axioms` en SQL, et les paires de type, fermées sur toute profondeur, sont des lignes de `ontology._closure`. GraphQL, Cypher et les autres langages de requête ne proposent pas ces deux tables.
 
+### Filtre de domaine et caractères génériques {: #domain-filter-and-wildcards }
+
+Le filtre de domaine, dans la barre supérieure de chaque surface de requête, sélectionne les domaines dans lesquels une session travaille. Il a deux effets distincts selon la façon dont vous faites référence aux objets.
+
+Un caractère générique (un motif de nœud ou de relation Cypher sans étiquette ni type, un chemin de longueur variable (`[*]` ou `[*1..n]`), un triplet SPARQL avec un prédicat ou une classe non liés, une recherche, ou une liste de schéma ou de catalogue) n'atteint que les objets des domaines sélectionnés (domaines système compris). Ce que votre rôle peut lire dans d'autres domaines reste hors de portée.
+
+Une référence explicite (une étiquette, un type de relation, une table, une colonne, une classe ou un prédicat nommés) atteint tout ce que votre rôle peut lire, quels que soient les domaines sélectionnés. Le filtre n'élargit jamais l'accès ; il restreint seulement ce qu'atteignent les caractères génériques.
+
+Une requête générée par le produit ne contient aucun caractère générique. Quand vous ouvrez une vue comme requête, ou quand Polly ou la surface en langage naturel en écrit une, chaque étiquette, type de relation, table et prédicat est développé à partir de la vue ou du filtre au moment de la génération. La requête renvoie le même résultat pour toute personne dont le rôle peut lire ces noms, quel que soit son filtre de domaine.
+
 ## Voir aussi {: #see-also }
 
 - [Export de métadonnées](metadata-export.md) explique comment les termes et les relations sont publiés vers des catalogues de données externes.
@@ -467,7 +574,7 @@ Cinq vues exposent le contenu du glossaire :
 | --- | --- |
 | `_terms` | Chaque terme : son nom, son rôle (classe, propriété, concept), sa définition, son statut et son ancrage. |
 | `_term_refs` | Chaque liaison terme-colonne : le nom du terme, la source, la table et la colonne. |
-| `_term_edges` | Chaque arête de relation : terme source, type d'arête et terme cible. |
+| `_term_edges` | Chaque arête de relation : terme source, type d'arête, terme cible et alias quand il est défini. |
 | `_domains` | Appartenance aux domaines : le nom du terme et chaque domaine auquel il appartient. |
 | `_experts` | Affectations d'experts : le nom du terme, l'identifiant utilisateur et le rôle (`expert` ou `author`). |
 

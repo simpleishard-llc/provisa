@@ -56,6 +56,8 @@ from typing import TYPE_CHECKING, Any
 from provisa.federation.execution_auth import system_auth
 
 if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
     from provisa.federation.replica_state import ReplicaKey
 
 
@@ -221,14 +223,13 @@ class NoRows:
     columns: dict[str, list[tuple[str, str]]]
 
 
-def read_as_empty(sql: str, no_rows: NoRows) -> str:
-    """``sql`` with each replica of ``no_rows`` read as a relation of its columns and no rows: the
-    statement stays the statement, so its joins, aggregates and result columns are the engine's
-    answer over an empty table, on every surface."""
-    import sqlglot
+def read_as_empty(tree: exp.Expr, no_rows: NoRows) -> exp.Expr:
+    """The physical statement ``tree`` with each replica of ``no_rows`` read as a relation of its
+    columns and no rows, changed in place and answered: the statement stays the statement, so its
+    joins, aggregates and result columns are the engine's answer over an empty table, on every
+    surface."""
     import sqlglot.expressions as exp
 
-    tree = sqlglot.parse_one(sql, read=no_rows.dialect)
     for node in list(tree.find_all(exp.Table)):
         columns = no_rows.columns.get(node.name)
         if columns is None:
@@ -244,7 +245,7 @@ def read_as_empty(sql: str, no_rows: NoRows) -> str:
             )
         ).where(exp.false())
         node.replace(empty.subquery(exp.to_identifier(node.alias_or_name, quoted=True)))
-    return tree.sql(dialect=no_rows.dialect)
+    return tree
 
 
 def put_on_plan(plan: Any, residency: Residency) -> None:
@@ -255,7 +256,17 @@ def put_on_plan(plan: Any, residency: Residency) -> None:
     plan.replicas_read = residency.replicas_read
     plan.answered_in = residency.answered_in
     if residency.no_rows is not None:
-        plan.physical_sql = read_as_empty(plan.physical_sql, residency.no_rows)
+        # REQ-913: the plan's physical tree is the one its statement is written from at execute
+        # time; it is kept with the governed statement, so it is read as empty on a copy.
+        from provisa.transpiler.transpile import written
+
+        tree = read_as_empty(plan.physical_tree.copy(), residency.no_rows)
+        text = written(tree.copy(), residency.no_rows.dialect)
+        if plan.engine_explain is not None:
+            from provisa.executor.explain import wrap_explain
+
+            text = wrap_explain(text, residency.no_rows.dialect, analyze=plan.engine_explain)
+        plan.physical_tree, plan.physical_sql = tree, text
         plan.no_rows_yet = True
 
 
@@ -272,25 +283,94 @@ class ReplicaAgeUnknown(RuntimeError):
 
 
 async def require_home_replica(state: Any, table: Any, home: str) -> Any:
-    """Refuse a read of ``table``, kept in region ``home``, unless its replica there is built
-    (REQ-1922): such a table is read only from that replica, never live. Whether it is built is
-    the home region's record, read from its state store; a store that cannot be reached refuses
-    the read the same way (``query.home_region_unavailable``)."""
+    """The record of the replica this calling region reads of ``table``, kept in region ``home``,
+    once it is built there (REQ-1921, REQ-1922). Each calling region reads a replica of its own,
+    recorded in the home region's state store; a read that finds it missing, retired or failed
+    requests its build there -- the home region's coordinator alone builds it -- and waits for it
+    as any replicated read waits for its build: up to the table's own read wait, else the
+    request's deadline (``query.replica_building``); a build that failed and may not be asked
+    again yet refuses the read with its error (``query.replica_build_failed``). A built replica
+    is read as it stands while the home region keeps it fresh. Only a home store that cannot be
+    reached refuses the read naming the region (``query.home_region_unavailable``)."""
+    from provisa.core import process_region, request_deadline
+    from provisa.federation import replica_state
+
+    region = state.foreign_regions[home]  # bound with the org: a table names a selected region
+    # REQ-1921: the replica this calling region reads, its own in the home region's store.
+    key = replica_state.replica_key(
+        table.source_id,
+        table.schema_name,
+        table.table_name,
+        for_region=process_region.region(),
+    )
+    retry = replica_state.retry_policy()
+    record = await _ask_home(region, table, home, key, retry)
+    if _home_answers(record):
+        return record
+    own = None if table.read_wait is None else float(table.read_wait)
+    started = time.monotonic()
+    budget = request_deadline.remaining()
+    # REQ-2224: while the table's own limit bounds the wait, the wait is not the request's to time.
+    with request_deadline.clock_stopped(0.0 if own is None else own):
+        while True:
+            waited = time.monotonic() - started
+            if _wait_over(own, budget, waited):
+                # The build goes on in the home region.
+                raise replica_state.ReplicaBuilding(".".join(key), waited)
+            await asyncio.sleep(_BUILD_POLL_S)
+            record = await _ask_home(region, table, home, key, retry)
+            if _home_answers(record):
+                return record
+
+
+def _home_answers(record: Any) -> bool:
+    """Whether a calling region's replica in the home region answers a read: it is built, kept
+    (not retired) and its last build did not fail (REQ-1661: a failed build's leavings are never
+    read)."""
+    return (
+        record is not None
+        and record.exists
+        and record.retired_at is None
+        and record.last_error is None
+    )
+
+
+async def _ask_home(region: Any, table: Any, home: str, key: Any, retry: Any) -> Any:
+    """Read the calling region's replica record ``key`` in ``region``'s state store and, when it
+    does not answer a read and no build of it is requested or running, request one there (a
+    retired one is kept again first: a read declares it). Returns the record as it then stands.
+    Raises ``ReplicaBuildFailed`` for a failed build the retry policy holds back, and
+    ``HomeRegionUnavailable`` when the store cannot be reached."""
     from sqlalchemy.exc import SQLAlchemyError
 
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation import replica_state
 
-    region = state.foreign_regions[home]  # bound with the org: a table names a selected region
-    key = (table.source_id, table.schema_name, table.table_name)
     try:
         async with region.state_db.acquire() as conn:
             record = await replica_state.read(conn, key)
+            if not _home_answers(record) and not _build_coming(record):
+                if record is not None and record.retired_at is not None:
+                    await replica_state.unretire(conn, key)
+                await replica_state.request_build(conn, key, replica_state.REASON_READ, retry=retry)
+                record = await replica_state.read(conn, key)
+            if not _home_answers(record):
+                # REQ-2031: the read waits on this build; the home region's runner takes it first.
+                await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
     except (SQLAlchemyError, OSError) as exc:
         raise HomeRegionUnavailable(table.table_name, home, "cannot be reached") from exc
-    if record is None or not record.exists or record.retired_at is not None:
-        raise HomeRegionUnavailable(table.table_name, home, "is not built")
+    if record is not None and record.build_state == replica_state.FAILED:
+        raise replica_state.ReplicaBuildFailed(".".join(key), record.last_error)
     return record
+
+
+def _wait_over(own: float | None, budget: float | None, waited: float) -> bool:
+    """Whether a read's wait for a build is over: its table's own limit ``own`` when it has one,
+    else the request's ``budget``. The request answers with ReplicaBuilding before its own
+    deadline cuts it off with a timeout that says nothing about why."""
+    if own is not None:
+        return waited >= own
+    return budget is not None and waited + _BUILD_POLL_S + _ANSWER_RESERVE_S >= budget
 
 
 def require_preview_in_its_region(table_name: str, home: str | None) -> None:
@@ -314,6 +394,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
     build. A store that cannot be attached refuses the read like one that cannot be reached."""
     import asyncio
 
+    from provisa.core import process_region
     from provisa.core.region_stores import HomeRegionUnavailable
     from provisa.federation.backend import RegionStoreUnreachable
 
@@ -324,6 +405,7 @@ async def read_home_replica(state: Any, backend: Any, table: Any, home: str) -> 
         schema_name=table.schema_name,
         table_name=table.table_name,
         region=home,
+        for_region=process_region.region(),  # REQ-1921: this calling region's own replica
     )
     build = (record.definition_hash, repr(record.built_columns))
     try:
@@ -432,7 +514,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
     address this engine reads that region's views store by; None for a view built here."""
     from provisa.federation.replica_address import active_org_id, mv_schema
     from provisa.federation.replica_converge import builds_here
-    from provisa.federation.runtime import quoted_name
+    from provisa.federation.sql_nodes import select_all, table
 
     if builds_here(mv.region):
         return None
@@ -443,7 +525,7 @@ def home_view_read(state: Any, mv: Any) -> str | None:
         mv_schema(active_org_id(state), region=mv.region),
         mv.target_table,
     )
-    return f"SELECT * FROM {quoted_name(address)}"
+    return select_all(table(*address)).sql()
 
 
 async def ensure_resident(
@@ -793,6 +875,12 @@ async def ensure_resident(
                 own_wait[key] = float(t.read_wait)
             waiting.append((source, t, key))
     no_rows = NoRows(engine.dialect, empty) if empty else None
+    if waiting:
+        # REQ-2031: the builds this read waits on are taken ahead of builds nobody awaits.
+        async with db.acquire() as conn:
+            await replica_state.mark_awaited(
+                conn, [key for _s, _t, key in waiting], at=datetime.now(UTC)
+            )
     if waiting or refreshing or no_rows is not None:
         replica_builds.kick(org_id)
     if not waiting and no_rows is None:
@@ -805,10 +893,7 @@ async def ensure_resident(
         """Whether this table's wait is over: its own limit, or the request's. The request answers
         with ReplicaBuilding before its own deadline cuts it off with a timeout that says nothing
         about why."""
-        own = own_wait.get(key)
-        if own is not None:
-            return waited >= own
-        return budget is not None and waited + _BUILD_POLL_S + _ANSWER_RESERVE_S >= budget
+        return _wait_over(own_wait.get(key), budget, waited)
 
     # REQ-2224: while a table's own limit bounds the wait, the wait is not the request's to time.
     with request_deadline.clock_stopped(max(own_wait.values(), default=0.0)):
@@ -828,6 +913,7 @@ async def ensure_resident(
                             await replica_state.request_build(
                                 conn, key, replica_state.REASON_READ, retry=retry
                             )
+                            await replica_state.mark_awaited(conn, [key], at=datetime.now(UTC))
                             asked_again = True
                         still.append((source, t, key))
                     else:
@@ -916,7 +1002,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     set AND the bound engine declares it cannot direct-attach the table's source type.
 
     row_materialize is the reach for a source the engine cannot attach. When the engine DECLARES it
-    can attach the source (``strategy.engine_attaches`` -- its connector reads in place), the engine
+    can attach the source (``strategy.engine_attaches_source`` -- its connector reads in place), the engine
     attaches and reads the source live; the flag is ignored, by design, not as a fallback. A failed
     attach is then an error, never a detour through the row cache. Every row-materialize consumer
     (bound extraction, key pushdown, row fetch, background refresh/reap wiring) selects its tables
@@ -929,8 +1015,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     in place."""
     from provisa.federation.registry_view import registered_sources, registered_tables
     from provisa.federation.replica_converge import builds_here, home_region
-    from provisa.federation.strategy import engine_attaches
-    from provisa.jdbc_source.attach import reach_type
+    from provisa.federation.strategy import engine_attaches_source
 
     flagged = [
         t
@@ -943,11 +1028,7 @@ async def active_row_materialize_tables(state: Any) -> list[Any]:
     # tables.source_id is a NOT NULL foreign key to sources.id (core/schema_org.py), so a missing
     # source is a KeyError, not a skip.
     sources_by_id = {s.id: s for s in await registered_sources(state)}
-    return [
-        t
-        for t in flagged
-        if not engine_attaches(engine, reach_type(sources_by_id[t.source_id], engine))
-    ]
+    return [t for t in flagged if not engine_attaches_source(engine, sources_by_id[t.source_id])]
 
 
 async def row_materialized_tables_by_name(state: Any) -> dict[str, Any]:
@@ -1088,8 +1169,7 @@ def resolve_landing_args_for(source: Any, table: Any, dialect: str | None) -> An
 
 async def pushdown_row_materialize(
     state: Any,
-    physical_sql: str,
-    dialect: str,
+    physical: exp.Expr,
     params: list[Any] | None = None,
     *,
     reader_role: str | None,
@@ -1125,15 +1205,17 @@ async def pushdown_row_materialize(
     conditions this function acts on, and refuses a statement that binds it no other way, so a
     table left off here is one a key predicate bound and ``ensure_rows_resident`` fetched.
 
-    ``params`` is the statement's own bind-parameter values, in bind order -- REQUIRED whenever
-    ``physical_sql`` still carries a literal ``$N`` placeholder (Bolt/Cypher-transport: the
-    predicate value is never inlined, unlike the SQL-transport's own literal-inlined text). The
-    probe re-executes ``physical_sql`` (with one join flipped) AS WRITTEN, placeholder included --
+    ``physical`` is the statement's physical tree (``EngineRuntime.physical_tree``), not changed;
+    each probe is written from a copy of it (REQ-913).
+
+    ``params`` is the statement's own bind-parameter values, ``$1`` first -- REQUIRED whenever
+    ``physical`` still carries a ``$N`` parameter (Bolt/Cypher-transport: the predicate value is
+    never inlined, unlike the SQL-transport's own literal-inlined text). The probe re-executes the
+    statement (with one join flipped) AS WRITTEN, parameter included, bound by the engine's driver --
     without binding it, an unbound ``$N`` compares as NULL and the WHERE clause never matches,
     silently returning zero rows for every statement using a bound parameter. Confirmed live: a
     Bolt query for a customer with real, confirmed data (12 rows via the SQL transport's literal-
     inlined equivalent) returned zero rows over Bolt until this was threaded through."""
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.events.app_wiring import (
@@ -1152,7 +1234,7 @@ async def pushdown_row_materialize(
     row_level = await active_row_materialize_tables(state)
     if not row_level:
         return set()
-    # REQ-1912: ``physical_sql`` addresses a row-level table at its replica, so a join is matched
+    # REQ-1912: ``physical`` addresses a row-level table at its replica, so a join is matched
     # to its table by the replica's name.
     tables_by_name = {
         backend.replica_address(
@@ -1162,10 +1244,13 @@ async def pushdown_row_materialize(
     }
     sources_by_id = {s.id: s for s in await registered_sources(state)}
 
-    try:
-        tree = sqlglot.parse_one(physical_sql, read=dialect)
-    except Exception:
-        return set()
+    from provisa.transpiler.pg_forms_geometric import RoutinesHead
+
+    # REQ-913: Trino's physical tree is its statement under the writer node that writes the
+    # routines it calls (``Backend.lower_physical``); the joins are the statement's, and each probe
+    # keeps the head so the routines it calls are written with it.
+    headed = isinstance(physical, RoutinesHead)
+    tree = physical.this if headed else physical
     if not isinstance(tree, exp.Select):
         return set()
 
@@ -1218,6 +1303,7 @@ async def pushdown_row_materialize(
             break
 
         pass_tree = tree.copy()
+        probe_tree = RoutinesHead(this=pass_tree) if headed else pass_tree
         joins_by_name = {joined(j): j for j in pass_tree.find_all(exp.Join)}
         key_cols: dict[str, tuple[str, Any]] = {}
         skip: set[str] = set()
@@ -1247,9 +1333,8 @@ async def pushdown_row_materialize(
 
         # A failed probe propagates, same as a failed keyed fetch below: breaking out left every
         # pending table unlanded with no error surfaced.
-        result = await engine.execute_engine(
-            pass_tree.sql(dialect=dialect), params, authorization=system_auth("row replication")
-        )
+        probe = engine.bound(probe_tree, params or [])
+        result = await engine.execute_engine(probe, authorization=system_auth("row replication"))
 
         made_progress = False
         for name in list(still_pending):
@@ -1822,8 +1907,7 @@ async def prepare_engine_residency(state: Any, plan: Any) -> None:
     await ensure_rows_resident(state, plan.pk_bounds, reader_role=plan.role_id)
     await pushdown_row_materialize(
         state,
-        plan.physical_sql,
-        state.federation_engine.dialect,
+        plan.physical_tree,
         plan.exec_params,
         reader_role=plan.role_id,
     )

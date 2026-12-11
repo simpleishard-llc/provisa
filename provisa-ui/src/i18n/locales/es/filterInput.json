@@ -2,6 +2,6 @@
   "filterInput": {
     "filter": "Filtrar",
     "clear": "Borrar",
-    "syntaxHint": "Usa la sintaxis de búsqueda de Google: cada palabra debe coincidir; escriba or (la palabra inglesa, tal cual) entre alternativas; -palabra excluye; las \"comillas\" mantienen unida una frase."
+    "syntaxHint": "Usa la sintaxis de búsqueda de Google: cada palabra debe coincidir; escriba or (la palabra inglesa, tal cual) entre alternativas; -palabra excluye; (…) agrupa elementos y -(…) excluye un grupo; las \"comillas\" mantienen unida una frase."
   }
 }

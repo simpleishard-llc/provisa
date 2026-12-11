@@ -18,11 +18,11 @@ Authorization: Bearer <token>
 
 | 路由 | 作用 |
 | ------- | -------- |
-| `POST /auth/tokens` | 为调用者签发一个令牌。请求体：`name`，以及可选的 `role_id`、`scopes`、`expires_in_days`（1–366）。响应是密钥唯一一次出现的地方 |
-| `GET /auth/tokens` | 调用者在本组织中的有效令牌——显示前缀、名称、生命周期时间戳，以及用于吊销的令牌标识哈希。绝不返回可用凭据 |
+| `POST /auth/tokens` | 为调用者签发一个令牌。请求体：`name`、`scopes`（令牌可以代为行事的角色，至少一个），以及可选的 `expires_in_days`（1–366）。响应是密钥唯一一次出现的地方 |
+| `GET /auth/tokens` | 调用者在本组织中的有效令牌：显示前缀、名称、生命周期时间戳，以及用于吊销的令牌标识哈希。绝不返回可用凭据 |
 | `DELETE /auth/tokens/{token_hash}` | 吊销调用者的某个令牌。若不属于调用者或已被吊销则返回 404 |
 
-省略 `role_id` 时，令牌解析为其所有者持有的角色；指定角色则把令牌收窄到低于其所有者。吊销也会隐式发生：移除用户在某组织中的成员资格会吊销其针对该组织的所有令牌。凭据本身参见[安全模型](security.md#personal-access-tokens)。
+令牌的 `scopes` 是角色名称。每一个都必须是您在签发时持有的角色；您不持有的范围会被拒绝并记录为安全事件，没有任何范围的令牌不会被签发。令牌只能以您仍持有的范围行事，在每种协议上都是如此：它永远不会触及您的其他角色，而您失去角色所对应的范围，则该范围会停止生效。吊销也会隐式发生：移除用户在某组织中的成员资格会吊销其针对该组织的所有令牌。凭据本身参见[安全模型](security.md#personal-access-tokens)。
 
 ## 功能 {: #capabilities }
 
@@ -68,6 +68,23 @@ AI 模型分配、嵌入与向量模型注册表以及 NL 速率限制从下一�
 GET  /admin/ai-models
 PUT  /admin/ai-models
 ```
+
+**Hugging Face hub 地址。** `embedding.hub_endpoint` 指定下载本地嵌入模型所用的 Hugging Face hub。它的默认值是 `https://huggingface.co`。在防火墙之后，请把它设置为您网络内部的镜像。它位于 Admin → Settings 的 Network and TLS 卡片上，您也可以用 `HF_ENDPOINT` 环境变量，或在配置文件的 `embedding.hub_endpoint` 下设置它：
+
+```yaml
+embedding:
+  hub_endpoint: https://hf-mirror.internal.example.com
+```
+
+在 Admin → Settings 中保存的值优先于 `HF_ENDPOINT`，后者优先于配置文件。该设置在每次下载模型时读取，因此更改会在下一次下载时生效，无需重启。已下载并加载的模型在服务器运行期间不会再次获取。
+
+**缺少其库的模型会使启动停止。** 每个安装都带有 sentence-transformers，即 `huggingface` 嵌入模型所运行的库。没有它时，在 `vector_models` 中注册了 `huggingface` 模型的配置文件会使启动停止，错误会指明该模型：
+
+```text
+The embedding model sentence-transformers/all-MiniLM-L6-v2 uses the huggingface provider, which needs the vector extra (module sentence_transformers is not installed): pip install 'provisa[vector]'.
+```
+
+请安装它所指明的 extra，在 Linux 上加上 `--extra-index-url https://download.pytorch.org/whl/cpu`，或者从 `vector_models` 中移除该模型。无论该模型是否启用，这项检查都会运行。
 
 管理员加密选项卡会实时从加密注册表获取其提供程序列表；不可用的提供程序会显示，但不可选择。
 
@@ -146,17 +163,51 @@ mutation {
 
 `viaLabelSource` 指定对外名称从哪里来，Cypher 拿到的每种形式都是大写加下划线。`column` 使用 `viaTypeValue`（`BONDED_PAIR`），`table` 使用连接表自己的名称（`PET_COMPANIONS`），`fixed` 使用声明的 `alias`。这样声明的连接表是一条边。Provisa 会把它从节点标签中去掉，所以它永远不会以节点标签块出现在图界面中。
 
-### AI 关联发现 {: #ai-relationship-discovery }
+用代码解析器关联两张表。代码 `@query` 决定哪些行匹配（参见[代码解析器](code-sources.md#code-resolvers)）。Provisa 保留匹配结果的物化视图、通过它的联结关系（Cypher 的边），以及进出它的两个普通关系（GraphQL 的层级），并把它们作为一个整体保存、更改和停用：
 
-通过 REST 请 Claude 给出外键候选：
+```graphql
+mutation {
+  createCodeResolver(input: {
+    id: "store_regions"
+    resolver: "stores_in_regions"
+    sourceTable: "stores"
+    sourceColumn: "id"
+    sourceMatch: "store_id"
+    targetTable: "regions"
+    targetColumn: "id"
+    targetMatch: "region_id"
+  }) {
+    success
+    message
+  }
+}
+```
+
+`updateCodeResolver` 接受相同的输入并更改该集合。`retireCodeResolver(id: "store_regions")` 会停用该视图及其三个关系。`codeResolvers` 列出正在使用的集合。集合中的每个关系都在 `codeResolver` 中带有其 id，而 `updateRelationship`、`deleteRelationship`、`updateTable`、`deleteTable` 和 `setTableDraft` 会拒绝集合中的对象，并指明它。
+
+### 关系发现 {: #relationship-discovery }
+
+Relationships 页面上的发现对话框会根据您的表的列名和外键声明找出结构上的联结候选项，然后按证据强度对它们排序。可以在某个域、某张表或整个资产范围内运行。
+
+一次运行会处理它在所选域内找到的每一对列。每一对都会得到应答并被评分。唯一被排除的是已经注册为关系的列对，以及先前某次运行标记为不再推荐的列对。没有其他规则会把一对列从结果中剔除。
+
+每一行显示四个数字。键匹配是键值重叠：一个列的不同值中，在另一个列中找到的比例。这一度量对每一对运行一次受治理的查询，经由 Provisa 的访问管道。您的角色的行规则、脱敏和涂黑都会适用。对于这些候选查询，只有“联结必须遵循已批准关系”的检查被免除，因为候选列对还没有关系。其表您的角色无法读取的列对不会被评分，并会说明原因；它不会中止其余的运行。
+
+置信度是模型自己的评分，当模型没有指明该列对时为空。Jev 是 Jev 的重新评分，未配置 Jev 密钥时为空。得分是一个列对所拥有的各数字的几何平均值，因此来自模型或 Jev 的强烈否定会拉低很强的键匹配。仅得分就决定列表顺序，并决定哪些行一开始被勾选为接受。有两类行从不一开始被勾选：仅凭键匹配评分的行，以及很可能是巧合的行（两个列都是各自表的整数 id（`id` 或 `<table>_id`）、读取到的每个值都不同，且模型没有指明该列对）。两张 id 都从 1 开始递增的表会以这种方式重叠，而它们之间并无任何关系。
+
+结果是一个标准列表。默认情况下，它显示得分为 10% 或以上的列对，并且每一列（得分、基数、源表、目标表和匹配的列名）都有自己的过滤器。更改得分阈值或任何其他过滤器即可细化视图。每一行显示证据所发现的内容；数据管家接受候选项以将其注册为关系，或拒绝它，使其不再出现在以后的运行中。
+
+**范围。** 发现在域过滤器中当前选中的域内进行。它检查什么、提议什么，都限于这些域。
+
+**API。** 启动一次运行：
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/relationships \
   -H "Content-Type: application/json" \
-  -d '{"scope": "domain", "domain_id": "sales"}'
+  -d '{"scope": "domain", "domain_id": "sales", "kinds": ["foreign_keys", "semantics"]}'
 ```
 
-返回按置信度排序的外键候选项。接受候选项：
+接受候选项：
 
 ```bash
 curl -X POST http://localhost:8001/admin/discover/candidates/{id}/accept \
@@ -311,14 +362,22 @@ POST /admin/ossie/import
 
 ### 对象存储 {: #object-storage }
 
-读取或配置组织的物化存储：
+组织管理员读取组织的存储占用：
 
 ```http
 GET  /admin/org-storage
-PUT  /admin/org-storage
 ```
 
-`GET` 报告该组织用掉了多少平台存储配额。`PUT` 注册该组织自有的存储 DSN（静态加密；GET 绝不返回它）。一经设置，该组织的物化便落入它自己的存储桶，不再计入平台配额。发送 `storage_url: null` 会清除该设置，并把该组织移回平台存储。
+`GET` 报告该组织使用了多少平台存储额度。
+
+平台管理员为某个组织分配它自己的存储：
+
+```http
+GET  /admin/platform/orgs/{org_id}/storage
+PUT  /admin/platform/orgs/{org_id}/storage
+```
+
+`PUT` 注册该组织自己的存储 DSN（静态加密；GET 从不返回它）。设置之后，该组织的物化会落入它自己的存储桶，不再计入平台额度。发送 `storage_url: null` 会清除它，并让该组织回到平台存储。
 
 ### 组织加密 {: #org-encryption }
 
@@ -386,9 +445,98 @@ ORDER BY day DESC, query_count DESC;
 
 **删除。**垃圾桶图标仅对自定义报表显示。植入的管理视图无法从此接口删除。
 
+### 标签的用途 {: #what-tags-are-for }
+
+标签是应用到表、列、数据源、角色、行规则或其他对象上的命名标记。它记录该对象承担什么义务、由谁负责以及处于什么状态。每次分配都可以带有原因、所引用的政策章节、到期时间和参数。
+
+**临时工作流。** 工作流标签是一组有序的步骤，每个步骤带有一个负责人。把标签分配给对象会使该对象处于第一步。负责人完成它后，对象移到下一步。各步骤会记录谁在何时执行以及一条备注，因此历史就是该工作流的审计轨迹。例如：一个 `pending-steward-review` 工作流有两个步骤，先 `open` 后 `reviewed`。把它应用到每张缺少域所有者的表上。Tags 报告会显示每张表所处的当前步骤，并标出逾期的表。
+
+**政策可追溯性。** 标签的定义可以引用证明该标签存在理由的库文档章节，每次分配也可以引用该标签为何属于某个特定对象。当被引用章节的文本在引用之后发生变化时，该引用会被标记为需要审查。例如：一个 `customer-data` 治理标签，其定义引用了您的数据分类政策的 2.1 节。把它分配给 `customers.email`。当 2.1 节被修订时，`meta.tag_citations` 会把该引用标记为 `drifted`，而 `meta.policy_coverage` 会列出属于该政策条款的每个列和表。
+
+**开发状态。** 标签是可查询的数据。在其术语表条目缺失的列上，一个 `needs-docs` 生命周期标签会与其他每个标签分配一起出现在 `tags_report` 中。可以用 SQL 查询它，询问 Polly，或在 Cypher 浏览器中从表出发走到它。
+
+### Tags 报告 {: #tags-report }
+
+使用 `tags_report` 监控工作流进度、跟踪开发状态，并找出缺少必需标签或引用已漂移的对象。
+
+`tags_report` 为每个对象上的每个标签提供一行。对于标签所适用类型的对象，缺少的每个必需标签也各有一行。Polly 和 MCP 客户端从元表 `meta.tag_instances` 读取同样的行。该报告涵盖有人分配的标签、列从其术语表条目继承的标签、Provisa 根据对象注册状态派生的标签，以及它们每一个所引用的库章节。它目前还不显示证明、关卡或每个标签背后的人，并且只显示当前状态。
+
+每一行带有对象的类型、id、域和所有者。它的名称来自最近一次模型构建的名称表，对于该表不命名的类型（例如角色）则为空。这一行还带有标签的定义、标签是否必需，以及其分配是否必须引用库章节。已分配的行还会加上参数、原因、到期时间、用途、审查日期，以及谁在何时分配了它。
+
+`via` 列说明标签是如何到达对象上的。`assigned` 表示有人把它放在那里。`inherited` 表示该列的术语表条目带有它。`derived` 表示 Provisa 根据对象的注册状态计算出它，就像对 `fact` 那样。`missing` 标记对象缺少的必需标签。
+
+Provisa 在您每次读取报告时计算引用列和状态，并不存储其中任何一项。`citations_broken` 统计已不存在的被引用章节。`citations_drifted` 统计文本在被引用之后发生变化的章节。当标签要求引用而分配没有引用时，`citation_missing` 为 true。到期日期过去后，`expired` 为 true。带有其中任何一项的行、`missing` 行，或其标签定义引用了已变化章节的行，状态为 `needs attention`，`status_reason` 列出原因。其他每一行都是 `clean`。
+
+只有当标签管理页面会向您显示该分配时，您才会看到一行。表、列、关系、命令、数据产品或行规则上的标签，需要该对象所涉及的每个域。数据源上的标签，如果数据源指定了允许的域，则需要其中一个。术语表条目或库文档上的标签，按该条目或文档的读取方式读取。行规则上的标签还需要 `access_config` 权利。角色上的标签需要 `user_management`，除非该角色是您自己的。指标上的标签需要指标的角色列表中包含您的角色。
+
+按 `base_tag_id` 分组可查看每个标签的质量，按 `domain_id` 或 `object_key` 分组可查看那里有什么需要关注。
+
+### 库文档的读取者 {: #readers-of-a-library-document }
+
+文档的读取者是读取它的域。读取其中某个域的角色会读取该文档并从中取用。“整个组织”单独列出。
+
+在文档的详情页上，Readers 选择器只提供您持有表注册权利的域。在那里更改集合并保存，编辑会立即生效。
+
+需要该集合之外的域？选择 **Request a change of readers**，并选出文档应有的完整集合。该请求会发送给组织管理员，并出现在 Requests 页面上。管理员批准后，新的集合会应用到同一份文档，其 id 保持不变。
+
+### 标签、库章节与对象 {: #tags-library-sections-and-objects }
+
+查询这四个视图，可追溯哪些政策章节管辖哪些对象，并在文档被修订之后找出哪些引用需要关注。
+
+四张元表把参考库连接到模型。您可以像查询任何其他元表一样通过 SQL、GraphQL 或 Cypher 查询它们，Polly 和 MCP 客户端也以同样的方式读取它们。
+
+`meta.library_documents` 每份库文档一行：其标题、来源、状态以及读取它的域。
+
+`meta.tag_citations` 对库文档或章节的每次引用一行。当标签的定义引用该处时，`citer` 为 `definition`；当标签对某个对象的分配引用它时，则为 `assignment`。分配的行会像 `tag_instances` 那样指明对象。`state` 为 `current`、章节文本在被引用之后发生变化时的 `drifted`，或章节或文档已不存在时的 `broken`。除 `current` 之外的任何状态，`needs_review` 都为 true。
+
+`meta.section_tags` 对文档上或其某个章节上的每个标签一行。当标签在整份文档上时，`section_heading` 和 `section_page` 为空。该行带有分配的原因、到期时间、用途和审查日期。
+
+`meta.policy_coverage` 对从文档或章节到对象的每条路径一行。`link` 列说明路径如何延伸：
+
+| `link` | 路径 |
+|---|---|
+| `shared tag` | 章节带有对象也带有的某个标签。 |
+| `tag cites it` | 对象所带标签的定义引用了该章节。 |
+| `assignment cites it` | 对象对该标签的分配引用了该章节。 |
+
+每个覆盖行都会像 `tag_instances` 那样，按类型、键、id、名称、域和表来指明对象，并用 `via` 说明标签是如何到达对象上的。引用的路径还会在 `citation_state` 中带有该引用的状态。
+
+只有在您读取该文档的地方，您才会看到该文档及与它有关的任何行。指明对象的行还要求您按 tags 报告所用的规则读取该对象上的标签。对标签定义的引用，只需要该文档。
+
+找出与文档 12 相关的列：
+
+```sql
+SELECT DISTINCT object_name, column_key, link, section_heading
+FROM meta.policy_coverage
+WHERE document_id = 12 AND object_kind = 'column'
+ORDER BY object_name, column_key;
+```
+
+找出其定义引用了已变化章节的标签：
+
+```sql
+SELECT tag_id, document_title, section_heading, section_page, state
+FROM meta.tag_citations
+WHERE citer = 'definition' AND state <> 'current';
+```
+
+在 GraphQL 和 Cypher 中，文档可以到达其覆盖行、章节标签和引用，而其中每一个都可以回到该文档。覆盖行和引用还可以到达其 `tag_instances` 行、其标签，以及该对象所是或所属的已注册表和列。因此您可以从文档走到它的覆盖，再走到每个列。带标签的章节可以到达从它覆盖的对象。表、列和标签实例可以到达覆盖它们的路径。
+
+SQL 中同样的遍历：
+
+```sql
+SELECT DISTINCT c.column_key, p.link
+FROM meta.library_documents d
+JOIN meta.policy_coverage p ON p.document_id = d.id
+JOIN meta.table_columns c ON c.column_key = p.column_key
+WHERE d.title = 'Privacy policy';
+```
+
 ## 表预览 {: #table-preview }
 
-在「表」页面展开任意一行。**预览**按钮会打开一个宽度为 90% 的模态框，显示该表的实时受治理数据。
+展开 Tables 页面上的任意表行。**Identity** 部分会为该表所暴露的每个查询接口显示一个链接，使用的图标和组件与数据产品的 Access 部分和关系详情面板相同。每个链接都会打开该接口的 Explore 编辑器，其中带有一个针对该表的、可直接运行的查询，带行数上限，并使用该角色所见的名称。表未暴露的接口不显示链接。
+
+**预览**按钮会打开一个宽度为 90% 的模态框，显示该表的实时受治理数据。
 
 以 API 为后端且带有必填路径参数的表会阻止预览，直到提供这些值。内嵌表单会在首次查询运行前收集每个必填参数；可选查询参数出现在同一表单中。
 

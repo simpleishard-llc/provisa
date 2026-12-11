@@ -71,6 +71,11 @@ def test_a_cached_cell_slower_than_uncached_is_flagged() -> None:
     ]
 
 
+def test_a_nocache_only_cell_is_not_flagged() -> None:
+    report = _report(_cell("neo4j_materialize_cold", "nocache", 100))
+    assert bs.sanity(report, None)["flags"] == []
+
+
 def test_a_cached_cell_within_the_noise_is_not_flagged() -> None:
     report = _report(_cell("q", "nocache", 100), _cell("q", "cache", 109))
     assert bs.sanity(report, None)["flags"] == []

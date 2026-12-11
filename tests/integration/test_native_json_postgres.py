@@ -20,6 +20,8 @@ import sqlglot.expressions as exp
 
 from provisa.api.admin.introspect import _PG_COLUMN_TYPES_SQL, _pg_column_typing
 from provisa.core.ir_types import base_type, to_physical
+from provisa.transpiler.bind_style import PYFORMAT
+from provisa.transpiler.catalog_read import catalog_statement
 from provisa.transpiler.native_json import (
     NON_FINITE,
     NestedColumn,
@@ -122,7 +124,10 @@ def pg(docker_postgres):
 def _registered(pg) -> dict:
     con, schema = pg
     cur = con.cursor()
-    cur.execute(_PG_COLUMN_TYPES_SQL.replace("$1", "%s").replace("$2", "%s"), (schema, "orders"))
+    # REQ-913: the catalog read authored once in PostgreSQL SQL and written for psycopg2 with its
+    # two values, as the driver runs it (``catalog_read``).
+    statement = catalog_statement(_PG_COLUMN_TYPES_SQL, "postgres", PYFORMAT, (schema, "orders"))
+    cur.execute(*statement.args(PYFORMAT))
     return {row[0]: _pg_column_typing("postgresql", *row[1:5]) for row in cur.fetchall()}
 
 
@@ -230,7 +235,9 @@ def test_a_replica_lands_every_nested_column_as_jsonb_by_the_same_expressions(pg
     try:
         cur.execute(
             f'INSERT INTO "{schema}".orders_replica ({names}) '
-            f'SELECT {source_projection(columns, "postgres")} FROM "{schema}".orders'
+            # The select list is nodes (REQ-913), written for PostgreSQL here.
+            f"SELECT {', '.join(n.sql(dialect='postgres') for n in source_projection(columns, 'postgres'))} "
+            f'FROM "{schema}".orders'
         )
         cur.execute(f'SELECT amounts, seen_tz, ship_to FROM "{schema}".orders_replica WHERE id = 1')
         amounts, seen_tz, ship_to = cur.fetchone()

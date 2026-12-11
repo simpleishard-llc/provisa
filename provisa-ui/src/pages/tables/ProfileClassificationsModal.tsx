@@ -23,6 +23,7 @@ import {
 } from "../../api/profiler";
 import { useAuth } from "../../context/AuthContext";
 import { isCustomKind } from "../../lib/classificationKinds";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 type Suggestion = Record<string, unknown>;
 
@@ -61,7 +62,8 @@ export function ProfileClassificationsModal({
   const [tooFew, setTooFew] = useState<TooFew[]>([]);
   const [runId, setRunId] = useState<string | null>(null);
   const [decisions, setDecisions] = useState<ClassificationDecision[]>([]);
-  const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
+  // A failure stays in place; a success is a toast (REQ-2386).
+  const [problem, setProblem] = useState<string | null>(null);
 
   // The org's custom kinds by id, with their labels. A run's suggestion of a custom kind the org
   // has since deleted is no suggestion: the kind is gone from the model, with its decisions.
@@ -71,7 +73,7 @@ export function ProfileClassificationsModal({
       .then((r) =>
         setCustomKinds(new Map(r.kinds.filter((k) => k.custom).map((k) => [k.id, k.label]))),
       )
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
   }, []);
   const listed = (kind: unknown) =>
     !isCustomKind(String(kind)) || customKinds?.has(String(kind)) === true;
@@ -82,7 +84,7 @@ export function ProfileClassificationsModal({
     () =>
       fetchClassifications(tableId)
         .then((r) => setDecisions(r.decisions))
-        .catch((e: unknown) => setNotice({ ok: false, text: message(e) })),
+        .catch((e: unknown) => setProblem(message(e))),
     [tableId],
   );
 
@@ -104,7 +106,7 @@ export function ProfileClassificationsModal({
         setSuggestions(results.classifications ?? []);
         setTooFew(tooFewOf(results.columns));
       })
-      .catch((e: unknown) => setNotice({ ok: false, text: message(e) }));
+      .catch((e: unknown) => setProblem(message(e)));
   }, [tableId, actingRoles]);
 
   // REQ-2147 (amended 2026-11-25): a custom kind is named by the org's label, a shipped one by its
@@ -155,13 +157,14 @@ export function ProfileClassificationsModal({
               mask: t(`maskList.preset.${r.maskPreset}`),
             }),
           );
-        setNotice({ ok: true, text: parts.join(" ") });
+        setProblem(null);
+        notifySuccess(parts.join(" "));
       } else {
-        setNotice(null);
+        setProblem(null);
       }
       await reload();
     } catch (e: unknown) {
-      setNotice({ ok: false, text: message(e) });
+      setProblem(message(e));
     }
   };
 
@@ -170,7 +173,7 @@ export function ProfileClassificationsModal({
       await forgetClassification(tableId, d.physical_column, d.kind);
       await reload();
     } catch (e: unknown) {
-      setNotice({ ok: false, text: message(e) });
+      setProblem(message(e));
     }
   };
 
@@ -182,9 +185,9 @@ export function ProfileClassificationsModal({
       title={t("profileClassificationsModal.title", { table: tableName })}
       data-testid="profile-classifications-modal"
     >
-      {notice && (
-        <Alert color={notice.ok ? "green" : "red"} mb="xs" data-testid="classifications-notice">
-          {notice.text}
+      {problem && (
+        <Alert color="red" mb="xs" data-testid="classifications-notice">
+          {problem}
         </Alert>
       )}
       <Title order={6}>{t("profileClassificationsModal.suggested")}</Title>

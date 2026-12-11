@@ -17,6 +17,7 @@ import pytest_asyncio
 
 from provisa.executor.direct import execute_direct
 from provisa.executor.pool import SourcePool
+from tests import source_login
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
 
@@ -30,8 +31,9 @@ async def source_pool():
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        user=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        user=source_login.USER,
+        password=source_login.password(),
     )
     yield sp
     await sp.close_all()
@@ -42,7 +44,9 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id", "amount" FROM "public"."orders" LIMIT 3',
+            source_pool.bound(
+                "test-pg", 'SELECT "id", "amount" FROM "public"."orders" LIMIT 3', ()
+            ),
         )
         assert len(result.rows) <= 3
         assert "id" in result.column_names
@@ -52,8 +56,11 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id", "region" FROM "public"."orders" WHERE "region" = $1',
-            ["us-east"],
+            source_pool.bound(
+                "test-pg",
+                'SELECT "id", "region" FROM "public"."orders" WHERE "region" = $1',
+                ["us-east"],
+            ),
         )
         for row in result.rows:
             assert row[1] == "us-east"
@@ -62,8 +69,9 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "id" FROM "public"."orders" WHERE "id" = $1',
-            [-999],
+            source_pool.bound(
+                "test-pg", 'SELECT "id" FROM "public"."orders" WHERE "id" = $1', [-999]
+            ),
         )
         assert result.rows == []
         assert "id" in result.column_names
@@ -72,11 +80,15 @@ class TestDirectExecution:
         result = await execute_direct(
             source_pool,
             "test-pg",
-            'SELECT "t0"."id", "t1"."name" '
-            'FROM "public"."orders" "t0" '
-            'LEFT JOIN "public"."customers" "t1" '
-            'ON "t0"."customer_id" = "t1"."id" '
-            "LIMIT 5",
+            source_pool.bound(
+                "test-pg",
+                'SELECT "t0"."id", "t1"."name" '
+                'FROM "public"."orders" "t0" '
+                'LEFT JOIN "public"."customers" "t1" '
+                'ON "t0"."customer_id" = "t1"."id" '
+                "LIMIT 5",
+                (),
+            ),
         )
         assert len(result.rows) <= 5
         assert "id" in result.column_names

@@ -33,7 +33,7 @@ directory (the go command's own way of authenticating to a proxy), never in the 
 proxy's certificate authority (REQ-2088) through SSL_CERT_FILE, likewise.
 """
 
-# Requirements: REQ-2200, REQ-2088
+# Requirements: REQ-2200, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -212,9 +212,13 @@ def _install(
     registries: Sequence[Resolved],
     gocache: Path,
     run: GoRunner,
+    scratch_in: Path,
 ) -> Manifest:
     check_lockfile(root)
-    with tempfile.TemporaryDirectory(prefix="provisa-go-install-") as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-go-install-", dir=scratch_in) as scratch:
         env = install_environment(go, root, registries, Path(scratch), gocache)
         # Every module the package needs, through the proxy, each checked against go.sum.
         run([str(go), "list", "-deps", reader.pattern(package)], env, root)
@@ -251,6 +255,7 @@ def ensure_installed(
     go: Path,
     reader_binary: Path,
     cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: GoRunner = run_go,
@@ -269,6 +274,7 @@ def ensure_installed(
             registries=registries,
             gocache=gocache,
             run=run,
+            scratch_in=bundles,
         )
 
     return shared.ensure_installed(
@@ -277,7 +283,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=install,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES,
     )

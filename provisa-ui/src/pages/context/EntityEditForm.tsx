@@ -14,7 +14,15 @@
 // (REQ-2374), the canonical setting (name and identifier groundings in order of precedence: the
 // order picked), whether the entity is closed, and its groundings' roles. A role is confirmed at
 // once in a domain where the steward may create relationships, else asked of that domain's
-// stewards as a request.
+// stewards as a request. Amended 2026-12-07 (ATTRIBUTES FROM THE TERM): its attributes come from
+// its term and are not edited here; only the survivorship rule of each is chosen. An identifier
+// kind with no rules the requirement states (only lei and email_address have them), held or newly
+// chosen, needs the entity's own: Save is blocked until they are picked. Amended 2026-12-08 (NOT A
+// SOURCE IS KEPT): a column nobody has decided on starts Undecided; moving it, or a role, to Not a
+// source withdraws it, and an untouched column sends nothing. Amended 2026-12-08 (ALIAS LISTS FROM A
+// PAIR OF COLUMNS): its alias lists are added and removed here. Amended 2026-12-09 (ONE ALIASES
+// SECTION): its typed entries and alias tables are one Aliases fold (AliasesFields); the typed
+// entries an edit changes are removed and added when it is saved.
 
 import { useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -25,30 +33,45 @@ import {
   ENTITY_SURVIVORSHIP,
   IDENTIFIER_KIND_RULES,
   NAME_RULES,
+  addEntityAlias,
   confirmGroundingRole,
+  removeEntityAlias,
   updateEntity,
   withdrawGroundingRole,
   type EntityDetail,
   type EntityDisclosure,
   type EntityRule,
   type EntitySurvivorship,
-  type GroundingRoleChoice,
 } from "../../api/entities";
 import { MultiSelect } from "../../components/MultiSelect";
 import { Select } from "../../components/Select";
-import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
+import { AliasesFields, AliasesTitle } from "../../components/entities/AliasesFields";
 import {
+  aliasListInput,
+  typedAliasChanges,
+  type AliasListDraft,
+} from "../../components/entities/aliasLists";
+import { GroundingRolesFields } from "../../components/entities/GroundingRolesFields";
+import { IdentifierRulesFields } from "../../components/entities/IdentifierRulesFields";
+import { chosenKinds, useKindRulesRequired } from "../../components/entities/identifierRules";
+import {
+  UNDECIDED,
   cleanChoice,
   groundingKey,
   initialChoice,
+  roleChoice,
   sameChoice,
+  type GroundingChoice,
 } from "../../components/entities/groundingChoice";
 import {
   FieldGroup,
   FormChecks,
   FormField,
+  FormFold,
+  FormFolds,
   FormFooter,
   FormLayout,
+  LabelWithHelp,
 } from "../../components/form/FormLayout";
 import { PanelBody } from "../../components/list/PanelBody";
 import { blockingKeyLabel, identifierKinds, placeOf } from "./entityPlaces";
@@ -73,7 +96,7 @@ export function EntityEditForm({
   onSaved: (requested: number) => Promise<void>;
 }) {
   const { t } = useTranslation();
-  const kinds = identifierKinds(entity.groundings);
+  const heldKinds = identifierKinds(entity.groundings);
   // REQ-2281 (amended 2026-12-01): a part of the normalization the entity leaves out keeps the
   // requirement's rules, shown here as the field's starting value.
   const [nameRules, setNameRules] = useState<string[]>([
@@ -81,7 +104,7 @@ export function EntityEditForm({
   ]);
   const [kindRules, setKindRules] = useState<Record<string, string[]>>(() =>
     Object.fromEntries(
-      kinds.map((k) => [
+      heldKinds.map((k) => [
         k,
         // The kind's own rules, else the requirement's for it; a kind it states none for has none.
         [...(entity.normalization.identifier?.[k] ?? IDENTIFIER_KIND_RULES[k] ?? [])],
@@ -104,12 +127,27 @@ export function EntityEditForm({
     entity.canonical.map((c) => groundingKey(c)),
   );
   const [closed, setClosed] = useState(entity.closed);
+  const [aliasLists, setAliasLists] = useState<AliasListDraft[]>(entity.alias_lists);
+  const [aliases, setAliases] = useState(entity.aliases);
   const held = Object.fromEntries(
     entity.groundings.map((g) => [groundingKey(g), initialChoice(g, false)]),
   );
-  const [choices, setChoices] = useState<Record<string, GroundingRoleChoice | null>>(held);
+  const [choices, setChoices] = useState<Record<string, GroundingChoice>>(held);
+  const [attributeRules, setAttributeRules] = useState<Record<string, EntitySurvivorship>>(() =>
+    Object.fromEntries(entity.attributes.map((a) => [a.attribute, a.survivorship])),
+  );
   const [saving, setSaving] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
+  // The kinds the entity compares once saved: those it holds (kept until the save, which may still
+  // withdraw them) and those newly chosen.
+  const kinds = [
+    ...new Set([...heldKinds, ...chosenKinds(Object.values(choices).map(roleChoice))]),
+  ].sort();
+  // REQ-2281: a kind not yet in kindRules starts at the requirement's rules for it, none when it
+  // states none (as the held kinds start above).
+  const rulesOf = (k: string) => kindRules[k] ?? [...(IDENTIFIER_KIND_RULES[k] ?? [])];
+  const shownRules = Object.fromEntries(kinds.map((k) => [k, rulesOf(k)]));
+  const required = useKindRulesRequired(kinds, shownRules);
 
   // A canonical source is a name or identifier grounding. One in a domain the steward cannot
   // reach is kept in its place, unnamed.
@@ -141,16 +179,30 @@ export function EntityEditForm({
     ]),
   ].map((key) => ({ id: key, label: blockingKeyLabel(key, t) }));
   const ruleOptions = ENTITY_RULES.map((r) => ({ id: r, label: t(`entitiesPage.rule.${r}`) }));
+  const normalization = {
+    name: nameRules as EntityRule[],
+    identifier: Object.fromEntries(
+      Object.entries(shownRules).map(([k, rules]) => [k, rules as EntityRule[]]),
+    ),
+  };
 
   const save = async () => {
+    if (!required.validate()) return;
     setSaving(true);
     setProblem(null);
     try {
+      // A newly chosen identifier kind is refused by the role change unless the entity already
+      // has its rules: they are saved first.
+      if (kinds.some((k) => !heldKinds.includes(k))) {
+        await updateEntity(entity.name, { normalization });
+      }
       let requested = 0;
       for (const g of entity.groundings) {
         const key = groundingKey(g);
         const next = choices[key];
         if (sameChoice(held[key], next)) continue;
+        // Undecided is offered only while the column is undecided, so it is never a change.
+        if (next === UNDECIDED) throw new Error(`${key}: undecided is not a change`);
         if (next === null) {
           await withdrawGroundingRole(g.table_id, g.column_name);
         } else {
@@ -159,12 +211,7 @@ export function EntityEditForm({
         }
       }
       await updateEntity(entity.name, {
-        normalization: {
-          name: nameRules as EntityRule[],
-          identifier: Object.fromEntries(
-            Object.entries(kindRules).map(([k, rules]) => [k, rules as EntityRule[]]),
-          ),
-        },
+        normalization,
         disclosure,
         survivorship,
         fuzzy_threshold: thresholdOf(fuzzyThreshold),
@@ -175,7 +222,12 @@ export function EntityEditForm({
         // Every key picked is an option, and every option is a place.
         canonical: canonical.map((key) => places.get(key)!),
         closed,
+        attribute_survivorship: attributeRules,
+        alias_lists: aliasLists.map(aliasListInput),
       });
+      const { removed, added } = typedAliasChanges(entity.aliases, aliases);
+      for (const alias of removed) await removeEntityAlias(entity.name, alias);
+      for (const a of added) await addEntityAlias(entity.name, a);
       await onSaved(requested);
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
@@ -187,7 +239,11 @@ export function EntityEditForm({
   return (
     <PanelBody>
       <FormLayout data-testid="entity-edit-form">
-        <FormField hint={t("entitiesPage.nameRulesHelp")} size="long">
+        <FormField
+          help={t("entitiesPage.nameRulesHelp")}
+          docs="ontology/#entity-settings"
+          size="long"
+        >
           <MultiSelect
             label={t("entitiesPage.nameRulesLabel")}
             ariaLabel={t("entitiesPage.nameRulesLabel")}
@@ -196,19 +252,19 @@ export function EntityEditForm({
             onChange={setNameRules}
           />
         </FormField>
-        {kinds.map((kind) => (
-          <FormField key={kind} hint={t("entitiesPage.identifierRulesHelp")} size="long">
-            <MultiSelect
-              label={t("entitiesPage.identifierRulesLabel", { kind })}
-              ariaLabel={t("entitiesPage.identifierRulesLabel", { kind })}
-              options={ruleOptions}
-              value={kindRules[kind]}
-              onChange={(v) => setKindRules((all) => ({ ...all, [kind]: v }))}
-            />
-          </FormField>
-        ))}
+        <IdentifierRulesFields
+          kinds={kinds}
+          rules={shownRules}
+          onChange={(kind, v) => setKindRules((all) => ({ ...all, [kind]: v }))}
+          required={required}
+          testPrefix="entity-edit"
+        />
         <FieldGroup>
-          <FormField hint={t("entitiesPage.disclosureHelp")} size="medium">
+          <FormField
+            help={t("entitiesPage.disclosureHelp")}
+            docs="ontology/#entity-settings"
+            size="medium"
+          >
             <Select
               label={t("entitiesPage.disclosureLabel")}
               data={ENTITY_DISCLOSURES.map((d) => ({
@@ -221,7 +277,11 @@ export function EntityEditForm({
               data-testid="entity-disclosure"
             />
           </FormField>
-          <FormField hint={t("entitiesPage.survivorshipHelp")} size="medium">
+          <FormField
+            help={t("entitiesPage.survivorshipHelp")}
+            docs="ontology/#closed-entities-and-canonical-sources"
+            size="medium"
+          >
             <Select
               label={t("entitiesPage.survivorshipLabel")}
               data={ENTITY_SURVIVORSHIP.map((s) => ({
@@ -302,7 +362,11 @@ export function EntityEditForm({
             onChange={setBlockingKeys}
           />
         </FormField>
-        <FormField hint={t("entitiesPage.canonicalHelpOrder")} size="long">
+        <FormField
+          help={t("entitiesPage.canonicalHelpOrder")}
+          docs="ontology/#closed-entities-and-canonical-sources"
+          size="long"
+        >
           <MultiSelect
             label={t("entitiesPage.canonicalTitle")}
             ariaLabel={t("entitiesPage.canonicalTitle")}
@@ -312,7 +376,11 @@ export function EntityEditForm({
           />
         </FormField>
         <FormChecks>
-          <FormField size="medium" help={t("entitiesPage.closedHelp")} docs="ontology/#closed-entities-and-canonical-sources">
+          <FormField
+            size="medium"
+            help={t("entitiesPage.closedHelp")}
+            docs="ontology/#closed-entities-and-canonical-sources"
+          >
             <Switch
               label={t("entitiesPage.closedLabel")}
               checked={closed}
@@ -321,6 +389,61 @@ export function EntityEditForm({
             />
           </FormField>
         </FormChecks>
+        <FormFolds id="entity-edit-aliases-fold">
+          <FormFold
+            value="aliases"
+            title={<AliasesTitle />}
+            defaultOpen={aliases.length > 0 || aliasLists.length > 0}
+          >
+            <AliasesFields
+              aliases={aliases}
+              onAliasesChange={setAliases}
+              lists={aliasLists}
+              onChange={setAliasLists}
+            />
+          </FormFold>
+        </FormFolds>
+        {entity.attributes.length > 0 && (
+          <FormFolds id="entity-edit-attributes">
+            <FormFold
+              value="attributes"
+              title={
+                <LabelWithHelp
+                  label={t("entitiesPage.attributesTitle")}
+                  help={t("entitiesPage.attributesIntro")}
+                  docs="ontology/#entity-settings"
+                />
+              }
+              defaultOpen
+            >
+              {entity.attributes.map((a) => (
+                <FormField
+                  key={a.attribute}
+                  size="medium"
+                  hint={a.columns.map((c) => `${c.table_name}.${c.column_name}`).join(", ")}
+                >
+                  <Select
+                    label={a.attribute}
+                    data={ENTITY_SURVIVORSHIP.map((s) => ({
+                      value: s,
+                      label: t(`entitiesPage.survivorship.${s}`),
+                    }))}
+                    value={attributeRules[a.attribute]}
+                    allowDeselect={false}
+                    onChange={(v) =>
+                      v !== null &&
+                      setAttributeRules((all) => ({
+                        ...all,
+                        [a.attribute]: v as EntitySurvivorship,
+                      }))
+                    }
+                    data-testid={`entity-edit-attribute-survivorship-${a.attribute}`}
+                  />
+                </FormField>
+              ))}
+            </FormFold>
+          </FormFolds>
+        )}
         <GroundingRolesFields
           groundings={entity.groundings}
           kinds={entity.kinds}

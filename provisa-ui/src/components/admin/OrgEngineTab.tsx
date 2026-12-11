@@ -10,6 +10,7 @@
 
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { Alert, NumberInput, Radio, Stack, Text, TextInput } from "@mantine/core";
 import { Select } from "../Select";
 import { Link } from "react-router-dom";
@@ -170,7 +171,6 @@ export function OrgEngineForm({
   const [port, setPort] = useState("");
   const [url, setUrl] = useState("");
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -198,7 +198,6 @@ export function OrgEngineForm({
   const save = async () => {
     if (!state) return;
     setSaving(true);
-    setMsg("");
     setError("");
     try {
       const external = mode === "external";
@@ -210,7 +209,7 @@ export function OrgEngineForm({
         // Omitted when blank: an unchanged DSN is not re-sent, and the server keeps the stored one.
         external_url: external && addressing === "url" && url.trim() ? url.trim() : null,
       });
-      setMsg(t("orgEngineTab.saved"));
+      notifySuccess(t("orgEngineTab.saved"));
       setState({
         ...state,
         mode,
@@ -240,10 +239,7 @@ export function OrgEngineForm({
       <Radio.Group
         label={t("orgEngineTab.modeLabel")}
         value={mode}
-        onChange={(v) => {
-          setMode(v as OrgEngineMode);
-          setMsg("");
-        }}
+        onChange={(v) => setMode(v as OrgEngineMode)}
         data-testid="org-engine-mode"
       >
         <Stack gap="sm" mt="xs">
@@ -361,11 +357,6 @@ export function OrgEngineForm({
         saving={saving}
         saveProps={{ "data-testid": "org-engine-save-button", disabled: externalIncomplete }}
       >
-        {msg && (
-          <Text c="green" size="sm">
-            {msg}
-          </Text>
-        )}
         {error && (
           <Text c="red" size="sm">
             {error}

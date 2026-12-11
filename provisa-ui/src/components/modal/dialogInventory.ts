@@ -408,6 +408,10 @@ export const DIALOGS: Readonly<Record<string, DialogEntry>> = {
     kind: "transient",
     what: "the plan of a statement an MCP explorer answer ran",
   },
+  "pages/sql/ConvertToApiModal.tsx::sqlConvert.title": {
+    kind: "transient",
+    what: "the SQL editor's statement converted to each other API",
+  },
 };
 
 /** Whether an entry is a significant dialog, with its deep link. */

@@ -192,13 +192,26 @@ def test_the_release_builds_the_model_wheel_and_publish_pypi_uploads_it():
     runs = "\n".join(str(s.get("run", "")) for s in job["steps"])
     assert "packaging/spacy-model/repack.py" in runs
     uploads = [s for s in job["steps"] if "upload-artifact" in s.get("uses", "")]
-    assert [s["with"]["name"] for s in uploads] == ["provisa-spacy-model-dist"]
-    assert "if" not in uploads[0]
+    # REQ-1989 (amended 2026-12-08, PUBLISH ONLY WHAT PASSED): the wheel and its recorded SHA-256.
+    assert sorted(s["with"]["name"] for s in uploads) == [
+        "provisa-spacy-model-dist",
+        "provisa-spacy-model-dist-sha256",
+    ]
+    assert all("if" not in s for s in uploads)
     publish = yaml.safe_load((workflows / "build-dmg.yml").read_text())["jobs"][
         "publish-spacy-model-pypi"
     ]
     assert "packages" in publish["needs"]
-    assert publish["steps"][0]["with"]["pattern"] == "provisa-spacy-model-dist"
+    [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
+    assert (
+        download["with"]["pattern"] == "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256}"
+    )
+    [check] = [
+        s for s in publish["steps"] if "stage_local_registries.py collect" in str(s.get("run"))
+    ]
+    [upload_pypi] = [s for s in publish["steps"] if "gh-action-pypi-publish" in str(s.get("uses"))]
+    order = publish["steps"]
+    assert order.index(download) < order.index(check) < order.index(upload_pypi)
 
 
 # --- loading: through the importable package, whatever the distribution is named ------------------

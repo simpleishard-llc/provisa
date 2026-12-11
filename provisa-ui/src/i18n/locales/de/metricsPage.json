@@ -21,7 +21,10 @@
       "field": {
         "visibleTo": "Sichtbar für",
         "dependentViews": "Abhängige Metriksichten"
-      }
+      },
+      "noDimensions": "Keine",
+      "noDomains": "Keine",
+      "noOwners": "Keine"
     },
     "createTitle": "Neue Metrik",
     "editTitle": "Metrik bearbeiten",
@@ -49,7 +52,15 @@
     "purposeBody": "Eine Metrik ist die fachliche Definition einer Kennzahl: ein Aggregat über eine Fakttabelle. Sie definieren sie hier einmal, und sie erscheint in SQL, GraphQL, im Explore-Canvas, in Sichten auf Basis von Metriken und im Austauschexport.",
     "purposeAdd": "Einmal definiert, können Konsumenten nicht durch eigene Nachbildung der Rechenlogik abweichen. Ein aus einer Metrik gebauter View wird bei jeder Änderung der Metrik neu erzeugt, sodass die Zahl überall gleich bleibt.",
     "purposeAria": "Über Metriken",
-    "detailPanel": "Details der Metrik"
+    "detailPanel": "Details der Metrik",
+    "queryLink": "{{name}} in {{surface}} abfragen",
+    "fieldDimensions": "Dimensionen",
+    "queryGrain": "Gruppieren nach (optional)",
+    "queryGrainHint": "Keine Auswahl ergibt eine Gesamtzeile",
+    "fieldDomains": "Domänen",
+    "needsEveryDomain": "Zum Bearbeiten ist das Bearbeitungsrecht in jeder ihrer Domänen nötig; Ihnen fehlt {{domains}}",
+    "fieldOwner": "Eigentümer",
+    "fieldOwnerHint": "Nur ein Org-Administrator oder ein aktueller Eigentümer kann dies ändern"
   },
   "sqlJoinCanvas": {
     "removeMetric": "Metrik {{metricName}} entfernen",

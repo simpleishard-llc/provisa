@@ -21,6 +21,7 @@
     "piiInherited": "यह कॉलम PII है क्योंकि इसका अर्थ {{term}} है।",
     "piiUnmarkTerm": "{{term}} का चिह्न हटाएँ",
     "piiMoveColumn": "कॉलम ले जाएँ…",
-    "piiOpenTerm": "'{{term}}' खोलें"
+    "piiOpenTerm": "'{{term}}' खोलें",
+    "technicalViaDomain": "अपने डोमेन {{domain}} के माध्यम से तकनीकी"
   }
 }

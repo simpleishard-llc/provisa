@@ -22,6 +22,8 @@
 #   engine-url    $PROVISA_ENGINE_URL; a warehouse leg's is written by warehouse_leg.py up
 #   secrets       a warehouse leg's: the warehouse lane's secrets it reads, each checked before
 #                 anything runs (warehouse_leg.py up)
+#   variables     a warehouse leg's: the warehouse lane's repository variables (vars) it reads,
+#                 checked the same way
 #   concurrency   a warehouse leg that wakes compute every run shares (REQ-254): the warehouse
 #                 lane's concurrency group, so it never runs beside a run that stops that compute
 #   ready-sql     a statement the engine URL answers once the engine accepts SQL (function_legs.py
@@ -92,7 +94,7 @@ legs:
     ready-sql: SELECT 1
   - engine: mssql
     lane: free
-    image: mcr.microsoft.com/mssql/server@sha256:4525e3efac9f3e241cb003bb2ff2a82818b502f37e12049d788b1a9fa7e13b7f  # mcr.microsoft.com/mssql/server:2022-latest
+    image: mcr.microsoft.com/mssql/server@sha256:11927f5edc5122658e90b3a80ee36e8aef779310bf771415c1d89271859c73fd  # mcr.microsoft.com/mssql/server:2022-CU27-GDR2-ubuntu-22.04
     service: sqlserver
     engine-url: mssql+pyodbc://sa:Provisa_2026!@127.0.0.1:1433/master?driver=ODBC+Driver+18+for+SQL+Server&TrustServerCertificate=yes
     ready-sql: SELECT 1
@@ -210,6 +212,7 @@ legs:
     lane: warehouse
     image: none (this run's own Synapse workspace and storage account, created and deleted by the leg, tests/integration/synapse_provision.py)
     secrets: [FABRIC_RESOURCE_GROUP, AZURE_CLIENT_ID, AZURE_CLIENT_SECRET, AZURE_TENANT_ID]
+    variables: [SYNAPSE_CI_ADMIN_GROUP_ID, SYNAPSE_CI_ADMIN_GROUP_NAME]
     odbc: true
   - engine: redshift
     lane: warehouse

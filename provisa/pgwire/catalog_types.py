@@ -12,23 +12,23 @@
 
 A column the statement reads from a pg_catalog or information_schema relation, as it is or
 through an alias, a subquery or a CTE, has the type PostgreSQL 17 declares for it
-(catalog_pg17.RELATIONS); a column that is a call of a pg_catalog function has the type PostgreSQL
-17 says the function returns (catalog_pg17.FUNCTION_RETURNS); any other column has the type its
+(pg17.RELATIONS); a column that is a call of a pg_catalog function has the type PostgreSQL
+17 says the function returns (pg17.FUNCTION_RETURNS); any other column has the type its
 expression gives."""
 
 from __future__ import annotations
 
 import functools
 
-import sqlglot
 import sqlglot.expressions as exp
-from sqlglot.errors import ParseError
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.optimizer.annotate_types import annotate_types
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.schema import MappingSchema
 
-from provisa.pgwire.catalog_pg17 import DOMAIN_TYPMODS, FUNCTION_RETURNS, RELATIONS, TYPES
-from provisa.pgwire.catalog_pg17_procs import PROCS
+from provisa.pgcatalog_core.pg17 import DOMAIN_TYPMODS, FUNCTION_RETURNS, RELATIONS, TYPES
+from provisa.pgcatalog_core.pg17_procs import PROCS
+from provisa.pgwire.client_statement import ClientStatement, kept_per_text
 from provisa.pgwire.function_types import call_result_type
 
 # The types whose text and binary forms are those of the wire type a catalog column is served
@@ -144,15 +144,15 @@ def _schema() -> MappingSchema:
     return MappingSchema(nested, dialect="postgres")
 
 
-@functools.lru_cache(maxsize=4096)
-def result_types(sql: str) -> tuple[tuple[str, str], ...]:
+@kept_per_text
+def result_types(statement: ClientStatement) -> tuple[tuple[str, str], ...]:  # REQ-913
     """Each result column's name and PostgreSQL type, as PostgreSQL's format_type names it (an
     unknown type is the empty string). An unqualified relation is pg_catalog's, first on PostgreSQL's
-    search path."""
-    try:
-        tree = sqlglot.parse_one(sql, read="postgres")
-    except ParseError:
+    search path. Read on a copy of the statement's one tree, kept per text."""
+    read = statement.tree()
+    if read is None:
         return ()  # a call sqlglot reads as syntax (convert): the engine's types describe it
+    tree = read.copy()  # qualified and annotated in place: the statement's tree is shared
     # A pg_catalog table function's columns are its OUT parameters: sqlglot will not resolve a
     # correlated subquery's column while a source's columns are unknown (psql's FDW options read
     # pg_options_to_table(c.reloptions)).
@@ -263,11 +263,93 @@ def _integer_width(side: exp.Expr) -> int | None:
     return None
 
 
+def _domain_base(data_type: exp.DataType | None) -> exp.DataType | None:  # REQ-2204
+    """The base type of the domain ``data_type`` names (information_schema.cardinal_number is
+    integer); None for a type that is no domain."""
+    if data_type is None or data_type.this != exp.DataType.Type.USERDEFINED:
+        return None
+    name = pg_type_name(data_type)
+    base = _base_type(name)
+    if base == name:
+        return None
+    return exp.DataType.build(base, dialect="postgres", udt=True)
+
+
+def _on_domain_bases(annotate):  # REQ-2204
+    """An arithmetic operator's annotation with each domain operand read as its base type, as
+    PostgreSQL resolves an operator on a domain (``cardinal_number - 1`` is integer): sqlglot's
+    own coercion of a user-defined type keeps the type but drops its name."""
+
+    def annotator(annotator_, expression: exp.Binary) -> exp.Binary:
+        for side in (expression.left, expression.right):
+            base = _domain_base(side.type)
+            if base is not None:
+                annotator_._set_type(side, base)
+        return annotate(annotator_, expression)
+
+    return annotator
+
+
+#: The inputs PostgreSQL resolves to one type (parse_coerce.c select_common_type) for each
+#: conditional expression: the arguments sqlglot's own annotators coerce.
+_CONDITIONAL_INPUTS = {
+    exp.Coalesce: lambda e: [e.this, *e.expressions],
+    exp.Nullif: lambda e: [e.this, e.expression],
+    exp.Case: lambda e: [i.args["true"] for i in e.args["ifs"]] + [e.args.get("default")],
+    exp.If: lambda e: [e.args.get("true"), e.args.get("false")],
+}
+
+
+def _untyped(node: exp.Expr | None) -> bool:
+    """An input PostgreSQL types by the others: absent, NULL, or a string literal (unknown)."""
+    return (
+        node is None
+        or isinstance(node, exp.Null)
+        or (isinstance(node, exp.Literal) and node.is_string)
+    )
+
+
+def _user_type_of(inputs: list) -> exp.DataType | None:
+    """The user-defined type (``"char"``, a domain) every typed input has, which the untyped
+    inputs take, as select_common_type resolves them; None where the inputs are not so."""
+    typed = [node.type for node in inputs if not _untyped(node)]
+    if not typed or any(
+        t is None or t.this != exp.DataType.Type.USERDEFINED or t.args.get("kind") is None
+        for t in typed
+    ):
+        return None
+    if len({pg_type_name(t) for t in typed}) != 1:
+        return None
+    return typed[0]
+
+
+def _keeping_user_types(annotate, inputs):
+    """A conditional expression's annotation that keeps a user-defined type's name: sqlglot's
+    coercion (``_maybe_coerce``) answers a user-defined type by its enum alone, so
+    ``nullif(a.attidentity, '')`` (pgjdbc's getColumns, REQ-883) lost the name "char"."""
+
+    def annotator(annotator_, expression: exp.Expr) -> exp.Expr:
+        user_type = _user_type_of(inputs(expression))
+        if user_type is None:
+            return annotate(annotator_, expression)
+        annotator_._set_type(expression, user_type.copy())
+        return expression
+
+    return annotator
+
+
 @functools.cache
 def _expression_metadata() -> dict:
     from sqlglot.dialects.postgres import Postgres
 
-    return {**Postgres.EXPRESSION_METADATA, exp.Div: {"annotator": _integer_division}}
+    metadata = {**Postgres.EXPRESSION_METADATA, exp.Div: {"annotator": _integer_division}}
+    for op in (exp.Add, exp.Sub, exp.Mul, exp.Div, exp.Mod):
+        metadata[op] = {"annotator": _on_domain_bases(metadata[op]["annotator"])}
+    for conditional, inputs in _CONDITIONAL_INPUTS.items():
+        metadata[conditional] = {
+            "annotator": _keeping_user_types(metadata[conditional]["annotator"], inputs)
+        }
+    return metadata
 
 
 @functools.cache
@@ -375,4 +457,4 @@ def _format_type(data_type) -> str:
     if data_type is None or data_type.is_type("unknown"):
         return ""
     # A type named in pg_catalog is the type of its bare name (pg_catalog.regclass is regclass).
-    return data_type.sql("postgres").lower().removeprefix("pg_catalog.")
+    return pg_type_name(data_type, sized=True).removeprefix("pg_catalog.")

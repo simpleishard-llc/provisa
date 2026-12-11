@@ -27,7 +27,8 @@ import math
 import duckdb
 import pytest
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap
 from provisa.gql.translator import cypher_to_sql
@@ -375,33 +376,47 @@ def _bound(tree, name: str) -> list:
 def test_every_direct_route_runs_a_statement_transpile_wrote_for_its_source():
     """The semantic SQL keeps TRY_CAST, which PostgreSQL (and MySQL) do not have: a route that sent
     it to a source as it is would fail there. The statement a direct route runs (``sql_to_run``)
-    is only ever ``_direct`` -- or that wrapped as its EXPLAIN -- and ``_direct`` is only ever
-    what ``transpile`` wrote for the source's dialect, kept or newly made, and at most passed
-    through ``direct_physical``."""
+    is only ever the one held for the route (``_direct``, or ``_kept_direct`` as it is kept with
+    the governed statement) -- or that wrapped as its EXPLAIN -- and what is held is only ever the
+    tree ``lowered_statement`` wrote for the source's dialect and that tree's render, kept or
+    newly made (REQ-913: the values are bound from the tree at the terminal)."""
     import ast
     from pathlib import Path
 
     import provisa.pgwire._pipeline as pipeline
 
+    held_names = ("_direct", "_kept_direct")
     tree = ast.parse(Path(pipeline.__file__).read_text())
     runs = _bound(tree, "sql_to_run")
     assert runs, "the direct routes bind the statement they run as sql_to_run"
     for value in runs:
         held = value.id if isinstance(value, ast.Name) else None
         explained = isinstance(value, ast.Call) and getattr(value.func, "id", "") == "wrap_explain"
-        assert held == "_direct" or explained, ast.unparse(value)
+        assert held in held_names or explained, ast.unparse(value)
 
-    made = _bound(tree, "_direct")
-    assert made
-    for value in made:
-        if isinstance(value, ast.Constant) or ast.unparse(value).startswith(("None if", "memo")):
-            continue  # not yet made, or the one kept with the governed statement
-        call = value.elts[0] if isinstance(value, ast.Tuple) else value
-        if isinstance(call, ast.Call) and getattr(call.func, "id", "") == "direct_physical":
-            call = call.args[0]  # what transpile wrote, with a DIRECT PostgreSQL source's JSON form
-        assert isinstance(call, ast.Call) and getattr(call.func, "id", "") == "transpile", (
-            ast.unparse(value)
-        )
+    for name in held_names:
+        made = _bound(tree, name)
+        assert made, name
+        for value in made:
+            said = ast.unparse(value)
+            if isinstance(value, ast.Constant) or said.startswith(("None if", "memo")):
+                continue  # not yet made, or the one kept with the governed statement
+            if isinstance(value, ast.Name) and value.id in held_names:
+                continue  # one held name unpacked from the other
+            assert isinstance(value, ast.Tuple), said
+            first, rendered = value.elts[0], value.elts[1]
+            assert isinstance(first, ast.Name) and first.id == "_lowered_direct", said
+            # The text run is the held tree's own render.
+            assert ast.unparse(rendered) == "_lowered_direct.text()", said
+
+    lowered = _bound(tree, "_lowered_direct")
+    assert lowered
+    for value in lowered:
+        if isinstance(value, ast.Name) and value.id in held_names:
+            continue  # unpacked from what is held
+        assert isinstance(value, ast.Call) and getattr(value.func, "id", "") == (
+            "lowered_statement"
+        ), ast.unparse(value)
 
 
 def test_an_answer_of_no_rows_names_its_columns():

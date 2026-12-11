@@ -33,11 +33,13 @@ from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo, available_timezones
 
+import sqlglot.expressions as exp
 from buenavista.core import BVType
 
 from provisa.core.pg_error import PostgresError
 from provisa.core.session_time_zone import StatementZone
-from provisa.transpiler.pg_forms_type_io import zoned_call
+from provisa.pgwire.client_statement import ClientStatement
+from provisa.transpiler.pg_forms_type_io import calls_zoned, zoned_call
 from provisa.transpiler.pg_forms_types import REFUSED
 
 #: A zone no statement of this session names: a set_config of an expression, a ROLLBACK TO.
@@ -53,13 +55,6 @@ _RESET = re.compile(
 )
 _ROLLED_BACK = re.compile(r"^\s*(?:ROLLBACK|ABORT)\b", re.IGNORECASE)
 _TO_SAVEPOINT = re.compile(r"^\s*ROLLBACK\s+(?:(?:WORK|TRANSACTION)\s+)?TO\b", re.IGNORECASE)
-_ARGUMENT = r"'(?:[^']|'')*'|\$\d+"
-_CAST = r"(?:::\s*\w+\s*)?"
-_SET_CONFIG = re.compile(rf"\bset_config\"?\s*\(\s*(?P<name>{_ARGUMENT})?", re.IGNORECASE)
-_OF_ZONE = re.compile(
-    rf"\s*{_CAST},\s*(?P<value>{_ARGUMENT})\s*{_CAST},\s*(?P<local>\w+|\$\d+)\s*{_CAST}\)",
-    re.IGNORECASE,
-)
 _HOURS = re.compile(r"^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$")
 _INTERVAL = re.compile(r"^INTERVAL\b", re.IGNORECASE)
 _INTERVAL_OFFSET = re.compile(
@@ -189,25 +184,77 @@ def on_utc(zone: str | None) -> bool:
     return zone is None or zone.lower() in _UTC
 
 
-def _holds(argument: str, params: Sequence[Any] | None) -> bool:
-    """Whether ``argument`` of a set_config has a value here: a placeholder has one once bound."""
-    return not argument.startswith("$") or (
-        params is not None and 1 <= int(argument[1:]) <= len(params)
-    )
+def _uncast(node: exp.Expr) -> exp.Expr:
+    """A set_config argument under its casts (``'UTC'::text`` is ``'UTC'``)."""
+    while isinstance(node, exp.Cast):
+        node = node.this
+    return node
 
 
-def _bound(argument: str, params: Sequence[Any] | None) -> Any:
+def _placeholder(node: exp.Expr) -> int | None:
+    """The N of a set_config argument that is the placeholder ``$N``; None for any other."""
+    node = _uncast(node)
+    if isinstance(node, exp.Parameter) and node.name.isdigit():
+        return int(node.name)
+    return None
+
+
+def set_config_text(node: exp.Expr) -> str | None:
+    """The text of a set_config argument that is a string literal; None for any other."""
+    node = _uncast(node)
+    return node.this if isinstance(node, exp.Literal) and node.is_string else None
+
+
+def set_config_word(node: exp.Expr) -> str | None:
+    """A set_config argument written as a word (``false``, ``off``, ``f``, ``0``) as it reads;
+    None for any other (a string literal, an expression)."""
+    node = _uncast(node)
+    if isinstance(node, exp.Boolean):
+        return "true" if node.this else "false"
+    if isinstance(node, exp.Column) and not node.table:
+        return node.name
+    if isinstance(node, exp.Var):
+        return node.name
+    if isinstance(node, exp.Literal) and not node.is_string:
+        return str(node.this)
+    return None
+
+
+def set_config_calls(tree: exp.Expr | None) -> list[exp.Anonymous]:
+    """Each set_config call of the statement ``tree``, in the order it is written."""
+    if tree is None:
+        return []
+    return [fn for fn in tree.find_all(exp.Anonymous, bfs=False) if fn.name.lower() == "set_config"]
+
+
+def set_config_call(tree: exp.Expr | None) -> exp.Anonymous | None:
+    """The statement's first set_config call; None where it makes none."""
+    calls = set_config_calls(tree)
+    return calls[0] if calls else None
+
+
+def _holds(argument: exp.Expr, params: Sequence[Any] | None) -> bool:
+    """Whether ``argument`` of a set_config has a value here: a placeholder has one once bound, a
+    word has itself."""
+    index = _placeholder(argument)
+    if index is None:
+        return set_config_word(argument) is not None
+    return params is not None and 1 <= index <= len(params)
+
+
+def _bound(argument: exp.Expr, params: Sequence[Any] | None) -> Any:
     """The value of ``argument`` of a set_config: what is bound to a placeholder, None where nothing
-    is, and any other word as it is written."""
-    if not argument.startswith("$"):
-        return argument
-    return params[int(argument[1:]) - 1] if params and _holds(argument, params) else None
+    is, and a word as it is written."""
+    index = _placeholder(argument)
+    if index is None:
+        return set_config_word(argument)
+    return params[index - 1] if params and _holds(argument, params) else None
 
 
-def _text_of(argument: str, params: Sequence[Any] | None) -> str | None:
+def _text_of(argument: exp.Expr, params: Sequence[Any] | None) -> str | None:
     """The text a literal or a placeholder of a set_config holds; None where it holds no text."""
-    if argument.startswith("'"):
-        return argument[1:-1].replace("''", "'")
+    if _placeholder(argument) is None:
+        return set_config_text(argument)
     value = _bound(argument, params)
     return value if isinstance(value, str) else None
 
@@ -270,51 +317,63 @@ class SessionZone:
             raise _unwritable(self.current)
         return zone.tz
 
-    def _set_config(self, sql: str, in_block: bool, params: Sequence[Any] | None) -> None:
-        for call in _SET_CONFIG.finditer(sql):
-            written = call.group("name")
-            name = None if written is None else _text_of(written, params)
+    def _set_config(
+        self, tree: exp.Expr | None, in_block: bool, params: Sequence[Any] | None
+    ) -> None:
+        for call in set_config_calls(tree):
+            args = call.expressions
+            name = _text_of(args[0], params) if args else None
             if name is not None and name.lower() != "timezone":
                 continue
-            given = None if name is None else _OF_ZONE.match(sql, call.end())
-            value = None if given is None else _text_of(given.group("value"), params)
-            if given is None or value is None or not _holds(given.group("local"), params):
+            value = _text_of(args[1], params) if len(args) == 3 else None
+            local = args[2] if len(args) == 3 else None
+            if name is None or value is None or local is None or not _holds(local, params):
                 self._set(UNKNOWN_ZONE, False, in_block)
             else:
-                local = _bound(given.group("local"), params)
                 read_zone(value)
-                self._set(value, str(local).lower() in _TRUE_WORDS, in_block)
+                self._set(value, str(_bound(local, params)).lower() in _TRUE_WORDS, in_block)
 
     def note(
-        self, sql: str, was_open: bool, is_open: bool, params: Sequence[Any] | None = None
+        self,
+        statement: ClientStatement,
+        was_open: bool,
+        is_open: bool,
+        params: Sequence[Any] | None = None,
     ) -> None:
-        """What ``sql`` does to the zone; the statement itself is answered as any is. ``params`` are
-        the values bound to its placeholders."""
+        """What ``statement`` does to the zone; the statement itself is answered as any is.
+        ``params`` are the values bound to its placeholders."""
+        sql = statement.text
         if not was_open and is_open:
             self._at_begin = self._session
         elif was_open and not is_open:
+            # REQ-913: client-utility -- ROLLBACK and ABORT, read once as commands (sqlglot reads
+            # ABORT as a column)
             if _ROLLED_BACK.match(sql):
                 self._session = self._at_begin
             self.current = self._session
+        # REQ-913: client-utility -- ROLLBACK TO a savepoint, read once as a command
         elif _TO_SAVEPOINT.match(sql):
             if (self.current, self._session) != (self._at_begin, self._at_begin):
                 self.current = self._session = UNKNOWN_ZONE
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         if _RESET.match(sql):
             self._set(self.started, False, was_open)
             return
+        # REQ-913: client-utility -- SET and RESET, read only as commands, once
         written = _SET.match(sql)
         if written is None:
-            self._set_config(sql, was_open, params)
+            if "set_config" in sql.lower():  # REQ-913: walk-test, spares the walk
+                self._set_config(statement.tree(), was_open, params)
         elif written.group("value").strip("'\""):  # PostgreSQL refuses an empty one
             local = (written.group("scope") or "").upper() == "LOCAL"
             self._set(self._said(written.group("value")), local, was_open)
 
 
-def refuse_other_zone(sql: str, zone: str | None) -> None:
+def refuse_other_zone(statement: ClientStatement, zone: str | None) -> None:
     """Refuse, by name, a statement that calls a form bound to UTC in a session on another zone."""
-    if on_utc(zone):
+    if on_utc(zone) or not calls_zoned(statement.text):
         return
-    name = zoned_call(sql)
+    name = zoned_call(statement.text, statement.tree())
     if name is not None:
         raise PostgresError(
             "0A000",

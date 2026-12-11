@@ -29,10 +29,12 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+import sqlglot
+import sqlglot.expressions as exp
 from graphql import parse
 
 from provisa.api.errors import RowLevelFilterRequired
-from provisa.compiler.params import embed_params_comment
+from provisa.compiler.params import render_with_params, with_params
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
 from tests.unit.json_encoder.rows import serialize_rows
@@ -83,7 +85,9 @@ def _compiled(ctx, text: str = _FEDERATED_JOIN, variables: dict | None = None):
 
 
 def _semantic(ctx, compiled) -> str:
-    return make_semantic_sql(embed_params_comment(compiled.sql, compiled.params), ctx)
+    return render_with_params(
+        make_semantic_sql(with_params(compiled.statement_tree.copy(), compiled.params), ctx)
+    )
 
 
 def _state(ctx, *names: str) -> SimpleNamespace:
@@ -111,13 +115,14 @@ def _state(ctx, *names: str) -> SimpleNamespace:
     return SimpleNamespace(
         tables=tables,
         source_types={"docs": "mongodb"},
+        source_federation_hints={},
         federation_engine=SimpleNamespace(connectors={}),
     )
 
 
 def _decide(ctx, names: tuple[str, ...], text: str = _FEDERATED_JOIN) -> tuple:
-    sql = _semantic(ctx, _compiled(ctx, text))
-    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(sql, _state(ctx, *names)), None)
+    tree = sqlglot.parse_one(_semantic(ctx, _compiled(ctx, text)), read="postgres")
+    return _pipeline._pk_bounds(_pipeline._pk_bounds_inputs(tree, _state(ctx, *names)), None)
 
 
 def test_the_bench_s_federated_join_is_bound_by_its_join():
@@ -128,8 +133,11 @@ def test_the_table_is_the_target_of_the_join_the_rule_names():
     ctx = _row_level("order_docs")
     sql = _semantic(ctx, _compiled(ctx))
     assert 'LEFT JOIN "perf_bench"."order_docs"' in sql
-    assert "(SELECT json_object(KEY 'status'" not in sql
-    assert "json_agg" in sql  # the to-many field beside it keeps its list form
+    tree = sqlglot.parse_one(sql, read="postgres")
+    # The to-one field is the joined row's column, not a JSON object read by a subquery.
+    keys = {kv.this.name for o in tree.find_all(exp.JSONObject) for kv in o.expressions}
+    assert "status" not in keys
+    assert tree.find(exp.JSONArrayAgg) is not None  # the to-many field keeps its list form
 
 
 def test_a_table_the_engine_attaches_keeps_its_one_json_value():
@@ -168,12 +176,11 @@ def test_a_to_many_field_into_a_row_level_table_stays_refused():
 
 
 def test_the_row_level_table_is_still_scoped_by_its_row_rule():
-    from provisa.compiler.stage2 import GovernanceContext, apply_governance
+    from provisa.compiler.stage2 import GovernanceContext
+    from tests.sql_text import apply_governance
 
     ctx = _row_level("order_docs")
     docs = _table_id(ctx, "order_docs")
-    import sqlglot
-    import sqlglot.expressions as exp
 
     semantic = _semantic(ctx, _compiled(ctx))
     tree = sqlglot.parse_one(semantic, read="postgres")

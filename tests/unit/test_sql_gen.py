@@ -132,7 +132,7 @@ class TestViewSqlPhysicalRewrite:
     """
 
     def test_plain_rewrite_resolves_unquoted_semantic_ref(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import rewrite_semantic_to_catalog_physical
+        from tests.sql_text import rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = "SELECT id FROM sales.orders"
@@ -141,10 +141,7 @@ class TestViewSqlPhysicalRewrite:
         assert '"sales_pg"."public"."orders"' in out
 
     def test_normalize_then_rewrite_resolves_unquoted_ref(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import (
-            normalize_table_refs,
-            rewrite_semantic_to_catalog_physical,
-        )
+        from tests.sql_text import normalize_table_refs, rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = "SELECT id FROM sales.orders"
@@ -153,10 +150,7 @@ class TestViewSqlPhysicalRewrite:
         assert '"sales_pg"."public"."orders"' in out
 
     def test_quoted_physical_ref_still_catalog_qualified(self, schema_and_ctx):
-        from provisa.compiler.sql_rewrite import (
-            normalize_table_refs,
-            rewrite_semantic_to_catalog_physical,
-        )
+        from tests.sql_text import normalize_table_refs, rewrite_semantic_to_catalog_physical
 
         _, ctx = schema_and_ctx
         sql = 'SELECT id FROM "public"."orders"'
@@ -169,7 +163,7 @@ class TestViewSqlPhysicalRewrite:
         Postgres folds the unquoted qualifier to lowercase and it no longer matches the
         quoted, case-preserved alias ("missing FROM-clause entry for table ...").
         """
-        from provisa.compiler.sql_rewrite import normalize_table_refs
+        from tests.sql_text import normalize_table_refs
 
         _, ctx = schema_and_ctx
         sql = 'SELECT custRef."id" FROM customers AS custRef'
@@ -186,7 +180,7 @@ class TestViewSqlPhysicalRewrite:
         """
         import sqlglot
 
-        from provisa.compiler.sql_rewrite import normalize_table_refs
+        from tests.sql_text import normalize_table_refs
 
         _, ctx = schema_and_ctx
         sql = (
@@ -244,6 +238,8 @@ class TestMaterializedViewPhysicalCompile:
         # Semantic schema ref must be gone; catalog-qualified physical ref present.
         assert "sales.orders" not in mv.sql
         assert '"sales_pg"."public"."orders"' in mv.sql
+        # REQ-913: the view keeps the lowered plan's tree, the form its readers read it in.
+        assert mv.tree.sql(dialect="postgres") == mv.sql
 
     def test_compile_is_idempotent(self, schema_and_ctx):
         from provisa.api.app_rebuild import compile_registry_mvs_to_physical
@@ -306,7 +302,7 @@ class TestSimpleSelect:
         doc = parse("{ orders { __typename } }")
         assert not validate(schema, doc)
         q = compile_query(doc, ctx)[0]
-        assert q.sql == 'SELECT VARCHAR \'Orders\' AS "__typename" FROM "public"."orders"'
+        assert q.sql == 'SELECT CAST(\'Orders\' AS VARCHAR) AS "__typename" FROM "public"."orders"'
         assert serialize_rows([("Orders",)], q.columns, "orders") == {
             "data": {"orders": [{"__typename": "Orders"}]}
         }
@@ -316,15 +312,15 @@ class TestSimpleSelect:
         doc = parse("{ orders { id kind: __typename customer { __typename name } } }")
         assert not validate(schema, doc)
         sql = compile_query(doc, ctx)[0].sql
-        assert "VARCHAR 'Orders' AS \"kind\"" in sql
-        assert "KEY '__typename' VALUE VARCHAR 'Customers'" in sql
+        assert "CAST('Orders' AS VARCHAR) AS \"kind\"" in sql
+        assert "'__typename': CAST('Customers' AS VARCHAR)" in sql
         assert '"__typename"' not in sql.replace('AS "__typename"', "")
 
     def test_the_type_name_of_a_connections_node(self, schema_and_ctx):
         _, ctx = schema_and_ctx
         doc = parse("{ orders_connection { edges { node { id __typename } } } }")
         sql = compile_query(doc, ctx)[0].sql
-        assert sql.startswith('SELECT "id", VARCHAR \'Orders\' AS "__typename" FROM')
+        assert sql.startswith('SELECT "id", CAST(\'Orders\' AS VARCHAR) AS "__typename" FROM')
 
     def test_sources_tracked(self, schema_and_ctx):
         _, ctx = schema_and_ctx
@@ -396,7 +392,7 @@ class TestWhereClause:
         _, ctx = schema_and_ctx
         doc = parse('{ orders(where: { status: { neq: "cancelled" } }) { id } }')
         results = compile_query(doc, ctx)
-        assert "!= $1" in results[0].sql
+        assert '"status" <> $1' in results[0].sql
 
     def test_like_filter(self, schema_and_ctx):
         _, ctx = schema_and_ctx
@@ -631,13 +627,27 @@ class TestPagination:
         _, ctx = schema_and_ctx
         doc = parse("{ orders(order_by: [{ region: desc_nulls_first }]) { id } }")
         results = compile_query(doc, ctx)
-        assert '"region" DESC NULLS FIRST' in results[0].sql
+        # PostgreSQL's own order for DESC: the statement's tree says so, and its text needs no
+        # NULLS clause to (REQ-913: the SQL is the tree's rendering).
+        [ordered] = results[0].statement_tree.args["order"].expressions
+        assert (ordered.name, ordered.args["desc"], ordered.args["nulls_first"]) == (
+            "region",
+            True,
+            True,
+        )
+        assert '"region" DESC' in results[0].sql
 
     def test_order_by_asc_nulls_last(self, schema_and_ctx):
         _, ctx = schema_and_ctx
         doc = parse("{ orders(order_by: [{ status: asc_nulls_last }]) { id } }")
         results = compile_query(doc, ctx)
-        assert '"status" ASC NULLS LAST' in results[0].sql
+        [ordered] = results[0].statement_tree.args["order"].expressions
+        assert (ordered.name, ordered.args["desc"], ordered.args["nulls_first"]) == (
+            "status",
+            False,
+            False,
+        )
+        assert '"status" ASC' in results[0].sql
 
     def test_order_by_multiple_columns(self, schema_and_ctx):
         _, ctx = schema_and_ctx
@@ -733,7 +743,7 @@ class TestNestedRelationship:
         assert '"t0"."amount"' in q.sql
         # many-to-one is a grouped read of customers joined back by key (#362): no flat join of
         # the table, no ARRAY_AGG
-        assert "json_object" in q.sql
+        assert "JSON_OBJECT" in q.sql
         assert "ARRAY_AGG" not in q.sql
         assert 'LEFT JOIN "public"."customers"' not in q.sql
         assert 'SELECT "t1"."id" AS "_key0"' in q.sql
@@ -833,7 +843,7 @@ class TestNestedRelationship:
         sql = results[0].sql
         assert 'LEFT JOIN LATERAL (SELECT * FROM "public"."orders"' in sql
         assert 'WHERE "customer_id" = "t0"."id" AND ("amount" > $1)' in sql
-        assert 'ORDER BY "amount" DESC LIMIT $2 OFFSET $3) "t1" ON TRUE' in sql
+        assert 'ORDER BY "amount" DESC LIMIT $2 OFFSET $3) AS "t1" ON TRUE' in sql
         assert results[0].params == [100, 2, 1]
 
     def test_a_root_limit_counts_root_rows_over_a_lateral_join(self):
@@ -902,8 +912,8 @@ class TestNestedRelationship:
         [compiled] = compile_query(doc, ctx)
         assert compiled.sql.startswith("SELECT ")
         assert (
-            'FROM (SELECT * FROM "public"."customers" "t0" WHERE "t0"."name" = $2 '
-            'ORDER BY "t0"."id" ASC LIMIT 2) "t0" LEFT JOIN LATERAL'
+            'FROM (SELECT * FROM "public"."customers" AS "t0" WHERE "t0"."name" = $2 '
+            'ORDER BY "t0"."id" ASC LIMIT 2) AS "t0" LEFT JOIN LATERAL'
         ) in compiled.sql
         assert compiled.sql.endswith('ON TRUE ORDER BY "t0"."id" ASC')
         assert compiled.result_limit == 2
@@ -964,7 +974,7 @@ class TestNestedRelationship:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx, flat=False)
         sql = results[0].sql
-        assert "json_agg" in sql, f"Expected json_agg in non-flat SQL: {sql}"
+        assert "JSON_AGG" in sql, f"Expected json_agg in non-flat SQL: {sql}"
         # The list is one grouped read joined by key (#362), not the table's rows joined flat.
         assert 'LEFT JOIN "public"."orders"' not in sql, f"Expected no flat join: {sql}"
         assert 'GROUP BY "t1"."customer_id"' in sql, sql
@@ -1108,7 +1118,7 @@ class TestNestedRelationship:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx, flat=False)
         sql = results[0].sql
-        assert "json_agg" in sql, f"Expected json_agg in non-flat deeply nested SQL: {sql}"
+        assert "JSON_AGG" in sql, f"Expected json_agg in non-flat deeply nested SQL: {sql}"
 
     def test_join_tracks_multiple_sources(self):
         """When join crosses sources, both source_ids are tracked."""
@@ -1587,7 +1597,7 @@ class TestOpsDefaultLimit:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx, flat=False)
         sql = results[0].sql
-        assert "json_agg" in sql, "Expected json_agg in non-flat SQL: " + sql
+        assert "JSON_AGG" in sql, "Expected json_agg in non-flat SQL: " + sql
         assert '"_row" <= 10' in sql, "Expected the cap on each key's rows: " + sql
         assert "LATERAL" not in sql, sql
 
@@ -1609,7 +1619,7 @@ class TestOpsDefaultLimit:
         assert not validate(schema, doc)
         results = compile_query(doc, ctx, flat=False)
         sql = results[0].sql
-        assert "json_agg" in sql, "Expected json_agg with explicit limit: " + sql
+        assert "JSON_AGG" in sql, "Expected json_agg with explicit limit: " + sql
         assert '"_row" <= 2' in sql, "Expected the cap of 2 from the explicit arg: " + sql
         assert "LATERAL" not in sql, "Expected no LATERAL with flat=False: " + sql
 
@@ -1709,7 +1719,7 @@ class TestGqlJsonBlobExtraction:
         sql = results[0].sql
         assert "->>" in sql, f"Expected JSON extraction (->>) for blob field, got: {sql}"
         # employee blob must be expanded into a json_object with extracted sub-fields
-        assert "KEY 'employee' VALUE json_object" in sql, (
+        assert "'employee': JSON_OBJECT(" in sql, (
             f"Expected employee to produce nested json_object, got: {sql}"
         )
 

@@ -41,9 +41,16 @@ async def client():
     # This test is exercising the native (DuckDB) engine's landed-signals path; force duckdb
     # so a CI environment with PROVISA_ENGINE=trino does not override it.
     os.environ["PROVISA_ENGINE"] = "duckdb"
-    try:
-        from provisa.api.app import create_app
+    from provisa.api.app import create_app, state
 
+    # The shared engine is process-global and built once (AppState._shared_engine_runtime): an
+    # earlier module in this process may already have built it on another engine (trino), and
+    # this app would then ask that engine for the duckdb store. Set it aside so create_app()
+    # builds this module's engine from PROVISA_ENGINE, and put it back afterwards.
+    runtime = state._default_runtime()
+    prior_engine = runtime.federation_engine
+    runtime.federation_engine = None
+    try:
         app = create_app()
         async with app.router.lifespan_context(app):
             async with AsyncClient(
@@ -53,6 +60,11 @@ async def client():
             ) as c:
                 yield c
     finally:
+        own_engine = runtime.federation_engine
+        # None only when create_app() failed before anything built this module's engine.
+        if own_engine is not None:
+            own_engine.close()
+        runtime.federation_engine = prior_engine
         for name, value in saved.items():
             if value is None:
                 os.environ.pop(name, None)

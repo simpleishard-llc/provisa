@@ -44,6 +44,10 @@ attach calls while it holds the engine's own locks.
 BOUNDS. The operator's bounds on the sidecar's DuckDB (``codesource.duckdb_*``) are given with its
 start, and the sidecar asks for them again before each statement it answers, as they are then
 (:class:`_Bridge`), as Provisa gives a built host's with every call.
+
+THE FETCH CACHE. An attached OpenAPI or remote GraphQL read's answer is kept for its table's
+``cache_ttl``, keyed by the source and the pushed request, and a call within the TTL is answered
+from it with no call to the code (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py).
 """
 
 # Requirements: REQ-2267
@@ -64,6 +68,7 @@ from typing import TYPE_CHECKING, Any
 
 from provisa.codehost import front
 from provisa.codehost.sidecar import LISTENING
+from provisa.codesource.fetch_cache import FetchCache
 from provisa.codesource.names import name_tables
 from provisa.codesource.worker import ABSENT, PROTOCOL, Worker, decode
 from provisa.federation.pgwire_replica import (
@@ -120,10 +125,12 @@ class _Bridge:
         hello: dict,
         name: str,
         bounds: Callable[[], dict[str, int]],
+        fetches: FetchCache,
     ) -> None:
         self._conn = conn
         self._worker = worker
         self._bounds = bounds
+        self._fetches = fetches
         self._send_lock = threading.Lock()
         self._calls: dict[int, _Call] = {}
         self._lock = threading.Lock()
@@ -193,10 +200,30 @@ class _Bridge:
         for call_id in ids:
             self._cancel(call_id)
 
+    def _send_rows(self, call: _Call, call_id: int, ipc: bytes) -> bool:
+        """Send one batch of the call's rows once the sidecar gives a credit; False when the
+        call was cancelled meanwhile."""
+        call.credits.acquire()
+        if call.cancelled:
+            return False
+        self._send(front.rows_frame(call_id, ipc))
+        return True
+
     def _serve(self, message: dict, call: _Call) -> None:
         call_id = message["id"]
         batches: Generator[bytes, None, None] | None = None
         try:
+            # REQ-2267 (amended 2026-12-07): an attached built-in read's answer, kept for its
+            # table's cache_ttl, is sent again without a call to the code (codesource.fetch_cache).
+            kept = self._fetches.plan(message)
+            held = self._fetches.get(kept) if kept is not None else None
+            if held is not None:
+                for ipc in held:
+                    if not self._send_rows(call, call_id, ipc):
+                        return
+                self._send(front.frame({"op": "end", "id": call_id}))
+                return
+            answer: list[bytes] = []
             batches = self._worker().batches(
                 message["export"],
                 message["kind"],
@@ -207,11 +234,12 @@ class _Bridge:
                 context=decode(message["context"]) if "context" in message else None,
             )
             for ipc in batches:
-                call.credits.acquire()
-                if call.cancelled:
+                if not self._send_rows(call, call_id, ipc):
                     return
-                self._send(front.rows_frame(call_id, ipc))
+                answer.append(ipc)
             if not call.cancelled:
+                if kept is not None:
+                    self._fetches.put(kept, answer)  # before its end: the next read finds it
                 self._send(front.frame({"op": "end", "id": call_id}))
         except Exception as exc:  # noqa: BLE001 -- the call's failure, sent to the sidecar's client
             if not call.cancelled:
@@ -264,7 +292,9 @@ class Sidecar:
     def __init__(
         self,
         *,
+        org_id: str,
         source_id: str,
+        source_type: str,
         content_hash: str,
         names: dict,
         worker: Callable[[], Worker],
@@ -274,6 +304,7 @@ class Sidecar:
     ) -> None:
         self.source_id = source_id
         self.content_hash = content_hash
+        self._fetches = FetchCache(org_id, source_id, source_type, content_hash)
         self._names = names
         self._worker = worker
         self._ports = ports
@@ -352,6 +383,7 @@ class Sidecar:
                 hello,
                 f"pgwire-sidecar-{self.source_id}-{i}",
                 lambda: _bounds(),  # the operator's, read at each call
+                self._fetches,
             )
             for i, (mine, _) in enumerate(pairs)
         ]
@@ -446,8 +478,8 @@ def _spill_dir(org_id: str, source_id: str) -> Path:
     return node_path("code-sidecar", source_id, org_id=org_id)
 
 
-def ensure_sidecar(prepared: Prepared) -> Endpoint:
-    """The dev-mode source's sidecar, started once -- again when it has ended or the source's code
+def ensure_sidecar(prepared: Prepared, source_type: str) -> Endpoint:
+    """The dev-mode source's sidecar (a ``source_type`` source), started once -- again when it has ended or the source's code
     has changed -- and listening; where it listens. A built source is refused: its host is its
     PostgreSQL face."""
     if prepared.remote is not None:
@@ -464,7 +496,9 @@ def ensure_sidecar(prepared: Prepared) -> Endpoint:
             del _sidecars[key]
         ports = process_ports().allocate(("code-sidecar", *key))
         sidecar = Sidecar(
+            org_id=prepared.org_id,
             source_id=prepared.source_id,
+            source_type=source_type,
             content_hash=prepared.content_hash,
             names=name_tables(prepared.manifest),
             worker=prepared.worker,
@@ -544,9 +578,9 @@ def _reap_on_exit() -> None:
     _atexit_registered = True
 
 
-def _engine_endpoint(prepared: Prepared) -> tuple[str, int]:
+def _engine_endpoint(prepared: Prepared, source_type: str) -> tuple[str, int]:
     """The (host, port) an engine's catalog dials for the source's sidecar (codehost_connectors)."""
-    endpoint = ensure_sidecar(prepared)
+    endpoint = ensure_sidecar(prepared, source_type)
     return endpoint.engine_host, endpoint.port
 
 

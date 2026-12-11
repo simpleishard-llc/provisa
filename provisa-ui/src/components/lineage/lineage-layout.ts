@@ -641,19 +641,22 @@ export function nativeHeadHeight(head: NativeHead): number {
   return Math.max(NATIVE_LOGO_W, head.lines.length * NATIVE_LINE_H) + 6;
 }
 
-/** REQ-2156: a native object by its source's own names -- the source, then its schema and table
- *  where it has them. */
+/** REQ-2116, REQ-2156: a native box by its source's own names -- the source, then the table (or
+ *  collection) it reads, as the box's title names it where the natives payload is withheld. The
+ *  schema is not part of the title; the same title as natives' (provisa/lineage/native.py). */
 function sourceNames(n: LineageNode): string {
-  const object = [n.source_schema, n.source_table].filter(Boolean).join(".");
-  return object ? `${n.source_id} · ${object}` : (n.source_id as string);
+  return n.source_table ? `${n.source_id} · ${n.source_table}` : (n.source_id as string);
 }
 
 function nativeHints(native: LineageNative): string {
   return JSON.stringify(native.hints);
 }
 
+/** REQ-2116: a native box's title: its source's type label, then the source and the native thing
+ *  it reads (a table, a collection, an operation, a topic, a file, a function), so two tables of
+ *  one source are two boxes told apart by name. */
 function nativeLabel(native: LineageNative): string {
-  return `${sourceTypeLabel(native.type, nativeHints(native))} · ${native.source}`;
+  return `${sourceTypeLabel(native.type, nativeHints(native))} · ${native.title}`;
 }
 
 function nativeHead(native: LineageNative): NativeHead {

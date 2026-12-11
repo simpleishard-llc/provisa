@@ -181,7 +181,8 @@ push_api() {
 # The set is the SAME explicit list the Dockerfile bakes (Dockerfile:31-34) — never the whole
 # config/ dir, which also holds the divergent dev-local config/provisa.yaml.
 CONFIG_FILES="capabilities.yaml pg_extension_catalog.yaml custom_connectors.yaml \
-provisa-install.yaml provisa-install-base.yaml provisa-sandbox-regions.yaml"
+provisa-install.yaml provisa-install-base.yaml provisa-control-plane-base.yaml \
+provisa-sandbox-regions.yaml"
 
 # The sample data provisa-install.yaml's SQLite sources resolve to, via ${env:PROVISA_DEMO_DIR},
 # which the demo overlay sets to /app/config/demo/files (Dockerfile:41-45). It ships WITH the config
@@ -271,8 +272,7 @@ push_deps() {
   local image have action
   image="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER" | tr -d '\r')"
   [ -n "$image" ] || { echo "dependencies on $NODE: no image for $API_CONTAINER" >&2; exit 1; }
-  scp_node "$STAGE/deps.tgz" /tmp/provisa-deps.tgz
-  ssh_node "sudo rm -rf $DEPS_DIR && sudo mkdir -p $DEPS_DIR && sudo tar xzf /tmp/provisa-deps.tgz -C $DEPS_DIR"
+  stage_deps_on_node
   # cat exits non-zero when the file is absent: an image no deploy has installed onto records
   # nothing, which deploy_deps plans as "install".
   have="$(ssh_node "sudo docker run --rm --entrypoint cat $image $DEPS_RECORD 2>/dev/null" | tr -d '\r')" || have=""
@@ -297,6 +297,12 @@ push_deps() {
     echo "== dependencies on $NODE: current"
   fi
   verify_deps "$image"
+}
+
+# The set build_deps staged, unpacked into DEPS_DIR on $NODE, where verify_deps reads it.
+stage_deps_on_node() {
+  scp_node "$STAGE/deps.tgz" /tmp/provisa-deps.tgz
+  ssh_node "sudo rm -rf $DEPS_DIR && sudo mkdir -p $DEPS_DIR && sudo tar xzf /tmp/provisa-deps.tgz -C $DEPS_DIR"
 }
 
 # Every locked requirement at its version, then the app's own import, in throwaway containers on the
@@ -357,6 +363,32 @@ RUNTIME_DEPS_DIR="/root/.provisa/runtime-deps"
 # whose compose push_compose has brought up to them. An overlay naming a service a node's compose
 # does not have stops that node's stack.
 REGIONS_NODES_OVERLAY=""
+
+# REQ-2006 (THE DEMO TIER IS A CONTAINER IMAGE): the image the sandbox and regions tiers run on
+# the node deploy_sandbox_vm reaches, written into their overlay services (render_overlay; the
+# regions tier's warehouse node's after REGIONS_NODES_OVERLAY, its last service). Empty on every
+# other node, whose overlay names no image: there the tiers' services are not run.
+SANDBOX_IMAGE=""
+
+# The deployed commit's demo image onto $NODE (REQ-2006): the app image of that commit with its
+# demo bundles and every prepared template baked in, built and published by the Docker Image
+# workflow on main (docker-image.yml) as $DEMO_IMAGE_REPO:<commit sha>. The tiers run it from the
+# restart (render_overlay), and the demo stores unit copies the bundles out of it
+# (start_demo_stores): nothing is synced, pulled or prepared at run time. A commit that workflow
+# did not build has no demo image, and the deploy is refused naming it. The image is that commit's
+# own build, its dependency set the commit's, so no dependency layer is added (push_deps); the set
+# the checkout locks and the pushed code's import are verified on it before the restart.
+push_demo_image() {
+  local commit image
+  commit="$(git -C "$REPO" rev-parse HEAD)"
+  image="$DEMO_IMAGE_REPO:$commit"
+  echo "== demo image: pulling $image onto $NODE"
+  ssh_node "sudo docker pull --quiet $image" \
+    || { echo "demo image: $NODE cannot pull $image. The Docker Image workflow publishes the demo image of each commit it builds on main; deploy a commit it built (REQ-2006)." >&2; exit 1; }
+  stage_deps_on_node
+  verify_deps "$image"
+  SANDBOX_IMAGE="$image"
+}
 
 # REQ-294: every connector's bundle (govdata's too, which the image does not hold), into the host
 # directory the overlay mounts. Staged by the running image's own Python against the deployed tree,
@@ -430,6 +462,7 @@ services:
   # REQ-2006: the sandbox tier runs the same app; without the tree it ran the image's own code
   # beside an API on the deployed one.
   provisa-sandbox:
+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
       - ${OVERLAY_DIR}/provisa:/app/provisa
@@ -456,11 +489,11 @@ services:
       # REQ-2006: the children's connector-server range, carved by the supervisor into a block per
       # child (first-launch.sh's): a VM whose compose was written by a release from before it
       # has none, and its supervisor would not start.
-      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19639"
+      PROVISA_SANDBOX_PGWIRE_PORTS: "19000-19767"
       # REQ-2006: the control-plane connections the children hold together (first-launch.sh's):
       # a VM whose compose was written before the pool floor (sandbox_pg_budget.CHILD_POOL_FLOOR)
       # holds a budget its supervisor refuses.
-      PROVISA_SANDBOX_PG_CONNECTIONS: "1440"
+      PROVISA_SANDBOX_PG_CONNECTIONS: "1728"
       # REQ-2006: how many children may be starting at once, the CPUs the supervisor may run on
       # (first-launch.sh's): a VM whose compose was written before it has none, and its supervisor
       # would not start.
@@ -475,6 +508,7 @@ services:
   # (provisa-sandbox-regions.yaml, shipped in CONFIG_FILES); without the tree it ran the image's
   # code and the image's config directory.
   provisa-sandbox-regions:
+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}
     environment:
       VITE_ORG_BASE_DOMAIN: "${ORG_BASE}"
       PROVISA_PUBLIC_URL: "${SITE}"  # REQ-2135: as provisa-sandbox's
@@ -486,6 +520,7 @@ services:
       - ${HF_CACHE_DIR}:/root/.cache/huggingface
       - ${RUNTIME_DEPS_DIR}:/opt/provisa/runtime-deps
 ${REGIONS_NODES_OVERLAY}
+${REGIONS_NODES_OVERLAY:+${SANDBOX_IMAGE:+    image: $SANDBOX_IMAGE}}
 YAML
 }
 
@@ -616,48 +651,17 @@ push_obs_config() {
   COLLECTOR_RESTART=1
 }
 
-# The sandbox tier's demo-stores sync (scripts/demo_stores_sync.sh) and its systemd units
-# (packaging/linux/demo-stores/). Installed with the node and refreshed by nothing else, so a fix
-# to the sync (recreating a store whose first load was cut off) reached no node. Copied when it
-# differs; the units are reloaded, and the sync runs again under its own service.
-DEMO_STORES_BIN="/root/.provisa/bin/demo_stores_sync.sh"
+# The sandbox tier's demo stores (REQ-2006, amended 2026-12-05): scripts/demo_stores.py, the shared
+# stores' compose file, their settings and their one oneshot unit
+# (packaging/linux/demo-stores/provisa-demo-stores.service), as terraform/gcp-saas/sandbox.tf
+# installs them at boot. Copied when they differ; the unit runs at the node's start and at each
+# deploy (start_demo_stores), from the bundles baked into the demo image the tier runs. There is no
+# sync, timer, path unit, on-demand start or pull: the sync, its timer, path and boot units that a
+# node set up before this still holds are disabled and removed.
+DEMO_STORES_DIR="/root/.provisa/bin"
 DEMO_STORES_UNITS="/etc/systemd/system"
-
-# The sandbox VM's demo-stores sync settings (/root/.provisa/demo-stores.env), as
-# terraform/gcp-saas/sandbox.tf writes them at boot: packaging/linux/demo-stores/sandbox-vm.env.tpl
-# with both tiers' demos (packaging/linux/demo-stores/*-tier-bundles) that have a bundle -- a demo
-# is bundled only once it is published (demo.yaml `published: true`).
 DEMO_STORES_ENV="/root/.provisa/demo-stores.env"
-
-demo_stores_env() {
-  local lists name bundles=()
-  lists="$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/sandbox-tier-bundles"),$(tr -d '[:space:]' < "$REPO/packaging/linux/demo-stores/regions-tier-bundles")"
-  IFS=',' read -r -a names <<<"$lists"
-  for name in "${names[@]}"; do
-    [ -n "$name" ] && [ -f "$REPO/demo/named/$name/demo.yaml" ] \
-      && grep -qx 'published: true' "$REPO/demo/named/$name/demo.yaml" && bundles+=("$name")
-  done
-  local joined
-  joined="$(IFS=,; echo "${bundles[*]}")"
-  printf '%s\n' "$(sed "s|\${bundles}|$joined|" "$REPO/packaging/linux/demo-stores/sandbox-vm.env.tpl")"
-}
-
-# A patch refreshes the VM's sync settings: the file is written at boot from the startup script,
-# which changes only with a terraform apply, so a demo added to a tier's list would otherwise never
-# be pulled. Rewritten only when it differs, then the sync runs at once.
-push_demo_stores_env() {
-  local want have
-  demo_stores_env > "$STAGE/demo-stores.env"
-  want="$(shasum -a 256 "$STAGE/demo-stores.env" | cut -d' ' -f1)"
-  have="$(ssh_node "sudo shasum -a 256 $DEMO_STORES_ENV 2>/dev/null" | tr -d '\r' | cut -d' ' -f1)" || have=""
-  if [ "$want" = "$have" ]; then
-    echo "== demo stores: settings up to date"
-    return
-  fi
-  scp_node "$STAGE/demo-stores.env" /tmp/demo-stores.env
-  ssh_node "sudo install -m 644 /tmp/demo-stores.env $DEMO_STORES_ENV && sudo systemctl start --no-block provisa-demo-stores.service"
-  echo "== demo stores: settings updated ($(grep '^PROVISA_DEMO_BUNDLES=' "$STAGE/demo-stores.env"))"
-}
+DEMO_STORES_RETIRED="provisa-demo-stores.timer provisa-demo-stores.path provisa-demo-stores-boot.service"
 
 push_demo_stores() {
   local changed=0 f name dest want have
@@ -667,30 +671,51 @@ push_demo_stores() {
     echo "== demo stores: on $SANDBOX_NODE, not $NODE"
     return
   fi
-  for f in "$REPO/scripts/demo_stores_sync.sh" "$REPO/scripts/demo_stores.py" \
+  for f in "$REPO/scripts/demo_stores.py" \
       "$REPO/packaging/linux/demo-stores/docker-compose.shared.yml" \
-      "$REPO"/packaging/linux/demo-stores/provisa-demo-stores.* \
-      "$REPO/packaging/linux/demo-stores/provisa-demo-stores-boot.service"; do
+      "$REPO/packaging/linux/demo-stores/demo-stores.env" \
+      "$REPO/packaging/linux/demo-stores/provisa-demo-stores.service"; do
     name="$(basename "$f")"
     case "$name" in
-      demo_stores_sync.sh) dest="$DEMO_STORES_BIN" ;;
-      demo_stores.py) dest="$(dirname "$DEMO_STORES_BIN")/demo_stores.py" ;;
-      docker-compose.shared.yml) dest="$(dirname "$DEMO_STORES_BIN")/demo-stores-shared.yml" ;;
+      demo_stores.py) dest="$DEMO_STORES_DIR/demo_stores.py" ;;
+      docker-compose.shared.yml) dest="$DEMO_STORES_DIR/demo-stores-shared.yml" ;;
+      demo-stores.env) dest="$DEMO_STORES_ENV" ;;
       *) dest="$DEMO_STORES_UNITS/$name" ;;
     esac
     want="$(shasum -a 256 "$f" | cut -d' ' -f1)"
     have="$(ssh_node "sudo shasum -a 256 $dest 2>/dev/null" | tr -d '\r' | cut -d' ' -f1)" || have=""
     [ "$want" = "$have" ] && continue
     scp_node "$f" "/tmp/$name"
-    ssh_node "sudo mkdir -p $(dirname "$dest") && sudo install -m $([ "$name" = demo_stores_sync.sh ] && echo 755 || echo 644) /tmp/$name $dest"
+    ssh_node "sudo mkdir -p $(dirname "$dest") && sudo install -m 644 /tmp/$name $dest"
     echo "== demo stores: updated $name"
     changed=1
   done
+  local retired unit
+  retired="$(ssh_node "sudo find $DEMO_STORES_UNITS $DEMO_STORES_DIR -maxdepth 1 \\( $(printf -- "-name %s -o " $DEMO_STORES_RETIRED)-name demo_stores_sync.sh \\) -printf '%f\\n'" | tr -d '\r')"
+  for unit in $retired; do
+    case "$unit" in
+      demo_stores_sync.sh) ssh_node "sudo rm $DEMO_STORES_DIR/$unit" ;;
+      *) ssh_node "sudo systemctl disable --now $unit && sudo rm $DEMO_STORES_UNITS/$unit" ;;
+    esac
+    echo "== demo stores: removed $unit"
+  done
   if [ "$changed" = "0" ]; then
     echo "== demo stores: up to date"
+  fi
+  ssh_node "sudo systemctl daemon-reload && sudo systemctl enable provisa-demo-stores.service"
+}
+
+# The demo stores started from the image the tier now runs, after the deploy's restart: the unit's
+# copy of the image's bundles and its up-all, waited for, so a demo whose stores did not start
+# fails the deploy by name (journalctl shows its unit's log).
+start_demo_stores() {
+  if sandbox_on_own_vm; then
     return
   fi
-  ssh_node "sudo systemctl daemon-reload && sudo systemctl enable provisa-demo-stores-boot.service && sudo systemctl start --no-block provisa-demo-stores.service"
+  echo "== demo stores: starting every demo's stores from the demo image's bundles"
+  ssh_node "sudo systemctl start provisa-demo-stores.service" \
+    || { ssh_node "sudo journalctl -u provisa-demo-stores.service -n 80 --no-pager" >&2; echo "demo stores did not start" >&2; exit 1; }
+  echo "== demo stores: up"
 }
 
 # The app overlay itself. ${PROVISA_HOME}/compose/docker-compose.app.yml is whatever the release
@@ -1023,6 +1048,37 @@ push_mail_env() {
   request_recreate
 }
 
+# REQ-2379: the sandbox tier's live govdata demos read AskAmerica at run time with
+# ASKAMERICA_API_KEY (their configs: ${env:ASKAMERICA_API_KEY}). terraform hands it to a node at
+# boot (askamerica_api_key -> first-launch's write_env_file); between boots it comes from the
+# deployment's .env, as the mail key and the Stripe keys do, into the provisa.env of the node the
+# tier runs on (the coordinator, or the sandbox VM in deploy_sandbox_vm). The control-plane compose
+# (first-launch's write_control_plane_compose, installed by push_cp_compose / push_compose) passes
+# it through to provisa-sandbox. Compared with the RUNNING tier, recreated only on a difference.
+# The value is never printed.
+SANDBOX_CONTAINER="compose-provisa-sandbox-1"
+
+push_askamerica_env() {
+  local key want_key
+  want_key="$(repo_env_value ASKAMERICA_API_KEY)"
+  if [ -z "$want_key" ]; then
+    echo "ASKAMERICA_API_KEY is not set ($REPO_ENV), so the sandbox tier's govdata demos on $NODE" >&2
+    echo "would have no key. Set it and re-run." >&2
+    exit 1
+  fi
+  key="$(ssh_node "sudo docker exec $SANDBOX_CONTAINER printenv ASKAMERICA_API_KEY || true" | tr -d '\r')"
+  if [ "$key" = "$want_key" ]; then
+    echo "== askamerica key: up to date"
+    return 0
+  fi
+  local was="<unset>"
+  [ -z "$key" ] || was="<stale>"
+  echo "== askamerica key: $was -> <set>"
+  set_node_env ASKAMERICA_API_KEY "$want_key"
+  echo "== askamerica key: set; the stack is recreated at the restart"
+  request_recreate
+}
+
 # REQ-1468: the demo overlay, which is what makes the demo sources part of the deployment rather
 # than something started by hand. Three of the demo config's sources are served by Provisa's own
 # mock backends — petstore-mock:8080 (OpenAPI), graphql-demo:4000 (GraphQL) and grpc-demo:50071 —
@@ -1075,7 +1131,7 @@ check_demo_mocks() {
 }
 
 # The sandbox tier's own VM (terraform/gcp-saas/sandbox.tf, var.sandbox_vm), when the deployment
-# has one: the same overlay (its tree, configs and demo-stores sync) on its disk, so the tier runs
+# has one: the same overlay (its tree, configs and demo stores) on its disk, so the tier runs
 # the code the coordinator runs. It powers itself off when no sandbox is used, and a tree pushed
 # to it only while it runs would leave it on the old one at its next start -- so a stopped VM is
 # started for the push (it stops itself again once idle).
@@ -1211,7 +1267,7 @@ SQL
   done
   # Their folders (provisa.core.org_files: <data dir>/orgs/<org>; first-launch.sh mounts the
   # tiers' data dirs from these), but a kept template's. Only orgs/sbx*: demo-bundles/ beside it is
-  # the demo stores sync's. Expanded as root: the login user cannot list /root, where its own shell
+  # the demo stores unit's. Expanded as root: the login user cannot list /root, where its own shell
   # would expand nothing.
   ssh_node "sudo sh -c 'for d in /root/.provisa/sandbox-data/orgs/sbx* /root/.provisa/sandbox-regions-data/orgs/sbx* /root/.provisa/sandbox-regions-warehouse-data/orgs/sbx*; do case \" $kept \" in *\" \${d##*/} \"*) ;; *) rm -rf \"\$d\" ;; esac; done'"
   trap 'release_awake; rm -rf "$STAGE"' EXIT
@@ -1263,6 +1319,20 @@ push_sandbox_route_env() {
   set_node_env PROVISA_SANDBOX_SUPERVISOR_URL "https://$(sandbox_vm_ip):8000"
 }
 
+# The sandbox VM's images no container runs and its whole build cache, after the deploy's
+# restart: each dependency layer build (push_deps) retags the image and leaves the one it replaced
+# dangling, and its cache stays. Neither was ever removed: 16 GB of dangling images and 12 GB of
+# cache, part of the disk that filled to 92% on 2026-12-05 and jammed Elasticsearch. After the
+# restart, so the image the recreated tier left behind is no container's and goes too.
+# Each deploy of code also pulls its commit's demo image (push_demo_image), several gigabytes
+# that no dangling-image prune removes: every demo image but the one the tier now runs goes too.
+prune_sandbox_images() {
+  echo "== sandbox VM: removing dangling images, demo images not run and the build cache"
+  ssh_node "sudo docker image prune --force"
+  ssh_node "sudo docker images --format '{{.Repository}}:{{.Tag}}' $DEMO_IMAGE_REPO | grep -vxF '$SANDBOX_IMAGE' | xargs -r sudo docker rmi"
+  ssh_node "sudo docker builder prune --all --force"
+}
+
 deploy_sandbox_vm() {
   if ! sandbox_on_own_vm; then
     echo "== sandbox VM: none ($SANDBOX_NODE); the tier runs on $NODE"
@@ -1301,6 +1371,10 @@ deploy_sandbox_vm() {
   # The supervisor's children's ports, on the VM's VPC address (first-launch.sh's provisa-sandbox):
   # a VM set up before the supervisor has no such variable.
   set_node_env PROVISA_SANDBOX_BIND_IP "${SANDBOX_PUBLISH%:*}"
+  # The image the tier runs now: the overlay keeps naming it unless this deploy pushes code, whose
+  # commit's demo image then replaces it (push_demo_image).
+  SANDBOX_IMAGE="$(ssh_node "sudo docker inspect -f '{{.Config.Image}}' $API_CONTAINER" | tr -d '\r')"
+  [ -n "$SANDBOX_IMAGE" ] || { echo "sandbox VM: no image for $API_CONTAINER" >&2; exit 1; }
   REGIONS_NODES_OVERLAY="  provisa-sandbox-regions-warehouse:
     volumes:
       - ${OVERLAY_DIR}/static:/app/static
@@ -1313,11 +1387,12 @@ deploy_sandbox_vm() {
   # changes, then the one restart: recreated before its code, the VM's new compose started a
   # module the old tree did not have and the tier restart-looped (2026-12-01).
   seed_overlay
-  # What this deploy built: the api arm has no configs, the cfg arm no package.
-  [ -f "$STAGE/api.tgz" ] && { push_api; push_deps; }
+  # What this deploy built: the api arm has no configs, the cfg arm no package. A package is
+  # deployed with its commit's demo image (REQ-2006), which holds the commit's dependency set.
+  [ -f "$STAGE/api.tgz" ] && { push_api; push_demo_image; }
   [ -f "$STAGE/cfg.tgz" ] && push_cfg
   push_plugin_tree
-  push_unit_restart; push_demo_stores; push_demo_stores_env; push_compose; push_overlay
+  push_unit_restart; push_demo_stores; push_compose; push_askamerica_env; push_overlay
   # REQ-2006: only sandbox-reset resets the tier. A deploy of code keeps its templates and
   # sandboxes: the restarted tier rebuilds only a template recorded under another demo version,
   # release or table shape, and reaps a visitor's sandbox only under another release or shape.
@@ -1328,6 +1403,8 @@ deploy_sandbox_vm() {
   else
     restart
   fi
+  start_demo_stores
+  prune_sandbox_images
   verify_sandbox_demos
 }
 
@@ -1346,13 +1423,13 @@ case "$TARGET" in
     { sandbox_on_own_vm || preflight_sandbox_ai; }; build_ui; seed_overlay; push_ui; push_plugin_tree; push_overlay; recreate_if_requested; verify; verify_org_base ;;
   api)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_api; build_deps; seed_overlay; push_api; push_plugin_tree; push_deps; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   cfg)
     # Restarts: the config is read once at startup, so a pushed file is inert until then.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_cfg; seed_overlay; push_plugin_tree; push_cfg; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   all)
     # Keeps accounts and orgs: only 'reset' wipes them. verify_demo is a statement about a reset.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   sandbox-reset)
     # No build and no push: the sandbox tier's orgs reset and the tier restarted (its VM's
     # overlay, demo stores and settings are synced as on every deploy that reaches it). It needs
@@ -1364,7 +1441,7 @@ case "$TARGET" in
   patch)
     # verify_demo is skipped, not weakened: it asserts zero accounts, which is a statement
     # about the reset, and 'patch' exists precisely to keep the accounts that are there.
-    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
+    { sandbox_on_own_vm || preflight_sandbox_ai; }; preflight_engine; push_commerce_env; stage_commerce_compose rendered; preflight_commerce; push_engine_env; build_ui; build_api; build_deps; build_cfg; seed_overlay; push_ui; push_api; push_plugin_tree; push_cfg; push_deps; clear_dead_engine_files; push_store_env; push_app; push_sandbox_route_env; push_cp_compose; push_unit_restart; push_mail_env; { sandbox_on_own_vm || push_askamerica_env; }; push_obs; push_obs_config; push_demo; push_demo_stores; push_overlay; push_control_db; restart; start_demo_stores; verify; verify_api; verify_engine; verify_org_base; verify_commerce; deploy_sandbox_vm ;;
   verify-demos)
     # No build, push or restart: the cloud as it is now, its demos walked as a deploy's last step
     # walks them (verify_sandbox_demos), each failed demo named.

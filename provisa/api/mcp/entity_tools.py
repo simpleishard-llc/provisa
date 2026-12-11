@@ -118,9 +118,15 @@ def _readable(allowed: frozenset[str] | None, domain_id: str) -> bool:
 
 
 def _type_row(t: "EdgeType") -> dict:
-    from provisa.api.admin.entity_graph_router import _type_row as row
-
-    return row(t)
+    """REQ-2281 rule 3: a type is a confirmed term edge's alias or type between two entities;
+    PART_OF's is hierarchical. Inverse names are retired."""
+    return {
+        "name": t.name,
+        "from_entity": t.from_entity,
+        "to_entity": t.to_entity,
+        "hierarchical": t.hierarchical,
+        "cypher_type": t.cypher_type,
+    }
 
 
 def _relationship_types(types: "list[EdgeType]", entity: str) -> list[dict]:
@@ -231,12 +237,12 @@ def _resolve_sql(entity: str, normalized: str, kind: str | None, min_score: floa
             .sql(dialect="postgres")
         )
     # The similarity an entity's fuzzy candidates are scored by (entities.weights).
-    from provisa.entities.weights import similarity_sql
+    from provisa.entities.weights import similarity_expr
 
-    sim = similarity_sql("v.value", value.sql(dialect="postgres"))
+    sim = similarity_expr(exp.column("value", table="v"), value)
     scored = joined.select(
         *cols,
-        exp.alias_(sqlglot.parse_one(sim, dialect="postgres"), "score"),
+        exp.alias_(sim, "score"),
         exp.column("value", table="v"),
     ).where(exp.and_(_live("h"), held))
     # Each hub row's best is ranked by its computed score, never by the similarity expression:
@@ -391,16 +397,13 @@ def _mention_sql(entity: str, domain_id: str, hub_key: str) -> str:
     )
 
 
-def _quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
 async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str]) -> int:
     """How many of ``hub_key``'s references (its links and its text mentions) stand in the link
     tables of ``domains``, read as the system: only the count leaves here."""
     from provisa.api._entity_tables import entity_store
-    from provisa.entities.references import REFERENCE_LINKS
+    from provisa.entities.references import reference_links
     from provisa.entities.served import link_table
+    from provisa.entities.sql_tree import and_all, col, count, eq, lit, or_all, paren, select
 
     writer = entity_store(state, f"references of {entity}")
     hidden = 0
@@ -408,12 +411,18 @@ async def _hidden_links(state: Any, entity: str, hub_key: str, domains: list[str
         table = link_table(domain_id)
         if not await writer.exists(table):
             continue
-        [(count,)] = await writer.read(
-            f"SELECT COUNT(*) FROM {writer.ref(table)} WHERE hub_key = {_quote(hub_key)} AND "
-            f"((entity = {_quote(entity)} AND {REFERENCE_LINKS}) "
-            f"OR entity = {_quote(_mention_kind(entity))})"
+        of_entity = paren(and_all([eq(col("entity"), lit(entity)), reference_links()]))
+        mention = eq(col("entity"), lit(_mention_kind(entity)))
+        [(found,)] = await writer.read(
+            select(
+                [count()],
+                writer.table(table.schema_name, table.table_name),
+                where=and_all(
+                    [eq(col("hub_key"), lit(hub_key)), paren(or_all([of_entity, mention]))]
+                ),
+            )
         )
-        hidden += int(count)
+        hidden += int(found)
     return hidden
 
 
@@ -477,7 +486,13 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
         "entity": entity,
         "hub_key": hub_key,
         "references": _grouped(
-            seen.grouped, lambda lk: {"raw_value": lk.raw_value, "score": lk.score}
+            seen.grouped,
+            lambda lk: {
+                "raw_value": lk.raw_value,
+                "score": lk.score,
+                "rung": lk.rung,
+                "rung_key_space": lk.rung_key_space,
+            },
         ),
         "mentions": mentions,
         "hidden_count": hidden,
@@ -486,8 +501,8 @@ async def entity_references(state: Any, role: str, request: Any, entity: str, hu
 
 @dataclass(frozen=True)
 class _Step:
-    """One edge walked: from ``from_key`` to ``to_key`` as ``rel`` (the type's name walked
-    forward, its inverse name walked backward)."""
+    """One edge walked: from ``from_key`` to ``to_key`` as ``rel`` (the type's name), along the
+    edge's direction (``out``) or against it (``in``: REQ-2281 rule 3, one name read both ways)."""
 
     from_key: str
     rel: str
@@ -495,11 +510,13 @@ class _Step:
     score: float
     domain_id: str
     source_table: str
+    direction: str = "out"
 
     def row(self) -> dict:
         return {
             "from_key": self.from_key,
             "rel": self.rel,
+            "direction": self.direction,
             "to_key": self.to_key,
             "score": self.score,
             "domain_id": self.domain_id,
@@ -517,22 +534,22 @@ class _Reached:
 
 def _walked_types(
     types: "list[EdgeType]", rel_type: str | None
-) -> "tuple[dict[str, EdgeType], set[tuple[str, bool]]]":
-    """The listed types by name, and the (type, backward) directions a walk follows: both ways of
-    every type, or the one way ``rel_type`` names (a type's name forward, its inverse backward)."""
+) -> "tuple[dict[str, list[EdgeType]], set[tuple[str, bool]]]":
+    """The types by name (one name may type several pairs of entities, REQ-2281 rule 3), and the
+    (type, backward) directions a walk follows: both ways of every type, or both ways of the one
+    ``rel_type`` names."""
     from provisa.entities.model import EntityRefused
 
-    by_name = {t.name: t for t in types}
-    if rel_type is None:
-        return by_name, {(t.name, back) for t in types for back in (False, True)}
+    by_name: dict[str, list[EdgeType]] = {}
     for t in types:
-        if rel_type == t.name:
-            return by_name, {(t.name, False)}
-        if rel_type == t.inverse_name:
-            return by_name, {(t.name, True)}
+        by_name.setdefault(t.name, []).append(t)
+    if rel_type is None:
+        return by_name, {(n, back) for n in by_name for back in (False, True)}
+    if rel_type in by_name:
+        return by_name, {(rel_type, False), (rel_type, True)}
     raise _refused(
         EntityRefused(
-            f"{rel_type!r} is no relationship type on the list",
+            f"{rel_type!r} is no relationship type entity edges are served under",
             "entity.edge_type_not_found",
             name=rel_type,
         )
@@ -566,18 +583,27 @@ async def _hidden_edges(
     how many there are leaves the walk."""
     from provisa.api._entity_tables import entity_store
     from provisa.entities.served import edge_table
+    from provisa.entities.sql_tree import and_all, col, in_values, lit, or_all, paren, select
 
     writer = entity_store(state, "entity graph walk")
     out: set[tuple[str, str, str, str]] = set()
-    listed = ", ".join(_quote(k) for k in keys)
-    names = ", ".join(_quote(n) for n in type_names)
+
+    def listed(values: list[str]) -> list[exp.Expr]:
+        return [lit(v) for v in values]
+
     for domain_id in domains:
         table = edge_table(domain_id)
         if not await writer.exists(table):
             continue
+        touching = or_all(
+            [in_values(col("from_key"), listed(keys)), in_values(col("to_key"), listed(keys))]
+        )
         rows = await writer.read(
-            f"SELECT from_key, type, to_key FROM {writer.ref(table)} "
-            f"WHERE (from_key IN ({listed}) OR to_key IN ({listed})) AND type IN ({names})"
+            select(
+                [col("from_key"), col("type"), col("to_key")],
+                writer.table(table.schema_name, table.table_name),
+                where=and_all([paren(touching), in_values(col("type"), listed(type_names))]),
+            )
         )
         out.update((domain_id, str(f), str(t), str(k)) for f, t, k in rows)
     return out
@@ -587,23 +613,25 @@ def _steps_from(
     node: str,
     entity: str,
     edges: list[tuple[str, str, str, str, float, str]],
-    by_name: "dict[str, EdgeType]",
+    by_name: "dict[str, list[EdgeType]]",
     directions: set[tuple[str, bool]],
 ) -> list[tuple[str, _Step]]:
     """The edges of ``edges`` that leave hub row ``node`` of ``entity`` in a walked direction, each
     with the entity of the row it reaches."""
     out: list[tuple[str, _Step]] = []
     for domain_id, f, type_name, t, score, table in edges:
-        edge_type = by_name[type_name]
-        if f == node and (type_name, False) in directions and edge_type.from_entity == entity:
-            out.append((edge_type.to_entity, _Step(node, type_name, t, score, domain_id, table)))
-        if t == node and (type_name, True) in directions and edge_type.to_entity == entity:
-            out.append(
-                (
-                    edge_type.from_entity,
-                    _Step(node, edge_type.inverse_name, f, score, domain_id, table),
+        for edge_type in by_name.get(type_name, ()):
+            if f == node and (type_name, False) in directions and edge_type.from_entity == entity:
+                out.append(
+                    (edge_type.to_entity, _Step(node, type_name, t, score, domain_id, table))
                 )
-            )
+            if t == node and (type_name, True) in directions and edge_type.to_entity == entity:
+                out.append(
+                    (
+                        edge_type.from_entity,
+                        _Step(node, type_name, f, score, domain_id, table, "in"),
+                    )
+                )
     return out
 
 
@@ -637,7 +665,7 @@ async def entity_neighbors(
     """The hub rows within ``depth`` edges of hub key ``hub_key`` of entity ``entity``, each at its
     shallowest depth along its most confident path there. A path's confidence is the product of
     its edge scores; one below ``min_score`` is not walked. ``rel_type``: walk one type only, by
-    its name (forward) or its inverse name (backward). Edges in domains the caller cannot read
+    its name, both ways (REQ-2281 rule 3). Edges in domains the caller cannot read
     stop the walk and are counted in ``hidden_edges``: None when the entity's disclosure hides
     even that count."""
     require_role(role, state)
@@ -785,13 +813,13 @@ async def request_entity_grounding(
     *,
     grounding_role: str | None = None,
     key_space: str | None = None,
-    survivorship: str | None = None,
+    separator: str | None = None,
     requested_by: str,
 ) -> dict:
     """Ask the stewards of a column's domain to make the column a source of entity ``entity``: an
     ``entity_grounding`` request, as the Entities page raises it, whose approval grounds the column
     to the entity's term (where it is grounded to a term the entity does not span) and confirms
-    its role (``grounding_role``, with its key space and attribute rule). Never grounds it. The
+    its role (``grounding_role``, with its key space and an alias's separator). Never grounds it. The
     caller reaches the column's domain; refusals the approval would meet are given now, by name."""
     require_role(role, state)
     from provisa.api.admin.capabilities import require_domain_request
@@ -814,7 +842,7 @@ async def request_entity_grounding(
         require_domain_request(request, domain)
         try:
             if grounding_role is not None:
-                groundings.check_role(grounding_role, key_space, survivorship)
+                groundings.check_role(grounding_role, key_space, separator)
             term_id = await groundings._grounded_term(c, table_id, column)
             if term_id is None:
                 raise EntityRefused(
@@ -823,7 +851,11 @@ async def request_entity_grounding(
                     tableId=table_id,
                     column=column,
                 )
-            if term_id not in await groundings.kind_of_closure(c, found["term_id"]):
+            spanned = {
+                (g["table_id"], g["column_name"])
+                for g in await groundings.entity_groundings_of(c, found["term_id"])
+            }
+            if (int(table_id), column) not in spanned:
                 await groundings.refuse_last_grounding(c, table_id, column)
                 payload["to_term_id"] = found["term_id"]
             elif grounding_role is None:
@@ -837,7 +869,11 @@ async def request_entity_grounding(
         except EntityRefused as exc:
             raise _refused(exc) from exc
         if grounding_role is not None:
-            payload.update(role=grounding_role, key_space=key_space, survivorship=survivorship)
+            payload.update(
+                role=grounding_role,
+                key_space=key_space,
+                separator=separator,
+            )
         payload["reason"] = why
         request_id = await raise_request(
             c, groundings.REQUEST_TYPE, payload, requested_by, state=state

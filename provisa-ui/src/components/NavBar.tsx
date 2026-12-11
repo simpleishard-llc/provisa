@@ -8,10 +8,10 @@
 // machine learning models is strictly prohibited without explicit written
 // permission from the copyright holder.
 
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { User, Compass, ChevronDown } from "lucide-react";
-import { ActionIcon, Badge, Button, Menu, Stack, Text } from "@mantine/core";
+import { ActionIcon, Badge, Button, Divider, Menu, Stack, Text } from "@mantine/core";
 import { ModalLayout } from "./modal/ModalLayout";
 import { useDialogParam } from "./modal/useDialogParam";
 import { useTranslation } from "react-i18next";
@@ -29,6 +29,7 @@ import { WhatsNewModal } from "./WhatsNewModal";
 import { RELEASE_NOTES } from "../lib/releaseNotes";
 import { useDomainFilter } from "../context/DomainFilterContext";
 import { NavBarDomainList } from "./NavBarDomainList";
+import { useTechnicalScope } from "../hooks/useTagQueries";
 import { useSubnavExtraSlot } from "../context/subnavExtraSlot";
 import { RoutePageHelp } from "./RoutePageHelp";
 import { useAuth } from "../context/AuthContext";
@@ -200,6 +201,15 @@ export function NavBar() {
     // REQ-1591: the glossary list is narrowed by the same selection, and its create modal makes a
     // term's domains from it.
     location.pathname === "/context/ontology" ||
+    // REQ-2259, REQ-2281 (amended 2026-12-04): Context Health, the Glossary, Entities and Documents
+    // have no domain filter of their own; they take this one.
+    location.pathname === "/context/health" ||
+    location.pathname === "/context/glossary" ||
+    location.pathname === "/context/entities" ||
+    location.pathname === "/context/documents" ||
+    // REQ-1319 (amended 2026-12-04): a metric is shown when any of its derived domains is selected.
+    location.pathname === "/metrics" ||
+    location.pathname === "/context/metrics" ||
     // REQ-1659 (amended 2026-11-28): the Data Products list, over its own domains (below).
     location.pathname === "/data-products";
 
@@ -207,8 +217,19 @@ export function NavBar() {
   // products offered, those outside the role included, with their own selection; every other
   // page lists the domains the active roles reach.
   const onProductsPage = location.pathname === "/data-products";
-  const domains = onProductsPage ? productDomains : roleDomains;
-  const checkedDomains = onProductsPage ? checkedProductDomains : checkedRoleDomains;
+  // REQ-1375, REQ-2141 (amended 2026-12-08): a technical domain (meta, ontology and ops built in,
+  // and any a person tagged technical) is not part of the ontology, so the Context pages' picker
+  // offers none of them, and none until the server has said which they are; every other page keeps
+  // the whole System group.
+  const onContextPage = location.pathname.startsWith("/context/");
+  const { technicalScope, loaded: technicalLoaded } = useTechnicalScope(onContextPage);
+  const inOntology = (d: string) => technicalLoaded && !technicalScope.domains.includes(d);
+  const offered = onProductsPage ? productDomains : roleDomains;
+  const domains = onContextPage ? offered.filter(inOntology) : offered;
+  const offeredChecked = onProductsPage ? checkedProductDomains : checkedRoleDomains;
+  const checkedDomains = onContextPage
+    ? new Set([...offeredChecked].filter(inOntology))
+    : offeredChecked;
   const toggleDomain = onProductsPage ? toggleProductDomain : toggleRoleDomain;
 
   function toggleGroup(id: string) {
@@ -250,18 +271,27 @@ export function NavBar() {
         if (barEntryTarget(entry, capabilities, billing) === undefined) return null;
         const isActive = routeGroup === group.id || pinnedGroup === group.id;
         return (
-          <button
-            key={group.id}
-            type="button"
-            data-tour={`nav-${group.id}`}
-            data-testid={`nav-group-${group.id}`}
-            className={`nav-group-label${isActive ? " nav-group-active" : ""}`}
-            aria-expanded={isActive}
-            aria-current={isActive ? "true" : undefined}
-            onClick={() => toggleGroup(group.id)}
-          >
-            {t(group.labelKey)}
-          </button>
+          <Fragment key={group.id}>
+            {/* REQ-2259: Security is set apart at the far right, after a divider. */}
+            {entry.apart && (
+              <Divider
+                orientation="vertical"
+                className="navbar-links-apart"
+                data-testid={`nav-apart-${group.id}`}
+              />
+            )}
+            <button
+              type="button"
+              data-tour={`nav-${group.id}`}
+              data-testid={`nav-group-${group.id}`}
+              className={`nav-group-label${isActive ? " nav-group-active" : ""}`}
+              aria-expanded={isActive}
+              aria-current={isActive ? "true" : undefined}
+              onClick={() => toggleGroup(group.id)}
+            >
+              {t(group.labelKey)}
+            </button>
+          </Fragment>
         );
       })}
     </div>
@@ -450,7 +480,9 @@ export function NavBar() {
                     orAllOf={item.orAllOf}
                     navigable
                   >
-                    <NavLink to={item.to}>{t(item.labelKey)}</NavLink>
+                    <NavLink to={item.to} data-tour={item.tour}>
+                      {t(item.labelKey)}
+                    </NavLink>
                   </CapabilityGate>
                 )}
               </span>

@@ -367,6 +367,8 @@ def test_a_start_that_is_no_tag_fails_the_run(repo: Fixture):
         ("fix(R508g3): a synthetic env is built in full", ""),
         ("fix(r508): the steps fake holds node ids", ""),
         ("fix(J1185): the last pg differences", ""),
+        ("fix(req-913): mark the K26 polyfill form templates as the template step", ""),
+        ("fix(Req-913,req-2267): a built-in is read through its endpoint path", ""),
         ("fix(pgwire): a catalog statement is answered whole", "pgwire"),
     ],
 )
@@ -375,3 +377,15 @@ def test_a_scope_of_requirement_or_work_item_ids_is_no_scope(subject: str, scope
     change = gen._change(subject)
     assert change is not None
     assert change[0] == scope
+
+
+@pytest.mark.parametrize(
+    "subject",
+    [
+        "test(req-913): the qmark test builds AND/OR nodes unparenthesized, as the text it replaced",
+        "refactor(req-913): jdbc qmark gone; materialization join keys and fed arguments built as trees",
+        "test(req-913): the SQL-text scan covers the connector packages",
+    ],
+)
+def test_a_test_or_refactor_commit_with_a_requirement_scope_is_left_out(subject: str):
+    assert gen._change(subject) is None

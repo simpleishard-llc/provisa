@@ -1,21 +1,27 @@
 # Provisa
 
-**Collegate i vostri database. Interrogateli in 5 minuti con GraphQL, gRPC, SQL o MCP, su qualsiasi API o protocollo.**
+**Collegate Postgres, Snowflake e Salesforce. Interrogate con SQL, GraphQL o il vostro agente IA. In 5 minuti.**
 
-Provisa mette una sola API sopra tutti i vostri dati. Puntatelo sui vostri database e sulle applicazioni aziendali, descrivete come si collegano, e interrogate il risultato unito via REST, GraphQL, SQL, gRPC, MCP, JSON:API, Arrow Flight, pgwire o Bolt.
+Governato fin dalla prima query.
 
-Funziona perché tutto viene da un unico modello: i vostri domini, le relazioni tra le tabelle e le politiche su di esse, in tutte le sorgenti. Provisa gira a partire da quel modello e governa a partire da esso, quindi non c'è nulla da tenere sincronizzato. Le relazioni registrate sono gli unici join che una query può fare, e le politiche di accesso sono compilate in ogni piano di query. Dall'unico modello derivano quattro cose:
+---
 
-- **Federazione.** 76 connettori raggiungono più di 200 tipi di sorgente, tra cui Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai database, dove si trovano, senza prima una pipeline verso un data warehouse. Interrogateli in SQL, GraphQL o Cypher, su nove protocolli.
+Provisa è un control plane dei dati: un compilatore e un runtime che trasformano i componenti che avete già in un data fabric neutrale rispetto ai fornitori, on-premise, nel cloud o a cavallo di entrambi sotto un unico modello. Dichiarate un piccolo insieme di primitive semantiche e ne segue l'intera API governata.
+
+È costruito come si costruisce un sistema operativo. I driver delle sorgenti, dei motori e dei segreti si inseriscono e si sostituiscono senza reinstallare, i command binding rispondono alle chiamate di altri strumenti, e i client si collegano tramite protocolli standard.
+
+Le primitive sono [sorgenti](docs/sources.md), [tabelle](docs/configuration.md#tables), [relazioni](docs/configuration.md#relationships), [termini](docs/ontology.md), [ruoli](docs/access-model.md), [capability](docs/access-model.md#capabilities), [concessioni](docs/access-model.md#grants), [ambito](docs/access-model.md#scope), [prodotti](docs/data-products.md) e contratti.
+
+Ogni linguaggio viene compilato in un'unica IR. La governance si applica lì e viene spinta fino alla query nativa che il vostro motore esegue.
+
+Provisa compila ogni richiesta e la consegna al vostro motore. I risultati tornano in streaming. Scala in orizzontale e in verticale per sostenere i vostri carichi di lavoro, e il calcolo pesante viene delegato al vostro motore.
+
+Dall'unico modello derivano quattro cose:
+
+- **Query tra sorgenti.** 76 driver di sorgente raggiungono più di 200 tipi di sorgente, tra cui Salesforce, ServiceNow e Stripe. I sistemi SaaS su cui gira la vostra attività si leggono come tabelle accanto ai vostri database, dove si trovano, senza prima una pipeline verso un data warehouse. La federazione è dichiarata nel modello; la esegue il motore che scegliete.
 - **Metriche.** Una metrica è un aggregato con un nome e governato. La si definisce una volta, e ogni strumento e linguaggio che la chiede riceve la stessa definizione.
-- **Ontologia.** Il glossario aziendale è un grafo di concetti, delle loro definizioni e di come si collegano. Provisa lo associa alle tabelle e alle colonne che contengono i valori, ed è questo che gli permette di rispondere a domande sui vostri dati. Un concetto resta una bozza finché non raggiunge i dati, direttamente o attraverso altri concetti. Il glossario dice che cos'è un concetto; una metrica dice come si calcola un numero.
-- **Governance.** Sei livelli di controlli sono compilati in ogni piano di query, in ogni linguaggio e su ogni protocollo, e ogni richiesta viene registrata allo stesso modo: chi ha interrogato cosa, con quale ruolo, sotto quale politica. Tracce, metriche e log sono registrati come tabelle interrogabili accanto ai vostri dati aziendali.
-
-Si può interrogare in **GraphQL, Cypher o SQL** e connettersi tramite **pgwire, Bolt, gRPC, REST, Arrow Flight o JDBC**. Ogni linguaggio di query viene ridotto a un'unica rappresentazione intermedia, e lì si applica la governance, una sola volta, così una politica non può divergere tra linguaggi. In uscita quella forma viene tradotta nel dialetto di ogni sorgente. Un nuovo linguaggio di query è un nuovo front end sullo stesso nucleo.
-
-Letture e scritture ci passano entrambe. Una query su più sorgenti si distribuisce tramite il livello di federazione. Le scritture, e le letture da una sola sorgente, vanno dirette al driver di quella sorgente, governate allo stesso modo e di solito di ritorno in meno di 100 ms. Lo streaming colonnare di Arrow Flight è integrato.
-
-Il modello ha un vocabolario ridotto: domini, relazioni, ruoli e policy. Questo lo rende facile da leggere e da verificare, e potete leggere l'insieme delle policy e sapere cosa fa. Provisa in sé è un compilatore di query leggero. Non sta mai nel vostro percorso dei dati come runtime. Trasforma una richiesta in query native, le instrada e si fa da parte, ed è per questo che il patrimonio di dati resta veloce.
+- **Ontologia.** Il glossario aziendale è un grafo di concetti, delle loro definizioni e di come si collegano. Provisa lo associa alle tabelle e alle colonne che contengono i valori. Un concetto resta una bozza finché non raggiunge i dati. Il glossario dice che cos'è un concetto; una metrica dice come si calcola un numero.
+- **Governance.** Sei livelli di controlli sono compilati in ogni piano di query, in ogni linguaggio e su ogni protocollo. Ogni richiesta viene registrata allo stesso modo: chi ha interrogato cosa, con quale ruolo, sotto quale politica. Tracce, metriche e log sono registrati come tabelle interrogabili accanto ai vostri dati aziendali.
 
 Lo si può usare in due modi, e si combinano:
 
@@ -33,9 +39,9 @@ Da una copia di questo repository puoi eseguire qualsiasi demo sulla tua macchin
 ./start-ui-install.sh --demo weblogs   # start one, with its tour
 ```
 
-Una demo pubblicata viene scaricata come bundle pronto; le altre vengono eseguite da `demo/named/<name>/`. Vedi [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md) per tutte le opzioni.
+Una demo pubblicata viene scaricata come bundle pronto; le altre vengono eseguite da `demo/named/<name>/`. Eseguire da un checkout richiede Rust (`cargo`): prima che l'API si avvii, lo script di avvio compila `provisa._encoders`, gli encoder Rust usati da pgwire, gRPC e JSON, con `rust/build-local.sh` quando `provisa/_encoders.so` manca o è più vecchio dei sorgenti in `rust/`, e si ferma se `cargo` manca o la compilazione fallisce. Vedi [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md) per tutte le opzioni.
 
-## Il modello di federazione {: #the-federation-model }
+## Il modello {: #the-model }
 
 Quattro idee reggono tutto il progetto. Ogni sorgente si riduce a tabelle. Ogni query si riduce a una forma simile a SQL. La raggiungibilità decide cosa si interroga in diretta e cosa si copia prima. E una strategia di aggiornamento tiene ogni copia, e ogni dataset derivato, aggiornata quanto serve.
 
@@ -43,7 +49,7 @@ Si parte dalle sorgenti. Ognuna si esprime come un insieme di tabelle bidimensio
 
 Le query vengono trattate allo stesso modo. SQL, con tutti i suoi dialetti, è il linguaggio dell'analisi sulle tabelle, e questo fa di una forma simile a SQL il bersaglio comune naturale. Quindi ogni richiesta, in qualunque linguaggio arrivi, viene prima ridotta a quella forma. SQL e GraphQL si riducono facilmente. I percorsi e la semantica a grafo di Cypher richiedono vero lavoro, ma ci arrivano. Poiché tutto passa per una sola forma prima di ogni altra cosa, la governance si applica in un unico punto, qualunque sia il linguaggio della richiesta.
 
-Con sorgenti tabellari e una sola forma di query, la federazione può coprire sia le interrogazioni in diretta sia il data warehousing: ciò che fa un motore di query in diretta come Trino, più la materializzazione su cui questi motori si appoggiano. La **raggiungibilità** tiene insieme le due cose. Il motore può interrogare una sorgente dove si trova, o i suoi dati vanno prima copiati in un posto interrogabile? La risposta divide il patrimonio fra ciò che si legge in diretta e ciò che si copia.
+Con sorgenti tabellari e una sola forma di query, il modello copre sia le interrogazioni in diretta sia il data warehousing: ciò che fa un motore di query in diretta come Trino, più la materializzazione su cui questi motori si appoggiano. La **raggiungibilità** tiene insieme le due cose. Il motore può interrogare una sorgente dove si trova, o i suoi dati vanno prima copiati in un posto interrogabile? La risposta divide il patrimonio fra ciò che si legge in diretta e ciò che si copia.
 
 La maggior parte dei database ha già una qualche forma di collegamento diretto: `ATTACH` di DuckDB, `postgres_fdw` di PostgreSQL, i collegamenti esterni di Databricks. Quindi quasi tutti possono fare da motore di federazione fino a un certo punto. Nessuno copre tutto. Ciascuno raggiunge un certo insieme di sorgenti e copia il resto, e nessuno dice chiaramente cosa sia cosa. Il modello rende esplicita la raggiungibilità, come un insieme definito di metodi per sorgente che dicono cosa il motore raggiunge in diretta e, per esclusione, cosa va copiato.
 
@@ -51,9 +57,9 @@ Resta l'aggiornamento. Per ogni sorgente che il motore non raggiunge, quanto dev
 
 I dataset derivati rientrano nella stessa forma: tabelle derivate, aggregati, l'output di una trasformazione. Si scrivono nella stessa forma, quindi la lineage viene da sé. Il percorso da ogni sistema di origine a un output finale è la definizione che lo ha prodotto, leggibile da capo a fondo. Costruirli porta la domanda sull'aggiornamento un passo più in là: il dataset si aggiorna secondo un calendario, solo quando le sue precondizioni sono soddisfatte, in modo continuo, oppure come snapshot storico congelato? Le scelte sono lo stesso piccolo insieme della copia di una sorgente, quindi la politica di costruzione di un dataset derivato usa lo stesso vocabolario.
 
-I modelli dimensionali ne discendono direttamente. Fatti e dimensioni di uno schema a stella sono dataset derivati come gli altri. Una dimensione è una proiezione conforme e deduplicata, una tabella dei fatti è un join con aggregato ridotto a una granularità, ciascuna con la propria politica di costruzione e di aggiornamento. Le dimensioni a variazione lenta non hanno bisogno di nulla di speciale: uno snapshot congelato è storia di tipo 2, una ricostruzione programmata è di tipo 1. Poiché lo schema è definito nel modello e non è legato alle tabelle di un warehouse, gli stessi fatti e dimensioni si possono costruire in Oracle, in Databricks, o lasciare virtuali sopra un motore MPP, senza rimodellare.
+I modelli dimensionali ne discendono direttamente. Fatti e dimensioni di uno schema a stella sono dataset derivati come gli altri. Una dimensione è una proiezione conforme e deduplicata, e una tabella dei fatti è un join con aggregato ridotto a una granularità, ciascuna con la propria politica di costruzione e di aggiornamento. Le dimensioni a variazione lenta non hanno bisogno di nulla di speciale, perché uno snapshot congelato è storia di tipo 2 e una ricostruzione programmata è di tipo 1. Poiché lo schema è definito nel modello e non è legato alle tabelle di un solo warehouse, gli stessi fatti e dimensioni si possono costruire in Oracle, in Databricks, o lasciare virtuali sopra un motore MPP, senza rimodellare.
 
-Data Vault si inserisce allo stesso modo, uno strato prima. Gli hub sono dataset deduplicati di chiavi di business, i link sono le relazioni registrate fra loro, e i satelliti sono dataset di attributi in sola inserzione, con marca temporale, che conservano la storia. Un satellite è semplicemente un dataset derivato con la strategia del segnale di modifica: data di caricamento più hashdiff è la cattura delle modifiche applicata agli attributi descrittivi, e la storia in sola inserzione è la strategia dello snapshot congelato. Le tabelle point-in-time e bridge sono altri dataset derivati, costruiti per la velocità delle query. Un raw vault è quindi un insieme di dataset derivati nel modello, e uno schema a stella ne è una proiezione, entrambi generati ed entrambi portabili fra motori. La metodologia resta una vostra decisione: cosa diventa un hub, la granularità di un satellite, come suddividere. Una volta deciso, la decisione vive nel modello. Nessun ETL la salda a un warehouse.
+Data Vault si inserisce allo stesso modo, uno strato prima. Gli hub sono dataset deduplicati di chiavi di business, i link sono le relazioni registrate fra loro, e i satelliti sono dataset di attributi in sola inserzione, con marca temporale, che conservano la storia. Un satellite è un dataset derivato con la strategia del segnale di modifica. La sua data di caricamento più hashdiff è la cattura delle modifiche applicata agli attributi descrittivi, e la sua storia in sola inserzione è la strategia dello snapshot congelato. Le tabelle point-in-time e bridge sono altri dataset derivati, costruiti per la velocità delle query. Un raw vault è quindi un insieme di dataset derivati nel modello, e uno schema a stella ne è una proiezione, entrambi generati ed entrambi portabili fra motori. Decidete ancora voi cosa diventa un hub, la granularità di un satellite e come suddividere. Una volta deciso, la decisione vive nel modello, e nessun ETL la salda a un solo warehouse.
 
 Entrambi gli schemi si dichiarano con **due scorciatoie** invece di viste scritte a mano. Sono i mattoni di ogni schema a stella e di ogni Data Vault, e non vi legano a nessuno dei due metodi:
 
@@ -66,7 +72,7 @@ Ogni `entity` o `fact` diventa esattamente le viste materializzate, le impostazi
 
 Viaggiare nel tempo significa conservare ogni versione di una riga invece di sovrascriverla, così si può chiedere com'erano i dati in qualsiasi momento passato. I motori differiscono molto nell'efficienza con cui lo fanno, perciò Provisa lo rende parte della **definizione** della vista materializzata, qualunque sia il motore di archiviazione. Si dichiara una volta e funziona su qualsiasi archivio in grado di ospitare una vista materializzata.
 
-Ciò che lo rende portabile è che è **solo in aggiunta**. Una versione, una volta scritta, non viene mai aggiornata né cancellata. Il solito trucco bitemporale di chiudere una riga riscrivendo una data «valido fino a» richiede un UPDATE, che molti motori non sanno fare in modo economico, o non sanno fare affatto, su un archivio federato. Così ogni aggiornamento **aggiunge**, e quale versione era in vigore in un dato momento si ricava in lettura dal log. Ci sono due modi di aggiungere:
+Ciò che lo rende portabile è che è **solo in aggiunta**. Una versione, una volta scritta, non viene mai aggiornata né cancellata. Il solito trucco bitemporale di chiudere una riga riscrivendo una data «valido fino a» richiede un UPDATE, che molti motori non sanno fare in modo economico, o non sanno fare affatto, su un archivio distribuito. Così ogni aggiornamento **aggiunge**, e quale versione era in vigore in un dato momento si ricava in lettura dal log. Ci sono due modi di aggiungere:
 
 - **Snapshot** aggiunge l'intero dataset fresco, con la marca dell'ora di sistema dell'aggiornamento. Non c'è confronto delle differenze ed è corretto su ogni motore, ma l'archivio cresce di una copia completa per aggiornamento.
 - **Delta** aggiunge solo ciò che è cambiato, più lapidi per le chiavi rimosse. È il motore stesso a calcolare il delta, con anti-join dentro un `INSERT … SELECT`. Provisa non lo compone mai riga per riga. È più piccolo e richiede una chiave di entità.
@@ -75,26 +81,26 @@ Provisa gestisce così il tempo di sistema, cioè quando ha registrato una versi
 
 La lettura non richiede una sintassi particolare. Una query semplice su una MV bitemporale restituisce lo stato **attuale**, ricostruito dal log. Per tornare indietro nel tempo, inviate un header `X-Provisa-As-Of: <timestamp>` e l'intera query riceve risposta com'era il patrimonio in quel momento, allo stesso modo su ogni archivio. Aggiungete `X-Provisa-As-Recorded` per leggere i dati come Provisa li aveva registrati in un momento, così una correzione registrata dopo non cambia la riproduzione del passato. Attivatelo per qualsiasi vista materializzata nell'interfaccia di amministrazione (il controllo **Time Travel**: disattivato, snapshot o delta, più una chiave di entità) o tramite l'API di amministrazione.
 
-Raggiungibilità e aggiornamento insieme formano un modello generale di federazione: una definizione di cosa è in diretta, cosa si copia e quanto resta aggiornata ogni copia, indipendente da ciò che un singolo motore raggiunge. Il modello è portabile, quindi il vostro patrimonio non è legato al fornitore la cui federazione oggi raggiunge più sorgenti.
+Raggiungibilità e aggiornamento insieme definiscono cosa è in diretta, cosa si copia e quanto resta aggiornata ogni copia, indipendentemente da ciò che un singolo motore raggiunge. Il modello è portabile, quindi il vostro patrimonio non è legato al fornitore che oggi raggiunge più sorgenti.
 
 ## Funzionalità {: #features }
 
 ### Interfacce di query {: #query-interfaces }
 
-Questi sono i linguaggi e le API strutturate con cui scrivi le query. Ognuno ha la propria sintassi e semantica; la governance (RLS, mascheramento, visibilità delle colonne, applicazione delle relazioni) si applica in modo uniforme su tutti loro indipendentemente da quale protocollo di trasporto li veicola.
+Questi sono i linguaggi e le API strutturate con cui scrivete le query. Ognuno ha la propria sintassi e semantica. La governance (RLS, mascheramento, visibilità delle colonne, applicazione delle relazioni) si applica allo stesso modo a tutti, qualunque protocollo di trasporto li veicoli.
 
-- **GraphQL** — Schemi per ruolo con visibilità per campo, filtri, paginazione a cursore e query di aggregazione (`count`, `sum`, `avg`, `min`, `max`). Lo schema offre solo relazioni registrate, quindi ogni query è strutturalmente valida per costruzione, e GraphQL è la strada più rapida verso una query semplice corretta. Apollo APQ è incluso: le query vengono hashate e registrate sul server, le chiamate successive inviano solo l'hash via HTTP GET, e le risposte diventano memorizzabili in una CDN senza modifiche al client. Le tabelle di lookup sotto una soglia di righe configurabile compaiono come tipi enum.
-- **SQL** — SQL completo sui dati federati, senza vincoli e più espressivo di GraphQL. Scrivete SQL standard, sottoquery correlate comprese, e gira tra le sorgenti senza modifiche. Una query su una sola sorgente salta del tutto il livello di federazione (meno di 100 ms).
-- **Cypher** — Linguaggio di query per grafi sullo stesso schema federato. Attraversa le relazioni come archi di un grafo; unisce origini; percorsi a lunghezza variabile. La governance si applica in modo identico a GraphQL e SQL.
-- **API modello gRPC** — Un `.proto` generato dallo schema registrato, con RPC tipizzate di query e di inserimento per ogni tabella alla radice dello schema di un ruolo, e risposte in streaming. Come GraphQL è guidata dallo schema: il modello di registrazione è il contratto, e protobuf è la codifica di rete. È un'interfaccia di query completa per tabella, mentre Arrow Flight è un trasporto di streaming colonnare.
-- **JSON:API** — Un'API di query strutturata su `/data/jsonapi/{table}`, solo HTTP per progetto. Supporta JSON:API 1.1: fieldset sparsi (`fields[table]=col1,col2`), espressioni di filtro (`filter[field][op]=value`), documenti composti (`include=relation`) e ordinamento. Interroga una tabella alla volta con una sintassi di filtro standard, quindi usate SQL o GraphQL quando vi serve un linguaggio di query generico.
-- **Query Language Explorer** — Scrivi una query GraphQL e vedi traduzioni **Semantic SQL** e **Cypher** dal vivo in pannelli laterali; copia entrambe o passa direttamente all'editor SQL o Graph. Un workflow pratico è abbozzare frammenti di query in GraphQL, poi cucire l'SQL risultante in viste o report complessi.
+- **GraphQL.** Schemi per ruolo con visibilità per campo, filtri, paginazione a cursore e query di aggregazione (`count`, `sum`, `avg`, `min`, `max`). Lo schema offre solo relazioni registrate, quindi ogni query è strutturalmente valida per costruzione, e GraphQL è la strada più rapida verso una query semplice corretta. Apollo APQ è incluso. Le query vengono hashate e registrate sul server, le chiamate successive inviano solo l'hash via HTTP GET, e le risposte diventano memorizzabili in una CDN senza modifiche al client. Le tabelle di lookup sotto una soglia di righe configurabile compaiono come tipi enum.
+- **SQL.** SQL completo su tutte le sorgenti, senza vincoli e più espressivo di GraphQL. Scrivete SQL standard, sottoquery correlate comprese, e gira tra le sorgenti senza modifiche. Una query su una sola sorgente passa diretta al driver (meno di 100 ms).
+- **Cypher.** Il linguaggio di query per grafi gira sullo stesso modello. Potete attraversare le relazioni come archi di un grafo, unire sorgenti e seguire percorsi a lunghezza variabile. La governance si applica come per GraphQL e SQL.
+- **API modello gRPC.** Un `.proto` generato dallo schema registrato, con RPC tipizzate di query e di inserimento per ogni tabella alla radice dello schema di un ruolo, e risposte in streaming. Come GraphQL è guidata dallo schema, con il modello di registrazione come contratto e protobuf come codifica di rete. È un'interfaccia di query completa per tabella, mentre Arrow Flight è un trasporto di streaming colonnare.
+- **JSON:API.** Un'API di query strutturata su `/data/jsonapi/{table}`, solo HTTP per progetto. Supporta JSON:API 1.1 con fieldset sparsi (`fields[table]=col1,col2`), espressioni di filtro (`filter[field][op]=value`), documenti composti (`include=relation`) e ordinamento. Interroga una tabella alla volta con una sintassi di filtro standard, quindi usate SQL o GraphQL quando vi serve un linguaggio di query generico.
+- **Query Language Explorer.** Scrivete una query GraphQL e vedete traduzioni **Semantic SQL** e **Cypher** dal vivo in pannelli laterali; copiate l'una o l'altra o passate direttamente all'editor SQL o Graph. Un flusso di lavoro pratico è abbozzare frammenti di query in GraphQL, poi cucire l'SQL risultante in viste o report complessi.
 
 L'Explorer mostra una query GraphQL insieme alle sue traduzioni SQL e Cypher dal vivo:
 
 ![Query Language Explorer](docs/images/query-explorer.png)
 
-Lo stesso schema federato si mostra anche come grafo vivo, con etichette di dominio e di nodo, tipi di relazione e attraversamenti a lunghezza variabile:
+Il modello si mostra anche come grafo vivo, con etichette di dominio e di nodo, tipi di relazione e attraversamenti a lunghezza variabile:
 
 ![Graph Visualization](docs/images/graph-view.png)
 
@@ -102,7 +108,7 @@ Lo stesso schema federato si mostra anche come grafo vivo, con etichette di domi
 
 Questi strumenti vi aiutano a scrivere query nei linguaggi sopra. Non sono linguaggi di query in sé.
 
-- **Query in linguaggio naturale** — Una pipeline NL→SQL/Cypher/GraphQL che gira su Claude. Descrivete ciò che volete in linguaggio semplice, e la pipeline scrive una query nel linguaggio scelto, con un ciclo di validazione interattivo prima che qualcosa venga eseguito.
+- **Query in linguaggio naturale.** Una pipeline NL→SQL/Cypher/GraphQL che gira su Claude. Descrivete ciò che volete in linguaggio semplice, e la pipeline scrive una query nel linguaggio scelto, con un ciclo di validazione interattivo prima che qualcosa venga eseguito.
 
 ![Natural Language Query](docs/images/natural-language.png)
 
@@ -110,63 +116,63 @@ Questi strumenti vi aiutano a scrivere query nei linguaggi sopra. Non sono lingu
 
 Questi sono i protocolli di connessione. SQL, GraphQL e Cypher viaggiano su di essi, e il protocollo scelto non cambia né l'interfaccia di query né il comportamento della governance.
 
-- **pgwire** — Qualsiasi client PostgreSQL (psql, DBeaver, DataGrip, asyncpg, SQLAlchemy, pandas `read_sql`) si connette sulla porta 5439 come se fosse un server Postgres. Accetta solo SQL. Si applica la pipeline di governance completa. `pg_catalog` e `information_schema` vengono risposti da un catalogo in memoria così i browser di schema funzionano senza un round-trip di federazione. TLS opzionale.
-- **Bolt (Neo4j)** — Qualsiasi client Neo4j (Neo4j Browser, Bloom, driver ufficiali) si connette tramite il protocollo Bolt ed esegue Cypher contro il grafo federato. Ogni ruolo che l'utente possiede appare come un database `provisa_<role>`. Stessa governance di ogni altro trasporto. TLS opzionale.
-- **Arrow Flight** — Streaming colonnare ad alto throughput su gRPC; accetta GraphQL o SQL come input di query. Result set illimitati, nessuna materializzazione lato server, nessuna infrastruttura separata richiesta.
-- **JDBC** — Integrazione con strumenti BI (Tableau, Power BI, DBeaver).
-- **WebSocket / SSE** — Subscription: eventi di cambiamento quasi in tempo reale; backend: PG nativo, MongoDB nativo, CDC, polling. Esposto anche su Kafka.
+- **pgwire.** Qualsiasi client PostgreSQL (psql, DBeaver, DataGrip, asyncpg, SQLAlchemy, pandas `read_sql`) si connette sulla porta 5439 come se fosse un server Postgres. Accetta solo SQL e si applica l'intera pipeline di governance. Provisa risponde a `pg_catalog` e `information_schema` da un catalogo in memoria, così i browser di schema funzionano senza un round-trip verso il catalogo. TLS è opzionale.
+- **Bolt (Neo4j).** Qualsiasi client Neo4j (Neo4j Browser, Bloom, driver ufficiali) si connette tramite il protocollo Bolt ed esegue Cypher sullo schema registrato. Ogni ruolo che l'utente possiede appare come un database `provisa_<role>`. La governance è la stessa di ogni altro trasporto, e TLS è opzionale.
+- **Arrow Flight.** Streaming colonnare ad alto throughput su gRPC, con GraphQL o SQL come input di query. I result set sono illimitati, nulla viene materializzato sul server, e non serve alcuna infrastruttura separata.
+- **JDBC.** Collega strumenti BI come Tableau, Power BI e DBeaver.
+- **WebSocket / SSE.** Le subscription consegnano eventi di cambiamento quasi in tempo reale, basati su PG nativo, MongoDB nativo, CDC o polling. Sono esposte anche su Kafka.
 
 ### Origini dati {: #data-sources }
 
-- **76 connettori, oltre 200 tipi di sorgente** — Il numero più alto conta uno per uno i servizi PostgreSQL ospitati (RDS, Aurora, Cloud SQL, AlloyDB, Azure, Supabase, Neon) e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
-- **Routing intelligente** — Una query su una sola sorgente salta la federazione (meno di 100 ms). Una query su più sorgenti passa per il livello di federazione, sul vostro cluster o sui worker embedded.
-- **Origini API** — Registrate endpoint REST, GraphQL, gRPC, WebSocket o RSS come tabelle interrogabili, con helper SPARQL inclusi. I join federati tra origini API e sorgenti relazionali non richiedono configurazioni aggiuntive.
-- **Introspezione degli schemi remoti** — Punta a qualsiasi endpoint GraphQL, OpenAPI o gRPC; le operazioni documentate vengono automaticamente esposte come tabelle interrogabili, nodi e archi del grafo con governance completa applicata sopra
-- **Origini file** — File CSV, Parquet e SQLite come tabelle interrogabili; supporta percorsi locali e object storage remoto (`s3://`, `ftp://`, `sftp://`)
-- **Dataset Kaggle** — cerca nel catalogo pubblico di Kaggle e registra un dataset tramite ricerca live autenticata da token, senza download manuale; si registra come un'unica origine file le cui tabelle vengono scoperte automaticamente, solo bundle CSV/Parquet
-- **Integrazione Kafka** — I topic come tabelle in sola lettura; i risultati delle query come sink Kafka
-- **Trigger pianificati** — Trigger cron e a intervallo (APScheduler) che scatenano webhook, mutation o pubblicazioni sink Kafka
-- **Hint di prestazione della federazione** — Hint di routing tramite commento SQL che sovrascrivono le decisioni di routing automatico
+- **85 connettori, oltre 200 sorgenti dati.** I connettori generici (code resolver, GraphQL, OpenAPI e JDBC) arrivano ben oltre quelli nominati, così come i servizi PostgreSQL ospitati e i formati di file del File Crawler. PostgreSQL, MySQL, MongoDB, Cassandra, Elasticsearch, Neo4j, triplestore SPARQL, Kafka, Google Sheets, Kaggle, Salesforce, ServiceNow, Stripe e gli altri stanno dietro un'unica API. Le sorgenti a grafo e RDF stanno alla pari con quelle relazionali.
+- **Routing intelligente.** Una query su una sola sorgente passa diretta al driver (meno di 100 ms). Una query su più sorgenti passa per il motore, sul vostro cluster o sui worker embedded.
+- **Sorgenti API.** Registrate endpoint REST, GraphQL, gRPC, WebSocket o RSS come tabelle interrogabili, con helper SPARQL inclusi. I join tra sorgenti API e sorgenti relazionali non richiedono configurazioni aggiuntive.
+- **Introspezione degli schemi remoti.** Puntate a qualsiasi endpoint GraphQL, OpenAPI o gRPC, e le sue operazioni documentate vengono esposte come tabelle interrogabili, nodi e archi del grafo, con governance completa applicata sopra.
+- **Sorgenti file.** I file CSV, Parquet e SQLite diventano tabelle interrogabili, da percorsi locali o da object storage remoto (`s3://`, `ftp://`, `sftp://`).
+- **Dataset Kaggle.** Cercate nel catalogo pubblico di Kaggle con una ricerca live autenticata da token e registrate un dataset senza download manuale. Si registra come un'unica sorgente file le cui tabelle vengono scoperte automaticamente. Sono supportati solo bundle CSV e Parquet.
+- **Integrazione Kafka.** I topic si leggono come tabelle in sola lettura, e i risultati delle query possono andare su sink Kafka.
+- **Trigger pianificati.** Trigger cron e a intervallo (APScheduler) fanno scattare webhook, mutation o pubblicazioni su sink Kafka.
+- **Hint di routing delle query.** I commenti SQL sovrascrivono le decisioni di routing automatico.
 
 ![Data Sources](docs/images/data-sources.png)
 
-Origini, file ed endpoint remoti vengono registrati come tabelle governate dalla UI:
+Registrate sorgenti, file ed endpoint remoti come tabelle governate dalla UI:
 
 ![Table Registration](docs/images/table-registration.png)
 
 ### Sicurezza e governance {: #security-governance }
 
-- **Sicurezza a livello di riga** — Iniezione di clausole WHERE per tabella e per ruolo
-- **Mascheramento delle colonne** — Mascheramento per colonna (regex, costante, troncamento) con bypass basato su ruolo
-- **Preset di colonna** — Valori statici lato server o basati su variabile di sessione iniettati in insert/update; non esposti nei tipi di input delle mutation
-- **Permessi di scrittura** — Controllo di accesso alle mutation per colonna (`writable_by`)
-- **Ruoli ereditati** — I ruoli ereditano RLS, visibilità e mascheramento da un ruolo padre in modo ricorsivo
-- **Funzioni e webhook tracciati** — Funzioni del DB e webhook in uscita esposti come mutation GraphQL con shape di ritorno tipizzate
-- **Hook di approvazione ABAC** — Hook di autorizzazione pre-esecuzione; trasporto webhook, gRPC o unix_socket; scope per tabella, per origine o globale; policy di fallback configurabile
-- **Autenticazione pluggable** — Firebase, Keycloak, OAuth 2.0, simple (test)
+- **Sicurezza a livello di riga.** Provisa inietta una clausola WHERE per tabella e per ruolo.
+- **Mascheramento delle colonne.** Ogni colonna può essere mascherata con regex, costante o troncamento, con bypass per ruolo.
+- **Preset di colonna.** Il server inietta valori statici o basati su variabile di sessione in insert e update. Non compaiono nei tipi di input delle mutation.
+- **Permessi di scrittura.** `writable_by` controlla l'accesso alle mutation per colonna.
+- **Ruoli ereditati.** I ruoli ereditano RLS, visibilità e mascheramento da un ruolo padre in modo ricorsivo.
+- **Funzioni e webhook tracciati.** Funzioni del DB e webhook in uscita sono esposti come mutation GraphQL con forme di ritorno tipizzate.
+- **Hook di approvazione ABAC.** Un hook autorizza le richieste prima dell'esecuzione. Gira su trasporto webhook, gRPC o unix_socket, a livello di tabella, di sorgente o globale, con una policy di fallback configurabile.
+- **Autenticazione pluggable.** Firebase, Keycloak, OAuth 2.0, o autenticazione semplice per i test.
 
 ![Security Roles](docs/images/security-roles.png)
 
 ### Delivery e prestazioni {: #delivery-performance }
 
-- **Viste materializzate come trasformazioni registrate** — Una MV registra la trasformazione che l'ha prodotta: la sua forma di join o il suo SQL, i segnali di input per sorgente da cui è stata costruita (snapshot Iceberg, watermark RDB) e un controllo di determinismo alla registrazione. Poiché la trasformazione è registrata, Provisa può riscrivere una query, o una sua parte, su una MV fresca senza che modifichiate la query. Il confronto lavora sui pattern di join e accetta corrispondenze parziali, quindi una MV che copre parte dei join si applica comunque, e i join restanti vengono mantenuti.
-- **Inlining delle tabelle hot** — Le piccole tabelle di lookup unite frequentemente vengono inlineate come CTE VALUES direttamente nel piano di query, eliminando i round trip cross-source per i dati dimensionali
-- **Cache delle query** — Cache dei risultati Redis partizionata per ruolo+RLS; cache dell'hash APQ inclusa
-- **Osservabilità come dati** — Trace distribuite, metriche e log vengono raccolti tramite OpenTelemetry, compattati in Iceberg su S3 e registrati come tabelle interrogabili (`traces`, `metrics`, `logs`, `queries`) nello schema federato. Interrogateli con SQL, GraphQL o Cypher accanto ai dati di business. Unite per esempio una tabella `customers` a `queries` per vedere chi ha eseguito cosa e quanto ci ha messo.
+- **Viste materializzate come trasformazioni registrate.** Una MV registra la sua forma di join o il suo SQL, i segnali di input per sorgente da cui è stata costruita (snapshot Iceberg, watermark RDB) e un controllo di determinismo alla registrazione. Poiché la trasformazione è registrata, Provisa può riscrivere una query, o una sua parte, su una MV fresca senza che modifichiate la query. Il confronto lavora sui pattern di join e accetta corrispondenze parziali, quindi una MV che copre parte dei join si applica comunque, e i join restanti vengono mantenuti.
+- **Inlining delle tabelle hot.** Le piccole tabelle di lookup unite frequentemente vengono inlineate come CTE VALUES nel piano di query, il che elimina i round trip tra sorgenti per i dati dimensionali.
+- **Cache delle query.** Una cache dei risultati Redis è partizionata per ruolo e RLS, ed è inclusa una cache dell'hash APQ.
+- **Osservabilità come dati.** Trace distribuite, metriche e log vengono raccolti tramite OpenTelemetry, compattati in Iceberg su S3 e registrati come tabelle interrogabili (`traces`, `metrics`, `logs`, `queries`) nello schema. Interrogateli con SQL, GraphQL o Cypher accanto ai dati di business. Unite per esempio una tabella `customers` a `queries` per vedere chi ha eseguito cosa e quanto ci ha messo.
 
 ### Amministrazione e integrazione {: #administration-integration }
 
-- **Admin API** — GraphQL su `/admin/graphql`; upload/download della configurazione, editing delle relazioni, approvazione delle query
-- **Visualizzatore di report** — `/admin/reports` elenca le viste di gestione integrate del dominio ops e qualsiasi report personalizzato registrato; richiede la capability `observability`
-- **Anteprima tabella** — ogni tabella registrata dispone di un visualizzatore di dati governato con paginazione lato server, filtri spinti alla sorgente, raggruppamento multilivello ed esportazione CSV
-- **GraphQL Voyager** — Visualizzazione interattiva dello schema per ruolo come diagramma entità-relazione
-- **Scoperta delle relazioni con LLM** — Claude suggerisce candidati a chiave esterna.
-- **Client Python** — `pip install provisa-client`; GraphQL/SQL → DataFrame, Arrow Flight → tabelle pyarrow, dialetto SQLAlchemy, supporto ADBC
-- **Ingestione dati** — Endpoint HTTP per inviare dati evento JSON nella piattaforma
-- **Import Hasura v2 / DDN** — Converte i metadati Hasura v2 o lo YAML del supergraph DDN in configurazione Provisa
-- **Apollo Federation** — Espone Provisa come subgraph Apollo Federation v2
+- **Admin API.** GraphQL su `/admin/graphql` copre upload e download della configurazione, editing delle relazioni e approvazione delle query.
+- **Visualizzatore di report.** `/admin/reports` elenca le viste di gestione integrate del dominio ops e qualsiasi report personalizzato registrato. Richiede la capability `observability`.
+- **Anteprima tabella.** Ogni tabella registrata dispone di un visualizzatore di dati governato con paginazione lato server, filtri spinti alla sorgente, raggruppamento multilivello ed esportazione CSV.
+- **GraphQL Voyager.** Una vista interattiva dello schema per ruolo come diagramma entità-relazione.
+- **Scoperta delle relazioni con LLM.** Claude suggerisce candidati a chiave esterna.
+- **Client Python.** `pip install provisa-client` vi dà risultati GraphQL e SQL come DataFrame, risultati Arrow Flight come tabelle pyarrow, un dialetto SQLAlchemy e supporto ADBC.
+- **Ingestione dati.** Endpoint HTTP accettano dati evento JSON inviati.
+- **Import Hasura v2 / DDN.** Converte i metadati Hasura v2 o lo YAML del supergraph DDN in configurazione Provisa.
+- **Apollo Federation.** Espone Provisa come subgraph Apollo Federation v2.
 
-Schema per ruolo visualizzato come diagramma entità-relazione (GraphQL Voyager):
+GraphQL Voyager disegna lo schema di un ruolo come diagramma entità-relazione:
 
 ![Schema Voyager](docs/images/schema-voyager.png)
 
@@ -176,21 +182,21 @@ Le relazioni vengono registrate, approvate e applicate come gli unici percorsi J
 
 ## Modello di sicurezza {: #security-model }
 
-È qui che "sul percorso che ogni query già fa" deve reggere. Provisa applica un unico modello di sicurezza a livelli a ogni linguaggio di query (GraphQL, SQL, Cypher) e a ogni trasporto (REST, gRPC, Arrow Flight, JDBC, pgwire, Bolt, WebSocket), e nessun percorso di query lo aggira. La copertura viene dal design, quindi nessuno deve ricordarsi nulla: aggiungete un'origine, una colonna o una relazione, e ogni livello vi si applica subito, senza altro da registrare.
+Provisa applica un unico modello di sicurezza a livelli a ogni linguaggio di query (GraphQL, SQL, Cypher) e a ogni trasporto (REST, gRPC, Arrow Flight, JDBC, pgwire, Bolt, WebSocket), e nessun percorso di query lo aggira. Nessuno deve ricordarsi nulla. Aggiungete una sorgente, una colonna o una relazione, e ogni livello vi si applica subito, senza altro da registrare.
 
 I livelli si applicano in ordine, e una richiesta deve superarli uno per uno prima che venga controllato il successivo.
 
 ### Livello 0 — Filtraggio dell'introspezione {: #layer-0-introspection-filtering }
 
-Lo schema e il catalogo che un ruolo vede contengono solo le tabelle della sua lista `domain_access` e le colonne che superano le loro regole `visible_to`. Tutto ciò che è fuori dall'accesso del ruolo è invisibile fin dall'inizio: non si può interrogare, completare automaticamente, né dedurne l'esistenza. Questo vale per lo schema GraphQL, il catalogo SQL e il browser dello schema dell'editor di query.
+Lo schema e il catalogo che un ruolo vede contengono solo le tabelle della sua lista `domain_access` e le colonne che superano le loro regole `visible_to`. Ciò che è fuori dall'accesso del ruolo non si può interrogare, completare automaticamente né dedurne l'esistenza. Questo vale per lo schema GraphQL, il catalogo SQL e il browser dello schema dell'editor di query.
 
 ### Livello 1 — Accesso pubblico {: #layer-1-public-access }
 
-Le tabelle dei domini senza restrizione `domain_access` sono visibili a ogni identità autenticata, senza altro da configurare. I dati davvero pubblici non richiedono sforzo.
+Le tabelle dei domini senza restrizione `domain_access` sono visibili a ogni identità autenticata, senza altro da configurare.
 
 ### Livello 2 — Accesso al dominio {: #layer-2-domain-access }
 
-Ogni ruolo porta una lista `domain_access` di ID di dominio, e una query che tocca una tabella fuori da quei domini viene rifiutata prima dell'esecuzione. È il confine ampio di proprietà: un ruolo HR non raggiunge le tabelle finanziarie, comunque sia scritto l'SQL.
+Ogni ruolo porta una lista `domain_access` di ID di dominio, e una query che tocca una tabella fuori da quei domini viene rifiutata prima dell'esecuzione. È il confine ampio di proprietà. Un ruolo HR non raggiunge le tabelle finanziarie, comunque sia scritto l'SQL.
 
 ### Livello 3 — Sicurezza a livello di riga {: #layer-3-row-level-security }
 
@@ -206,15 +212,30 @@ Le colonne mascherate vengono rifiutate nelle clausole `WHERE` e `HAVING`. Altri
 
 ### Governance delle relazioni {: #relationship-governance }
 
-In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano a persone e agenti autonomi perché esiste quel percorso. È una policy di governance e non un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
+In SQL una condizione JOIN deve corrispondere a una relazione registrata e approvata tra le tabelle, e un join non approvato viene rifiutato. Ogni relazione porta un motivo e una descrizione leggibili, che spiegano a persone e agenti autonomi perché esiste quel percorso. È una policy di governance. Non è un confine di sicurezza rigido. I livelli da 2 a 5 reggono qualunque forma abbia il join, quindi un aggiramento deliberato non espone nulla che il ruolo non potrebbe raggiungere con due query separate, e ogni tentativo viene registrato per l'audit.
 
 Nessun join non valido gira mai sui vostri dati. I ruoli sono governati per impostazione predefinita, e uscirne significa concedere di proposito il diritto `ignore_relationships` a un ruolo di cui vi fidate. Il token OAuth di un agente corrisponde a un ruolo, quindi un agente riceve gli stessi livelli di una persona. I cataloghi di dati con un livello di contesto dicono a un agente cosa dovrebbe fare; Provisa impone cosa può fare.
 
 ---
 
-Questi livelli si compongono. Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli attivi insieme, perché ogni livello si configura da sé e si applica a ogni query che tocca un oggetto governato.
+Un ruolo con accesso ai domini, RLS e colonne mascherate ha tutti i livelli attivi insieme, perché ogni livello si configura da sé e si applica a ogni query che tocca un oggetto governato.
 
 ## Avvio rapido {: #quick-start }
+
+### pip (qualsiasi sistema operativo)
+
+```bash
+pip install provisa
+provisa run --demo
+```
+
+Su Linux, aggiungete `--extra-index-url https://download.pytorch.org/whl/cpu` all'installazione per ottenere torch solo CPU. `provisa run --demo` avvia l'API sulla porta 8000 e la UI sulla porta 3000, distribuisce la demo pet-store inclusa e apre il browser. Eseguite una prima query:
+
+```bash
+curl -X POST http://localhost:8000/data/sql \
+  -H "Content-Type: application/json" \
+  -d '{"sql": "SELECT * FROM pet_store.inquiries LIMIT 5"}'
+```
 
 ### macOS
 
@@ -256,12 +277,12 @@ Nello sviluppo locale (`PROVISA_MODE=test`) non servono credenziali. In produzio
 
 ```bash
 # Local dev — no auth required, role defaults to admin
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "{ orders { id amount region } }"}'
 
 # Ad-hoc SQL works the same way
-curl -X POST http://localhost:8001/data/graphql \
+curl -X POST http://localhost:8000/data/graphql \
   -H "Content-Type: application/json" \
   -d '{"query": "SELECT id, amount, region FROM orders"}'
 
@@ -286,9 +307,9 @@ Vedi [docs/integrations.md](docs/integrations.md) per i passaggi di configurazio
 
 ### Protocollo di trasporto PostgreSQL (pgwire) {: #postgresql-wire-protocol-pgwire }
 
-Provisa parla il protocollo di rete di PostgreSQL sulla porta 5439. Qualsiasi client in grado di collegarsi a Postgres si collega a Provisa, senza driver, senza adattatore e senza modificare i vostri strumenti esistenti.
+Provisa parla il protocollo di rete di PostgreSQL sulla porta 5439. Qualsiasi client in grado di collegarsi a Postgres si collega a Provisa, senza driver né adattatore e senza modificare i vostri strumenti esistenti.
 
-**Lo username PostgreSQL seleziona il ruolo Provisa.** Con `provider: none` (modalità trust), la password viene ignorata e qualsiasi nome di ruolo configurato viene accettato come username — connettiti come `analyst`, `admin`, o qualsiasi ruolo per vedere la vista governata di quel ruolo sui dati. Con `provider: simple`, la password viene validata con bcrypt. Altri provider (`firebase`, `keycloak`, `oauth`) non sono supportati su pgwire.
+**Lo username PostgreSQL seleziona il ruolo Provisa.** Con `provider: none` (modalità trust), la password viene ignorata e qualsiasi nome di ruolo configurato viene accettato come username. Connettetevi come `analyst`, `admin` o qualsiasi altro ruolo per vedere la vista governata di quel ruolo sui dati. Con `provider: simple`, la password viene validata con bcrypt. Altri provider (`firebase`, `keycloak`, `oauth`) non sono supportati su pgwire.
 
 ```bash
 # psql — connect as analyst role
@@ -310,7 +331,7 @@ df = pd.read_sql("SELECT * FROM orders", engine)
 
 Ogni query passa per l'intera pipeline di governance, quindi accesso ai domini, RLS, mascheramento e guardia sui predicati si applicano esattamente come per GraphQL e REST. I browser di schema (DBeaver, DataGrip, pgAdmin) funzionano senza configurazione. Provisa risponde alle loro query su `pg_catalog` e `information_schema` da un catalogo in memoria limitato all'accesso ai domini del ruolo, così gli utenti vedono solo le tabelle e le colonne che possono interrogare.
 
-DataGrip esplora lo schema governato e il suo diagramma delle chiavi esterne via pgwire, senza driver né adattatore:
+Qui DataGrip esplora lo schema governato e il suo diagramma delle chiavi esterne via pgwire, senza driver né adattatore:
 
 ![Provisa in DataGrip over pgwire](docs/images/pgwire-datagrip.png)
 
@@ -318,9 +339,9 @@ TLS viene abilitato impostando `PROVISA_PGWIRE_CERT` e `PROVISA_PGWIRE_KEY`. La 
 
 ### Bolt (protocollo di trasporto Neo4j) {: #bolt-neo4j-wire-protocol }
 
-Provisa parla anche il protocollo **Bolt** di Neo4j, quindi gli strumenti nativi per i grafi si collegano direttamente ed eseguono Cypher sul grafo federato. Non si esporta nulla, e non serve un database a grafo separato. Puntate **Neo4j Browser** o **Bloom** su Provisa e attraversate le relazioni tra sorgenti con la stessa governance (accesso ai domini, RLS, mascheramento).
+Provisa parla anche il protocollo **Bolt** di Neo4j, quindi gli strumenti nativi per i grafi si collegano direttamente ed eseguono Cypher sullo schema registrato. Non si esporta nulla, e non serve un database a grafo separato. Puntate **Neo4j Browser** o **Bloom** su Provisa e attraversate le relazioni tra sorgenti con la stessa governance (accesso ai domini, RLS, mascheramento).
 
-Qui Neo4j Browser esegue Cypher su Provisa. Etichette dei nodi, tipi di relazione e chiavi delle proprietà vengono direttamente dallo schema registrato:
+Qui Neo4j Browser esegue Cypher su Provisa. Etichette dei nodi, tipi di relazione e chiavi delle proprietà vengono tutte dallo schema registrato:
 
 ![Provisa in Neo4j Browser over Bolt](docs/images/bolt-neo4j-browser.png)
 
@@ -339,7 +360,7 @@ pip install "provisa-client[adbc]"               # + ADBC over Arrow Flight
 from provisa_client import ProvisaClient, connect
 
 # GraphQL → DataFrame
-client = ProvisaClient("http://localhost:8001", username="alice", password="secret")
+client = ProvisaClient("http://localhost:8000", username="alice", password="secret")
 df = client.query_df("{ orders { id amount region } }")
 
 # SQL → DataFrame
@@ -349,7 +370,7 @@ df = client.query_df("SELECT id, amount, region FROM orders WHERE region = 'west
 table = client.flight("{ orders { id amount region } }")
 
 # DB-API 2.0 (PEP 249) — GraphQL or SQL, detected automatically
-with connect("http://localhost:8001", username="alice", password="secret") as conn:
+with connect("http://localhost:8000", username="alice", password="secret") as conn:
     cur = conn.cursor()
 
     # GraphQL
@@ -364,7 +385,7 @@ with connect("http://localhost:8001", username="alice", password="secret") as co
 from sqlalchemy import create_engine, text
 import pandas as pd
 
-engine = create_engine("provisa+http://alice:secret@localhost:8001")
+engine = create_engine("provisa+http://alice:secret@localhost:8000")
 
 # pandas read_sql — GraphQL or SQL
 df = pd.read_sql("{ orders { id amount region } }", engine)
@@ -376,12 +397,12 @@ with engine.connect() as conn:
 
 # role URL parameter
 engine = create_engine(
-    "provisa+http://alice:secret@localhost:8001?role=analyst"
+    "provisa+http://alice:secret@localhost:8000?role=analyst"
 )
 
 # ADBC — Arrow-native streaming via Flight
 from provisa_client.adbc import adbc_connect
-with adbc_connect("http://localhost:8001", user="alice", password="secret") as conn:
+with adbc_connect("http://localhost:8000", user="alice", password="secret") as conn:
     with conn.cursor() as cur:
         cur.execute("{ orders { id amount } }")
         table = cur.fetch_arrow_table()
@@ -404,35 +425,52 @@ Vedi [docs/python-client.md](docs/python-client.md) per il riferimento completo.
 | Creare ambienti di test (profilazione, dati fittizi, dati sintetici) | [docs/test-data.md](docs/test-data.md) |
 | Riferimento dei metodi dei dati fittizi | [docs/fake-methods.md](docs/fake-methods.md) |
 | Eseguire e creare demo su un portatile (sales engineer) | [docs/sales-engineer-demos.md](docs/sales-engineer-demos.md) |
-| Tipi di origine supportati | [docs/sources.md](docs/sources.md) |
+| Tipi di sorgente supportati | [docs/sources.md](docs/sources.md) |
 | Subscription SSE | [docs/subscriptions.md](docs/subscriptions.md) |
 | JDBC, strumenti BI, client Arrow Flight, Apollo Federation | [docs/integrations.md](docs/integrations.md) |
 | Client Python (`provisa-client`) | [docs/python-client.md](docs/python-client.md) |
 | Admin API | [docs/admin.md](docs/admin.md) |
 | Deployment (Docker Compose, Kubernetes, macOS) | [docs/deployment.md](docs/deployment.md) |
 | Import Hasura v2 / DDN | [docs/import.md](docs/import.md) |
+| Come una modifica diventa un rilascio | [docs/release-process.md](docs/release-process.md) |
 | Workflow di release (tag alpha/beta/stable) | [docs/releasing.md](docs/releasing.md) |
 
 ## Dimensionamento {: #sizing }
 
-Provisa include un motore di federazione integrato per le query multi-origine. Al primo avvio scegli un budget di RAM; Provisa deriva automaticamente il numero di worker di federazione locali.
+Provisa include worker di query embedded per le query su più sorgenti. Al primo avvio scegliete un budget di RAM; Provisa ricava automaticamente il numero di worker.
 
 | RAM host | Worker | Carico di lavoro tipico |
 | --- | --- | --- |
-| < 24 GB | 0 | Sviluppo, query su singola origine, team piccoli |
-| 24–47 GB | 1 | Team piccolo, query cross-source moderate |
+| < 24 GB | 0 | Sviluppo, query su singola sorgente, team piccoli |
+| 24–47 GB | 1 | Team piccolo, query tra sorgenti moderate |
 | 48–95 GB | 2 | Deployment dipartimentale, uso misto BI + notebook |
-| 96 GB+ | 4 | Grande dipartimento, federazione concorrente pesante |
+| 96 GB+ | 4 | Grande dipartimento, carichi tra sorgenti concorrenti pesanti |
 
 Il numero di worker può essere modificato in qualsiasi momento modificando `~/.provisa/config.yaml` (`federation_workers: N`) ed eseguendo `provisa restart`. Imposta a `0` per eseguire in modalità solo coordinamento (single-node).
 
 ### Scalare oltre una singola macchina {: #scaling-beyond-a-single-box }
 
-**Scale-out orizzontale** — Eseguite più istanze di Provisa dietro un load balancer. Ogni istanza è un sistema completo. Tutte devono puntare allo stesso database di configurazione (impostate `CONFIG_DB_HOST` sulle macchine secondarie), e possono condividere un'istanza Redis (`REDIS_URL`) per un'unica cache. La maggior parte delle query si distribuisce senza modifiche. Un join tra sorgenti molto grande può superare un'istanza, e allora serve una macchina più grande o un cluster di federazione esterno.
+**Scale-out orizzontale.** Eseguite più istanze di Provisa dietro un load balancer. Ogni istanza è un sistema completo. Tutte devono puntare allo stesso database di configurazione (impostate `CONFIG_DB_HOST` sulle macchine secondarie), e possono condividere un'istanza Redis (`REDIS_URL`) per un'unica cache. La maggior parte delle query si distribuisce tra le istanze senza modifiche. Un join tra sorgenti molto grande può superare un'istanza, e allora serve una macchina più grande o un cluster di motore esterno.
 
-**Redis condiviso** — Imposta `REDIS_URL` su ogni istanza per puntare a un Redis esterno. Redis condiviso significa che le voci di cache di un'istanza sono disponibili per tutte, migliorando gli hit rate sull'intero cluster.
+**Redis condiviso.** Impostate `REDIS_URL` su ogni istanza per puntare a un Redis esterno. Le voci di cache di un'istanza sono allora disponibili per tutte, il che migliora gli hit rate sull'intero cluster.
 
-**Porta il tuo cluster di federazione** — Punta Provisa verso un cluster di federazione esterno esistente invece dei worker integrati. Consigliato per deployment su larga scala o cloud; vedi [docs/deployment.md](docs/deployment.md) per la configurazione.
+**Portate il vostro cluster di motore.** Puntate Provisa verso un cluster di motore esterno esistente invece dei worker integrati. Lo consigliamo per deployment su larga scala o cloud, e [docs/deployment.md](docs/deployment.md) copre la configurazione.
+
+## Contribuire {: #contributing }
+
+[![Open in GitHub Codespaces](https://github.com/codespaces/badge.svg)](https://codespaces.new/simpleishard-llc/provisa?quickstart=1)
+
+Aprite il repository nel dev container e potete eseguire i test senza altra configurazione. In VS Code, installate l'estensione Dev Containers ed eseguite **Dev Containers: Reopen in Container**. In GitHub, scegliete **Code → Codespaces → Create codespace**. Il container porta le toolchain fissate di Python, Rust, Go e Node e Docker per i test che avviano propri container. È un solo container: i test unitari eseguono PostgreSQL (con pgvector) embedded, dal wheel pgserver. Quel wheel non ha una build Linux aarch64 ([docs/cli.md](docs/cli.md)), quindi in un container locale su Apple silicon i test che richiedono PostgreSQL non possono avviarlo; Codespaces gira su x86_64 e lo ha. La prima build sincronizza le dipendenze Python, compila gli encoder Rust e installa i pacchetti della UI.
+
+Quando ha finito, questo comando esegue la suite unitaria:
+
+```bash
+pytest tests/unit -n auto
+```
+
+Per i test unitari della UI, eseguite `npm run test:unit` in `provisa-ui`.
+
+Per lavorare su Provisa, clonate `main`. Per eseguirlo, installate una release. Una funzionalità o una correzione parte da `main` e atterra su `main`, e [docs/release-process.md](docs/release-process.md) spiega come da esso vengono tagliate le release. Vedete [CONTRIBUTING.md](https://github.com/simpleishard-llc/provisa/blob/main/CONTRIBUTING.md) per la versione breve.
 
 ## Licenza {: #license }
 

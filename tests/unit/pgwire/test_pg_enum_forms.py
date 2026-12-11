@@ -34,14 +34,32 @@ from chdb.session import Session
 from provisa.audit.context import current_audit_identity, with_audit_identity
 from provisa.core.pg_enum import SourceEnum, array_text
 from provisa.core.pg_error import PostgresError
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import MetadataFunctionRefused, expand
-from provisa.transpiler.pg_forms_enum import marked_source_casts, with_source_enums
+from provisa.transpiler import pg_forms_enum
 from provisa.transpiler.transpile import transpile, transpile_to_duckdb
 from tests.unit.pgwire.everyday_function_statements import PROBES, STATEMENTS
 from tests.unit.pgwire.pg17_everyday_function_answers import RECORDED
+
+
+def with_source_enums(sql: str, enums, *table_type) -> str:
+    """``sql`` as pg_forms_enum.with_source_enums writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.with_source_enums(sql, tree, enums, *table_type)
+    return sql if written is tree else written.sql(dialect="postgres")
+
+
+def marked_source_casts(sql: str, enums) -> str:
+    """``sql`` as pg_forms_enum.marked_source_casts writes its tree, or as written where it writes
+    nothing."""
+    tree = sqlglot.parse_one(sql, read="postgres")
+    written = pg_forms_enum.marked_source_casts(tree, enums)
+    return sql if written is tree else written.sql(dialect="postgres")
+
 
 _NAME = "conformance.probe_enum"
 _PROBE = SourceEnum("conformance", "probe_enum", 16412, 16411, ("a", "b", "c"))
@@ -184,7 +202,11 @@ def test_a_result_is_told_the_type_the_source_declares():
     value = with_source_enums(f"SELECT enum_first(NULL::{_NAME}) AS v", ENUMS)
     array = with_source_enums(f"SELECT enum_range(NULL::{_NAME}) AS v", ENUMS)
     aggregate = with_source_enums(f"SELECT max('b'::{_NAME}) AS v", ENUMS)
-    assert [result_casts(sql)[0].oid for sql in (value, array, aggregate)] == [16412, 16411, 16412]
+    assert [statement_casts(ClientStatement(sql))[0].oid for sql in (value, array, aggregate)] == [
+        16412,
+        16411,
+        16412,
+    ]
 
 
 @pytest.mark.parametrize(
@@ -479,11 +501,13 @@ def session(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[Any, list[Any]]]:
 
     seen: list[Any] = []
 
-    async def govern(sql: str, *_args: Any, **_kwargs: Any) -> Any:
+    async def govern(statement: Any, *_args: Any, **_kwargs: Any) -> Any:
+        sql = statement.text
         seen.append((sql, current_audit_identity()))
         raise _Refused("stopped here")
 
-    async def describe(sql: str, *_args: Any, **_kwargs: Any) -> Any:
+    async def describe(statement: Any, *_args: Any, **_kwargs: Any) -> Any:
+        sql = statement.text
         seen.append((sql, current_audit_identity()))
         raise _Refused("stopped here")
 

@@ -36,10 +36,11 @@ from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime
 from provisa.transpiler.function_macros import FunctionRefused, RowRefused
 from provisa.transpiler.polyfill import grid, instants, ranges
 from provisa.transpiler.transpile import transpile
+from tests.bound_statements import ch  # noqa: E402
 
 
 def _rows(runtime: ClickHouseFederationRuntime, sql: str) -> list[tuple]:
-    return list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    return list(runtime.run_sync(ch(sql)).iter_rows())
 
 
 def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
@@ -48,7 +49,7 @@ def _one(runtime: ClickHouseFederationRuntime, sql: str) -> Any:
 
 
 def _raised(runtime: ClickHouseFederationRuntime, sql: str) -> PostgresError:
-    statement = transpile(sql, "clickhouse", generated=False)
+    statement = ch(sql)
     with pytest.raises(Exception) as raised:
         list(runtime.run_sync(statement).iter_rows())
     error = from_engine(raised.value)

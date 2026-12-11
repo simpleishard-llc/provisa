@@ -25,7 +25,8 @@ import pytest
 import sqlglot
 
 from provisa.compiler import join_guard
-from provisa.compiler.view_expand import VIEW_CATALOG, expand_view_refs
+from provisa.compiler.view_expand import VIEW_CATALOG
+from tests.sql_text import expand_view_refs
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.cypher.parser import parse_cypher
 from provisa.gql.label_map import CypherLabelMap, NodeMapping, RelationshipMapping

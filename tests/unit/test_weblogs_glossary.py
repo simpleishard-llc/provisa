@@ -110,19 +110,29 @@ async def test_the_derived_terms_are_approved_but_two_left_proposed(loaded):
     # every non-key column's business name, and each keyed table's Class (REQ-2141); a thing's
     # name is its Class's, so customers.name and products.name derive no term of their own
     # (REQ-1387 amended 2026-12-01); nor does products.description (REQ-1387 amended 2026-12-02,
-    # "description-like columns fold onto the class term as attributes")
-    assert len(derived) == 69
+    # "description-like columns fold onto the class term as attributes"); a view carrying its
+    # source's columns proposes none of its own (REQ-2141 amended 2026-12-08, DERIVED BY LINEAGE):
+    # its carried columns are refs of their sources' terms and its computed ones ground none, a
+    # grouped view's measures (customers_with_5xx.server_errors, viewed_not_bought.views) included;
+    # but a view whose key is carried through from its source proposes its Class (REQ-2141 amended
+    # 2026-12-10, A KEYED VIEW PROPOSES ITS CLASS): view_slowest_pages grounds "slowest page"
+    assert "slowest page" in derived
+    assert terms["slowest page"].id in live
+    assert len(derived) == 56
 
 
 async def test_the_views_name_their_columns_so_they_derive_the_shops_own_terms(loaded):
     """A view column named after a generic word (name, status, price) qualified its term with
     the view's name ("view viewed not bought name"); named in the view's SQL (product_name, ...)
     it derives the term the base table's column does, or a plain one of its own; a name of the
-    thing a view's key refers to is that thing's term (REQ-1387 amended 2026-12-01)."""
+    thing a view's key refers to is that thing's term (REQ-1387 amended 2026-12-01). A column a
+    view carries unchanged is a ref of the term its source column grounds (REQ-2141 amended
+    2026-12-08, DERIVED BY LINEAGE): view_slowest_pages.page_status is the access log's status."""
     terms, live, _domains, _edges = loaded
     assert not [name for name in terms if name.startswith("view ")]
+    assert "page status" not in terms
     for name in (
-        "page status",
+        "access log status",
         # A thing's name is the thing's own term (REQ-1387 amended 2026-12-01, "table sync folds a
         # thing's name and ids onto one term").
         "customer",
@@ -150,17 +160,14 @@ async def test_the_ontology_is_grounded_in_the_derived_terms(loaded):
         ("access log status", "PART_OF", "web request"),
         ("request", "PART_OF", "web request"),
         ("statement", "PART_OF", "database statement"),
-        ("duration ms", "PART_OF", "database statement"),
+        ("db log message", "PART_OF", "database statement"),
         ("table", "PART_OF", "database statement"),
-        ("views", "PART_OF", "customer journey"),
         ("order", "PART_OF", "customer journey"),
         ("region", "PART_OF", "customer journey"),
         ("server error", "KIND_OF", "web request"),
         ("database error", "KIND_OF", "database statement"),
-        ("error", "PART_OF", "database error"),
-        ("state", "PART_OF", "database error"),
-        ("page latency", "SYNONYM_OF", "page ms"),
-        ("page latency", "RELATED_TO", "duration ms"),
+        ("db log message", "PART_OF", "database error"),
+        ("page latency", "SYNONYM_OF", "request time"),
         ("slow page", "DERIVED_FROM", "page latency"),
         ("web request", "PART_OF", "shop operations"),
     } <= edges

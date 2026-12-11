@@ -10,11 +10,12 @@
 
 import { Gauge } from "lucide-react";
 import { PageTitle } from "../components/PageTitle";
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Alert, Badge, Button, Group, Table, Text, Textarea, TextInput } from "@mantine/core";
 import { Select } from "../components/Select";
 import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../components/form/FormLayout";
+import { PeopleMultiPicker } from "../components/entitlements/PeoplePicker";
 import {
   useMetrics,
   useTables,
@@ -30,10 +31,19 @@ import { OssieInterchangePanel } from "./metrics/OssieInterchangePanel";
 import { MetricDetailPanel } from "./metrics/MetricDetailPanel";
 import { SplitPane } from "../components/list/SplitPane";
 import { useRememberedDetail } from "../components/list/useDetailParam";
-import { detailListOf, searchNarrowing, shownBy } from "../components/list/leftOut";
+import {
+  detailListOf,
+  domainNarrowing,
+  searchNarrowing,
+  shownBy,
+} from "../components/list/leftOut";
+import { useViewDomains } from "../lib/viewDomains";
+import { useDomainFilter } from "../context/DomainFilterContext";
+import { domainsOutOfReach } from "./metrics/metricDomains";
 import { useUrlFilter } from "../components/list/useUrlFilter";
 import { FilterInput } from "../components/admin/FilterInput";
 import { useDependentsDialog } from "../hooks/useDependentsDialog";
+import { useAuth } from "../context/AuthContext";
 import {
   ListTable,
   ListHead,
@@ -56,6 +66,8 @@ interface MetricForm {
   aiContext: string;
   /** REQ-2243: the glossary term the metric names. */
   term: string | null;
+  /** REQ-2342: the people its Owner field names. */
+  owners: string[];
 }
 
 const EMPTY_FORM: MetricForm = {
@@ -65,6 +77,7 @@ const EMPTY_FORM: MetricForm = {
   description: "",
   aiContext: "",
   term: null,
+  owners: [],
 };
 
 // The expression-builder shape: AGG(fact.column). A hand-edited expression that
@@ -100,6 +113,8 @@ interface MetricFormCardProps {
   termNames: string[];
   saving: boolean;
   msg: string;
+  /** The Owner field's people search failed: said where the form says what went wrong. */
+  onPeopleError: (e: unknown) => void;
   onSave: () => void;
   onCancel: () => void;
 }
@@ -116,6 +131,7 @@ function MetricFormCard({
   termNames,
   saving,
   msg,
+  onPeopleError,
   onSave,
   onCancel,
 }: MetricFormCardProps) {
@@ -236,6 +252,17 @@ function MetricFormCard({
               data-testid="metric-term-input"
             />
           </FormField>
+          {/* REQ-2342: the Owner field names people (metric_owner rows, REQ-2219). Only an org
+              admin or a current owner changes it. */}
+          <FormField size="medium" hint={t("metricsPage.fieldOwnerHint")}>
+            <PeopleMultiPicker
+              label={t("metricsPage.fieldOwner")}
+              value={form.owners}
+              onChange={(owners) => setForm((f) => ({ ...f, owners }))}
+              onError={onPeopleError}
+              testId="metric-owner-input"
+            />
+          </FormField>
         </>
       )}
       <FormFooter
@@ -263,6 +290,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
   const { t } = useTranslation();
+  const { actingRoles, domainAccess } = useAuth();
   const { metrics, loading, error, refetch: refetchMetrics } = useMetrics();
   const { tables } = useTables();
   const { upsertMetric, loading: saving } = useUpsertMetric();
@@ -295,6 +323,14 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       ),
     [t, search, setSearch],
   );
+  // REQ-1319 (amended 2026-12-04): the navbar's Domains filter shows a metric when any of its
+  // domains, derived from the tables it reads, is selected.
+  const viewDomains = useViewDomains();
+  const { ensureDomainChecked } = useDomainFilter();
+  const domainNarrowed = useMemo(
+    () => domainNarrowing<Metric>(t, viewDomains, ensureDomainChecked, (m) => m.domains),
+    [t, viewDomains, ensureDomainChecked],
+  );
   const detail = useRememberedDetail(
     "metrics",
     detailListOf(
@@ -302,12 +338,17 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       loading ? null : metrics,
       (m) => m.name,
       (m) => m.name,
-      [searchNarrowed],
+      [domainNarrowed, searchNarrowed],
     ),
   );
   const expanded = detail.id;
   const setExpanded = (name: string | null) => (name === null ? detail.close() : detail.open(name));
   const [msg, setMsg] = useState("");
+  // REQ-2342: the Owner field's people search failed: said where the form says what went wrong.
+  const onPeopleError = useCallback(
+    (e: unknown) => setMsg(e instanceof Error ? e.message : String(e)),
+    [],
+  );
   // REQ-2243: the glossary terms a metric may name, for the editor's term picker.
   const [termNames, setTermNames] = useState<string[]>([]);
   useEffect(() => {
@@ -348,6 +389,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     description: m.description ?? "",
     aiContext: m.aiContext ?? "",
     term: m.term,
+    owners: m.owners,
   });
   const builderOf = (m: Metric): BuilderState => {
     const match = BUILDER_EXPR_RE.exec(m.expression);
@@ -404,6 +446,8 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
         description: form.description.trim() || null,
         aiContext: form.aiContext.trim() || null,
         term: form.term,
+        // REQ-2342: the Owner field is edited once the metric exists; a create names no one.
+        ...(creating ? {} : { owners: form.owners }),
       },
       // The new-metric form creates; a metric's own detail updates it.
       creating,
@@ -441,6 +485,7 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       termNames={termNames}
       saving={saving}
       msg={msg}
+      onPeopleError={onPeopleError}
       onSave={handleSave}
       onCancel={closeForm}
     />
@@ -470,7 +515,10 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
     ],
     [t],
   );
-  const shownMetrics = useMemo(() => shownBy(metrics, [searchNarrowed]), [metrics, searchNarrowed]);
+  const shownMetrics = useMemo(
+    () => shownBy(metrics, [domainNarrowed, searchNarrowed]),
+    [metrics, domainNarrowed, searchNarrowed],
+  );
   const sortGroup = useListSortGroup(shownMetrics, metricColumns, "metrics");
   // REQ-2240: metrics selected and deleted together.
   const shownMetricNames = useMemo(() => shownMetrics.map((m) => m.name), [shownMetrics]);
@@ -500,7 +548,9 @@ export function MetricsPage({ readOnly = false }: { readOnly?: boolean }) {
       <MetricDetailPanel
         readOnly={readOnly}
         m={selectedMetric}
+        actingRole={actingRoles}
         dependentViews={dependentViews(selectedMetric.name)}
+        outOfReach={domainsOutOfReach(domainAccess, selectedMetric.domains)}
         onEdit={() => openEdit(selectedMetric)}
         onDuplicate={() => openDuplicate(selectedMetric)}
         onDelete={() => handleDelete(selectedMetric.name)}

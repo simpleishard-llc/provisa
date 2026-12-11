@@ -111,7 +111,7 @@ async def test_an_edit_in_the_directory_is_read_by_the_next_query(roots, monkeyp
 
     monkeypatch.setattr(python_prepare, "prepare", _build)
     monkeypatch.setattr(code_source, "_prepared", {})
-    ctx = SimpleNamespace(org_id="acme", admin_db=None)
+    ctx = SimpleNamespace(org_id="acme", admin_db=None, model_db=None)
     mapping = _mapping(roots / "rates")
     first = await code_source.prepare("rates", "python", mapping, ctx)
     again = await code_source.prepare("rates", "python", mapping, ctx)
@@ -133,6 +133,6 @@ async def test_saving_a_directory_source_pins_no_hash(roots, monkeypatch):
     monkeypatch.setattr(code_source, "prepare", _prepare)
     monkeypatch.setattr(code_source, "context_for", _context)
     mapping = _mapping(roots / "rates")
-    assert await registration.record_code("rates", "python", mapping) is None
+    assert await registration.record_code("rates", "python", mapping, base_url=None) is None
     assert "content_hash" not in mapping
     assert registration.unpinned({"rates": {"type": "python", "mapping": mapping}}) == []

@@ -25,6 +25,7 @@ from sqlglot import exp
 
 from provisa.pgwire.catalog_rewrite import _rewrite_for_duckdb
 from provisa.pgwire.catalog_route import CatalogRequest, addressed_statement
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.pgwire.catalog_types import result_types
 from provisa.transpiler.metadata_facts import catalog_facts
 
@@ -62,7 +63,7 @@ def _replayed(statement_id: int) -> str:
 
 @pytest.mark.parametrize("statement_id", [10, 18, 30])
 def test_psqls_toast_options_have_their_declared_types(statement_id):
-    declared = dict(result_types(_replayed(statement_id)))
+    declared = dict(result_types(ClientStatement(_replayed(statement_id))))
     assert declared["array_to_string"] == "text"
     assert declared["relkind"] == '"char"'
     assert declared["amname"] == "name"
@@ -77,18 +78,26 @@ def test_psqls_toast_options_unnest_names_its_column_for_the_engine(statement_id
 @pytest.mark.parametrize("statement_id", [10, 18, 30])
 def test_psqls_toast_options_unnest_names_its_column_on_the_meta_domain(statement_id):
     # The statement every engine reads: unqualified unnest(...) AS x(x) (Trino needs the column).
-    addressed = addressed_statement(_replayed(statement_id), _REQUEST)
+    addressed = addressed_statement(ClientStatement(_replayed(statement_id)), _REQUEST)
     assert _unnested(addressed, "postgres") == [("", "x", ["x"])]
 
 
 def test_an_aliased_unnest_names_its_column_by_the_alias():
-    named = result_types("SELECT x FROM pg_catalog.unnest(ARRAY['a=b']::text[]) x")
+    named = result_types(ClientStatement("SELECT x FROM pg_catalog.unnest(ARRAY['a=b']::text[]) x"))
     assert [n for n, _ in named] == ["x"]
 
 
 def test_an_aliased_generate_series_names_its_column_by_the_alias():
-    assert [n for n, _ in result_types("SELECT g FROM pg_catalog.generate_series(1, 3) g")] == ["g"]
+    assert [
+        n
+        for n, _ in result_types(
+            ClientStatement("SELECT g FROM pg_catalog.generate_series(1, 3) g")
+        )
+    ] == ["g"]
 
 
 def test_column_names_the_statement_gives_are_kept():
-    assert [n for n, _ in result_types("SELECT y FROM pg_catalog.unnest(ARRAY[1]) x(y)")] == ["y"]
+    assert [
+        n
+        for n, _ in result_types(ClientStatement("SELECT y FROM pg_catalog.unnest(ARRAY[1]) x(y)"))
+    ] == ["y"]

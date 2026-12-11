@@ -1,0 +1,8 @@
+8
+               total        used        free      shared  buff/cache   available
+Mem:     67419389952  1705881600 57063194624     1077248  9384865792 65713508352
+Swap:              0           0           0
+7.0.0-1021-gcp
+cpuset cpu io memory pids
+Filesystem        1B-blocks        Used    Available Use% Mounted on
+/dev/root      206900281344 10867433472 196016070656   6% /

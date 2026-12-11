@@ -242,7 +242,8 @@ class TestSQLGovernanceApplied:
     async def test_sql_governance_applied_rls_injected(self, pg):
         """When an RLS rule exists for the table, build_governance_context + apply_governance
         produce SQL with the RLS filter injected. Tested end-to-end via stage2 directly."""
-        from provisa.compiler.stage2 import apply_governance, build_governance_context
+        from provisa.compiler.stage2 import build_governance_context
+        from tests.sql_text import apply_governance
         from provisa.compiler.rls import RLSContext
 
         ctx = _make_ctx("orders", table_id=1)
@@ -303,7 +304,8 @@ class TestSQLGovernanceApplied:
 
     async def test_apply_governance_with_rls_directly(self, pg):
         """Direct test: apply_governance injects RLS into raw SQL for the matching table."""
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext(
             rls_rules={1: "status = 'active'"},
@@ -317,7 +319,8 @@ class TestSQLGovernanceApplied:
 
     async def test_apply_governance_no_rls_unchanged_tables(self, pg):
         """apply_governance does not inject WHERE if no matching RLS rule exists."""
-        from provisa.compiler.stage2 import GovernanceContext, apply_governance
+        from provisa.compiler.stage2 import GovernanceContext
+        from tests.sql_text import apply_governance
 
         gov = GovernanceContext(
             rls_rules={99: "region = 'us'"},  # table_id 99 not in table_map
@@ -413,7 +416,7 @@ class TestImplicitTraversalDomains:
 
     def test_join_to_meta_domain_no_registered_rel_is_allowed(self):
         """JOIN from a data table to a meta domain table requires no registered relationship (V002 exempt)."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._make_validate_fixtures()
         sql = (
@@ -429,7 +432,7 @@ class TestImplicitTraversalDomains:
         """REQ-1133: ops is a normal grantable domain, NOT implicitly traversable. A role without an
         ops grant JOINing to an ops table has no registered relationship → V002 (same as any regular
         cross-domain JOIN). Only the meta (catalog) domain stays implicitly traversable (REQ-1132)."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._make_validate_fixtures()
         # role's domain_access is ["pet-store"] — no ops grant.
@@ -441,7 +444,7 @@ class TestImplicitTraversalDomains:
     def test_join_to_regular_domain_without_rel_is_blocked(self):
         """JOIN between two non-implicit domains without a registered relationship still raises V002."""
         from provisa.compiler.sql_gen import TableMeta
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._make_validate_fixtures()
         # Add a second data-domain table with no relationship to orders
@@ -467,7 +470,7 @@ class TestImplicitTraversalDomains:
 
     def test_direct_meta_table_in_from_is_read_with_catalog_read(self):
         """catalog_read, flattened into domain_access, opens a direct FROM (REQ-1132)."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._make_validate_fixtures()
         held = {**role, "domain_access": ["pet-store", "meta"]}
@@ -478,7 +481,7 @@ class TestImplicitTraversalDomains:
 
     def test_direct_meta_table_in_from_blocked_by_v001(self):
         """Direct FROM-clause use of a meta table is domain-access checked (V001)."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._make_validate_fixtures()
         sql = "SELECT table_name FROM registered_tables"
@@ -538,7 +541,7 @@ class TestMaskedColumnInPredicate:
 
     def test_masked_column_in_where_raises_v005(self):
         """Qualified masked column in WHERE raises V005."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures()
         sql = "SELECT id, name FROM hr.employees e WHERE e.ssn = '123-45-6789'"
@@ -548,7 +551,7 @@ class TestMaskedColumnInPredicate:
 
     def test_masked_column_unqualified_in_where_raises_v005(self):
         """Unqualified masked column in WHERE raises V005."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures()
         sql = "SELECT id FROM employees WHERE ssn = '123-45-6789'"
@@ -558,7 +561,7 @@ class TestMaskedColumnInPredicate:
 
     def test_masked_column_in_having_raises_v005(self):
         """Masked column in HAVING raises V005."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures()
         sql = "SELECT ssn, COUNT(*) FROM employees GROUP BY ssn HAVING ssn = '123-45-6789'"
@@ -568,7 +571,7 @@ class TestMaskedColumnInPredicate:
 
     def test_non_masked_column_in_where_allowed(self):
         """Non-masked column in WHERE does not raise V005."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures()
         sql = "SELECT id, name FROM employees WHERE id = 42"
@@ -578,7 +581,7 @@ class TestMaskedColumnInPredicate:
 
     def test_masked_column_in_select_no_v005(self):
         """Masked column in SELECT projection (not predicate) does not raise V005."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures()
         sql = "SELECT id, ssn FROM employees WHERE id = 1"
@@ -588,7 +591,7 @@ class TestMaskedColumnInPredicate:
 
     def test_no_masking_rules_no_v005(self):
         """When no masking rules exist, WHERE on any column is allowed."""
-        from provisa.compiler.sql_validator import validate_sql
+        from tests.sql_text import validate_sql
 
         ctx, gov_ctx, role, raw_tables = self._fixtures(masking_rules={})
         sql = "SELECT id FROM employees WHERE ssn = '123-45-6789'"

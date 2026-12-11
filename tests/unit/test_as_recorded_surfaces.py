@@ -29,7 +29,7 @@ pytestmark = pytest.mark.unit
 
 def _lifted(sql: str) -> str | None:
     """The time a statement's one argument-bearing reference says (provisa.mv.time_travel)."""
-    from provisa.mv.time_travel import lift
+    from tests.sql_text import lift
 
     _, travel = lift(sql, lambda _table: "bitemporal")
     return travel.at("p")
@@ -41,7 +41,7 @@ def test_a_relations_arguments_travel_as_one_value():
         "as_recorded => '2026-10-02T00:00:00') p"
     )
     assert key == request_as_of("2026-09-30T12:00:00", "2026-10-02T00:00:00")
-    assert AsOf.from_key(key).recorded_sql == "TIMESTAMP '2026-10-02 00:00:00.000000'"
+    assert AsOf.from_key(key).recorded == datetime(2026, 10, 2)
 
 
 def test_a_reference_without_arguments_is_no_time_travel():

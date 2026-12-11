@@ -15,7 +15,7 @@ each seed their instance's org_admin through first-run setup (scripts/seed_org_a
 instance boots on its model without an auth section, POST /setup/ creates the administrator, and
 the full model is put as it. Nothing outside the superuser's own code signs in with it."""
 
-# Requirements: REQ-1264, REQ-1913
+# Requirements: REQ-1264, REQ-1913, REQ-2060
 
 from __future__ import annotations
 
@@ -80,6 +80,7 @@ class _Recorder(http.server.BaseHTTPRequestHandler):
                 "method": self.command,
                 "path": self.path,
                 "authorization": self.headers.get("Authorization"),
+                "role": self.headers.get("X-Provisa-Role"),
                 "content_type": self.headers.get("Content-Type"),
                 "body": body,
             }
@@ -132,6 +133,16 @@ def test_seed_runs_setup_then_puts_the_model_as_the_new_administrator(server, tm
     assert (
         base64.b64decode(credential).decode() == "conformance-admin:generated-password-0123456789"
     )
+    # REQ-2060: a held control-plane role acts only when the request names it. The model put is
+    # a deployment-settings edit, so the seeded administrator names platform_admin; setup, made
+    # before any account exists, names none.
+    assert put["role"] == "platform_admin"
+    assert setup["role"] is None
+
+
+def test_the_config_request_names_platform_admin():
+    request = seeder.config_request("http://api", b"x: 1", "admin", "pw")
+    assert request.get_header("X-provisa-role") == "platform_admin"
 
 
 def test_a_server_still_loading_is_asked_again(server, tmp_path: Path):

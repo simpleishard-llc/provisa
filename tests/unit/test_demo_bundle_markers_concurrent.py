@@ -8,14 +8,17 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The demo bundles' marker files under process per sandbox (REQ-2006, amended 2026-11-30): a
-template's process and its sandboxes' processes write the same ``<name>/requested`` marker, and
-every writer's write succeeds, whatever the others do at the same moment."""
+"""Files shared by the tier's processes and the node under process per sandbox (REQ-2006, amended
+2026-11-30 and 2026-12-05): the node replaces the demo image's record whole when it copies the
+image's bundles (scripts/demo_stores.py place), and every process of the tier reading it at the same
+moment reads one whole record; an org's declared files are adopted by any number of writers."""
 
 # Requirements: REQ-2006
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import subprocess
 import sys
 import threading
@@ -26,56 +29,74 @@ import pytest
 from provisa.core import declared_org_files, demo_bundles
 
 _WRITES = 200
+_REPO = Path(__file__).resolve().parents[2]
 
 
-def _write_many(root: str, start, write) -> None:
-    start.wait()
-    for i in range(_WRITES):
-        write(Path(root), i)
+def _stores_tool():
+    spec = importlib.util.spec_from_file_location(
+        "demo_stores", _REPO / "scripts" / "demo_stores.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
 
 
-def _request(root: Path, i: int) -> None:
-    del i
-    demo_bundles.request("files")
-
-
-def _linger_then_hold(root: Path, i: int) -> None:
-    demo_bundles.linger("files", 1_000_000 + i)
-    demo_bundles.hold("files")
+def _staged(root: Path, version: str) -> Path:
+    staged = root / f"staged-{version}"
+    (staged / "files" / version).mkdir(parents=True)
+    (staged / "demo-image.json").write_text(
+        json.dumps({"commit": "a" * 40, "demos": {"files": version}})
+    )
+    return staged
 
 
 @pytest.fixture
 def bundles(tmp_path, monkeypatch) -> Path:
     root = tmp_path / "demo-bundles"
+    root.mkdir()
     monkeypatch.setattr(demo_bundles, "bundles_root", lambda: root)
     return root
 
 
-def test_two_threads_writing_the_requested_marker_both_succeed(bundles):
+def _place_many(tmp_path: Path, bundles: Path, start, count: int) -> None:
+    """The node copying the image's bundles again and again, its version alternating."""
+    tool = _stores_tool()
+    start.wait()
+    for i in range(count):
+        version = f"v{i % 2}"
+        staged = _staged(tmp_path / str(i), version)
+        tool.place(staged, bundles)
+
+
+def test_a_thread_reading_the_record_while_the_node_replaces_it_reads_a_whole_one(
+    bundles, tmp_path
+):
+    _stores_tool().place(_staged(tmp_path / "first", "v0"), bundles)
     start = threading.Barrier(2)
     failures: list[BaseException] = []
+    seen: set[str | None] = set()
 
-    def run(write) -> None:
+    def read() -> None:
         try:
-            _write_many(str(bundles), start, write)
+            start.wait()
+            for _ in range(_WRITES * 5):
+                seen.add(demo_bundles.image_version("files"))
         except BaseException as failed:  # recorded for the assertion below
             failures.append(failed)
 
-    threads = [
-        threading.Thread(target=run, args=(_request,)),
-        threading.Thread(target=run, args=(_linger_then_hold,)),
-    ]
-    for thread in threads:
-        thread.start()
-    for thread in threads:
-        thread.join()
+    reader = threading.Thread(target=read)
+    reader.start()
+    _place_many(tmp_path, bundles, start, _WRITES)
+    reader.join()
     assert failures == []
-    assert demo_bundles._read(bundles / "files" / "requested") == "requested"
-    # Nothing a writer staged is left behind beside the marker.
-    assert sorted(p.name for p in (bundles / "files").iterdir()) == ["requested"]
+    assert seen <= {"v0", "v1"}
+    # Nothing the node staged is left behind beside the record.
+    assert sorted(p.name for p in bundles.iterdir()) == ["demo-image.json", "files"]
 
 
-#: One process's writes of the marker, begun once the file ``go`` exists.
+#: One process reading the record, begun once the file ``go`` exists.
 _PROCESS = """
 import sys, time
 from pathlib import Path
@@ -86,12 +107,15 @@ demo_bundles.bundles_root = lambda: root
 while not go.exists():
     time.sleep(0.001)
 for _ in range(int(sys.argv[3])):
-    demo_bundles.request("files")
+    assert demo_bundles.image_version("files") in ("v0", "v1")
 """
 
 
-def test_two_processes_writing_the_requested_marker_both_succeed(bundles, tmp_path):
-    """As a template's process and a sandbox's: two processes, one marker."""
+def test_two_processes_reading_the_record_while_the_node_replaces_it_both_succeed(
+    bundles, tmp_path
+):
+    """As a template's process and a sandbox's: two processes, one record."""
+    _stores_tool().place(_staged(tmp_path / "first", "v0"), bundles)
     go = tmp_path / "go"
     workers = [
         subprocess.Popen(
@@ -101,11 +125,11 @@ def test_two_processes_writing_the_requested_marker_both_succeed(bundles, tmp_pa
         )
         for _ in range(2)
     ]
+    start = threading.Barrier(1)
     go.touch()
+    _place_many(tmp_path, bundles, start, _WRITES)
     errors = [worker.communicate(timeout=120)[1] for worker in workers]
     assert [worker.returncode for worker in workers] == [0, 0], errors
-    assert demo_bundles._read(bundles / "files" / "requested") == "requested"
-    assert sorted(p.name for p in (bundles / "files").iterdir()) == ["requested"]
 
 
 def test_two_threads_adopting_one_declared_org_file_both_succeed(tmp_path, monkeypatch):

@@ -32,6 +32,8 @@ import yaml
 from dateutil.relativedelta import relativedelta
 
 from provisa.executor.pool import SourcePool
+from tests import source_login
+from tests.bound_statements import authored, dialect_of
 
 pytestmark = [pytest.mark.integration, pytest.mark.requires_oracle]
 
@@ -106,7 +108,10 @@ async def _read(source_type, port, database, user, password, sql):
         password=password,
     )
     try:
-        return (await pool.execute(f"durations-{source_type}", sql)).rows
+        sid = f"durations-{source_type}"
+        # The test's own SQL in the source's dialect, written from its tree (REQ-913).
+        statement = authored(sql, dialect_of(source_type), pool.bind_style(sid))
+        return (await pool.execute(sid, statement)).rows
     finally:
         await pool.close_all()
 
@@ -119,7 +124,9 @@ async def test_oracle_reads_its_intervals_with_their_months(seeded):
         "FREEPDB1",
         "system",
         "provisa",
-        "SELECT ym, ds FROM durations",
+        # Written from its tree every identifier is quoted: the names are in the case Oracle
+        # stored them (unquoted at CREATE: upper case).
+        "SELECT YM, DS FROM DURATIONS",
     )
     assert rows == [(_YM, _DS)]
 
@@ -130,8 +137,9 @@ async def test_postgres_reads_its_intervals_with_their_months(seeded):
         "postgresql",
         _pg_port(),
         "provisa",
-        "provisa",
-        os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        source_login.USER,
+        source_login.password(),
         "SELECT ym, ds FROM public.durations",
     )
     assert rows == [(_YM, _DS)]
@@ -150,8 +158,9 @@ def _config() -> dict:
             "host": "localhost",
             "port": _pg_port(),
             "database": "provisa",
-            "username": "provisa",
-            "password": "${env:PG_PASSWORD}",
+            # REQ-2387: the source signs in as the source login, not the control plane's.
+            "username": source_login.USER,
+            "password": "${env:" + source_login.PASSWORD_ENV + "}",
             "cache_ttl": 300,
         },
         {
@@ -166,11 +175,12 @@ def _config() -> dict:
         },
     ]
     # (source, schema, how it is read): the replica, and Postgres live (DuckDB reaches it).
-    # One physical table per registration.
+    # One physical table per registration. Oracle's table is named as Oracle stored it (unquoted
+    # at CREATE: upper case); Provisa writes every Oracle identifier quoted (REQ-1730).
     reads = [
         ("pg", "public", "durations", "rep", 0),
         ("pg", "public", "durations_live", "live", -1),
-        ("ora", "SYSTEM", "durations", "rep", 0),
+        ("ora", "SYSTEM", "DURATIONS", "rep", 0),
     ]
     return {
         "federation_engine": "duckdb",

@@ -1,8 +1,8 @@
 # Registres de paquets
 
-Les sources Node et Python installent leur propre code et leurs dépendances. **Admin → Registres de paquets** indique d'où elles installent : les registres npm, les index PyPI et les hôtes Git de l'organisation. Un administrateur de l'organisation les saisit une fois, et chaque installation Node et Python de l'organisation les utilise. Le registre npm public et le PyPI public n'ont besoin d'aucune entrée.
+Les sources de code installent leur propre code et leurs dépendances. **Admin → Registres de paquets** indique d'où elles installent : les registres npm, les index PyPI, les proxys de modules Go et les hôtes Git de l'organisation. Un administrateur de l'organisation les saisit une fois, et chaque installation Node, Python et Go de l'organisation les utilise. Le registre npm public, le PyPI public et le proxy de modules Go public n'ont besoin d'aucune entrée.
 
-Chaque champ contient ce qui a été saisi : une valeur, ou une référence comme `${secret:npm_token}` ou `${env:NPM_TOKEN}`, résolue dans le coffre propre à l'organisation à chaque installation. Une référence qui ne se résout en rien arrête l'installation et nomme le registre et le champ. Provisa n'écrit jamais dans le coffre et n'invente jamais le nom d'un secret. Voir [Secrets](secrets.md).
+Chaque champ contient ce qui a été saisi, soit une valeur, soit une référence comme `${secret:npm_token}` ou `${env:NPM_TOKEN}`, résolue dans le coffre propre à l'organisation à chaque installation. Une référence qui ne se résout en rien arrête l'installation et nomme le registre et le champ. Provisa n'écrit jamais dans le coffre et n'invente jamais le nom d'un secret. Voir [Secrets](secrets.md).
 
 ---
 
@@ -29,6 +29,17 @@ Un jeton est écrit dans le `.npmrc` de l'installation comme `_authToken` et env
 
 Les index et leurs identifiants parviennent à uv dans l'environnement propre à l'installation, jamais dans un fichier.
 
+## Proxys de modules Go {: #go-module-proxies }
+
+| Champ | Contient |
+|---|---|
+| URL du proxy | L'adresse GOPROXY du proxy, comme `https://artifactory.example.com/artifactory/api/go/go` |
+| user:password | L'utilisateur et le mot de passe avec lesquels la commande go se connecte. Une valeur sans utilisateur est refusée |
+| Proxy par défaut pour toute installation | Chaque module Go est récupéré par ce proxy au lieu du proxy public, `proxy.golang.org`. Un par organisation |
+| Autorité de certification (PEM) | Voir [Une autorité de certification privée](#a-private-certificate-authority) |
+
+Chaque module est vérifié par rapport au `go.sum` du code, et un module qu'il ne couvre pas est refusé ; aucune base de somme de contrôle n'est interrogée. L'identifiant de connexion parvient à la commande go dans un `.netrc` placé dans le répertoire temporaire propre à l'installation, jamais dans l'installation.
+
 ## Hôtes Git {: #git-hosts }
 
 Une entrée d'hôte Git couvre les dépôts d'où sont récupérés le code d'une source ou ses dépendances Git.
@@ -45,7 +56,7 @@ Un jeton seul est envoyé avec l'utilisateur `x-access-token`. D'autres fourniss
 
 | Fournisseur | Utilisateur |
 |---|---|
-| GitHub | `x-access-token`, la valeur par défaut : saisissez le jeton seul |
+| GitHub | `x-access-token`, la valeur par défaut ; saisissez le jeton seul |
 | GitLab | N'importe quel nom d'utilisateur non vide |
 | Bitbucket Cloud | `x-token-auth` pour un jeton d'accès de dépôt ou d'espace de travail ; votre nom d'utilisateur ou votre e-mail pour un jeton d'API |
 | Bitbucket Data Center | Votre nom d'utilisateur ; `x-token-auth` pour un jeton de projet ou de dépôt |

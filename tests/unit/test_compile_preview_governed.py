@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.sql_text import compiled_query
 from provisa.api.admin.dev_queries import _apply_pipeline_transforms
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
 from provisa.compiler.rls import RLSContext
@@ -94,7 +95,7 @@ def _state():
 
 
 def _compiled() -> CompiledQuery:
-    return CompiledQuery(sql=_SQL, params=[], root_field="orders", columns=[], sources={"pg"})
+    return compiled_query(_SQL, root_field="orders", sources={"pg"})
 
 
 async def _shown(monkeypatch) -> str:
@@ -115,3 +116,15 @@ async def test_the_preview_shows_a_join_on_a_masked_key_reading_the_mask(monkeyp
 async def test_the_preview_carries_the_row_filter_and_the_row_cap_the_run_applies(monkeypatch):
     shown = await _shown(monkeypatch)
     assert '"t0"."region" = \'east\'' in shown and "LIMIT 50" in shown
+
+
+async def test_the_preview_carries_the_governed_tree_beside_its_text(monkeypatch):
+    # REQ-913: the semantic statement shown is made from the governed tree, not a parse of its text.
+    import provisa.api.app as app_mod
+
+    ctx, state = _state()
+    monkeypatch.setattr(app_mod, "state", state, raising=False)
+    shown, _mv = await _apply_pipeline_transforms(_compiled(), ctx, "analyst", [], state)
+    tree = shown.statement_tree
+    assert tree is not None
+    assert tree.sql(dialect="postgres") == shown.sql

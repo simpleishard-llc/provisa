@@ -285,6 +285,22 @@ DECLARED: list[Setting] = [
         min=1,
         unit="rows",
     ),
+    # REQ-1387 (amended, COVERAGE TARGET): the share of non-technical columns the ontology covers
+    # that the operator aims for. The operator's alone: Provisa states no healthy threshold, so it
+    # is unset unless set, and Context Health compares the coverage with it only when it is set.
+    Setting(
+        key="context_health.coverage_target",
+        card="limits",
+        type="int",
+        effect="live",  # read at each reading of Context Health
+        req="REQ-1387",
+        org_owned=True,
+        default=None,
+        nullable=True,
+        min=0,
+        max=100,
+        unit="percent",
+    ),
     Setting(
         key="relationships.auto_track_fk",
         card="engine",
@@ -420,6 +436,22 @@ DECLARED: list[Setting] = [
         env="PROVISA_CODESOURCE_HEALTH_POLL_INTERVAL",
         default=30,
         min=5,
+        unit="seconds",
+    ),
+    # REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): how often each
+    # org's relationship kind checks run on its scheduler. The requirement states no cadence; the
+    # checks read whole tables, so once a day keeps them off the query load while a steward's
+    # reading of Context Health runs them at once.
+    Setting(
+        key="relationships.check_interval",
+        card="limits",
+        type="int",
+        effect="restart",  # read when each org's scheduler jobs are registered
+        req="REQ-2371",
+        env="PROVISA_RELATIONSHIP_CHECK_INTERVAL",
+        config_path=("relationships", "check_interval"),
+        default=86400,
+        min=300,
         unit="seconds",
     ),
     Setting(

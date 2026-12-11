@@ -132,6 +132,10 @@ query {
 
 מוצרים שהמרה ממתינה של כינוי או מחיקת עמודה תשבור. ייעוצי בלבד: ה-UI של הניהול מציג זאת לפני השמירה והמנהל מחליט. חייב להיקרא *לפני* השמירה, מכיוון שהתלויות נכתבו כנגד השם החשוף שהעמודה נושאת כרגע.
 
+#### `tableAccess(tableId: Int!, role: String!) → TableAccessType!`
+
+הדרכים ש-`role` מגיע בהן לטבלה רשומה, כל אחת מוכנה להעתקה: `graphql` (שאילתה לשורות הראשונות שלה), `sql` (ההצהרה שלקוח SQL מריץ), `pgwire` (מחרוזת החיבור לאותו לקוח), `rest` (קריאת ה-REST) ו-`mcp` (קריאת הכלי `run_sql`), ו-`draft`, שנכון כשהטבלה היא טיוטה. כל שם מגיע מהסכמה המהודרת של התפקיד. `pgwire` הוא null כשמאזין ה-pgwire לא הופעל, ו-`rest` הוא null כשמשטח ה-REST אינו מורכב. שניהם null כשהפריסה אינה נוקבת במקור ציבורי (`mail.base_url`). הקורא חייב להחזיק ב-`role`, או להחזיק ב-`access_config`. קבוצה של תפקידים מופרדת בפסיקים נקראת כתפקיד-העל שלהם, כפי ש-`compileQuery` קורא אותה. טבלה שהסכמה של התפקיד אינה משרתת נדחית. טיוטה מוגשת רק לתפקיד שמחזיק ברישום טבלאות בדומיין של הטיוטה (מוחזק בידי התפקיד עצמו, בידי תפקיד שהוא יורש ממנו, או בידי חבר בתפקיד-על, כפי שזכויות מוחזקות); org_admin מחזיק בו בכל דומיין. לכל תפקיד אחר טיוטה נדחית כמו כל טבלה שאינה מוגשת לו.
+
 ---
 
 ### קשרים {: #relationships }
@@ -320,13 +324,18 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 
 ### עוזרי AI {: #ai-helpers }
 
-#### `generateTableDescription(tableId: String!) → String!`
+#### `generateTableDescription(tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
 
-השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עד שניים עבור טבלה רשומה. שמור את הטבלה תחילה; קריאה לפעולה זו על טבלה לא-שמורה מחזירה הודעה הנחייתית.
+השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עד שניים עבור טבלה. נקבו בטבלה באחת משתי דרכים:
 
-#### `generateColumnDescription(tableId: String!, columnName: String!) → String!`
+- `tableId` לבדו, עבור טבלה רשומה.
+- `sourceId`, `schemaName`, `tableName` ו-`columns` יחד, עבור טבלה שעדיין לא נרשמה. טופס Register table ועורך הטבלה שולחים אותם בזמן שטבלה נוצרת.
 
-השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עבור עמודה בודדת.
+כל שילוב אחר של ארגומנטים נדחה עם הודעה שנוקבת בארגומנטים שניתנו או חסרים. הקורא צריך `table_registration` וחייב להיות מסוגל לקרוא את המקור: מקור הפתוח לדומיינים בשם נקרא בידי קורא שמגיע לאחד מהם. `tableId` שאינו תואם לאף טבלה רשומה מחזיר הודעה הנחייתית.
+
+#### `generateColumnDescription(columnName: String!, tableId: String, sourceId: String, schemaName: String, tableName: String, columns: [String!]) → String!`
+
+השתמש ב-LLM המוגדר ליצירת תיאור של משפט אחד עבור עמודה בודדת. הטבלה נקובה כמו ב-`generateTableDescription`, ואותן זכויות חלות. ה-Prompt מפרט את שאר עמודות הטבלה מתוך `columns`, או מתוך עמודות הטבלה הרשומה כש-`tableId` ניתן.
 
 ---
 
@@ -397,6 +406,10 @@ hash מסוג SHA-256 של מצב הסכמה הנוכחי (תחומים, מזה�
 #### `registerTable(input: TableInput!) → MutationResult`
 
 רושם טבלה (או view) חדשה בתוך domain, עם כל הגדרה שהקלט נושא, ובהן `gqlNamingConvention`, `roleTtl`, `replicate`, `writeGrants`, `cacheTtl`, `pagination`, `region`, `rowRules` ו-`draft`, בטרנזקציה אחת: אם אחת מהן נדחית, שום דבר לא נרשם. דורש את היכולת `table_registration` וחברות ב-domain היעד; נשיאת `writeGrants` דורשת שם גם `masking_config`. קורא בלי `create_relationship` שמגיש view נכנס לתור כבקשת יצירה שבעל ההרשאות יאשר.
+
+#### `registerTables(inputs: [TableInput!]!) → [TableRegistrationOutcome!]!`
+
+רושם כמה טבלאות בפעולה אחת. כל קלט נרשם על ידי `registerTable`, עם אותן זכויות ובדיקות כמו רישומו לבדו. כל תוצאה נוקבת בטבלה שלה (`tableName`) ונושאת את התשובה של רישום אותה טבלה (`result`). טבלה שבדיקה דוחה מקבלת את הדחייה הזו כתוצאה, ו-`registerTables` עדיין רושם את האחרות.
 
 #### `updateTable(input: TableInput!) → MutationResult`
 

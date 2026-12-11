@@ -123,6 +123,7 @@ class Engine:
 #: a subnormal's bytes hold shifted.
 _DUCKDB_EXPONENT = "CAST(regexp_extract(_a, 'p([-+][0-9]+)', 1) AS BIGINT)"
 _DUCKDB_MANTISSA = "CAST('0x' || rpad(regexp_extract(_a, '[.]([0-9a-f]+)', 1), 13, '0') AS BIGINT)"
+# REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
 _DUCKDB_FLOAT = (
     "list_transform([format('{{:a}}', abs({0}))], LAMBDA _a : "
     f"CASE WHEN {_DUCKDB_EXPONENT} >= -1022 THEN "
@@ -258,6 +259,7 @@ CLICKHOUSE = Engine(
 def _refusing(condition: str, function: str, answer: str) -> str:
     """``answer``, or the refusal by name of a value whose PostgreSQL answer a form cannot read."""
     message = refused("0A000", repr(f"{function} {REFUSED}"), "BIGINT")
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {condition} THEN {message} ELSE {answer} END"
 
 
@@ -297,6 +299,7 @@ def _step(e: Engine, i: str, blocks: str) -> str:
         + _masked(e, f"{e.xor.format(c, b)} - {_rotated(e, b, final_bits)} + {_TWO32}")
         + f", {a}"
     )
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {i} > 7 * {blocks} THEN {final} WHEN {i} % 7 = 0 THEN {add} ELSE {mixed} END"
 
 
@@ -312,6 +315,7 @@ def _hashed(e: Engine, words: str, length: str, seed: str | None, *then: str) ->
         block = e.array.format(
             f"{_masked(e, e.right.format(seed, 32))}, {_masked(e, seed)}, {e.big.format(0)}"
         )
+        # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
         words = f"CASE WHEN {seed} = 0 THEN {words} ELSE {e.concat.format(block, words)} END"
     blocks = f"({e.quotient.format(e.size.format('_w'), 3)} - 1)"
     start = _masked(e, f"{_START} + {length}")
@@ -321,6 +325,7 @@ def _hashed(e: Engine, words: str, length: str, seed: str | None, *then: str) ->
         answer = e.xor.format(answer, value)
     i = e.item_of.format("_i")
     done = e.array.format(f"{e.big.format(answer)}, {e.big.format(0)}, {e.big.format(0)}")
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     step = f"CASE WHEN {i} = 7 * {blocks} + 8 THEN {done} ELSE {_step(e, i, blocks)} END"
     steps = e.item.format(e.zero_to.format(f"7 * {blocks} + 9"))
     state = e.array.format(f"{start}, {start}, {start}")
@@ -339,8 +344,10 @@ def _of_hex(e: Engine, digits: str, seed: str | None, *then: str) -> str:
     size = e.length.format("_h")
     last = e.quotient.format(size, 24)
     padded = e.rpad.format("_h", f"24 * ({last} + 1)", _ZERO)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     chunk = " || ".join(f"substr({padded}, 8 * _j + {at}, 2)" for at in (7, 5, 3, 1))
     word = e.hex_word.format(chunk)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     tailed = f"CASE WHEN _j = 3 * {last} + 2 THEN {word} * 256 ELSE {word} END"
     words = e.map.format(e.zero_to.format(f"3 * ({last} + 1)"), "_j", e.big.format(tailed))
     body = _hashed(e, words, e.big.format(e.quotient.format(size, 2)), seed, *then)
@@ -349,6 +356,7 @@ def _of_hex(e: Engine, digits: str, seed: str | None, *then: str) -> str:
 
 def _little(e: Engine, number: str, size: int) -> str:
     """The low ``size`` bytes of ``number``, little-endian, in hexadecimal."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return e.let.format(
         "_x",
         e.word_hex.format(number),
@@ -366,12 +374,14 @@ def _bpchar(e: Engine) -> str:
 
 def _name(e: Engine) -> str:
     """A name holds 63 bytes."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"substr({e.text_hex.format(e.value)}, 1, {2 * _NAME_BYTES})"
 
 
 def _name_cut_inside_a_character(e: Engine) -> str:
     """name's input cuts between characters, which a form of bytes cannot see."""
     size = e.length.format(e.text_hex.format(e.value))
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"{size} > {2 * _NAME_BYTES} AND {size} <> 2 * {e.chars.format(_text(e))}"
 
 
@@ -379,12 +389,14 @@ def _word_of_int8(e: Engine) -> str:
     """hashint8: low half xor high half, or the high half's complement if the value is negative."""
     value = e.big.format(e.value)
     high = _masked(e, e.right.format(value, 32))
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return e.xor.format(
         _masked(e, value), f"CASE WHEN {value} >= 0 THEN {high} ELSE {_MASK} - {high} END"
     )
 
 
 def _word_of_char(e: Engine) -> str:
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return e.ascii.format(f"substr({_text(e)}, 1, 1)")
 
 
@@ -392,19 +404,23 @@ def _char_of_no_platform(e: Engine) -> str:
     """A "char" above 127 is signed on one platform and not on another, and its octal escape
     says one."""
     text = _text(e)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"{_word_of_char(e)} > 127 OR (substr({text}, 1, 1) = {e.backslash} AND {e.chars.format(text)} > 1)"
 
 
 def _float(e: Engine, seed: str | None) -> str:
     value = e.float8.format(e.value)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     digits = (
         f"CASE WHEN {e.is_nan.format(value)} THEN '{_NAN}' "
         f"WHEN {e.is_infinite.format(value)} THEN "
         f"CASE WHEN {value} > 0 THEN '{_INFINITY}' ELSE '{_MINUS_INFINITY}' END "
         f"ELSE {e.float_hex.format(value)} END"
     )
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     little = " || ".join(f"substr(_b, {at}, 2)" for at in range(15, 0, -2))
     zero = seed if seed is not None else "0"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {value} = 0 THEN {zero} ELSE "
         f"{e.let.format('_b', digits, _of_hex(e, little, seed))} END"
@@ -418,6 +434,7 @@ def _mac(e: Engine) -> str:
 def _mac8(e: Engine) -> str:
     """A six-byte address reads as eight with ff:fe in its middle."""
     digits = _mac(e)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {e.length.format(digits)} = 12 "
         f"THEN substr({digits}, 1, 6) || 'fffe' || substr({digits}, 7, 6) ELSE {digits} END"
@@ -426,6 +443,7 @@ def _mac8(e: Engine) -> str:
 
 def _tid(e: Engine) -> str:
     """Block number's high half, its low half, the offset: three uint16s."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     inner = f"replace(replace({_text(e)}, '(', ''), ')', '')"
     block = e.number.format(e.part.format(inner, "','", 1))
     offset = e.number.format(e.part.format(inner, "','", 2))
@@ -441,6 +459,7 @@ def _tid(e: Engine) -> str:
 def _oidvector(e: Engine) -> str:
     text = _text(e)
     words = e.map.format(e.split.format(text, "' '"), "_o", _little(e, e.number.format("_o"), 4))
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {text} = '' THEN '' ELSE {e.join.format(words)} END"
 
 
@@ -456,7 +475,9 @@ def _inet_v6(e: Engine, address: str) -> str:
     trailing IPv4 address its two groups."""
 
     def groups(side: str) -> str:
+        # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
         pieces = f"CASE WHEN {side} = '' THEN '' ELSE {side} END"
+        # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
         return e.join.format(
             e.map.format(
                 e.split.format(pieces, "':'"),
@@ -486,10 +507,15 @@ def _inet(e: Engine) -> str:
     text = _text(e)
     address = e.part.format(f"{text} || '/'", "'/'", 1)
     bits = e.part.format(f"{text} || '/'", "'/'", 2)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     v6 = f"strpos({text}, ':') > 0"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     default = f"CASE WHEN {v6} THEN 128 ELSE 32 END"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     masked = f"CASE WHEN {bits} = '' THEN {default} ELSE {e.number.format(bits)} END"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     family = f"CASE WHEN {v6} THEN '03' ELSE '02' END"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return (
         f"{family} || {_little(e, masked, 1)} || "
         f"CASE WHEN {v6} THEN {_inet_v6(e, address)} ELSE {_inet_v4(e, address)} END"
@@ -498,7 +524,9 @@ def _inet(e: Engine) -> str:
 
 def _numeric_exponent(e: Engine) -> str:
     """An exponent is PostgreSQL's input and no digits of a form's; infinity's e is not one."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     text = f"lower({_text(e)})"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"strpos({text}, 'e') > 0 AND strpos({text}, 'inf') = 0"
 
 
@@ -506,6 +534,7 @@ def _numeric(e: Engine, seed: str | None) -> str:
     """hash_numeric: the base 10000 digits without the zeros at either end, xor their weight.
     ``_b`` holds the digits' hexadecimal and the weight, or nothing for zero."""
     text = _text(e)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     plain = f"replace(replace({text}, '-', ''), '+', '') || '.'"
 
     def fours(side: str) -> str:
@@ -523,6 +552,7 @@ def _numeric(e: Engine, seed: str | None) -> str:
     digit = e.number.format("substr(_d, 4 * (_k + _j) + 1, 4)")
     digits = e.join.format(e.map.format(e.zero_to.format(count), "_j", _little(e, digit, 2)))
     weight = e.text.format(f"{e.quotient.format(fours('_u'), 4)} - 1 - _k")
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     read = e.let.format(
         "_k",
         e.big.format(lead),
@@ -534,14 +564,17 @@ def _numeric(e: Engine, seed: str | None) -> str:
         plain,
         e.let.format("_u", whole, e.let.format("_v", fraction, e.let.format("_d", aligned, read))),
     )
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     zero = (
         "-1"
         if seed is None
         else f"CASE WHEN {seed} = {_MIN_BIGINT} THEN {_MAX_BIGINT} ELSE {seed} - 1 END"
     )
     hashed = _of_hex(e, "_b[1]", seed, e.number.format("_b[2]"))
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     body = e.let.format("_b", parts, f"CASE WHEN _b[1] = '' THEN {zero} ELSE {hashed} END")
     special = e.array.format("'nan', 'infinity', '-infinity', '+infinity', 'inf', '-inf', '+inf'")
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"CASE WHEN {e.has.format(special, f'lower({text})')} THEN {seed or '0'} ELSE {body} END"
 
 
@@ -592,7 +625,9 @@ ENGINES = (("duckdb", DUCKDB), ("trino", TRINO), ("clickhouse", CLICKHOUSE))
 
 
 def _strict(params: str, answer: str, result: str) -> str:
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     nulls = " OR ".join(f"{p} IS NULL" for p in params.split(", "))
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return f"CAST(CASE WHEN {nulls} THEN NULL ELSE {answer} END AS {result})"
 
 
@@ -633,6 +668,7 @@ def _summed(e: Engine, hashes: str, seed: str | None) -> str:
 
 def _days(e: Engine, year: str, month: str, day: str) -> str:
     """A date's days since 2000-01-01: days_from_civil, in whole numbers."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     shifted = f"({year} - CASE WHEN {month} <= 2 THEN 1 ELSE 0 END)"
     leaps = (
         f"{e.quotient.format(shifted, 4)} - {e.quotient.format(shifted, 100)} "
@@ -643,6 +679,7 @@ def _days(e: Engine, year: str, month: str, day: str) -> str:
 
 
 def _date_days(e: Engine, text: str) -> str:
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     parts = ", ".join(
         e.number.format(f"substr({text}, {at}, {size})") for at, size in ((1, 4), (6, 2), (9, 2))
     )
@@ -651,18 +688,24 @@ def _date_days(e: Engine, text: str) -> str:
 
 def _timestamp_micros(e: Engine, text: str, zoned: bool) -> str:
     """A timestamp's microseconds since 2000-01-01, from its text."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     clock = f"substr({text}, 12)"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     zone = (
         f"CASE WHEN strpos({clock}, '+') > 0 THEN strpos({clock}, '+') "
         f"ELSE strpos({clock}, '-') END"
     )
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     held = f"substr({clock}, 1, {zone} - 1)" if zoned else clock
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     offset = f"substr({clock}, {zone} + 1)"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     east = (
         f"CASE WHEN substr({clock}, {zone}, 1) = '-' THEN -1 ELSE 1 END * "
         f"({e.number.format(f'substr({offset}, 1, 2)')} * 3600 + "
         f"{e.number.format(e.rpad.format(f'substr({offset}, 4, 2)', 2, _ZERO))} * 60)"
     )
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     parts = ", ".join(
         (
             *(
@@ -682,6 +725,7 @@ def _timestamp_micros(e: Engine, text: str, zoned: bool) -> str:
 
 
 def _infinite(text: str, positive: str, negative: str, finite: str) -> str:
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {text} = 'infinity' THEN {positive} "
         f"WHEN {text} = '-infinity' THEN {negative} ELSE {finite} END"
@@ -698,6 +742,7 @@ def _element_hash(e: Engine, kind: str, seed: str | None) -> str:
             e, _word_of_int8(replace(of, value=of.number.format(of.text.format(of.value)))), seed
         )
     if kind == "bool":
+        # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
         return _of_word(e, f"CASE WHEN {of.value} THEN 1 ELSE 0 END", seed)
     if kind in ("float4", "float8"):
         return _float(of, seed)
@@ -719,12 +764,14 @@ def _element_hash(e: Engine, kind: str, seed: str | None) -> str:
 
 
 def _array(e: Engine, kind: str, seed: str | None) -> str:
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     element = f"CASE WHEN _e IS NULL THEN 0 ELSE {_element_hash(e, kind, seed)} END"
     return _summed(e, e.map.format("value", "_e", e.big.format(element)), seed)
 
 
 def _flags(e: Engine, text: str) -> str:
     """A range's flags: inclusive bounds, infinite bounds, or empty."""
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     return (
         f"CASE WHEN {text} = 'empty' THEN 1 ELSE "
         f"CASE WHEN substr({text}, 1, 1) = '[' THEN 2 ELSE 0 END + "
@@ -740,6 +787,7 @@ def _range_hash(e: Engine, kind: str, seed: str | None) -> str:
     inner = "replace(substr(_t, 2, length(_t) - 2), '\"', '')"
 
     def bound(which: int, *absent: str) -> str:
+        # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
         return (
             f"CASE WHEN {' OR '.join(absent)} THEN {e.big.format(0)} ELSE "
             + e.let.format("_e", e.part.format(inner, "','", which), _element_hash(e, kind, seed))
@@ -769,8 +817,11 @@ def _range(e: Engine, kind: str, seed: str | None) -> str:
 def _multirange(e: Engine, kind: str, seed: str | None) -> str:
     """hash_multirange: hash_array's sum of its ranges' hashes."""
     text = e.text.format(e.value)
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     inner = f"substr({text}, 2, length({text}) - 2)"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     marked = f"replace(replace({inner}, '),', ')|'), '],', ']|')"
+    # REQ-913: template a hash function's form authored of this module's constants, parsed once by its row
     items = f"CASE WHEN {inner} = '' THEN {e.empty_texts} ELSE {e.split.format(marked, chr(39) + '|' + chr(39))} END"
     return _summed(e, e.map.format(items, "_t", e.big.format(_range_hash(e, kind, seed))), seed)
 

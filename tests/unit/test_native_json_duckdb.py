@@ -14,6 +14,7 @@ import json
 
 import duckdb
 import pytest
+import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.core.ir_types import column_typing
@@ -111,9 +112,9 @@ def test_duckdb_refuses_a_float_element_that_is_not_a_finite_number(value):
     assert non_finite_refusal(RuntimeError("connection reset")) is None
 
 
-def test_a_statement_with_no_native_nested_column_is_not_parsed_again():
-    sql = 'SELECT "t"."id" FROM "orders" AS "t"'
-    assert resolve_native_json(sql, "duckdb") is sql
+def test_a_statement_with_no_native_nested_column_is_left_as_it_is():
+    tree = sqlglot.parse_one('SELECT "t"."id" FROM "orders" AS "t"', read="postgres")
+    assert resolve_native_json(tree.copy(), "duckdb") == tree
 
 
 def test_an_element_type_with_no_verified_form_is_refused_by_name():

@@ -194,3 +194,97 @@ def test_a_truncate_is_kept_as_one_marker_with_nothing_to_read():
         "truncate",
         [],
     )
+
+
+@pytest.mark.asyncio
+async def test_a_kept_mutation_is_read_on_its_governed_tree(monkeypatch):
+    """REQ-913: the kept write is the governed statement's tree, handed on as it is: what it would
+    write is read from that tree, never from its text parsed again, and the tree is left as it
+    was (a governed statement kept for its repeats serves many)."""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    import provisa.api.app as app
+    from provisa.core import env_changes, environments, request_context
+    from provisa.executor.result import QueryResult
+    from provisa.pgwire import _pipeline
+    from provisa.pgwire.kept_mutations import KeptMutation, keep
+
+    read: list[str] = []
+    kept: list[tuple[str, list]] = []
+
+    async def _govern(sql, role_id, *, params=None):
+        read.append(sql)
+        return SimpleNamespace()
+
+    async def _execute(plan, state):
+        return QueryResult(rows=[(1, "x")], column_names=["id", "region"])
+
+    async def _keep(conn, schema, table_id, types, op, rows, *, by):
+        kept.append((op, rows))
+        return len(rows)
+
+    async def _rebuild():
+        return None
+
+    @asynccontextmanager
+    async def _acquire():
+        yield object()
+
+    monkeypatch.setattr(_pipeline, "_govern_and_route", _govern)
+    monkeypatch.setattr(_pipeline, "_execute_plan", _execute)
+    monkeypatch.setattr(env_changes, "keep", _keep)
+    monkeypatch.setattr(app, "_rebuild_schemas", _rebuild)
+    monkeypatch.setattr(environments, "org_schema", lambda org, env: "org_env")
+    monkeypatch.setattr(request_context, "require_current_org", lambda: "org")
+    monkeypatch.setattr(request_context, "active_env", lambda: "dev")
+    columns = [
+        {"column_name": "id", "data_type": "integer", "is_primary_key": True},
+        {"column_name": "region", "data_type": "varchar"},
+    ]
+    state = SimpleNamespace(
+        tables=[{"id": 7, "table_name": "orders", "columns": columns}],
+        tenant_db=SimpleNamespace(acquire=_acquire),
+        _active_runtime=lambda: SimpleNamespace(kept={7}),
+    )
+    tree = _parsed("UPDATE sales.orders SET region = 'x' WHERE id = 1")
+    result = await keep(KeptMutation(tree, 7, "writer", None), state)
+    assert read == ['SELECT "id", \'x\' AS "region" FROM sales.orders WHERE id = 1']
+    assert kept == [("upsert", [{"id": 1, "region": "x"}])]
+    assert result.rowcount == 1
+    assert tree.sql(dialect="postgres") == "UPDATE sales.orders SET region = 'x' WHERE id = 1"
+
+
+def test_the_kept_write_is_the_admitted_tree_else_the_governed_one():
+    """REQ-913: the write a Reversible environment keeps is handed on as a tree: the write as
+    admitted apart where governance admitted one, else the governed statement itself."""
+    from types import SimpleNamespace
+
+    from provisa.pgwire._pipeline import _kept_write
+
+    governed_tree = _parsed("DELETE FROM sales.orders WHERE id = 1")
+    admitted = _parsed("DELETE FROM sales.orders WHERE id = 1 AND region = 'east'")
+    assert _kept_write(SimpleNamespace(memo={}, tree=governed_tree)) is governed_tree
+    assert (
+        _kept_write(SimpleNamespace(memo={"admitted_write": admitted}, tree=governed_tree))
+        is admitted
+    )
+
+
+def test_a_read_of_a_table_with_kept_mutations_is_the_engines():
+    """REQ-1942, REQ-2387: the change log is on the control plane, read by the engine as its
+    provisa_admin catalog; a source's own login never reads it, so no such read goes direct."""
+    from types import SimpleNamespace
+
+    from provisa.compiler.sql_types import CompilationContext
+    from provisa.pgwire._pipeline import _forced_engine
+
+    ctx = CompilationContext()
+    ctx.kept = {7: (("provisa_admin", "org_env_kept", "__changes__7"), ["id"])}
+    state = SimpleNamespace(
+        source_types={"sales-pg": "postgresql"},
+        source_pools=SimpleNamespace(has=lambda sid: True),
+    )
+    forced = _forced_engine({"sales-pg"}, None, {}, ctx, state, (7,))
+    assert forced == ("reads kept mutations (the environment's change log)",)
+    assert _forced_engine({"sales-pg"}, None, {}, ctx, state, (8,)) == ()

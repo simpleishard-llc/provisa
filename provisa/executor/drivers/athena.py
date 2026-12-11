@@ -44,25 +44,13 @@ from pyathena.converter import _to_binary, _to_datetime_with_tz  # pyright: igno
 from pyathena.error import OperationalError
 from pyathena.model import AthenaQueryExecution
 
+from provisa.transpiler.bind_style import PYFORMAT, BoundStatement
 from provisa.executor.drivers.arrow_result import source_arrow_result
 from provisa.executor.drivers.base import DirectDriver
 from provisa.executor.result import QueryResult
 
 #: The hints a source may set, beside its region.
 _OPTIONAL = ("workgroup", "s3_staging_dir", "catalog", "role_arn")
-
-
-def _to_pyformat(sql: str, params: list | None) -> tuple[str, dict[str, Any] | None]:
-    """``$N`` placeholders as PyAthena's ``%(pN)s`` (highest index first, so ``$1`` does not
-    corrupt ``$10``); a literal ``%`` is doubled, since the driver formats the statement."""
-    if not params:
-        return sql, None
-    out = sql.replace("%", "%%")
-    bind: dict[str, Any] = {}
-    for i in range(len(params), 0, -1):
-        out = out.replace(f"${i}", f"%(p{i})s")
-        bind[f"p{i}"] = params[i - 1]
-    return out, bind
 
 
 #: Athena types the result file's text is parsed as natively, so each value is the one PyAthena's
@@ -185,6 +173,10 @@ def _check_output_location(conn: Any) -> None:  # noqa: ANN401 — a PyAthena co
 
 
 class AthenaDriver(DirectDriver):
+    #: REQ-913: PyAthena's ``%(pN)s`` by name; it formats the statement, so a literal ``%`` is
+    #: doubled.
+    bind_style = PYFORMAT
+
     def __init__(self) -> None:
         self._conn: Any = None
         self._extra: dict[str, str] = {}
@@ -234,13 +226,13 @@ class AthenaDriver(DirectDriver):
 
         self._conn = await asyncio.to_thread(_open)
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        statement, bind = _to_pyformat(sql, params)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        args = statement.args(self.bind_style)
 
         def _run() -> QueryResult:
             cursor = self._conn.cursor(_ArrowCursor, converter=_ArrowTypes())
             try:
-                cursor.execute(statement, bind)
+                cursor.execute(*args)
                 if not cursor.description:  # no result set (DDL, DML)
                     count = cursor.rowcount
                     return QueryResult(

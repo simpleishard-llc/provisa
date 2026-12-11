@@ -2,7 +2,7 @@
 
 ## Visión general {: #overview }
 
-Provisa es una plataforma de virtualización de datos controlada por configuración: federación, métricas, ontología y gobierno desde un único modelo, para equipos pequeños y grandes empresas. Proporciona una API unificada sobre orígenes de datos heterogéneos con gobierno, seguridad y optimización de rendimiento. Los clientes consultan mediante SQL, GraphQL o Cypher; las tres reciben el mismo gobierno.
+Provisa es un plano de control de datos: un compilador y un entorno de ejecución que convierten los orígenes, motores y herramientas que ya tiene en un data fabric gobernado y neutral respecto a proveedores, on-premise, en la nube o abarcando ambos bajo un único modelo. Federación, métricas, ontología y gobierno desde un único modelo, para equipos pequeños y grandes empresas. Proporciona una API unificada sobre orígenes de datos heterogéneos con gobierno, seguridad y optimización de rendimiento. Los clientes consultan mediante SQL, GraphQL o Cypher; las tres reciben el mismo gobierno.
 
 El modelo es el único lugar donde se añade significado. Para ampliarlo, registre nuevos orígenes de datos o agregados en la capa de virtualización de datos. Eso mantiene una separación limpia, porque nada puede añadir semántica fuera de la plataforma, y es lo que hace posible una gobernanza de datos real. Lo impone el compilador: el catálogo de relaciones aprobadas es la fuente de verdad, sea cual sea el lenguaje de consulta.
 
@@ -285,18 +285,18 @@ Puede ver el SQL semántico de cualquier lectura GraphQL en el panel Provisa de 
 | Path | Transport | Via | When used |
 | ------ | ----------- | ----- | ----------- |
 | REST | federation engine client (HTTP :8080) | Direct query | Default, always available |
-| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik proxy → JDBC | When Zaychik is running |
+| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik proxy → Trino client protocol | When Zaychik is running |
 | CTAS | federation engine client (HTTP :8080) | Direct write, Iceberg to S3 | Parquet/ORC redirect |
 
 ### Proxy Zaychik de Arrow Flight SQL {: #zaychik-arrow-flight-sql-proxy }
 
-El motor de federación no admite de forma nativa el protocolo Arrow Flight SQL. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) es un proxy Java que implementa la interfaz gRPC de Arrow Flight SQL, traduce las solicitudes a consultas JDBC y transmite los resultados de vuelta como lotes de registros de Arrow.
+El motor de federación no admite de forma nativa el protocolo Arrow Flight SQL. [Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) es un proxy Java que implementa la interfaz gRPC de Arrow Flight SQL, La imagen de Provisa lo parchea para que ejecute cada sentencia mediante el protocolo de cliente de Trino y transmita los resultados de vuelta como lotes de registros de Arrow.
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
 
-El servidor Flight de Provisa (puerto 8815) se conecta a Zaychik como cliente ADBC, de modo que Arrow se transmite de extremo a extremo y los resultados nunca se materializan.
+Trino entrega los resultados solo como JSON, paginados o en spool. Zaychik los convierte a Arrow una sola vez, en Java, así que ningún Python toca las filas; esa decodificación es el costo restante de una lectura de Trino. Toda lectura de Trino en Provisa, de filas o de Arrow, pasa por esta vía.
 
 ### Catálogo de resultados Iceberg {: #iceberg-results-catalog }
 
@@ -623,7 +623,7 @@ El campo de proveedor acepta cualquier proveedor compatible con `aisuite` (`anth
 
 **Registro de modelos vectoriales.** Una lista de modelos de embedding (campos: `id`, `provider`, `dimensions`, opcionalmente `api_key_env` y `base_url`, indicador `enabled`). Reemplazo de lista completa: cada entrada debe tener `id`, `provider` y `dimensions`, o la escritura se rechaza con `400`.
 
-**Claves de API.** La clave de API de LLM de cada proveedor se guarda cifrada mediante `provisa.core.org_secrets` (vea más abajo). La respuesta de `GET` solo indica si hay clave para cada proveedor y nunca devuelve el valor. Enviar una cadena vacía para un proveedor borra su clave, así que las llamadas de LLM a ese proveedor vuelven a usar la credencial de la variable de entorno del despliegue.
+**Claves de API.** La clave de API de LLM de cada proveedor se guarda cifrada mediante `provisa.core.org_secrets` (vea más abajo). La respuesta de `GET` solo indica si hay clave para cada proveedor y nunca devuelve el valor. Enviar una cadena vacía para un proveedor borra su clave. En una instalación de una sola organización, las llamadas a ese proveedor usan entonces la variable de entorno del despliegue. En un servidor de muchas organizaciones el proveedor no tiene clave, y sus llamadas se rechazan. Consulte [De dónde viene una clave de IA](secrets.md#where-an-ai-key-comes-from).
 
 ## Secretos cifrados por organización {: #per-org-encrypted-secrets }
 
@@ -727,7 +727,19 @@ Cada tabla registrada obtiene un campo raíz `{table}_aggregate` autogenerado (`
 
 ## Roles heredados {: #inherited-roles }
 
-Un rol nombra como máximo un padre mediante `parent_role_id`. En la construcción en tiempo de ejecución, `security/inheritance.py` recorre la cadena de cada rol desde el hijo hacia arriba y la pliega en las propias copias de los datos cargados de la construcción, de modo que cada búsqueda posterior sigue indexada por el id del rol actuante. Las capacidades y el acceso a dominios son la unión de la cadena. El `visible_to` de una columna, cada entrada de su lista de máscaras, y el `visible_to` de una métrica, función o webhook, rigen para un rol cuando lo nombran a él o a un ancestro. Los permisos de escritura de una tabla se resuelven por operación del mismo modo: un rol sin permiso para una operación toma el del ancestro más cercano, con el propio primero. La RLS se resuelve por tabla con el hijo teniendo precedencia: el rol más cercano en la cadena que tenga una regla para la tabla — su propia regla de tabla antes que su regla de dominio — suministra el único predicado que se ejecuta; la regla de un ancestro nunca se combina con ella. Un rol hereda el límite de tasa de su padre cuando no establece ninguno. Un padre debe existir, no puede ser el propio rol y no puede cerrar un ciclo; un rol del que heredan otros roles no puede eliminarse hasta que se les reasigne un nuevo padre.
+Los derechos y las concesiones se resuelven de forma distinta en tiempo de ejecución.
+
+Un rol nombra en `parents`, en orden, los roles de los que hereda. En la construcción en tiempo de ejecución, `security/inheritance.py` recorre los ancestros de cada rol en profundidad en ese orden, cada uno una vez, y los pliega en las propias copias de los datos cargados de la construcción, de modo que cada búsqueda posterior sigue indexada por el id del rol actuante.
+
+**Derechos.** Un rol tiene lo que se le da intersecado con la unión de lo que tienen sus roles padre, tanto para capacidades como para dominios y regiones, mediante `effective_rights`. Las capacidades de un rol estándar se suman a las de sus ancestros en lugar de intersecarse.
+
+**Concesiones.** El `visible_to` de una columna, y el `visible_to` de una métrica, función o webhook, rige para un rol hijo cuando cualquier entrada nombra a ese rol hijo o a cualquier rol ancestro de su cadena. `expand_grants` añade el rol hijo a cada lista de concesiones que nombra a un ancestro. La resolución de las entradas de máscara la gestiona aparte `security/masking.resolve`, que recorre la misma cadena.
+
+**Filtros de fila.** La RLS se resuelve por tabla: la regla propia del rol hijo (su regla de tabla antes que su regla de dominio) combinada con AND con las reglas que resuelven sus roles padre, combinadas con OR. Un rol padre sin regla equivale a todas las filas. Las restricciones de escritura se resuelven por operación del mismo modo: sus columnas se unen y sus condiciones de fila y de comprobación se combinan con OR.
+
+**Propiedades.** Una propiedad (límite de tasa, `max_rows`, un valor de sesión) viene del propio rol o, si no, del primer ancestro que la establece, buscado en profundidad en el orden declarado de los padres.
+
+Un padre debe existir, nombrarse una sola vez, no ser el propio rol y no cerrar un ciclo. Un rol del que heredan otros roles no puede eliminarse hasta que todos sus roles hijo se reasignen a otro padre.
 
 ## Gancho de aprobación ABAC {: #abac-approval-hook }
 
@@ -775,7 +787,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 La caché de respuestas se activa por solicitud: GraphQL usa la directiva `@cached(ttl: Int)`, SQL y Cypher el comentario `cache`/`cache_ttl`, y gRPC los metadatos de llamada `x-provisa-cache` / `x-provisa-cache-ttl`. La indicación se aplica en cada transporte que lleva el lenguaje (Cypher sobre HTTP, Bolt y Arrow Flight; GraphQL sobre HTTP y Arrow Flight). Una solicitud sin ella nunca lee ni escribe la caché, y ninguna forma lee datos más recientes de lo que permiten los ajustes de origen y tabla del operador. Consulte [Caché](configuration.md#per-request-opt-in).
 
-## Permisos de escritura y presets en mutaciones {: #write-grants-and-presets-in-mutations }
+## Restricciones de escritura y presets en mutaciones {: #write-restrictions-and-presets-in-mutations }
 
 Los `write_grants` de una tabla indican, por rol y operación, qué columnas puede nombrar una escritura, qué filas puede tocar y qué valores establece el propio permiso. `compiler/write_admission.py` admite cada escritura en la etapa de gobierno, así que GraphQL, SQL, Cypher y las demás superficies obtienen la misma respuesta: el derecho `write`, el permiso del rol para la operación, las columnas, los presets añadidos a la sentencia, el predicado `rows` combinado con AND en el `WHERE` y el `check` evaluado sobre las filas nuevas antes de que nada llegue a un origen. Los presets provienen de una variable de sesión, un literal o el momento de la escritura. La sentencia no puede suministrar una columna con preset, de modo que los presets no están en el tipo de entrada de mutación de GraphQL generado.
 

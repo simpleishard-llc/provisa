@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING, Any
 from sqlalchemy import select, update
 
 from provisa.core.paging import PaginationConfig, paging_row
-from provisa.core.schema_org import api_endpoints, api_sources, registered_tables, table_columns
+from provisa.core.schema_org import api_endpoints, api_sources, registered_tables
 
 if TYPE_CHECKING:
     from provisa.api_source.models import ApiEndpoint
@@ -370,9 +370,9 @@ async def store_key_fetches(
     specs = dict(mapping.get(TABLE_SPECS_KEY) or {})
     specs[table_name] = {**(specs.get(table_name) or {}), BY_KEYS: by_keys}
     mapping[TABLE_SPECS_KEY] = specs
-    await conn.execute_core(
-        update(sources).where(sources.c.id == source_id).values(mapping=mapping)
-    )
+    from provisa.core.repositories import source as source_repo
+
+    await source_repo.update_values(conn, source_id, {"mapping": mapping})
 
 
 async def registered_key_fetches(conn: Connection, source_id: str, spec: dict) -> dict[str, dict]:
@@ -537,20 +537,19 @@ async def register_openapi_endpoint(
             "response_root",
         ],
     )
+    from provisa.core.repositories import table as table_repo
+
     for col in columns:
         if col.get("object_fields"):
-            await conn.execute_core(
-                update(table_columns)
+            await table_repo.update_column_values(
+                conn,
+                select(registered_tables.c.id)
                 .where(
-                    table_columns.c.table_id
-                    == select(registered_tables.c.id)
-                    .where(
-                        registered_tables.c.source_id == table.source_id,
-                        registered_tables.c.table_name == table.table_name,
-                    )
-                    .scalar_subquery(),
-                    table_columns.c.column_name == col["name"],
+                    registered_tables.c.source_id == table.source_id,
+                    registered_tables.c.table_name == table.table_name,
                 )
-                .values(object_fields=col["object_fields"])
+                .scalar_subquery(),
+                col["name"],
+                {"object_fields": col["object_fields"]},
             )
     return by_keys

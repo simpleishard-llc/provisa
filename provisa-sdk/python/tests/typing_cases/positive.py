@@ -92,6 +92,16 @@ def loader_sized(context: ReadContext) -> list[Row]:
     return []
 
 
+@table(tags=["technical", "deprecated"])
+def tagged(inputs: Inputs) -> list[Row]:
+    return []
+
+
+@table(loader=True, tags=("technical",))
+def tagged_loader(context: ReadContext) -> list[Row]:
+    return []
+
+
 @stream
 def ticking(inputs: Inputs) -> Stream[Row]:
     yield Row(1)

@@ -48,7 +48,13 @@ def test_the_admin_lists_the_presets_the_server_takes():
     from provisa.compiler.naming import validation_error_for_convention
 
     listed = Query().naming_conventions()
-    assert listed == ["snake", "hasura_graphql", "hasura_graphql_default", "apollo_graphql"]
+    assert listed == [
+        "snake",
+        "hasura_graphql",
+        "hasura_graphql_default",
+        "apollo_graphql",
+        "postgraphile_graphql",
+    ]
     assert all(validation_error_for_convention(c) is None for c in listed)
 
 

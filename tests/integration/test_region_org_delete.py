@@ -34,6 +34,8 @@ from provisa.compiler.naming import org_prefixed_catalog
 from provisa.core.environments import SCHEMA_SUFFIXES, org_schema
 from provisa.core.regions import OrgRegion, StoreConfig
 from tests.helpers import create_pgvector
+from tests.region_launch import kept_launch
+from tests.bound_statements import ch_authored  # noqa: E402
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -91,12 +93,9 @@ def _ddl(conn, statement: str) -> None:
 
 @pytest.fixture
 def node_in_eu():
-    from provisa.core import process_region
-
-    was = process_region._region
-    process_region.bind_launch(_PLATFORM, requested="eu")
-    yield
-    process_region._region = was
+    with kept_launch() as bind:
+        bind(_PLATFORM, requested="eu")
+        yield
 
 
 class _Estate:
@@ -313,11 +312,14 @@ class _Estate:
         """Every database, and staged table, of ``org`` in the ClickHouse store."""
         runtime = self._clickhouse()
         try:
-            databases = {r[0] for r in runtime.run_sync("SELECT name FROM system.databases").rows}
+            databases = {
+                r[0]
+                for r in runtime.run_sync(ch_authored("SELECT name FROM system.databases")).rows
+            }
             staged = {
                 f"_provisa_attach.{r[0]}"
                 for r in runtime.run_sync(
-                    "SELECT name FROM system.tables WHERE database = '_provisa_attach'"
+                    ch_authored("SELECT name FROM system.tables WHERE database = '_provisa_attach'")
                 ).rows
             }
         finally:
@@ -471,27 +473,23 @@ async def test_an_unreachable_region_store_refuses_the_delete_and_nothing_is_rem
 def no_regions_on_trino(docker_postgres, monkeypatch):
     """A deployment with no platform regions, running on the test stack's Trino; an org and a
     bystander with catalogs on it."""
-    from provisa.core import process_region
-    from provisa.core.regions import DEFAULT_REGION
-
-    was = process_region._region
-    process_region._region = DEFAULT_REGION
-    monkeypatch.setenv("PROVISA_ENGINE", "trino")
-    estate = _Estate(docker_postgres, shared=True)
-    conn = estate.trino()
-    try:
-        for org in (estate.org, estate.bystander):
-            for name in (f"org_{org}__sales", f"org_{org}_env_dev__sales"):
-                _ddl(
-                    conn,
-                    f'CREATE CATALOG "{name}" USING postgresql WITH ('
-                    f"\"connection-url\" = 'jdbc:postgresql://postgres:5432/provisa', "
-                    "\"connection-user\" = 'provisa', \"connection-password\" = 'provisa')",
-                )
-    finally:
-        conn.close()
-    yield estate
-    process_region._region = was
+    with kept_launch() as bind:
+        bind({}, requested=None)
+        monkeypatch.setenv("PROVISA_ENGINE", "trino")
+        estate = _Estate(docker_postgres, shared=True)
+        conn = estate.trino()
+        try:
+            for org in (estate.org, estate.bystander):
+                for name in (f"org_{org}__sales", f"org_{org}_env_dev__sales"):
+                    _ddl(
+                        conn,
+                        f'CREATE CATALOG "{name}" USING postgresql WITH ('
+                        f"\"connection-url\" = 'jdbc:postgresql://postgres:5432/provisa', "
+                        "\"connection-user\" = 'provisa', \"connection-password\" = 'provisa')",
+                    )
+        finally:
+            conn.close()
+        yield estate
     conn = estate.trino()
     try:
         for org in (estate.org, estate.bystander):

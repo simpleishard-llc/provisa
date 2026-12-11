@@ -1,0 +1,21 @@
+// Copyright (c) 2026 Kenneth Stott
+//
+// This source code is licensed under the Business Source License 1.1
+// found in the LICENSE file in the root directory of this source tree.
+//
+// NOTICE: Use of this software for training artificial intelligence or
+// machine learning models is strictly prohibited without explicit written
+// permission from the copyright holder.
+//
+// The schema before introspection (REQ-2396): start.sh copies it to schema.prisma, `prisma db pull`
+// adds a model per table of the bench database's public schema, and relate.mjs adds the two
+// relations the bench registers in every product. relationJoins lets an include load a relation in
+// the parent's one SQL statement (a lateral join), so a nested form issues no per-row query.
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["relationJoins"]
+}
+
+datasource db {
+  provider = "postgresql"
+}

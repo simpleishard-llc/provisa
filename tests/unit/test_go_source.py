@@ -123,6 +123,36 @@ def test_the_lifecycle_tags_are_read_from_a_doc_comment(reader, go, tmp_path):
     assert [p.name for p in manifest.lifecycle("on-start").parameters] == ["values"]
 
 
+def test_a_tables_tags_are_read_from_its_table_metadata(reader, go, tmp_path):
+    """REQ-1375 (amended 2026-12-08): ``@table tags=a,b,c`` names the tags the table's source
+    supplies, read from a Go doc comment as from every language's."""
+    code = _code(
+        tmp_path,
+        """
+        package rows
+
+        type Load struct {
+        	ID string `json:"id"`
+        }
+
+        // Loads is each load the pipeline ran.
+        //
+        // @table tags=technical,deprecated
+        func Loads() []Load { return nil }
+
+        // Plain is a table naming no tags.
+        //
+        // @table
+        func Plain() []Load { return nil }
+        """,
+    )
+    manifest = _read(reader, go, code, tmp_path)
+    assert {e.name: (e.kind, e.tags) for e in manifest.exports} == {
+        "Loads": ("table", ("technical", "deprecated")),
+        "Plain": ("table", ()),
+    }
+
+
 def test_the_codes_tables_commands_and_streams_are_read_from_doc_comments_and_types(
     reader, go, tmp_path
 ):

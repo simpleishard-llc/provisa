@@ -263,7 +263,7 @@ async def govern_action_rows(
 
     engine = state.federation_engine
     started = time.monotonic()
-    result = await engine.execute_engine(engine.transpile_physical(sql, generated=True))
+    result = await engine.execute_engine(engine.physical_tree(sql, generated=True))
     # The engine hands back its own scalar types (Decimal for a numeric literal, date objects);
     # convert them the way every data surface converts a query result.
     from provisa.executor.serialize import result_records

@@ -24,6 +24,7 @@ from unittest.mock import MagicMock, patch
 import asyncpg
 
 from tests.unit.pgwire.test_extended_protocol_portals import _engine_plan
+from tests.bound_statements import physical_bound
 from tests.role_state import with_surfaces
 
 
@@ -37,13 +38,19 @@ class RuntimeEngine:
         self.executed: list[str] = []
         self.described: list[str] = []
 
-    def execute_engine_sync(self, sql, params, *, session_hints=None, authorization=None):
-        self.executed.append(sql)
-        return self._rt.run_sync(sql, params)
+    def bound(self, tree, values):
+        """REQ-913: the physical tree written with its values, as a native runtime takes them."""
+        return physical_bound(tree, values, self.dialect)
 
-    def describe_engine_sync(self, sql, params=None):
-        self.described.append(sql)
-        return self._rt.describe_sync(sql, params)
+    # REQ-913: every runtime this adapter wraps (DuckDB, PostgreSQL, ClickHouse) takes the
+    # statement written from its tree (``NativeEngineBackend.runtime_reads_tree``).
+    def execute_engine_sync(self, statement, *, session_hints=None, authorization=None):
+        self.executed.append(statement.text)
+        return self._rt.run_sync(statement)
+
+    def describe_engine_sync(self, statement):
+        self.described.append(statement.text)
+        return self._rt.describe_sync(statement)
 
 
 class PassthroughEngine(RuntimeEngine):
@@ -75,8 +82,8 @@ def describes_as(*columns: tuple[str, str]):
     the test's own ``govern_pgwire_plan`` double."""
     from provisa.pgwire._pipeline import _Described
 
-    async def _describe(sql, role_id, *, as_of=None):
-        del sql, role_id
+    async def _describe(statement, role_id, *, as_of=None):
+        del statement, role_id
         return _Described(list(columns), None)
 
     return _describe
@@ -103,21 +110,29 @@ def _registered(registry: dict[str, list[tuple[str, str]]]) -> tuple[Any, Any, A
 def registered_shape(sql: str, registry: dict[str, list[tuple[str, str]]]) -> list[tuple[str, str]]:
     """``sql``'s result shape derived from ``registry`` (table -> [(column, registered type)]) by
     the real derivation pgwire's Describe uses."""
-    from provisa.compiler.result_shape import derive_result_shape
+    from tests.sql_text import derive_result_shape
 
     return derive_result_shape(sql, *_registered(registry))
 
 
 def registered_parameters(sql: str, registry: dict[str, list[tuple[str, str]]]) -> dict[int, str]:
     """``sql``'s uncast parameters typed from ``registry``, as pgwire's Describe types them."""
-    from provisa.compiler.parameter_types import parameter_types
+    from tests.sql_text import parameter_types
 
     return parameter_types(sql, *_registered(registry))
 
 
 def assert_runtime_parity(runtime: Any, sql: str) -> list[str]:
-    shape = runtime.describe_sync(sql)
-    ran = runtime.run_sync(sql)
+    from provisa.federation.duckdb_runtime import DuckDBFederationRuntime
+    from provisa.federation.pg_runtime import PgFederationRuntime
+
+    from tests.bound_statements import duck, pg
+
+    # REQ-913: each runtime takes the statement read once in its own SQL and written from its tree.
+    written = {DuckDBFederationRuntime: duck, PgFederationRuntime: pg}[type(runtime)]
+    statement = written(sql)
+    shape = runtime.describe_sync(statement)
+    ran = runtime.run_sync(statement)
     try:
         assert shape.rows == []
         assert shape.column_names == ran.column_names
@@ -144,11 +159,11 @@ async def fetch_through_pgwire(
     state.multitenancy = False
     state.federation_engine = engine
 
-    async def _govern(text, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
         return _engine_plan(sql)
 
-    async def _describe(text, role_id, *, as_of=None):
-        return _Described(registered_shape(text, registry), cast(Any, "governed"))
+    async def _describe(statement, role_id, *, as_of=None):
+        return _Described(registered_shape(statement.text, registry), cast(Any, "governed"))
 
     async def _plan(held, params, wire_formats=None, *, deliver):
         return _engine_plan(sql)

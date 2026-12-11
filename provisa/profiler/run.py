@@ -53,6 +53,7 @@ from provisa.profiler.schema import (
 from provisa.profiler.statement import (
     QUANTILE_POINTS,
     CheckSpec,
+    ColumnAggregates,
     TOP_N,
     ColumnSpec,
     classification_sql,
@@ -640,15 +641,16 @@ async def _classification_read(
     where: str,
     kinds: tuple[classify.Kind, ...],
     per_column: int,
-) -> tuple[list[ColumnClasses], dict | None]:
+) -> tuple[list[ColumnClasses], dict[str, list[str]], dict | None]:
     """The classification statement over ``sample`` -- one read of the table gathering up to
     ``per_column`` non-null values of each column a kind can test -- and each column judged in
-    memory; the values are never stored. With the read as it is recorded: ``{statement, percent,
-    rows}``, rows the sample held. None and no column when no column can be classified."""
+    memory; the values are never stored. With each column's sampled values, by its name, and the
+    read as it is recorded: ``{statement, percent, rows}``, rows the sample held. None and no
+    column when no column can be classified."""
     families = frozenset(f for k in kinds for f in k.families)
     columns = [c for c in target.columns if c.family in families]
     if not columns:
-        return [], None
+        return [], {}, None
     names, rows = await _run_further(
         classification_sql(target.pgwire_name, columns, sample, per_column),
         sample,
@@ -661,7 +663,11 @@ async def _classification_read(
         for c in columns
     ]
     percent = 100.0 if sample.fraction is None else sample.percent
-    return judged, {"statement": "classification", "percent": percent, "rows": sample_rows}
+    return (
+        judged,
+        values,
+        {"statement": "classification", "percent": percent, "rows": sample_rows},
+    )
 
 
 async def read_classifications(
@@ -675,8 +681,49 @@ async def read_classifications(
     further statement over it, tested in memory against the enabled ``kinds`` and never stored.
     With its read, as the dependence statements' are recorded: ``[{statement, percent, rows}]``;
     none when no column is classified."""
-    judged, attempt = await _classification_read(target, read.sample, read.where, kinds, per_column)
+    judged, _, attempt = await _classification_read(
+        target, read.sample, read.where, kinds, per_column
+    )
     return judged, [] if attempt is None else [attempt]
+
+
+def name_kinds_off_categories(
+    judged: list[ColumnClasses], agg: ProfileAggregates, low_cardinality_max: int
+) -> list[ColumnClasses]:
+    """``judged`` with no free-text name kind (:data:`classify.NAME_KINDS`) passing on a column the
+    profile shows as a category (REQ-2147, amended 2026-12-07; ``plausible.is_category``): a region
+    holding east, west and north, all of them also given names, keeps the kind its name gives it."""
+    categories = {c.spec.name for c in agg.columns if plausible.is_category(c, low_cardinality_max)}
+    return _name_kinds_off(judged, categories)
+
+
+def name_kinds_off_sampled_categories(
+    judged: list[ColumnClasses],
+    columns: list[ColumnSpec],
+    values: dict[str, list[str]],
+    low_cardinality_max: int,
+) -> list[ColumnClasses]:
+    """``judged`` with no free-text name kind passing on a column its sampled ``values`` show as a
+    category (REQ-2147, amended 2026-12-07): a table classified without a profile run has no
+    profile, so ``plausible.is_category`` reads the distinct and non-null counts of the
+    classification sample of each of ``columns`` itself."""
+    sampled = [
+        ColumnAggregates(c, non_null=len(values[c.name]), distinct=len(set(values[c.name])))
+        for c in columns
+        if c.name in values  # the columns a kind tested; the others were not sampled
+    ]
+    categories = {c.spec.name for c in sampled if plausible.is_category(c, low_cardinality_max)}
+    return _name_kinds_off(judged, categories)
+
+
+def _name_kinds_off(judged: list[ColumnClasses], categories: set[str]) -> list[ColumnClasses]:
+    out = []
+    for j in judged:
+        if j.column in categories:
+            kept = tuple(m for m in j.matches if m.kind.id not in classify.NAME_KINDS)
+            j = replace(j, judgement=replace(j.judgement, matches=kept))
+        out.append(j)
+    return out
 
 
 def suggestions_of(judged: list[ColumnClasses]) -> list[classifications.Suggestion]:
@@ -712,6 +759,7 @@ async def classify_table(
     table_name: str,
     values_per_column: int,
     sample_above_cells: int | None,
+    low_cardinality_max: int,
     rng: Any = None,
 ) -> list[ColumnClasses]:
     """Classify a table that need not have been profiled, from the classification sample, and
@@ -720,7 +768,9 @@ async def classify_table(
     sampled as a run with ``sample_above_cells`` samples them, and up to ``values_per_column``
     non-null values of each column are gathered in one read of that sample (a run's
     ``classification_sample``). Each column a kind can test comes back with the kinds it matched,
-    or as having too few values to classify. The kinds are the org's enabled ones."""
+    or as having too few values to classify. The kinds are the org's enabled ones. No free-text
+    name kind passes on a column the sample shows as a category: no more distinct values than
+    ``low_cardinality_max`` (a run's), fewer than half as many as its sampled values."""
     refusal = not_read_whole(state, table_id, table_name)
     if refusal is not None:
         raise refusal
@@ -747,8 +797,8 @@ async def classify_table(
             state, target, plan.route, row_count, fraction, rng or random.Random()
         )
         where = reach.where
-    judged, _ = await _classification_read(target, sample, where, kinds, values_per_column)
-    return judged
+    judged, values, _ = await _classification_read(target, sample, where, kinds, values_per_column)
+    return name_kinds_off_sampled_categories(judged, target.columns, values, low_cardinality_max)
 
 
 def classified_plausible_types(
@@ -1005,6 +1055,7 @@ async def profile_table(
         judged, classification_attempts = await read_classifications(
             target, read, kinds, settings.classification_sample
         )
+        judged = name_kinds_off_categories(judged, read.agg, settings.low_cardinality_max)
         suggestions = suggestions_of(judged)
         classified_columns(results, judged)
         classified_plausible_types(results, suggestions, table_name, kinds)

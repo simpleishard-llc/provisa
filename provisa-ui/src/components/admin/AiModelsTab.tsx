@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import {
   ActionIcon,
   Alert,
@@ -181,7 +182,7 @@ export function AiModelsTab() {
   const { t, i18n } = useTranslation();
   const [s, setS] = useState<AiModelsState | null>(null);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
   // REQ-1395, REQ-1398: write-only per vendor — never populated from the fetched state, only
   // sent on save.
@@ -299,7 +300,7 @@ export function AiModelsTab() {
   const save = async () => {
     if (!s) return;
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     // REQ-464: each edited model's limits, or null where an override is cleared.
     const model_limits: Record<string, Record<string, ModelLimitsOverride | null>> = {};
@@ -359,7 +360,9 @@ export function AiModelsTab() {
         return next;
       });
       setLimitEdits({});
-      setMsg(res.restart_required ? t("aiModelsTab.savedRestartRequired") : t("aiModelsTab.saved"));
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("aiModelsTab.savedRestartRequired"));
+      else notifySuccess(t("aiModelsTab.saved"));
       setS((prev) => {
         if (!prev) return prev;
         const api_keys_set = { ...prev.api_keys_set };
@@ -886,9 +889,9 @@ export function AiModelsTab() {
       </Alert>
 
       <FormFooter onSave={save} saving={saving} saveProps={{ "data-testid": "ai-models-save" }}>
-        {msg && (
-          <Text c="green" size="sm">
-            {msg}
+        {restartMsg && (
+          <Text c="orange" size="sm">
+            {restartMsg}
           </Text>
         )}
         {error && (

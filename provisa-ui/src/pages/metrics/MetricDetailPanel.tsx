@@ -19,13 +19,20 @@ import { Tip } from "../../components/Tip";
 import { DetailFields } from "../../components/detail/DetailFields";
 import { TagControl } from "../../components/TagControl";
 import { EntityLink } from "../../components/EntityLink";
+import { MetricQueryLinks } from "./MetricQueryLinks";
+import { dimensionLabel } from "./metricQueries";
 
 interface MetricDetailPanelProps {
   /** REQ-2259: the Context group's Metrics page -- no Edit, Duplicate or Delete, no tag edits,
    * and the name links to the metric in its editor when the viewer may open it. */
   readOnly?: boolean;
   m: Metric;
+  /** REQ-1319: the role Explore runs as; the Query it line offers the surfaces it is served. */
+  actingRole: string | null;
   dependentViews: string[];
+  /** REQ-1319 (amended 2026-12-04): the metric's domains the user does not reach; while any is
+   * named, Edit and Delete are disabled, as the server refuses them. */
+  outOfReach: string[];
   onEdit: () => void;
   /** Opens the create form filled from this metric, under a new name. */
   onDuplicate: () => void;
@@ -37,32 +44,44 @@ interface MetricDetailPanelProps {
 // (PanelActions); the form's Save and Cancel take their place while it is open.
 function MetricActions({
   m,
+  outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
 }: {
   m: Metric;
+  outOfReach: string[];
   onEdit: () => void;
   onDuplicate: () => void;
   /** REQ-2198: resolves once the metric is deleted and the list read again (PanelDelete). */
   onDelete: () => Promise<boolean | void>;
 }) {
   const { t } = useTranslation();
+  // REQ-1319 (amended 2026-12-04): editing a metric needs the edit right in every one of its
+  // domains; the tip says which the user lacks.
+  const blocked =
+    outOfReach.length > 0
+      ? t("metricsPage.needsEveryDomain", { domains: outOfReach.join(", ") })
+      : null;
   return (
     <PanelActions>
       <fieldset className="panel-action-set">
         <Group gap="xs">
-          <Tip text={t("metricsPage.editMetric", { name: m.name })} named>
-            <ActionIcon
-              aria-label={t("metricsPage.editMetric", { name: m.name })}
-              data-testid={`metric-detail-edit-${m.name}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                onEdit();
-              }}
-            >
-              <Pencil size={14} />
-            </ActionIcon>
+          <Tip text={blocked ?? t("metricsPage.editMetric", { name: m.name })} named={!blocked}>
+            {/* A disabled button takes no pointer: the tip is held by its wrapper. */}
+            <span>
+              <ActionIcon
+                aria-label={t("metricsPage.editMetric", { name: m.name })}
+                data-testid={`metric-detail-edit-${m.name}`}
+                disabled={blocked !== null}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEdit();
+                }}
+              >
+                <Pencil size={14} />
+              </ActionIcon>
+            </span>
           </Tip>
           <PanelDuplicate
             name={m.name}
@@ -77,6 +96,8 @@ function MetricActions({
             testId={`metric-detail-delete-${m.name}`}
             confirmTestId="metric-delete-modal"
             onDelete={onDelete}
+            disabled={blocked !== null}
+            tip={blocked ?? undefined}
           />
         </Group>
       </fieldset>
@@ -89,7 +110,9 @@ function MetricActions({
 export function MetricDetailPanel({
   readOnly = false,
   m,
+  actingRole,
   dependentViews,
+  outOfReach,
   onEdit,
   onDuplicate,
   onDelete,
@@ -99,8 +122,15 @@ export function MetricDetailPanel({
   return (
     <Stack gap="sm" data-testid={`metric-detail-${m.name}`}>
       {!readOnly && (
-        <MetricActions m={m} onEdit={onEdit} onDuplicate={onDuplicate} onDelete={onDelete} />
+        <MetricActions
+          m={m}
+          outOfReach={outOfReach}
+          onEdit={onEdit}
+          onDuplicate={onDuplicate}
+          onDelete={onDelete}
+        />
       )}
+      <MetricQueryLinks metric={m.name} dimensions={m.dimensions} actingRole={actingRole} />
       {/* Every value of the metric, under its form's labels. */}
       <DetailFields
         testId={`metric-read-${m.name}`}
@@ -136,6 +166,40 @@ export function MetricDetailPanel({
           {
             label: t("metricsPage.builderFact"),
             value: m.fromFact ?? t("metricsPage.detail.handAuthored"),
+          },
+          // REQ-1319 (amended 2026-12-04): its domains, derived from the tables it reads.
+          {
+            label: t("metricsPage.fieldDomains"),
+            value: (
+              <Text component="span" size="sm" data-testid={`metric-domains-${m.name}`}>
+                {m.domains.length ? m.domains.join(", ") : t("metricsPage.detail.noDomains")}
+              </Text>
+            ),
+          },
+          // REQ-2342: the people its Owner field names.
+          {
+            label: t("metricsPage.fieldOwner"),
+            value: (
+              <Text component="span" size="sm" data-testid={`metric-owners-${m.name}`}>
+                {m.owners.length ? m.owners.join(", ") : t("metricsPage.detail.noOwners")}
+              </Text>
+            ),
+          },
+          // REQ-1319: what it can be grouped by, the server's list, before it is queried.
+          {
+            label: t("metricsPage.fieldDimensions"),
+            value: (
+              <Text
+                component="span"
+                size="sm"
+                ff="monospace"
+                data-testid={`metric-dimensions-${m.name}`}
+              >
+                {m.dimensions.length
+                  ? m.dimensions.map(dimensionLabel).join(", ")
+                  : t("metricsPage.detail.noDimensions")}
+              </Text>
+            ),
           },
           // REQ-1958: null is "not shown to you" (no view_governance), not "granted to everyone".
           {

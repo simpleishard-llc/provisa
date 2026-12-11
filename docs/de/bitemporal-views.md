@@ -1,16 +1,18 @@
 # Eine bitemporale Sicht anlegen {: #create-a-bitemporal-view }
 
-Eine bitemporale Sicht hält beides fest: wann etwas geschah und wann es erfasst wurde. Sie können sie dann zum Stand eines Datums lesen oder so, wie sie an einem Datum erfasst war, und eine spätere Korrektur verdeckt nie, was vor ihr bekannt war.
+Eine bitemporale Sicht hält beides fest: wann etwas geschah und wann es erfasst wurde. Sie können sie zum Stand eines Datums lesen oder so, wie sie an einem Datum erfasst war. Eine spätere Korrektur verdeckt nie, was vor ihr bekannt war.
 
-Eine Sicht wird bitemporal, indem Sie drei ihrer Spalten zuordnen:
+Eine Sicht wird bitemporal, indem Sie drei ihrer Spalten zuordnen.
 
-- **Geschäftsschlüssel**: die Spalte oder Spalten, die denselben Datensatz über Versionen hinweg kennzeichnen, etwa `transaction_id`. Eine korrigierte Zahlung bleibt dieselbe Zahlung, also tragen beide Versionen denselben Schlüssel.
-- **Gültigkeitszeit**: die Spalte mit dem Datum, das Ihr Geschäft dem Datensatz gibt, etwa wann er vereinbart, gebucht oder wirksam wurde.
-- **Erfassungszeit**: die Spalte mit dem Zeitpunkt, zu dem diese Version eingegeben oder geändert wurde, etwa `updated_at`.
+| Spalte | Was sie enthält |
+| ------ | --------------- |
+| **Geschäftsschlüssel** | Die Spalte oder Spalten, die denselben Datensatz über Versionen hinweg kennzeichnen, etwa `transaction_id`. Eine korrigierte Zahlung bleibt dieselbe Zahlung, also tragen beide Versionen denselben Schlüssel. |
+| **Gültigkeitszeit** | Das Datum, das Ihr Geschäft dem Datensatz gibt, etwa wann er vereinbart, gebucht oder wirksam wurde. |
+| **Erfassungszeit** | Wann diese Version eingegeben oder geändert wurde, etwa `updated_at`. |
 
-Die Erfassungszeit heißt in der Literatur zu temporalen Datenbanken Transaktionszeit und in SQL:2011 Systemzeit; die Gültigkeitszeit heißt in SQL:2011 Anwendungszeit oder auch Stichtag des Inkrafttretens.
+Die Literatur zu temporalen Datenbanken nennt die Erfassungszeit Transaktionszeit, und SQL:2011 nennt sie Systemzeit. Die Gültigkeitszeit heißt in SQL:2011 Anwendungszeit, oder auch Stichtag des Inkrafttretens.
 
-Die drei Werte ordnen Spalten zu, die Ihre Quelle bereits hat. Provisa entscheidet, wie die Versionen gespeichert werden; es gibt keinen Speichermodus zu wählen.
+Alle drei ordnen Spalten zu, die Ihre Quelle bereits hat. Provisa entscheidet, wie die Versionen gespeichert werden, sodass Sie keinen Speichermodus wählen müssen.
 
 ## Drei Beispiele {: #three-examples }
 
@@ -28,8 +30,8 @@ Eine Sicht mit Historie ist materialisiert, damit ihre Versionen gespeichert wer
 
 1. Öffnen Sie **Views** und klicken Sie auf **+ View**.
 2. Definieren Sie die Sicht auf einem der beiden Reiter:
-    - **Metrics**: Benennen Sie die Sicht, wählen Sie Domain, Metriken und Dimensionen und klicken Sie auf **Continue**.
-    - **SQL**: Öffnen Sie den SQL-Editor, schreiben und starten Sie das `SELECT`, klicken Sie im Editor auf **+ View**, benennen Sie die Sicht und klicken Sie auf **Continue**.
+    - **Metrics**: Benennen Sie die Sicht und wählen Sie Domain, Metriken und Dimensionen. Klicken Sie dann auf **Continue**.
+    - **SQL**: Schreiben und starten Sie das `SELECT` im SQL-Editor. Klicken Sie im Editor auf **+ View**. Benennen Sie die Sicht und klicken Sie dann auf **Continue**.
 3. Die Einstellungen der Sicht öffnen sich in denselben Abschnitten wie ihr Editor. Setzen Sie unter **Load and timeliness** das Häkchen bei **Materialized View**. Der Abschnitt **Time Travel** erscheint.
 4. Stellen Sie **Keep history** auf **Bitemporal**.
 5. Wählen Sie die Spalten für **Business key**, **Valid time** und **Recorded time**.
@@ -37,18 +39,19 @@ Eine Sicht mit Historie ist materialisiert, damit ihre Versionen gespeichert wer
 
 Die drei werden zusammen oder gar nicht angegeben. Provisa weist eine Sicht ab, die nur einige davon nennt, und sagt, welche fehlen.
 
-Eine Tabelle erhält dieselben Abschnitte bei der Registrierung: Wählen Sie sie unter **+ Table**, klicken Sie auf **Continue**, und ihr Abschnitt Time Travel steht unter **Load and timeliness**. Ein Modell erhält den Abschnitt beim Anlegen (**+ Model**). Bei einem Modell ist sein Schlüssel der Geschäftsschlüssel, daher fragt der Abschnitt nur nach den beiden Zeiten.
+Tabellen erhalten dieselben Abschnitte, wenn Sie sie registrieren. Wählen Sie eine unter **+ Table** und klicken Sie auf **Continue**; ihr Abschnitt Time Travel steht unter **Load and timeliness**. Ein Modell erhält den Abschnitt, wenn Sie es anlegen (**+ Model**). Sein Schlüssel ist der Geschäftsschlüssel, daher fragt der Abschnitt bei einem Modell nur nach den beiden Zeiten.
 
 ## Eine Tabelle, die an Ort und Stelle geändert wird {: #a-table-updated-in-place }
 
-Manche Tabellen führen jede Version als eigene Zeile, sodass eine Korrektur eine Zeile mit demselben Geschäftsschlüssel hinzufügt. Andere halten eine Zeile je Schlüssel und überschreiben sie; ihr Geschäftsschlüssel ist also ihr Primärschlüssel. Für eine Tabelle der zweiten Art führt Provisa die Versionen selbst in einem Versionsprotokoll:
+Manche Tabellen führen jede Version als eigene Zeile, sodass eine Korrektur eine Zeile mit demselben Geschäftsschlüssel hinzufügt. Andere halten eine Zeile je Schlüssel und überschreiben sie. Ihr Geschäftsschlüssel ist ihr Primärschlüssel. Für eine Tabelle der zweiten Art führt Provisa die Versionen selbst, in einem Versionsprotokoll.
 
-- Jede Erfassung liest die Zeilen, die seit der letzten Erfassungszeit im Protokoll erfasst wurden, und fügt die geänderten hinzu.
-- Die zulässige Verspätung des Protokolls erweitert dieses Fenster, sodass eine verspätet übernommene Zeile mit einer früheren Erfassungszeit trotzdem gelesen wird.
-- Eine Erfassung sieht keine Zeile, die die Quelle gelöscht hat. **Full capture** liest die ganze Tabelle erneut und vermerkt jede gelöschte Zeile als entfernt.
-- Das Protokoll beginnt mit seiner ersten Erfassung: Davor hat jede Zeile nur die Version, die sie damals hatte.
+Jede Erfassung liest die Zeilen, die seit der letzten Erfassungszeit im Protokoll erfasst wurden, und fügt die geänderten hinzu. Eine Zeile kann verspätet mit einer früheren Erfassungszeit übernommen werden. Die zulässige Verspätung des Protokolls erweitert das Fenster, sodass diese Zeile trotzdem gelesen wird.
 
-Das Protokoll steht unter **Cache** auf dem Reiter **Materialized Store** als **Version log of** der Tabelle. Seine **Settings** legen fest, wie oft es erfasst wird und welche Verspätung zulässig ist; **Full capture** steht daneben. Ein einfaches Lesen der Tabelle liest die Tabelle; ein Lesen zum Stand einer Zeit oder wie zu einer Zeit erfasst liest ihr Protokoll.
+Gelöschte Zeilen brauchen mehr. Eine Erfassung sieht keine Zeile, die die Quelle gelöscht hat, daher liest **Full capture** die ganze Tabelle erneut und vermerkt jede gelöschte Zeile als entfernt.
+
+Die Historie beginnt mit der ersten Erfassung. Davor hat jede Zeile nur die Version, die sie damals hatte.
+
+Sie finden das Protokoll unter **Cache** auf dem Reiter **Materialized Store**, aufgeführt als **Version log of** der Tabelle. Seine **Settings** legen fest, wie oft es erfasst wird und welche Verspätung zulässig ist, und **Full capture** steht daneben. Ein einfaches Lesen der Tabelle liest die Tabelle. Ein Lesen zum Stand einer Zeit oder wie zu einer Zeit erfasst liest ihr Protokoll.
 
 ## Sie lesen {: #read-it }
 
@@ -65,4 +68,4 @@ Die HTTP-Header, `resolve`-Argumente und REST-Parameter stehen unter [Sichten mi
 
 ## Später ändern {: #change-it-later }
 
-Der Editor zeigt den Abschnitt Time Travel auf dem Reiter **Load and timeliness** der Sicht. Sobald die Sicht gebaut wurde, sind ihre Versionen unter ihrem Geschäftsschlüssel und ihrer Gültigkeitszeit erfasst; der Editor bietet diese beiden dann nicht mehr an, ebenso wenig den Schalter, der Time Travel ausschaltet. Die Erfassungszeit lässt sich weiterhin ändern. Um die Historie anders zu verschlüsseln, legen Sie eine neue Sicht an.
+Der Editor zeigt den Abschnitt Time Travel auf dem Reiter **Load and timeliness** der Sicht. Sobald die Sicht gebaut wurde, sind ihre Versionen unter ihrem Geschäftsschlüssel und ihrer Gültigkeitszeit erfasst. Der Editor bietet diese beiden dann nicht mehr an, ebenso wenig den Schalter, der Time Travel ausschaltet. Die Erfassungszeit können Sie weiterhin ändern. Um die Historie anders zu verschlüsseln, legen Sie eine neue Sicht an.

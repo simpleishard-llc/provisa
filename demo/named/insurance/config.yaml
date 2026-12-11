@@ -71,6 +71,7 @@ tables:
 - source_id: book
   domain_id: insurance
   schema: public
+  class_term: county
   table: counties
   description: The counties the insurer writes policies in
   columns:
@@ -81,6 +82,7 @@ tables:
 - source_id: book
   domain_id: insurance
   schema: public
+  class_term: policy
   table: policies
   description: The insurer's policies in force, one row a policy
   columns:
@@ -94,6 +96,7 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
+  class_term: hazard risk
   table: fema_nri_earthquake_by_county
   alias: hazard_risk
   # GraphQL's Aggregate and GroupBy fields, which the example queries (queries/) use.
@@ -117,6 +120,7 @@ tables:
 - source_id: govdata
   domain_id: insurance
   schema: disasters
+  class_term: wildfire risk
   table: wildfire_risk_by_county
   alias: wildfire_risk
   description: The US Forest Service's wildfire risk to each county's buildings
@@ -133,10 +137,12 @@ tables:
   alias: storm_damage
   enable_aggregates: true
   enable_group_by: true
+  # No key: NOAA reports 1,533 county-year rows with no county (storms over water and other
+  # unattributed zones), so (county_fips, year) is null in them and cannot be a primary key.
   description: NOAA's storm events by county and year -- how many and the property damage they did
   columns:
-  - {name: county_fips, data_type: varchar, is_primary_key: true, description: The county's 5-digit FIPS code, visible_to: [data_steward, insurance_analyst]}
-  - {name: year, data_type: integer, is_primary_key: true, description: The year the storms happened, visible_to: [data_steward, insurance_analyst]}
+  - {name: county_fips, data_type: varchar, description: The county's 5-digit FIPS code (null for storms not tied to a county), visible_to: [data_steward, insurance_analyst]}
+  - {name: year, data_type: integer, description: The year the storms happened, visible_to: [data_steward, insurance_analyst]}
   - {name: event_count, data_type: bigint, description: Storm events recorded in the county that year, visible_to: [data_steward, insurance_analyst]}
   - {name: total_property_damage, data_type: double, description: The property damage they did in USD, visible_to: [data_steward, insurance_analyst]}
   - {name: total_deaths, data_type: bigint, description: Deaths they caused, visible_to: [data_steward, insurance_analyst]}
@@ -186,13 +192,14 @@ views:
   - {name: wildfire_direct_exposure, data_type: double, description: The share of its buildings a wildfire could reach directly, visible_to: [data_steward, insurance_analyst]}
   - {name: storm_damage_5y, data_type: double, description: Storm property damage in the county since 2020 in USD, visible_to: [data_steward, insurance_analyst]}
 relationships:
-- {id: policy-to-county, relation_kind: association, alias: WRITTEN_IN, cardinality: many-to-one, source_table_id: policies, source_column: county_fips, target_table_id: counties, target_column: county_fips}
+- {id: policy-to-county, relation_kind: hierarchical, alias: WRITTEN_IN, cardinality: many-to-one, source_table_id: policies, source_column: county_fips, target_table_id: counties, target_column: county_fips}
 - {id: county-to-hazard-risk, relation_kind: identity, alias: RISK_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: hazard_risk, target_column: county_fips}
 - {id: county-to-wildfire-risk, relation_kind: identity, alias: WILDFIRE_RISK_OF, cardinality: one-to-one, source_table_id: counties, source_column: county_fips, target_table_id: wildfire_risk, target_column: county_fips}
-- {id: county-to-storm-damage, relation_kind: association, alias: STORMS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: storm_damage, target_column: county_fips}
+- {id: county-to-storm-damage, relation_kind: hierarchical, alias: STORMS_IN, cardinality: one-to-many, source_table_id: counties, source_column: county_fips, target_table_id: storm_damage, target_column: county_fips}
 # The insurer's vocabulary: abstract terms. Grounding runs down from a broader term to a narrower one
 # (KIND_OF, PART_OF, VALID_VALUE_OF, read from the narrower term) and across a synonym, never across
-# RELATED_TO (REQ-1387). Total insured value is the policies' insured value (tiv, summed), and a
+# RELATED_TO (REQ-1387). Total insured value is the policies' insured value (exposure_by_county
+# sums it as tiv, a computed column that grounds no term, REQ-2141 DERIVED BY LINEAGE), and a
 # policy's TIV is part of the exposure and the accumulation where it sits; line of business is the
 # policies' line. Probable maximum loss, expected annual loss and catastrophe peril have no column
 # that is one of them -- FEMA's eal and risk ratings rate a county, they are not its loss or its
@@ -205,8 +212,6 @@ glossary_terms:
   - insurance
   edges:
   - to: insured value
-    rel_type: SYNONYM_OF
-  - to: tiv
     rel_type: SYNONYM_OF
   - to: exposure
     rel_type: PART_OF

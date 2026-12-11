@@ -129,3 +129,14 @@ def test_duckdb_runs_twenty_nested_replaces():
     for _ in range(DEPTH):
         want = want.replace("ab", "ba")
     assert duckdb.connect().execute(written).fetchone()[0] == want
+
+
+def test_operands_holding_subqueries_are_never_bound_in_a_duckdb_lambda():
+    """Each operand of array_cat is read twice by its form; a subquery operand is written where it
+    is read, never bound by a binder a second binder's lambda would hold (DuckDB refuses a
+    subquery in a lambda). A Cypher ``[(n)-[:T|U]->() | 1]`` concatenates two such lists."""
+    written = transpile_to_duckdb(
+        "SELECT array_cat(ARRAY(SELECT 1), ARRAY(SELECT 2)) AS v", generated=True
+    )
+    assert "LAMBDA" not in written.upper()
+    assert duckdb.connect().execute(written).fetchone()[0] == [1, 2]

@@ -372,12 +372,15 @@ async def init_schema(
     _validate_org_id(org_id)
     schema_name = org_schema(org_id, env, region=region)
     stepped = f"layout of {schema_name}"
+    if pool.search_path != schema_name:
+        pool = pool.laying_out(schema_name)
     engine = getattr(pool, "engine", None)
     if engine is not None:
-        # REQ-2006: the server-side default that binds a store behind PgBouncer (see pg_engine).
-        from provisa.core.database import set_role_idle_txn_timeout
+        # REQ-2006, REQ-748: the server-side defaults that bind a store behind PgBouncer (see pg_engine)
+        # and every session of the role (no JIT on the control plane's views).
+        from provisa.core.database import set_role_session_defaults
 
-        set_role_idle_txn_timeout(engine)
+        set_role_session_defaults(engine)
     with step_clock.step(f"{stepped}: its script"):
         async with pool.acquire() as conn:
             # REQ-2185: the glossary terms' embeddings are a pgvector column under a vector index,

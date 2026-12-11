@@ -41,7 +41,8 @@ def _session(rows: int) -> TempSession:
 class _Store(_Source):
     """The engine reading a session's temporary table: the rows that session's table holds."""
 
-    async def execute_engine(self, sql, params=None, **_kwargs):
+    async def execute_engine(self, statement, params=None, **_kwargs):
+        sql = self.ran(statement)
         from provisa.executor.result import QueryResult
 
         self.engine_statements.append(sql)

@@ -16,6 +16,7 @@ import { useTranslation } from "react-i18next";
 import type { GNode, GEdge } from "./graph-model";
 import { buildCypherScript, exportToNeo4j, downloadBlob } from "./graph-export";
 import type { Neo4jConnection } from "./graph-export";
+import { notifySuccess } from "../../lib/notifySuccess";
 
 interface Neo4jExportModalProps {
   nodes: GNode[];
@@ -44,15 +45,18 @@ export function Neo4jExportModal({ nodes, edges, onClose }: Neo4jExportModalProp
       const conn: Neo4jConnection = { url, username, password, database };
       const result = await exportToNeo4j(nodes, edges, conn);
       setStatus("done");
-      const errSuffix = result.errors.length
-        ? t("neo4jExportModal.errorsSuffix", {
+      const imported = t("neo4jExportModal.statementsImported", { count: result.imported });
+      // REQ-2386: a clean export is a toast; one with statement errors stays in place to be read.
+      if (result.errors.length) {
+        setMessage(
+          `${imported}${t("neo4jExportModal.errorsSuffix", {
             count: result.errors.length,
             first: result.errors[0],
-          })
-        : "";
-      setMessage(
-        `${t("neo4jExportModal.statementsImported", { count: result.imported })}${errSuffix}`,
-      );
+          })}`,
+        );
+      } else {
+        notifySuccess(imported);
+      }
     } catch (e) {
       setStatus("error");
       setMessage(e instanceof Error ? e.message : String(e));
@@ -114,7 +118,7 @@ export function Neo4jExportModal({ nodes, edges, onClose }: Neo4jExportModalProp
 
         {message && (
           <Alert
-            color={status === "error" ? "red" : status === "done" ? "green" : "blue"}
+            color={status === "error" ? "red" : status === "done" ? "orange" : "blue"}
             data-testid="neo4j-export-message"
           >
             {message}

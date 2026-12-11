@@ -320,6 +320,53 @@ def test_a_refused_selection_stops_the_install(tmp_path):
     assert f"is missing asset(s): provisa-trino-plugins-{_TAG}.tar.gz" in done.stderr
 
 
+# ensure_uv, with the GitHub download stubbed: it fails the first $FAILS times, then serves a uv
+# tarball. sleep and install are recorded instead of run.
+_UV_STUBS = r"""
+uname() { echo x86_64; }
+sleep() { printf '%s\n' "$1" >> "$WORK/slept"; }
+install() { printf '%s\n' "$*" >> "$WORK/installed"; }
+download_release_asset() {
+  printf '%s %s %s\n' "$1" "$2" "$3" >> "$WORK/asked"
+  if [ "$(wc -l < "$WORK/asked")" -le "$FAILS" ]; then
+    echo "curl: (22) The requested URL returned error: 403" >&2
+    return 1
+  fi
+  mkdir -p "$WORK/pkg/uv-x86_64-unknown-linux-gnu"
+  printf 'uv' > "$WORK/pkg/uv-x86_64-unknown-linux-gnu/uv"
+  tar -czf "$4" -C "$WORK/pkg" uv-x86_64-unknown-linux-gnu
+}
+"""
+
+
+def _ensure_uv(tmp_path: Path, fails: int) -> subprocess.CompletedProcess[str]:
+    return _bash(
+        f"export WORK={shlex.quote(str(tmp_path))} FAILS={fails}\n{_UV_STUBS}"
+        f"IH_PREFIX={shlex.quote(str(tmp_path / 'prefix'))}\nensure_uv"
+    )
+
+
+def test_a_refused_uv_download_is_retried_with_growing_waits(tmp_path):
+    # Run 47142281433: one HTTP 403 from the GitHub API failed the packaging dry run.
+    done = _ensure_uv(tmp_path, fails=3)
+    assert done.returncode == 0, done.stderr
+    asked = (tmp_path / "asked").read_text().splitlines()
+    assert asked == ["astral-sh/uv 0.11.19 uv-x86_64-unknown-linux-gnu.tar.gz"] * 4
+    assert (tmp_path / "slept").read_text().splitlines() == ["15", "30", "60"]
+    assert "failed (attempt 1 of 4); retrying in 15s" in done.stderr
+    [installed] = (tmp_path / "installed").read_text().splitlines()
+    assert installed.endswith(f"{tmp_path}/prefix/bin/uv")
+
+
+def test_a_uv_download_that_keeps_failing_stops_the_install_naming_it(tmp_path):
+    done = _ensure_uv(tmp_path, fails=99)
+    assert done.returncode != 0
+    assert len((tmp_path / "asked").read_text().splitlines()) == 4
+    assert (tmp_path / "slept").read_text().splitlines() == ["15", "30", "60"]
+    assert "download of uv 0.11.19 failed after 4 attempts" in done.stderr
+    assert not (tmp_path / "installed").exists()
+
+
 def test_an_unsupported_machine_is_refused():
     assert "unsupported machine 'riscv64'" in _refused("wheel_platform_tag riscv64")
 
@@ -328,6 +375,38 @@ def test_the_release_api_url_is_the_releases_own():
     assert _ok(f"release_api_url simpleishard-llc/provisa {_TAG}").strip() == (
         f"https://api.github.com/repos/simpleishard-llc/provisa/releases/tags/{_TAG}"
     )
+
+
+def _list_release_assets(tmp_path: Path, token: str | None) -> subprocess.CompletedProcess[str]:
+    serve_directory(tmp_path / "api", "o/r", _TAG, tmp_path / "assets")
+    export = f"export GITHUB_TOKEN={shlex.quote(token)}\n" if token is not None else ""
+    return _bash(
+        f"export API_DIR={shlex.quote(str(tmp_path / 'api'))} "
+        f"FETCHED={shlex.quote(str(tmp_path / 'fetched'))} "
+        f"ARGS={shlex.quote(str(tmp_path / 'args'))}\n{export}"
+        + CURL_STUB.replace("curl()", "_stub_curl()", 1)
+        + '\ncurl() { printf "%s\\n" "$*" >> "$ARGS"; _stub_curl "$@"; }\n'
+        f"list_release_assets o/r {_TAG}"
+    )
+
+
+def test_the_release_listing_is_authenticated_by_the_token_when_set_and_never_invented(tmp_path):
+    # The packaging dry run's runner has 60 unauthenticated GitHub API requests an hour; the
+    # listing went out without GITHUB_TOKEN while every download request carried it.
+    (tmp_path / "assets").mkdir()
+    for name in _X86_ASSETS:
+        (tmp_path / "assets" / name).write_bytes(b"")
+    done = _list_release_assets(tmp_path, token=None)
+    assert done.returncode == 0, done.stderr
+    assert sorted(done.stdout.split()) == sorted(_X86_ASSETS)
+    assert "Authorization" not in (tmp_path / "args").read_text()
+    (tmp_path / "args").unlink()
+    done = _list_release_assets(tmp_path, token="t0ken")
+    assert done.returncode == 0, done.stderr
+    assert sorted(done.stdout.split()) == sorted(_X86_ASSETS)
+    [call] = (tmp_path / "args").read_text().splitlines()
+    assert "Authorization: Bearer t0ken" in call
+    assert call.endswith(f"https://api.github.com/repos/o/r/releases/tags/{_TAG}")
 
 
 def test_asset_names_match_the_release_workflow():
@@ -388,6 +467,27 @@ def test_the_installed_host_smoke_config_loads_and_runs_on_the_installs_engine(
         "smoke-pg",
     }
     assert ("smoke-pg", "smoke_accounts") in {(t.source_id, t.table_name) for t in config.tables}
+
+
+def test_render_env_file_with_ext_wheels_dir_adds_provisa_duckdb_ext_wheels():
+    """When a 10th arg names the duckdb-ext wheels directory (assets-dir install), provisa.env
+    carries PROVISA_DUCKDB_EXT_WHEELS so the service's pip_download finds the wheel locally
+    without reaching PyPI (packaging dry run; REQ-294)."""
+    text = _ok(
+        "render_env_file /srv/etc /srv/data 9080 6432 pgpw 9100 miniopw 9480 root"
+        " /opt/provisa/duckdb-ext-wheels"
+    )
+    env = dict(
+        line.split("=", 1) for line in text.splitlines() if line and not line.startswith("#")
+    )
+    assert env.get("PROVISA_DUCKDB_EXT_WHEELS") == "/opt/provisa/duckdb-ext-wheels"
+
+
+def test_render_env_file_without_ext_wheels_dir_omits_provisa_duckdb_ext_wheels():
+    """Without the 10th arg (published-release install), provisa.env has no
+    PROVISA_DUCKDB_EXT_WHEELS so pip uses only the configured index (PyPI / Artifactory)."""
+    text = _ok("render_env_file /srv/etc /srv/data 9080 6432 pgpw 9100 miniopw 9480")
+    assert "PROVISA_DUCKDB_EXT_WHEELS" not in text
 
 
 def test_the_env_file_names_the_config_and_leaves_the_engine_to_it():
@@ -735,12 +835,14 @@ def test_postgres_runs_as_the_stack_runs_it_published_on_loopback_only():
 
 
 def test_the_postgres_env_is_the_stacks_database_and_role():
-    env = dict(line.split("=", 1) for line in _lines("render_postgres_env s3cret"))
+    env = dict(line.split("=", 1) for line in _lines("render_postgres_env s3cret s0urce"))
     compose = _core()["postgres"]["environment"]
     assert set(env) == set(compose)
     assert env["POSTGRES_DB"] == compose["POSTGRES_DB"]
     assert env["POSTGRES_USER"] == compose["POSTGRES_USER"]
     assert env["POSTGRES_PASSWORD"] == "s3cret"
+    assert env["PROVISA_SOURCE_PG_PASSWORD"] == "s0urce"
+    assert env["PROVISA_SOURCE_LOGIN_SCHEMAS"] == compose["PROVISA_SOURCE_LOGIN_SCHEMAS"]
 
 
 def test_minio_runs_as_the_stack_runs_it_published_on_loopback_only():
@@ -1063,16 +1165,20 @@ def test_a_published_x86_64_install_pulls_the_releases_zaychik_image(tmp_path):
 
 def test_secrets_are_generated_once_and_kept(tmp_path):
     cfg = shlex.quote(str(tmp_path))
-    show = 'ensure_core_secrets {cfg}\nprintf "%s %s" "$IH_PG_PASSWORD" "$IH_MINIO_PASSWORD"'
+    show = (
+        "ensure_core_secrets {cfg}\n"
+        'printf "%s %s %s" "$IH_PG_PASSWORD" "$IH_SOURCE_PG_PASSWORD" "$IH_MINIO_PASSWORD"'
+    )
     first = _ok(show.format(cfg=cfg)).split()
-    assert len(first) == 2 and all(re.fullmatch(r"[A-Za-z0-9]{40,}", p) for p in first)
-    assert first[0] != first[1]
+    assert len(first) == 3 and all(re.fullmatch(r"[A-Za-z0-9]{40,}", p) for p in first)
+    assert len(set(first)) == 3
     # Re-running the install (an upgrade) keeps them.
     assert _ok(show.format(cfg=cfg)).split() == first
     secrets = tmp_path / "secrets.env"
     assert secrets.stat().st_mode & 0o777 == 0o600
     assert secrets.read_text() == (
-        f"PROVISA_PG_PASSWORD={first[0]}\nPROVISA_MINIO_ROOT_PASSWORD={first[1]}\n"
+        f"PROVISA_PG_PASSWORD={first[0]}\nPROVISA_SOURCE_PG_PASSWORD={first[1]}\n"
+        f"PROVISA_MINIO_ROOT_PASSWORD={first[2]}\n"
     )
 
 

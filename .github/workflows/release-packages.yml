@@ -102,6 +102,22 @@ jobs:
             sbom/provisa-client-sbom.cdx.json
             sbom/provisa-client-cve-report.json
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-client/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: python-client-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run for the dry run's inspection.
       - name: Upload dist
         uses: actions/upload-artifact@v4
@@ -253,6 +269,24 @@ jobs:
           "$PY" -m pip wheel --quiet --no-deps --wheel-dir sdist-check dist/provisa-*.tar.gz
           "$PY" scripts/check-provisa-wheel.py sdist-check/provisa-*.whl --import
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
+      # each file against it before installing; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        env:
+          PY: ${{ steps.python.outputs.python-path }}
+        run: >-
+          "$PY" scripts/ci/stage_local_registries.py record --root dist
+          --sums sha256/SHA256SUMS dist/provisa-*
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-wheel-${{ matrix.label }}-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run: a dry run's only home for it (nothing is attached), and on a release the
       # orchestrator's publish-provisa-pypi uploads it to PyPI from here.
       - name: Upload dist
@@ -294,8 +328,8 @@ jobs:
       # SBOM + vulnerability gate for what actually ships: the root uv.lock (same locked
       # dependency set cve-audit.yml already scans continuously) rather than the build runner's
       # own pip environment, which only has `build`/mkdocs installed, not provisa's own deps.
-      # pip-audit's non-zero exit on any finding fails this job, so this leg, which
-      # publish-provisa-pypi needs — no separate gating job/needs wiring needed.
+      # scripts/ci/pip_audit_gate.py fails this job on any finding it does not accept, so this leg,
+      # which publish-provisa-pypi needs — no separate gating job/needs wiring needed.
       - name: Export locked dependencies
         # pipefail: without it the step's status is grep's, and an export that failed left an
         # empty or partial file for the audit to pass on.
@@ -315,13 +349,16 @@ jobs:
       # PyPI does not carry. -s osv: PyPI's JSON API has no local versions (+cpu), so it skips
       # them; OSV matches them to their release's advisories. The gate fails on any skipped
       # dependency, which pip-audit itself reports with exit 0.
+      # pip-audit's exit status goes to the gate, which tells a finding (1) from a failed audit and
+      # fails on any finding scripts/ci/pip_audit_gate.py's ACCEPTED does not name.
       - name: CVE scan (gates the release)
         run: |
           set -o pipefail
+          status=0
           uvx --python 3.12 pip-audit --timeout 60 -r requirements-audit.txt --no-deps -s osv \
             --extra-index-url https://download.pytorch.org/whl/cpu -f json \
-            | tee sbom/provisa-cve-report.json
-          python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json
+            | tee sbom/provisa-cve-report.json || status=$?
+          python3 scripts/ci/pip_audit_gate.py sbom/provisa-cve-report.json "$status"
 
       # Kept OUT of dist/ (a sibling sbom/ dir): these attestation-adjacent JSON files are not
       # packages -- they attach to the GitHub Release only.
@@ -400,6 +437,22 @@ jobs:
           tag: ${{ inputs.version }}
           files: provisa-notebook/dist/provisa_notebook-*.whl
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The install test checks
+      # each file against it before installing; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python scripts/ci/stage_local_registries.py record --root provisa-notebook/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-notebook-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run for the dry run's inspection.
       - name: Upload dist
         uses: actions/upload-artifact@v4
@@ -447,6 +500,22 @@ jobs:
           if missing:
               print("missing:", missing); sys.exit(1)
           PY
+
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-sdk/python/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: sdk-python-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
 
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
@@ -508,6 +577,22 @@ jobs:
               print("sdist lacks provisa_pyspark/__init__.py"); sys.exit(1)
           PY
 
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root provisa-pyspark/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-pyspark-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
+
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
       - name: Upload dist
@@ -546,6 +631,22 @@ jobs:
 
       - name: Repack the pinned upstream wheel
         run: uv run --frozen python packaging/spacy-model/repack.py packaging/spacy-model/dist/
+
+      # REQ-1989 (amended 2026-12-08): the files' SHA-256, kept beside them as the artifact
+      # <artifact>-sha256, so the directory PyPI gets holds only packages. The PyPI job checks
+      # each file against it before it uploads; a missing file or a changed digest fails.
+      - name: Record the files' SHA-256
+        run: >-
+          python3 scripts/ci/stage_local_registries.py record --root packaging/spacy-model/dist
+          --sums sha256/SHA256SUMS
+
+      - name: Upload the files' SHA-256
+        uses: actions/upload-artifact@v4
+        with:
+          name: provisa-spacy-model-dist-sha256
+          path: sha256/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 1
 
       # Kept in the run: the dry run's check (the upload fails when the file is missing), and on a
       # release the orchestrator's publish-pypi uploads it to PyPI from here.
@@ -674,6 +775,11 @@ jobs:
         with:
           java-version: '21'
           distribution: temurin
+          # ~/.m2/repository restored and saved under the pom's hash: a build that resolved every
+          # plugin afresh got HTTP 429 from Maven Central for maven-failsafe-plugin (packaging
+          # dry run 48420799558). The CycloneDX plugin below resolves into the same repository.
+          cache: maven
+          cache-dependency-path: jdbc-driver/pom.xml
 
       - name: Build shaded JAR
         run: mvn -f jdbc-driver/pom.xml -B package -DskipTests

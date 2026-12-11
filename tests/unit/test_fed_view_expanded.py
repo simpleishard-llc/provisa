@@ -25,9 +25,10 @@ from unittest.mock import patch
 
 import duckdb
 import pytest
+import sqlglot
 
 from provisa.compiler.sql_gen import CompilationContext
-from provisa.compiler.view_expand import expand_view_refs
+from tests.sql_text import expand_view_refs, statement_tree
 from provisa.executor.result import QueryResult
 from provisa.mongodb.pipeline_table import PipelineRead
 from provisa.mv.registry import MVRegistry
@@ -121,11 +122,12 @@ async def _route_expanded(views_read: tuple[int, ...]) -> list[dict]:
         patch("provisa.api_source.engine_cache.cache_location"),
     ):
         await _optimize_and_route(
-            _EXPANDED,
+            sqlglot.parse_one(_EXPANDED, read="postgres"),
             _EXPANDED,
             gov_ctx,
             ctx,
             _state(),
+            governed_tree=sqlglot.parse_one(_EXPANDED, read="postgres"),
             table_ids=(CUSTOMERS, RISK),
             views_read=views_read,
             nf_args={},
@@ -171,11 +173,13 @@ def test_each_view_expanded_is_read_nested_ones_too():
         "postrade.allocations": 23,
         "postrade.trade_match": 24,
     }
-    assert sorted(expanded_views(marked, table_map)) == [21, 22]
+    assert sorted(expanded_views(statement_tree(marked), table_map)) == [21, 22]
 
 
 def test_a_statement_that_expands_no_view_reads_none_through_one():
-    assert expanded_views('SELECT trade_ref FROM "postrade"."allocations"', {}) == ()
+    assert (
+        expanded_views(statement_tree('SELECT trade_ref FROM "postrade"."allocations"'), {}) == ()
+    )
 
 
 async def test_a_governed_read_of_a_stale_view_carries_the_view_it_expanded(monkeypatch):

@@ -35,13 +35,13 @@ from provisa.api.data.materialization import (
     _mat_fetch_rows_from_rest,
     _mat_gql_remote_table,
     _mat_store_rows,
-    _materialize_api_to_engine_cache,
     _normalize_mat_value,
     _promote_joined_from_fills,
 )
 from provisa.api_source.engine_cache import CacheLocation
 from provisa.api_source.models import ApiColumn, ApiColumnType, ParamType
 from provisa.federation.replica_address import ReplicaRoutes
+from tests.sql_text import materialize_api_to_engine_cache as _materialize_api_to_engine_cache
 
 # asyncio_mode = "auto" (pyproject.toml) picks up async defs automatically;
 # no module-level pytest.mark.asyncio needed (and it would warn on sync tests).
@@ -1296,6 +1296,9 @@ class TestMaterializeApiToEngineCache:
             graphql_remote_sources={},
             source_types={"src": "openapi"},
             tables=[{"id": PETS, "source_id": "src", "table_name": "pets", "columns": []}],
+            # A manager-held entry (not is_api) is inlined only where the engine holds it
+            # exactly (REQ-2171): the state carries the federation engine, as the app's does.
+            federation_engine=SimpleNamespace(engine=SimpleNamespace(dialect="duckdb")),
         )
         rewrites, ctes, dropped = await _materialize_api_to_engine_cache(
             "SELECT * FROM pets", state, table_ids=[PETS]

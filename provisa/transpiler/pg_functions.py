@@ -11,10 +11,10 @@
 """PostgreSQL's functions on DuckDB where the arguments, not a name, choose the rewrite (REQ-2167,
 PGWIRE'S CATALOG FUNCTIONS); a rewrite of a name is a row of provisa.transpiler.function_macros.
 
-``before`` reads the PostgreSQL statement, ahead of sqlglot's transpile, for the calls that
+``before_tree`` reads the PostgreSQL statement, ahead of sqlglot's transpile, for the calls that
 transpile drops arguments of or sends to a DuckDB function of the same name and another meaning:
 ``random(min, max)``, ``regexp_matches``, ``substring(text FROM pattern)``, ``btrim`` of a bytea,
-and so on. ``after`` writes, on
+and so on. ``after_in`` writes, on
 the DuckDB statement, what PostgreSQL's parser would not keep (it reads ``->`` as a JSON operator,
 a third REGEXP_EXTRACT argument as a position, and DATE_PART as EXTRACT): those calls cross the transpile as a
 placeholder function."""
@@ -27,16 +27,16 @@ import re
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
-import sqlglot
 import sqlglot.expressions as exp
+from provisa.transpiler.node_names import pg_type_name
 from sqlglot.dialects.postgres import Postgres
 from sqlglot.errors import TokenError
 from sqlglot.tokens import TokenType
 
-from provisa.core.pg_error import raising
-from provisa.transpiler import function_macros, pg_syntax, pg_xml
+from provisa.transpiler import dialects, function_macros, pg_syntax, pg_xml, sqlglot_ext
+from provisa.transpiler.form_templates import decimal, fill, raised
 from provisa.transpiler.pg_forms_types import REFUSED
-from provisa.transpiler.pg_literals import postgres_literals, text_literal
+from provisa.transpiler.pg_literals import postgres_literals_tree, text_literal
 
 _REGEXP_MATCHES = "provisa_regexp_matches"
 _ENCODE_ESCAPE = "provisa_encode_escape"
@@ -97,7 +97,7 @@ _NAMED = re.compile(
     r"|overlay|substring|extract|date_part|decode|encode|pg_size_pretty|current_schemas)\b",
     re.IGNORECASE,
 )
-#: The statements ``typed_calls`` has anything to do in.
+#: The statements ``typed_calls_tree`` has anything to do in.
 _CALLED = re.compile(
     r"\b("
     + "|".join(
@@ -153,17 +153,19 @@ _INFINITE_UNITS = (
 )  # fmt: skip
 
 
-def _date_part(part: str, value: str) -> str:
+def _date_part(part: exp.Expr, value: exp.Expr) -> exp.Expr:
     """date_part of a unit and a value: DuckDB's, which answers NULL of an infinite date or
     timestamp (and of no finite value), guarded with PostgreSQL's answer there (REQ-2236). An
     infinity's text is "infinity" or "-infinity", so its sign is read of it whatever its type."""
-    units = ", ".join(f"'{unit}'" for unit in _INFINITE_UNITS)
-    own = f"{_DATE_PART}({part}, {value})"
-    return (
-        f"CASE WHEN {part} IS NOT NULL AND {value} IS NOT NULL AND {own} IS NULL THEN "
-        f"CASE WHEN LOWER({part}) IN ({units}) THEN CASE WHEN CAST({value} AS TEXT) LIKE '-%' "
+    return fill(
+        "CASE WHEN __part IS NOT NULL AND __value IS NOT NULL AND __own IS NULL THEN "
+        "CASE WHEN LOWER(__part) IN (__units) THEN CASE WHEN CAST(__value AS TEXT) LIKE '-%' "
         "THEN CAST('-Infinity' AS DOUBLE PRECISION) ELSE CAST('Infinity' AS DOUBLE PRECISION) END "
-        f"END ELSE {own} END"
+        "END ELSE __own END",
+        part=part,
+        value=value,
+        own=fill("provisa_date_part(__part, __value)", part=part, value=value),
+        units=[exp.Literal.string(unit) for unit in _INFINITE_UNITS],
     )
 
 
@@ -277,7 +279,7 @@ def _numeric_draw(low: exp.Expr, high: exp.Expr, scale: int) -> exp.Expr:
     steps up to ``high``, both bounds among them, as a numeric of that scale."""
     unit = exp.cast(
         exp.Literal.number(f"0.{'0' * (scale - 1)}1" if scale else "1"),
-        exp.DataType.build(f"DECIMAL(38, {scale})"),
+        decimal(38, scale),
     )
     tens = exp.cast(exp.Literal.number(10**scale), exp.DataType.build("DECIMAL(38, 0)"))
     steps = exp.cast((high.copy() - low.copy()) * tens, exp.DataType.build("BIGINT"))
@@ -285,7 +287,7 @@ def _numeric_draw(low: exp.Expr, high: exp.Expr, scale: int) -> exp.Expr:
         exp.Floor(this=exp.Rand() * (steps + exp.Literal.number(1))),
         exp.DataType.build("DECIMAL(38, 0)"),
     )
-    return exp.cast(low.copy() + step * unit, exp.DataType.build(f"DECIMAL(38, {scale})"))
+    return exp.cast(low.copy() + step * unit, decimal(38, scale))
 
 
 def _random(low: exp.Expr, high: exp.Expr) -> exp.Expr:
@@ -337,39 +339,54 @@ def _random(low: exp.Expr, high: exp.Expr) -> exp.Expr:
     )
 
 
-def _hex_trimmed(value: str, chars: str, leading: bool, trailing: bool) -> str:
+def _hex_trimmed(value: exp.Expr, chars: exp.Expr, leading: bool, trailing: bool) -> exp.Expr:
     """btrim, ltrim or rtrim of a bytea: DuckDB trims only text, so its hex is trimmed, pair by
     pair. Each alternative is two digits and the leading pattern is anchored at the start and the
     trailing one at the (even) end, so a match always falls on a byte."""
-    bytes_ = f"ARRAY_TO_STRING(REGEXP_EXTRACT_ALL(HEX({chars}), '..'), '|')"
-    out = f"HEX({value})"
+    bytes_ = fill("ARRAY_TO_STRING(REGEXP_EXTRACT_ALL(HEX(__chars), '..'), '|')", chars=chars)
+    out = fill("HEX(__value)", value=value)
     if leading:
-        out = f"REGEXP_REPLACE({out}, '^(?:' || {bytes_} || ')*', '')"
+        out = fill("REGEXP_REPLACE(__out, '^(?:' || __bytes || ')*', '')", out=out, bytes=bytes_)
     if trailing:
-        out = f"REGEXP_REPLACE({out}, '(?:' || {bytes_} || ')*$', '')"
-    return f"UNHEX({out})"
+        out = fill("REGEXP_REPLACE(__out, '(?:' || __bytes || ')*$', '')", out=out, bytes=bytes_)
+    return fill("UNHEX(__out)", out=out)
 
 
-def _regex_substring(value: str, pattern: exp.Expr) -> str:
+def _regex_substring(value: exp.Expr, pattern: exp.Expr) -> exp.Expr:
     """substring(string FROM pattern): the first group's text if the pattern has one, else the
     match's; NULL for no match. DuckDB chooses a group by a constant, so a pattern is a literal."""
     if _is_null(pattern):
-        return "CAST(NULL AS TEXT)"
+        return fill("CAST(NULL AS TEXT)")
     literal = text_literal(pattern)
     if literal is None:
         raise NotImplementedError(
             "substring: a pattern that is not a literal is not supported; its group is chosen "
             "where the statement is read"
         )
-    text = literal.sql(dialect="postgres")
     group = 1 if capture_groups(literal.this) else 0
-    return f"CASE WHEN {value} ~ {text} THEN {_REGEXP_GROUP}({value}, {text}, {group}) END"
+    return fill(
+        "CASE WHEN __value ~ __text THEN provisa_regexp_group(__value, __text, __group) END",
+        value=value,
+        text=literal,
+        group=group,
+    )
 
 
-def _decoded(value: str, fmt: exp.Expr, name: str) -> str:
+#: encode's and decode's forms, by the format the statement names.
+_CODED = {
+    ("encode", "hex"): "LOWER(HEX(__v))",
+    ("encode", "base64"): "TO_BASE64(__v)",
+    ("encode", "escape"): "provisa_encode_escape(__v)",
+    ("decode", "hex"): "UNHEX(__v)",
+    ("decode", "base64"): "FROM_BASE64(__v)",
+    ("decode", "escape"): "provisa_decode_escape(__v)",
+}
+
+
+def _decoded(value: exp.Expr, fmt: exp.Expr, name: str) -> exp.Expr:
     """encode(bytea, format) and decode(text, format), by the format the statement names."""
     if _is_null(fmt):
-        return f"CAST(NULL AS {'TEXT' if name == 'encode' else 'BYTEA'})"
+        return fill("CAST(NULL AS TEXT)" if name == "encode" else "CAST(NULL AS BYTEA)")
     literal = text_literal(fmt)
     written = literal.this.lower() if literal is not None else None
     if written is None:
@@ -377,37 +394,30 @@ def _decoded(value: str, fmt: exp.Expr, name: str) -> str:
             f"{name}: a format that is not a literal is not supported; it is chosen where the "
             "statement is read"
         )
-    calls = {
-        ("encode", "hex"): f"LOWER(HEX({value}))",
-        ("encode", "base64"): f"TO_BASE64({value})",
-        ("encode", "escape"): f"{_ENCODE_ESCAPE}({value})",
-        ("decode", "hex"): f"UNHEX({value})",
-        ("decode", "base64"): f"FROM_BASE64({value})",
-        ("decode", "escape"): f"{_DECODE_ESCAPE}({value})",
-    }
-    if (name, written) not in calls:
+    if (name, written) not in _CODED:
         raise NotImplementedError(f"{name}: format {written} is not supported")
-    return calls[(name, written)]
+    return fill(_CODED[(name, written)], v=value)
 
 
 def _rewrite(node: exp.Expr) -> exp.Expr:  # noqa: PLR0911, PLR0912 -- one branch per function
-    def text(arg: exp.Expr) -> str:
-        return arg.transform(_rewrite).sql(dialect="postgres")
+    def text(arg: exp.Expr) -> exp.Expr:
+        return arg.transform(_rewrite)
 
-    written: str | None = None
+    written: exp.Expr | None = None
     if isinstance(node, exp.CurrentSchemas):
         # The search path's schemas (pgwire's catalog: public), not DuckDB's.
         implicit = node.this.unnest()
         while isinstance(implicit, exp.Cast) and implicit.to.is_type(exp.DataType.Type.BOOLEAN):
             implicit = implicit.this.unnest()  # true::boolean says what true does
         if isinstance(implicit, exp.Boolean):
-            written = "ARRAY['pg_catalog', 'public']" if implicit.this else "ARRAY['public']"
+            written = fill("ARRAY['pg_catalog', 'public']" if implicit.this else "ARRAY['public']")
         elif isinstance(implicit, exp.Null):
-            written = "CAST(NULL AS TEXT[])"  # strict: a NULL argument
+            written = fill("CAST(NULL AS TEXT[])")  # strict: a NULL argument
         else:
-            written = (
-                f"CASE WHEN {text(node.this)} THEN ARRAY['pg_catalog', 'public'] "
-                f"WHEN NOT {text(node.this)} THEN ARRAY['public'] END"
+            written = fill(
+                "CASE WHEN __x THEN ARRAY['pg_catalog', 'public'] "
+                "WHEN NOT __x THEN ARRAY['public'] END",
+                x=text(node.this),
             )
     elif isinstance(node, exp.Rand) and node.args.get("lower") is not None:
         return _random(node.this.transform(_rewrite), node.args["lower"].transform(_rewrite))
@@ -426,10 +436,14 @@ def _rewrite(node: exp.Expr) -> exp.Expr:  # noqa: PLR0911, PLR0912 -- one branc
     elif isinstance(node, exp.Overlay) and not _is_bytea(node.this):
         value, placing, start = text(node.this), text(node.expression), text(node.args["from_"])
         length = node.args.get("for_")
-        skip = text(length) if length is not None else f"LENGTH({placing})"
-        written = (
-            f"CAST(SUBSTRING({value}, 1, {start} - 1) || {placing} || "
-            f"SUBSTRING({value}, {start} + {skip}) AS TEXT)"
+        skip = text(length) if length is not None else fill("LENGTH(__p)", p=placing)
+        written = fill(
+            "CAST(SUBSTRING(__value, 1, __start - 1) || __placing || "
+            "SUBSTRING(__value, __start + __skip) AS TEXT)",
+            value=value,
+            placing=placing,
+            start=start,
+            skip=skip,
         )
     elif (
         isinstance(node, exp.Substring)
@@ -442,9 +456,13 @@ def _rewrite(node: exp.Expr) -> exp.Expr:  # noqa: PLR0911, PLR0912 -- one branc
         # DuckDB's second is a whole number: PostgreSQL's keeps its fraction, the second's
         # microseconds over a million, a numeric of scale 6 for EXTRACT and a float8 for
         # date_part (whose part is a text).
-        micros = f"{_DATE_PART}('microseconds', {text(node.expression)})"
-        exact = f"(CAST({micros} AS DECIMAL(20, 0)) * CAST(0.000001 AS DECIMAL(7, 6)))"
-        written = exact if isinstance(node.this, exp.Var) else f"CAST({exact} AS DOUBLE PRECISION)"
+        micros = fill("provisa_date_part('microseconds', __v)", v=text(node.expression))
+        exact = fill("(CAST(__m AS DECIMAL(20, 0)) * CAST(0.000001 AS DECIMAL(7, 6)))", m=micros)
+        written = (
+            exact
+            if isinstance(node.this, exp.Var)
+            else fill("CAST(__e AS DOUBLE PRECISION)", e=exact)
+        )
     elif isinstance(node, exp.Extract) and not isinstance(node.this, exp.Var):
         written = _date_part(text(node.this), text(node.expression))
     elif isinstance(node, exp.Encode) and node.args.get("charset") is not None:
@@ -455,17 +473,17 @@ def _rewrite(node: exp.Expr) -> exp.Expr:  # noqa: PLR0911, PLR0912 -- one branc
         name = node.name.lower()
         args = node.expressions
         if name == "timezone" and len(args) == 1:
-            written = f"TIMEZONE(CURRENT_SETTING('TimeZone'), {text(args[0])})"
+            written = fill("TIMEZONE(CURRENT_SETTING('TimeZone'), __v)", v=text(args[0]))
         elif name == "regexp_matches":
-            written = f"{_REGEXP_MATCHES}({', '.join(text(a) for a in args)})"
+            written = fill("provisa_regexp_matches(__args)", args=[text(a) for a in args])
         elif name == "setseed" and len(args) == 1:
-            seed = text(args[0])
-            written = (
-                f"COALESCE(CAST(SETSEED({seed}) AS TEXT), CASE WHEN {seed} IS NOT NULL THEN '' END)"
+            written = fill(
+                "COALESCE(CAST(SETSEED(__s) AS TEXT), CASE WHEN __s IS NOT NULL THEN '' END)",
+                s=text(args[0]),
             )
         elif name == "pg_size_pretty" and len(args) == 1:
-            written = f"PROVISA_SIZE_PRETTY(CAST({text(args[0])} AS HUGEINT))"
-    return node if written is None else sqlglot.parse_one(written, read="postgres")
+            written = fill("PROVISA_SIZE_PRETTY(CAST(__v AS HUGEINT))", v=text(args[0]))
+    return node if written is None else written
 
 
 def _said_text(node: exp.Expr | None) -> bool:
@@ -507,7 +525,7 @@ def _mixed_signs(step: exp.Expr) -> bool:
 
 
 def _is_kind(node: exp.Expr, *names: str) -> bool:
-    return isinstance(node, exp.Cast) and node.to.sql(dialect="postgres").lower() in names
+    return isinstance(node, exp.Cast) and pg_type_name(node.to, sized=True) in names
 
 
 _UNICODE_ESCAPE = re.compile(r"\\(\\|\+[0-9A-Fa-f]{6}|[0-9A-Fa-f]{4})")
@@ -518,19 +536,22 @@ def _unicode_char(found: re.Match[str]) -> str:
     return "\\" if digits == "\\" else chr(int(digits.removeprefix("+"), 16))
 
 
-def _text_array(node: exp.Expr) -> str:
+def _text_array(node: exp.Expr) -> exp.Expr:
     """A text[] argument: an unknown-type '{a,b}' literal is that array."""
     if not (isinstance(node, exp.Literal) and node.is_string):
-        return _sql(node)
+        return _tree(node)
     elements = [e.strip().strip('"') for e in node.this.strip("{}").split(",") if e.strip()]
-    written = ", ".join(exp.Literal.string(e).sql(dialect="postgres") for e in elements)
-    return f"CAST(ARRAY[{written}] AS TEXT[])"
+    return fill("CAST(ARRAY[__items] AS TEXT[])", items=[exp.Literal.string(e) for e in elements])
 
 
-def _mac_call(name: str, args: list[exp.Expr]) -> str | None:
+def _mac_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:
     if name == "trunc" and len(args) == 1 and _is_kind(args[0], "macaddr", "macaddr8"):
         zeros = "00:00:00" if _is_kind(args[0], "macaddr") else "00:00:00:00:00"
-        return f"CAST(LEFT({_sql(args[0])}, 9) || '{zeros}' AS TEXT)"
+        return fill(
+            "CAST(LEFT(__v, 9) || __zeros AS TEXT)",
+            v=_tree(args[0]),
+            zeros=exp.Literal.string(zeros),
+        )
     return None
 
 
@@ -551,62 +572,68 @@ def _digits(text: str) -> str | None:
     return f"{number:f}"
 
 
-def _numeric_digits(node: exp.Expr) -> str:
+def _numeric_digits(node: exp.Expr) -> exp.Expr:
     """An argument of a numeric row: its digits. A cast to the engine's DECIMAL would keep three of
     a fraction, and could not hold a NaN, an infinity or more than 38 digits, so a numeric of no
     stated size reaches the row uncast: what it reads is its text."""
     if not (isinstance(node, exp.Cast) and _cast_to(node, exp.DataType.Type.DECIMAL)):
-        return _sql(node)
+        return _tree(node)
     if node.to.expressions:
-        return _sql(node)
+        return _tree(node)
     held = node.this.unnest()
     digits = _digits(held.this) if isinstance(held, exp.Literal) else None
     if digits is None:
-        return _sql(node.this)
-    return exp.Literal.string(digits).sql(dialect="postgres")
+        return _tree(node.this)
+    return exp.Literal.string(digits)
 
 
-def _jsonb_digits(node: exp.Expr) -> str:
+def _jsonb_digits(node: exp.Expr) -> exp.Expr:
     """An argument of a jsonb row: a number's digits as jsonb_out writes them, which is how a
     refusal of it quotes it. A string, an object and the like are left as they are."""
     if _cast_to(node, exp.DataType.Type.JSONB) and isinstance(node.this, exp.Literal):
         digits = _digits(node.this.this)
         if digits is not None and digits.lstrip("-")[0].isdigit():
-            return f"CAST({exp.Literal.string(digits).sql(dialect='postgres')} AS JSONB)"
-    return _sql(node)
+            return fill("CAST(__d AS JSONB)", d=exp.Literal.string(digits))
+    return _tree(node)
 
 
 def _sql(node: exp.Expr) -> str:
     return node.transform(_call).sql(dialect="postgres")
 
 
-def _as_text(node: exp.Expr) -> str:
-    return f"CAST({_sql(node)} AS TEXT)"
+def _tree(node: exp.Expr) -> exp.Expr:
+    """A copy of ``node`` with each call in it written as :func:`_call` writes it."""
+    return node.transform(_call)
 
 
-def _type_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 -- one per form
+def _as_text(node: exp.Expr) -> exp.Expr:
+    return fill("CAST(__v AS TEXT)", v=_tree(node))
+
+
+def _type_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:  # noqa: PLR0911 -- one per form
     """A call of a function named for a type, as the cast it is."""
     if name == "char" and len(args) == 1 and _is_text(args[0]):
-        return f'CAST({_first_byte(_sql(args[0]))} AS "char")'
+        return fill('CAST(__b AS "char")', b=_first_byte(_tree(args[0])))
     if name == "char" and len(args) == 1 and _cast_to(args[0], *exp.DataType.INTEGER_TYPES):
-        return _sql(_char_of_integer(args[0]))
+        return _tree(_char_of_integer(args[0]))
     if name == "xid" and len(args) == 1:  # an xid8's low 32 bits
-        return f"CAST(({_sql(args[0])}) % 4294967296 AS xid)"
+        return fill("CAST((__v) % 4294967296 AS xid)", v=_tree(args[0]))
     if name == "age" and len(args) == 1 and _is_kind(args[0], "xid"):
-        return f"PROVISA_XID_AGE({_sql(args[0])})"
+        return fill("PROVISA_XID_AGE(__v)", v=_tree(args[0]))
     if name in ("text", "name") and len(args) == 1 and _character_literal(args[0]):
         return None  # the polyfill grid's character literal row: its text without the padding
     if name in _TYPE_CALLS and len(args) == 1:
-        return f"CAST({_sql(args[0])} AS {_TYPE_CALLS[name]})"
+        to = exp.DataType.build(_TYPE_CALLS[name], dialect="postgres", udt=True)
+        return exp.Cast(this=_tree(args[0]), to=to)
     if name == "numeric" and len(args) == 2:  # noqa: PLR2004 -- value and typmod
         typmod = args[1]
         if _is_null(typmod):
-            return "CAST(NULL AS TEXT)"
+            return fill("CAST(NULL AS TEXT)")
         said = _int_said(typmod)
         if said is not None:
             packed = said - 4
             if packed < 0:  # below the header: no precision, the value as it is (numeric.c)
-                return _sql(exp.Cast(this=args[0].copy(), to=exp.DataType.build("TEXT")))
+                return _tree(exp.Cast(this=args[0].copy(), to=exp.DataType.build("TEXT")))
             precision = packed >> 16 & 0xFFFF
             scale = ((packed & 0x7FF) ^ 1024) - 1024  # numeric.c's NUMERIC_TYPMOD_SCALE: signed
             if scale < 0 and precision - scale > _DECIMAL_DIGITS:
@@ -614,19 +641,19 @@ def _type_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 
                 # value holds: no overflow to check (numeric(2.5, 2147483647) is 0). The halfway
                 # point is a whole number, so the fraction is dropped first without changing which
                 # side of it the value is on.
-                whole = f"CAST(TRUNC({_sql(args[0])}) AS DECIMAL(38, 0))"
-                rounded = f"ROUND({whole}, {scale})"
-                return f"CAST(CAST({rounded} AS DECIMAL(38, 0)) AS TEXT)"
-            sized = f"NUMERIC({packed >> 16}, {packed & 0xFFFF})"
-            return f"CAST(CAST({_sql(args[0])} AS {sized}) AS TEXT)"
+                whole = fill("CAST(TRUNC(__v) AS DECIMAL(38, 0))", v=_tree(args[0]))
+                rounded = fill("ROUND(__w, __s)", w=whole, s=scale)
+                return fill("CAST(CAST(__r AS DECIMAL(38, 0)) AS TEXT)", r=rounded)
+            sized = exp.Cast(this=_tree(args[0]), to=decimal(packed >> 16, packed & 0xFFFF))
+            return fill("CAST(__v AS TEXT)", v=sized)
     if name in _SIZED_CALLS and len(args) == 3:  # noqa: PLR2004 -- value, typmod, explicit
-        return _sized(name, _sql(_held_character(args[0])), *(_sql(arg) for arg in args[1:]))
+        return _sized(name, _tree(_held_character(args[0])), *(_tree(arg) for arg in args[1:]))
     if name == "bit" and len(args) == 3 and _is_null(args[1]):  # noqa: PLR2004
-        return "CAST(NULL AS BIT)"
+        return fill("CAST(NULL AS BIT)")
     if name == "bit" and len(args) == 3 and _cast_to(args[0], exp.DataType.Type.BIT):  # noqa: PLR2004
-        return _sql(_bit_resized(*args))
+        return _tree(_bit_resized(*args))
     if name == "bit" and len(args) == 2:  # noqa: PLR2004 -- an integer, as so many bits
-        return _sql(_integer_bits(args[0], args[1]))
+        return _tree(_integer_bits(args[0], args[1]))
     return None
 
 
@@ -639,25 +666,35 @@ _DECIMAL_DIGITS = 38
 MAX_ALLOC_SIZE = 1073741823
 
 
-def _sized(name: str, value: str, typmod: str, explicit: str) -> str:
+def _sized(name: str, value: exp.Expr, typmod: exp.Expr, explicit: exp.Expr) -> exp.Expr:
     """bpchar or varchar(value, typmod, explicit), both strict: a typmod below the header says no
     length; a varchar is cut to it, a character(n) cut or padded, by palloc(typmod), which raises
     XX000 past MAX_ALLOC_SIZE. The pad is 0 there: an engine folds a constant RPAD whether or not
     its branch is taken."""
-    null = f"WHEN ({typmod}) IS NULL OR ({explicit}) IS NULL THEN NULL"
     # The length without the header. An engine evaluates every branch of a CASE, so INT_MIN - 4
     # would overflow in a branch the < 4 test excludes: the typmod is raised to the header first.
-    # REQ-913: template bpchar length form, holes take the argument SQL
-    length = f"(GREATEST(({typmod}), 4) - 4)"
     if name == "varchar":
-        return f"CASE {null} WHEN ({typmod}) < 4 THEN {value} ELSE LEFT({value}, {length}) END"
-    alloc = raising("XX000", f"'invalid memory alloc request size ' || CAST(({typmod}) AS TEXT)")
-    past = f"({typmod}) > {MAX_ALLOC_SIZE}"
-    pad = f"CASE WHEN {past} THEN 0 ELSE {length} END"
-    return (
-        f"CASE {null} WHEN ({typmod}) < 4 THEN {value} "
-        f"WHEN {past} AND LENGTH({value}) <> {length} THEN {alloc} "
-        f"ELSE RPAD({value}, {pad}, ' ') END"
+        return fill(
+            "CASE WHEN (__t) IS NULL OR (__e) IS NULL THEN NULL WHEN (__t) < 4 THEN __v "
+            "ELSE LEFT(__v, (GREATEST((__t), 4) - 4)) END",
+            t=typmod,
+            e=explicit,
+            v=value,
+        )
+    alloc = raised(
+        "XX000",
+        exp.Literal.string("invalid memory alloc request size "),
+        fill("CAST((__t) AS TEXT)", t=typmod),
+    )
+    return fill(
+        "CASE WHEN (__t) IS NULL OR (__e) IS NULL THEN NULL WHEN (__t) < 4 THEN __v "
+        "WHEN (__t) > __max AND LENGTH(__v) <> (GREATEST((__t), 4) - 4) THEN __alloc "
+        "ELSE RPAD(__v, CASE WHEN (__t) > __max THEN 0 ELSE (GREATEST((__t), 4) - 4) END, ' ') END",
+        alloc=alloc,
+        max=MAX_ALLOC_SIZE,
+        t=typmod,
+        e=explicit,
+        v=value,
     )
 
 
@@ -688,7 +725,7 @@ def _char_of_integer(value: exp.Expr) -> exp.Expr:
     n = value.copy()
     byte = exp.Paren(this=exp.Add(this=n.copy(), expression=_number(256)))
     octal = exp.Anonymous(this="PRINTF", expressions=[exp.Literal.string("\\%03o"), byte])
-    refused = sqlglot.parse_one(raising("22003", "'\"char\" out of range'"), read="postgres")
+    refused = raised("22003", exp.Literal.string('"char" out of range'))
     return exp.Cast(
         this=exp.Case(
             ifs=[
@@ -721,10 +758,7 @@ def _bit_substring(value: exp.Expr, rest: list[exp.Expr]) -> exp.Expr:
         start=rest[0].copy(),
         length=rest[1].copy() if len(rest) > 1 else None,
     )
-    refused = sqlglot.parse_one(
-        raising("0A000", exp.Literal.string(f"substring {REFUSED}").sql(dialect="postgres")),
-        read="postgres",
-    )
+    refused = raised("0A000", exp.Literal.string(f"substring {REFUSED}"))
     return exp.Case(
         ifs=[
             exp.If(this=exp.EQ(this=bits.copy(), expression=exp.Literal.string("")), true=refused)
@@ -781,24 +815,13 @@ def _bit_resized(value: exp.Expr, length: exp.Expr, explicit: exp.Expr) -> exp.E
         exp.GT(this=length.copy(), expression=_number(VARBITMAXLEN)),
         exp.EQ(this=own.copy(), expression=length.copy()),
     )
-    refused = sqlglot.parse_one(
-        raising(
-            "22026",
-            exp.DPipe(
-                this=exp.DPipe(
-                    this=exp.DPipe(
-                        this=exp.DPipe(
-                            this=exp.Literal.string("bit string length "),
-                            expression=exp.Cast(this=own.copy(), to=exp.DataType.build("TEXT")),
-                        ),
-                        expression=exp.Literal.string(" does not match type bit("),
-                    ),
-                    expression=exp.Cast(this=length.copy(), to=exp.DataType.build("TEXT")),
-                ),
-                expression=exp.Literal.string(")"),
-            ).sql(dialect="postgres"),
-        ),
-        read="postgres",
+    refused = raised(
+        "22026",
+        exp.Literal.string("bit string length "),
+        exp.Cast(this=own.copy(), to=exp.DataType.build("TEXT")),
+        exp.Literal.string(" does not match type bit("),
+        exp.Cast(this=length.copy(), to=exp.DataType.build("TEXT")),
+        exp.Literal.string(")"),
     )
     # The padded length is 0 wherever the cast does not resize: an engine folds a constant RPAD
     # whether or not its branch is taken, and RPAD to 2^31 bits takes the machine.
@@ -836,80 +859,109 @@ def _is_null_of(node: exp.Expr) -> exp.Expr:
     return exp.Is(this=node.copy(), expression=exp.Null())
 
 
-def _int2vector(value: exp.Expr) -> str:
+def _int2vector(value: exp.Expr) -> exp.Expr:
     """An int2vector's value: the engine holds a list, and its literal is its numbers."""
     if isinstance(value, exp.Literal):
-        numbers = ", ".join(value.this.split())
-        return f"CAST(ARRAY[{numbers}] AS SMALLINT[])"
-    return f"CAST({_sql(value)} AS SMALLINT[])"
+        numbers = [exp.Literal.number(int(n)) for n in value.this.split()]
+        return fill("CAST(ARRAY[__numbers] AS SMALLINT[])", numbers=numbers)
+    return fill("CAST(__v AS SMALLINT[])", v=_tree(value))
 
 
-def _numeric_call(name: str, args: list[exp.Expr]) -> str | None:
+#: gcd and lcm of a numeric: the UDF that answers each.
+_NUMERIC_UDFS = {"gcd": "PROVISA_NUMERIC_GCD", "lcm": "PROVISA_NUMERIC_LCM"}
+
+
+def _numeric_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:
     if name in ("trim_scale", "min_scale") and len(args) == 1:
-        return f"{name}({_numeric_digits(args[0])})"
+        return exp.func(name, _numeric_digits(args[0]), dialect="postgres")
     if name == "int2vectorsend" and len(args) == 1 and _is_kind(args[0], "int2vector"):
-        return f"int2vectorsend({_int2vector(args[0].this)})"
+        return fill("int2vectorsend(__v)", v=_int2vector(args[0].this))
     if name == "random_normal" and any(isinstance(a, exp.Kwarg) for a in args):
-        return f"random_normal({_by_keyword(('mean', 'stddev'), ('0.0', '1.0'), args)})"
+        given = _by_keyword(("mean", "stddev"), ("0.0", "1.0"), args)
+        return fill("random_normal(__args)", args=given)
     if name in ("gcd", "lcm") and len(args) == 2 and any(map(_is_numeric, args)):  # noqa: PLR2004
-        return f"PROVISA_NUMERIC_{name.upper()}({_as_text(args[0])}, {_as_text(args[1])})"
+        return exp.Anonymous(
+            this=_NUMERIC_UDFS[name], expressions=[_as_text(args[0]), _as_text(args[1])]
+        )
     if name == "factorial" and len(args) == 1:
-        return f"PROVISA_FACTORIAL({_sql(args[0])})"
+        return fill("PROVISA_FACTORIAL(__v)", v=_tree(args[0]))
     if name == "generate_series" and args and any(map(_is_numeric, args)):
-        step = _as_text(args[2]) if len(args) > 2 else "NULL"  # noqa: PLR2004
-        series = f"PROVISA_NUMERIC_SERIES({_as_text(args[0])}, {_as_text(args[1])}, {step})"
+        step = _as_text(args[2]) if len(args) > 2 else exp.null()  # noqa: PLR2004
+        series = fill(
+            "PROVISA_NUMERIC_SERIES(__a, __b, __step)",
+            a=_as_text(args[0]),
+            b=_as_text(args[1]),
+            step=step,
+        )
         if len(args) > 2:  # noqa: PLR2004 -- a step given NULL: strict, no rows, not a step of 1
-            series = f"CASE WHEN {step} IS NULL THEN NULL ELSE {series} END"
-        return f"UNNEST({series})"
+            series = fill(
+                "CASE WHEN __step IS NULL THEN NULL ELSE __series END", step=step, series=series
+            )
+        return fill("UNNEST(__series)", series=series)
     return None
 
 
-def _given_null(args: list[exp.Expr], count: int, called: str) -> str:
+def _given_null(args: list[exp.Expr], count: int, called: exp.Expr) -> exp.Expr:
     """``called``, an optional-last UDF's call, or NULL where the call gives its ``count``th
     argument and it is NULL."""
     if len(args) < count:
         return called
-    return f"CASE WHEN {_sql(args[count - 1])} IS NULL THEN NULL ELSE {called} END"
+    return fill(
+        "CASE WHEN __v IS NULL THEN NULL ELSE __called END",
+        v=_tree(args[count - 1]),
+        called=called,
+    )
 
 
-def _bytea_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 -- one per function
+#: get_bit and set_bit of a bytea: the UDF that answers each.
+_BIT_UDFS = {"get_bit": "PROVISA_GET_BIT", "set_bit": "PROVISA_SET_BIT"}
+
+
+def _bytea_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:  # noqa: PLR0911 -- one per function
     if not args or not _is_bytea(args[0]):
         return None
-    written = [_sql(a) for a in args]
+    written = [_tree(a) for a in args]
     if name == "bit_count":
-        return f"PROVISA_BIT_COUNT({written[0]})"
-    if name in ("get_bit", "set_bit"):
-        return f"PROVISA_{name.upper()}({', '.join(written)})"
+        return fill("PROVISA_BIT_COUNT(__0)", written[0])
+    if name in _BIT_UDFS:
+        return exp.Anonymous(this=_BIT_UDFS[name], expressions=written)
     # The UDF reads a NULL last argument as none given: a length given NULL is strict's NULL.
     if name in ("substr", "substring"):
-        length = written[2] if len(args) > 2 else "NULL"  # noqa: PLR2004
-        return _given_null(args, 3, f"PROVISA_BYTEA_SUBSTR({written[0]}, {written[1]}, {length})")
+        length = written[2] if len(args) > 2 else exp.null()  # noqa: PLR2004
+        called = fill("PROVISA_BYTEA_SUBSTR(__0, __1, __2)", written[0], written[1], length)
+        return _given_null(args, 3, called)
     if name == "overlay":
-        length = written[3] if len(args) > 3 else "NULL"  # noqa: PLR2004
-        called = f"PROVISA_BYTEA_OVERLAY({written[0]}, {written[1]}, {written[2]}, {length})"
+        length = written[3] if len(args) > 3 else exp.null()  # noqa: PLR2004
+        called = fill("PROVISA_BYTEA_OVERLAY(__0, __1, __2, __3)", *written[:3], length)
         return _given_null(args, 4, called)
     if name == "length" and len(args) == 2:  # noqa: PLR2004 -- a bytea and its encoding
-        return f"PROVISA_ENCODED_LENGTH({written[0]}, {written[1]})"
+        return fill("PROVISA_ENCODED_LENGTH(__0, __1)", *written)
     if name == "string_agg" and len(args) == 2:  # noqa: PLR2004
-        return f"UNHEX(STRING_AGG(HEX({written[0]}), HEX({written[1]})))"
+        return fill("UNHEX(STRING_AGG(HEX(__0), HEX(__1)))", *written)
     if name in ("position", "strpos") and len(args) == 2 and _is_bytea(args[1]):  # noqa: PLR2004
         # DuckDB's strpos takes no BLOB.
         found = exp.Anonymous(
             this="PROVISA_BYTEA_POSITION", expressions=[args[0].copy(), args[1].copy()]
         )
-        return _sql(found)
+        return _tree(found)
     return None
 
 
-def _first_byte(text: str) -> str:
+def _first_byte(text: exp.Expr) -> exp.Expr:
     """ "char" of a text: its first byte (charin), which charout writes as \\ooo past 0x7F."""
-    point = f"ASCII(LEFT({text}, 1))"
-    byte = (
-        f"CASE WHEN {point} < 2048 THEN 192 | ({point} >> 6) "
-        f"WHEN {point} < 65536 THEN 224 | ({point} >> 12) ELSE 240 | ({point} >> 18) END"
+    return fill(
+        "CASE WHEN ASCII(LEFT(__t, 1)) < 128 THEN LEFT(__t, 1) ELSE '\\' || "
+        "CAST(((CASE WHEN ASCII(LEFT(__t, 1)) < 2048 THEN 192 | (ASCII(LEFT(__t, 1)) >> 6) "
+        "WHEN ASCII(LEFT(__t, 1)) < 65536 THEN 224 | (ASCII(LEFT(__t, 1)) >> 12) "
+        "ELSE 240 | (ASCII(LEFT(__t, 1)) >> 18) END) >> 6) & 7 AS TEXT) || "
+        "CAST(((CASE WHEN ASCII(LEFT(__t, 1)) < 2048 THEN 192 | (ASCII(LEFT(__t, 1)) >> 6) "
+        "WHEN ASCII(LEFT(__t, 1)) < 65536 THEN 224 | (ASCII(LEFT(__t, 1)) >> 12) "
+        "ELSE 240 | (ASCII(LEFT(__t, 1)) >> 18) END) >> 3) & 7 AS TEXT) || "
+        "CAST(((CASE WHEN ASCII(LEFT(__t, 1)) < 2048 THEN 192 | (ASCII(LEFT(__t, 1)) >> 6) "
+        "WHEN ASCII(LEFT(__t, 1)) < 65536 THEN 224 | (ASCII(LEFT(__t, 1)) >> 12) "
+        "ELSE 240 | (ASCII(LEFT(__t, 1)) >> 18) END) >> 0) & 7 AS TEXT) END",
+        t=text,
     )
-    octal = " || ".join(f"CAST((({byte}) >> {shift}) & 7 AS TEXT)" for shift in (6, 3, 0))
-    return f"CASE WHEN {point} < 128 THEN LEFT({text}, 1) ELSE '\\' || {octal} END"
 
 
 #: An array element type a statement says -> the kind provisa.federation.duckdb_pg_format writes
@@ -960,26 +1012,30 @@ def _array_kind(node: exp.Expr) -> str | None:
     return kind
 
 
-def _value_text(node: exp.Expr) -> str:
+def _value_text(node: exp.Expr) -> exp.Expr:
     """A format value as its type's output function writes it, which format reads of each value
     (a boolean is t, not the true of its cast to text): the output rows' forms of a boolean, a
     bytea and a character(n), provisa_interval_out of an interval and provisa_array_out of an
     array. A cast to text of any other is its output function's text."""
     if _is_boolean(node):
-        return f"pg_catalog.boolout({_sql(node)})"
+        return fill("pg_catalog.boolout(__v)", v=_tree(node))
     if _is_bytea(node):
-        return f"pg_catalog.byteaout({_sql(node)})"
+        return fill("pg_catalog.byteaout(__v)", v=_tree(node))
     if _cast_to(node, exp.DataType.Type.CHAR):
-        return f"pg_catalog.bpcharout({_sql(node)})"
+        return fill("pg_catalog.bpcharout(__v)", v=_tree(node))
     if _cast_to(node, exp.DataType.Type.INTERVAL):
-        return f"PROVISA_INTERVAL_OUT({_as_text(node)})"
+        return fill("PROVISA_INTERVAL_OUT(__v)", v=_as_text(node))
     kind = _array_kind(node)
     if kind is not None:
-        return f"PROVISA_ARRAY_OUT(CAST({_sql(node)} AS TEXT[]), '{kind}')"
+        return fill(
+            "PROVISA_ARRAY_OUT(CAST(__v AS TEXT[]), __kind)",
+            v=_tree(node),
+            kind=exp.Literal.string(kind),
+        )
     return _as_text(node)
 
 
-def _format_call(args: list[exp.Expr]) -> str:
+def _format_call(args: list[exp.Expr]) -> exp.Expr:
     """format of a template and its values (varlena.c's text_format), which DuckDB's format of
     the name reads as fmt's {}: each value as its output function writes it, a VARIADIC array's
     elements as theirs."""
@@ -987,70 +1043,83 @@ def _format_call(args: list[exp.Expr]) -> str:
     if len(rest) == 1 and isinstance(rest[0], exp.Variadic):
         array = rest[0].this
         kind = _array_kind(array)
-        values = f"CAST({_sql(array)} AS TEXT[])"
+        values = fill("CAST(__v AS TEXT[])", v=_tree(array))
         if kind is not None:
-            values = f"PROVISA_ELEMENTS_OUT({values}, '{kind}')"
+            values = fill(
+                "PROVISA_ELEMENTS_OUT(__v, __kind)", v=values, kind=exp.Literal.string(kind)
+            )
     else:
-        values = f"CAST([{', '.join(_value_text(a) for a in rest)}] AS TEXT[])"
-    return f"PROVISA_FORMAT({_as_text(args[0])}, {values})"
+        values = fill("CAST([__items] AS TEXT[])", items=[_value_text(a) for a in rest])
+    return fill("PROVISA_FORMAT(__t, __values)", t=_as_text(args[0]), values=values)
 
 
-def _bit_call(name: str, args: list[exp.Expr]) -> str | None:
+def _bit_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:
     if not args or not _cast_to(args[0], exp.DataType.Type.BIT):
         return None
     if name in ("substr", "substring"):
-        return _sql(_bit_substring(args[0], args[1:]))
+        return _tree(_bit_substring(args[0], args[1:]))
     if name in ("position", "strpos") and len(args) == 2:  # noqa: PLR2004
-        return f"STRPOS({_as_text(args[0])}, {_as_text(args[1])})"
+        return fill("STRPOS(__0, __1)", _as_text(args[0]), _as_text(args[1]))
     if name == "overlay":
-        value, placing, start = _as_text(args[0]), _as_text(args[1]), _sql(args[2])
-        skip = _sql(args[3]) if len(args) > 3 else f"LENGTH({placing})"  # noqa: PLR2004
-        return (
-            f"CAST(SUBSTRING({value}, 1, {start} - 1) || {placing} || "
-            f"SUBSTRING({value}, {start} + {skip}) AS BIT)"
+        value, placing, start = _as_text(args[0]), _as_text(args[1]), _tree(args[2])
+        skip = _tree(args[3]) if len(args) > 3 else fill("LENGTH(__p)", p=placing)  # noqa: PLR2004
+        return fill(
+            "CAST(SUBSTRING(__value, 1, __start - 1) || __placing || "
+            "SUBSTRING(__value, __start + __skip) AS BIT)",
+            value=value,
+            placing=placing,
+            start=start,
+            skip=skip,
         )
     return None
 
 
-def _by_keyword(names: tuple[str, ...], defaults: tuple[str, ...], args: list[exp.Expr]) -> str:
+def _by_keyword(
+    names: tuple[str, ...], defaults: tuple[str, ...], args: list[exp.Expr]
+) -> list[exp.Expr]:
     """A call's arguments in the order of its parameters: by position, then named as ``=>`` names
-    them, with each default for one not given."""
-    given = dict(zip(names, defaults))
+    them, with each default (a number's digits) for one not given."""
+    given: dict[str, exp.Expr] = {n: exp.Literal.number(d) for n, d in zip(names, defaults)}
     for position, arg in enumerate(args):
         if isinstance(arg, exp.Kwarg):
-            given[arg.this.name.lower()] = _sql(arg.expression)
+            given[arg.this.name.lower()] = _tree(arg.expression)
         else:
-            given[names[position]] = _sql(arg)
-    return ", ".join(given.values())
+            given[names[position]] = _tree(arg)
+    return list(given.values())
 
 
-def _ended_at(start: str, end: exp.Expr) -> str:
+def _ended_at(start: exp.Expr, end: exp.Expr) -> exp.Expr:
     """An end of an overlaps period; pg_proc writes an interval's overload as start + interval."""
     is_interval = isinstance(end, exp.Interval) or _cast_to(end, exp.DataType.Type.INTERVAL)
-    return f"{start} + {_sql(end)}" if is_interval else _sql(end)
+    return fill("__s + __e", s=start, e=_tree(end)) if is_interval else _tree(end)
 
 
-def _time_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 -- one per form
+def _time_call(name: str, args: list[exp.Expr]) -> exp.Expr | None:  # noqa: PLR0911 -- one per form
     interval = exp.DataType.Type.INTERVAL
     if name == "make_interval":
-        return f"make_interval_fields({_by_keyword(_MAKE_INTERVAL, _NO_INTERVAL, args)})"
-    written = [_sql(a) for a in args]
+        given = _by_keyword(_MAKE_INTERVAL, _NO_INTERVAL, args)
+        return fill("make_interval_fields(__args)", args=given)
+    written = [_tree(a) for a in args]
     if name == "time" and len(args) == 1:  # a value whose type the statement does not say
-        return f"CAST({written[0]} AS TIME)"
+        return fill("CAST(__0 AS TIME)", *written)
     if name == "time" and len(args) == 2:  # noqa: PLR2004
-        return f"time_scale({written[0]}, {written[1]})"
+        return fill("time_scale(__0, __1)", *written)
     if name == "interval" and len(args) == 1:  # pg_proc's other overload takes a typmod
-        return f"time_interval({written[0]})"
+        return fill("time_interval(__0)", *written)
     if name == "interval" and len(args) == 2:  # noqa: PLR2004
-        return f"interval_scale({written[0]}, {written[1]})"
+        return fill("interval_scale(__0, __1)", *written)
     if name == "timestamp" and len(args) == 2:  # noqa: PLR2004
-        row = "datetime_pl" if _cast_to(args[1], exp.DataType.Type.TIME) else "timestamp_scale"
-        return f"{row}({written[0]}, {written[1]})"
+        if _cast_to(args[1], exp.DataType.Type.TIME):
+            return fill("datetime_pl(__0, __1)", *written)
+        return fill("timestamp_scale(__0, __1)", *written)
     if name == "overlaps" and len(args) == 4:  # noqa: PLR2004
         first, second = written[0], written[2]
-        return (
-            f"overlaps_timestamp({first}, {_ended_at(first, args[1])}, "
-            f"{second}, {_ended_at(second, args[3])})"
+        return fill(
+            "overlaps_timestamp(__0, __1, __2, __3)",
+            first,
+            _ended_at(first, args[1]),
+            second,
+            _ended_at(second, args[3]),
         )
     if (
         name == "isfinite"
@@ -1058,26 +1127,25 @@ def _time_call(name: str, args: list[exp.Expr]) -> str | None:  # noqa: PLR0911 
         and _cast_to(args[0], interval)
         and args[0].this.name.lower().lstrip("+-") == "infinity"
     ):
-        return "FALSE"  # DuckDB has no infinite interval to hold it in
+        return exp.false()  # DuckDB has no infinite interval to hold it in
     if name == "isfinite" and len(args) == 1 and _cast_to(args[0], interval):
         # DuckDB's intervals are finite.
-        return f"CASE WHEN {written[0]} IS NOT NULL THEN TRUE END"
+        return fill("CASE WHEN __0 IS NOT NULL THEN TRUE END", *written)
     if name == "date_add" and len(args) == 2:  # noqa: PLR2004
-        return f"CAST({written[0]} AS TIMESTAMPTZ) + {written[1]}"
+        return fill("CAST(__0 AS TIMESTAMPTZ) + __1", *written)
     if name == "date_add" and len(args) == 3 and isinstance(args[2], exp.Var):  # noqa: PLR2004
-        zone = exp.Literal.string(args[2].name).sql(dialect="postgres")  # sqlglot's unit: a zone
-        return f"TIMEZONE({zone}, TIMEZONE({zone}, {written[0]}) + {written[1]})"
+        zone = exp.Literal.string(args[2].name)  # sqlglot's unit: a zone
+        return fill("TIMEZONE(__z, TIMEZONE(__z, __0) + __1)", *written[:2], z=zone)
     if name == "date_add" and len(args) == 3 and _is_text(args[2]):  # noqa: PLR2004 -- a zone
-        zone = written[2]
-        return f"TIMEZONE({zone}, TIMEZONE({zone}, {written[0]}) + {written[1]})"
+        return fill("TIMEZONE(__z, TIMEZONE(__z, __0) + __1)", *written[:2], z=written[2])
     if name == "timezone" and len(args) == 2 and _cast_to(args[0], interval):  # noqa: PLR2004
         kinds = exp.DataType.Type
         if _cast_to(args[1], kinds.TIMESTAMPTZ):
-            return f"(TIMEZONE('UTC', {written[1]}) + {written[0]})"
+            return fill("(TIMEZONE('UTC', __1) + __0)", *written)
         if _cast_to(args[1], kinds.TIMETZ):
             # timetz_izone: a timetz stays a timetz, moved to the zone the interval names
-            return f"TIMEZONE({written[0]}, {written[1]})"
-        return f"(CAST({written[1]} - {written[0]} AS TIMESTAMP) AT TIME ZONE 'UTC')"
+            return fill("TIMEZONE(__0, __1)", *written)
+        return fill("(CAST(__1 - __0 AS TIMESTAMP) AT TIME ZONE 'UTC')", *written)
     if name == "sum" and len(args) == 1 and _is_interval(args[0]):
         return _interval_sum(written[0])
     return None
@@ -1088,23 +1156,32 @@ _INT32 = (-2147483648, 2147483647)
 _INT64 = (-9223372036854775808, 9223372036854775807)
 
 
-def _interval_sum(value: str) -> str:
+def _interval_sum(value: exp.Expr) -> exp.Expr:
     """sum of an interval on DuckDB, field by field as interval_accum adds (a day does not become
     24 hours); a sum past a field's range raises finite_interval_pl's 22008, as PostgreSQL does."""
-    months = f"SUM(EXTRACT(YEAR FROM {value}) * 12 + EXTRACT(MONTH FROM {value}))"
-    days = f"SUM(EXTRACT(DAY FROM {value}))"
-    micros = (
-        f"SUM(EXTRACT(HOUR FROM {value}) * 3600000000 + EXTRACT(MINUTE FROM {value}) * 60000000 "
-        f"+ EXTRACT(MICROSECOND FROM {value}))"
+    months = fill("SUM(EXTRACT(YEAR FROM __v) * 12 + EXTRACT(MONTH FROM __v))", v=value)
+    days = fill("SUM(EXTRACT(DAY FROM __v))", v=value)
+    micros = fill(
+        "SUM(EXTRACT(HOUR FROM __v) * 3600000000 + EXTRACT(MINUTE FROM __v) * 60000000 "
+        "+ EXTRACT(MICROSECOND FROM __v))",
+        v=value,
     )
-    past = " OR ".join(
-        f"NOT {total} BETWEEN {low} AND {high}"
+    tests = [
+        fill("NOT __total BETWEEN __low AND __high", total=total, low=low, high=high)
         for total, (low, high) in ((months, _INT32), (days, _INT32), (micros, _INT64))
-    )
-    return (
-        f"CASE WHEN {past} THEN {raising('22008', "'interval out of range'")} "
-        f"ELSE TO_MONTHS(CAST({months} AS INT)) + TO_DAYS(CAST({days} AS INT)) + "
-        f"TO_MICROSECONDS(CAST({micros} AS BIGINT)) END"
+    ]
+    past = tests[0]
+    for test in tests[1:]:
+        past = exp.Or(this=past, expression=test)
+    return fill(
+        "CASE WHEN __past THEN __refused "
+        "ELSE TO_MONTHS(CAST(__months AS INT)) + TO_DAYS(CAST(__days AS INT)) + "
+        "TO_MICROSECONDS(CAST(__micros AS BIGINT)) END",
+        past=past,
+        refused=raised("22008", exp.Literal.string("interval out of range")),
+        months=months,
+        days=days,
+        micros=micros,
     )
 
 
@@ -1185,7 +1262,7 @@ def _call(node: exp.Expr) -> exp.Expr:
     if isinstance(node, exp.BitString):
         # A bit string's digits: sqlglot writes it for DuckDB as an integer, of another length.
         return exp.Cast(this=exp.Literal.string(node.this), to=exp.DataType.build("BIT"))
-    xml = pg_xml.rewritten(node, _sql)
+    xml = pg_xml.rewritten(node, _tree)
     if xml is not None:
         return xml
     named = _named(node)
@@ -1207,14 +1284,17 @@ def _call(node: exp.Expr) -> exp.Expr:
         said = _type_said(args[0])
         return node if said is None else exp.Literal.string(said)
     if name == "pg_get_object_address" and len(args) == 3:  # noqa: PLR2004
-        written = f"pg_get_object_address({_sql(args[0])}, {_text_array(args[1])}, {_text_array(args[2])})"
-        return sqlglot.parse_one(written, read="postgres")
+        return fill(
+            "pg_get_object_address(__0, __1, __2)",
+            _tree(args[0]),
+            _text_array(args[1]),
+            _text_array(args[2]),
+        )
     chosen = function_macros.overload(name, args)
     if chosen != name:  # REQ-2171: by the type the statement says, while the cast is there to read
-        spell = _sql if chosen in _OF_A_DECIMAL else _SPELLED.get(chosen.split("_")[0], _sql)
-        written = f"{chosen}({', '.join(spell(a) for a in args)})"
-        return sqlglot.parse_one(written, read="postgres")
-    written = (
+        spell = _tree if chosen in _OF_A_DECIMAL else _SPELLED.get(chosen.split("_")[0], _tree)
+        return exp.func(chosen, *(spell(a) for a in args), dialect="postgres")
+    form: exp.Expr | None = (
         _type_call(name, args)
         or _numeric_call(name, args)
         or _bytea_call(name, args)
@@ -1222,43 +1302,44 @@ def _call(node: exp.Expr) -> exp.Expr:
         or _time_call(name, args)
         or _mac_call(name, args)
     )
-    if (
-        written is None
-        and name == "position"
-        and isinstance(node, exp.Anonymous)
-        and len(args) == 2
-    ):  # noqa: PLR2004
+    if form is None and name == "position" and isinstance(node, exp.Anonymous) and len(args) == 2:  # noqa: PLR2004
         # pg_catalog.position(a, b) is textpos(a, b): b found in a. sqlglot reads a call of
         # position as SQL's POSITION(b, a), its substring first.
-        written = f"STRPOS({_sql(args[0])}, {_sql(args[1])})"
-    if written is None and name == "format" and args:
-        written = _format_call(args)
-    if written is None and name == "convert" and len(args) == 3:  # noqa: PLR2004
-        written = f"pg_convert({', '.join(_sql(a) for a in args)})"
-    if written is None and name == "json_object" and len(args) in (1, 2):
-        written = f"pg_json_object({', '.join(_sql(a) for a in args)})"
-    if written is None and name in ("like", "notlike") and len(args) == 2:  # noqa: PLR2004
+        form = fill("STRPOS(__0, __1)", _tree(args[0]), _tree(args[1]))
+    if form is None and name == "format" and args:
+        form = _format_call(args)
+    trees = [_tree(a) for a in args]
+    if form is None and name == "convert" and len(args) == 3:  # noqa: PLR2004
+        form = fill("pg_convert(__args)", args=trees)
+    if form is None and name == "json_object" and len(args) in (1, 2):
+        form = fill("pg_json_object(__args)", args=trees)
+    if form is None and name in ("like", "notlike") and len(args) == 2:  # noqa: PLR2004
         # Not sqlglot's LIKE function, whose arguments are SQLite's way round.
-        value, pattern = _sql(args[0]), _sql(args[1])
-        written = (
-            f"{'NOT ' if name == 'notlike' else ''}PROVISA_BYTEA_LIKE({value}, {pattern})"
-            if _is_bytea(args[0])
-            else f"{value} {'NOT ' if name == 'notlike' else ''}LIKE {pattern} ESCAPE '\\'"
-        )
-    if written is None and name == "like_escape" and args and _is_bytea(args[0]):
-        written = f"PROVISA_BYTEA_LIKE_ESCAPE({', '.join(_sql(a) for a in args)})"
-    if written is None and (name, len(args)) in _UDF_CALLS:
-        written = f"{_UDF_CALLS[(name, len(args))]}({', '.join(_sql(a) for a in args)})"
-    if written is None and name == "regexp_split_to_table" and len(args) == 3:  # noqa: PLR2004
-        written = f"UNNEST(PROVISA_REGEXP_SPLIT_TABLE({', '.join(_sql(a) for a in args)}))"
-    if written is None and name == "substring" and len(args) == 3 and _is_text(args[1]):  # noqa: PLR2004
+        like = _LIKE_FORMS[(name, _is_bytea(args[0]))]
+        form = fill(like, value=trees[0], pattern=trees[1])
+    if form is None and name == "like_escape" and args and _is_bytea(args[0]):
+        form = fill("PROVISA_BYTEA_LIKE_ESCAPE(__args)", args=trees)
+    if form is None and (name, len(args)) in _UDF_CALLS:
+        form = exp.Anonymous(this=_UDF_CALLS[(name, len(args))], expressions=trees)
+    if form is None and name == "regexp_split_to_table" and len(args) == 3:  # noqa: PLR2004
+        form = fill("UNNEST(PROVISA_REGEXP_SPLIT_TABLE(__args))", args=trees)
+    if form is None and name == "substring" and len(args) == 3 and _is_text(args[1]):  # noqa: PLR2004
         # substring(string SIMILAR pattern ESCAPE escape).
-        written = (
-            "REGEXP_REPLACE(CAST(NULL AS TEXT), '', '') "
+        form = (
+            fill("REGEXP_REPLACE(CAST(NULL AS TEXT), '', '')")
             if any(map(_is_null, args))
-            else f"PROVISA_SIMILAR_SUBSTRING({', '.join(_sql(a) for a in args)})"
+            else fill("PROVISA_SIMILAR_SUBSTRING(__args)", args=trees)
         )
-    return node if written is None else sqlglot.parse_one(written, read="postgres")
+    return node if form is None else form
+
+
+#: like(value, pattern) and notlike, by whether the value is a bytea.
+_LIKE_FORMS = {
+    ("like", True): "PROVISA_BYTEA_LIKE(__value, __pattern)",
+    ("notlike", True): "NOT PROVISA_BYTEA_LIKE(__value, __pattern)",
+    ("like", False): "__value LIKE __pattern ESCAPE '\\'",
+    ("notlike", False): "__value NOT LIKE __pattern ESCAPE '\\'",
+}
 
 
 #: What sqlglot's parser reads as syntax of its own (pg_syntax): PostgreSQL's calls of the name.
@@ -1273,14 +1354,16 @@ _TO_HEX = re.compile(r"\"?\bto_hex\"?\s*\(", re.IGNORECASE)
 _SPECIAL_LITERAL = re.compile(r"\bB'[01]*'|\bU&'", re.IGNORECASE)
 
 
-class _HexKept(Postgres):
+class _HexKept(dialects.Postgres):
     """PostgreSQL, with to_hex read as the call it is (not sqlglot's HEX of any value)."""
 
-    class Parser(Postgres.Parser):
-        FUNCTIONS = {
-            **Postgres.Parser.FUNCTIONS,
-            "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
-        }
+    Parser = sqlglot_ext.HexKeptParser
+
+
+sqlglot_ext.HexKeptParser.FUNCTIONS = {
+    **Postgres.Parser.FUNCTIONS,
+    "TO_HEX": lambda args: exp.Anonymous(this="to_hex", expressions=args),
+}
 
 
 #: PostgreSQL's calls sqlglot reads as syntax of its own, and the form DuckDB's engine has of each.
@@ -1288,15 +1371,16 @@ _FORMS = {"convert": "pg_convert", "json_object": "pg_json_object", "to_hex": "p
 
 
 def _held_anywhere(pg_sql: str) -> bool:
-    """Whether :func:`readable` may have anything to write in ``pg_sql``: a call of convert or
+    """Whether :func:`readable_tree` may have anything to write in ``pg_sql``: a call of convert or
     to_hex, a bit varying, or a json_object call pg_syntax reads as PostgreSQL's. json_object of
     keys and values is sqlglot's syntax, which readable leaves: the statement's tokens are read for
     a call of an array, not its tree (the parse is the cost)."""
+    # REQ-913: walk-test, read-only tests that only decide whether readable walks the tree
     if any(p.search(pg_sql) for p in (_CONVERT, _BIT_VARYING, _TO_HEX)):
         return True
-    if _JSON_OBJECT.search(pg_sql) is None:
+    if _JSON_OBJECT.search(pg_sql) is None:  # REQ-913: walk-test, decides only the walk
         return False
-    if _HELD_NAMED.search(pg_sql) is not None:
+    if _HELD_NAMED.search(pg_sql) is not None:  # REQ-913: walk-test, decides only the walk
         return True  # a name readable writes again, however written (quoted, qualified)
     try:
         tokens = _HexKept().tokenize(pg_sql)
@@ -1315,12 +1399,19 @@ def _held_anywhere(pg_sql: str) -> bool:
     return False
 
 
-def readable(pg_sql: str) -> str:
-    """``pg_sql`` with a call of a function sqlglot reads as syntax its plain call of the form the
-    engine has (pg_syntax reads each as PostgreSQL's call): a statement with none is left as it
-    is. ``bit varying`` is the bit string the engine holds it as."""
-    if not _held_anywhere(pg_sql):
-        return pg_sql
+def readable_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, read with to_hex a call) with each call sqlglot reads as syntax
+    its plain call of the form the engine has (pg_syntax reads each as PostgreSQL's call), in place.
+    ``bit varying`` is the bit string the engine holds it as."""
+    if not _held_anywhere(said):  # REQ-913: walk-test, decides only the walk
+        return tree
+    tree, _differs, converted = _readable(tree)
+    return postgres_literals_tree(tree) if converted else tree
+
+
+def _readable(tree: exp.Expr) -> tuple[exp.Expr, bool, bool]:
+    """``tree`` as :func:`readable_tree` writes it, in place; whether it differs, and whether a
+    call of convert was written."""
     converted = False
     differs = False
 
@@ -1341,63 +1432,41 @@ def readable(pg_sql: str) -> str:
         differs = differs or out is not node
         return out
 
-    written = sqlglot.parse_one(pg_sql, read=_HexKept).transform(_watched, copy=False)
-    if not differs:
-        return pg_sql
-    rendered = written.sql(dialect="postgres", copy=False)
-    return postgres_literals(rendered) if converted else rendered
+    return tree.transform(_watched, copy=False), differs, converted
 
 
-def typed_calls(pg_sql: str) -> str:
-    """``pg_sql`` with each call of an overload DuckDB's function does not take rewritten."""
-    pg_sql = readable(pg_sql)
-    if (
-        _CALLED.search(pg_sql) is None
-        and _SPECIAL_LITERAL.search(pg_sql) is None
-        and pg_xml.MENTIONED.search(pg_sql) is None
-    ):
-        return pg_sql
-    rewritten = False
-
-    def _watched(node: exp.Expr) -> exp.Expr:
-        nonlocal rewritten
-        out = _call(node)
-        rewritten = rewritten or out is not node
-        return out
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres").transform(_watched, copy=False)
-    if not rewritten:
-        return pg_sql
-    # A root the rewrite lifted out of its parent keeps its copy: the generator reads a root's parent.
-    return tree.sql(dialect="postgres", copy=tree.parent is not None)
+def _calls_mentioned(said: str) -> bool:
+    """Whether :func:`typed_calls_tree` may have a call to write in ``said``."""
+    return (
+        _CALLED.search(said) is not None
+        or _SPECIAL_LITERAL.search(said) is not None
+        or pg_xml.MENTIONED.search(said) is not None
+    )
 
 
-def before(pg_sql: str) -> str:
-    """``pg_sql`` with each call DuckDB's own function of the name does not carry rewritten."""
-    pg_sql = typed_calls(pg_sql)
-    if _NAMED.search(pg_sql) is None:
-        return pg_sql
-    rewritten = False
-
-    def _watched(node: exp.Expr) -> exp.Expr:
-        nonlocal rewritten
-        out = _rewrite(node)
-        rewritten = rewritten or out is not node
-        return out
-
-    tree = sqlglot.parse_one(pg_sql, read="postgres").transform(_watched, copy=False)
-    if not rewritten:
-        return pg_sql
-    return tree.sql(dialect="postgres", copy=tree.parent is not None)
+def typed_calls_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, after :func:`readable_tree`) with each call of an overload
+    DuckDB's function does not take rewritten, in place."""
+    if not _calls_mentioned(said):  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(_call, copy=False)
 
 
-def _regexp_matches(args: list[exp.Expr]) -> str:
+def before_tree(said: str, tree: exp.Expr) -> exp.Expr:
+    """``tree`` (``said`` its text, after :func:`typed_calls_tree`) with each call DuckDB's own
+    function of the name does not carry rewritten, in place."""
+    if _NAMED.search(said) is None:  # REQ-913: walk-test, decides only the walk
+        return tree
+    return tree.transform(_rewrite, copy=False)
+
+
+def _regexp_matches(args: list[exp.Expr]) -> exp.Expr:
     """regexp_matches(string, pattern [, flags]): set-returning, one text[] per match -- the
     groups' texts, or the match's where the pattern has no group -- the first match only without
     the g flag. The group count is the pattern's, so a pattern is a literal."""
-    value, pattern = args[0].sql(dialect="duckdb"), args[1]
+    value, pattern = args[0], args[1]
     if _is_null(pattern):
-        return "UNNEST(CAST(NULL AS VARCHAR[][]))"
+        return fill("UNNEST(CAST(NULL AS VARCHAR[][]))", dialect=_DUCK)
     if not (isinstance(pattern, exp.Literal) and pattern.is_string):
         raise NotImplementedError(
             "regexp_matches: a pattern that is not a literal is not supported; its groups are "
@@ -1408,61 +1477,86 @@ def _regexp_matches(args: list[exp.Expr]) -> str:
         raise NotImplementedError(f"regexp_matches: flags {flags!r} are not supported")
     source = pattern.this
     written = ("(?i)" if "i" in flags else "") + source
-    regex = exp.Literal.string(written).sql(dialect="duckdb")
+    regex = exp.Literal.string(written)
     groups = range(1, capture_groups(source) + 1) or (0,)
     if "g" in flags:
-        items = ", ".join(f"REGEXP_EXTRACT_ALL({value}, {regex}, {g})[_m]" for g in groups)
-        return (
-            f"UNNEST(LIST_TRANSFORM(RANGE(1, LEN(REGEXP_EXTRACT_ALL({value}, {regex}, 0)) + 1), "
-            f"LAMBDA _m : [{items}]))"
+        items = [
+            fill("REGEXP_EXTRACT_ALL(__v, __r, __g)[_m]", v=value, r=regex, g=g, dialect=_DUCK)
+            for g in groups
+        ]
+        return fill(
+            "UNNEST(LIST_TRANSFORM(RANGE(1, LEN(REGEXP_EXTRACT_ALL(__v, __r, 0)) + 1), "
+            "LAMBDA _m : [__items]))",
+            v=value,
+            r=regex,
+            items=items,
+            dialect=_DUCK,
         )
-    items = ", ".join(f"REGEXP_EXTRACT({value}, {regex}, {g})" for g in groups)
-    return (
-        f"UNNEST(CASE WHEN REGEXP_MATCHES({value}, {regex}) THEN [[{items}]] "
-        "ELSE CAST([] AS VARCHAR[][]) END)"
+    items = [
+        fill("REGEXP_EXTRACT(__v, __r, __g)", v=value, r=regex, g=g, dialect=_DUCK) for g in groups
+    ]
+    return fill(
+        "UNNEST(CASE WHEN REGEXP_MATCHES(__v, __r) THEN [[__items]] "
+        "ELSE CAST([] AS VARCHAR[][]) END)",
+        v=value,
+        r=regex,
+        items=items,
+        dialect=_DUCK,
     )
 
 
-def _encode_escape(value: str) -> str:
+_DUCK = "duckdb"
+
+
+def _encode_escape(value: exp.Expr) -> exp.Expr:
     """encode(bytea, 'escape'): a zero or high byte as \\ooo, a backslash doubled, any other
     byte as its character."""
-    return (
-        f"ARRAY_TO_STRING(LIST_TRANSFORM(REGEXP_EXTRACT_ALL(HEX({value}), '..'), LAMBDA _h : "
+    return fill(
+        "ARRAY_TO_STRING(LIST_TRANSFORM(REGEXP_EXTRACT_ALL(HEX(__v), '..'), LAMBDA _h : "
         "CASE WHEN _h = '5C' THEN '\\\\' "
         "WHEN _h = '00' OR _h >= '80' THEN PRINTF('\\%03o', CAST('0x' || _h AS INT)) "
-        "ELSE CHR(CAST('0x' || _h AS INT)) END), '')"
+        "ELSE CHR(CAST('0x' || _h AS INT)) END), '')",
+        v=value,
+        dialect=_DUCK,
     )
 
 
-def _decode_escape(value: str) -> str:
+def _decode_escape(value: exp.Expr) -> exp.Expr:
     """decode(text, 'escape'), byteain's escape format: \\ooo (a first digit 0-3) is that byte,
     \\\\ a backslash, any other backslash invalid input (22P02), and any other text its UTF-8
     bytes."""
-    invalid = raising("22P02", "'invalid input syntax for type bytea'")
-    octal = " + ".join(f"(ASCII(SUBSTR(_t, {i + 2}, 1)) - 48) * {8 ** (2 - i)}" for i in range(3))
-    return (
-        f"UNHEX(ARRAY_TO_STRING(LIST_TRANSFORM(REGEXP_EXTRACT_ALL({value}, "
+    invalid = raised(
+        "22P02", exp.Literal.string("invalid input syntax for type bytea"), dialect=_DUCK
+    )
+    return fill(
+        "UNHEX(ARRAY_TO_STRING(LIST_TRANSFORM(REGEXP_EXTRACT_ALL(__v, "
         "'\\\\[0-3][0-7][0-7]|\\\\\\\\|\\\\|[^\\\\]+'), LAMBDA _t : "
-        f"CASE WHEN _t = '\\' THEN {invalid} WHEN _t = '\\\\' THEN '5C' "
-        f"WHEN LEFT(_t, 1) = '\\' THEN PRINTF('%02X', {octal}) ELSE HEX(_t) END), ''))"
+        "CASE WHEN _t = '\\' THEN __invalid WHEN _t = '\\\\' THEN '5C' "
+        "WHEN LEFT(_t, 1) = '\\' THEN PRINTF('%02X', (ASCII(SUBSTR(_t, 2, 1)) - 48) * 64 "
+        "+ (ASCII(SUBSTR(_t, 3, 1)) - 48) * 8 + (ASCII(SUBSTR(_t, 4, 1)) - 48) * 1) "
+        "ELSE HEX(_t) END), ''))",
+        v=value,
+        invalid=invalid,
+        dialect=_DUCK,
     )
 
 
 _TO_JSON = "to_json"
 
 
-def _instant_to_json(value: str) -> str:
+def _instant_to_json(value: exp.Expr) -> exp.Expr:
     """to_json(value): an instant as PostgreSQL's JSON writes it, the ISO form with a whole offset
     (2026-07-01T08:00:00.5-04:00), where DuckDB's is its text (REQ-2171). Which it is is the
     value's type, which DuckDB knows and the statement's text does not say."""
     # The value is written once, as the one element of a list the lambda reads: its own to_json
     # calls nest, and a form that wrote it three times grew as 3 to the depth of the nesting.
-    written = "CAST(to_json(x) AS VARCHAR)"
-    iso = rf"""regexp_replace({written}, '^"(\d+-\d\d-\d\d) ', '"\1T')"""
-    return (
-        f"list_transform([{value}], x -> CASE WHEN typeof(x) = 'TIMESTAMP WITH TIME ZONE' "
-        rf"""THEN CAST(regexp_replace({iso}, '([+-]\d\d)"$', '\1:00"') AS JSON) """
-        "ELSE to_json(x) END)[1]"
+    return fill(
+        "list_transform([__v], x -> CASE WHEN typeof(x) = 'TIMESTAMP WITH TIME ZONE' "
+        r"""THEN CAST(regexp_replace(regexp_replace(CAST(to_json(x) AS VARCHAR), """
+        r"""'^"(\d+-\d\d-\d\d) ', '"\1T'), '([+-]\d\d)"$', '\1:00"') AS JSON) """
+        "ELSE to_json(x) END)[1]",
+        v=value,
+        dialect=_DUCK,
     )
 
 
@@ -1505,34 +1599,18 @@ def _is_list(value: exp.Expr) -> bool:
 _INSTANT_LISTS = "('TIMESTAMP WITH TIME ZONE[]', 'TIMESTAMP[]')"
 
 
-def _list_to_json(value: str) -> str:
+def _list_to_json(value: exp.Expr) -> exp.Expr:
     """to_json(list): a list of instants with each written as PostgreSQL's JSON writes it (the ISO
     form, a whole offset), a list of anything else left to to_json. The value is named once, as
     in _instant_to_json."""
-    iso = (
+    return fill(
+        "list_transform([__v], x -> CASE WHEN typeof(x) IN "
+        "('TIMESTAMP WITH TIME ZONE[]', 'TIMESTAMP[]') THEN to_json(list_transform(x, e -> "
         r"regexp_replace(regexp_replace(CAST(e AS VARCHAR), '^(\d+-\d\d-\d\d) ', '\1T'), "
-        r"'([+-]\d\d)$', '\1:00')"
+        r"'([+-]\d\d)$', '\1:00'))) ELSE to_json(x) END)[1]",
+        v=value,
+        dialect=_DUCK,
     )
-    return (
-        f"list_transform([{value}], x -> CASE WHEN typeof(x) IN {_INSTANT_LISTS} "
-        f"THEN to_json(list_transform(x, e -> {iso})) ELSE to_json(x) END)[1]"
-    )
-
-
-def after(sql: str) -> str:
-    """The DuckDB statement with each placeholder ``before`` left written out."""
-    lowered = sql.lower()
-    placeholders = (
-        _REGEXP_MATCHES,
-        _ENCODE_ESCAPE,
-        _DECODE_ESCAPE,
-        _REGEXP_GROUP,
-        _DATE_PART,
-        _TO_JSON,
-    )
-    if not any(name in lowered for name in placeholders):
-        return sql
-    return after_in(sqlglot.parse_one(sql, read="duckdb")).sql(dialect="duckdb")
 
 
 def after_in(tree: exp.Expr) -> exp.Expr:
@@ -1542,18 +1620,15 @@ def after_in(tree: exp.Expr) -> exp.Expr:
         if isinstance(node, exp.Anonymous):
             name = node.name.lower()
             if name == _REGEXP_MATCHES:
-                return sqlglot.parse_one(_regexp_matches(node.expressions), read="duckdb")
+                return _regexp_matches(node.expressions)
             if name == _DATE_PART:  # DuckDB's parser would read it as EXTRACT, field not a Var
                 return exp.Anonymous(this="DATE_PART", expressions=node.expressions)
             if name == _REGEXP_GROUP:
-                written = ", ".join(a.sql(dialect="duckdb") for a in node.expressions)
-                return sqlglot.parse_one(f"REGEXP_EXTRACT({written})", read="duckdb")
+                return fill("REGEXP_EXTRACT(__0, __1, __2)", *node.expressions, dialect=_DUCK)
             if name == _ENCODE_ESCAPE:
-                value = node.expressions[0].transform(_written).sql(dialect="duckdb")
-                return sqlglot.parse_one(_encode_escape(value), read="duckdb")
+                return _encode_escape(node.expressions[0].transform(_written))
             if name == _DECODE_ESCAPE:
-                value = node.expressions[0].transform(_written).sql(dialect="duckdb")
-                return sqlglot.parse_one(_decode_escape(value), read="duckdb")
+                return _decode_escape(node.expressions[0].transform(_written))
             if name == _TO_JSON and len(node.expressions) == 1:
                 value = node.expressions[0]
                 listed = _is_list(value)
@@ -1563,9 +1638,8 @@ def after_in(tree: exp.Expr) -> exp.Expr:
                     return node
                 # Its value's own placeholders written first: the form replacing the call is
                 # not walked again.
-                written = value.transform(_written).sql(dialect="duckdb")
                 form = _list_to_json if listed else _instant_to_json
-                return sqlglot.parse_one(form(written), read="duckdb")
+                return form(value.transform(_written))
         return node
 
     return tree.transform(_written, copy=False)

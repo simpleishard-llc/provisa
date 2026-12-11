@@ -37,6 +37,7 @@ import httpx
 import pytest
 import sqlalchemy as sa
 
+from tests import source_login
 from tests.integration.worker_boot_harness import WorkerBoot
 from provisa.core.port_lease import lease_ports
 
@@ -122,9 +123,11 @@ def _sql(boot, sql: str, role: str = _ADMIN) -> httpx.Response:
 
 
 def _pg_source(source_id: str, port: int, database: str) -> str:
+    # REQ-2387: the source signs in as the source login, not the control plane's.
     return (
         f'createSource(input: {{id: "{source_id}", type: "postgresql", host: "{_PG_HOST}", '
-        f'port: {port}, database: "{database}", username: "provisa", password: "provisa"}})'
+        f'port: {port}, database: "{database}", username: "{source_login.USER}", '
+        f'password: "{source_login.password()}"}})'
     )
 
 

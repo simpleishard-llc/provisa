@@ -29,6 +29,8 @@
     "cypherOverHttp": "HTTP पर Cypher",
     "mvRefreshLoop": "MV रिफ़्रेश लूप",
     "stopped": "रुका हुआ",
-    "copyUrl": "URL कॉपी करें"
+    "copyUrl": "URL कॉपी करें",
+    "singleAdminTitle": "केवल एक प्लेटफ़ॉर्म व्यवस्थापक",
+    "singleAdminBody": "यदि वह खाता अप्राप्य हो जाता है, तो केवल होस्ट एक्सेस वाला ऑपरेटर ही प्रशासन बहाल कर सकता है। एक दूसरा जोड़ें: उन्हें रूट org में आमंत्रित करें, फिर वहाँ उन्हें platform_admin असाइन करें।"
   }
 }

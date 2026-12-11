@@ -40,16 +40,12 @@ from provisa.compiler.sql_gen import (
     CompiledQuery,
     TableMeta,
 )
-from provisa.compiler.sql_validator import validate_sql
+from tests.sql_text import validate_sql
 from provisa.compiler.sampling import (
     apply_sampling_if_needed,
 )
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-    resolve_row_cap,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context, resolve_row_cap
+from tests.sql_text import apply_governance
 from provisa.security.masking import (
     MaskingRule,
     MaskType,
@@ -440,9 +436,11 @@ def role_without_full_results(shared_data: dict) -> None:
 @when("a query is executed")
 def query_executed_for_cap(shared_data: dict) -> None:
     # An uncapped user query (no LIMIT clause) is what the requirement protects.
-    compiled = CompiledQuery(
-        sql='SELECT "id" FROM "public"."orders"',
-        params=[],
+    # The statement as the compiler builds it, carrying its tree (REQ-913).
+    from tests.sql_text import compiled_query
+
+    compiled = compiled_query(
+        'SELECT "id" FROM "public"."orders"',
         root_field="orders",
         columns=[ColumnRef(alias=None, column="id", field_name="id", nested_in=None)],
         sources={"pg"},

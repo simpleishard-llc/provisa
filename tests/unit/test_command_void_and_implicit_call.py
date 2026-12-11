@@ -24,6 +24,7 @@ import pytest
 import sqlglot
 
 from provisa.api.errors import ApiError
+from provisa.pgwire.client_statement import ClientStatement
 
 pytestmark = [pytest.mark.unit]
 
@@ -237,7 +238,7 @@ async def _composed(query: str, state) -> list:
 
     graph = CypherLabelMap(nodes={}, relationships={})
     sql_ast, _, _ = cypher_to_sql(parse_cypher(query), graph, {})
-    sql = await put_command_rows(sql_ast.sql(dialect="postgres"), "reader", state)
+    sql = (await put_command_rows(sql_ast, "reader", state)).sql(dialect="postgres")
     return duckdb.sql(sqlglot.transpile(sql, read="postgres", write="duckdb")[0]).fetchall()
 
 
@@ -252,6 +253,27 @@ async def test_a_void_call_in_a_statement_keeps_every_row(state):
 async def test_a_void_call_in_a_statement_over_no_rows_answers_none(state):
     rows = await _composed("UNWIND [] AS name CALL test.doNothing() RETURN name", state)
     assert rows == []
+
+
+async def test_a_void_call_s_relation_is_named_as_a_parse_names_it(state):
+    # REQ-913: the compiled entry governs this tree itself, never a parse of its text. The void
+    # call's relation was aliased with a bare str, which governance's whole-row read took for
+    # an Identifier ("'str' object has no attribute 'quoted'", TCK Call1 [4]).
+    import sqlglot.expressions as exp
+
+    from provisa.api.data.cypher_commands import put_command_rows
+    from provisa.cypher.parser import parse_cypher
+    from provisa.gql.label_map import CypherLabelMap
+    from provisa.gql.translator import cypher_to_sql
+
+    graph = CypherLabelMap(nodes={}, relationships={})
+    query = "UNWIND [] AS name CALL test.doNothing() RETURN name"
+    sql_ast, _, _ = cypher_to_sql(parse_cypher(query), graph, {})
+    tree = await put_command_rows(sql_ast, "reader", state)
+    parsed = sqlglot.parse_one(tree.sql(dialect="postgres"), read="postgres")
+    built = [alias.this for alias in tree.find_all(exp.TableAlias)]
+    assert built == [alias.this for alias in parsed.find_all(exp.TableAlias)]
+    assert all(isinstance(name, exp.Identifier) for name in built)
 
 
 async def test_a_call_of_a_command_with_outputs_in_a_statement_names_what_it_yields(state):
@@ -282,7 +304,7 @@ async def test_a_sql_call_of_a_void_command_answers_no_columns(state, monkeypatc
         lambda _s, _r, **_k: {"tck_do_nothing": _DO_NOTHING},
     )
     result = await maybe_invoke_registered_function(
-        "SELECT * FROM tck_do_nothing()", "reader", state
+        ClientStatement("SELECT * FROM tck_do_nothing()"), "reader", state
     )
     assert (result.column_names, result.rows) == ([], [])
 

@@ -25,12 +25,14 @@ import sqlalchemy as sa
 import trino
 
 from provisa.compiler import stage2
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.core.catalog import create_catalog
 from provisa.core.models import Source, SourceType
 from provisa.fakes import digest as digest_mod
 from provisa.security.masking import MaskingRule, MaskType
 from provisa.transpiler.transpile import transpile_to_trino
+from tests import source_login
 
 pytestmark = [pytest.mark.requires_trino, pytest.mark.integration]
 
@@ -77,8 +79,9 @@ def table():
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        username=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        username=source_login.USER,
+        password=source_login.password(),
     )
     conn = trino.dbapi.connect(
         host=os.environ.get("TRINO_HOST", "localhost"),

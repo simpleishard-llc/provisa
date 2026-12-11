@@ -24,10 +24,11 @@ from unittest.mock import MagicMock
 import pytest
 
 from provisa.pgwire.catalog import answer
-from provisa.pgwire.catalog_pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17 import RELATIONS
 from provisa.pgwire.catalog_types import described_type_oid, described_typmod
 from provisa.pgwire.catalog_populate import _build_catalog_db, _populate_pg_description
 from provisa.pgwire.server import ProvisaQueryResult
+from provisa.pgwire.client_statement import ClientStatement
 
 PG_CLASS, PG_NAMESPACE = 1259, 2615
 
@@ -48,7 +49,7 @@ def _fields(sql: str) -> list[tuple[str, int, int]]:
     """Each column's name, type OID and typmod, as the RowDescription gives them to a client."""
     from buenavista.postgres import BuenaVistaHandler
 
-    result = ProvisaQueryResult(answer(sql, _ROLE, _state()), sql)
+    result = ProvisaQueryResult(answer(ClientStatement(sql), _ROLE, _state()), ClientStatement(sql))
     handler = BuenaVistaHandler.__new__(BuenaVistaHandler)
     handler.wfile = io.BytesIO()
     handler.send_row_description(result)
@@ -66,7 +67,7 @@ def _fields(sql: str) -> list[tuple[str, int, int]]:
 
 
 def _rows(sql: str, state=None) -> list[tuple]:
-    return [tuple(r) for r in answer(sql, _ROLE, state or _state()).rows]
+    return [tuple(r) for r in answer(ClientStatement(sql), _ROLE, state or _state()).rows]
 
 
 @pytest.mark.parametrize("schema,relation", sorted(RELATIONS))

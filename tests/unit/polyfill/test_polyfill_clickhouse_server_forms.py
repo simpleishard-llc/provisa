@@ -36,11 +36,13 @@ from provisa.transpiler.function_macros import RowRefused
 from provisa.transpiler.polyfill import GRID
 from provisa.transpiler.polyfill.clickhouse import typed_null_columns
 from provisa.transpiler.transpile import transpile
+from provisa.pgwire.client_statement import ClientStatement
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts" / "conformance"))
 
 import function_edges  # noqa: E402
 import polyfill_check  # noqa: E402
+from tests.bound_statements import ch  # noqa: E402
 
 #: The NULL calls whose ClickHouse form was an untyped NULL column (G6): each answers NULL.
 NULL_CALLS = [
@@ -105,7 +107,7 @@ def runtime() -> ClickHouseFederationRuntime:
 
 
 def _answer(runtime: ClickHouseFederationRuntime, sql: str) -> object:
-    ((value,),) = list(runtime.run_sync(transpile(sql, "clickhouse", generated=False)).iter_rows())
+    ((value,),) = list(runtime.run_sync(ch(sql)).iter_rows())
     return value
 
 
@@ -127,30 +129,34 @@ def test_a_null_call_has_no_column_of_type_nothing(sql):
         ), written.sql("clickhouse")
 
 
+def _typed(written: str, pg_sql: str) -> str:
+    tree = sqlglot.parse_one(written, read="clickhouse")
+    given = sqlglot.parse_one(pg_sql, read="postgres")
+    return typed_null_columns(tree, given, pg_sql).sql(dialect="clickhouse")
+
+
 def test_a_null_column_postgresql_types_by_no_call_is_a_null_of_string():
     assert (
-        typed_null_columns("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, NULL AS b")
+        _typed("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, NULL AS b")
         == "SELECT 1 AS a, CAST(NULL AS Nullable(String)) AS b"
     )
 
 
 def test_a_null_column_postgresql_types_is_a_null_the_call_s_type_describes():
     assert (
-        typed_null_columns(
-            "SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, cardinality(NULL::int[]) AS b"
-        )
+        _typed("SELECT 1 AS a, NULL AS b", "SELECT 1 AS a, cardinality(NULL::int[]) AS b")
         == "SELECT 1 AS a, CAST(NULL AS Nullable(FixedString(1))) AS b"
     )
 
 
 def test_a_set_operation_s_null_takes_its_type_from_the_other_branch():
     written = "SELECT NULL AS v UNION ALL SELECT 1"
-    assert typed_null_columns(written, written) == written
+    assert _typed(written, written) == written
 
 
 def test_a_statement_of_no_null_column_is_unchanged():
     written = "SELECT x FROM t WHERE y IS NULL"
-    assert typed_null_columns(written, written) == written
+    assert _typed(written, written) == written
 
 
 @pytest.mark.parametrize(("sql", "want"), ANSWERED)
@@ -266,10 +272,12 @@ def _described_oids(runtime: ClickHouseFederationRuntime, sql: str) -> list[int 
     """The result type oids pgwire describes ``sql``'s result by, served by embedded ClickHouse."""
     from provisa.pgwire.server import BVTYPE_TO_OID, _describe_casts, _sql_type_to_bvtype, _type_oid
 
-    served = runtime.run_sync(transpile(sql, "clickhouse", generated=False)).column_types
+    served = runtime.run_sync(ch(sql)).column_types
     types = [_sql_type_to_bvtype(t) for t in served]
     oids: list[int | None] = [_type_oid(t) for t in served]
-    _describe_casts(sql, types, oids, [-1] * len(served), [], served, [False] * len(served))
+    _describe_casts(
+        ClientStatement(sql), types, oids, [-1] * len(served), [], served, [False] * len(served)
+    )
     # A column no oid describes is sent as its wire type's (pgwire's RowDescription).
     return [BVTYPE_TO_OID[t] if o is None else o for t, o in zip(types, oids)]
 

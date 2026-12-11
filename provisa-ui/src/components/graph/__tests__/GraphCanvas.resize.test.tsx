@@ -67,6 +67,8 @@ vi.mock("../../provisa-graph/viewport", async (actual) => ({
 
 import { GraphCanvas } from "../GraphCanvas";
 import type { CanvasProps } from "../canvas/canvas-types";
+import type { GEdge, GNode } from "../graph-model";
+import type { Relationship } from "../../../types/admin";
 
 let observe: (() => void) | null = null;
 
@@ -206,5 +208,35 @@ describe("a resize keeps the result graph's view mode (REQ-2277)", () => {
     render(<GraphCanvas {...BASE_PROPS} />);
     handler("scrollzoom pinchzoom dragpan")();
     expect(keepView).toHaveBeenCalledWith(cy);
+  });
+});
+
+// REQ-2371: a lookup relationship draws dotted, and the legend says so while one is drawn.
+describe("GraphCanvas keys a dotted line", () => {
+  const a: GNode = { id: 1, label: "Orders", tableLabel: "Orders", properties: {} };
+  const b: GNode = { id: 2, label: "Codes", tableLabel: "Codes", properties: {} };
+  const withEdge = (type: string) => ({
+    nodes: new Map([
+      ["Orders:1", a],
+      ["Codes:2", b],
+    ]),
+    edges: new Map<string, GEdge>([
+      ["e1", { identity: "e1", start: 1, end: 2, type, properties: {}, startNode: a, endNode: b }],
+    ]),
+  });
+  const rels = [{ cypherType: "USES_CODE", relationKind: "lookup" }] as Relationship[];
+
+  it("shows the lookup entry when a lookup relationship is drawn", () => {
+    const { getByTestId } = render(
+      <GraphCanvas {...BASE_PROPS} {...withEdge("USES_CODE")} relationships={rels} />,
+    );
+    expect(getByTestId("edge-kind-legend-lookup").textContent).toContain("Lookup");
+  });
+
+  it("shows nothing when the edges drawn are of other kinds", () => {
+    const { queryByTestId } = render(
+      <GraphCanvas {...BASE_PROPS} {...withEdge("OTHER")} relationships={rels} />,
+    );
+    expect(queryByTestId("edge-kind-legend")).toBeNull();
   });
 });

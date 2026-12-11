@@ -11,18 +11,18 @@
 """Leaf helpers for the SQL→Cypher translator.
 
 Pure functions shared by sql_to_cypher and sql_to_cypher_agg: label resolution,
-JOIN-ON parsing, and minimal SQL-expression→Cypher rewriting. No dependency on
+JOIN-ON parsing, and SQL expressions written as Cypher from their trees. No dependency on
 either caller module.
 """
 
 from __future__ import annotations
 
-import re
-from collections.abc import Callable
-
 import sqlglot.expressions as exp
+from sqlglot.dialects.postgres import Postgres
 
 from provisa.gql.label_map import RelationshipMapping
+from provisa.transpiler import dialects
+from provisa.transpiler.sqlglot_nodes import CypherText  # noqa: F401 -- REQ-2242
 
 
 class UntranslatableSubquery(Exception):
@@ -31,6 +31,22 @@ class UntranslatableSubquery(Exception):
     Raised instead of emitting the SQL alias into Cypher, where it would be an unbound variable.
     semantic_sql_to_cypher catches it and returns None (the documented "cannot translate" result).
     """
+
+
+class UnresolvedRelationship(Exception):  # REQ-464
+    """A join pair no one relationship type resolves: the statement has no Cypher form.
+
+    An anonymous hop (``-[]-``) in its place would match whichever edge joins the two labels, so
+    the statement is refused, naming the pair. semantic_sql_to_cypher does not catch it; its
+    caller reports it.
+    """
+
+    def __init__(self, src_label: str | None, tgt_label: str | None) -> None:
+        self.src_label = src_label
+        self.tgt_label = tgt_label
+        super().__init__(
+            f"no Cypher form: no one relationship type joins {src_label or '?'} to {tgt_label or '?'}"
+        )
 
 
 def _resolve_label(
@@ -83,8 +99,8 @@ def rel_pattern(  # REQ-464
     label — a junction table, or two foreign keys onto one table — and the last-writer-wins map
     answered with a real-but-wrong type: a playgroup-membership join came out as
     ``(:Playgroups)-[:SHARES_ENCLOSURE]->(:Pets)``. When the pair resolves only in reverse the
-    arrow flips; when it does not resolve, or the pair itself is ambiguous, the pattern is
-    anonymous and undirected, which still matches the intended edge instead of naming another one.
+    arrow flips; when it does not resolve, or the pair itself is ambiguous, the statement has no
+    Cypher form and :class:`UnresolvedRelationship` names the pair.
     """
     if rel_type is not None:
         return f"-[:{rel_type}]->"
@@ -95,7 +111,7 @@ def rel_pattern(  # REQ-464
         reverse = src_tgt_to_rel.get((tgt_label, src_label))
         if reverse is not None:
             return f"<-[:{reverse}]-"
-    return "-[]-"
+    raise UnresolvedRelationship(src_label, tgt_label)
 
 
 def _src_alias_from_on(
@@ -124,22 +140,8 @@ def _src_alias_from_on(
     return default_alias
 
 
-_SQL_STRING = re.compile(r"'(?:[^']|'')*'")
-_CYPHER_STRING = re.compile(r"'(?:[^'\\]|\\.)*'")
 #: A regex's metacharacters: each written escaped, so a LIKE pattern's character is itself.
 _REGEX_META = frozenset("\\.^$|?*+()[]{}")
-
-
-def outside_strings(text: str, rewrite: Callable[[str], str]) -> str:
-    """``rewrite`` applied to the parts of the Cypher ``text`` outside its string literals: a
-    literal's characters are the value it is, never a name to rewrite."""
-    out: list[str] = []
-    at = 0
-    for m in _CYPHER_STRING.finditer(text):
-        out += [rewrite(text[at : m.start()]), m.group()]
-        at = m.end()
-    out.append(rewrite(text[at:]))
-    return "".join(out)
 
 
 def _cypher_string(value: str) -> str:
@@ -167,46 +169,67 @@ def like_regex(pattern: str, *, case_insensitive: bool) -> str:
     return "".join(out) + "$"
 
 
-def _code_to_cypher(code: str) -> str:
-    # Remove double-quote wrapping from identifiers (sqlglot emits them)
-    result = re.sub(r'"(\w+)"', r"\1", code)
-    return result.replace("TRUE", "true").replace("FALSE", "false")
+def _is_word(name: str) -> bool:
+    """A name of letters, digits and underscores only: Cypher writes it bare."""
+    return bool(name) and all(c.isalnum() or c == "_" for c in name)
 
 
-def _sql_to_cypher_expr(sql_expr: str) -> str:
-    """Minimally rewrite a SQL expression fragment to Cypher syntax: its string literals written
-    as Cypher writes them, and ``x LIKE 'p'`` / ``x ILIKE 'p'`` / ``x LIKE LOWER('p')`` as
-    ``x =~ 'regex'`` matching the same values (like_regex). A LIKE over anything but a literal, or with an ESCAPE clause, has no
-    exact Cypher form here and is refused (UntranslatableSubquery)."""
-    out: list[str] = []
-    like: str | None = None  # the LIKE whose pattern the next literal is
-    lowered = False  # that pattern is LOWER('p') (how a GraphQL ilike compiles)
-    at = 0
-    for m in [*_SQL_STRING.finditer(sql_expr), None]:
-        code = sql_expr[at : m.start() if m is not None else len(sql_expr)]
-        if like is not None and code.lstrip().upper().startswith("ESCAPE"):
-            raise UntranslatableSubquery(f"a {like} with an ESCAPE clause")
+class _CypherGenerator(dialects.ProvisaPostgresGenerator):
+    """An expression written as Cypher writes it: SQL's own form (PostgreSQL's spelling) for
+    what the two languages share, with a string literal written as Cypher writes a string, a
+    boolean in lower case, a name of word characters unquoted, ``x LIKE 'p'`` / ``x ILIKE 'p'`` /
+    ``x LIKE LOWER('p')`` as ``x =~ 'regex'`` matching the same values (like_regex), and a
+    CypherText as the Cypher it holds. A LIKE over anything but a literal, or with an ESCAPE
+    clause, has no exact Cypher form here and is refused (UntranslatableSubquery)."""
+
+    # A CypherText is no SQL class the generator's dispatch is built from: it is set here.
+    TRANSFORMS = {**Postgres.Generator.TRANSFORMS, CypherText: lambda _self, e: e.this}
+
+    def boolean_sql(self, expression: exp.Boolean) -> str:
+        return "true" if expression.this else "false"
+
+    def literal_sql(self, expression: exp.Literal) -> str:
+        if expression.is_string:
+            return _cypher_string(expression.this)
+        return super().literal_sql(expression)
+
+    def identifier_sql(self, expression: exp.Identifier) -> str:
+        if _is_word(expression.name):
+            return expression.name
+        return super().identifier_sql(expression)
+
+    def like_sql(self, expression: exp.Like) -> str:
+        return self._cypher_like(expression, case_insensitive=False)
+
+    def ilike_sql(self, expression: exp.ILike) -> str:
+        return self._cypher_like(expression, case_insensitive=True)
+
+    def escape_sql(self, expression: exp.Escape) -> str:
+        if isinstance(expression.this, (exp.Like, exp.ILike)):
+            op = "ILIKE" if isinstance(expression.this, exp.ILike) else "LIKE"
+            raise UntranslatableSubquery(f"a {op} with an ESCAPE clause")
+        return super().escape_sql(expression)
+
+    def _cypher_like(self, expression: exp.Like | exp.ILike, *, case_insensitive: bool) -> str:
+        pattern = expression.expression
+        lowered = isinstance(pattern, exp.Lower)  # LOWER('p'): how a GraphQL ilike compiles
         if lowered:
-            # LOWER('p') closes after its pattern.
-            if not code.startswith(")"):
-                raise UntranslatableSubquery(f"a LIKE whose pattern is no literal: {sql_expr}")
-            code = code[1:]
-        op = re.search(r" (I?LIKE) (LOWER\()?$", code)
-        if re.search(r"\bI?LIKE\b", code[: op.start()] if op else code):
-            raise UntranslatableSubquery(f"a LIKE whose pattern is no literal: {sql_expr}")
-        if m is None:
-            out.append(_code_to_cypher(code))
-            break
-        value = m.group()[1:-1].replace("''", "'")
-        if op is not None:
-            like, lowered = op.group(1), op.group(2) is not None
-            out += [_code_to_cypher(code[: op.start()]), " =~ "]
-            value = like_regex(
-                value.lower() if lowered else value, case_insensitive=like == "ILIKE"
-            )
-        else:
-            like, lowered = None, False
-            out.append(_code_to_cypher(code))
-        out.append(_cypher_string(value))
-        at = m.end()
-    return "".join(out)
+            pattern = pattern.this
+        if not (isinstance(pattern, exp.Literal) and pattern.is_string):
+            raise UntranslatableSubquery(f"a LIKE whose pattern is no literal: {expression.sql()}")
+        value = pattern.this.lower() if lowered else pattern.this
+        regex = _cypher_string(like_regex(value, case_insensitive=case_insensitive))
+        match = f"{self.sql(expression, 'this')} =~ {regex}"
+        return f"NOT {match}" if expression.args.get("negate") else match
+
+
+def cypher_expr(node: exp.Expression) -> str:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``node``, a SQL expression, written as Cypher (_CypherGenerator)."""
+    return _CypherGenerator(dialect="postgres").generate(node)
+
+
+def is_true(node: exp.Expression) -> bool:  # pyright: ignore[reportPrivateImportUsage]  # lib omits __all__
+    """``node`` is the condition TRUE (in any parentheses): a condition that keeps every row."""
+    while isinstance(node, exp.Paren):
+        node = node.this
+    return isinstance(node, exp.Boolean) and node.this is True

@@ -27,6 +27,7 @@ from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.context import build_context
 from provisa.executor.direct import execute_direct
 from provisa.executor.pool import SourcePool
+from tests import source_login
 from tests.helpers import ALL_DATA_CAPABILITIES, registry_write_ops, registry_write_returns_rows
 
 pytestmark = [pytest.mark.integration, pytest.mark.asyncio(loop_scope="session")]
@@ -142,8 +143,9 @@ async def exec_pool():
         host=os.environ.get("PG_HOST", "localhost"),
         port=int(os.environ.get("PG_PORT", "5432")),
         database=os.environ.get("PG_DATABASE", "provisa"),
-        user=os.environ.get("PG_USER", "provisa"),
-        password=os.environ.get("PG_PASSWORD", "provisa"),
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        user=source_login.USER,
+        password=source_login.password(),
     )
     yield sp
     await sp.close_all()
@@ -166,7 +168,9 @@ class TestGraphQLExecution:
         assert len(results) == 1
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "id" in result.column_names
         assert "amount" in result.column_names
         assert "region" in result.column_names
@@ -183,7 +187,9 @@ class TestGraphQLExecution:
         assert len(results) == 1
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "region" in result.column_names
         region_idx = result.column_names.index("region")
         for row in result.rows:
@@ -199,7 +205,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert len(result.rows) == 3
         assert "id" in result.column_names
 
@@ -213,7 +221,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "amount" in result.column_names
         amount_idx = result.column_names.index("amount")
         amounts = [row[amount_idx] for row in result.rows if row[amount_idx] is not None]
@@ -230,7 +240,9 @@ class TestGraphQLExecution:
         results = compile_query(doc, ctx, flat=True)
         compiled = results[0]
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         # REQ-863: a nested column is named by its response path.
         assert result.column_names == ["id", "customer_id", "customer__name"]
         assert len(result.rows) > 0
@@ -262,7 +274,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert compiled.is_connection
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         # Should return at most first+1 rows (for hasNextPage detection)
         assert len(result.rows) <= 6  # 5 + 1 lookahead
 
@@ -277,7 +291,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert "DISTINCT ON" in compiled.sql
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert "region" in result.column_names
         region_idx = result.column_names.index("region")
         regions = [row[region_idx] for row in result.rows]
@@ -305,7 +321,9 @@ class TestGraphQLExecution:
         compiled = results[0]
         assert "COUNT(*)" in compiled.sql or "count" in compiled.sql.lower()
 
-        result = await execute_direct(exec_pool, "sales-pg", compiled.sql, compiled.params)
+        result = await execute_direct(
+            exec_pool, "sales-pg", exec_pool.bound("sales-pg", compiled.sql, compiled.params)
+        )
         assert len(result.rows) == 1
         # Aggregate result row should have a numeric count value
         row = result.rows[0]

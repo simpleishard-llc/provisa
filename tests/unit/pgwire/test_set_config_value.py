@@ -17,6 +17,7 @@ import pytest
 from provisa.pgwire.catalog import answer
 
 from .test_catalog import _make_state
+from provisa.pgwire.client_statement import ClientStatement
 
 
 @pytest.mark.parametrize(
@@ -35,13 +36,15 @@ from .test_catalog import _make_state
     ],
 )
 def test_set_config_answers_the_value_it_set(sql, value):
-    result = answer(sql, "testrole", _make_state({}, {}))
+    result = answer(ClientStatement(sql), "testrole", _make_state({}, {}))
     assert result.rows == [(value,)]
 
 
 def test_alongside_current_setting_it_answers_its_value():
     result = answer(
-        "SELECT current_setting('server_version') AS a, set_config('application_name', 'x', false) AS b",
+        ClientStatement(
+            "SELECT current_setting('server_version') AS a, set_config('application_name', 'x', false) AS b"
+        ),
         "testrole",
         _make_state({}, {}),
     )

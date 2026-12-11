@@ -19,7 +19,6 @@ says it. This runs in both physical rewrites, beside the subtype markers.
 
 from __future__ import annotations
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.compiler.native_subtype import SubtypeColumns, _resolve
@@ -33,18 +32,14 @@ def _said(col: exp.Column) -> bool:
     return isinstance(parent, exp.Cast) and parent.to.is_type(exp.DataType.Type.TIMESTAMPTZ)
 
 
-def state_json_instants(sql: str, instant_columns: SubtypeColumns) -> str:
-    """``sql`` (PostgreSQL dialect, physical table names) with each column of
-    ``instant_columns`` inside a to_json or to_jsonb call cast to timestamptz. Idempotent, and a
-    statement that calls neither or names no such table is returned as given, unparsed."""
+def state_json_instants_tree(tree: exp.Expr, instant_columns: SubtypeColumns) -> bool:  # REQ-913
+    """The statement ``tree`` (PostgreSQL dialect, physical table names), in place, with each
+    column of ``instant_columns`` inside a to_json or to_jsonb call cast to timestamptz.
+    Idempotent; whether it changed."""
     if not instant_columns:
-        return sql
-    lowered = sql.lower()
-    if "to_json" not in lowered or not any(table in lowered for (_s, table) in instant_columns):
-        return sql
+        return False
     from provisa.compiler.sql_rewrite import _scope_tables
 
-    tree = sqlglot.parse_one(sql, read="postgres")
     scopes: dict[int, dict[str, tuple[str, str]]] = {}
     changed = False
     for call in list(tree.find_all(exp.Anonymous)):
@@ -63,7 +58,7 @@ def state_json_instants(sql: str, instant_columns: SubtypeColumns) -> str:
                 exp.Cast(this=col.copy(), to=exp.DataType.build(INSTANT, dialect="postgres"))
             )
             changed = True
-    return tree.sql(dialect="postgres") if changed else sql
+    return changed
 
 
-__all__ = ["INSTANT", "state_json_instants"]
+__all__ = ["INSTANT", "state_json_instants_tree"]

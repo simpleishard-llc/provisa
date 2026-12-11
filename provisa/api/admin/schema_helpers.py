@@ -28,6 +28,7 @@ import httpx
 
 from sqlalchemy import func, or_, select
 
+from provisa.core.class_identifiers import projected_keys
 from provisa.core.http_failure import describe_http_failure
 from provisa.api.rebuild_trace import passes_on
 from provisa.core.org_settings import graphql_remote_max_rows
@@ -44,6 +45,7 @@ if TYPE_CHECKING:
 from provisa.api_source.openapi_endpoint import normalize_op_id
 from provisa.core.models import DERIVED_SOURCE_ID
 from provisa.api.admin.types import (
+    ComputedColumnType,
     ImplicitMeasureType,
     MutationResult,
     RegisteredTableType,
@@ -305,6 +307,9 @@ class TableListing:
     endpoints: dict[str, tuple[str, dict[str, Any]]]  # OpenAPI source -> (base url, ops by id)
     # REQ-1921: the withdrawn sources among theirs: each table of one is withdrawn through it.
     withdrawn_sources: frozenset[str]
+    # REQ-2141 (amended 2026-12-07, PROJECTIONS AND DEMO GROUNDING): view id -> its columns that
+    # project a key of the table it reads unchanged (projected_keys), keys of the view.
+    projected_keys: dict[int, frozenset[str]]
     # OpenAPI source -> why its document could not be read: its tables are listed all the same,
     # saying so, since one source out of reach fails no listing.
     endpoint_errors: dict[str, str] = field(default_factory=dict)
@@ -402,6 +407,11 @@ async def table_listing(conn, rows: list[dict]) -> TableListing:
         endpoints=endpoints,
         endpoint_errors=endpoint_errors,
         withdrawn_sources=frozenset(r.id for r in source_rows if r.withdrawn),
+        projected_keys={
+            r["id"]: frozenset(await projected_keys(conn, r["id"]))
+            for r in rows
+            if r.get("view_sql")
+        },
     )
 
 
@@ -457,6 +467,7 @@ async def _fetch_table_with_columns(
             is_primary_key=bool(r.get("is_primary_key") or False),
             is_foreign_key=bool(r.get("is_foreign_key") or False),
             is_alternate_key=bool(r.get("is_alternate_key") or False),
+            is_projected_key=r["column_name"] in listing.projected_keys.get(row["id"], ()),
             scope=r.get("scope") or "domain",
             is_implicit_measure=r["column_name"] in _measure_names,
             is_implicit_dimension=r["column_name"] in _dimension_names,
@@ -551,6 +562,10 @@ async def _fetch_table_with_columns(
         registered_at=row["created_at"].isoformat(),  # REQ-413
         write_grants=write_grants,
         unique_constraints=unique_constraints,  # REQ-1093
+        computed_columns=[
+            ComputedColumnType(name=c["name"], expression=c["expression"])
+            for c in row["computed_columns"]
+        ],  # REQ-2378
         api_endpoint=api_endpoint,
         api_endpoint_error=listing.endpoint_errors.get(row["source_id"]),
         role_ttl=[

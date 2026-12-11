@@ -18,14 +18,17 @@ are ``query_arg`` columns, passed to the function in its declared order; one the
 value for is passed as absent, so the function's own default applies.
 """
 
-# Requirements: REQ-1984, REQ-1993
+# Requirements: REQ-1984, REQ-1993, REQ-1375
 from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from provisa.codesource.source import CODE_SOURCE_TYPES
+
+if TYPE_CHECKING:
+    from provisa.core.registration_tags import SuppliedTags
 
 QUERY_ARG = "query_arg"
 
@@ -62,6 +65,74 @@ def export_of(table: Any) -> str:  # a Table model or a state.tables row
     """The function a code table reads: its name is the table's (docs/arch/node-connector.md,
     section 2.2); a steward renames the table's field with its alias."""
     return _get(table, "table_name")
+
+
+def supplied_by(manifest: Any, table: Any) -> "SuppliedTags":  # a Manifest; a Table model
+    """REQ-1375 (amended 2026-12-08, SOURCE-SUPPLIED TAGS): the tags ``table``'s ``@table``
+    function names in its metadata (``@table tags=a,b,c``), as its source supplies them: the
+    table's own; a code table's columns are given none. A table no ``@table`` function of the
+    code reads is refused by name."""
+    from provisa.core.registration_tags import SuppliedTags
+
+    function = export_of(table)
+    export = next((e for e in manifest.exports if e.name == function and e.kind == "table"), None)
+    if export is None:
+        raise CodeTableRefused(
+            _get(table, "table_name"), f"its source's code has no @table function {function!r}"
+        )
+    return SuppliedTags(table=export.tags)
+
+
+def supplied_tags(table: Any, manifest: Any) -> "SuppliedTags | None":  # a Table; a Manifest
+    """The code source's ``supplied_tags`` hook (SourceDescriptor), REQ-1375 (amended 2026-12-09):
+    the table's tags from its function's ``@table`` metadata in ``manifest``, the code as the
+    registration read it. None: the registration read no code (the seed and a rebuild never
+    prepare code); the source's next prepare applies them (:func:`apply_at_first_read`)."""
+    if manifest is None:
+        _settled.difference_update({k for k in _settled if k[1] == _get(table, "source_id")})
+        return None
+    return supplied_by(manifest, table)
+
+
+#: (org, source) whose tables' supplied tags this process has applied, or found applied, since
+#: the source was last prepared or a table of it registered without its code read.
+_settled: set[tuple[str, str]] = set()
+
+
+def forget_settled(source_id: str) -> None:
+    """The source was edited or deleted: its next prepare looks for tables waiting for tags."""
+    _settled.difference_update({k for k in _settled if k[1] == source_id})
+
+
+async def apply_at_first_read(model_db: Any, org_id: str, source_id: str, manifest: Any) -> None:
+    """REQ-1375 (amended 2026-12-09): the first time a code source is prepared (an attach or a
+    read), each table of it registered without its code read (by the seed or a rebuild) is given
+    the tags its function's ``@table`` metadata names, of origin source, and marked
+    (``registered_tables.source_tags_applied``) so they are never applied again: a person's
+    removal of one sticks. Each table is claimed by its mark in the transaction that tags it."""
+    from sqlalchemy import select
+
+    from provisa.core.registration_tags import apply_supplied
+    from provisa.core.repositories import table as table_repo
+    from provisa.core.schema_org import registered_tables
+
+    if (org_id, source_id) in _settled:
+        return
+    async with model_db.acquire() as conn:
+        waiting = (
+            await conn.execute_core(
+                select(registered_tables.c.id, registered_tables.c.table_name).where(
+                    registered_tables.c.source_id == source_id,
+                    registered_tables.c.source_tags_applied.is_(False),
+                )
+            )
+        ).fetchall()
+        for row in waiting:
+            async with conn.transaction():
+                if await table_repo.claim_source_tags(conn, row.id):
+                    table = {"source_id": source_id, "table_name": row.table_name}
+                    await apply_supplied(conn, row.id, source_id, supplied_by(manifest, table), ())
+    _settled.add((org_id, source_id))
 
 
 def check_table(table: Any, manifest: Any = None) -> None:  # a Table model or a row; a Manifest
@@ -143,11 +214,27 @@ def cache_arguments(table: dict, given: dict | None) -> dict[str, str]:
 
 
 def call_arguments(table: dict, export: Any, given: dict | None) -> tuple[list, list[str]]:
-    """The function's arguments in its declared order, and their names: a value the read gives,
-    else absent. ``export`` is the manifest's entry for the function."""
+    """The function's arguments in its declared order, and their names: a value the read gives
+    or the table fixes (REQ-2061), else absent. ``export`` is the manifest's entry for the
+    function."""
     from provisa.codesource.worker import ABSENT
+    from provisa.compiler.naming import apply_sql_name
 
     values = {name: value for name, (value, _) in _arguments(table, given).items()}
+    # REQ-2061: the table's fixed arguments are given on every call; a fixed argument is never a
+    # parameter of the table (Table._validate_arguments), so no read gives it. The store holds
+    # None for a table that fixes none (repositories.table: ``dict(table.arguments) or None``).
+    fixed = {apply_sql_name(k): v for k, v in (table["arguments"] or {}).items()}
+    unknown = sorted(set(fixed) - {apply_sql_name(p.name) for p in export.parameters})
+    if unknown:
+        raise CodeTableRefused(
+            table["table_name"],
+            f"it fixes argument(s) {', '.join(unknown)} its function {export.name!r} does not "
+            f"take (it takes {', '.join(p.name for p in export.parameters) or 'none'})",
+        )
+    for p in export.parameters:
+        if apply_sql_name(p.name) in fixed:
+            values[p.name] = fixed[apply_sql_name(p.name)]
     args = [ABSENT if values.get(p.name) is None else values[p.name] for p in export.parameters]
     return args, [p.name for p in export.parameters]
 

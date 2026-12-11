@@ -2,7 +2,7 @@
 
 ## 概览 {: #overview }
 
-Provisa 是一个配置驱动的数据虚拟化平台：联邦、指标、本体与治理出自单一模型，适用于小型团队和大型企业。它在异构数据源之上提供统一的 API，并具备治理、安全和性能优化能力。客户端可通过 SQL、GraphQL 或 Cypher 进行查询；三者应用相同的治理机制。
+Provisa 是一个数据控制平面：一个编译器和运行时，将您已有的数据源、引擎和工具变成一个受治理、厂商中立的数据编织（data fabric），可部署在本地、云端，或在同一模型下横跨两者。联邦、指标、本体与治理出自单一模型，适用于小型团队和大型企业。它在异构数据源之上提供统一的 API，并具备治理、安全和性能优化能力。客户端可通过 SQL、GraphQL 或 Cypher 进行查询；三者应用相同的治理机制。
 
 模型是唯一添加语义的地方。要扩充模型，就在数据虚拟化层注册新的数据源或聚合。这保持了清晰的分隔：平台之外的任何东西都无法添加语义，也正因如此才能实现真正的数据治理。由编译器强制执行：无论使用哪种查询语言，已批准的关系目录都是唯一依据。
 
@@ -76,7 +76,7 @@ Client ←(Arrow batches)← Provisa Flight Server ←(Arrow batches)← Zaychik
 
 ### Protobuf gRPC（端口 50051） {: #protobuf-grpc-port-50051 }
 
-从数据架构自动生成 `.proto`，按角色分别生成。 流式查询（每行一条消息）、一元变更。已启用服务器反射。 角色通过 `x-provisa-role` 元数据键传递。 反射向每个调用方描述其自身角色的服务。
+Provisa 按角色分别从数据架构生成 `.proto`。查询以流的形式传输（每行一条消息），变更是一元的。服务器反射已启用，并向每个调用方描述其自身角色的服务。角色来自 `x-provisa-role` 元数据键。
 
 ### PostgreSQL wire protocol / pgwire（可配置端口） {: #postgresql-wire-protocol-pgwire-configurable-port }
 
@@ -284,17 +284,19 @@ LEFT JOIN LATERAL (
 
 | 路径 | 传输方式 | 经由 | 使用场景 |
 | ------ | ----------- | ----- | ----------- |
-| REST | 联邦引擎客户端 (HTTP :8080) | 直接查询 | 默认，始终可用 |
-| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik 代理 → JDBC | 当 Zaychik 正在运行时 |
+| REST | 联邦引擎客户端 (HTTP :8080) | 直接语句 | 目录预配和写入 |
+| Flight SQL | `adbc-driver-flightsql` (gRPC :8480) | Zaychik 代理 → Trino 客户端协议 | 每次读取 |
 | CTAS | 联邦引擎客户端 (HTTP :8080) | 直接写入，Iceberg 到 S3 | Parquet/ORC 重定向 |
 
 ### Zaychik Arrow Flight SQL 代理 {: #zaychik-arrow-flight-sql-proxy }
 
-联邦引擎并不原生支持 Arrow Flight SQL 协议。[Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) 是一个 Java 代理，它实现了 Arrow Flight SQL gRPC 接口，将请求翻译为 JDBC 查询，并将结果以 Arrow record batch 的形式流回。
+联邦引擎并不原生支持 Arrow Flight SQL 协议。[Zaychik](https://github.com/Raiffeisen-DGTL/zaychik-trino-proxy) 是一个实现了 Arrow Flight SQL gRPC 接口的 Java 代理。Provisa 的镜像对它打了补丁，使其通过 Trino 的客户端协议运行每条语句，并将结果以 Arrow record batch 的形式流回。
 
 ```text
-ADBC client → gRPC :8480 → Zaychik → JDBC :8080 → Federation Engine → results → Arrow batches → client
+ADBC client → gRPC :8480 → Zaychik → Trino client protocol :8080 → Federation Engine → JSON pages → Arrow batches → client
 ```
+
+Trino 只以 JSON 形式交付结果，分页或溢写。Zaychik 用 Java 一次性把它们转换为 Arrow，因此没有任何 Python 接触这些行；这一解码是 Trino 读取仅剩的成本。Provisa 中的每一次 Trino 读取，无论是行还是 Arrow，都走这条路径。
 
 Provisa Flight 服务器（端口 8815）以 ADBC 客户端身份连接到 Zaychik，因此 Arrow 端到端流式传输，结果从不物化。
 
@@ -616,6 +618,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 | `sql_generation` | 自然语言 → SQL 生成 |
 | `table_selection` | 选择哪些表纳入自然语言提示词 |
 | `mcp_chat` | 聊天助手面板的工具调用循环 |
+| `glossary_term_finding` | 查找术语。它没有默认值：在选定之前，扫描会被拒绝 |
 
 厂商字段接受任意兼容 `aisuite` 的厂商（`anthropic`、`openai`、`groq`、`mistral`、`cohere` 等）或本地端点（`ollama`、`lmstudio`）。空的模型字符串会移除组织的覆盖设置，恢复为部署默认值。
 
@@ -623,7 +626,7 @@ STALE → (refresh loop picks up) → REFRESHING → FRESH
 
 **向量模型注册表。** 一个嵌入模型列表（字段：`id`、`provider`、`dimensions`，可选的 `api_key_env` 与 `base_url`，以及 `enabled` 标志）。整表替换写入：每一项都必须含有 `id`、`provider` 和 `dimensions`，否则写入会被拒绝并返回 `400`。
 
-**API 密钥。** 每个供应商的 LLM API 密钥都通过 `provisa.core.org_secrets` 加密存储（见下文）。`GET` 响应只说明每个供应商是否设置了密钥，从不返回密钥值。为某个供应商发送空字符串会清除其密钥，该供应商的 LLM 调用随即改回使用部署环境变量中的凭据。
+**API 密钥。** 每个供应商的 LLM API 密钥都通过 `provisa.core.org_secrets` 加密存储（见下文）。`GET` 响应只说明每个供应商是否设置了密钥，从不返回密钥值。为某个供应商发送空字符串会清除其密钥。在单组织安装上，对该供应商的 LLM 调用随后会使用部署的环境变量；在多组织服务器上，该供应商没有密钥，其调用会被拒绝。参见[AI 密钥从何而来](secrets.md#where-an-ai-key-comes-from)。
 
 ## 按组织的加密密钥 {: #per-org-encrypted-secrets }
 
@@ -727,7 +730,21 @@ Mutation executed → EventDispatcher → match event trigger rules
 
 ## 继承角色 {: #inherited-roles }
 
-一个角色通过 `parent_role_id` 至多命名一个父角色。 在运行时构建阶段，`security/inheritance.py` 会从子角色出发沿链向上遍历，并将其折叠进构建过程自身对已加载数据的副本中，因此后续所有查找都始终以执行角色 id 为键。 能力与域访问权限是整条链的并集。一列的 `visible_to`、其脱敏列表中的每一项，以及一个指标、函数或 webhook 的 `visible_to`，只要其中命名了该角色本身或其祖先角色，就对该角色生效。表的写入授权按操作以同样方式解析：对某操作没有授权的角色，采用最近祖先角色的授权，自己的授权优先。行级安全按表解析，子角色优先：链中最近一个对该表有规则的角色——其自身的表规则优先于其域规则——提供唯一生效的那条谓词；祖先角色的规则绝不会与之合并。若某角色未设置速率限制，则继承其父角色的速率限制。父角色必须存在，不能是角色自身，也不能构成环；被其他角色继承的角色，在被重新指定父角色之前不能删除。
+权利和授权在运行时的解析方式不同。
+
+角色在 `parents` 中按顺序指明它所继承的角色。在运行时构建时，`security/inheritance.py` 按该顺序对每个角色的祖先做深度优先遍历，每个只访问一次，并把它们折叠进构建自己的已加载数据副本中，因此之后的每次查找仍以执行动作的角色 id 为键。
+
+**权利。** 角色持有的是授予它的内容与其父角色所持有内容的并集的交集，对能力、域和区域都是如此，由 `effective_rights` 完成。标准角色的能力是在其祖先的基础上累加，而不是取交集。
+
+**授权。** 当任何条目指名该子角色或子角色链中的任何祖先角色时，列的 `visible_to` 以及指标、函数或 webhook 的 `visible_to` 对子角色成立。`expand_grants` 会把子角色追加到每个指名了祖先的授权列表中。脱敏条目的解析由 `security/masking.resolve` 单独处理，它遍历同一条链。
+
+**行过滤器。** 行级安全按表解析：子角色自己的规则（表规则先于域规则）AND 其父角色所解析的规则，两者以 OR 组合。没有规则的父角色代表每一行。写入限制按操作以同样方式解析：它们的列取并集，行条件和检查条件以 OR 组合。
+
+**属性。** 属性（速率限制、`max_rows`、会话值）来自角色自身，否则来自第一个设置了它的祖先，按声明的父角色顺序深度优先搜索。
+
+父角色必须存在、只能指名一次、不能是角色自身，也不能构成环。被其他角色继承的角色，在所有子角色都被重新指定父角色之前不能删除。
+
+标准角色定义在 `core/standard_roles.yaml` 中，在每次 `init_schema`（`db.assert_standard_roles`）时写入每个模型架构，并被管理界面和配置加载器拒绝修改。每个都对应一项职责：`viewer`、`analyst`、`data_writer`、`developer`、`modeler`、`data_product_owner`、`data_steward`、`security_admin`、`dq_steward`、`source_admin`、`member_admin`、`org_operator`、`org_admin` 和 `platform_admin`。请求以其所指名的角色行事，每个角色都按其在所服务环境中的分配进行检查；多个角色作为一个元角色行事，即它们权利的并集（`security/meta_role.py`）。由于角色和分配是每个环境架构中的行，一个人在某个环境中可以做什么只取决于在那里分配了什么，没有任何环境会覆盖权利。“Try it Out”访客所持有的沙箱角色是标准角色的并集；访客通过指名 `viewer` 或 `data_steward` 的授权读取复制演示的列，沙箱继承这些授权。
 
 ## ABAC 审批钩子 {: #abac-approval-hook }
 
@@ -775,7 +792,7 @@ MATCH (o:Order) RETURN o.id, o.amount
 
 响应缓存按请求选择启用：GraphQL 使用 `@cached(ttl: Int)` 指令，SQL 和 Cypher 使用 `cache`/`cache_ttl` 注释，gRPC 使用调用元数据 `x-provisa-cache` / `x-provisa-cache-ttl`。该提示在承载该语言的每种传输上都生效（Cypher 经 HTTP、Bolt 和 Arrow Flight；GraphQL 经 HTTP 和 Arrow Flight）。没有提示的请求从不读取或写入缓存，且任何形式都不会读取比运营方的数据源和表设置所允许的更新的数据。请参阅[缓存](configuration.md#per-request-opt-in)。
 
-## 变更中的写入授权与预设 {: #write-grants-and-presets-in-mutations }
+## 变更中的写入限制与预设 {: #write-restrictions-and-presets-in-mutations }
 
 表的 `write_grants` 按角色和操作声明：写入可以指定哪些列、可以触及哪些行，以及授权自己设置哪些值。`compiler/write_admission.py` 在治理阶段准入每次写入，因此 GraphQL、SQL、Cypher 及其他界面得到相同的答案：`write` 权利、角色对该操作的授权、列、添加到语句中的预设、以 AND 并入 `WHERE` 的 `rows` 谓词，以及在任何内容到达数据源之前对新行评估的 `check`。预设来自会话变量、字面量或写入时间。语句不得提供预设列，因此预设不会出现在生成的 GraphQL 变更输入类型中。
 

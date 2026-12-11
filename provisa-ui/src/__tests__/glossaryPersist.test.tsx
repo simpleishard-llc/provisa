@@ -90,6 +90,8 @@ const LIVE_DETAIL: GlossaryTermDetail = {
   refs: [],
   edges_out: [],
   edges_in: [],
+  uncovered: [],
+  edges_rejected: [],
   experts: [],
   tags: [],
   pending_on: [],

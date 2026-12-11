@@ -26,6 +26,7 @@ from typing import Any
 import pyarrow as pa
 
 from provisa.federation.clickhouse_runtime import ClickHouseFederationRuntime, bytes_where_not_text
+from tests.bound_statements import ch_authored  # noqa: E402
 
 
 def _text_of(values: list[bytes | None]) -> pa.Array:
@@ -54,6 +55,8 @@ def test_a_batch_of_text_is_the_batch_it_was():
 class _Backend:
     """A backend answering one batch, as chdb's ArrowStream does."""
 
+    zone_in_statement = True
+
     def __init__(self, batch: pa.RecordBatch) -> None:
         self._batch = batch
 
@@ -70,6 +73,6 @@ class _Backend:
 def test_the_rows_of_a_send_are_its_bytes():
     batch = pa.record_batch([_text_of([b"\x00\x00\x00\xff"])], names=["v"])
     runtime: Any = ClickHouseFederationRuntime(_Backend(batch))  # pyright: ignore[reportArgumentType]
-    result = runtime.run_sync("SELECT int4send(255) AS v")
+    result = runtime.run_sync(ch_authored("SELECT int4send(255) AS v"))
     assert list(result.iter_rows()) == [(b"\x00\x00\x00\xff",)]
     assert result.column_types == ["VARCHAR"]

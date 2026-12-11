@@ -22,14 +22,15 @@ from types import SimpleNamespace
 
 import pytest
 import sqlalchemy as sa
+import sqlglot
 
 from provisa.api._meta_views import _META_TABLE_VIEWS
 from provisa.compiler import naming
 from provisa.compiler.sql_rewrite import semantic_table_name
 from provisa.core import schema_org
 from provisa.core.naming_rule_check import NamingRuleRefused, refuse_divergent_rule
-from provisa.pgwire.catalog_pg17 import RELATIONS
-from provisa.pgwire.catalog_pg17_procs import SYSTEM_INDEXES
+from provisa.pgcatalog_core.pg17 import RELATIONS
+from provisa.pgcatalog_core.pg17_procs import SYSTEM_INDEXES
 from provisa.security.rights import compute_meta_row_scope
 from provisa.transpiler.metadata_names import camel_case_sql, snake_case_sql
 from provisa.transpiler.metadata_oids import metric_oid, table_oid
@@ -131,7 +132,7 @@ def _model(conn) -> None:
         target_table_id=1,
         target_column="orderId",
         cardinality="many-to-one",
-        relation_kind="association",
+        relation_kind="related",
     )
 
 
@@ -686,6 +687,7 @@ def _admin_plan(sql: str, settings: dict[str, str] | None):
         source_id="provisa-admin",
         dialect="postgres",
         catalog_settings=settings,
+        governed_tree=sqlglot.parse_one(sql, read="postgres"),
     )
 
 
@@ -725,7 +727,7 @@ async def test_the_admin_terminal_refuses_a_client_setting_what_a_view_trusts(co
 )
 def test_a_client_calling_set_config_is_refused(sql):
     with pytest.raises(ClientSettingRefused):
-        refuse_client_settings(sql)
+        refuse_client_settings(sqlglot.parse_one(sql, read="postgres"))
 
 
 @pytest.mark.parametrize(
@@ -737,4 +739,4 @@ def test_a_client_calling_set_config_is_refused(sql):
     ),
 )
 def test_a_statement_that_only_says_the_word_is_not(sql):
-    refuse_client_settings(sql)
+    refuse_client_settings(sqlglot.parse_one(sql, read="postgres"))

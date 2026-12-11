@@ -31,6 +31,8 @@
     },
     "overCap": "Questa vista contiene {{count}} nodi, oltre i {{cap}} che il grafo disegna. Seleziona meno domini o usa il filtro.",
     "overCapDomains": "Seleziona domini",
-    "overCapFilter": "Filtra"
+    "overCapFilter": "Filtra",
+    "includeParameterized": "Includi tabelle parametrizzate",
+    "parameterizedHidden": "Tabelle parametrizzate nascoste: {{n}}"
   }
 }

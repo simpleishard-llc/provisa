@@ -35,14 +35,20 @@ from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
 
+from sqlglot import exp
+
 
 @dataclass(frozen=True)
 class Read:
-    """One read of a table by a statement: the governed statement, PostgreSQL text."""
+    """One read of a table by a statement (REQ-913): the governed statement as its tree.
+
+    The tree is the caller's: a connector reads it and never changes it, copying it before any
+    change of its own. None is a call made for its arguments alone -- an API endpoint, a remote
+    GraphQL field, a remote gRPC method -- which the connector plans from ``arguments``."""
 
     table: dict
     name: str  # the name the statement reads it by
-    statement: str
+    statement: exp.Expr | None
     source_id: str = ""
     arguments: dict | None = None  # the arguments the statement names for the read itself
     # The connector's own registration of what it calls, when the caller holds it: an API

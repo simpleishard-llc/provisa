@@ -454,10 +454,14 @@ async def _row_count(state: Any, key: tuple[str, str, str]) -> int:
     where it reads the table now."""
     from provisa.mv.models import TableIdentity
 
-    ref = await state.federation_engine.read_ref(TableIdentity(*key))
-    result = await state.federation_engine.execute_engine(
-        f"SELECT COUNT(*) FROM {ref}", authorization=system_auth("replica row count")
-    )
+    import sqlglot.expressions as exp
+
+    from provisa.federation.sql_nodes import table as table_node
+
+    engine = state.federation_engine
+    address = await engine.read_key(TableIdentity(*key))
+    counted = exp.select(exp.Count(this=exp.Star())).from_(table_node(*address))
+    result = await engine.execute_engine(counted, authorization=system_auth("replica row count"))
     return int(result.rows[0][0])
 
 

@@ -36,13 +36,23 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+import sqlglot.expressions as exp
+
 from provisa.compiler.naming import attach_catalog, engine_attach_name
 from provisa.federation.connector_base import Capability, Connector, Mechanism, ProbeResult
 from provisa.federation.connector_base import probe_pg_extension
 from provisa.federation.clickhouse_quoting import TABLE_PLACEHOLDER, ch_ident, ch_lit
 from provisa.federation.connector_duckdb import _DuckDBExtensionConnector
 from provisa.federation.duckdb_quoting import ident, lit
-from provisa.federation.pg_quoting import pg_ident, pg_lit
+from provisa.transpiler.semantic_dialect import DialectForm
+from provisa.federation.pg_quoting import (
+    fdw_server_ddl,
+    fdw_user_mapping_ddl,
+    import_foreign_schema_ddl,
+    pg_create_schema,
+    pg_ident,
+    pg_lit,
+)
 
 if TYPE_CHECKING:
     from provisa.core.models import Source
@@ -153,6 +163,39 @@ def _clause(template: str, engine: str, fields: dict[str, str]) -> str:
     return _ClauseFormatter(engine).vformat(template, (), fields)
 
 
+def _held(text: str, format_spec: str) -> exp.Expr:
+    """A clause placeholder's value as the node its spec writes: a string literal, an identifier
+    or an integer (a value that is not one is refused)."""
+    if format_spec == "":
+        return exp.Literal.string(text)
+    if format_spec == "ident":
+        return exp.to_identifier(text, quoted=True)
+    if format_spec == "int":
+        return exp.Literal.number(int(text))
+    raise ValueError(
+        f"template placeholder spec {format_spec!r}: expected none (a literal), 'ident' or 'int'"
+    )
+
+
+def _clause_form(template: str, engine: str, fields: dict[str, str]) -> DialectForm:
+    """A clause template as a dialect form (REQ-913): each placeholder's value an argument node
+    (:func:`_held`) in a hole of its own, written by ``engine``'s generator where the statement
+    is written. A template naming an unknown field fails LOUD (KeyError)."""
+    pieces: list[str] = []
+    held: list[exp.Expr] = []
+    for literal_text, field, format_spec, conversion in string.Formatter().parse(template):
+        # REQ-913: template, the descriptor's clause text kept with its braces as written.
+        pieces.append(literal_text.replace("{", "{{").replace("}", "}}"))
+        if field is None:
+            continue
+        if conversion is not None:
+            raise ValueError(f"a template placeholder takes no conversion (!{conversion})")
+        hole = f"h{len(held)}"
+        held.append(exp.alias_(_held(str(fields[field]), format_spec or ""), hole))
+        pieces.append("{" + hole + "}")
+    return DialectForm(this="".join(pieces), expressions=held, dialect=engine, identify=False)
+
+
 def _value(template: str, fields: dict[str, str]) -> str:
     """A value template with ``{field}`` replaced by the raw value: text, quoted by the caller as one
     literal or identifier. An unknown field fails LOUD (KeyError)."""
@@ -162,6 +205,12 @@ def _value(template: str, fields: dict[str, str]) -> str:
 def _pg_options(options: dict[str, str], fields: dict[str, str]) -> str:
     """An OPTIONS(...) body: ``"key" 'value', …``, each value a value template written as a literal."""
     return ", ".join(f"{pg_ident(k)} {pg_lit(_value(v, fields))}" for k, v in options.items())
+
+
+def _option_pairs(options: dict[str, str], fields: dict[str, str]) -> list[tuple[str, str]]:
+    """The descriptor's options as (quoted key, value) pairs for the SQL/MED writers
+    (``pg_quoting``): each key a descriptor's name, quoted; each value a value template filled."""
+    return [(pg_ident(k), _value(v, fields)) for k, v in options.items()]
 
 
 class GenericPgFdwConnector(Connector):  # REQ-1177
@@ -188,26 +237,27 @@ class GenericPgFdwConnector(Connector):  # REQ-1177
     def details(self, source: Source) -> dict:
         fields = _source_fields(source)
         server = engine_attach_name("fdw", attach_catalog(source))
+        extension = exp.Create(
+            this=exp.to_identifier(self._fdw, quoted=True), kind="EXTENSION", exists=True
+        )
         ddl = [
-            f"CREATE EXTENSION IF NOT EXISTS {pg_ident(self._fdw)}",
-            f"CREATE SERVER IF NOT EXISTS {pg_ident(server)} "
-            f"FOREIGN DATA WRAPPER {pg_ident(self._fdw)} "
-            f"OPTIONS ({_pg_options(self._server_options, fields)})",
+            extension.sql("postgres"),
+            fdw_server_ddl(
+                server, pg_ident(self._fdw), _option_pairs(self._server_options, fields)
+            ),
         ]
         if self._user_mapping is not None:
             # A bare (no-OPTIONS) user mapping is the SQL/MED form a no-auth FDW needs (mongo_fdw against
             # an unauthenticated MongoDB): the mapping must EXIST, but an empty username/password would
             # make the driver attempt a failing auth. `user_mapping: {}` ⇒ bare; keys ⇒ OPTIONS(...).
-            um = f"CREATE USER MAPPING IF NOT EXISTS FOR CURRENT_USER SERVER {pg_ident(server)}"
-            if self._user_mapping:
-                um += f" OPTIONS ({_pg_options(self._user_mapping, fields)})"
-            ddl.append(um)
+            ddl.append(fdw_user_mapping_ddl(server, _option_pairs(self._user_mapping, fields)))
         if self._supports_import:
             local_schema = engine_attach_name("fdw", attach_catalog(source))
             ddl += [
-                f"CREATE SCHEMA IF NOT EXISTS {pg_ident(local_schema)}",
-                f"IMPORT FOREIGN SCHEMA {pg_ident(_value(self._remote_schema, fields))} "
-                f"FROM SERVER {pg_ident(server)} INTO {pg_ident(local_schema)}",
+                pg_create_schema(local_schema),
+                import_foreign_schema_ddl(
+                    _value(self._remote_schema, fields), server, local_schema
+                ),
             ]
             return {"attach_ddl": ddl, "local_schema": local_schema}
         # No IMPORT: the pg runtime completes an explicit CREATE FOREIGN TABLE from column metadata,
@@ -258,15 +308,21 @@ class GenericDuckDbScanConnector(_DuckDBExtensionConnector):  # REQ-1177
         return Capability(predicate_pushdown=True)
 
     def details(self, source: Source) -> dict:
-        fields = _source_fields(source)
-        scan = _clause(self._scan_template, "duckdb", fields)
-        return {"view_ddl": f"CREATE VIEW {ident(source.id)} AS SELECT * FROM {scan}"}
+        scan = _clause_form(self._scan_template, "duckdb", _source_fields(source))
+        query = exp.select(exp.Star()).from_(exp.Table(this=scan), copy=False)
+        named = exp.Table(this=exp.to_identifier(source.id, quoted=True))
+        return {"view_ddl": exp.Create(this=named, kind="VIEW", expression=query)}
 
 
 async def _probe_clickhouse_engine(fetch, ch_engine: str) -> ProbeResult:  # REQ-1178
     """Probe a ClickHouse integration table engine against its STANDARD discovery catalog
     (system.table_engines) — present ⇒ available, absent ⇒ unavailable with remediation."""
-    rows = await fetch(f"SELECT 1 FROM system.table_engines WHERE name = {ch_lit(ch_engine)}")
+    probe = (
+        exp.select(exp.Literal.number(1))
+        .from_(exp.table_("table_engines", db="system"))
+        .where(exp.column("name").eq(exp.Literal.string(ch_engine)))
+    )
+    rows = await fetch(probe.sql("clickhouse"))
     if rows:
         return ProbeResult(True, f"ClickHouse engine {ch_engine} available")
     return ProbeResult(
@@ -308,6 +364,8 @@ class GenericClickHouseDatabaseConnector(_GenericClickHouseConnector):  # REQ-11
         local_schema = engine_attach_name("ch", attach_catalog(source))
         return {
             "attach_ddl": [
+                # REQ-913: writer, the descriptor's ENGINE clause is a template its values are
+                # quoted into (ch_lit / ch_ident).
                 f"CREATE DATABASE IF NOT EXISTS {ch_ident(local_schema)} "
                 f"ENGINE = {_clause(self._engine_template, 'clickhouse', fields)}"
             ],

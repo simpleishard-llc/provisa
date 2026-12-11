@@ -135,7 +135,6 @@ def caller(monkeypatch):
     monkeypatch.setattr(
         "provisa.api.admin.capabilities._resolved_capabilities", lambda _identity, _state: caps
     )
-    monkeypatch.setattr(orgs_router, "_platform_capabilities", lambda _identity: caps)
     monkeypatch.setattr(invites_router, "_pool", lambda _request: _Pool(guard_only=True))
     monkeypatch.setattr(regions_router, "_in_demo_sandbox", lambda: False)
     for module in ROUTERS:

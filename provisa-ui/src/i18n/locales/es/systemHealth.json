@@ -30,6 +30,8 @@
     "cypherOverHttp": "Cypher sobre HTTP",
     "mvRefreshLoop": "Bucle de actualización de MV",
     "stopped": "Detenido",
-    "copyUrl": "Copiar URL"
+    "copyUrl": "Copiar URL",
+    "singleAdminTitle": "Solo un administrador de la plataforma",
+    "singleAdminBody": "Si esa cuenta deja de estar accesible, solo un operador con acceso al host puede restablecer la administración. Añada un segundo: invítelo a la organización raíz y asígnele allí platform_admin."
   }
 }

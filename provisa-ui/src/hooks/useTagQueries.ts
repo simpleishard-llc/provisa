@@ -15,11 +15,13 @@ import type {
   Tag,
   TagAssignment,
   TagTarget,
+  TechnicalScope,
 } from "../types/admin";
 import {
   TagsQuery as TAGS_QUERY,
   TagAssignmentsQuery as TAG_ASSIGNMENTS_QUERY,
   OfferedTags as OFFERED_TAGS_QUERY,
+  TechnicalScope as TECHNICAL_SCOPE_QUERY,
   CreateTag as CREATE_TAG_MUTATION,
   UpdateTag as UPDATE_TAG_MUTATION,
   DeleteTag as DELETE_TAG_MUTATION,
@@ -61,6 +63,18 @@ export function useTagAssignments() {
     error,
     refetch,
   };
+}
+
+const NO_TECHNICAL_SCOPE: TechnicalScope = { domains: [], builtInDomains: [], removedTableIds: [] };
+
+/** REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the technical domains (built in and tagged)
+ *  and the tables of one brought back by taking technical off them; ``loaded`` once read. */
+export function useTechnicalScope(enabled = true) {
+  const { data } = useQuery<{ technicalScope: TechnicalScope }>(TECHNICAL_SCOPE_QUERY, {
+    skip: !enabled,
+    fetchPolicy: "cache-and-network",
+  });
+  return { technicalScope: data?.technicalScope ?? NO_TECHNICAL_SCOPE, loaded: !!data };
 }
 
 /** The ids of the tags offered on ``target``, as the server places it in its domains (null until
@@ -176,7 +190,7 @@ export function useDeleteTag() {
 
 export function useAssignTag() {
   const [assignTag, { loading }] = useMutation<{ assignTag: MutationResult }>(ASSIGN_TAG_MUTATION, {
-    refetchQueries: [{ query: TAG_ASSIGNMENTS_QUERY }],
+    refetchQueries: [{ query: TAG_ASSIGNMENTS_QUERY }, { query: TECHNICAL_SCOPE_QUERY }],
   });
   return {
     /** ``citations``, when given, is the whole set the assignment cites, saved with it in the
@@ -197,7 +211,7 @@ export function useAssignTag() {
 export function useUnassignTag() {
   const [unassignTag, { loading }] = useMutation<{ unassignTag: MutationResult }>(
     UNASSIGN_TAG_MUTATION,
-    { refetchQueries: [{ query: TAG_ASSIGNMENTS_QUERY }] },
+    { refetchQueries: [{ query: TAG_ASSIGNMENTS_QUERY }, { query: TECHNICAL_SCOPE_QUERY }] },
   );
   return {
     unassignTag: async (input: TagAssignment) => {
@@ -226,6 +240,7 @@ function toAssignmentInput(input: TagAssignment) {
     rlsRuleId: input.rlsRuleId ?? null,
     roleId: input.roleId ?? null,
     metricName: input.metricName ?? null,
+    domainId: input.domainId ?? null,
     alsoTerm: input.alsoTerm ?? false,
     reason: input.reason ?? null,
     expiresOn: input.expiresOn ?? null,

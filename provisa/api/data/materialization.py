@@ -28,7 +28,7 @@ from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
@@ -36,8 +36,27 @@ from provisa.cache.values_cte import InlineRows
 from provisa.core.connection_loop import spawn_background
 from provisa.core.read_refusal import SourceUnavailable
 
+if TYPE_CHECKING:
+    import sqlglot.expressions as exp
+
 
 log = logging.getLogger(__name__)
+
+
+def _inlined_exactly(entry: Any, state: Any) -> bool:
+    """REQ-2171 (amended 2026-12-11): whether the engine holds every column of hot table
+    ``entry`` exactly, so its rows may be inlined; a table the engine cannot hold exactly is read
+    direct instead. An API table's rows (``is_api``) have no direct read: they are always inlined."""
+    from provisa.cache.values_cte import inexact_columns
+
+    # The hot tier holds only registered tables, by their id (HotTableManager).
+    registered = next(t for t in state.tables if int(t["id"]) == entry.table_id)
+    inexact = inexact_columns(
+        registered["columns"], entry.rows, state.federation_engine.engine.dialect
+    )
+    if inexact:
+        log.info("[MAT] hot table %s read direct: %s not held exactly", entry.table_name, inexact)
+    return not inexact
 
 
 class _StatementHot:
@@ -58,7 +77,8 @@ class _StatementHot:
                 for name in {row["table_name"], apply_sql_name(row["table_name"])}:
                     names.setdefault(name, set()).add(int(row["id"]))
         self._ids = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
-        self.entries = hot_mgr.entries_for(read) if hot_mgr is not None else {}
+        held = hot_mgr.entries_for(read) if hot_mgr is not None else {}
+        self.entries = {tn: e for tn, e in held.items() if e.is_api or _inlined_exactly(e, state)}
 
     def table_id(self, tn: str) -> int | None:
         """The id of the table the statement reads under the name ``tn``, when exactly one does."""
@@ -162,21 +182,24 @@ def api_answered_from_replica(state, table: dict) -> bool:
     REQ-030, REQ-826: any other API table the operator's setting puts on its replica (the
     published routes floor it: Always, load_protected, or promoted and serving) is answered from
     it too, when it has a whole copy (no parameter): the read backstop waits on its build and
-    routing reads the replica (a Wikidata class table, replicate Always)."""
+    routing reads the replica (a Wikidata class table, replicate Always). REQ-2031 (amended
+    2026-12-08): that includes a never-expiring table with no declared rows that has not landed
+    (its cache_ttl floors it): the backstop (``query_residency.ensure_resident``) waits on its
+    requested or running build, or refuses it by name with none pending; it is never read live.
+    A parameterized table is a function of its arguments: a new argument set is read live."""
     if not _is_api_table(state, table):
         return False
-    if not _never_expires(state, table):
-        return table["id"] in state.replica_routes.floored and not is_parameterized(table)
-    if _kept_for_good(state, table):
-        return True
-    from provisa.federation.declared_replica_rows import declares_rows
-    from provisa.federation.replica_state import ReplicaNotLanded
+    if _never_expires(state, table):
+        if _kept_for_good(state, table):
+            return True
+        from provisa.federation.declared_replica_rows import declares_rows
+        from provisa.federation.replica_state import ReplicaNotLanded
 
-    if declares_rows(table["source_id"]):
-        raise ReplicaNotLanded(
-            ".".join((table["source_id"], table["schema_name"], table["table_name"]))
-        )
-    return False
+        if declares_rows(table["source_id"]):
+            raise ReplicaNotLanded(
+                ".".join((table["source_id"], table["schema_name"], table["table_name"]))
+            )
+    return table["id"] in state.replica_routes.floored and not is_parameterized(table)
 
 
 def remote_arguments(gql_tbl: dict) -> list[dict]:
@@ -252,7 +275,7 @@ def _pipeline_tables(state, table_ids: Iterable[int]) -> dict[str, dict]:
     }
 
 
-def _unlanded_code_tables(state, table_ids: Iterable[int], exec_sql: str) -> dict[str, dict]:
+def _unlanded_code_tables(state, table_ids: Iterable[int], exec_tree: exp.Expr) -> dict[str, dict]:
     """REQ-2100: the code tables the statement reads that are not landed for it, by their sql
     names: those the engine attaches (codesource.attach), and those of a statement read DIRECT
     from its code (codesource.direct). Their parameters' conditions stay in the statement."""
@@ -260,7 +283,7 @@ def _unlanded_code_tables(state, table_ids: Iterable[int], exec_sql: str) -> dic
     from provisa.codesource.direct import direct_tables
 
     ids = set(table_ids)
-    direct = {t["id"] for t in direct_tables(state, ids, exec_sql)}
+    direct = {t["id"] for t in direct_tables(state, ids, exec_tree)}
     return {
         _sql_name(t["table_name"]): t
         for t in (getattr(state, "tables", None) or [])
@@ -268,7 +291,7 @@ def _unlanded_code_tables(state, table_ids: Iterable[int], exec_sql: str) -> dic
     }
 
 
-def _given_in_statement(exec_sql: str, table: dict) -> dict[str, object]:
+def _given_in_statement(exec_tree: exp.Expr, table: dict) -> dict[str, object]:
     """REQ-2100: the parameters of an attached code table the statement gives a value in its own
     conditions (``_nf_{name} = value``, a literal or a bound parameter), by name."""
     from provisa.compiler.nf_extractor import bind_parameters
@@ -276,19 +299,26 @@ def _given_in_statement(exec_sql: str, table: dict) -> dict[str, object]:
 
     names = {c["column_name"] for c in table["columns"] if is_parameter(c)}
     # Its conditions stay in the statement and are its host's to read: none is refused here.
-    # A value bound when the statement runs ($N) is given, though not known here.
-    return dict.fromkeys(bind_parameters(exec_sql, [], names, real=names).assigned, "$bound")
+    # A value bound when the statement runs ($N) is given, though not known here. Bound on a copy:
+    # the binding changes the tree it reads, and this one only asks what it assigns.
+    binding = bind_parameters(exec_tree.copy(), [], names, real=names)
+    return dict.fromkeys(binding.assigned, "$bound")
+
+
+def _registered_reads(state, table_ids: Iterable[int]) -> list[dict]:
+    """The registered tables among those the statement reads. A table the build serves of no
+    registration -- a Class table (REQ-2141), an entity's hub or link table (REQ-2281), all of
+    negative id -- is none of them: keyed by its sql name, a Class named for its table (``animal
+    breed`` over ``animal_breed``) would stand in for the registered table of that name, its
+    columns no remote selection and no parameter of it."""
+    ids = set(table_ids)
+    return [t for t in (getattr(state, "tables", None) or []) if t.get("id") in ids and t["id"] > 0]
 
 
 def _registrations(state, table_ids: Iterable[int]) -> dict[str, dict]:
     """The registered tables the statement reads, by their sql names: what ``landing_ttl`` reads
     a table's own TTL and parameters from (REQ-1986)."""
-    ids = set(table_ids)
-    return {
-        _sql_name(t["table_name"]): t
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids
-    }
+    return {_sql_name(t["table_name"]): t for t in _registered_reads(state, table_ids)}
 
 
 def frozen_parameter_filters(state, table_ids: Iterable[int]) -> dict[str, str | None]:
@@ -340,20 +370,34 @@ def _real_parameters(state, table_ids: Iterable[int]) -> dict[str, str | None]:
     return real
 
 
+def _semantic_table(meta: Any, alias: str | None = None) -> exp.Table:
+    """The registered table ``meta`` by its semantic name (``sql_rewrite.semantic_ref``) as a
+    tree (REQ-913), aliased ``alias`` when given."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import domain_to_sql_name
+    from provisa.compiler.sql_rewrite import semantic_table_name
+
+    return exp.table_(
+        semantic_table_name(meta),
+        db=domain_to_sql_name(meta.domain_id),
+        quoted=True,
+        alias=None if alias is None else exp.to_identifier(alias, quoted=True),
+    )
+
+
 async def _join_keys(join, ctx, role_id: str) -> list:
     """The values a join or an ``IN (SELECT ...)`` gives a parameter (REQ-1986): ``join.query``,
     the read the binder derived from the statement, sent through the one pipeline as ``role_id``
     -- each governed relation in it read again as the registered table it is -- so the role's
     row rules choose the rows and its masks the values the source is asked for."""
-    import sqlglot
-    import sqlglot.expressions as exp
-
     from provisa.compiler.governed_relation import relations
-    from provisa.compiler.sql_rewrite import semantic_ref
     from provisa.core.request_context import current_session_vars
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
-    tree = sqlglot.parse_one(join.query, dialect="postgres")
+    # The binder's tree (REQ-913), copied: ``join`` keys the values handed back, so its own tree
+    # is never rewritten.
+    tree = join.query.copy()
     for relation in relations(tree):
         table = relation.table
         metas = [
@@ -365,9 +409,7 @@ async def _join_keys(join, ctx, role_id: str) -> list:
             raise LookupError(
                 f"{table.name!r}, read for a parameter's values, is not in the role's model"
             )
-        named = sqlglot.parse_one(semantic_ref(metas[0]), into=exp.Table, dialect="postgres")
-        named.set("alias", exp.TableAlias(this=exp.to_identifier(relation.alias, quoted=True)))
-        relation.relation.replace(named)
+        relation.relation.replace(_semantic_table(metas[0], relation.alias))
     plan = await _govern_and_route(
         tree.sql(dialect="postgres"), role_id, session_vars=current_session_vars.get()
     )
@@ -375,14 +417,13 @@ async def _join_keys(join, ctx, role_id: str) -> list:
     return [row[0] for row in result.rows]
 
 
-def fed_join_parameters(state, table_ids: Iterable[int], sql: str) -> set[str]:
+def fed_join_parameters(state, table_ids: Iterable[int], tree: exp.Expr) -> set[str]:
     """REQ-2099: the parameter columns a statement joins over a relationship that feeds them --
     the relationship joins on the target's parameter column, the statement reads both of its ends
     and equates that column with the relationship's source column, and the target is a code table
     or a Qdrant search, which the feed reads. The materialize stage feeds them (``_feed_of``), each
     call given every parameter the relationship feeds from one source row; binding the join's
     column alone would give the target that one parameter, the rest unasked."""
-    import sqlglot
     import sqlglot.expressions as exp
 
     from provisa.codesource.table import is_code_table
@@ -390,7 +431,7 @@ def fed_join_parameters(state, table_ids: Iterable[int], sql: str) -> set[str]:
     from provisa.core.parameters import NF_PREFIX
     from provisa.qdrant.table import is_search
 
-    if NF_PREFIX not in sql:
+    if not any(c.name.startswith(NF_PREFIX) for c in tree.find_all(exp.Column)):
         return set()
     ids = set(table_ids)
     types = getattr(state, "source_types", None) or {}
@@ -411,7 +452,7 @@ def fed_join_parameters(state, table_ids: Iterable[int], sql: str) -> set[str]:
     if not joins:
         return set()
     fed: set[str] = set()
-    for eq in sqlglot.parse_one(sql, dialect="postgres").find_all(exp.EQ):
+    for eq in tree.find_all(exp.EQ):
         left, right = eq.left, eq.right
         if not (isinstance(left, exp.Column) and isinstance(right, exp.Column)):
             continue
@@ -423,7 +464,7 @@ def fed_join_parameters(state, table_ids: Iterable[int], sql: str) -> set[str]:
 
 
 async def bind_statement(
-    sql: str,
+    tree: exp.Expr,
     params: list | None,
     state,
     ctx,
@@ -434,7 +475,8 @@ async def bind_statement(
     """REQ-1986: the one step that binds the parameters of the tables a governed statement reads
     (``nf_extractor.bind_parameters``), for every surface: what each read is asked for, with a
     join's distinct values read first and the calls capped by the operator's setting. Returns
-    ``nf_extractor.Bound``. ``parameters``: the parameter columns that bind here."""
+    ``nf_extractor.Bound``, whose statement is ``tree`` bound in place (REQ-913).
+    ``parameters``: the parameter columns that bind here."""
     from provisa.compiler.nf_extractor import bind_parameters
     from provisa.core import settings_registry
     from provisa.core.parameter_binding import CALLS_SETTING
@@ -442,7 +484,7 @@ async def bind_statement(
     table_ids = tuple(table_ids)
     # REQ-2099: a join over a relationship that feeds the target's parameters is the feed's, not
     # a join key's: the feed gives every fed parameter together, one set a source row.
-    parameters = parameters - fed_join_parameters(state, table_ids, sql)
+    parameters = parameters - fed_join_parameters(state, table_ids, tree)
     typed = {
         name: ir_type
         for columns in ctx.native_filter_columns.values()
@@ -450,7 +492,7 @@ async def bind_statement(
         if name in parameters
     }
     binding = bind_parameters(
-        sql,
+        tree,
         params or [],
         typed,
         frozen_parameter_filters(state, table_ids),
@@ -538,11 +580,12 @@ async def _mat_pipeline_table(
     cache_rewrites: dict,
     values_cte_entries: dict,
     nf_args: dict | None,
-    statement: str,
+    statement: exp.Expr,
 ) -> None:
     """Run a pipeline table with the statement's arguments and land its rows for the engine,
     kept under those arguments for the table's TTL (REQ-1980): two argument sets are two
-    answers, never one."""
+    answers, never one. ``statement`` is the caller's tree (REQ-913,
+    ``connector_contract.Read``), read and never changed."""
     source_type = state.source_types[table["source_id"]]
     from provisa.codesource.languages import CODE_SOURCE_TYPES
 
@@ -627,26 +670,34 @@ async def _mat_pipeline_table(
     )
 
 
-async def land_direct_reads(
-    exec_sql: str, params: list | None, state, table_ids: Iterable[int]
-) -> tuple[str, list | None]:
-    """REQ-2100: ``exec_sql`` -- a statement read DIRECT from its code that the engine runs after
-    all (it failed a routing gate) -- with each of its tables the engine does not attach landed
-    now, under the arguments its parameters' conditions give it, those conditions taken out of it
-    as a landed read's are; and its parameters, renumbered with them."""
-    from provisa.api_source.engine_cache import rewrite_all_from_cache
-    from provisa.cache.values_cte import build_values_ctes_sql
+def tables_landed_direct(state, table_ids: Iterable[int], exec_tree: exp.Expr) -> list[dict]:
+    """REQ-2100: the tables of ``exec_tree`` (read, never changed: REQ-913) that
+    :func:`land_direct_reads` lands -- read DIRECT from their code, not attached by the engine.
+    Empty: it leaves the statement as it is."""
     from provisa.codesource.attach import attached
     from provisa.codesource.direct import direct_tables
+
+    return [t for t in direct_tables(state, table_ids, exec_tree) if not attached(state, t)]
+
+
+async def land_direct_reads(
+    exec_tree: exp.Expr, params: list | None, state, table_ids: Iterable[int]
+) -> tuple[exp.Expr, list | None]:
+    """REQ-2100: ``exec_tree`` -- a statement read DIRECT from its code that the engine runs after
+    all (it failed a routing gate) -- with each of its tables the engine does not attach landed
+    now, under the arguments its parameters' conditions give it, those conditions taken out of it
+    as a landed read's are, in place (REQ-913); and its parameters, renumbered with them."""
+    from provisa.api_source.engine_cache import rewrite_all_from_cache
+    from provisa.cache.values_cte import with_values_ctes
     from provisa.compiler.nf_extractor import extract_nf_args, find_api_table_names
     from provisa.core.parameters import is_parameter
 
-    tables = [t for t in direct_tables(state, table_ids, exec_sql) if not attached(state, t)]
+    tables = tables_landed_direct(state, table_ids, exec_tree)
     if not tables:
-        return exec_sql, params
+        return exec_tree, params
     names = {c["column_name"] for t in tables for c in t["columns"] if is_parameter(c)}
-    exec_sql, clean, given = extract_nf_args(exec_sql, params or [], names)
-    named = {_sql_name(tn): tn for tn in find_api_table_names(exec_sql)}
+    exec_tree, clean, given = extract_nf_args(exec_tree, params or [], names)
+    named = {_sql_name(tn): tn for tn in find_api_table_names(exec_tree)}
     cache_rewrites: dict = {}
     values_cte_entries: dict = {}
     for table in tables:
@@ -657,13 +708,12 @@ async def land_direct_reads(
             cache_rewrites,
             values_cte_entries,
             given or None,
-            exec_sql,
+            exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
         )
-    exec_sql = build_values_ctes_sql(exec_sql, values_cte_entries)
-    if cache_rewrites:
-        exec_sql = rewrite_all_from_cache(exec_sql, cache_rewrites)
+    exec_tree = with_values_ctes(exec_tree, values_cte_entries)
+    rewrite_all_from_cache(exec_tree, cache_rewrites)
     # The bound values the conditions held went with them.
-    return exec_sql, clean if params else params
+    return exec_tree, clean if params else params
 
 
 async def mat_live_part(
@@ -680,7 +730,8 @@ async def mat_live_part(
         state,
         cache_rewrites,
         values_cte_entries,
-        {"part": part.sql},
+        # The landing's key, the part as PostgreSQL text: a name for its rows, never read as SQL.
+        {"part": part.tree.sql(dialect="postgres")},
         lambda: read(state, part),
     )
 
@@ -824,13 +875,11 @@ def _parameter_tables(state, table_ids: Iterable[int]) -> dict[str, list]:
     from provisa.compiler.naming import apply_sql_name
     from provisa.core.parameters import is_parameter
 
-    ids = set(table_ids)
     types = getattr(state, "source_types", None) or {}
     return {
         apply_sql_name(t["table_name"]): [c for c in t["columns"] if is_parameter(c)]
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids
-        and not (
+        for t in _registered_reads(state, table_ids)
+        if not (
             (is_native_read(t, types, state) and _kept_for_good(state, t))
             or _kept_api_table(state, t)
         )
@@ -922,24 +971,33 @@ def _carried(feed: _Feed, state) -> dict[str, tuple[str, str]]:
     return {column: (parameter, data_type)}
 
 
+def _fed_argument_read(feed: _Feed) -> exp.Select:
+    """REQ-2099: the read of ``feed``'s distinct argument sets, as a tree (REQ-913): each source
+    column under the name of the parameter it is given, from the source table by its semantic
+    name."""
+    import sqlglot.expressions as exp
+
+    from provisa.compiler.naming import apply_sql_name
+
+    projection = [
+        exp.alias_(exp.column(apply_sql_name(column), quoted=True), parameter, quoted=True)
+        for parameter, column in feed.parameters.items()
+    ]
+    return exp.select(*projection).distinct().from_(_semantic_table(feed.source))
+
+
 async def _fed_argument_sets(feed: _Feed, role_id: str) -> list[dict]:
     """The distinct argument sets ``feed`` gives: its source columns read through the one
     pipeline as ``role_id`` reads them (REQ-2099), so the role's row rules choose the rows and its
     masks the values the code is given."""
-    from provisa.compiler.naming import apply_sql_name
-    from provisa.compiler.sql_rewrite import semantic_ref
     from provisa.core.request_context import current_session_vars
     from provisa.pgwire._pipeline import _execute_plan, _govern_and_route
 
-    def _q(name: str) -> str:
-        return '"' + name.replace('"', '""') + '"'
-
-    projection = ", ".join(
-        f"{_q(apply_sql_name(column))} AS {_q(parameter)}"
-        for parameter, column in feed.parameters.items()
+    plan = await _govern_and_route(
+        _fed_argument_read(feed).sql(dialect="postgres"),
+        role_id,
+        session_vars=current_session_vars.get(),
     )
-    sql = f"SELECT DISTINCT {projection} FROM {semantic_ref(feed.source)}"
-    plan = await _govern_and_route(sql, role_id, session_vars=current_session_vars.get())
     result = await _execute_plan(plan)
     return [dict(zip(result.column_names, row, strict=True)) for row in result.rows]
 
@@ -981,7 +1039,7 @@ async def _mat_fed_table(
     await _land_per_statement(tn, table, state, cache_rewrites, values_cte_entries, key, answer)
 
 
-def _refuse_or_drop(exec_sql: str, tn: str, missing: list[str], dropped_tables: dict) -> None:
+def _refuse_or_drop(exec_tree: exp.Expr, tn: str, missing: list[str], dropped_tables: dict) -> None:
     """A read of ``tn`` lacking ``missing``: refused, naming the table and the parameters --
     unless ``tn`` is only a branch of a UNION (a multi-label sweep), whose branch is dropped."""
     from provisa.compiler.nf_extractor import (
@@ -992,7 +1050,8 @@ def _refuse_or_drop(exec_sql: str, tn: str, missing: list[str], dropped_tables: 
     from provisa.core.parameters import missing_reason
 
     reason = missing_reason(missing)
-    if tn in find_api_table_names(drop_union_branches_for_table(exec_sql, tn)):
+    # Probed on a copy: the branch is dropped by the optimize stage, after every table is weighed.
+    if tn in find_api_table_names(drop_union_branches_for_table(exec_tree.copy(), tn)):
         raise ParameterRequired(tn, missing)
     log.warning("[MAT] %s lacks required parameter(s) %s — dropping its union branch", tn, missing)
     dropped_tables[tn] = reason
@@ -1883,9 +1942,9 @@ def _cut_in_statement(table_name: str) -> bool:
     return any(w.code == "api.answer_cut" and w.params.get("table") == table_name for w in raised())
 
 
-def would_materialize_optimize(exec_sql: str, state, *, table_ids: Iterable[int]) -> bool:
+def would_materialize_optimize(exec_tree: exp.Expr, state, *, table_ids: Iterable[int]) -> bool:
     """REQ-1877 routing addendum: cheap, no-I/O predictor of whether
-    `_materialize_api_to_engine_cache(exec_sql, state, ...)` would do ANYTHING for this call —
+    `_materialize_api_to_engine_cache(exec_tree, state, ...)` would do ANYTHING for this call —
     i.e. whether its LIVE/time-varying branches (hot-table inline, TTL-cached API-endpoint fetch,
     graphql_remote/grpc_remote remote fetch) are reachable at all.
 
@@ -1907,7 +1966,7 @@ def would_materialize_optimize(exec_sql: str, state, *, table_ids: Iterable[int]
     from provisa.compiler.nf_extractor import find_api_table_names, read_base
 
     # A read named for itself (nf_extractor.bind_parameters) is its table's.
-    table_names = [read_base(tn) for tn in find_api_table_names(exec_sql)]
+    table_names = [read_base(tn) for tn in find_api_table_names(exec_tree)]
     if not table_names:
         return False
     hot = _StatementHot(getattr(state, "hot_manager", None), state, table_ids)
@@ -1994,7 +2053,7 @@ async def _fill_bound_reads_by_keys(
 
 
 async def _materialize_api_to_engine_cache(
-    exec_sql: str,
+    exec_tree: exp.Expr,
     state,
     gql_remote_extra_selections: dict | None = None,
     nf_args: dict | None = None,
@@ -2005,6 +2064,7 @@ async def _materialize_api_to_engine_cache(
     role_id: str | None = None,
 ) -> tuple[dict, dict, dict[str, str]]:
     """Materialize API-backed tables into the engine cache (VARCHAR columns) before the engine SQL runs.
+    ``exec_tree``, the statement, is read and never changed (REQ-913).
 
     Avoids INVALID_CAST_ARGUMENT: the engine's PG connector exposes JSONB as json type;
     cache tables store all columns as VARCHAR/scalar types instead.
@@ -2042,7 +2102,7 @@ async def _materialize_api_to_engine_cache(
     values_cte_entries: dict = {}
     dropped_tables: dict[str, str] = {}
     hot_mgr = getattr(state, "hot_manager", None)
-    table_names = find_api_table_names(exec_sql)
+    table_names = find_api_table_names(exec_tree)
     if not table_names:
         return cache_rewrites, values_cte_entries, dropped_tables
     hot = _StatementHot(hot_mgr, state, table_ids)
@@ -2068,7 +2128,7 @@ async def _materialize_api_to_engine_cache(
     params_of = _parameter_tables(state, table_ids)
     registrations = _registrations(state, table_ids)
     pipelines = _pipeline_tables(state, table_ids)
-    attached_tables = _unlanded_code_tables(state, table_ids, exec_sql)
+    attached_tables = _unlanded_code_tables(state, table_ids, exec_tree)
     # REQ-2100: a table read one call per key of a join is fetched a batch of keys a call first.
     await _fill_bound_reads_by_keys(
         state,
@@ -2096,7 +2156,7 @@ async def _materialize_api_to_engine_cache(
             assert attached_table is not None and role_id is not None
             missing = _missing_parameters(params_of, table, None, nf_args, ctx, attached_feed)
             if missing:
-                _refuse_or_drop(exec_sql, tn, missing, dropped_tables)
+                _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
                 continue
             await _mat_fed_table(
                 tn,
@@ -2112,10 +2172,10 @@ async def _materialize_api_to_engine_cache(
         if attached_table is not None:
             # REQ-2100: read from its code, DIRECT or by the engine attaching its host: its
             # parameters' conditions are left in the statement, whose arguments they are.
-            given = {**(nf_args or {}), **_given_in_statement(exec_sql, attached_table)}
+            given = {**(nf_args or {}), **_given_in_statement(exec_tree, attached_table)}
             missing = _missing_parameters(params_of, table, None, given, ctx, None)
             if missing:
-                _refuse_or_drop(exec_sql, tn, missing, dropped_tables)
+                _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
             continue
         pipeline_table = pipelines.get(_sql_name(table))
         # REQ-2099: a code table or a Qdrant search the statement joins to a table whose
@@ -2133,7 +2193,7 @@ async def _materialize_api_to_engine_cache(
         # anything is sent to its source -- every source kind, one rule.
         missing = _missing_parameters(params_of, table, endpoints.get(table), nf_args, ctx, feed)
         if missing:
-            _refuse_or_drop(exec_sql, tn, missing, dropped_tables)
+            _refuse_or_drop(exec_tree, tn, missing, dropped_tables)
             continue
         if table in _row_materialize_table_names:
             continue
@@ -2156,7 +2216,13 @@ async def _materialize_api_to_engine_cache(
             # REQ-2100 (amended 2026-10-23): a code table's rows are landed, its arguments a
             # pre-filter, and the engine runs the statement over them.
             await _mat_pipeline_table(
-                tn, pipeline_table, state, cache_rewrites, values_cte_entries, nf_args, exec_sql
+                tn,
+                pipeline_table,
+                state,
+                cache_rewrites,
+                values_cte_entries,
+                nf_args,
+                exec_tree,  # REQ-913: the statement's tree (connector_contract.Read.statement)
             )
             continue
         # Hot cache: inline rows as VALUES CTE — avoids cross-catalog JOIN entirely
@@ -2241,8 +2307,8 @@ async def _materialize_api_to_engine_cache(
             nf_args=nf_args,
             ctx=ctx,
             pushed=(
-                sparql_pushdown.pushed_arguments(ep, exec_sql, tn)
-                or quickbooks_pushdown.pushed_arguments(ep, exec_sql, tn)  # REQ-2197
+                sparql_pushdown.pushed_arguments(ep, exec_tree, tn)
+                or quickbooks_pushdown.pushed_arguments(ep, exec_tree, tn)  # REQ-2197
             ),
             registration=registrations[_sql_name(table)],
         )

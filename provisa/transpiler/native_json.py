@@ -32,8 +32,9 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
-import sqlglot
 import sqlglot.expressions as exp
+
+from provisa.transpiler.form_templates import fill
 
 from provisa.core.json_refusal import NON_FINITE, JsonRefused
 from provisa.core.native_types import natively_nested
@@ -137,6 +138,7 @@ def _postgres_each(col: str, depth: int, element: str) -> str:
     array stays NULL."""
     del depth
     mapped = element.format(x="x")
+    # REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
     return (
         f"CASE WHEN {col} IS NULL THEN NULL ELSE "
         f"ARRAY(SELECT {mapped} FROM UNNEST({col}) WITH ORDINALITY AS u(x, i) ORDER BY i) END"
@@ -162,14 +164,17 @@ def _timestamp(plain: str, with_time_zone: str) -> _ElementForm:
 
 # A float element that is not a number or is infinite is not JSON. The backend refuses it, naming
 # the rule; nothing is substituted for it.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _DUCKDB_FINITE = (
     f"CASE WHEN {{x}} IS NULL OR isfinite({{x}}) THEN {{x}} ELSE error('{NON_FINITE}') END"
 )
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _TRINO_FINITE = f"IF({{x}} IS NULL OR is_finite({{x}}), {{x}}, fail('{NON_FINITE}'))"
 # PostgreSQL has no function that raises; a cast that cannot succeed raises with the rule's name
 # in the source's own message ("invalid input syntax for type double precision"). The cast reads
 # the element: a cast of a constant is evaluated when the statement is planned, branch taken or
 # not, and refused every array of finite numbers.
+# REQ-913: template a backend's to-JSON form authored from constants, its holes taking nodes
 _POSTGRES_FINITE = (
     "CASE WHEN {x} IS NULL OR ({x} <> 'NaN' AND {x} <> 'Infinity' AND {x} <> '-Infinity') "
     f"THEN {{x}} ELSE CAST('{NON_FINITE}: ' || CAST({{x}} AS TEXT) AS DOUBLE PRECISION) END"
@@ -296,14 +301,10 @@ def _read_natively(nested: NestedColumn, dialect: str) -> bool:
     return typed is not None and read_natively(typed, dialect)
 
 
-def resolve_native_json(sql: str, dialect: str) -> str:
-    """``sql`` (already in ``dialect``) with every marker replaced by that backend's to-JSON
-    expression -- except a result column that is a typed array the backend holds natively
-    (``ir_arrays.read_natively``), which is read as the bare column. A statement with no marker
-    is returned as given, unparsed."""
-    if MARKER not in sql.lower():
-        return sql
-    tree = sqlglot.parse_one(sql, read=dialect)
+def resolve_native_json(tree: exp.Expr, dialect: str) -> exp.Expr:
+    """``tree`` (to be written in ``dialect``) with every marker replaced by that backend's to-JSON
+    expression, in place -- except a result column that is a typed array the backend holds
+    natively (``ir_arrays.read_natively``), which is read as the bare column."""
     for node in list(tree.find_all(exp.Anonymous)):
         marked = marked_column(node)
         if marked is None:
@@ -312,9 +313,10 @@ def resolve_native_json(sql: str, dialect: str) -> str:
         if _projected(node) and _read_natively(nested, dialect):
             node.replace(column)
             continue
-        rendered = to_json_sql(column.sql(dialect=dialect), nested, dialect, column.name)
-        node.replace(sqlglot.parse_one(rendered, read=dialect))
-    return tree.sql(dialect=dialect)
+        # The backend's form, its column a hole the column's node takes.
+        written = to_json_sql("__col", nested, dialect, column.name)
+        node.replace(fill(written, col=column, dialect=dialect))
+    return tree
 
 
 def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]) -> None:
@@ -326,13 +328,13 @@ def strip_native_json(tree: exp.Expr, served_as_json: Callable[[exp.Expr], bool]
             node.replace(marked[0])
 
 
-def source_projection(columns: list, dialect: str) -> str:
-    """The select list that reads a source table's rows for landing (REQ-1965): ``*`` for a table
-    with no natively nested or subtyped column; otherwise every data column by name, each natively
-    nested one through this backend's to-JSON expression under its own name -- so the store
-    receives JSON, produced by the source or engine that holds the native value. ``columns`` are
-    the registered columns (``name``, ``native_filter_type``, the three hidden attributes and the
-    subtype).
+def source_projection(columns: list, dialect: str) -> list[exp.Expr]:
+    """The select list that reads a source table's rows for landing (REQ-1965), as nodes for
+    ``dialect``: ``*`` for a table with no natively nested or subtyped column; otherwise every
+    data column by name, each natively nested one through this backend's to-JSON expression under
+    its own name -- so the store receives JSON, produced by the source or engine that holds the
+    native value. ``columns`` are the registered columns (``name``, ``native_filter_type``, the
+    three hidden attributes and the subtype).
 
     REQ-2171: a subtyped column is read in its subtype's own form (``ir_types.landing_form``), or
     as its text where the dialect has none: landing is total (REQ-2337)."""
@@ -340,19 +342,26 @@ def source_projection(columns: list, dialect: str) -> str:
 
     data = [c for c in columns if getattr(c, "native_filter_type", None) is None]
     if not any(getattr(c, "native_type", None) or getattr(c, "subtype", None) for c in data):
-        return "*"
-    parts: list[str] = []
+        return [exp.Star()]
+    parts: list[exp.Expr] = []
     for c in data:
-        quoted = exp.to_identifier(c.name, quoted=True).sql(dialect=dialect)
+        column = exp.column(exp.to_identifier(c.name, quoted=True))
         native = getattr(c, "native_type", None)
         subtype = getattr(c, "subtype", None)
         if subtype:
-            form = landing_form(subtype, dialect)
-            parts.append(f"{form.format(col=quoted)} AS {quoted}")
+            # The subtype's landing form, its column a hole the column's node takes.
+            form = landing_form(subtype, dialect).format(col="__col")
+            parts.append(_named(fill(form, col=column, dialect=dialect), c.name))
             continue
         if not natively_nested(native):
-            parts.append(quoted)  # none recorded, or a character column's (REQ-1961)
+            parts.append(column)  # none recorded, or a character column's (REQ-1961)
             continue
         nested = NestedColumn(native, getattr(c, "array_depth", 0) or 0, c.element_type)
-        parts.append(f"{to_json_sql(quoted, nested, dialect, c.name)} AS {quoted}")
-    return ", ".join(parts)
+        # The backend's to-JSON form, its column a hole the column's node takes.
+        written = to_json_sql("__col", nested, dialect, c.name)
+        parts.append(_named(fill(written, col=column, dialect=dialect), c.name))
+    return parts
+
+
+def _named(value: exp.Expr, name: str) -> exp.Expr:
+    return exp.alias_(value, exp.to_identifier(name, quoted=True))

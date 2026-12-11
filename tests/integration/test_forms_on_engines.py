@@ -28,7 +28,8 @@ from typing import Any
 import pytest
 
 from provisa.core.pg_error import from_engine
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import FunctionRefused
 from provisa.transpiler.pg_forms_types import REFUSED as NOT_READ
 from provisa.transpiler.pg_xml import XmlFunctionRefused
@@ -65,7 +66,7 @@ def _as_is(value: Any, _: int) -> Any:
 def _served(
     sql: str, rows: list[Any], oids: list[int], held: Callable[[Any, int], Any] = _as_is
 ) -> list[tuple]:
-    casts = result_casts(sql) or ()
+    casts = statement_casts(ClientStatement(sql)) or ()
 
     def cell(index: int, value: Any) -> str | None:
         cast = casts[index] if index < len(casts) else None

@@ -308,3 +308,7 @@ RETURNS TABLE (
     WHERE p_region IS NULL OR region = p_region
     ORDER BY id;
 $$;
+
+
+-- REQ-2387: the source login (provisa_source) is not made here: db/source_login.sql makes it and
+-- its grants, on first init and again at every start, so a database made before it gains it.

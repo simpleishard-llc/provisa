@@ -4,7 +4,7 @@ Provisa kann bestehende Hasura-Metadaten in eine Provisa-`config.yaml` umwandeln
 
 ## Interaktiver Import (Admin → Hasura-Konfiguration importieren) {: #interactive-import-admin-import-hasura-config }
 
-Die Admin-Oberfläche nutzt dieselben Konverter, sodass ein Import weder Shell-Zugriff noch einen Config-Datei-Roundtrip benötigt. Erfordert die Capability `org_settings`; der Import landet in der Organisation, in der die Sitzung aktiv ist.
+Die Admin-Oberfläche nutzt dieselben Konverter, sodass ein Import weder Shell-Zugriff noch einen Config-Datei-Roundtrip benötigt. Er erfordert die Capability `org_settings`, und der Import landet in der Organisation, in der die Sitzung aktiv ist.
 
 1. **Hochladen.** Wählen Sie ein gezipptes Hasura-v2-Metadatenverzeichnis, ein gezipptes DDN-Projekt, einen konsolidierten Metadaten-Export (`.yaml`/`.json`, einschließlich der `{resource_version, metadata}`-Hülle, die die Metadaten-API zurückgibt), oder eine einzelne `.hml`-Datei. Belassen Sie das Format bei *Automatisch erkennen*, außer der Upload ist mehrdeutig.
 2. **Domänen zuordnen** (optional). Jedes Paar ordnet ein v2-Schema oder einen DDN-Subgraph einer Provisa-Domäne zu; alles Nicht-Zugeordnete behält seinen ursprünglichen Namen.
@@ -92,11 +92,11 @@ Die Vorschau liefert die drei Teile als Listen. Der Kommandozeilen-Konverter gib
 | Benutzerdefinierte Spaltennamen (`column_config` oder das ältere `custom_column_names`) | übernommen | Spalten-`alias`. |
 | Wurzelfeldnamen über `select` hinaus (`select_by_pk`, `select_aggregate`, `insert`, ...) | abgebildet | Namentlich gemeldet. Provisa stellt eine Tabelle als ein Feld bereit: Ein Lesezugriff über den Schlüssel ist ein Filter darauf, ein Aggregat ihr Feld `_aggregate`, ein Schreibvorgang ihre Mutation. Prüfen Sie, ob die Abfragen der App diese Form haben. |
 | Object- und Array-Relationship | übernommen | Eine genehmigte Beziehung (`many-to-one` für Object, `one-to-many` für Array), deren GraphQL-Feld der Name der Hasura-Relationship ist. Die abweichenden Fälle stehen unten. |
-| Select-Berechtigung | übernommen | Spaltenberechtigungen (`visible_to`) und eine Zeilenregel. Ein Term mit Sitzungsvariable (`X-Hasura-User-Id`) wird zu `current_setting('provisa.hasura_user_id')`, das die Anfrage zur Abfragezeit aus den Claims der Identität oder den Attributen des Mitglieds bindet. Eine Hasura-Sitzungsvariable behält ihren eigenen Namen; `provisa.user_id` bleibt die angemeldete Identität. |
+| Select-Berechtigung | übernommen | Spaltenbeschränkungen (`visible_to`) und eine Zeilenregel. Ein Term mit Sitzungsvariable (`X-Hasura-User-Id`) wird zu `current_setting('provisa.hasura_user_id')`, das die Anfrage zur Abfragezeit aus den Claims der Identität oder den Attributen des Mitglieds bindet. Eine Hasura-Sitzungsvariable behält ihren eigenen Namen; `provisa.user_id` bleibt die angemeldete Identität. |
 | Zeilenregel über eine Relationship | übernommen | Eine `EXISTS`-Unterabfrage über die verbundene Tabelle. |
-| Insert-, Update- und Delete-Berechtigung | übernommen | Schreibberechtigungen auf der Tabelle: eine je Rolle und Operation. `columns` werden zu den Spalten der Berechtigung, `filter` zu ihrem `rows`, `check` zu ihrem `check` und `set` zu ihren Presets. |
-| Geerbte Rolle von einer Rolle | übernommen | Diese Rolle als `parent_role_id`. |
-| Geerbte Rolle von mehreren Rollen | abgebildet | Eine Rolle, die die Vereinigung ihrer Berechtigungen hält, ausgeschrieben: Eine Provisa-Rolle hat einen Elternteil. |
+| Insert-, Update- und Delete-Berechtigung | übernommen | Schreibbeschränkungen auf der Tabelle, eine je Rolle und Operation. `columns` werden zu den Spalten der Berechtigung, `filter` zu ihrem `rows`, `check` zu ihrem `check` und `set` zu ihren Presets. |
+| Geerbte Rolle von einer Rolle | übernommen | Diese Rolle in `parents`. |
+| Geerbte Rolle von mehreren Rollen | abgebildet | Eine Rolle, die die Vereinigung ihrer Berechtigungen hält, ausgeschrieben, weil eine Provisa-Rolle einen Elternteil. |
 | Computed Field | nacharbeiten | Eine Spalte einer Sicht über die Tabelle. |
 | Getrackte Funktion | übernommen | Ein Befehl; siehe unten. Andernfalls nacharbeiten. |
 | Action | abgebildet | Ein Befehl, der den Handler der Action aufruft. |
@@ -111,7 +111,7 @@ Fälle bei Relationships:
 - **Mehrere Spaltenpaare.** Eine Provisa-Beziehung verbindet über ein Spaltenpaar. Eine Relationship über mehrere wird gewarnt und nicht angelegt, Zeilenregeln über sie werden aber übernommen.
 - **Nur Fremdschlüsselspalte.** Eine Object-Relationship, die mit `foreign_key_constraint_on: artist_id` deklariert ist, nennt im Export kein Ziel. Der Konverter löst sie über die inverse Array-Relationship auf und warnt, wenn es keine gibt.
 
-Details zu Schreibberechtigungen:
+Details zu Schreibbeschränkungen:
 
 - Ein leeres `filter` oder `check` steht für jede Zeile, geschrieben als `TRUE`.
 - Ein `set`-Wert, der eine Sitzungsvariable ist (`X-Hasura-User-Id`), wird zu einem `session`-Preset der passenden Sitzungsvariable (`X-Hasura-User-Id` wird zu `hasura_user_id`). Jeder andere Wert wird zu einem `literal`-Preset. Eine Preset-Spalte steht nicht zusätzlich in den Spalten der Berechtigung.
@@ -121,15 +121,15 @@ Details zu Schreibberechtigungen:
 Details zu Befehlen:
 
 - **Getrackte Funktion.** Der Export nennt die Funktion und die Rollen, die sie aufrufen, nicht aber ihre Argumente oder ihren Rückgabewert. Die Vorschau liest beides aus dem Katalog der Datenbank und registriert einen Befehl mit der gefundenen Signatur. Wird die Quelle nicht erreicht, ist sie nicht PostgreSQL, oder die Funktion fehlt, ist überladen oder gibt Zeilen einer Tabelle zurück, die der Import nicht registriert, geht die Funktion in die Nacharbeit. Der Kommandozeilen-Konverter erreicht nie eine Datenbank, daher geht jede getrackte Funktion, die er findet, in die Nacharbeit.
-- **Action.** Der Befehl ruft den Handler der Action als `POST` auf. Ein `{{VAR}}` in der Handler-URL wird als `${env:VAR}` geschrieben und beim Aufruf des Befehls aufgelöst. Der Befehl ist für die Rollen sichtbar, die die Berechtigungen der Action nennen, oder nur für `org_admin`, wenn sie keine nennen. Eine asynchrone Action wird gewarnt: Ihr Befehl wartet auf die Antwort des Handlers. Ein Rückgabetyp, dessen Felder der Export nicht trägt, wird gewarnt.
-- **Event Trigger.** Der Trigger feuert bei jeder Änderung der Tabelle, einmal je Änderungsstapel, und sendet die Tabelle und die geänderten Zeilen. Er feuert nicht je Zeile mit alten und neuen Werten. Ein Hasura-Trigger auf weniger als alle drei Operationen wird gewarnt, da der Provisa-Trigger bei allen feuert. Wiederholungen werden nicht übernommen: Ein Hasura-Trigger mit `num_retries` wird gewarnt, weil ein Provisa-Trigger einmal aufruft. Wiederholen Sie im Handler, wenn ein verpasster Aufruf zählt.
+- **Action.** Der Befehl ruft den Handler der Action als `POST` auf. Ein `{{VAR}}` in der Handler-URL wird als `${env:VAR}` geschrieben und beim Aufruf des Befehls aufgelöst. Der Befehl ist für die Rollen sichtbar, die die Berechtigungen der Action nennen, oder nur für `org_admin`, wenn sie keine nennen. Eine asynchrone Action wird gewarnt, denn ihr Befehl wartet auf die Antwort des Handlers. Ein Rückgabetyp, dessen Felder der Export nicht trägt, wird gewarnt.
+- **Event Trigger.** Der Trigger feuert bei jeder Änderung der Tabelle, einmal je Änderungsstapel, und sendet die Tabelle und die geänderten Zeilen. Er feuert nicht je Zeile mit alten und neuen Werten. Ein Hasura-Trigger auf weniger als alle drei Operationen wird gewarnt, da der Provisa-Trigger bei allen feuert. Wiederholungen werden nicht übernommen. Ein Hasura-Trigger mit `num_retries` wird gewarnt, weil ein Provisa-Trigger einmal aufruft. Wiederholen Sie im Handler, wenn ein verpasster Aufruf zählt.
 - **Cron Trigger.** Der Cron-Ausdruck, die URL, die Payload und das Enabled-Flag werden übernommen. Wiederholungen werden nicht übernommen und genauso gewarnt.
 
 Ein konsolidiertes Dokument enthält auch Abschnitte, für die der Konverter kein Ziel hat: `query_collections`, `allowlist`, `rest_endpoints`, `network` und `opentelemetry`. Ist einer vorhanden, führt der Bericht ihn unter „nacharbeiten" auf. Der Verzeichnis-Reader öffnet ihre Dateien nie.
 
 ### Verbindungen und Domänen auf dem Import-Tab {: #connections-and-domains-on-the-import-tab }
 
-Eine Verbindung, die der Export ausschreibt, wird wie geschrieben konvertiert. Liest der Export eine Datenbank-URL aus einer Umgebungsvariable (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), steht der Wert der Variable nicht im Export, daher errät die Konvertierung keinen. Die Quelle wird mit leeren Verbindungsfeldern registriert, und der Bericht verlangt Nacharbeit: Tragen Sie Host, Port, Datenbank, Benutzername und Passwort der Quelle in den Quelleinstellungen des Imports ein und konvertieren Sie erneut. Nur die geänderten Felder reisen mit, als Quell-Überschreibungen. Die Domänenzeilen decken jedes Schema, jeden Subgraphen und jedes Remote-Schema ab, das der Upload trägt; jede ist eine Auswahl über die bestehenden Domänen der Organisation, die auch einen eingegebenen Namen annimmt, markiert als „neue Domäne", wenn er keiner entspricht. Anwenden führt mit dem zusammen, was die Organisation bereits hat.
+Eine Verbindung, die der Export ausschreibt, wird wie geschrieben konvertiert. Liest der Export eine Datenbank-URL aus einer Umgebungsvariable (`database_url: {from_env: HASURA_GRAPHQL_DATABASE_URL}`), steht der Wert der Variable nicht im Export, daher errät die Konvertierung keinen. Die Quelle wird mit leeren Verbindungsfeldern registriert, und der Bericht verlangt Nacharbeit. Tragen Sie Host, Port, Datenbank, Benutzername und Passwort der Quelle in den Quelleinstellungen des Imports ein und konvertieren Sie erneut. Nur die geänderten Felder reisen mit, als Quell-Überschreibungen. Die Domänenzeilen decken jedes Schema, jeden Subgraphen und jedes Remote-Schema ab, das der Upload trägt; jede ist eine Auswahl über die bestehenden Domänen der Organisation, die auch einen eingegebenen Namen annimmt, markiert als „neue Domäne", wenn er keiner entspricht. Anwenden führt mit dem zusammen, was die Organisation bereits hat.
 
 ### Typen kommen bei der Vorschau aus der Quelle {: #types-come-from-the-source-at-preview }
 
@@ -137,7 +137,7 @@ Ein Hasura-Export benennt Spalten ohne Typen, und eine verfolgte Tabelle ohne Be
 
 ### Einschränkungen {: #limitations }
 
-- **Computed Fields** werden von Hand nachgearbeitet: Der Export nennt die Datenbankfunktion, definiert sie aber nicht. Fügen Sie sie als Spalte einer Sicht über die Tabelle hinzu oder berechnen Sie sie in der App.
+- **Computed Fields** werden von Hand nachgearbeitet, weil der Export die Datenbankfunktion nennt, sie aber nicht definiert. Fügen Sie sie als Spalte einer Sicht über die Tabelle hinzu oder berechnen Sie sie in der App.
 - **Remote Schemas** landen als Tabellen aus den Rollen-Berechtigungs-SDLs. Ein Remote Schema ohne Berechtigungen landet nichts, da der Export keine andere Angabe seiner Form trägt.
 - **Getrackte Funktionen** brauchen die Datenbank zur Vorschauzeit, um ihre Signatur zu lesen; offline werden sie auf der Seite Commands nachgearbeitet.
 - **Wiederholungen bei Event und Cron Triggers** werden nicht übernommen.

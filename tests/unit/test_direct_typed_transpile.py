@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from tests.sql_text import entry_statement
 from provisa.audit.context import audit_identity_scope
 from provisa.cache.store import NoopCacheStore
 from provisa.compiler.directives import NO_CACHE_HINT
@@ -124,7 +125,7 @@ async def test_a_compiled_direct_statement_is_transpiled_with_the_registered_typ
         _pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_direct(dialect))
     ):
         plan = await _pipeline._govern_and_route_compiled(
-            _SQL, "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
+            entry_statement(_SQL), "analyst", state=state, cache_hint=NO_CACHE_HINT, sdl_joins=True
         )
     assert plan.route == Route.DIRECT
     assert plan.sql == _EXPECTED[dialect]

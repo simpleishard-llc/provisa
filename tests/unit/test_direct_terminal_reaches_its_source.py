@@ -23,6 +23,7 @@ from __future__ import annotations
 from contextlib import asynccontextmanager
 
 import pytest
+import sqlglot
 
 from provisa.api.errors import ApiError
 from provisa.pgwire._pipeline import _Plan, _run_plan_terminal
@@ -82,7 +83,13 @@ def _state(store: _ModelStore):
 
 
 def _plan(source_id: str, sql: str) -> _Plan:
-    return _Plan(route=Route.DIRECT, sql=sql, source_id=source_id, dialect="postgres")
+    return _Plan(
+        route=Route.DIRECT,
+        sql=sql,
+        source_id=source_id,
+        dialect="postgres",
+        governed_tree=sqlglot.parse_one(sql, read="postgres"),
+    )
 
 
 async def test_the_admin_source_is_served_by_the_model_store():
@@ -125,6 +132,7 @@ async def test_the_admin_source_receives_the_statements_bound_values():
         source_id="provisa-admin",
         dialect="postgres",
         exec_params=[5, ["sales", "ops"]],
+        governed_tree=sqlglot.parse_one(sql, read="postgres"),
     )
     await _run_plan_terminal(plan, _state(store))
     assert store.ran == [sql]

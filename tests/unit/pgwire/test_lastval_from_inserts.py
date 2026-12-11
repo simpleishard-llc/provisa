@@ -30,11 +30,26 @@ from provisa.pgwire.generated_keys import (
     RETURNING,
     GeneratedKey,
     answered_lastval,
-    inserted_table,
-    returning_rewrite,
+    inserted_table_of,
+    returning_added,
 )
+from provisa.transpiler.bind_style import FORMAT
+from tests.bound_statements import authored, bound
+from provisa.pgwire.client_statement import ClientStatement
 
 ID = (GeneratedColumn("id", 1),)
+
+
+def returning_rewrite(sql: str, columns: tuple[GeneratedColumn, ...]):
+    """The client's INSERT ``sql`` as the pipeline changes its tree (``returning_added``),
+    written, with how its result is read; None when it is left as it is."""
+    insert = sqlglot.parse_one(sql, read="postgres")
+    key = returning_added(insert, columns)
+    return None if key is None else (insert.sql(dialect="postgres"), key)
+
+
+def inserted_table(sql: str, dialect: str):
+    return inserted_table_of(sqlglot.parse_one(sql, read=dialect))
 
 
 def _returning(sql: str) -> list[str]:
@@ -146,24 +161,49 @@ def test_the_connections_own_report_is_passed_on():
 
 
 def test_lastval_is_answered_with_the_value_named_as_postgresql_names_it():
-    answered = answered_lastval('SELECT pg_catalog."lastval"()', 42)
-    assert answered == 'SELECT CAST(42 AS BIGINT) AS "lastval"'
-    assert answered_lastval("SELECT lastval() + 1 AS n", 42) == "SELECT CAST(42 AS BIGINT) + 1 AS n"
+    answered = answered_lastval(ClientStatement('SELECT pg_catalog."lastval"()'), 42)
+    assert answered is not None
+    assert answered.text == 'SELECT CAST(42 AS BIGINT) AS "lastval"'
+    plus = answered_lastval(ClientStatement("SELECT lastval() + 1 AS n"), 42)
+    assert plus is not None and plus.text == "SELECT CAST(42 AS BIGINT) + 1 AS n"
+
+
+def test_lastval_is_answered_on_the_arrived_tree():
+    """REQ-913: the call is answered on the statement's tree, read where it arrived -- its text is
+    never parsed again -- and the shared tree itself is left as it was read."""
+    import sqlglot
+
+    tree = sqlglot.parse_one("SELECT lastval() + 2 AS m", read="postgres")
+    answered = answered_lastval(ClientStatement("SELECT lastval()", tree), 7)
+    assert answered is not None
+    assert answered.text == "SELECT CAST(7 AS BIGINT) + 2 AS m"
+    assert tree.sql(dialect="postgres") == "SELECT LASTVAL() + 2 AS m"
 
 
 def test_a_statement_without_lastval_is_left_alone():
-    assert answered_lastval("SELECT 'lastval()'", 42) is None
-    assert answered_lastval("SELECT 1", 42) is None
+    assert answered_lastval(ClientStatement("SELECT 'lastval()'"), 42) is None
+    assert answered_lastval(ClientStatement("SELECT 1"), 42) is None
 
 
 # --- the plan -----------------------------------------------------------------------------------
 
 
-def _write_plan(sql: str, dialect: str = "postgres"):
+def _write_plan(pg_sql: str, dialect: str = "postgres", *, writes: bool = True):
+    """A DIRECT plan as govern_pgwire_plan mints it: the PostgreSQL statement lowered for the
+    source's dialect and kept as its tree, ``sql`` its render (REQ-913)."""
     from provisa.pgwire._pipeline import _Plan
     from provisa.transpiler.router import Route
+    from provisa.transpiler.transpile import lowered_statement
 
-    return _Plan(route=Route.DIRECT, sql=sql, source_id="src", dialect=dialect, writes_tables=True)
+    direct = lowered_statement(pg_sql, dialect, generated=False)
+    return _Plan(
+        route=Route.DIRECT,
+        sql=direct.text(),
+        source_id="src",
+        dialect=dialect,
+        writes_tables=writes,
+        direct=direct,
+    )
 
 
 def _state(driver) -> SimpleNamespace:
@@ -193,8 +233,9 @@ async def test_a_mysql_insert_is_reported_by_its_connection():
     driver = SimpleNamespace(
         generated_keys=LAST_INSERT_ID, generated_columns=AsyncMock(return_value=ID)
     )
-    sql = "INSERT INTO `t` (`x`) VALUES (@1)"
-    plan = await reporting_generated(_write_plan(sql, "mysql"), _state(driver))
+    written = _write_plan('INSERT INTO "t" ("x") VALUES ($1)', "mysql")
+    sql = written.sql
+    plan = await reporting_generated(written, _state(driver))
     assert plan.sql == sql
     assert plan.generated_key == GeneratedKey(LAST_INSERT_ID)
 
@@ -214,23 +255,45 @@ async def test_a_table_with_no_generated_column_is_not_rewritten():
     from provisa.pgwire._pipeline import reporting_generated
 
     driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=()))
-    sql = "INSERT INTO t (x) VALUES (1)"
-    plan = await reporting_generated(_write_plan(sql), _state(driver))
+    written = _write_plan("INSERT INTO t (x) VALUES (1)")
+    sql = written.sql
+    plan = await reporting_generated(written, _state(driver))
     assert plan.sql == sql and plan.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_read_or_an_update_is_not_asked():
+    from provisa.pgwire._pipeline import reporting_generated
+
+    driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
+    await reporting_generated(_write_plan("UPDATE t SET x = 1"), _state(driver))
+    await reporting_generated(_write_plan("SELECT 1", writes=False), _state(driver))
+    driver.generated_columns.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("steps", ["two_step", "code_write", "keyed_write"])
+async def test_a_write_carried_out_in_steps_is_not_asked(steps):
+    """A write the pipeline terminal carries out in steps (its rows read, then written; a code
+    table's command; a keyed write) runs no one statement on the source's driver: there is no
+    lowered statement to add RETURNING to, and the plan is left as it is (REQ-2167, REQ-913)."""
+    import dataclasses
+
     from provisa.pgwire._pipeline import _Plan, reporting_generated
     from provisa.transpiler.router import Route
 
     driver = SimpleNamespace(generated_keys=RETURNING, generated_columns=AsyncMock(return_value=ID))
-    await reporting_generated(_write_plan("UPDATE t SET x = 1"), _state(driver))
-    await reporting_generated(
-        _Plan(route=Route.DIRECT, sql="SELECT 1", source_id="src", dialect="postgres"),
-        _state(driver),
+    plan = _Plan(
+        route=Route.DIRECT,
+        sql='INSERT INTO "s"."t" ("x") SELECT "x" FROM "c"."u"',
+        source_id="src",
+        dialect="postgres",
+        writes_tables=True,
     )
+    plan = dataclasses.replace(plan, **{steps: object()})
+    assert await reporting_generated(plan, _state(driver)) is plan
     driver.generated_columns.assert_not_awaited()
+    assert plan.generated_key is None
 
 
 # --- the session --------------------------------------------------------------------------------
@@ -239,13 +302,14 @@ async def test_a_read_or_an_update_is_not_asked():
 def _session_running(monkeypatch, executed: QueryResult) -> tuple[Any, list[str]]:
     from provisa.cache.store import NoopCacheStore
     from provisa.pgwire import _pipeline
-    from provisa.pgwire._pipeline import _Plan, _mint_stamp
+    from provisa.pgwire._pipeline import _mint_stamp, _Plan
     from provisa.pgwire.server import ProvisaSession
     from provisa.transpiler.router import Route
 
     governed: list[str] = []
 
-    async def _govern(sql, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+    async def _govern(statement, role_id, params=None, wire_formats=None, *, deliver, as_of=None):
+        sql = statement.text
         governed.append(sql)
         writes = sql.upper().startswith("INSERT")
         return _Plan(
@@ -415,7 +479,8 @@ def _mysql(generates: int):
 @pytest.mark.asyncio
 async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
     driver, conn = _mysql(generates=31)
-    result = await driver.execute_reporting_generated("INSERT INTO t (x) VALUES ($1)", ["a"])
+    statement = bound("INSERT INTO t (x) VALUES ($1)", ["a"], style=FORMAT, dialect="mysql")
+    result = await driver.execute_reporting_generated(statement)
     assert conn.ran == [
         "SELECT LAST_INSERT_ID(0)",
         "INSERT INTO t (x) VALUES ('a')",
@@ -427,14 +492,14 @@ async def test_mysql_reports_last_insert_id_from_the_writes_own_connection():
 @pytest.mark.asyncio
 async def test_a_mysql_write_that_generated_nothing_reports_nothing_not_an_earlier_value():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute_reporting_generated("INSERT INTO t (id) VALUES (5)")
+    result = await driver.execute_reporting_generated(authored("INSERT INTO t (id) VALUES (5)"))
     assert result.generated_key is None
 
 
 @pytest.mark.asyncio
 async def test_a_mysql_write_reports_how_many_rows_it_changed():
     driver, _ = _mysql(generates=0)
-    result = await driver.execute("UPDATE t SET x = 1")
+    result = await driver.execute(authored("UPDATE t SET x = 1"))
     assert result.rowcount == 2
 
 
@@ -443,8 +508,8 @@ async def test_mysql_reads_auto_increment_from_its_catalog():
     driver, _ = _mysql(generates=0)
     driver.execute = AsyncMock(return_value=QueryResult(rows=[("id", 1)], column_names=["c", "p"]))
     assert await driver.generated_columns(None, "t") == (GeneratedColumn("id", 1),)
-    sql, params = driver.execute.await_args.args
-    assert "auto_increment" in sql and params == [None, "t"]
+    (statement,) = driver.execute.await_args.args
+    assert "auto_increment" in statement.text and statement.parameters == [None, "t"]
 
 
 @pytest.mark.asyncio
@@ -454,10 +519,10 @@ async def test_postgresql_reads_identity_serial_and_nextval_defaults_from_its_ca
     driver = PostgreSQLDriver()
     driver.execute = AsyncMock(return_value=QueryResult(rows=[("id", 1)], column_names=["c", "p"]))
     assert await driver.generated_columns("s", "t") == (GeneratedColumn("id", 1),)
-    sql, params = driver.execute.await_args.args
+    (statement,) = driver.execute.await_args.args
     for read in ("attidentity", "pg_get_serial_sequence", "nextval("):
-        assert read in sql
-    assert params == ["s", "t"]
+        assert read in statement.text
+    assert statement.parameters == {"p1": "s", "p2": "t"}
     assert driver.generated_keys == RETURNING
 
 

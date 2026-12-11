@@ -34,7 +34,7 @@ succeeded or not; the install runs with a HOME of its own and none of the proces
 but its PATH, so no other credential reaches it. Nothing installed keeps a credential.
 """
 
-# Requirements: REQ-1984, REQ-2088
+# Requirements: REQ-1984, REQ-2088, REQ-2323
 from __future__ import annotations
 
 import base64
@@ -289,11 +289,19 @@ def _npm_cli(node: Path) -> Path:
 
 
 def _install(
-    root: Path, runtime: str, executable: Path, registries: Sequence[Resolved], run: Runner
+    root: Path,
+    runtime: str,
+    executable: Path,
+    registries: Sequence[Resolved],
+    run: Runner,
+    scratch_in: Path,
 ) -> None:
     """Install ``root``'s dependencies with configuration written into an isolated directory of
     the install's own, removed when it ends."""
-    with tempfile.TemporaryDirectory(prefix="provisa-node-install-") as scratch:
+    # The install's scratch (its registry settings) is made in ``scratch_in``: beside the bundle it
+    # installs (an org's own folder for an org's bundle, the machine-wide bundle root for a bundle of
+    # no org's: REQ-2323, amended 2026-12-09), or an image build's working directory.
+    with tempfile.TemporaryDirectory(prefix="provisa-node-install-", dir=scratch_in) as scratch:
         home = Path(scratch)
         rc, git = home / ".npmrc", home / ".gitconfig"
         cafile = shared.install_trust(registries, home)
@@ -335,7 +343,7 @@ def ensure_installed(
     expected_hash: str | None,
     registries: Sequence[Resolved],
     runtime_executable: Path,
-    cache_root: Path,
+    bundles: Path,
     lockfile: Lockfile | None = None,
     http: Http = http_get,
     run: Runner = run_command,
@@ -348,7 +356,7 @@ def ensure_installed(
 
     def _dependencies(root: Path) -> None:
         if needs_install(root, runtime):
-            _install(root, runtime, runtime_executable, registries, run)
+            _install(root, runtime, runtime_executable, registries, run, scratch_in=bundles)
 
     return shared.ensure_installed(
         source_id=source_id,
@@ -356,7 +364,7 @@ def ensure_installed(
         fetch=lambda dest: fetch(code, registries, http, dest),
         install=_dependencies,
         expected_hash=expected_hash,
-        cache_root=cache_root,
+        bundles=bundles,
         lockfile=lockfile,
         lockfiles=LOCKFILES[runtime],
     )

@@ -2,7 +2,7 @@
 
 ## Overview
 
-Provisa is a config-driven data virtualization platform that gives small teams and large enterprises alike federation, metrics, ontology and governance from a single model. It puts one API over heterogeneous data sources, with governance, security and performance optimization. Clients query via SQL, GraphQL or Cypher, and all three get identical governance.
+Provisa is a data control plane: a compiler and runtime that turns the sources, engines and tools you already have into a governed, vendor-neutral data fabric, on-prem, in the cloud, or spanning both under one model. Small teams and large enterprises alike get federation, metrics, ontology and governance from a single model. It puts one API over heterogeneous data sources, with governance, security and performance optimization. Clients query via SQL, GraphQL or Cypher, and all three get identical governance.
 
 The model is the only place meaning is added. To add to it, you register new data sources or aggregates in the data virtualization layer. Nothing can add semantics outside the platform, and that separation is what makes data governance possible. The compiler enforces it, with the approved relationship catalog as the source of truth whichever query language is used.
 

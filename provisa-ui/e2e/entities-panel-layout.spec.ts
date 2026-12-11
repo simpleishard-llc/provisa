@@ -14,7 +14,9 @@
 // exclusions; references, edges) at 1280 and 1900 wide, with
 // nothing pushing the page wider than the window. The entity, its references and the entity graph
 // are the routes' answers, so the panel shows every section whatever the backend holds. REQ-2372: the
-// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths.
+// edit form's common-name threshold sits beside the fuzzy-match threshold at both widths. REQ-2281
+// (amended 2026-12-07): the Sources tab lists the attributes from the term, and the edit form
+// holds each attribute's survivorship rule.
 
 import { test, expect } from "./coverage";
 
@@ -69,11 +71,38 @@ const grounding = (s: ReturnType<typeof source>) => ({
 const DETAIL = {
   ...PARTY,
   can_edit: true,
+  // REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the attributes its term's Classes
+  // give it, each with its rule.
+  attributes: [
+    {
+      attribute: "tier",
+      survivorship: "most_complete",
+      columns: [
+        { domain_id: "crm", table_id: 1, table_name: "customers", column_name: "tier", term_id: 7 },
+      ],
+      hidden_columns: 0,
+    },
+  ],
   groundings: PARTY.sources.map(grounding),
   hidden_groundings: 1,
   aliases: [
     { alias: "noreply@x.com", canonical: null, negative: true, reason: "system" },
     { alias: "bob@old.com", canonical: "bob@new.com", negative: false, reason: null },
+  ],
+  alias_lists: [
+    {
+      table_id: 4,
+      canonical_column: "canon",
+      alias_column: "nick",
+      score_column: null,
+      cutoff: null,
+      hidden: false,
+      domain_id: "ref",
+      table_name: "nicknames",
+      canonical: "ref.nicknames.canon",
+      alias: "ref.nicknames.nick",
+      score: null,
+    },
   ],
   exclusions: [
     {
@@ -166,8 +195,8 @@ for (const width of [1280, 1900]) {
     // Each tab holds its own sections; each is laid out at this width.
     const TABS: [string, number, string][] = [
       ["overview", 1, "entity-read-party"],
-      ["sources", 2, "entity-grounding-1.email"],
-      ["matching", 3, "entity-alias-form"],
+      ["sources", 3, "entity-attribute-tier"],
+      ["matching", 3, "entity-aliases-section"],
       ["references", 2, "entity-edge-rel-9"],
     ];
     for (const [tab, sections, shown] of TABS) {
@@ -187,6 +216,7 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("entity-canonical-list")).toContainText(
       "crm.customers.full_name",
     );
+    await expect(page.getByTestId("entity-grounding-1.email")).toBeVisible();
     await panel.getByTestId("entity-tab-references").click();
     await expect(page.getByTestId("entity-references-crm")).toBeVisible();
     await expect(page.getByTestId("entity-edge-rel-9")).toContainText("EMPLOYS");
@@ -197,6 +227,7 @@ for (const width of [1280, 1900]) {
     await expect(threshold).toBeVisible();
     await expect(threshold).toHaveValue("0.02");
     await expect(page.getByTestId("entity-fuzzy-threshold")).toBeVisible();
+    await expect(page.getByTestId("entity-edit-attribute-survivorship-tier")).toBeVisible();
     await testInfo.attach(`entities-edit-form-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
@@ -205,5 +236,15 @@ for (const width of [1280, 1900]) {
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(editOverflow, "edit form wider than the window").toBeLessThanOrEqual(0);
+    // REQ-2281 (amended 2026-12-09, ONE ALIASES SECTION): typed entries and alias tables in one
+    // Aliases fold, with the typed entry's fields and the table pickers below the list.
+    const aliases = page.getByTestId("entity-edit-aliases");
+    await aliases.scrollIntoViewIfNeeded();
+    await expect(aliases.getByRole("listitem")).toHaveCount(3);
+    await page.getByTestId("entity-edit-alias-list-add").scrollIntoViewIfNeeded();
+    await testInfo.attach(`entities-edit-aliases-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
   });
 }

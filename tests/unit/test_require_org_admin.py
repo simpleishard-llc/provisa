@@ -81,6 +81,8 @@ def patch(monkeypatch):
             "provisa.api.admin.capabilities._resolved_capabilities",
             lambda _identity, _state: caps,
         )
+        # cross_org is a platform right: _platform_guard.platform_rights reads it through the same
+        # resolver, against the deployment org's roles (REQ-1327), so this patch decides it too.
         monkeypatch.setattr(inv, "_pool", lambda _request: _FakePool(membership_row))
 
     return _apply

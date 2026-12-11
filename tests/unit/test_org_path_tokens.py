@@ -23,6 +23,7 @@ import pytest
 
 import provisa.core.settings_catalog  # noqa: F401 -- declares the settings read here
 from provisa.core import org_files, secrets_providers
+from tests.bound_statements import authored
 
 
 @pytest.fixture
@@ -114,7 +115,6 @@ def test_the_save_keeps_a_path_in_the_org_folder_as_its_token(org, monkeypatch):
 
 def test_a_server_of_many_organizations_refuses_a_path_on_its_own_disk(org, monkeypatch):
     from provisa.api.admin.schema_common import file_source_path
-
     from provisa.core.request_context import current_org
     from provisa.security import sandbox_egress
 
@@ -141,7 +141,9 @@ def test_the_file_connectors_read_a_token_path_where_it_resolves(org, monkeypatc
     csv = DuckDBCsvConnector().details(
         SimpleNamespace(id="c", type="csv", path="{files}/survey/a.csv", federation_hints={})
     )
-    assert str(org / "files" / "survey" / "a.csv") in csv["view_ddl"]
+    assert str(org / "files" / "survey" / "a.csv") in csv["view_ddl"].sql(
+        "duckdb", normalize_functions=False
+    )
     attach = DuckDBDuckdbConnector().details(
         SimpleNamespace(id="d", type="duckdb", path="{files}/survey/d.duckdb", federation_hints={})
     )["attach"]
@@ -160,12 +162,12 @@ async def test_the_duckdb_driver_opens_a_token_path_and_names_it_as_written(org,
     driver = DuckDBDriver()
     await driver.connect("", 0, "{files}/survey/d.duckdb", "", "")
     try:
-        assert (await driver.execute("SELECT count(*) FROM t")).rows == [(1,)]
+        assert (await driver.execute(authored("SELECT count(*) FROM t", "duckdb"))).rows == [(1,)]
         # Another process holds the file; the refusal names it as the source does, never its
         # physical place.
         with _held_elsewhere(f"import duckdb\nc = duckdb.connect({str(path)!r}, read_only=True)"):
             with pytest.raises(file_locks.FileLocked) as refused:
-                await driver.execute("INSERT INTO t VALUES (2)")
+                await driver.execute(authored("INSERT INTO t VALUES (2)", "duckdb"))
         assert "{files}/survey/d.duckdb" in str(refused.value)
         assert str(org) not in str(refused.value)
     finally:

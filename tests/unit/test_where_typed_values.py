@@ -25,13 +25,14 @@ from __future__ import annotations
 import duckdb
 import sqlglot
 
-from provisa.compiler.params import bind_positionally
+from provisa.transpiler import bind_style
 from provisa.compiler.parser import parse_query
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import compile_query
-from provisa.compiler.sql_rewrite import lower_to_catalog_physical
-from provisa.compiler.stage2 import apply_governance, build_governance_context
-from provisa.transpiler.transpile import transpile
+from tests.sql_text import lower_to_catalog_physical
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
+from provisa.transpiler.transpile import transpile_bound
 from tests.grpc_model import grpc_model
 
 _COLUMNS = [
@@ -145,15 +146,37 @@ def test_typed_values_reach_trino_as_typed_positional_binds():
         f'{{ ref: {{ eq: "{_REF_1}" }}, seenAt: {{ eq: "2026-01-01 08:30:00+00" }}, '
         'shipDate: { eq: "2026-01-05" } }'
     )
-    statement, bound = bind_positionally(
-        transpile(
-            f"SELECT order_id FROM orders WHERE {_where(compiled.sql)}", "trino", generated=False
-        ),
+    written = transpile_bound(
+        f"SELECT order_id FROM orders WHERE {_where(compiled.sql)}",
+        "trino",
+        bind_style.QMARK,
         compiled.params,
-        "?",
+        generated=False,
     )
+    statement, bound = written.text, list(written.values)
     assert statement == (
         'SELECT order_id FROM orders WHERE "ref" = CAST(? AS UUID) '
         'AND "seen_at" = CAST(? AS TIMESTAMP WITH TIME ZONE) AND "ship_date" = CAST(? AS DATE)'
     )
     assert bound == [_REF_1, "2026-01-01 08:30:00+00", "2026-01-05"]
+
+
+def test_a_value_compared_with_a_composite_is_cast_to_the_composites_type():
+    """REQ-2398 (Hasura's _eq): PostgreSQL reads a value compared with a composite as an anonymous
+    record, which it cannot take. A column of a type naming none of the IR's is compared with its
+    value cast to that type, as PostgreSQL would read a literal of it; an IR type keeps its value
+    as it is."""
+    from provisa.compiler.params import ParamCollector
+    from provisa.compiler.sql_nodes import col
+    from provisa.compiler.sql_where import _compile_column_filter
+
+    (eq,) = _compile_column_filter(
+        col("c_pair", "t0"), {"eq": "(1,x)"}, ParamCollector(), "bench_pair"
+    )
+    assert eq.sql(dialect="postgres").endswith("CAST($1 AS bench_pair)")
+    (inn,) = _compile_column_filter(
+        col("c_enum", "t0"), {"in": ["sad", "a,b"]}, ParamCollector(), "bench_mood"
+    )
+    assert inn.sql(dialect="postgres").count("AS bench_mood)") == 2
+    (plain,) = _compile_column_filter(col("c_text", "t0"), {"eq": "x"}, ParamCollector(), "text")
+    assert plain.sql(dialect="postgres") == '"t0"."c_text" = $1'

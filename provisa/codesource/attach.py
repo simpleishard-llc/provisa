@@ -22,7 +22,15 @@ engine sharing no directory with Provisa for the identity it presents,
 provisa/codesource/engine_identity.py); so is a built source's table on an engine that attaches
 dev-mode sidecars alone, presenting no TLS identity (ClickHouse, ``CodeHost.attaches_built``).
 A built-in code source (OpenAPI, remote GraphQL, OData) is always in dev mode: it is attached
-through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``).
+through its sidecar and landed by the same rules (``languages.ATTACHED_CODE_TYPES``), but for its
+landing TTL: an OpenAPI or remote GraphQL table's TTL holds its attached reads' answers in the
+fetch cache (REQ-2267, amended 2026-12-07; codesource/fetch_cache.py) and lands nothing. Only the
+registered tables its code serves as tables are attached (REQ-2267, amended 2026-12-04, A QUERY IS
+NOT ATTACHED: its type's ``serves_as_table``, :func:`builtin_serves_as_table`); a parameterised
+read it generates -- a query, or a table of its own that requires a parameter -- is read through
+its endpoint path, as before live attach, its calls bound by the statement (REQ-1986); so is a
+table the model registers a column of that its code's row does not hold (a remote GraphQL column
+read through a ``gql_selection`` of the model's).
 """
 
 # Requirements: REQ-2100, REQ-2267
@@ -71,20 +79,29 @@ def engine_attaches(state: Any, source_type: str) -> bool:
 def attached(state: Any, table: dict) -> bool:
     """Whether the engine reads ``table`` (a ``state.tables`` row) by attaching its host."""
     from provisa.codesource.remote_sources import BUILT, mode_of
+    from provisa.codesource.table import export_of
 
     source_type = (getattr(state, "source_types", None) or {}).get(table["source_id"], "")
     if source_type not in ATTACHED_CODE_TYPES or not engine_attaches(state, source_type):
         return False
+    # REQ-2061: a table that fixes arguments lands, as an ordinary table: its fixed arguments go
+    # on its function's call (table.call_arguments), and an engine's attach gives the host only
+    # the parameters the statement's own ``_nf_`` conditions give. The store holds None for a
+    # table that fixes none (repositories.table: ``dict(table.arguments) or None``).
+    if table["arguments"]:
+        return False
     mapping = mapping_of(state, table["source_id"])
     if mode_of(mapping) != BUILT:
-        # REQ-2267: its sidecar serves the code as it is now, every table of it.
+        # REQ-2267: its sidecar serves the code as it is now: every table its code serves as a
+        # table (a built-in's query is read through its endpoint path, ``serves_as_table``).
+        if not code_serves_as_table(state, source_type, table["source_id"], export_of(table)):
+            return False
         return answered_live(state, table)
     if not _connector(state, source_type).attaches_built:
         # An engine that cannot present the host's TLS identity (ClickHouse) lands a built source.
         return False
     from provisa.codesource.manifest import manifest_from_json
     from provisa.codesource.remote_sources import remote_of
-    from provisa.codesource.table import export_of
 
     # A function its kept manifest does not have is served by no pgwire catalog: it is landed.
     exports = manifest_from_json(remote_of(mapping)["manifest"]).exports
@@ -93,15 +110,90 @@ def attached(state: Any, table: dict) -> bool:
     return answered_live(state, table)
 
 
+def code_serves_as_table(state: Any, source_type: str, source_id: str, table_name: str) -> bool:
+    """Whether a dev-mode code source's code serves its registered table ``table_name`` as a
+    table, which the engine attaches through its sidecar: its type's ``serves_as_table`` hook
+    (REQ-2267, amended 2026-12-04). A type that declares none serves every registered table of it
+    as a table (a code source in a language, REQ-2100)."""
+    from provisa.core.source_type_descriptor import descriptor
+
+    hook = descriptor(source_type).serves_as_table
+    return hook is None or hook(state, source_id, table_name)
+
+
+def builtin_serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    """A built-in source's ``serves_as_table`` hook (REQ-2267, amended 2026-12-04, A QUERY IS NOT
+    ATTACHED): whether ``table_name`` is a table export of the code its sidecar serves -- what the
+    sidecar's catalog holds (``codesource.names.name_tables``: table and stream exports). A
+    parameterised read the code generates as a query is no table of the sidecar's: it is read
+    through its endpoint path. The code is the source's as the schema build last prepared and
+    named it to the bound engine's attach connector (:func:`_prepare_dev`); a source not named
+    yet has nothing attached, the attach walk attaching none of it until it is
+    (``CodeHost.dev_ready``)."""
+    from provisa.codesource.manifest import STREAM, TABLE
+
+    connector = _connector(state, state.source_types[source_id])
+    if not connector.dev_ready(source_id):
+        return False
+    manifest = connector.dev_source(source_id).prepared.manifest
+    export = next(
+        (e for e in manifest.exports if e.name == table_name and e.kind in (TABLE, STREAM)), None
+    )
+    if export is None:
+        return False
+    # A table export that requires a parameter -- a by-id read whose row type no plain list
+    # answers, generated as a table of its own -- is a parameterised read too: its statement's
+    # calls are bound by REQ-1986 (one per value of an IN, per key a join keeps, its refusals
+    # and its cap), which an attach, handing the sidecar only the engine's pushed equalities,
+    # cannot give. It is read through its endpoint path at any TTL.
+    if any(p.required for p in export.parameters):
+        return False
+    return _row_holds_registered_columns(state, source_id, manifest, export)
+
+
+def _row_holds_registered_columns(state: Any, source_id: str, manifest: Any, export: Any) -> bool:
+    """Whether ``export``'s row -- the sidecar's catalog of the table, named in sql form
+    (``codesource.names.name_tables``) -- holds every value column the model registers for the
+    tables reading it. A built-in's code is written from its endpoint's schema alone, so a
+    column the model registers read through a ``gql_selection`` of its own
+    (``employee_id: employee { id }`` on a type holding only the ``employee`` object) is no field
+    of it, and an attached read of that column fails in the engine's binder. Such a table is
+    read through its endpoint path, which selects every registered column as registered
+    (``graphql_remote.executor.with_registered_columns``). A parameter column is an input of the
+    call, never a field of the row (REQ-1986)."""
+    from provisa.codesource.manifest import Named
+    from provisa.codesource.table import export_of
+    from provisa.compiler.naming import apply_sql_name
+    from provisa.core.parameters import is_parameter
+
+    row = export.returns
+    fields = manifest.types[row.name].fields if isinstance(row, Named) else row.fields
+    held = {apply_sql_name(f.name) for f in fields}
+    return all(
+        apply_sql_name(c["column_name"]) in held
+        for t in state.tables
+        if t["source_id"] == source_id and export_of(t) == export.name
+        for c in t["columns"]
+        if not is_parameter(c)
+    )
+
+
 def answered_live(state: Any, table: dict) -> bool:
     """Whether a code table's reads are answered from its function, not its landed rows: the
-    operator puts it on no replica and it declares no landing TTL above 0."""
+    operator puts it on no replica and it declares no landing TTL above 0 -- or it is an OpenAPI
+    or remote GraphQL table, whose TTL holds its answers in the fetch cache (REQ-2267)."""
     routes = state.replica_routes
     key = (table["source_id"], table["schema_name"], table["table_name"])
     # The operator's settings put the table on its replica (load_protected, replicate, a source
     # floored as a whole), or it never expires and has landed (REQ-2031).
     if table.get("id") in routes.floored or key in routes.kept_for_good:
         return False
+    from provisa.codesource.fetch_cache import FETCH_CACHED_TYPES
+
+    if state.source_types[table["source_id"]] in FETCH_CACHED_TYPES:
+        # REQ-2267 (amended 2026-12-07, ATTACHED READS HONOUR THE TTL): an attached built-in
+        # read's TTL holds its pushed request's answer in the fetch cache; it lands nothing.
+        return True
     # The declared landing TTL decides, one rule for every code source (REQ-2267, REQ-1907): the
     # table's own, else its source's (``role_ttl.declared_cache_ttl``). The response cache is a
     # request's opt-in (REQ-544), never a reason to land a table.
@@ -143,15 +235,20 @@ async def seed_config_declared_builtin(
     path: str | None,
     ctx: Any,
     graphql_remote_config: Any,
+    *,
+    base_url: str | None,
 ) -> None:
     """REQ-2267: a config-declared built-in source (openapi, graphql_remote, odata) that was
     not saved through the admin path lacks ``code: {kind: builtin}``; write its code and record
     it in ``mapping`` (in place) — the same path an admin save uses, so there is one path for
     both admin saves and startup seeds.  ``ctx`` is a :class:`~provisa.codesource.source.Context`;
-    ``graphql_remote_config`` is the deployment's graphql_remote limits."""
+    ``graphql_remote_config`` is the deployment's graphql_remote limits; ``base_url`` the
+    source's own address (its row's), None where it was given none."""
     from provisa.codesource import builtin
 
-    await builtin.write(source_id, source_type, mapping, path, ctx, graphql_remote_config)
+    await builtin.write(
+        source_id, source_type, mapping, path, ctx, graphql_remote_config, base_url=base_url
+    )
 
 
 async def prepare(state: Any) -> None:
@@ -186,6 +283,7 @@ async def _prepare_dev(state: Any) -> None:
     the admin path lacks ``code: {kind: builtin}``; it is written here before it is prepared,
     the same path the admin save uses (:func:`seed_config_declared_builtin`)."""
     from provisa.codesource import pgwire_sidecar
+    from provisa.codesource.builtin import is_builtin, written
     from provisa.codesource.languages import BUILTIN_TYPES
     from provisa.codesource.remote_sources import BUILT, mode_of
     from provisa.codesource.source import context_for
@@ -214,14 +312,26 @@ async def _prepare_dev(state: Any) -> None:
         named: dict[str, DevSource] = {}
         for sid in schemas:  # a source with no registered table has nothing to attach
             mapping = mine[sid]["mapping"]
-            if source_type in BUILTIN_TYPES and not (mapping.get("code") or {}).get("kind"):
-                # REQ-2267: config-declared built-in source not yet saved through the admin path;
-                # write its code the same way an admin save does, then persist to the model store.
+            if source_type in BUILTIN_TYPES and (
+                not (mapping.get("code") or {}).get("kind")
+                or (is_builtin(source_type, mapping) and not written(org_id, sid))
+            ):
+                # REQ-2267: config-declared built-in source not yet saved through the admin path,
+                # or a built-in whose recorded code is not in its org's folder (REQ-2006: a demo
+                # template or sandbox booting on a fresh folder, before any rebuild); write its
+                # code the same way an admin save does, then persist to the model store. Code that
+                # is present and differs from its record is not written: prepare refuses it.
                 from provisa.codesource.bundle import BundleRefused
 
                 try:
                     await seed_config_declared_builtin(
-                        sid, source_type, mapping, mine[sid].get("path"), ctx, graphql_remote_config
+                        sid,
+                        source_type,
+                        mapping,
+                        mine[sid].get("path"),
+                        ctx,
+                        graphql_remote_config,
+                        base_url=mine[sid]["base_url"],
                     )
                 except BundleRefused as exc:
                     # REQ-2267: an unreachable built-in source at startup must not stop the server.
@@ -314,10 +424,15 @@ async def _prepare_built(state: Any) -> None:
 
 
 def _register_on_engine(state: Any, source_ids: list[str]) -> None:
-    """Provision each of ``source_ids`` on the bound engine again (its catalog)."""
-    config = getattr(state, "config", None)
-    for source in getattr(config, "sources", None) or []:
-        if source.id in source_ids:
-            state.federation_engine.register_source(
-                source, "", catalog_name=state.source_catalogs[source.id]
-            )
+    """Provision each of ``source_ids`` on the bound engine again (its catalog).
+
+    Each is a ``sources`` row of ``state.runtime_sources``, the registry the attach walk reads
+    (the callers name only its ids). A seeded source (graphql-demo, SEEDED_SOURCE_IDS) is never
+    one of ``state.config.sources`` (store_config._sources), so the config is not read here."""
+    from provisa.core.repositories.source import source_from_row
+
+    rows = state.runtime_sources
+    for sid in source_ids:
+        state.federation_engine.register_source(
+            source_from_row(rows[sid]), "", catalog_name=state.source_catalogs[sid]
+        )

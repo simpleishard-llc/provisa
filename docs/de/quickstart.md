@@ -12,6 +12,7 @@ Dieser Leitfaden beschreibt, wie Sie Provisa **aus dem Repository** ausführen, 
 - **Python 3.12+**
 - **Node.js 24.12+**
 - **Git**
+- **Rust** (`cargo`, über [rustup](https://rustup.rs) oder `brew install rust`). `start-ui.sh` und `start-ui-install.sh` bauen `provisa._encoders`, die Rust-Encoder, die pgwire, gRPC und JSON verwenden, mit `rust/build-local.sh`, wenn `provisa/_encoders.so` fehlt oder älter als seine Quellen unter `rust/` ist, und brechen ab, wenn `cargo` fehlt oder der Build fehlschlägt.
 
 ---
 
@@ -32,6 +33,15 @@ cd provisa
 ```bash
 ./start-ui.sh
 ```
+
+Bevor die Docker-Dienste starten, prüft das Skript, ob `.venv` mit `uv.lock` übereinstimmt. Ist das nicht der Fall, etwa nach einem `git pull`, der eine Abhängigkeit hinzugefügt oder geändert hat, bricht es sofort ab und gibt den Befehl zur Behebung aus:
+
+```
+.venv is out of step with uv.lock. Run:
+  UV_PROJECT_ENVIRONMENT=.venv uv sync --locked --inexact
+```
+
+Führen Sie diesen Befehl aus und starten Sie dann `./start-ui.sh` erneut.
 
 Nach Abschluss des Starts sehen Sie:
 

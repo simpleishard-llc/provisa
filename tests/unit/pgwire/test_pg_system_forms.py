@@ -26,7 +26,8 @@ import sqlglot
 from sqlglot import exp
 
 from provisa.core.pg_error import MARK, PostgresError, from_engine
-from provisa.pgwire.cast_types import result_casts
+from provisa.pgwire.cast_types import statement_casts
+from provisa.pgwire.client_statement import ClientStatement
 from provisa.transpiler.function_macros import MACROS, FunctionRefused, outcome
 from provisa.transpiler.metadata_facts import CatalogFacts
 from provisa.transpiler.metadata_functions import expand
@@ -93,7 +94,7 @@ def test_pg_notify_is_refused_by_name_on_every_engine(dialect: str):
 
 @pytest.mark.parametrize("sql", [s for s, want in RECORDED.items() if want[0] == "ok"])
 def test_a_column_says_the_recorded_type(sql: str):
-    said = (result_casts(sql) or (None,))[0]
+    said = (statement_casts(ClientStatement(sql)) or (None,))[0]
     assert said is None or said.oid == RECORDED[sql][1]
 
 

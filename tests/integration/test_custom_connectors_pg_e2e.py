@@ -36,6 +36,7 @@ asyncpg = pytest.importorskip("asyncpg")
 from provisa.federation.pg_runtime import PgFederationRuntime  # noqa: E402
 from tests.embedded_pg import start_local_postgres  # noqa: E402
 from tests.integration.test_embedded_pg_fdw_engine_e2e import _loopback_source_params  # noqa: E402
+from tests.bound_statements import pg  # noqa: E402
 
 _DESCRIPTOR = """
 connectors:
@@ -103,7 +104,7 @@ async def test_config_driven_pg_fdw_federates_postgres_source(pg_with_fdw, tmp_p
 
         # REQ-1730: the engine exposes the source under the folded "{catalog}_{schema}" schema
         # the ENGINE route's physical SQL targets (source_to_catalog("wid") == "wid").
-        res = rt.run_sync('SELECT "id", "label" FROM "wid_inventory"."widgets" ORDER BY "id"')
+        res = rt.run_sync(pg('SELECT "id", "label" FROM "wid_inventory"."widgets" ORDER BY "id"'))
         assert res.column_names == ["id", "label"]
         assert [r[0] for r in res.rows] == [1, 2, 3]
         assert [r[1] for r in res.rows] == ["a", "b", "c"]

@@ -20,6 +20,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from tests.region_launch import launch_state, restore_launch
+
 from provisa.core.environments import active_org_schema, org_schema
 from provisa.federation.replica_address import replica_address
 
@@ -35,13 +37,13 @@ _PLATFORM = {
 def node():
     from provisa.core import process_region
 
-    was = process_region._region
+    was = launch_state()
 
     def _bind(region: str | None) -> None:
         process_region.bind_launch(_PLATFORM if region else {}, requested=region)
 
     yield _bind
-    process_region._region = was
+    restore_launch(was)
 
 
 def test_a_regions_schemas_carry_its_name_and_the_model_does_not():

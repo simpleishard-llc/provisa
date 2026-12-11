@@ -78,6 +78,19 @@ _REPO = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture(autouse=True)
+def launched(monkeypatch, control_plane):
+    """The process state a launch holds before it loads a configuration (``startup_seed`` binds
+    the platform database, ``app._load_and_build`` the deployment's settings): a load writes each
+    declared built-in source's code in this organisation's context (REQ-2267), which reads the
+    organisation's package registries from the platform database."""
+    from provisa.api.app import state
+    from provisa.core.models import GraphQLRemoteConfig
+
+    monkeypatch.setattr(state, "admin_db", control_plane.platform)
+    monkeypatch.setattr(state, "config", SimpleNamespace(graphql_remote=GraphQLRemoteConfig()))
+
+
+@pytest.fixture(autouse=True)
 def no_vault(monkeypatch):
     """The scenarios' sources carry no secret reference, so the seed needs no org vault bound."""
 
@@ -1222,8 +1235,11 @@ async def test_a_member_no_registration_holds_is_refused_by_name(db):
 
 async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
     """The seeded source's tables, in the store before an export is applied to it, as a boot's
-    registration leaves them (a seeded table is in every store and in no file's export)."""
+    registration leaves them (a seeded table is in every store and in no file's export). A view
+    is on the derived-view source and is the model's like any table (store_config._internal_table):
+    the export brings it."""
     from provisa.core.db import SEEDED_SOURCE_IDS
+    from provisa.core.models import DERIVED_SOURCE_ID
 
     # Only what those tables stand on: anything more of the file would stand in for what the
     # export must bring itself.
@@ -1234,7 +1250,11 @@ async def _seed_like_the_boot(plane: Database, raw: dict) -> None:
         "regions": raw.get("regions", []),
         "domains": raw.get("domains", []),
         "roles": raw.get("roles", []),
-        "tables": [t for t in raw.get("tables", []) if t["source_id"] in SEEDED_SOURCE_IDS],
+        "tables": [
+            t
+            for t in raw.get("tables", [])
+            if t["source_id"] in SEEDED_SOURCE_IDS - {DERIVED_SOURCE_ID}
+        ],
     }
     async with plane.acquire() as conn:
         await apply_config(parse_config_dict(seeded), conn)

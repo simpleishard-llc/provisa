@@ -32,11 +32,13 @@ from unittest.mock import patch
 import pytest
 
 from provisa.compiler.compiled_query_cache import CompiledQueryCache
-from provisa.federation.replica_address import ReplicaRoutes
 from provisa.compiler.rls import RLSContext
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.stage2 import build_governance_context, apply_governance
+from provisa.compiler.stage2 import build_governance_context
+from tests.sql_text import apply_governance
+from provisa.federation.replica_address import ReplicaRoutes
 from provisa.security.masking import MaskingRule, MaskType
+from provisa.transpiler.bind_style import DOLLAR
 from tests.helpers import unscoped_role
 from tests.role_state import RoleState
 
@@ -269,7 +271,9 @@ def _fake_pipeline_state(*, tables: list[dict]) -> SimpleNamespace:
         source_dialects={SOURCE_ID: "postgres"},
         source_catalogs={},
         source_dsns={},
-        source_pools=SimpleNamespace(source_ids={SOURCE_ID}, has=lambda _: False),
+        source_pools=SimpleNamespace(
+            source_ids={SOURCE_ID}, bind_style=lambda _sid: DOLLAR, has=lambda _: False
+        ),
         view_sql_map={},
         tables=tables,
         federation_engine=None,  # as AppState: always present; no row_materialize table reads it

@@ -225,12 +225,14 @@ async def test_a_template_that_steps_aside_says_so(monkeypatch, demos):
     monkeypatch.setattr(demo_templates, "template_builds", queue)
     queue.add(_demo("provisioning"), build=True)
     seen: list[dict[str, Any]] = []
-    release = asyncio.Event()
+    # Prepared on a thread and loop of its own (TemplateBuilds.run): a thread-safe release.
+    release = threading.Event()
 
     async def _prepare(_demo, _build):
         demo_templates.step_aside()
         seen.append(demo_templates.preparation_report())
-        await release.wait()
+        while not release.is_set():
+            await asyncio.sleep(0.01)
         return True
 
     runs = asyncio.ensure_future(queue.run(1, _prepare))

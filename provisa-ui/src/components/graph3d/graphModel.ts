@@ -13,6 +13,7 @@
 // Filters by domain, tag, sensitivity and a focus node apply to every layer; a preset is a named
 // set of layers with a layout. Pure data: the scene only draws what this decides.
 
+import type { EntityKind } from "../../api/entities";
 import type { TermGrounding, TermRole } from "../../api/glossary";
 import { NEIGHBOURHOOD, type Neighbourhood } from "./neighbourhood";
 import type { SearchGroups } from "../../lib/searchItems";
@@ -105,6 +106,9 @@ export interface GraphNode {
   /** REQ-2130/2141: a class grounded in tables not all joined as the same entity (a curation
    * gap): its tables, marked on its name and named in the side panel. */
   unlinkedTables?: string[];
+  /** REQ-2281 (amended 2026-12-03): the kind of a term's entity block, drawn as its entity badge;
+   * absent for a term that is no entity, and for any other node. */
+  entity?: EntityKind;
   /** A column a data product holds (coloured apart from one it does not, nodeLook). */
   inProduct?: boolean;
   /** A term's definition: read in the side panel, never drawn on the graph. */
@@ -126,6 +130,8 @@ export interface GraphNode {
   /** REQ-2174 (amended 2026-11-07): a table's columns tied to no term drawn, folded into this one
    * node (foldUnbound): their ids. */
   folded?: string[];
+  /** REQ-2174 (amended 2026-12-05): a table with parameters (REQ-1986), left out unless asked. */
+  parameterized?: boolean;
 }
 
 /** A node's facts as its graph read them; a fact not read (or not the role's to read) is absent. */
@@ -161,6 +167,9 @@ export interface GraphEdge {
   b: string;
   kind: EdgeKind;
   label?: string;
+  /** REQ-2281 rule 3 (amended 2026-12-03): a term edge's optional entity edge name; the entity map
+   * names the line by it in place of the type. */
+  alias?: string;
   /** How many paths the edge stands for (REQ-2126's path count). */
   paths?: number;
   /** The layers that draw this edge, where its kind's own layer is not the whole answer (see
@@ -557,6 +566,30 @@ function besideReached(
         if (out.has(id) && byId.get(id)?.type === "table") related.add(id);
   for (const e of edges) if (e.kind === "member" && related.has(e.b)) out.add(e.a);
   return out;
+}
+
+/** REQ-2174 (amended 2026-12-05, PARAMETERIZED TABLES IN GRAPHS): ``g`` without its parameterized
+ * tables, their columns and every edge reaching either -- except a table in ``keep`` (the node the
+ * graph is centred on), which is always drawn -- and how many tables it left out. */
+export function withoutParameterized(
+  g: GraphData,
+  keep: ReadonlySet<string>,
+): { graph: GraphData; hidden: number } {
+  const out = new Set(
+    g.nodes
+      .filter((n) => n.type === "table" && n.parameterized && !keep.has(n.id))
+      .map((n) => n.id),
+  );
+  if (out.size === 0) return { graph: g, hidden: 0 };
+  for (const n of g.nodes) if (n.parent !== undefined && out.has(n.parent)) out.add(n.id);
+  const hidden = g.nodes.filter((n) => n.type === "table" && out.has(n.id)).length;
+  return {
+    graph: {
+      nodes: g.nodes.filter((n) => !out.has(n.id)),
+      edges: g.edges.filter((e) => !out.has(e.a) && !out.has(e.b)),
+    },
+    hidden,
+  };
 }
 
 /** The id of the node a table's unbound columns fold into. */

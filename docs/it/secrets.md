@@ -1,8 +1,8 @@
 # Segreti {: #secrets }
 
-**I nomi entrano. I valori non escono mai.**
+**I nomi dei segreti entrano, e i valori non escono mai.**
 
-Nessun endpoint dell'API restituisce il valore di un segreto salvato, e nessuna UI offre un pulsante "mostra". Chi ha perso un valore lo sostituisce, con la stessa chiamata e lo stesso modulo con cui è stato creato. Non è una scelta di policy: il percorso di lettura semplicemente non esiste nel codice.
+Nessun endpoint dell'API restituisce il valore di un segreto salvato, e nessuna UI offre un pulsante "mostra". Chi ha perso un valore lo sostituisce, con la stessa chiamata e lo stesso modulo con cui è stato creato. Non è una scelta di policy. Il percorso di lettura non esiste nel codice.
 
 ---
 
@@ -13,7 +13,7 @@ Tre forme di riferimento sono valide ovunque Provisa risolva credenziali:
 | Forma | Si risolve da | Chi può usarla |
 | ------ | -------------- | --------------- |
 | `${env:VAR_NAME}` | L'ambiente del processo server | Solo configurazione di deployment |
-| `${secret:NAME}` | Il vault dell'org — condiviso da tutti i membri | Qualsiasi campo che accetta un riferimento a credenziale |
+| `${secret:NAME}` | Il vault dell'org, condiviso da tutti i membri | Qualsiasi campo che accetta un riferimento a credenziale |
 | `${user:NAME}` | Il vault personale di chi sta agendo | Qualsiasi campo che accetta un riferimento a credenziale |
 
 In un deployment multi-tenant, tenete le credenziali della piattaforma in un servizio di segreti e fuori dalle variabili d'ambiente. Un amministratore di tenant può scrivere `${env:...}` in un proprio campo credenziale, quindi qualsiasi valore nell'ambiente del processo è alla portata di ogni tenant. Lasciate nell'ambiente solo la credenziale del backend dei segreti stesso.
@@ -52,7 +52,7 @@ Cinque backend sono inclusi:
 | `gcp_secret_manager` | Google Secret Manager | `google-cloud-secret-manager` |
 | `azure_key_vault` | Azure Key Vault (secrets) | `azure-keyvault-secrets` |
 
-La selezione fallisce in modo chiuso: un backend sconosciuto o non disponibile blocca l'avvio con un errore, e Provisa non ripiega mai in silenzio su un altro.
+La selezione fallisce in modo chiuso. Un backend sconosciuto o non disponibile blocca l'avvio con un errore, e Provisa non ripiega mai in silenzio su un altro.
 
 ### La credenziale del backend stesso {: #the-backends-own-credential }
 
@@ -94,13 +94,13 @@ Un riferimento viene rifiutato, per nome, quando:
 - il suo nome è troppo lungo per il servizio una volta prefissato (GCP 255 caratteri, Azure 127); questo viene rifiutato quando il riferimento viene salvato, indicando il limite;
 - nessuna organizzazione è legata all'operazione che lo legge.
 
-Un deployment con una sola organizzazione legge un riferimento esattamente come è scritto, senza prefisso: il servizio a cui è collegato è quello di quell'organizzazione, e non c'è nulla da spostare.
+Un deployment con una sola organizzazione legge un riferimento esattamente come è scritto, senza prefisso, perché il servizio a cui è collegato è quello di quell'organizzazione e non c'è nulla da spostare.
 
 **Passare al prefisso.** In un deployment con molte organizzazioni, ogni segreto a cui un'organizzazione fa riferimento deve trovarsi sotto il prefisso di quell'organizzazione. Copiate ciascuno lì con gli strumenti propri del servizio, poi accorciate il riferimento al nome all'interno del prefisso (`${secret:teams/data/db}`, conservato in `orgs/acme/db`, diventa `${secret:db}`). Un riferimento il cui segreto non è stato spostato fallisce come non trovato; non viene letto da dove si trovava.
 
 ## Lo store integrato di Provisa {: #provisas-built-in-store }
 
-È il default quando non è configurato un servizio centrale. Ogni riga di `secrets_store` contiene un blob di envelope cifrato. La colonna `value` è binaria, e la chiave di decifratura vive nell'ambiente del processo, fuori dal database. Una copia del control plane senza la master key del deployment contiene testo cifrato e nient'altro.
+È il default quando non è configurato un servizio centrale. Ogni riga di `secrets_store` contiene un blob di envelope cifrato. La colonna `value` è binaria, e la chiave di decifratura vive nell'ambiente del processo, fuori dal database. Una copia del model store senza la master key del deployment contiene testo cifrato e nient'altro.
 
 La cifratura non è mai facoltativa. Senza una chiave di cifratura configurata per l'intero processo, l'archivio usa un portachiavi locale. Se l'host non ha un portachiavi che conservi una chiave, l'archivio rifiuta di scrivere, e il valore non viene mai salvato in chiaro.
 
@@ -112,7 +112,7 @@ La cifratura non è mai facoltativa. Senza una chiave di cifratura configurata p
 | `owner_id` | Text | `"*"` per il vault dell'org; id utente per il vault personale |
 | `name` | Text | Il nome di riferimento |
 | `value` | LargeBinary | Blob di busta cifrato |
-| `description` | Text | A che cosa serve il segreto — mai derivato dal valore |
+| `description` | Text | A che cosa serve il segreto; mai derivato dal valore |
 | `updated_by` | Text | Chi lo ha impostato per ultimo |
 
 Un'organizzazione che ha creato la propria chiave di cifratura ha i propri segreti avvolti sotto quella chiave; altrimenti sono avvolti sotto quella del deployment. Vedi [Cifratura a riposo](security.md#encryption-at-rest-and-the-organizations-own-keys).
@@ -173,6 +173,80 @@ Il riferimento è salvato cifrato in `org_secrets`. Al momento della query Provi
 
 ---
 
+## Da dove viene una chiave AI {: #where-an-ai-key-comes-from }
+
+La chiave che usa una chiamata AI dipende da quante organizzazioni contiene il vostro server.
+
+### Su un server con molte organizzazioni {: #on-a-server-of-many-organizations }
+
+Con `multitenancy: true`, l'AI di un'organizzazione gira solo con le chiavi che quell'organizzazione ha salvato in **Admin → AI Models**. Vale per la chiave di ogni fornitore di modelli e per la chiave Jev. Vale per ogni uso, dall'elenco del selettore di modelli alla scoperta delle relazioni, all'assistente in chat, alla ricerca di tabelle e agli strumenti MCP. Provisa non legge mai una chiave AI dall'ambiente del server per un'organizzazione di questo server.
+
+Un'organizzazione senza una chiave salvata per un fornitore non ottiene AI da quel fornitore. La pagina AI Models mostra il fornitore come privo di chiave. Una chiamata viene rifiutata con HTTP 409 prima che venga inviato qualsiasi cosa:
+
+```json
+{
+  "detail": "anthropic has no API key. Add one under Admin, AI Models.",
+  "code": "ai.key_required",
+  "params": {"vendor": "anthropic"}
+}
+```
+
+La ricerca di tabelle restituisce lo stesso rifiuto.
+
+Gli indirizzi e i server di modelli locali seguono la stessa regola. Ogni rifiuto qui sotto è un 409 che nomina l'endpoint o il modello e indica dove correggere.
+
+| Che cosa ha configurato l'organizzazione | Risposta | Correzione |
+|---|---|---|
+| Un endpoint AI la cui chiave è un nome di variabile semplice o `${env:NAME}` | `ai.endpoint_key_from_server` | Date all'endpoint una chiave `${secret:NAME}` dal vault della vostra organizzazione |
+| Un endpoint AI il cui indirizzo è `${env:NAME}` | `ai.endpoint_address_from_server` | Scrivete l'indirizzo proprio dell'endpoint |
+| Un modello di embedding la cui chiave è un nome di variabile semplice o `${env:NAME}` | `ai.vector_model_key_from_server` | Date al modello una chiave `${secret:NAME}` |
+| Un modello di embedding il cui indirizzo è `${env:NAME}` | `ai.vector_model_address_from_server` | Scrivete il `base_url` proprio del modello |
+| Un modello di embedding Ollama senza `base_url` | `ai.vector_model_local_server` | Date al modello l'indirizzo del vostro Ollama |
+| Ollama o LM Studio come fornitore | `ai.local_server_from_environment` | Dichiarate un endpoint AI all'indirizzo del vostro server di modelli |
+| Un fornitore raggiunto con le credenziali cloud del server stesso, come Vertex AI o Bedrock | `ai.vendor_uses_server_credentials` | Scegliete un fornitore che accetta una chiave, o un endpoint AI |
+
+L'endpoint del livello sandbox è l'unica eccezione. Lo assegna l'operatore, e la sua chiave è un segreto nel vault dell'organizzazione di deployment, nominato dall'impostazione `sandbox.ai_api_key`; vedere [AI nella sandbox](hosted-sandbox.md#ai-in-the-sandbox). Qualsiasi altro endpoint la cui chiave sia una variabile d'ambiente viene rifiutato con `ai.endpoint_key_from_server`. Questo include un endpoint dichiarato nella configurazione del deployment.
+
+Due SDK di fornitori leggono impostazioni dall'ambiente quando non gliene vengono date: quelli di Anthropic e di OpenAI. Provisa costruisce ogni client su quegli SDK dando ogni valore. Ciò copre Anthropic, OpenAI e i fornitori compatibili con OpenAI DeepSeek, Nebius, SambaNova e Inception. Ogni client riceve la chiave, l'indirizzo proprio del fornitore e, per un client OpenAI, nessuna intestazione di organizzazione o progetto. I loro SDK non leggono nulla di tutto ciò dall'ambiente del server. Un modello Hugging Face locale viene scaricato senza il `HF_TOKEN` del server.
+
+**Per l'operatore.** Lasciate `ANTHROPIC_CUSTOM_HEADERS` e `OPENAI_CUSTOM_HEADERS` non impostate su un server con molte organizzazioni. L'SDK del fornitore invia quelle intestazioni qualunque cosa gli venga data, quindi finché una delle due è impostata ogni chiamata attraverso quell'SDK viene rifiutata con `ai.server_environment_sets`.
+
+### Su un'installazione con una sola organizzazione {: #on-an-install-of-one-organization }
+
+L'impostazione predefinita è `multitenancy: false`. Una chiave salvata dall'organizzazione ha comunque la precedenza. Quando non ne ha salvata nessuna, Provisa legge la variabile d'ambiente del deployment per quel fornitore:
+
+| Fornitore | Variabile |
+|---|---|
+| Anthropic | `ANTHROPIC_API_KEY` |
+| OpenAI | `OPENAI_API_KEY` |
+| Cohere | `CO_API_KEY` |
+| Groq | `GROQ_API_KEY` |
+| Mistral | `MISTRAL_API_KEY` |
+| xAI | `XAI_API_KEY` |
+| DeepSeek | `DEEPSEEK_API_KEY` |
+| Together | `TOGETHER_API_KEY` |
+| Fireworks | `FIREWORKS_API_KEY` |
+| Nebius | `NEBIUS_API_KEY` |
+| SambaNova | `SAMBANOVA_API_KEY` |
+| Inception | `INCEPTION_API_KEY` |
+| Jev | `TYPESAFEAI_API_KEY` |
+
+Mettete la variabile nel `.env` del deployment, e ogni chiamata Anthropic la usa finché un amministratore non salva una chiave:
+
+```bash
+ANTHROPIC_API_KEY=sk-ant-...
+```
+
+Senza né una chiave salvata né la variabile, la chiamata riceve lo stesso rifiuto `ai.key_required`.
+
+Ollama e LM Studio non richiedono chiave. Provisa li raggiunge all'indirizzo in `OLLAMA_API_URL` o `LMSTUDIO_API_URL`, oppure sul localhost del server stesso.
+
+L'`api_key_env` di un endpoint AI viene letto così come è scritto. Un nome semplice o `${env:NAME}` viene dall'ambiente del server; `${secret:NAME}` viene dal vault della vostra organizzazione.
+
+In entrambe le modalità, un endpoint o un modello di embedding la cui chiave non si risolve in nulla viene rifiutato con un `409`: `ai.endpoint_key_unset` per un endpoint, `ai.vector_model_key_unset` per un modello di embedding. Il messaggio nomina il campo non impostato.
+
+---
+
 ## Le credenziali degli store del deployment {: #the-deployments-own-store-credentials }
 
 Le password degli store che Provisa esegue (PostgreSQL, Redis, MinIO, l'account admin di Grafana e il segreto condiviso del cluster Trino) non sono segreti in nessuna delle due vault. Sono generate per deployment e conservate dal deployment: in `~/.provisa/store-credentials.env` (modalità 600), nello stato di Terraform, o nel Secret Kubernetes nominato da `credentials.existingSecret` del chart Helm. Vedi [Hardening del deployment](security.md#deployment-hardening).
@@ -187,5 +261,5 @@ Un amministratore di piattaforma che gestisce il control plane non può leggere 
 
 ## Vedi anche {: #see-also }
 
-- [Modello di sicurezza](security.md) — controllo degli accessi a livelli, autenticazione e registrazione di audit
-- [Riferimento alla configurazione](configuration.md) — sintassi `${env:VAR}` per credenziali a livello di processo
+- [Modello di sicurezza](security.md): controllo degli accessi a livelli, autenticazione e registrazione di audit
+- [Riferimento alla configurazione](configuration.md): sintassi `${env:VAR}` per credenziali a livello di processo

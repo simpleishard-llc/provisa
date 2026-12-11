@@ -95,10 +95,15 @@ export const EMPTY_FORM = {
 export type RelForm = typeof EMPTY_FORM;
 
 /** REQ-2371: a relationship kind as the page names it. */
+const KIND_LABEL_KEYS: Record<RelationKind, string> = {
+  identity: "relationshipRow.relationKindIdentity",
+  lookup: "relationshipRow.relationKindLookup",
+  hierarchical: "relationshipRow.relationKindHierarchical",
+  related: "relationshipRow.relationKindRelated",
+};
+
 export function kindLabel(t: TFunction, kind: RelationKind): string {
-  return kind === "identity"
-    ? t("relationshipRow.relationKindIdentity")
-    : t("relationshipRow.relationKindAssociation");
+  return t(KIND_LABEL_KEYS[kind]);
 }
 
 /** REQ-2371: a relationship's kind as its detail reads it, marked suggested until confirmed. */
@@ -156,16 +161,82 @@ export function relationshipRowTexts(
   domainsEnabled: boolean,
 ): string[] {
   return [
+    String(r.id),
     domainsEnabled ? (r.sourceDomainId ?? "") : "",
     r.autoSuggested ? t("relationshipRow.fkBadge") : "",
     r.properties.length > 0 ? t("relShape.prop") : "",
     `${r.sourceTableName}.${r.sourceColumn}`,
     relationshipTargetLabel(r, tableDomainById, domainsEnabled),
     SHAPE_CODE[r.shape],
+    kindReading(t, r),
     r.graphqlAlias ?? "",
     (r.viaTableName ? r.cypherType : (r.alias ?? r.computedCypherAlias)) ?? "",
     r.cardinality,
     r.materialize ? t("relationshipRow.yes") : t("relationshipRow.no"),
     r.materialize ? String(r.refreshInterval) : "",
   ];
+}
+
+/** REQ-2141: two tables to declare the same entity, each end by its key (a term's Unlinked tables
+ * finding names them so). */
+export interface SameEntityEnds {
+  source_table_id: number;
+  source_column: string;
+  target_table_id: number;
+  target_column: string;
+}
+
+/** The parameters of a link to + Relationship filled to declare two tables the same entity:
+ * ``add=same-entity`` and each end's table id and key columns. */
+export const SAME_ENTITY_ADD_PARAMS = [
+  "add",
+  "source",
+  "sourceColumn",
+  "target",
+  "targetColumn",
+] as const;
+
+/** The link that opens + Relationship filled to declare ``ends`` the same entity. */
+export function sameEntityAddHref(ends: SameEntityEnds): string {
+  const params = new URLSearchParams({
+    add: "same-entity",
+    source: String(ends.source_table_id),
+    sourceColumn: ends.source_column,
+    target: String(ends.target_table_id),
+    targetColumn: ends.target_column,
+  });
+  return `/relationships?${params.toString()}`;
+}
+
+/** The create form a :func:`sameEntityAddHref` link fills: its tables and key columns, one to one,
+ * same entity checked. Null when the URL names no such form. */
+export function sameEntityFormOf(
+  params: URLSearchParams,
+  tables: Pick<RegisteredTable, "id" | "alias" | "tableName" | "domainId">[],
+): RelForm | null {
+  if (params.get("add") !== "same-entity") return null;
+  const named = (key: (typeof SAME_ENTITY_ADD_PARAMS)[number]): string => {
+    const value = params.get(key);
+    if (value === null) throw new Error(`the same-entity link names no ${key}`);
+    return value;
+  };
+  const table = (key: "source" | "target") => {
+    const id = named(key);
+    const found = tables.find((tbl) => String(tbl.id) === id);
+    if (!found) throw new Error(`the same-entity link names table ${id}, which is not registered`);
+    return found;
+  };
+  const source = table("source");
+  const target = table("target");
+  return {
+    ...EMPTY_FORM,
+    sourceDomain: domainToSqlName(source.domainId),
+    sourceTableId: tableRef(source),
+    sourceColumn: named("sourceColumn"),
+    targetDomain: domainToSqlName(target.domainId),
+    targetTableId: tableRef(target),
+    targetColumn: named("targetColumn"),
+    cardinality: "one-to-one",
+    sameEntity: true,
+  };
 }

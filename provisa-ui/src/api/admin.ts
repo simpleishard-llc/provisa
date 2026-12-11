@@ -617,6 +617,9 @@ export interface TableMetadata {
   // REQ-1986: the parameters a read of it must give, by the name a caller gives each; a table
   // with any is a lookup, listed apart in the picker.
   requiredParameters?: string[];
+  // REQ-1986 (amended 2026-12-08): an operation offered as a command that reads its source; it
+  // is registered only under its own name, which the Commands page fills in and locks.
+  sourceRead?: boolean;
 }
 
 export interface ColumnMetadata {
@@ -821,7 +824,8 @@ export interface SemanticsReport {
   scored_below_threshold?: number;
   /** Requests whose proposals Jev could not score: they kept the model's confidence. */
   scoring_failed?: number;
-  /** Pairs measured for Key value overlap, and those of them admitted on matching key values. */
+  /** Pairs measured for Key value overlap, and those of them kept on their Score (REQ-413,
+   *  amended 2026-12-10). */
   measured?: number;
   admitted?: number;
   cut_short: number;
@@ -2337,6 +2341,53 @@ export async function explainSql(
   return resp.json();
 }
 
+/** REQ-2377: one surface's equivalent of a SQL statement: its query (text, or a gRPC or MCP
+ * call), or the clause of the statement with none there and why. */
+export interface SqlEquivalent<Q = string> {
+  query: Q | null;
+  clause: string | null;
+  reason: string | null;
+}
+
+/** A gRPC call as the server writes it: the root field its method is named from, the method's
+ * variant and its JSON body (provisa/compiler/sql_to_api.py GrpcRequest). */
+export interface GrpcCall {
+  root_field: string;
+  variant: "" | "Aggregate" | "GroupBy";
+  body: Record<string, unknown>;
+}
+
+/** An MCP tool call: the tool and its arguments. */
+export interface McpCall {
+  tool: string;
+  arguments: Record<string, unknown>;
+}
+
+/** REQ-2377: a SQL statement's equivalent on each other API (POST /data/sql/convert). */
+export interface SqlConversion {
+  graphql: SqlEquivalent;
+  rest: SqlEquivalent;
+  jsonapi: SqlEquivalent;
+  grpc: SqlEquivalent<GrpcCall>;
+  mcp: SqlEquivalent<McpCall>;
+  cypher: SqlEquivalent;
+  sparql: SqlEquivalent;
+}
+
+export async function convertSql(sqlText: string, role: string): Promise<SqlConversion> {
+  const resp = await fetch(`${API_BASE_RAW}/data/sql/convert`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+      "X-Provisa-Role": role,
+    },
+    body: JSON.stringify({ sql: sqlText }),
+  });
+  if (!resp.ok) throw new Error(await refusal(resp, "convertSql"));
+  return resp.json();
+}
+
 // REQ-2253: an NL request carries the navbar filter's selection (useViewDomains) as a list; null
 // asks for no narrowing and sends none. The server intersects it with the role's domains and sends
 // the model, and reads, nothing outside it.
@@ -3254,6 +3305,22 @@ export interface SettingsCatalog {
 }
 
 /** platform_admin only: a 403 carries `status` so the page can show that state, not an empty one. */
+/** REQ-2291: a standing warning the deployment carries on `GET /health` — while exactly one
+ *  platform administrator exists, `single_platform_admin`. */
+export interface DeploymentWarning {
+  code: string;
+  message: string;
+}
+
+/** The deployment's standing warnings, as `GET /health` reports them. `null` when the report
+ *  could not read them (its control plane busy or unreachable): unknown, not "none". */
+export async function fetchDeploymentWarnings(): Promise<DeploymentWarning[] | null> {
+  const resp = await fetch(`${API_BASE_RAW}/health`);
+  if (!resp.ok) throw httpError("Health fetch", resp.status);
+  const report: { warnings: DeploymentWarning[] | null } = await resp.json();
+  return report.warnings;
+}
+
 export async function fetchSettingsCatalog(): Promise<SettingsCatalog> {
   const resp = await fetch(`${API_BASE_RAW}/admin/settings/catalog`);
   if (!resp.ok) {

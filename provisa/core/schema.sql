@@ -290,6 +290,7 @@ CREATE TABLE IF NOT EXISTS registered_tables (
     mv_expected_events JSONB,  -- REQ-961: preflight freshness contract (NULL = all lineage inputs)
     mv_business_day_grain BOOLEAN NOT NULL DEFAULT FALSE,  -- REQ-962: gate windows to business days
     unique_constraints JSONB NOT NULL DEFAULT '[]',  -- REQ-1093: table-level UNIQUE constraints
+    computed_columns JSONB NOT NULL DEFAULT '[]',  -- REQ-2378: [{name, expression}] over the row's own columns
     modeling_role TEXT,     -- REQ-1320: 'dimension' | 'fact' | NULL (entity/fact lowering metadata)
     modeling_history TEXT,  -- REQ-1320: originating entity history mode ('scd2' | 'snapshot' | NULL)
     view_metrics JSONB,     -- REQ-1318: declarative metric-view spec {metrics, dimensions, filters}; view_sql holds the generated SELECT
@@ -327,6 +328,7 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS off_peak_tz TEXT;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS pagination JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS arguments JSONB;
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS landing_filter TEXT;
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS computed_columns JSONB NOT NULL DEFAULT '[]';  -- REQ-2378
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS gql_naming_convention TEXT;
 -- REQ-194, REQ-627: Hasura custom root field -> its name.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS root_fields JSONB NOT NULL DEFAULT '{}';
@@ -475,7 +477,7 @@ DO $$ BEGIN
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_role TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS modeling_history TEXT;  -- REQ-1320
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS view_metrics JSONB;  -- REQ-1318
-    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT FALSE;
+    ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE;  -- REQ-2400
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS enable_group_by BOOLEAN NOT NULL DEFAULT FALSE;
     ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS live JSONB;
 END $$;
@@ -495,12 +497,15 @@ CREATE TABLE IF NOT EXISTS relationships (
     -- REQ-2141: the rows this edge joins are the same entity (both tables grounded in one class
     -- term, joined one-to-one on a key of each; repositories/identity.py holds the rule).
     same_entity      BOOLEAN NOT NULL DEFAULT FALSE,
-    -- REQ-2371: what the edge means. 'identity': the referencing column names the same thing the
-    -- referenced column names (billing.customer_id naming the customer crm.customers.id names);
-    -- 'association': it relates two different things (customers.sub to customers.id). Suggested
-    -- when the relationship is created (repositories/relationship_kind.py) until a steward confirms
-    -- or changes it; relation_kind_confirmed says a steward has.
-    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'association')),
+    -- REQ-2371: what the edge means (amended 2026-12-03, four kinds for inference). 'identity':
+    -- the referencing column names the same thing the referenced column names (billing.customer_id
+    -- naming the customer crm.customers.id names); 'lookup': many-to-one onto the referenced key,
+    -- the referenced row a value of the referencing row (a status code to its label);
+    -- 'hierarchical': the one side's row is the parent of the many side's; 'related': two
+    -- different things. Suggested when the relationship is created
+    -- (repositories/relationship_kind.py) until a steward confirms or changes it;
+    -- relation_kind_confirmed says a steward has.
+    relation_kind    TEXT NOT NULL CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related')),
     relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE,
     -- The Cypher type name a steward pinned on this edge; also what the 'fixed' junction
     -- nomination below reads, which is why it is declared here rather than added by the
@@ -597,8 +602,23 @@ DO $$ BEGIN
     -- and db.py then sets NOT NULL (the CREATE above declares it NOT NULL for a new plane). No DEFAULT:
     -- the kind is never invented here.
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind TEXT
-        CHECK (relation_kind IN ('identity', 'association'));
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
     ALTER TABLE relationships ADD COLUMN IF NOT EXISTS relation_kind_confirmed BOOLEAN NOT NULL DEFAULT FALSE;
+END $$;
+
+-- REQ-2371 (amended 2026-12-03, four kinds for inference): association split into hierarchical
+-- and related, and lookup joined them. A relationships table whose check predates them: a
+-- confirmed association is related (a steward said the two rows are different things), and a
+-- suggested one is emptied, so relationship_kind.suggest_unstated suggests it again by the four
+-- kinds' rule and db.py then restores NOT NULL.
+DO $$ BEGIN
+    ALTER TABLE relationships DROP CONSTRAINT IF EXISTS relationships_relation_kind_check;
+    ALTER TABLE relationships ALTER COLUMN relation_kind DROP NOT NULL;
+    UPDATE relationships SET relation_kind = 'related'
+        WHERE relation_kind = 'association' AND relation_kind_confirmed;
+    UPDATE relationships SET relation_kind = NULL WHERE relation_kind = 'association';
+    ALTER TABLE relationships ADD CONSTRAINT relationships_relation_kind_check
+        CHECK (relation_kind IN ('identity', 'lookup', 'hierarchical', 'related'));
 END $$;
 
 -- REQ-1586: the junction CHECKs the CREATE TABLE above declares, for a table that predates them.
@@ -949,7 +969,7 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     -- REQ-1467: tag_id with the parameter stripped ('entity:customer' -> 'entity'). Stored
     -- rather than derived at read time because the uniqueness rule below is stated over it.
     base_tag_id     TEXT NOT NULL,
-    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')),
+    object_type     TEXT NOT NULL CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')),
     source_id       TEXT REFERENCES sources(id) ON DELETE CASCADE,
     table_id        INTEGER REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name     TEXT,
@@ -969,6 +989,8 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     rls_rule_id     INTEGER REFERENCES rls_rules(id) ON DELETE CASCADE,
     role_id         TEXT REFERENCES roles(id) ON DELETE CASCADE,
     metric_name     TEXT,
+    -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
+    domain_id       TEXT REFERENCES domains(id) ON DELETE CASCADE,
     object_key      TEXT NOT NULL,
     -- Why this tag is on this object; REQUIRED for 'deprecated' (system semantic).
     reason          TEXT,
@@ -983,6 +1005,9 @@ CREATE TABLE IF NOT EXISTS tag_assignments (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
+    -- registration, or 'person'.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source')),
     -- REQ-1467: over the BASE id, so one column carries one entity type. A UNIQUE over the full
     -- tag_id would accept entity:customer and entity:employee on the same column, which is a
     -- contradiction — the column's values are entity names of ONE type.
@@ -994,6 +1019,8 @@ ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS review_on TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_by TEXT;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS decided_at TIMESTAMPTZ;
 ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS evidence JSONB;
+ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL DEFAULT 'person'
+    CHECK (tag_origin IN ('model', 'person', 'source'));
 
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS reason TEXT;
@@ -1004,9 +1031,11 @@ END $$;
 -- REQ-1634: product-level tags, added to a table that predates them.
 DO $$ BEGIN
     ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS product_id TEXT REFERENCES data_products(id) ON DELETE CASCADE;
+    -- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a tag on a domain.
+    ALTER TABLE tag_assignments ADD COLUMN IF NOT EXISTS domain_id TEXT REFERENCES domains(id) ON DELETE CASCADE;
     ALTER TABLE tag_assignments DROP CONSTRAINT IF EXISTS tag_assignments_object_type_check;
     ALTER TABLE tag_assignments ADD CONSTRAINT tag_assignments_object_type_check
-        CHECK (object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
+        CHECK (object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', 'command_column', 'product', 'term', 'rls_rule', 'role', 'metric'));
 END $$;
 
 -- REQ-1467: base_tag_id on a table that predates it. Added nullable and backfilled from the
@@ -1260,6 +1289,20 @@ DO $$ BEGIN
     END IF;
 END $$;
 
+-- REQ-2385 (amended 2026-12-08, A TERM BINDS A COLUMN AT A VALUE): a value ref binds a term to
+-- one value of a column, kept apart from the whole-column refs above. It is accepted only while
+-- that column is bound, whole, to a term the value term is VALID_VALUE_OF; one term per column
+-- value. Grounding counts it as data for its term, as a column ref is counted.
+CREATE TABLE IF NOT EXISTS glossary_term_value_refs (
+    id          SERIAL PRIMARY KEY,
+    term_id     INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
+    table_id    INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
+    column_name TEXT NOT NULL,
+    value       TEXT NOT NULL,
+    tenant_id   UUID,
+    UNIQUE (table_id, column_name, value)
+);
+
 -- REQ-2130: a class term grounds a whole table or view -- the table is what the term names an
 -- instance of. A table has at most one class term (its class_term_id); a term may ground many.
 -- Only a table with a primary key may be grounded, so each of its rows is an identifiable instance.
@@ -1269,6 +1312,13 @@ ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_id INTEGER
 -- configuration declared it or a person grounded it. A derived grounding whose term is not
 -- curated is a draft: the config export does not state it and it goes with its table.
 ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS class_term_derived BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): TRUE when a person took technical off this
+-- table of a technical domain, bringing it back into the ontology; the removal sticks.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS technical_removed BOOLEAN NOT NULL DEFAULT FALSE;
+-- REQ-1375 (amended 2026-12-09): TRUE once the tags the table's source supplies are applied. A
+-- code table registered from config (seed, rebuild) waits for the first read of its code, which
+-- applies them and sets this; it is never applied twice, so a person's removal sticks.
+ALTER TABLE registered_tables ADD COLUMN IF NOT EXISTS source_tags_applied BOOLEAN NOT NULL DEFAULT FALSE;
 
 -- Closed, enum-typed relationship set (REQ-1387) — free-form edge types are not permitted.
 CREATE TABLE IF NOT EXISTS glossary_term_edges (
@@ -1292,6 +1342,21 @@ DO $$ BEGIN
         'KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF',
         'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR',
         'TRANSLATION_OF', 'ANTONYM_OF'));
+END $$;
+
+-- REQ-2281 rule 3 (amended 2026-12-03): a PART_OF or RELATED_TO term edge's optional alias, the
+-- Cypher-convention name its entity edges are served under and the entity map labels it by.
+ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS alias TEXT;
+
+-- REQ-2281 rule 2 (amended 2026-12-03, THE KIND DECIDES THE TERM EDGE): a term edge is proposed by
+-- a table relationship's kind (core.term_edge_proposals) until a steward confirms it; every edge a
+-- person states is confirmed, so an edge that predates the column is confirmed. A steward may
+-- reject a proposal instead: the rejected row stays so the kind never proposes it again.
+ALTER TABLE glossary_term_edges ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'confirmed';
+DO $$ BEGIN
+    ALTER TABLE glossary_term_edges DROP CONSTRAINT IF EXISTS glossary_term_edges_status_check;
+    ALTER TABLE glossary_term_edges ADD CONSTRAINT glossary_term_edges_status_check
+        CHECK (status IN ('proposed', 'confirmed', 'rejected'));
 END $$;
 
 -- REQ-1591: a term's DECLARED domains. A rooted term's domains are derived from its refs'
@@ -1406,6 +1471,18 @@ ALTER TABLE entities ADD COLUMN IF NOT EXISTS name_frequency_threshold DOUBLE PR
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS blocking_keys JSONB;
 ALTER TABLE entities ADD COLUMN IF NOT EXISTS block_size_limit INTEGER NOT NULL DEFAULT 1000
     CHECK (block_size_limit >= 2);
+-- REQ-2281 (amended 2026-12-03, AN ENTITY IS A PROPERTY OF ITS TERM): the kind in the term's
+-- entity block: resolved (matched from its groundings) or keyed (amendment cddda6318b).
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'resolved'
+    CONSTRAINT entities_kind_check CHECK (kind IN ('resolved', 'keyed'));
+-- REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): an entity's attributes come from its
+-- term, never from its groundings; the survivorship rule a steward chose per attribute,
+-- {attribute name: rule}, an attribute absent taking most_complete.
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS attribute_survivorship JSONB NOT NULL DEFAULT '{}';
+-- REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
+-- each two columns of one table (a canonical column and an alias column) with an optional score
+-- column and cutoff: [{table_id, canonical_column, alias_column, score_column, cutoff}].
+ALTER TABLE entities ADD COLUMN IF NOT EXISTS alias_lists JSONB NOT NULL DEFAULT '[]';
 
 -- REQ-2281 (amended 2026-12-01): the role of a column grounding (glossary_term_refs) of a term
 -- that feeds an entity, confirmed by a steward of the column's domain. A name or identifier is
@@ -1418,23 +1495,46 @@ CREATE TABLE IF NOT EXISTS entity_groundings (
     table_id      INTEGER NOT NULL REFERENCES registered_tables(id) ON DELETE CASCADE,
     column_name   TEXT NOT NULL,
     term_id       INTEGER NOT NULL REFERENCES glossary_terms(id) ON DELETE CASCADE,
-    role          TEXT NOT NULL CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute')),
+    role          TEXT NOT NULL CONSTRAINT entity_groundings_role_check
+        CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key', 'withdrawn')),
     key_space     TEXT,
     survivorship  TEXT CHECK (survivorship IN ('most_complete', 'most_recent')),
+    -- REQ-2281 (amended 2026-12-03): an alias column's separator, the literal its text is split
+    -- on (NULL: one alias per value, or per element of an array column).
+    separator     TEXT,
     confirmed_by  TEXT,
     confirmed_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id     UUID,
     PRIMARY KEY (table_id, column_name),
     CONSTRAINT entity_groundings_role_key_space
-        CHECK ((role = 'name' OR role = 'surrogate') = (key_space IS NULL)),
+        CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key' OR role = 'withdrawn') = (key_space IS NULL)),
     CONSTRAINT entity_groundings_attribute_rule
-        CHECK ((role = 'attribute') = (survivorship IS NOT NULL))
+        CHECK ((role = 'attribute') = (survivorship IS NOT NULL)),
+    CONSTRAINT entity_groundings_alias_separator
+        CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''))
 );
 
 -- REQ-2281 (amended 2026-12-02): a surrogate has no key space. A plane laid out before the
 -- amendment kept the check that every role but a name names one; it refuses a surrogate now. Its
 -- surrogates' stored key spaces stay and are never read (entities/groundings.py).
 ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_key_space;
+
+-- REQ-2281 (amended 2026-12-03, ALIASES FROM A COLUMN): a column grounded with the role alias holds
+-- aliases of the name in the same row, split on its grounding's separator where it states one. A
+-- plane laid out before the amendment has the narrower role and key space checks and no separator.
+-- Amended 2026-12-03 (keyed entities): the role key, a keyed entity's authoritative key, has no
+-- key space. Amended 2026-12-08 (NOT A SOURCE IS KEPT): the role withdrawn records a column a
+-- steward set Not a source; it has no key space and feeds nothing.
+ALTER TABLE entity_groundings ADD COLUMN IF NOT EXISTS separator TEXT;
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_check;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_check
+    CHECK (role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key', 'withdrawn'));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_role_key_space;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_role_key_space
+    CHECK ((role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key' OR role = 'withdrawn') = (key_space IS NULL));
+ALTER TABLE entity_groundings DROP CONSTRAINT IF EXISTS entity_groundings_alias_separator;
+ALTER TABLE entity_groundings ADD CONSTRAINT entity_groundings_alias_separator
+    CHECK (separator IS NULL OR (role = 'alias' AND separator <> ''));
 
 -- REQ-2281: an entity's aliases, normalized by its rules. An alias stands for a canonical value
 -- (matched as that value); a negative alias (canonical NULL) never matches the entity anywhere.
@@ -1447,9 +1547,17 @@ CREATE TABLE IF NOT EXISTS entity_aliases (
     created_by TEXT,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     tenant_id  UUID,
+    alias_text     TEXT,
+    canonical_text TEXT,
     PRIMARY KEY (entity, alias),
     CONSTRAINT entity_aliases_negative_has_no_canonical CHECK ((canonical IS NULL) = negative)
 );
+-- REQ-2281 (amended 2026-12-04, AN ALIAS KEEPS ITS OWN TEXT): the alias and its canonical name as
+-- written, folded with the entity's current name rules each time they are read. alias and canonical
+-- hold their fold as of the write (the key: two spellings folding together are one alias). A row
+-- stored before this has no text of its own and is refused by name when read.
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS alias_text TEXT;
+ALTER TABLE entity_aliases ADD COLUMN IF NOT EXISTS canonical_text TEXT;
 
 -- REQ-2281: the formatting rules a column adds to its entity's (never a meaning rule), by the
 -- column's registered table name.
@@ -1466,7 +1574,8 @@ CREATE TABLE IF NOT EXISTS entity_column_rules (
 -- reversal is recorded on the row. A refresh never recreates what an active exclusion names.
 CREATE TABLE IF NOT EXISTS entity_exclusions (
     id              SERIAL PRIMARY KEY,
-    entity          TEXT NOT NULL REFERENCES entities(name),
+    -- DEFERRABLE: a deploy clears then re-inserts entities in one transaction; exclusions survive.
+    entity          TEXT NOT NULL REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED,
     hub_key         TEXT NOT NULL,
     domain_id       TEXT,
     table_name      TEXT,
@@ -1551,77 +1660,19 @@ DO $$ BEGIN
 END $$;
 ALTER TABLE entity_text_edges DROP COLUMN IF EXISTS origin;
 
--- REQ-2281 (amended 2026-11-30): the closed list of entity relationship types, kept in the
--- Entities domain like the entity tag's closed list. Each names its from and to entity (possibly
--- the same), its inverse name (PARENT_OF / CHILD_OF), and whether it is hierarchical (acyclic,
--- walked as a tree) and transitive. A name and an inverse name share one namespace.
-CREATE TABLE IF NOT EXISTS entity_edge_types (
-    name          TEXT PRIMARY KEY,
-    from_entity   TEXT NOT NULL REFERENCES entities(name),
-    to_entity     TEXT NOT NULL REFERENCES entities(name),
-    inverse_name  TEXT NOT NULL UNIQUE,
-    hierarchical  BOOLEAN NOT NULL DEFAULT FALSE,
-    transitive    BOOLEAN NOT NULL DEFAULT FALSE,
-    description   TEXT,
-    created_by    TEXT,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id     UUID,
-    CONSTRAINT entity_edge_types_inverse_differs CHECK (inverse_name <> name)
-);
-
--- REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): an association
--- relationship whose two ends resolve to entities yields edges of the one relationship type that
--- connects them; where several or none do, it waits in the entity relationship review. Each row is
--- the decision on one relationship: a type a steward accepted (accepted), one its hybrid score
--- applied (auto, undoable), no edges (rejected, reversible), or the model's scored guess waiting
--- for review (proposed). The options it was scored against are kept, so a changed list rescores.
-CREATE TABLE IF NOT EXISTS entity_relationship_edges (
-    relationship_id  TEXT PRIMARY KEY REFERENCES relationships(id) ON DELETE CASCADE,
-    state            TEXT NOT NULL,
-    edge_type        TEXT,
-    guess            TEXT,
-    guess_confidence DOUBLE PRECISION,
-    guess_error      TEXT,
-    options          JSONB,
-    signals          JSONB,
-    score            DOUBLE PRECISION,
-    auto_undone      BOOLEAN NOT NULL DEFAULT FALSE,
-    reason           TEXT,
-    decided_by       TEXT,
-    decided_at       TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id        UUID,
-    CONSTRAINT entity_relationship_edges_state_check CHECK (
-        state IN ('proposed', 'auto', 'accepted', 'rejected')
-    ),
-    CONSTRAINT entity_relationship_edges_typed CHECK (
-        (state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)
-    )
-);
-
--- REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order: an
--- automatic application (auto) with its score, a steward's accept, reject, reopen, and the undo
--- of an automatic application.
-CREATE TABLE IF NOT EXISTS entity_relationship_edge_log (
-    id              SERIAL PRIMARY KEY,
-    relationship_id TEXT NOT NULL,
-    action          TEXT NOT NULL,
-    edge_type       TEXT,
-    score           DOUBLE PRECISION,
-    reason          TEXT,
-    acted_by        TEXT,
-    acted_at        TIMESTAMPTZ NOT NULL DEFAULT now(),
-    tenant_id       UUID,
-    CONSTRAINT entity_relationship_edge_log_action_check CHECK (
-        action IN ('auto', 'accept', 'reject', 'reopen', 'undo')
-    )
-);
+-- REQ-2281 rule 11 (amended 2026-12-03): the closed list of entity relationship types, the review
+-- of proposed unifications and its log are retired; an entity edge is served under its type.
+-- CASCADE drops the edge exclusions' foreign key to the list, never the exclusions.
+DROP TABLE IF EXISTS entity_relationship_edge_log;
+DROP TABLE IF EXISTS entity_relationship_edges;
+DROP TABLE IF EXISTS entity_edge_types CASCADE;
 
 -- REQ-2281 EXCLUSION, of an edge: a steward excluded the edge from one hub key to another of a
 -- type (in one domain's edge table, or with domain_id NULL in every domain's), with a reason.
 -- Reversible, never hard-deleted; a refresh never recreates what an active exclusion names.
 CREATE TABLE IF NOT EXISTS entity_edge_exclusions (
     id              SERIAL PRIMARY KEY,
-    edge_type       TEXT NOT NULL REFERENCES entity_edge_types(name),
+    edge_type       TEXT NOT NULL,
     from_key        TEXT NOT NULL,
     to_key          TEXT NOT NULL,
     domain_id       TEXT,
@@ -1920,6 +1971,30 @@ CREATE TABLE IF NOT EXISTS contract_type_checks (
                CHECK (outcome IN ('pass', 'fail')),
     failing    JSONB NOT NULL
 );
+
+-- REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+-- run of the relationship kind checks: when it ran, how many findings each check listed
+-- (``counts``: check -> findings), and how many checks it did not run for want of a read right.
+-- Counts and relationship ids only, never a value.
+CREATE TABLE IF NOT EXISTS relationship_check_runs (
+    id      INTEGER PRIMARY KEY CHECK (id = 1),
+    ran_at  TIMESTAMPTZ NOT NULL,
+    counts  JSONB NOT NULL,
+    unread  INTEGER NOT NULL,
+    findings JSONB NOT NULL
+);
+-- REQ-2259 (amended 2026-12-04): ``findings`` -- each check's findings by the relationship ids each
+-- concerns (check -> [[relationship id]]), so a reader's domain selection narrows the counts. A run
+-- recorded before it has no findings to narrow by, so it is dropped and the next scheduled run
+-- records the latest; until then none has run.
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+                   WHERE table_schema = current_schema()
+                     AND table_name = 'relationship_check_runs' AND column_name = 'findings') THEN
+        DELETE FROM relationship_check_runs;
+        ALTER TABLE relationship_check_runs ADD COLUMN IF NOT EXISTS findings JSONB NOT NULL;
+    END IF;
+END $$;
 
 -- Relationship Discovery Candidates (Phase R)
 CREATE TABLE IF NOT EXISTS relationship_candidates (
@@ -3070,6 +3145,10 @@ CREATE TABLE IF NOT EXISTS replica_state (
     source_id    TEXT NOT NULL,
     schema_name  TEXT NOT NULL,
     table_name   TEXT NOT NULL,
+    -- REQ-1921: the calling region whose replica of a homed table this is, built in the home
+    -- region under that region's rules; '' for the table's own replica (a primary-key column
+    -- cannot be NULL, and '' names no region).
+    for_region   TEXT NOT NULL DEFAULT '',
     promoted     BOOLEAN NOT NULL DEFAULT FALSE,  -- reads go to the replica once it is built
     promoted_at  TIMESTAMPTZ,                     -- when it was last promoted (NULL = never)
     -- REQ-1915: the replica's build. A replica exists when completed_at is set, whatever
@@ -3080,6 +3159,9 @@ CREATE TABLE IF NOT EXISTS replica_state (
         CHECK (build_state IN ('idle','requested','building','failed')),
     requested_at     TIMESTAMPTZ,
     requested_reason TEXT,          -- model | definition | hot | refresh | operator | read
+    -- REQ-2031: when a read first waited on this replica's coming build; awaited builds run
+    -- first, oldest wait first. Cleared when the build ends. NULL: no read waits on it.
+    awaited_at       TIMESTAMPTZ,
     build_started_at TIMESTAMPTZ,
     build_holder     TEXT,          -- host:pid of the process building it
     build_method     TEXT,          -- engine_statement | stream_batches
@@ -3116,11 +3198,12 @@ CREATE TABLE IF NOT EXISTS replica_state (
     -- (completed_at) they belong to, "wanted": [{name, columns, primary}], "built": [name],
     -- "failed": {name: {error, code, columns}}}. NULL: no landing has asked for any.
     index_state      JSONB,
-    PRIMARY KEY (source_id, schema_name, table_name)
+    PRIMARY KEY (source_id, schema_name, table_name, for_region)
 );
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_state TEXT NOT NULL DEFAULT 'idle' CONSTRAINT replica_state_build_state_check CHECK (build_state IN ('idle','requested','building','failed'));
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS requested_reason TEXT;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS awaited_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_started_at TIMESTAMPTZ;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_holder TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS build_method TEXT;
@@ -3150,6 +3233,21 @@ ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS feed_error TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS delta_cursor JSONB;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS delta_skipped TEXT;
 ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS index_state JSONB;
+ALTER TABLE replica_state ADD COLUMN IF NOT EXISTS for_region TEXT NOT NULL DEFAULT '';
+-- REQ-1921: a table from before for_region is keyed by (source_id, schema_name, table_name), which
+-- refuses a second calling region's replica of the same table. Every row it holds is the table's
+-- own replica (for_region ''), so the wider key takes them all as they are.
+DO $$ BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_constraint c
+        JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey)
+        WHERE c.conrelid = 'replica_state'::regclass AND c.contype = 'p' AND a.attname = 'for_region'
+    ) THEN
+        ALTER TABLE replica_state DROP CONSTRAINT IF EXISTS replica_state_pkey;
+        ALTER TABLE replica_state ADD CONSTRAINT replica_state_pkey
+            PRIMARY KEY (source_id, schema_name, table_name, for_region);
+    END IF;
+END $$;
 
 -- The replica builds that ended: one row a build that completed or failed, appended as its
 -- record above is written. Bounded per replica: only its last REPLICA_BUILD_LOG_KEEP builds
@@ -3159,6 +3257,7 @@ CREATE TABLE IF NOT EXISTS replica_build_log (
     source_id     TEXT NOT NULL,
     schema_name   TEXT NOT NULL,
     table_name    TEXT NOT NULL,
+    for_region    TEXT NOT NULL DEFAULT '',  -- REQ-1921: the replica's calling region, as replica_state holds it
     started_at    TIMESTAMPTZ,     -- NULL: the build's start was not recorded
     finished_at   TIMESTAMPTZ NOT NULL,
     outcome       TEXT NOT NULL
@@ -3168,8 +3267,18 @@ CREATE TABLE IF NOT EXISTS replica_build_log (
     error_code    TEXT,            -- a failed build's cause, when it is a named one
     error_message TEXT             -- a failed build's error, in English
 );
+ALTER TABLE replica_build_log ADD COLUMN IF NOT EXISTS for_region TEXT NOT NULL DEFAULT '';
+-- REQ-1921: a table from before for_region has this index without it; IF NOT EXISTS below would
+-- keep that one, so it is dropped and built again with the replica's whole key.
+DO $$ BEGIN
+    IF to_regclass('idx_replica_build_log_replica') IS NOT NULL
+        AND pg_get_indexdef(to_regclass('idx_replica_build_log_replica')) NOT LIKE '%for_region%'
+    THEN
+        DROP INDEX idx_replica_build_log_replica;
+    END IF;
+END $$;
 CREATE INDEX IF NOT EXISTS idx_replica_build_log_replica
-    ON replica_build_log(source_id, schema_name, table_name, id);
+    ON replica_build_log(source_id, schema_name, table_name, for_region, id);
 
 -- Preserved snapshots (REQ-983): a point-in-time dataset MATERIALIZED-AND-SEALED because it is NOT
 -- reconstructible from current state + retained event history — the one PIT form that departs from
@@ -3349,9 +3458,13 @@ CREATE TABLE IF NOT EXISTS reference_document_tags (
     decided_by      TEXT,
     decided_at      TIMESTAMPTZ,
     evidence        JSONB,
+    -- REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    tag_origin      TEXT NOT NULL DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source')),
     tenant_id       UUID,
     UNIQUE (base_tag_id, object_key)
 );
+ALTER TABLE reference_document_tags ADD COLUMN IF NOT EXISTS tag_origin TEXT NOT NULL
+    DEFAULT 'person' CHECK (tag_origin IN ('model', 'person', 'source'));
 
 -- REQ-2208: citations of reference library documents and their sections. One shape for whatever
 -- cites the library: a tag's definition (citer_kind 'tag', object_key ''), and each assignment of
@@ -3617,3 +3730,21 @@ CREATE TABLE IF NOT EXISTS access_review_rows (
     reason        TEXT,
     UNIQUE (review_id, user_id, role_id, domain_id)
 );
+
+-- REQ-2281: entity_exclusions.entity FK must be DEFERRABLE so a deploy can clear then re-insert
+-- entities within one transaction without violating the constraint on the intermediate state.
+-- Exclusions are environment-local (NEVER_RUNTIME) and must survive a deploy unchanged.
+DO $$ BEGIN
+    IF EXISTS (
+        SELECT 1 FROM information_schema.table_constraints
+        WHERE table_name = 'entity_exclusions'
+          AND constraint_name = 'entity_exclusions_entity_fkey'
+    ) THEN
+        ALTER TABLE entity_exclusions DROP CONSTRAINT entity_exclusions_entity_fkey;
+    END IF;
+    -- The constraint may have been created with a different name on some backends; remove any FK
+    -- on entity_exclusions.entity before adding the deferred one.
+    ALTER TABLE entity_exclusions ADD CONSTRAINT entity_exclusions_entity_fkey
+        FOREIGN KEY (entity) REFERENCES entities(name) DEFERRABLE INITIALLY DEFERRED;
+EXCEPTION WHEN duplicate_object THEN NULL;
+END $$;

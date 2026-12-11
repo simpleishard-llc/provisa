@@ -271,6 +271,8 @@ def test_the_built_in_views_every_runtime_makes_again_are_not_a_templates_shape(
 _DDL = re.compile(
     rb"CREATE (OR REPLACE )?(TABLE|VIEW|FUNCTION|TRIGGER|INDEX|UNIQUE INDEX|MATERIALIZED VIEW"
     rb"|SEQUENCE|TYPE)|CreateTable\(|CreateIndex\(|\.create_all\(|CreateSchema"
+    # DDL built as a SQLGlot tree (REQ-913): a CREATE node, or the shared builders that make one.
+    rb"|exp\.Create\(|create_view\(|create_schema\("
 )
 _NOT_ORG_SCHEMA_DDL = {
     "core/schema_org.py": "this metadata, compiled by the fingerprint itself",
@@ -322,13 +324,11 @@ _NOT_ORG_SCHEMA_DDL = {
     "hive/fetch.py": "names CREATE TABLE in a comment",
     "mv/refresh.py": "a materialized view's target (data)",
     "mv/bitemporal.py": "a materialized view's target (data)",
-    "entities/build.py": "an entity's hub and link tables in the materialization store (data)",
-    "entities/text/mentions.py": "mentions in a domain's link table in the materialization store (data)",
     "pgwire/catalog_constraints.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_procs.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_tables.py": "pgwire's in-process catalog",
-    "pgwire/catalog_pg17_viewdefs.py": "pgwire's in-process catalog",
+    "pgcatalog_core/pg17.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/pg17_procs.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/pg17_viewdefs.py": "the PostgreSQL catalog core's in-process catalog",
+    "pgcatalog_core/relations.py": "the PostgreSQL catalog core's in-process catalog",
     "pgwire/catalog_populate.py": "pgwire's in-process catalog",
     "pgwire/catalog_privileges.py": "pgwire's in-process catalog",
     "pgwire/catalog_server_answers.py": "pgwire's in-process catalog",
@@ -347,6 +347,10 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/databricks_connectors.py": "a Databricks engine",
     "federation/databricks_runtime.py": "a Databricks engine",
     "federation/databricks_store.py": "a Databricks store",
+    "federation/codehost_connectors.py": "a pg engine's foreign schema of a code host (postgres_fdw)",
+    "federation/trino_connectors.py": "a Trino lakehouse catalog's schema in its metastore",
+    "federation/snowflake_connectors.py": "a Snowflake engine's database, schema, stage and "
+    "external tables of a source",
     "federation/duckdb_runtime.py": "a DuckDB engine",
     "federation/mail_write.py": "an in-process scratch table",
     "federation/materialize_broker.py": "replicas in the materialization store (data)",
@@ -359,6 +363,14 @@ _NOT_ORG_SCHEMA_DDL = {
     "federation/sqlalchemy_runtime.py": "an engine's own schemas",
     "federation/store_connection.py": "the materialization store",
     "federation/store_writer.py": "the materialization store",
+    "entities/runner.py": "entity store schema creation in the engine (CREATE SCHEMA, REQ-913)",
+    "entities/sql_tree.py": "the CREATE nodes entity builders share (REQ-913)",
+    "federation/sql_nodes.py": "the CREATE nodes federation's engine and store modules share",
+    "mv/store_sql.py": "the MV store's housekeeping DDL statements built as SQLGlot trees (REQ-913)",
+    "transpiler/bind_style.py": "the Trino CTAS result-redirect tree wrapper, run where the query runs (REQ-913)",
+    "transpiler/transpile.py": "names CREATE TABLE in a comment",
+    "federation/duckdb_quoting.py": "a DuckDB engine's schemas",
+    "federation/pg_quoting.py": "a pg engine's schemas",
     "reference_library/store.py": "a held passage dimension's vector index (data)",
     "vector/text_embedding.py": "text embedding companion table in the materialization store (data)",
 }

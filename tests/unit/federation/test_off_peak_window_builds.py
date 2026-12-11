@@ -93,6 +93,9 @@ def _runner(control_plane, tmp_path, *, build, deferred_until, tasks):
     async def none(*_args):
         return None
 
+    async def never_kept(*_args):
+        return False
+
     return ReplicaRunner(
         db=control_plane.org(),
         org_id=ORG,
@@ -102,6 +105,7 @@ def _runner(control_plane, tmp_path, *, build, deferred_until, tasks):
         source_cap=none,
         permits=None,
         next_refresh_at=none,
+        kept_for_good=never_kept,
         store=lambda: "store-a",
         retry=lambda: RetryPolicy(60.0, 3600),
         builds_per_node=lambda: 1,

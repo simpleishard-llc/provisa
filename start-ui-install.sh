@@ -456,8 +456,14 @@ if [ -n "$DEMO_NAME" ]; then
     echo "Named demo '$DEMO_NAME': bringing up its data stack (docker compose -f $_NAMED_DIR/docker-compose.yml up -d)..."
     docker compose -f "$_NAMED_DIR/docker-compose.yml" up -d --build
     if docker compose -f "$_NAMED_DIR/docker-compose.yml" config --services | grep -qx seeder; then
+      # `up -d` above already started the seeder; `wait` returns its exit code whether it is still
+      # running or already exited. An attached `up seeder` hangs on a seeder that exited first.
       echo "Named demo '$DEMO_NAME': waiting for its seeder (no-op if already seeded; can take a while on first run)..."
-      docker compose -f "$_NAMED_DIR/docker-compose.yml" up seeder
+      if ! docker compose -f "$_NAMED_DIR/docker-compose.yml" wait seeder; then
+        echo "Named demo '$DEMO_NAME': its seeder failed; its log follows." >&2
+        docker compose -f "$_NAMED_DIR/docker-compose.yml" logs seeder >&2
+        exit 1
+      fi
     fi
   fi
   # REQ-2016: the optional dependency groups the demo's demo.yaml names (extras:), synced for
@@ -609,6 +615,18 @@ for i in $(seq 1 120); do
   echo -n "."
   sleep 2
 done
+
+# REQ-2387: the one-shot postgres-source-login service gives the source login its role and grants;
+# the app signs in as that login, so it starts only after the service exits 0. `up -d` above already
+# started it; `wait` returns its exit code whether it is still running or already exited.
+echo "Waiting for postgres-source-login (the source login's role and grants)..."
+# shellcheck disable=SC2086
+if ! docker compose $COMPOSE_FILES wait postgres-source-login; then
+  echo "postgres-source-login failed; its log follows." >&2
+  # shellcheck disable=SC2086
+  docker compose $COMPOSE_FILES logs postgres-source-login >&2
+  exit 1
+fi
 
 echo -n "Waiting for Trino"
 for i in $(seq 1 270); do
@@ -799,6 +817,11 @@ if [ "$DEMO" = true ] || [ "$NATIVE" = true ]; then
     CP_PG_HOST="$(echo "$_CP_OUT" | sed -n 's/^PG_HOST=//p')"
     CP_PG_PORT="$(echo "$_CP_OUT" | sed -n 's/^PG_PORT=//p')"
     CP_PG_PASSWORD="$(echo "$_CP_OUT" | sed -n 's/^PG_PASSWORD=//p')"
+    # REQ-2387: the demo's PostgreSQL source (pet-store-pg) signs in as the source login
+    # db/source_login.sql creates, with the data directory's own password, never as the control
+    # plane's login.
+    PROVISA_SOURCE_PG_PASSWORD="$(echo "$_CP_OUT" | sed -n 's/^PG_SOURCE_PASSWORD=//p')"
+    export PROVISA_SOURCE_PG_PASSWORD
     echo "OK (socket $CP_PG_HOST:$CP_PG_PORT)"
     # Both SQLAlchemy control planes (tenant + platform) connect to the embedded
     # instance over its unix socket — the directory travels in ?host=. The tenant
@@ -927,6 +950,7 @@ start_backend() {
     PG_USER=provisa
     PG_PASSWORD="${PG_PASSWORD:-provisa}"
     POSTGRES_HOST="$CP_PG_HOST"
+    PROVISA_SOURCE_PG_PASSWORD="${PROVISA_SOURCE_PG_PASSWORD:?the source login password: the embedded control plane or scripts/dev-store-credentials.sh sets it}"
     TRINO_HOST=localhost
     TRINO_PORT=8080
     TRINO_FLIGHT_PORT=8480

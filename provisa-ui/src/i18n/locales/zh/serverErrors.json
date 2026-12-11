@@ -112,7 +112,6 @@
       "missing_role_id": "缺少 role_id",
       "missing_x_provisa_role_header": "缺少 X-Provisa-Role 请求头",
       "missing_x_role_header": "缺少 X-Role 请求头",
-      "mixed_action_and_table_queries": "不能将操作字段与表查询混用",
       "mixed_action_table_mutation": "不能将操作字段与表变更混用",
       "no_accessible_schema_for_role": "该角色没有可访问的架构",
       "no_api_endpoint_for_table": "表 '{{table}}' 没有已注册的 API 终结点",
@@ -137,7 +136,7 @@
       "schema_cache_not_ready": "架构构建缓存尚未就绪",
       "sql_generation_failed": "尝试 3 次后仍无法生成有效的 SQL：{{error}}",
       "table_not_found": "未找到表 '{{table}}'",
-      "unknown_action_field": "未知操作字段：'{{field}}'",
+      "unknown_command_field": "未知命令字段：'{{field}}'",
       "unknown_command": "未知命令 '{{name}}'",
       "write_not_admitted": "角色 '{{role}}' 不能执行此写入：写入需要写入权限、对所写每一列的写入权限，以及该角色的行过滤器允许的行。",
       "write_not_supported": "'{{table}}' 不接受 {{operation}}：其数据源无法执行",
@@ -388,6 +387,7 @@
       "invalid_calendar": "无效的日历：{{error}}",
       "invalid_cardinality": "无效的基数：'{{cardinality}}'",
       "invalid_relation_kind": "无效的关系类型：'{{kind}}'",
+      "hierarchical_one_to_one": "关系 '{{relationship}}' 是一对一的，因此不能是层级关系：它的两端都不是作为父项的一方。",
       "invalid_off_peak_window": "无效的非高峰时段：{{error}}",
       "load_protection_gate_required": "{{who}}：负载保护至少需要一个刷新闸门。请设置非高峰时段、cache_ttl 周期或探测型 change_signal（probe/ttl_probe）",
       "metric_deleted": "指标 '{{metric}}' 已删除",
@@ -579,7 +579,9 @@
       "table_name_reserved": "表名 '{{table}}' 为保留名称：域的命令在 'commands' 下提供。请使用其他名称或别名注册该表。",
       "domain_stewards_saved": "已保存域 '{{domain}}' 的数据管家",
       "table_has_dependents": "表 '{{name}}' 仍被其他对象读取或引用：请先停用或修改这些对象",
-      "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。"
+      "file_types_differ": "模式 {{glob}} 匹配了多种类型的文件（{{types}}）；同一张表的文件必须为同一种类型。",
+      "table_not_in_graphql": "{{table}} 未在任何角色的已编译 GraphQL 架构中公开",
+      "table_not_in_cypher": "{{table}} 未在已编译的 Cypher 图架构中公开"
     },
     "secrets": {
       "env_reference_object_locked": "此对象属于运营方：它读取服务器自身的环境，无法在此更改。请改为添加您自己的对象。",
@@ -663,6 +665,7 @@
       "attribute_not_found": "用户 '{{user}}' 没有属性 '{{name}}'",
       "last_org_admin": "{{user}} 是以下组织的最后一位组织管理员：{{orgs}}。请先在每个组织中提升另一位组织管理员，或删除该组织。",
       "last_platform_admin": "{{user}} 是此部署的最后一位平台管理员。请先将该角色授予其他用户。",
+      "last_platform_admin_expiry": "为 {{user}} 的平台管理员授权设置到期时间可能会使此部署没有平台管理员。请先将该角色以无到期时间的方式授予其他用户。",
       "no_active_org": "此请求未绑定任何组织。请先登录某个组织。",
       "no_fields_to_update": "没有要更新的字段",
       "self_role_change": "用户不能更改自己的角色。请联系另一位管理员。",
@@ -821,7 +824,7 @@
       "not_found": "没有从 {{name}} 派生的角色"
     },
     "glossary": {
-      "term_is_property": "术语“{{term}}”拥有列引用（{{columns}}），因此是属性，不能关联到表。术语要么是关联到表的类，要么是拥有列引用的属性，绝不会同时是两者。",
+      "term_is_property": "术语“{{term}}”包含既不是该表的键、也不是对它的引用的列（{{columns}}），因此不能关联到该表：这些列使其成为属性。",
       "term_is_class": "术语“{{term}}”关联到表（{{tables}}），因此是类，不能拥有列引用。术语要么是关联到表的类，要么是拥有列引用的属性，绝不会同时是两者。",
       "abstract_is_derived": "“抽象”不能设置：它由关联情况推导而来。没有列引用、也没有关联表的术语是概念。",
       "key_column_derived": "此列是键；它跟随其表的类。{{table}}.{{column}} 保留在“{{class}}”上，不能手动移动。",
@@ -842,7 +845,10 @@
         "no_data": "此草稿概念未连接到任何持有数据的术语。",
         "approved_not_grounded": "此术语已批准，但未到达任何数据，因此没有智能体能看到它。",
         "path_pending": "已锚定 · 路径待批准：它只经过尚未批准的术语到达数据。",
-        "path_pending_approve": "已锚定 · 路径待批准：批准 {{approve}} 后它即锚定。"
+        "path_pending_approve": "已锚定 · 路径待批准：批准 {{approve}} 后它即锚定。",
+        "antonym_value": "其反义词 {{antonym}} 绑定到 {{column}} = '{{antonym_value}}'。该列在 {{rows}} 行中恰好包含 {{values}}，且没有 null，因此此术语可能是 {{column}} = '{{value}}'。",
+        "orphaned_value_ref_dropped": "此术语绑定到 {{column}} = '{{value}}'，但该列已不再绑定到任何术语。",
+        "orphaned_value_ref_moved": "此术语绑定到 {{column}} = '{{value}}'，但该列现在表示 {{column_term}}，而此术语不是它的有效值。"
       },
       "term_not_approved": "只有已批准的术语才能弃用；此术语为 {{status}}。",
       "term_not_draft": "只有草稿术语才能批准；此术语为 {{status}}。",
@@ -852,7 +858,10 @@
       "impact_action": "该操作没有预览。",
       "impact_table_required": "绑定指定一张表或其中的一列。",
       "name_taken": "域 {{domain}} 中已存在名为“{{name}}”的术语。请选择其他名称，或将该术语放入其他域。",
-      "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。"
+      "name_taken_unscoped": "已存在名为“{{name}}”且无域的术语，因此它适用于所有域。请选择其他名称。",
+      "column_covered": "列 {{column}} 已关联到一个术语，因此不会根据其描述创建草稿。",
+      "column_excluded": "列 {{column}} 被标记为技术或不建模，因此不拥有术语。",
+      "column_undescribed": "列 {{column}} 没有可用于起草术语的描述。"
     },
     "table": {
       "requires_parameters": "无法对表 {{table}} 计数或生成概要：它需要 {{parameters}}。请为每个参数提供值以读取其行。"
@@ -1018,6 +1027,26 @@
       "invalid": "列规则无效：{{reason}}",
       "not_found": "没有列规则 {{rule}}",
       "tag_not_found": "未找到标签 {{tag}}"
+    },
+    "commands": {
+      "argument_required": "{{argument}} 为必填项",
+      "positive_integer_required": "{{argument}} 必须是正整数",
+      "nl_rate_limited": "已超出 NL 查询速率限制：请在 {{seconds}} 秒后重试",
+      "argument_not_one_of": "{{argument}} 取值为 {{choices}} 之一，而不是 '{{value}}'"
+    },
+    "stats": {
+      "columns_not_in_result": "列 {{columns}} 不在结果中；结果包含 {{available}}",
+      "columns_not_numeric": "列 {{columns}} 不是数值类型",
+      "too_few_columns": "{{command}} 需要在 {{argument}} 中提供 {{needed}} 个或更多列；已提供 {{given}} 个",
+      "too_few_rows": "{{command}} 需要 {{needed}} 行或更多完整行；结果有 {{rows}} 行",
+      "logistic_target_not_binary": "逻辑回归目标有两个值；'{{target}}' 有 {{values}} 个",
+      "too_few_groups": "compare 需要两个或更多带有 '{{value}}' 值的 '{{group}}' 分组",
+      "group_too_small": "每个分组需要 2 个或更多值；{{groups}} 不足"
+    },
+    "metric": {
+      "owner_not_eligible": "{{owner}} 没有拥有 metric_owner 能力的角色，因此不能被指定为指标 {{metric}} 的所有者。请先授予其此类角色。",
+      "owners_change_refused": "只有组织管理员或指标 {{metric}} 的现任所有者可以更改其所有者。",
+      "edit_refused": "只有组织管理员或指标 {{metric}} 的所有者可以编辑或停用它。"
     }
   }
 }

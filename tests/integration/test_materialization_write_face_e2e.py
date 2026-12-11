@@ -140,7 +140,9 @@ async def test_write_face_lands_and_engine_reads_the_replica(engine_runtime, cle
 
     # FEDERATED read: the engine reads the SAME landed replica back through its store-attach.
     fed = rt.execute_engine_sync(
-        f'SELECT id, customer_id, amount FROM mat_store."{_CACHE_SCHEMA}"."{table}" ORDER BY id'
+        rt.authored(
+            f'SELECT id, customer_id, amount FROM mat_store."{_CACHE_SCHEMA}"."{table}" ORDER BY id'
+        )
     )
     fed_rows = [(r[0], r[1], float(r[2])) for r in fed.rows]
 
@@ -167,7 +169,10 @@ async def test_rewrite_from_cache_repoints_semantic_from_at_the_landed_table(
     rewritten = rewrite_from_cache(semantic_sql, loc, table)
     assert f'"{_CACHE_SCHEMA}"."{table}"' in rewritten or f"{_CACHE_SCHEMA}" in rewritten
 
-    result = rt.execute_engine_sync(rewritten)
+    # The rewritten statement names the landed table at the engine's own store-attach address
+    # (mat_store), so it reaches the engine terminal as a tree read in the engine's SQL (REQ-913);
+    # the runtime here has no app state for the governed lowering (see engine_runtime).
+    result = rt.execute_engine_sync(rt.authored(rewritten))
     rows = [(r[0], float(r[1])) for r in result.rows]
     assert rows == [(10, 19.99), (11, 49.99)]  # WHERE/ORDER applied by the engine over the replica
 

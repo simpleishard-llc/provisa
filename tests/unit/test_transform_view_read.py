@@ -38,7 +38,8 @@ from sqlglot import exp
 from provisa.compiler.stage2 import GovernanceContext
 from provisa.mv.models import MVDefinition, MVStatus
 from provisa.mv.registry import MVRegistry
-from provisa.mv.view_read import semantic_statement, unnarrowed_view_bodies
+from tests.sql_text import semantic_statement
+from tests.sql_text import unnarrowed_view_bodies
 
 pytestmark = pytest.mark.unit
 
@@ -62,6 +63,8 @@ CLEAN_ADDRESS = {
 class _Store:
     """The engine a stored view's table is read through: it answers a probe of the stored table
     with the columns it was built with, and counts the probes."""
+
+    dialect = "duckdb"  # the SQL dialect it reads, as every engine terminal names it
 
     def __init__(self, columns: list[str] | None) -> None:
         self.columns = columns
@@ -193,8 +196,8 @@ def _east():
 def _answered(statement: str, state: SimpleNamespace, gov: GovernanceContext) -> str:
     """The statement as it runs for the reader: governed, read under the reader's rules on the
     transform view, then each view it still references put in at optimization."""
-    from provisa.compiler.view_expand import expand_view_refs
-    from provisa.mv.view_read import read_stored_views
+    from tests.sql_text import expand_view_refs
+    from tests.sql_text import read_stored_views
 
     governed, _ = semantic_statement(statement, {"fx.clean_suppliers": READ}, state, gov)
     governed = asyncio.run(read_stored_views(governed, state, gov))

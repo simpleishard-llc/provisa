@@ -27,13 +27,14 @@ from __future__ import annotations
 
 import functools
 import re
+from collections.abc import Sequence
 
-import sqlglot
 import sqlglot.expressions as exp
 
 from provisa.transpiler import are_re2, pg_forms_system
+from provisa.transpiler.form_templates import template
 from provisa.transpiler.polyfill import trino
-from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side
+from provisa.transpiler.polyfill.grid import Feature, Limitation, Rule, Side, written_in
 from provisa.transpiler.polyfill.matching import graft, graft_once, once
 from provisa.transpiler.polyfill.notation import Refusal, Refused, Rewrite, replacement
 from provisa.transpiler.polyfill.numbers import ch_fail, ch_only
@@ -199,6 +200,7 @@ _CH_EMPTY_MATCH_EVERY = (
 #: replacement holding a backslash otherwise is _ch_every_walked's). It raises 0A000
 #: where the pattern can match the empty text ($e: the pattern, its word boundaries matching
 #: everywhere), and is replaceRegexpAll otherwise.
+# REQ-913: template -- authored once at import of constant parts; its literals are holes
 _CH_EMPTY_MATCH_RAISES = (
     "if("
     + ch_fail(
@@ -263,27 +265,34 @@ def _ch_every_walked(
     value: exp.Expr, written: exp.Expr, said: str, held: exp.Expr, re2: are_re2.Re2
 ) -> exp.Expr:
     """regexp_replace with the g flag of a literal replacement holding a backslash and naming no
-    group of the pattern: where the pattern can match the empty text (_ch_empty_matched), its
+    group of the pattern: where the pattern can match the empty text (_EMPTY_MATCHED), its
     matches found as PostgreSQL finds them (_ch_replace_walk, on text of LONGEST_BOUND characters at
     most, 0A000 by name beyond); replaceRegexpAll otherwise. A replacement naming a group keeps its
     refusal (_CH_EMPTY_MATCH_RAISES): PostgreSQL chooses a group's part of an empty match by the
     group's own preference, which the match's start and length do not say."""
-    when = _ch_empty_matched(re2)
-    checks, walked = _ch_replace_walk(re2, said, every=True, when=when)
-    form = _with_checks(
-        checks,
-        f"CAST(if({when}, {walked}, replaceRegexpAll($s, $p, $r)) AS Nullable(String))",
-    )
-    return graft(
-        replacement(form, _CH, "f($s, $b, $n, $p, $r)"),
+    replaced, parts = _ch_replaced_by(said, re2)
+    return _grafted(
+        _ch_every_walked_form(re2.shortest, replaced),
         {
             "s": value,
             "b": exp.Literal.number(1),
             "n": exp.Literal.number(0),
             "p": written,
             "r": held,
+            **_re2_literals(re2),
+            **parts,
         },
     )
+
+
+@functools.cache
+def _ch_every_walked_form(shortest: bool, replaced: str) -> str:
+    """_ch_every_walked's form, of the replacement's form ``replaced`` (_ch_replaced_by)."""
+    checks, walked = _ch_replace_walk(shortest, replaced, every=True, when=_EMPTY_MATCHED)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    answer = f"if({_EMPTY_MATCHED}, {walked}, replaceRegexpAll($s, $p, $r))"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return _with_checks(checks, f"CAST({answer} AS Nullable(String))")
 
 
 #: The flags of regexp_replace on ClickHouse: g, and the option letters a pattern reads
@@ -330,9 +339,32 @@ def ch_leftmost(function: str, re2: are_re2.Re2) -> None:
         raise Refused(_ch_refusal(function, f"of {re2.leftmost}"), ruling=True)
 
 
-def _quoted(text: str) -> str:
-    """``text`` as a ClickHouse string literal."""
-    return "'" + text.replace("\\", "\\\\").replace("'", "\\'") + "'"
+#: The holes of the literals a form writes of a literal pattern (_re2_literals); a replacement's
+#: literal parts are $r0, $r1 ... (_ch_replaced_by). REQ-913: a form's text is authored of
+#: constant parts, one per shape, and parsed once (_grafted); the pattern's own text is a string
+#: literal node bound to its hole, never text written into the form.
+_HOLES = "$pp, $pw, $pl, $pg, $ma, $mb, $mo, $mf, $mt, $mw"
+
+
+def _re2_literals(re2: are_re2.Re2) -> dict[str, exp.Expr]:
+    """The string literals the forms write of the pattern ``re2``, each by its hole (_HOLES): the
+    pattern ($pp), it as a group ($pw), it with its word boundaries matching everywhere ($pl), the
+    text its bound refuses ($pg), and the patterns _ch_pg_matches finds PostgreSQL's matches by."""
+    p = re2.text
+    said = {
+        "pp": p,
+        "pw": "(" + p + ")",
+        "pl": re2.loose,
+        "ma": "\\A(?s:(.*?))(" + p + ")",
+        "mb": "\\A(?s:.)(?s:(.*?))(" + p + ")",
+        "mo": "\\A" + p + "\\z",
+        "mf": "\\A" + p + "(?s:.)\\z",
+        "mt": "\\A(?s:.)" + p + "\\z",
+        "mw": "\\A(?s:.)" + p + "(?s:.)\\z",
+    }
+    if re2.bound is not None:
+        said["pg"] = re2.bound[0]
+    return {hole: exp.Literal.string(text) for hole, text in said.items()}
 
 
 # --- PostgreSQL's matches where RE2 chooses another at the same start --------------------------
@@ -350,106 +382,124 @@ LONGEST_BEYOND = Refusal(
 )
 
 
-def _let(bindings: list[tuple[str, str]], body: str) -> str:
+def _grafted(form: str, bindings: dict[str, exp.Expr]) -> exp.Expr:
+    """``form`` on ClickHouse with each hole its binding: the form's pattern names every hole
+    bound, so the form's text is parsed once (notation.replacement) whatever the nodes."""
+    pattern = "f(" + ", ".join("$" + hole for hole in sorted(bindings)) + ")"
+    return graft(replacement(form, _CH, pattern), bindings)
+
+
+def _let(bindings: tuple[tuple[str, str], ...], body: str) -> str:
     """``body`` with each name bound to its value, read once (a lambda's parameters)."""
     names = ", ".join(name for name, _ in bindings)
-    values = ", ".join(f"[{value}]" for _, value in bindings)
+    values = ", ".join("[" + value + "]" for _, value in bindings)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     return f"arrayElement(arrayMap(({names}) -> {body}, {values}), 1)"
 
 
-def _ch_pg_matches(re2: are_re2.Re2, limit: str) -> str:
+@functools.cache
+def _ch_pg_matches(shortest: bool, limit: str) -> str:
     """The matches PostgreSQL finds in the text _t (of _len characters) from the start $b, at most
     ``limit`` of them: an Array(Tuple(Int64, Int64)) of each match's start (0 the first character)
     and length. Each is found as PostgreSQL finds it: from where the search is, the leftmost start
     where the pattern matches (RE2's: the text before it the shortest a match follows), and there
     the longest text the whole pattern matches (the shortest, where the pattern is non-greedy,
-    are_re2.Re2.shortest), tested a length at a time with the characters on either side as its
-    context, from RE2's own match's length (which is one); the search goes on from its end, or one
-    character past an empty match (src/backend/utils/adt/regexp.c)."""
-    p = re2.text
-    ahead = _quoted(f"\\A(?s:(.*?))({p})")
-    behind = _quoted(f"\\A(?s:.)(?s:(.*?))({p})")
-    alone, before = _quoted(f"\\A{p}\\z"), _quoted(f"\\A{p}(?s:.)\\z")
-    after, between = _quoted(f"\\A(?s:.){p}\\z"), _quoted(f"\\A(?s:.){p}(?s:.)\\z")
+    ``shortest``, are_re2.Re2.shortest), tested a length at a time with the characters on either
+    side as its context, from RE2's own match's length (which is one); the search goes on from its
+    end, or one character past an empty match (src/backend/utils/adt/regexp.c). The patterns it
+    matches by are holes (_re2_literals: $ma ahead, $mb behind, $mo alone, $mf before, $mt after,
+    $mw between)."""
     fits = (
-        f"multiIf(_k = 0 AND _k + _l = _len, match(_t, {alone}), "
-        f"_k = 0, match(substringUTF8(_t, 1, _l + 1), {before}), "
-        f"_k + _l = _len, match(substringUTF8(_t, _k), {after}), "
-        f"match(substringUTF8(_t, _k, _l + 2), {between}))"
+        "multiIf(_k = 0 AND _k + _l = _len, match(_t, $mo), "
+        "_k = 0, match(substringUTF8(_t, 1, _l + 1), $mf), "
+        "_k + _l = _len, match(substringUTF8(_t, _k), $mt), "
+        "match(substringUTF8(_t, _k, _l + 2), $mw))"
     )
-    lengths = "range(0, _r + 1)" if re2.shortest else "arrayReverse(range(_r, _len - _k + 1))"
+    lengths = "range(0, _r + 1)" if shortest else "arrayReverse(range(_r, _len - _k + 1))"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     length = f"arrayFirst(_l -> {fits}, arrayMap(_x -> toInt64(_x), {lengths}))"
-    found = f"if(_p = 0, match(_t, {ahead}), match(substringUTF8(_t, _p), {behind}))"
-    groups = (
-        f"if(_p = 0, extractGroups(_t, {ahead}), extractGroups(substringUTF8(_t, _p), {behind}))"
-    )
+    found = "if(_p = 0, match(_t, $ma), match(substringUTF8(_t, _p), $mb))"
+    groups = "if(_p = 0, extractGroups(_t, $ma), extractGroups(substringUTF8(_t, _p), $mb))"
     kept = "tupleElement(_acc, 2)"
     advanced = _let(
-        [("_l", length)],
+        (("_l", length),),
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         f"tuple(if(_l = 0, _k + 1, _k + _l), arrayPushBack({kept}, tuple(_k, _l)), toUInt8(0))",
     )
     at = _let(
-        [("_g", groups)],
+        (("_g", groups),),
         _let(
-            [
+            (
                 ("_k", "_p + toInt64(lengthUTF8(_g[1]))"),
                 ("_r", "toInt64(lengthUTF8(_g[2]))"),
-            ],
+            ),
             advanced,
         ),
     )
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     step = (
         f"(_acc, _j) -> if(tupleElement(_acc, 3) = 1 OR tupleElement(_acc, 1) > _len, "
         f"tuple(tupleElement(_acc, 1), {kept}, toUInt8(1)), "
         + _let(
-            [("_p", "tupleElement(_acc, 1)")], f"if({found}, {at}, tuple(_p, {kept}, toUInt8(1)))"
+            (("_p", "tupleElement(_acc, 1)"),),
+            f"if({found}, {at}, tuple(_p, {kept}, toUInt8(1)))",
         )
         + ")"
     )
     # The fold's accumulator is of a type that holds no NULL: a NULL start or limit answers NULL
     # before the fold is read (_ch_with_pg_matches), so its value here is never read.
     start = "greatest(toInt64(assumeNotNull($b)), 1) - 1"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     steps = f"range(toUInt64(greatest(least(_len + 2, assumeNotNull({limit})), 0)))"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     initial = f"tuple({start}, CAST([], 'Array(Tuple(Int64, Int64))'), toUInt8(0))"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     return f"tupleElement(arrayFold({step}, {steps}, {initial}), 2)"
 
 
+@functools.cache
 def _ch_with_pg_matches(
-    re2: are_re2.Re2, limit: str, answer: str, when: str | None = None
-) -> list[str]:
+    shortest: bool, limit: str, answer: str, when: str | None = None
+) -> tuple[str, str]:
     """The check and the answer: ``answer`` of the text _t, its length _len and
     PostgreSQL's matches _m (_ch_pg_matches) in the text $s, NULL where $s is; the check raises
     0A000 by name on text longer than LONGEST_BOUND. ``when``, where the matches are found only
-    under a condition (_ch_empty_matched), is that condition: the check raises only where it holds,
+    under a condition (_EMPTY_MATCHED), is that condition: the check raises only where it holds,
     and the text the matches are found in is empty where it does not, so a branch not taken costs
     nothing."""
     beyond = ch_fail(LONGEST_BEYOND.sqlstate, LONGEST_BEYOND.message)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     text = "ifNull($s, '')" if when is None else f"if({when}, ifNull($s, ''), '')"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     body = _let(
-        [("_t", text), ("_len", f"toInt64(lengthUTF8({text}))")],
-        _let([("_m", _ch_pg_matches(re2, limit))], answer),
+        (("_t", text), ("_len", f"toInt64(lengthUTF8({text}))")),
+        _let((("_m", _ch_pg_matches(shortest, limit)),), answer),
     )
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     longer = f"lengthUTF8($s) > {LONGEST_BOUND}"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     check = beyond.format(condition=longer if when is None else f"{when} AND {longer}")
     # Strict: a NULL argument the matches or the answer read answers NULL.
     held = ("$s", "$b", *(hole for hole in ("$n", "$e") if hole in limit + answer))
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     read = " OR ".join(f"{hole} IS NULL" for hole in held)
-    return [check, f"if({read}, NULL, {body})"]
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return check, f"if({read}, NULL, {body})"
 
 
-def _ch_empty_matched(re2: are_re2.Re2) -> str:
-    """Whether the pattern can match the empty text anywhere in a text (are_re2.Re2.loose: its word
-    boundaries matching everywhere). RE2 skips such a match where PostgreSQL finds it (countMatches,
-    extractAll and replaceRegexpAll go past it), so PostgreSQL's matches are found one by one
-    there (_ch_pg_matches)."""
-    return f"match('', {_quoted(re2.loose)})"
+#: Whether the pattern can match the empty text anywhere in a text ($pl: are_re2.Re2.loose, its
+#: word boundaries matching everywhere). RE2 skips such a match where PostgreSQL finds it
+#: (countMatches, extractAll and replaceRegexpAll go past it), so PostgreSQL's matches are found
+#: one by one there (_ch_pg_matches).
+_EMPTY_MATCHED = "match('', $pl)"
 
 
-def _ch_replaced_by(said: str, re2: are_re2.Re2) -> str:
+def _ch_replaced_by(said: str, re2: are_re2.Re2) -> tuple[str, dict[str, exp.Expr]]:
     """PostgreSQL's replacement ``said`` of the match at _k of _l characters of _t: \\& the match,
     \\\\ a backslash, a backslash before anything else itself, and \\N nothing for a group the
     pattern lacks. A group the pattern has is refused by name: PostgreSQL chooses each group's part
-    of the match by the group's own preference, which RE2 reads otherwise (are_re2.Re2.leftmost)."""
+    of the match by the group's own preference, which RE2 reads otherwise (are_re2.Re2.leftmost).
+    The form, of one hole per literal part ($r0, $r1 ...), and each part's string literal."""
     parts: list[str] = []
     held: list[str] = []
     at = 0
@@ -463,14 +513,23 @@ def _ch_replaced_by(said: str, re2: are_re2.Re2) -> str:
                 ch_leftmost("regexp_replace", re2)
             at += 2
         elif following == "&":
-            parts.extend([_quoted("".join(held)), "substringUTF8(_t, _k + 1, _l)"])
+            parts.append("".join(held))
             held = []
             at += 2
         else:
             held.append("\\")
             at += 2 if following == "\\" else 1
-    parts.append(_quoted("".join(held)))
-    return f"concat({', '.join(parts)})"
+    parts.append("".join(held))
+    return _ch_replaced_form(len(parts)), {
+        f"r{at}": exp.Literal.string(part) for at, part in enumerate(parts)
+    }
+
+
+@functools.cache
+def _ch_replaced_form(parts: int) -> str:
+    """_ch_replaced_by's form of ``parts`` literal parts, the match between each two."""
+    holes = ["$r" + str(at) for at in range(parts)]
+    return "concat(" + ", substringUTF8(_t, _k + 1, _l), ".join(holes) + ")"
 
 
 def _ch_replace_longest(
@@ -486,47 +545,64 @@ def _ch_replace_longest(
     no literal is refused by name."""
     if not (isinstance(said, exp.Literal) and said.is_string):
         raise Refused(refusal("clickhouse"))
-    checks, answered = _ch_replace_walk(re2, said.this, every=n is None)
-    form = _with_checks(checks, f"CAST({answered} AS Nullable(String))")
-    answer_node = graft(
-        replacement(form, _CH, "f($s, $b, $n)"),
-        {"s": value, "b": start, "n": n if n is not None else exp.Literal.number(0)},
+    replaced, parts = _ch_replaced_by(said.this, re2)
+    answer_node = _grafted(
+        _ch_replace_longest_form(re2.shortest, replaced, n is None),
+        {
+            "s": value,
+            "b": start,
+            "n": n if n is not None else exp.Literal.number(0),
+            **_re2_literals(re2),
+            **parts,
+        },
     )
     return _ch_bounded(value, re2, answer_node)
 
 
+@functools.cache
+def _ch_replace_longest_form(shortest: bool, replaced: str, every: bool) -> str:
+    """_ch_replace_longest's form."""
+    checks, answered = _ch_replace_walk(shortest, replaced, every=every)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return _with_checks(checks, f"CAST({answered} AS Nullable(String))")
+
+
+@functools.cache
 def _ch_replace_walk(
-    re2: are_re2.Re2, said: str, *, every: bool, when: str | None = None
-) -> tuple[list[str], str]:
+    shortest: bool, replaced: str, *, every: bool, when: str | None = None
+) -> tuple[tuple[str, ...], str]:
     """The checks and the answer of regexp_replace by PostgreSQL's matches (_ch_pg_matches) of the
     text $s from the start $b: every one (``every``), else the Nth ($n; 0 every one), each replaced
-    by the literal replacement ``said``; ``when`` as _ch_with_pg_matches reads it."""
-    replaced = _ch_replaced_by(said, re2)
+    by the replacement's form ``replaced`` (_ch_replaced_by); ``when`` as _ch_with_pg_matches
+    reads it."""
     none = "CAST([] AS Array(Tuple(Int64, Int64)))"
     if every:
-        limit, chosen, checks = "_len + 2", "_m", []
+        limit, chosen, checks = "_len + 2", "_m", ()
     else:
         limit = "if(toInt64($n) = 0, _len + 2, toInt64($n))"
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         chosen = (
             f"if(toInt64($n) = 0, _m, if(length(_m) >= toInt64($n), [_m[toInt64($n)]], {none}))"
         )
-        checks = [
+        checks = (
             _invalid("start").format(condition="toInt64($b) < 1"),
             _invalid("n").format(condition="toInt64($n) < 0"),
-        ]
+        )
     ends = "if(_i = 1, 0, tupleElement(_c[_i - 1], 1) + tupleElement(_c[_i - 1], 2))"
     piece = _let(
-        [("_k", "tupleElement(_c[_i], 1)"), ("_l", "tupleElement(_c[_i], 2)"), ("_e", ends)],
+        (("_k", "tupleElement(_c[_i], 1)"), ("_l", "tupleElement(_c[_i], 2)"), ("_e", ends)),
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         f"concat(substringUTF8(_t, _e + 1, _k - _e), {replaced})",
     )
     last = "if(length(_c) = 0, 0, tupleElement(_c[-1], 1) + tupleElement(_c[-1], 2))"
     answer = _let(
-        [("_c", chosen)],
+        (("_c", chosen),),
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         f"concat(arrayStringConcat(arrayMap(_i -> {piece}, arrayEnumerate(_c))), "
         f"substringUTF8(_t, {last} + 1))",
     )
-    beyond, answered = _ch_with_pg_matches(re2, limit, answer, when)
-    return [*checks, beyond], answered
+    beyond, answered = _ch_with_pg_matches(shortest, limit, answer, when)
+    return (*checks, beyond), answered
 
 
 #: Where a pattern's character is read as itself: past no backslash, or an even run of them.
@@ -556,47 +632,56 @@ _RUNTIME = "a pattern RE2 reads otherwise than PostgreSQL"
 _RUNTIME_LEFTMOST = "a pattern of alternatives or quantifiers RE2 matches otherwise than PostgreSQL"
 
 
-#: Whether a pattern that is no literal, $p, holds what RE2 reads otherwise (_OTHERWISE), or a
-#: class RE2 names not.
-_READ_OTHERWISE = (
-    f"match($p, {_quoted(_OTHERWISE)}) OR countMatches($p, {_quoted('[[]:')}) != "
-    f"countMatches($p, {_quoted(f'[[]:(?:{_CLASS_NAMES}):[]]')})"
-)
+#: The patterns the run-time checks match a pattern that is no literal by, each a string literal
+#: bound to its hole where the checks are grafted (_ch_checked, _safe).
+_RUNTIME_LITERALS = {
+    hole: exp.Literal.string(text)
+    for hole, text in {
+        "ko": _OTHERWISE,
+        "kc": "[[]:",
+        "kn": f"[[]:(?:{_CLASS_NAMES}):[]]",
+        "kl": _LOCALE_CLASSES,
+        "kt": _OTHER_TEXT,
+        "kf": _LEFTMOST,
+    }.items()
+}
+
+#: Whether a pattern that is no literal, $p, holds what RE2 reads otherwise ($ko: _OTHERWISE), or
+#: a class RE2 names not ($kc, $kn).
+_READ_OTHERWISE = "match($p, $ko) OR countMatches($p, $kc) != countMatches($p, $kn)"
 
 
 def ch_runtime_checks(function: str, *, leftmost: bool) -> list[str]:
     """The run-time checks of a pattern that is no literal, $p, of the text $s: 0A000 by name where
     the pattern holds what RE2 reads otherwise than PostgreSQL (_OTHERWISE, a class name RE2 has
     not), a locale's class on text beyond ASCII, and (``leftmost``, where the function answers the
-    match) what RE2 matches otherwise (_LEFTMOST)."""
+    match) what RE2 matches otherwise (_LEFTMOST). Their patterns are holes (_RUNTIME_LITERALS)."""
     otherwise = ch_fail("0A000", f"{function}() of {_RUNTIME} has no form on clickhouse")
     locale = ch_fail("0A000", f"{are_re2.LOCALE_CLASS} has no form on clickhouse")
     checks = [
         otherwise.format(condition=_READ_OTHERWISE),
-        locale.format(
-            condition=f"match($p, {_quoted(_LOCALE_CLASSES)}) AND match($s, {_quoted(_OTHER_TEXT)})"
-        ),
+        locale.format(condition="match($p, $kl) AND match($s, $kt)"),
     ]
     if leftmost:
         fail = ch_fail("0A000", f"{function}() of {_RUNTIME_LEFTMOST} has no form on clickhouse")
-        checks.append(fail.format(condition=f"match($p, {_quoted(_LEFTMOST)})"))
+        checks.append(fail.format(condition="match($p, $kf)"))
     return checks
 
 
 def _ch_checked(value: exp.Expr, pattern: exp.Expr, checks: list[str], answer: exp.Expr):
     """``answer`` where none of ``checks`` of the text ``value`` and the pattern raises."""
-    return graft(
-        replacement(_with_checks(checks, "$a"), "clickhouse", "f($s, $p, $a)"),
-        {"s": value, "p": pattern, "a": answer},
+    return _grafted(
+        _with_checks(checks, "$a"), {"s": value, "p": pattern, "a": answer, **_RUNTIME_LITERALS}
     )
 
 
 def _safe(pattern: exp.Expr) -> exp.Expr:
     """A pattern that is no literal, or the empty pattern where it holds what RE2 reads otherwise:
     ClickHouse compiles a constant pattern before its check raises (ch_runtime_checks)."""
-    return graft(
-        replacement(f"if({_READ_OTHERWISE}, '', $p)", "clickhouse", "f($p)"), {"p": pattern}
-    )
+    return _grafted(_SAFE, {"p": pattern, **_RUNTIME_LITERALS})
+
+
+_SAFE = "if(" + _READ_OTHERWISE + ", '', $p)"
 
 
 def _dot_all(pattern: exp.Expr, flags: str = "s") -> exp.Expr:
@@ -641,14 +726,17 @@ def _ch_bounded(value: exp.Expr, re2: are_re2.Re2, answer: exp.Expr) -> exp.Expr
     if re2.bound is None:
         return answer
     text, why = re2.bound
-    fail = ch_fail("0A000", f"{why} has no form on clickhouse")
-    return graft(
-        replacement(
-            f"if({fail.format(condition='match($v, $g)')} = 0, $a, NULL)",
-            "clickhouse",
-            "f($v, $g, $a)",
-        ),
-        {"v": value, "g": exp.Literal.string(text), "a": answer},
+    return _grafted(
+        _with_checks([_beyond_bound(why, "$v")], "$a"),
+        {"v": value, "pg": exp.Literal.string(text), "a": answer},
+    )
+
+
+def _beyond_bound(why: str, value: str) -> str:
+    """The check raising 0A000 by name where the text ``value`` holds what the pattern's bound
+    refuses ($pg: are_re2.Re2.bound), ``why`` its message."""
+    return ch_fail("0A000", f"{why} has no form on clickhouse").format(
+        condition="match(" + value + ", $pg)"
     )
 
 
@@ -938,81 +1026,93 @@ _FROM = "substringUTF8($s, toInt64($b))"
 _EMPTY_MATCH = ch_fail("0A000", "a pattern that matches the empty text has no form on clickhouse")
 
 
-def _with_checks(checks: list[str], answer: str) -> str:
+def _with_checks(checks: Sequence[str], answer: str) -> str:
+    """``answer`` where none of ``checks`` raises (each 0 where it does not)."""
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     return f"if({' + '.join(checks)} = 0, {answer}, NULL)"
 
 
-def _ch_form(function: str, count: int, re2: are_re2.Re2, empty_pattern: bool) -> str:
-    """The ClickHouse form of ``function`` of ``count`` arguments, its holes $s (the text), $b (the
-    start), $n (the occurrence), $e (the end option) and $x (the subexpression), of the pattern as
-    RE2 reads it, ``re2``; ``empty_pattern`` when the statement's pattern is the empty text. Text
-    within the pattern's bound (are_re2.Re2.bound) raises 0A000."""
-    form = _ch_form_unbounded(function, count, re2, empty_pattern)
-    if re2.bound is None:
+@functools.cache
+def _ch_form(
+    function: str, leftmost: bool, shortest: bool, empty_pattern: bool, bound: str | None
+) -> str:
+    """The ClickHouse form of ``function``, its holes $s (the text), $b (the start), $n (the
+    occurrence), $e (the end option) and $x (the subexpression), and the pattern's literals
+    (_re2_literals), of a pattern RE2 may match otherwise than PostgreSQL (``leftmost``,
+    ``shortest``: are_re2.Re2.leftmost, .shortest); ``empty_pattern`` when the statement's pattern
+    is the empty text. Text within the pattern's bound (are_re2.Re2.bound, ``bound`` its message)
+    raises 0A000."""
+    form = _ch_form_unbounded(function, leftmost, shortest, empty_pattern)
+    if bound is None:
         return form
-    text, why = re2.bound
-    beyond = ch_fail("0A000", f"{why} has no form on clickhouse")
-    return _with_checks([beyond.format(condition=f"match($s, {_quoted(text)})")], form)
+    return _with_checks([_beyond_bound(bound, "$s")], form)
 
 
-def _ch_form_longest(function: str, re2: are_re2.Re2) -> str:
+def _ch_form_longest(function: str, shortest: bool) -> str:
     """_ch_form of a pattern RE2 may match otherwise than PostgreSQL (are_re2.Re2.leftmost):
     PostgreSQL's matches found one by one (_ch_pg_matches), on text of LONGEST_BOUND characters at
     most. An empty match is one of them, as PostgreSQL finds it."""
-    return _with_checks(*_ch_longest_parts(function, re2))
+    return _with_checks(*_ch_longest_parts(function, shortest))
 
 
+@functools.cache
 def _ch_longest_parts(
-    function: str, re2: are_re2.Re2, when: str | None = None
-) -> tuple[list[str], str]:
+    function: str, shortest: bool, when: str | None = None
+) -> tuple[tuple[str, ...], str]:
     """The checks and the answer of _ch_form_longest; ``when`` as _ch_with_pg_matches reads it."""
     start = _invalid("start").format(condition="toInt64($b) < 1")
     occurrence = _invalid("n").format(condition="toInt64($n) < 1")
     subexpression = _invalid("subexpr").format(condition="toInt64($x) < 0")
     nth = "_m[toInt64($n)]"
     if function == "regexp_count":
-        checks = [start]
+        checks: tuple[str, ...] = (start,)
         limit, answer = "_len + 2", "CAST(length(_m) AS Nullable(Int32))"
     elif function == "regexp_substr":
-        checks = [start, occurrence, subexpression]
+        checks = (start, occurrence, subexpression)
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         found = f"substringUTF8(_t, tupleElement({nth}, 1) + 1, tupleElement({nth}, 2))"
         limit = "toInt64($n)"
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         answer = f"CAST(if(length(_m) >= toInt64($n), {found}, NULL) AS Nullable(String))"
     else:  # regexp_instr
         end = _invalid("endoption").format(condition="toInt64($e) NOT IN (0, 1)")
-        checks = [start, occurrence, end, subexpression]
+        checks = (start, occurrence, end, subexpression)
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         past = f"if(toInt64($e) = 1, tupleElement({nth}, 2), 0)"
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         position = f"tupleElement({nth}, 1) + 1 + {past}"
         limit = "toInt64($n)"
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         answer = f"CAST(if(length(_m) >= toInt64($n), {position}, 0) AS Nullable(Int32))"
-    beyond, answered = _ch_with_pg_matches(re2, limit, answer, when)
-    return [*checks, beyond], answered
+    beyond, answered = _ch_with_pg_matches(shortest, limit, answer, when)
+    return (*checks, beyond), answered
 
 
-def _ch_form_unbounded(function: str, count: int, re2: are_re2.Re2, empty_pattern: bool) -> str:
-    """_ch_form, on any text."""
-    if re2.leftmost is not None and function != "regexp_like":
-        return _ch_form_longest(function, re2)
-    pattern = _quoted(re2.text)
-    whole = _quoted(f"({re2.text})")
+def _ch_form_unbounded(function: str, leftmost: bool, shortest: bool, empty_pattern: bool) -> str:
+    """_ch_form, on any text. The pattern is $pp, it as a group $pw (_re2_literals)."""
+    if leftmost and function != "regexp_like":
+        return _ch_form_longest(function, shortest)
     # A pattern that can match the empty text anywhere: its word boundaries matching everywhere.
-    empty = _EMPTY_MATCH.format(condition=f"match('', {_quoted(re2.loose)})")
+    empty = _EMPTY_MATCH.format(condition=_EMPTY_MATCHED)
     start = _invalid("start").format(condition="toInt64($b) < 1")
     if function == "regexp_like":
-        return f"CAST(match($s, {pattern}) AS Nullable(Bool))"
+        return "CAST(match($s, $pp) AS Nullable(Bool))"
     if function == "regexp_count":
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         return _ch_or_walked(
-            function, re2, f"CAST(countMatches({_FROM}, {pattern}) AS Nullable(Int32))"
+            function, shortest, f"CAST(countMatches({_FROM}, $pp) AS Nullable(Int32))"
         )
     if function == "regexp_split_to_array":
         null = ch_fail(
             "0A000",
             "regexp_split_to_array() of a NULL text that is no literal has no form on clickhouse",
         )
-        pieces = f"splitByRegexp({pattern}, ifNull($s, ''))"
+        pieces = "splitByRegexp($pp, ifNull($s, ''))"
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         return f"if({null.format(condition='$s IS NULL')} + {empty} = 0, {pieces}, {pieces})"
     occurrence = _invalid("n").format(condition="toInt64($n) < 1")
-    matches = f"extractAll({_FROM}, {whole})"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    matches = f"extractAll({_FROM}, $pw)"
     if function == "regexp_substr":
         subexpression = _invalid("subexpr").format(condition="toInt64($x) < 0")
         if empty_pattern:
@@ -1021,28 +1121,37 @@ def _ch_form_unbounded(function: str, count: int, re2: are_re2.Re2, empty_patter
             # skips an empty match, so the answer is written here.
             found = "if(toInt64($n) <= toInt64(lengthUTF8($s)) - toInt64($b) + 2, '', NULL)"
             return _with_checks(
-                [start, occurrence, subexpression], f"CAST({found} AS Nullable(String))"
+                # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+                [start, occurrence, subexpression],
+                f"CAST({found} AS Nullable(String))",
             )
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
         found = f"if(length({matches}) >= toInt64($n), {matches}[toInt64($n)], NULL)"
-        return _ch_or_walked(function, re2, f"CAST({found} AS Nullable(String))")
+        # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+        return _ch_or_walked(function, shortest, f"CAST({found} AS Nullable(String))")
     # regexp_instr: the text before the nth match, in characters, past the start
-    pieces = f"splitByRegexp({pattern}, {_FROM})"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    pieces = f"splitByRegexp($pp, {_FROM})"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     before = (
         f"arraySum(arrayMap(_p -> lengthUTF8(_p), arraySlice({pieces}, 1, toInt64($n)))) + "
         f"arraySum(arrayMap(_m -> lengthUTF8(_m), arraySlice({matches}, 1, toInt64($n) - 1)))"
     )
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     past = f"if(toInt64($e) = 1, lengthUTF8({matches}[toInt64($n)]), 0)"
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
     position = f"if(length({matches}) >= toInt64($n), toInt64($b) + {before} + {past}, 0)"
-    return _ch_or_walked(function, re2, f"CAST({position} AS Nullable(Int32))")
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return _ch_or_walked(function, shortest, f"CAST({position} AS Nullable(Int32))")
 
 
-def _ch_or_walked(function: str, re2: are_re2.Re2, answer: str) -> str:
+def _ch_or_walked(function: str, shortest: bool, answer: str) -> str:
     """``answer`` (RE2's matches) where the pattern cannot match the empty text; where it can
-    (_ch_empty_matched), PostgreSQL's matches found one by one (_ch_longest_parts), empty ones too,
+    (_EMPTY_MATCHED), PostgreSQL's matches found one by one (_ch_longest_parts), empty ones too,
     on text of LONGEST_BOUND characters at most. The checks of the arguments are the walk's."""
-    when = _ch_empty_matched(re2)
-    checks, walked = _ch_longest_parts(function, re2, when)
-    return _with_checks(checks, f"if({when}, {walked}, {answer})")
+    checks, walked = _ch_longest_parts(function, shortest, _EMPTY_MATCHED)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return _with_checks(checks, f"if({_EMPTY_MATCHED}, {walked}, {answer})")
 
 
 #: Each function's arguments by position past the text and the pattern, and what each is.
@@ -1103,13 +1212,17 @@ def _ch_regexp(node: exp.Expr, dialect: str) -> exp.Expr | None:
     re2 = _re2_pattern(function, args[1], options)
     if function == "regexp_split_to_array":
         ch_leftmost(function, re2)
-    holes = ("s", "b", "n", "e", "x")
-    bindings = {"s": args[0]}
-    for hole in holes[1:]:
+    bindings = {"s": args[0], **_re2_literals(re2)}
+    for hole in ("b", "n", "e", "x"):
         bindings[hole] = said.get(hole) or exp.Literal.number(_DEFAULTS[hole])
-    form = _ch_form(function, len(args), re2, said_text(args[1]).this == "")
-    pattern = "f(" + ", ".join("$" + h for h in holes) + ")"
-    return graft(replacement(form, dialect, pattern), bindings)
+    form = _ch_form(
+        function,
+        re2.leftmost is not None,
+        re2.shortest,
+        said_text(args[1]).this == "",
+        None if re2.bound is None else re2.bound[1],
+    )
+    return _grafted(form, bindings)
 
 
 def _ch_like_at_run_time(value: exp.Expr, pattern: exp.Expr, flags: str) -> exp.Expr:
@@ -1187,26 +1300,40 @@ _SUBSTRING_OPTIONAL = "substring() of a first group that may take no part in the
 
 
 def _ch_substring_of(value: exp.Expr, re2: are_re2.Re2) -> exp.Expr:
-    form = _SUBSTRING
-    if re2.first_group_optional:
-        fail = ch_fail("0A000", f"{_SUBSTRING_OPTIONAL} has no form on clickhouse")
-        condition = "match($s, $p) AND extract($s, $p) = ''"
-        form = _with_checks([fail.format(condition=condition)], form)
-    answer = graft(
-        replacement(f"CAST({form} AS Nullable(String))", _CH, "f($s, $p)"),
+    answer = _grafted(
+        _ch_substring_form(re2.first_group_optional),
         {"s": value, "p": exp.Literal.string(re2.text)},
     )
     return _ch_bounded(value, re2, answer)
 
 
+@functools.cache
+def _ch_substring_form(first_group_optional: bool) -> str:
+    """_ch_substring_of's form: _SUBSTRING, where the first group may take no part in the match
+    raising 0A000 on an empty answer."""
+    form = _SUBSTRING
+    if first_group_optional:
+        fail = ch_fail("0A000", f"{_SUBSTRING_OPTIONAL} has no form on clickhouse")
+        condition = "match($s, $p) AND extract($s, $p) = ''"
+        form = _with_checks([fail.format(condition=condition)], form)
+    # REQ-913: template -- a form of constant parts, one per shape; literals are holes
+    return f"CAST({form} AS Nullable(String))"
+
+
+#: _ch_substring_longest's answer: the first of PostgreSQL's matches _m of the text _t.
+_SUBSTRING_FIRST = (
+    "CAST(if(length(_m) >= 1, "
+    "substringUTF8(_t, tupleElement(_m[1], 1) + 1, tupleElement(_m[1], 2)), NULL) "
+    "AS Nullable(String))"
+)
+
+
 def _ch_substring_longest(value: exp.Expr, re2: are_re2.Re2) -> exp.Expr:
     """substring of a pattern of no group that RE2 may match otherwise than PostgreSQL: its first
     match as PostgreSQL finds it (_ch_pg_matches)."""
-    first = "substringUTF8(_t, tupleElement(_m[1], 1) + 1, tupleElement(_m[1], 2))"
-    answer = f"CAST(if(length(_m) >= 1, {first}, NULL) AS Nullable(String))"
-    checks = _ch_with_pg_matches(re2, "1", answer)
-    form = _with_checks(checks[:1], checks[1])
-    answered = graft(replacement(form, _CH, "f($s, $b)"), {"s": value, "b": exp.Literal.number(1)})
+    check, answer = _ch_with_pg_matches(re2.shortest, "1", _SUBSTRING_FIRST)
+    form = _with_checks([check], answer)
+    answered = _grafted(form, {"s": value, "b": exp.Literal.number(1), **_re2_literals(re2)})
     return _ch_bounded(value, re2, answered)
 
 
@@ -1273,6 +1400,100 @@ def _ch_similar(node: exp.Expr) -> exp.Expr | None:
     return _ch_bounded(value, re2, matched)
 
 
+#: Each engine's match of a text ($s) against the anchored RE2 pattern ($p) written here: DuckDB's
+#: regexp_matches reads it as RE2; Trino's (and Presto's, Athena's) regexp_like and MySQL's
+#: (case-sensitive by 'c' whatever the collation) read Java's and ICU's syntax, the same for it
+#: once its POSIX classes are written as ranges (_JAVA_CLASSES).
+_SIMILAR_FORMS = {
+    "duckdb": "regexp_matches($s, $p)",
+    "trino": "regexp_like($s, $p)",
+    "presto": "regexp_like($s, $p)",
+    "athena": "regexp_like($s, $p)",
+    "mysql": "REGEXP_LIKE($s, $p, 'c')",
+}
+#: The dialects whose regular expressions read Java's or ICU's syntax.
+_JAVA_SYNTAX = ("trino", "presto", "athena", "mysql")
+#: The POSIX classes an anchored pattern holds outside its bound (are_re2._CLASSES), as the ranges
+#: PostgreSQL reads: Java reads [[:digit:]] as a set of its letters, ICU as Unicode's digits.
+_JAVA_CLASSES = {
+    "[:digit:]": "0-9",
+    "[:xdigit:]": "0-9A-Fa-f",
+    "[:ascii:]": "\\x{0}-\\x{7F}",
+}
+
+
+def _engine_refusal(subject: str, why: str, dialect: str) -> Refusal:
+    return Refusal("0A000", f"{subject} {why} has no form on {dialect}")
+
+
+def _anchored_re2(pattern: str, escape: str, dialect: str) -> str:
+    """The RE2 pattern of PostgreSQL's ARE of SIMILAR TO ``pattern`` (are_re2.similar_to), its
+    anchors \\A and \\z: Java's and ICU's $ match before a final newline too, PostgreSQL's ^ and $
+    of an ARE are its \\A and \\Z. A pattern PostgreSQL rejects raises its error; what has no
+    exact form on ``dialect`` is refused by name."""
+    try:
+        are = are_re2.similar_to(pattern, escape)
+        # similar_escape_internal's ^(?: ... )$, PostgreSQL's \A and \Z without the n option.
+        re2 = are_re2.translated(f"\\A{are[1:-1]}\\Z")
+    except are_re2.AreError as error:
+        raise Refused(Refusal(error.sqlstate, error.message), ruling=True) from None
+    except are_re2.NoForm as missing:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", f"of {missing.why}", dialect), ruling=True
+        ) from None
+    if re2.bound is not None:
+        raise Refused(_engine_refusal("SIMILAR TO", f"of {re2.bound[1]}", dialect), ruling=True)
+    text = re2.text
+    if dialect in _JAVA_SYNTAX:
+        if "\\D" in text:
+            # RE2's \D in a bracket is no ASCII digit; ICU's no Unicode digit.
+            raise Refused(
+                _engine_refusal("SIMILAR TO", "of a complemented class in a bracket", dialect),
+                ruling=True,
+            )
+        for name, written in _JAVA_CLASSES.items():
+            text = text.replace(name, written)
+    return text
+
+
+def _engine_similar(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """text SIMILAR TO pattern [ESCAPE escape] on DuckDB, Trino and MySQL: whether the text
+    matches the ARE PostgreSQL writes of the pattern (are_re2.similar_to), anchored at both ends.
+    The engine's own SIMILAR TO (DuckDB's) reads the pattern as a full regular expression."""
+    escape: exp.Expr | None = None
+    if isinstance(node, exp.Escape) and isinstance(node.this, exp.SimilarTo):
+        escape, node = node.expression, node.this
+    if not isinstance(node, exp.SimilarTo):
+        return None
+    value, pattern = node.this, node.expression
+    if any(_is_null(v) for v in (value, pattern, *([] if escape is None else [escape]))):
+        return exp.cast(exp.null(), exp.DataType.build("boolean"))
+    written = _literal_text(pattern)
+    if written is None:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", "of a pattern that is no literal", dialect), ruling=True
+        )
+    said = "\\" if escape is None else _literal_text(escape)
+    if said is None:
+        raise Refused(
+            _engine_refusal("SIMILAR TO", "of an escape that is no literal", dialect), ruling=True
+        )
+    text = _anchored_re2(written, said, dialect)
+    return graft(
+        replacement(_SIMILAR_FORMS[dialect], written_in(dialect), "f($s, $p)"),
+        {"s": value, "p": exp.Literal.string(text)},
+    )
+
+
+def _no_similar(node: exp.Expr, dialect: str) -> exp.Expr | None:
+    """SIMILAR TO on Snowflake, refused by name: its regular expressions are POSIX ERE, which
+    read none of the forms written here (non-capturing groups, \\A and \\z, \\x{...})."""
+    similar = node.this if isinstance(node, exp.Escape) else node
+    if isinstance(similar, exp.SimilarTo):
+        raise Refused(Refusal("0A000", f"SIMILAR TO has no form on {dialect}"), ruling=True)
+    return None
+
+
 #: The catalog's functions of the match operators: ~ (regexeq), !~, ~* and !~*, of a text, a
 #: name and a bpchar (its text).
 _MATCH_FUNCTIONS = {
@@ -1328,8 +1549,7 @@ def _ch_nth_form() -> exp.Expr:
     """regexp_replace's Nth match on ClickHouse, its parameters columns of their names."""
     from provisa.transpiler.function_macros import _thrown
 
-    parsed = sqlglot.parse_one(pg_forms_system.CLICKHOUSE_REGEXP_REPLACE_NTH, read=_CH)
-    return parsed.transform(_thrown)
+    return template(pg_forms_system.CLICKHOUSE_REGEXP_REPLACE_NTH, _CH).transform(_thrown)
 
 
 def _ch_nth(value, pattern, said, start, n) -> exp.Expr:
@@ -1413,6 +1633,32 @@ CH_NTH_REPLACE = Feature(
     ),
 )
 
+
+def _engine_similar_limitations(dialect: str) -> tuple[Limitation, ...]:
+    """SIMILAR TO's limitations on ``dialect``, one of _SIMILAR_FORMS: what it refuses by name."""
+    limitations = [
+        Limitation(
+            "SIMILAR TO matches the expression PostgreSQL writes of its pattern (% any text, _ "
+            "any character), anchored at both ends. A pattern or an escape that is no literal is "
+            "refused by name.",
+            _engine_refusal("SIMILAR TO", "of a pattern that is no literal", dialect),
+        ),
+        Limitation(
+            "A locale's class (\\w, \\s, [[:alpha:]] and the like) is refused by name: the "
+            "engine reads the characters beyond ASCII otherwise than PostgreSQL's locale.",
+            _engine_refusal("SIMILAR TO", f"of {are_re2.LOCALE_CLASS}", dialect),
+        ),
+    ]
+    if dialect in _JAVA_SYNTAX:
+        limitations.append(
+            Limitation(
+                "A complemented class in a bracket expression ([\\D]) is refused by name.",
+                _engine_refusal("SIMILAR TO", "of a complemented class in a bracket", dialect),
+            )
+        )
+    return tuple(limitations)
+
+
 SQL_PATTERNS = Feature(
     "substring of a pattern, SIMILAR TO",
     FAMILY,
@@ -1430,8 +1676,26 @@ SQL_PATTERNS = Feature(
                     )
                 },
             ),
+            Rule(
+                None,
+                {
+                    **{
+                        d: Rewrite(_engine_similar, mentions=r"\bsimilar\b", first=True)
+                        for d in _SIMILAR_FORMS
+                    },
+                    "snowflake": Rewrite(_no_similar, mentions=r"\bsimilar\b", first=True),
+                },
+            ),
         ),
         limitations={
+            **{d: _engine_similar_limitations(d) for d in _SIMILAR_FORMS},
+            "snowflake": (
+                Limitation(
+                    "SIMILAR TO is refused by name: Snowflake's regular expressions are POSIX "
+                    "ERE, which read no form of PostgreSQL's pattern written here.",
+                    Refusal("0A000", "SIMILAR TO has no form on snowflake"),
+                ),
+            ),
             _CH: (
                 Limitation(
                     "substring's pattern is read as PostgreSQL reads it (see the regular "
@@ -1448,7 +1712,7 @@ SQL_PATTERNS = Feature(
                 ),
                 _ch_longest_bound(),
                 *_CH_LOCALE_BOUNDS,
-            )
+            ),
         },
     ),
 )

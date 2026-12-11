@@ -1,0 +1,92 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+#
+# The gleif demo's own tour (REQ-2010, REQ-2379): the story of the demo, told with its own data. The
+# step kinds and what each names are listed in demo/named/weblogs/tour.yaml; every name here is
+# checked against the demo by tests/unit/test_named_demo_tour.py, and the words of each step are
+# tour.steps.<key> in the UI's tour.json, in every language.
+#
+# The track: the scenario and the source, landed at bundle build; how the pieces fit (the entities, the
+# ownership edges and the SUBSIDIARY_OF relationship that makes them a graph); the solution, asked of
+# Polly (each answer stored when the bundle is built, REQ-2012) and walked in Cypher over one
+# family, since the whole graph of about three million LEIs cannot be drawn; one parent's mentions
+# across SEC, patents and FEC, each source's spelling an alias of a GLEIF entity; a recap.
+landing:
+  route: /graph
+  capability: query_development
+steps:
+# The scenario: GLEIF from AskAmerica, landed once when the bundle is built.
+- key: gleifScenario
+  route: /sources
+  capability: source_registration
+  source: govdata
+# How the pieces fit: one node an LEI, the ownership edges between them, and the relationship that
+# walks them.
+- key: gleifEntities
+  route: /tables
+  capability: table_registration
+  table: govdata.current_gleif_entities
+- key: gleifParents
+  table: govdata.current_gleif_parents
+- key: gleifParentOf
+  route: /relationships
+  capability: create_relationship
+  relationship: SUBSIDIARY_OF
+# The solution: asked of Polly.
+- key: gleifPollyCount
+  polly: How many legal entities does GLEIF register, and how many corporate families are there?
+- key: gleifPollyLargest
+  polly: Which ultimate parents have the most subsidiaries?
+- key: gleifPollyTree
+  polly: Draw HSBC Holdings plc's ownership tree.
+- key: gleifPollyShared
+  polly: Which entities share an ultimate parent with HSBC Bank USA?
+# One family drawn: HSBC Holdings plc and every entity below it, walked over SUBSIDIARY_OF.
+- key: gleifFamilyGraph
+  route: /graph
+  capability: query_development
+  cypher: >-
+    MATCH (h:Gleif:LegalEntities)<-[r:SUBSIDIARY_OF*1..8]-(s:Gleif:LegalEntities)
+    WHERE h.lei = 'MLU0ZO3ML4LN2LL2TL39' RETURN h, r, s
+- key: gleifFamiliesSql
+  route: /sql
+  capability: query_development
+  sql: >-
+    SELECT f.parent_legal_name, f.parent_jurisdiction, f.subsidiaries
+    FROM "gleif"."view_families" AS f
+    ORDER BY f.subsidiaries DESC
+    LIMIT 20
+# One parent's mentions across the government's data: each source's spellings (aliases) of an entity
+# in Alphabet Inc.'s family, rolled up to the ultimate parent through organisation_parents.
+- key: gleifAliases
+  route: /tables
+  capability: table_registration
+  table: govdata.entity_org_bridge
+- key: gleifRollup
+  route: /sql
+  capability: query_development
+  sql: >-
+    SELECT o.ultimate_parent_name, a.source_schema,
+    COUNT(DISTINCT a.source_key) AS mentions, COUNT(DISTINCT a.lei) AS entities
+    FROM "gleif"."name_aliases" AS a
+    JOIN "gleif"."organisation_parents" AS o ON o.lei = a.lei
+    WHERE o.ultimate_parent_lei = '5493006MHB84DD0ZWV18'
+    AND a.source_schema IN ('sec', 'patents', 'fec')
+    AND a.match_score >= 0.85 AND a.match_confidence = 'high'
+    GROUP BY o.ultimate_parent_name, a.source_schema
+    ORDER BY mentions DESC
+- key: gleifExample
+  route: /query
+  capability: query_development
+  example: 1-largest-families
+# The recap.
+- key: gleifRecap
+  route: /relationships
+  capability: create_relationship
+  relationship: SUBSIDIARY_OF

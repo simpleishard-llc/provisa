@@ -59,7 +59,8 @@ export const DETAIL_VIEWS = {
   sources: { route: "/sources", param: "expanded", tab: { param: "section", first: "overview" } },
   tables: { route: "/tables", ...TABLE_VIEW },
   views: { route: "/views", ...TABLE_VIEW },
-  relationships: { route: "/relationships", param: "relationship" },
+  // `edit` opens the relationship's detail in edit (a term's Unlinked tables finding links so).
+  relationships: { route: "/relationships", param: "relationship", alsoClears: ["edit"] },
   ontology: { route: "/context/ontology", param: "term" },
   // REQ-2208: ``at`` marks a section on the Sections tab (entityHref's ``section``).
   library: {
@@ -110,7 +111,8 @@ export const DETAIL_VIEWS = {
   orgs: { route: "/admin/orgs", param: "org", replaces: ["invite"] },
   orgInvites: { route: "/admin/orgs", param: "invite", replaces: ["org"] },
   triggers: { route: "/admin/scheduled-tasks", param: "trigger" },
-  requests: { route: "/admin/requests", param: "request" },
+  // REQ-1022: `decide` is a request notice's approve or deny link, dropped once the panel acts on it.
+  requests: { route: "/admin/requests", param: "request", alsoClears: ["decide"] },
   team: { route: "/team", param: "member" },
   platformRegions: { route: "/admin/platform", param: "region" },
   environments: { route: "/admin/environments", param: "environment" },

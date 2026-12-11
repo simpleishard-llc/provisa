@@ -31,7 +31,8 @@ import pytest
 from rdflib.plugins.sparql.parserutils import CompValue
 from rdflib import URIRef
 
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from provisa.compiler.write_admission import WriteNotAdmitted
 from provisa.gql.assembler import assemble_rows
 from provisa.gql.graph_rewriter import apply_graph_rewrites
@@ -87,6 +88,8 @@ def _junction(rel_type: str, source: str, target: str, table: str) -> Relationsh
             type_name=table,
             source_columns=("from_id",),
             target_columns=("to_id",),
+            source_types=(("integer", "integer"),),
+            target_types=(("integer", "integer"),),
             attributes={},
         ),
     )

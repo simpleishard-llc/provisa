@@ -15,11 +15,19 @@
 // harness opens is its own first term; whether it is an entity, and its groundings, are the
 // routes' answers. Amended 2026-12-02: an identifier's kind is a select of the org's known kinds,
 // an integer key column is offered no role (there is no surrogate role) and starts as not a source,
-// and a foreign key is shown read-only as referencing the entity through its relationship.
+// and a foreign key is not listed (amended 2026-12-10: nor a number, date, time, timestamp or
+// boolean column; the entity's page shows a foreign key under Referenced by). Amended
+// 2026-12-03: an alias text column shows its separator, and an alias array column shows that it is
+// read as a list. Amended 2026-12-03 (keyed entities): an integer key column is offered only the
+// authoritative key, and a term whose one grounding is its table's key is made a keyed entity.
+// Amended 2026-12-08 (NOT A SOURCE IS KEPT): a column nobody has decided on starts Undecided, apart
+// from Not a source, which withdraws it.
 
 import { test, expect, type Page } from "./coverage";
 
 test.describe.configure({ timeout: 180_000 });
+
+const SHOTS = process.env.PROVISA_RENDER_DIR;
 
 const GROUNDINGS = (termId: number) => ({
   term_id: termId,
@@ -40,10 +48,12 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "email",
       data_type: "varchar",
       integer: false,
+      text: true,
       key: false,
       role: null,
       key_space: null,
-      survivorship: null,
+      separator: null,
+      text_array: false,
       suggested: { role: "identifier", key_space: "email_address" },
       source: false,
       not_a_source: "role_unconfirmed",
@@ -58,10 +68,12 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "full_name",
       data_type: "varchar",
       integer: false,
+      text: true,
       key: false,
       role: null,
       key_space: null,
-      survivorship: null,
+      separator: null,
+      text_array: false,
       suggested: { role: "name", key_space: null },
       source: false,
       not_a_source: "role_unconfirmed",
@@ -76,13 +88,77 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "id",
       data_type: "integer",
       integer: true,
+      text: false,
       key: true,
       role: null,
       key_space: null,
-      survivorship: null,
+      separator: null,
+      text_array: false,
       suggested: null,
       source: false,
       not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    // REQ-2281 (amended 2026-12-10): a date column takes no role, so it is not listed.
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "born",
+      data_type: "date",
+      integer: false,
+      text: false,
+      value_kind: true,
+      key: false,
+      role: null,
+      key_space: null,
+      separator: null,
+      text_array: false,
+      suggested: null,
+      source: false,
+      not_a_source: "role_unconfirmed",
+      references: null,
+    },
+    // REQ-2281 (amended 2026-12-03): an alias text column split on its separator, and an alias
+    // array column read one alias per element.
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "aka",
+      data_type: "varchar",
+      integer: false,
+      text: true,
+      role: "alias",
+      key_space: null,
+      separator: ";",
+      text_array: false,
+      suggested: { role: "name", key_space: null },
+      source: true,
+      not_a_source: null,
+      references: null,
+    },
+    {
+      term_id: termId,
+      term_name: "party",
+      domain_id: "crm",
+      table_id: 1,
+      table_name: "customers",
+      column_name: "akas",
+      data_type: "text[]",
+      integer: false,
+      text: true,
+      role: "alias",
+      key_space: null,
+      separator: null,
+      text_array: true,
+      suggested: { role: "name", key_space: null },
+      source: true,
+      not_a_source: null,
       references: null,
     },
     {
@@ -94,11 +170,13 @@ const GROUNDINGS = (termId: number) => ({
       column_name: "customer_id",
       data_type: "integer",
       integer: true,
+      text: false,
       key: false,
       role: null,
       key_space: null,
-      survivorship: null,
-      suggested: { role: "attribute", key_space: "customer_id", survivorship: "most_complete" },
+      separator: null,
+      text_array: false,
+      suggested: null,
       source: false,
       not_a_source: "foreign_key",
       references: {
@@ -144,15 +222,68 @@ for (const width of [1280, 1900]) {
     await expect(page.getByTestId("term-entity-role-1.email")).toHaveValue("Identifier");
     await expect(page.getByTestId("term-entity-kind-1.email")).toHaveValue("email_address");
     await expect(page.getByTestId("term-entity-role-1.full_name")).toHaveValue("Name");
-    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Not a source");
+    await expect(page.getByTestId("term-entity-role-1.id")).toHaveValue("Undecided");
     await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
-    await expect(page.getByTestId("term-entity-references-2.customer_id")).toHaveValue(
-      "References party via orders-customers (customers.id)",
+    // REQ-2281 (amended 2026-12-10): only the columns that can take a role are listed: no
+    // foreign key (the entity's page shows it under Referenced by) and no date column.
+    await expect(page.getByTestId("term-entity-grounding-2.customer_id")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-grounding-1.born")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-role-1.aka")).toHaveValue("Alias");
+    await expect(page.getByTestId("term-entity-separator-1.aka")).toHaveValue(";");
+    await expect(page.getByTestId("term-entity-role-1.akas")).toHaveValue("Alias");
+    await expect(page.getByTestId("term-entity-alias-list-1.akas")).toHaveValue(
+      "A list: one alias per element",
     );
-    await expect(page.getByTestId("term-entity-role-2.customer_id")).toHaveCount(0);
+    await expect(page.getByTestId("term-entity-separator-1.akas")).toHaveCount(0);
     await expect(page.getByTestId("term-entity-hidden")).toBeVisible();
     await expect(page.getByTestId("term-entity-submit")).toBeVisible();
+    if (SHOTS) await page.screenshot({ path: `${SHOTS}/make-entity-${width}.png` });
     await testInfo.attach(`make-entity-${width}.png`, {
+      body: await page.screenshot({ fullPage: false }),
+      contentType: "image/png",
+    });
+    const overflow = await page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+    expect(overflow, "page wider than the window").toBeLessThanOrEqual(0);
+  });
+}
+
+/** REQ-2281 (amended 2026-12-03): the pet store's inquiry, which has no name: one grounding, its
+ * table's integer key. */
+const INQUIRY_GROUNDINGS = (termId: number) => ({
+  ...GROUNDINGS(termId),
+  hidden_groundings: 0,
+  groundings: [
+    {
+      ...GROUNDINGS(termId).groundings[2],
+      term_name: "inquiry",
+      domain_id: "pet-store",
+      table_name: "inquiries",
+      data_type: "bigint",
+    },
+  ],
+});
+
+for (const width of [1280, 1900]) {
+  test(`Make an entity offers a key the authoritative key at ${width}px`, async ({
+    page,
+  }, testInfo) => {
+    await termsAre(page, null);
+    await page.route(/\/admin\/entities\/terms\/\d+\/groundings$/, (route) => {
+      const termId = Number(route.request().url().split("/").at(-2));
+      return route.fulfill({ json: INQUIRY_GROUNDINGS(termId) });
+    });
+    await page.setViewportSize({ width, height: 900 });
+    await openFirstTerm(page);
+    await page.getByTestId("term-make-entity").click();
+    const role = page.getByTestId("term-entity-role-1.id");
+    await expect(role).toHaveValue("Undecided");
+    await role.click();
+    await page.getByRole("option", { name: "Authoritative key" }).click();
+    await expect(role).toHaveValue("Authoritative key");
+    await expect(page.getByTestId("term-entity-kind-1.id")).toHaveCount(0);
+    await testInfo.attach(`make-keyed-entity-${width}.png`, {
       body: await page.screenshot({ fullPage: false }),
       contentType: "image/png",
     });

@@ -308,7 +308,7 @@ async def test_a_role_with_a_row_rule_is_governed_the_same_through_both_forms(mo
         captured: dict = {}
 
         async def _route(exec_sql, governed_sql, gov_ctx, ctx, state, **kwargs):
-            captured["exec_sql"] = exec_sql
+            captured["exec_sql"] = exec_sql.sql(dialect="postgres")
             raise _Captured
 
         with patch.object(_pipeline, "_optimize_and_route", new=AsyncMock(side_effect=_route)):
@@ -495,7 +495,7 @@ async def test_registering_one_whose_table_is_not_registered_derives_it(monkeypa
 def test_a_call_on_its_own_is_the_select_from_the_function_with_its_arguments_bound():
     from provisa.executor.operation_call import statement
 
-    assert statement(_GET_PET, ["petId", "lang"]) == (
+    assert statement(_GET_PET, ["petId", "lang"], None, "analyst") == (
         'SELECT * FROM GET_PET("petId" => $1, "lang" => $2)'
     )
 

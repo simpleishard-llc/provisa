@@ -17,7 +17,8 @@ from __future__ import annotations
 
 import pytest
 
-from provisa.mv.time_travel import Travel, lift
+from provisa.mv.time_travel import Travel
+from tests.sql_text import lift
 
 _KINDS = {
     "view_eod_totals": "bitemporal",
@@ -106,10 +107,20 @@ def test_a_commands_call_is_left_to_the_command():
     assert lift(sql, _kind, commands=frozenset({"active_users"})) == (sql, Travel())
 
 
-def test_a_bound_time_is_written_in_and_the_other_values_renumbered():
+def _bound(sql: str, params: list) -> tuple[str, list | None]:
+    """``sql`` read as the client's statement, its bound times written into its tree."""
+    import sqlglot
+
+    from provisa.compiler.sql_validator import READ
     from provisa.mv.time_travel import bind_travel_params
 
-    sql, params = bind_travel_params(
+    tree = sqlglot.parse_one(sql, read=READ)
+    rest = bind_travel_params(tree, params)
+    return tree.sql(dialect="postgres", normalize_functions=False), rest
+
+
+def test_a_bound_time_is_written_in_and_the_other_values_renumbered():
+    sql, params = _bound(
         "SELECT * FROM reproduce.view_exposure(as_recorded => $2) e WHERE e.desk = $1 "
         "AND e.exposure > $3",
         ["fx", "2026-10-01T17:00:00", 5],
@@ -124,9 +135,7 @@ def test_a_bound_time_is_written_in_and_the_other_values_renumbered():
 def test_a_bound_time_keeps_the_relations_name_as_written():
     """The relation's call form is a function to the parser; its quoted name is kept as written,
     or a lower-case view is asked for by an upper-case name no catalog has."""
-    from provisa.mv.time_travel import bind_travel_params
-
-    sql, _ = bind_travel_params(
+    sql, _ = _bound(
         'SELECT e.desk FROM "reproduce"."view_exposure"(as_of => \'2026-09-30T12:00:00\', '
         "as_recorded => $1) AS e",
         ["2026-10-01T17:00:00"],
@@ -134,11 +143,31 @@ def test_a_bound_time_keeps_the_relations_name_as_written():
     assert '"reproduce"."view_exposure"(' in sql
 
 
-def test_a_bound_time_that_is_not_text_is_refused():
+def test_a_bound_time_is_written_into_the_tree_given():
+    """REQ-913: the client's tree is bound in place -- tree in, tree out -- and its values left;
+    with no time bound the tree and the values are as given."""
+    import sqlglot
+    from sqlglot import exp
+
+    from provisa.compiler.sql_validator import READ
     from provisa.mv.time_travel import bind_travel_params
 
+    tree = sqlglot.parse_one("SELECT * FROM v(as_of => $1) x WHERE x.k = $2", read=READ)
+    assert bind_travel_params(tree, ["2026-10-01", 7]) == [7]
+    kwarg = next(tree.find_all(exp.Kwarg))
+    assert kwarg.expression == exp.Literal.string("2026-10-01")
+    assert [p.this.this for p in tree.find_all(exp.Parameter)] == ["1"]
+
+    untouched = sqlglot.parse_one("SELECT * FROM v x WHERE x.k = $1", read=READ)
+    before = untouched.copy()
+    params = [7]
+    assert bind_travel_params(untouched, params) is params
+    assert untouched == before
+
+
+def test_a_bound_time_that_is_not_text_is_refused():
     with pytest.raises(ValueError, match="as_of takes an ISO 8601 time"):
-        bind_travel_params("SELECT * FROM t(as_of => $1) x", [5])
+        _bound("SELECT * FROM t(as_of => $1) x", [5])
 
 
 def test_the_audit_records_the_one_time_a_statement_reads_at():

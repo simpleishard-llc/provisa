@@ -24,6 +24,9 @@ import {
 } from "../quickbooks";
 import { MARKS } from "../../../components/sourceLogoMarks";
 
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
+
 const signIn = vi.hoisted(() => ({ signInSource: vi.fn() }));
 vi.mock("../../../lib/sourceSignIn", async (original) => ({
   ...(await original<typeof import("../../../lib/sourceSignIn")>()),
@@ -168,9 +171,13 @@ describe("Sign in with QuickBooks", () => {
       client: { client_id: FORM.username, client_secret: FORM.password },
     });
     expect(setForm).toHaveBeenCalledWith({ ...FORM, database: "4620816365" });
-    expect(await screen.findByTestId("quickbooks-signed-in")).toHaveTextContent(
-      "Signed in to company 4620816365. Save the source to keep it.",
+    // REQ-2386: the sign-in is confirmed by a toast, not an inline banner.
+    await waitFor(() =>
+      expect(toast.notifySuccess).toHaveBeenCalledWith(
+        "Signed in to company 4620816365. Save the source to keep it.",
+      ),
     );
+    expect(screen.queryByTestId("quickbooks-signed-in")).toBeNull();
   });
 
   it("says why a sign-in was refused, in the reader's language", async () => {

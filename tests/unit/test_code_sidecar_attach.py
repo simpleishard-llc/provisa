@@ -46,7 +46,7 @@ def isolated(monkeypatch):
     the bound organisation."""
     asked: list = []
 
-    def _resolver(prepared):
+    def _resolver(prepared, _source_type):
         asked.append(prepared)
         return ("host.docker.internal", 15433)
 
@@ -136,9 +136,13 @@ def test_clickhouse_mounts_a_dev_sources_sidecar_through_its_postgresql_engine(i
     connector = ClickHouseCodeHostConnector("python")
     _named(connector)
     details = connector.details(_source())
+    # The engine the runtime creates the database at the live-view schema with (REQ-2267).
+    assert details.pop("database_engine").sql(dialect="clickhouse") == (
+        "PostgreSQL('host.docker.internal:15433', 'code', 'provisa', '', 'public')"
+    )
     assert details == {
         "attach_ddl": [
-            'CREATE DATABASE IF NOT EXISTS "ch_org_acme__scores_src" ENGINE = PostgreSQL('
+            'CREATE DATABASE IF NOT EXISTS "ch_org_acme__scores_src" ENGINE=PostgreSQL('
             "'host.docker.internal:15433', 'code', 'provisa', '', 'public')"
         ],
         "local_schema": "ch_org_acme__scores_src",
@@ -207,7 +211,7 @@ def test_the_sidecar_module_is_how_an_engine_starts_a_sidecar(monkeypatch):
     # pgwire_sidecar registers its resolver at import: the attach starts the sidecar through it.
     monkeypatch.setattr(codehost_connectors, "_sidecar", None)
     with pytest.raises(RuntimeError, match="pgwire_sidecar has not been imported"):
-        codehost_connectors.sidecar_endpoint(_PREPARED)
+        codehost_connectors.sidecar_endpoint(_PREPARED, "python")
     pgwire_sidecar._register_engine_endpoint()  # what its import runs
     assert codehost_connectors._sidecar is pgwire_sidecar._engine_endpoint
 
@@ -222,16 +226,20 @@ _TABLES = [
 ]
 
 
+def _row(source_id: str, mode: str) -> dict:
+    return {"id": source_id, "type": "python", "password_ref": "", "mapping": {"mode": mode}}
+
+
 def _state(connector, registered: list):
     return SimpleNamespace(
+        # ``sources`` rows as the schema build reads them (model_reload.registered_source_rows).
         runtime_sources={
-            "scores-src": {"type": "python", "mapping": {"mode": "dev"}},
-            "unregistered-src": {"type": "python", "mapping": {"mode": "dev"}},
-            "built-src": {"type": "python", "mapping": {"mode": "built"}},
+            "scores-src": _row("scores-src", "dev"),
+            "unregistered-src": _row("unregistered-src", "dev"),
+            "built-src": _row("built-src", "built"),
         },
         tables=_TABLES,
         source_catalogs={"scores-src": "org_acme__scores_src"},
-        config=SimpleNamespace(sources=[SimpleNamespace(id="scores-src")]),
         federation_engine=SimpleNamespace(
             engine=SimpleNamespace(scan_connectors={"python": connector}),
             register_source=lambda source, password, catalog_name: registered.append(

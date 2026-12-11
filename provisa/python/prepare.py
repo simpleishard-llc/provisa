@@ -50,7 +50,7 @@ def prepare(
         registries=ctx.registries,
         python=python,
         uv=uv,
-        cache_root=ctx.cache_root,
+        bundles=ctx.bundles,
         lockfile=lock,
     )
     root = code_path(installed.path)

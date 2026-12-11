@@ -21,7 +21,7 @@ There, each ops view is read where its tables are:
 * one that reads one store only -- the record, or the state -- is laid out in that store, as
   written (:func:`lay_out`);
 * one that also reads the model (a table's name, a user's) is the engine's: its SQL, each table
-  read from the catalog the engine attaches its store under (:func:`engine_view_sql`).
+  read from the catalog the engine attaches its store under (:func:`engine_view_tree`).
 
 Every one of them is read under :data:`CATALOG` on such a node (:func:`table_catalogs`), whose
 views the engine defines over its attaches (``DuckDBFederationRuntime.attach_region_ops``).
@@ -147,10 +147,8 @@ async def lay_out(db: "Database", side: str) -> None:
             await _seed_view(conn, definitions[name])
 
 
-def engine_view_sql(
-    name: str, *, catalogs: dict[str, tuple[str, str]], dialect: str = "duckdb"
-) -> str:
-    """``name``'s SELECT for the engine, in its ``dialect``, each table it reads named in full: ``catalogs``
+def engine_view_tree(name: str, *, catalogs: dict[str, tuple[str, str]]) -> exp.Query:
+    """``name``'s SELECT for the engine, as a tree, each table it reads named in full: ``catalogs``
     gives the ``(catalog, schema)`` the engine reads each side under -- the model's, the record
     store's, the state store's -- and :data:`CATALOG` under the model's schema for these views."""
     from provisa.core.store_sides import side_of
@@ -176,7 +174,7 @@ def engine_view_sql(
             catalog, schema = catalogs[side]
         table.set("catalog", exp.to_identifier(catalog, quoted=True))
         table.set("db", exp.to_identifier(schema, quoted=True))
-    return select.sql(dialect=dialect)
+    return select
 
 
 def region_stores(state: object) -> tuple[str, "Database", "Database"] | None:
@@ -196,32 +194,32 @@ def store_catalog(side: str, db: "Database") -> str:
     return f"provisa_{side}__{db.search_path}"
 
 
-def view_selects(
-    model_schema: str, record: "Database", held: "Database", *, dialect: str
-) -> dict[str, str]:
-    """Every one of these views' SELECT, by name, in the engine's ``dialect``: a view laid out in
-    a region's store read from there, one that also names the model's tables over the model's
-    catalog and the stores' (:func:`store_catalog`)."""
+def view_trees(model_schema: str, record: "Database", held: "Database") -> dict[str, exp.Query]:
+    """Every one of these views' SELECT, by name, as a tree (REQ-913): a view laid out in a
+    region's store read from there, one that also names the model's tables over the model's
+    catalog and the stores' (:func:`store_catalog`). Each engine writes them in its dialect."""
+    from provisa.federation.sql_nodes import select_all, table
+
     stores = {
         RECORD: (store_catalog(RECORD, record), record.search_path),
         STATE: (store_catalog(STATE, held), held.search_path),
     }
-    views = {
-        name: f'SELECT * FROM "{catalog}"."{schema}"."{name}"'
+    views: dict[str, exp.Query] = {
+        name: select_all(table(catalog, schema, name))
         for side, (catalog, schema) in stores.items()
         for name in store_views(side)
     }
     catalogs = {MODEL: ("provisa_admin", model_schema), **stores}
-    views.update(
-        {name: engine_view_sql(name, catalogs=catalogs, dialect=dialect) for name in engine_views()}
-    )
+    views.update({name: engine_view_tree(name, catalogs=catalogs) for name in engine_views()})
     return views
 
 
-def engine_attachment(state: object) -> tuple[str, dict[str, str], dict[str, str]] | None:
+def engine_attachment(
+    state: object,
+) -> tuple[str, dict[str, str], dict[str, exp.Query]] | None:
     """What DuckDB attaches and defines to read these views for the bound org, on a node of a
     region: the model's schema they are read under, the region's record and state stores by the
-    catalog each is attached under (catalog -> libpq DSN), and every view's SELECT by name."""
+    catalog each is attached under (catalog -> libpq DSN), and every view's SELECT tree by name."""
     from provisa.federation.native_backend import libpq_dsn
 
     bound = region_stores(state)
@@ -232,7 +230,7 @@ def engine_attachment(state: object) -> tuple[str, dict[str, str], dict[str, str
         store_catalog(RECORD, record): libpq_dsn(record.engine.url),
         store_catalog(STATE, held): libpq_dsn(held.engine.url),
     }
-    return model_schema, stores, view_selects(model_schema, record, held, dialect="duckdb")
+    return model_schema, stores, view_trees(model_schema, record, held)
 
 
 def reads_region_views(ctx: "CompilationContext", table_ids: "Iterable[int]") -> bool:

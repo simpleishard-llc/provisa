@@ -179,17 +179,20 @@ def test_the_refusal_is_found_under_whatever_wrapped_it():
 
 def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governance():
     """Raw SQL is parsed in ``prepare_front_end``; compiled statements (Flight, gRPC, Cypher,
-    GraphQL, REST) in ``_govern_compiled``. Each refuses right after its parse, before any
-    governance or routing is built."""
+    GraphQL, REST) arrive as their surface's tree and are taken in ``_govern_compiled`` (REQ-913).
+    Each refuses right after its statement is read, before any governance or routing is built."""
     from provisa.compiler import prepared
     from provisa.pgwire import _pipeline
 
     front = inspect.getsource(prepared.prepare_front_end)
-    assert front.index("_parse(raw_sql)") < front.index("refuse_definition(parsed_input)")
+    # The one tree, parsed here or handed as ``parsed`` from where it arrived, meets the guard.
+    assert front.index("_parse(raw_sql, parsed)") < front.index("refuse_definition(parsed_input)")
     assert front.index("refuse_definition(parsed_input)") < front.index("_shape_digest_from_tree")
 
     compiled = inspect.getsource(_pipeline._govern_compiled)
-    assert compiled.index("parse_one(sql") < compiled.index("refuse_definition(_compiled_tree)")
+    assert compiled.index("_compiled_tree = statement.tree.copy()") < compiled.index(
+        "refuse_definition(_compiled_tree)"
+    )
     assert compiled.index("refuse_definition(_compiled_tree)") < compiled.index(
         "_reject_view_writes(_compiled_tree, state, gov_ctx)"
     )
@@ -197,6 +200,29 @@ def test_the_guard_sits_at_both_parse_points_of_the_one_pipeline_before_governan
 
     governed = inspect.getsource(_pipeline.govern_statement)
     assert "except DefinitionNotAvailable:" in governed  # not reported as a parse error
+
+
+def test_a_tree_read_where_the_statement_arrived_meets_the_same_guard():
+    """REQ-913: pgwire reads a statement once where it arrives (``ClientStatement``) and hands
+    the pipeline that tree (``parsed=``) instead of a second parse. The handed tree is refused
+    exactly as one parsed at the pipeline entry: no path past the parse skips the guard."""
+    import asyncio
+
+    from provisa.compiler.prepared import prepare_front_end
+    from provisa.pgwire.client_statement import ClientStatement
+
+    async def _never_localize(*_args):
+        raise AssertionError("governance work ran before the definition guard")
+
+    for sql, kind in _SQL_DEFINITIONS:
+        statement = ClientStatement(sql)
+        assert statement.as_written(sql) is not None
+        arrived = statement.reading(sql)
+        with pytest.raises(DefinitionNotAvailable) as raised:
+            asyncio.run(
+                prepare_front_end(sql, "analyst", object(), _never_localize, parsed=arrived)
+            )
+        assert raised.value.kind == kind
 
 
 def test_the_refusal_takes_the_statement_not_the_role():

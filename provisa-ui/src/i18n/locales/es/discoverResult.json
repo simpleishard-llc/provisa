@@ -1,7 +1,7 @@
 {
   "discoverResult": {
     "scopeKinds": "Se buscó: {{kinds}}.",
-    "keyValues": "Coincidencia de valores clave: los pares que el modelo valoró desde el {{cutoff}} % hasta menos del {{threshold}} % se midieron con un máximo de {{size}} valores distintos por columna. {{measured}} medidos, {{admitted}} admitidos por valores clave coincidentes.",
+    "keyValues": "Coincidencia de valores clave: los pares con una puntuación del {{cutoff}} % o más se midieron con un máximo de {{size}} valores distintos por columna. {{measured}} medidos, {{admitted}} conservados con una puntuación que cuenta su coincidencia de claves.",
     "scopeSource": "Origen: {{count}} tabla de {{domains}}.",
     "scopeSource_many": "Origen: {{count}} de tablas de {{domains}}.",
     "scopeSource_other": "Origen: {{count}} tablas de {{domains}}.",

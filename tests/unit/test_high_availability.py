@@ -17,6 +17,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from tests.bound_statements import authored
+
 
 async def _run_in_thread(fn, *args):
     return fn(*args)
@@ -101,7 +103,7 @@ async def test_direct_write_not_retried():
     pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
 
     with pytest.raises(ConnectionError):
-        await execute_direct(pool, "src1", "INSERT INTO t VALUES (1)")
+        await execute_direct(pool, "src1", authored("INSERT INTO t VALUES (1)"))
 
     assert pool.execute.call_count == 1
 
@@ -109,7 +111,7 @@ async def test_direct_write_not_retried():
 @pytest.mark.asyncio
 async def test_direct_read_retries_on_connection_error():
     """SELECT retries on transient ConnectionError and succeeds on third attempt."""
-    from provisa.executor.direct import execute_direct, QueryResult
+    from provisa.executor.direct import QueryResult, execute_direct
 
     calls = []
 
@@ -126,10 +128,35 @@ async def test_direct_read_retries_on_connection_error():
         patch("provisa.executor.direct._retry_budget", return_value=10.0),
         patch("provisa.executor.direct._backoff_secs", return_value=0.0),
     ):
-        result = await execute_direct(pool, "src1", "SELECT 1")
+        result = await execute_direct(pool, "src1", authored("SELECT 1"))
 
     assert result.rows == [(1,)]
     assert len(calls) == 3
+
+
+@pytest.mark.asyncio
+async def test_direct_retry_is_decided_from_the_tree_not_the_text():
+    """REQ-913: a statement whose tree inserts is not retried even when its text reads, and one
+    whose tree reads is retried even when its text inserts."""
+    import dataclasses
+
+    from provisa.executor.direct import execute_direct
+
+    select, insert = authored("SELECT 1"), authored("INSERT INTO t VALUES (1)")
+    pool = MagicMock()
+    pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
+    with pytest.raises(ConnectionError):
+        await execute_direct(pool, "src1", dataclasses.replace(insert, text=select.text))
+    assert pool.execute.call_count == 1
+
+    pool.execute = AsyncMock(side_effect=ConnectionError("db down"))
+    with (
+        patch("provisa.executor.direct._retry_budget", return_value=0.05),
+        patch("provisa.executor.direct._backoff_secs", return_value=0.0),
+        pytest.raises(ConnectionError),
+    ):
+        await execute_direct(pool, "src1", dataclasses.replace(select, text=insert.text))
+    assert pool.execute.call_count > 1
 
 
 # ---------------------------------------------------------------------------

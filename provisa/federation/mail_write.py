@@ -40,11 +40,12 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any, cast
 
-import sqlglot
 from sqlglot import exp
 
+from provisa.transpiler.bind_style import TREE, BoundStatement
 from provisa.core import canonical_mail as cm
 from provisa.executor.drivers.base import DirectDriver
+from provisa.federation.sql_nodes import count_star, placeholders
 from provisa.executor.result import QueryResult
 
 
@@ -184,18 +185,28 @@ def holds(where: exp.Expression, table: str, row: dict[str, Any]) -> bool:
     columns = cm.ir_columns(table)
     with engine_memory.connect() as conn:
         conn.execute("SET TimeZone = 'UTC'")
-        conn.execute(
-            "CREATE TABLE r ("
-            + ", ".join(f'"{name}" {_DUCK_TYPES[kind]}' for name, kind in columns)
-            + ")"
+        scratch = exp.Table(this=exp.to_identifier("r"))
+        defined = exp.Schema(
+            this=scratch.copy(),
+            expressions=[
+                exp.ColumnDef(
+                    this=exp.to_identifier(name, quoted=True),
+                    kind=exp.DataType(this=exp.DataType.Type[_DUCK_TYPES[kind]]),
+                )
+                for name, kind in columns
+            ],
         )
+        conn.execute(exp.Create(this=defined, kind="TABLE").sql(dialect="duckdb"))
         values = [
             json.dumps(row.get(name), default=str) if kind == "json" else row.get(name)
             for name, kind in columns
         ]
-        conn.execute(f"INSERT INTO r VALUES ({', '.join('?' for _ in columns)})", values)
-        predicate = where.sql(dialect="duckdb")
-        answer = conn.execute(f"SELECT count(*) FROM r WHERE {predicate}").fetchone()
+        filled = exp.Insert(
+            this=scratch.copy(), expression=exp.Values(expressions=[placeholders(len(columns))])
+        )
+        conn.execute(filled.sql(dialect="duckdb"), values)
+        counted = exp.select(count_star()).from_(scratch.copy()).where(where.copy())
+        answer = conn.execute(counted.sql(dialect="duckdb")).fetchone()
     return answer is not None and answer[0] == 1
 
 
@@ -203,6 +214,10 @@ class MailWriteDriver(DirectDriver):
     """The DIRECT driver of a mail source's writes. ``writer_for(account)`` opens the writer of
     one account (an async context manager); ``accounts`` answers the source's accounts now;
     ``provider`` is ``canonical_mail.GOOGLE`` or ``MICROSOFT``."""
+
+    #: REQ-913: the statement read as its tree (each parameter a ``$N`` node, the values a
+    #: list), never as rendered text: the writes it states are read from the tree.
+    bind_style = TREE
 
     def __init__(
         self,
@@ -225,14 +240,14 @@ class MailWriteDriver(DirectDriver):
     async def close(self) -> None:
         self._connected = False
 
-    async def execute(self, sql: str, params: list | None = None) -> QueryResult:
-        statement = sqlglot.parse_one(sql, read="postgres")
-        if isinstance(statement, exp.Insert):
-            count = await self._insert(statement, params)
-        elif isinstance(statement, exp.Update):
-            count = await self._change(statement, params, delete=False)
-        elif isinstance(statement, exp.Delete):
-            count = await self._change(statement, params, delete=True)
+    async def execute(self, statement: BoundStatement) -> QueryResult:
+        tree, params = statement.read_tree(self.bind_style)
+        if isinstance(tree, exp.Insert):
+            count = await self._insert(tree, params)
+        elif isinstance(tree, exp.Update):
+            count = await self._change(tree, params, delete=False)
+        elif isinstance(tree, exp.Delete):
+            count = await self._change(tree, params, delete=True)
         else:
             raise WriteRefused("a mail source takes INSERT, UPDATE and DELETE only")
         return QueryResult(rows=[], column_names=[], rowcount=count)

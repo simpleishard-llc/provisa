@@ -18,11 +18,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-import orjson
 import pandas as pd
 import pyarrow as pa
 
 from provisa._encoders import json as encoders
+from provisa.api.json_response import Fragment
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values
 from provisa.executor import json_encoders as je
@@ -36,7 +36,7 @@ _T = TypeVar("_T")
 def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or None
     """``batches`` as a row result's batches, None where a row source holds no such values: a map
     (column_values gives a list of (key, value) tuples; a row source's map is a dict), pandas'
-    NaT, or a cell column_values refuses."""
+    NaT, or a cell column_values refuses. Each column carries its engine type name (``_kind``)."""
     if any("map<" in str(f.type) for b in batches for f in b.schema):
         return None
     try:
@@ -45,7 +45,18 @@ def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or Non
         return None
     if any(cell is pd.NaT for batch in rows for row in batch for cell in row):
         return None  # pandas' NaT, which only Arrow's int64 minimum is
-    return encoders.RowBatches([r for r in rows if r])
+    kinds = [_kind(f.type) for f in batches[0].schema] if batches else None
+    return encoders.RowBatches([r for r in rows if r], kinds)
+
+
+def _kind(t: pa.DataType) -> str | None:
+    """The engine type name a row source gives a column of ``t`` where the answer depends on it: a
+    real (``float4``), an array of reals (``_float4``), written by float4out (REQ-2171)."""
+    if pa.types.is_floating(t) and t.bit_width < 64:
+        return "float4"
+    if (pa.types.is_list(t) or pa.types.is_large_list(t)) and _kind(t.value_type) == "float4":
+        return "_float4"
+    return None
 
 
 def _rows_too(encode: Callable[[Any], _T], batches: list[Any]) -> _T:  # noqa: ANN401
@@ -83,7 +94,7 @@ def encode_response(
     """GraphQL, as _handle_query answers one root field: the rows embedded as their bytes, and
     each truncated to-one path's warning in extensions.warnings (REQ-1350)."""
     answer = _rows_too(lambda b: je.graphql_field(b, columns, limit), batches)
-    doc: dict[str, Any] = {"data": {root: orjson.Fragment(answer.body)}}
+    doc: dict[str, Any] = {"data": {root: Fragment(answer.body)}}
     if answer.truncated:
         doc["extensions"] = {"warnings": [to_one_truncated(p).as_dict() for p in answer.truncated]}
     return bytes(DocumentResponse(doc).body)
@@ -92,9 +103,7 @@ def encode_response(
 def encode_aggregate(batches: list[Any], columns: list[ColumnRef], root: str, alias: str) -> bytes:  # noqa: ANN401
     doc = {
         "data": {
-            root: orjson.Fragment(
-                _rows_too(lambda b: je.graphql_aggregate(b, columns, alias), batches)
-            )
+            root: Fragment(_rows_too(lambda b: je.graphql_aggregate(b, columns, alias), batches))
         }
     }
     return bytes(DocumentResponse(doc).body)

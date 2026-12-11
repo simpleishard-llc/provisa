@@ -27,11 +27,14 @@ pa = pytest.importorskip("pyarrow")
 from provisa.api.flight import server as flight_server  # noqa: E402
 from provisa.api.flight.server import ProvisaFlightServer  # noqa: E402
 from provisa.cache.store import NoopCacheStore  # noqa: E402
+from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.executor.formats.arrow import rows_to_arrow_table  # noqa: E402
 from provisa.executor.result import QueryResult  # noqa: E402
-from provisa.compiler.sql_gen import ColumnRef  # noqa: E402
 from provisa.pgwire import _pipeline  # noqa: E402
 from provisa.transpiler.router import Route  # noqa: E402
+import sqlglot  # noqa: E402
+
+from tests.bound_statements import authored, physical_bound  # noqa: E402
 
 # asyncio_mode = "auto" (pyproject.toml) already collects the async def tests below;
 # an explicit pytestmark here would double-mark the sync test classes too.
@@ -216,10 +219,13 @@ class TestFlightSqlDispatchHopCount:
             row_limit=None,  # as _Plan: no row limit bounds this read
             list_limit=None,  # nor any list it nests (REQ-005)
             no_rows_yet=False,  # as _Plan: not read as empty (REQ-2224)
+            answer_parts=False,  # as _Plan: not kept as parts (REQ-2399)
             route=Route.DIRECT,
             source_id="src1",
             sql="SELECT 1",
             exec_params=None,
+            # REQ-913: the DIRECT statement written for the source's driver at the terminal.
+            bound_statement=lambda pools, values=None: authored("SELECT 1"),
             stamp="governed",
             response_cacheable=False,  # REQ-1897: the cache read folds into execute's dispatch
             cache_opt_in=False,
@@ -271,6 +277,10 @@ class TestFlightSqlDispatchHopCount:
             scratch=(),  # as _Plan: no scratch tables (REQ-1986)
             route=Route.ENGINE,
             physical_sql="SELECT 1",
+            # REQ-913: the tree the engine statement is written from; no row-level table for the
+            # key pushdown to read.
+            physical_tree=sqlglot.parse_one("SELECT 1"),
+            engine_explain=None,  # as _Plan: the statement is not explained
             sources=["src1"],
             pk_bounds=[],
             exec_params=None,
@@ -299,6 +309,7 @@ class TestFlightSqlDispatchHopCount:
         empty_gen = iter(())
         srv._state.federation_engine = SimpleNamespace(
             execute_engine_stream=MagicMock(return_value=(pa.schema([]), empty_gen)),
+            bound=lambda tree, values, wrap=None: physical_bound(tree, values, "trino"),
         )
 
         stream = srv._do_get_sql_governed({"query": "SELECT id FROM t", "role": "org_admin"})

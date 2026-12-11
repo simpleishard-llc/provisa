@@ -33,7 +33,7 @@ from provisa.discovery.context import CONTAINED_AT, KEY_SCORE, SHARED_CEILING, S
 from provisa.discovery.threshold import DEFAULT as THRESHOLD
 from provisa.discovery.direction import from_answer
 from provisa.discovery.measure import Measurer, Values
-from provisa.discovery.proposals import BELOW_THRESHOLD, NOT_COMPARABLE
+from provisa.discovery.proposals import NOT_COMPARABLE
 from provisa.discovery.runner import KeyValues, Tally, judged
 from tests.unit.discovery_engine_reader import EngineReader
 
@@ -131,9 +131,9 @@ async def test_permit_id_contained_in_a_distinct_target_scores_as_a_key_relation
     assert (m.source_in_target, m.source.values) == (30, 30)
     assert (m.target_in_source, m.target.values) == (30, 100)
     assert m.target.distinct is True and m.source.distinct is False
-    # A key relationship whatever the model rated it: admitted on its key match; its Score is
-    # the hybrid with the model's 0.45 (REQ-413, amended 2026-11-28).
-    assert got.score == KEY_SCORE and got.admitted_by >= THRESHOLD
+    # A key relationship whatever the model rated it; its Score is the hybrid with the model's
+    # 0.45 (REQ-413, amended 2026-11-28).
+    assert got.score == KEY_SCORE
     assert got.rank == hybrid(KEY_SCORE, 0.45, None)
     assert got.confidence == 0.45
 
@@ -244,7 +244,7 @@ async def test_each_pair_is_measured_by_one_query_and_reused_turned_round():
     ]
 
 
-async def test_a_band_pair_is_judged_on_its_measured_score_and_the_rest_are_kept_with_why():
+async def test_a_measured_pair_is_judged_on_its_score_and_the_rest_are_kept_with_why():
     reader = EngineReader(DATA)
     tally = Tally(total=1, threshold=THRESHOLD)
     measurer = Measurer(
@@ -256,20 +256,22 @@ async def test_a_band_pair_is_judged_on_its_measured_score_and_the_rest_are_kept
             _semantic((2, "neighborhood"), (1, "neighborhood"), 0.5),
         ],
         [_semantic((4, "code"), (5, "code"), 0.5)],
-        KeyValues(measurer.all, 0.2),
+        KeyValues(measurer.all, 0.2, only=False),
         None,
         tally,
     )
-    assert [(p.start, p.score) for p in out] == [((3, "permit_id"), KEY_SCORE)]
-    assert tally.below_threshold == 1
+    # REQ-413 (amended 2026-12-10): a shared-value pair is kept on its Score, under the
+    # threshold, so it does not start ticked; its key match no longer has to reach the threshold.
+    assert [(p.start, p.score) for p in out] == [
+        ((3, "permit_id"), KEY_SCORE),
+        ((2, "neighborhood"), SHARED_CEILING),
+    ]
+    assert out[1].measure is not None and out[1].rank < THRESHOLD
+    assert tally.below_threshold == 0
     reasons = [(r.left_out, r.proposal.start if r.proposal else None) for r in tally.left_out]
-    assert (NOT_COMPARABLE, (4, "code")) in reasons
-    assert (BELOW_THRESHOLD, (2, "neighborhood")) in reasons
-    # A measured proposal left out keeps its measure, to be shown on its row; one whose columns
-    # are not compared is never measured.
-    by_start = {r.proposal.start: r.proposal for r in tally.left_out if r.proposal is not None}
-    assert by_start[(2, "neighborhood")].measure is not None
-    assert by_start[(4, "code")].measure is None
+    assert reasons == [(NOT_COMPARABLE, (4, "code"))]
+    # One whose columns are not compared is never measured.
+    assert tally.left_out[0].proposal is not None and tally.left_out[0].proposal.measure is None
     assert all("complaints" not in tables for tables, _ in reader.queries)
 
 

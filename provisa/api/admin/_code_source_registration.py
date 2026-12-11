@@ -55,12 +55,18 @@ async def join_connector(
 
 
 async def record_code(
-    source_id: str, source_type: str, mapping: dict, path: str | None = None
+    source_id: str,
+    source_type: str,
+    mapping: dict,
+    path: str | None = None,
+    *,
+    base_url: str | None,
 ) -> "MutationResult | None":
     """Prepare a code source being saved and record its content hash in ``mapping`` (in place).
     None when it is not a code source or it is ready; else the refusal. An OpenAPI or remote
     GraphQL source is saved as a built-in code source (REQ-2267): its code is written from the
-    source as saved (``path``: its spec or endpoint) before it is prepared."""
+    source as saved (``path``: its spec or endpoint; ``base_url``: its own address, None where
+    it was given none) before it is prepared."""
     from provisa.api.admin.types import MutationResult
     from provisa.api.app import state
     from provisa.codesource import remote_sources
@@ -70,7 +76,7 @@ async def record_code(
     from provisa.runtime_deps.code_runtimes import RuntimeUnavailable
 
     if source_type in BUILTIN_TYPES:
-        return await _record_builtin(source_id, source_type, mapping, path)
+        return await _record_builtin(source_id, source_type, mapping, path, base_url)
     if source_type not in CODE_SOURCE_TYPES:
         return None
     if "connector_join" in mapping:  # REQ-2221: taken at create (join_connector), never kept
@@ -115,7 +121,7 @@ async def record_code(
 #: each refused one with the code it was refused for, so a later build tries it again only once
 #: its code has changed.
 async def _record_builtin(
-    source_id: str, source_type: str, mapping: dict, path: str | None
+    source_id: str, source_type: str, mapping: dict, path: str | None, base_url: str | None
 ) -> "MutationResult | None":
     """REQ-2267: the built-in's code written for the source being saved, its kind, declared
     secrets and content hash recorded in ``mapping`` (in place), and the code read as the runtime
@@ -129,7 +135,15 @@ async def _record_builtin(
     forget(source_id)  # whatever was prepared for an earlier save of it
     try:
         ctx = await context_for(state)
-        await builtin.write(source_id, source_type, mapping, path, ctx, state.config.graphql_remote)
+        await builtin.write(
+            source_id,
+            source_type,
+            mapping,
+            path,
+            ctx,
+            state.config.graphql_remote,
+            base_url=base_url,
+        )
         await prepare(source_id, source_type, mapping, ctx)
     except BundleRefused as refused:
         return MutationResult(
@@ -176,10 +190,7 @@ async def pin_declared_code(
     import json
     import logging
 
-    from sqlalchemy import update
-
     from provisa.core import model_change
-    from provisa.core.schema_org import sources
 
     log = logging.getLogger(__name__)
     pinned = []
@@ -190,7 +201,9 @@ async def pin_declared_code(
             continue
         _pinning.add(key)
         try:
-            refusal = await record_code(source_id, source_type, mapping)
+            # The pinned are CODE_SOURCE_TYPES (unpinned): languages and OData, none of them
+            # called at an address of its own, which only an OpenAPI source has.
+            refusal = await record_code(source_id, source_type, mapping, base_url=None)
             if refusal is not None:
                 _refused[key] = code
                 log.warning(
@@ -200,9 +213,9 @@ async def pin_declared_code(
             _refused.pop(key, None)
             async with model_change.scope(f"pin the code of source {source_id}"):
                 async with model_db.acquire() as conn:
-                    await conn.execute_core(
-                        update(sources).where(sources.c.id == source_id).values(mapping=mapping)
-                    )
+                    from provisa.core.repositories import source as source_repo
+
+                    await source_repo.update_values(conn, source_id, {"mapping": mapping})
             pinned.append(source_id)
         finally:
             _pinning.discard(key)

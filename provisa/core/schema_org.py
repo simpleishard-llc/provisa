@@ -308,6 +308,8 @@ registered_tables = Table(
     Column("probe_type", Text),  # REQ-982: input-probe method; NULL = resolve per source class
     # REQ-1093: table-level UNIQUE constraints — [{name, columns:[...]}], seeded from source introspection.
     Column("unique_constraints", JSON, nullable=False, default=list, server_default="[]"),
+    # REQ-2378: computed columns -- [{name, expression}], scalar SQL over the row's own columns.
+    Column("computed_columns", JSON, nullable=False, default=list, server_default="[]"),
     Column("view_sql", Text),
     # REQ-1443: the data-quality contract a checker table's rows are the scan results of.
     Column("dq_contract", Text),
@@ -323,6 +325,12 @@ registered_tables = Table(
     Column("class_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="SET NULL")),
     # REQ-2141: derived by sync, not declared by config or grounded by a person (schema.sql).
     Column("class_term_derived", Boolean, nullable=False, server_default=false()),
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): a person took technical off this table of
+    # a technical domain, bringing it back into the ontology; the removal sticks (schema.sql).
+    Column("technical_removed", Boolean, nullable=False, server_default=false()),
+    # REQ-1375 (amended 2026-12-09): the tags the table's source supplies are applied; a code
+    # table registered from config waits for its code's first read (schema.sql).
+    Column("source_tags_applied", Boolean, nullable=False, server_default=false()),
     Column("materialize", Boolean, nullable=False, server_default=false()),
     Column("row_materialize", Boolean, nullable=False, server_default=false()),  # REQ-1865
     # REQ-413: when the table was registered; a discovery form names the tables registered since
@@ -387,7 +395,7 @@ registered_tables = Table(
     # ("dimension" | "fact" | NULL) and the originating entity's history mode.
     Column("modeling_role", Text),
     Column("modeling_history", Text),
-    Column("enable_aggregates", Boolean, nullable=False, server_default=false()),
+    Column("enable_aggregates", Boolean, nullable=False, server_default=true()),  # REQ-2400
     Column("enable_group_by", Boolean, nullable=False, server_default=false()),
     Column("live", JSON(none_as_null=True)),
     Column("tenant_id", Uuid),
@@ -491,7 +499,8 @@ relationships = Table(
     Column("hide_target_meta", Boolean, nullable=False, server_default=false()),  # REQ-1132
     # REQ-2141: the rows this edge joins are the same entity (repositories/identity.py).
     Column("same_entity", Boolean, nullable=False, server_default=false()),
-    # REQ-2371: identity or association, and whether a steward confirmed it (schema.sql).
+    # REQ-2371: identity, lookup, hierarchical or related, and whether a steward confirmed it
+    # (schema.sql).
     Column("relation_kind", Text, nullable=False),
     Column("relation_kind_confirmed", Boolean, nullable=False, server_default=false()),
     # REQ-1586: junction declaration — see schema.sql for the shape and the completeness checks.
@@ -525,7 +534,7 @@ relationships = Table(
     ),
     # REQ-2371: as schema.sql's column check.
     CheckConstraint(
-        "relation_kind IN ('identity', 'association')",
+        "relation_kind IN ('identity', 'lookup', 'hierarchical', 'related')",
         name="relationships_relation_kind_check",
     ),
 )
@@ -798,6 +807,8 @@ tag_assignments = Table(
     Column("rls_rule_id", Integer, ForeignKey("rls_rules.id", ondelete="CASCADE")),
     Column("role_id", Text, ForeignKey("roles.id", ondelete="CASCADE")),
     Column("metric_name", Text, ForeignKey("metrics.name", ondelete="CASCADE", onupdate="CASCADE")),
+    # REQ-1375 (amended 2026-12-08, TECHNICAL DOMAINS): the domain a tag is on.
+    Column("domain_id", Text, ForeignKey("domains.id", ondelete="CASCADE")),
     Column("object_key", Text, nullable=False),
     Column("reason", Text),  # required for 'deprecated' (enforced at the mutation layer)
     Column("expires_on", Text),  # ISO date; planned removal for 'deprecated', typed for reporting
@@ -811,12 +822,19 @@ tag_assignments = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
+    # REQ-2141 (FIRST REGISTRATION TAGS): who applied the tag -- 'model', a table's first
+    # registration (provisa.core.registration_tags), 'source', the tag the table's source
+    # supplied at that registration (REQ-1375 SOURCE-SUPPLIED TAGS), or 'person'.
+    Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
-        "object_type IN ('source', 'table', 'column', 'relationship', 'command', 'command_column', 'product', "
-        "'term', 'rls_rule', 'role', 'metric')",
+        "object_type IN ('source', 'domain', 'table', 'column', 'relationship', 'command', "
+        "'command_column', 'product', 'term', 'rls_rule', 'role', 'metric')",
         name="tag_assignments_object_type_check",
+    ),
+    CheckConstraint(
+        "tag_origin IN ('model', 'person', 'source')", name="tag_assignments_tag_origin_check"
     ),
 )
 
@@ -986,6 +1004,22 @@ glossary_term_refs = Table(
     ),
 )
 
+# REQ-2385 (amended 2026-12-08, A TERM BINDS A COLUMN AT A VALUE): a term bound to one value of a
+# column, apart from the whole-column refs; one term per column value (schema.sql).
+glossary_term_value_refs = Table(
+    "glossary_term_value_refs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=True),
+    Column("term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False),
+    Column(
+        "table_id", Integer, ForeignKey("registered_tables.id", ondelete="CASCADE"), nullable=False
+    ),
+    Column("column_name", Text, nullable=False),
+    Column("value", Text, nullable=False),
+    Column("tenant_id", Uuid),
+    UniqueConstraint("table_id", "column_name", "value"),
+)
+
 # Closed, enum-typed relationship set — free-form edge types are not permitted (REQ-1387).
 glossary_term_edges = Table(
     "glossary_term_edges",
@@ -998,8 +1032,16 @@ glossary_term_edges = Table(
         "to_term_id", Integer, ForeignKey("glossary_terms.id", ondelete="CASCADE"), nullable=False
     ),
     Column("rel_type", Text, nullable=False),
+    # REQ-2281 rule 3 (amended 2026-12-03): the optional name its entity edges are served under.
+    Column("alias", Text),
+    # REQ-2281 rule 2 (amended 2026-12-03): proposed by a table relationship's kind, confirmed, or
+    # rejected by a steward (kept, so the kind never proposes it again).
+    Column("status", Text, nullable=False, server_default="confirmed"),
     Column("tenant_id", Uuid),
     UniqueConstraint("from_term_id", "to_term_id", "rel_type"),
+    CheckConstraint(
+        "status IN ('proposed', 'confirmed', 'rejected')", name="glossary_term_edges_status_check"
+    ),
     CheckConstraint(
         "rel_type IN ('KIND_OF', 'RELATED_TO', 'PART_OF', 'SYNONYM_OF', "
         "'VALID_VALUE_OF', 'DERIVED_FROM', 'REPLACES', 'PREFERRED_TERM_FOR', "
@@ -1100,6 +1142,15 @@ entities = Table(
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     *_retirement(),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-03): the kind in the term's entity block, resolved or keyed.
+    Column("kind", Text, nullable=False, server_default="resolved"),
+    # REQ-2281 (amended 2026-12-07, ATTRIBUTES FROM THE TERM): the survivorship rule a steward
+    # chose per attribute, {attribute name: rule}; an attribute absent takes most_complete.
+    Column("attribute_survivorship", JSON, nullable=False, server_default="{}"),
+    # REQ-2281 (amended 2026-12-08, ALIAS LISTS FROM A PAIR OF COLUMNS): the entity's alias lists,
+    # each [{table_id, canonical_column, alias_column, score_column, cutoff}] of one table.
+    Column("alias_lists", JSON, nullable=False, server_default="[]"),
+    CheckConstraint("kind IN ('resolved', 'keyed')", name="entities_kind_check"),
     CheckConstraint("disclosure IN ('count', 'hidden')", name="entities_disclosure_check"),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
@@ -1133,25 +1184,33 @@ entity_groundings = Table(
     Column("role", Text, nullable=False),
     Column("key_space", Text),
     Column("survivorship", Text),
+    # REQ-2281 (amended 2026-12-03): an alias column's separator.
+    Column("separator", Text),
     Column("confirmed_by", Text),
     Column("confirmed_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
     CheckConstraint(
-        "role IN ('name', 'identifier', 'surrogate', 'attribute')",
+        "role IN ('name', 'identifier', 'surrogate', 'attribute', 'alias', 'key', 'withdrawn')",
         name="entity_groundings_role_check",
     ),
     CheckConstraint(
         "survivorship IN ('most_complete', 'most_recent')",
         name="entity_groundings_survivorship_check",
     ),
-    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space.
+    # REQ-2281 (amended 2026-12-02): a name and a surrogate have no key space; nor an alias or an
+    # authoritative key (amended 2026-12-03), nor a withdrawn grounding (amended 2026-12-08).
     CheckConstraint(
-        "(role = 'name' OR role = 'surrogate') = (key_space IS NULL)",
+        "(role = 'name' OR role = 'surrogate' OR role = 'alias' OR role = 'key' "
+        "OR role = 'withdrawn') = (key_space IS NULL)",
         name="entity_groundings_role_key_space",
     ),
     CheckConstraint(
         "(role = 'attribute') = (survivorship IS NOT NULL)",
         name="entity_groundings_attribute_rule",
+    ),
+    CheckConstraint(
+        "separator IS NULL OR (role = 'alias' AND separator <> '')",
+        name="entity_groundings_alias_separator",
     ),
 )
 
@@ -1167,6 +1226,9 @@ entity_aliases = Table(
     Column("created_by", Text),
     Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
     Column("tenant_id", Uuid),
+    # REQ-2281 (amended 2026-12-04): the alias and canonical name as written, folded on read.
+    Column("alias_text", Text),
+    Column("canonical_text", Text),
     CheckConstraint(
         "(canonical IS NULL) = negative", name="entity_aliases_negative_has_no_canonical"
     ),
@@ -1187,7 +1249,15 @@ entity_exclusions = Table(
     "entity_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("entity", Text, ForeignKey("entities.name"), nullable=False),
+    # DEFERRABLE INITIALLY DEFERRED: a deploy clears and re-inserts entities within one transaction;
+    # checking this FK immediately would fail between the delete and the re-insert. Exclusions are
+    # environment-local (NEVER_RUNTIME), so they must survive the deploy intact (REQ-2281).
+    Column(
+        "entity",
+        Text,
+        ForeignKey("entities.name", deferrable=True, initially="DEFERRED"),
+        nullable=False,
+    ),
     Column("hub_key", Text, nullable=False),
     Column("domain_id", Text),
     Column("table_name", Text),
@@ -1262,84 +1332,12 @@ entity_text_edges = Table(
     ),
 )
 
-# REQ-2281 (amended 2026-11-30): the closed list of entity relationship types (schema.sql).
-entity_edge_types = Table(
-    "entity_edge_types",
-    metadata,
-    Column("name", Text, primary_key=True),
-    Column("from_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("to_entity", Text, ForeignKey("entities.name"), nullable=False),
-    Column("inverse_name", Text, nullable=False, unique=True),
-    Column("hierarchical", Boolean, nullable=False, server_default=false()),
-    Column("transitive", Boolean, nullable=False, server_default=false()),
-    Column("description", Text),
-    Column("created_by", Text),
-    Column("created_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint("inverse_name <> name", name="entity_edge_types_inverse_differs"),
-)
-
-# REQ-2281 (amended 2026-12-01, edges follow from the relationship kind, REQ-2371): the decision
-# on an association relationship's entity edges -- accepted, applied by its hybrid score (auto),
-# rejected, or the model's scored guess waiting for review (proposed) (schema.sql).
-entity_relationship_edges = Table(
-    "entity_relationship_edges",
-    metadata,
-    Column(
-        "relationship_id",
-        Text,
-        ForeignKey("relationships.id", ondelete="CASCADE"),
-        primary_key=True,
-    ),
-    Column("state", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("guess", Text),
-    Column("guess_confidence", Float),
-    Column("guess_error", Text),
-    Column("options", JSON(none_as_null=True)),
-    Column("signals", JSON(none_as_null=True)),
-    Column("score", Float),
-    Column("auto_undone", Boolean, nullable=False, server_default=false()),
-    Column("reason", Text),
-    Column("decided_by", Text),
-    Column("decided_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "state IN ('proposed', 'auto', 'accepted', 'rejected')",
-        name="entity_relationship_edges_state_check",
-    ),
-    CheckConstraint(
-        "(state = 'auto' OR state = 'accepted') = (edge_type IS NOT NULL)",
-        name="entity_relationship_edges_typed",
-    ),
-)
-
-# REQ-2281 (amended 2026-12-01): every decision on a relationship's entity edges, in order
-# (schema.sql).
-entity_relationship_edge_log = Table(
-    "entity_relationship_edge_log",
-    metadata,
-    Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("relationship_id", Text, nullable=False),
-    Column("action", Text, nullable=False),
-    Column("edge_type", Text),
-    Column("score", Float),
-    Column("reason", Text),
-    Column("acted_by", Text),
-    Column("acted_at", DateTime(timezone=True), nullable=False, server_default=func.now()),
-    Column("tenant_id", Uuid),
-    CheckConstraint(
-        "action IN ('auto', 'accept', 'reject', 'reopen', 'undo')",
-        name="entity_relationship_edge_log_action_check",
-    ),
-)
-
 # REQ-2281 EXCLUSION of an edge, reversible, never hard-deleted (schema.sql).
 entity_edge_exclusions = Table(
     "entity_edge_exclusions",
     metadata,
     Column("id", Integer, primary_key=True, autoincrement=True),
-    Column("edge_type", Text, ForeignKey("entity_edge_types.name"), nullable=False),
+    Column("edge_type", Text, nullable=False),
     Column("from_key", Text, nullable=False),
     Column("to_key", Text, nullable=False),
     Column("domain_id", Text),
@@ -1656,6 +1654,23 @@ contract_type_checks = Table(
     Column("outcome", Text, nullable=False),
     Column("failing", JSON, nullable=False),
     CheckConstraint("outcome IN ('pass', 'fail')", name="contract_type_checks_outcome_check"),
+)
+
+# REQ-2371 (amended 2026-12-03, kind checks run on demand and on a schedule): the latest scheduled
+# run of the relationship kind checks (provisa.scheduler.relationship_checks): when it ran, how many
+# findings each check listed, and how many checks it did not run for want of a read right. Counts
+# only, never a value: what a check finds is listed to a reader under their own role. REQ-2259
+# (amended 2026-12-04): ``findings`` holds each check's findings by the relationship ids each
+# concerns, so a reader's domain selection narrows the counts.
+relationship_check_runs = Table(
+    "relationship_check_runs",
+    metadata,
+    Column("id", Integer, primary_key=True, autoincrement=False),
+    Column("ran_at", DateTime(timezone=True), nullable=False),
+    Column("counts", JSON, nullable=False),
+    Column("unread", Integer, nullable=False),
+    Column("findings", JSON, nullable=False),
+    CheckConstraint("id = 1", name="relationship_check_runs_id_check"),
 )
 
 relationship_candidates = Table(
@@ -2812,6 +2827,11 @@ replica_state = Table(
     Column("source_id", Text, primary_key=True),
     Column("schema_name", Text, primary_key=True),
     Column("table_name", Text, primary_key=True),
+    # REQ-1921: the calling region whose replica of a homed table this is, built in the home
+    # region under that region's rules. '' for the table's own replica (a table naming no region,
+    # or a homed table's read in its home region): a primary-key column cannot be NULL, and ''
+    # names no region (``replica_state.NO_CALLING_REGION``).
+    Column("for_region", Text, primary_key=True, server_default=""),
     Column("promoted", Boolean, nullable=False, server_default=false()),
     Column("promoted_at", DateTime(timezone=True)),
     # REQ-1915: the replica's build, one record every worker and instance reads. A replica
@@ -2821,6 +2841,10 @@ replica_state = Table(
     Column("build_state", Text, nullable=False, server_default="idle"),
     Column("requested_at", DateTime(timezone=True)),
     Column("requested_reason", Text),  # model | definition | hot | refresh | operator | read
+    # REQ-2031: when a read first waited on this replica's coming build. A runner takes awaited
+    # builds first, oldest wait first, ahead of those nobody waits on. Cleared when the build
+    # ends. NULL: no read waits on it.
+    Column("awaited_at", DateTime(timezone=True)),
     Column("build_started_at", DateTime(timezone=True)),
     Column("build_holder", Text),  # host:pid of the process building it
     Column("build_method", Text),  # data_replicator.Method
@@ -2941,6 +2965,8 @@ replica_build_log = Table(
     Column("source_id", Text, nullable=False),
     Column("schema_name", Text, nullable=False),
     Column("table_name", Text, nullable=False),
+    # REQ-1921: the replica's calling region, as ``replica_state.for_region`` holds it.
+    Column("for_region", Text, nullable=False, server_default=""),
     Column("started_at", DateTime(timezone=True)),  # NULL: the build's start was not recorded
     Column("finished_at", DateTime(timezone=True), nullable=False),
     Column("outcome", Text, nullable=False),
@@ -3152,11 +3178,17 @@ reference_document_tags = Table(
     Column("decided_by", Text),
     Column("decided_at", DateTime(timezone=True)),
     Column("evidence", JSON(none_as_null=True)),
+    # REQ-2141 (FIRST REGISTRATION TAGS): as tag_assignments'; a library tag is always a person's.
+    Column("tag_origin", Text, nullable=False, server_default="person"),
     Column("tenant_id", Uuid),
     UniqueConstraint("base_tag_id", "object_key"),
     CheckConstraint(
         "object_type IN ('document', 'section')",
         name="reference_document_tags_object_type_check",
+    ),
+    CheckConstraint(
+        "tag_origin IN ('model', 'person', 'source')",
+        name="reference_document_tags_tag_origin_check",
     ),
 )
 

@@ -80,6 +80,7 @@ import {
   CODE_ENTERED,
   returnShapeOf,
   returnShapeText,
+  isSourceRead,
 } from "./commands/types";
 import { enteredCommandInput, enteredFieldsOf, enteredSourceInput } from "./commands/enteredCode";
 import { CommandFormFields } from "./commands/CommandFormFields";
@@ -104,6 +105,7 @@ import { FormField, FormFooter, FormIdentifiers, FormLayout } from "../component
 import { MultiSelect } from "../components/MultiSelect";
 import { PageActions } from "../components/PageActions";
 import { PageCommand } from "../components/PageCommand";
+import { notifySuccess } from "../lib/notifySuccess";
 
 /** A function's or a webhook's row, as the list's narrowings read it. */
 /** REQ-1159 (amended 2026-11-28): a function's Returns as its row shows it: the registered table
@@ -149,7 +151,6 @@ export function CommandsPage() {
   const [roles, setRoles] = useState<Role[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [msg, setMsg] = useState("");
   const [cmdSearch, setCmdSearch] = useState("");
   const [showForm, setShowForm] = useState(false);
   const [form, setForm] = useState<FormState>({ ...EMPTY_FORM });
@@ -402,7 +403,6 @@ export function CommandsPage() {
     e.preventDefault();
     setSaving(true);
     setError("");
-    setMsg("");
     try {
       const visibleTo = form.visibleTo;
       if (form.actionType === "function" && form.implKind === CODE_ENTERED) {
@@ -471,7 +471,7 @@ export function CommandsPage() {
       // REQ-2252, REQ-1159: the server rebuilt the served schemas before it answered the save, so
       // what each role is served -- the command's Query it line -- is read again.
       servedSchemasChanged();
-      setMsg(t("commandsPage.savedMessage", { type: form.actionType, name: form.name }));
+      notifySuccess(t("commandsPage.savedMessage", { type: form.actionType, name: form.name }));
       setShowForm(false);
       setForm({ ...EMPTY_FORM });
       // A command the short step just made is selected and its detail opens in edit, with
@@ -505,11 +505,10 @@ export function CommandsPage() {
     if (grantEdit === null) return;
     setSaving(true);
     setError("");
-    setMsg("");
     try {
       await setSystemGrant(grantEdit.name, grantEdit.roles);
       servedSchemasChanged();
-      setMsg(t("commandsPage.savedMessage", { type: "function", name: grantEdit.name }));
+      notifySuccess(t("commandsPage.savedMessage", { type: "function", name: grantEdit.name }));
       setGrantEdit(null);
       await load();
     } catch (err) {
@@ -521,11 +520,10 @@ export function CommandsPage() {
 
   const handleGrantReset = async (name: string) => {
     setError("");
-    setMsg("");
     try {
       await removeSystemGrant(name);
       servedSchemasChanged();
-      setMsg(t("commandsPage.grantResetMessage", { name }));
+      notifySuccess(t("commandsPage.grantResetMessage", { name }));
       await load();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -655,6 +653,9 @@ export function CommandsPage() {
                   value={form.name}
                   onChange={(e) => setForm({ ...form, name: e.target.value })}
                   placeholder={t("commandsPage.namePlaceholder")}
+                  // REQ-1986: a source read's name is its operation's, filled in when it is chosen.
+                  readOnly={isSourceRead(availableFunctions, form.functionName)}
+                  data-testid="command-name-input"
                 />
               </FormField>
             </FormIdentifiers>
@@ -787,8 +788,6 @@ export function CommandsPage() {
                   )}
                   {mayAuthor && fn.system && fn.grantOverridden && (
                     <Button
-                      variant="subtle"
-                      size="xs"
                       data-testid={`command-grant-reset-${fn.name}`}
                       onClick={(e) => {
                         e.stopPropagation();
@@ -940,11 +939,6 @@ export function CommandsPage() {
       {error && (
         <Alert color="red" mb="md" data-testid="commands-error">
           {error}
-        </Alert>
-      )}
-      {msg && (
-        <Alert color="green" mb="md" data-testid="commands-success">
-          {msg}
         </Alert>
       )}
 

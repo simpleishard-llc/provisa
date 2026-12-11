@@ -99,7 +99,7 @@ O conversor de linha de comando imprime o relatório em stderr como `Carried as`
 | **Função admin** | levado | `org_admin` | Mantém todas as permissões sobre todas as colunas e linhas, e é nomeada em cada coluna importada. |
 | **Relationships de objeto** | levado | `relationships[]` com `cardinality: many-to-one` | Aprovadas. O campo GraphQL é o nome da relationship do Hasura. |
 | **Relationships de array** | levado | `relationships[]` com `cardinality: one-to-many` | Aprovadas. O campo GraphQL é o nome da relationship do Hasura. |
-| **Funções herdadas** (uma função) | levado | `roles[].parent_role_id` | A função vira o pai. |
+| **Funções herdadas** (uma função) | levado | `roles[].parents` | A função vira o pai e recebe o que o filho recebeu. Toda outra função importada não tem pais e recebe o que lhe foi dado, então lê o que o Hasura lhe deu e nenhuma concessão de função padrão. |
 | **Funções herdadas** (várias funções) | mapeado | Uma função que mantém a união de suas permissões | As funções do Provisa têm um único pai, então a união é escrita por extenso na função. |
 | **Computed fields** | refazer | Uma coluna de view | A exportação nomeia a função, não o seu corpo. O relatório dá o `SELECT` a adicionar. |
 | **Funções rastreadas** | levado, senão refazer | Comandos `functions[]` | A pré-visualização lê a assinatura do banco de dados. Sem ela, adicione a função na página Commands. |
@@ -117,13 +117,13 @@ O conversor de linha de comando imprime o relatório em stderr como `Carried as`
 - Uma relationship que une por vários pares de colunas é avisada e não é criada, pois um relacionamento do Provisa une por um par. As regras de linhas através dela são convertidas mesmo assim.
 - Uma relationship de objeto declarada apenas pela coluna de chave estrangeira é resolvida pela relationship de array inversa; sem uma, é avisada.
 
-### Permissões de escrita {: #write-grants }
+### Restrições de escrita {: #write-restrictions }
 
 Uma permissão indica o que uma função pode escrever em uma tabela por uma operação. Um `filter` ou `check` vazio significa todas as linhas (`TRUE`). Um valor de `set` `X-Hasura-User-Id` vira um preset `session` de `hasura_user_id`; qualquer outro valor vira um preset `literal`. Uma coluna com preset não está também nas colunas da permissão.
 
 ### Actions, funções rastreadas e triggers {: #actions-tracked-functions-and-triggers }
 
-- Uma **action** vira um comando que chama o seu handler, visível às funções que suas permissões nomeiam (apenas a `org_admin` quando não nomeiam nenhuma). Uma action assíncrona é avisada: o comando espera a resposta do handler.
+- Uma **action** vira um comando que chama o seu handler, visível às funções que suas permissões nomeiam (apenas a `org_admin` quando não nomeiam nenhuma). Uma action assíncrona é avisada, porque o comando espera a resposta do handler.
 - Uma **função rastreada** vira um comando quando a pré-visualização consegue ler seus argumentos e sua tabela de retorno de uma fonte PostgreSQL. Offline, e para qualquer função que não exista, esteja sobrecarregada ou retorne uma tabela que a importação não registra, ela vai para refazer.
 - Um **event trigger** dispara a cada alteração da sua tabela, uma vez por lote, e envia a tabela e as linhas alteradas em vez de um evento por linha com valores antigos e novos. Um trigger que escutava menos que as três operações é avisado.
 
@@ -147,7 +147,7 @@ Uma permissão indica o que uma função pode escrever em uma tabela por uma ope
 ### A conexão vem de uma variável de ambiente {: #connection-comes-from-an-environment-variable }
 
 Se o `database_url` da fonte for uma referência a uma variável de ambiente (`{"from_env": "PG_URL"}`),
-seu valor não está na exportação. O conversor não adivinha nenhum: a fonte fica com host, banco de dados,
+seu valor não está na exportação. O conversor não adivinha nenhum. A fonte fica com host, banco de dados,
 usuário e senha vazios, e o relatório a lista em `Redo by hand`.
 Informe a conexão nas configurações de fontes da importação (ou com `--source-overrides`) e converta
 novamente.
@@ -174,7 +174,7 @@ mas não aparece em nenhuma delas, não aparecerá na saída.
 ### Campos raiz personalizados {: #custom-root-fields }
 
 Os nomes de campo raiz `select` e `select_by_pk` dão o alias da tabela. Os demais campos raiz personalizados
-(`select_aggregate`, `insert`, `update`, `delete`) são informados pelo nome: o Provisa serve
+(`select_aggregate`, `insert`, `update`, `delete`) são informados pelo nome, porque o Provisa serve
 uma tabela como um único campo, com agregados e escritas como o seu campo `_aggregate` e as suas mutações.
 
 ## Exemplo {: #example }

@@ -28,7 +28,8 @@ from provisa.compiler.list_cap import ListNotCappable, at_ceiling, cap_lists
 from provisa.compiler.row_limit import RowLimit
 from provisa.compiler.sql_gen import compile_query
 from provisa.compiler.sql_rewrite import make_semantic_sql
-from provisa.compiler.stage2 import GovernanceContext, apply_governance
+from provisa.compiler.stage2 import GovernanceContext
+from tests.sql_text import apply_governance
 from tests.unit.json_encoder.rows import serialize_rows
 from provisa.transpiler.transpile import transpile_to_duckdb
 from tests.unit.test_group_by import _build_schema_and_ctx as _group_by_model
@@ -73,7 +74,11 @@ def _governed(
 
 def _answer(con, ctx, text: str, ceiling: int | None) -> tuple[list[dict], GovernanceContext]:
     [compiled] = compile_query(parse(text), ctx)
-    governed, gov = _governed(make_semantic_sql(compiled.sql, ctx), compiled.params, ceiling)
+    governed, gov = _governed(
+        make_semantic_sql(compiled.statement_tree.copy(), ctx).sql(dialect="postgres"),
+        compiled.params,
+        ceiling,
+    )
     rows = con.execute(transpile_to_duckdb(governed, generated=False), compiled.params).fetchall()
     return serialize_rows(rows, compiled.columns, compiled.root_field)["data"][
         compiled.root_field

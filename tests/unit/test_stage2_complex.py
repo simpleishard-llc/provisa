@@ -18,12 +18,8 @@ import sqlglot.expressions as exp
 
 
 from provisa.compiler.sql_gen import CompilationContext, TableMeta
-from provisa.compiler.stage2 import (
-    GovernanceContext,
-    apply_governance,
-    build_governance_context,
-    extract_sources,
-)
+from provisa.compiler.stage2 import GovernanceContext, build_governance_context, extract_sources
+from tests.sql_text import apply_governance
 from provisa.security.masking import MaskType, MaskingRule
 from tests.governed_pg import governed_database
 from tests.helpers import unscoped_role
@@ -33,6 +29,13 @@ from tests.rules import rules_of
 @pytest.fixture(scope="module")
 def pg(embedded_postgres):
     return governed_database(embedded_postgres, "test_stage2_complex")
+
+
+def _tree(sql: str):
+    """The statement as the pipeline hands it to source extraction: its tree (REQ-913)."""
+    import sqlglot
+
+    return sqlglot.parse_one(sql, read="postgres")
 
 
 # --------------------------------------------------------------------------- #
@@ -353,7 +356,7 @@ class TestExtractSources:
         m = _meta("orders", "orders", table_id=1, source_id="postgres-prod")
         ctx = _ctx(m)
         gov = _gov(table_map={"orders": 1})
-        sources = extract_sources("SELECT id FROM orders", gov, ctx)
+        sources = extract_sources(_tree("SELECT id FROM orders"), gov, ctx)
         assert "postgres-prod" in sources
 
     def test_multi_table_select_extracts_all_source_ids(self):
@@ -362,7 +365,7 @@ class TestExtractSources:
         ctx = _ctx(m1, m2)
         gov = _gov(table_map={"orders": 1, "customers": 2})
         sql = "SELECT o.id FROM orders o JOIN customers c ON o.cid = c.id"
-        sources = extract_sources(sql, gov, ctx)
+        sources = extract_sources(_tree(sql), gov, ctx)
         assert "pg-main" in sources
         assert "pg-crm" in sources
 
@@ -370,7 +373,7 @@ class TestExtractSources:
         m = _meta("orders", "orders", table_id=1, source_id="pg-main")
         ctx = _ctx(m)
         gov = _gov(table_map={"orders": 1})
-        sources = extract_sources("SELECT id FROM unknown_table", gov, ctx)
+        sources = extract_sources(_tree("SELECT id FROM unknown_table"), gov, ctx)
         assert "pg-main" not in sources
         assert len(sources) == 0
 
@@ -379,7 +382,7 @@ class TestExtractSources:
         ctx = _ctx(m)
         gov = _gov(table_map={"orders": 1})
         sql = "WITH recent AS (SELECT id FROM orders WHERE created_at > '2025-01-01') SELECT * FROM recent"
-        sources = extract_sources(sql, gov, ctx)
+        sources = extract_sources(_tree(sql), gov, ctx)
         assert "pg-main" in sources
 
 

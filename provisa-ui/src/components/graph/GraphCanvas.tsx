@@ -14,10 +14,12 @@
    render-phase adjustments. Ref reads during render are intrinsic to driving the
    imperative graph engine and are intentional throughout this module */
 
-import { useRef, useEffect, useLayoutEffect, useState, useCallback } from "react";
+import { useRef, useEffect, useLayoutEffect, useMemo, useState, useCallback } from "react";
 import { useTranslation } from "react-i18next";
 import { useComputedColorScheme } from "@mantine/core";
 import { labelColor, darkenColor } from "./graph-model";
+import { lookupRelTypes, relLine } from "./graph-lines";
+import { EdgeKindLegend } from "./EdgeKindLegend";
 import type { GNode, GEdge, GraphStats } from "./graph-model";
 import { LITERAL_LABEL } from "./sparql";
 import {
@@ -119,6 +121,15 @@ export function GraphCanvas({
   sizeMultiplierRef.current = sizeMultiplier;
   const relLineOverridesRef = useRef(relLineOverrides);
   relLineOverridesRef.current = relLineOverrides;
+  // REQ-2371: a lookup relationship's edges are drawn dotted, and the legend keys them.
+  const lookupTypes = useMemo(() => lookupRelTypes(relationships), [relationships]);
+  const lookupTypesRef = useRef<ReadonlySet<string>>(lookupTypes);
+  lookupTypesRef.current = lookupTypes;
+  // Whether one is on the canvas: what the legend keys.
+  const drawsLookup = useMemo(
+    () => [...edges.values(), ...overlayEdges.values()].some((e) => lookupTypes.has(e.type)),
+    [edges, overlayEdges, lookupTypes],
+  );
   // The theme the drawing's colours are taken from (graphTokens); a switch restyles it in place.
   const isDark = useComputedColorScheme("light") === "dark";
   const isDarkRef = useRef(isDark);
@@ -479,7 +490,13 @@ export function GraphCanvas({
       container: containerRef.current,
       elements: els,
       style: buildGraphStylesheet(
-        { colorOverridesRef, sizeOverridesRef, labelPropertyRef, relLineOverridesRef },
+        {
+          colorOverridesRef,
+          sizeOverridesRef,
+          labelPropertyRef,
+          relLineOverridesRef,
+          lookupTypesRef,
+        },
         graphTokens(isDarkRef.current),
       ),
       layout: { name: "null" } as CyLayoutOptions,
@@ -639,7 +656,7 @@ export function GraphCanvas({
       const fresh = restoreDrawing(cy, held, edgeDistanceRef.current);
       laidOutRef.current = true;
       nudgeLayout(fresh, fresh.size > 0);
-    } else if (els.length > 0) runLayout();
+    } else if (els.length > 0) runLayout(undefined, true);
     return () => {
       // A drawing whose first layout never finished has nowhere to keep; one nudged since has.
       heldDrawingRef.current =
@@ -841,7 +858,13 @@ export function GraphCanvas({
     if (!cy) return;
     cy.style(
       buildGraphStylesheet(
-        { colorOverridesRef, sizeOverridesRef, labelPropertyRef, relLineOverridesRef },
+        {
+          colorOverridesRef,
+          sizeOverridesRef,
+          labelPropertyRef,
+          relLineOverridesRef,
+          lookupTypesRef,
+        },
         graphTokens(isDark),
       ),
     );
@@ -899,11 +922,11 @@ export function GraphCanvas({
     cy.batch(() => {
       cy.edges().forEach((edge) => {
         const type = edge.data("label") as string;
-        const ov = relLineOverridesRef.current[type];
-        edge.style({ width: ov?.width ?? 1.5, "line-style": ov?.style ?? "solid" });
+        const line = relLine(type, relLineOverridesRef.current, lookupTypesRef.current);
+        edge.style({ width: line.width, "line-style": line.style });
       });
     });
-  }, [relLineOverrides]);
+  }, [relLineOverrides, lookupTypes]);
 
   // An Overview pill's highlight (CanvasProps.highlight): its label's nodes, or its type's edges and
   // their ends, stand out; everything else dims. Re-applied as the drawing changes.
@@ -941,6 +964,7 @@ export function GraphCanvas({
         </div>
       </div>
       {note}
+      <EdgeKindLegend drawsLookup={drawsLookup} />
       <HullSvgOverlay
         hullCircles={hullCircles}
         clusterLevelRef={clusterLevelRef}

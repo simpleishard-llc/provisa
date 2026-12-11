@@ -31,8 +31,10 @@ import duckdb
 import pytest
 
 from provisa.transpiler.transpile import transpile
+from sqlglot import exp
 from provisa.vector.text_embedding import Companion, declare, refresh
 from provisa.vector.text_search import KEYWORD_WEIGHT, LinkRef, NotSearched, SearchColumn, search
+from provisa.pgwire.client_statement import ClientStatement
 
 NOW = "2026-12-02 12:00:00"
 
@@ -55,17 +57,17 @@ class DuckStore:
     def __init__(self) -> None:
         self.db = duckdb.connect()
 
-    def ref(self, schema_name: str, table_name: str) -> str:
-        return f'"{schema_name}"."{table_name}"'
+    def table(self, schema_name: str, table_name: str) -> exp.Table:
+        return exp.table_(table_name, db=schema_name, quoted=True)
 
-    def schema_ref(self, schema_name: str) -> str:
-        return f'"{schema_name}"'
+    def schema(self, schema_name: str) -> exp.Table:
+        return exp.Table(db=exp.to_identifier(schema_name, quoted=True))
 
-    async def run(self, pg_sql: str) -> None:
-        self.db.execute(transpile(pg_sql, "duckdb", generated=False))
+    async def run(self, statement: exp.Expr) -> None:
+        self.db.execute(transpile(statement, "duckdb", generated=False))
 
-    async def read(self, pg_sql: str) -> list[tuple]:
-        return self.db.execute(transpile(pg_sql, "duckdb", generated=False)).fetchall()
+    async def read(self, statement: exp.Expr) -> list[tuple]:
+        return self.db.execute(transpile(statement, "duckdb", generated=False)).fetchall()
 
 
 async def _stub_embed(texts: list[str]) -> list[list[float]]:
@@ -115,15 +117,19 @@ def _caller(visible: set[str], *, links: list[tuple] = ()) -> tuple[list[str], o
     return sent, read
 
 
+def _col(name: str) -> exp.Column:
+    return exp.column(name, quoted=True)
+
+
 LINK = LinkRef(
-    ref='"sales"."entity_links"',
-    source_table='"source_table"',
-    source_column='"source_column"',
-    raw_value='"raw_value"',
-    entity='"entity"',
-    hub_key='"hub_key"',
-    norm_value='"norm_value"',
-    score='"score"',
+    ref=exp.table_("entity_links", db="sales", quoted=True),
+    source_table=_col("source_table"),
+    source_column=_col("source_column"),
+    raw_value=_col("raw_value"),
+    entity=_col("entity"),
+    hub_key=_col("hub_key"),
+    norm_value=_col("norm_value"),
+    score=_col("score"),
 )
 
 
@@ -133,9 +139,9 @@ def _column(state: str = "plain", link: LinkRef | None = None) -> SearchColumn:
         domain="sales",
         table="notes",
         column="body",
-        table_ref='"sales"."notes"',
-        column_sql='"body"',
-        key_sql=('"id"',),
+        table_ref=exp.table_("notes", db="sales", quoted=True),
+        column_sql=_col("body"),
+        key_sql=(_col("id"),),
         state=state,  # type: ignore[arg-type]
         link=link,
     )
@@ -382,6 +388,46 @@ class TestCallerColumns:
         assert sent == []
 
 
+class TestWildcardSelection:
+    """REQ-2376: a search is a wildcard. Under the domain filter's selection it reaches only the
+    selected domains (and the system domains); a table named in ``tables`` is an explicit
+    reference, governed by the role alone; with no selection nothing is narrowed."""
+
+    async def test_a_selection_without_the_domain_searches_none_of_it(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"crm"})):
+            columns, skipped = await searchable(state, "analyst")
+        assert columns == [] and skipped == []
+
+    async def test_a_selection_with_the_domain_searches_it(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"sales"})):
+            columns, _ = await searchable(state, "analyst")
+        assert [c.column.table for c in columns] == ["notes"]
+
+    async def test_no_selection_searches_every_domain(self, runtime):
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        columns, _ = await searchable(state, "analyst")
+        assert [c.column.table for c in columns] == ["notes"]
+
+    async def test_a_named_table_is_searched_outside_the_selection(self, runtime):
+        from provisa.security.selected_domains import wildcards_within
+        from provisa.vector.text_runtime import searchable
+
+        state, _, _ = runtime
+        with wildcards_within(frozenset({"crm"})):
+            columns, _ = await searchable(state, "analyst", tables=frozenset({"sales.notes"}))
+        assert [c.column.table for c in columns] == ["notes"]
+
+
 # -- the built-in table function, in SQL and through the MCP tool ---------------------------------
 
 
@@ -442,7 +488,9 @@ class TestTableFunction:
 
         state, calls = command_state
         result = await maybe_invoke_registered_function(
-            "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')",
+            ClientStatement(
+                "SELECT * FROM provisa.search_text('late deliveries', 3, 'sales', 'notes,sales.memos')"
+            ),
             "analyst",
             state,
         )
@@ -476,7 +524,7 @@ class TestTableFunction:
 
         state, calls = command_state
         await maybe_invoke_registered_function(
-            "SELECT * FROM provisa.search_text('q')", "analyst", state
+            ClientStatement("SELECT * FROM provisa.search_text('q')"), "analyst", state
         )
         assert calls[0]["k"] == 10 and calls[0]["domains"] is None and calls[0]["tables"] is None
 
@@ -486,7 +534,7 @@ class TestTableFunction:
         state, calls = command_state
         assert (
             await maybe_invoke_registered_function(
-                "SELECT * FROM provisa.search_text('q')", "outsider", state
+                ClientStatement("SELECT * FROM provisa.search_text('q')"), "outsider", state
             )
             is None
         )
@@ -498,7 +546,7 @@ class TestTableFunction:
         state, calls = command_state
         assert (
             await maybe_invoke_registered_function(
-                "SELECT * FROM search_text('q')", "analyst", state
+                ClientStatement("SELECT * FROM search_text('q')"), "analyst", state
             )
             is None
         )

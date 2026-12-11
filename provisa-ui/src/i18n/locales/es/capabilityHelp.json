@@ -44,6 +44,7 @@
     "no_aggregations": "Quitar a este rol las consultas de agregación.",
     "data_residency": "Indicar dónde residen los datos de una tabla, un origen o una vista materializada, para las regiones indicadas.",
     "notHeldByParent": "Ningún padre de este rol tiene esta capacidad.",
-    "domainNotHeldByParent": "Ningún padre de este rol alcanza este dominio."
+    "domainNotHeldByParent": "Ningún padre de este rol alcanza este dominio.",
+    "metric_owner": "Poseer métricas: editarlas o retirarlas, siempre que también se tenga el permiso de edición en cada dominio que leen, y transferir la propiedad."
   }
 }

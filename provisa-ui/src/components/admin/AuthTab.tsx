@@ -10,6 +10,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { notifySuccess } from "../../lib/notifySuccess";
 import { missingRequired, secretPlaceholder } from "./secretFields";
 import { Alert, Checkbox, PasswordInput, Stack, Text, TextInput, Title } from "@mantine/core";
 import { Select } from "../Select";
@@ -27,7 +28,7 @@ export function AuthTab() {
   const [config, setConfig] = useState<Record<string, Record<string, string>>>({});
   const [common, setCommon] = useState<AuthConfigState["common"] | null>(null);
   const [saving, setSaving] = useState(false);
-  const [msg, setMsg] = useState("");
+  const [restartMsg, setRestartMsg] = useState("");
   const [error, setError] = useState("");
   const [forbidden, setForbidden] = useState(false);
 
@@ -60,7 +61,7 @@ export function AuthTab() {
   const save = async () => {
     if (!common) return;
     setSaving(true);
-    setMsg("");
+    setRestartMsg("");
     setError("");
     try {
       const providerConfig: Record<string, unknown> = {};
@@ -71,7 +72,9 @@ export function AuthTab() {
         else if (v !== "") providerConfig[f.config_key] = v;
       }
       const res = await setAuthConfig({ provider, config: providerConfig, common });
-      setMsg(res.restart_required ? t("authTab.savedRestartRequired") : t("authTab.saved"));
+      // REQ-2386: a save that needs a restart stays inline as a warning; a plain save is a toast.
+      if (res.restart_required) setRestartMsg(t("authTab.savedRestartRequired"));
+      else notifySuccess(t("authTab.saved"));
     } catch (e) {
       setError(String(e));
     } finally {
@@ -229,9 +232,9 @@ export function AuthTab() {
         saving={saving}
         saveProps={{ "data-testid": "auth-save-button", disabled: incomplete }}
       >
-        {msg && (
-          <Text c="green" size="sm">
-            {msg}
+        {restartMsg && (
+          <Text c="orange" size="sm">
+            {restartMsg}
           </Text>
         )}
         {error && (

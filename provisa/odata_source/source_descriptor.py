@@ -11,12 +11,20 @@
 """The OData code source type (REQ-2251). Its built-in code reads it (REQ-2192). A code table is a function run in its
 worker, read once per statement unless the engine attaches its built host (REQ-2100)."""
 
-# Requirements: REQ-2251
+# Requirements: REQ-2251, REQ-2267
 from __future__ import annotations
 
 from typing import Any
 
 from provisa.core.source_type_descriptor import SourceDescriptor
+
+
+def _serves_as_table(state: Any, source_id: str, table_name: str) -> bool:
+    # REQ-2267 (amended 2026-12-04, A QUERY IS NOT ATTACHED): only its code's table exports are
+    # attached live; a query it generates is read through its endpoint path.
+    from provisa.codesource.attach import builtin_serves_as_table
+
+    return builtin_serves_as_table(state, source_id, table_name)
 
 
 def _read_once(table: dict, state: Any) -> bool:
@@ -33,5 +41,6 @@ DESCRIPTORS: tuple[SourceDescriptor, ...] = (
         adapter_fetch=True,
         materialize_only=True,
         path_columns="resolved",
+        serves_as_table=_serves_as_table,
     ),
 )

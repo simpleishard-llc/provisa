@@ -173,6 +173,7 @@ def validate_rls_predicate(  # REQ-1676
     if not filter_expr or not filter_expr.strip():
         return "RLS predicate is empty"
     try:
+        # REQ-913: admin-rule -- the rule an administrator is saving, read once to judge it.
         parsed = sqlglot.parse_one(filter_expr, read="postgres")
     except SqlglotError as e:
         return f"RLS predicate does not parse: {e}"

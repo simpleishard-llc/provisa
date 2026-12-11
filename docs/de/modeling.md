@@ -17,7 +17,7 @@ Sie deklariert dann den Entity-Schlüssel als `business_key` zusammen mit den Sp
 
 Ein **Fakt** ist ein Join auf Entitätsschlüssel, reduziert auf eine deklarierte Granularität, mit aggregierten Kennzahlen. Provisa schreibt eine Aggregat-MV-Abfrage (`GROUP BY` Granularität + FK-Spalten) und registriert für jede deklarierte Dimensionsverknüpfung eine Beziehung. Ein Fakt ohne Kennzahlen ist eine reine Schlüsselmenge, das Link-Muster von Data Vault.
 
-Beide Konstrukte sind IR. Die erzeugten Definitionen wechseln ohne Neumodellierung zwischen Engines: materialisiert in Oracle oder Databricks oder virtuell über einer MPP-Engine.
+Beide Konstrukte sind IR. Die erzeugten Definitionen wechseln ohne Neumodellierung zwischen Engines, ob materialisiert in Oracle oder Databricks oder virtuell über einer MPP-Engine.
 
 ## History-Modi {: #history-modes }
 
@@ -45,8 +45,8 @@ Die Standardaggregation ist `sum`.
 
 ### Die Quelltabellen {: #the-source-tables }
 
-- `raw.customers` — id, name, region, tier, effective_date, updated_at
-- `raw.orders` — order_id, customer_id, amount, quantity
+- `raw.customers`: id, name, region, tier, effective_date, updated_at
+- `raw.orders`: order_id, customer_id, amount, quantity
 
 ### Die Entity Customer registrieren {: #register-the-customer-entity }
 
@@ -147,9 +147,18 @@ many-to-one).
 ## Das Model-Formular (Admin UI) {: #the-model-form-admin-ui }
 
 Die Schaltfläche **+ Model** erscheint auf der Seite **Tables** (Tooltip: "Model an entity or
-fact (star schema / Data Vault)").
+fact (star schema / Data Vault)"). Ein Klick darauf öffnet das Entity/Fact-Formular. Der Pfeil daneben öffnet ein Menü
+mit drei Möglichkeiten:
 
-Ein Segmented Control oben im Dialog wechselt zwischen **Entity (dimension)** und **Fact**.
+| Menüeintrag | Öffnet |
+| --- | --- |
+| **Entity/Fact** | Das Entity/Fact-Formular, wie ein Klick auf **+ Model** |
+| **Star Schema** | Den [Star-Schema-Assistenten](#the-modeling-wizards) |
+| **Data Vault** | Den [Data-Vault-Assistenten](#the-modeling-wizards) |
+
+Jeder öffnet sich im Detailbereich neben der Tabellenliste.
+
+Ein Segmented Control oben im Entity/Fact-Formular wechselt zwischen **Entity (dimension)** und **Fact**.
 
 ### Entity-Felder {: #entity-fields }
 
@@ -177,6 +186,77 @@ Ein Segmented Control oben im Dialog wechselt zwischen **Entity (dimension)** un
 
 Wird `agg` in einem Measure weggelassen (`amount` statt `amount:sum`), gilt standardmäßig
 `sum`.
+
+## Die Modellierungsassistenten {: #the-modeling-wizards }
+
+Wenn Sie in Star Schemas oder Data Vault denken, müssen Sie Ihren Entwurf nicht selbst in Entities
+und Facts übersetzen. Die Einträge **Star Schema** und **Data Vault** im Menü **+ Model** öffnen je einen
+Assistenten, der seine Fragen in den Begriffen dieser Methode stellt. Danach legt er die Entities, Facts und
+Beziehungen an, die die Antworten verlangen. Die Assistenten legen Tabellen über dieselbe Absenkung auf `registerEntity`
+und `registerFact` an wie das Formular, sodass sie gewöhnliche Entities und Facts erzeugen.
+
+Ein unvollständiger Schritt sagt, was ihm noch fehlt. Wählen Sie die Domain im ersten Schritt.
+Jede Tabelle, die der Assistent anlegt, wird darin registriert.
+
+### Star-Schema-Assistent {: #star-schema-wizard }
+
+| Schritt | Was er fragt |
+| --- | --- |
+| Geschäftsprozess | Den Prozess, den der Fact aufzeichnet (er benennt die Fact-Tabelle), die registrierte Tabelle, in der seine Ereignisse erfasst werden, und den Fact-Typ: Transaktion, periodischer Snapshot oder akkumulierender Snapshot |
+| Grain | Wofür eine Zeile des Facts steht, in Worten und als die Spalte(n), die sie kennzeichnen |
+| Dimensionen | Für jede Dimension: ihr Name, die Fact-Spalte, die auf sie zeigt, und entweder eine bestehende Dimension zum Teilen (eine konforme Dimension) oder eine eigene Tabelle mit Schlüssel und Attributen. Wie sie mit Änderungen umgeht: Typ 1 (überschreiben), Typ 2 (jede Version behalten) oder Snapshot. Typ 2 und Snapshot brauchen eine Gültigkeitszeit- und eine Erfassungszeitspalte |
+| Measures | Die numerischen Spalten, jede mit ihrer Aggregation und ob sie additiv, semi-additiv oder nicht additiv ist |
+
+Jede neue Dimension wird zu einer Entity, die auf ihrem Geschäftsschlüssel verschlüsselt ist, mit `scd2`- oder `snapshot`-History
+für Typ 2 oder Snapshot. Der Fact wird zu einem Fact im deklarierten Grain, mit einem Dimensionsverweis
+auf jede Dimension.
+
+### Data-Vault-Assistent {: #data-vault-wizard }
+
+| Schritt | Was er fragt |
+| --- | --- |
+| Hubs und Geschäftsschlüssel | Für jedes zentrale Geschäftskonzept: sein Name, die Datensatzquelle, aus der es geladen wird, sein Geschäftsschlüssel und optional eine Same-as-Tabelle, die einen Master-Schlüssel mit einem Duplikat paart |
+| Links | Für jede Arbeitseinheit: die Link-Tabelle, die zwei oder mehr Hubs, die sie verbindet, mit der Schlüsselspalte jedes Hubs, und ob die Beziehung enden kann |
+| Satellites | Für jeden Satellite: der Hub oder Link, den er beschreibt, seine Tabelle, die Spalte(n) mit dem Schlüssel dieses Hubs oder Links, seine Attribute, warum sie gruppiert sind (Quelle, Änderungsrate oder Sensibilität), und optional ein Multi-Active-Schlüssel. Die History-Tiefe (jede Version oder nur aktuelle Werte) gilt für alle Satellites |
+| Business Vault | Optionale Regeln, die Werte aus dem Raw Vault ableiten, etwa `lifetime value = sum of order totals` |
+
+Wozu jede Antwort wird:
+
+| Data-Vault-Artefakt | Angelegt als |
+| --- | --- |
+| Hub | Eine Entity, verschlüsselt auf dem Geschäftsschlüssel, ohne History |
+| Same-as-Link | Ein Fact ohne Measures, der den Hub mit sich selbst verbindet |
+| Link | Ein Fact ohne Measures, dessen Grain die beteiligten Schlüssel sind, verbunden mit jedem Hub |
+| Effectivity Satellite (ein Link, der enden kann) | Eine Entity, verschlüsselt auf den Schlüsseln des Links, mit Gültigkeits- und Erfassungszeit, verbunden mit ihrem Link |
+| Satellite | Eine Entity, verschlüsselt auf dem Geschäftsschlüssel ihres Hubs (plus ihrem Multi-Active-Schlüssel, falls vorhanden), verbunden mit ihrem Hub |
+| Link Satellite | Eine Entity, verschlüsselt auf den Schlüsseln des Links, verbunden mit ihrem Link |
+| Business-Vault-Regel | Nicht angelegt. Sie wird in die Beschreibung der Tabelle geschrieben, aus der sie ableitet, damit Sie sie als Sicht bauen |
+
+Jeder Satellite und Effectivity Satellite ist many-to-one mit seinem Hub oder Link verbunden, sodass eine Abfrage
+von einem Hub zu seiner beschreibenden History gehen kann. Ist **Every version** gewählt, behalten Satellites `scd2`-History
+und brauchen Gültigkeitszeit- und Erfassungszeitspalten.
+
+### Prüfen und anlegen {: #review-and-create }
+
+Bevor irgendetwas angelegt wird, zeigt der letzte Schritt, wozu jede Antwort in Provisa wird. Jede Tabelle ist
+als Entity oder Fact aufgeführt, mit Schlüssel oder Grain, History, Measures, Beziehungen und einer Entwurfsbeschreibung.
+Ihr Name ist mit der Konvention der Methode vorbelegt, und Sie können ihn dort bearbeiten.
+
+| Methode | Präfixe |
+| --- | --- |
+| Star Schema | `dim_`, `fact_` |
+| Data Vault | `hub_`, `lnk_`, `sat_` |
+
+Zum Beispiel wird ein Hub für das Konzept „Customer“ als `hub_customer` vorgeschlagen und ein Effectivity
+Satellite eines Links „places order“ als `sat_places_order_effectivity`. Entfernen Sie das Präfix, wenn die
+Personen, die die Tabellen abfragen, es nicht sehen sollen.
+
+**Create** registriert zuerst die Entities, dann die Facts, dann die Beziehungen. Die erste Ablehnung
+hält es an. Bereits angelegte Tabellen bleiben angelegt, und das Ergebnis führt jede Tabelle als angelegt, abgelehnt
+(mit Begründung) oder nicht angelegt auf.
+
+Der Assistent legt nur an. Er bearbeitet oder erzeugt nie neu, was er angelegt hat. Ändern Sie diese Tabellen unter
+**Registered Tables** oder im Entity/Fact-Formular, und überarbeiten Sie dort ihre Entwurfsbeschreibungen.
 
 ## Die GraphQL API {: #the-graphql-api }
 
@@ -244,12 +324,14 @@ Bei Erfolg liefert `registerFact` eine Meldung der Form:
 Kein Muster erfordert separates Tooling. Dieselben zwei Primitive setzen sich zu beiden
 zusammen.
 
+Die [Modellierungsassistenten](#the-modeling-wizards) bauen beide aus Fragen in den eigenen Begriffen der Methode. Die Durchläufe unten zeigen die darunterliegenden Primitive, von Hand geschrieben.
+
 ### Kimball Star Schema
 
 Dieser Durchlauf baut einen Stern mit drei Dimensionen. Zwei Quelltabellen sind neu:
 
-- `raw.products` — `product_id`, `name`, `category`, `list_price`
-- `raw.date_spine` — `date_key`, `year`, `quarter`, `month`
+- `raw.products`: `product_id`, `name`, `category`, `list_price`
+- `raw.date_spine`: `date_key`, `year`, `quarter`, `month`
 
 `raw.orders` erhält hier zusätzlich die Spalten `product_id` und `order_date`.
 
@@ -270,7 +352,7 @@ Die Granularität ist die feinste Detailebene, die der Fakt beantwortet. `order_
 
 #### Die Dimensionen registrieren {: #register-the-dimensions }
 
-**Customer** (SCD Type 2 — Tier-Änderungen müssen erhalten bleiben):
+**Customer** (SCD Type 2, denn Tier-Änderungen müssen erhalten bleiben):
 
 ```graphql
 mutation {
@@ -294,7 +376,7 @@ SELECT "id", "name", "region", "tier", "effective_date", "updated_at" FROM "raw"
 -- bitemporal MV: business_key ["id"], valid_time effective_date, recorded_time updated_at
 ```
 
-**Product** (SCD Type 1 — aktueller Katalog, keine Versions-History erforderlich):
+**Product** (SCD Type 1, denn nur der aktuelle Katalog wird gebraucht):
 
 ```graphql
 mutation {
@@ -309,14 +391,13 @@ mutation {
 }
 ```
 
-Generiert eine gewöhnliche MV, die bei jeder Aktualisierung neu aufgebaut wird
-:
+Generiert eine gewöhnliche MV, die bei jeder Aktualisierung neu aufgebaut wird:
 
 ```sql
 SELECT "product_id", "name", "category", "list_price" FROM "raw"."products"
 ```
 
-**DateDim** (keine History — ein Datum ist unveränderlich):
+**DateDim** (keine History, denn ein Datum ist unveränderlich):
 
 ```graphql
 mutation {
@@ -339,7 +420,7 @@ SELECT "date_key", "year", "quarter", "month" FROM "raw"."date_spine"
 
 #### Den Fact Sales über drei Dimensionen registrieren {: #register-the-sales-fact-across-three-dimensions }
 
-Granularität: `order_id`. Drei Dimensionsverweise mit je einer FK-Spalte. Beide Kennzahlen sind additive Summen.
+Die Granularität ist `order_id`, mit drei Dimensionsverweisen von je einer FK-Spalte. Beide Kennzahlen sind additive Summen.
 
 ```graphql
 mutation {
@@ -362,8 +443,7 @@ mutation {
 ```
 
 Provisa berechnet `group_cols = dedup([grain] + [dim FKs])`
-= `["order_id", "customer_id", "product_id", "order_date"]` und generiert
-:
+= `["order_id", "customer_id", "product_id", "order_date"]` und generiert:
 
 ```sql
 SELECT "order_id", "customer_id", "product_id", "order_date",
@@ -415,8 +495,8 @@ Dieselben Primitive lassen sich direkt auf das Data-Vault-Vokabular abbilden:
 
 | DV-Artefakt | Primitiv | History |
 | --- | --- | --- |
-| Hub | `entity` | `none` — nur Entity-Schlüssel |
-| Satellite | `entity` | `scd2` oder `snapshot` — Attribut-History neben dem Hub-Schlüssel |
+| Hub | `entity` | `none` (nur Entity-Schlüssel) |
+| Satellite | `entity` | `scd2` oder `snapshot` (Attribut-History neben dem Hub-Schlüssel) |
 | Link | `fact` ohne Measures | — |
 | Bridge / aggregierter Link | `fact` mit Measures | — |
 
@@ -523,8 +603,7 @@ SELECT "order_id", "customer_id" FROM "raw"."orders"
 ```
 
 Zwei Beziehungen werden registriert: `OrderCustomerLink.customer_id → CustomerHub` und
-`OrderCustomerLink.order_id → OrderHub`, beide many-to-one
-.
+`OrderCustomerLink.order_id → OrderHub`, beide many-to-one.
 
 #### Bridge / aggregierter Link {: #bridge-aggregate-link }
 
@@ -563,7 +642,7 @@ Hub/Satellite-Aufteilung bleiben Entscheidungen des Modellierers. Provisa führt
 
 ## Metriken {: #metrics }
 
-Eine **Metrik** ist eine benannte, gesteuerte Aggregatdefinition ohne eigene Granularität. Die Granularität, also die Dimensionen, nach denen das Aggregat aufgeschlüsselt wird, legt der Aufrufer zur Abfragezeit fest und nicht bei der Definition. Das unterscheidet eine Metrik von einer Sicht: Eine Sicht legt die Granularität beim Erstellen fest, eine Metrik bleibt offen, bis sie abgefragt wird.
+Eine **Metrik** ist eine benannte, gesteuerte Aggregatdefinition ohne eigene Granularität. Die Granularität, also die Dimensionen, nach denen das Aggregat aufgeschlüsselt wird, legt der Aufrufer zur Abfragezeit fest und nicht bei der Definition. Das unterscheidet eine Metrik von einer Sicht. Eine Sicht legt die Granularität beim Erstellen fest, eine Metrik bleibt offen, bis sie abgefragt wird.
 
 ### Das Metric-Objekt {: #the-metric-object }
 
@@ -573,7 +652,7 @@ Eine **Metrik** ist eine benannte, gesteuerte Aggregatdefinition ohne eigene Gra
 | `expression` | ja | Aggregierendes ANSI-SQL; muss mindestens eine Aggregatfunktion enthalten |
 | `datatype` | nein | Hinweis auf den Ergebnistyp, z. B. `number`, `integer` |
 | `description` | nein | Menschenlesbare Geschäftsdefinition |
-| `ai_context` | nein | Text für KI-Konsumenten — projiziert auf MCP-Tools, pg_description, GraphQL-Dokumentation und Ossie-Export |
+| `ai_context` | nein | Text für KI-Konsumenten; projiziert auf MCP-Tools, pg_description, GraphQL-Dokumentation und Ossie-Export |
 | `visible_to` | nein | Rollenliste; Standard ist `["*"]` (alle Rollen) |
 | `from_fact` | — | Wird automatisch gesetzt, wenn die Metrik aus einem Fact-Measure generiert wurde |
 
@@ -685,6 +764,6 @@ Measure-Spalte und eine Aggregatfunktion (`SUM`, `AVG`, `COUNT`, `MIN`, `MAX`). 
 wird automatisch abgeleitet: `COUNT → bigint`, `AVG → numeric`, `SUM/MIN/MAX → the measure column's type`
 (der Typ der Measure-Spalte). Das Ausdrucks-Textfeld bleibt das Hintertürchen für beliebige Ausdrücke.
 
-## Der Nutzen der IR {: #the-ir-payoff }
+## Wechsel zwischen Engines {: #moving-between-engines }
 
 Jeder Registrierungsaufruf geht denselben Weg wie eine von Hand geschriebene MV. Die Spezifikation von Entity und Fact ist eine Zwischendarstellung; sie ist weder Vorlage noch Makro. Das Ziel-Warehouse ist eine Eigenschaft des Deployments, und das Modell nennt es nicht. Wechseln Sie die Ziel-Engine, und dieselben Deklarationen `entity` / `fact` materialisieren dort, weil das erzeugte SQL und die bitemporale History von Grund auf engine-neutral sind.

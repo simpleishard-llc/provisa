@@ -22,7 +22,7 @@ Eine Wrapper-Datei, die nur `includes:` enthält, ist gültig. `load_control_pla
 - Ein skalarer oder Mapping-Schlüssel, den die einbindende Datei nicht setzt, wird aus dem Fragment übernommen.
 - Ein Schlüssel, den beide Dateien auf unterschiedliche Werte setzen, ist ein Konflikt; das Laden schlägt fehl und nennt den Schlüssel.
 - Identische Werte in beiden Dateien sind kein Konflikt.
-- Includes können verschachtelt werden. Eine Datei, die sich selbst einbindet — direkt oder über ein anderes Fragment — wird abgelehnt.
+- Includes können verschachtelt werden. Eine Datei, die sich selbst einbindet, direkt oder über ein anderes Fragment, wird abgelehnt.
 - `includes` wird beim Laden konsumiert und erscheint nie in der validierten Konfiguration.
 
 ## Quellen {: #sources }
@@ -49,16 +49,16 @@ Alle Quellen teilen sich einen gemeinsamen Feldsatz.
 | `id` | erforderlich | Alphanumerisch, Bindestriche, Unterstriche |
 | `type` | erforderlich | Siehe Tabelle unten |
 | `host` | `""` | Hostname oder IP |
-| `port` | `0` | `0` bedeutet, dass jeder Connector seinen eigenen Standard liefert — es gibt keine zentrale Standard-Port-Zuordnung |
+| `port` | `0` | `0` bedeutet, dass jeder Connector seinen eigenen Standard liefert; es gibt keine zentrale Standard-Port-Zuordnung |
 | `database` | `""` | |
 | `username` | `""` | |
-| `password` | `""` | Unterstützt `${env:VAR}`- und `${secret:NAME}`-Zugangsdatenreferenzen — siehe [Secrets](secrets.md) |
+| `password` | `""` | Unterstützt `${env:VAR}`- und `${secret:NAME}`-Zugangsdatenreferenzen; siehe [Secrets](secrets.md) |
 | `path` | `null` | Dateipfad oder URI für dateibasierte Quellen |
 | `base_url` | `null` | Basis-URL für API-Quellen |
 | `pool_min` / `pool_max` | `1` / `5` | Grenzen des Connection-Pools |
 | `cache_enabled` | `true` | Caching für alle Tabellen dieser Quelle umschalten |
 | `cache_ttl` | `null` | Sekunden; `null` erbt den globalen Standard; `-1` läuft nie ab |
-| `federation_hints` | `{}` | Pro-Connector erweiterte Parameter (dict[str,str]); siehe Typreferenz unten. |
+| `federation_hints` | `{}` | Pro-Connector erweiterte Parameter (dict[str,str]); siehe Typreferenz unten. Enthält auch die Engine-Hinweise `join`, `reorder` und `broadcast_size`, die einzigen Schlüssel, die an die Sitzung der Engine gesendet werden. Jeder andere Schlüssel ist eine Einstellung für den Treiber oder Connector der Quelle, sodass eine rohe Sitzungseigenschaft der Engine hier keine Wirkung hat. |
 | `mapping` | `{}` | Mapping-DSL für redis, elasticsearch, prometheus. |
 | `allowed_domains` | `[]` | Beschränkt diese Quelle auf bestimmte Domänen-IDs; leer = uneingeschränkt |
 | `description` | `""` | |
@@ -170,7 +170,7 @@ Die Schemas `ref` und `geo` sind als Verknüpfungsschemas immer dabei. Sie lasse
 
 #### Kafka
 
-Die `kafka`-Zeile in `sources:` registriert die Quelle nur. Das `details()` ihres Connectors liefert `{}`; die eigentliche Konfiguration steht im Block `kafka_sources[]` auf oberster Ebene. Kafka ist immer eine VIRTUAL_SOURCE: Es läuft über die Engine und hat keinen direkten Pool.
+Die Zeile `kafka` unter `sources:` registriert nur die Quelle. Das `details()` ihres Connectors liefert `{}`; die eigentliche Konfiguration liegt im Top-Level-Block `kafka_sources[]`. Kafka ist immer eine VIRTUAL_SOURCE, daher läuft es über die Engine und hat keinen direkten Pool.
 
 ```yaml
 kafka_sources:
@@ -210,9 +210,9 @@ kafka_sources:
             type: timestamp
 ```
 
-**Zeitfenster** — `default_window` begrenzt jede Abfrage auf einen kürzlichen Zeitraum und verhindert unbegrenzte Lesevorgänge aus hochvolumigen Topics. Format: `1h`, `30m`, `7d`, `60s`. Standard ist `1h`. Automatisch injiziert als `WHERE _timestamp >= CURRENT_TIMESTAMP - INTERVAL '1' HOUR`. Clients können dies mit ihrem eigenen `_timestamp`-Filter im GraphQL-`where`-Argument überschreiben.
+**Zeitfenster.** `default_window` begrenzt jede Abfrage auf einen kürzlichen Zeitraum und verhindert unbegrenzte Lesevorgänge aus hochvolumigen Topics. Format: `1h`, `30m`, `7d`, `60s`. Standard ist `1h`. Automatisch injiziert als `WHERE _timestamp >= CURRENT_TIMESTAMP - INTERVAL '1' HOUR`. Clients können dies mit ihrem eigenen `_timestamp`-Filter im GraphQL-`where`-Argument überschreiben.
 
-**Discriminator** — Mehrere Topic-Konfigurationen können auf dasselbe physische Kafka-Topic mit unterschiedlichen `discriminator`-Werten zeigen und erzeugen so separate GraphQL-Typen. Der Discriminator wird automatisch als WHERE-Klausel injiziert.
+**Discriminator.** Mehrere Topic-Konfigurationen können auf dasselbe physische Kafka-Topic mit unterschiedlichen `discriminator`-Werten zeigen und erzeugen so separate GraphQL-Typen. Der Discriminator wird automatisch als WHERE-Klausel injiziert.
 
 **Schema Source**
 
@@ -281,7 +281,7 @@ sources:
 
 #### ClickHouse
 
-`secure` in `federation_hints` aktiviert TLS auf der HTTP-Schnittstelle. Der Port ist standardmäßig `8123` (unverschlüsselt) oder `8443` (wenn `secure: "true"`). `schema` in `federation_hints` überschreibt das Remote-Schema.
+`secure` in `federation_hints` aktiviert TLS auf der HTTP-Schnittstelle. Der Port ist standardmäßig `8123` (unverschlüsselt) oder `8443` (wenn `secure: "true"`). `schema` in `federation_hints` überschreibt das Remote-Schema. Auf der Engine `pg` werden ClickHouse-Quellen live über das FDW `pg_clickhouse` angebunden; die Anbindung verwendet den deklarierten Port der Quelle als Port der HTTP-Schnittstelle (standardmäßig 8123, 8443 bei gesetztem `secure`).
 
 ```yaml
 sources:
@@ -452,7 +452,7 @@ sources:
 
 #### API-/Remote-Quellen {: #api-remote-sources }
 
-**openapi** — setzen Sie `base_url` auf die OpenAPI-Basis-URL. Die Schemaerkennung liest die OpenAPI-Spezifikation beim Start.
+**openapi.** Setzen Sie `base_url` auf die OpenAPI-Basis-URL. Die Schemaerkennung liest die OpenAPI-Spezifikation beim Start.
 
 ```yaml
 sources:
@@ -461,7 +461,7 @@ sources:
     base_url: https://api.payments.example.com/v1
 ```
 
-**graphql_remote** — setzen Sie `base_url`. Optionale `mapping`-Schlüssel: `headers` (Dict statischer Header), `forward_client_headers` (bool), `timeout_seconds` (int).
+**graphql_remote.** Setzen Sie `base_url`. Optionale `mapping`-Schlüssel: `headers` (Dict statischer Header), `forward_client_headers` (bool), `timeout_seconds` (int).
 
 ```yaml
 sources:
@@ -475,7 +475,7 @@ sources:
       timeout_seconds: 30
 ```
 
-**airport** — `base_url` ist der Arrow-Flight-Server-Standort. DuckDB-Airport-Extension.
+**airport.** `base_url` ist der Standort des Arrow-Flight-Servers, gelesen über die DuckDB-Airport-Extension.
 
 ```yaml
 sources:
@@ -484,7 +484,7 @@ sources:
     base_url: grpc://flight.internal:8815
 ```
 
-**websocket / rss** — verwenden Sie `host`, `port`, `path` und `federation_hints`.
+**websocket / rss.** Verwenden Sie `host`, `port`, `path` und `federation_hints`.
 
 ```yaml
 sources:
@@ -560,7 +560,7 @@ sources:
 
 Jede Ergebnistabelle trägt `dq_contract`, das Soda-Vertrags-YAML oder das Great-Expectations-Suite-JSON Wort für Wort. Spalten, Watermark und Promotions werden daraus abgeleitet; wie, steht unter [Data Quality Checkers](sources.md#data-quality-checkers).
 
-**Auswahl bei der Installation.** Der Checker wird nicht eingebunden: Der Scan läuft in einem Kind-Interpreter, und die Bibliothek wird nur installiert, wenn ein Betreiber sie nennt. Jeder Installationsweg (`install.sh`, `packaging/linux/first-launch.sh` und der macOS-Assistent über `PROVISA_DQ_CHECKER`) schreibt die Wahl nach `~/.provisa/config.yaml`:
+**Auswahl bei der Installation.** Der Checker wird nicht eingebunden. Der Scan läuft in einem Kind-Interpreter, und die Bibliothek wird nur installiert, wenn ein Betreiber sie nennt. Jeder Installationsweg (`install.sh`, `packaging/linux/first-launch.sh` und der macOS-Assistent über `PROVISA_DQ_CHECKER`) schreibt die Wahl nach `~/.provisa/config.yaml`:
 
 ```yaml
 dq_checker: none        # none | soda | gx
@@ -578,7 +578,7 @@ Die Installation des Demo-Datasets hebt `none` auf `gx` an und meldet dies, da d
 
 Wer die Demo über pip statt über ein Installationsprogramm erreicht, überspringt diesen Assistentenschritt, deshalb bringt das Extra `demo` denselben Checker mit: `provisa run --demo` braucht `pip install 'provisa[embedded,demo]'`, damit sein Scan läuft. Ohne es meldet der Scan `data-quality checker 'great_expectations' is not installed` und nennt den Installationsbefehl.
 
-Jeder andere Wert hält den Starter an, sodass er nie ohne den Checker startet, den der Betreiber verlangt hat. Das Extra `soda` zieht `soda-postgres` nach, `gx` zieht `great-expectations[postgresql]` nach. Soda Core steht unter der Elastic License 2.0: `config/capabilities.yaml` markiert die Option mit `cloud_eligible: false`, und das gehostete Plane lehnt sie ab.
+Jeder andere Wert hält den Starter an, sodass er nie ohne den Checker startet, den der Betreiber verlangt hat. Das Extra `soda` zieht `soda-postgres` nach, `gx` zieht `great-expectations[postgresql]` nach. Soda Core steht unter der Elastic License 2.0, daher markiert `config/capabilities.yaml` die Option mit `cloud_eligible: false`, und das gehostete Plane lehnt sie ab.
 
 ## Domänen {: #domains }
 
@@ -634,6 +634,10 @@ tables:
     naming_convention: snake  # overrides source for this table
 ```
 
+### Überschreibung pro Org {: #per-org-override }
+
+Der `naming`-Block oben legt Standardwerte für das gesamte Deployment fest. Jede Organisation kann `convention`, `domain_prefix` und `rules` einzeln unter Admin > Einstellungen überschreiben. Der Wert der Org legt sich über den Deployment-Standard: Setzen Sie `convention` für eine Org, und alle anderen Orgs erben den Deployment-Wert unverändert.
+
 ### Domänen-Präfix {: #domain-prefix }
 
 Wenn `domain_prefix: true`, werden alle GraphQL-Feld- und Typnamen mit der Domänen-ID unter Verwendung eines doppelten Unterstrichs als Trenner präfixiert:
@@ -645,9 +649,30 @@ Wenn `domain_prefix: true`, werden alle GraphQL-Feld- und Typnamen mit der Domä
 
 Dies verhindert Namenskollisionen, wenn unterschiedliche Domänen Tabellen mit demselben Namen haben, und macht Abfragen selbstdokumentierend.
 
+### Flexion {: #inflection }
+
+Singular- und Pluralformen in der gesamten Namensautorität (Beziehungsfelder, Aliasse, Glossarbegriffe) stammen aus einem Nachschlagen in einem englischen Wörterbuch. Ein Wort, das das Wörterbuch kennt, erhält seine Wörterbuchform (`person` zu `people`, `loss` zu `losses`). Ein Wort, das nicht im Wörterbuch steht, erhält eine regelbasierte Form.
+
+Wo ein Substantiv mehr als einen anerkannten Plural hat, gewinnt der regelmäßig gebildete (`schema` zu `schemas`, `index` zu `indexes`, `maximum` zu `maximums`). Die Worthäufigkeit entscheidet nur zwischen unregelmäßigen Formen, wenn keine regelmäßige Form anerkannt ist. Wo der Nullplural und ein regelmäßiger Plural beide anerkannt sind, gewinnt der Nullplural (`fish` bleibt `fish`, `salmon` bleibt `salmon`).
+
+Das Wörterbuch ist ein allgemeines englisches Wörterbuch der Substantivformen, das Provisa unter einer kompatiblen Lizenz mitliefert. Fachlexika werden nicht herangezogen.
+
 ### Namensregeln {: #naming-rules }
 
 Regex-Regeln, die auf Tabellennamen angewendet werden, wenn GraphQL-Feldnamen generiert werden. Angewendet der Reihe nach vor der Eindeutigkeitsauflösung.
+
+### Namenstabelle {: #names-table }
+
+Nach jedem Modell-Build materialisiert Provisa eine Meta-Tabelle `model_names`: den clientseitigen Namen jedes Modellobjekts auf jeder Oberfläche (SQL, GraphQL, Cypher, Proto und PostgreSQL-Constraint-Namen) zusammen mit allen Namensproblemen, die die Konvention hervorgebracht hat (Kollisionen, reservierte Wörter, Kürzungen). Fragen Sie sie wie jede andere Meta-Tabelle ab:
+
+```sql
+SELECT object_kind, object_id, surface, name, problem
+FROM model_names
+WHERE problem IS NOT NULL
+ORDER BY object_kind, object_id;
+```
+
+Die Tabelle deckt nur den letzten Build ab. Nutzen Sie sie, um die Namen vor dem Schneiden eines Releases zu prüfen oder um zu bestätigen, dass eine Änderung der Konvention die erwartete Wirkung hatte.
 
 ## Tabellen {: #tables }
 
@@ -666,24 +691,21 @@ tables:
         visible_to: [admin, analyst]
         masks:                    # first entry the reader holds applies
           - to: [admin]           # admin sees raw
-          - to: ["*"]             # everyone else sees it masked
-            mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}
+          - mask: {type: regex, pattern: "^(.{2}).*(@.*)$", replace: "$1***$2"}  # every other reader sees it masked
         alias: email_address      # optional: override GraphQL field name
         description: "Primary email address"  # optional: appears in SDL
       - name: amount
         visible_to: [admin]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: constant, value: 0}
+          - mask: {type: constant, value: 0}
       - name: created_by
         visible_to: [admin, analyst]
       - name: created_at
         visible_to: [admin, analyst]
         masks:
           - to: [admin]
-          - to: ["*"]
-            mask: {type: truncate, precision: month}
+          - mask: {type: truncate, precision: month}
     write_grants:                 # who may write this table, per role and operation
       - role: admin
         operation: insert
@@ -699,7 +721,13 @@ tables:
         check: "TRUE"
 ```
 
-Eine Tabelle trägt standardmäßig keine Schreibberechtigung, daher kann keine Rolle in sie schreiben. Eine Schreibberechtigung gibt einer Rolle eine Operation (`insert`, `update` oder `delete`) auf der Tabelle. Eine Tabelle enthält höchstens eine Berechtigung je Rolle und Operation.
+### Spaltenbeschränkungen {: #column-restrictions }
+
+`visible_to` einer Spalte ist eine Allow-Liste: Die darin genannten Rollen lesen die Spalte, ebenso jede Rolle, die auf einer von ihnen aufbaut. Eine leere Liste lässt keine Rolle zu. Eine Spalte, die ohne Liste registriert wird, beginnt mit der Rolle, die sie registriert, und den Standard-Leserollen Ihrer Organisation.
+
+Die Standard-Leserollen sind eine Einstellung der Organisation. Viewer ist der Standard, daher liest jede auf Viewer aufbauende Rolle eine neue Spalte, bis Sie Viewer aus ihrer Liste nehmen. Um die Einstellung zu ändern, öffnen Sie **Admin → Domains → Settings → Default read roles** und wählen Rollen Ihrer Organisation; eine Rolle, die nicht existiert, wird unter Nennung ihres Namens abgelehnt. Die Einstellung gilt für Spalten, die nach dem Speichern registriert werden. Bereits registrierte Spalten behalten ihre Listen.
+
+Schreiblisten beginnen leer. Eine Tabelle trägt standardmäßig keine Schreibeinschränkung, daher kann keine Rolle in sie schreiben. Eine Freigabe gibt einer Rolle eine Operation (`insert`, `update` oder `delete`) auf der Tabelle. Eine Tabelle enthält höchstens eine Freigabe je Rolle und Operation.
 
 | Feld der Berechtigung | Bedeutung |
 | ----------- | ------- |
@@ -708,7 +736,7 @@ Eine Tabelle trägt standardmäßig keine Schreibberechtigung, daher kann keine 
 | `check` | Was jede von einem `INSERT` geschriebene oder von einem `UPDATE` hinterlassene Zeile erfüllen muss: ein SQL-Prädikat. Eine `delete`-Berechtigung hat keines. |
 | `presets` | Spalten, die die Berechtigung selbst setzt. Die Anweisung darf sie nicht liefern, daher steht eine Preset-Spalte nicht zusätzlich in `columns`. |
 
-Lassen Sie `rows` oder `check` weg, übernimmt die Berechtigung den Lese-Zeilenfilter der Rolle auf der Tabelle: Eine Rolle schreibt die Zeilen, die sie liest, sofern die Berechtigung nichts anderes festlegt. `"TRUE"` steht für jede Zeile. Die älteren Schlüssel `writable_by` an der Spalte und `column_presets` an der Tabelle werden namentlich abgelehnt; die Konfiguration lässt sich erst laden, wenn sie durch `write_grants` ersetzt sind.
+Lassen Sie `rows` oder `check` weg, übernimmt die Freigabe den Lese-Zeilenfilter der Rolle auf der Tabelle, sodass eine Rolle die Zeilen schreibt, die sie liest, sofern die Freigabe nichts anderes festlegt. `"TRUE"` steht für jede Zeile. Die älteren Schlüssel `writable_by` an der Spalte und `column_presets` an der Tabelle werden namentlich abgelehnt; die Konfiguration lässt sich erst laden, wenn sie durch `write_grants` ersetzt sind.
 
 Jeder Schreibvorgang auf jeder Oberfläche wird in dieser Reihenfolge zugelassen: Die Rolle besitzt das Recht `write`; die Rolle besitzt eine Berechtigung für die Operation auf der Tabelle; jede Spalte, die die Anweisung schreibt, steht in der Berechtigung; die Presets der Berechtigung werden der Anweisung hinzugefügt; das Prädikat `rows` wird per AND in das `WHERE` eines `UPDATE` oder `DELETE` aufgenommen; und `check` wird auf die neuen Zeilen ausgewertet, bevor etwas an die Quelle gesendet wird. Eine Anweisung, die `check` nicht entscheiden kann, wird abgelehnt. Die Spalten der Berechtigung bestimmen auch, welche Mutationsfelder GraphQL einer Rolle anbietet: ein Feld je Operation, für die sie eine Berechtigung besitzt, mit genau diesen Spalten.
 
@@ -751,7 +779,7 @@ columns:
 
 Das Pfadformat ist `source_column.key1.key2...`. Der Compiler generiert `json_extract_scalar(source_column, '$.key1.key2')` im SQL.
 
-**Routing-Auswirkung:** Pfad-Spalten verwenden PostgreSQL-JSON-Operatoren (`->>`), die vom direkten PG-Routing nativ unterstützt werden. Für Nicht-PostgreSQL-Quellen (MySQL, SQL Server usw.) werden Abfragen mit Pfad-Spalten automatisch über die Föderations-Engine geroutet. Mutationen sind davon nicht betroffen, da Pfad-Spalten schreibgeschützte berechnete Felder sind.
+**Routing-Auswirkung.** Pfad-Spalten verwenden PostgreSQL-JSON-Operatoren (`->>`), die vom direkten PG-Routing nativ unterstützt werden. Für Nicht-PostgreSQL-Quellen (MySQL, SQL Server usw.) werden Abfragen mit Pfad-Spalten automatisch über die Föderations-Engine geroutet. Mutationen sind davon nicht betroffen, da Pfad-Spalten schreibgeschützte berechnete Felder sind.
 
 ### Maskierungstypen {: #masking-types }
 
@@ -796,41 +824,67 @@ Setzen Sie `materialize: true` auf einer Beziehung, um automatisch eine material
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers sources, tables, relationships and security.
-    capabilities:
-      - source_registration
-      - table_registration
-      - relationship_registration
-      - security_config
-      - query_development
-      - full_results
-      - admin
-    domain_access: ["*"]
-  - id: analyst
+  - id: finance_admin
+    description: Registers finance's sources and tables.
+    capabilities: [source_registration, table_registration]
+    domain_access: [finance]
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
-    capabilities: []
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]
+    capabilities: [usage, glossary_read]
     domain_access: [sales-analytics]
-    parent_role_id: analyst      # inherits query_development + sales-analytics
 ```
 
-Rollen mit `parent_role_id` erben Capabilities, Domänenzugriff, Spalten- und Objektfreigaben sowie RLS-Regeln von der übergeordneten Rolle, wobei die eigene RLS-Regel des Kindes für eine Tabelle Vorrang hat. Die Kette wird beim Start flach aufgelöst.
+Eine Rolle mit `parents` hält, was sie davon auflistet, was diese halten: Ihre Capabilities, ihr `domain_access` und ihre `residency_values` werden jeweils mit der Vereinigung dessen geschnitten, was ihre Eltern halten. Listen Sie also alles auf, was die Rolle halten soll, nicht nur, was sie hinzufügt. Ein Recht, das keine übergeordnete Rolle hält, lässt das Laden scheitern und nennt die Rolle und das Recht, so wie es das Speichern im Rollenformular tut. Spaltenbeschränkungen und Objekt-Rollenlisten, die eine übergeordnete Rolle nennen, lassen das Kind weiterhin zu. Siehe [Vererbte Rollen](#inherited-roles).
+
+Eine Rolle ohne Capabilities kann nichts tun, auch nicht lesen, und führt keinen Command aus. Sie kann einen Namen oder Sitzungswerte für Zeilenregeln tragen oder eine übergeordnete Rolle sein, die nur Rollenlisten nennen.
 
 ### Capabilities
 
-| Capability | Beschreibung |
+| Capability | Was sie erlaubt |
 | ----------- | -------------- |
-| `source_registration` | Datenquellen registrieren |
-| `table_registration` | Tabellen registrieren |
-| `relationship_registration` | Beziehungen definieren |
-| `security_config` | RLS, Maskierung konfigurieren |
-| `query_development` | Abfragen ausführen |
-| `full_results` | Sampling-Grenzen umgehen |
-| `admin` | Alle Capabilities |
+| `catalog_read` | Liest die Meta-Domäne. Viewer hält sie nicht, daher hält eine Rolle sie, indem sie sie unter einer übergeordneten Rolle nennt, die sie hält (`developer`, `source_admin`, `security_admin` oder `org_operator` und die darauf aufbauenden Rollen). Ohne sie sieht eine Rolle Kernmetadaten nur für die Tabellen, die sie lesen, schreiben oder auflisten kann, und nur über SQL. |
+| `glossary_read` | Liest das Business-Glossar. |
+| `data_product_read` | Sieht Datenprodukte. |
+| `usage` | Führt Abfragen auf regulierten Daten aus. |
+| `query_development` | Nutzt die Funktionen der Abfrageentwicklung. Das Lesen von Daten braucht sie nicht. |
+| `full_results` | Erhält vollständige Ergebnisse statt einer Stichprobe. |
+| `write` | Schreibt Daten, wo die Rolle eine Schreibeinschränkung hat. |
+| `command_execution` | Führt die der Rolle zugewiesenen Commands in den Domänen aus, die sie auflistet. Allein liest sie keine Daten. Die schreibgeschützten Katalog-Commands der Meta-Domäne brauchen stattdessen `catalog_read`. |
+| `no_aggregations` | Nimmt der Rolle Aggregatabfragen weg. |
+| `create_view` | Erstellt Sichten. |
+| `approve_view` | Genehmigt Sichten. |
+| `create_relationship` | Definiert Beziehungen zwischen Tabellen. |
+| `approve_relationship` | Genehmigt Beziehungen. |
+| `ignore_relationships` | Joint Tabellen, die keine genehmigte Beziehung abdeckt. |
+| `source_registration` | Registriert Datenquellen und ändert oder entfernt sie. |
+| `table_registration` | Registriert Tabellen aus einer Quelle und ändert oder entfernt sie. |
+| `access_config` | Konfiguriert Zeilenregeln und andere Zugriffseinstellungen. |
+| `column_grant` | Setzt Spaltenbeschränkungen. |
+| `masking_config` | Konfiguriert Spaltenmasken. |
+| `sensitive_data` | Markiert Spalten als sensibel und ändert, wie sie verborgen werden, in jeder Umgebung. |
+| `view_governance` | Sieht die Governance-Spalten des Katalogs: wer eine Spalte lesen darf, ihre Masken und das SQL von Sichten. |
+| `user_management` | Verwaltet die Benutzer der Organisation und ihre Rollen. |
+| `assign_entitlements` | Setzt die Berechtigungslisten eines Mitglieds, im Rahmen dessen, was `user_management` verleiht. |
+| `glossary_rw` | Bearbeitet das Glossar innerhalb der Domänen der Rolle. |
+| `org_glossary_rw` | Bearbeitet jeden Glossarbegriff der Organisation. |
+| `data_product_rw` | Erstellt, bearbeitet und löscht Datenprodukte. |
+| `dq_read` | Liest Datenqualitätsprüfungen und ihre Ergebnisse. |
+| `dq_rw` | Verwaltet Datenqualitätsprüfungen, Erwartungen und Zusagen. |
+| `org_settings` | Liest und ändert die Einstellungen der Organisation. |
+| `observability` | Sieht Performance, Gesundheit und Traces und liest die Ops-Domäne. |
+| `environment_switch` | Arbeitet in anderen Umgebungen als Produktion. |
+| `environment_owned_management` | Erstellt Umgebungen und löscht die, die der Rolle gehören. |
+| `environment_management` | Erstellt und löscht jede Umgebung. |
+| `environment_data` | Ändert die Datenentscheidungen einer Umgebung, etwa ihren Datenmodus und ihre Quellbindungen. |
+| `data_residency` | Legt fest, wo die Daten einer Tabelle, einer Quelle oder einer materialisierten Sicht liegen, für die Regionen in `residency_values`. |
+| `platform_settings` | Liest und ändert Einstellungen für das gesamte Deployment. |
+| `cross_org` | Handelt in Organisationen, deren Mitglied der Benutzer nicht ist. |
 
 ## RLS-Regeln {: #rls-rules }
 
@@ -905,7 +959,7 @@ views:
 
 ### Materialisiert vs. Live {: #materialized-vs-live }
 
-- **`materialize: true`**: Provisa erstellt eine Tabelle via CTAS und aktualisiert sie nach Zeitplan. Schnellere Abfragen, aber die Daten können bis zu `refresh_interval` Sekunden veraltet sein.
+- **`materialize: true`**: Provisa erstellt eine Tabelle via CTAS und aktualisiert sie nach Zeitplan. Abfragen sind schneller, aber die Daten können bis zu `refresh_interval` Sekunden veraltet sein.
 - **`materialize: false`**: Provisa erstellt eine föderierte Sicht. Abfragen liefern immer Live-Daten, können aber bei komplexen Aggregationen langsamer sein.
 
 Sichten durchlaufen dieselbe Governance-Pipeline wie Tabellen: RLS, Maskierung, Stichproben und rollenbasierte Sichtbarkeit. So kann nichts der Plattform neue Semantik hinzufügen, ohne dass ein Steward darüber wacht.
@@ -938,7 +992,7 @@ views:
 
 Jede davon nennt eine Spalte der Tabelle oder Sicht. Eine Sicht, die sie deklariert, setzt `materialize: true`, und Provisa wählt, wie die Versionen gespeichert werden. Ein Eintrag unter `tables:` nimmt dieselben drei Schlüssel an.
 
-Die beiden Zeiten heißen anderswo anders: Aufzeichnungszeit (recorded time), in der Literatur zu temporalen Datenbanken Transaktionszeit und in SQL:2011 Systemzeit genannt; Gültigkeitszeit (valid time), in SQL:2011 Anwendungszeit genannt oder Wirksamkeitsdatum (effective date).
+Die beiden Zeiten heißen anderswo anders. Aufzeichnungszeit (recorded time) heißt in der Literatur zu temporalen Datenbanken Transaktionszeit und in SQL:2011 Systemzeit. Gültigkeitszeit (valid time) heißt in SQL:2011 Anwendungszeit oder Wirksamkeitsdatum (effective date).
 
 Für dieselbe Version können die beiden auseinanderfallen:
 
@@ -961,7 +1015,7 @@ SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-01-01T00:00:00/2026-04-
 
 Ein Zeitpunkt liefert die damals geltende Version jedes Schlüssels. Ein Bereich liefert jede Version, die zu irgendeinem Zeitpunkt darin galt, eine Zeile pro Version.
 
-**Wie erfasst.** Eine später erfasste Korrektur ändert, was eine Sicht über die Vergangenheit sagt: Die am 30. September geltende Version ist die korrigierte, sobald die Korrektur erfasst ist. Um die Sicht so zu lesen, wie Provisa sie zu einem Zeitpunkt erfasst hatte, vor jeder späteren Korrektur, fügen Sie `as_recorded` hinzu, einen ISO-8601-Zeitpunkt:
+**Wie erfasst.** Eine später erfasste Korrektur ändert, was eine Sicht über die Vergangenheit sagt. Die am 30. September geltende Version ist die korrigierte, sobald die Korrektur erfasst ist. Um die Sicht so zu lesen, wie Provisa sie zu einem Zeitpunkt erfasst hatte, vor jeder späteren Korrektur, fügen Sie `as_recorded` hinzu, einen ISO-8601-Zeitpunkt:
 
 ```sql
 SELECT * FROM "banking"."view_eod_totals"(as_of => '2026-09-30T12:00:00', as_recorded => '2026-10-01T00:00:00') AS e
@@ -980,7 +1034,7 @@ Dieselben zwei Namen sind die Argumente des Felds der Relation in GraphQL, auf R
 }
 ```
 
-REST nimmt sie als die Abfrageparameter `as_of` und `as_recorded` des Tabellen-Endpunkts, und das MCP-Tool `describe_table` sagt, welche Argumente eine Tabelle nimmt. Das Feld `resolve` der Domäne `meta` (GraphQL, REST und MCP) nimmt ebenfalls `as_of` und `as_recorded`, und ein ihm übergebener Bereich liefert die `versions` der Zeile statt ihrer `row`; ebenso der gRPC-Aufruf `Resolve`. Ein Arrow-Flight-Ticket nimmt sie als seine Optionen `as_of` und `as_recorded`, und eine pgwire-Sitzung setzt mit `SET provisa.as_of` und `SET provisa.as_recorded` einen Standard für die Anweisungen, die sie ausführt, den die eigenen Argumente einer Referenz überschreiben. Die Auswahlfelder „As of“ und „As recorded at“ des SQL-Explorers schreiben die Argumente in die Anweisung. Der Audit-Eintrag jeder Anweisung hält die Zeit fest, zu der sie gelesen hat, `as_of` und `as_recorded`, wenn sie zu einer Zeit gelesen hat. Rechte, Masken und Zeilenregeln gelten wie bei jedem Lesevorgang.
+REST nimmt sie als die Query-Parameter `as_of` und `as_recorded` des Tabellen-Endpunkts, und das MCP-Tool `describe_table` sagt, welche Argumente eine Tabelle nimmt. Das Feld `resolve` der Domäne `meta` (GraphQL, REST und MCP) nimmt ebenfalls `as_of` und `as_recorded`, und ein ihm gegebener Bereich liefert die `versions` der Zeile anstelle ihrer `row`; ebenso der gRPC-Aufruf `Resolve`. Ein Arrow-Flight-Ticket nimmt sie als seine Optionen `as_of` und `as_recorded`, und eine pgwire-Sitzung setzt mit `SET provisa.as_of` und `SET provisa.as_recorded` einen Standard für die Anweisungen, die sie ausführt, den die eigenen Argumente einer Referenz überschreiben. Die Auswahlfelder „As of“ und „As recorded at“ des SQL-Explorers schreiben die Argumente in die Anweisung. Der Audit-Eintrag jeder Anweisung hält die Zeit fest, zu der sie las, `as_of` und `as_recorded`, wenn sie zu einer Zeit las. Rechte, Masken und Zeilenregeln gelten wie bei jedem Lesevorgang.
 
 Jede Sicht mit Historie liefert drei weitere Spalten, freigegeben wie ihre Quellzeit-Spalte (sonst ihre erste Schlüsselspalte):
 
@@ -1111,8 +1165,9 @@ Der Antwort-Cache ist für jede Anfrage aus, die ihn nicht anfordert. Eine Anfra
 | GraphQL (`/data/graphql`, Arrow Flight) | `@cached` an der Operation, optional `@cached(ttl: 60)` |
 | SQL (pgwire, Flight SQL, `/data/sql`) | eine Kommentarzeile `-- @provisa cache=true` oder `-- @provisa cache_ttl=60` in der Anweisung |
 | Cypher (`/data/cypher`, die Neo4j Query API, Bolt, Arrow Flight) | eine Kommentarzeile `// @provisa cache=true` oder `// @provisa cache_ttl=60` in der Abfrage |
+| SPARQL (`/data/sparql`) | eine Kommentarzeile `# @provisa cache=true` oder `# @provisa cache_ttl=60` in der Abfrage |
 | gRPC (und der HTTP-gRPC-Proxy) | Aufruf-Metadaten (beim Proxy Header) `x-provisa-cache: true` oder `x-provisa-cache-ttl: 60` |
-| REST, JSON:API und, alternativ zum Hinweis im Text: GraphQL über HTTP, `/data/cypher`, die Neo4j Query API | der Request-Header `Cache-Control: max-age=60` (oder `max-stale=60`) oder `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
+| REST, JSON:API und, alternativ zum Hinweis im Text: GraphQL über HTTP, `/data/cypher`, `/data/sparql`, die Neo4j Query API | der Request-Header `Cache-Control: max-age=60` (oder `max-stale=60`) oder `x-provisa-cache: true` / `x-provisa-cache-ttl: 60` |
 
 Ein `ttl`, der keine Ganzzahl ist, lässt die Anfrage fehlschlagen. Eine Anfrage, die das Opt-in zweimal angibt (in ihrem Text und in einem Header oder in zwei Headern) und dabei verschiedene Werte nennt, schlägt mit `400` fehl; keiner der Werte wird bevorzugt. `Cache-Control: no-cache` oder `no-store` bedeutet kein Cache, wie ohne Header.
 
@@ -1120,7 +1175,7 @@ Ohne den Hinweis liest und schreibt die Anfrage den Cache nicht. Mit ihm entsche
 
 Der Hinweis nimmt nur ältere Daten im Tausch gegen Geschwindigkeit in Kauf. Er macht einen Lesevorgang nie aktueller, als die Einstellungen des Betreibers erlauben: Landungs- und Replikat-Aktualität (`cache_ttl`, `change_signal`), `row_materialize`, `load_protected`-Snapshots und Aktualitätsprüfungen gelten für eine Anfrage mit Hinweis genauso wie für eine ohne. Siehe [Aktualität und Last: wer entscheidet](#freshness-and-load-who-decides).
 
-`@noCache` und `-- @provisa no_cache=true` gibt es nicht mehr: Da Caching standardmäßig aus ist, gibt es nichts zu umgehen.
+`@noCache` und `-- @provisa no_cache=true` gibt es nicht mehr, denn bei standardmäßig ausgeschaltetem Caching gibt es nichts zu umgehen.
 
 Ein Schreibvorgang invalidiert jeden Cache-Eintrag, den die schreibende Organisation für die geschriebenen Tabellen hält; die Einträge einer anderen Organisation für dieselbe Tabelle bleiben unberührt. Schlägt die Invalidierung fehl, schlägt die Anfrage fehl, statt veraltete Einträge zurückzulassen.
 
@@ -1227,7 +1282,7 @@ auth:
 | `oauth` | Generisches OIDC (Okta, Azure AD, Auth0, PingFederate). | JWKS von der Discovery-URL |
 | `basic` | Eigenständige Deployments. Konten liegen in Provisas eigenem Speicher. | bcrypt-Passwort oder SCRAM-SHA-256 auf pgwire |
 
-Superuser-Anmeldedaten (Block `superuser`) funktionieren mit jedem Provider und lösen immer zur Admin-Rolle mit allen Capabilities auf. Wird für die Ersteinrichtung verwendet, bevor externe Auth konfiguriert ist.
+Superuser-Anmeldedaten (Block `superuser`) funktionieren mit jedem Provider und lösen immer zur Admin-Rolle mit allen Capabilities auf. Verwenden Sie sie für die Ersteinrichtung, bevor externe Auth konfiguriert ist.
 
 ### SCRAM-SHA-256 (`auth.scram`)
 
@@ -1237,7 +1292,7 @@ auth:
   scram: true
 ```
 
-Lässt pgwire SASL mit `SCRAM-SHA-256` anbieten, sodass ein Passwort nachgewiesen und nie im Klartext gesendet wird. Es gilt nur für den Provider `basic`, weil kein anderer Provider die RFC-5802-Verifier hält, die SCRAM braucht, und Channel Binding wird nicht angeboten.
+Dadurch lässt pgwire SASL mit `SCRAM-SHA-256` anbieten, sodass ein Passwort nachgewiesen und nie im Klartext gesendet wird. Es gilt nur für den Provider `basic`, weil kein anderer Provider die RFC-5802-Verifier hält, die SCRAM braucht, und Channel Binding wird nicht angeboten.
 
 Verifier lassen sich nicht aus vorhandenen bcrypt-Hashes ableiten. Einer wird immer dann geschrieben, wenn ein Passwort im Klartext durchläuft, sodass die erste SCRAM-Verbindung jedes Nutzers auf dessen nächste Registrierung, Anmeldung, Passwortänderung oder Admin-Zurücksetzung folgt. Bis dahin fallen die Verbindungen dieses Nutzers auf den Klartext-Austausch über TLS zurück; die Leitung verrät nicht, wer bereits migriert ist.
 
@@ -1251,7 +1306,7 @@ auth:
     lockout_seconds: 900 # how long a locked-out subject is refused
 ```
 
-Standardmäßig aktiv mit den gezeigten Werten; der Block justiert sie lediglich. Der Zähler sitzt auf der Ebene der Anmeldedatenprüfung, sodass Fehlversuche über HTTP, pgwire und Bolt sich auf dasselbe Subjekt summieren und eine Sperre auf jeder Schnittstelle greift. Er gilt pro Prozess: mehrere API-Worker erlauben jeweils bis zu `max_attempts`.
+Das Throttling ist standardmäßig aktiv mit den gezeigten Werten, und der Block justiert sie lediglich. Der Zähler sitzt auf der Ebene der Anmeldedatenprüfung, sodass Fehlversuche über HTTP, pgwire und Bolt sich auf dasselbe Subjekt summieren und eine Sperre auf jeder Schnittstelle greift. Er gilt pro Prozess: mehrere API-Worker erlauben jeweils bis zu `max_attempts`.
 
 ### Persönliche Zugriffstoken {: #personal-access-tokens }
 
@@ -1271,7 +1326,7 @@ Jede nimmt eine protokollspezifische Überschreibung an, benannt wie die TLS-Ein
 
 ### Eine Org über TLS adressieren {: #addressing-an-org-over-tls }
 
-Nichts zu konfigurieren. In einem Multi-Org-Deployment lesen pgwire und Bolt die Org aus dem Hostnamen, den der Client gewählt hat, übertragen im TLS ClientHello, genau so, wie HTTP sie aus dem `Host`-Header liest. Ein Client, der sich mit `acme.provisa.dev` verbindet, fordert die Org `acme` an; die Anfrage wird abgelehnt, sofern das authentifizierte Principal kein Mitglied ist. Eine Verbindung über die IP-Adresse fordert keine Org an. Das ist jede Verbindung in einem Single-Org-Deployment.
+Es gibt nichts zu konfigurieren. In einem Multi-Org-Deployment lesen pgwire und Bolt die Org aus dem Hostnamen, den der Client gewählt hat, übertragen im TLS ClientHello, genau so, wie HTTP sie aus dem `Host`-Header liest. Ein Client, der sich mit `acme.provisa.dev` verbindet, fordert die Org `acme` an; die Anfrage wird abgelehnt, sofern das authentifizierte Principal kein Mitglied ist. Eine Verbindung über die IP-Adresse fordert keine Org an. Das ist jede Verbindung in einem Single-Org-Deployment.
 
 ### Vollständiges Auth-Konfigurationsbeispiel (auskommentiert) {: #full-auth-config-example-commented-out }
 
@@ -1338,11 +1393,11 @@ Das Argument `distinct_on` wählt die erste Zeile für jeden eindeutigen Wert de
 }
 ```
 
-Kompiliert zu `SELECT DISTINCT ON (region) ...` in PostgreSQL. Für Nicht-PG-Dialekte wird ein Fensterfunktions-Fallback verwendet.
+Kompiliert in PostgreSQL zu `SELECT DISTINCT ON (region) ...`. Auf einem Dialekt ohne `DISTINCT ON` schreibt Provisa dasselbe Ergebnis mit einer Fensterfunktion, einem Polyfill des PostgreSQL-Verhaltens. Die [Polyfill-Seiten](conformance/polyfill/index.md) listen die Polyfills jeder Engine.
 
-## Presets der Schreibberechtigung {: #write-grant-presets }
+## Presets der Schreibeinschränkung {: #write-restriction-presets }
 
-Eine Schreibberechtigung setzt Spalten bei Insert und Update selbst. Presets werden in der Liste `presets` der Berechtigung deklariert, je Rolle und Operation.
+Eine Schreibeinschränkung setzt Spalten bei Insert und Update selbst. Presets werden in der Liste `presets` der Freigabe deklariert, je Rolle und Operation.
 
 ```yaml
 tables:
@@ -1375,35 +1430,48 @@ Presets werden bei der Kompilierung vor der SQL-Generierung zur Anweisung hinzug
 
 ## Vererbte Rollen {: #inherited-roles }
 
-Rollen können über `parent_role_id` von einer übergeordneten Rolle erben. Die Kette wird beim Start flach aufgelöst. Ein Kind hält die Vereinigung der Capabilities und des Domänenzugriffs seiner Vorfahren; eine Spalte, Metrik, Funktion oder ein Webhook, die einem Vorfahren freigegeben sind, sind dem Kind freigegeben; und die RLS-Regeln eines Vorfahren gelten für das Kind pro Tabelle, die nächstgelegene Rolle zuerst, wobei die eigene Regel des Kindes für eine Tabelle die des Elternteils ersetzt.
+Rechte und Rollenlisten werden unterschiedlich vererbt.
+
+| | Die Kindrolle erhält |
+|---|---|
+| **Rechte** (Capabilities, Domänen, Regionen) | Was dem Kind gegeben wird, eingeschränkt auf das, was seine übergeordneten Rollen halten |
+| **Rollenlisten** (Spaltenbeschränkungen und die Rollen, die eine Metrik, Funktion oder ein Webhook nennt) | Jede Liste, die eine übergeordnete Rolle nennt, lässt auch das Kind zu, neben den Listen, die das Kind nennen |
+
+Eine Rolle nennt die Rollen, von denen sie erbt, der Reihe nach in `parents`. Was die Rolle hält, ist das, was ihr gegeben wird, eingeschränkt auf die Vereinigung dessen, was ihre übergeordneten Rollen halten. Eine Rolle ohne Eltern hält genau das, was ihr gegeben wird. Die Einschränkung einer übergeordneten Rolle reicht in jedes Kind und Enkelkind darunter. `"*"` steht für jede Datendomäne: Eine übergeordnete Rolle, die `"*"` hält, akzeptiert jede Domäne, die eine Kindrolle auflistet, und eine Kindrolle, die `"*"` auflistet, erreicht, was ihre übergeordneten Rollen erreichen. Eine übergeordnete Rolle, die eine Domäne auflistet, hält auch die Domänen darunter im Domänenbaum.
+
+Eine Kindrolle liest nur die Zeilen, die ihre übergeordneten Rollen lesen könnten. Das Zeilenprädikat der Kindrolle ist die eigene Regel des Kindes UND das OR der Regeln jedes Elternteils. Eine übergeordnete Rolle ohne Zeilenregel lässt jede Zeile zu. Hat eine Kindrolle keine eigene Zeilenregel, liest sie unter den kombinierten Regeln ihrer übergeordneten Rollen. Das Ergebnis ist ein einfaches Prädikat pro Rolle, Recht und Tabelle.
+
+Provisa liefert Standardrollen mit (`viewer`, `analyst`, `data_writer`, `developer`, `modeler`, `data_product_owner`, `data_steward`, `security_admin`, `dq_steward`, `source_admin`, `member_admin`, `org_operator`, `org_admin`, `platform_admin` und `sandbox` für Besucher von Try it Out). Das [Zugriffsmodell](access-model.md#capabilities) listet, was jede hinzufügt. Sie gehören Provisa und können nicht bearbeitet oder in einer Konfigurationsdatei deklariert werden; erweitern Sie eine mit einer eigenen Rolle, die sie in `parents` nennt.
 
 ```yaml
 roles:
-  - id: admin
-    description: Administers everything.
-    capabilities: [admin]
-    domain_access: ["*"]
-  - id: analyst
+  - id: sales_analyst
     description: Queries the sales analytics domain.
-    capabilities: [query_development]
+    parents: [analyst]
+    capabilities: [usage, query_development, glossary_read, data_product_read]
     domain_access: [sales-analytics]
   - id: junior_analyst
-    description: A new analyst, with the analyst's access and nothing more.
+    description: A new analyst, who reads the data and does not develop queries.
+    parents: [sales_analyst]        # holds usage and glossary_read, and reads the columns restricted to sales_analyst
+    capabilities: [usage, glossary_read]
+    domain_access: [sales-analytics]
+  - id: auditor
+    description: Reads the sales analytics domain's records for audit.
     capabilities: []
-    domain_access: []
-    parent_role_id: analyst      # inherits query_development + sales-analytics
-  - id: intern
-    description: An intern, with the junior analyst's access.
+    domain_access: [sales-analytics]
+    parents: [viewer]
+  - id: audit_lead
+    description: Leads audits; holds both roles' capabilities and reads what each reads.
     capabilities: []
-    domain_access: []
-    parent_role_id: junior_analyst  # inherits from junior_analyst (and transitively analyst)
+    domain_access: [sales-analytics]
+    parents: [junior_analyst, auditor]
 ```
 
-Mehrstufige Vererbung wird unterstützt. Die expliziten Capabilities und der domain_access der untergeordneten Rolle werden mit denen der übergeordneten Rolle zusammengeführt. Eine übergeordnete Rolle muss eine bestehende Rolle sein, darf nicht die Rolle selbst sein und keinen Zyklus schließen; jeder dieser Fälle wird beim Speichern abgelehnt.
+Jede übergeordnete Rolle muss eine bestehende Rolle sein, nur einmal genannt, nicht die Rolle selbst, und darf keinen Zyklus schließen; jede wird beim Speichern abgelehnt.
 
 ## Geplante Trigger {: #scheduled-triggers }
 
-Cron-basierte Trigger, die nach Zeitplan eine Webhook-URL aufrufen. Nutzt APScheduler.
+Cron-basierte Trigger rufen nach Zeitplan eine Webhook-URL auf, über APScheduler.
 
 ```yaml
 scheduled_triggers:
@@ -1489,21 +1557,21 @@ observability:
 
 Provisa betreibt zwei unabhängige OTLP-Exportwege: Ihren internen Collector und den optionalen Support-Endpunkt von Provisa. Jeder Weg hat seinen eigenen Filter. Die Filter laufen, bevor Spans den Prozess verlassen, und die ursprünglichen Span-Objekte werden nie verändert.
 
-**`telemetry_filter`** — steuert, was Ihren internen Collector erreicht.
+**`telemetry_filter`.** Steuert, was Ihren internen Collector erreicht.
 
 | Schlüssel | Typ | Standard | Beschreibung |
 | ----- | ------ | --------- | -------------- |
 | `redact_sql_literals` | bool | `false` | Ersetzt String- und numerische Literale in `db.statement` durch `?` |
 | `redact_attributes` | list[str] | `[]` | Attributschlüssel, die vollständig aus jedem Span entfernt werden |
 
-**`support_telemetry_filter`** — steuert, was den Provisa-Support-Endpunkt erreicht. Die SQL-Literal-Schwärzung ist auf diesem Pfad standardmäßig `true`, da Abfragedaten Ihnen gehören.
+**`support_telemetry_filter`.** Steuert, was den Provisa-Support-Endpunkt erreicht. Die SQL-Literal-Schwärzung ist auf diesem Pfad standardmäßig `true`, da Abfragedaten Ihnen gehören.
 
 | Schlüssel | Typ | Standard | Beschreibung |
 | ----- | ------ | --------- | -------------- |
 | `redact_sql_literals` | bool | `true` | Ersetzt String- und numerische Literale in `db.statement` durch `?` |
 | `redact_attributes` | list[str] | `[]` | Attributschlüssel, die vollständig aus jedem Span entfernt werden |
 
-Ein geschwärztes `db.statement`. Mit `redact_sql_literals: true` wird dieses Span-Attribut:
+Mit `redact_sql_literals: true` wird dieses Span-Attribut:
 
 ```yaml
 db.statement: SELECT * FROM orders WHERE region = 'us-west' AND amount > 500
@@ -1523,9 +1591,42 @@ db.statement: SELECT * FROM orders WHERE region = ? AND amount > ?
 
 Provisa wählt OTLP/HTTP oder OTLP/gRPC anhand des URL-Schemas des Endpunkts. URLs, die mit `http://` oder `https://` beginnen, verwenden OTLP/HTTP, wobei `/v1/traces`, `/v1/metrics` und `/v1/logs` automatisch angehängt werden. Jedes andere Schema verwendet OTLP/gRPC mit `insecure=True`.
 
+### Telemetrie an Ihren eigenen Anbieter senden {: #sending-telemetry-to-your-own-provider }
+
+Sie können die Telemetrie von Provisa an Datadog, Honeycomb, Grafana Cloud oder jeden anderen OTLP-fähigen Anbieter senden und die eigenen Trace-Tabellen von Provisa behalten. Welcher Aufbau funktioniert, hängt davon ab, wie Ihre Federation-Engine ihre Trace-Zeilen bezieht.
+
+Jeder Span geht außerdem in einen In-Process-Puffer, der von keinem Exporter abhängt. Die Liste der letzten Traces unter Admin > Observability liest diesen Puffer, sodass sie mit jedem `endpoint` oder gar keinem funktioniert.
+
+Die Ops-Tabelle `traces` ist der Datensatz, auf dem der Bericht `queries` über `trace_id` für Stage-Zeiten, Route, Engine und Cache-Ergebnis joint. Zwei Wege füllen sie:
+
+- **Engines mit dem Katalog `otel` (Trino).** Zeilen treffen nur über den OpenTelemetry-Collector von Provisa ein. Sein Exporter `otlphttp/parquet` schreibt Parquet, und der Compaction-Job lädt es in Iceberg. Lassen Sie `observability.endpoint` auf diesem Collector und fügen Sie Ihren Anbieter als weiteren Exporter in den Pipelines des Collectors hinzu. Zeigen Sie `endpoint` direkt auf den Anbieter, sieht der Collector die Spans nie. Die Tabelle `traces` füllt sich nicht mehr, und der Bericht `queries` verliert seinen Trace-Join.
+- **Native Engines (DuckDB).** Provisa schreibt die Zeilen von `traces` selbst, gleich welcher `endpoint` gesetzt ist. Sie können `endpoint` auf Ihren Anbieter richten. Betreiben Sie stattdessen den Receiver `otlp2sql` (siehe [Deployment](deployment.md#telemetry-backend-otlp2sql)), muss `endpoint` auf diesem Receiver bleiben.
+
+Um dem Collector einen Anbieter hinzuzufügen, definieren Sie in `observability/otel-collector-config.yaml` einen weiteren Exporter und listen ihn in der Pipeline `traces` neben `otlphttp/parquet` auf:
+
+```yaml
+exporters:
+  otlphttp/provider:
+    endpoint: https://YOUR_PROVIDER_OTLP_ENDPOINT
+    headers:
+      # The header name and value format are your provider's.
+      Authorization: ${env:YOUR_PROVIDER_API_KEY}
+
+service:
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [filter/parquet_traces, batch]
+      exporters: [otlphttp/parquet, otlphttp/provider, debug]
+```
+
+Setzen Sie `YOUR_PROVIDER_API_KEY` in der Umgebung des Collectors und starten Sie den Collector neu. Die Pipeline `traces` führt den Prozessor `filter/parquet_traces` aus, sodass Ihr Anbieter dieselben Spans erhält wie die Tabelle `traces`: die eigenen von Provisa, ohne die Spans der Datenbankanweisungen der Control Plane. Um alles zu senden, was der Collector empfängt, fügen Sie eine zweite Pipeline hinzu, etwa `traces/provider`, die den Receiver `otlp`, den Prozessor `batch` und nur den Exporter des Anbieters hat.
+
+Admin > Observability warnt, wenn ein Endpunkt gesetzt ist und die Tabelle `traces` seit zehn Minuten keine Zeilen empfangen hat. War Provisa untätig, ist das zu erwarten. Prüfen Sie andernfalls, ob der Endpunkt der Collector von Provisa ist.
+
 ## Föderations-Engine {: #federation-engine }
 
-Eine Federation-Engine zu konfigurieren ist optional. Standard ist `duckdb`: ohne Konfiguration, im Prozess, ohne externen Dienst. Wählen Sie eine andere Engine, wenn Sie MPP-Skalierung brauchen oder ein vorhandenes Warehouse weiterverwenden wollen.
+Eine Federation-Engine zu konfigurieren ist optional. Standard ist `duckdb`, das keine Konfiguration braucht und im Prozess ohne externen Dienst läuft. Wählen Sie eine andere Engine, wenn Sie MPP-Skalierung brauchen oder ein vorhandenes Warehouse weiterverwenden wollen.
 
 Vorrang: `PROVISA_ENGINE`-Umgebungsvariable → persistiertes Admin-UI-Konfigurationsfeld `federation_engine` → `duckdb`. Änderungen werden beim Neustart des Dienstes wirksam.
 
@@ -1579,7 +1680,7 @@ Der Materialisierungs-Store ist standardmäßig `TENANT_DATABASE_URL` (PostgreSQ
 
 #### pg
 
-Föderiert über postgres_fdw (SQL/MED) und pg_duckdb-Extensions. Single-Node; kein MPP. Am besten geeignet, wenn Ihre Daten bereits in PostgreSQL liegen und Sie einige wenige Remote-Quellen verknüpfen möchten.
+Diese Engine föderiert über die Extensions postgres_fdw (SQL/MED) und pg_duckdb. Sie läuft auf einem einzelnen Node ohne MPP. Sie eignet sich am besten, wenn Ihre Daten bereits in PostgreSQL liegen und Sie einige wenige Remote-Quellen verknüpfen möchten.
 
 ```bash
 PROVISA_ENGINE=pg
@@ -1590,7 +1691,7 @@ Der Materialisierungs-Store ist standardmäßig `TENANT_DATABASE_URL`.
 
 #### duckdb
 
-In-Process; kein externer Dienst. Die Standard-Engine. `PROVISA_DATA_DIR` steuert, wo der eingebettete Store liegt (`~/.provisa` standardmäßig).
+Die Standard-Engine läuft im Prozess ohne externen Dienst. `PROVISA_DATA_DIR` steuert, wo der eingebettete Store liegt (`~/.provisa` standardmäßig).
 
 ```bash
 PROVISA_ENGINE=duckdb   # or omit — this is the default
@@ -1605,14 +1706,14 @@ Der Materialisierungs-Store ist standardmäßig `~/.provisa/materialize.duckdb`.
 ```bash
 # External server
 PROVISA_ENGINE=clickhouse-server
-PROVISA_ENGINE_URL="clickhouse://user:pass@host:9000/db"
+PROVISA_ENGINE_URL="clickhouse://user:pass@host:8123/db"
 ```
 
 Der Materialisierungs-Store ist standardmäßig `TENANT_DATABASE_URL`.
 
 #### snowflake
 
-Engine-als-Warehouse: Snowflake führt die Abfragen aus; Provisa schiebt Quelldaten durch External Stages.
+Das Warehouse ist die Engine. Snowflake führt die Abfragen aus, und Provisa schiebt Quelldaten durch External Stages.
 
 ```bash
 PROVISA_ENGINE=snowflake
@@ -1634,7 +1735,7 @@ Der Materialisierungs-Store ist standardmäßig `TENANT_DATABASE_URL`.
 
 #### bigquery
 
-BigQuery-External- und BigLake-Tables. Das Projekt stammt aus der URL oder `GOOGLE_CLOUD_PROJECT`; Auth über Service-Account-Schlüssel.
+Provisa verwendet externe BigQuery-Tabellen und BigLake-Tabellen. Das Projekt stammt aus der URL oder `GOOGLE_CLOUD_PROJECT`, und die Auth erfolgt über einen Service-Account-Schlüssel.
 
 ```bash
 PROVISA_ENGINE=bigquery
@@ -1668,15 +1769,30 @@ PROVISA_ENGINE=mysql
 PROVISA_ENGINE_URL="mysql+pymysql://user:pass@host:3306/db"
 ```
 
+Einige dieser Datenbanken brauchen einen SQLAlchemy-Dialekt und einen Treiber, den die Basisinstallation weglässt. Jeder wird als pip-Extra geliefert, benannt nach seinem Engine-Schlüssel, und `all-drivers` installiert alle:
+
+| Engine-Schlüssel | Installation | Beispiel `PROVISA_ENGINE_URL` |
+| --- | --- | --- |
+| `cockroachdb` | `pip install 'provisa[cockroachdb]'` | `cockroachdb://user:pass@host:26257/db` |
+| `db2` | `pip install 'provisa[db2]'` | `db2+ibm_db://user:pass@host:50000/db` |
+| `exasol` | `pip install 'provisa[exasol]'` | `exa+websocket://user:pass@host:8563/schema` |
+| `firebird` | `pip install 'provisa[firebird]'` | `firebird+firebird://user:pass@host:3050/path/to/db.fdb` |
+| `monetdb` | `pip install 'provisa[monetdb]'` | `monetdb://user:pass@host:50000/db` |
+| `opengauss` | `pip install 'provisa[opengauss]'` | `opengauss://user:pass@host:5432/db` |
+| `saphana` | `pip install 'provisa[saphana]'` | `hana+hdbcli://user:pass@host:39015/db` |
+| `vertica` | `pip install 'provisa[vertica]'` | `vertica+vertica_python://user:pass@host:5433/db` |
+
+Firebird braucht außerdem die Firebird-Clientbibliothek auf dem Host. Fehlt das Extra für den gewählten Schlüssel, scheitert der Aufbau der Engine mit einem Fehler, der den auszuführenden Befehl nennt, zum Beispiel `the 'vertica' federation engine needs the 'vertica' extra (module 'sqla_vertica_python' is not installed): pip install 'provisa[vertica]'`. Die Liste der Federation-Engines in der Admin-UI zeigt diesen Schlüssel als nicht verfügbar, mit demselben Hinweis.
+
 Der Materialisierungs-Store ist standardmäßig `TENANT_DATABASE_URL`.
 
 ### Materialisierungs-Store {: #materialization-store }
 
 Wenn eine Quelle nicht live angehängt werden kann (kein ATTACH-Connector für die gewählte Engine), landet sie im Materialisierungs-Store der Engine. Auflösungsreihenfolge: explizites `PROVISA_MATERIALIZE_URL` → deklarierter Standard der Engine → harter Fehler (kein stiller Fallback).
 
-DuckDB deklariert seine eingebettete Datei (`~/.provisa/materialize.duckdb`) als Standard. Alle anderen Engines nutzen standardmäßig `TENANT_DATABASE_URL` (PostgreSQL). Überschreiben Sie jede Engine mit `PROVISA_MATERIALIZE_URL`.
+Der Store der Engine `pg` ist die Datenbank, in der sie läuft. Andere Engines deklarieren ihren eigenen Standard, meist `TENANT_DATABASE_URL` (PostgreSQL). Überschreiben Sie jede Engine außer `pg` mit `PROVISA_MATERIALIZE_URL`. Bei `pg` hält ein Store, der eine andere Datenbank nennt, den Server beim Start an.
 
-Der Store bestimmt, was die Indizes eines Replikats für Joins bewirken: Ein PostgreSQL-Store indiziert Replikate, und eine Engine, die SQL darin ausführt, liest diese Indizes, während DuckDB die Replikate seiner eingebetteten Datei über eine Kopie pro Anweisung joint. Siehe [Replikate](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
+Der Store bestimmt, was die Indizes eines Replikats für Joins bewirken. Ein PostgreSQL-Store indiziert Replikate, und eine Engine, die SQL darin ausführt, liest diese Indizes, während DuckDB die Replikate seiner eingebetteten Datei über eine Kopie pro Anweisung joint. Siehe [Replikate](replicas.md#use-a-relational-database-as-the-replica-store-where-the-engine-runs-sql-in-it).
 
 ### Pro-Quelle-Föderations-Hints {: #per-source-federation-hints }
 
@@ -1726,7 +1842,7 @@ Für Google-Cloud-Quellen setzen Sie `GOOGLE_APPLICATION_CREDENTIALS` auf den Pf
 | `PROVISA_CONFIG` | `config/provisa.yaml` | Pfad zur Konfigurationsdatei |
 | `TENANT_DATABASE_URL` | `postgresql+psycopg://provisa:provisa@localhost:5432/provisa` | Control-Plane-Store-URI (SQLAlchemy async); akzeptiert `sqlite+pysqlite://…` / `duckdb://…` für den eingebetteten Desktop-Store |
 | `PLATFORM_DATABASE_URL` | — | Plattform-Registry-URI (Mandantenverzeichnis, Engine-Registry); beim Start erforderlich, kein Fallback |
-| `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` nutzt eingebettetes fakeredis statt eines Redis-Servers — kein Docker |
+| `PROVISA_REDIS_EMBEDDED` | — | `1`/`true` nutzt eingebettetes fakeredis statt eines Redis-Servers, ohne Docker |
 | `PG_HOST` | `localhost` | PostgreSQL-Host |
 | `PG_PORT` | `5432` | PostgreSQL-Port |
 | `PG_DATABASE` | `provisa` | PostgreSQL-Datenbank |
@@ -1754,7 +1870,7 @@ Für Google-Cloud-Quellen setzen Sie `GOOGLE_APPLICATION_CREDENTIALS` auf den Pf
 | `FLIGHT_PORT` | `8815` | Port des Provisa-Arrow-Flight-Servers |
 | `GRPC_PORT` | `50051` | Port des Provisa-Protobuf-gRPC-Servers |
 | `PROVISA_REDIRECT_ENABLED` | `false` | Serverseitigen Schwellenwert-Redirect aktivieren |
-| `PROVISA_REDIRECT_THRESHOLD` | `100000` | Standard-Zeilenanzahl-Schwellenwert |
+| `PROVISA_REDIRECT_THRESHOLD` | `100000` | Standard-Schwellenwert der Zeilenanzahl |
 | `PROVISA_REDIRECT_FORMAT` | `parquet` | Standard-Redirect-Format |
 | `PROVISA_REDIRECT_BUCKET` | `provisa-results` | S3-Bucket für weitergeleitete Ergebnisse |
 | `PROVISA_REDIRECT_ENDPOINT` | — | S3-kompatible Endpunkt-URL |
@@ -1766,8 +1882,10 @@ Für Google-Cloud-Quellen setzen Sie `GOOGLE_APPLICATION_CREDENTIALS` auf den Pf
 | `PROVISA_MTLS_BIND_PRINCIPAL` | `false` | Verlangt, dass der Common Name des Zertifikats dem authentifizierenden Benutzernamen entspricht |
 | `PROVISA_BOLT_ALLOWED_ORIGINS` | — | Kommagetrennte Sites, die einen Bolt-WebSocket aus einem Browser öffnen dürfen; nicht gesetzt weist jede Browser-Origin ab |
 | `PROVISA_EXTRAS` | `firebase,vector` | Pyproject-Extras, die ins App-Image eingebacken werden; `scripts/provisa` leitet den Wert aus `dq_checker` in `~/.provisa/config.yaml` ab |
+| `HF_ENDPOINT` | `https://huggingface.co` | Hugging-Face-Hub, von dem ein lokales Embedding-Modell heruntergeladen wird; setzt `embedding.hub_endpoint`, wenn kein Wert gespeichert ist. Siehe [Runtime Settings](admin.md#runtime-settings) |
 | `PROVISA_DQ_CHECKER` | `none` | Nur Installer: `none`/`soda`/`gx`, gelesen von `first-launch.sh` im nicht-interaktiven Modus und als `dq_checker` in `config.yaml` geschrieben |
-| `ANTHROPIC_API_KEY` | — | Claude-API-Schlüssel (Discovery) |
+| `ANTHROPIC_API_KEY` | — | Anthropic-Schlüssel, verwendet, wenn die Organisation keinen gespeichert hat, nur bei einer Installation mit einer einzigen Organisation. Variablen anderer Anbieter: [Woher ein KI-Schlüssel kommt](secrets.md#where-an-ai-key-comes-from) |
+| `ANTHROPIC_CUSTOM_HEADERS`, `OPENAI_CUSTOM_HEADERS` | — | Lassen Sie sie bei `multitenancy: true` ungesetzt. Das SDK des Anbieters sendet diese Header bei jedem Aufruf, sodass, solange eine davon gesetzt ist, jeder Aufruf über dieses SDK mit `ai.server_environment_sets` abgelehnt wird |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | — | Überschreibt `observability.endpoint` |
 | `OTEL_SERVICE_NAME` | `provisa` | Überschreibt `observability.service_name` |
 | `OTEL_LOG_LEVEL` | `WARNING` | Überschreibt `observability.log_level` |

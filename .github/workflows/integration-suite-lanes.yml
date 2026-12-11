@@ -86,7 +86,7 @@ on:
         required: false
       SPLUNKBASE_PASSWORD:
         required: false
-      ASKAMERICA_API_KEY:
+      FREE_ASKAMERICA_KEY:
         required: false
       PROVISA_SAP_SANDBOX_API_KEY:
         required: false
@@ -174,8 +174,6 @@ on:
       GOOGLE_CLOUD_PROJECT:
         required: false
       GSHEETS_TEST_SHEET_ID:
-        required: false
-      PROVISA_E2E_PURVIEW_ENDPOINT:
         required: false
       PROVISA_E2E_DATAZONE_AWS_ACCESS_KEY_ID:
         required: false
@@ -440,7 +438,7 @@ jobs:
 
   cluster:
     name: cluster (helm on minikube)
-    needs: [plan, trino-plugins]
+    needs: [plan, trino-plugins, pgwire-bundles]
     if: github.event_name != 'schedule' && needs.plan.outputs.cluster == 'true'
     runs-on: ubuntu-latest
     # Past tests/e2e/test_helm_minikube.py's per-test bound (CLUSTER_TEST_BOUND_S, the sum of its
@@ -478,6 +476,12 @@ jobs:
         with:
           phase: restore
 
+      # ... and the pgwire bundles the run's priming job staged, so its stage step fetches none.
+      - name: pgwire connector bundles
+        uses: ./.github/actions/pgwire-bundles
+        with:
+          phase: restore
+
       - name: Install minikube and helm
         run: |
           curl -fsSLo minikube https://storage.googleapis.com/minikube/releases/latest/minikube-linux-amd64
@@ -505,6 +509,7 @@ jobs:
           build-contexts: |
             pyodide-downloads=${{ env.PROVISA_NOTEBOOK_DOWNLOADS }}
             duckdb-ext-wheels=${{ env.PROVISA_DUCKDB_EXT_WHEELS }}
+            pgwire-bundles=${{ env.PROVISA_PGWIRE_BUNDLES }}
           cache-from: type=gha,scope=cluster-provisa-image
           cache-to: type=gha,scope=cluster-provisa-image,mode=max
 
@@ -576,7 +581,7 @@ jobs:
       # MotherDuck, read in place by the DuckDB engine and through pg_duckdb (REQ-1998, REQ-1868).
       MOTHERDUCK_API_TOKEN: ${{ secrets.MOTHERDUCK_API_TOKEN }}
       # GovData's engine fetches its R2 read credentials with this key.
-      ASKAMERICA_API_KEY: ${{ secrets.ASKAMERICA_API_KEY }}
+      ASKAMERICA_API_KEY: ${{ secrets.FREE_ASKAMERICA_KEY }}
       # The SAP Business Accelerator Hub sandbox, read only (REQ-2192; test_sap_sandbox_e2e.py).
       PROVISA_SAP_SANDBOX_API_KEY: ${{ secrets.PROVISA_SAP_SANDBOX_API_KEY }}
       SINGLESTORE_HOST: ${{ secrets.SINGLESTORE_HOST }}
@@ -595,6 +600,10 @@ jobs:
       AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
       AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
       AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+      # The Entra group (provisa-ci a member) each Synapse workspace makes its Entra admin
+      # (tests/integration/synapse_provision.py, "Admission").
+      SYNAPSE_CI_ADMIN_GROUP_ID: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_ID }}
+      SYNAPSE_CI_ADMIN_GROUP_NAME: ${{ vars.SYNAPSE_CI_ADMIN_GROUP_NAME }}
       # The cloudops source's three clouds (tests/integration/test_cloudops_source_e2e.py). The GCP
       # service-account key is a file the source is pointed at; it arrives as base64 and is
       # written under RUNNER_TEMP by "Credentials present" (CLOUDOPS_GCP_CREDENTIALS_PATH).

@@ -32,6 +32,7 @@ import os
 import httpx
 import pytest
 import yaml
+from tests import source_login
 
 pytestmark = [
     pytest.mark.integration,
@@ -57,8 +58,9 @@ _SOURCES = {
         ("localhost", lambda: int(os.environ.get("PG_PORT", "5432"))),
         ("postgres", lambda: 5432),
         "provisa",
-        "provisa",
-        "${env:PG_PASSWORD}",
+        # REQ-2387: the source signs in as the source login, not the control plane's.
+        source_login.USER,
+        "${env:" + source_login.PASSWORD_ENV + "}",
         "public",
     ),
     "ora": (
@@ -209,7 +211,9 @@ def _config(engine: str) -> dict:
                     "source_id": sid,
                     "domain_id": _DOMAIN,
                     "schema": schema,
-                    "table": _TABLES[mode],
+                    # Oracle's table is named as Oracle stored it (unquoted at CREATE: upper
+                    # case); Provisa writes every Oracle identifier quoted (REQ-1730).
+                    "table": _TABLES[mode].upper() if kind == "oracle" else _TABLES[mode],
                     # One SQL address per table in the domain (REQ-1933): the source and how
                     # it is read.
                     "alias": f"{sid}_{mode}",

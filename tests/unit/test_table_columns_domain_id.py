@@ -25,7 +25,7 @@ from sqlalchemy.sql.dml import Insert
 
 from provisa.core.database import Connection
 from provisa.core.models import Column, Table
-from provisa.core.schema_org import table_columns
+from provisa.core.schema_org import registered_tables, table_columns
 
 
 class _FakeConn:
@@ -33,11 +33,18 @@ class _FakeConn:
 
     def __init__(self):
         self.upsert = AsyncMock()
-        self.upsert_returning = AsyncMock(return_value=7)
+        self.upsert_returning = AsyncMock(side_effect=self._upsert_returning)
+        self.saved_domain: str | None = None
         # REQ-1591: a term name is unique only within a domain, so the column's derived term is
         # inserted, not upserted on its name.
         self.insert_returning = AsyncMock(return_value=11)
         self.inserted_columns: list[dict] = []
+
+    async def _upsert_returning(self, table, values, *_a, **_k):
+        """Every row the save upserts gets id 7; the registered_tables row keeps its domain."""
+        if table is registered_tables:
+            self.saved_domain = values["domain_id"]
+        return 7
 
     @asynccontextmanager
     async def transaction(self):
@@ -51,11 +58,30 @@ class _FakeConn:
         result.fetchall.return_value = []
         result.fetchone.return_value = None
         result.first.return_value = None  # the table holds no Class term
+        # the table is no view: it has no definition, so it projects no key of another table
+        # (class_identifiers.projected_keys)
+        result.one.return_value = SimpleNamespace(view_sql=None, domain_id="sales")
         text = str(stmt)
-        if "registered_tables.alias" in text and "retired" not in text:
-            # the saved table's own row: the key of a table is asked for once it is saved
+        if text.startswith("SELECT sources.type"):
+            # REQ-1375: the first registration asks its source's type for the tags it supplies; a
+            # postgresql source supplies none.
+            result.scalar_one.return_value = "postgresql"
+        if text.startswith("SELECT") and "WHERE registered_tables.id = " in text:
+            # the saved table's own row, as the save just wrote it: asked for its key, its
+            # business name, whether the ontology leaves it out (glossary.excluded_from_ontology)
+            # its lineage (column_lineage._definition) and its data-quality contract
+            # (dq.regulation.uncite_removed). It is in the domain it was saved to, is defined by no
+            # query and holds no contract.
             result.fetchone.return_value = SimpleNamespace(
-                alias=None, table_name="orders", unique_constraints=[]
+                domain_id=self.saved_domain,
+                technical_removed=False,
+                alias=None,
+                table_name="orders",
+                unique_constraints=[],
+                view_sql=None,
+                source_definition=None,
+                source_id="s",
+                dq_contract=None,
             )
         return result
 

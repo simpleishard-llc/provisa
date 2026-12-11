@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
@@ -170,6 +171,18 @@ def home_region(registration: Any) -> str | None:
     return registration["region"] if isinstance(registration, dict) else registration.region
 
 
+async def homed_here(state: Any) -> frozenset[replica_state.TableKey]:
+    """The registered tables homed in this node's region (REQ-1921): each names this region.
+    A table naming no region is homed nowhere; it is built in every region for itself."""
+    from provisa.federation.registry_view import registered_tables
+
+    return frozenset(
+        (t.source_id, t.schema_name, t.table_name)
+        for t in await registered_tables(state)
+        if home_region(t) is not None and builds_here(home_region(t))
+    )
+
+
 @dataclass
 class Converged:
     """What one pass did."""
@@ -186,7 +199,7 @@ last_error: dict[str | None, dict] = {}
 
 
 async def wanted_shapes(
-    state: Any, whole: set[ReplicaKey] | None = None, *, address_org: str | None = None
+    state: Any, whole: AbstractSet[ReplicaKey] | None = None, *, address_org: str | None = None
 ) -> dict[ReplicaKey, tuple[str, list[tuple[str, str]]]]:
     """What a build of each replica of the org ``state`` serves would record: its definition
     (:func:`definition_hash`) and its columns, for each table whose columns are all resolved --
@@ -249,6 +262,10 @@ async def converge_replicas(state: Any) -> Converged:
     # The tables of those whose columns are all resolved: what a build needs. One whose type
     # is not resolved yet is declared (never retired) and built once it is.
     shapes = await wanted_shapes(state, whole)
+    # REQ-1921: the tables homed in this region, whatever their own setting (live or replica):
+    # a calling region's replica of one is kept here while it is homed here, read live at home
+    # or not.
+    homed = await homed_here(state)
 
     done = Converged()
     now = datetime.now(UTC)
@@ -287,8 +304,14 @@ async def converge_replicas(state: Any) -> Converged:
         for key, record in sorted(records.items()):
             # REQ-1922: a copy of a table declared but kept in another region (it named none,
             # or another, when this region built it) holds data this region may not keep: it
-            # goes exactly as an undeclared one does.
-            if (key in declared and builds_here(homes[key])) or record.retired_at is not None:
+            # goes exactly as an undeclared one does. REQ-1921: a calling region's replica of a
+            # homed table stays while its table is registered and homed here.
+            table = (key[0], key[1], key[2])
+            if replica_state.calling_region(key) is not None:
+                keep = table in homed
+            else:
+                keep = table in declared and builds_here(homes[table])
+            if keep or record.retired_at is not None:
                 continue
             if record.model_stamp is not None and (stamp is None or stamp < record.model_stamp):
                 continue  # requested under a newer model than this node has loaded: not gone
@@ -402,7 +425,11 @@ async def drop_replica_table(state: Any, key: ReplicaKey) -> None:
 
     backend = state.federation_engine.engine.backend
     address = backend.replica_address(
-        state, source_id=key[0], schema_name=key[1], table_name=key[2]
+        state,
+        source_id=key[0],
+        schema_name=key[1],
+        table_name=key[2],
+        for_region=replica_state.calling_region(key),  # REQ-1921: a calling region's own
     )
     target = backend.replica_target(
         state,

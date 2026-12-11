@@ -12,11 +12,14 @@
 // grants together.
 
 import { describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { MantineProvider } from "@mantine/core";
 import "../../../i18n";
 import en from "../../../i18n/locales/en/writeGrants.json";
 import { WriteGrantsPanel } from "../WriteGrantsPanel";
+
+const toast = vi.hoisted(() => ({ notifySuccess: vi.fn() }));
+vi.mock("../../../lib/notifySuccess", () => toast);
 import type { WriteGrant } from "../../../types/admin";
 
 const W = en.writeGrants;
@@ -86,7 +89,9 @@ describe("WriteGrantsPanel", () => {
     renderPanel({ onSave });
     fireEvent.click(screen.getByTestId("write-grant-remove-1"));
     fireEvent.click(screen.getByTestId("write-grants-save"));
-    expect(await screen.findByTestId("write-grants-saved")).toBeTruthy();
+    // REQ-2386: a save is a toast; the inline alert is for a refusal only.
+    await waitFor(() => expect(toast.notifySuccess).toHaveBeenCalledWith(en.writeGrants.saved));
+    expect(screen.queryByTestId("write-grants-refused")).toBeNull();
     expect(onSave).toHaveBeenCalledWith([GRANTS[0]]);
   });
 

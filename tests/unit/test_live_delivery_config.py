@@ -174,8 +174,27 @@ async def _no_transaction():
 
 
 def _result_of(stmt, empty):
-    """``empty`` for a statement, except the read of the saved table's own row (its key is asked
-    for, so the row exists)."""
+    """``empty`` for a statement, except the reads of the saved table's own row (its key is asked
+    for, so the row exists). The table is no view: it has no definition (view_sql), so it
+    projects no key of another table (class_identifiers.projected_keys)."""
+    if str(stmt).startswith("SELECT sources.type"):
+        # REQ-1375: the first registration asks its source's type for the tags it supplies; a
+        # postgresql source supplies none.
+        source = MagicMock()
+        source.scalar_one.return_value = "postgresql"
+        return source
+    if "registered_tables.view_sql" in str(stmt) and str(stmt).lstrip().upper().startswith(
+        "SELECT"
+    ):
+        definition = MagicMock()
+        definition.one.return_value = SimpleNamespace(view_sql=None, domain_id="default")
+        return definition
+    if "registered_tables.technical_removed" in str(stmt):
+        # the saved table's own row: the save just wrote it, so the ontology question
+        # (glossary.excluded_from_ontology) finds it
+        own = MagicMock()
+        own.fetchone.return_value = SimpleNamespace(domain_id="default", technical_removed=False)
+        return own
     if (
         "registered_tables.alias" in str(stmt)
         and "retired" not in str(stmt)

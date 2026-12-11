@@ -18,6 +18,7 @@ from __future__ import annotations
 from provisa.core.pg_error import raising
 from provisa.transpiler.rows.base import Macro, _macro
 
+# REQ-913: template a macro row authored at import from constants, parsed once (cached)
 ROWS: tuple[Macro, ...] = (
     _macro(
         "numrange",

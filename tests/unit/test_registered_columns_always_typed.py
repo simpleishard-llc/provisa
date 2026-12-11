@@ -138,9 +138,20 @@ async def test_grpc_columns_carry_the_proto_resolved_type(monkeypatch):
             SimpleNamespace(name="items", type="jsonb", object_fields=[]),
         ],
         input_fields=[SimpleNamespace(name="order_id", type="bigint", object_fields=[])],
+        # The parser's value for a method with no key fetch (grpc_remote.mapper, REQ-2100).
+        by_keys={},
     )
+    kept: list[tuple[str, str, dict]] = []
+
+    async def _keep(_conn, source_id, table_name, by_keys):
+        kept.append((source_id, table_name, by_keys))
+
+    # How the table's rows are fetched by keys is kept on the source's row, which the fake
+    # connection does not hold; what is kept is recorded instead.
+    monkeypatch.setattr(mod, "remember_key_fetches", _keep)
     conn = _FakeConn()
     await mod._register_schema("g", [q], conn, "ns", "d")
+    assert [(s, b) for s, _, b in kept] == [("g", {})]
 
     cols = {c.name: c.data_type for c in captured[0].columns}
     assert cols == {"id": "integer", "items": "jsonb", "_nf_order_id": "bigint"}
@@ -235,6 +246,25 @@ async def test_repository_refuses_an_untyped_column():
         columns=[Column(name="c", data_type=None, visible_to=[])],
     )
     with pytest.raises(ValueError, match="t.c has no data_type"):
+        await table_repo.upsert(conn, tbl)  # type: ignore[arg-type]
+
+
+@pytest.mark.asyncio
+async def test_untyped_column_refusal_tells_a_config_author_to_declare_the_type():
+    """A config author reads the refusal: it names the fix they can make (declare data_type),
+    not the registration step a config load has no way to run (REQ-1426)."""
+    from provisa.core.repositories import table as table_repo
+
+    conn = _FakeConn()
+    conn.upsert_returning = AsyncMock(return_value=7)  # type: ignore[attr-defined]
+    tbl = Table(
+        source_id="s",
+        domain_id="d",
+        schema_name="public",
+        table_name="t",
+        columns=[Column(name="c", data_type=None, visible_to=[])],
+    )
+    with pytest.raises(ValueError, match="declare its data_type in the configuration"):
         await table_repo.upsert(conn, tbl)  # type: ignore[arg-type]
 
 
