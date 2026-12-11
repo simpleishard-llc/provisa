@@ -657,6 +657,7 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
     from provisa.api.admin.types import MutationResult
     from provisa.core.ir_types import base_type
     from provisa.core.native_types import natively_nested
+    from provisa.core.nested_columns import NativelyNestedRefused, settle_natively_nested
     from provisa.core.repositories.table import stored_column_types
 
     if input.query_template:
@@ -697,24 +698,12 @@ async def _settle_nested_columns(pool, input, columns) -> "MutationResult | None
                 c.native_type = listed.native_type
                 c.native_platform = listed.native_platform
             continue
-        if (c.data_type or "").lower() != "json":
+        try:
+            settle_natively_nested(c, listed)
+        except NativelyNestedRefused as refused:
             return MutationResult(
-                success=False,
-                message=(
-                    f"Cannot register: column {c.name} is natively {listed.native_type} at its "
-                    f"source, so its type is json, not {c.data_type}."
-                ),
-                code="schema.column_natively_nested",
-                params={
-                    "column": c.name,
-                    "native_type": listed.native_type,
-                    "type": str(c.data_type),
-                },
+                success=False, message=str(refused), code=refused.code, params=refused.params
             )
-        c.array_depth = listed.array_depth
-        c.element_type = listed.element_type
-        c.native_type = listed.native_type
-        c.native_platform = listed.native_platform
     return None
 
 
