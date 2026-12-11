@@ -28779,3 +28779,15 @@ Maintainer 2026-12-09 (OWL reasoner brief, laundering minimum while rights propa
 **Code:** —
 
 **Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2400 · Registration & Governance {#REQ-2400}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A user with the right to create domains can create one inside the source and table registration flow, and a domain created there is offered at once with no reload. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) Setup uses the default roles that ship with the install; creating a role is never a step of first setup, and columns of a registered table are visible to the default roles. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers reflect a domain, source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form.
+
+**Code:** —
+
+**Tests:** —

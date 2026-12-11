@@ -101458,3 +101458,13 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   relates_to:
   - REQ-2390
   - REQ-2391
+- id: REQ-2400
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Registration & Governance
+  feature: source-registration-introspection
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A user with the right to create domains can create one inside the source and table registration flow, and a domain created there is offered at once with no reload. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) Setup uses the default roles that ship with the install; creating a role is never a step of first setup, and columns of a registered table are visible to the default roles. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers reflect a domain, source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form.'
+  scenario: 'Given a fresh install and a PostgreSQL database with two tables joined by a foreign key; When an admin registers the source, creates its domain inside the registration flow and registers both tables; Then the tables are listed under the new domain with no reload, aggregates are served on both, the relationship exists with the key''s cardinality, and a default role can query both without any role being created.'
