@@ -191,3 +191,13 @@ def test_the_expected_values_are_read_by_the_output_function() -> None:
     sql, _ = cursor.statements[0]
     assert "::text" not in sql
     assert "CASE WHEN c_bool IS NULL THEN NULL ELSE format('%s', c_bool) END" in sql
+
+
+def test_provisa_spells_each_jsonb_operator_hasura_has() -> None:
+    """REQ-2398: Provisa's where takes Hasura's jsonb operators under its own names, so a jsonb
+    operator Hasura spells is graded on Provisa too (never not expressible for want of a name)."""
+    for case in pt.OPERATOR_CASES:
+        if case.table != "ty_json" or "hasura" not in case.operators:
+            continue
+        hasura_op, value = case.operators["hasura"]
+        assert case.operators.get("provisa") == (hasura_op.removeprefix("_"), value), case.id

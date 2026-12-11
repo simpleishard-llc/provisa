@@ -171,7 +171,7 @@ export function draftFromRegistration(r: Registration): RegisteredTable {
     mvExpectedEvents: null,
     mvBusinessDayGrain: false,
     productIds: [],
-    enableAggregates: false,
+    enableAggregates: true, // REQ-2400: on by default; the Query section turns it off
     enableGroupBy: false,
     canDeployToDb: false,
     writeOps: [],

@@ -11,8 +11,8 @@
 // hand-written-resolver baseline, reported apart from the products that generate their API, as
 // "Apollo Server + Prisma". It serves the bench tables (orders, order_items, taxi_zones,
 // taxi_trips) under the Prisma models' own names, one straightforward resolver per table: a list
-// with equality filters, an order and a limit, a lookup by primary key, and the one aggregate the
-// bench asks for.
+// with equality filters, an order and a limit, a lookup by primary key, and the aggregate each
+// dataset's bench form asks for.
 //
 // A nested selection is loaded through Prisma `include`, built from the selection set, with the
 // join relation load strategy: the parent and its relations are one SQL statement, so a nested form
@@ -186,6 +186,8 @@ const typeDefs = `#graphql
   }
   input taxi_trips_where { trip_id: Int, vendor_id: Int, pickup_zone_id: Int, dropoff_zone_id: Int }
   input taxi_trips_order_by { trip_id: order_by, pickup_datetime: order_by }
+  type taxi_trips_sum { total_amount: Decimal }
+  type taxi_trips_aggregate { count: Int!, sum: taxi_trips_sum! }
 
   type Query {
     orders(where: orders_where, order_by: orders_order_by, limit: Int): [orders!]!
@@ -197,6 +199,7 @@ const typeDefs = `#graphql
     taxi_zones_by_pk(location_id: Int!): taxi_zones
     taxi_trips(where: taxi_trips_where, order_by: taxi_trips_order_by, limit: Int): [taxi_trips!]!
     taxi_trips_by_pk(trip_id: Int!): taxi_trips
+    taxi_trips_aggregate: taxi_trips_aggregate!
   }
 `;
 
@@ -307,6 +310,10 @@ const resolvers = {
     taxi_zones_by_pk: zones.byPk,
     taxi_trips: trips.list,
     taxi_trips_by_pk: trips.byPk,
+    taxi_trips_aggregate: async () => {
+      const a = await prisma.taxi_trips.aggregate({ _count: { _all: true }, _sum: { total_amount: true } });
+      return { count: a._count._all, sum: { total_amount: a._sum.total_amount } };
+    },
   },
   ...Object.fromEntries(
     Object.entries(RELATIONS).map(([typeName, names]) => [

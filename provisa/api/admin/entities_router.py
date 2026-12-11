@@ -889,7 +889,10 @@ async def create_entity(request: Request) -> dict:
     the same step. Confirming a role is the right in each column's domain. Refused by name when
     the term then has no name or identifier grounding. ``kind`` (amended 2026-12-03) is resolved,
     the design's default, or keyed: an entity whose one authoritative key grounding is its
-    identity, which needs no name or identifier grounding."""
+    identity, which needs no name or identifier grounding. ``not_sources`` (table id, column;
+    amended 2026-12-08, NOT A SOURCE IS KEPT) are the groundings set Not a source, recorded as
+    withdrawn in the same step with the right in each column's domain; refused by name for a
+    column grounded to no term."""
     from provisa.api import _entity_tables
     from provisa.api.admin.domain_guard import table_domain
 
@@ -897,10 +900,11 @@ async def create_entity(request: Request) -> dict:
     body = await request.json()
     by = getattr(getattr(request.state, "identity", None), "user_id", None)
     listed = list(body.get("sources") or [])
+    withdrawn = list(body.get("not_sources") or [])
     pool = await _pool()
     async with pool.acquire() as conn:
         c = cast("Connection", conn)
-        for source in listed:
+        for source in [*listed, *withdrawn]:
             require_right_in_domains_request(
                 request,
                 groundings.GROUNDING_RIGHT,
@@ -918,6 +922,15 @@ async def create_entity(request: Request) -> dict:
                         separator=source.get("separator"),
                         by=by,
                     )
+                for column in withdrawn:
+                    table_id, column_name = int(column["table_id"]), str(column["column_name"])
+                    if not await groundings.remove_role(c, table_id, column_name, by=by):
+                        raise EntityRefused(
+                            f"Column {column_name!r} of table {table_id} is grounded to no term",
+                            "entity.not_grounded",
+                            tableId=table_id,
+                            column=column_name,
+                        )
                 name = await store.create_entity(
                     c,
                     int(body["term_id"]),

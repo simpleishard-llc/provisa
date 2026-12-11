@@ -54,7 +54,7 @@ def test_every_size_has_both_forms_spelled_for_every_product() -> None:
 
 
 def test_every_product_query_of_every_volume_form_parses_as_graphql() -> None:
-    for form in [*cc.FORMS, *cv.volume_forms(132)]:
+    for form in [*cc.forms(132), *cv.volume_forms(132)]:
         for product, spelling in form.spellings.items():
             parse(spelling.query)  # raises GraphQLSyntaxError on an unclosed selection set
 
@@ -333,6 +333,15 @@ def test_provisa_reads_the_taxi_tables_and_the_zone_to_trips_relationship() -> N
     assert (rel["source_table_id"], rel["source_column"]) == ("taxi_zones", "location_id")
     assert (rel["target_table_id"], rel["target_column"]) == ("taxi_trips", "pickup_zone_id")
     assert rel["cardinality"] == "one-to-many"
+
+
+def test_provisa_exposes_the_trips_aggregate_root_the_aggregate_form_queries() -> None:
+    # REQ-653: the aggregate root is opt-in per table; without it Provisa has no
+    # pb__taxiTripsAggregate and the aggregate form fails on every product comparison.
+    tables = {t["table"]: t for t in cv.provisa_tlc_config(PERF_CONFIG)["tables"]}
+    assert tables["taxi_trips"]["enable_aggregates"] is True
+    (aggregate,) = [f for f in cc.forms(0) if f.id == "aggregate"]
+    assert "pb__taxiTripsAggregate" in aggregate.spellings["provisa"].query
 
 
 def test_hasura_and_postgraphile_register_the_same_relationship() -> None:
