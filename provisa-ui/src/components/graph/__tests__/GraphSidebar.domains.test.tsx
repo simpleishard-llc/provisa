@@ -50,6 +50,7 @@ const props = (labels: SchemaNodeLabel[]): ComponentProps<typeof GraphSidebar> =
   sizeByProperty: {},
   sizeMultiplier: {},
   relLineOverrides: {},
+  relationships: [],
   onHistorySelect: vi.fn(),
   onLabelClick: vi.fn(),
   onDomainClick: vi.fn(),

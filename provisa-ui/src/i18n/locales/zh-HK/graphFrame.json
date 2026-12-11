@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "複製查詢",
+    "edgeLegend": "線條樣式",
+    "edgeLegendLookup": "查找",
     "running": "執行中…",
     "metaCount": "{{nodes}} 個節點 · {{edges}} 個關係",
     "metaCountElapsed": "{{nodes}} 個節點 · {{edges}} 個關係 · {{elapsed}}ms",
