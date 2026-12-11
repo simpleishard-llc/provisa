@@ -28791,3 +28791,13 @@ Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 5
 **Code:** —
 
 **Tests:** —
+
+### REQ-2401 · Tag Registry {#REQ-2401}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-11. The ontology tables (terms, term relationships, and the links from terms to tables and columns) take an as_of argument on every protocol that serves them (GraphQL, Cypher and Bolt, SQL over pgwire and HTTP, Flight SQL, SPARQL, REST, MCP), the same argument and spelling time travel uses elsewhere ([REQ-1163](#REQ-1163)). A read with as_of returns the ontology as it stood at that instant, reconstructed from the model-store commit history ([REQ-1524](#REQ-1524)), the same record the drift report reads; nothing new is stored. A read without as_of returns the current ontology. An instant before the history begins, or in the future, is refused by name. Governance applies as it does now, by the requester's current rights.
+
+**Code:** —
+
+**Tests:** —
