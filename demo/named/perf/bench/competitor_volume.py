@@ -158,7 +158,7 @@ def nested_form(size: int, zone_id: int) -> cc.Form:
                 "allTaxiZones(condition: {locationId: $zone}) { nodes { "
                 f"{_fields(zone_cols, camel)} "
                 "taxiTripsByPickupZoneId(orderBy: TRIP_ID_ASC, first: $n) { nodes { "
-                f"{_fields(trip_cols, camel)} }} }} }} }}",
+                f"{_fields(trip_cols, camel)} }} }} }} }} }}",
                 variables,
                 lambda d: cc._flat(
                     d["allTaxiZones"]["nodes"],

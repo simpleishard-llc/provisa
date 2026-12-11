@@ -23,6 +23,7 @@ from pathlib import Path
 import httpx
 import pytest
 import yaml
+from graphql import parse
 
 BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
 sys.path.insert(0, str(BENCH))
@@ -48,6 +49,12 @@ def test_every_size_has_both_forms_spelled_for_every_product() -> None:
         assert set(form.spellings) == set(cc.PRODUCTS), form.id
         for spelling in form.spellings.values():
             assert spelling.variables["n"] == cv.size_of(form)
+
+
+def test_every_product_query_of_every_volume_form_parses_as_graphql() -> None:
+    for form in [*cc.FORMS, *cv.volume_forms(132)]:
+        for product, spelling in form.spellings.items():
+            parse(spelling.query)  # raises GraphQLSyntaxError on an unclosed selection set
 
 
 def test_the_nested_form_is_one_zone_with_its_trips() -> None:
