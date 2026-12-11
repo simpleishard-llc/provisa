@@ -167,7 +167,7 @@ pub fn float_special(f: f64) -> Option<&'static [u8]> {
 }
 
 /// `str()` of a converted float: a NaN or infinity is the string float8out writes of it
-/// (REQ-2396), a finite one `repr()` of the float (`float4`: of the float its float4out text
+/// (REQ-2396), a finite one `repr()` of the float (`float4`: of the float its shortest float32 text
 /// reads as).
 pub fn float_str(out: &mut Vec<u8>, f: f64, float4: bool) {
     match float_special(f) {
@@ -189,7 +189,7 @@ pub fn float_repr_converted(out: &mut Vec<u8>, f: f64, float4: bool) {
     }
 }
 
-/// `repr()` of the float Python reads from a real's float4out text (REQ-2171): its shortest
+/// `repr()` of the float Python reads from a real's shortest float32 text (REQ-2171): its shortest
 /// float4 digits, so a real's text is the same in JSON, CSV and an id.
 pub fn float4_repr(out: &mut Vec<u8>, f: f32) {
     if !f.is_finite() {

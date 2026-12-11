@@ -33,6 +33,6 @@ timing() {
 }
 
 step setup setup
-step smoke timing smoke --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1
+step smoke timing smoke --sizes 1 10 --concurrency 1 4 --restarts 1 --warmup-s 0.5 --window-s 1 --compile-shapes 20
 step timing timing timing
 finish

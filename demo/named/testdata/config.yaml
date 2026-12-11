@@ -35,6 +35,7 @@ domains:
   description: The shop's production database -- customers, products, orders and their lines
 federation_engine: duckdb
 naming:
+  use_domains: true
   domain_prefix: true
   rules: []
 roles:

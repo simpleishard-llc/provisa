@@ -126,6 +126,15 @@ async def demo(control_plane, monkeypatch):
         {"petstore-api": {"spec": spec, "base_url": "http://localhost:18080/api/v3"}},
         raising=False,
     )
+    # The demo runs on DuckDB, which attaches inquiries-sqlite in place, so a save of users needs no
+    # landing cache_ttl (REQ-1907). Bound here: the shared engine is otherwise whatever an earlier
+    # test in the process left on the app state.
+    from provisa.federation.engine import build_engine
+    from provisa.federation.runtime import EngineRuntime
+
+    monkeypatch.setattr(
+        state, "federation_engine", EngineRuntime(build_engine("duckdb"), state), raising=False
+    )
     monkeypatch.setattr("provisa.core.request_context.require_current_org", lambda: "default")
     # Which columns a caller is served is REQ-2152's own tests; the org admin reads them all.
     serve_every_column(monkeypatch)

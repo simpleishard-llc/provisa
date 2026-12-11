@@ -195,9 +195,26 @@ def test_the_platforms_with_a_bundle_are_listed_in_wheel_order(tmp_path, capsys)
     collect = _collect()
     root = tmp_path / "artifacts"
     _bundle(root, "windows-x64", "windows", "x64", "16")
-    _bundle(root, "darwin-x64-pg17", "darwin", "x64", "17")
+    _bundle(root, "darwin-arm64-pg17", "darwin", "arm64", "17")
     assert collect._cli(["platforms", str(root)]) == 0
-    assert capsys.readouterr().out.split() == ["darwin-x64", "windows-x64"]
+    assert capsys.readouterr().out.split() == ["darwin-arm64", "windows-x64"]
+
+
+def test_intel_macos_is_refused_by_name(tmp_path, capsys):
+    """Intel (x86_64) macOS is not a supported platform (REQ-227, REQ-898; maintainer
+    2026-12-11): no darwin-x64 wheel is staged and no macosx_*_x86_64 wheel passes the check."""
+    collect = _collect()
+    assert "darwin-x64" not in collect.PLATFORMS
+    assert not any(
+        tag.endswith("x86_64") and tag.startswith("macosx") for tag in collect.PLATFORMS.values()
+    )
+    _bundle(tmp_path, "darwin-x64", "darwin", "x64", "16")
+    assert collect.stage(tmp_path, "darwin-x64", "16", tmp_path / "project") == 1
+    assert "Intel (x86_64) macOS is not a supported platform" in capsys.readouterr().err
+    dist = tmp_path / "dist"
+    dist.mkdir()
+    (dist / "provisa_pg_ext-0.3.0-py3-none-macosx_15_0_x86_64.whl").write_bytes(b"w")
+    assert collect.check_wheels(dist) == 1
 
 
 def test_an_unknown_platform_is_refused(tmp_path):

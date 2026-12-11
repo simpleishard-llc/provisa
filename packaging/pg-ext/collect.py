@@ -47,11 +47,13 @@ PRIMARY_MAJOR = "16"
 #: whose macos-15 bottles need macOS 15.
 PLATFORMS: dict[str, str] = {
     "darwin-arm64": "macosx_15_0_arm64",
-    "darwin-x64": "macosx_15_0_x86_64",
     "linux-x64": "manylinux_2_35_x86_64",
     "linux-arm64": "manylinux_2_35_aarch64",
     "windows-x64": "win_amd64",
 }
+
+#: Intel (x86_64) macOS is not a supported platform (REQ-227, REQ-898; maintainer 2026-12-11).
+INTEL_MACOS = "darwin-x64"
 
 #: PyPI's per-file limit for the project, in decimal megabytes (the stricter reading).
 MAX_WHEEL_BYTES = 100 * 1000 * 1000
@@ -147,6 +149,12 @@ def _major_readme(major: str) -> str:
 def stage(src_root: Path, platform: str, major: str, project_dir: Path) -> int:
     """Write the wheel project for one platform and major into project_dir: that major's project
     files and only that platform+major's bundle trees under provisa_pg_ext/_ext/."""
+    if platform == INTEL_MACOS:
+        print(
+            "[collect] ERROR: Intel (x86_64) macOS is not a supported platform: no darwin-x64 wheel",
+            file=sys.stderr,
+        )
+        return 1
     if platform not in PLATFORMS:
         print(f"[collect] ERROR: unknown platform {platform!r}", file=sys.stderr)
         return 1

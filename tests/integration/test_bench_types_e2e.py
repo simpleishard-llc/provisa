@@ -259,9 +259,6 @@ def test_a_plain_value_is_exact_on_every_product(
         ("ty_datetime", "c_timestamptz", "neg_infinity"),
         ("ty_datetime", "c_time", "end_of_day"),
         ("ty_domain", "c_instant", "infinity"),
-        # a date Python's calendar cannot hold is PostgreSQL's text of it
-        ("ty_datetime", "c_date", "bc"),
-        ("ty_datetime", "c_date", "year_10000"),
         # REQ-2171 (amended 2026-12-11): an unsized numeric past a double's digits; its small
         # table is not inlined onto DuckDB, which would hold it as a double, but read direct
         ("ty_number", "c_numeric", "full_precision"),
@@ -279,6 +276,23 @@ def test_a_value_past_pythons_types_is_exact_on_provisa(
         if (v.table, v.column, v.label) == (table, column, label)
     )
     assert (got.grade, got.detail) == (tc.EXACT, ""), got
+
+
+@pytest.mark.parametrize(
+    ("label", "iso"),
+    [("bc", "-0043-03-15"), ("min", "-4712-01-01"), ("year_10000", "+10000-01-01")],
+)
+def test_a_date_past_pythons_calendar_is_iso_with_an_expanded_year_on_provisa(
+    results: dict[str, tc.ProductResult], label: str, iso: str
+) -> None:
+    """GraphQL writes the ISO 8601 form, not PostgreSQL's text the bench grades by (REQ-1908,
+    REQ-2171): 44 BC is year -0043, year 10000 is +10000."""
+    got = next(
+        v
+        for v in results["provisa"].values
+        if (v.table, v.column, v.label) == ("ty_datetime", "c_date", label)
+    )
+    assert (got.grade, got.detail) == (tc.CHANGED, f'"{iso}"'), got
 
 
 @pytest.mark.parametrize(

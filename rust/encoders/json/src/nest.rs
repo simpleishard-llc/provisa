@@ -162,7 +162,7 @@ pub enum V {
     /// A scalar's JSON bytes in `Tree::buf`.
     Leaf { start: u64, len: u32, kind: LeafKind },
     Float(f64),
-    /// A real, written by float4out (REQ-2171).
+    /// A real, written at its own width (REQ-2171).
     Float4(f32),
     Obj(u32),
     Arr(u32),

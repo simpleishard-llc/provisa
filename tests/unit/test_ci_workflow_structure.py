@@ -1067,11 +1067,40 @@ _RELEASE_FULL_SET = "full-set"
 #: REQ-1989: the orchestrator's first job refuses a version that is not a release tag, in seconds,
 #: so a bad dispatch does not fail at the end of the two-hour build.
 _RELEASE_VERSION_CHECK = "version-check"
+#: What the publish jobs upload: this run's builds, or (publish_from_run) an earlier run's, checked
+#: by scripts/ci/publish_from_run.py, with the spaCy model rebuilt here.
+_RELEASE_SOURCE = "publish-source"
 #: Every orchestrator job that is not a leg.
-_RELEASE_OWN = (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES, _RELEASE_FULL_SET, _RELEASE_VERSION_CHECK)
+_RELEASE_OWN = (
+    *_RELEASE_PYPI,
+    *_RELEASE_IMAGE_PUSHES,
+    _RELEASE_FULL_SET,
+    _RELEASE_VERSION_CHECK,
+    _RELEASE_SOURCE,
+)
 _RELEASE_PUBLISH = (
     "${{ inputs.publish == true && github.ref_type == 'tag' && github.ref_name == inputs.version }}"
 )
+#: A publish job's gate: the release expression, never after a cancel, its source checked, and
+#: either every job it needs green (this run's builds; a PyPI job names the install test) or
+#: publish_from_run (the build legs skipped, publish-source checked the earlier run's).
+_RELEASE_PUBLISH_JOB = _RELEASE_PUBLISH.removesuffix(" }}") + " && !cancelled()"
+_RELEASE_SOURCE_GREEN = f" && needs.{_RELEASE_SOURCE}.result == 'success'"
+_RELEASE_IMAGE_PUSH_END = (
+    _RELEASE_SOURCE_GREEN + " && (inputs.publish_from_run != '' || success()) }}"
+)
+_RELEASE_PYPI_END = (
+    _RELEASE_SOURCE_GREEN
+    + " && (inputs.publish_from_run != ''"
+    + " || (needs.install-host.result == 'success' && success())) }}"
+)
+#: Each build leg runs only when the run publishes its own builds.
+_RELEASE_BUILDS_HERE = "${{ inputs.publish_from_run == '' }}"
+#: Every download of a build's artifact by a publish job: this run's, or the named run's.
+_RELEASE_FROM_RUN = {
+    "run-id": "${{ inputs.publish_from_run || github.run_id }}",
+    "github-token": "${{ inputs.publish_from_run != '' && github.token || '' }}",
+}
 
 
 def _version_check_step() -> dict:
@@ -1129,7 +1158,7 @@ def test_the_release_checks_its_version_first_and_every_job_waits_for_it():
         for job in jobs
         if job != _RELEASE_VERSION_CHECK and needs(job) <= {_RELEASE_VERSION_CHECK}
     }
-    assert roots == {"platform-connectors", _RELEASE_FULL_SET}
+    assert roots == {"platform-connectors", _RELEASE_FULL_SET, _RELEASE_SOURCE}
     for job in roots:
         assert needs(job) == {_RELEASE_VERSION_CHECK}, job
 
@@ -1200,10 +1229,15 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     image_pushes = {job: jobs.pop(job) for job in _RELEASE_IMAGE_PUSHES}
     full_set = jobs.pop(_RELEASE_FULL_SET)
     jobs.pop(_RELEASE_VERSION_CHECK)
+    jobs.pop(_RELEASE_SOURCE)
     assert full_set["if"] == _RELEASE_PUBLISH
     # The install test runs on a release too: it takes the version alone.
     for job in _RELEASE_INSTALL_TEST:
+        assert jobs[job]["if"] == _RELEASE_BUILDS_HERE, job
         assert jobs.pop(job)["with"] == {"version": "${{ inputs.version || github.ref_name }}"}
+    for job, body in jobs.items():
+        if job != "publish":
+            assert body["if"] == _RELEASE_BUILDS_HERE, job
     given = {job: body["with"] for job, body in jobs.items()}
     first = next(iter(given.values()))
     assert set(first) == {"version", "publish"}
@@ -1220,21 +1254,28 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     gates = _RELEASE_INSTALL_TEST | {_RELEASE_FULL_SET}
     # PyPI's jobs: the checkout of the digest check, a download of the run's dists, the check and
     # the upload, gated as the legs' publications are and on the install test and the full set
-    # (REQ-1989, amended 2026-12-08), holding only the OIDC token and a read of the repository,
-    # after every build leg.
-    gated = (
-        _RELEASE_PUBLISH.removesuffix(" }}")
-        + " && "
-        + " && ".join(
-            f"needs.{gate}.result == 'success'"
-            for gate in (_RELEASE_FULL_SET, *_RELEASE_INSTALL_TEST)
-        )
-        + " }}"
-    )
+    # (REQ-1989, amended 2026-12-08), holding only the OIDC token and reads of the repository and
+    # of the run its builds come from, after every build leg (success() over its needs: the
+    # install test among them) or, publishing an earlier run's builds, after the source check.
     for job, body in pypi.items():
-        assert body["if"] == gated, job
-        assert set(body["needs"]) == builds | gates | _RELEASE_PYPI_AFTER.get(job, set()), job
-        assert body["permissions"] == {"contents": "read", "id-token": "write"}, job
+        after = "".join(
+            f" && needs.{other}.result == 'success'"
+            for other in sorted(_RELEASE_PYPI_AFTER.get(job, set()))
+        )
+        assert body["if"] == (
+            _RELEASE_PUBLISH_JOB
+            + f" && needs.{_RELEASE_FULL_SET}.result == 'success'"
+            + after
+            + _RELEASE_PYPI_END
+        ), job
+        assert set(body["needs"]) == (
+            builds | gates | {_RELEASE_SOURCE} | _RELEASE_PYPI_AFTER.get(job, set())
+        ), job
+        assert body["permissions"] == {
+            "contents": "read",
+            "id-token": "write",
+            "actions": "read",
+        }, job
         uses = [str(step.get("uses", "")) for step in body["steps"]]
         assert [u for u in uses if u] == [
             "actions/checkout@v4",
@@ -1244,10 +1285,81 @@ def test_the_release_orchestrator_calls_legs_and_publishes_to_pypi_itself():
     # The connector and demo images' pushes: gated the same way, after every build leg, holding
     # only what a push to the registry needs.
     for job, image_push in image_pushes.items():
-        assert image_push["if"] == _RELEASE_PUBLISH, job
-        assert set(image_push["needs"]) == builds, job
-        assert image_push["permissions"] == {"contents": "read", "packages": "write"}, job
-    assert set(jobs["publish"]["needs"]) == builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES)
+        assert image_push["if"] == _RELEASE_PUBLISH_JOB + _RELEASE_IMAGE_PUSH_END, job
+        assert set(image_push["needs"]) == builds | {_RELEASE_SOURCE}, job
+        assert image_push["permissions"] == {
+            "contents": "read",
+            "packages": "write",
+            "actions": "read",
+        }, job
+    assert set(jobs["publish"]["needs"]) == (
+        builds | gates | set(pypi) | set(_RELEASE_IMAGE_PUSHES) | {_RELEASE_SOURCE}
+    )
+
+
+def test_a_release_can_publish_an_earlier_runs_builds_without_building_again():
+    """Release 516 (run 48795516364) built every asset and only its PyPI uploads failed. A release
+    dispatched with publish_from_run=<that run's id> builds nothing: every build leg is skipped, the
+    source check (scripts/ci/publish_from_run.py) proves that run built this version with every
+    build leg and the install test green, and each publish job downloads that run's artifacts
+    (actions: read). The full-set gate and the release expression still hold. The spaCy model,
+    whose metadata fix needs a rebuild, is rebuilt by the source job, which holds no OIDC token,
+    under its own artifact names; the PyPI uploads keep skip-existing."""
+    workflow = yaml.safe_load(_RELEASE.read_text())
+    given = workflow[True]["workflow_dispatch"]["inputs"]["publish_from_run"]
+    assert given["type"] == "string" and given["default"] == "" and not given["required"]
+    jobs = workflow["jobs"]
+    builds = {job for job, body in jobs.items() if job not in _RELEASE_OWN and job != "publish"}
+    assert builds >= {"platform-connectors", "prebuilt", "packages", "macos", "install-host"}
+    for job in builds:
+        assert jobs[job]["if"] == _RELEASE_BUILDS_HERE, job
+    assert jobs[_RELEASE_FULL_SET]["if"] == _RELEASE_PUBLISH
+
+    src = jobs[_RELEASE_SOURCE]
+    assert src["needs"] == _RELEASE_VERSION_CHECK and "if" not in src
+    assert src["permissions"] == {"contents": "read", "actions": "read"}
+    steps = src["steps"]
+    assert all(step["if"] == "inputs.publish_from_run != ''" for step in steps), steps
+    runs = "\n".join(str(step.get("run", "")) for step in steps)
+    assert "scripts/ci/publish_from_run.py" in runs
+    assert '--run "$FROM_RUN"' in runs and '--sha "$GITHUB_SHA"' in runs
+    assert "packaging/spacy-model/repack.py" in runs
+    assert "stage_local_registries.py record" in runs
+    assert not _LEAVES_THE_RUN.search(runs)
+    # A release only: publish_from_run on a dry run or a branch is refused.
+    [check] = [s for s in steps if "publish_from_run.py" in str(s.get("run", ""))]
+    assert check["env"]["PUBLISHING"] == _RELEASE_PUBLISH
+    assert '[ "$PUBLISHING" = true ]' in check["run"]
+    uploads = [s["with"]["name"] for s in steps if "upload-artifact" in str(s.get("uses", ""))]
+    assert uploads == [
+        "provisa-spacy-model-rebuilt-dist-sha256",
+        "provisa-spacy-model-rebuilt-dist",
+    ]
+    checkout = steps[0]
+    assert checkout["uses"] == "actions/checkout@v4" and checkout["with"]["fetch-depth"] == 0
+
+    downloads = 0
+    for job in (*_RELEASE_PYPI, *_RELEASE_IMAGE_PUSHES):
+        for step in jobs[job]["steps"]:
+            if step.get("uses") != "actions/download-artifact@v4":
+                continue
+            downloads += 1
+            if job == "publish-spacy-model-pypi":
+                # This run's: the packages leg's build, or the source job's rebuild.
+                assert "run-id" not in step["with"] and "github-token" not in step["with"]
+                assert step["with"]["pattern"] == (
+                    "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256,"
+                    "provisa-spacy-model-rebuilt-dist,provisa-spacy-model-rebuilt-dist-sha256}"
+                )
+            else:
+                assert {k: step["with"].get(k) for k in _RELEASE_FROM_RUN} == _RELEASE_FROM_RUN, (
+                    job,
+                    step["name"],
+                )
+        if job in _RELEASE_PYPI:
+            [upload] = [s for s in jobs[job]["steps"] if "pypi-publish" in str(s.get("uses"))]
+            assert upload["with"]["skip-existing"] is True, job
+    assert downloads == 7, downloads
 
 
 def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
@@ -1267,15 +1379,21 @@ def test_every_step_of_the_release_that_leaves_the_run_waits_for_publish():
                 push = (step.get("with") or {}).get("push")
                 if push is not None:
                     seen += 1
-                    assert job_gated or push == "${{ inputs.publish }}", where
+                    # A push may also wait for the published-tag check (a version already
+                    # published is never pushed over), but never on less than inputs.publish.
+                    assert (
+                        job_gated
+                        or push == "${{ inputs.publish }}"
+                        or push.startswith("${{ inputs.publish && ")
+                    ), where
     # PyPI's uploads are the orchestrator's own jobs, gated as a whole by the publish expression.
     # So is the connector image's push (REQ-2225).
     for job, body in yaml.safe_load(_RELEASE.read_text())["jobs"].items():
         if job in _RELEASE_PYPI:
-            assert body["if"].startswith(_RELEASE_PUBLISH.removesuffix(" }}") + " && "), job
+            assert body["if"].startswith(_RELEASE_PUBLISH_JOB + " && "), job
             seen += sum("pypi-publish" in str(s.get("uses", "")) for s in body["steps"])
         if job in _RELEASE_IMAGE_PUSHES:
-            assert body["if"] == _RELEASE_PUBLISH, job
+            assert body["if"] == _RELEASE_PUBLISH_JOB + _RELEASE_IMAGE_PUSH_END, job
             seen += sum(bool(_LEAVES_THE_RUN.search(str(s.get("run", "")))) for s in body["steps"])
     assert seen >= 16, f"only {seen} publishing steps found: the pattern no longer matches them"
 

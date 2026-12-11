@@ -145,11 +145,9 @@ jobs:
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-macosx_*_arm64.whl
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-win_amd64.whl
             provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl
-            provisa_pg_ext-*-py3-none-macosx_15_0_x86_64.whl
             provisa_pg_ext-*-py3-none-manylinux_2_35_x86_64.whl
             provisa_pg_ext-*-py3-none-manylinux_2_35_aarch64.whl
             provisa_pg_ext_pg17-*-py3-none-macosx_15_0_arm64.whl
-            provisa_pg_ext_pg17-*-py3-none-macosx_15_0_x86_64.whl
             provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_x86_64.whl
             provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_aarch64.whl
             provisa_duckdb_ext-*-py3-none-macosx_*_arm64.whl
@@ -218,8 +216,17 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR }}
 
+      # A release version is pushed once: a re-run after a partial publish leaves the tag already
+      # there as it is and succeeds.
+      - name: Check whether the version is already published
+        id: published
+        run: >-
+          bash scripts/ci/published_image.sh
+          "ghcr.io/simpleishard-llc/provisa-trino-engine:${{ inputs.version }}"
+
       # amd64 only — every GKE engine node pool runs amd64 (terraform/gcp-saas/gke.tf).
       - name: Build and push engine image
+        if: steps.published.outputs.present == 'false'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -257,6 +264,15 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GHCR }}
 
+      # A release version is pushed once: a re-run after a partial publish leaves the tag already
+      # there as it is (the image is still built, as on a dry run) and succeeds.
+      - name: Check whether the version is already published
+        id: published
+        if: inputs.publish
+        run: >-
+          bash scripts/ci/published_image.sh
+          "ghcr.io/simpleishard-llc/provisa-zaychik:${{ inputs.version }}"
+
       # amd64 only, and for the same reason as the engine image: this runs as a
       # sidecar in the engine's own pod (REQ-1448), so it lands wherever that lands.
       - name: Build and push zaychik image
@@ -264,7 +280,7 @@ jobs:
         with:
           context: ./zaychik
           platforms: linux/amd64
-          push: ${{ inputs.publish }}
+          push: ${{ inputs.publish && steps.published.outputs.present == 'false' }}
           provenance: false
           # Maven Central rate-limits uncached plugin fetches (run 48451072208). The cached
           # go-offline layer keeps the resolved plugins between releases; the image is unchanged.

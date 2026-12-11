@@ -604,7 +604,7 @@
       "default_domain_required": "use_domains=false होने पर default_domain आवश्यक है",
       "docker_not_found": "PATH पर docker नहीं मिला",
       "docker_restart_timeout": "docker रीस्टार्ट टाइम आउट हो गया",
-      "domain_policy_catalog_exists": "जब तक इस संगठन के पास कैटलॉग है, डोमेन नीति नहीं बदली जा सकती: {{tables}} तालिका(एँ), {{sources}} स्रोत, {{domains}} डोमेन। पहले उन्हें हटाएँ।",
+      "domain_policy_domains_hold_tables": "जब तक एक से अधिक डोमेन में तालिकाएँ हैं, डोमेन बंद नहीं किए जा सकते: {{domains}}। तालिकाओं को तब तक स्थानांतरित करें या हटाएँ जब तक वे केवल एक डोमेन में न रहें।",
       "encryption_provider_unavailable": "एन्क्रिप्शन प्रोवाइडर '{{provider}}' उपलब्ध नहीं है (इसका SDK/रनटाइम इंस्टॉल नहीं है)",
       "invalid_body": "सेटिंग अनुरोध मान्य नहीं है।",
       "invalid_value": "{{field}} का मान अस्वीकार किया गया।",

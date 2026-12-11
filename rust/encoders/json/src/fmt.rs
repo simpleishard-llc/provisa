@@ -1,4 +1,4 @@
-//! PostgreSQL's float4out and float8out spelling (REQ-2171), orjson's string spelling, the civil calendar,
+//! A float's shortest JSON number (REQ-2171), orjson's string spelling, the civil calendar,
 //! and `iso8601_duration` for intervals.
 
 /// A JSON string as orjson escapes it: `"` and `\`, the C0 controls (`\b \t \n \f \r` short,
@@ -95,31 +95,32 @@ pub fn fixed(out: &mut Vec<u8>, d: &[u8], e10: i32) {
     }
 }
 
-/// A double precision as PostgreSQL's float8out writes it (REQ-2171): the shortest digits that
-/// read back as the value, fixed notation for a decimal exponent in [-4, 15), else
-/// `d[.ddd]e±xx`; `0`, `-0`. NaN and the infinities, which no JSON number spells, are the strings
-/// float8out writes of them: `"NaN"`, `"Infinity"`, `"-Infinity"` (REQ-2396: a value comes back
-/// as PostgreSQL's text of it, never as null).
+/// A double precision in its standard JSON form (REQ-2171, REQ-1908, amended 2026-12-11): the
+/// shortest digits that read back as the same double, laid out as ECMAScript's Number::toString
+/// (JSON.stringify) lays them out: fixed notation for a decimal exponent in [-6, 21), else
+/// `d[.ddd]e±x`; `0`, and `-0` for a negative zero, which reads back as itself. NaN and the
+/// infinities, which no JSON number spells, are the strings `"NaN"`, `"Infinity"`, `"-Infinity"`
+/// (REQ-2396: never null, which no client could tell from NULL). pgwire keeps float8out's text.
 pub fn write_f64(out: &mut Vec<u8>, f: f64) {
     if special(out, f) {
         return;
     }
     let (neg, d, e10) = shortest(f);
-    pg_digits(out, neg, &d, e10, 15);
+    json_digits(out, neg, &d, e10);
 }
 
-/// A real as PostgreSQL's float4out writes it (REQ-2171): [`write_f64`]'s form at a real's width,
-/// its digits the fewest that read back as the float4, fixed notation for a decimal exponent in
-/// [-4, 6): 16777216 is `1.6777216e+07`.
+/// A real in its standard JSON form at its own width (REQ-2171): [`write_f64`]'s layout of the
+/// fewest digits that read back as the same float4, so 0.1 is `0.1`, not the widened double's
+/// `0.10000000149011612`, and 16777216 is `16777216`.
 pub fn write_f32(out: &mut Vec<u8>, f: f32) {
     if special(out, f as f64) {
         return;
     }
     let (neg, d, e10) = shortest32(f);
-    pg_digits(out, neg, &d, e10, 6);
+    json_digits(out, neg, &d, e10);
 }
 
-/// NaN and the infinities as float8out's text, a JSON string; false for a finite float.
+/// NaN and the infinities as their JSON strings; false for a finite float.
 fn special(out: &mut Vec<u8>, f: f64) -> bool {
     if f.is_nan() {
         out.extend_from_slice(b"\"NaN\"");
@@ -131,8 +132,9 @@ fn special(out: &mut Vec<u8>, f: f64) -> bool {
     true
 }
 
-/// 0.d × 10^e10 as float4out / float8out write it, fixed below the decimal exponent `fixed_below`.
-fn pg_digits(out: &mut Vec<u8>, neg: bool, d: &[u8], e10: i32, fixed_below: i32) {
+/// 0.d × 10^e10 as ECMAScript's Number::toString writes it: fixed for a decimal exponent in
+/// [-6, 21), else `d[.ddd]e±x` with no exponent padding.
+fn json_digits(out: &mut Vec<u8>, neg: bool, d: &[u8], e10: i32) {
     if neg {
         out.push(b'-');
     }
@@ -141,7 +143,7 @@ fn pg_digits(out: &mut Vec<u8>, neg: bool, d: &[u8], e10: i32, fixed_below: i32)
         return;
     }
     let sci = e10 - 1;
-    if (-4..fixed_below).contains(&sci) {
+    if (-6..21).contains(&sci) {
         if e10 <= 0 {
             out.extend_from_slice(b"0.");
             out.extend(std::iter::repeat_n(b'0', (-e10) as usize));
@@ -163,11 +165,7 @@ fn pg_digits(out: &mut Vec<u8>, neg: bool, d: &[u8], e10: i32, fixed_below: i32)
     }
     out.push(b'e');
     out.push(if sci < 0 { b'-' } else { b'+' });
-    let a = sci.unsigned_abs();
-    if a < 10 {
-        out.push(b'0');
-    }
-    push_int(out, a as i128);
+    push_int(out, sci.unsigned_abs() as i128);
 }
 
 /// (year, month, day) of a day count from 1970-01-01 (proleptic Gregorian).
@@ -273,18 +271,21 @@ mod tests {
     }
 
     #[test]
-    fn a_double_is_float8out() {
+    fn a_double_is_its_shortest_json_number() {
         for (f, t) in [
             (0.0, "0"),
             (-0.0, "-0"),
             (1.0, "1"),
             (0.1, "0.1"),
             (0.0001, "0.0001"),
-            (0.00001, "1e-05"),
+            (0.00001, "0.00001"),
+            (0.000001, "0.000001"),
+            (1e-7, "1e-7"),
             (16777216.0, "16777216"),
-            (1e14, "100000000000000"),
-            (1e15, "1e+15"),
-            (1.2345678901234568e17, "1.2345678901234568e+17"),
+            (1e15, "1000000000000000"),
+            (1.2345678901234568e17, "123456789012345680"),
+            (1e20, "100000000000000000000"),
+            (1e21, "1e+21"),
             (1e300, "1e+300"),
             (5e-324, "5e-324"),
             (f64::NAN, "\"NaN\""),
@@ -295,16 +296,16 @@ mod tests {
     }
 
     #[test]
-    fn a_real_is_float4out() {
+    fn a_real_is_its_shortest_json_number_at_its_width() {
         for (f, t) in [
             (0.0f32, "0"),
             (-0.0, "-0"),
             (0.1, "0.1"),
-            (99999.0, "99999"),
-            (100000.0, "100000"),
-            (1000000.0, "1e+06"),
-            (16777216.0, "1.6777216e+07"),
+            (1000000.0, "1000000"),
+            (16777216.0, "16777216"),
+            (1.5e10, "15000000000"),
             (f32::MAX, "3.4028235e+38"),
+            (1e-45, "1e-45"),
             (f32::INFINITY, "\"Infinity\""),
         ] {
             assert_eq!(f4(f), t, "{f:e}");

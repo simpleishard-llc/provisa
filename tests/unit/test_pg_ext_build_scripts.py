@@ -100,9 +100,29 @@ def test_a_darwin_module_built_as_a_dylib_is_named_by_rpath():
     assert 'install_name_tool -id "@rpath/$(basename "$f")" "$f"' in relocate
 
 
+def test_intel_macos_is_never_built():
+    """Intel (x86_64) macOS is not a supported platform (REQ-227, REQ-898; maintainer
+    2026-12-11): no workflow leg runs on an Intel macOS runner and the build script refuses an
+    Intel Mac by name instead of producing a darwin-x64 bundle."""
+    workflow = yaml.safe_load(WORKFLOW.read_text())
+    for name, job in workflow["jobs"].items():
+        matrix = job.get("strategy", {}).get("matrix", {})
+        rows = list(matrix.get("include", [])) + list(matrix.get("target", []))
+        for row in rows:
+            assert "intel" not in str(row.get("runner", "")), (name, row)
+            assert not (row.get("os") == "darwin" and row.get("arch") == "x64"), (name, row)
+            assert "darwin-x64" not in str(row.get("bundle", row.get("platform", ""))), (name, row)
+    text = BUILD.read_text()
+    assert "x86_64-apple-darwin" not in text
+    guard = text[text.index('case "$(uname -m)"') : text.index('BUNDLE="$OS-$ARCH"')]
+    assert 'if [ "$OS-$ARCH" = darwin-x64 ]; then' in guard
+    assert "Intel (x86_64) macOS is not a supported platform" in guard
+    assert "exit 1" in guard
+
+
 def test_a_vendored_librarys_rpath_dependencies_ship_beside_it():
-    """Homebrew's x86_64 libbrotlidec loads @rpath/libbrotlicommon.1.dylib: the core darwin-x64
-    bundles failed "loads @rpath/libbrotlicommon.1.dylib, which the bundle does not ship"."""
+    """Homebrew's libbrotlidec loads @rpath/libbrotlicommon.1.dylib: the core darwin bundles
+    failed "loads @rpath/libbrotlicommon.1.dylib, which the bundle does not ship"."""
     text = BUILD.read_text()
     assert "rpath_source()" in text
     loop = text[text.index("rpath_source()") : text.index("echo '' >> \"$manifest\"")]

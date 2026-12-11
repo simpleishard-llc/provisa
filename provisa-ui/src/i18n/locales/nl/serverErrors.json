@@ -604,7 +604,7 @@
       "default_domain_required": "default_domain vereist wanneer use_domains=false",
       "docker_not_found": "docker niet gevonden op PATH",
       "docker_restart_timeout": "time-out bij docker-herstart",
-      "domain_policy_catalog_exists": "Het domeinbeleid kan niet worden gewijzigd zolang deze organisatie een catalogus heeft: {{tables}} tabel(len), {{sources}} bron(nen), {{domains}} domein(en). Verwijder deze eerst.",
+      "domain_policy_domains_hold_tables": "Domeinen kunnen niet worden uitgeschakeld zolang meer dan één domein tabellen bevat: {{domains}}. Verplaats of verwijder de tabellen totdat één domein ze bevat.",
       "encryption_provider_unavailable": "encryptieprovider '{{provider}}' is niet beschikbaar (de bijbehorende SDK/runtime is niet geïnstalleerd)",
       "invalid_body": "Het instellingenverzoek is ongeldig.",
       "invalid_value": "De waarde voor {{field}} is geweigerd.",

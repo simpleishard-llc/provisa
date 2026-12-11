@@ -33,7 +33,7 @@ fields."""
 from __future__ import annotations
 
 import copy
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
 
@@ -51,8 +51,24 @@ class GraphQLPlan:
     prepared: tuple[CompiledQuery, ...]
 
     def prepared_copies(self) -> list[CompiledQuery]:
-        """Fresh copies for one request: execution rewrites a compiled field in place."""
-        return copy.deepcopy(list(self.prepared))
+        """Fresh copies for one request: execution rewrites a compiled field in place. Each
+        field's statement tree (``CompiledQuery.built``) is shared, not copied: no stage changes
+        it -- a step that changes a statement copies its tree first (``statement_copy``) and
+        ``entry_statement`` hands the tree on uncopied for exactly this reuse (REQ-913,
+        REQ-1877)."""
+        return _copies_sharing_trees(self.prepared)
+
+
+def _copies_sharing_trees(prepared: "Iterable[CompiledQuery]") -> list[CompiledQuery]:
+    """Deep copies of ``prepared`` whose statement trees are the originals' own (see
+    :meth:`GraphQLPlan.prepared_copies`): each tree is entered in the copy's memo as itself."""
+    fields = list(prepared)
+    memo: dict[int, Any] = {}
+    for compiled in fields:
+        if compiled.built is not None:
+            tree = compiled.built[1]
+            memo[id(tree)] = tree
+    return copy.deepcopy(fields, memo)
 
 
 class PlanRequest:
@@ -107,4 +123,6 @@ class PlanRequest:
         """Keep the plan this request just built."""
         if self._slot is None:
             return
-        self._slot.keep(GraphQLPlan(directives=directives, prepared=tuple(copy.deepcopy(prepared))))
+        self._slot.keep(
+            GraphQLPlan(directives=directives, prepared=tuple(_copies_sharing_trees(prepared)))
+        )

@@ -8,7 +8,7 @@ This page lists every feature that has a polyfill or a limitation on DuckDB. A f
 
 When DuckDB is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 425, of which 333 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 427, of which 335 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of DuckDB: `duckdb` on in-process (duckdb); `motherduck` on none (a scratch database in the warehouse lane&#x27;s MotherDuck account) (not judged by the last run). They were last verified by run 47663096076 at 097545ee1e, on duckdb. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
@@ -48,12 +48,12 @@ CAST(CASE WHEN $d BETWEEN 1 AND CAST(CASE WHEN len($a) &gt; 0 THEN length(regexp
 CASE WHEN $dims IS NULL THEN error(&#x27;postgresql-error 22004: &#x27; || &#x27;dimension array or low bound array cannot be null&#x27;) WHEN len($dims) = 1 THEN list_transform(range($dims[1]), _i -&gt; $v) ELSE error(&#x27;postgresql-error 0A000: &#x27; || &#x27;array_fill does not read this value&#x27;) END</code></pre><pre><code>array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[])
 =&gt;
 CASE WHEN $dims IS NULL OR $lower_bounds IS NULL THEN error(&#x27;postgresql-error 22004: &#x27; || &#x27;dimension array or low bound array cannot be null&#x27;) WHEN len($dims) = 1 AND list_filter($lower_bounds, _b -&gt; _b &lt;&gt; 1) = [] THEN list_transform(range($dims[1]), _i -&gt; $v) ELSE error(&#x27;postgresql-error 0A000: &#x27; || &#x27;array_fill does not read this value&#x27;) END</code></pre></td><td><ul><li>Only one dimension with a lower bound of 1: any other shape is refused. <code>0A000</code> array_fill does not read this value</li></ul></td><td></td><td></td></tr>
-<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_eq($a::anyarray, $b::anyarray)
+<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_eq: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_eq($a::anyarray, $b::anyarray)
 =&gt;
-$a = $b</code></pre></td><td></td><td></td><td></td></tr>
-<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_ne($a::anyarray, $b::anyarray)
+$a = $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_eq() of an array of &lt;type&gt; has no form on duckdb</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_ne: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_ne($a::anyarray, $b::anyarray)
 =&gt;
-$a &lt;&gt; $b</code></pre></td><td></td><td></td><td></td></tr>
+$a &lt;&gt; $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_ne() of an array of &lt;type&gt; has no form on duckdb</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_position</strong><br>The position of the first element equal to a value, a NULL equal to a NULL; NULL for none.<br><em>Made on: duckdb, motherduck. Verified on: duckdb, last by run 47663096076 at 097545ee1e.</em></td><td><pre><code>array_position($a::anycompatiblearray, $v::anycompatible, $s::integer)
 =&gt;
 CASE WHEN $a IS NULL THEN CAST(NULL AS INTEGER) WHEN $s IS NULL THEN error(&#x27;postgresql-error 22004: &#x27; || &#x27;initial position must not be null&#x27;) ELSE list_position($a[greatest($s, 1):], $v) + greatest($s, 1) - 1 END</code></pre></td><td></td><td></td><td></td></tr>

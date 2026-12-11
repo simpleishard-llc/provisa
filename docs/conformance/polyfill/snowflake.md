@@ -8,7 +8,7 @@ This page lists every feature that has a polyfill or a limitation on Snowflake. 
 
 When Snowflake is a serving engine reading a source it attaches directly, it may push work into that source, with the source's semantics, so a result can depend on the pair; the cases known are fixed by hints, listed under each source at the end of this page.
 
-Rules on this page: 412, of which 271 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
+Rules on this page: 414, of which 273 are only the name of a rewrite function. A rule is printed as the translator runs it: the PostgreSQL pattern, its holes written `$name` (typed with `::type`), then the dialect's replacement.
 
 The rows below are made on the Conformance (functions) legs of Snowflake: `snowflake` on none (the warehouse lane&#x27;s Snowflake account) (not judged by the last run). No run has verified them: run 47663096076, the last measured, judged none of its legs. Each row prints this provenance, read from scripts/conformance/function_legs.yaml and scripts/conformance/expected/functions.json, never written by hand.
 
@@ -37,12 +37,12 @@ refused (its error is under the limitations)</code></pre></td><td><ul><li>Refuse
 refused (its error is under the limitations)</code></pre><pre><code>array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[])
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_fill($v::anyelement, $dims::integer[]). <code>0A000</code> array_fill() has no form on snowflake</li><li>Refused: array_fill($v::anyelement, $dims::integer[], $lower_bounds::integer[]). <code>0A000</code> array_fill() has no form on snowflake</li></ul></td><td></td><td></td></tr>
-<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_eq($a::anyarray, $b::anyarray)
+<tr><td><strong>array_eq</strong><br>Two arrays equal, a NULL element equal to a NULL element.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_eq: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_eq($a::anyarray, $b::anyarray)
 =&gt;
-$a = $b</code></pre></td><td></td><td></td><td></td></tr>
-<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_ne($a::anyarray, $b::anyarray)
+$a = $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_eq() of an array of &lt;type&gt; has no form on snowflake</li></ul></td><td></td><td></td></tr>
+<tr><td><strong>array_ne</strong><br>Two arrays not equal, a NULL element equal to a NULL element.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>function provisa.transpiler.polyfill.arrays._of_own_type.array_ne: Refuses by name an equality of an array of the database&#x27;s own enum or composite type.</code></pre><pre><code>array_ne($a::anyarray, $b::anyarray)
 =&gt;
-$a &lt;&gt; $b</code></pre></td><td></td><td></td><td></td></tr>
+$a &lt;&gt; $b</code></pre></td><td><ul><li>Of an array of a type of PostgreSQL&#x27;s own (an enum, a composite) it is refused: no other engine holds the type. <code>0A000</code> array_ne() of an array of &lt;type&gt; has no form on snowflake</li></ul></td><td></td><td></td></tr>
 <tr><td><strong>array_position</strong><br>The position of the first element equal to a value, a NULL equal to a NULL; NULL for none.<br><em>Made on: snowflake. Verified on: none (run 47663096076, the last measured, judged none of its legs).</em></td><td><pre><code>array_position($a::anycompatiblearray, $v::anycompatible, $s::integer)
 =&gt;
 refused (its error is under the limitations)</code></pre></td><td><ul><li>Refused: array_position($a::anycompatiblearray, $v::anycompatible, $s::integer). <code>0A000</code> array_position() has no form on snowflake</li></ul></td><td></td><td></td></tr>

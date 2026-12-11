@@ -9,15 +9,17 @@ sources:
   password: ${env:PROVISA_SOURCE_PG_PASSWORD}
   description: "Internal pet store inventory \u2014 tracks animals available for sale,\
     \ pricing, species, and breed assignments managed by the inventory department"
-domains:
-- id: pet-store
-  description: "Pet store \u2014 internal inventory (PostgreSQL)"
+# REQ-2400: a fresh install runs with domains off. Every table is stored under the default domain,
+# domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step.
+# Admin > Domains turns them on; domain_prefix takes effect only then.
+domains: []
 naming:
+  use_domains: false
   domain_prefix: true
   rules: []
 tables:
 - source_id: pet-store-pg
-  domain_id: pet-store
+  domain_id: default
   schema: pet_store
   table: pets
   description: "Pet inventory \u2014 managed by the inventory department"
@@ -62,7 +64,7 @@ roles:
   description: "Queries the pet store's data. What a member is given to explore it."
   capabilities: [data_product_read, glossary_read, query_development, usage]
   domain_access:
-  - pet-store
+  - default
 cache:
   enabled: true
   default_ttl: 300
