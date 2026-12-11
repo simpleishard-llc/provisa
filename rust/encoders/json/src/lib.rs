@@ -8,6 +8,7 @@
 //! model (`pyval`), conversion (`convert`) and writer (`pywrite`).
 
 mod convert;
+mod field;
 mod fmt;
 mod json;
 mod nest;
@@ -175,6 +176,44 @@ fn encode_field<'py>(
     });
     let (body, w) = r.map_err(py_err)?;
     Ok((PyBytes::new(py, &body), w.rows, w.joined.into_iter().collect(), w.truncated))
+}
+
+/// `graphql.open_field(columns, result_limit=None) -> FieldWriter` (REQ-2399): `encode_field`
+/// written in steps over rows ordered by the root key. `push(batches) -> bytes` answers the roots
+/// the rows completed, `finish()` the rest and `encode_field`'s facts, `(rows, count, joined,
+/// truncated)`; the pushes and the finish, concatenated, are `encode_field`'s rows byte for byte.
+/// `held` is what the writer keeps between pushes (its open root), in entries and bytes.
+#[pyclass(module = "provisa._encoders.json.graphql")]
+struct FieldWriter {
+    inner: field::FieldWriter,
+}
+
+#[pymethods]
+impl FieldWriter {
+    fn push<'py>(&mut self, py: Python<'py>, batches: Source) -> PyResult<Bound<'py, PyBytes>> {
+        let inner = &mut self.inner;
+        run(py, || {
+            let b = batches.prepare(inner.spec())?;
+            inner.push(&b)
+        })
+    }
+
+    fn finish<'py>(&mut self, py: Python<'py>) -> PyResult<FieldAnswer<'py>> {
+        let inner = &mut self.inner;
+        let (body, w) = py.allow_threads(|| inner.finish()).map_err(py_err)?;
+        Ok((PyBytes::new(py, &body), w.rows, w.joined.into_iter().collect(), w.truncated))
+    }
+
+    #[getter]
+    fn held(&self) -> usize {
+        self.inner.held()
+    }
+}
+
+#[pyfunction]
+#[pyo3(signature = (columns, result_limit=None))]
+fn open_field(columns: Vec<ColumnTuple>, result_limit: Option<usize>) -> FieldWriter {
+    FieldWriter { inner: field::FieldWriter::open(spec_of(columns), result_limit) }
 }
 
 /// `graphql.encode_aggregate(batches, columns, aggregate_alias) -> bytes`: an aggregate root
@@ -428,6 +467,8 @@ pub fn module<'py>(py: Python<'py>, qualified: &str) -> PyResult<Bound<'py, PyMo
     let graphql = submodule(&m, "graphql")?;
     add_as(&graphql, wrap_pyfunction!(encode_field, &graphql)?, "encode_field")?;
     add_as(&graphql, wrap_pyfunction!(encode_aggregate, &graphql)?, "encode_aggregate")?;
+    add_as(&graphql, wrap_pyfunction!(open_field, &graphql)?, "open_field")?;
+    graphql.add_class::<FieldWriter>()?;
     let rest = submodule(&m, "rest")?;
     add_as(&rest, wrap_pyfunction!(encode_rest, &rest)?, "encode")?;
     add_as(&rest, wrap_pyfunction!(encode_rest_csv, &rest)?, "encode_csv")?;
