@@ -11,7 +11,7 @@
 """GraphQL subscriptions over WebSocket give the events server-sent events give (REQ-2397).
 
 One real server over the harness's ``public.orders`` (1 east, 2 west). ``east_reader`` reads only
-the east rows (a row rule); ``outsider`` reaches no domain. For each of ``org_admin`` and
+the east rows (a row rule); ``outsider`` reaches only a domain with no table. For each of ``org_admin`` and
 ``east_reader`` one graphql-transport-ws client (credentials in ``connection_init``) and one SSE
 client (credentials in the HTTP headers) subscribe to the same document. A row is then inserted.
 Each WebSocket client receives, as ``next`` messages, exactly the frames its SSE twin receives:
@@ -54,6 +54,10 @@ def server():
         pg_port=_PG_PORT,
         env={"PROVISA_REDIRECT_ENABLED": "false"},
         extra_config={
+            "domains": [
+                {"id": "sales", "description": "boot harness"},
+                {"id": "elsewhere", "description": "holds no table"},
+            ],
             "roles": [
                 {
                     "id": _EAST,
@@ -63,9 +67,9 @@ def server():
                 },
                 {
                     "id": _OUTSIDER,
-                    "description": "Reaches no domain.",
+                    "description": "Reaches only the domain that holds no subscribed table.",
                     "capabilities": ["query_development"],
-                    "domain_access": [],
+                    "domain_access": ["elsewhere"],
                 },
             ],
             "rls_rules": [
