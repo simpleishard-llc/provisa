@@ -24,6 +24,7 @@ from __future__ import annotations
 import json
 import logging
 import secrets
+import threading
 from collections.abc import Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -50,7 +51,7 @@ def _inlined_exactly(entry: Any, state: Any) -> bool:
     from provisa.cache.values_cte import inexact_columns
 
     # The hot tier holds only registered tables, by their id (HotTableManager).
-    registered = next(t for t in state.tables if int(t["id"]) == entry.table_id)
+    registered = _table_index(state).row(entry.table_id)
     inexact = inexact_columns(
         registered["columns"], entry.rows, state.federation_engine.engine.dialect
     )
@@ -67,15 +68,13 @@ class _StatementHot:
     statement only."""
 
     def __init__(self, hot_mgr: Any, state: Any, table_ids: Iterable[int]) -> None:
-        from provisa.compiler.naming import apply_sql_name
-
         self._mgr = hot_mgr
         read = set(table_ids)
+        index = _table_index(state)
         names: dict[str, set[int]] = {}
-        for row in getattr(state, "tables", None) or []:
-            if int(row["id"]) in read:
-                for name in {row["table_name"], apply_sql_name(row["table_name"])}:
-                    names.setdefault(name, set()).add(int(row["id"]))
+        for row in index.read(read):
+            for name in index.names(row):
+                names.setdefault(name, set()).add(int(row["id"]))
         self._ids = {name: next(iter(ids)) for name, ids in names.items() if len(ids) == 1}
         held = hot_mgr.entries_for(read) if hot_mgr is not None else {}
         self.entries = {tn: e for tn, e in held.items() if e.is_api or _inlined_exactly(e, state)}
@@ -131,16 +130,14 @@ def _statement_endpoints(state, table_ids: Iterable[int]) -> dict:
     and its reads go to its replica as a database-backed table's do."""
     from provisa.api_source.endpoints import statement_endpoints
 
-    ids = set(table_ids)
+    index = _table_index(state)
+    rows = index.read(table_ids)
     replica_read = {
-        name
-        for t in getattr(state, "tables", None) or []
-        if t.get("id") in ids and api_answered_from_replica(state, t)
-        for name in (t["table_name"], _sql_name(t["table_name"]))
+        name for t in rows if api_answered_from_replica(state, t) for name in index.names(t)
     }
     return {
         name: ep
-        for name, ep in statement_endpoints(state, table_ids).items()
+        for name, ep in statement_endpoints(state, rows).items()
         if name not in replica_read
     }
 
@@ -214,6 +211,67 @@ def _sql_name(name: str) -> str:
     return apply_sql_name(name)
 
 
+class _TableIndex:
+    """The registered tables of one published ``state.tables`` list, by id (REQ-2403): a
+    statement's tables are looked up by the ids the pipeline resolved for it, not found by
+    scanning every registered table on each read. The list is published whole and replaced, never
+    changed in place (``model_reload``, ``app.AppState.tables``), so an index of one list holds for
+    as long as that list is the published one."""
+
+    def __init__(self, tables: list[dict]) -> None:
+        from provisa.compiler.naming import apply_sql_name
+
+        self.tables = tables  # held: the list's id names this index only while the list lives
+        self._rows: dict[int, list[tuple[int, dict]]] = {}
+        for pos, t in enumerate(tables):
+            self._rows.setdefault(int(t["id"]), []).append((pos, t))
+        self._sql_names = {id(t): apply_sql_name(t["table_name"]) for t in tables}
+        self.row_materialize = frozenset(
+            t.get("table_name") for t in tables if t.get("row_materialize")
+        )
+
+    def row(self, table_id: int) -> dict:
+        """The registered table of id ``table_id``, the first the list registers."""
+        return self._rows[table_id][0][1]
+
+    def read(self, table_ids: Iterable[int]) -> list[dict]:
+        """The registered tables among ``table_ids``, in the order the list registers them. An id
+        of no registered table (a view the statement reads, resolved by the pipeline beside its
+        tables) names none: it has no row here."""
+        held = [h for i in {int(i) for i in table_ids} for h in self._rows.get(i, ())]
+        return [t for _pos, t in sorted(held, key=lambda h: h[0])]
+
+    def sql_name(self, table: dict) -> str:
+        """``table``'s SQL name (``naming.apply_sql_name``); ``table`` is one of the list's."""
+        return self._sql_names[id(table)]
+
+    def names(self, table: dict) -> set[str]:
+        """Every name a statement's SQL may carry for ``table``: its registered name and its SQL
+        name."""
+        return {table["table_name"], self.sql_name(table)}
+
+
+# The indexes of the lists recently published, by the list's id: one per runtime serving reads
+# (an org each), the oldest dropped past the bound.
+_TABLE_INDEXES: dict[int, _TableIndex] = {}
+_TABLE_INDEXES_HELD = 16
+_TABLE_INDEXES_LOCK = threading.Lock()
+
+
+def _table_index(state) -> _TableIndex:
+    """The :class:`_TableIndex` of ``state``'s published tables."""
+    tables = getattr(state, "tables", None) or []
+    index = _TABLE_INDEXES.get(id(tables))
+    if index is not None and index.tables is tables:
+        return index
+    index = _TableIndex(tables)
+    with _TABLE_INDEXES_LOCK:  # request threads publish indexes side by side
+        while len(_TABLE_INDEXES) >= _TABLE_INDEXES_HELD:
+            del _TABLE_INDEXES[next(iter(_TABLE_INDEXES))]
+        _TABLE_INDEXES[id(tables)] = index
+    return index
+
+
 def _registered_types(table: dict) -> dict[str, str]:
     """Each column of the registered ``table`` and its registered type, under the name it is
     registered with and the SQL name a statement's rows carry for it: the type a VALUES CTE casts
@@ -266,12 +324,12 @@ def _pipeline_tables(state, table_ids: Iterable[int]) -> dict[str, dict]:
     """The tables the statement reads that Provisa reads itself (``is_native_read``), by their
     sql names. A table kept for good is not one of them: its reads go to its replica, so a frozen
     code table never starts its worker (REQ-2031)."""
-    ids = set(table_ids)
+    index = _table_index(state)
     types = getattr(state, "source_types", None) or {}
     return {
-        _sql_name(t["table_name"]): t
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("id") in ids and is_native_read(t, types, state) and not _kept_for_good(state, t)
+        index.sql_name(t): t
+        for t in index.read(table_ids)
+        if is_native_read(t, types, state) and not _kept_for_good(state, t)
     }
 
 
@@ -1942,7 +2000,9 @@ def _cut_in_statement(table_name: str) -> bool:
     return any(w.code == "api.answer_cut" and w.params.get("table") == table_name for w in raised())
 
 
-def would_materialize_optimize(exec_tree: exp.Expr, state, *, table_ids: Iterable[int]) -> bool:
+def would_materialize_optimize(
+    exec_tree: exp.Expr, state, *, table_ids: Iterable[int], kept: bool = False
+) -> bool:
     """REQ-1877 routing addendum: cheap, no-I/O predictor of whether
     `_materialize_api_to_engine_cache(exec_tree, state, ...)` would do ANYTHING for this call —
     i.e. whether its LIVE/time-varying branches (hot-table inline, TTL-cached API-endpoint fetch,
@@ -1962,20 +2022,22 @@ def would_materialize_optimize(exec_tree: exp.Expr, state, *, table_ids: Iterabl
     row_materialize table is skipped). A table registered as a (non-hot) API endpoint is ALWAYS
     live here: its TTL cache can go stale between calls -- unless it is answered from its replica
     (``api_answered_from_replica``, REQ-2089), which is not an endpoint of the statement's.
+
+    ``kept``: ``exec_tree`` is a kept statement, never changed (REQ-913, ``_kept_lowering``): the
+    tables it names are read once for it (``nf_extractor.kept_table_names``). The tables the state
+    registers are looked up by id (:func:`_table_index`), never scanned per call (REQ-2403).
     """
-    from provisa.compiler.nf_extractor import find_api_table_names, read_base
+    from provisa.compiler.nf_extractor import find_api_table_names, kept_table_names, read_base
 
     # A read named for itself (nf_extractor.bind_parameters) is its table's.
-    table_names = [read_base(tn) for tn in find_api_table_names(exec_tree)]
+    named = kept_table_names(exec_tree) if kept else find_api_table_names(exec_tree)
+    table_names = [read_base(tn) for tn in named]
     if not table_names:
         return False
+    table_ids = tuple(table_ids)
     hot = _StatementHot(getattr(state, "hot_manager", None), state, table_ids)
     endpoints = _statement_endpoints(state, table_ids)
-    row_materialize_table_names = {
-        t.get("table_name")
-        for t in (getattr(state, "tables", None) or [])
-        if t.get("row_materialize")
-    }
+    row_materialize_table_names = _table_index(state).row_materialize
     pipelines = _pipeline_tables(state, table_ids)
     for tn in table_names:
         if tn in row_materialize_table_names:
