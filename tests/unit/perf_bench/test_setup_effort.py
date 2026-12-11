@@ -1,0 +1,207 @@
+# Copyright (c) 2026 Kenneth Stott
+#
+# This source code is licensed under the Business Source License 1.1
+# found in the LICENSE file in the root directory of this source tree.
+#
+# NOTICE: Use of this software for training artificial intelligence or
+# machine learning models is strictly prohibited without explicit written
+# permission from the copyright holder.
+"""The setup-effort comparison's pieces that need no stack (REQ-2396, claim 4): each product's
+manifest says a step-by-step path the harness can carry out, the tally counts what a new user
+writes, types and clicks, the committed report states that tally, Provisa's config file loads
+through the server's own loader, and every product spells every form. The steps are carried out
+end to end in tests/integration/test_bench_setup_effort_e2e.py."""
+
+# Requirements: REQ-2396
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+import pytest
+import yaml
+
+BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
+sys.path.insert(0, str(BENCH / "setup-effort"))
+
+import setup_effort as se  # noqa: E402
+
+REPORT = BENCH / "results" / "setup-effort-2026-12-11.md"
+MANIFESTS = {p: se.load_manifest(p) for p in se.PRODUCTS}
+
+
+def test_every_product_has_a_manifest_with_one_start_step() -> None:
+    for product, manifest in MANIFESTS.items():
+        assert manifest.product == product
+        assert [s.phase for s in manifest.steps].count("start") == 1
+        assert manifest.docs, f"{product} names no documentation for its path"
+
+
+def test_the_committed_report_states_the_tally_of_the_committed_manifests() -> None:
+    table = se.tally_table(se.tally(MANIFESTS[p]) for p in se.PRODUCTS)
+    assert REPORT.is_file(), f"no report at {REPORT}"
+    assert table in REPORT.read_text(), "the report's tally is not the manifests' (run count)"
+
+
+def test_lines_skip_blank_and_comment_only_lines() -> None:
+    text = "# a comment\n\nkey: value  # trailing comment counts\n  - item\n   \n"
+    assert se.code_lines(text, ("#",)) == 2
+    assert se.code_lines("// x\nconst a = 1;\n-- not a js comment\n", ("//",)) == 2
+
+
+def test_a_file_with_no_comment_rule_is_refused(tmp_path: Path) -> None:
+    path = tmp_path / "notes.txt"
+    path.write_text("x\n")
+    with pytest.raises(ValueError, match="no comment rule"):
+        se.file_lines(path)
+
+
+def test_the_tally_counts_written_lines_edits_commands_and_console_actions() -> None:
+    tallies = {p: se.tally(MANIFESTS[p]) for p in se.PRODUCTS}
+    hasura = tallies["hasura"]
+    assert hasura.console_actions == 24
+    assert hasura.hand_lines == 0
+    assert hasura.commands == 2
+    apollo = tallies["apollo"]
+    assert apollo.edited_lines == 3  # DATABASE_URL in .env, the two relation fields in the schema
+    assert [f for f, _ in apollo.files_written] == ["server.ts"]
+    provisa = tallies["provisa"]
+    assert [f for f, _ in provisa.files_written] == ["provisa.yaml"]
+    assert provisa.console_actions == 0
+    assert provisa.hand_lines == se.file_lines(MANIFESTS["provisa"].directory / "provisa.yaml")
+
+
+def test_every_hasura_save_is_replayed_as_a_metadata_call() -> None:
+    saves = [s.raw["api"] for s in MANIFESTS["hasura"].steps if "api" in s.raw]
+    assert [a["type"] for a in saves] == [
+        "bulk",
+        "pg_create_array_relationship",
+        "pg_create_select_permission",
+    ]
+    relationship = saves[1]["args"]["using"]["manual_configuration"]
+    assert relationship["column_mapping"] == {"location_id": "pickup_zone_id"}
+    permission = saves[2]["args"]
+    assert permission["role"] == se.RESTRICTED_ROLE
+    assert permission["permission"]["filter"] == {"payment_type": {"_eq": 1}}
+
+
+def test_provisa_yaml_loads_through_the_servers_loader(monkeypatch: pytest.MonkeyPatch) -> None:
+    from provisa.core.config_loader import parse_config_dict, read_config_with_includes
+
+    for name, value in {
+        "TLC_PG_HOST": "127.0.0.1",
+        "TLC_PG_PORT": "5432",
+        "TLC_PG_DATABASE": "provisa_bench",
+        "TLC_PG_USER": "provisa",
+        "TLC_PG_PASSWORD": "provisa",
+    }.items():
+        monkeypatch.setenv(name, value)
+    config = parse_config_dict(
+        read_config_with_includes(MANIFESTS["provisa"].directory / "provisa.yaml")
+    )
+    assert sorted(t.table_name for t in config.tables) == ["taxi_trips", "taxi_zones"]
+    trips = next(t for t in config.tables if t.table_name == "taxi_trips")
+    assert trips.enable_aggregates
+    # The server refuses an untyped column at startup, so each one carries its type.
+    assert all(c.data_type for t in config.tables for c in t.columns)
+    [rel] = config.relationships
+    assert (rel.source_table_id, rel.target_table_id) == ("taxi_zones", "taxi_trips")
+    [rule] = config.rls_rules
+    assert (rule.role_id, rule.filter) == (se.RESTRICTED_ROLE, "payment_type = 1")
+    assert config.sources[0].port == 5432
+
+
+def test_every_product_spells_every_form_with_only_the_probe_variables() -> None:
+    names = {f.id for f in se.forms()}
+    assert names == {
+        "point_lookup",
+        "filtered_list",
+        "nested_one_to_many",
+        "aggregate",
+        "restricted_role",
+    }
+    for form in se.forms():
+        assert set(form.spellings) == set(se.PRODUCTS), form.id
+        for product, spelling in form.spellings.items():
+            declared = set(re.findall(r"\$(\w+):", spelling.query))
+            used = set(re.findall(r"\$(\w+)\b(?!:)", spelling.query))
+            assert declared == used <= {"trip", "zone"}, (form.id, product)
+
+
+def test_the_restricted_form_reads_the_filtered_list_as_the_restricted_role() -> None:
+    by_id = {f.id: f for f in se.forms()}
+    assert by_id["restricted_role"].restricted
+    assert by_id["restricted_role"].spellings == by_id["filtered_list"].spellings
+    assert "payment_type = 1" in by_id["restricted_role"].sql
+    for manifest in MANIFESTS.values():
+        assert se.RESTRICTED_ROLE in manifest.role_header.values()
+
+
+def test_extracts_reduce_each_products_answer_to_the_same_rows() -> None:
+    trip = {"trip_id": 7, "pickup_zone_id": 79, "payment_type": 1, "total_amount": "12.5"}
+    camel = {"tripId": 7, "pickupZoneId": 79, "paymentType": 1, "totalAmount": 12.5}
+    answers = {
+        "provisa": {"taxiTrips": [camel]},
+        "hasura": {"taxi_trips": [trip]},
+        "postgraphile": {"allTaxiTrips": {"nodes": [camel]}},
+        "apollo": {"taxi_trips": [trip]},
+    }
+    filtered = next(f for f in se.forms() if f.id == "filtered_list")
+    rows = {
+        p: [tuple(se.norm(v) for v in r) for r in filtered.spellings[p].extract(answers[p])]
+        for p in se.PRODUCTS
+    }
+    assert len({json.dumps(r, default=str) for r in rows.values()}) == 1
+
+
+def test_an_edit_inserts_after_its_anchor_and_replaces_its_line(tmp_path: Path) -> None:
+    path = tmp_path / "schema.prisma"
+    path.write_text("model a {\n  id Int\n  name String?\n}\nDATABASE_URL=old\n")
+    stack = se.Stack(
+        workdir=tmp_path,
+        network="n",
+        pg_container="pg",
+        pg_port=1,
+        database="db",
+        user="u",
+        password="p",
+        port=2,
+        name="x",
+    )
+    se.apply_edit(
+        path,
+        {
+            "insert": [{"after": r"^\s+name\s", "line": "  rel b[]"}],
+            "replace": [
+                {"match": "^DATABASE_URL=.*$", "line": "X", "run": "U={database_url_network}"}
+            ],
+        },
+        stack,
+    )
+    assert path.read_text() == (
+        "model a {\n  id Int\n  name String?\n  rel b[]\n}\nU=postgres://u:p@pg:5432/db\n"
+    )
+    with pytest.raises(RuntimeError, match="no line matches"):
+        se.apply_edit(path, {"insert": [{"after": "^nothing$", "line": "x"}]}, stack)
+
+
+def test_a_manifest_with_an_unknown_step_kind_is_refused(tmp_path: Path) -> None:
+    (tmp_path / "hasura").mkdir()
+    raw = yaml.safe_load((MANIFESTS["hasura"].directory / "steps.yaml").read_text())
+    raw["steps"].append({"kind": "wish", "text": "make it work"})
+    (tmp_path / "hasura" / "steps.yaml").write_text(yaml.safe_dump(raw))
+    with pytest.raises(se.ManifestError, match="kind 'wish'"):
+        se.load_manifest("hasura", root=tmp_path)
+
+
+def test_node_commands_run_as_the_host_user_on_the_stacks_network(tmp_path: Path) -> None:
+    stack = se.Stack(tmp_path, "net", "pg", 1, "db", "u", "p", 4000, "se-apollo")
+    argv = se._node(stack, "npx tsx server.ts", background=True)  # noqa: SLF001
+    assert argv[:4] == ["docker", "run", "--network", "net"]
+    assert f"{os.getuid()}:{os.getgid()}" in argv
+    assert "127.0.0.1:4000:4000" in argv
+    assert argv[-4:] == [se.NODE_IMAGE, "sh", "-c", "npx tsx server.ts"]

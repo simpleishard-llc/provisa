@@ -1,4 +1,5 @@
 # Copyright (c) 2026 Kenneth Stott
+# Canary: 5e6582e6-166c-4f1b-9b1b-5cd513b1af48
 #
 # This source code is licensed under the Business Source License 1.1
 # found in the LICENSE file in the root directory of this source tree.
@@ -40,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -591,11 +593,14 @@ class RunResult:
     log: list[str] = field(default_factory=list)
 
     @property
-    def correct(self) -> bool:
-        return all(a.error is None for a in self.answers) and bool(self.answers)
+    def served(self) -> bool:
+        """Every form came back correct before the deadline."""
+        return self.setup_seconds >= 0
 
 
-Starter = Callable[[Stack], Callable[[], None]]  # starts a server; returns how to stop it
+# Starts a server the harness cannot start with a shell command: returns its base URL and how to
+# stop it.
+Starter = Callable[[Stack], tuple[str, Callable[[], None]]]
 
 
 def _node(stack: Stack, command: str, *, background: bool) -> list[str]:
@@ -605,6 +610,8 @@ def _node(stack: Stack, command: str, *, background: bool) -> list[str]:
         "run",
         "--network",
         stack.network,
+        "--user",
+        f"{os.getuid()}:{os.getgid()}",
         "-v",
         f"{stack.workdir}:/app",
         "-w",
@@ -615,6 +622,8 @@ def _node(stack: Stack, command: str, *, background: bool) -> list[str]:
         f"DATABASE_URL={stack.database_url_network}",
         "-e",
         f"PORT={stack.port}",
+        "-e",
+        "HOME=/app",
         "-e",
         "npm_config_cache=/app/.npm-cache",
         "-e",
@@ -745,62 +754,69 @@ def run_product(
         for s in reversed(stops):
             s()
 
-    for step in manifest.steps:
-        began = time.monotonic()
-        if step.phase != "install" and setup_start is None:
-            setup_start = began
-        raw = step.raw
-        if step.kind == "write":
-            target = stack.workdir / raw["file"]
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text((manifest.directory / raw["file"]).read_text())
-        elif step.kind == "edit":
-            apply_edit(stack.workdir / raw["file"], raw, stack)
-        elif step.kind == "console":
-            if "api" in raw:
-                _replay(base_url, raw["api"], log)
-        elif "sql" in raw:
-            _run_sql(stack, stack.workdir / raw["sql"], log)
-        elif "starter" in raw:
-            if starters is None or raw["starter"] not in starters:
-                raise RuntimeError(f"{manifest.product}: no starter {raw['starter']!r} was given")
-            stops.append(starters[raw["starter"]](stack))
-        elif manifest.runtime == "node":
-            background = bool(raw.get("background"))
-            _sh(_node(stack, raw["text"], background=background), log)
-            if background:
-                stops.append(
-                    lambda: subprocess.run(["docker", "rm", "-f", stack.name], check=False)
-                )
-        else:
-            command = stack.fill(raw.get("run", raw["text"]))
-            _sh(command, log, shell=True)
-            if command.startswith("docker run -d"):
-                stops.append(
-                    lambda: subprocess.run(["docker", "rm", "-f", stack.name], check=False)
-                )
-        if step.phase == "start":
-            _wait_ready(base_url + raw["ready"], time.monotonic() + timeout)
-        if step.phase == "install":
-            install_seconds += time.monotonic() - began
-    if setup_start is None:
-        raise ManifestError(f"{manifest.product}: every step is an install step")
-    attempts = 0
-    deadline = time.monotonic() + timeout
-    with httpx.Client(timeout=60.0) as client:
-        while True:
-            attempts += 1
-            answers = ask_all(client, manifest, base_url, probe)
-            if all(a.correct(expected[a.form]) for a in answers):
-                setup_seconds = time.monotonic() - setup_start
-                break
-            if time.monotonic() > deadline:
-                result = RunResult(manifest.product, install_seconds, -1.0, attempts, answers)
-                result.log = log
-                return result, stop
-            time.sleep(1.0)
-    result = RunResult(manifest.product, install_seconds, setup_seconds, attempts, answers)
-    result.generated = count_generated(manifest, stack, base_url)
+    try:
+        for step in manifest.steps:
+            began = time.monotonic()
+            if step.phase != "install" and setup_start is None:
+                setup_start = began
+            raw = step.raw
+            if step.kind == "write":
+                target = stack.workdir / raw["file"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text((manifest.directory / raw["file"]).read_text())
+            elif step.kind == "edit":
+                apply_edit(stack.workdir / raw["file"], raw, stack)
+            elif step.kind == "console":
+                if "api" in raw:
+                    _replay(base_url, raw["api"], log)
+            elif "sql" in raw:
+                _run_sql(stack, stack.workdir / raw["sql"], log)
+            elif "starter" in raw:
+                if starters is None or raw["starter"] not in starters:
+                    raise RuntimeError(
+                        f"{manifest.product}: no starter {raw['starter']!r} was given"
+                    )
+                base_url, stop_server = starters[raw["starter"]](stack)
+                stops.append(stop_server)
+            elif manifest.runtime == "node":
+                background = bool(raw.get("background"))
+                _sh(_node(stack, raw["text"], background=background), log)
+                if background:
+                    stops.append(
+                        lambda: subprocess.run(["docker", "rm", "-f", stack.name], check=False)
+                    )
+            else:
+                command = stack.fill(raw.get("run", raw["text"]))
+                _sh(command, log, shell=True)
+                if command.startswith("docker run -d"):
+                    stops.append(
+                        lambda: subprocess.run(["docker", "rm", "-f", stack.name], check=False)
+                    )
+            if step.phase == "start":
+                _wait_ready(base_url + raw["ready"], time.monotonic() + timeout)
+            if step.phase == "install":
+                install_seconds += time.monotonic() - began
+        if setup_start is None:
+            raise ManifestError(f"{manifest.product}: every step is an install step")
+        attempts = 0
+        deadline = time.monotonic() + timeout
+        with httpx.Client(timeout=60.0) as client:
+            while True:
+                attempts += 1
+                answers = ask_all(client, manifest, base_url, probe)
+                if all(a.correct(expected[a.form]) for a in answers):
+                    setup_seconds = time.monotonic() - setup_start
+                    break
+                if time.monotonic() > deadline:
+                    result = RunResult(manifest.product, install_seconds, -1.0, attempts, answers)
+                    result.log = log
+                    return result, stop
+                time.sleep(1.0)
+        result = RunResult(manifest.product, install_seconds, setup_seconds, attempts, answers)
+        result.generated = count_generated(manifest, stack, base_url)
+    except BaseException:
+        stop()
+        raise
     result.log = log
     return result, stop
 
