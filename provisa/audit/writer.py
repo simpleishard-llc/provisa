@@ -305,7 +305,7 @@ class AuditWriter:
         self._deployed_commit = deployed_commit
         self._env_stage = env_stage
         # (control plane, org, env, stamp) → the commit proven for that stamp. A stamp names one
-        # model, so once proven it does not change; an unproven stamp is asked again next batch.
+        # model, so once proven it does not change; an unproven stamp is asked once a batch.
         self._proven_commits: dict[tuple[int, str, str, int], str] = {}
         self._count = count
         # Taken off the queue, not yet landed: rows whose insert failed, meters whose call failed.
@@ -454,8 +454,9 @@ class AuditWriter:
         for group in by_db.values():
             try:
                 stages = await self._stages(group)
+                commits = await self._commits(group)
                 rows = [
-                    rec.row(await self._model_commit(rec), stages.get(self._stage_key(rec)))
+                    rec.row(commits.get(self._commit_key(rec)), stages.get(self._stage_key(rec)))
                     for rec in group
                 ]
                 await self._insert(group[0].record_db, rows)
@@ -535,6 +536,29 @@ class AuditWriter:
                 continue
             stages[key] = await self._env_stage(rec.meter_pool, rec.meter_org, rec.model_env)
         return stages
+
+    @staticmethod
+    def _commit_key(rec: AuditRecord) -> tuple[int, str, str, int | None]:
+        return (id(rec.meter_pool), rec.meter_org, rec.model_env, rec.model_stamp)
+
+    async def _commits(
+        self, group: list[AuditRecord]
+    ) -> dict[tuple[int, str, str, int | None], str]:
+        """Each model position's proven commit, one lookup per position in the group: the
+        statements of a batch mostly ran under one model, and an unproven stamp was asked once per
+        record (REQ-2403: a control-plane round trip per audited request). Positions with no
+        proven commit are absent."""
+        commits: dict[tuple[int, str, str, int | None], str] = {}
+        asked: set[tuple[int, str, str, int | None]] = set()
+        for rec in group:
+            key = self._commit_key(rec)
+            if key in asked:
+                continue
+            asked.add(key)
+            sha = await self._model_commit(rec)
+            if sha is not None:
+                commits[key] = sha
+        return commits
 
     async def _model_commit(self, rec: AuditRecord) -> str | None:
         """The commit ``rec``'s model equals, when proven. A deployment without a control plane,

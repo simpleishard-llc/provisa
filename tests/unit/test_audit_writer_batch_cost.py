@@ -22,6 +22,8 @@ under the bound.
 
 from __future__ import annotations
 
+import asyncio
+import dataclasses
 import time
 from datetime import datetime, timezone
 
@@ -35,8 +37,9 @@ TABLES = [
     for n in range(1, 301)
 ]
 # CPU per record, µs, writer and enqueue together. Measured on the maintainer's machine (Apple
-# silicon, embedded PostgreSQL in its own process, not counted): about 290 before the change.
-BOUND_US = 150
+# silicon, embedded PostgreSQL in its own process, not counted): 407 before the change, 126 after.
+# The bound leaves a slower CI runner room without admitting a control-plane read per record.
+BOUND_US = 300
 
 
 def _record(n: int, db: object, meter_pool: object) -> AuditRecord:
@@ -100,3 +103,39 @@ def test_a_thousand_audit_records_land_at_a_bounded_cpu_cost_each(control_plane)
     assert names[0] == ["trips-pg.public.t17", "trips-pg.public.t42", "trips-pg.public.t299"]
     print(f"audit writer: {per_record_us:.0f} µs CPU per record")
     assert per_record_us < BOUND_US, f"{per_record_us:.0f} µs CPU per audit record"
+
+
+def test_a_batch_asks_the_control_plane_once_per_model_position_not_once_per_record():
+    """The commit a model stamp equals is looked up once for the batch's records that share it:
+    an unproven stamp (an environment not at a recorded commit) was asked for every record, a
+    control-plane round trip per audited request."""
+    asked: list[int] = []
+    staged: list[str] = []
+    inserted: list[list[dict]] = []
+
+    async def deployed_commit(_pool, _org, _env, stamp):
+        asked.append(stamp)
+        return None
+
+    async def env_stage(_pool, _org, env):
+        staged.append(env)
+        return "production"
+
+    async def insert(_db, rows):
+        inserted.append(rows)
+
+    async def meter(_pool, _org):
+        return None
+
+    plane = object()
+    writer = AuditWriter(
+        insert=insert, meter=meter, deployed_commit=deployed_commit, env_stage=env_stage
+    )
+    batch = [_record(n, object(), plane) for n in range(PER_BATCH)]
+    db = batch[0].record_db
+    batch = [dataclasses.replace(rec, record_db=db) for rec in batch]
+    assert asyncio.run(writer._write(batch))
+    assert [len(rows) for rows in inserted] == [PER_BATCH]
+    assert asked == [1]
+    assert staged == ["prod"]
+    assert {row["model_commit"] for row in inserted[0]} == {None}
