@@ -351,6 +351,7 @@ fn truthy(t: &Tree, v: V) -> bool {
             }
         }
         V::Float(f) => f != 0.0,
+        V::Float4(f) => f != 0.0,
         V::Obj(o) => !t.objs[o as usize].is_empty(),
         V::Arr(a) => !t.arrs[a as usize].is_empty(),
         V::Json(_) => true,

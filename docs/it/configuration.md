@@ -636,7 +636,7 @@ tables:
 
 ### Override per organizzazione {: #per-org-override }
 
-Il blocco sopra imposta i default per l'intero deployment. Ogni organizzazione può sovrascrivere convenzione, prefisso di dominio e regole singolarmente in Admin > Settings. Il valore dell'organizzazione si sovrappone al default del deployment: impostate uno di essi per un'organizzazione e tutte le altre ereditano invariato il valore del deployment.
+Il blocco `naming` sopra imposta i default per l'intero deployment. Ogni organizzazione può sovrascrivere `convention`, `domain_prefix` e `rules` singolarmente in Admin > Settings. Il valore dell'organizzazione si sovrappone al default del deployment: impostate `convention` per un'organizzazione e tutte le altre ereditano invariato il valore del deployment.
 
 ### Prefisso di dominio {: #domain-prefix }
 

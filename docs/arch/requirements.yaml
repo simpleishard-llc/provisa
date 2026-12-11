@@ -11140,7 +11140,7 @@
   description: Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default
     `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary
     gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields.
-    Stewards opt in per table, controlling SDL noise at the table level rather than globally per role.
+    Stewards opt in per table, controlling SDL noise at the table level rather than globally per role. (Amended 2026-12-11 by the maintainer, REQ-2400. Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
   use_case: Steward can expose aggregate and group-by fields only on tables where they are meaningful,
     keeping the SDL small and navigable for API consumers.
   code:
@@ -18632,7 +18632,9 @@
   type: infrastructure
   description: 'AF2 is delivered in OS phases. AF2a (immediate): macOS arm64/x86 signed + notarized `.dmg`.
     AF2b (follow-on): Linux `.AppImage`. AF2c (follow-on): Windows signed `.exe`. Each phase bundles the
-    container runtime for its platform, with no Docker, OrbStack, or Colima prerequisite visible to the user. (Amended 2026-11-25 by the maintainer, from the next release on, macOS ships one installer, Provisa.dmg. The Provisa-Container, Provisa-Obs and Provisa-Demo DMGs are no longer built. First launch downloads from the release what the DMG does not carry, when the user selects it, namely the Docker tier''s compose tree and config as a release asset, and the core, Trino, observability and demo image tarballs as today.)'
+    container runtime for its platform, with no Docker, OrbStack, or Colima prerequisite visible to the user. (Amended 2026-11-25 by the maintainer, from the next release on, macOS ships one installer, Provisa.dmg. The Provisa-Container, Provisa-Obs and Provisa-Demo DMGs are no longer built. First launch downloads from the release what the DMG does not carry, when the user selects it, namely the Docker tier''s compose tree and config as a release asset, and the core, Trino, observability and demo image tarballs as today.) (Amended 2026-12-11 by the maintainer. No Intel (x86_64) macOS support anywhere; nothing is built,
+    tested, packaged, published or downloaded for it, including the PostgreSQL extensions and the desktop apps. macOS
+    means arm64 only, as REQ-2194 already states for the provisa wheels.)'
   use_case: OS-native signed bundles (DMG/AppImage/EXE) let users install Provisa like any desktop app
     without Docker.
   code:
@@ -22603,7 +22605,7 @@
   type: structural
   description: Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns
     in the `registered_tables` database table. Both columns default to `false`. Values are readable via
-    the table edit API endpoint and reflect the current configuration state.
+    the table edit API endpoint and reflect the current configuration state. (Amended 2026-12-11 by the maintainer, REQ-2400. Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
   use_case: Persistent storage of aggregate/group-by settings ensures steward configuration choices survive
     across deployments and are accessible via admin APIs.
   code:
@@ -29518,7 +29520,9 @@
   type: infrastructure
   description: Curated, prebuilt catalog of PostgreSQL extensions (sqlite_fdw, parquet_fdw/parquet_s3_fdw,  pg_lake,
     pg_duckdb, pg_analytics) indexed by pinned PostgreSQL major version and target OS/platform  (manylinux,
-    macOS, Windows), layered onto the pip-installed pgserver runtime to avoid runtime  build dependencies. (Amended 2026-12-01, maintainer) The pg extension catalog names what is built and published, one provisa-pg-ext bundle per platform (darwin-arm64 and linux-x64, PostgreSQL 16) in each v<version> release, holding file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb, pg_clickhouse and plpython3, beside the provisa-pg-ext wheel. Its download address is that release's bundle for the platform. Extensions, PostgreSQL majors and platforms not built (parquet_fdw, parquet_s3_fdw, pg_lake, pg_analytics, PostgreSQL 17, linux aarch64, macOS x86_64, Windows) are not listed until a build publishes them. (Amended 2026-12-01, maintainer) provisa-pg-ext ships as one wheel per platform on PyPI, each holding every built PostgreSQL major. provisa pins it with a platform marker naming only platforms that have a wheel. pg_lake stays out of the catalog until Provisa stages and supervises its pgduck_server. pg_analytics ships only if the bundle smoke shows it coexists with pg_duckdb, else it is dropped from the extras. (Amended 2026-12-07, accepted recommendation, ONE WHEEL PER PLATFORM PER MAJOR:) PyPI refuses a file over 100 MB, and a stripped wheel holding pg16 and pg17 with pg_analytics is about 120 MB on linux-x64. provisa-pg-ext ships one wheel per platform holding only the PostgreSQL major the embedded pgserver runs (16); each other built major ships as its own project, provisa-pg-ext-pg<major> (first provisa-pg-ext-pg17), one wheel per platform. Adding a major never grows an existing wheel. The release build refuses any wheel of 100 MB or more, and every binary in a wheel is stripped. This supersedes the 2026-12-01 rule that each wheel holds every built major.
+    macOS, Windows), layered onto the pip-installed pgserver runtime to avoid runtime  build dependencies. (Amended 2026-12-01, maintainer) The pg extension catalog names what is built and published, one provisa-pg-ext bundle per platform (darwin-arm64 and linux-x64, PostgreSQL 16) in each v<version> release, holding file_fdw, postgres_fdw, fuzzystrmatch, sqlite_fdw, mysql_fdw, pg_duckdb, pg_clickhouse and plpython3, beside the provisa-pg-ext wheel. Its download address is that release's bundle for the platform. Extensions, PostgreSQL majors and platforms not built (parquet_fdw, parquet_s3_fdw, pg_lake, pg_analytics, PostgreSQL 17, linux aarch64, macOS x86_64, Windows) are not listed until a build publishes them. (Amended 2026-12-01, maintainer) provisa-pg-ext ships as one wheel per platform on PyPI, each holding every built PostgreSQL major. provisa pins it with a platform marker naming only platforms that have a wheel. pg_lake stays out of the catalog until Provisa stages and supervises its pgduck_server. pg_analytics ships only if the bundle smoke shows it coexists with pg_duckdb, else it is dropped from the extras. (Amended 2026-12-07, accepted recommendation, ONE WHEEL PER PLATFORM PER MAJOR:) PyPI refuses a file over 100 MB, and a stripped wheel holding pg16 and pg17 with pg_analytics is about 120 MB on linux-x64. provisa-pg-ext ships one wheel per platform holding only the PostgreSQL major the embedded pgserver runs (16); each other built major ships as its own project, provisa-pg-ext-pg<major> (first provisa-pg-ext-pg17), one wheel per platform. Adding a major never grows an existing wheel. The release build refuses any wheel of 100 MB or more, and every binary in a wheel is stripped. This supersedes the 2026-12-01 rule that each wheel holds every built major. (Amended 2026-12-11 by the maintainer. No Intel (x86_64) macOS support anywhere; nothing is built,
+    tested, packaged, published or downloaded for it, including the PostgreSQL extensions and the desktop apps. macOS
+    means arm64 only, as REQ-2194 already states for the provisa wheels.)
   use_case: Prebuilt extension artifacts eliminate runtime compilation and external build toolchains,  preserving
     pgserver's "no root, pip install" deployment model. Enables sqlite_fdw and Iceberg-oriented  FDWs
     (pg_lake, pg_duckdb, pg_analytics) to work out-of-box with Provisa's Postgres federation engine  without
@@ -70008,7 +70012,13 @@
   scenario: 'Given a table of a million rows, When a role reads it through a GraphQL list over HTTP, Then the response
     is the same JSON document a buffered answer gives, the server memory held for the answer does not grow with the
     row count, and a second, cached request for it is streamed back from the cache entry''s parts as the same
-    document.'
+    document. (Amended 2026-12-11, maintainer: every GraphQL answer path streams; none builds the whole answer
+    first. File formats (CSV, NDJSON, Arrow, Parquet) feed each format''s own writer the same cursor batches, Parquet one
+    row group at a time. A query mixing command and table fields runs its commands first, in order, then streams its
+    table fields with the command results written as fixed values. Federation _entities writes the router''s shape
+    directly while streaming, the database ordering rows into the order of the representations, and nothing is parsed
+    back. A requested redirect answers a short JSON with the file link; its file is written from cursor batches and
+    uploaded in parts, never held whole.)'
   target: 2027-Q1
 - id: REQ-1859
   status: in-progress
@@ -74691,7 +74701,14 @@
 
     Then the emitted SQL compares against the translated value and returns exactly the matching rows
 
-    '
+     (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
+    never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
+    time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
+    shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
+    amendment to REQ-2171). A composite value is a JSON object of its fields. An array is a JSON list without a
+    non-default lower bound. jsonb is the parsed JSON.)'
 - id: REQ-1910
   status: complete
   group: 11. Platform, Infrastructure & Delivery
@@ -93121,7 +93138,20 @@ Then each unrestricted column appears as a ridge with its quantile marks and nul
 
     And GraphQL types ip as IPAddress
 
-    And a SQL filter ip = ''10.0.0.1'' compares it as text'
+    And a SQL filter ip = ''10.0.0.1'' compares it as text (Amended 2026-12-11, lead decisions on the recommended options: a float''s NaN, Infinity and
+    -Infinity are written on every JSON surface, GraphQL Float included, as the strings PostgreSQL''s output gives, never
+    as null, and every surface writes them alike; finite floats are written in PostgreSQL''s float4out and float8out form.
+    Money stays its number and interval, timetz and timestamp stay ISO 8601 (REQ-1908), by design. An array keeps
+    its list form; a non-default lower bound is not carried. A hot table is not inlined onto an engine that cannot
+    hold its column types exactly (unsized numeric, money, interval, bounded arrays, float specials); it is read
+    direct instead.) (Amended 2026-12-11, maintainer: every JSON surface writes each value in its standard JSON or ISO form,
+    never PostgreSQL''s output text, which only pgwire keeps. Dates and times are ISO 8601; a BC date or a year past
+    9999 is an ISO expanded year (44 BC as -0043-03-15, year 10000 as +10000-01-01); date and timestamp infinity are
+    the strings "infinity" and "-infinity"; 24:00:00 stays. Interval is an ISO 8601 duration keeping months, days and
+    time apart. Money is its number. A float''s NaN, Infinity and -Infinity are those strings; a finite float is the
+    shortest form that reads back as the same number (supersedes the float4out/float8out spelling of the 2026-12-11
+    amendment to REQ-2171). A composite value is a JSON object of its fields. An array is a JSON list without a
+    non-default lower bound. jsonb is the parsed JSON.)'
 - id: REQ-2172
   status: complete
   since: 2026-10
@@ -101428,3 +101458,33 @@ And a source saved with excel_hints.column_gap: 0 is refused naming column_gap"
   relates_to:
   - REQ-2390
   - REQ-2391
+- id: REQ-2400
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Registration & Governance
+  feature: source-registration-introspection
+  priority: MUST
+  type: behavioral
+  description: 'Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A fresh install runs with naming.use_domains false: every table is stored under the default domain, domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step. Admin > Domains shows the switch that turns domains on. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) First setup uses the default roles and default column visibility that ship with the install; creating a role is never a setup step. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers show a source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form. (Amended 2026-12-11 by the maintainer. Item 4 reuses the existing relationship discovery logic; it determines one-to-one against one-to-many from the keys (a foreign key covered by a primary key or unique constraint is one-to-one) and sets a reasonable relationship kind. Operators can change both later.) (Amended 2026-12-11, lead, on the recommended options. The install default governs only an org whose config states no mode; the --demo install and every named demo state use_domains true and keep their domains. Turning domains on is always allowed, and the tables already registered stay in the default domain, which becomes a visible domain; turning domains off is refused by name while more than one domain holds tables.) (Amended 2026-12-11 by the maintainer. The default domain is named business, not default. It holds the user''s tables beside the system domains meta, ops, ontology and entities, and it is the SQL schema name clients see, where default is a reserved word. naming.default_domain still overrides it.)'
+  scenario: 'Given a fresh install and a PostgreSQL database with two tables joined by a foreign key; When an admin registers the source and both tables; Then the tables are listed with no reload and no domain step, their GraphQL names carry no domain prefix, aggregates are served on both, the relationship exists with the key''s cardinality, and a default role can query both without any role being created; And Admin > Domains offers the switch that turns domains on.'
+- id: REQ-2401
+  status: proposed
+  target: "2027-Q1"
+  group: 3. Source Registration & Data Modeling
+  category: Tag Registry
+  feature: glossary-tags-ontology-queryable-metadata
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-11. The ontology tables (terms, term relationships, and the links from terms to tables and columns) take an as_of argument on every protocol that serves them (GraphQL, Cypher and Bolt, SQL over pgwire and HTTP, Flight SQL, SPARQL, REST, MCP), the same argument and spelling time travel uses elsewhere (REQ-1163). A read with as_of returns the ontology as it stood at that instant, reconstructed from the model-store commit history (REQ-1524), the same record the drift report reads; nothing new is stored. A read without as_of returns the current ontology. An instant before the history begins, or in the future, is refused by name. Governance applies as it does now, by the requester''s current rights.'
+  scenario: 'Given a term Revenue created on day 1, linked to orders.amount on day 2, and renamed Net Revenue on day 3; When a role reads the terms and their column links with as_of set to day 2; Then it gets Revenue linked to orders.amount; And without as_of it gets Net Revenue; And as_of before day 1''s first commit is refused by name.'
+- id: REQ-2402
+  status: proposed
+  target: "2027-Q1"
+  group: 8. Client Access & Protocols
+  category: MCP Server
+  feature: mcp-server-tools
+  priority: SHOULD
+  type: behavioral
+  description: 'Maintainer 2026-12-11. Shortest path is a system command, provisa.shortest_path, beside the catalog commands of REQ-1008 (core/system_commands.yaml), called through the one command invocation on every query surface (SQL over pgwire, HTTP and Flight SQL, GraphQL, Cypher and Bolt, SPARQL, gRPC, REST) and offered as an MCP tool of the same name that only calls it. It takes a start node and an end node (each a label and a key), optionally the relationships it may follow, a direction, a maximum number of hops and whether to return all shortest paths, and answers one row per step of each path (path number, step, node label, node key, relationship followed). It compiles through the same path compiler Cypher shortestPath uses (provisa/gql), never a second walker, and reads as the caller, so a node or relationship the caller cannot read is never walked. With no maximum it is bounded by the hop limit of REQ-2135. No path answers zero rows; an unknown label or relationship is refused by name. (Amended 2026-12-11 by the maintainer. Cypher and Bolt have shortestPath natively, so the command is not bound there; it is bound on SQL over pgwire, HTTP and Flight SQL, GraphQL, SPARQL (which has no shortest-path form), gRPC, REST and MCP.)'
+  scenario: 'Given customers, orders and products joined by relationships, and a role that may read all three; When the role calls provisa.shortest_path from customer 1 to product 7 over SQL, GraphQL, Cypher, SPARQL, REST, gRPC and MCP; Then every surface answers the same rows: customer 1, the order that links them, product 7, each with the relationship followed; And a role that cannot read orders gets no path through them.'

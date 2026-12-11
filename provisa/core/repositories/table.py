@@ -641,8 +641,10 @@ async def _upsert(
         _resolved = getattr(col, "data_type", None) or _existing_types.get(col.name)
         if not _resolved:
             raise ValueError(
-                f"column {table.table_name}.{col.name} has no data_type; "
-                "resolve the type at registration — an untyped column cannot be persisted"
+                f"column {table.table_name}.{col.name} has no data_type; declare its data_type "
+                "in the configuration (the config loader assigns no types), or register the "
+                "table where its source's types are discovered — an untyped column cannot be "
+                "persisted"
             )
         if names_null_type(_resolved):  # REQ-1426: the type of NULL is no type
             raise ValueError(
@@ -705,7 +707,7 @@ async def _upsert(
         "mv_business_day_grain": getattr(table, "mv_business_day_grain", False),  # REQ-962
         "modeling_role": getattr(table, "modeling_role", None),  # REQ-1320
         "modeling_history": getattr(table, "modeling_history", None),  # REQ-1320
-        "enable_aggregates": getattr(table, "enable_aggregates", False),
+        "enable_aggregates": table.enable_aggregates,  # REQ-2400: default lives on Table
         "enable_group_by": getattr(table, "enable_group_by", False),
         "live": table.live.model_dump() if table.live else None,
         "change_signal": getattr(table, "change_signal", None),

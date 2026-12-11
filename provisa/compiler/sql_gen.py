@@ -258,6 +258,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                         hop,
                         ctx.array_columns,
                         ctx.postgraphile_tables,
+                        ctx.where_values,
                     )
                 )
                 if sel.selection_set:
@@ -442,6 +443,7 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
                 ctx.aggregate_columns,
                 ctx.array_columns,
                 ctx.postgraphile_tables,
+                ctx.where_values,
             )
         )
     where_parts += native_arg_conditions(api_args)
@@ -510,6 +512,13 @@ def _compile_root_field(  # REQ-009, REQ-011, REQ-032, REQ-033, REQ-034, REQ-035
             exp.Where(this=where if held is None else exp.And(this=held.this, expression=where)),
         )
     if "distinct_on" not in args and _rows_repeat_a_root(columns):
+        if not root_key:
+            # REQ-2399: a root selecting no scalar column beside its join is keyed by its
+            # primary key, selected or not, so every such read has a root key.
+            root_key = [
+                col(ctx.physical_to_sql.get((table.table_id, pk), pk), root_alias)
+                for pk in ctx.pk_columns[table.table_id]
+            ]
         order = _then_by_root_key(order, root_key)
     if order:
         statement.set("order", exp.Order(expressions=order))
@@ -673,6 +682,7 @@ def _compile_connection_field(  # REQ-218
                 column_types=ctx.aggregate_columns,
                 array_types=ctx.array_columns,
                 postgraphile_tables=ctx.postgraphile_tables,
+                where_values=ctx.where_values,
             )
         )
 

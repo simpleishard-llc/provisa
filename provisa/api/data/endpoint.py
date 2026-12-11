@@ -1105,9 +1105,9 @@ def _note_field_outcome(answer: Any) -> None:  # noqa: ANN401 — a FieldAnswer,
 
 def _field_value(answer: Any) -> Any:  # noqa: ANN401 — a FieldAnswer, or None for a landed field
     """A root field's value in the response document: the encoder's JSON, embedded as its bytes."""
-    import orjson
+    from provisa.api.json_response import Fragment
 
-    return None if answer is None else orjson.Fragment(answer.body)
+    return None if answer is None else Fragment(answer.body)
 
 
 def _without_root_fields(document, sels: list):

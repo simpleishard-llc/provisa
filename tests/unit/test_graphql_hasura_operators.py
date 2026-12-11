@@ -139,6 +139,12 @@ def test_a_jsonb_column_offers_containment_and_key_tests(model):
         assert isinstance(keys, GraphQLList) and get_named_type(keys).name == "String"
 
 
+def test_a_jsonb_column_offers_equality_of_a_json_value(model):
+    jsonb = get_named_type(_where_fields(model[0])["doc"].type)
+    for op in ("eq", "neq"):
+        assert get_named_type(jsonb.fields[op].type).name == "JSON"
+
+
 @pytest.mark.parametrize(("column", "element"), [("tags", "String"), ("scores", "Int")])
 def test_an_array_column_takes_a_list_of_its_element_type(model, column, element):
     array_filter = get_named_type(_where_fields(model[0])[column].type)
@@ -232,6 +238,9 @@ def _compiled(model, where: str):
         ("{id: {nin: [1, 2]}}", 'NOT ("id" IN ($1, $2))'),
         ("{id: {nin: []}}", "TRUE"),
         ("{doc: {contains: {a: 1}}}", '"doc" @> CAST(\'{"a":1}\' AS JSONB)'),
+        # jsonb equality compares documents: of the value as jsonb, not of its text
+        ("{doc: {eq: {a: 2, bb: 1}}}", '"doc" = CAST(\'{"a":2,"bb":1}\' AS JSONB)'),
+        ("{doc: {neq: {a: 2}}}", '"doc" <> CAST(\'{"a":2}\' AS JSONB)'),
         ("{doc: {contained_in: {a: 1}}}", '"doc" <@ CAST(\'{"a":1}\' AS JSONB)'),
         ('{doc: {has_key: "a"}}', "\"doc\" ? 'a'"),
         ('{doc: {has_keys_any: ["a", "b"]}}', "\"doc\" ?| CAST(ARRAY['a', 'b'] AS TEXT[])"),

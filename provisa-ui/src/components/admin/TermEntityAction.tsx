@@ -150,12 +150,17 @@ function MakeEntityForm({
     setProblem(null);
     try {
       const sources = listing.groundings.flatMap((g) => {
-        // Not a source and undecided are left out alike.
+        // Not a source and undecided confirm no role.
         const choice = roleChoice(choices[groundingKey(g)]);
         return choice
           ? [{ table_id: g.table_id, column_name: g.column_name, ...cleanChoice(choice) }]
           : [];
       });
+      // REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): Not a source (null) is recorded as
+      // withdrawn with the entity; undecided is left unrecorded.
+      const notSources = listing.groundings
+        .filter((g) => choices[groundingKey(g)] === null)
+        .map((g) => ({ table_id: g.table_id, column_name: g.column_name }));
       // REQ-2281 (amended 2026-12-03): an authoritative key makes the entity keyed, saved with no
       // name or identifier grounding.
       const kind = kindOf(listing.groundings.map((g) => roleChoice(choices[groundingKey(g)] ?? null)));
@@ -163,6 +168,7 @@ function MakeEntityForm({
         term_id: termId,
         kind,
         sources,
+        ...(notSources.length > 0 ? { not_sources: notSources } : {}),
         // Every chosen kind without stated rules has its rules picked (required.validate above);
         // the stated kinds keep the requirement's.
         ...(unstated.length > 0

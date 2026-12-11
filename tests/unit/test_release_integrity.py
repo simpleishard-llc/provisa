@@ -79,7 +79,7 @@ _PYPI_ENV = {
 #: the undraft, needs it green, and the PyPI jobs upload the very files it installed.
 _INSTALL_TEST = {"install-host": "release-install-host.yml"}
 #: REQ-1989 (amended 2026-12-08): what every PyPI job of the orchestrator needs green -- the install
-#: test and the release's full set (the orchestrator's full-set job, scripts/release_gate.py --strict).
+#: test and the release's full set (the orchestrator's full-set job, scripts/release_gate.py).
 _PUBLISH_GATES = {"install-host", "full-set"}
 #: REQ-2225: the orchestrator's other publications, the images a leg built and kept in the run:
 #: the Spark connector's (platform-connectors) and, REQ-2006, the demo image (prebuilt).
@@ -939,9 +939,10 @@ def test_no_publish_job_lacks_the_full_set_and_install_test_gate():
         assert "publish" in body["if"], (name, job)
 
 
-def test_each_full_set_gate_needs_every_run_green_an_alphas_too():
+def test_each_full_set_gate_is_the_cuts_gate_lenient_for_an_alpha():
     """The full-set job of each publishing workflow is the cut's own gate on the tag's commit,
-    strict: an alpha's failures may ship listed on its release page, never to PyPI."""
+    without --strict (maintainer 2026-12-10): an alpha passes with its runs not green listed, any
+    other version needs every run green (test_the_full_set_gate_is_lenient_only_for_an_alpha)."""
     for name in _INSTALL_TEST_OF:
         job = _load(name)["jobs"]["full-set"]
         assert "publish" in job["if"], name
@@ -951,7 +952,7 @@ def test_each_full_set_gate_needs_every_run_green_an_alphas_too():
         [gate] = [s for s in job["steps"] if "release_gate.py" in str(s.get("run", ""))]
         command = " ".join(gate["run"].split())
         assert command == (
-            'python3 scripts/release_gate.py --strict --version "$VERSION" '
+            'python3 scripts/release_gate.py --version "$VERSION" '
             '--branch "release/$VERSION" --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/gate.md"'
         ), name
         assert gate["env"]["GH_TOKEN"] == "${{ github.token }}", name
@@ -1048,8 +1049,15 @@ def test_the_install_tests_check_the_files_the_publish_jobs_upload():
     assert any(fnmatch.fnmatchcase(t, "provisa-wheel-*-dist") for t in taken)
     verify = _load("build-pg-extensions.yml")["jobs"]["verify-published"]
     steps = verify["steps"]
-    [sums] = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    downloads = [s for s in steps if s.get("uses") == "actions/download-artifact@v4"]
+    [sums] = [s for s in downloads if "if" not in s]
     assert sums["with"]["name"] == "provisa-pg-ext-wheels-sha256"
+    # A dry run attaches nothing: it proves the run's own wheel artifact, checked against the
+    # same recorded SHA-256 (run 48704291557 found the verify failure only on publish).
+    [dry] = [s for s in downloads if "if" in s]
+    assert dry["if"] == "${{ !inputs.publish }}"
+    assert dry["with"]["name"] == "provisa-pg-ext-wheels"
+    assert "if" not in verify
     [install_step] = [s for s in steps if "gh release download" in str(s.get("run", ""))]
     lines = str(install_step["run"]).splitlines()
     fetched = next(i for i, line in enumerate(lines) if "gh release download" in line)
@@ -1166,6 +1174,24 @@ def test_strict_refuses_an_alpha_with_a_run_not_green(tmp_path, monkeypatch, str
     argv = ["--version", "v0.1.0-alpha.600", "--branch", "release/v0.1.0-alpha.600"]
     argv += ["--sha", "a" * 40, "--out", str(tmp_path / "gate.md")]
     assert gate.main(argv + (["--strict"] if strict else [])) == code
+
+
+@pytest.mark.parametrize(
+    ("version", "code"),
+    [("v0.1.0-alpha.600", 0), ("v0.1.0-beta.1", 2), ("v0.1.0-rc.1", 2), ("v0.1.0", 2)],
+)
+def test_the_full_set_gate_is_lenient_only_for_an_alpha(tmp_path, monkeypatch, version, code):
+    """The full-set job's command (no --strict, maintainer 2026-12-10): an alpha with a run not
+    green passes with it listed; every other version refuses."""
+    gate = _release_gate()
+    monkeypatch.setattr(
+        gate, "_judge", lambda *_: ([], [("integration-suite.yml", "completed failure url")])
+    )
+    out = tmp_path / "gate.md"
+    argv = ["--version", version, "--branch", f"release/{version}", "--sha", "a" * 40]
+    assert gate.main(argv + ["--out", str(out)]) == code
+    if code == 0:
+        assert "integration-suite.yml" in out.read_text()
 
 
 if __name__ == "__main__":

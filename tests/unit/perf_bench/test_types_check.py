@@ -382,11 +382,73 @@ def test_a_value_the_filter_cannot_take_is_refused() -> None:
         tc.filter_value("NaN", "Int", "SCALAR")
 
 
+def test_an_enum_filter_takes_the_value_naming_the_label() -> None:
+    values = ["SAD", "A_B", "QUO_TE", "WITH_SPACE", "_BR_"]
+    assert tc.filter_value("sad", "bench_mood_Enum", "ENUM", values) == "SAD"
+    assert tc.filter_value("a,b", "bench_mood_Enum", "ENUM", values) == "A_B"
+    assert tc.filter_value("{br}", "bench_mood_Enum", "ENUM", values) == "_BR_"
+    assert tc.filter_value("sad", "mood", "ENUM", ["sad", "SAD"]) == "sad"
+    with pytest.raises(ValueError, match="no value of the enum bench_mood_Enum names 'glad'"):
+        tc.filter_value("glad", "bench_mood_Enum", "ENUM", values)
+
+
+def test_a_number_filter_takes_a_money_as_the_number_postgresql_reads_it_as() -> None:
+    assert tc.filter_value("$1,234.56", "Float", "SCALAR", number=lambda: "1234.56") == 1234.56
+    assert tc.filter_value("$7.00", "Int", "SCALAR", number=lambda: "7") == 7
+    with pytest.raises(ValueError):
+        tc.filter_value("$1,234.56", "Float", "SCALAR")
+
+
+def test_only_a_scalar_column_is_read_as_a_number() -> None:
+    """An array's text ({} or {1,NULL}) is no number and has no cast to numeric: its equality filter
+    takes the text as it is, never PostgreSQL's numeric reading of it."""
+
+    class Cursor:
+        def __init__(self) -> None:
+            self.statements: list[tuple[str, Any]] = []
+
+        def execute(self, sql: str, params: Any = None) -> None:
+            self.statements.append((sql, params))
+
+        def fetchone(self) -> tuple[str]:
+            return ("1234.56",)
+
+    cursor = Cursor()
+    array = pt.family("ty_array").column("c_int4_arr")
+    assert tc.number_reader(cursor, "ty_array", array, "{}") is None
+    with pytest.raises(ValueError, match="invalid literal for int"):
+        tc.filter_value(
+            "{}", "Int", "SCALAR", number=tc.number_reader(cursor, "ty_array", array, "{}")
+        )
+    assert cursor.statements == []
+    money = pt.family("ty_number").column("c_money")
+    read = tc.number_reader(cursor, "ty_number", money, "$1,234.56")
+    assert read is not None
+    assert tc.filter_value("$1,234.56", "Float", "SCALAR", number=read) == 1234.56
+    assert "c_money::numeric" in cursor.statements[0][0]
+
+
+def test_an_enum_types_values_are_read_by_introspection() -> None:
+    schema = tc.Schema(
+        "Query",
+        {
+            "bench_mood_Enum": {
+                "kind": "ENUM",
+                "name": "bench_mood_Enum",
+                "enumValues": [{"name": "SAD"}, {"name": "A_B"}],
+            }
+        },
+    )
+    assert schema.enum_values("bench_mood_Enum") == ["SAD", "A_B"]
+    assert schema.enum_values("String") == []
+    assert "enumValues { name }" in tc.INTROSPECTION
+
+
 def graphql_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
 
-ENDPOINTS = cc.Endpoints("http://p", "http://h", "http://g")
+ENDPOINTS = tc.Endpoints("http://p", "http://h", "http://g")
 
 
 def answer(data: Any) -> httpx.Response:
@@ -553,7 +615,7 @@ def test_the_report_has_a_table_per_product_and_counts_each_grade() -> None:
             "no such operator",
         ),
     ]
-    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in cc.PRODUCTS}
+    results = {p: tc.ProductResult(p, list(values), list(filters)) for p in tc.PRODUCTS}
     report = tc.render(results, "America/New_York", "16.3")
     for label in tc.PRODUCT_LABEL.values():
         assert f"## {label}" in report

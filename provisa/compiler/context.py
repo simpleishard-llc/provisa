@@ -30,6 +30,7 @@ from provisa.compiler.native_nested import NestedColumn, NestedColumns
 from provisa.compiler.native_subtype import SubtypeColumns
 from provisa.compiler.schema_types import physical_table_name
 import sqlglot.expressions as exp
+from graphql import GraphQLEnumType
 
 from provisa.compiler.sql_nodes import str_value
 from provisa.compiler.sql_rewrite import semantic_table_name
@@ -52,6 +53,7 @@ from provisa.compiler.sql_types import (
     JoinMeta,
     JunctionMeta,
     TableMeta,
+    WhereValues,
     hole_column,
     key_list,
     _TableInfoProto,  # noqa: F401  (used in type annotations)
@@ -171,6 +173,13 @@ def _register_table_in_ctx(
                 ctx.number_columns.add((t.table_id, col_name.lower()))
     ctx.aggregate_columns[t.table_id] = col_info
     ctx.array_columns[t.table_id] = _typed_array_columns(t.visible_columns)
+    ctx.where_values[t.table_id] = _where_values(
+        [
+            (name, data_type, t.column_metadata[name.lower()].subtype)
+            for name, data_type in col_info
+        ],
+        si.enum_types,
+    )
     if postgraphile_served(t.gql_convention_override, t.domain_id):  # REQ-2398
         ctx.postgraphile_tables = ctx.postgraphile_tables | {t.table_id}
 
@@ -688,6 +697,26 @@ def _epoch_columns(
             names = out.setdefault(key, {})
             names[phys.lower()] = spec
             names[(col.get("alias") or apply_sql_name(phys)).lower()] = spec
+    return out
+
+
+def _where_values(  # REQ-221, REQ-2171
+    columns: Sequence[tuple[str, str, str | None]], enum_types: dict[str, GraphQLEnumType]
+) -> dict[str, WhereValues]:
+    """Each column ``(name, data_type, subtype)`` whose where value is not its value, by column
+    name: a source enum's (schema_inputs' where filter, by its registered type), its enum's
+    values; a money's, its amount."""
+    from provisa.compiler.enum_detect import resolve_column_type
+
+    out: dict[str, WhereValues] = {}
+    for name, data_type, subtype in columns:
+        enum = resolve_column_type(data_type, enum_types)
+        if enum is not None:
+            out[name] = WhereValues(
+                labels={value_name: value.value for value_name, value in enum.values.items()}
+            )
+        elif subtype == "money":
+            out[name] = WhereValues(money=True)
     return out
 
 

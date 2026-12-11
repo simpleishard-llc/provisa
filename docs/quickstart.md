@@ -101,7 +101,7 @@ Shipped sources:
 
 ## 3. Connect a data source
 
-Provisa reads its configuration from `config/`. Add a source file, for example `config/sources/my-db.yaml`:
+Provisa reads one configuration file, the one `PROVISA_CONFIG` names. Add the source under its top-level `sources:` list, the domain under `domains:`, and each table under the top-level `tables:` list:
 
 ```yaml
 sources:
@@ -111,16 +111,25 @@ sources:
     port: 5432
     database: mydb
     username: myuser
-    password: ${MY_DB_PASSWORD}
-    tables:
-      - id: orders
-        publish: true
-        columns:
-          - name: id
-          - name: amount
-          - name: region
-          - name: customer_id
+    password: ${env:MY_DB_PASSWORD}
+
+domains:
+  - id: sales
+    description: Orders from my database
+
+tables:
+  - source_id: my-pg
+    domain_id: sales
+    schema: public
+    table: orders
+    columns:
+      - {name: id, data_type: integer, visible_to: [analyst]}
+      - {name: amount, data_type: numeric, visible_to: [analyst]}
+      - {name: region, data_type: varchar, visible_to: [analyst]}
+      - {name: customer_id, data_type: integer, visible_to: [analyst]}
 ```
+
+Each column names the roles that may read it (`visible_to`) and declares its `data_type`. The loader assigns no types: a column the file leaves untyped is refused at startup. To have the types discovered from the source, register the table from the UI instead.
 
 Set the env var and the backend will pick it up on next reload:
 

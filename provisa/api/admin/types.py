@@ -1681,7 +1681,7 @@ class TableInput:  # REQ-013, REQ-016, REQ-133, REQ-135, REQ-252
     mv_business_day_grain: bool = False  # REQ-962: gate windows to business days
     modeling_role: str | None = None  # REQ-1320: "dimension" | "fact" | None
     modeling_history: str | None = None  # REQ-1320: "scd2" | "snapshot" | None
-    enable_aggregates: bool = False
+    enable_aggregates: bool = True  # REQ-2400: on by default for a registered table
     enable_group_by: bool = False
     discover: bool = False  # REQ-252: infer columns from the live NoSQL source at registration
     live: LiveDeliveryConfigInput | None = None  # REQ-565: live delivery config

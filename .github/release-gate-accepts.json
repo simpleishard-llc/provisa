@@ -102,6 +102,58 @@
         48241013572
       ],
       "reason": "the release gate takes a green run from the release branch a release was started from (fix/gate-parent-release): release gate, release lines and release cut tests"
+    },
+    "047c10e7de801d2eee561830a591a1c49fec0f5c": {
+      "tested_sha": "047c10e7de801d2eee561830a591a1c49fec0f5c",
+      "runs": [
+        48657509434,
+        48657521616
+      ],
+      "reason": "cypher golden label maps expect the declared employees key (fix/r516-cypher-golden-perf): focused unit"
+    },
+    "25c8e71062c86c6fee65c35e1eceb0683006a22e": {
+      "tested_sha": "25c8e71062c86c6fee65c35e1eceb0683006a22e",
+      "runs": [
+        48658348489
+      ],
+      "reason": "SQL page answers on the Trino lane fetched from the Trino backend (fix/r516-e2e-trino-minio): UI e2e Trino lane"
+    },
+    "4a24f893c1352d7bc23dfaa867e012c2e80f41eb": {
+      "tested_sha": "b8022597db8a2826262599a9b86d3db1a3d5989a",
+      "runs": [
+        48666353107,
+        48668668466
+      ],
+      "reason": "derived petstore reads listed as commands (fix/r516-int-petstore-mock): integration and unit on the branch tip"
+    },
+    "b8022597db8a2826262599a9b86d3db1a3d5989a": {
+      "tested_sha": "b8022597db8a2826262599a9b86d3db1a3d5989a",
+      "runs": [
+        48666353107,
+        48668668466
+      ],
+      "reason": "a join on a parameter column of a readable table is allowed (fix/r516-int-petstore-mock): integration and unit"
+    },
+    "e2c9fb9d19692a1f9d9c85ba63e2146a8331fbc7": {
+      "tested_sha": "061754d9d609976b0fe455f64b414c1ae7bf3249",
+      "runs": [
+        48688865663
+      ],
+      "reason": "shutdown test names every runtime, engine or DuckDB database left open (fix/r516-int-shutdown-backends, test only): integration app lane"
+    },
+    "ad65eb326983ace9d78972cf21109cd56e7272cd": {
+      "tested_sha": "061754d9d609976b0fe455f64b414c1ae7bf3249",
+      "runs": [
+        48688865663
+      ],
+      "reason": "shutdown test names every runtime, engine or DuckDB database left open (fix/r516-int-shutdown-backends, test only): integration app lane"
+    },
+    "061754d9d609976b0fe455f64b414c1ae7bf3249": {
+      "tested_sha": "061754d9d609976b0fe455f64b414c1ae7bf3249",
+      "runs": [
+        48688865663
+      ],
+      "reason": "shutdown test names every runtime, engine or DuckDB database left open (fix/r516-int-shutdown-backends, test only): integration app lane"
     }
   }
 }

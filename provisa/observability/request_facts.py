@@ -124,7 +124,7 @@ class TimedJSONResponse(OrjsonResponse):
 
 
 class DocumentResponse(TimedJSONResponse):  # REQ-2194
-    """A JSON response whose document embeds encoded answers as their bytes (``orjson.Fragment``,
+    """A JSON response whose document embeds encoded answers as their bytes (``json_response.Fragment``,
     the Rust encoders' output, timed in the same ``encode`` stage where they are written): the
     document is kept, so a field added to it after (a warning, the stats) is written beside the
     answers without decoding them."""

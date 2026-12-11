@@ -91,7 +91,8 @@ def test_the_lock_audit_queries_osv_and_gates_its_report(workflow, job):
     assert tokens[tokens.index("-s") + 1] == "osv", "PyPI's JSON API skips local versions"
     assert "-f json" in run and "set -o pipefail" in run
     report = run.split("tee ", 1)[1].split()[0]
-    assert f"scripts/ci/pip_audit_gate.py {report}" in run
+    assert f"tee {report} || status=$?" in run, "pip-audit's exit status is kept for the gate"
+    assert f'scripts/ci/pip_audit_gate.py {report} "$status"' in run
     assert "|| true" not in run and "continue-on-error" not in str(_job(workflow, job))
 
 
@@ -103,16 +104,82 @@ def test_the_gate_fails_a_skipped_dependency():
         ],
         "fixes": [],
     }
-    problems = _gate().violations(report)
+    problems = _gate().violations(report, 0, {})
     assert len(problems) == 1 and problems[0].startswith("torch: skipped")
 
 
 def test_the_gate_fails_an_empty_report():
-    assert _gate().violations({"dependencies": [], "fixes": []})
+    assert _gate().violations({"dependencies": [], "fixes": []}, 0, {})
 
 
-def test_the_gate_passes_a_fully_audited_report(tmp_path):
+def test_the_gate_passes_a_fully_audited_report(tmp_path, monkeypatch):
     report = {"dependencies": [{"name": "torch", "version": "2.15.0+cpu", "vulns": []}]}
     path = tmp_path / "report.json"
     path.write_text(json.dumps(report))
-    assert _gate().main([str(path)]) == 0
+    gate = _gate()
+    monkeypatch.setattr(gate, "ACCEPTED", {})
+    assert gate.main([str(path), "0"]) == 0
+
+
+def test_the_gate_passes_the_lock_report_with_its_accepted_advisories(tmp_path):
+    """The 516 build's finding (orjson 3.11.9, three advisories, none fixed) passes as accepted."""
+    report = _report(
+        _vuln("PYSEC-2026-4403", [], ("CVE-2026-111182", "GHSA-8w9h-qcf8-jg86")),
+        _vuln("PYSEC-2026-4405", [], ("CVE-2026-111189", "GHSA-xx49-6mph-j9xm")),
+        _vuln("PYSEC-2026-4406", [], ("CVE-2026-120506", "GHSA-x24x-6cph-g679")),
+    )
+    path = tmp_path / "report.json"
+    path.write_text(json.dumps(report))
+    assert _gate().main([str(path), "1"]) == 0
+
+
+def _vuln(vid: str, fix: list[str], aliases: tuple[str, ...] = ()) -> dict:
+    return {"id": vid, "fix_versions": fix, "aliases": list(aliases), "description": "x"}
+
+
+def _report(*vulns: dict) -> dict:
+    return {"dependencies": [{"name": "orjson", "version": "3.11.9", "vulns": list(vulns)}]}
+
+
+_ACCEPT = {"orjson": {"PYSEC-2026-4403": "no fixed release; not reached"}}
+
+
+def test_the_gate_passes_an_accepted_advisory_with_no_fix():
+    report = _report(_vuln("PYSEC-2026-4403", [], ("CVE-2026-111182",)))
+    assert _gate().violations(report, 1, _ACCEPT) == []
+
+
+def test_the_gate_accepts_an_advisory_by_alias():
+    report = _report(_vuln("GHSA-8w9h-qcf8-jg86", [], ("PYSEC-2026-4403",)))
+    assert _gate().violations(report, 1, _ACCEPT) == []
+
+
+def test_the_gate_fails_an_advisory_not_accepted():
+    report = _report(_vuln("PYSEC-2026-4403", []), _vuln("PYSEC-2026-9999", []))
+    [problem] = _gate().violations(report, 1, _ACCEPT)
+    assert "PYSEC-2026-9999" in problem and "not in ACCEPTED" in problem
+
+
+def test_the_gate_fails_an_accepted_advisory_once_a_fix_exists():
+    [problem] = _gate().violations(_report(_vuln("PYSEC-2026-4403", ["3.14.0"])), 1, _ACCEPT)
+    assert "fixed in ['3.14.0']: upgrade" in problem
+
+
+def test_the_gate_fails_an_accepted_entry_no_finding_matches():
+    [problem] = _gate().violations(_report(), 0, _ACCEPT)
+    assert problem == "ACCEPTED names orjson PYSEC-2026-4403, which no finding matches"
+
+
+@pytest.mark.parametrize("status", [1, 2])
+def test_the_gate_fails_an_audit_that_failed(status):
+    """Exit 1 with no finding, or any status but 0 and 1, is pip-audit failing, not a finding."""
+    problems = _gate().violations(_report(), status, {})
+    assert problems and "pip-audit exited" in problems[0]
+
+
+def test_every_accepted_advisory_has_no_fix_and_a_reason():
+    """ACCEPTED holds only advisories no release fixes, each with its reachability stated."""
+    for package, ids in _gate().ACCEPTED.items():
+        assert package == package.lower(), package
+        for advisory, why in ids.items():
+            assert "No fixed release" in why and len(why) > 40, (package, advisory)

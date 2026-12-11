@@ -667,6 +667,38 @@ async def test_creating_confirms_the_roles_it_lists_with_the_right_in_their_doma
     assert [(s["table_name"], s["role"]) for s in detail["sources"]] == [("customers", "name")]
 
 
+async def test_creating_records_each_not_a_source_column_as_withdrawn(plane):
+    """REQ-2281 (amended 2026-12-08, NOT A SOURCE IS KEPT): a column set Not a source while making
+    the entity is recorded as withdrawn in the same step, with the right in its domain; the
+    listing then reads it as withdrawn, not undecided."""
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "not_sources": [{"table_id": ids["customers"], "column_name": "email"}],
+    }
+    # The Entities steward holds no right to change groundings in crm: nothing is kept.
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("entity_steward", body))  # type: ignore[arg-type]
+    assert refused.value.status_code == 403
+    assert await entities_router.create_entity(_request("crm_steward", body)) == {"name": "party"}  # type: ignore[arg-type]
+    out = await entities_router.term_groundings(_request("crm_steward"), term_id)  # type: ignore[arg-type]
+    [customers] = [g for g in out["groundings"] if g["table_name"] == "customers"]
+    assert (customers["role"], customers["not_a_source"]) == (None, "withdrawn")
+
+
+async def test_creating_refuses_a_not_a_source_column_grounded_to_no_term(plane):
+    term_id, ids = plane
+    body = {
+        "term_id": term_id,
+        "not_sources": [{"table_id": ids["customers"], "column_name": "id"}],
+    }
+    with pytest.raises(ApiError) as refused:
+        await entities_router.create_entity(_request("crm_steward", body))  # type: ignore[arg-type]
+    assert refused.value.code == "entity.not_grounded"
+    async with appmod.state.model_db.acquire() as conn:
+        assert await groundings.entity_of_term(conn, term_id) is None
+
+
 async def test_confirming_a_role_without_the_right_raises_a_request(plane, monkeypatch):
     from provisa.api.admin import request_queue
 
