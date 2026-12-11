@@ -56,6 +56,11 @@ case "$(uname -m)" in
   x86_64|amd64)  ARCH=x64 ;;
   *) echo "unsupported arch $(uname -m)"; exit 1 ;;
 esac
+# Intel (x86_64) macOS is not a supported platform (REQ-227, REQ-898; maintainer 2026-12-11).
+if [ "$OS-$ARCH" = darwin-x64 ]; then
+  echo "Intel (x86_64) macOS is not a supported platform: provisa-pg-ext builds for Apple silicon only"
+  exit 1
+fi
 BUNDLE="$OS-$ARCH"
 [ "$PG_MAJOR" = 16 ] || BUNDLE="$OS-$ARCH-pg$PG_MAJOR"
 if [ -n "$ONLY" ]; then
@@ -143,7 +148,6 @@ PBS_RELEASE="${PBS_RELEASE:-20250612}"
 PBS_PYTHON="${PBS_PYTHON:-3.12.11}"
 case "$OS-$ARCH" in
   darwin-arm64) PBS_TRIPLE=aarch64-apple-darwin ;;
-  darwin-x64)   PBS_TRIPLE=x86_64-apple-darwin ;;
   linux-x64)    PBS_TRIPLE=x86_64-unknown-linux-gnu ;;
   linux-arm64)  PBS_TRIPLE=aarch64-unknown-linux-gnu ;;
   *) echo "no python-build-standalone build for $OS-$ARCH"; exit 1 ;;
@@ -366,7 +370,7 @@ rpaths() { otool -l "$1" | awk '/cmd LC_RPATH/ {getline; getline; print $2}'; }
 # The libraries a Mach-O file loads. Not `otool -L`: for a dylib that lists the file's own install
 # name (LC_ID_DYLIB) first, and pg_analytics (a pgrx cdylib, so an MH_DYLIB) carried its builder
 # path there; rewriting it with -change never took, so the vendoring loop below re-ran until the
-# 6-hour job limit (dry run 46744098356, extra pg_analytics darwin-x64/darwin-arm64: cancelled
+# 6-hour job limit (dry run 46744098356, extra pg_analytics darwin: cancelled
 # after 23466 re-signings of pg_analytics.dylib).
 dylib_deps() {
   otool -l "$1" | awk '/cmd LC_(LOAD|LOAD_WEAK|REEXPORT|LAZY_LOAD|LOAD_UPWARD)_DYLIB$/ {getline; getline; print $2}'
@@ -522,9 +526,9 @@ if [ "$OS" = darwin ]; then
   # dependencies are covered too.
   #
   # A vendored library's own @rpath references resolve against the run paths of the file it was
-  # copied from (Homebrew's x86_64 libbrotlidec loads @rpath/libbrotlicommon.1.dylib through
+  # copied from (Homebrew's libbrotlidec loads @rpath/libbrotlicommon.1.dylib through
   # @loader_path/../lib): resolve them there before those run paths are dropped, and ship the
-  # target beside it. Dry run 46744098356, darwin-x64: "libbrotlidec.1.dylib loads
+  # target beside it. Dry run 46744098356: "libbrotlidec.1.dylib loads
   # @rpath/libbrotlicommon.1.dylib, which the bundle does not ship".
   VSRC="$(mktemp -d)"  # VSRC/<copied name> holds the path it was copied from
   vendor() {  # vendor <source path> <dest dir>: copy a non-OS library into the bundle
