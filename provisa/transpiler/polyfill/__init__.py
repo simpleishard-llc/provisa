@@ -19,6 +19,7 @@ family moves here from the per-engine tables of provisa.transpiler
 
 from __future__ import annotations
 
+import functools
 import importlib
 import pkgutil
 
@@ -76,10 +77,22 @@ def _features() -> tuple[Feature, ...]:
     return tuple(feature for family in families for feature in family.FEATURES)
 
 
-#: The one grid: every family's features, each family from its own module (its FEATURES, at its
-#: ORDER), so a family is edited in its module alone and a new family needs no edit here.
-#: The grid: each family's rows, with the old table's refusals stated where a row keeps its form.
-GRID = Grid(measured.stated(_features()), hints.HINTS)
+@functools.cache
+def _grid() -> Grid:
+    """The one grid: every family's features, each family from its own module (its FEATURES, at
+    its ORDER), so a family is edited in its module alone and a new family needs no edit here;
+    the old table's refusals stated where a row keeps its form. Built once, on first use of
+    :data:`GRID`, not at import (REQ-2403 cold start: importing every family and parsing every
+    rule cost the API process's import over a second)."""
+    return Grid(measured.stated(_features()), hints.HINTS)
+
+
+def __getattr__(name: str) -> Grid:
+    """:data:`GRID`, the grid :func:`_grid` builds on its first read (PEP 562)."""
+    if name == "GRID":
+        return _grid()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "DIALECTS",
