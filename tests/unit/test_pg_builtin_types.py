@@ -316,6 +316,27 @@ def test_a_type_held_as_its_text_is_compared_by_its_text():
     assert not mark_subtype_comparisons_tree(tree, tables)
 
 
+def test_a_type_held_as_its_text_is_compared_by_its_text_through_its_governed_relation():
+    """REQ-2171, REQ-039: Stage 2 reads a table through the role's governed relation, a derived
+    table under the table's name. A comparison of the relation's column, served as it is, is of
+    the table's column: by its text (PostgreSQL compares a regclass with an unknown as an oid). A
+    column the relation masks is not the table's column and is left as it is."""
+    from provisa.compiler.native_subtype import mark_subtype_comparisons_tree
+
+    tables = {("public", "hosts"): {"rel": "regclass", "kind": "regclass"}}
+    sql = (
+        'SELECT "id" FROM (SELECT "hosts"."id" AS "id", "hosts"."rel" AS "rel", '
+        '\'x\' AS "kind" FROM "public"."hosts" AS "hosts") AS "hosts" '
+        'WHERE "rel" = $1 AND "hosts"."rel" IN ($2) AND "kind" = $3'
+    )
+    tree = sqlglot.parse_one(sql, read="postgres")
+    assert mark_subtype_comparisons_tree(tree, tables)
+    written = tree.sql(dialect="postgres")
+    assert written.endswith(
+        'WHERE CAST("rel" AS TEXT) = $1 AND CAST("hosts"."rel" AS TEXT) IN ($2) AND "kind" = $3'
+    )
+
+
 def test_a_clause_of_the_select_is_not_a_read():
     sql = 'SELECT "h"."id" FROM "public"."hosts" AS "h" WHERE "h"."ip" IS NULL'
     assert mark_subtype_reads(sql, _TABLES) == sql
