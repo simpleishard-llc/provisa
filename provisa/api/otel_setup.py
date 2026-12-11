@@ -844,6 +844,14 @@ def _make_filtering_exporter(  # REQ-545, REQ-546, REQ-547, REQ-548
         return inner
 
 
+def _sdk_disabled() -> bool:  # REQ-2403
+    """Whether OTEL_SDK_DISABLED turns the SDK off, read exactly as the SDK's TracerProvider reads
+    it (unset and any value but "true" leave the SDK on, per the OTel specification)."""
+    from opentelemetry.sdk.environment_variables import OTEL_SDK_DISABLED
+
+    return os.environ.get(OTEL_SDK_DISABLED, "").lower().strip() == "true"
+
+
 def setup_otel(
     app: "Any",
 ) -> None:  # REQ-302, REQ-303, REQ-330, REQ-545, REQ-546, REQ-547, REQ-548, REQ-549
@@ -914,7 +922,6 @@ def setup_otel(
     _write_otlp2parquet_toml(otlp2parquet_max_age_secs, config_path)
     try:
         from opentelemetry.sdk.resources import Resource
-        from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
 
         resource = Resource.create({"service.name": service_name})
         # The process's provider: built by the first setup, reused by every later one.
@@ -1022,7 +1029,13 @@ def setup_otel(
         # REQ-1910: every instrumentor below stays installed in either trace detail, because the
         # detail is resolved per request; _trace_detail_sampler is what gives a normal-detail
         # request no per-command and no per-message span from any of them.
+        # REQ-2403 (cold start): with the SDK disabled every provider hands out no-op tracers, so
+        # an instrumentor would patch its library for spans nobody records; none is imported.
+        if _sdk_disabled():
+            return
         if _subsystems.http_api:
+            from opentelemetry.instrumentation.fastapi import FastAPIInstrumentor
+
             # REQ-1910 (amended 2026-10-05): the receive spans are Provisa's own
             # (provisa.otel_compat.live_receive_span / emit_recorded_receive), so a small body
             # read before the request's debug-trace window is resolved still follows it.
