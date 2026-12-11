@@ -1,0 +1,67 @@
+auth:
+  provider: none
+  default_assignments:
+  - {domain_id: '*', role_id: org_admin}
+domains:
+- id: tlc
+roles:
+- id: card_analyst
+  description: Reads card-paid trips only.
+  capabilities: [usage]
+  domain_access: [tlc]
+sources:
+- id: tlc-pg
+  type: postgresql
+  host: ${env:TLC_PG_HOST}
+  port: ${env:TLC_PG_PORT}
+  database: ${env:TLC_PG_DATABASE}
+  username: ${env:TLC_PG_USER}
+  password: ${env:TLC_PG_PASSWORD}
+tables:
+- source_id: tlc-pg
+  domain_id: tlc
+  schema: public
+  table: taxi_zones
+  columns:
+  - {name: location_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: borough, data_type: varchar, visible_to: [org_admin, card_analyst]}
+  - {name: zone, data_type: varchar, visible_to: [org_admin, card_analyst]}
+  - {name: service_zone, data_type: varchar, visible_to: [org_admin, card_analyst]}
+- source_id: tlc-pg
+  domain_id: tlc
+  schema: public
+  table: taxi_trips
+  enable_aggregates: true
+  columns:
+  - {name: trip_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: vendor_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: pickup_datetime, data_type: timestamp, visible_to: [org_admin, card_analyst]}
+  - {name: dropoff_datetime, data_type: timestamp, visible_to: [org_admin, card_analyst]}
+  - {name: passenger_count, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: trip_distance, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: ratecode_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: store_and_fwd_flag, data_type: varchar, visible_to: [org_admin, card_analyst]}
+  - {name: pickup_zone_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: dropoff_zone_id, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: payment_type, data_type: integer, visible_to: [org_admin, card_analyst]}
+  - {name: fare_amount, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: extra, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: mta_tax, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: tip_amount, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: tolls_amount, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: improvement_surcharge, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: total_amount, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: congestion_surcharge, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+  - {name: airport_fee, data_type: numeric(10,2), visible_to: [org_admin, card_analyst]}
+relationships:
+- id: zone-trips
+  source_table_id: taxi_zones
+  source_column: location_id
+  target_table_id: taxi_trips
+  target_column: pickup_zone_id
+  cardinality: one-to-many
+rls_rules:
+- table_id: taxi_trips
+  role_id: card_analyst
+  filter: "payment_type = 1"
+  description: Card-paid trips only.
