@@ -9,7 +9,9 @@
 # permission from the copyright holder.
 """The competitor comparison's correctness gate (REQ-2396): every GraphQL query form, written in
 each product's own syntax, returns the same rows from Provisa's GraphQL front door, Hasura v2
-Community Edition and PostGraphile v5, all reading the one bench PostgreSQL database.
+Community Edition, PostGraphile v5 and, as a hand-written-resolver baseline reported apart from
+the three that generate their API, Apollo Server 5 with resolvers over Prisma, all reading the one
+bench PostgreSQL database.
 
 Each product serves ``orders`` and ``order_items`` and their one relationship (each order's line
 items) under its own default naming:
@@ -22,16 +24,21 @@ items) under its own default naming:
 * PostGraphile: the Amber preset plus @graphile/pg-aggregates (``allOrders``,
   ``orderByOrderId``, ``orderItemsByOrderId``), its relationship from the smart tag in
   ``competitors/postgraphile/postgraphile.tags.json5``.
+* Apollo Server + Prisma (``competitors/apollo``): the Prisma models ``prisma db pull`` reads from
+  the database (``orders``, ``order_items``), served by hand-written resolvers under the models'
+  names (``orders``, ``orders_by_pk``, ``orders_aggregate``; relations ``order_items`` and
+  ``order``, which ``relate.mjs`` adds to the introspected schema).
 
 A form's answer is reduced to rows of the form's columns (a nested answer to one row per child,
-its parent's columns beside the child's) with every value normalised (``norm``), and the three
+its parent's columns beside the child's) with every value normalised (``norm``), and the
 row multisets must be equal and not empty. No timing: a form is timed only once it passes here.
 
 Usage, against a running stack (``docker compose --profile competitors up -d`` and a Provisa
 server on the config ``provisa_config`` writes)::
 
     python competitor_check.py --provisa http://127.0.0.1:8001 \\
-        --hasura http://127.0.0.1:28181 --postgraphile http://127.0.0.1:25678
+        --hasura http://127.0.0.1:28181 --postgraphile http://127.0.0.1:25678 \\
+        --apollo http://127.0.0.1:24000
 """
 
 from __future__ import annotations
@@ -53,11 +60,26 @@ PERF = HERE.parent
 COMPETITORS = HERE / "competitors"
 HASURA_METADATA = COMPETITORS / "hasura" / "metadata.json"
 
-PRODUCTS = ("provisa", "hasura", "postgraphile")
+# The products that generate their GraphQL API from the database, and the hand-written-resolver
+# baseline reported apart from them (REQ-2396).
+GENERATED = ("provisa", "hasura", "postgraphile")
+BASELINES = ("apollo",)
+PRODUCTS = GENERATED + BASELINES
+LABEL = {
+    "provisa": "Provisa",
+    "hasura": "Hasura v2 Community Edition",
+    "postgraphile": "PostGraphile v5",
+    "apollo": "Apollo Server + Prisma",
+}
 PROVISA_SOURCE = "bench-postgresql"
 PROVISA_RELATIONSHIP = "bench-orders-items"
 PROVISA_ROLE = "org_admin"
-GRAPHQL_PATH = {"provisa": "/data/graphql", "hasura": "/v1/graphql", "postgraphile": "/graphql"}
+GRAPHQL_PATH = {
+    "provisa": "/data/graphql",
+    "hasura": "/v1/graphql",
+    "postgraphile": "/graphql",
+    "apollo": "/graphql",
+}
 # The perf config's sections kept as they are: nothing in them names an object of another source.
 # The rest (data products, functions, metrics, tag assignments, webhooks, vector models, mail,
 # discovery, telemetry export) name the pet-store and shelter demos' objects or services this
@@ -198,6 +220,18 @@ FORMS: tuple[Form, ...] = (
                     _renamed(r, _POSTGRAPHILE_ORDER) for r in _one_or_none(d["orderByOrderId"])
                 ],
             ),
+            # Its BigInt scalar takes a number or a string and sends a string.
+            "apollo": Spelling(
+                """
+                query($order_id: BigInt!) {
+                  orders_by_pk(order_id: $order_id) {
+                    order_id customer_id region status amount
+                  }
+                }
+                """,
+                {"order_id": ORDER_ID},
+                lambda d: [_renamed(r, _HASURA_ORDER) for r in _one_or_none(d["orders_by_pk"])],
+            ),
         },
     ),
     Form(
@@ -237,6 +271,17 @@ FORMS: tuple[Form, ...] = (
                 """,
                 {"customer_id": str(CUSTOMER_ID)},
                 lambda d: [_renamed(r, _POSTGRAPHILE_ORDER) for r in d["allOrders"]["nodes"]],
+            ),
+            "apollo": Spelling(
+                """
+                query($customer_id: BigInt!) {
+                  orders(where: {customer_id: $customer_id}) {
+                    order_id customer_id region status amount
+                  }
+                }
+                """,
+                {"customer_id": CUSTOMER_ID},
+                lambda d: [_renamed(r, _HASURA_ORDER) for r in d["orders"]],
             ),
         },
     ),
@@ -298,6 +343,23 @@ FORMS: tuple[Form, ...] = (
                     _sub(_CAMEL, _NESTED_CHILD),
                 ),
             ),
+            "apollo": Spelling(
+                """
+                query($customer_id: BigInt!) {
+                  orders(where: {customer_id: $customer_id}) {
+                    order_id amount
+                    order_items { item_id sku quantity }
+                  }
+                }
+                """,
+                {"customer_id": CUSTOMER_ID},
+                lambda d: _flat(
+                    d["orders"],
+                    {c: c for c in _NESTED_PARENT},
+                    lambda r: r["order_items"],
+                    {c: c for c in _NESTED_CHILD},
+                ),
+            ),
         },
     ),
     Form(
@@ -338,6 +400,16 @@ FORMS: tuple[Form, ...] = (
                     }
                 ],
             ),
+            "apollo": Spelling(
+                "query { orders_aggregate { count sum { amount } } }",
+                {},
+                lambda d: [
+                    {
+                        "n": d["orders_aggregate"]["count"],
+                        "revenue": d["orders_aggregate"]["sum"]["amount"],
+                    }
+                ],
+            ),
         },
     ),
 )
@@ -364,6 +436,15 @@ def norm(value: Any) -> Any:
     return number.quantize(_CENT)
 
 
+def report_fields(product: str) -> dict[str, str]:
+    """How a product is labelled in a report: its name, and whether it is one of the products that
+    generate their API or the hand-written-resolver baseline reported apart from them."""
+    if product not in PRODUCTS:
+        raise ValueError(f"{product!r} is not a product of the comparison: {PRODUCTS}")
+    group = "generated API" if product in GENERATED else "hand-written baseline"
+    return {"label": LABEL[product], "group": group}
+
+
 def row_counter(rows: Iterable[Mapping[str, Any]], columns: tuple[str, ...]) -> Counter[Row]:
     return Counter(tuple(norm(row[c]) for c in columns) for row in rows)
 
@@ -373,6 +454,7 @@ class Endpoints:
     provisa: str
     hasura: str
     postgraphile: str
+    apollo: str
 
     def url(self, product: str) -> str:
         return getattr(self, product).rstrip("/") + GRAPHQL_PATH[product]
@@ -405,14 +487,19 @@ class Outcome:
         return bool(reference) and all(self.rows[p] == reference for p in PRODUCTS)
 
     def describe(self) -> str:
+        """The generated products first, then the baseline, labelled apart."""
         if self.equal:
-            return f"{self.form}: {sum(self.rows['provisa'].values())} rows, equal on every product"
+            return (
+                f"{self.form}: {sum(self.rows['provisa'].values())} rows, equal on every product "
+                f"({', '.join(GENERATED)}; baseline {', '.join(LABEL[p] for p in BASELINES)})"
+            )
         lines = [f"{self.form}: DIFFERENT"]
         reference = self.rows["provisa"]
         for product in PRODUCTS:
             got = self.rows[product]
+            name = product if product in GENERATED else f"baseline {LABEL[product]} ({product})"
             lines.append(
-                f"  {product}: {sum(got.values())} rows; "
+                f"  {name}: {sum(got.values())} rows; "
                 f"missing {sorted(reference - got)[:5]}; extra {sorted(got - reference)[:5]}"
             )
         return "\n".join(lines)
@@ -487,6 +574,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--provisa", required=True, help="Provisa's base URL")
     parser.add_argument("--hasura", required=True, help="Hasura's base URL")
     parser.add_argument("--postgraphile", required=True, help="PostGraphile's base URL")
+    parser.add_argument("--apollo", required=True, help="Apollo Server + Prisma's base URL")
     parser.add_argument(
         "--apply-hasura-metadata",
         action="store_true",
@@ -495,7 +583,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if args.apply_hasura_metadata:
         apply_hasura_metadata(args.hasura)
-    outcomes = check(Endpoints(args.provisa, args.hasura, args.postgraphile))
+    outcomes = check(Endpoints(args.provisa, args.hasura, args.postgraphile, args.apollo))
     for outcome in outcomes:
         print(outcome.describe())
     return 0 if all(o.equal for o in outcomes) else 1

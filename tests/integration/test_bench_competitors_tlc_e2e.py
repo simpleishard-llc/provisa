@@ -10,13 +10,13 @@
 
 """The competitor comparison over the NYC TLC trips, end to end (REQ-2396).
 
-The bench PostgreSQL database, Hasura v2 Community Edition and PostGraphile v5 come up in a compose
-project of their own on leased ports. The pinned January 2024 TLC trip file and the taxi-zone lookup
+The bench PostgreSQL database, Hasura v2 Community Edition, PostGraphile v5 and the Apollo Server +
+Prisma baseline come up in a compose project of their own on leased ports. The pinned January 2024 TLC trip file and the taxi-zone lookup
 are downloaded (checksums verified) and loaded with demo/named/perf/bench/tlc.py, and an isolated
 Provisa server reads the same tables on the perf demo's config cut to the TLC tables. Every volume
-form of competitor_volume.py, 1 to 100,000 rows, must return the same rows on all three products;
+form of competitor_volume.py, 1 to 100,000 rows, must return the same rows on all four products;
 the timing pass reports the cached figure NA for the products without a response cache; and the
-limits probe runs against all three to a ceiling past 100,000 rows. Never the perf VMs, never the
+limits probe runs against all four to a ceiling past 100,000 rows. Never the perf VMs, never the
 maintainer's local-dev instance.
 """
 
@@ -38,7 +38,7 @@ import pyarrow.parquet as pq
 import pytest
 import yaml
 
-from tests.integration.test_bench_competitors_e2e import compose_file
+from tests.integration.test_bench_competitors_e2e import COMPETITORS, SERVICES, compose_file
 
 pytestmark = [pytest.mark.integration, pytest.mark.e2e, pytest.mark.bench]
 
@@ -85,19 +85,19 @@ def start_provisa(port: int, tmp: Path) -> Any:
 def stack() -> Iterator[Stack]:
     from provisa.core.port_lease import lease_ports
 
-    leased = lease_ports(3)
-    ports = dict(zip(("postgresql", "hasura", "postgraphile"), leased, strict=True))
+    leased = lease_ports(len(SERVICES))
+    ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchtlc-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchtlc-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "tlc"))]
     saved = {k: os.environ.get(k) for k in ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")}
     server = None
     try:
         lp.run([*compose, "up", "-d", "--wait", "postgresql"])
         dsn = f"postgresql://provisa:provisa@127.0.0.1:{ports['postgresql']}/provisa_bench"
         tlc.load(dsn, tmp / "tlc", months=[MONTH])
-        # PostGraphile reads the schema once, at start: the tables exist first.
-        lp.run([*compose, "up", "-d", "--build", "--wait", "hasura", "postgraphile"])
+        # PostGraphile and Prisma read the schema once, at start: the tables exist first.
+        lp.run([*compose, "up", "-d", "--build", "--wait", *COMPETITORS])
         hasura = f"http://127.0.0.1:{ports['hasura']}"
         cc.apply_hasura_metadata(
             hasura, metadata_file=cc.COMPETITORS / "hasura" / "metadata_tlc.json"
@@ -105,7 +105,12 @@ def stack() -> Iterator[Stack]:
         lp.control_plane_on_stack({"bench-postgresql": ports["postgresql"]})
         server = start_provisa(ports["postgresql"], tmp)
         yield Stack(
-            cc.Endpoints(server.base_url, hasura, f"http://127.0.0.1:{ports['postgraphile']}"),
+            cc.Endpoints(
+                server.base_url,
+                hasura,
+                f"http://127.0.0.1:{ports['postgraphile']}",
+                f"http://127.0.0.1:{ports['apollo']}",
+            ),
             dsn,
             cv.busiest_zone(dsn, max(cv.SIZES)),
             tmp / "tlc",
@@ -113,7 +118,7 @@ def stack() -> Iterator[Stack]:
     finally:
         if server is not None:
             server.stop_process()
-        subprocess.run([*compose, "logs", "--no-color", "hasura", "postgraphile"], check=False)
+        subprocess.run([*compose, "logs", "--no-color", *COMPETITORS], check=False)
         subprocess.run([*compose, "down", "-v", "--remove-orphans"], check=False)
         for k, v in saved.items():
             if v is None:
