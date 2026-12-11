@@ -50,7 +50,7 @@ import local_proof as lp  # noqa: E402
 import pg_types as pt  # noqa: E402
 import types_check as tc  # noqa: E402
 
-from tests.integration.test_bench_competitors_e2e import compose_file  # noqa: E402
+from tests.integration.test_bench_competitors_e2e import services_file  # noqa: E402
 
 _STACK_ENV = ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")
 SERVICES = ("postgresql", "hasura", "postgraphile")
@@ -100,7 +100,7 @@ def stack() -> Iterator[Stack]:
     ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchtypes-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchtypes-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(services_file(ports, tmp))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:

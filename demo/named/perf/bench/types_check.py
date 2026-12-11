@@ -498,6 +498,11 @@ def enum_value(text: str, scalar: str, values: list[str]) -> str:
     return spelled
 
 
+def json_scalar(scalar: str, kind: str) -> bool:
+    """Whether a filter variable of ``scalar`` takes a JSON value."""
+    return kind == "SCALAR" and scalar.lower() in ("json", "jsonb", "jsonscalar")
+
+
 def filter_value(
     text: str,
     scalar: str,
@@ -526,7 +531,7 @@ def filter_value(
         return got
     if lowered == "boolean":
         return text == "t"
-    if lowered in ("json", "jsonb", "jsonscalar"):
+    if json_scalar(scalar, kind):
         return json.loads(text)
     return text
 
@@ -559,8 +564,12 @@ def equality_value(
 ) -> Any:
     """The value an equality filter on ``column`` takes for the value whose PostgreSQL text is
     ``text``. A filter declared as a list (REQ-2398's array _eq) takes the array's elements in
-    order, each as the value of the list's scalar, a NULL element null; any other takes the text
-    as the value of its scalar (``filter_value``)."""
+    order, each as the value of the list's scalar, a NULL element null. A JSON filter of an array
+    (pgtype ``_...``: REQ-2398's eq of an array of an enum or a composite) takes the JSON list of
+    its elements' texts in order, a NULL element null. Any other takes the text as the value of
+    its scalar (``filter_value``)."""
+    if json_scalar(scalar, kind) and column.pgtype.startswith("_"):
+        return pt.element_texts(cursor, table, column.name, text)
     if listed(declared):
         return [
             None

@@ -471,6 +471,25 @@ def test_a_list_declared_equality_takes_the_arrays_elements_in_order() -> None:
     assert hasura.statements == []
 
 
+def test_a_json_equality_of_an_array_takes_the_list_of_its_elements_texts() -> None:
+    """REQ-2398's eq of an array of an enum or a composite takes a JSON list: each element's
+    PostgreSQL text in the array's order, a NULL element null. A JSON column's takes its document."""
+    schema = tc.Schema("Query", {})
+    pairs = pt.family("ty_array").column("c_pair_arr")
+    cursor = _ElementCursor((1, ["(1,x)", '(,"a,b")', None]))
+    got = tc.equality_value(
+        cursor, "ty_array", pairs, '{"(1,x)","(,\\"a,b\\")",NULL}', "JSON", "JSON", "SCALAR", schema
+    )
+    assert got == ["(1,x)", '(,"a,b")', None]
+    assert "unnest(c_pair_arr) WITH ORDINALITY" in cursor.statements[0][0]
+    document = pt.family("ty_json").column("c_jsonb")
+    plain = _ElementCursor(None)
+    assert tc.equality_value(
+        plain, "ty_json", document, '{"a": 1}', "JSON", "JSON", "SCALAR", schema
+    ) == {"a": 1}
+    assert plain.statements == []
+
+
 def test_an_empty_array_is_the_empty_list_and_more_dimensions_are_refused() -> None:
     assert pt.element_texts(_ElementCursor((None, None)), "ty_array", "c_text_arr", "{}") == []
     with pytest.raises(ValueError, match="2 dimensions"):
