@@ -145,11 +145,9 @@ jobs:
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-macosx_*_arm64.whl
             provisa-${{ needs.metadata.outputs.py_version }}-cp312-cp312-win_amd64.whl
             provisa_pg_ext-*-py3-none-macosx_15_0_arm64.whl
-            provisa_pg_ext-*-py3-none-macosx_15_0_x86_64.whl
             provisa_pg_ext-*-py3-none-manylinux_2_35_x86_64.whl
             provisa_pg_ext-*-py3-none-manylinux_2_35_aarch64.whl
             provisa_pg_ext_pg17-*-py3-none-macosx_15_0_arm64.whl
-            provisa_pg_ext_pg17-*-py3-none-macosx_15_0_x86_64.whl
             provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_x86_64.whl
             provisa_pg_ext_pg17-*-py3-none-manylinux_2_35_aarch64.whl
             provisa_duckdb_ext-*-py3-none-macosx_*_arm64.whl

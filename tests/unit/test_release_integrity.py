@@ -818,7 +818,6 @@ _PG_EXT_REQUIRED = {
     for dist in ("provisa_pg_ext", "provisa_pg_ext_pg17")
     for tag in (
         "macosx_15_0_arm64",
-        "macosx_15_0_x86_64",
         "manylinux_2_35_x86_64",
         "manylinux_2_35_aarch64",
     )
@@ -853,7 +852,7 @@ def test_the_undraft_requires_the_pg_ext_wheel_of_every_mandatory_platform_and_m
         wheel_name(f"{t['os']}-{t['arch']}", t["pg"].split(".")[0])
         for t in pg_ext["unix"]["strategy"]["matrix"]["include"]
     }
-    assert len(mandatory) == 8, mandatory
+    assert len(mandatory) == 6, mandatory
 
     step = next(s for s in _publish_job()["steps"] if "Publish release" in s.get("name", ""))
     required = {

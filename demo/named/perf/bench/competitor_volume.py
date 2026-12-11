@@ -100,14 +100,15 @@ def _same(name: str) -> str:
 # --------------------------------------------------------------------------------------------
 
 
-def flat_form(size: int) -> cc.Form:
-    """The first ``size`` trips by trip_id."""
-    cols = TRIP_FORM_COLUMNS
+def flat_form(size: int, trip_cols: Sequence[str] = TRIP_FORM_COLUMNS, shape: str = "") -> cc.Form:
+    """The first ``size`` trips by trip_id, ``trip_cols`` of each. ``shape`` names a selection
+    other than the whole one (competitor_timing's first-compile stream) and suffixes the id."""
+    cols = tuple(trip_cols)
     variables = {"n": size}
     provisa, hasura = _names(cols, camel), _names(cols, _same)
     return cc.Form(
-        id=f"trips_{size}",
-        description=f"The first {size} trips",
+        id=f"trips_{size}{'.' + shape if shape else ''}",
+        description=f"The first {size} trips" + (f" ({', '.join(cols)})" if shape else ""),
         columns=cols,
         spellings={
             "provisa": cc.Spelling(
@@ -138,15 +139,23 @@ def flat_form(size: int) -> cc.Form:
     )
 
 
-def nested_form(size: int, zone_id: int) -> cc.Form:
-    """One zone with its first ``size`` trips by trip_id."""
-    trip_cols, zone_cols = TRIP_FORM_COLUMNS, ZONE_FORM_COLUMNS
+def nested_form(
+    size: int,
+    zone_id: int,
+    zone_cols: Sequence[str] = ZONE_FORM_COLUMNS,
+    trip_cols: Sequence[str] = TRIP_FORM_COLUMNS,
+    shape: str = "",
+) -> cc.Form:
+    """One zone with its first ``size`` trips by trip_id, ``zone_cols`` of the zone and
+    ``trip_cols`` of each trip. ``shape`` as in flat_form."""
+    zone_cols, trip_cols = tuple(zone_cols), tuple(trip_cols)
     variables = {"n": size, "zone": zone_id}
     p_zone, p_trip = _names(zone_cols, camel), _names(trip_cols, camel)
     h_zone, h_trip = _names(zone_cols, _same), _names(trip_cols, _same)
     return cc.Form(
-        id=f"zone_trips_{size}",
-        description=f"Zone {zone_id} with its first {size} trips",
+        id=f"zone_trips_{size}{'.' + shape if shape else ''}",
+        description=f"Zone {zone_id} with its first {size} trips"
+        + (f" (zone: {', '.join(zone_cols)}; trips: {', '.join(trip_cols)})" if shape else ""),
         columns=zone_cols + trip_cols,
         spellings={
             "provisa": cc.Spelling(
@@ -576,7 +585,7 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
     visible_to = orders[0]["columns"][0]["visible_to"]
 
     def table(
-        name: str, columns: Sequence[tlc.Column], key: str, description: str
+        name: str, columns: Sequence[tlc.Column], key: str, description: str, aggregates: bool
     ) -> dict[str, Any]:
         return {
             "source_id": cc.PROVISA_SOURCE,
@@ -589,6 +598,8 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
                 | ({"is_primary_key": True} if c.name == key else {})
                 for c in columns
             ],
+            # REQ-653: the aggregate root is opt-in; the aggregate form counts and sums the trips.
+            "enable_aggregates": aggregates,
         }
 
     kept = {k: perf_config[k] for k in cc.PROVISA_KEPT_SECTIONS if k in perf_config}
@@ -596,8 +607,10 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
         **kept,
         "sources": sources,
         "tables": [
-            table(tlc.ZONES_TABLE, tlc.ZONE_COLUMNS, tlc.ZONE_KEY, "NYC TLC taxi zones"),
-            table(tlc.TRIPS_TABLE, tlc.TRIP_COLUMNS, tlc.TRIP_KEY, "NYC TLC yellow-cab trips"),
+            table(tlc.ZONES_TABLE, tlc.ZONE_COLUMNS, tlc.ZONE_KEY, "NYC TLC taxi zones", False),
+            table(
+                tlc.TRIPS_TABLE, tlc.TRIP_COLUMNS, tlc.TRIP_KEY, "NYC TLC yellow-cab trips", True
+            ),
         ],
         "relationships": [
             {

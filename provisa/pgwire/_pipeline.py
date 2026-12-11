@@ -854,6 +854,39 @@ def _kept_binds(memo: dict[str, Any]) -> bool:
     return binds
 
 
+async def _bound_statement(
+    tree: Any,
+    params: list | None,
+    state: Any,
+    ctx: Any,
+    table_ids: tuple[int, ...],
+    role_id: str,
+    *,
+    code_table_ids: tuple[int, ...],
+    kept_unbound: bool,
+) -> Any:
+    """REQ-1986: ``materialization.bind_statement`` of ``tree``, the one binding step. A kept
+    lowering that names no parameter column (``kept_unbound``: :func:`_kept_binds` decided it once,
+    on the kept tree) has nothing to bind -- ``nf_extractor.bind_parameters`` returns such a
+    statement as it is -- so it is returned as it is without deriving the binding's inputs (the
+    context's and code tables' parameters, the frozen and real parameter columns) per call."""
+    from provisa.compiler.nf_extractor import Bound
+
+    if kept_unbound:
+        return Bound(tree, params or [], {}, {})
+    from provisa.api.data.materialization import bind_statement
+
+    return await bind_statement(
+        tree,
+        params,
+        state,
+        ctx,
+        table_ids,
+        role_id,
+        context_parameters(ctx) - _code_parameters(state, code_table_ids, tree),
+    )
+
+
 async def _kept_engine_form(
     memo: dict[str, Any], exec_sql: str, state: Any, derive: Callable[[], Awaitable[Any]]
 ) -> Any:
@@ -3527,7 +3560,6 @@ async def route_governed(
     # same as the compiled path (_govern_and_route_compiled) — without this, an API table with a
     # required path param never resolves it, materialization skips, and the unmaterialized table
     # reaches the engine unchanged ("no such table").
-    from provisa.api.data.materialization import bind_statement
 
     # REQ-1882: both stages are sqlglot-parse-based regex/AST rewrite work; off-load the combined
     # call (see _off_loop's own docstring).
@@ -3547,7 +3579,7 @@ async def route_governed(
     # It changes a statement that names a parameter column, in place.
     if _kept_binds(governed.memo):
         _physical = _physical.copy()
-    _bound = await bind_statement(
+    _bound = await _bound_statement(
         _physical,
         embedded_params,
         state,
@@ -3555,7 +3587,8 @@ async def route_governed(
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *_views_read),
         role_id,
-        context_parameters(ctx) - _code_parameters(state, _table_ids, _physical),
+        code_table_ids=_table_ids,
+        kept_unbound=_physical is _kept and not _kept_binds(governed.memo),
     )
     _physical, _read_args = _bound.tree, _bound.reads
     exec_params = _bound.params if _bound.params != (embedded_params or []) else embedded_params
@@ -6552,7 +6585,9 @@ async def _govern_and_route_compiled_planned(  # REQ-262, REQ-263, REQ-265, REQ-
         governed_sql = approved.sql(dialect="postgres")
     # REQ-1910: request entry on the compiled path (GraphQL over Flight, Cypher, gRPC, MCP, REST).
     await resolve_trace_scope(state, role_id, hint=cache_hint.debug_trace)
-    _audit = begin_audit(sql, role_id, _compiled_tree, gov_ctx, state.model_stamp)
+    _audit = begin_audit(
+        sql, role_id, _compiled_tree, gov_ctx, state.model_stamp, kept=_governed.memo
+    )
     # REQ-1921: a steward's preview of a withdrawn table is recorded as a withdrawn preview,
     # naming the tables it read. Only the view such a preview reads through names any
     # (admin/table_read.py).
@@ -7236,7 +7271,6 @@ async def _route_compiled(
         _exec_tree = read_logs(_exec_tree, state, ctx, travel)
         # REQ-372: an Iceberg or Delta table read at a recorded time reads that snapshot.
         _exec_tree = read_snapshots(_exec_tree, ctx, travel)
-    from provisa.api.data.materialization import bind_statement
     from provisa.vector import similarity as _similarity
 
     if exec_params and _similarity.mentions(governed_sql):  # REQ-913: walk-test
@@ -7249,7 +7283,7 @@ async def _route_compiled(
     # It changes a statement that names a parameter column, in place.
     if _exec_tree is _kept and _kept_binds(memo):
         _exec_tree = _exec_tree.copy()
-    _bound = await bind_statement(
+    _bound = await _bound_statement(
         _exec_tree,
         exec_params,
         state,
@@ -7257,7 +7291,8 @@ async def _route_compiled(
         # REQ-2099: a feed's source is read inside an expanded view body too.
         (*_table_ids, *views_read),
         role_id,
-        context_parameters(ctx) - _code_parameters(state, _table_ids, _exec_tree),
+        code_table_ids=_table_ids,
+        kept_unbound=_exec_tree is _kept and not _kept_binds(memo),
     )
     _exec_tree, _read_args = _bound.tree, _bound.reads
     exec_params = _bound.params if _bound.params != (exec_params or []) else exec_params

@@ -52,11 +52,9 @@ jobs:
         ext: ${{ fromJSON(inputs.extras) }}
         target:
           - { runner: macos-15,         os: darwin, arch: arm64, pg: '16.11', bundle: darwin-arm64,      smoke: pgserver, triplet: arm64-osx }
-          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '16.11', bundle: darwin-x64,        smoke: pgserver, triplet: x64-osx }
           - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '16.11', bundle: linux-x64,         smoke: pgserver, triplet: x64-linux }
           - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '16.11', bundle: linux-arm64,       smoke: plain,    triplet: arm64-linux }
           - { runner: macos-15,         os: darwin, arch: arm64, pg: '17.12', bundle: darwin-arm64-pg17, smoke: plain,    triplet: arm64-osx }
-          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '17.12', bundle: darwin-x64-pg17,   smoke: plain,    triplet: x64-osx }
           - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '17.12', bundle: linux-x64-pg17,    smoke: plain,    triplet: x64-linux }
           - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '17.12', bundle: linux-arm64-pg17,  smoke: plain,    triplet: arm64-linux }
     env:
@@ -190,11 +188,9 @@ jobs:
       matrix:
         include:
           - { runner: macos-15,         os: darwin, arch: arm64, pg: '16.11', bundle: darwin-arm64,      smoke: pgserver, triplet: arm64-osx }
-          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '16.11', bundle: darwin-x64,        smoke: pgserver, triplet: x64-osx }
           - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '16.11', bundle: linux-x64,         smoke: pgserver, triplet: x64-linux }
           - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '16.11', bundle: linux-arm64,       smoke: plain,    triplet: arm64-linux }
           - { runner: macos-15,         os: darwin, arch: arm64, pg: '17.12', bundle: darwin-arm64-pg17, smoke: plain,    triplet: arm64-osx }
-          - { runner: macos-15-intel,   os: darwin, arch: x64,   pg: '17.12', bundle: darwin-x64-pg17,   smoke: plain,    triplet: x64-osx }
           - { runner: ubuntu-22.04,     os: linux,  arch: x64,   pg: '17.12', bundle: linux-x64-pg17,    smoke: plain,    triplet: x64-linux }
           - { runner: ubuntu-22.04-arm, os: linux,  arch: arm64, pg: '17.12', bundle: linux-arm64-pg17,  smoke: plain,    triplet: arm64-linux }
     env:
@@ -460,7 +456,6 @@ jobs:
       matrix:
         include:
           - { runner: macos-15, platform: darwin-arm64 }
-          - { runner: macos-15-intel, platform: darwin-x64 }
           - { runner: ubuntu-22.04, platform: linux-x64 }
     steps:
       - uses: actions/checkout@v4
