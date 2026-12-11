@@ -69918,6 +69918,43 @@
     it, and the report gives each product''s latency percentiles and throughput for that form, with and without
     the row rule.'
   target: 2027-Q1
+- id: REQ-2397
+  status: proposed
+  since: 2026-12
+  group: 9. Live Data & Events
+  category: Subscriptions
+  feature: subscriptions-and-live-queries-postgres-notify
+  priority: SHOULD
+  type: behavioral
+  description: 'GraphQL subscriptions are served over WebSocket with the graphql-transport-ws protocol (the graphql-ws
+    library) beside the existing server-sent events transport (maintainer 2026-12-10), so Apollo, urql and Relay clients
+    of Hasura v2 and PostGraphile subscribe to Provisa without changing their client transport. The same subscription
+    document, role and row rules give the same events on either transport; authentication is read from the
+    connection_init payload the same way as the HTTP headers.'
+  use_case: Apps moving from Hasura v2 or PostGraphile keep their WebSocket subscription clients unchanged.
+  scenario: 'Given a subscription a role may run, When a graphql-ws client connects over WebSocket with that role''s
+    credentials in connection_init and subscribes, Then it receives the same events a server-sent events client
+    receives for the same document, and a role without access is refused at subscribe.'
+  target: 2027-Q1
+- id: REQ-2398
+  status: proposed
+  since: 2026-12
+  group: 12. Migration & Compatibility (Hasura)
+  category: Hasura Migration Converters
+  feature: hasura-migration-converters
+  priority: SHOULD
+  type: behavioral
+  description: 'The GraphQL where filter offers the Hasura v2 comparison operators beyond eq, neq, gt, gte, lt, lte, in,
+    is_null, like and ilike (maintainer 2026-12-10): _nin, _nlike, _nilike, _similar, _nsimilar, _regex, _iregex,
+    _nregex, _niregex; for jsonb _contains, _contained_in, _has_key, _has_keys_any, _has_keys_all; for arrays
+    _contains and _contained_in; each typed by the column (array inputs take a list of the element type, not
+    String). Each compiles to the same SQL predicate on every engine or is refused by name where an engine cannot
+    express it, per the polyfill grid (REQ-2236). The Hasura presets and PostGraphile connection-filter naming map
+    to the same operators.'
+  use_case: Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
+  scenario: 'Given a table with text, jsonb and array columns, When a role filters with each operator, Then the rows
+    returned equal those of the same predicate run directly in PostgreSQL.'
+  target: 2027-Q1
 - id: REQ-1859
   status: in-progress
   group: 11. Platform, Infrastructure & Delivery

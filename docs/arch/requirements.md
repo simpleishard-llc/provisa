@@ -20618,6 +20618,36 @@ The perf benchmark compares Provisa's GraphQL front door with Hasura v2 Communit
 
 **Tests:** —
 
+## 9. Live Data & Events
+
+### REQ-2397 · Subscriptions {#REQ-2397}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+GraphQL subscriptions are served over WebSocket with the graphql-transport-ws protocol (the graphql-ws library) beside the existing server-sent events transport (maintainer 2026-12-10), so Apollo, urql and Relay clients of Hasura v2 and PostGraphile subscribe to Provisa without changing their client transport. The same subscription document, role and row rules give the same events on either transport; authentication is read from the connection_init payload the same way as the HTTP headers.
+
+**Use case:** Apps moving from Hasura v2 or PostGraphile keep their WebSocket subscription clients unchanged.
+
+**Code:** —
+
+**Tests:** —
+
+## 12. Migration & Compatibility (Hasura)
+
+### REQ-2398 · Hasura Migration Converters {#REQ-2398}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+The GraphQL where filter offers the Hasura v2 comparison operators beyond eq, neq, gt, gte, lt, lte, in, is_null, like and ilike (maintainer 2026-12-10): _nin, _nlike, _nilike, _similar, _nsimilar, _regex, _iregex, _nregex, _niregex; for jsonb _contains, _contained_in, _has_key, _has_keys_any, _has_keys_all; for arrays _contains and _contained_in; each typed by the column (array inputs take a list of the element type, not String). Each compiles to the same SQL predicate on every engine or is refused by name where an engine cannot express it, per the polyfill grid ([REQ-2236](#REQ-2236)). The Hasura presets and PostGraphile connection-filter naming map to the same operators.
+
+**Use case:** Hasura v2 and PostGraphile clients that filter with these operators run unchanged against Provisa.
+
+**Code:** —
+
+**Tests:** —
+
+## 11. Platform, Infrastructure & Delivery
+
 ### REQ-1859 · Performance Benchmarking {#REQ-1859}
 
 **Status:** ⚙ in-progress · **Priority:** MAY · **Type:** infrastructure
