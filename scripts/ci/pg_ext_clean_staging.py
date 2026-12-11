@@ -17,8 +17,8 @@ bundle for ``<platform>`` into that venv's own pgserver through the product's ow
 (``provisa.pg_extensions.staging``, from this checkout) -- which links the venv interpreter's
 libpython beside plpython3 (REQ-1494) -- starts the server with pg_duckdb preloaded and the
 postmaster environment PL/Python needs, creates every extension the bundle carries, reads through
-postgres_fdw (libpq), sqlite_fdw and pg_duckdb, and computes the fake functions in PL/Python
-against the same functions computed here. No build tree is on the machine, so whatever loads came
+postgres_fdw (libpq), sqlite_fdw, pg_duckdb, parquet_fdw and parquet_s3_fdw (one backend), and
+computes the fake functions in PL/Python against the same functions computed here. No build tree is on the machine, so whatever loads came
 from the wheel.
 
 Usage: pg_ext_clean_staging.py <darwin-arm64 | linux-x64>
@@ -133,6 +133,22 @@ def main(platform: str) -> int:
             read = c.execute("SELECT * FROM duckdb.query('SELECT 42 AS answer')").fetchall()
             assert read == [(42,)], read
             print("pg_duckdb read:", read)
+
+            # Both parquet modules read in this one backend: parquet_s3_fdw once registered
+            # parquet_fdw's GUCs and stopped the second load (run 48704291557), and on Linux
+            # their shared symbol names would bind across modules without -Bsymbolic.
+            path = os.path.join(base, "t.parquet")
+            c.execute(f"COPY (SELECT 7::int AS id, 'x'::text AS v) TO '{path}'")  # type: ignore[arg-type]
+            for fdw in ("parquet_fdw", "parquet_s3_fdw"):
+                c.execute(f"CREATE SERVER {fdw}_srv FOREIGN DATA WRAPPER {fdw}")  # type: ignore[arg-type]
+                c.execute(f"CREATE USER MAPPING FOR CURRENT_USER SERVER {fdw}_srv")  # type: ignore[arg-type]
+                c.execute(
+                    f"CREATE FOREIGN TABLE {fdw}_t(id int, v text) SERVER {fdw}_srv "  # type: ignore[arg-type]
+                    f"OPTIONS (filename '{path}')"
+                )
+                read = c.execute(f"SELECT * FROM {fdw}_t").fetchall()  # type: ignore[arg-type]
+                assert read == [(7, "x")], (fdw, read)
+                print(f"{fdw} read:", read)
 
             _fake_functions_compute(c, key)
     finally:
