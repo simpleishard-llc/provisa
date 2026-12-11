@@ -18,11 +18,11 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any, TypeVar
 
-import orjson
 import pandas as pd
 import pyarrow as pa
 
 from provisa._encoders import json as encoders
+from provisa.api.json_response import Fragment
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values
 from provisa.executor import json_encoders as je
@@ -83,7 +83,7 @@ def encode_response(
     """GraphQL, as _handle_query answers one root field: the rows embedded as their bytes, and
     each truncated to-one path's warning in extensions.warnings (REQ-1350)."""
     answer = _rows_too(lambda b: je.graphql_field(b, columns, limit), batches)
-    doc: dict[str, Any] = {"data": {root: orjson.Fragment(answer.body)}}
+    doc: dict[str, Any] = {"data": {root: Fragment(answer.body)}}
     if answer.truncated:
         doc["extensions"] = {"warnings": [to_one_truncated(p).as_dict() for p in answer.truncated]}
     return bytes(DocumentResponse(doc).body)
@@ -92,9 +92,7 @@ def encode_response(
 def encode_aggregate(batches: list[Any], columns: list[ColumnRef], root: str, alias: str) -> bytes:  # noqa: ANN401
     doc = {
         "data": {
-            root: orjson.Fragment(
-                _rows_too(lambda b: je.graphql_aggregate(b, columns, alias), batches)
-            )
+            root: Fragment(_rows_too(lambda b: je.graphql_aggregate(b, columns, alias), batches))
         }
     }
     return bytes(DocumentResponse(doc).body)

@@ -48,10 +48,13 @@ ACCEPTED: dict[str, dict[str, str]] = {
             "memoryview. No fixed release."
         ),
         "PYSEC-2026-4406": (
-            "orjson.dumps() heap overflow closing nested arrays in compact output. REACHED: "
-            "provisa/api/json_response.py encodes every JSON response with orjson.dumps in the "
-            "compact format, and a row value may be a nested array. No fixed release; accepted "
-            "until one ships, when this gate fails and the lock upgrades."
+            "orjson.dumps() heap overflow closing nested arrays in compact output. The JSON "
+            "responses no longer reach it (provisa/api/json_response.py writes them without "
+            "orjson). REACHED still: provisa/executor/json_encoders.py single_row_body re-encodes "
+            "a _by_pk row with orjson.dumps, and a json/jsonb column's value in it may be a "
+            "nested array from the source; provisa/cache/parts.py and provisa/cache/encoded.py "
+            "dump their own nested lists (segments, lengths, facts, GraphQL errors). No fixed "
+            "release; accepted until one ships, when this gate fails and the lock upgrades."
         ),
     },
 }

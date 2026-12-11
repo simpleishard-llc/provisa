@@ -8,43 +8,150 @@
 # machine learning models is strictly prohibited without explicit written
 # permission from the copyright holder.
 
-"""The app's JSON response class (REQ-1867): orjson encodes the body.
+"""The app's JSON response class (REQ-1867): the standard library's string escaper and Python's
+own number writing encode the body, in orjson's compact format.
+
+orjson's ``dumps`` is not used: PYSEC-2026-4406 (a heap overflow closing nested arrays in compact
+output) has no fixed release, and a row value may be a nested array. The body is byte for byte
+what ``orjson.dumps(content, default=..., option=OPT_NON_STR_KEYS | OPT_SERIALIZE_NUMPY)`` wrote:
+compact separators, UTF-8 text, orjson's float spelling (``1e-7``, ``0.00001``, ``1e+16``; a
+non-finite float is ``null``), orjson's datetime, date, time, UUID, enum, dataclass and numpy
+forms, non-string keys written as strings, and orjson's nesting limit.
 
 A data route returns this response directly, built from its rows. FastAPI otherwise runs
 ``jsonable_encoder`` over a returned dict before any response class sees it: a full Python walk of
-every row that costs about 25x the orjson encode itself (7.9 ms against 0.3 ms for 1,000 rows).
-orjson encodes the types it knows (str, numbers, bool, None, lists, dicts, datetimes, UUIDs,
-enums, dataclasses) natively, and hands only the rest -- a Decimal, a timedelta, a Pydantic model,
-a set -- to ``jsonable_encoder``, so the body is what jsonable_encoder would have produced.
+every row. This encoder writes the types it knows (str, numbers, bool, None, lists, dicts,
+datetimes, UUIDs, enums, dataclasses, numpy values) itself, and hands only the rest -- a Decimal, a
+timedelta, a Pydantic model, a set -- to ``jsonable_encoder``, so the body is what jsonable_encoder
+would have produced.
 
 Values are exact (REQ-1867, amended 2026-11-02): a Decimal is the string of its exact digits,
-PostgreSQL's infinite date or timestamp is ``"infinity"`` / ``"-infinity"``, an integer past
-64 bits is written with all its digits, and a number inside JSON text is written as that text. What JSON cannot carry -- nesting past orjson's depth, a
-lone surrogate -- is refused by name (``JsonResponseRefused``), never a 500.
+PostgreSQL's infinite date or timestamp is ``"infinity"`` / ``"-infinity"``, an integer of any size
+is written with all its digits, and a number inside JSON text is written as that text. What JSON
+cannot carry -- nesting past 255 levels, a lone surrogate -- is refused by name
+(``JsonResponseRefused``), never a 500.
 """
 
 # Requirements: REQ-1867
 
 from __future__ import annotations
 
-from datetime import timedelta
+import sys
+from collections.abc import Callable
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from enum import Enum
+from json.encoder import encode_basestring
 from typing import Any
+from uuid import UUID
 
-import orjson
 from dateutil.relativedelta import relativedelta
 from fastapi.responses import JSONResponse
 
 from provisa.core.ir_types import infinity_of, iso8601_duration
 from provisa.core.json_refusal import JsonResponseRefused
 
-_OPTIONS = orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY
-#: the integers orjson writes itself; any other is written by its digits (_exact_ints)
-_INT_MIN, _INT_MAX = -(2**63), 2**64 - 1
+#: orjson's nesting limit, kept so a body refused before is refused now: a dict, or a list with
+#: anything in it, is refused at this depth less one (an empty list is never checked).
+_DEPTH = 255
+_DEEP = "nests deeper than the 255 levels a JSON response is written to"
 
 
-def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever orjson cannot encode itself
-    """A value orjson has no encoding for, as jsonable_encoder would give it."""
+class Fragment:
+    """JSON text written into a response as it is: an encoder's answer, kept bytes, a number's
+    own digits. ``text`` is that JSON, as UTF-8 bytes or as text."""
+
+    __slots__ = ("text",)
+
+    def __init__(self, text: bytes | str) -> None:
+        self.text = text
+
+
+def _float(value: float) -> str:
+    """A float as orjson spells it: Python's shortest round-trip digits, except a 1e-05 exponent
+    written positionally and an exponent with no leading zero; a non-finite float is null."""
+    text = float.__repr__(value)
+    if "e" not in text:
+        return "null" if "n" in text else text  # "nan", "inf", "-inf"
+    mantissa, exponent = text.split("e")
+    power = int(exponent)
+    if power == -5:
+        digits = mantissa.lstrip("-").replace(".", "")
+        return ("-" if value < 0 else "") + "0.0000" + digits
+    return f"{mantissa}e{'+' if power > 0 else '-'}{abs(power)}"
+
+
+def _numpy_float(value: Any) -> str:  # noqa: ANN401 — a numpy floating scalar
+    """A numpy float as orjson writes it: a float64 as a float; a float32 or float16 by its
+    float32 shortest digits, positional from 1e-6 to below 1e13, else scientific."""
+    np = sys.modules["numpy"]
+    if value.dtype == np.float64:
+        return _float(float(value))
+    single = np.float32(value)
+    if not np.isfinite(single):
+        return "null"
+    mantissa, exponent = np.format_float_scientific(single, unique=True, trim="-").split("e")
+    sign = "-" if mantissa.startswith("-") else ""
+    digits = mantissa.lstrip("-").replace(".", "")
+    power = int(exponent)
+    if not -6 <= power < 13:
+        lead = digits[0] + ("." + digits[1:] if len(digits) > 1 else "")
+        return f"{sign}{lead}e{'+' if power > 0 else '-'}{abs(power)}"
+    if power < 0:
+        return sign + "0." + "0" * (-power - 1) + digits
+    whole = digits[: power + 1].ljust(power + 1, "0")
+    return sign + whole + "." + (digits[power + 1 :] or "0")
+
+
+def _offset(value: datetime) -> str:
+    offset = value.utcoffset()
+    if offset is None:
+        return ""
+    seconds = int(offset.total_seconds())
+    sign = "-" if seconds < 0 else "+"
+    hours, rest = divmod(abs(seconds), 3600)
+    return f"{sign}{hours:02d}:{rest // 60:02d}"
+
+
+def _datetime(value: datetime) -> str:
+    """A datetime as orjson writes it: ISO 8601, microseconds when there are any, the offset as
+    hours and minutes."""
+    return '"' + value.replace(tzinfo=None).isoformat() + _offset(value) + '"'
+
+
+def _time(value: time) -> str:
+    if value.tzinfo is not None:
+        # orjson refuses a time of day with a zone, and so does this encoder (a 500, as before).
+        raise TypeError("datetime.time must not have tzinfo set")
+    return '"' + value.isoformat() + '"'
+
+
+def _key(key: Any) -> str:  # noqa: ANN401 — a dict key
+    """A non-string dict key as orjson's OPT_NON_STR_KEYS writes it."""
+    if isinstance(key, str):
+        return str.__str__(key)
+    if key is True or key is False:
+        return "true" if key else "false"
+    if key is None:
+        return "null"
+    if isinstance(key, int):
+        return int.__repr__(key)
+    kind = type(key)
+    if kind is float:
+        return _float(key)
+    if kind is datetime:
+        return _datetime(key)[1:-1]
+    if kind is date or kind is time:
+        return key.isoformat()
+    if kind is UUID:
+        return str(key)
+    if isinstance(key, Enum):
+        return _key(key.value)
+    raise TypeError("Dict key must a type serializable with OPT_NON_STR_KEYS")
+
+
+def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever the encoder cannot write itself
+    """A value the encoder has no encoding for, as jsonable_encoder would give it."""
     from fastapi.encoders import jsonable_encoder
 
     from provisa.executor.serialize import JsonNumber
@@ -52,9 +159,9 @@ def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever orjson cann
     if isinstance(value, JsonNumber):
         # A number inside JSON text, written as the text it was (serialize.JsonNumber): every
         # digit, past a float's 17.
-        return orjson.Fragment(value.text)
-    # orjson encodes float itself and no subclass of it, and jsonable_encoder hands a float
-    # subclass back as it is: JPype's boxed java.lang.Double, in a govdata row.
+        return Fragment(value.text)
+    # A float subclass is written as its number: JPype's boxed java.lang.Double, in a govdata
+    # row, which jsonable_encoder would hand back as it is.
     if isinstance(value, float):
         return float(value)
     if isinstance(value, (bytes, bytearray, memoryview)):
@@ -80,43 +187,188 @@ def _encode_unknown(value: Any) -> Any:  # noqa: ANN401 — whatever orjson cann
     return jsonable_encoder(value)
 
 
-def _exact_ints(content: Any) -> Any:  # noqa: ANN401 — any body a route returns
-    """``content`` with each integer orjson cannot write as a Fragment of its own digits."""
-    if isinstance(content, dict):
-        return {k: _exact_ints(v) for k, v in content.items()}
-    if isinstance(content, (list, tuple)):
-        return [_exact_ints(v) for v in content]
-    if isinstance(content, int) and not isinstance(content, bool):
-        if not _INT_MIN <= content <= _INT_MAX:
-            return orjson.Fragment(str(content))
-    return content
+def _true_false(value: bool) -> str:
+    return "true" if value else "false"
 
 
-def dumps(content: Any) -> bytes:  # noqa: ANN401 — any body a route returns
-    """``content`` as JSON bytes: orjson for what it knows, jsonable_encoder for the rest. An
-    integer past 64 bits is written with all its digits; a body JSON cannot carry is refused by
-    name (JsonResponseRefused)."""
-    try:
-        return orjson.dumps(content, default=_encode_unknown, option=_OPTIONS)
-    except orjson.JSONEncodeError as exc:
-        reason = str(exc)
-        if reason == "Integer exceeds 64-bit range":
-            # orjson writes no integer past 64 bits and has no hook for one: the body is encoded
-            # again with each such integer as a Fragment of its digits -- the same JSON number.
-            return orjson.dumps(_exact_ints(content), default=_encode_unknown, option=_OPTIONS)
-        if reason == "Recursion limit reached":
-            raise JsonResponseRefused(
-                "nests deeper than the 255 levels a JSON response is written to"
-            ) from exc
-        if "surrogates not allowed" in reason:
+def _null(_value: None) -> str:
+    return "null"
+
+
+#: the exact types a value's JSON text is written for directly, with no call into the writer
+_SCALARS: dict[type, Callable[[Any], str]] = {
+    str: encode_basestring,
+    int: int.__repr__,
+    float: _float,
+    bool: _true_false,
+    type(None): _null,
+}
+
+
+class _Writer:
+    """One body's text: ``chunks`` is the text since the last fragment, ``parts`` the encoded
+    bytes before it."""
+
+    __slots__ = ("chunks", "names", "parts")
+
+    def __init__(self) -> None:
+        self.chunks: list[str] = []
+        self.parts: list[bytes] = []
+        #: each string key's text as it follows another (a comma, the key, a colon): a body's
+        #: rows repeat their column names
+        self.names: dict[str, str] = {}
+
+    def fragment(self, text: bytes | str) -> None:
+        self.parts.append(self._encoded())
+        self.chunks.clear()
+        self.parts.append(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+    def _encoded(self) -> bytes:
+        try:
+            return "".join(self.chunks).encode("utf-8")
+        except UnicodeEncodeError as exc:
             raise JsonResponseRefused(
                 "holds a lone UTF-16 surrogate, which is no character UTF-8 can carry"
             ) from exc
-        raise
+
+    def body(self) -> bytes:
+        self.parts.append(self._encoded())
+        return b"".join(self.parts)
+
+    def value(self, value: Any, depth: int) -> None:  # noqa: ANN401 — any body a route returns
+        kind = type(value)
+        scalar = _SCALARS.get(kind)
+        if scalar is not None:
+            self.chunks.append(scalar(value))
+        elif kind is dict:
+            self.object(value, depth)
+        elif kind is list or kind is tuple:
+            self.array(value, depth)
+        else:
+            self.other(value, depth)
+
+    def array(self, items: Any, depth: int) -> None:  # noqa: ANN401 — a list, tuple or ndarray
+        if not len(items):
+            self.chunks.append("[]")
+            return
+        if depth + 1 >= _DEPTH:
+            raise JsonResponseRefused(_DEEP)
+        append, value, scalars, inner = self.chunks.append, self.value, _SCALARS.get, depth + 1
+        sep = "["
+        for item in items:
+            scalar = scalars(type(item))
+            if scalar is not None:
+                append(sep + scalar(item))
+            else:
+                append(sep)
+                value(item, inner)
+            sep = ","
+        append("]")
+
+    def object(self, mapping: Any, depth: int) -> None:  # noqa: ANN401 — a dict or dict subclass
+        if depth + 1 >= _DEPTH:
+            raise JsonResponseRefused(_DEEP)
+        if not mapping:
+            self.chunks.append("{}")
+            return
+        append, value, scalars, inner = self.chunks.append, self.value, _SCALARS.get, depth + 1
+        names = self.names
+        append("{")
+        start = 1  # the first name is written without its leading comma
+        for key, item in mapping.items():
+            name = names.get(key) if type(key) is str else None
+            if name is None:
+                name = "," + encode_basestring(key if type(key) is str else _key(key)) + ":"
+                if type(key) is str:
+                    names[key] = name
+            if start:
+                name = name[1:]
+                start = 0
+            scalar = scalars(type(item))
+            if scalar is not None:
+                append(name + scalar(item))
+            else:
+                append(name)
+                value(item, inner)
+        append("}")
+
+    def other(self, value: Any, depth: int) -> None:  # noqa: ANN401 — none of the exact types
+        kind = type(value)
+        if kind is Fragment:
+            self.fragment(value.text)
+        elif kind is datetime:
+            self.chunks.append(_datetime(value))
+        elif kind is date:
+            self.chunks.append('"' + value.isoformat() + '"')
+        elif kind is time:
+            self.chunks.append(_time(value))
+        elif kind is UUID:
+            self.chunks.append('"' + str(value) + '"')
+        elif isinstance(value, str):
+            self.chunks.append(encode_basestring(value))
+        elif isinstance(value, int) and not isinstance(value, Enum):
+            self.chunks.append(int.__repr__(value))
+        elif isinstance(value, dict):
+            self.object(value, depth)
+        elif isinstance(value, list):
+            self.array(value, depth)
+        elif isinstance(value, Enum):
+            self.value(value.value, depth)
+        elif hasattr(kind, "__dataclass_fields__"):
+            self.dataclass(value, depth)
+        elif kind.__module__ == "numpy" and self.numpy(value, depth):
+            pass
+        else:
+            self.value(_encode_unknown(value), depth)
+
+    def dataclass(self, value: Any, depth: int) -> None:  # noqa: ANN401 — a dataclass instance
+        """Its fields as an object, as orjson writes one: a field named with ``_`` is left out."""
+        import dataclasses
+
+        if hasattr(value, "__dict__"):
+            fields = dict(value.__dict__)
+        else:
+            fields = {f.name: getattr(value, f.name) for f in dataclasses.fields(value)}
+        self.object({k: v for k, v in fields.items() if not k.startswith("_")}, depth)
+
+    def numpy(self, value: Any, depth: int) -> bool:  # noqa: ANN401 — a numpy value
+        """A numpy value as orjson's OPT_SERIALIZE_NUMPY writes it; False for one it does not
+        write (a 0-d or non-contiguous array, a complex, string or object dtype)."""
+        np = sys.modules["numpy"]
+        if isinstance(value, np.ndarray):
+            kind = value.dtype.kind
+            if value.ndim == 0 or not value.flags.c_contiguous or kind not in "biufM":
+                return False
+            # Whole numbers, booleans and float64 are Python's own as a list; a float32 or
+            # float16 and a datetime64 are written element by element, in their own forms.
+            exact = kind in "biu" or value.dtype == np.float64
+            self.array(value.tolist() if exact else value, depth)
+        elif isinstance(value, np.bool_):
+            self.chunks.append("true" if value else "false")
+        elif isinstance(value, np.integer):
+            self.chunks.append(int.__repr__(int(value)))
+        elif isinstance(value, np.floating):
+            self.chunks.append(_numpy_float(value))
+        elif isinstance(value, np.datetime64):
+            if np.isnat(value):
+                raise TypeError("unsupported numpy.datetime64 unit: NaT")
+            self.chunks.append(_datetime(value.astype("datetime64[us]").item()))
+        else:
+            return False
+        return True
+
+
+def dumps(content: Any) -> bytes:  # noqa: ANN401 — any body a route returns
+    """``content`` as JSON bytes, in orjson's compact format: the encoder for what it knows,
+    jsonable_encoder for the rest. A body JSON cannot carry is refused by name
+    (JsonResponseRefused)."""
+    writer = _Writer()
+    writer.value(content, 0)
+    return writer.body()
 
 
 class OrjsonResponse(JSONResponse):
-    """A JSON response whose body orjson encodes (see :func:`dumps`)."""
+    """The app's JSON response, whose body :func:`dumps` encodes in orjson's compact format."""
 
     def render(self, content: Any) -> bytes:  # noqa: ANN401 — any body a route returns
         return dumps(content)

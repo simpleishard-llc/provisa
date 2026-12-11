@@ -50,7 +50,7 @@ import orjson
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from provisa.api.json_response import dumps
+from provisa.api.json_response import Fragment, dumps
 from provisa.compiler.sql_types import ColumnRef
 from provisa.core.ir_arrow import column_values as product_column_values
 from provisa.core.ir_types import infinite_timestamp, infinity_of
@@ -769,7 +769,7 @@ def _decimal(value: Any) -> Any:  # noqa: ANN401
     exact = value if isinstance(value, Decimal) else Decimal(str(value))
     if not exact.is_finite():
         return _floating(exact)
-    return orjson.Fragment(format(exact, "f"))
+    return Fragment(format(exact, "f"))
 
 
 def _string(value: Any) -> str:  # noqa: ANN401
@@ -853,7 +853,7 @@ def _key_literal(value: Any, edm: Any) -> str:  # noqa: ANN401
         return "'" + str(written).replace("'", "''") + "'"
     if isinstance(written, bool):
         return "true" if written else "false"
-    if isinstance(written, orjson.Fragment):
+    if isinstance(written, Fragment):
         return format(Decimal(str(value)), "f")
     return str(written)
 
