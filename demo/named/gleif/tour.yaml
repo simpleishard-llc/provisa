@@ -13,7 +13,7 @@
 # tour.steps.<key> in the UI's tour.json, in every language.
 #
 # The track: the scenario and the source, landed at bundle build; how the pieces fit (the entities, the
-# ownership edges and the PARENT_OF relationship that makes them a graph); the solution, asked of
+# ownership edges and the SUBSIDIARY_OF relationship that makes them a graph); the solution, asked of
 # Polly (each answer stored when the bundle is built, REQ-2012) and walked in Cypher over one
 # family, since the whole graph of about three million LEIs cannot be drawn; one parent's mentions
 # across SEC, patents and FEC, each source's spelling an alias of a GLEIF entity; a recap.
@@ -37,7 +37,7 @@ steps:
 - key: gleifParentOf
   route: /relationships
   capability: create_relationship
-  relationship: PARENT_OF
+  relationship: SUBSIDIARY_OF
 # The solution: asked of Polly.
 - key: gleifPollyCount
   polly: How many legal entities does GLEIF register, and how many corporate families are there?
@@ -47,12 +47,12 @@ steps:
   polly: Draw HSBC Holdings plc's ownership tree.
 - key: gleifPollyShared
   polly: Which entities share an ultimate parent with HSBC Bank USA?
-# One family drawn: HSBC Holdings plc and every entity below it, walked over PARENT_OF.
+# One family drawn: HSBC Holdings plc and every entity below it, walked over SUBSIDIARY_OF.
 - key: gleifFamilyGraph
   route: /graph
   capability: query_development
   cypher: >-
-    MATCH (h:Gleif:LegalEntities)-[r:PARENT_OF*1..8]->(s:Gleif:LegalEntities)
+    MATCH (h:Gleif:LegalEntities)<-[r:SUBSIDIARY_OF*1..8]-(s:Gleif:LegalEntities)
     WHERE h.lei = 'MLU0ZO3ML4LN2LL2TL39' RETURN h, r, s
 - key: gleifFamiliesSql
   route: /sql
@@ -89,4 +89,4 @@ steps:
 - key: gleifRecap
   route: /relationships
   capability: create_relationship
-  relationship: PARENT_OF
+  relationship: SUBSIDIARY_OF

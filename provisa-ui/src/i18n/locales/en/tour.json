@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "The family as a graph",
-        "description": "The whole graph cannot be drawn, so this Cypher query walks PARENT_OF from HSBC Holdings plc: a few hundred entities, up to seven steps down, read live."
+        "description": "The whole graph cannot be drawn, so this Cypher query walks SUBSIDIARY_OF up from every subsidiary to HSBC Holdings plc: a few hundred entities, up to seven steps down, read live."
       },
       "gleifFamiliesSql": {
         "title": "Every family in SQL",

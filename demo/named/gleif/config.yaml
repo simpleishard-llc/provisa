@@ -224,19 +224,21 @@ views:
   - {name: parent_jurisdiction, data_type: varchar, description: 'The ultimate parent''s jurisdiction', visible_to: [data_steward, gleif_analyst]}
   - {name: subsidiaries, data_type: bigint, description: 'How many entities report it as their ultimate parent', visible_to: [data_steward, gleif_analyst]}
 relationships:
-# The ownership graph: an entity is the direct parent of each entity GLEIF records it consolidates,
-# through the parents edges, so Cypher walks (parent)-[:PARENT_OF*]->(subsidiary).
+# The ownership graph: an entity is a subsidiary of its direct parent, as GLEIF records it, through
+# the parents edges, declared child to parent (REQ-2371, 2026-12-10: via source child, via target
+# parent), so Cypher walks (parent)<-[:SUBSIDIARY_OF*]-(subsidiary).
 - id: entity-parent-of
-  relation_kind: related
-  alias: PARENT_OF
-  cardinality: one-to-many
+  relation_kind: hierarchical
+  relation_kind_confirmed: true
+  alias: SUBSIDIARY_OF
+  cardinality: many-to-one
   source_table_id: legal_entities
   source_column: lei
   target_table_id: legal_entities
   target_column: lei
   via_table: parents
-  via_source_column: parent_lei
-  via_target_column: child_lei
+  via_source_column: child_lei
+  via_target_column: parent_lei
   via_type_column: relationship_type
   via_type_value: IS_DIRECTLY_CONSOLIDATED_BY
   via_label_source: fixed
