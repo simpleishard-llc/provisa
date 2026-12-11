@@ -43,6 +43,16 @@ def _digest(data: bytes) -> str:
     return "sha256=" + base64.urlsafe_b64encode(hashlib.sha256(data).digest()).rstrip(b"=").decode()
 
 
+#: Shaped as the pinned upstream's description: its Markdown README, which as reStructuredText (the
+#: default when METADATA names no content type) has an inline literal with no end string.
+_UPSTREAM_README = (
+    "### Details: https://spacy.io/models/en#en_core_web_sm\n\n"
+    "English pipeline optimized for CPU.\n\n"
+    "| Feature | Description |\n| --- | --- |\n| **Name** | `en_core_web_sm` |\n\n"
+    "``tok2vec`` and ``tagger are listed here\n"
+)
+
+
 def _upstream_wheel(directory: Path) -> Path:
     """A wheel shaped as spaCy's en_core_web_sm-3.8.0 release asset, with a tiny payload."""
     name, version = stage_model.MODEL_NAME, stage_model.MODEL_VERSION
@@ -53,7 +63,7 @@ def _upstream_wheel(directory: Path) -> Path:
         f"{name}/{name}-{version}/config.cfg": b"[nlp]\n",
         f"{info}/METADATA": (
             f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n"
-            "Summary: English pipeline optimized for CPU.\nLicense: MIT\n\nbody\n"
+            "Summary: English pipeline optimized for CPU.\nLicense: MIT\n\n" + _UPSTREAM_README
         ).encode(),
         f"{info}/WHEEL": b"Wheel-Version: 1.0\nGenerator: setuptools\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": f"[spacy_models]\n{name} = {name}\n".encode(),
@@ -145,6 +155,28 @@ def test_repack_renames_the_distribution_and_keeps_the_importable_model(tmp_path
     assert again.read_bytes() == wheel.read_bytes()
 
 
+def test_the_repacked_wheel_passes_twine_check(tmp_path):
+    # Release 516 (run 48795516364): twine check refused the wheel, "line 25: Inline literal
+    # start-string without end-string" and "long_description_content_type missing", so the
+    # publish step (which runs twine check first) uploaded nothing.
+    import email.parser
+
+    repack = _load_repack()
+    wheel = repack.repack(_upstream_wheel(tmp_path), tmp_path / "dist")
+    normalized = stage_model.DISTRIBUTION.replace("-", "_")
+    with zipfile.ZipFile(wheel) as archive:
+        raw = archive.read(f"{normalized}-{stage_model.MODEL_VERSION}.dist-info/METADATA")
+    metadata = email.parser.BytesParser().parsebytes(raw)
+    assert metadata.get_all("Description-Content-Type") == ["text/markdown"]
+    assert metadata.get_payload() == _UPSTREAM_README
+    checked = subprocess.run(
+        [sys.executable, "-m", "twine", "check", "--strict", str(wheel)],
+        capture_output=True,
+        text=True,
+    )
+    assert checked.returncode == 0, checked.stdout + checked.stderr
+
+
 def test_the_repacked_wheel_installs_as_en_core_web_sm(tmp_path):
     repack = _load_repack()
     wheel = repack.repack(_upstream_wheel(tmp_path), tmp_path / "dist")
@@ -203,8 +235,11 @@ def test_the_release_builds_the_model_wheel_and_publish_pypi_uploads_it():
     ]
     assert "packages" in publish["needs"]
     [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
-    assert (
-        download["with"]["pattern"] == "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256}"
+    # This run's: the packages leg's build, or build-dmg.yml publish-source's rebuild for a release
+    # that publishes an earlier run's builds (publish_from_run).
+    assert download["with"]["pattern"] == (
+        "{provisa-spacy-model-dist,provisa-spacy-model-dist-sha256,"
+        "provisa-spacy-model-rebuilt-dist,provisa-spacy-model-rebuilt-dist-sha256}"
     )
     [check] = [
         s for s in publish["steps"] if "stage_local_registries.py collect" in str(s.get("run"))

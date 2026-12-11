@@ -350,7 +350,8 @@ def test_a_tagged_publish_uploads_the_wheels_the_connector_leg_built():
     # the install tests passed on those files; contents: read for the checkout of the pin check.
     assert "needs.full-set.result == 'success'" in publish["if"]
     assert "needs.install-host.result == 'success'" in publish["if"]
-    assert publish["permissions"] == {"contents": "read", "id-token": "write"}
+    # actions: read -- a release that publishes an earlier run's builds (publish_from_run).
+    assert publish["permissions"] == {"contents": "read", "id-token": "write", "actions": "read"}
     [download] = [s for s in publish["steps"] if s.get("uses") == "actions/download-artifact@v4"]
     assert download["with"]["name"] == built
     [upload_pypi] = [s for s in publish["steps"] if "gh-action-pypi-publish" in str(s.get("uses"))]
