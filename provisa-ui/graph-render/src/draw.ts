@@ -107,6 +107,7 @@ export async function drawPng(req: DrawRequest): Promise<Buffer> {
           sizeOverridesRef: none,
           labelPropertyRef: none,
           relLineOverridesRef: none,
+          lookupTypesRef: { current: new Set<string>() },
         },
         graphTokens(req.theme === "dark"),
       ) as never,

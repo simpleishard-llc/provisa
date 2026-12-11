@@ -56,6 +56,7 @@ const props = (
   sizeByProperty: {},
   sizeMultiplier: {},
   relLineOverrides: {},
+  relationships: [],
   onHistorySelect: vi.fn(),
   onLabelClick,
   onDomainClick: vi.fn(),

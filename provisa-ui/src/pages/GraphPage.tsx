@@ -976,6 +976,7 @@ export function GraphPage({ language = "cypher" }: { language?: GraphLanguage } 
         sizeByProperty={sizeByProperty}
         sizeMultiplier={sizeMultiplier}
         relLineOverrides={relLineOverrides}
+        relationships={sparql ? [] : adminRels}
         onHistorySelect={handleHistorySelect}
         favorites={favorites}
         onFavoriteSelect={(q) => setHistoryQuery(q)}

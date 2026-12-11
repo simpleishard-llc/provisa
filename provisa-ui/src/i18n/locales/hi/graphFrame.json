@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "क्वेरी कॉपी करें",
+    "edgeLegend": "रेखा शैलियाँ",
+    "edgeLegendLookup": "लुकअप",
     "running": "चल रहा है…",
     "metaCount": "{{nodes}} नोड · {{edges}} संबंध",
     "metaCountElapsed": "{{nodes}} नोड · {{edges}} संबंध · {{elapsed}}ms",

@@ -15,6 +15,7 @@ import { labelColor, labelTextColor } from "./graph-model";
 import { DatabaseIcon, HistoryIcon, StarIcon, ExportIcon, SlidersIcon } from "./GraphIcons";
 import { GraphViewSettings } from "./GraphViewSettings";
 import type { RelLineOverride } from "./graph-model";
+import type { Relationship } from "../../types/admin";
 import type { CountEntry, GraphCounts, SchemaNodeLabel, SchemaRel } from "./graph-schema-types";
 import type { Favorite } from "./graph-persistence";
 import {
@@ -23,6 +24,7 @@ import {
   type ContextMenuState,
   type RelContextMenuState,
 } from "./graph-context-menus";
+import { lookupRelTypes } from "./graph-lines";
 import { Tip } from "../Tip";
 import { chipQueries } from "./sidebarQueries";
 import { SplitHandle } from "../list/SplitHandle";
@@ -53,6 +55,7 @@ interface SidebarProps {
   sizeByProperty: Record<string, string>;
   sizeMultiplier: Record<string, number>;
   relLineOverrides: Record<string, RelLineOverride>;
+  relationships: Relationship[];
   onHistorySelect: (q: string) => void;
   onLabelClick: (label: string) => void;
   onDomainClick: (domainId: string) => void;
@@ -120,6 +123,7 @@ export function Sidebar({
   sizeByProperty,
   sizeMultiplier,
   relLineOverrides,
+  relationships,
   onHistorySelect,
   onLabelClick,
   onDomainClick,
@@ -1041,6 +1045,7 @@ export function Sidebar({
         <RelContextMenu
           menu={relContextMenu}
           relLineOverrides={relLineOverrides}
+          lookups={lookupRelTypes(relationships)}
           onRelLineChange={onRelLineChange}
           onClose={() => setRelContextMenu(null)}
         />

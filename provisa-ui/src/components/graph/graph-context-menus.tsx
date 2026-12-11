@@ -25,6 +25,7 @@ import { ModalLayout } from "../modal/ModalLayout";
 import { useTranslation } from "react-i18next";
 import { labelColor, PALETTE } from "./graph-model";
 import type { RelLineOverride } from "./graph-model";
+import { relLine } from "./graph-lines";
 import { FormFooter } from "../form/FormLayout";
 
 // ── Context menu state ──────────────────────────────────────────────────────────
@@ -220,6 +221,8 @@ export function NodeContextMenu({
 interface RelContextMenuProps {
   menu: RelContextMenuState;
   relLineOverrides: Record<string, RelLineOverride>;
+  /** The Cypher types drawn dotted when the user has set nothing on them (REQ-2371). */
+  lookups: ReadonlySet<string>;
   onRelLineChange: (type: string, override: RelLineOverride) => void;
   onClose: () => void;
 }
@@ -229,12 +232,13 @@ const LINE_STYLES: Array<RelLineOverride["style"]> = ["solid", "dashed", "dotted
 export function RelContextMenu({
   menu,
   relLineOverrides,
+  lookups,
   onRelLineChange,
   onClose,
 }: RelContextMenuProps) {
   const { t } = useTranslation();
   const ref = useRef<HTMLDivElement>(null);
-  const current = relLineOverrides[menu.type] ?? { width: 1.5, style: "solid" as const };
+  const current = relLine(menu.type, relLineOverrides, lookups);
 
   const lineStyleLabels: Record<RelLineOverride["style"], string> = {
     solid: t("graphContextMenus.lineStyleSolid"),

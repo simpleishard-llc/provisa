@@ -1,6 +1,8 @@
 {
   "graphFrame": {
     "copyQuery": "Copia query",
+    "edgeLegend": "Stili di linea",
+    "edgeLegendLookup": "Lookup",
     "running": "Esecuzione in corso…",
     "metaCount": "{{nodes}} nodi · {{edges}} relazioni",
     "metaCountElapsed": "{{nodes}} nodi · {{edges}} relazioni · {{elapsed}}ms",

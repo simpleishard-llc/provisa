@@ -3732,6 +3732,8 @@
   "hi/graphFrame.json::graphFrame.download": "Download",
   "hi/graphFrame.json::graphFrame.downloadCsv": "CSV",
   "hi/graphFrame.json::graphFrame.downloadJson": "JSON",
+  "hi/graphFrame.json::graphFrame.edgeLegend": "Line styles",
+  "hi/graphFrame.json::graphFrame.edgeLegendLookup": "Lookup",
   "hi/graphFrame.json::graphFrame.enlarge": "Enlarge",
   "hi/graphFrame.json::graphFrame.error": "Error",
   "hi/graphFrame.json::graphFrame.exitFullScreen": "Restore size",
