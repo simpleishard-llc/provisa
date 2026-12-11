@@ -31,6 +31,7 @@ from dataclasses import dataclass
 from typing import Any
 
 KEY = "case_no"
+KEY_TYPE = "integer"  # the key column's type in create_statements
 # Built-in types no array can be made of: the internal ones the planner statistics carry have no
 # array type, and the two vector types cannot be the element of one (ARRAY[...]::int2vector[]
 # is refused).
@@ -916,7 +917,7 @@ def create_statements(fam: Family) -> list[str]:
     columns = ", ".join(f"{c.name} {c.ddl}" for c in fam.columns)
     statements = [
         *fam.setup,
-        f"CREATE TABLE {fam.table} ({KEY} integer PRIMARY KEY, {columns})",
+        f"CREATE TABLE {fam.table} ({KEY} {KEY_TYPE} PRIMARY KEY, {columns})",
     ]
     for case in fam.cases:
         column = fam.column(case.column)

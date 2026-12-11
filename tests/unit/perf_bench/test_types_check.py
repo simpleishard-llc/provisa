@@ -564,9 +564,10 @@ def test_the_provisa_config_serves_every_types_table_from_the_one_source() -> No
     ]
     for table, fam in zip(config["tables"], pt.FAMILIES, strict=True):
         assert [c["name"] for c in table["columns"]] == [pt.KEY, *(c.name for c in fam.columns)]
-        assert all(
-            "data_type" not in c for c in table["columns"]
-        )  # Provisa reads each from the source
+        assert [c["data_type"] for c in table["columns"]] == [
+            pt.KEY_TYPE,
+            *(c.ddl for c in fam.columns),
+        ]  # generated from the catalogue, arrays included
         assert all(c["visible_to"] == visible for c in table["columns"])
         assert table["columns"][0]["is_primary_key"] is True
 

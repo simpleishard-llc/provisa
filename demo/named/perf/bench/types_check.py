@@ -733,7 +733,8 @@ def apply_hasura_metadata(base_url: str, timeout: float = 120.0) -> None:
 
 def provisa_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
     """The perf demo's config cut to its one PostgreSQL source with the types tables (not the
-    orders tables): every column of each, its type left to Provisa to read from the source."""
+    orders tables): every column of each, its data_type the catalogue's PostgreSQL type (REQ-1426: a column is
+    registered with its type)."""
     sources = [s for s in perf_config["sources"] if s["id"] == cc.PROVISA_SOURCE]
     orders = [t for t in perf_config["tables"] if t["source_id"] == cc.PROVISA_SOURCE]
     if len(sources) != 1 or not orders:
@@ -748,8 +749,13 @@ def provisa_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
             "table": fam.table,
             "description": fam.description,
             "columns": [
-                {"name": pt.KEY, "is_primary_key": True, "visible_to": visible},
-                *({"name": c.name, "visible_to": visible} for c in fam.columns),
+                {
+                    "name": pt.KEY,
+                    "data_type": pt.KEY_TYPE,
+                    "is_primary_key": True,
+                    "visible_to": visible,
+                },
+                *({"name": c.name, "data_type": c.ddl, "visible_to": visible} for c in fam.columns),
             ],
         }
         for fam in pt.FAMILIES
