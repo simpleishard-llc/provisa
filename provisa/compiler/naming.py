@@ -487,6 +487,8 @@ _CONVENTION_ALIASES = {
     "hasura-default": "hasura_graphql",
     "graphql-default": "hasura_graphql_default",
     "graphql": "apollo_graphql",
+    # REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): PostGraphile's naming.
+    "postgraphile": "postgraphile_graphql",
 }
 
 
@@ -502,6 +504,7 @@ PRESET_CONVENTIONS: tuple[str, ...] = (
     "hasura_graphql",
     "hasura_graphql_default",
     "apollo_graphql",
+    "postgraphile_graphql",
 )
 
 #: REQ-194 (2026-11-22, Hasura shapes served): the presets whose tables are served in Hasura's
@@ -518,6 +521,20 @@ def hasura_convention_of(convention: str | None) -> str | None:  # REQ-194
     if convention is None:
         return None
     return HASURA_PRESETS.get(normalize_convention(convention))
+
+
+#: REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): the preset whose tables' filters are served
+#: under postgraphile-plugin-connection-filter's names, camelCase as PostGraphile names fields.
+POSTGRAPHILE_PRESET = "postgraphile_graphql"
+
+
+def postgraphile_served(convention: str | None, domain_id: str) -> bool:  # REQ-2398
+    """Whether a table of ``domain_id`` whose convention is ``convention`` (None: the active one)
+    is filtered in PostGraphile's connection-filter shapes. A system schema keeps Provisa's own
+    shapes, as it keeps them under a Hasura preset."""
+    if domain_id in SYSTEM_SCHEMA_GQL_PREFIX:
+        return False
+    return normalize_convention(convention or active_gql_convention()) == POSTGRAPHILE_PRESET
 
 
 VALID_CONVENTIONS = frozenset(set(PRESET_CONVENTIONS) | set(_CONVENTION_ALIASES))
@@ -567,14 +584,14 @@ def _canonical_convention(convention: str) -> str:
     # camelCase.
     if convention in ("snake", "hasura_graphql"):
         return "snake_case"
-    return "camelCase"  # apollo_graphql, hasura_graphql_default
+    return "camelCase"  # apollo_graphql, hasura_graphql_default, postgraphile_graphql
 
 
 def mutation_style(convention: str) -> str:  # REQ-411, REQ-412
     """Return 'snake' or 'camel' mutation prefix style for a given convention."""
     if normalize_convention(convention) in ("snake", "hasura_graphql"):
         return "snake"
-    return "camel"  # apollo_graphql, hasura_graphql_default
+    return "camel"  # apollo_graphql, hasura_graphql_default, postgraphile_graphql
 
 
 # REQ-1327: the module default conventions: what an org with no convention of its own is compiled
@@ -1703,15 +1720,73 @@ def hasura_operator(convention: str, op: str) -> str:  # REQ-194
     return hasura_argument_name(convention, f"_{op}")
 
 
-#: Each Hasura operator spelling, under either convention, to the operator the compiler reads.
+# ── REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): connection-filter names ───────────────
+#
+# A table in the PostGraphile preset is filtered as postgraphile-plugin-connection-filter names
+# its filter: each Provisa operator under the plugin's name, combined by and / or / not. Only the
+# plugin operators with a Provisa operator of the same predicate are served.
+
+#: Each Provisa operator (sql_where) with a connection-filter name, to that name.
+POSTGRAPHILE_OPERATORS: dict[str, str] = {
+    "eq": "equalTo",
+    "neq": "notEqualTo",
+    "gt": "greaterThan",
+    "gte": "greaterThanOrEqualTo",
+    "lt": "lessThan",
+    "lte": "lessThanOrEqualTo",
+    "in": "in",
+    "nin": "notIn",
+    "is_null": "isNull",
+    "like": "like",
+    "nlike": "notLike",
+    "ilike": "likeInsensitive",
+    "nilike": "notLikeInsensitive",
+    "similar": "similarTo",
+    "nsimilar": "notSimilarTo",
+    "contains": "contains",
+    "contained_in": "containedBy",
+    "has_key": "containsKey",
+    "has_keys_any": "containsAnyKeys",
+    "has_keys_all": "containsAllKeys",
+}
+
+#: The connection filter's combinators, to the where keys the compiler reads.
+POSTGRAPHILE_LOGICALS: dict[str, str] = {"and": "_and", "or": "_or", "not": "_not"}
+
+
+def postgraphile_filter_type(type_name: str) -> str:  # REQ-2398
+    """A PostGraphile-preset table's filter input type, as PostGraphile names it: ``ItemFilter``
+    of the table whose type is ``Item``."""
+    return f"{type_name}Filter"
+
+
+def postgraphile_comparison_type(provisa_filter: str) -> str:  # REQ-2398
+    """The comparison type, in the PostGraphile preset, of a column Provisa filters by
+    ``provisa_filter`` (``IntFilter``): ``PostGraphileIntFilter``. PostGraphile's own name for it
+    is Provisa's, which a schema serving both presets can hold only once."""
+    return f"PostGraphile{provisa_filter}"
+
+
+def compiled_logical(key: str) -> str:  # REQ-2398
+    """The where key the compiler reads for key ``key`` of a PostGraphile-preset table's filter:
+    ``and`` is ``_and``; a column's name is itself (the preset serves no column under a
+    combinator's name)."""
+    return POSTGRAPHILE_LOGICALS.get(key, key)
+
+
+#: Each Hasura operator spelling, under either convention, and each connection-filter name, to
+#: the operator the compiler reads. A connection-filter name that is not Provisa's own is no
+#: Provisa or Hasura operator's, so every preset's names are read by one map.
 _PROVISA_OPERATOR: dict[str, str] = {
-    hasura_operator(conv, op): op for conv in HASURA_CONVENTIONS for op in HASURA_OPERATORS
+    **{hasura_operator(conv, op): op for conv in HASURA_CONVENTIONS for op in HASURA_OPERATORS},
+    **{name: op for op, name in POSTGRAPHILE_OPERATORS.items()},
 }
 
 
-def compiled_operator(name: str) -> str:  # REQ-194
+def compiled_operator(name: str) -> str:  # REQ-194, REQ-2398
     """The operator the compiler reads for a where condition's operator ``name``: a Hasura
-    spelling (``_eq``, ``_isNull``) is its Provisa operator; any other name is itself."""
+    spelling (``_eq``, ``_isNull``) or a connection-filter name (``equalTo``) is its Provisa
+    operator; any other name is itself."""
     return _PROVISA_OPERATOR.get(name, name)
 
 

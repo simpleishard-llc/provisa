@@ -15,6 +15,7 @@ WHERE/order_by/distinct_on inputs, and db-field argument maps. Depends only on
 schema_directives, naming, type_map, and enum_detect — never on schema_gen.
 """
 
+import weakref
 from collections.abc import Callable
 from typing import cast
 
@@ -35,9 +36,13 @@ from graphql import (
 from provisa.compiler import hasura_schema
 from provisa.compiler.enum_detect import resolve_column_type
 from provisa.compiler.naming import (
+    POSTGRAPHILE_LOGICALS,
+    POSTGRAPHILE_OPERATORS,
     SYSTEM_SCHEMA_GQL_PREFIX,
     apply_gql_name,
     hasura_argument_name,
+    postgraphile_comparison_type,
+    postgraphile_filter_type,
     to_type_name,
 )
 from provisa.compiler.type_map import (
@@ -196,11 +201,55 @@ def _gql_col_name(col: dict, table: _TableInfo) -> str:
 def _comparison(
     table: _TableInfo, provisa_filter: GraphQLInputObjectType
 ) -> GraphQLInputObjectType:
-    """The comparison a column of ``table`` is filtered by: Provisa's filter, or for a
-    Hasura-preset table its Hasura comparison expression (REQ-194)."""
+    """The comparison a column of ``table`` is filtered by: Provisa's filter, for a Hasura-preset
+    table its Hasura comparison expression (REQ-194), for a PostGraphile-preset table its
+    connection-filter comparison (REQ-2398)."""
+    if table.postgraphile:
+        return postgraphile_comparison(provisa_filter)
     if table.hasura is None:
         return provisa_filter
     return hasura_schema.hasura_comparison(table.hasura, provisa_filter)
+
+
+#: REQ-2398: each Provisa filter's connection-filter comparison, one instance per filter
+#: instance, so a schema holds each name once, as it holds each filter once.
+_POSTGRAPHILE_COMPARISONS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+
+
+def postgraphile_comparison(  # REQ-2398
+    provisa_filter: GraphQLInputObjectType,
+) -> GraphQLInputObjectType:
+    """The connection-filter comparison of ``provisa_filter``: each of its operators that
+    PostGraphile names, under that name (``eq`` is ``equalTo``), of the same type. An operator
+    PostGraphile has no name for (``regex``) is not offered."""
+    found = _POSTGRAPHILE_COMPARISONS.get(provisa_filter)
+    if found is not None:
+        return found
+
+    def fields() -> dict[str, GraphQLInputField]:
+        return {
+            POSTGRAPHILE_OPERATORS[op]: GraphQLInputField(field.type)
+            for op, field in provisa_filter.fields.items()
+            if op in POSTGRAPHILE_OPERATORS
+        }
+
+    comparison = cast(
+        GraphQLInputObjectType,
+        GraphQLInputObjectType(postgraphile_comparison_type(provisa_filter.name), fields),
+    )
+    _POSTGRAPHILE_COMPARISONS[provisa_filter] = comparison
+    return comparison
+
+
+def _refuse_combinator_names(table: _TableInfo, fields: dict[str, GraphQLInputField]) -> None:
+    """REQ-2398: a PostGraphile-preset table's filter field under a combinator's name (``and``,
+    ``or``, ``not``) would be read as the combinator, so the table is refused naming it."""
+    taken = sorted(set(fields) & set(POSTGRAPHILE_LOGICALS))
+    if taken:
+        raise ValueError(
+            f"table {table.type_name!r} has fields named {taken}: the PostGraphile preset's "
+            f"filter names its combinators so"
+        )
 
 
 def _build_where_input(  # REQ-008, REQ-221, REQ-2136
@@ -253,18 +302,33 @@ def _build_where_input(  # REQ-008, REQ-221, REQ-2136
         return None
 
     # REQ-194: a Hasura-preset table has one bool_exp, which every field filtering it takes.
-    name = hasura_schema.type_name(table, "bool_exp") if table.hasura else f"{type_name}Where"
+    # REQ-2398: a PostGraphile-preset table's is <Type>Filter, combined by and / or / not.
+    if table.hasura:
+        name = hasura_schema.type_name(table, "bool_exp")
+    elif table.postgraphile:
+        name = postgraphile_filter_type(type_name)
+    else:
+        name = f"{type_name}Where"
+    logical = (
+        {compiled: key for key, compiled in POSTGRAPHILE_LOGICALS.items()}
+        if table.postgraphile
+        else {compiled: compiled for compiled in POSTGRAPHILE_LOGICALS.values()}
+    )
+    if table.postgraphile:
+        _refuse_combinator_names(table, input_fields)
     where_input_holder: list[GraphQLInputObjectType] = []
 
     def thunk():
         wi = where_input_holder[0]
         fields = dict(input_fields)
-        fields["_and"] = GraphQLInputField(GraphQLList(GraphQLNonNull(wi)))
-        fields["_or"] = GraphQLInputField(GraphQLList(GraphQLNonNull(wi)))
+        related = relationships() if relationships is not None else {}
+        if table.postgraphile:
+            _refuse_combinator_names(table, related)
+        fields[logical["_and"]] = GraphQLInputField(GraphQLList(GraphQLNonNull(wi)))
+        fields[logical["_or"]] = GraphQLInputField(GraphQLList(GraphQLNonNull(wi)))
         # The rows the condition does not hold for: plain SQL NOT, as Hasura's _not.
-        fields["_not"] = GraphQLInputField(wi)
-        if relationships is not None:
-            fields.update(relationships())
+        fields[logical["_not"]] = GraphQLInputField(wi)
+        fields.update(related)
         return fields
 
     where_input = cast(GraphQLInputObjectType, GraphQLInputObjectType(name, thunk))

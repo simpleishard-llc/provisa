@@ -26,6 +26,7 @@
     "namingConventionHasura": "Hasura (snake_case)",
     "namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
     "namingConventionApollo": "Apollo (camelCase)",
+    "namingConventionPostGraphile": "PostGraphile (camelCase)",
     "sqlNamingConvention": "Convención de nombres de SQL",
     "sqlNamingConventionHint": "Convención de mayúsculas aplicada a los nombres del plano SQL, que consultan las superficies pgwire, Bolt y SQL semántico. Se configura por separado de la convención de GraphQL, de modo que renombrar en un plano no afecta al otro.",
     "domainMode": "Modo de dominio",

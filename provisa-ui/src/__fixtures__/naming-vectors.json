@@ -3,7 +3,8 @@
     "snake",
     "hasura_graphql",
     "hasura_graphql_default",
-    "apollo_graphql"
+    "apollo_graphql",
+    "postgraphile_graphql"
   ],
   "valid_conventions": [
     "apollo_graphql",
@@ -12,6 +13,8 @@
     "hasura-default",
     "hasura_graphql",
     "hasura_graphql_default",
+    "postgraphile",
+    "postgraphile_graphql",
     "snake"
   ],
   "preset_of": {
@@ -21,6 +24,8 @@
     "hasura-default": "hasura_graphql",
     "hasura_graphql": "hasura_graphql",
     "hasura_graphql_default": "hasura_graphql_default",
+    "postgraphile": "postgraphile_graphql",
+    "postgraphile_graphql": "postgraphile_graphql",
     "snake": "snake"
   },
   "unknown_conventions": [
@@ -44,6 +49,8 @@
         "hasura-default": "order_id",
         "hasura_graphql": "order_id",
         "hasura_graphql_default": "orderID",
+        "postgraphile": "orderID",
+        "postgraphile_graphql": "orderID",
         "snake": "order_id"
       }
     },
@@ -59,6 +66,8 @@
         "hasura-default": "order_id",
         "hasura_graphql": "order_id",
         "hasura_graphql_default": "orderID",
+        "postgraphile": "orderID",
+        "postgraphile_graphql": "orderID",
         "snake": "order_id"
       }
     },
@@ -74,6 +83,8 @@
         "hasura-default": "user_id",
         "hasura_graphql": "user_id",
         "hasura_graphql_default": "userID",
+        "postgraphile": "userID",
+        "postgraphile_graphql": "userID",
         "snake": "user_id"
       }
     },
@@ -89,6 +100,8 @@
         "hasura-default": "col_1x",
         "hasura_graphql": "col_1x",
         "hasura_graphql_default": "col_1x",
+        "postgraphile": "col_1x",
+        "postgraphile_graphql": "col_1x",
         "snake": "col_1x"
       }
     },
@@ -104,6 +117,8 @@
         "hasura-default": "http_server",
         "hasura_graphql": "http_server",
         "hasura_graphql_default": "hTTPServer",
+        "postgraphile": "hTTPServer",
+        "postgraphile_graphql": "hTTPServer",
         "snake": "http_server"
       }
     },
@@ -119,6 +134,8 @@
         "hasura-default": "a__b",
         "hasura_graphql": "a__b",
         "hasura_graphql_default": "aB",
+        "postgraphile": "aB",
+        "postgraphile_graphql": "aB",
         "snake": "a__b"
       }
     },
@@ -134,6 +151,8 @@
         "hasura-default": "already_snake",
         "hasura_graphql": "already_snake",
         "hasura_graphql_default": "alreadySnake",
+        "postgraphile": "alreadySnake",
+        "postgraphile_graphql": "alreadySnake",
         "snake": "already_snake"
       }
     },
@@ -149,6 +168,8 @@
         "hasura-default": "camel_case",
         "hasura_graphql": "camel_case",
         "hasura_graphql_default": "camelCase",
+        "postgraphile": "camelCase",
+        "postgraphile_graphql": "camelCase",
         "snake": "camel_case"
       }
     },
@@ -164,6 +185,8 @@
         "hasura-default": "x",
         "hasura_graphql": "x",
         "hasura_graphql_default": "x",
+        "postgraphile": "x",
+        "postgraphile_graphql": "x",
         "snake": "x"
       }
     },
@@ -179,6 +202,8 @@
         "hasura-default": "digits_2nd",
         "hasura_graphql": "digits_2nd",
         "hasura_graphql_default": "digits_2nd",
+        "postgraphile": "digits_2nd",
+        "postgraphile_graphql": "digits_2nd",
         "snake": "digits_2nd"
       }
     },
@@ -194,6 +219,8 @@
         "hasura-default": "",
         "hasura_graphql": "",
         "hasura_graphql_default": "",
+        "postgraphile": "",
+        "postgraphile_graphql": "",
         "snake": ""
       }
     },
@@ -209,6 +236,8 @@
         "hasura-default": "_",
         "hasura_graphql": "_",
         "hasura_graphql_default": "",
+        "postgraphile": "",
+        "postgraphile_graphql": "",
         "snake": "_"
       }
     },
@@ -224,6 +253,8 @@
         "hasura-default": "-",
         "hasura_graphql": "-",
         "hasura_graphql_default": "",
+        "postgraphile": "",
+        "postgraphile_graphql": "",
         "snake": "-"
       }
     },
@@ -239,6 +270,8 @@
         "hasura-default": "_leading",
         "hasura_graphql": "_leading",
         "hasura_graphql_default": "leading",
+        "postgraphile": "leading",
+        "postgraphile_graphql": "leading",
         "snake": "_leading"
       }
     },
@@ -254,6 +287,8 @@
         "hasura-default": "trailing_",
         "hasura_graphql": "trailing_",
         "hasura_graphql_default": "trailing",
+        "postgraphile": "trailing",
+        "postgraphile_graphql": "trailing",
         "snake": "trailing_"
       }
     },
@@ -269,6 +304,8 @@
         "hasura-default": "__x__",
         "hasura_graphql": "__x__",
         "hasura_graphql_default": "x",
+        "postgraphile": "x",
+        "postgraphile_graphql": "x",
         "snake": "__x__"
       }
     },
@@ -284,6 +321,8 @@
         "hasura-default": "kebab-case-name",
         "hasura_graphql": "kebab-case-name",
         "hasura_graphql_default": "kebabCaseName",
+        "postgraphile": "kebabCaseName",
+        "postgraphile_graphql": "kebabCaseName",
         "snake": "kebab-case-name"
       }
     },
@@ -299,6 +338,8 @@
         "hasura-default": "order-id_total",
         "hasura_graphql": "order-id_total",
         "hasura_graphql_default": "orderIdTotal",
+        "postgraphile": "orderIdTotal",
+        "postgraphile_graphql": "orderIdTotal",
         "snake": "order-id_total"
       }
     },
@@ -314,6 +355,8 @@
         "hasura-default": "foo_123",
         "hasura_graphql": "foo_123",
         "hasura_graphql_default": "foo_123",
+        "postgraphile": "foo_123",
+        "postgraphile_graphql": "foo_123",
         "snake": "foo_123"
       }
     },
@@ -329,6 +372,8 @@
         "hasura-default": "foo123",
         "hasura_graphql": "foo123",
         "hasura_graphql_default": "foo123",
+        "postgraphile": "foo123",
+        "postgraphile_graphql": "foo123",
         "snake": "foo123"
       }
     },
@@ -344,6 +389,8 @@
         "hasura-default": "snake_42_x",
         "hasura_graphql": "snake_42_x",
         "hasura_graphql_default": "snake_42X",
+        "postgraphile": "snake_42X",
+        "postgraphile_graphql": "snake_42X",
         "snake": "snake_42_x"
       }
     },
@@ -359,6 +406,8 @@
         "hasura-default": "x_1_2",
         "hasura_graphql": "x_1_2",
         "hasura_graphql_default": "x_1_2",
+        "postgraphile": "x_1_2",
+        "postgraphile_graphql": "x_1_2",
         "snake": "x_1_2"
       }
     },
@@ -374,6 +423,8 @@
         "hasura-default": "v2_api",
         "hasura_graphql": "v2_api",
         "hasura_graphql_default": "v2Api",
+        "postgraphile": "v2Api",
+        "postgraphile_graphql": "v2Api",
         "snake": "v2_api"
       }
     },
@@ -389,6 +440,8 @@
         "hasura-default": "a1_b2c3",
         "hasura_graphql": "a1_b2c3",
         "hasura_graphql_default": "a1B2c3",
+        "postgraphile": "a1B2c3",
+        "postgraphile_graphql": "a1B2c3",
         "snake": "a1_b2c3"
       }
     },
@@ -404,6 +457,8 @@
         "hasura-default": "id",
         "hasura_graphql": "id",
         "hasura_graphql_default": "iD",
+        "postgraphile": "iD",
+        "postgraphile_graphql": "iD",
         "snake": "id"
       }
     },
@@ -419,6 +474,8 @@
         "hasura-default": "id",
         "hasura_graphql": "id",
         "hasura_graphql_default": "id",
+        "postgraphile": "id",
+        "postgraphile_graphql": "id",
         "snake": "id"
       }
     },
@@ -434,6 +491,8 @@
         "hasura-default": "a",
         "hasura_graphql": "a",
         "hasura_graphql_default": "a",
+        "postgraphile": "a",
+        "postgraphile_graphql": "a",
         "snake": "a"
       }
     },
@@ -449,6 +508,8 @@
         "hasura-default": "abc",
         "hasura_graphql": "abc",
         "hasura_graphql_default": "aBC",
+        "postgraphile": "aBC",
+        "postgraphile_graphql": "aBC",
         "snake": "abc"
       }
     },
@@ -464,6 +525,8 @@
         "hasura-default": "xml_http_request",
         "hasura_graphql": "xml_http_request",
         "hasura_graphql_default": "xMLHttpRequest",
+        "postgraphile": "xMLHttpRequest",
+        "postgraphile_graphql": "xMLHttpRequest",
         "snake": "xml_http_request"
       }
     },
@@ -479,6 +542,8 @@
         "hasura-default": "get_http_response_code",
         "hasura_graphql": "get_http_response_code",
         "hasura_graphql_default": "getHTTPResponseCode",
+        "postgraphile": "getHTTPResponseCode",
+        "postgraphile_graphql": "getHTTPResponseCode",
         "snake": "get_http_response_code"
       }
     },
@@ -494,6 +559,8 @@
         "hasura-default": "http2_server",
         "hasura_graphql": "http2_server",
         "hasura_graphql_default": "hTTP2Server",
+        "postgraphile": "hTTP2Server",
+        "postgraphile_graphql": "hTTP2Server",
         "snake": "http2_server"
       }
     },
@@ -509,6 +576,8 @@
         "hasura-default": "i_phone",
         "hasura_graphql": "i_phone",
         "hasura_graphql_default": "iPhone",
+        "postgraphile": "iPhone",
+        "postgraphile_graphql": "iPhone",
         "snake": "i_phone"
       }
     },
@@ -524,6 +593,8 @@
         "hasura-default": "created_by",
         "hasura_graphql": "created_by",
         "hasura_graphql_default": "createdBy",
+        "postgraphile": "createdBy",
+        "postgraphile_graphql": "createdBy",
         "snake": "created_by"
       }
     },
@@ -539,6 +610,8 @@
         "hasura-default": "created_by",
         "hasura_graphql": "created_by",
         "hasura_graphql_default": "cREATEDBY",
+        "postgraphile": "cREATEDBY",
+        "postgraphile_graphql": "cREATEDBY",
         "snake": "created_by"
       }
     },
@@ -554,6 +627,8 @@
         "hasura-default": "created_by",
         "hasura_graphql": "created_by",
         "hasura_graphql_default": "createdBy",
+        "postgraphile": "createdBy",
+        "postgraphile_graphql": "createdBy",
         "snake": "created_by"
       }
     },
@@ -569,6 +644,8 @@
         "hasura-default": "created_by",
         "hasura_graphql": "created_by",
         "hasura_graphql_default": "createdBy",
+        "postgraphile": "createdBy",
+        "postgraphile_graphql": "createdBy",
         "snake": "created_by"
       }
     },
@@ -584,6 +661,8 @@
         "hasura-default": "mixed_case_words",
         "hasura_graphql": "mixed_case_words",
         "hasura_graphql_default": "mixedCaseWords",
+        "postgraphile": "mixedCaseWords",
+        "postgraphile_graphql": "mixedCaseWords",
         "snake": "mixed_case_words"
       }
     },
@@ -599,6 +678,8 @@
         "hasura-default": "upper_snake",
         "hasura_graphql": "upper_snake",
         "hasura_graphql_default": "uPPERSnake",
+        "postgraphile": "uPPERSnake",
+        "postgraphile_graphql": "uPPERSnake",
         "snake": "upper_snake"
       }
     },
@@ -614,6 +695,8 @@
         "hasura-default": "name with space",
         "hasura_graphql": "name with space",
         "hasura_graphql_default": "name with space",
+        "postgraphile": "name with space",
+        "postgraphile_graphql": "name with space",
         "snake": "name with space"
       }
     },
@@ -629,6 +712,8 @@
         "hasura-default": "café_au_lait",
         "hasura_graphql": "café_au_lait",
         "hasura_graphql_default": "caféAuLait",
+        "postgraphile": "caféAuLait",
+        "postgraphile_graphql": "caféAuLait",
         "snake": "café_au_lait"
       }
     },
@@ -644,6 +729,8 @@
         "hasura-default": "äpfel_saft",
         "hasura_graphql": "äpfel_saft",
         "hasura_graphql_default": "äpfelSaft",
+        "postgraphile": "äpfelSaft",
+        "postgraphile_graphql": "äpfelSaft",
         "snake": "äpfel_saft"
       }
     },
@@ -659,6 +746,8 @@
         "hasura-default": "user_état",
         "hasura_graphql": "user_état",
         "hasura_graphql_default": "userÉTAT",
+        "postgraphile": "userÉTAT",
+        "postgraphile_graphql": "userÉTAT",
         "snake": "user_état"
       }
     },
@@ -674,6 +763,8 @@
         "hasura-default": "日本_語",
         "hasura_graphql": "日本_語",
         "hasura_graphql_default": "日本語",
+        "postgraphile": "日本語",
+        "postgraphile_graphql": "日本語",
         "snake": "日本_語"
       }
     }

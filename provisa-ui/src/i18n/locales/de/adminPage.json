@@ -26,6 +26,7 @@
     "namingConventionHasura": "Hasura (snake_case)",
     "namingConventionHasuraGraphqlDefault": "Hasura graphql-default (camelCase)",
     "namingConventionApollo": "Apollo (camelCase)",
+    "namingConventionPostGraphile": "PostGraphile (camelCase)",
     "sqlNamingConvention": "SQL-Namenskonvention",
     "sqlNamingConventionHint": "Schreibweise für Namen auf der SQL-Ebene, die von den pgwire-, Bolt- und Semantic-SQL-Schnittstellen abgefragt wird. Sie wird getrennt von der GraphQL-Konvention festgelegt, sodass das Umbenennen auf einer Ebene die andere unberührt lässt.",
     "domainMode": "Domänenmodus",

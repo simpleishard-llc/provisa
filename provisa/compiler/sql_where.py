@@ -37,7 +37,11 @@ from graphql import (
     VariableNode,
 )
 
-from provisa.compiler.naming import compiled_operator, compiled_order_direction
+from provisa.compiler.naming import (
+    compiled_logical,
+    compiled_operator,
+    compiled_order_direction,
+)
 from provisa.compiler.params import ParamCollector
 from provisa.compiler.sql_literals import literal_expr
 from provisa.compiler.sql_nodes import (
@@ -566,6 +570,7 @@ class RelationshipConditions:  # REQ-2136
             deeper,
             self.ctx.aggregate_columns,
             self.ctx.array_columns,
+            self.ctx.postgraphile_tables,
         )
         target_from = table_node(target, self.use_catalog, inner)
         # REQ-1586: a junction-backed relationship's related rows are those its junction names.
@@ -611,6 +616,7 @@ def _where_parts(
     relationships: RelationshipConditions | None = None,
     column_types: dict[int, list[tuple[str, str]]] | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
+    postgraphile_tables: frozenset[int] = frozenset(),
 ) -> list[exp.Expr]:
     """The conditions of a where input object, each one conjunct (TRUE alone for none): what
     :func:`_compile_where` ANDs. A relationship's condition is compiled only where
@@ -618,7 +624,9 @@ def _where_parts(
     never dropped. ``column_types`` is the context's ``aggregate_columns``: each table's columns
     with their registered types, by which a text value compared with a typed column is cast to
     its type. ``array_types`` is the context's ``array_columns``: each table's typed array columns
-    with their IR array types, to which a list compared with one is cast (REQ-2398)."""
+    with their IR array types, to which a list compared with one is cast (REQ-2398).
+    ``postgraphile_tables`` is the context's: the tables whose filter combines by PostGraphile's
+    ``and`` / ``or`` / ``not`` (REQ-2398)."""
     parts: list[exp.Expr] = []
     _e2p = exposed_to_physical or {}
     _types = dict(column_types.get(table_id, [])) if column_types and table_id is not None else {}
@@ -635,9 +643,13 @@ def _where_parts(
             relationships,
             column_types,
             array_types,
+            postgraphile_tables,
         )
 
+    combines_by_name = table_id in postgraphile_tables
     for key, value in where_obj.items():
+        if combines_by_name:
+            key = compiled_logical(key)  # REQ-2398: PostGraphile's and is _and
         if key == "_and":
             conjuncts = [part for sub in value for part in nested(sub)]
             # None to hold: every row (REQ-2136, a where built from a view's state can be empty).
@@ -694,6 +706,7 @@ def _compile_where(
     relationships: RelationshipConditions | None = None,
     column_types: dict[int, list[tuple[str, str]]] | None = None,
     array_types: dict[int, dict[str, str]] | None = None,
+    postgraphile_tables: frozenset[int] = frozenset(),
 ) -> exp.Expr:  # REQ-913
     """Compile a where input object to one condition: its conjuncts (:func:`_where_parts`) ANDed
     as the reader nests them, TRUE for none."""
@@ -708,6 +721,7 @@ def _compile_where(
             relationships,
             column_types,
             array_types,
+            postgraphile_tables,
         )
     )
 
@@ -795,13 +809,18 @@ def where_names_relationship(  # REQ-2136
     type_name: str,
 ) -> bool:
     """Whether ``where`` (a where argument's value) states a relationship's condition, which
-    reads the field's rows under an alias."""
+    reads the field's rows under an alias. A combinator is looked into under Provisa's name or
+    PostGraphile's (REQ-2398); a column named as one is looked into too, finding no relationship
+    in its comparison."""
     if isinstance(where, list):
         return any(where_names_relationship(w, ctx, type_name) for w in where)
     if not isinstance(where, dict):
         return False
     return any(
-        (k in ("_and", "_or", "_not") and where_names_relationship(v, ctx, type_name))
+        (
+            compiled_logical(k) in ("_and", "_or", "_not")
+            and where_names_relationship(v, ctx, type_name)
+        )
         or (type_name, k) in ctx.joins
         for k, v in where.items()
     )

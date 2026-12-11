@@ -9,9 +9,10 @@
 # permission from the copyright holder.
 
 """REQ-2398 on a real PostgreSQL: a table with text, jsonb and array columns, filtered through
-GraphQL with each Hasura v2 operator, returns the rows the same predicate returns run directly in
-PostgreSQL. The GraphQL statement takes the pipeline's path (compile, governance, physical names,
-transpile to postgres) and runs with its bound values."""
+GraphQL with each Hasura v2 operator, and in the PostGraphile preset with each connection-filter
+name, returns the rows the same predicate returns run directly in PostgreSQL. The GraphQL
+statement takes the pipeline's path (compile, governance, physical names, transpile to postgres)
+and runs with its bound values."""
 
 # Requirements: REQ-2398
 
@@ -71,6 +72,37 @@ _CASES = [
 ]
 
 
+# REQ-2398 (amended 2026-12-10, POSTGRAPHILE PRESET): the PostGraphile preset's filter, under
+# connection-filter names, and the same predicate as PostgreSQL reads it directly.
+_POSTGRAPHILE_CASES = [
+    ("{id: {equalTo: 2}}", "id = 2"),
+    ("{id: {notEqualTo: 2}}", "id <> 2"),
+    ("{id: {greaterThan: 1, lessThanOrEqualTo: 3}}", "id > 1 AND id <= 3"),
+    ("{id: {in: [1, 2]}}", "id IN (1, 2)"),
+    ("{id: {notIn: [1, 2]}}", "id NOT IN (1, 2)"),
+    ("{name: {isNull: true}}", "name IS NULL"),
+    ('{name: {like: "a%"}}', "name LIKE 'a%'"),
+    ('{name: {notLike: "a%"}}', "name NOT LIKE 'a%'"),
+    ('{name: {likeInsensitive: "B%"}}', "name ILIKE 'B%'"),
+    ('{name: {notLikeInsensitive: "B%"}}', "name NOT ILIKE 'B%'"),
+    ('{name: {similarTo: "(a|c)%"}}', "name SIMILAR TO '(a|c)%'"),
+    ('{name: {notSimilarTo: "(a|c)%"}}', "name NOT SIMILAR TO '(a|c)%'"),
+    ("{doc: {contains: {a: 1}}}", "doc @> '{\"a\": 1}'::jsonb"),
+    ("{doc: {containedBy: {a: 2, b: 5}}}", 'doc <@ \'{"a": 2, "b": 5}\'::jsonb'),
+    ('{doc: {containsKey: "a"}}', "doc ? 'a'"),
+    ('{doc: {containsAnyKeys: ["b", "c"]}}', "doc ?| ARRAY['b', 'c']"),
+    ('{doc: {containsAllKeys: ["a", "b"]}}', "doc ?& ARRAY['a', 'b']"),
+    ('{tags: {contains: ["red"]}}', "tags @> ARRAY['red']"),
+    ('{tags: {containedBy: ["red", "yellow"]}}', "tags <@ ARRAY['red', 'yellow']"),
+    ("{scores: {containedBy: [1, 2]}}", "scores <@ ARRAY[1, 2]"),
+    (
+        "{or: [{id: {equalTo: 1}}, "
+        "{and: [{id: {greaterThan: 2}}, {not: {name: {isNull: true}}}]}]}",
+        "id = 1 OR (id > 2 AND NOT (name IS NULL))",
+    ),
+]
+
+
 @pytest.fixture(scope="module")
 def pg(docker_postgres):
     con = psycopg2.connect(
@@ -94,8 +126,7 @@ def pg(docker_postgres):
     con.close()
 
 
-@pytest.fixture(scope="module")
-def model(pg):
+def _model(pg, convention: str | None):
     schema_name = pg[1]
     arrays = {"tags": "text", "scores": "integer"}
     columns = [{"column_name": c, "visible_to": ["clerk"]} for c in ("id", "name", "doc")] + [
@@ -115,6 +146,7 @@ def model(pg):
             "domain_id": "shop",
             "schema_name": schema_name,
             "table_name": "items",
+            "gql_naming_convention": convention,
             "columns": columns,
             "write_ops": [],
             "write_returns_rows": False,
@@ -144,6 +176,16 @@ def model(pg):
     schema, ctx = generate_schema(si), build_context(si)
     gov = build_governance_context("clerk", RLSContext(rules={}), {}, ctx, tables, ROLE, [])
     return schema, ctx, gov
+
+
+@pytest.fixture(scope="module")
+def model(pg):
+    return _model(pg, None)
+
+
+@pytest.fixture(scope="module")
+def postgraphile_model(pg):
+    return _model(pg, "postgraphile_graphql")
 
 
 def _graphql_ids(pg, model, where: str) -> list[int]:
@@ -182,3 +224,11 @@ def _direct_ids(pg, predicate: str) -> list[int]:
 def test_each_operator_returns_the_rows_postgresql_does(pg, model, where, predicate):
     expected = _direct_ids(pg, predicate)
     assert _graphql_ids(pg, model, where) == expected
+
+
+@pytest.mark.parametrize(("where", "predicate"), _POSTGRAPHILE_CASES)
+def test_each_connection_filter_name_returns_the_rows_postgresql_does(
+    pg, postgraphile_model, where, predicate
+):
+    expected = _direct_ids(pg, predicate)
+    assert _graphql_ids(pg, postgraphile_model, where) == expected
