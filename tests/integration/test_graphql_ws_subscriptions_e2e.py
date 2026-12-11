@@ -58,6 +58,22 @@ def server():
                 {"id": "sales", "description": "boot harness"},
                 {"id": "elsewhere", "description": "holds no table"},
             ],
+            "tables": [
+                {
+                    "source_id": "sales-pg",
+                    "domain_id": "sales",
+                    "schema": "public",
+                    "table": "orders",
+                    "columns": [
+                        {
+                            "name": name,
+                            "data_type": data_type,
+                            "visible_to": ["org_admin", _EAST],
+                        }
+                        for name, data_type in (("id", "integer"), ("region", "varchar"))
+                    ],
+                }
+            ],
             "roles": [
                 {
                     "id": _EAST,
