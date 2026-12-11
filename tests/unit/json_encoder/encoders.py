@@ -36,7 +36,7 @@ _T = TypeVar("_T")
 def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or None
     """``batches`` as a row result's batches, None where a row source holds no such values: a map
     (column_values gives a list of (key, value) tuples; a row source's map is a dict), pandas'
-    NaT, or a cell column_values refuses."""
+    NaT, or a cell column_values refuses. Each column carries its engine type name (``_kind``)."""
     if any("map<" in str(f.type) for b in batches for f in b.schema):
         return None
     try:
@@ -45,7 +45,18 @@ def _row_form(batches: list[Any]) -> Any:  # noqa: ANN401 — RowBatches, or Non
         return None
     if any(cell is pd.NaT for batch in rows for row in batch for cell in row):
         return None  # pandas' NaT, which only Arrow's int64 minimum is
-    return encoders.RowBatches([r for r in rows if r])
+    kinds = [_kind(f.type) for f in batches[0].schema] if batches else None
+    return encoders.RowBatches([r for r in rows if r], kinds)
+
+
+def _kind(t: pa.DataType) -> str | None:
+    """The engine type name a row source gives a column of ``t`` where the answer depends on it: a
+    real (``float4``), an array of reals (``_float4``), written by float4out (REQ-2171)."""
+    if pa.types.is_floating(t) and t.bit_width < 64:
+        return "float4"
+    if (pa.types.is_list(t) or pa.types.is_large_list(t)) and _kind(t.value_type) == "float4":
+        return "_float4"
+    return None
 
 
 def _rows_too(encode: Callable[[Any], _T], batches: list[Any]) -> _T:  # noqa: ANN401

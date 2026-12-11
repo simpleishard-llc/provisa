@@ -514,7 +514,8 @@ pub fn edm_value(p: &P, edm: Edm) -> Res<P<'static>> {
         },
         Edm::Double => floating(to_float(p)?),
         // an Edm.Single is a real, written by float4out (REQ-2171)
-        Edm::Single => match floating(to_float(p)?) {
+        // (a double past a real's range is a real's infinity, as a C cast to float makes it)
+        Edm::Single => match floating(to_float(p)? as f32 as f64) {
             P::Float(f) => P::Float4(f as f32),
             special => special,
         },
@@ -564,7 +565,7 @@ pub fn write_edm(out: &mut Vec<u8>, p: &P, edm: Edm, depth: usize) -> Res<()> {
         (P::Str(s), Edm::String) => pywrite::write_text(out, s)?,
         (P::Dec(d), Edm::Decimal) => text::decimal_f(out, d),
         (P::Float(f), Edm::Double) if f.is_finite() => fmt::write_f64(out, *f),
-        (P::Float(f), Edm::Single) if f.is_finite() => fmt::write_f32(out, *f as f32),
+        (P::Float(f), Edm::Single) if (*f as f32).is_finite() => fmt::write_f32(out, *f as f32),
         (P::Float4(f), Edm::Single) if f.is_finite() => fmt::write_f32(out, *f),
         (P::Bool(b), Edm::Boolean) => out.extend_from_slice(if *b { b"true" } else { b"false" }),
         (P::Date(d), Edm::Date) => {

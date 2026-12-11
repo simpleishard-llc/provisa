@@ -365,9 +365,8 @@ impl Tree {
                     LeafKind::Str => unescape(b, out),
                 }
             }
-            V::Float(f) => crate::text::float_repr(out, f),
-            // the float Python holds of a real
-            V::Float4(f) => crate::text::float_repr(out, f as f64),
+            V::Float(f) => crate::text::float_str(out, f, false),
+            V::Float4(f) => crate::text::float_str(out, f as f64, true),
             V::Json(i) => pywrite::py_str(out, &self.jv[i as usize]),
             V::Obj(_) | V::Arr(_) => pywrite::py_repr(out, &self.to_p(v)),
         }

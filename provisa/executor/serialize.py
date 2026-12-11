@@ -102,6 +102,9 @@ def number_value(
 _FLOAT4_TYPES = frozenset({"FLOAT4", "REAL", "_FLOAT4", "FLOAT4[]", "REAL[]"})
 
 
+_FLOAT_SPECIALS = frozenset({"NaN", "Infinity", "-Infinity"})
+
+
 def is_float4_type(declared: str | None) -> bool:
     """Whether ``declared`` (an engine's type name of a column) is a real or an array of reals,
     written by float4out (REQ-2171). Any other float column is a double precision."""
@@ -115,13 +118,15 @@ def pg_float_text(value: float, *, float4: bool) -> str:
     least); no ``.0``; ``-0``; ``NaN``, ``Infinity``, ``-Infinity``."""
     import numpy as np
 
-    if math.isnan(value):
+    with np.errstate(over="ignore", under="ignore"):
+        # a double past a real's range is a real's infinity, as a C cast to float makes it
+        x = np.float32(value) if float4 else np.float64(value)
+    if math.isnan(x):
         return "NaN"
-    if math.isinf(value):
-        return "Infinity" if value > 0 else "-Infinity"
-    if value == 0:
-        return "-0" if math.copysign(1.0, value) < 0 else "0"
-    x = np.float32(value) if float4 else np.float64(value)
+    if math.isinf(x):
+        return "Infinity" if x > 0 else "-Infinity"
+    if x == 0:
+        return "-0" if math.copysign(1.0, x) < 0 else "0"
     mantissa, exponent = np.format_float_scientific(x, unique=True, trim="-").split("e")
     e10 = int(exponent)
     if -4 <= e10 < (6 if float4 else 15):
@@ -133,9 +138,10 @@ def float_value(value: float, *, float4: bool) -> object:
     """A float column's value as every JSON surface writes it (REQ-2171): a finite one the JSON
     number PostgreSQL's float4out or float8out writes (a :class:`JsonNumber` carrying that text),
     NaN and the infinities their text, a string (no JSON number spells them)."""
-    if not math.isfinite(value):
-        return pg_float_text(value, float4=float4)
-    return JsonNumber(pg_float_text(value, float4=float4))
+    text = pg_float_text(value, float4=float4)
+    if text in _FLOAT_SPECIALS:
+        return text
+    return JsonNumber(text)
 
 
 def _floats(
