@@ -382,6 +382,39 @@ def test_a_value_the_filter_cannot_take_is_refused() -> None:
         tc.filter_value("NaN", "Int", "SCALAR")
 
 
+def test_an_enum_filter_takes_the_value_naming_the_label() -> None:
+    values = ["SAD", "A_B", "QUO_TE", "WITH_SPACE", "_BR_"]
+    assert tc.filter_value("sad", "bench_mood_Enum", "ENUM", values) == "SAD"
+    assert tc.filter_value("a,b", "bench_mood_Enum", "ENUM", values) == "A_B"
+    assert tc.filter_value("{br}", "bench_mood_Enum", "ENUM", values) == "_BR_"
+    assert tc.filter_value("sad", "mood", "ENUM", ["sad", "SAD"]) == "sad"
+    with pytest.raises(ValueError, match="no value of the enum bench_mood_Enum names 'glad'"):
+        tc.filter_value("glad", "bench_mood_Enum", "ENUM", values)
+
+
+def test_a_number_filter_takes_a_money_as_the_number_postgresql_reads_it_as() -> None:
+    assert tc.filter_value("$1,234.56", "Float", "SCALAR", number=lambda: "1234.56") == 1234.56
+    assert tc.filter_value("$7.00", "Int", "SCALAR", number=lambda: "7") == 7
+    with pytest.raises(ValueError):
+        tc.filter_value("$1,234.56", "Float", "SCALAR")
+
+
+def test_an_enum_types_values_are_read_by_introspection() -> None:
+    schema = tc.Schema(
+        "Query",
+        {
+            "bench_mood_Enum": {
+                "kind": "ENUM",
+                "name": "bench_mood_Enum",
+                "enumValues": [{"name": "SAD"}, {"name": "A_B"}],
+            }
+        },
+    )
+    assert schema.enum_values("bench_mood_Enum") == ["SAD", "A_B"]
+    assert schema.enum_values("String") == []
+    assert "enumValues { name }" in tc.INTROSPECTION
+
+
 def graphql_client(handler: Any) -> httpx.Client:
     return httpx.Client(transport=httpx.MockTransport(handler))
 
