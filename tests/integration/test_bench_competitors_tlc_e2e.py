@@ -89,7 +89,7 @@ def stack() -> Iterator[Stack]:
     ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchtlc-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchtlc-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "tlc"))]
     saved = {k: os.environ.get(k) for k in ("PG_HOST", "PG_PORT", "PG_USER", "PG_PASSWORD")}
     server = None
     try:

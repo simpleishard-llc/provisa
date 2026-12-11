@@ -306,6 +306,9 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://provisa:provisa@postgresql:5432/provisa_bench
+      # The datasets whose relations Prisma's schema gets (relate.mjs): the seeder loads orders,
+      # as Hasura's default metadata.json expects. A stack loaded with the TLC trips sets tlc.
+      BENCH_DATASETS: orders
       CHECKPOINT_DISABLE: "1"
     ports:
       - "${PROVISA_BENCH_BIND:-127.0.0.1}:${PROVISA_BENCH_APOLLO_PORT:-24000}:4000"

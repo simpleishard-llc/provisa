@@ -69,10 +69,12 @@ EXPECTED_SQL = {
 }
 
 
-def compose_file(ports: dict[str, int], tmp: Path) -> Path:
+def compose_file(ports: dict[str, int], tmp: Path, dataset: str) -> Path:
     """The perf demo's postgresql, hasura, postgraphile and apollo services on leased ports: the
     bench PostgreSQL small and without bind mounts (as local_proof.compose_file makes it),
-    PostGraphile and Apollo Server + Prisma each built from its own directory."""
+    PostGraphile and Apollo Server + Prisma each built from its own directory. ``dataset`` is the
+    one the database is loaded with (``orders`` or ``tlc``): Apollo's Prisma schema gets its
+    relations only (relate.mjs)."""
     raw = yaml.safe_load((lp.PERF / "docker-compose.yml").read_text())
     services = {k: v for k, v in raw["services"].items() if k in SERVICES}
     pg = services["postgresql"]
@@ -89,6 +91,7 @@ def compose_file(ports: dict[str, int], tmp: Path) -> Path:
         built = services[name]
         built["ports"] = [f"127.0.0.1:{ports[name]}:{port}"]
         built["build"] = {"context": str(lp.PERF / built["build"]["context"])}
+    services["apollo"]["environment"]["BENCH_DATASETS"] = dataset
     for svc in services.values():
         svc.pop("restart", None)
         svc.pop("profiles", None)
@@ -151,7 +154,7 @@ def stack() -> Iterator[Stack]:
     ports = dict(zip(SERVICES, leased, strict=True))
     project = f"provisa-benchcomp-{os.getpid()}"
     tmp = Path(tempfile.mkdtemp(prefix="benchcomp-"))
-    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp))]
+    compose = ["docker", "compose", "-p", project, "-f", str(compose_file(ports, tmp, "orders"))]
     saved = {k: os.environ.get(k) for k in _STACK_ENV}
     server = None
     try:

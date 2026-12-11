@@ -190,6 +190,9 @@ def test_apollo_and_prisma_are_a_pinned_compose_service_off_by_default() -> None
     start = (cc.COMPETITORS / "apollo" / "start.sh").read_text()
     # the schema is introspected from the bench database, then the bench's relations are added
     assert start.index("prisma db pull") < start.index("relate.mjs") < start.index("generate")
+    # only the relations of the dataset the database holds: the demo's seeder loads orders
+    assert 'node relate.mjs schema.prisma "$BENCH_DATASETS"' in start
+    assert apollo["environment"]["BENCH_DATASETS"] == "orders"
     server = (cc.COMPETITORS / "apollo" / "server.mjs").read_text()
     assert 'relationLoadStrategy: "join"' in server
     assert "ApolloServerPluginUsageReportingDisabled()" in server

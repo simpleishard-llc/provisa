@@ -9,11 +9,12 @@
 # permission from the copyright holder.
 #
 # Apollo Server + Prisma at container start (REQ-2396): introspect the bench database with
-# `prisma db pull`, add the bench's two relations (relate.mjs), generate the Prisma client, serve.
-# The tables must exist first, as for PostGraphile. Any step that fails stops the container.
+# `prisma db pull`, add the relations of the datasets the database was loaded with (BENCH_DATASETS,
+# relate.mjs), generate the Prisma client, serve. The tables must exist first, as for PostGraphile.
+# Any step that fails stops the container; an unset BENCH_DATASETS fails it (set -u).
 set -eu
 cp schema.base.prisma schema.prisma
 node_modules/.bin/prisma db pull
-node relate.mjs schema.prisma
+node relate.mjs schema.prisma "$BENCH_DATASETS"
 node_modules/.bin/prisma generate
 exec node server.mjs

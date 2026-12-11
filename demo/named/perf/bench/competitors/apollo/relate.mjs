@@ -11,20 +11,37 @@
 // pull` wrote. The bench tables carry no foreign key constraint, so introspection finds no relation;
 // PostGraphile reads the same two from smart tags and Hasura from manual relationships. Each is a
 // list field on the parent model and an object field on the child, as Prisma declares a relation.
-// A model or column the relation names that introspection did not produce is an error.
+// The relations are grouped by dataset, as Hasura's metadata is (metadata.json for orders,
+// metadata_tlc.json for tlc): the bench database holds the datasets it was loaded with, and the
+// container is told which (BENCH_DATASETS, comma-separated). A model or column a named dataset's
+// relation needs that introspection did not produce is an error; so is an unknown dataset.
 import { readFileSync, writeFileSync } from "node:fs";
 
-export const RELATIONS = [
-  { parent: "orders", key: "order_id", child: "order_items", column: "order_id", many: "order_items", one: "order" },
-  {
-    parent: "taxi_zones",
-    key: "location_id",
-    child: "taxi_trips",
-    column: "pickup_zone_id",
-    many: "taxi_trips",
-    one: "pickup_zone",
-  },
-];
+export const DATASETS = {
+  orders: [
+    { parent: "orders", key: "order_id", child: "order_items", column: "order_id", many: "order_items", one: "order" },
+  ],
+  tlc: [
+    {
+      parent: "taxi_zones",
+      key: "location_id",
+      child: "taxi_trips",
+      column: "pickup_zone_id",
+      many: "taxi_trips",
+      one: "pickup_zone",
+    },
+  ],
+};
+
+/** The relations of the comma-separated dataset names ``names``; an unknown or empty name is an error. */
+export function relationsOf(names) {
+  return names.split(",").flatMap((name) => {
+    if (!Object.hasOwn(DATASETS, name)) {
+      throw new Error(`unknown bench dataset "${name}": expected one of ${Object.keys(DATASETS).join(", ")}`);
+    }
+    return DATASETS[name];
+  });
+}
 
 function modelBlock(schema, model) {
   const head = new RegExp(`^model ${model} \\{$`, "m").exec(schema);
@@ -55,9 +72,9 @@ function addField(schema, model, line) {
   return `${schema.slice(0, at)}  ${line}\n${schema.slice(at)}`;
 }
 
-export function relate(schema) {
+export function relate(schema, relations) {
   let out = schema;
-  for (const r of RELATIONS) {
+  for (const r of relations) {
     fieldType(modelBlock(out, r.parent).body, r.parent, r.key);
     // Prisma requires the object field to be optional exactly when its scalar column is.
     const optional = fieldType(modelBlock(out, r.child).body, r.child, r.column).endsWith("?") ? "?" : "";
@@ -72,6 +89,6 @@ export function relate(schema) {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const path = process.argv[2];
-  writeFileSync(path, relate(readFileSync(path, "utf8")));
+  const [path, datasets] = process.argv.slice(2);
+  writeFileSync(path, relate(readFileSync(path, "utf8"), relationsOf(datasets)));
 }
