@@ -61,7 +61,7 @@ import { DomainsTab } from "../DomainsTab";
 
 describe("DomainsTab filter", () => {
   it("finds each domain by every text its row shows", async () => {
-    render(<DomainsTab title="Domains" domainsEnabled />);
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
     await screen.findByTestId("domain-row-emea_sales");
     await expectFilterFindsEveryCell(screen.getByTestId("domains-filter"), () =>
       screen.getByTestId("domains-list"),
@@ -69,7 +69,7 @@ describe("DomainsTab filter", () => {
   });
 
   it("says nothing matches when the filter empties the list", async () => {
-    render(<DomainsTab title="Domains" domainsEnabled />);
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
     await screen.findByTestId("domain-row-emea_sales");
     fireEvent.change(screen.getByTestId("domains-filter"), { target: { value: "no-such-domain" } });
     expect(screen.getByTestId("domains-empty")).toHaveTextContent("No domains match the filter");

@@ -67,10 +67,19 @@ const shownStewards = (d: Domain) =>
 /**
  * REQ-2277: the object management anatomy -- the header (title, filter, Add), the domains listed,
  * and a row opening the domain's panel (?domain=<id>), where it is read and deleted. Adding one
- * opens its form in the same panel. REQ-1349: the org's domain mode is set here too, the tab whose
- * subject is domains, so a single-domain org (no list) can turn them back on.
+ * opens its form in the same panel. REQ-1349, REQ-2400: the org's domain mode is set here too, the
+ * tab whose subject is domains, so a single-domain org (no list) can turn them on.
  */
-export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEnabled: boolean }) {
+export function DomainsTab({
+  title,
+  domainsEnabled,
+  onDomainModeChanged,
+}: {
+  title: string;
+  domainsEnabled: boolean;
+  /** REQ-2400: told when the switch turned domains on or off, so the page reads the mode again. */
+  onDomainModeChanged: () => void;
+}) {
   const { t } = useTranslation();
   // REQ-1918: a delete is refused while anything depends on the object; this lists them.
   const refusal = useDependentsDialog();
@@ -411,6 +420,14 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
         </PageActions>
       </div>
       <Stack gap="lg">
+        {/* REQ-2400: the switch that turns domains on stands outside the settings panel, so an
+            install that runs with domains off sees it without opening anything. */}
+        <DomainModeCard
+          onApplied={() => {
+            refetchDomains();
+            onDomainModeChanged();
+          }}
+        />
         <Collapsibles id="admin.domains.settings" testId="domain-settings-panel">
           <CollapsibleItem
             value="settings"
@@ -418,7 +435,6 @@ export function DomainsTab({ title, domainsEnabled }: { title: string; domainsEn
             title={t("adminPage.settingsPanel")}
           >
             <SimpleGrid cols={{ base: 1, md: 2 }} spacing="lg">
-              <DomainModeCard onApplied={() => refetchDomains()} />
               <NamingConventionsCard />
               <OrgProcessingCards />
               <NameClashPolicyCard />

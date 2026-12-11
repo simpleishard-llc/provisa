@@ -110,13 +110,13 @@ describe("REQ-2367 Roles tab with 10,000 roles", () => {
 
 describe("REQ-2367 Domains tab with 10,000 domains", () => {
   it("draws at most one page of rows", async () => {
-    render(<DomainsTab title="Domains" domainsEnabled />);
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
     await screen.findByTestId("domains-pager");
     expect(rowsOf("domains-list").length).toBe(50);
   });
 
   it("its filter finds a domain on a later page", async () => {
-    render(<DomainsTab title="Domains" domainsEnabled />);
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
     await screen.findByTestId("domains-pager");
     expect(screen.queryByTestId("domain-row-dom_09999")).toBeNull();
     fireEvent.change(screen.getByTestId("domains-filter"), { target: { value: "dom_09999" } });
@@ -124,7 +124,7 @@ describe("REQ-2367 Domains tab with 10,000 domains", () => {
   });
 
   it("its sort orders across pages", async () => {
-    render(<DomainsTab title="Domains" domainsEnabled />);
+    render(<DomainsTab title="Domains" domainsEnabled onDomainModeChanged={() => {}} />);
     await screen.findByTestId("domains-pager");
     fireEvent.click(screen.getByTestId("domains-sort-id"));
     fireEvent.click(screen.getByTestId("domains-sort-id"));
