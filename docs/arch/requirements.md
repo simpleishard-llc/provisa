@@ -28813,3 +28813,15 @@ Maintainer 2026-12-11. Shortest path is a system command, provisa.shortest_path,
 **Code:** —
 
 **Tests:** —
+
+## 6. Execution, Routing, Caching & Performance
+
+### REQ-2403 · Performance {#REQ-2403}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-11. An uncached small read (1 to 100 rows, no response cache) answers at least as fast as the median of the compared GraphQL engines (Hasura, PostGraphile, Apollo) in the same timed benchmark run on the same machine, in both p50 latency and requests a second at equal worker counts, without turning on any cache that changes what an answer means. Cold start, from process start to the first answered query, is measured beside them and has its own target set from that analysis. Each remaining cost is found by profiling the request path, attributed, and removed as its own change with a micro-benchmark that fails before it.
+
+**Code:** —
+
+**Tests:** —
