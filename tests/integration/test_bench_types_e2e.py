@@ -322,3 +322,47 @@ def test_an_equality_filter_is_exact_where_it_is_expressible(
     for product in tc.PRODUCTS:
         got = next(f for f in results[product].filters if f.id == filter_id)
         assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)
+
+
+_REG_TYPES = (
+    "regclass",
+    "regcollation",
+    "regconfig",
+    "regdictionary",
+    "regnamespace",
+    "regoper",
+    "regoperator",
+    "regproc",
+    "regprocedure",
+    "regrole",
+    "regtype",
+)
+
+
+@pytest.mark.parametrize(
+    "filter_id",
+    [
+        # a money is filtered by the number Provisa serves it as
+        "eq:ty_number.c_money",
+        # jsonb equality compares documents (REQ-2398's jsonb filter)
+        "eq:ty_json.c_jsonb",
+        # a type held as its text is compared by its text, not as an oid
+        *(f"eq:ty_system.c_{t}" for t in _REG_TYPES),
+        # an enum's filter takes the enum's value naming the label
+        "eq:ty_enum.c_enum",
+        # a composite's value is cast to its type, not read as an anonymous record
+        "eq:ty_composite.c_pair",
+        "eq:ty_composite.c_nest",
+        # REQ-2398: jsonb's @>, <@, ?, ?| and ?&
+        "jsonb_contains",
+        "jsonb_contained_by",
+        "jsonb_has_key",
+        "jsonb_has_any_key",
+        "jsonb_has_all_keys",
+    ],
+)
+def test_provisa_expresses_each_filter_hasura_does(
+    results: dict[str, tc.ProductResult], filter_id: str
+) -> None:
+    got = next(f for f in results["provisa"].filters if f.id == filter_id)
+    assert (got.grade, got.detail) == (tc.EXACT, ""), got

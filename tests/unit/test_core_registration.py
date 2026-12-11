@@ -1042,15 +1042,37 @@ class TestReq639UnknownSourceTypeReturnsEmpty:
 
 
 # ---------------------------------------------------------------------------
-# REQ-653 — enable_aggregates and enable_group_by per table, default false
+# REQ-653 — enable_aggregates and enable_group_by per table; REQ-2400: aggregates default on
 # ---------------------------------------------------------------------------
 
 
 class TestReq653AggregateGroupByFlags:
-    def test_table_enable_aggregates_defaults_to_false(self):
-        # REQ-653
+    def test_table_enable_aggregates_defaults_to_true(self):
+        # REQ-2400 (amends REQ-653's opt-in): on by default for a registered table
         t = _make_table()
-        assert t.enable_aggregates is False
+        assert t.enable_aggregates is True
+
+    def test_admin_table_input_enable_aggregates_defaults_to_true(self):
+        # REQ-2400: a table registered through the admin API (the UI's registerTable) without
+        # the flag has aggregates on.
+        from provisa.api.admin.types import TableInput
+
+        inp = TableInput(
+            source_id="src1", domain_id="default", schema_name="public", table_name="t", columns=[]
+        )
+        assert inp.enable_aggregates is True
+        assert inp.enable_group_by is False
+
+    def test_control_plane_column_defaults_to_true(self):
+        # REQ-2400: the registered_tables column defaults on, in both control-plane schemas.
+        from pathlib import Path
+
+        from provisa.core import schema_org
+
+        col = schema_org.registered_tables.c.enable_aggregates
+        assert str(col.server_default.arg) == "true"
+        ddl = (Path(schema_org.__file__).parent / "schema.sql").read_text()
+        assert "enable_aggregates BOOLEAN NOT NULL DEFAULT TRUE" in ddl
 
     def test_table_enable_group_by_defaults_to_false(self):
         # REQ-653

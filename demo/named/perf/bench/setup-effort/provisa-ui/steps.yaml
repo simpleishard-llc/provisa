@@ -1,0 +1,237 @@
+product: provisa-ui
+version: checkout under test
+spelling: provisa
+root_prefix: t__
+docs:
+- docs/cli.md
+graphql_path: /data/graphql
+admin_header: {X-Provisa-Role: org_admin}
+role_header: {X-Provisa-Role: card_analyst}
+steps:
+- kind: command
+  phase: install
+  text: pip install 'provisa[embedded]' --extra-index-url https://download.pytorch.org/whl/cpu
+- kind: command
+  phase: start
+  text: provisa run
+- kind: console
+  input: click
+  page: /sources
+  action: Open the admin UI
+- kind: console
+  input: click
+  page: /sources
+  action: Click the user menu
+- kind: console
+  input: click
+  page: /sources
+  action: Click Admin
+- kind: console
+  input: click
+  page: /admin
+  action: Click Domains
+- kind: console
+  input: click
+  page: /admin
+  action: Click Add Domain
+- kind: console
+  input: type
+  page: /admin
+  action: Type the domain id tlc
+- kind: console
+  input: click
+  page: /admin
+  action: Click Save
+- kind: console
+  input: click
+  page: /admin
+  action: Click Security
+- kind: console
+  input: click
+  page: /security
+  action: Click + Role
+- kind: console
+  input: click
+  page: /security
+  action: Click Role
+- kind: console
+  input: type
+  page: /security
+  action: Type the role id card_analyst
+- kind: console
+  input: type
+  page: /security
+  action: Type the description
+- kind: console
+  input: pick
+  page: /security
+  action: Pick the domain tlc
+- kind: console
+  input: click
+  page: /security
+  action: Click Save
+- kind: console
+  input: pick
+  page: /security
+  action: Pick the capability usage
+- kind: console
+  input: click
+  page: /security
+  action: Click Save
+- kind: console
+  input: click
+  page: /security
+  action: Click Data
+- kind: console
+  input: click
+  page: /sources
+  action: Click + Source
+- kind: console
+  input: pick
+  page: /sources
+  action: Pick PostgreSQL
+- kind: console
+  input: type
+  page: /sources
+  action: Type the source id tlc-pg
+- kind: console
+  input: type
+  page: /sources
+  action: Type the host
+- kind: console
+  input: type
+  page: /sources
+  action: Type the port
+- kind: console
+  input: type
+  page: /sources
+  action: Type the username
+- kind: console
+  input: type
+  page: /sources
+  action: Type the password
+- kind: console
+  input: type
+  page: /sources
+  action: Type the database
+- kind: console
+  input: click
+  page: /sources
+  action: Click Save
+- kind: console
+  input: click
+  page: /sources
+  action: Reload the page
+- kind: console
+  input: click
+  page: /sources
+  action: Click Register tables
+- kind: console
+  input: pick
+  page: /sources
+  action: Pick the domain tlc
+- kind: console
+  input: click
+  page: /sources
+  action: Click Register 2 tables
+- kind: console
+  input: click
+  page: /sources
+  action: Click Tables
+- kind: console
+  input: click
+  page: /tables
+  action: Reload the page
+- kind: console
+  input: type
+  page: /tables
+  action: Type taxi_trips in the filter
+- kind: console
+  input: click
+  page: /tables
+  action: Click taxi_trips
+- kind: console
+  input: click
+  page: /tables
+  action: Click Edit
+- kind: console
+  input: click
+  page: /tables
+  action: Click the API tab
+- kind: console
+  input: click
+  page: /tables
+  action: Tick Enable Aggregates
+- kind: console
+  input: click
+  page: /tables
+  action: Click Save
+- kind: console
+  input: click
+  page: /tables
+  action: Click Relationships
+- kind: console
+  input: click
+  page: /relationships
+  action: Click + Relationship
+- kind: console
+  input: type
+  page: /relationships
+  action: Type the id zone-trips
+- kind: console
+  input: pick
+  page: /relationships
+  action: Pick the source table taxi_zones
+- kind: console
+  input: pick
+  page: /relationships
+  action: Pick the source column location_id
+- kind: console
+  input: pick
+  page: /relationships
+  action: Pick the target table taxi_trips
+- kind: console
+  input: pick
+  page: /relationships
+  action: Pick the target column pickup_zone_id
+- kind: console
+  input: pick
+  page: /relationships
+  action: Pick the cardinality one-to-many
+- kind: console
+  input: click
+  page: /relationships
+  action: Click Save
+- kind: console
+  input: click
+  page: /relationships
+  action: Click Security
+- kind: console
+  input: click
+  page: /security
+  action: Click RLS Rules
+- kind: console
+  input: click
+  page: /security
+  action: Click + RLS
+- kind: console
+  input: pick
+  page: /security
+  action: Pick the table taxi_trips
+- kind: console
+  input: pick
+  page: /security
+  action: Pick the role card_analyst
+- kind: console
+  input: type
+  page: /security
+  action: Type the filter payment_type = 1
+- kind: console
+  input: type
+  page: /security
+  action: Type the description
+- kind: console
+  input: click
+  page: /security
+  action: Click Save
+generated: []

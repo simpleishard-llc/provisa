@@ -3400,7 +3400,7 @@ The Girvan-Newman community detection algorithm is restricted to graphs with few
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields. Stewards opt in per table, controlling SDL noise at the table level rather than globally per role.
+Table-level `enable_aggregates` and `enable_group_by` flags in provisa.yaml (both default `false`). `enable_aggregates` replaces the role-level `no_aggregations` capability as the primary gate for `{table}_aggregate` root fields. `enable_group_by` gates `{table}_group_by` root fields. Stewards opt in per table, controlling SDL noise at the table level rather than globally per role. (Amended 2026-12-11 by the maintainer, [REQ-2400](#REQ-2400). Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
 
 **Use case:** Steward can expose aggregate and group-by fields only on tables where they are meaningful, keeping the SDL small and navigable for API consumers.
 
@@ -7230,7 +7230,7 @@ Table edit form exposes `enable_aggregates` and `enable_group_by` as checkboxes 
 
 **Status:** ✅ complete · **Priority:** SHOULD · **Type:** structural
 
-Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns in the `registered_tables` database table. Both columns default to `false`. Values are readable via the table edit API endpoint and reflect the current configuration state.
+Table configuration persists `enable_aggregates` and `enable_group_by` boolean columns in the `registered_tables` database table. Both columns default to `false`. Values are readable via the table edit API endpoint and reflect the current configuration state. (Amended 2026-12-11 by the maintainer, [REQ-2400](#REQ-2400). Superseded in part. Aggregates are on by default for a registered table, on the config path and in the admin UI; enable_aggregates false turns them off. The opt-in, default-false rule above no longer holds. enable_group_by is unchanged.)
 
 **Use case:** Persistent storage of aggregate/group-by settings ensures steward configuration choices survive across deployments and are accessible via admin APIs.
 
@@ -28775,6 +28775,28 @@ Maintainer 2026-12-09 (OWL reasoner brief). Entity hub keys and row keys are ano
 **Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
 
 Maintainer 2026-12-09 (OWL reasoner brief, laundering minimum while rights propagation is deferred). A derived table (reasoner output, a view, a materialized view, any table whose rows come from other governed tables) is ungranted when it is created. Granting it to a role that cannot read one of its lineage inputs compiles with a warning naming the table, the role and the input it cannot read. The grant is not refused; rights propagation from inputs to outputs is a later requirement.
+
+**Code:** —
+
+**Tests:** —
+
+## 3. Source Registration & Data Modeling
+
+### REQ-2400 · Registration & Governance {#REQ-2400}
+
+**Status:** 💡 proposed · **Priority:** MUST · **Type:** behavioral
+
+Maintainer 2026-12-11, from the setup-effort benchmark (the admin-UI path took 55 actions against Hasura 24). (1) A fresh install runs with naming.use_domains false: every table is stored under the default domain, domains stay out of GraphQL names, the UI and access checks, and first setup has no domain step. Admin > Domains shows the switch that turns domains on. (2) Aggregates are on by default for a registered table; the table editor can turn them off. (3) First setup uses the default roles and default column visibility that ship with the install; creating a role is never a setup step. (4) Relationships are created automatically from declared foreign keys when the tables on both sides are registered, with the cardinality the key implies; no click is needed to accept them. (5) Lists and pickers show a source or table created in the same session without a reload, and after a save the address names the saved object, never the new-object form. (Amended 2026-12-11 by the maintainer. Item 4 reuses the existing relationship discovery logic; it determines one-to-one against one-to-many from the keys (a foreign key covered by a primary key or unique constraint is one-to-one) and sets a reasonable relationship kind. Operators can change both later.) (Amended 2026-12-11, lead, on the recommended options. The install default governs only an org whose config states no mode; the --demo install and every named demo state use_domains true and keep their domains. Turning domains on is always allowed, and the tables already registered stay in the default domain, which becomes a visible domain; turning domains off is refused by name while more than one domain holds tables.) (Amended 2026-12-11 by the maintainer. The default domain is named business, not default. It holds the user's tables beside the system domains meta, ops, ontology and entities, and it is the SQL schema name clients see, where default is a reserved word. naming.default_domain still overrides it.)
+
+**Code:** —
+
+**Tests:** —
+
+### REQ-2401 · Tag Registry {#REQ-2401}
+
+**Status:** 💡 proposed · **Priority:** SHOULD · **Type:** behavioral
+
+Maintainer 2026-12-11. The ontology tables (terms, term relationships, and the links from terms to tables and columns) take an as_of argument on every protocol that serves them (GraphQL, Cypher and Bolt, SQL over pgwire and HTTP, Flight SQL, SPARQL, REST, MCP), the same argument and spelling time travel uses elsewhere ([REQ-1163](#REQ-1163)). A read with as_of returns the ontology as it stood at that instant, reconstructed from the model-store commit history ([REQ-1524](#REQ-1524)), the same record the drift report reads; nothing new is stored. A read without as_of returns the current ontology. An instant before the history begins, or in the future, is refused by name. Governance applies as it does now, by the requester's current rights.
 
 **Code:** —
 

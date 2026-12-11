@@ -1,0 +1,10 @@
+{
+  version: 1,
+  config: {
+    class: {
+      taxi_trips: {
+        tags: { foreignKey: "(pickup_zone_id) references taxi_zones (location_id)" },
+      },
+    },
+  },
+}
