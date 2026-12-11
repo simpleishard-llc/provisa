@@ -106,9 +106,14 @@ def probe_steps(start: int, bytes_per_row: float) -> list[int]:
 
 @dataclass(frozen=True)
 class Reading:
+    """``rss_bytes`` is a cgroup's memory.current (page cache included, what its limit counts) or a
+    process's RSS; ``anon_bytes`` the anonymous memory alone (memory.stat ``anon``; RSS for a
+    process)."""
+
     rss_bytes: int
     cpu_s: float
     oom_kills: int
+    anon_bytes: int
 
 
 class Component(Protocol):
@@ -127,7 +132,9 @@ class Cgroup:
     def read(self) -> Reading:
         cpu = _keyed(self.path / "cpu.stat")["usage_usec"] / 1e6
         events = _keyed(self.path / "memory.events")
-        return Reading(int((self.path / "memory.current").read_text()), cpu, events["oom_kill"])
+        anon = _keyed(self.path / "memory.stat")["anon"]
+        current = int((self.path / "memory.current").read_text())
+        return Reading(current, cpu, events["oom_kill"], anon)
 
     def memory_max(self) -> str:
         return (self.path / "memory.max").read_text().strip()
@@ -139,21 +146,18 @@ def _keyed(path: Path) -> dict[str, int]:
 
 @dataclass(frozen=True)
 class Process:
-    """A process and its children: the harness."""
+    """One process alone, not its children: the harness (Provisa's server is its child, and is
+    read from its own cgroup)."""
 
     name: str
     pid: int
 
     def read(self) -> Reading:
-        root = psutil.Process(self.pid)
-        procs = [root, *root.children(recursive=True)]
-        rss = cpu = 0.0
-        for p in procs:
-            with p.oneshot():
-                rss += p.memory_info().rss
-                t = p.cpu_times()
-                cpu += t.user + t.system
-        return Reading(int(rss), cpu, 0)
+        p = psutil.Process(self.pid)
+        with p.oneshot():
+            rss = p.memory_info().rss
+            t = p.cpu_times()
+        return Reading(rss, t.user + t.system, 0, rss)
 
 
 @dataclass(frozen=True)
@@ -163,7 +167,8 @@ class Host:
     def read(self) -> Reading:
         mem = psutil.virtual_memory()
         t = psutil.cpu_times()
-        return Reading(mem.total - mem.available, t.user + t.system + t.nice, 0)
+        used = mem.total - mem.available
+        return Reading(used, t.user + t.system + t.nice, 0, used)
 
 
 @dataclass
@@ -171,6 +176,7 @@ class Usage:
     """One component over one request: its peak memory, the CPU it used and its OOM kills."""
 
     peak_rss_bytes: int
+    peak_anon_bytes: int
     cpu_s: float
     oom_kills: int
 
@@ -186,6 +192,7 @@ class Sampler:
     _first: dict[str, Reading] = field(default_factory=dict)
     _last: dict[str, Reading] = field(default_factory=dict)
     _peak: dict[str, int] = field(default_factory=dict)
+    _peak_anon: dict[str, int] = field(default_factory=dict)
     _errors: list[str] = field(default_factory=list)
     min_disk_free_bytes: int | None = None
     _stop: threading.Event = field(default_factory=threading.Event)
@@ -203,6 +210,7 @@ class Sampler:
             self._first.setdefault(c.name, r)
             self._last[c.name] = r
             self._peak[c.name] = max(self._peak.get(c.name, 0), r.rss_bytes)
+            self._peak_anon[c.name] = max(self._peak_anon.get(c.name, 0), r.anon_bytes)
         free = psutil.disk_usage(str(self.disk_path)).free
         self.min_disk_free_bytes = (
             free if self.min_disk_free_bytes is None else min(self.min_disk_free_bytes, free)
@@ -226,6 +234,7 @@ class Sampler:
             name: asdict(
                 Usage(
                     self._peak[name],
+                    self._peak_anon[name],
                     self._last[name].cpu_s - first.cpu_s,
                     self._last[name].oom_kills - first.oom_kills,
                 )
@@ -702,6 +711,15 @@ def facts(dsn: str, containers: Mapping[str, str], provisa_cgroup: Path, mem_lim
         },
     }
     if "postgraphile" in containers:
+        out["postgraphile_node_max_string_length"] = int(
+            _docker(
+                "exec",
+                containers["postgraphile"],
+                "node",
+                "-e",
+                "console.log(require('buffer').constants.MAX_STRING_LENGTH)",
+            ).strip()
+        )
         out["postgraphile_node_heap_limit_bytes"] = int(
             _docker(
                 "exec",
@@ -839,6 +857,11 @@ def _peak(step: Mapping[str, Any], name: str) -> int | None:
     return None if got is None else got["peak_rss_bytes"]
 
 
+def _anon(step: Mapping[str, Any], name: str) -> int | None:
+    got = step["usage"]["components"].get(name)
+    return None if got is None else got["peak_anon_bytes"]
+
+
 def summary_rows(probe: Mapping[str, Any]) -> list[str]:
     """One markdown table row a product: what it served, where it failed, how, what bound."""
     limits = probe["facts"]["memory_limit_bytes"]
@@ -886,7 +909,12 @@ def step_rows(probe: Mapping[str, Any]) -> list[str]:
 
             def rc(name: str, comp: Mapping[str, Any] = comp) -> str:
                 c = comp.get(name)
-                return "-" if c is None else f"{_mib(c['peak_rss_bytes'])} / {c['cpu_s']:.1f} s"
+                if c is None:
+                    return "-"
+                return (
+                    f"{_mib(c['peak_rss_bytes'])} ({_mib(c['peak_anon_bytes'])} anon) "
+                    f"/ {c['cpu_s']:.1f} s"
+                )
 
             failure = (s["failure"] or "").replace("|", "/").replace("\n", " ")[:160]
             lines.append(

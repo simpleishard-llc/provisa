@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import psutil
 import pytest
 
 BENCH = Path(__file__).resolve().parents[3] / "demo" / "named" / "perf" / "bench"
@@ -184,7 +185,7 @@ def test_failure_modes(fetch: cl.Fetch, ans: cl.Answer | None, oom: int, mode: s
 
 
 def usage(**kw: dict[str, int]) -> dict[str, dict[str, int]]:
-    base = {"peak_rss_bytes": 1, "cpu_s": 0, "oom_kills": 0}
+    base = {"peak_rss_bytes": 1, "peak_anon_bytes": 1, "cpu_s": 0, "oom_kills": 0}
     return {name: base | v for name, v in kw.items()}
 
 
@@ -236,12 +237,13 @@ def write_cgroup(path: Path, current: int, usec: int, oom: int) -> None:
     (path / "cpu.stat").write_text(f"usage_usec {usec}\nuser_usec 1\nsystem_usec 1\n")
     (path / "memory.events").write_text(f"low 0\nhigh 0\nmax 0\noom 0\noom_kill {oom}\n")
     (path / "memory.max").write_text("17179869184\n")
+    (path / "memory.stat").write_text("anon 600\nfile 400\nshmem 0\n")
 
 
 def test_a_cgroup_reads_memory_cpu_and_oom_kills(tmp_path: Path) -> None:
     write_cgroup(tmp_path / "cg", 1000, 2_500_000, 1)
     cg = cl.Cgroup("hasura", tmp_path / "cg")
-    assert cg.read() == cl.Reading(1000, 2.5, 1)
+    assert cg.read() == cl.Reading(1000, 2.5, 1, 600)
     assert cg.memory_max() == "17179869184"
 
 
@@ -252,9 +254,9 @@ class Rising:
 
     def __init__(self) -> None:
         self.readings = iter(
-            [cl.Reading(10, 0.0, 0), cl.Reading(500, 1.0, 0), cl.Reading(50, 3.0, 1)]
+            [cl.Reading(10, 0.0, 0, 5), cl.Reading(500, 1.0, 0, 400), cl.Reading(50, 3.0, 1, 40)]
         )
-        self.last = cl.Reading(50, 3.0, 1)
+        self.last = cl.Reading(50, 3.0, 1, 40)
 
     def read(self) -> cl.Reading:
         self.last = next(self.readings, self.last)
@@ -268,7 +270,12 @@ def test_the_sampler_keeps_the_peak_the_cpu_used_and_the_kills(tmp_path: Path) -
 
     time.sleep(0.1)
     got = sampler.stop()
-    assert got["components"]["product"] == {"peak_rss_bytes": 500, "cpu_s": 3.0, "oom_kills": 1}
+    assert got["components"]["product"] == {
+        "peak_rss_bytes": 500,
+        "peak_anon_bytes": 400,
+        "cpu_s": 3.0,
+        "oom_kills": 1,
+    }
     assert got["min_disk_free_bytes"] > 0
 
 
@@ -287,8 +294,17 @@ def test_a_component_that_is_gone_keeps_its_last_reading(tmp_path: Path) -> None
 def test_the_harness_reads_its_own_process() -> None:
     import os
 
-    got = cl.Process("harness", os.getpid()).read()
-    assert got.rss_bytes > 0 and got.cpu_s > 0
+    import subprocess
+
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(5)"])
+    try:
+        got = cl.Process("harness", os.getpid()).read()
+        assert got.rss_bytes == got.anon_bytes > 0 and got.cpu_s > 0
+        # the harness alone: a child (Provisa's server) is not counted in it
+        own = psutil.Process(os.getpid()).memory_info().rss
+        assert abs(got.rss_bytes - own) < own * 0.2
+    finally:
+        child.kill()
 
 
 # --------------------------------------------------------------------------------------------
@@ -300,7 +316,7 @@ class Quiet:
     name = "postgresql"
 
     def read(self) -> cl.Reading:
-        return cl.Reading(1, 0.0, 0)
+        return cl.Reading(1, 0.0, 0, 1)
 
 
 def mock_product(product: str, fails_at: int) -> httpx.MockTransport:
