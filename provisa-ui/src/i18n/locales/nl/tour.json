@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "Het concern als graaf",
-        "description": "De hele graaf kan niet getekend worden, dus deze Cypher-query volgt PARENT_OF vanaf HSBC Holdings plc: een paar honderd entiteiten, tot zeven niveaus diep, live gelezen."
+        "description": "De hele graaf kan niet getekend worden, dus deze Cypher-query volgt SUBSIDIARY_OF omhoog van elke dochter tot HSBC Holdings plc: een paar honderd entiteiten, tot zeven niveaus diep, live gelezen."
       },
       "gleifFamiliesSql": {
         "title": "Alle concerns in SQL",

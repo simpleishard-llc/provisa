@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "ग्राफ़ के रूप में परिवार",
-        "description": "पूरा ग्राफ़ नहीं बनाया जा सकता, इसलिए यह Cypher क्वेरी HSBC Holdings plc से PARENT_OF पर चलती है: कुछ सौ इकाइयाँ, सात स्तर तक, लाइव पढ़ी गईं।"
+        "description": "पूरा ग्राफ़ नहीं बनाया जा सकता, इसलिए यह Cypher क्वेरी हर सहायक कंपनी से HSBC Holdings plc तक SUBSIDIARY_OF पर ऊपर की ओर चलती है: कुछ सौ इकाइयाँ, सात स्तर तक, लाइव पढ़ी गईं।"
       },
       "gleifFamiliesSql": {
         "title": "SQL में हर परिवार",

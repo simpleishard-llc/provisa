@@ -2188,7 +2188,7 @@
       },
       "gleifFamilyGraph": {
         "title": "グラフで見るグループ",
-        "description": "グラフ全体は描けないため、この Cypher クエリは HSBC Holdings plc から PARENT_OF をたどります。数百の法人、最大 7 段階を、ライブで読み取ります。"
+        "description": "グラフ全体は描けないため、この Cypher クエリは各子会社から HSBC Holdings plc まで SUBSIDIARY_OF を上向きにたどります。数百の法人、最大 7 段階を、ライブで読み取ります。"
       },
       "gleifFamiliesSql": {
         "title": "SQL で見る全グループ",
