@@ -11,8 +11,9 @@
 // REQ-2262: relationship review after registration. The discover dialog opens set up for the
 // tables just registered: their declared foreign keys, matching key names and types, and (where a
 // model can run) semantic joins, against every table in the model, either way round, across
-// sources. Nothing runs until Run; every candidate, declared keys included, waits in the run's
-// result to be accepted or skipped, and an accepted one follows the normal approval rules.
+// sources. Nothing runs until Run; every candidate waits in the run's result to be accepted or
+// skipped, and an accepted one follows the normal approval rules. A foreign key the source
+// declares between two registered tables is no candidate: registration created it (REQ-2400).
 // Closing the dialog, or its Done, ends the review with how many relationships were created.
 
 import { useCallback, useState } from "react";
