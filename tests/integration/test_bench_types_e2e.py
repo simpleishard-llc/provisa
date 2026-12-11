@@ -219,7 +219,17 @@ def test_every_filter_is_graded_on_every_product(results: dict[str, tc.ProductRe
 
 @pytest.mark.parametrize(
     ("table", "column", "label"),
-    [("ty_integer", "c_int4", "max"), ("ty_text", "c_text", "padded")],
+    [
+        ("ty_integer", "c_int4", "max"),
+        ("ty_text", "c_text", "padded"),
+        # graded by the output function's text, the text a client gets, not ::text's
+        ("ty_integer", "c_bool", "true"),
+        ("ty_text", "c_bpchar", "padded"),
+        ("ty_network", "c_inet", "ten"),
+        # a jsonb document of any shape is graded by its JSON text
+        ("ty_json", "c_jsonb", "true"),
+        ("ty_json", "c_jsonb", "empty_array"),
+    ],
 )
 def test_a_plain_value_is_exact_on_every_product(
     results: dict[str, tc.ProductResult], table: str, column: str, label: str
@@ -238,3 +248,12 @@ def test_the_report_is_a_table_per_product(report: str, capsys: pytest.CaptureFi
         print("\n" + report)
     for label in tc.PRODUCT_LABEL.values():
         assert f"## {label}" in report
+
+
+def test_the_boolean_equality_filter_is_exact_where_it_is_expressible(
+    results: dict[str, tc.ProductResult],
+) -> None:
+    # the filter's value comes from the output function's t, not ::text's true
+    for product in cc.PRODUCTS:
+        got = next(f for f in results[product].filters if f.id == "eq:ty_integer.c_bool")
+        assert got.grade in {tc.EXACT, tc.NOT_EXPRESSIBLE}, (product, got)

@@ -12,8 +12,8 @@ type the bench PostgreSQL ships, a row per edge value of the type and a NULL row
 
 A family's table has ``case_no`` (the row's key) and one column per type of the family. Each row
 holds one value, in the one column it tests, the others NULL; the row's expected text is
-PostgreSQL's own (``column::text``), read back from the database by ``expected_text``, never
-written here. ``ty_array_each`` is generated: an array column for every other column's type.
+PostgreSQL's own (its type's output function, the text a client gets), read back from the database
+by ``expected_text``, never written here. ``ty_array_each`` is generated: an array column for every other column's type.
 
 The coverage rule: every type of ``pg_type`` in ``pg_catalog`` that is not internal or a
 pseudo-type (a base type, a range or a multirange, and the array type of each) is the type of some
@@ -942,10 +942,17 @@ def create_all(cursor: Any) -> None:
             cursor.execute(statement)
 
 
+def output_text(column: str) -> str:
+    """The SQL of ``column``'s text as its type's output function writes it, the text a client
+    gets. Not ``::text``: boolean's cast says true where the output says t, bpchar's drops the
+    padding and inet's adds a /32 the output omits."""
+    return f"CASE WHEN {column} IS NULL THEN NULL ELSE format('%s', {column}) END"
+
+
 def expected_text(cursor: Any, fam: Family) -> dict[tuple[int, str], str | None]:
     """PostgreSQL's own text of each tested value, by (row number, column): the answer a product's
     value is graded against. Read in the session that the bench database gives its clients."""
-    selects = ", ".join(f"{c.name}::text" for c in fam.columns)
+    selects = ", ".join(output_text(c.name) for c in fam.columns)
     cursor.execute(f"SELECT {KEY}, {selects} FROM {fam.table}")
     rows = {row[0]: row[1:] for row in cursor.fetchall()}
     names = [c.name for c in fam.columns]
@@ -963,7 +970,7 @@ def expected_ids(cursor: Any, table: str, predicate: str) -> frozenset[int]:
 def expected_ids_text(cursor: Any, table: str, column: str, text: str) -> frozenset[int]:
     """The rows whose ``column`` is the PostgreSQL text ``text``: the rows an equality filter by
     that value must return."""
-    cursor.execute(f"SELECT {KEY} FROM {table} WHERE {column}::text = %s", (text,))
+    cursor.execute(f"SELECT {KEY} FROM {table} WHERE format('%%s', {column}) = %s", (text,))
     return frozenset(r[0] for r in cursor.fetchall())
 
 

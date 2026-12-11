@@ -156,3 +156,37 @@ def test_the_operator_families_the_requirement_names_are_all_cased() -> None:
         "timestamptz_plus_interval_after",
     ):
         assert needed in ids, needed
+
+
+class _Recording:
+    """A cursor that records the statements it is given and answers each with ``rows``."""
+
+    def __init__(self, rows: list[tuple[object, ...]] | None = None) -> None:
+        self.statements: list[tuple[str, object]] = []
+        self.rows = rows or []
+
+    def execute(self, sql: str, params: object = None) -> None:
+        self.statements.append((sql, params))
+
+    def fetchall(self) -> list[tuple[object, ...]]:
+        return self.rows
+
+
+def test_the_expected_text_is_the_output_functions_not_the_text_cast() -> None:
+    # boolean::text is true, bpchar::text drops the padding and inet::text adds /32; a client
+    # (and every product) gets the output function's t, the padding and no /32.
+    cursor = _Recording()
+    pt.expected_ids_text(cursor, "ty_integer", "c_bool", "t")
+    sql, params = cursor.statements[0]
+    assert "::text" not in sql
+    assert "format('%%s', c_bool) = %s" in sql  # %% : the statement has a parameter
+    assert params == ("t",)
+
+
+def test_the_expected_values_are_read_by_the_output_function() -> None:
+    fam = pt.family("ty_integer")
+    cursor = _Recording([(n, *([None] * len(fam.columns))) for n in range(1, len(fam.cases) + 1)])
+    pt.expected_text(cursor, fam)
+    sql, _ = cursor.statements[0]
+    assert "::text" not in sql
+    assert "CASE WHEN c_bool IS NULL THEN NULL ELSE format('%s', c_bool) END" in sql

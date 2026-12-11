@@ -130,6 +130,20 @@ def test_an_array_is_written_as_postgresql_writes_it() -> None:
     assert tc.returned_text(["(1,1),(0,0)", None], "_box") == "{(1,1),(0,0);NULL}"
 
 
+@pytest.mark.parametrize(
+    ("returned", "pgtype", "text"),
+    [
+        ([], "jsonb", "[]"),
+        (["x", "y"], "jsonb", '["x", "y"]'),
+        (True, "jsonb", "true"),
+        ("string", "json", '"string"'),
+        ({"a": [1, None]}, "jsonb", '{"a": [1, null]}'),
+    ],
+)
+def test_a_json_value_is_written_as_its_json_text(returned: Any, pgtype: str, text: str) -> None:
+    assert tc.returned_text(returned, pgtype) == text
+
+
 def test_an_array_with_a_lower_bound_comes_back_changed() -> None:
     assert tc.grade_value("[2:3]={5,6}", [wire("5"), wire("6")], "_int4").kind == tc.CHANGED
     assert tc.grade_value("{5,6}", [wire("5"), wire("6")], "_int4").kind == tc.EXACT

@@ -141,6 +141,8 @@ def returned_text(value: Any, pgtype: str) -> str | None:
     """A returned value as the text PostgreSQL would have given it: what exact is compared by."""
     if value is None:
         return None
+    if pgtype in ("json", "jsonb"):
+        return _json_text(value)  # a document of any shape: an array, a string, true
     if isinstance(value, list):
         return pg_array_text(value, ";" if pgtype == "_box" else ",")
     if isinstance(value, dict):
