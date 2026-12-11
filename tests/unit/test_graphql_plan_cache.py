@@ -235,9 +235,8 @@ def streamed_by_field(monkeypatch) -> None:
     by ``endpoint._execute_one_field`` as a test sets it, and its answer written into the data
     envelope. What the streamed answer itself writes has its own tests
     (test_graphql_streamed_answer.py)."""
-    import orjson
-
     from provisa.api.data import endpoint
+    from provisa.api.json_response import Fragment
     from provisa.observability.request_facts import DocumentResponse
 
     async def _streamed(prepared, ctx, state, role_id, field_args):
@@ -247,7 +246,7 @@ def streamed_by_field(monkeypatch) -> None:
                 compiled, ctx, state, role_id, "json", **field_args
             )
             endpoint._note_field_outcome(answer)
-            data[root] = None if answer is None else orjson.Fragment(answer.body)
+            data[root] = None if answer is None else Fragment(answer.body)
         return DocumentResponse({"data": data})
 
     monkeypatch.setattr(endpoint, "_streamed_answer", _streamed)

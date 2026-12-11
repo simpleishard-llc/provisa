@@ -32,11 +32,11 @@ from types import SimpleNamespace
 from typing import Any
 
 import fakeredis
-import orjson
 import pytest
 from fastapi import HTTPException
 
 from provisa.api.data import endpoint as E
+from provisa.api.json_response import Fragment
 from provisa.cache.parts import Keep
 from provisa.cache.store import RedisCacheStore
 from provisa.compiler.directives import CacheHint
@@ -148,12 +148,10 @@ def _buffered(prepared: list, rows: dict[str, list[tuple]]) -> bytes:
             [rows[c.root_field]] if rows[c.root_field] else [], None
         )
         if c.is_aggregate:
-            data[c.root_field] = orjson.Fragment(
-                je.graphql_aggregate(batches, c.columns, c.agg_alias)
-            )
+            data[c.root_field] = Fragment(je.graphql_aggregate(batches, c.columns, c.agg_alias))
             continue
         body = je.graphql_field(batches, c.columns, c.result_limit).body
-        data[c.root_field] = orjson.Fragment(je.single_row_body(body) if c.single_row else body)
+        data[c.root_field] = Fragment(je.single_row_body(body) if c.single_row else body)
     return bytes(DocumentResponse({"data": data}).body)
 
 
