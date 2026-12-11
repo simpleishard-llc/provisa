@@ -304,6 +304,15 @@ def test_provisa_reads_the_taxi_tables_and_the_zone_to_trips_relationship() -> N
     assert rel["cardinality"] == "one-to-many"
 
 
+def test_provisa_exposes_the_trips_aggregate_root_the_aggregate_form_queries() -> None:
+    # REQ-653: the aggregate root is opt-in per table; without it Provisa has no
+    # pb__taxiTripsAggregate and the aggregate form fails on every product comparison.
+    tables = {t["table"]: t for t in cv.provisa_tlc_config(PERF_CONFIG)["tables"]}
+    assert tables["taxi_trips"]["enable_aggregates"] is True
+    (aggregate,) = [f for f in cc.forms(0) if f.id == "aggregate"]
+    assert "pb__taxiTripsAggregate" in aggregate.spellings["provisa"].query
+
+
 def test_hasura_and_postgraphile_register_the_same_relationship() -> None:
     metadata = json.loads((cc.COMPETITORS / "hasura" / "metadata_tlc.json").read_text())
     (source,) = metadata["sources"]

@@ -535,7 +535,7 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
     visible_to = orders[0]["columns"][0]["visible_to"]
 
     def table(
-        name: str, columns: Sequence[tlc.Column], key: str, description: str
+        name: str, columns: Sequence[tlc.Column], key: str, description: str, aggregates: bool
     ) -> dict[str, Any]:
         return {
             "source_id": cc.PROVISA_SOURCE,
@@ -548,6 +548,8 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
                 | ({"is_primary_key": True} if c.name == key else {})
                 for c in columns
             ],
+            # REQ-653: the aggregate root is opt-in; the aggregate form counts and sums the trips.
+            "enable_aggregates": aggregates,
         }
 
     kept = {k: perf_config[k] for k in cc.PROVISA_KEPT_SECTIONS if k in perf_config}
@@ -555,8 +557,10 @@ def provisa_tlc_config(perf_config: Mapping[str, Any]) -> dict[str, Any]:
         **kept,
         "sources": sources,
         "tables": [
-            table(tlc.ZONES_TABLE, tlc.ZONE_COLUMNS, tlc.ZONE_KEY, "NYC TLC taxi zones"),
-            table(tlc.TRIPS_TABLE, tlc.TRIP_COLUMNS, tlc.TRIP_KEY, "NYC TLC yellow-cab trips"),
+            table(tlc.ZONES_TABLE, tlc.ZONE_COLUMNS, tlc.ZONE_KEY, "NYC TLC taxi zones", False),
+            table(
+                tlc.TRIPS_TABLE, tlc.TRIP_COLUMNS, tlc.TRIP_KEY, "NYC TLC yellow-cab trips", True
+            ),
         ],
         "relationships": [
             {
